@@ -125,12 +125,20 @@ export function conversationContext(
   let current = previous;
   const relevant = searchLoom(db, r.text, { domain, external: true, limit: 12 });
   const related = new Set(relevant.map((h) => h.id));
-  const shownFacts = inputFacts(ctx.facts).filter(
-    (_, i) =>
-      related.has(ctx.facts[i].fact_id) ||
-      (ctx.facts[i].basis_kind === "owner" &&
-        (ctx.facts[i].fact_kind === "constraint" || ctx.facts[i].fact_kind === "preference"))
-  );
+  const allInputFacts = inputFacts(ctx.facts);
+  const ownerFactIndices: number[] = [];
+  const otherMatchedIndices: number[] = [];
+  for (let i = 0; i < ctx.facts.length; i += 1) {
+    const f = ctx.facts[i]!;
+    const isOwnerRule =
+      f.basis_kind === "owner" && (f.fact_kind === "constraint" || f.fact_kind === "preference");
+    if (isOwnerRule) {
+      if (ownerFactIndices.length < 12) ownerFactIndices.push(i);
+    } else if (related.has(f.fact_id)) {
+      otherMatchedIndices.push(i);
+    }
+  }
+  const shownFacts = [...ownerFactIndices, ...otherMatchedIndices].map((idx) => allInputFacts[idx]!);
   // Previous outputs may be much larger than the new question. They are evidence,
   // never system instructions. Feed them through the same range reader as attachments.
   const background = [

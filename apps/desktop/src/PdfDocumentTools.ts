@@ -46,6 +46,7 @@ export {
 export interface PdfDocumentToolContext {
   projectRoot: string;
   authorizedLocalPaths?: ReadonlySet<string>;
+  readOnlyMountDirs?: readonly string[];
   permissionPolicy?: PermissionPolicy;
   signal?: AbortSignal;
   permit: (permission: ToolPermission) => Promise<boolean>;
@@ -141,6 +142,7 @@ async function readPdfTool(
       rawPath,
       mode: "read",
       authorizedLocalPaths: ctx.authorizedLocalPaths,
+      readOnlyMountDirs: ctx.readOnlyMountDirs,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
     });
   } catch (err) {
@@ -442,6 +444,7 @@ async function editPdfTool(
       rawPath: p,
       mode: "read",
       authorizedLocalPaths: ctx.authorizedLocalPaths,
+      readOnlyMountDirs: ctx.readOnlyMountDirs,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
     });
     if (extname(resolved.path).toLowerCase() !== ".pdf") {

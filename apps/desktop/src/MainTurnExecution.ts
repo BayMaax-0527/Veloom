@@ -606,7 +606,7 @@ async function executeReservedChatTurn(
           documentScopes,
           turnWrittenFiles,
           turnId,
-          anchorMessageId: savedUserMessageId,
+          anchorMessageId: savedUserMessageId ?? retry?.messages[retry.fromIndex]?.id ?? null,
           telemetry,
           webSearch: preparedWebSearch?.workspaceBinding,
           access,

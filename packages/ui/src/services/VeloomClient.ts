@@ -485,6 +485,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
           disclosureWarnings: [],
         }),
         retryWithModel: async () => ({ ok: true, mode: "new_branch" }),
+        rewindFiles: async () => ({ ok: true, restored: [], trashed: [], skipped: [] }),
         cancel: async () => ({ ok: true }),
         respondPermission: async () => ({ ok: true }),
         respondElicitation: async () => ({ ok: true }),

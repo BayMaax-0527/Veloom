@@ -54,6 +54,7 @@ export interface WordDocPreviewProps {
   displayName: string;
   filePath?: string;
   projectRoot?: string;
+  revision?: string;
   onReloadFromDisk?: () => Promise<boolean | void> | void;
   onDirtyChange?: (dirty: boolean) => void;
   onEditModeChange?: (editing: boolean) => void;
@@ -78,6 +79,7 @@ export function WordDocPreview({
   displayName,
   filePath,
   projectRoot,
+  revision,
   onReloadFromDisk,
   onDirtyChange,
   onEditModeChange,
@@ -107,6 +109,10 @@ export function WordDocPreview({
   const [saveError, setSaveError] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
   const savedTimerRef = useRef<number | null>(null);
+  const revisionRef = useRef<string | null>(revision ?? null);
+  useEffect(() => {
+    if (revision) revisionRef.current = revision;
+  }, [revision]);
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
   const onEditModeChangeRef = useRef(onEditModeChange);
@@ -142,6 +148,7 @@ export function WordDocPreview({
     setEditMode(false);
     setSaveError("");
     setSavedNotice(false);
+    revisionRef.current = revision ?? null;
     setDraftHistory(buildInitialWordDraft(blocks));
   }, [relativePath, filePath]);
 
@@ -352,7 +359,9 @@ export function WordDocPreview({
         filePath,
         projectRoot,
         ops,
+        ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
       });
+      if (res?.revision) revisionRef.current = res.revision;
       const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
       const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
       const detail = warnings.join("; ") || res?.error?.trim() || "";

@@ -626,9 +626,13 @@ async function shutDown(): Promise<void> {
       Promise.all([
         import("./SessionMcpPool.js").then((m) => m.disposeAllSessionMcpPools()),
         import("./LocalHtmlPreviewServer.js").then((m) => m.closeLocalHtmlPreviewServer()),
+        import("./WorkspaceCatalogDb.js").then((m) => m.closeAllWorkspaceCatalogDbs()),
       ]),
-      "关闭会话 MCP 连接池与本地预览服务"
+      "关闭会话 MCP 连接池、本地预览与工作区目录索引"
     );
+    const flushAgentState = rt.flushAgentRuntimeState
+      ? settle(rt.flushAgentRuntimeState(), "刷新子代理与协作看板持久化状态", 2000)
+      : Promise.resolve();
     const closeCuaBridge = settle(
       Promise.all([
         import("./ComputerUseApprovalBridge.js").then((m) => m.closeComputerUseApprovalBridge(rt)),
@@ -655,6 +659,7 @@ async function shutDown(): Promise<void> {
       disposeSidechats,
       disposeSubagents,
       disposePools,
+      flushAgentState,
       closeCuaBridge,
       disposeAuth,
       stopLocalCli,

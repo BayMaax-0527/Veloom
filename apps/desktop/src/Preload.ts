@@ -355,6 +355,7 @@ const api: VeloomApi = {
           : ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText),
     previewModelRetry: (request) => invokeContract("veloom:chat:previewModelRetry", request),
     retryWithModel: (request) => invokeContract("veloom:chat:retryWithModel", request),
+    rewindFiles: (request) => invokeContract("veloom:chat:rewindFiles", request),
     cancel: (sessionId: string) => ipcRenderer.invoke("veloom:chat:cancel", sessionId),
     respondPermission: (requestId: string, optionId: string | null) =>
       ipcRenderer.invoke("veloom:chat:respondPermission", requestId, optionId),

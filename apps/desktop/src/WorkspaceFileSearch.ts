@@ -9,6 +9,7 @@ import {
 } from "@veloom/shared/DocumentReader.js";
 import { formatNumberedFileSlice } from "@veloom/shared/OutputWindowing.js";
 import { readEditableText, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 
 interface GitignoreRule {
@@ -263,6 +264,7 @@ export async function executeReadProjectFileTool(
     projectRoot: string;
     authorizedLocalPaths?: ReadonlySet<string>;
     trustedExternalReadDirs?: string[];
+    readOnlyMountDirs?: readonly string[];
     protectedFilePatterns?: string[];
     dataDir?: string | null;
     documentScopes?: ReadonlyMap<string, DocumentScope>;
@@ -270,12 +272,13 @@ export async function executeReadProjectFileTool(
   }
 ): Promise<ApiToolExecResult> {
   let targetPath: string;
+  const mergedExternalDirs = [...(ctx.trustedExternalReadDirs ?? []), ...(ctx.readOnlyMountDirs ?? [])];
   try {
     targetPath = await resolveAuthorizedReadTarget({
       rawPath: String(args.path ?? ""),
       projectRoot: ctx.projectRoot,
       authorizedLocalPaths: ctx.authorizedLocalPaths,
-      trustedExternalReadDirs: ctx.trustedExternalReadDirs,
+      trustedExternalReadDirs: mergedExternalDirs.length > 0 ? mergedExternalDirs : undefined,
       protectedFilePatterns: ctx.protectedFilePatterns,
       dataDir: ctx.dataDir,
     });
@@ -285,11 +288,20 @@ export async function executeReadProjectFileTool(
       isError: true,
     };
   }
+  const placeholder = await detectCloudPlaceholder(targetPath);
+  if (placeholder.isPlaceholder) {
+    return {
+      outputText:
+        "目标文件为云盘未下载占位文件（iCloud/OneDrive），请先在系统访达/资源管理器中下载到本地后再读取。",
+      isError: true,
+    };
+  }
   const bound = ctx.documentScopes?.get(targetPath);
   if (bound?.allowedNodeIds) {
     return { outputText: "仅授权所选导图分支，请使用 veloom_read_document", isError: true };
   }
-  const rawContent = (await readEditableText(targetPath)).content;
+  const editable = await readEditableText(targetPath);
+  const rawContent = editable.content;
   if (bound) {
     const current = await documentIdentity(targetPath, ctx.signal);
     if ((bound.sourceId && current.sourceId !== bound.sourceId) || current.revision !== bound.revision) {
@@ -309,8 +321,11 @@ export async function executeReadProjectFileTool(
     offset: parseOptionalNum(args.offset),
     maxChars: parseOptionalNum(args.maxChars),
   });
+  const suffix =
+    args.lineNumbers === true || args.includeRevision === true ? `\n[revision: ${editable.revision}]` : "";
   return {
-    outputText: sliced.text,
+    outputText: `${sliced.text}${suffix}`,
+    revision: editable.revision,
     locations: [{ path: targetPath }],
   };
 }

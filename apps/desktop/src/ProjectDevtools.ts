@@ -19,6 +19,7 @@ import {
   safeRelativeInsideRoot,
 } from "@veloom/shared/WinFsHelpers.js";
 import { createGlobFilter, createSearchPattern, listSearchFiles, matchExcerpt } from "./DocumentSearch.js";
+import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
 import {
   groupRichHitsForProjectSearch,
   isBinaryOfficeOrRichFile,
@@ -392,6 +393,10 @@ async function searchWithNodeFallback(
       continue;
     const info = await stat(file.path).catch(() => null);
     if (!info || info.size > 2 * 1024 * 1024) continue;
+    const placeholder = await detectCloudPlaceholder(file.path, file.name).catch(() => ({
+      isPlaceholder: false,
+    }));
+    if (placeholder.isPlaceholder) continue;
     const bytes = await readFile(file.path).catch(() => null);
     if (!bytes || bytes.includes(0)) continue;
     const lines = bytes.toString("utf8").split(/\r?\n/);

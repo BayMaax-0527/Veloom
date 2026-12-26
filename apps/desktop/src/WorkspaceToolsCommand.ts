@@ -44,14 +44,25 @@ export interface WorkspaceOfficeGenContext {
   resolveProjectTarget: (rawPath: string, allowMissing?: boolean) => Promise<string>;
   permit: (permission: ToolPermission) => Promise<boolean>;
   denied: () => ApiToolExecResult;
+  onBeforeWrite?: (path: string) => Promise<void>;
   onWrite: (path: string) => void;
 }
 
 export async function executeWorkspaceOfficeGenerate(
   ctx: WorkspaceOfficeGenContext
 ): Promise<ApiToolExecResult> {
-  const { name, args, projectRoot, permissionPolicy, signal, resolveProjectTarget, permit, denied, onWrite } =
-    ctx;
+  const {
+    name,
+    args,
+    projectRoot,
+    permissionPolicy,
+    signal,
+    resolveProjectTarget,
+    permit,
+    denied,
+    onBeforeWrite,
+    onWrite,
+  } = ctx;
   const format = name === "veloom_generate_docx" ? "docx" : name === "veloom_generate_xlsx" ? "xlsx" : "pptx";
   const rawRelPath = String(args.path ?? "").trim();
   const fallbackTitle = typeof args.title === "string" ? args.title : undefined;
@@ -109,6 +120,7 @@ export async function executeWorkspaceOfficeGenerate(
     return denied();
   }
   signal?.throwIfAborted();
+  await onBeforeWrite?.(resolvedOfficeTarget);
   const saved = await writeOfficeDeliverableToProject({
     projectRoot,
     format,
@@ -159,6 +171,7 @@ export interface WorkspaceRunCommandContext {
   cliPlugins?: PluginManifest[];
   permissionPolicy?: PermissionPolicy;
   runtimeEnv?: RuntimeEnvConfig;
+  readOnlyMountDirs?: readonly string[];
   jobs?: WorkspaceJobBinding;
   signal?: AbortSignal;
   connectorSignal?: AbortSignal;
@@ -282,6 +295,7 @@ export async function executeWorkspaceRunCommand(
       cwd: runCwd,
       projectRoot,
       dataDir,
+      extraReadDirs: ctx.readOnlyMountDirs ? [...ctx.readOnlyMountDirs] : undefined,
       env,
       allowNetwork: true,
       extraAllowedEnvKeys: new Set(Object.keys(safeCustomVars)),

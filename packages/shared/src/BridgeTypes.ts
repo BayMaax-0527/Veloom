@@ -347,6 +347,13 @@ export interface VeloomApi {
     retryWithModel: (
       request: import("./ModelRetryTypes.js").ModelRetryExecuteRequest
     ) => Promise<import("./ModelRetryTypes.js").ModelRetryExecuteResult>;
+    rewindFiles?: (request: { sessionId: string; messageId: string }) => Promise<{
+      ok: boolean;
+      error?: string;
+      restored: string[];
+      trashed: string[];
+      skipped: Array<{ filePath: string; reason: string }>;
+    }>;
     cancel: (sessionId: string) => Promise<{ ok: boolean }>;
     respondPermission: (requestId: string, optionId: string | null) => Promise<{ ok: boolean }>;
     respondElicitation: (

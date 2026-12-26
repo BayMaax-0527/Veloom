@@ -24,6 +24,7 @@ import {
   type PermissionRequestPayload,
   type ProjectRecord,
   type ProviderId,
+  type SearchLocation,
   type SessionBranchLink,
   type SessionRecord,
   type TimelineBlock,
@@ -83,7 +84,7 @@ export interface AppChatTimelineProps {
   onScroll: () => void;
   onScrollToBottom: () => void;
   onPreviewMessageImage: (img: { src: string; alt: string }) => void;
-  onOpenLocalFile: (filePath: string, line?: number) => void;
+  onOpenLocalFile: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl: (url: string) => void;
   onOpenInSpace: (filePath: string) => void;
   onPreviewArtifact: PreviewArtifact;

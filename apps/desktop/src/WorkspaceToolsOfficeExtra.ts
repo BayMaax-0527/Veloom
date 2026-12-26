@@ -1,4 +1,4 @@
-import { officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
+import { emptyAppendResult, officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
 import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
 import { mkdir } from "node:fs/promises";
 import { dirname, relative } from "node:path";
@@ -7,6 +7,7 @@ import { generateMindMapJson, type MindMapGenerationInput } from "@veloom/shared
 import { editPptxInPlace, type PptxEditOp } from "@veloom/shared/OfficeInPlaceEditor.js";
 import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
+import { editDocxInPlace, editXlsxInPlace, type DocxEditOp, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import type { ExtraWorkspaceToolContext } from "./WorkspaceToolsExtra.js";
 
@@ -125,6 +126,61 @@ export async function executeOfficeExtraWorkspaceTool(
   args: Record<string, unknown>,
   ctx: ExtraWorkspaceToolContext
 ): Promise<ApiToolExecResult | null> {
+  if (name === "veloom_edit_xlsx" || name === "veloom_edit_docx") {
+    const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+    const ops = Array.isArray(args.ops) ? args.ops : [];
+    if (!rawPath || ops.length === 0) {
+      return { outputText: "请提供有效的文件路径 path 与非空的 ops 操作列表", isError: true };
+    }
+    const rawProt = isProtectedSensitiveFile(rawPath, ctx.permissionPolicy?.protectedFilePatterns);
+    if (rawProt.protected) {
+      return { outputText: `拒绝修改受保护敏感文件（命中规则「${rawProt.matchedRule}」）`, isError: true };
+    }
+    const targetPath = await resolveProjectPath(ctx.projectRoot, rawPath);
+    const resolvedProt = isProtectedSensitiveFile(targetPath, ctx.permissionPolicy?.protectedFilePatterns);
+    if (resolvedProt.protected) {
+      return {
+        outputText: `拒绝修改受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`,
+        isError: true,
+      };
+    }
+    const label = relative(ctx.projectRoot, targetPath);
+    const grant = ctx.documentScopes?.get(targetPath);
+    const recheck = await guardDocumentEdit(ctx.projectRoot, rawPath, targetPath, grant, ctx.signal);
+    const empty = name === "veloom_edit_xlsx" && emptyAppendResult(ops);
+    if (empty) return { isError: true, outputText: JSON.stringify({ ...empty, relativePath: label }) };
+    const formatLabel = name === "veloom_edit_xlsx" ? "Excel (.xlsx)" : "Word (.docx)";
+    if (
+      !(await ctx.permit({
+        kind: "edit",
+        title: `原地修改 ${formatLabel}：${label}`,
+        summary: [label, await officeEditPreview(targetPath, ops)].filter(Boolean).join("\n"),
+        file: { path: targetPath, create: false },
+        permKey: `office_edit::${label}`,
+        onceOnly: true,
+      }))
+    ) {
+      return ctx.denied();
+    }
+    ctx.signal?.throwIfAborted();
+    await ctx.onBeforeWrite?.(targetPath);
+    const res =
+      name === "veloom_edit_xlsx"
+        ? await editXlsxInPlace(targetPath, ops as XlsxEditOp[], recheck)
+        : await editDocxInPlace(targetPath, ops as DocxEditOp[], recheck);
+    if (!res.written)
+      return {
+        isError: true,
+        outputText: JSON.stringify({ ...res, ok: false, relativePath: label, changed: false }),
+      };
+    if (grant && ctx.documentScopes?.get(targetPath) === grant) Object.assign(grant, res.written);
+    ctx.onWrite(targetPath);
+    return {
+      outputText: JSON.stringify({ ...res, relativePath: label }, null, 2),
+      locations: [{ path: targetPath }],
+    };
+  }
+
   if (name === "veloom_edit_pptx") {
     const rawPath = typeof args.path === "string" ? args.path.trim() : "";
     const ops = Array.isArray(args.ops) ? args.ops : [];
@@ -159,6 +215,7 @@ export async function executeOfficeExtraWorkspaceTool(
       return ctx.denied();
     }
     ctx.signal?.throwIfAborted();
+    await ctx.onBeforeWrite?.(targetPath);
     const res = await editPptxInPlace(targetPath, ops as PptxEditOp[], recheck);
     if (!res.written)
       return {
@@ -219,6 +276,7 @@ export async function executeOfficeExtraWorkspaceTool(
     const buf = Buffer.from(generated.json, "utf8");
     const safeTarget = await resolveProjectPath(ctx.projectRoot, targetPath, true);
     await mkdir(dirname(safeTarget), { recursive: true });
+    await ctx.onBeforeWrite?.(safeTarget);
     const savedPath = await createUniqueProjectFile(ctx.projectRoot, safeTarget, buf);
     const savedRel = relative(ctx.projectRoot, savedPath);
     ctx.onWrite(savedPath);

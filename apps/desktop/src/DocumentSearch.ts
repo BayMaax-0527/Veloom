@@ -1,5 +1,5 @@
 import { readdir } from "node:fs/promises";
-import { extname, join, matchesGlob, relative, sep } from "node:path";
+import { basename, extname, join, matchesGlob, relative, resolve, sep } from "node:path";
 import type { ProjectContentSearchOptions } from "@veloom/shared/Types.js";
 import { detectCloudPlaceholder, isCloudPlaceholderName } from "./CloudPlaceholderGuard.js";
 import { loadGitignoreMatcher } from "./WorkspaceFileSearch.js";
@@ -25,32 +25,54 @@ const MAX_SEARCH_DEPTH = 16;
 const MAX_SEARCH_FILES = 8_000;
 const MAX_REGEX_LENGTH = 512;
 
-export async function listSearchFiles(root: string): Promise<SearchFile[]> {
+export async function listSearchFiles(
+  root: string,
+  options?: { includePlaceholders?: boolean; readOnlyMountDirs?: readonly string[] }
+): Promise<SearchFile[]> {
   const files: SearchFile[] = [];
-  const matcher = await loadGitignoreMatcher(root);
-  const directories: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
-  while (directories.length && files.length < MAX_SEARCH_FILES) {
-    const { dir, depth } = directories.pop()!;
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (files.length >= MAX_SEARCH_FILES) break;
-      if (entry.name.startsWith(".") || SKIP_SEARCH_DIRS.has(entry.name)) continue;
-      if (isCloudPlaceholderName(entry.name)) continue;
-      const path = join(dir, entry.name);
-      const relPosix = relative(root, path).split(sep).join("/");
-      if (matcher.isIgnored(relPosix, entry.isDirectory())) continue;
-      if (entry.isDirectory()) {
-        if (depth < MAX_SEARCH_DEPTH) directories.push({ dir: path, depth: depth + 1 });
-      } else if (entry.isFile()) {
-        const placeholder = await detectCloudPlaceholder(path, entry.name);
-        if (placeholder.isPlaceholder) continue;
-        files.push({
-          path,
-          relativePath: relPosix,
-          name: entry.name,
-          ext: extname(entry.name).toLowerCase(),
-        });
+  const includePlaceholders = options?.includePlaceholders === true;
+  const walkRoot = async (scanRoot: string, relPrefix: string) => {
+    const matcher = await loadGitignoreMatcher(scanRoot);
+    const directories: Array<{ dir: string; depth: number }> = [{ dir: scanRoot, depth: 0 }];
+    while (directories.length && files.length < MAX_SEARCH_FILES) {
+      const { dir, depth } = directories.pop()!;
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (files.length >= MAX_SEARCH_FILES) break;
+        const isCloudStub = isCloudPlaceholderName(entry.name);
+        if (entry.name.startsWith(".") && !(includePlaceholders && isCloudStub)) continue;
+        if (SKIP_SEARCH_DIRS.has(entry.name)) continue;
+        if (isCloudStub && !includePlaceholders) continue;
+        const path = join(dir, entry.name);
+        const rawRel = relative(scanRoot, path).split(sep).join("/");
+        const relPosix = relPrefix ? `${relPrefix}/${rawRel}` : rawRel;
+        if (!isCloudStub && matcher.isIgnored(rawRel, entry.isDirectory())) continue;
+        if (entry.isDirectory()) {
+          if (depth < MAX_SEARCH_DEPTH) directories.push({ dir: path, depth: depth + 1 });
+        } else if (entry.isFile()) {
+          if (!includePlaceholders) {
+            const placeholder = await detectCloudPlaceholder(path, entry.name);
+            if (placeholder.isPlaceholder) continue;
+          }
+          files.push({
+            path,
+            relativePath: relPosix,
+            name: entry.name,
+            ext: extname(entry.name).toLowerCase(),
+          });
+        }
       }
+    }
+  };
+  await walkRoot(root, "");
+  if (options?.readOnlyMountDirs?.length) {
+    const seenRoots = new Set<string>([resolve(root)]);
+    for (const mountDir of options.readOnlyMountDirs.slice(0, 16)) {
+      const resolvedMount = resolve(mountDir);
+      if (seenRoots.has(resolvedMount)) continue;
+      seenRoots.add(resolvedMount);
+      const label = `@mount/${basename(resolvedMount) || "ext"}`;
+      await walkRoot(resolvedMount, label);
     }
   }
   return files;

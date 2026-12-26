@@ -27,9 +27,11 @@ import type {
   UsageStatsSummary,
 } from "@veloom/shared/Types.js";
 import {
+  deleteSessionAuxiliaryRows,
   deleteSessionFts,
   indexMessageFts,
   normalizeProjectPathForCompare,
+  pruneOldScheduledTaskRuns,
   runTransaction,
   verifyDatabaseIntegrity,
   type FtsState,
@@ -553,6 +555,7 @@ export class VeloomDatabase {
   deleteSession(sessionId: string): void {
     runTransaction(this.db, () => {
       deleteSessionFts(this.db, this.fts, sessionId);
+      deleteSessionAuxiliaryRows(this.db, sessionId);
       this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
     });
   }
@@ -926,16 +929,7 @@ export class VeloomDatabase {
   }
 
   pruneOldScheduledRuns(olderThanDays = 30): number {
-    const cutoff = new Date(Date.now() - Math.max(1, olderThanDays) * 24 * 60 * 60 * 1000).toISOString();
-    const res = this.db
-      .prepare("DELETE FROM scheduled_task_runs WHERE status != 'running' AND started_at < ?")
-      .run(cutoff);
-    try {
-      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    } catch {
-      // ignore if DB is busy
-    }
-    return Number(res.changes ?? 0);
+    return pruneOldScheduledTaskRuns(this.db, olderThanDays);
   }
 
   getRawDatabase(): DatabaseSync {

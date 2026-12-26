@@ -419,6 +419,7 @@ export function OfficeDocPreview({
         displayName={displayName}
         filePath={filePath}
         projectRoot={projectRoot}
+        revision={data.revision}
         onReloadFromDisk={onReloadFromDisk}
         onDirtyChange={handleChildDirtyChange}
         onEditModeChange={handleWordEditModeChange}
@@ -449,6 +450,7 @@ export function OfficeDocPreview({
         displayName={displayName}
         filePath={filePath}
         projectRoot={projectRoot}
+        revision={data.revision}
         slides={slides}
         aspectRatio={data.aspectRatio && data.aspectRatio > 0 ? data.aspectRatio : 16 / 9}
         initialSlideIndex={slideIdx}

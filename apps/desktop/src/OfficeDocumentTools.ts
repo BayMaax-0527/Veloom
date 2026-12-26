@@ -58,6 +58,7 @@ export interface OfficeDocumentToolDeps {
 export interface OfficeDocumentToolContext {
   projectRoot: string;
   authorizedLocalPaths?: ReadonlySet<string>;
+  readOnlyMountDirs?: readonly string[];
   permissionPolicy?: PermissionPolicy;
   signal?: AbortSignal;
   permit: (permission: ToolPermission) => Promise<boolean>;
@@ -306,6 +307,7 @@ export async function executeOfficeDocumentTool(
         rawPath,
         mode: "read",
         authorizedLocalPaths: ctx.authorizedLocalPaths,
+        readOnlyMountDirs: ctx.readOnlyMountDirs,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
       });
     } catch (err) {
@@ -519,6 +521,7 @@ export async function executeOfficeDocumentTool(
         rawPath,
         mode: "read",
         authorizedLocalPaths: ctx.authorizedLocalPaths,
+        readOnlyMountDirs: ctx.readOnlyMountDirs,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
       });
       const rawOut =
@@ -598,6 +601,7 @@ export async function executeOfficeDocumentTool(
         rawPath,
         mode: "read",
         authorizedLocalPaths: ctx.authorizedLocalPaths,
+        readOnlyMountDirs: ctx.readOnlyMountDirs,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
       });
       await verifyOfficeWriteTarget({

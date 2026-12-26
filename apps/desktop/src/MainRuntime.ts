@@ -214,6 +214,7 @@ export interface MainRuntime {
   openInteractive?: () => Promise<void>;
   openBrief?: () => void;
   onComputerUseTurnEnded?: (sessionId: string) => void;
+  flushAgentRuntimeState?: () => Promise<void>;
   isQuitting: boolean;
   shutdown: Promise<void> | null;
   shutdownComplete: boolean;

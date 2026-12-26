@@ -192,6 +192,8 @@ function describeLocation(
       return ["PPT", `第 ${location.slide} 页`, location.slide];
     case "mindmap":
       return ["思维导图", `节点 ${location.nodeId}`, blockNumber];
+    case "audio":
+      return ["音视频", `${Math.floor(location.seconds)}s`, Math.floor(location.seconds)];
     case "line":
       return [
         isChartFileName(file.name)

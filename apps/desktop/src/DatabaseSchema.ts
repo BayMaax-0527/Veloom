@@ -474,3 +474,22 @@ export function deleteSessionFts(db: DatabaseSync, fts: FtsState, sessionId: str
     veloomLogger.warn("db-fts", "FTS 按会话清理失败", { sessionId, error });
   }
 }
+
+export function deleteSessionAuxiliaryRows(db: DatabaseSync, sessionId: string): void {
+  for (const tbl of ["turn_checkpoints", "turn_effect_receipts", "artifact_lineage"]) {
+    db.prepare(`DELETE FROM ${tbl} WHERE session_id = ?`).run(sessionId);
+  }
+}
+
+export function pruneOldScheduledTaskRuns(db: DatabaseSync, olderThanDays = 30): number {
+  const cutoff = new Date(Date.now() - Math.max(1, olderThanDays) * 24 * 60 * 60 * 1000).toISOString();
+  const res = db
+    .prepare("DELETE FROM scheduled_task_runs WHERE status != 'running' AND started_at < ?")
+    .run(cutoff);
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  } catch {
+    // ignore if DB is busy
+  }
+  return Number(res.changes ?? 0);
+}

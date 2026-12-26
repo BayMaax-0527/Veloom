@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
+import { computeFileRevisionSha256 } from "./FileSnapshotStore.js";
 import ExcelJS from "exceljs";
 import type JSZip from "jszip";
 import { sniffDelimitedEncoding } from "@veloom/shared/DocumentSpreadsheet.js";
@@ -270,5 +271,6 @@ export async function readSpreadsheetPreview(
       }
     }
   }
-  return { sheets, truncated };
+  const revision = await computeFileRevisionSha256(filePath).catch(() => null);
+  return { sheets, truncated, ...(revision ? { revision } : {}) };
 }

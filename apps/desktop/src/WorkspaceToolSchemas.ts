@@ -37,6 +37,10 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
           type: "boolean",
           description: "When true, prefix each returned line with its 1-based line number.",
         },
+        includeRevision: {
+          type: "boolean",
+          description: "When true, append the current file SHA-256 revision tag for conflict-checked edits.",
+        },
         offset: {
           type: "number",
           description: "Optional 0-based character offset for reading subsequent sections of long files",
@@ -59,11 +63,36 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
       properties: {
         path: { type: "string", description: "Relative or absolute path inside the project" },
         content: { type: "string", description: "Full UTF-8 file content to write" },
+        expectedRevision: {
+          type: "string",
+          description:
+            "Optional expected SHA-256 revision from a prior read to prevent clobbering concurrent edits",
+        },
       },
       required: ["path", "content"],
     },
   },
-  ...EXTRA_WORKSPACE_TOOLS,
+  ...EXTRA_WORKSPACE_TOOLS.map((tool) =>
+    tool.name === "edit_project_file" &&
+    tool.inputSchema &&
+    typeof tool.inputSchema === "object" &&
+    "properties" in tool.inputSchema
+      ? {
+          ...tool,
+          inputSchema: {
+            ...tool.inputSchema,
+            properties: {
+              ...(tool.inputSchema.properties as Record<string, unknown>),
+              expectedRevision: {
+                type: "string",
+                description:
+                  "Optional expected SHA-256 revision from a prior read to prevent clobbering concurrent edits",
+              },
+            },
+          },
+        }
+      : tool
+  ),
   {
     name: "veloom_generate_docx",
     kind: "edit",

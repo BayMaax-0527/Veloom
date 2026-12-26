@@ -145,6 +145,16 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       prior,
       requireFullHistory: !!handoff.notice,
       verifyAcp,
+      onMaterialProgress: (info) => {
+        if (info && info.requested.length > 0) {
+          sendEvent(rt, {
+            type: "turn_stage",
+            sessionId,
+            stage: "connecting",
+            label: `正在同步材料 (${info.delivered.length}/${info.requested.length})`,
+          });
+        }
+      },
       concurrentPrompts,
       onPromptStarted: () => {
         if (!retry) {

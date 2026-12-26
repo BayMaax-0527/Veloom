@@ -348,13 +348,30 @@ function parseFileHref(
         return { location: { kind: "pdf", page: parsed.page, quote: parsed.quote } };
       }
       if (parsed.kind === "spreadsheet") {
-        return { location: { kind: "spreadsheet", sheet: parsed.sheet, row: 1, column: 1 } };
+        let row = 1;
+        let column = 1;
+        if (parsed.cellRange) {
+          const cellMatch = /^([A-Z]+)(\d+)/i.exec(parsed.cellRange.split(":")[0] ?? "");
+          if (cellMatch) {
+            let colNum = 0;
+            for (const ch of cellMatch[1]!.toUpperCase()) {
+              colNum = colNum * 26 + (ch.charCodeAt(0) - 64);
+            }
+            const rowNum = Number.parseInt(cellMatch[2]!, 10);
+            if (colNum >= 1) column = colNum;
+            if (Number.isFinite(rowNum) && rowNum >= 1) row = rowNum;
+          }
+        }
+        return { location: { kind: "spreadsheet", sheet: parsed.sheet, row, column } };
       }
       if (parsed.kind === "word") {
         return { location: { kind: "word", block: parsed.blockIndex } };
       }
       if (parsed.kind === "ppt") {
         return { location: { kind: "ppt", slide: parsed.slideNumber } };
+      }
+      if (parsed.kind === "audio") {
+        return { location: { kind: "audio", seconds: parsed.seconds } };
       }
       if (parsed.kind === "line") {
         return { line: parsed.startLine };

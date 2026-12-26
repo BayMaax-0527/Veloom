@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
 import { computeFileRevisionSha256 } from "./FileSnapshotStore.js";
 
 export interface LineageSourceInput {
@@ -122,8 +124,18 @@ export async function checkArtifactStaleness(
 ): Promise<ArtifactStalenessReport> {
   const resolvedOut = resolve(outputPath);
   const rows = listArtifactLineage(db, { outputPath: resolvedOut, limit: 100 });
+  if (rows.length === 0) {
+    return { outputPath: resolvedOut, stale: false, sources: [] };
+  }
+  // Scope staleness check strictly to the latest generation turn / timestamp so
+  // superseded sources from earlier regenerations are not falsely flagged.
+  const latestTurnId = rows[0]!.turnId;
+  const latestCreatedAt = rows[0]!.createdAt;
+  const scopedRows = latestTurnId
+    ? rows.filter((r) => r.turnId === latestTurnId)
+    : rows.filter((r) => r.createdAt === latestCreatedAt);
   const latestBySource = new Map<string, ArtifactLineageRecord>();
-  for (const row of rows) {
+  for (const row of scopedRows) {
     if (!latestBySource.has(row.sourcePath)) {
       latestBySource.set(row.sourcePath, row);
     }
@@ -131,6 +143,29 @@ export async function checkArtifactStaleness(
   const sources: ArtifactStalenessEntry[] = [];
   let stale = false;
   for (const [sourcePath, row] of latestBySource) {
+    const info = await stat(sourcePath).catch(() => null);
+    if (!info?.isFile()) {
+      stale = true;
+      sources.push({
+        sourcePath,
+        sourceRange: row.sourceRange,
+        status: "missing",
+        recordedRevision: row.sourceRevision,
+        currentRevision: null,
+      });
+      continue;
+    }
+    const placeholder = await detectCloudPlaceholder(sourcePath).catch(() => ({ isPlaceholder: false }));
+    if (placeholder.isPlaceholder) {
+      sources.push({
+        sourcePath,
+        sourceRange: row.sourceRange,
+        status: "unchanged",
+        recordedRevision: row.sourceRevision,
+        currentRevision: null,
+      });
+      continue;
+    }
     const currentRevision = await computeFileRevisionSha256(sourcePath);
     if (!currentRevision) {
       stale = true;

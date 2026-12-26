@@ -56,6 +56,7 @@ export interface ApiToolExecResult {
   images?: ApiMaterialImage[];
   outputText: string;
   isError?: boolean;
+  revision?: string;
   locations?: ToolCallLocationItem[];
   diffs?: ToolCallDiffPreview[];
 }

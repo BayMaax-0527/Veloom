@@ -676,5 +676,16 @@ export function createDirectTurnCallbacks(params: {
       meter.add(usage);
       params.onUsageCommitted(usage.searchCount ?? 0);
     },
+    onMaterialProgress: (info) => {
+      if (info && info.requested.length > 0) {
+        sendEvent(rt, {
+          type: "turn_stage",
+          sessionId,
+          stage: "connecting",
+          label: `正在同步材料 (${info.delivered.length}/${info.requested.length})`,
+        });
+      }
+      baseCallbacks.onMaterialProgress?.(info);
+    },
   };
 }

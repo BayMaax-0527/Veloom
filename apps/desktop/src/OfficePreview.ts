@@ -20,6 +20,7 @@ import {
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { OfficePreviewData, PptSlidePreview, WordBlockPreview } from "@veloom/shared/Types.js";
 import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
+import { computeFileRevisionSha256 } from "./FileSnapshotStore.js";
 import { HARDENED_PDFJS_OPTIONS, sofficeSemaphore } from "./LocalMediaLimiter.js";
 import { parseStyledPptxSlides } from "./PptxPreviewParser.js";
 
@@ -777,6 +778,7 @@ export async function readWordBlocks(
   filePath: string
 ): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
   const ext = extname(filePath).toLowerCase();
+  const revision = await computeFileRevisionSha256(filePath).catch(() => null);
   const warnings: string[] = [];
 
   if (ext === ".doc") {
@@ -828,6 +830,7 @@ export async function readPptxSlides(filePath: string): Promise<{
 
 export async function readOfficePreviewData(filePath: string, cacheDir: string): Promise<OfficePreviewData> {
   const ext = extname(filePath).toLowerCase();
+  const revision = await computeFileRevisionSha256(filePath).catch(() => null);
 
   if (ext === ".pdf") {
     const info = await stat(filePath);
@@ -868,6 +871,7 @@ export async function readOfficePreviewData(filePath: string, cacheDir: string):
       libreOfficeUsed: Boolean(pdfBase64),
       pdfCjkDegraded: pdfCjkDegraded || undefined,
       warnings,
+      ...(revision ? { revision } : {}),
     };
   }
 
@@ -904,6 +908,7 @@ export async function readOfficePreviewData(filePath: string, cacheDir: string):
       libreOfficeUsed: Boolean(pdfBase64),
       pdfCjkDegraded: pdfCjkDegraded || undefined,
       warnings,
+      ...(revision ? { revision } : {}),
     };
   }
 

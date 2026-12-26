@@ -25,6 +25,7 @@ import type {
 import type { LoomToolCall } from "@veloom/shared/LoomTools";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
 import type { TurnTelemetryTracker } from "./DirectUsageCounter.js";
@@ -55,9 +56,16 @@ import {
   buildWorkflowToolsPrompt,
 } from "./AgentWorkflowTools.js";
 import { buildBackgroundJobsPrompt } from "./JobTools.js";
-import { recordArtifactLineage } from "./ArtifactLineageService.js";
+import {
+  checkArtifactStaleness,
+  listArtifactLineage,
+  recordArtifactLineage,
+  type LineageSourceInput,
+} from "./ArtifactLineageService.js";
+import { normalizeMountTable } from "./ProjectMountTable.js";
 import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
 import { applyTaintGateToPermission, isUntrustedExternalTool, TurnTaintGuard } from "./TurnTaintGuard.js";
+import { scheduleBackgroundCatalogRefresh } from "./WorkspaceCatalogDb.js";
 import { loadWorkspaceInstructions } from "./WorkspaceInstructionsLoader.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
@@ -242,6 +250,23 @@ export async function openDirectWorkspace({
   const taintGuard = new TurnTaintGuard();
   const toolExecContext = new AsyncLocalStorage<{ toolName: string; isOutsideProject: boolean }>();
   const resolvedProjectRoot = resolve(project.path);
+  const readOnlyMountDirs =
+    normalizeMountTable(rt.cachedPreferences.projectReadOnlyMounts, permissionPolicy.protectedFilePatterns)[
+      project.id
+    ] ?? [];
+  if (!isLoomiTurn && rt.dataDir) {
+    scheduleBackgroundCatalogRefresh(rt.dataDir, project.path, readOnlyMountDirs);
+  }
+  const turnReadSources = new Map<string, { revision: string | null; range?: string }>();
+  const computeSyncRevision = (targetPath: string): string | null => {
+    try {
+      const info = statSync(targetPath);
+      if (!info.isFile() || info.size > 20 * 1024 * 1024) return null;
+      return createHash("sha256").update(readFileSync(targetPath)).digest("hex");
+    } catch {
+      return null;
+    }
+  };
   const checkpointRecorder =
     !isLoomiTurn && rt.dataDir && typeof rt.db?.getRawDatabase === "function"
       ? createTurnCheckpointRecorder({
@@ -263,6 +288,7 @@ export async function openDirectWorkspace({
     loom,
     documentScopes,
     authorizedLocalPaths: sessionAuthorizedPaths,
+    readOnlyMountDirs,
     dataDir: rt.dataDir,
     canvasFile: isLoomiTurn ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path),
     draftsDir: isLoomiTurn ? "" : rt.draftsDir,
@@ -380,20 +406,34 @@ export async function openDirectWorkspace({
       markAppWritten(rt, writtenPath);
       rt.loomCore?.workspaceSaved?.(writtenPath);
       turnWrittenFiles.push(relative(project.path, writtenPath));
-      if (!isLoomiTurn && typeof rt.db?.getRawDatabase === "function" && documentScopes.size > 0) {
+      if (!isLoomiTurn && typeof rt.db?.getRawDatabase === "function") {
         try {
-          recordArtifactLineage(rt.db.getRawDatabase(), {
-            sessionId,
-            turnId: turnId ?? null,
-            outputPath: writtenPath,
-            sources: Array.from(documentScopes.entries()).map(([srcPath, scope]) => ({
+          const sources: LineageSourceInput[] = [];
+          for (const [srcPath, scope] of documentScopes.entries()) {
+            sources.push({
               path: srcPath,
               revision:
                 typeof (scope as { revision?: unknown })?.revision === "string"
                   ? String((scope as { revision?: unknown }).revision)
                   : null,
-            })),
-          });
+            });
+          }
+          for (const [srcPath, meta] of turnReadSources.entries()) {
+            sources.push({
+              path: srcPath,
+              revision: meta.revision,
+              ...(meta.range ? { range: meta.range } : {}),
+            });
+          }
+          if (sources.length > 0) {
+            recordArtifactLineage(rt.db.getRawDatabase(), {
+              sessionId,
+              turnId: turnId ?? null,
+              outputPath: writtenPath,
+              outputRevision: computeSyncRevision(writtenPath),
+              sources,
+            });
+          }
         } catch {
           // non-fatal lineage tracking
         }
@@ -401,6 +441,12 @@ export async function openDirectWorkspace({
     },
     signal,
   });
+  const isSideEffectTool = (name: string): boolean =>
+    name.startsWith("mcp__") ||
+    name === "veloom_run_command" ||
+    name === "veloom_run_python" ||
+    name === "veloom_session_send_message" ||
+    name === "veloom_browser_act";
   const wrapExecuteWithTaint = (inner: typeof rawToolset.executeTool): typeof rawToolset.executeTool => {
     return async (toolName, toolArgs, toolSignal) => {
       const rawPathArg =
@@ -415,12 +461,82 @@ export async function openDirectWorkspace({
         rawPathArg.trim() &&
           !isContainedPathForPlatform(resolve(resolvedProjectRoot, rawPathArg), resolvedProjectRoot)
       );
-      return await toolExecContext.run({ toolName, isOutsideProject }, async () => {
-        const res = await inner(toolName, toolArgs, toolSignal);
-        if (!res.isError && isUntrustedExternalTool(toolName)) {
-          taintGuard.markTainted(toolName);
+      const recordReceipt = Boolean(checkpointRecorder && isSideEffectTool(toolName));
+      const effectKey = recordReceipt
+        ? `${toolName}:${createHash("sha256")
+            .update(JSON.stringify(toolArgs ?? {}))
+            .digest("hex")
+            .slice(0, 16)}`
+        : null;
+      if (recordReceipt && checkpointRecorder) {
+        try {
+          checkpointRecorder.recordEffectReceipt({ toolName, effectKey, status: "started" });
+        } catch {
+          // non-fatal receipt logging
         }
-        return res;
+      }
+      return await toolExecContext.run({ toolName, isOutsideProject }, async () => {
+        try {
+          const res = await inner(toolName, toolArgs, toolSignal);
+          if (recordReceipt && checkpointRecorder) {
+            try {
+              checkpointRecorder.recordEffectReceipt({
+                toolName,
+                effectKey,
+                status: res.isError ? "failed" : "succeeded",
+                summary: res.outputText?.slice(0, 400) ?? null,
+              });
+            } catch {
+              // non-fatal
+            }
+          }
+          if (!res.isError) {
+            if (isUntrustedExternalTool(toolName)) {
+              taintGuard.markTainted(toolName);
+            }
+            if (
+              rawPathArg.trim() &&
+              (toolName === "read_project_file" ||
+                toolName === "veloom_read_document" ||
+                toolName === "veloom_read_pdf")
+            ) {
+              const absRead = resolve(resolvedProjectRoot, rawPathArg.trim());
+              const rangeParts: string[] = [];
+              if (typeof toolArgs.startLine === "number") {
+                rangeParts.push(
+                  typeof toolArgs.endLine === "number"
+                    ? `L${toolArgs.startLine}-L${toolArgs.endLine}`
+                    : `L${toolArgs.startLine}`
+                );
+              }
+              if (typeof toolArgs.pages === "string" && toolArgs.pages.trim()) {
+                rangeParts.push(`p${toolArgs.pages.trim()}`);
+              }
+              if (typeof toolArgs.sheet === "string" && toolArgs.sheet.trim()) {
+                rangeParts.push(`sheet=${toolArgs.sheet.trim()}`);
+              }
+              turnReadSources.set(absRead, {
+                revision: res.revision ?? computeSyncRevision(absRead),
+                ...(rangeParts.length > 0 ? { range: rangeParts.join(",") } : {}),
+              });
+            }
+          }
+          return res;
+        } catch (err) {
+          if (recordReceipt && checkpointRecorder) {
+            try {
+              checkpointRecorder.recordEffectReceipt({
+                toolName,
+                effectKey,
+                status: "failed",
+                summary: err instanceof Error ? err.message.slice(0, 400) : String(err).slice(0, 400),
+              });
+            } catch {
+              // non-fatal
+            }
+          }
+          throw err;
+        }
       });
     };
   };
@@ -451,7 +567,7 @@ export async function openDirectWorkspace({
   // dynamic per-turn state (Plan Mode, local-only guidance, deferred catalogs) is appended at the tail.
   systemParts.push(
     `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
-    `请尽量直接给出结构清晰的 Markdown 回复；需要读取 PDF（含页码范围、目录书签、AcroForm 表单字段与扫描件 OCR 回退）或对 PDF 进行合并、拆分、抽页、重排旋转删页、加水印页眉页脚、填表与标准审阅批注时优先调用 veloom_read_pdf / veloom_edit_pdf（审阅引用可用 [描述](file.pdf#p页码&quote=原文) 定位高亮）；读取 Word/Excel/PPT 或分页续读长文件时调用 veloom_read_document 或 read_project_file；需要检索、局部修改项目文件、读取公开网页或运行命令时可调用 search_project_files、edit_project_file、web_fetch、veloom_run_command 及外部 MCP 工具；修改用户正在查看的文档时优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.vmap) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；需要新建正式 Word/Excel/PPT 成品时调用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx，需要在保留原格式的前提下修改现有 Excel (.xlsx) 或 Word (.docx) 文件时优先调用 veloom_edit_xlsx / veloom_edit_docx。凡是新建文档、表格、演示、脑图、图表或成组文件夹且用户未明确指定存放目录时，默认统一保存至项目内的「${SPACE_INBOX_DIR_NAME}/」目录。`
+    `请尽量直接给出结构清晰的 Markdown 回复；需要读取 PDF（含页码范围、目录书签、AcroForm 表单字段与扫描件 OCR 回退）或对 PDF 进行合并、拆分、抽页、重排旋转删页、加水印页眉页脚、填表与标准审阅批注时优先调用 veloom_read_pdf / veloom_edit_pdf；引用本地文件来源时支持精准锚点链接：PDF 用 [描述](file.pdf#p页码&quote=原文)，Excel 用 [描述](file.xlsx#sheet=表名&cell=C10)，Word 用 [描述](file.docx#block=段号)，PPT 用 [描述](file.pptx#slide=页码)，音视频逐字稿用 [描述](file.md#t=02:05)，代码或文本用 [描述](file.ts#L行号)；读取 Word/Excel/PPT 或分页续读长文件时调用 veloom_read_document 或 read_project_file；需要检索、局部修改项目文件、读取公开网页或运行命令时可调用 search_project_files、edit_project_file、web_fetch、veloom_run_command 及外部 MCP 工具；修改用户正在查看的文档时优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.vmap) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；需要新建正式 Word/Excel/PPT 成品时调用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx，需要在保留原格式的前提下修改现有 Excel (.xlsx) 或 Word (.docx) 文件时优先调用 veloom_edit_xlsx / veloom_edit_docx。凡是新建文档、表格、演示、脑图、图表或成组文件夹且用户未明确指定存放目录时，默认统一保存至项目内的「${SPACE_INBOX_DIR_NAME}/」目录。`
   );
   systemParts.push(
     "按照本轮工具清单直接调用可用工具。权限由宿主在执行时核对，不要在聊天中重复询问授权。拒绝后停止相同操作，不通过其他工具绕过。"
@@ -518,6 +634,41 @@ export async function openDirectWorkspace({
   }
   if (toolset.builtinToolsPromptHint) {
     systemParts.push(toolset.builtinToolsPromptHint);
+  }
+  if (!isLoomiTurn && typeof rt.db?.getRawDatabase === "function") {
+    try {
+      const rawDb = rt.db.getRawDatabase();
+      const candidateOutputs = new Set<string>();
+      for (const p of sessionAuthorizedPaths) {
+        if (isContainedPathForPlatform(resolve(p), resolvedProjectRoot)) candidateOutputs.add(resolve(p));
+      }
+      for (const rec of listArtifactLineage(rawDb, { sessionId, limit: 15 })) {
+        if (isContainedPathForPlatform(rec.outputPath, resolvedProjectRoot)) {
+          candidateOutputs.add(rec.outputPath);
+        }
+        if (candidateOutputs.size >= 5) break;
+      }
+      const staleLines: string[] = [];
+      for (const outPath of [...candidateOutputs].slice(0, 5)) {
+        const report = await checkArtifactStaleness(rawDb, outPath).catch(() => null);
+        if (!report?.stale) continue;
+        const changed = report.sources
+          .filter((s) => s.status !== "unchanged")
+          .slice(0, 4)
+          .map((s) => `${relative(resolvedProjectRoot, s.sourcePath) || s.sourcePath} (${s.status})`)
+          .join(", ");
+        if (changed) {
+          staleLines.push(`- ${relative(resolvedProjectRoot, outPath) || outPath}: 来源已变更 [${changed}]`);
+        }
+      }
+      if (staleLines.length > 0) {
+        systemParts.push(
+          `<veloom_artifact_staleness>\n以下既有交付产物的上游来源材料已更新或缺失，如需续改请优先重新核对对应来源：\n${staleLines.join("\n")}\n</veloom_artifact_staleness>`
+        );
+      }
+    } catch {
+      // non-fatal staleness check
+    }
   }
 
   return {
