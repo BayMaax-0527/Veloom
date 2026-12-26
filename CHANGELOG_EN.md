@@ -6,6 +6,26 @@ This file documents major releases and core capability milestones of **Veloom** 
 
 ---
 
+## [Unreleased] - 2026-12-26
+
+> Milestone Theme: **4-Phase Infrastructure Overhaul, Live Mid-Turn Steering & PDF / PPT Workbench Upgrade**
+
+### 1. Deep Infrastructure Overhaul (Phases 1–4)
+- **Execution Core, Context & Light-Coding Loop**: Added streaming retry/circuit-breaker resilience, MCP tool-catalog caching with on-demand connection, smart context compaction & output windowing, a closed-loop light-coding toolset (edit / search / Git / diff), and unified task identity with crash recovery.
+- **File Checkpoints & 3-Platform OS Sandbox**: Introduced file-level snapshot/rewind checkpoints, native cross-platform sandboxing (macOS Seatbelt / Linux Bubblewrap / Windows Job Object + ConPTY) with clean process-tree teardown, SQLite WAL hot-backup hydration, and automated storage retention hygiene.
+- **Zero-Trust Security, Local FTS5 Catalog & Artifact Lineage**: Implemented prompt-injection taint tracking and outbound PII redaction shielding, a cloud-safe local FTS5 material catalog, and end-to-end version & source lineage from source materials to generated artifacts.
+- **Seamless Cross-Model Continuity, Desktop Platform & Windows Parity**: Added mid-conversation cross-provider handoff and automatic model failover routing, desktop auto-updater & `veloom://` deep links, `veloom` CLI parity, and Windows global selection & UX parity.
+
+### 2. Live Mid-Turn Steering & Separate Queue
+- **Live Steer Across Direct API & ACP**: Separated real-time mid-turn steering from queued follow-up messages across both Direct API and ACP runtimes, letting users redirect active long-running turns without cancelling work in progress.
+
+### 3. Office & PDF Document Workbench Upgrade
+- **Enhanced PDF Viewing & Editing**: Upgraded the thumbnail rail to lazy-rendered real PDF.js page previews with rotation scaling and unapplied-change exit protection; added continuous scroll / single-page reading, dual native `TextLayer` selection/copy and translucent box selection modes, an annotations review drawer with inline note editing, live watermark opacity control, keyboard/wheel navigation, and mutually exclusive narrow-pane overlay drawers.
+- **Real 16:9 PPT Thumbnails & In-Canvas WYSIWYG Editing**: Replaced text-card thumbnails with live scaled 16:9 slide canvases (with drag-and-drop reordering); upgraded PPT editing to in-canvas WYSIWYG preserving original themes, layouts, images, and tables with one-click Canvas/Outline switching, plus a dedicated non-overlapping bottom speaker-notes rail, keyboard navigation, and Focus presentation mode.
+- **Unified Cross-Format Editing Architecture**: Aligned Word, Excel, PPT, and PDF on Markdown's centered `EditorToolStrip`, nearby selection floating bar, and floating bottom `CanvasPageDock`.
+
+---
+
 ## [v0.2.0-alpha.2] - 2026-12-26
 
 > Milestone Theme: **Lightweight In-Place Office Editing, Settings Regrouping & Full-Repo Cross-Platform Hardening**
