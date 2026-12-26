@@ -17,6 +17,7 @@ import {
   type SettingsSection,
 } from "./SettingsView.js";
 import { SettingsModal } from "./SettingsModal.js";
+import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 
 let restore: (() => void) | undefined;
 afterEach(() => {
@@ -239,7 +240,7 @@ it("keeps Loomi digest time, desktop notifications, and general quiet hours inde
 
 it("changes the Loomi shortcut, background, new-chat reference, and outbound lock separately and rejects stale saves", async () => {
   const { update, configure, stale } = setup("loomi");
-  fireEvent.click(screen.getByRole("tab", { name: "⌘⇧Space" }));
+  fireEvent.click(screen.getByRole("tab", { name: formatAcceleratorLabel("CommandOrControl+Shift+Space") }));
   expect(update).toHaveBeenCalledWith({ globalShortcut: "CommandOrControl+Shift+Space" });
 
   fireEvent.click(screen.getByLabelText("新对话默认开启 Loomi 引用"));
