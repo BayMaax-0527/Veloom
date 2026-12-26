@@ -1,7 +1,8 @@
 import type { PdfAnnotationItem, PdfFormFieldItem } from "@veloom/shared";
-import { Check, Highlighter, Loader2, MessageSquare, Trash2, X } from "lucide-react";
+import { Check, Edit3, Highlighter, Loader2, MessageSquare, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Select.js";
 
@@ -18,6 +19,7 @@ interface PdfAnnotationLayerProps {
   saving: boolean;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  onUpdate?: (item: PdfAnnotationItem, nextContents: string) => Promise<boolean>;
   onDelete: (item: PdfAnnotationItem) => void;
 }
 
@@ -28,14 +30,22 @@ export function PdfAnnotationLayer({
   saving,
   selectedId,
   onSelect,
+  onUpdate,
   onDelete,
 }: PdfAnnotationLayerProps) {
   const { t } = useT();
+  const [editingNote, setEditingNote] = useState(false);
+  const [draftNote, setDraftNote] = useState("");
   const pageAnnotations = useMemo(
     () => annotations.filter((item) => item.page === pageNumber),
     [annotations, pageNumber]
   );
   const selected = pageAnnotations.find((item) => item.id === selectedId) ?? null;
+
+  useEffect(() => {
+    setEditingNote(false);
+    setDraftNote(selected?.contents ?? "");
+  }, [selected?.id, selected?.contents]);
 
   if (pageAnnotations.length === 0) return null;
 
@@ -124,19 +134,87 @@ export function PdfAnnotationLayer({
               <X size={12} />
             </button>
           </div>
-          <p className="vl-pdf-annot-popover-body">{selected.contents || t("sf.pdf.annotNoContents")}</p>
-          {editMode && (
-            <div className="vl-pdf-annot-popover-actions">
-              <button
-                type="button"
-                className="vl-pdf-annot-del-btn"
+          {editingNote && editMode && onUpdate ? (
+            <>
+              <textarea
+                className="vl-pdf-annot-edit-area"
+                rows={3}
+                value={draftNote}
                 disabled={saving}
-                onClick={() => onDelete(selected)}
-              >
-                <Trash2 size={12} />
-                <span>{t("sf.pdf.deleteAnnotBtn")}</span>
-              </button>
-            </div>
+                autoFocus
+                placeholder={t("sf.pdf.noteInputPlaceholder")}
+                onChange={(e) => setDraftNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void onUpdate(selected, draftNote).then((ok) => {
+                      if (ok) setEditingNote(false);
+                    });
+                  } else if (e.key === "Escape") {
+                    setEditingNote(false);
+                    setDraftNote(selected.contents);
+                  }
+                }}
+              />
+              <div className="vl-pdf-annot-popover-actions">
+                <button
+                  type="button"
+                  className="vl-pdf-chip-btn"
+                  disabled={saving}
+                  onClick={() => {
+                    setEditingNote(false);
+                    setDraftNote(selected.contents);
+                  }}
+                >
+                  <span>{t("sf.pdf.cancelBtn")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vl-pdf-primary-btn"
+                  disabled={saving}
+                  onClick={() =>
+                    void onUpdate(selected, draftNote).then((ok) => {
+                      if (ok) setEditingNote(false);
+                    })
+                  }
+                >
+                  {saving ? <Loader2 size={12} className="spin" /> : <Check size={12} />}
+                  <span>{t("sf.pdf.saveAnnotBtn")}</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="vl-pdf-annot-popover-body">{selected.contents || t("sf.pdf.annotNoContents")}</p>
+              {editMode && (
+                <div className="vl-pdf-annot-popover-actions">
+                  {onUpdate && (
+                    <button
+                      type="button"
+                      className="vl-pdf-chip-btn"
+                      disabled={saving}
+                      onClick={() => {
+                        setDraftNote(selected.contents);
+                        setEditingNote(true);
+                      }}
+                    >
+                      <Edit3 size={12} />
+                      <span>{t("sf.pdf.editAnnotBtn")}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="vl-pdf-annot-del-btn"
+                    disabled={saving}
+                    onClick={() => onDelete(selected)}
+                  >
+                    <Trash2 size={12} />
+                    <span>{t("sf.pdf.deleteAnnotBtn")}</span>
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
@@ -150,6 +228,7 @@ export function PdfAnnotationLayer({
 
 interface PdfFormFieldsPanelProps {
   compact?: boolean;
+  overlay?: boolean;
   fields: PdfFormFieldItem[];
   saving: boolean;
   onSave: (
@@ -162,6 +241,7 @@ interface PdfFormFieldsPanelProps {
 
 export function PdfFormFieldsPanel({
   compact = false,
+  overlay = false,
   fields,
   saving,
   onSave,
@@ -190,7 +270,10 @@ export function PdfFormFieldsPanel({
   const editableFields = fields.filter((f) => f.type !== "other");
 
   return (
-    <aside className={`vl-pdf-inspector${compact ? " is-compact" : ""}`} aria-label={t("sf.pdf.formTitle")}>
+    <aside
+      className={`vl-pdf-inspector${compact || overlay ? " is-compact" : ""}`}
+      aria-label={t("sf.pdf.formTitle")}
+    >
       <div className="vl-pdf-inspector-head">
         <strong className="vl-pdf-inspector-title">{t("sf.pdf.formTitle")}</strong>
         <button type="button" className="icon-btn-sm" aria-label={t("sf.pdf.cancelBtn")} onClick={onClose}>
@@ -324,10 +407,12 @@ export interface PdfWatermarkLivePreview {
   header: string;
   footer: string;
   pageNumbers: boolean;
+  opacity?: number;
 }
 
 interface PdfWatermarkPanelProps {
   compact?: boolean;
+  overlay?: boolean;
   saving: boolean;
   onPreviewChange?: (preview: PdfWatermarkLivePreview | null) => void;
   onApply: (opts: {
@@ -335,13 +420,17 @@ interface PdfWatermarkPanelProps {
     header: string;
     footer: string;
     pageNumbers: boolean;
+    opacity?: number;
     saveAsCopy: boolean;
   }) => Promise<boolean>;
   onClose: () => void;
 }
 
+const DEFAULT_WM_OPACITY_PCT = 22;
+
 export function PdfWatermarkPanel({
   compact = false,
+  overlay = false,
   saving,
   onPreviewChange,
   onApply,
@@ -352,11 +441,16 @@ export function PdfWatermarkPanel({
   const [header, setHeader] = useState("");
   const [footer, setFooter] = useState("");
   const [pageNumbers, setPageNumbers] = useState(true);
+  const [opacityPct, setOpacityPct] = useState(DEFAULT_WM_OPACITY_PCT);
   const [saveAsCopy, setSaveAsCopy] = useState(false);
 
   useEffect(() => {
-    onPreviewChange?.({ watermark, header, footer, pageNumbers });
-  }, [watermark, header, footer, pageNumbers, onPreviewChange]);
+    const nextPreview: PdfWatermarkLivePreview =
+      opacityPct === DEFAULT_WM_OPACITY_PCT
+        ? { watermark, header, footer, pageNumbers }
+        : { watermark, header, footer, pageNumbers, opacity: opacityPct / 100 };
+    onPreviewChange?.(nextPreview);
+  }, [watermark, header, footer, pageNumbers, opacityPct, onPreviewChange]);
 
   useEffect(() => {
     return () => {
@@ -365,7 +459,10 @@ export function PdfWatermarkPanel({
   }, [onPreviewChange]);
 
   return (
-    <aside className={`vl-pdf-inspector${compact ? " is-compact" : ""}`} aria-label={t("sf.pdf.wmTitle")}>
+    <aside
+      className={`vl-pdf-inspector${compact || overlay ? " is-compact" : ""}`}
+      aria-label={t("sf.pdf.wmTitle")}
+    >
       <div className="vl-pdf-inspector-head">
         <strong className="vl-pdf-inspector-title">{t("sf.pdf.wmTitle")}</strong>
         <button type="button" className="icon-btn-sm" aria-label={t("sf.pdf.cancelBtn")} onClick={onClose}>
@@ -383,6 +480,18 @@ export function PdfWatermarkPanel({
             placeholder={t("sf.pdf.wmWatermarkPlaceholder")}
             value={watermark}
             onChange={(e) => setWatermark(e.target.value)}
+          />
+        </label>
+        <label className="vl-pdf-form-field">
+          <span className="vl-pdf-form-label">{t("sf.pdf.wmOpacityLabel", { pct: opacityPct })}</span>
+          <input
+            type="range"
+            className="vl-pdf-wm-range"
+            min={8}
+            max={50}
+            step={2}
+            value={opacityPct}
+            onChange={(e) => setOpacityPct(Number(e.target.value))}
           />
         </label>
         <label className="vl-pdf-form-field">
@@ -433,7 +542,14 @@ export function PdfWatermarkPanel({
           className="vl-pdf-primary-btn"
           disabled={saving}
           onClick={() =>
-            void onApply({ watermark, header, footer, pageNumbers, saveAsCopy }).then((ok) => {
+            void onApply({
+              watermark,
+              header,
+              footer,
+              pageNumbers,
+              ...(opacityPct !== DEFAULT_WM_OPACITY_PCT ? { opacity: opacityPct / 100 } : {}),
+              saveAsCopy,
+            }).then((ok) => {
               if (ok) onClose();
             })
           }
@@ -463,7 +579,14 @@ export function PdfWatermarkOverlay({
   return (
     <div className="vl-pdf-wm-preview" aria-hidden="true">
       {hd && <div className="vl-pdf-wm-header">{hd}</div>}
-      {wm && <div className="vl-pdf-wm-diagonal">{wm}</div>}
+      {wm && (
+        <div
+          className="vl-pdf-wm-diagonal"
+          style={preview.opacity !== undefined ? { opacity: Math.min(1, preview.opacity * 2.2) } : undefined}
+        >
+          {wm}
+        </div>
+      )}
       {(ft || preview.pageNumbers) && (
         <div className="vl-pdf-wm-footer">
           <span>{ft}</span>

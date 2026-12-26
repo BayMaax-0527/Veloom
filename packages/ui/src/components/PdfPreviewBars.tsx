@@ -1,9 +1,11 @@
 import type { PdfRegionRect } from "@veloom/shared";
 import {
+  BoxSelect,
   Check,
   ChevronDown,
   ChevronUp,
   ClipboardList,
+  Copy,
   FileCheck2,
   Highlighter,
   Layers,
@@ -12,6 +14,7 @@ import {
   Search,
   Sparkles,
   Stamp,
+  TextCursorInput,
   X,
 } from "lucide-react";
 import type React from "react";
@@ -20,9 +23,17 @@ import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { EditorToolStrip, type ToolbarActionItem } from "./EditorTools.js";
 import { type FloatingSelectionAnchor, FloatingSelectionBar } from "./FloatingSelectionBar.js";
+import type { PdfSelectMode } from "./PdfPageCanvasItem.js";
 import type { PdfEditPanel } from "./UsePdfWorkbench.js";
 
-const PDF_EDIT_TOOL_PRIORITY = ["pages", "annotate", "forms", "watermark"] as const;
+const PDF_EDIT_TOOL_PRIORITY = [
+  "select-text",
+  "select-region",
+  "pages",
+  "annotate",
+  "forms",
+  "watermark",
+] as const;
 
 export interface PdfSearchHitItem {
   pageNumber: number;
@@ -43,25 +54,37 @@ export interface PdfTopEditToolsProps {
   railOpen: boolean;
   activePanel: PdfEditPanel;
   formFieldCount: number;
+  annotationCount?: number;
+  editMode?: boolean;
+  selectMode?: PdfSelectMode;
+  onSelectModeChange?: (mode: PdfSelectMode) => void;
   onTogglePagesRail: () => void;
   onSelectAnnotate: () => void;
-  onTogglePanel: (panel: "forms" | "watermark") => void;
+  onTogglePanel: (panel: "annotations" | "forms" | "watermark") => void;
 }
 
 /**
- * Centered header capsule tools for PDF editing, matching Markdown's unified
- * EditorToolStrip pattern and auto-folding cleanly on compact right-pane viewports.
+ * Centered header capsule tools for PDF viewing & editing, matching Markdown's
+ * unified EditorToolStrip pattern and auto-folding cleanly on compact viewports.
  */
 export function PdfTopEditTools({
   railOpen,
   activePanel,
   formFieldCount,
+  annotationCount = 0,
+  editMode = true,
+  selectMode,
+  onSelectModeChange,
   onTogglePagesRail,
   onSelectAnnotate,
   onTogglePanel,
 }: PdfTopEditToolsProps) {
   const { t } = useT();
-  const annotateActive = activePanel === "none" || activePanel === "annotate";
+  const annotationsActive = activePanel === "annotations";
+  const annotateLabel =
+    annotationCount > 0
+      ? t("sf.pdf.annotationsPanelBtnCount", { count: annotationCount })
+      : t("sf.pdf.annotationsPanelBtn");
   const formsLabel =
     formFieldCount > 0
       ? t("sf.pdf.formsPanelBtnCount", { count: formFieldCount })
@@ -71,60 +94,97 @@ export function PdfTopEditTools({
     <EditorToolStrip
       label={t("sf.pdf.editToolbarAria")}
       priority={PDF_EDIT_TOOL_PRIORITY}
-      labeledThreshold={400}
+      labeledThreshold={420}
     >
-      <button
-        type="button"
-        data-tool-id="pages"
-        className={`mde-fmt-btn vl-fmt-pill${railOpen ? " active" : ""}`}
-        aria-pressed={railOpen}
-        title={t("sf.pdf.pagesPanelTitle")}
-        aria-label={t("sf.pdf.pagesPanelBtn")}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={onTogglePagesRail}
-      >
-        <Layers size={13} />
-        <span>{t("sf.pdf.pagesPanelBtn")}</span>
-      </button>
-      <button
-        type="button"
-        data-tool-id="annotate"
-        className={`mde-fmt-btn vl-fmt-pill${annotateActive ? " active" : ""}`}
-        aria-pressed={annotateActive}
-        title={t("sf.pdf.annotateTitle")}
-        aria-label={t("sf.pdf.annotateBtn")}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={onSelectAnnotate}
-      >
-        <Highlighter size={13} />
-        <span>{t("sf.pdf.annotateBtn")}</span>
-      </button>
-      <button
-        type="button"
-        data-tool-id="forms"
-        className={`mde-fmt-btn vl-fmt-pill${activePanel === "forms" ? " active" : ""}`}
-        aria-pressed={activePanel === "forms"}
-        title={t("sf.pdf.formsPanelTitle")}
-        aria-label={formsLabel}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => onTogglePanel("forms")}
-      >
-        <ClipboardList size={13} />
-        <span>{formsLabel}</span>
-      </button>
-      <button
-        type="button"
-        data-tool-id="watermark"
-        className={`mde-fmt-btn vl-fmt-pill${activePanel === "watermark" ? " active" : ""}`}
-        aria-pressed={activePanel === "watermark"}
-        title={t("sf.pdf.watermarkPanelTitle")}
-        aria-label={t("sf.pdf.watermarkPanelBtn")}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => onTogglePanel("watermark")}
-      >
-        <Stamp size={13} />
-        <span>{t("sf.pdf.watermarkPanelBtn")}</span>
-      </button>
+      {selectMode && onSelectModeChange && (
+        <>
+          <button
+            type="button"
+            data-tool-id="select-text"
+            className={`mde-fmt-btn vl-fmt-pill${selectMode === "text" ? " active" : ""}`}
+            aria-pressed={selectMode === "text"}
+            title={t("sf.pdf.selectModeTextTitle")}
+            aria-label={t("sf.pdf.selectModeText")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onSelectModeChange("text")}
+          >
+            <TextCursorInput size={13} />
+            <span>{t("sf.pdf.selectModeText")}</span>
+          </button>
+          <button
+            type="button"
+            data-tool-id="select-region"
+            className={`mde-fmt-btn vl-fmt-pill${selectMode === "region" ? " active" : ""}`}
+            aria-pressed={selectMode === "region"}
+            title={t("sf.pdf.selectModeRegionTitle")}
+            aria-label={t("sf.pdf.selectModeRegion")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onSelectModeChange("region")}
+          >
+            <BoxSelect size={13} />
+            <span>{t("sf.pdf.selectModeRegion")}</span>
+          </button>
+        </>
+      )}
+      {editMode && (
+        <>
+          <button
+            type="button"
+            data-tool-id="pages"
+            className={`mde-fmt-btn vl-fmt-pill${railOpen ? " active" : ""}`}
+            aria-pressed={railOpen}
+            title={t("sf.pdf.pagesPanelTitle")}
+            aria-label={t("sf.pdf.pagesPanelBtn")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onTogglePagesRail}
+          >
+            <Layers size={13} />
+            <span>{t("sf.pdf.pagesPanelBtn")}</span>
+          </button>
+          <button
+            type="button"
+            data-tool-id="annotate"
+            className={`mde-fmt-btn vl-fmt-pill${annotationsActive ? " active" : ""}`}
+            aria-pressed={annotationsActive}
+            title={t("sf.pdf.annotationsPanelTitle")}
+            aria-label={annotateLabel}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              onSelectAnnotate();
+              onTogglePanel("annotations");
+            }}
+          >
+            <Highlighter size={13} />
+            <span>{annotateLabel}</span>
+          </button>
+          <button
+            type="button"
+            data-tool-id="forms"
+            className={`mde-fmt-btn vl-fmt-pill${activePanel === "forms" ? " active" : ""}`}
+            aria-pressed={activePanel === "forms"}
+            title={t("sf.pdf.formsPanelTitle")}
+            aria-label={formsLabel}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onTogglePanel("forms")}
+          >
+            <ClipboardList size={13} />
+            <span>{formsLabel}</span>
+          </button>
+          <button
+            type="button"
+            data-tool-id="watermark"
+            className={`mde-fmt-btn vl-fmt-pill${activePanel === "watermark" ? " active" : ""}`}
+            aria-pressed={activePanel === "watermark"}
+            title={t("sf.pdf.watermarkPanelTitle")}
+            aria-label={t("sf.pdf.watermarkPanelBtn")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onTogglePanel("watermark")}
+          >
+            <Stamp size={13} />
+            <span>{t("sf.pdf.watermarkPanelBtn")}</span>
+          </button>
+        </>
+      )}
     </EditorToolStrip>
   );
 }
@@ -257,6 +317,7 @@ export interface PdfAnchorSelectionBarProps {
   saving?: boolean;
   onHighlight?: (rect: PdfRegionRect, note?: string) => Promise<boolean>;
   onAddNote?: (rect: PdfRegionRect, note: string) => Promise<boolean>;
+  onCopyText?: (text: string) => void;
   onAskAi: (promptText: string) => void;
   onClear: () => void;
 }
@@ -323,6 +384,7 @@ export function PdfAnchorSelectionBar({
   saving = false,
   onHighlight,
   onAddNote,
+  onCopyText,
   onAskAi,
   onClear,
 }: PdfAnchorSelectionBarProps) {
@@ -438,6 +500,20 @@ export function PdfAnchorSelectionBar({
               >
                 <MessageSquarePlus size={12} />
                 <span>{t("sf.pdf.addNoteBtn")}</span>
+              </button>
+            )}
+            {anchor.extractedText && onCopyText && (
+              <button
+                type="button"
+                className="vl-pdf-chip-btn"
+                title={t("sf.pdf.copyTextTitle")}
+                onClick={() => {
+                  onCopyText(anchor.extractedText ?? "");
+                  onClear();
+                }}
+              >
+                <Copy size={12} />
+                <span>{t("sf.pdf.copyTextBtn")}</span>
               </button>
             )}
             <button

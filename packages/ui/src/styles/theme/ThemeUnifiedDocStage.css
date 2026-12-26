@@ -199,7 +199,7 @@
 .pdf-stage {
   scrollbar-gutter: stable both-edges;
   background: var(--vl-doc-stage-bg);
-  padding: 20px calc(24px - var(--vl-scrollbar-width, 8px)) 64px;
+  padding: 20px calc(24px - var(--vl-scrollbar-width, 8px)) 80px;
 }
 
 .dp-image-stage {
@@ -220,7 +220,7 @@
 
 .office-wrap.compact .ppt-stage-scroll,
 .pdf-wrap.compact .pdf-stage {
-  padding: 12px calc(14px - var(--vl-scrollbar-width, 8px)) 56px;
+  padding: 12px calc(14px - var(--vl-scrollbar-width, 8px)) 68px;
 }
 
 .right-pane .dp-image-stage,
@@ -271,7 +271,10 @@
 }
 
 .pdf-stage {
+  flex-direction: column;
   justify-content: flex-start;
+  align-items: safe center;
+  gap: 18px;
 }
 
 .pdf-canvas-box {

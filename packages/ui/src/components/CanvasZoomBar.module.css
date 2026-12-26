@@ -81,6 +81,23 @@
     color: var(--vl-ink);
   }
 
+  .zoomBtnLabeled {
+    width: auto;
+    padding: 0 8px;
+    gap: 4px;
+    font-size: var(--vl-text-2xs);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .zoomSep {
+    width: 1px;
+    height: 14px;
+    background: var(--vl-border-l2);
+    margin: 0 2px;
+    flex-shrink: 0;
+  }
+
   .zoomPct {
     display: inline-flex;
     align-items: center;

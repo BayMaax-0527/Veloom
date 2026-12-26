@@ -7,7 +7,8 @@ import type {
 } from "../../../shared/src/Types.js";
 import { CanvasPageDock } from "./CanvasPageDock.js";
 import { OfficeDocPreview } from "./OfficeDocPreview.js";
-import { PdfWatermarkOverlay, PdfWatermarkPanel } from "./PdfEditOverlays.js";
+import { PdfAnnotationsPanel } from "./PdfAnnotationsPanel.js";
+import { PdfAnnotationLayer, PdfWatermarkOverlay, PdfWatermarkPanel } from "./PdfEditOverlays.js";
 import { PdfPageThumbRail } from "./PdfPageThumbRail.js";
 import { PdfTopEditTools } from "./PdfPreviewBars.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";
@@ -350,5 +351,177 @@ describe("Office & PDF Workbench Redesign", () => {
     expect(overlayContainer.textContent).toContain("内部绝密");
     expect(overlayContainer.textContent).toContain("年度报告");
     expect(overlayContainer.textContent).toContain("2 / 10");
+  });
+
+  it("PDF v3: supports annotations review list jump, inline annotation editing, cursor mode toggle, and watermark opacity slider", async () => {
+    const onJumpSelect = vi.fn();
+    const onUpdate = vi.fn().mockResolvedValue(true);
+    const onDelete = vi.fn();
+    const sampleAnnot = {
+      id: "ann-1",
+      page: 2,
+      indexOnPage: 0,
+      kind: "note" as const,
+      contents: "旧批注内容",
+      author: "Reviewer",
+      rect: { x: 0.1, y: 0.2, w: 0.2, h: 0.08 },
+    };
+
+    render(
+      <PdfAnnotationsPanel
+        annotations={[sampleAnnot]}
+        selectedId={null}
+        saving={false}
+        onJumpSelect={onJumpSelect}
+        onDelete={onDelete}
+        onClose={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByText("旧批注内容"));
+    expect(onJumpSelect).toHaveBeenCalledWith(sampleAnnot);
+    cleanup();
+
+    // Inline editing inside PdfAnnotationLayer popover
+    render(
+      <PdfAnnotationLayer
+        annotations={[sampleAnnot]}
+        pageNumber={2}
+        editMode
+        saving={false}
+        selectedId="ann-1"
+        onSelect={vi.fn()}
+        onUpdate={onUpdate}
+        onDelete={onDelete}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^编辑$|^Edit$/i }));
+    const noteBox = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(noteBox, { target: { value: "修订后的批注" } });
+    fireEvent.click(screen.getByRole("button", { name: /保存批注|Save Note/i }));
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(sampleAnnot, "修订后的批注"));
+    cleanup();
+
+    // Cursor mode switch (TextLayer / Region box) in PdfTopEditTools
+    const onSelectModeChange = vi.fn();
+    render(
+      <PdfTopEditTools
+        railOpen={false}
+        activePanel="none"
+        formFieldCount={0}
+        annotationCount={2}
+        editMode={false}
+        selectMode="text"
+        onSelectModeChange={onSelectModeChange}
+        onTogglePagesRail={vi.fn()}
+        onSelectAnnotate={vi.fn()}
+        onTogglePanel={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^框选$|^Box$/i }));
+    expect(onSelectModeChange).toHaveBeenCalledWith("region");
+    cleanup();
+
+    // Watermark opacity slider emits updated opacity in live preview & apply
+    const onPreviewChange = vi.fn();
+    const onApply = vi.fn().mockResolvedValue(true);
+    render(
+      <PdfWatermarkPanel
+        saving={false}
+        onPreviewChange={onPreviewChange}
+        onApply={onApply}
+        onClose={vi.fn()}
+      />
+    );
+    const slider = screen.getByRole("slider") as HTMLInputElement;
+    fireEvent.change(slider, { target: { value: "36" } });
+    expect(onPreviewChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ opacity: 0.36, pageNumbers: true })
+    );
+  });
+
+  it("PPT v3: renders real 16:9 miniature thumbnails, edits in-canvas preserving dark slide theme, switches to outline, and supports keyboard navigation & focus mode", () => {
+    installMockEditOffice();
+    const styledSlides = [
+      {
+        slideNumber: 1,
+        title: "深色封面",
+        notes: "开场备注内容",
+        background: "#131826",
+        blocks: [
+          {
+            id: "s1-t",
+            kind: "title" as const,
+            text: "深色封面",
+            box: { x: 0.08, y: 0.2, w: 0.84, h: 0.18 },
+          },
+        ],
+      },
+      {
+        slideNumber: 2,
+        title: "第二页指标",
+        notes: "",
+        background: "#ffffff",
+        blocks: [
+          {
+            id: "s2-t",
+            kind: "title" as const,
+            text: "第二页指标",
+            box: { x: 0.08, y: 0.12, w: 0.84, h: 0.16 },
+          },
+        ],
+      },
+    ];
+
+    // 1. Edit mode: in-canvas WYSIWYG preserves dark surface + renders miniature canvas thumbnails + switches to outline
+    const { container } = render(
+      <PptLightweightEditor
+        relativePath="decks/v3.pptx"
+        displayName="v3.pptx"
+        filePath="/proj/decks/v3.pptx"
+        projectRoot="/proj"
+        slides={styledSlides}
+        initialSlideIndex={0}
+        backLabel="Back"
+        onExitEditMode={vi.fn()}
+        onSaved={vi.fn()}
+      />
+    );
+
+    const mainCanvas = container.querySelector('[data-ppt-canvas="true"]');
+    expect(mainCanvas).toBeTruthy();
+    expect(mainCanvas?.querySelector('[data-slide-surface="dark"]')).toBeTruthy();
+    // Real miniature thumbnails rendered inside left rail
+    expect(container.querySelectorAll('[data-ppt-canvas="thumb"]').length).toBe(2);
+
+    // Keyboard ArrowRight advances from slide 1 to slide 2
+    fireEvent.keyDown(container.firstElementChild!, { key: "ArrowRight" });
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+
+    // Toggle to Outline surface and back
+    fireEvent.click(screen.getByRole("button", { name: /切换原位|Toggle in-canvas/i }));
+    expect(container.querySelector('[data-ppt-canvas="true"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /切换原位|Toggle in-canvas/i }));
+    expect(container.querySelector('[data-ppt-canvas="true"]')).toBeTruthy();
+    cleanup();
+
+    // 2. Preview mode: docked speaker notes + Focus presentation mode (Esc exits)
+    const previewData: OfficePreviewData = {
+      kind: "ppt",
+      pptSlides: styledSlides,
+    };
+    const { container: prevContainer } = render(
+      <OfficeDocPreview
+        relativePath="decks/v3.pptx"
+        fileName="v3.pptx"
+        data={previewData}
+        onAnchorChange={vi.fn()}
+        onAskAi={vi.fn()}
+      />
+    );
+    expect(prevContainer.querySelectorAll('[data-ppt-canvas="thumb"]').length).toBe(2);
+    fireEvent.click(screen.getByRole("button", { name: /聚焦演示|Focus presentation/i }));
+    expect(screen.getByRole("button", { name: /退出聚焦|Exit Focus/i })).toBeTruthy();
+    fireEvent.keyDown(prevContainer.firstElementChild!, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: /退出聚焦|Exit Focus/i })).toBeNull();
   });
 });

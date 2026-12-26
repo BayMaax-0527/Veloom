@@ -1,4 +1,11 @@
-import type { PptBlockPreview, PptSlidePreview, PptxEditOp } from "../../../shared/src/Types.js";
+import type {
+  PdfRegionRect,
+  PptBlockPreview,
+  PptParagraphPreview,
+  PptSlidePreview,
+  PptTableCellPreview,
+  PptxEditOp,
+} from "../../../shared/src/Types.js";
 
 export interface EditablePptBlock {
   id: string;
@@ -6,7 +13,20 @@ export interface EditablePptBlock {
   text: string;
   baselineText: string;
   rows?: string[][];
+  styledRows?: PptTableCellPreview[][];
+  colWidths?: number[];
   imageDataUrl?: string;
+  objectFit?: "contain" | "cover";
+  box?: PdfRegionRect;
+  fill?: string;
+  borderColor?: string;
+  borderWidthPt?: number;
+  shapeKind?: PptBlockPreview["shapeKind"];
+  rotation?: number;
+  paddingPt?: [number, number, number, number];
+  verticalAlign?: "top" | "middle" | "bottom";
+  textAlign?: "left" | "center" | "right" | "justify";
+  paragraphs?: PptParagraphPreview[];
   decorative?: boolean;
   editable?: boolean;
   emittedEmptyOpIndex?: number;
@@ -23,6 +43,9 @@ export interface EditablePptSlide {
   notes: string;
   baselineNotes: string;
   background?: string;
+  backgroundImageDataUrl?: string;
+  slideWidthPx?: number;
+  slideHeightPx?: number;
   blocks: EditablePptBlock[];
   addedOpIndex?: number;
 }
@@ -60,7 +83,14 @@ export function clonePptSnapshot(snap: PptEditSnapshot): PptEditSnapshot {
       ...s,
       blocks: s.blocks.map((b) => ({
         ...b,
+        box: b.box ? { ...b.box } : undefined,
+        paddingPt: b.paddingPt ? ([...b.paddingPt] as [number, number, number, number]) : undefined,
+        colWidths: b.colWidths ? [...b.colWidths] : undefined,
         rows: b.rows ? b.rows.map((r) => [...r]) : undefined,
+        styledRows: b.styledRows ? b.styledRows.map((r) => r.map((c) => ({ ...c }))) : undefined,
+        paragraphs: b.paragraphs
+          ? b.paragraphs.map((p) => ({ ...p, runs: p.runs.map((run) => ({ ...run })) }))
+          : undefined,
       })),
     })),
   };
@@ -74,13 +104,31 @@ export function createInitialPptHistory(slides: PptSlidePreview[], initialIndex:
     notes: s.notes ?? "",
     baselineNotes: s.notes ?? "",
     background: s.background,
+    backgroundImageDataUrl: s.backgroundImageDataUrl,
+    slideWidthPx: s.slideWidthPx,
+    slideHeightPx: s.slideHeightPx,
     blocks: s.blocks.map((b) => ({
       id: b.id,
       kind: b.kind,
       text: b.text,
       baselineText: b.text,
       rows: b.rows ? b.rows.map((r) => [...r]) : undefined,
+      styledRows: b.styledRows ? b.styledRows.map((r) => r.map((c) => ({ ...c }))) : undefined,
+      colWidths: b.colWidths ? [...b.colWidths] : undefined,
       imageDataUrl: b.imageDataUrl,
+      objectFit: b.objectFit,
+      box: b.box ? { ...b.box } : undefined,
+      fill: b.fill,
+      borderColor: b.borderColor,
+      borderWidthPt: b.borderWidthPt,
+      shapeKind: b.shapeKind,
+      rotation: b.rotation,
+      paddingPt: b.paddingPt ? ([...b.paddingPt] as [number, number, number, number]) : undefined,
+      verticalAlign: b.verticalAlign,
+      textAlign: b.textAlign,
+      paragraphs: b.paragraphs
+        ? b.paragraphs.map((p) => ({ ...p, runs: p.runs.map((run) => ({ ...run })) }))
+        : undefined,
       decorative: b.decorative,
       editable: !b.decorative && isEditablePptTextKind(b.kind) && Boolean(b.text.trim()),
     })),
@@ -94,6 +142,78 @@ export function createInitialPptHistory(slides: PptSlidePreview[], initialIndex:
     undoStack: [],
     redoStack: [],
     lastCoalesceKey: null,
+  };
+}
+
+/**
+ * Converts an EditablePptSlide into a PptSlidePreview suitable for rendering
+ * in PptSlideCanvas (both the main WYSIWYG stage and live miniature thumbnails).
+ * If a block's text was edited from its baseline, synthesizes clean paragraphs
+ * inheriting the original block's primary run typography so thumbnails reflect live edits.
+ */
+export function editableSlideToPreview(slide: EditablePptSlide): PptSlidePreview {
+  return {
+    slideNumber: slide.slideNumber,
+    title: slide.title,
+    notes: slide.notes,
+    background: slide.background,
+    backgroundImageDataUrl: slide.backgroundImageDataUrl,
+    slideWidthPx: slide.slideWidthPx,
+    slideHeightPx: slide.slideHeightPx,
+    blocks: slide.blocks.map((b) => {
+      const edited = b.text !== b.baselineText;
+      let paragraphs = b.paragraphs;
+      if (edited && isEditablePptTextKind(b.kind)) {
+        const firstPara = b.paragraphs?.[0];
+        const firstRun = firstPara?.runs?.[0];
+        const lines = b.text.replace(/\r\n?/g, "\n").split("\n");
+        paragraphs = lines.map((line, li) => {
+          const refPara = b.paragraphs?.[li] ?? firstPara;
+          const refRun = refPara?.runs?.[0] ?? firstRun;
+          return {
+            align: refPara?.align ?? b.textAlign,
+            bullet: refPara?.bullet,
+            level: refPara?.level,
+            lineHeight: refPara?.lineHeight,
+            spaceBeforePt: refPara?.spaceBeforePt,
+            spaceAfterPt: refPara?.spaceAfterPt,
+            runs: [
+              {
+                text: line,
+                fontSizePt: refRun?.fontSizePt ?? (b.kind === "title" ? 32 : 18),
+                bold: refRun?.bold ?? b.kind === "title",
+                italic: refRun?.italic,
+                underline: refRun?.underline,
+                strike: refRun?.strike,
+                color: refRun?.color,
+                fontFamily: refRun?.fontFamily,
+              },
+            ],
+          };
+        });
+      }
+      return {
+        id: b.id,
+        kind: b.kind,
+        text: b.text,
+        rows: b.rows,
+        styledRows: b.styledRows,
+        colWidths: b.colWidths,
+        imageDataUrl: b.imageDataUrl,
+        objectFit: b.objectFit,
+        box: b.box,
+        fill: b.fill,
+        borderColor: b.borderColor,
+        borderWidthPt: b.borderWidthPt,
+        shapeKind: b.shapeKind,
+        rotation: b.rotation,
+        paddingPt: b.paddingPt,
+        verticalAlign: b.verticalAlign,
+        textAlign: b.textAlign,
+        paragraphs,
+        decorative: b.decorative,
+      };
+    }),
   };
 }
 

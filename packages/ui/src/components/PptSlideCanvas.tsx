@@ -86,7 +86,31 @@ interface PptSlideCanvasProps {
   selectedBlockId?: string | null;
   anchoredWholeSlide?: boolean;
   selectedBlockRef?: React.RefObject<HTMLDivElement | null>;
-  onSelectBlock: (block: PptBlockPreview) => void;
+  /** Render a lightweight non-interactive miniature preview (used by PptSlideThumbRail). */
+  thumbnail?: boolean;
+  /** Enable in-canvas visual WYSIWYG text editing while preserving exact slide layout & theme. */
+  editable?: boolean;
+  /** Explicit set of editable block IDs (prevents non-editable shapes from becoming textareas). */
+  editableBlockIds?: ReadonlySet<string>;
+  textPlaceholder?: string;
+  onBlockTextChange?: (blockId: string, nextText: string) => void;
+  onSelectBlock?: (block: PptBlockPreview) => void;
+}
+
+function resolvePrimaryTextStyle(block: PptBlockPreview): React.CSSProperties {
+  const firstPara = block.paragraphs?.[0];
+  const firstRun = firstPara?.runs?.[0];
+  const fontSizePx = ptToPx(firstRun?.fontSizePt, block.kind === "title" ? 32 : 18);
+  return {
+    fontSize: `${fontSizePx}px`,
+    fontWeight:
+      firstRun?.bold !== undefined ? (firstRun.bold ? 700 : 400) : block.kind === "title" ? 700 : 400,
+    fontStyle: firstRun?.italic ? "italic" : undefined,
+    fontFamily: firstRun?.fontFamily,
+    color: firstRun?.color,
+    textAlign: firstPara?.align ?? block.textAlign,
+    lineHeight: firstPara?.lineHeight ?? 1.32,
+  };
 }
 
 export function PptSlideCanvas({
@@ -96,6 +120,11 @@ export function PptSlideCanvas({
   selectedBlockId,
   anchoredWholeSlide = false,
   selectedBlockRef,
+  thumbnail = false,
+  editable = false,
+  editableBlockIds,
+  textPlaceholder,
+  onBlockTextChange,
   onSelectBlock,
 }: PptSlideCanvasProps) {
   const { t } = useT();
@@ -136,10 +165,11 @@ export function PptSlideCanvas({
 
   const effectiveWidth = displayWidth && displayWidth > 0 ? displayWidth : measuredWidth;
   const scale = effectiveWidth > 0 ? effectiveWidth / baseW : 0.5;
+  const minFrameH = thumbnail ? 40 : 120;
   const frameStyle: React.CSSProperties =
     effectiveWidth > 0
       ? {
-          height: Math.max(120, Math.round(baseH * scale)),
+          height: Math.max(minFrameH, Math.round(baseH * scale)),
           ...(displayWidth && displayWidth > 0 ? { width: displayWidth, maxWidth: "none" } : {}),
         }
       : { aspectRatio: String(baseW / baseH) };
@@ -157,9 +187,10 @@ export function PptSlideCanvas({
   return (
     <div
       ref={frameRef}
-      className={`${styles.canvasFrame}${anchoredWholeSlide ? ` ${styles.anchored}` : ""}`}
+      className={`${styles.canvasFrame}${thumbnail ? ` ${styles.canvasFrameThumbnail}` : ""}${anchoredWholeSlide ? ` ${styles.anchored}` : ""}`}
       style={frameStyle}
-      data-ppt-canvas="true"
+      aria-hidden={thumbnail || undefined}
+      data-ppt-canvas={thumbnail ? "thumb" : "true"}
       data-slide-number={slide.slideNumber}
     >
       <div
@@ -175,10 +206,17 @@ export function PptSlideCanvas({
               x: 0.06,
               y: Math.min(0.82, 0.08 + index * 0.14),
               w: 0.88,
-              h: 0.12,
+              h: block.kind === "title" ? 0.16 : 0.24,
             };
             const isDecorative = Boolean(block.decorative);
-            const isSelected = !isDecorative && selectedBlockId === block.id;
+            const isTextEditable =
+              editable &&
+              !thumbnail &&
+              !isDecorative &&
+              (block.kind === "title" || block.kind === "text") &&
+              Boolean(onBlockTextChange) &&
+              (editableBlockIds ? editableBlockIds.has(block.id) : true);
+            const isSelected = !thumbnail && !editable && !isDecorative && selectedBlockId === block.id;
             const isLine = block.shapeKind === "line";
             const shapeClass =
               block.shapeKind === "ellipse"
@@ -194,7 +232,13 @@ export function PptSlideCanvas({
               styles.block,
               shapeClass,
               fillIsDark === true ? styles.blockOnDark : fillIsDark === false ? styles.blockOnLight : "",
-              isDecorative ? styles.blockDecorative : styles.blockInteractive,
+              isDecorative || thumbnail
+                ? styles.blockDecorative
+                : isTextEditable
+                  ? styles.blockEditable
+                  : !editable && onSelectBlock
+                    ? styles.blockInteractive
+                    : "",
               isSelected ? styles.blockSelected : "",
             ]
               .filter(Boolean)
@@ -228,11 +272,11 @@ export function PptSlideCanvas({
                 ref={isSelected ? selectedBlockRef : undefined}
                 className={blockClasses}
                 style={blockStyle}
-                aria-hidden={isDecorative || undefined}
-                data-ppt-block-id={block.id}
-                data-ppt-block-kind={block.kind}
+                aria-hidden={isDecorative || thumbnail || undefined}
+                data-ppt-block-id={thumbnail ? undefined : block.id}
+                data-ppt-block-kind={thumbnail ? undefined : block.kind}
                 onClick={
-                  isDecorative
+                  isDecorative || thumbnail || editable || !onSelectBlock
                     ? undefined
                     : (e) => {
                         e.stopPropagation();
@@ -248,10 +292,19 @@ export function PptSlideCanvas({
                       borderTopWidth: Math.max(1, ptToPx(block.borderWidthPt, 1)),
                     }}
                   />
+                ) : isTextEditable ? (
+                  <textarea
+                    className={styles.editableTextarea}
+                    style={resolvePrimaryTextStyle(block)}
+                    value={block.text}
+                    placeholder={textPlaceholder}
+                    aria-label={block.kind === "title" ? slide.title || "Title" : textPlaceholder || "Text"}
+                    onChange={(e) => onBlockTextChange?.(block.id, e.target.value)}
+                  />
                 ) : block.kind === "image" && block.imageDataUrl ? (
                   <img
                     src={block.imageDataUrl}
-                    alt={block.text || ""}
+                    alt={thumbnail ? "" : block.text || ""}
                     className={styles.blockImage}
                     style={{ objectFit: block.objectFit ?? "contain" }}
                     draggable={false}
@@ -298,7 +351,11 @@ export function PptSlideCanvas({
                                       className={cellClassName}
                                       style={cellStyle}
                                     >
-                                      {cell.text}
+                                      {thumbnail ? (
+                                        <span className={styles.thumbText} data-thumb-text={cell.text} />
+                                      ) : (
+                                        cell.text
+                                      )}
                                     </td>
                                   );
                                 })}
@@ -308,7 +365,11 @@ export function PptSlideCanvas({
                               <tr key={ri}>
                                 {row.map((cell, ci) => (
                                   <td key={ci} className={styles.tableCell}>
-                                    {cell}
+                                    {thumbnail ? (
+                                      <span className={styles.thumbText} data-thumb-text={cell} />
+                                    ) : (
+                                      cell
+                                    )}
                                   </td>
                                 ))}
                               </tr>
@@ -334,7 +395,11 @@ export function PptSlideCanvas({
                               className={styles.bullet}
                               style={bulletColor ? { color: bulletColor } : undefined}
                             >
-                              {para.bullet}
+                              {thumbnail ? (
+                                <span className={styles.thumbText} data-thumb-text={para.bullet} />
+                              ) : (
+                                para.bullet
+                              )}
                             </span>
                           )}
                           {para.runs.map((run, ri) => {
@@ -352,7 +417,11 @@ export function PptSlideCanvas({
                             runStyle.fontSize = `${runPx}px`;
                             return (
                               <span key={ri} style={runStyle}>
-                                {run.text}
+                                {thumbnail ? (
+                                  <span className={styles.thumbText} data-thumb-text={run.text} />
+                                ) : (
+                                  run.text
+                                )}
                               </span>
                             );
                           })}
@@ -362,7 +431,13 @@ export function PptSlideCanvas({
                   </div>
                 ) : block.text ? (
                   <div className={styles.textFlow}>
-                    <p className={styles.paragraph}>{block.text}</p>
+                    <p className={styles.paragraph}>
+                      {thumbnail ? (
+                        <span className={styles.thumbText} data-thumb-text={block.text} />
+                      ) : (
+                        block.text
+                      )}
+                    </p>
                   </div>
                 ) : null}
               </div>

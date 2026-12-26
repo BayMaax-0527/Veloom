@@ -11,7 +11,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import type * as pdfjsLib from "pdfjs-dist";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import railStyles from "./DocumentThumbRail.module.css";
 
@@ -20,13 +22,117 @@ interface DraftPageItem {
   rotation: number;
 }
 
+function PdfThumbCanvas({
+  pdfDoc,
+  activeDocRef,
+  origPage,
+  rotation,
+}: {
+  pdfDoc: pdfjsLib.PDFDocumentProxy;
+  activeDocRef?: React.RefObject<pdfjsLib.PDFDocumentProxy | null>;
+  origPage: number;
+  rotation: number;
+}) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [visible, setVisible] = useState(origPage <= 6);
+  const [rendered, setRendered] = useState(false);
+
+  useEffect(() => {
+    if (visible) return;
+    const el = wrapRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: "240px 0px" }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (activeDocRef && activeDocRef.current !== pdfDoc) return;
+    let cancelled = false;
+    let task: pdfjsLib.RenderTask | null = null;
+    setRendered(false);
+
+    void (async () => {
+      try {
+        const page = await pdfDoc.getPage(origPage);
+        if (cancelled || (activeDocRef && activeDocRef.current !== pdfDoc)) return;
+        const base = page.getViewport({ scale: 1 });
+        const targetCssW = 148;
+        const cssScale = Math.max(0.12, Math.min(0.45, targetCssW / Math.max(1, base.width)));
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const vp = page.getViewport({ scale: cssScale * dpr });
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        canvas.width = Math.max(1, Math.floor(vp.width));
+        canvas.height = Math.max(1, Math.floor(vp.height));
+        task = page.render({ canvasContext: ctx, viewport: vp, canvas });
+        await task.promise;
+        if (!cancelled) setRendered(true);
+      } catch {
+        // Non-fatal: placeholder fallback remains visible
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (task) {
+        try {
+          task.cancel();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [visible, pdfDoc, activeDocRef, origPage]);
+
+  const isLandscapeRot = rotation % 180 === 90;
+  const rotStyle: React.CSSProperties | undefined =
+    rotation !== 0
+      ? { transform: `rotate(${rotation}deg)${isLandscapeRot ? " scale(0.76)" : ""}` }
+      : undefined;
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`${railStyles.pdfThumbPageBox} ${railStyles.pdfThumbPageBoxCanvas}`}
+      data-pdf-real-thumb={rendered ? "true" : "loading"}
+    >
+      <canvas ref={canvasRef} className={railStyles.pdfThumbCanvas} style={rotStyle} />
+      {!rendered && (
+        <span className={railStyles.pdfThumbPageNum} style={{ position: "absolute" }}>
+          P{origPage}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export interface PdfPageThumbRailProps {
   numPages: number;
   currentPage: number;
+  pdfDoc?: pdfjsLib.PDFDocumentProxy | null;
+  activeDocRef?: React.RefObject<pdfjsLib.PDFDocumentProxy | null>;
   compact?: boolean;
+  overlay?: boolean;
   editable?: boolean;
   saving?: boolean;
   reloadNonce?: number;
+  onDirtyChange?: (hasChanges: boolean) => void;
   onJumpPage: (page: number) => void;
   onApply: (opts: {
     order: number[];
@@ -46,10 +152,14 @@ export interface PdfPageThumbRailProps {
 export function PdfPageThumbRail({
   numPages,
   currentPage,
+  pdfDoc = null,
+  activeDocRef,
   compact = false,
+  overlay = false,
   editable = true,
   saving = false,
   reloadNonce = 0,
+  onDirtyChange,
   onJumpPage,
   onApply,
   onExtract,
@@ -57,6 +167,7 @@ export function PdfPageThumbRail({
   onClose,
 }: PdfPageThumbRailProps) {
   const { t } = useT();
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [draft, setDraft] = useState<DraftPageItem[]>(() =>
     Array.from({ length: numPages }, (_, i) => ({ origPage: i + 1, rotation: 0 }))
   );
@@ -76,6 +187,26 @@ export function PdfPageThumbRail({
     if (draft.length !== numPages) return true;
     return draft.some((item, idx) => item.origPage !== idx + 1 || item.rotation !== 0);
   }, [draft, numPages]);
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(editable && hasChanges);
+  }, [editable, hasChanges]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
+
+  // Keep the active page thumbnail scrolled into view smoothly
+  useEffect(() => {
+    const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-pdf-thumb-page="${currentPage}"]`);
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [currentPage]);
 
   function reorderPage(fromIdx: number, toIdx: number) {
     if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= draft.length || toIdx >= draft.length) {
@@ -139,9 +270,11 @@ export function PdfPageThumbRail({
   const selectedOrigPages = draft.map((d) => d.origPage).filter((p) => selectedSet.has(p));
   const canDrag = editable && !saving;
 
+  const useOverlay = compact || overlay;
+
   return (
     <aside
-      className={`${railStyles.thumbRail}${compact ? ` ${railStyles.thumbRailCompact}` : ""}`}
+      className={`${railStyles.thumbRail}${useOverlay ? ` ${railStyles.thumbRailCompact}` : ""}`}
       aria-label={editable ? t("sf.pdf.orgTitle") : t("sf.office.thumbRailTitle")}
     >
       <div className={railStyles.railHeader}>
@@ -160,6 +293,7 @@ export function PdfPageThumbRail({
       </div>
 
       <div
+        ref={listRef}
         className={railStyles.railList}
         role="listbox"
         aria-label={editable ? t("sf.pdf.orgTitle") : t("sf.office.thumbRailTitle")}
@@ -325,17 +459,26 @@ export function PdfPageThumbRail({
                 )}
 
                 <div className={railStyles.pdfThumbPageWrap}>
-                  <div
-                    className={railStyles.pdfThumbPageBox}
-                    style={item.rotation !== 0 ? { transform: `rotate(${item.rotation}deg)` } : undefined}
-                  >
-                    <span className={railStyles.pdfThumbPageNum}>P{item.origPage}</span>
-                    <div className={railStyles.pdfThumbLines} aria-hidden="true">
-                      <span className={railStyles.pdfThumbLine} />
-                      <span className={railStyles.pdfThumbLine} />
-                      <span className={`${railStyles.pdfThumbLine} ${railStyles.pdfThumbLineShort}`} />
+                  {pdfDoc ? (
+                    <PdfThumbCanvas
+                      pdfDoc={pdfDoc}
+                      activeDocRef={activeDocRef}
+                      origPage={item.origPage}
+                      rotation={item.rotation}
+                    />
+                  ) : (
+                    <div
+                      className={railStyles.pdfThumbPageBox}
+                      style={item.rotation !== 0 ? { transform: `rotate(${item.rotation}deg)` } : undefined}
+                    >
+                      <span className={railStyles.pdfThumbPageNum}>P{item.origPage}</span>
+                      <div className={railStyles.pdfThumbLines} aria-hidden="true">
+                        <span className={railStyles.pdfThumbLine} />
+                        <span className={railStyles.pdfThumbLine} />
+                        <span className={`${railStyles.pdfThumbLine} ${railStyles.pdfThumbLineShort}`} />
+                      </div>
                     </div>
-                  </div>
+                  )}
                   <div className={railStyles.thumbMeta}>
                     <button
                       type="button"

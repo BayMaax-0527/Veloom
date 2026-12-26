@@ -527,6 +527,65 @@
     padding: 2px 8px;
   }
 
+  /* Dedicated Docked Speaker Notes Drawer (Sits cleanly below stage, zero collision with CanvasPageDock) */
+  .pptNotesDock {
+    flex-shrink: 0;
+    background: var(--vl-surface);
+    border-top: var(--vl-border-width) solid var(--vl-modal-hair);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .pptNotesDockHead {
+    width: 100%;
+    height: 32px;
+    padding: 0 14px;
+    border: 0;
+    background: transparent;
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .pptNotesDockHead:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .pptNotesDockSummary {
+    color: var(--vl-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 420px;
+    font-weight: 400;
+  }
+
+  .pptNotesDockBody {
+    padding: 0 14px 10px;
+  }
+
+  .pptNotesDockRead {
+    margin: 0;
+    font-size: var(--vl-text-xs);
+    line-height: 1.6;
+    color: var(--vl-ink-2);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .pptFocusExitBar {
+    position: absolute;
+    top: 14px;
+    right: 16px;
+    z-index: var(--vl-z-popover);
+  }
+
   /* ── Markdown-Style Nearby Chip Action inside FloatingSelectionBar ── */
   .floatQuickBtn {
     display: inline-flex;

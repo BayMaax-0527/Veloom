@@ -227,7 +227,8 @@ test("UseWorkspaceBootstrap, RightBrowserTab, PdfPreview, RightTerminalTab, AppM
 
   const pdf = readSource("packages/ui/src/components/PdfPreview.tsx");
   assert.match(pdf, /try\s*\{\s*const bytes\s*=\s*base64ToUint8Array\(pdfBase64\)/);
-  assert.match(pdf, /window\.addEventListener\("mouseup",\s*onWindowUp\)/);
+  const pdfCanvasItem = readSource("packages/ui/src/components/PdfPageCanvasItem.tsx");
+  assert.match(pdfCanvasItem, /window\.addEventListener\("mouseup",\s*onWindowUp\)/);
 
   const term = readSource("packages/ui/src/components/RightTerminalTab.tsx");
   assert.match(term, /\.catch\(\(err\)\s*=>\s*\{\s*releaseEvents\(\);/);

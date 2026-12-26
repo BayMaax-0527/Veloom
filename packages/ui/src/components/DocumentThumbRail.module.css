@@ -29,6 +29,16 @@
     box-shadow: var(--vl-float-card-shadow);
   }
 
+  .drawerBackdrop {
+    position: absolute;
+    inset: 0;
+    z-index: var(--vl-z-above);
+    background: color-mix(in srgb, var(--vl-ink) 12%, transparent);
+    border: 0;
+    padding: 0;
+    cursor: default;
+  }
+
   .railHeader {
     display: flex;
     align-items: center;
@@ -138,7 +148,7 @@
   }
 
   .thumbCardDraggable:hover .thumbDragGrip,
-  .thumbCardDraggable.thumbCardActive .thumbDragGrip {
+  .thumbCardDraggable:focus-within .thumbDragGrip {
     opacity: 1;
   }
 
@@ -146,6 +156,7 @@
     position: absolute;
     top: 10px;
     right: 10px;
+    z-index: var(--vl-z-above);
     display: inline-flex;
     align-items: center;
     gap: 2px;
@@ -159,8 +170,7 @@
   }
 
   .thumbCard:hover .thumbHoverOps,
-  .thumbCard:focus-within .thumbHoverOps,
-  .thumbCardActive .thumbHoverOps {
+  .thumbCard:focus-within .thumbHoverOps {
     opacity: 1;
   }
 
@@ -205,6 +215,18 @@
     overflow: hidden;
     gap: 4px;
     pointer-events: none;
+  }
+
+  .slideMiniCanvasBox {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-doc-paper-border);
+    background: var(--vl-paper-canvas-bg);
+    overflow: hidden;
+    pointer-events: none;
+    box-shadow: var(--vl-elevation-soft);
   }
 
   .slidePreviewTitle {
@@ -271,17 +293,38 @@
   }
 
   .pdfThumbPageBox {
-    height: 76px;
+    position: relative;
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    min-height: 96px;
+    max-height: 184px;
     border-radius: var(--vl-radius-sm);
     border: var(--vl-border-width) solid var(--vl-doc-paper-border);
     background: var(--vl-paper-canvas-bg);
     color: var(--vl-ink);
-    padding: 8px;
+    padding: 6px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+    overflow: hidden;
     transition: transform 160ms ease;
     pointer-events: none;
+  }
+
+  .pdfThumbPageBoxCanvas {
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .pdfThumbCanvas {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    transition: transform 160ms ease;
   }
 
   .pdfThumbPageNum {

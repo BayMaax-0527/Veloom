@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronUp,
   CopyPlus,
+  LayoutGrid,
+  List,
   Loader2,
   Plus,
   Presentation,
@@ -28,15 +30,32 @@ import {
   compilePptSnapshotOps,
   createInitialPptHistory,
   type EditablePptSlide,
+  editableSlideToPreview,
   flushPptTextEditsIntoSnapshot,
   nextPptUid,
   type PptEditHistory,
   type PptEditSnapshot,
   renumberPptSlides,
 } from "./PptEditHelpers.js";
+import { PptOutlineEditCard } from "./PptOutlineEditCard.js";
+import { PptSlideCanvas } from "./PptSlideCanvas.js";
 import { PptSlideThumbRail } from "./PptSlideThumbRail.js";
 
-const PPT_TOOL_PRIORITY = ["undo", "redo", "add-slide", "dup-slide", "del-slide", "notes"] as const;
+const PPT_TOOL_PRIORITY = [
+  "undo",
+  "redo",
+  "add-slide",
+  "dup-slide",
+  "del-slide",
+  "surface",
+  "notes",
+] as const;
+
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
 
 export interface PptLightweightEditorProps {
   relativePath: string;
@@ -79,9 +98,15 @@ export function PptLightweightEditor({
   );
   const [railOpen, setRailOpen] = useState(!compact);
   const [notesOpen, setNotesOpen] = useState(!compact);
+  const [editSurface, setEditSurface] = useState<"canvas" | "outline">("canvas");
   const [canvasZoom, setCanvasZoom] = useState(1);
+  const [canvasFitMode, setCanvasFitMode] = useState(true);
+  const [stageDims, setStageDims] = useState({ w: 0, h: 0 });
+  const [wrapWidth, setWrapWidth] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const revisionRef = useRef<string | null>(revision ?? null);
   useEffect(() => {
     if (revision) revisionRef.current = revision;
@@ -92,6 +117,22 @@ export function PptLightweightEditor({
   useEffect(() => {
     setRailOpen(!compact);
   }, [compact]);
+
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    const wrapEl = wrapRef.current;
+    if (!stageEl && !wrapEl) return;
+    const sync = () => {
+      if (stageEl) setStageDims({ w: stageEl.clientWidth, h: stageEl.clientHeight });
+      if (wrapEl) setWrapWidth(wrapEl.clientWidth);
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    if (stageEl) ro.observe(stageEl);
+    if (wrapEl) ro.observe(wrapEl);
+    return () => ro.disconnect();
+  }, [notesOpen, editSurface]);
 
   useEffect(() => {
     setHistory(createInitialPptHistory(slides, initialSlideIndex));
@@ -190,9 +231,17 @@ export function PptLightweightEditor({
             kind: "title",
             text: newTitle,
             baselineText: newTitle,
+            box: { x: 0.07, y: 0.09, w: 0.86, h: 0.16 },
             editable: true,
           },
-          { id: `${nextPptUid()}-body`, kind: "text", text: newBody, baselineText: newBody, editable: true },
+          {
+            id: `${nextPptUid()}-body`,
+            kind: "text",
+            text: newBody,
+            baselineText: newBody,
+            box: { x: 0.07, y: 0.29, w: 0.86, h: 0.56 },
+            editable: true,
+          },
         ],
       };
       snap.slides.splice(insertAfter, 0, created);
@@ -392,16 +441,76 @@ export function PptLightweightEditor({
       )
     : [];
   const hasTableOnSlide = visibleBlocks.some((b) => b.kind === "table");
+  const editableBlockIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!currentSlide) return ids;
+    for (const b of currentSlide.blocks) {
+      if (b.editable) ids.add(b.id);
+    }
+    return ids;
+  }, [currentSlide]);
+
+  const currentSlidePreview = useMemo(
+    () => (currentSlide ? editableSlideToPreview(currentSlide) : null),
+    [currentSlide]
+  );
+
+  const isNarrowOrMedium = compact || (wrapWidth > 0 && wrapWidth < 920);
+  const stageBaseW = stageDims.w > 0 ? Math.min(960, Math.max(280, stageDims.w - (compact ? 24 : 44))) : 880;
+  const dockClearance = compact ? 68 : 88;
+  const stageAvailH = stageDims.h > 0 ? Math.max(160, stageDims.h - dockClearance) : 0;
+  const fitZoom =
+    editSurface === "canvas" && stageAvailH > 0
+      ? Math.max(0.38, Math.min(1, Number(((stageAvailH * aspectRatio) / stageBaseW).toFixed(2))))
+      : 1;
+  const activeZoom = canvasFitMode ? fitZoom : canvasZoom;
+  const canvasDisplayWidth =
+    editSurface === "canvas" && stageDims.w > 0 ? Math.round(stageBaseW * activeZoom) : undefined;
+
+  const handleCanvasBlockTextChange = useCallback(
+    (blockId: string, nextVal: string) => {
+      if (!currentSlide) return;
+      updateTextField((sl) => {
+        const target = sl.blocks.find((b) => b.id === blockId);
+        if (!target) return;
+        target.text = nextVal;
+        if (target.kind === "title") {
+          sl.title = nextVal.split("\n")[0]?.trim() || sl.title;
+        }
+      }, `blk:${currentSlide.uid}:${blockId}`);
+    },
+    [currentSlide, updateTextField]
+  );
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      setCanvasFitMode(false);
+      const delta = e.deltaY < 0 ? 0.12 : -0.12;
+      setCanvasZoom((prev) =>
+        Math.max(0.45, Math.min(2, Number(((canvasFitMode ? fitZoom : prev) + delta).toFixed(2))))
+      );
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [canvasFitMode, fitZoom]);
 
   return (
     <div
+      ref={wrapRef}
       className={`office-wrap${compact ? " compact" : ""}`}
+      tabIndex={-1}
       onKeyDown={(e) => {
         const mod = e.metaKey || e.ctrlKey;
         if (mod && e.key.toLowerCase() === "s") {
           e.preventDefault();
           void handleSave();
-        } else if (
+          return;
+        }
+        if (
           mod &&
           e.key.toLowerCase() === "z" &&
           document.activeElement?.tagName !== "TEXTAREA" &&
@@ -410,6 +519,25 @@ export function PptLightweightEditor({
           e.preventDefault();
           if (e.shiftKey) handleRedo();
           else handleUndo();
+          return;
+        }
+        if (isEditableKeyboardTarget(e.target) || currentSlides.length === 0) return;
+        if (e.key === "ArrowLeft" || e.key === "PageUp") {
+          if (slideIdx > 0) {
+            e.preventDefault();
+            setActiveIndex(slideIdx - 1);
+          }
+        } else if (e.key === "ArrowRight" || e.key === "PageDown") {
+          if (slideIdx < currentSlides.length - 1) {
+            e.preventDefault();
+            setActiveIndex(slideIdx + 1);
+          }
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          setActiveIndex(0);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          setActiveIndex(currentSlides.length - 1);
         }
       }}
     >
@@ -515,6 +643,23 @@ export function PptLightweightEditor({
           </button>
           <button
             type="button"
+            data-tool-id="surface"
+            className={`mde-fmt-btn vl-fmt-pill${editSurface === "outline" ? " active" : ""}`}
+            aria-pressed={editSurface === "outline"}
+            title={t("sf.officeEdit.pptx.surfaceToggleTitle")}
+            aria-label={t("sf.officeEdit.pptx.surfaceToggleTitle")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setEditSurface((s) => (s === "canvas" ? "outline" : "canvas"))}
+          >
+            {editSurface === "outline" ? <LayoutGrid size={12} /> : <List size={12} />}
+            <span>
+              {editSurface === "outline"
+                ? t("sf.officeEdit.pptx.surfaceCanvas")
+                : t("sf.officeEdit.pptx.surfaceOutline")}
+            </span>
+          </button>
+          <button
+            type="button"
             data-tool-id="notes"
             className={`mde-fmt-btn vl-fmt-pill${notesOpen ? " active" : ""}`}
             aria-pressed={notesOpen}
@@ -564,6 +709,15 @@ export function PptLightweightEditor({
       )}
 
       <div className={railStyles.workspaceSplit}>
+        {isNarrowOrMedium && railOpen && currentSlides.length > 0 && (
+          <button
+            type="button"
+            className={railStyles.drawerBackdrop}
+            aria-label={t("sf.office.toggleThumbRail")}
+            onClick={() => setRailOpen(false)}
+          />
+        )}
+
         {railOpen && currentSlides.length > 0 && (
           <PptSlideThumbRail
             slides={currentSlides.map((s) => ({
@@ -572,14 +726,17 @@ export function PptLightweightEditor({
               title: s.title,
               snippet: s.blocks.find((b) => !b.decorative && b.kind === "text")?.text.split("\n")[0] ?? "",
               background: s.background,
+              slidePreview: editableSlideToPreview(s),
             }))}
             activeIndex={slideIdx}
+            aspectRatio={aspectRatio}
             compact={compact}
+            overlay={isNarrowOrMedium}
             editable
             saving={saving}
             onSelect={(idx) => {
               setActiveIndex(idx);
-              if (compact) setRailOpen(false);
+              if (isNarrowOrMedium) setRailOpen(false);
             }}
             onClose={() => setRailOpen(false)}
             onReorder={handleReorderSlide}
@@ -590,114 +747,36 @@ export function PptLightweightEditor({
         )}
 
         <div className={railStyles.stageColumn}>
-          <div className="ppt-stage-scroll">
-            {!currentSlide ? (
+          <div className="ppt-stage-scroll" ref={stageRef}>
+            {!currentSlide || !currentSlidePreview ? (
               <div className="space-empty">{t("sf.office.pptEmpty")}</div>
-            ) : (
+            ) : editSurface === "canvas" ? (
               <>
-                <div
-                  className={`${editStyles.pptCanvasPaper}${compact ? ` ${editStyles.pptCanvasPaperCompact}` : ""}`}
-                  style={{
-                    aspectRatio: String(aspectRatio),
-                    ...(Math.abs(canvasZoom - 1) > 0.001 ? { zoom: canvasZoom } : {}),
-                  }}
-                >
-                  <div className={editStyles.pptCanvasMeta}>
-                    <span>
-                      #{currentSlide.slideNumber} / {currentSlides.length}
-                    </span>
+                <PptSlideCanvas
+                  slide={currentSlidePreview}
+                  aspectRatio={aspectRatio}
+                  displayWidth={canvasDisplayWidth}
+                  editable
+                  editableBlockIds={editableBlockIds}
+                  textPlaceholder={t("sf.officeEdit.pptx.textPlaceholder")}
+                  onBlockTextChange={handleCanvasBlockTextChange}
+                />
+                {hasTableOnSlide && (
+                  <div className={editStyles.pptReadOnlyHint}>
+                    {t("sf.officeEdit.pptx.tableReadOnlyHint")}
                   </div>
-
-                  {visibleBlocks.length === 0 ? (
-                    <div className="space-empty">{t("sf.office.slideNoTextOrTable")}</div>
-                  ) : (
-                    visibleBlocks.map((block) => (
-                      <div key={block.id} className={editStyles.pptCanvasSlot}>
-                        {block.kind === "table" && block.rows ? (
-                          <div className="md-table-wrap" style={{ margin: 0 }}>
-                            <table className="md-table">
-                              <tbody>
-                                {block.rows.map((row, ri) => (
-                                  <tr key={ri}>
-                                    {row.map((cell, ci) =>
-                                      ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
-                                    )}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        ) : block.kind === "image" && block.imageDataUrl ? (
-                          <img
-                            src={block.imageDataUrl}
-                            alt={block.text || t("sf.office.slideImageAlt")}
-                            style={{ maxWidth: "100%", maxHeight: 200, objectFit: "contain" }}
-                          />
-                        ) : (
-                          <textarea
-                            className={`${editStyles.pptCanvasTextarea}${
-                              block.kind === "title" ? ` ${editStyles.pptCanvasTitle}` : ""
-                            }`}
-                            rows={Math.max(1, Math.min(8, block.text.split("\n").length))}
-                            value={block.text}
-                            placeholder={t("sf.officeEdit.pptx.textPlaceholder")}
-                            onChange={(e) => {
-                              const nextVal = e.target.value;
-                              updateTextField((sl) => {
-                                const target = sl.blocks.find((b) => b.id === block.id);
-                                if (!target) return;
-                                target.text = nextVal;
-                                if (target.kind === "title") {
-                                  sl.title = nextVal.split("\n")[0]?.trim() || sl.title;
-                                }
-                              }, `blk:${currentSlide.uid}:${block.id}`);
-                            }}
-                          />
-                        )}
-                      </div>
-                    ))
-                  )}
-
-                  {hasTableOnSlide && (
-                    <div className={editStyles.pptReadOnlyHint}>
-                      {t("sf.officeEdit.pptx.tableReadOnlyHint")}
-                    </div>
-                  )}
-                </div>
-
-                <div className={editStyles.pptNotesAccordion}>
-                  <button
-                    type="button"
-                    className={editStyles.pptNotesToggle}
-                    aria-expanded={notesOpen}
-                    onClick={() => setNotesOpen((v) => !v)}
-                  >
-                    <span className={editStyles.pptNotesToggleLeft}>
-                      <StickyNote size={12} />
-                      <span>{t("sf.office.speakerNotes", { page: currentSlide.slideNumber })}</span>
-                    </span>
-                    {notesOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                  </button>
-                  {notesOpen && (
-                    <div className={editStyles.pptNotesBody}>
-                      <textarea
-                        className={editStyles.pptNotesEditor}
-                        rows={3}
-                        value={currentSlide.notes}
-                        placeholder={t("sf.officeEdit.pptx.notesPlaceholder", {
-                          page: currentSlide.slideNumber,
-                        })}
-                        onChange={(e) => {
-                          const nextNotes = e.target.value;
-                          updateTextField((sl) => {
-                            sl.notes = nextNotes;
-                          }, `notes:${currentSlide.uid}`);
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
+                )}
               </>
+            ) : (
+              <PptOutlineEditCard
+                slide={currentSlide}
+                totalSlides={currentSlides.length}
+                visibleBlocks={visibleBlocks}
+                hasTableOnSlide={hasTableOnSlide}
+                compact={compact}
+                zoom={activeZoom}
+                onBlockTextChange={handleCanvasBlockTextChange}
+              />
             )}
           </div>
 
@@ -713,19 +792,73 @@ export function PptLightweightEditor({
               onToggleRail={() => setRailOpen((v) => !v)}
               onGoPage={(page) => setActiveIndex(page - 1)}
               zoom={{
-                zoom: canvasZoom,
-                minZoom: 0.5,
+                zoom: activeZoom,
+                minZoom: 0.45,
                 maxZoom: 2,
-                fitActive: Math.abs(canvasZoom - 1) < 0.001,
-                onZoomIn: () => setCanvasZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2)))),
-                onZoomOut: () => setCanvasZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2)))),
-                onReset: () => setCanvasZoom(1),
-                onFit: () => setCanvasZoom(1),
+                fitActive: canvasFitMode,
+                onZoomIn: () => {
+                  setCanvasFitMode(false);
+                  setCanvasZoom(Math.min(2, Number((activeZoom + 0.15).toFixed(2))));
+                },
+                onZoomOut: () => {
+                  setCanvasFitMode(false);
+                  setCanvasZoom(Math.max(0.45, Number((activeZoom - 0.15).toFixed(2))));
+                },
+                onReset: () => {
+                  setCanvasFitMode(false);
+                  setCanvasZoom(1);
+                },
+                onFit: () => {
+                  setCanvasFitMode(true);
+                  setCanvasZoom(fitZoom);
+                },
               }}
             />
           )}
         </div>
       </div>
+
+      {/* Dedicated Docked Speaker Notes Drawer (Cleanly below stage, zero dock overlap) */}
+      {currentSlide && (
+        <section
+          className={editStyles.pptNotesDock}
+          aria-label={t("sf.office.speakerNotes", { page: currentSlide.slideNumber })}
+        >
+          <button
+            type="button"
+            className={editStyles.pptNotesDockHead}
+            aria-expanded={notesOpen}
+            onClick={() => setNotesOpen((v) => !v)}
+          >
+            <span className={editStyles.pptNotesToggleLeft}>
+              <StickyNote size={12} />
+              <span>{t("sf.office.speakerNotes", { page: currentSlide.slideNumber })}</span>
+              {!notesOpen && currentSlide.notes.trim() && (
+                <span className={editStyles.pptNotesDockSummary}>— {currentSlide.notes}</span>
+              )}
+            </span>
+            {notesOpen ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+          </button>
+          {notesOpen && (
+            <div className={editStyles.pptNotesDockBody}>
+              <textarea
+                className={editStyles.pptNotesEditor}
+                rows={2}
+                value={currentSlide.notes}
+                placeholder={t("sf.officeEdit.pptx.notesPlaceholder", {
+                  page: currentSlide.slideNumber,
+                })}
+                onChange={(e) => {
+                  const nextNotes = e.target.value;
+                  updateTextField((sl) => {
+                    sl.notes = nextNotes;
+                  }, `notes:${currentSlide.uid}`);
+                }}
+              />
+            </div>
+          )}
+        </section>
+      )}
 
       <footer className="vl-viewer-statusbar">
         <span className="vl-viewer-statusbar-left">
@@ -744,6 +877,8 @@ export function PptLightweightEditor({
             <span className={editStyles.dirtyCount}>
               {t("sf.officeEdit.unsavedCount", { count: unsavedCount })}
             </span>
+          ) : editSurface === "canvas" && !compact ? (
+            t("sf.officeEdit.pptx.inCanvasHint")
           ) : (
             t("sf.officeEdit.cleanStatus")
           )}
