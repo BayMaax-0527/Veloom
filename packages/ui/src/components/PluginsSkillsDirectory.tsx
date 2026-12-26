@@ -1,9 +1,23 @@
 import { getActiveLocale, t as translate } from "@veloom/shared/I18n.js";
-import { Check, FolderOpen, FolderPlus, Search, Sparkles, X } from "lucide-react";
+import {
+  Check,
+  FolderOpen,
+  FolderPlus,
+  Pencil,
+  Plus,
+  Power,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
-import type { SkillInfo } from "../../../shared/src/Types.js";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ManagedPersonalSkill, SkillInfo } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
+import { PersonalSkillEditorModal } from "./PersonalSkillEditorModal.js";
+import modalStyles from "./PersonalSkillEditorModal.module.css";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 
 const SKILL_PREVIEW_LIMIT = 12;
@@ -41,6 +55,7 @@ export interface DirectorySkillItem {
   path?: string;
   category: SkillCategoryTab;
   sourceLabel?: string;
+  managedPersonal?: ManagedPersonalSkill;
 }
 
 export function formatSkillTitle(rawName: string): string {
@@ -60,7 +75,8 @@ export function formatSkillTitle(rawName: string): string {
 
 export function collectDirectorySkills(
   skills: SkillInfo[],
-  installedEntries: InstalledPluginEntry[]
+  installedEntries: InstalledPluginEntry[],
+  managedPersonalSkills: ManagedPersonalSkill[] = []
 ): {
   all: DirectorySkillItem[];
   personal: DirectorySkillItem[];
@@ -71,8 +87,12 @@ export function collectDirectorySkills(
   const project: DirectorySkillItem[] = [];
   const plugin: DirectorySkillItem[] = [];
   const seenPluginKeys = new Set<string>();
+  const managedByPath = new Map(managedPersonalSkills.map((item) => [item.path, item]));
+  const matchedManagedIds = new Set<string>();
 
   for (const s of skills) {
+    const managed = managedByPath.get(s.path);
+    if (managed) matchedManagedIds.add(managed.id);
     const item: DirectorySkillItem = {
       key: `${s.scope}:${s.path || s.name}`,
       name: s.name,
@@ -81,6 +101,7 @@ export function collectDirectorySkills(
       path: s.path,
       category: s.scope === "project" ? "project" : s.scope === "plugin" ? "plugin" : "personal",
       sourceLabel: s.sourceName,
+      managedPersonal: managed,
     };
     if (s.scope === "project") {
       project.push(item);
@@ -93,6 +114,19 @@ export function collectDirectorySkills(
     } else {
       personal.push(item);
     }
+  }
+
+  for (const managed of managedPersonalSkills) {
+    if (matchedManagedIds.has(managed.id)) continue;
+    personal.push({
+      key: `managed:${managed.id}`,
+      name: managed.name,
+      displayName: formatSkillTitle(managed.name),
+      description: managed.description || translate("pc.skills.defaultDesc"),
+      path: managed.path,
+      category: "personal",
+      managedPersonal: managed,
+    });
   }
 
   for (const entry of installedEntries) {
@@ -307,10 +341,29 @@ export function PluginsSkillsDirectory({
   showNotice,
 }: PluginsSkillsDirectoryProps) {
   const { t, locale } = useT();
+  const [managedPersonal, setManagedPersonal] = useState<ManagedPersonalSkill[]>([]);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingSkill, setEditingSkill] = useState<ManagedPersonalSkill | undefined>(undefined);
+  const [editingBody, setEditingBody] = useState("");
+
+  const refreshManagedPersonal = useCallback(async () => {
+    const fn = window.veloom?.extensions?.listPersonalSkills;
+    if (!fn) return;
+    try {
+      setManagedPersonal(await fn());
+    } catch {
+      // ignore if unavailable in older test harnesses
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshManagedPersonal();
+  }, [refreshManagedPersonal, skills]);
+
   const directory = useMemo(() => {
     void locale;
-    return collectDirectorySkills(skills, installedEntries);
-  }, [skills, installedEntries, locale]);
+    return collectDirectorySkills(skills, installedEntries, managedPersonal);
+  }, [skills, installedEntries, managedPersonal, locale]);
 
   const [categoryExpanded, setCategoryExpanded] = useState(false);
   const [activeCategory, setActiveCategory] = useState<SkillFilterTab>("all");
@@ -403,6 +456,116 @@ export function PluginsSkillsDirectory({
           <p className="vl-skill-card-desc" title={skill.description}>
             {skill.description}
           </p>
+          {skill.managedPersonal && (
+            <div className={modalStyles.managedRow}>
+              <span className={modalStyles.managedTag}>{t("pc.skills.managedBadge")}</span>
+              {skill.managedPersonal.pendingRestoreApproval && (
+                <span className={`${modalStyles.managedTag} ${modalStyles.managedTagWarn}`}>
+                  {t("pc.skills.pendingRestoreBadge")}
+                </span>
+              )}
+              {skill.managedPersonal.externallyModified && (
+                <span className={`${modalStyles.managedTag} ${modalStyles.managedTagWarn}`}>
+                  {t("pc.skills.modifiedBadge")}
+                </span>
+              )}
+              {!skill.managedPersonal.enabled && !skill.managedPersonal.pendingRestoreApproval && (
+                <span className={modalStyles.managedTag}>{t("pc.skills.disabledBadge")}</span>
+              )}
+              <button
+                type="button"
+                className={modalStyles.managedActionBtn}
+                disabled={busyKeys.has(`ps-edit:${skill.managedPersonal.id}`)}
+                onClick={() => {
+                  const target = skill.managedPersonal!;
+                  void runAction(`ps-edit:${target.id}`, async () => {
+                    const res = await window.veloom.extensions.readPersonalSkill?.(target.id);
+                    if (res?.ok && res.data) {
+                      setEditingSkill(res.data.skill);
+                      setEditingBody(res.data.body);
+                      setEditorOpen(true);
+                    } else if (res?.error) {
+                      showNotice(res.error, "error");
+                    }
+                  });
+                }}
+              >
+                <Pencil size={11} />
+                <span>{t("pc.skills.editBtn")}</span>
+              </button>
+              {skill.managedPersonal.pendingRestoreApproval ? (
+                <button
+                  type="button"
+                  className={modalStyles.managedActionBtn}
+                  disabled={busyKeys.has(`ps-approve:${skill.managedPersonal.id}`)}
+                  onClick={() => {
+                    const target = skill.managedPersonal!;
+                    void runAction(`ps-approve:${target.id}`, async () => {
+                      const res = await window.veloom.extensions.approveRestoredPersonalSkill?.(target.id);
+                      if (res?.ok) {
+                        await refreshManagedPersonal();
+                        await onReloadExtensions();
+                        showNotice(t("pc.skills.restoredNotice"));
+                      } else if (res?.error) {
+                        showNotice(res.error, "error");
+                      }
+                    });
+                  }}
+                >
+                  <ShieldCheck size={11} />
+                  <span>{t("pc.skills.approveRestoreBtn")}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={modalStyles.managedActionBtn}
+                  disabled={busyKeys.has(`ps-toggle:${skill.managedPersonal.id}`)}
+                  onClick={() => {
+                    const target = skill.managedPersonal!;
+                    void runAction(`ps-toggle:${target.id}`, async () => {
+                      const res = await window.veloom.extensions.togglePersonalSkill?.(
+                        target.id,
+                        !target.enabled
+                      );
+                      if (res?.ok) {
+                        await refreshManagedPersonal();
+                        await onReloadExtensions();
+                        showNotice(t("pc.skills.toggledNotice"));
+                      } else if (res?.error) {
+                        showNotice(res.error, "error");
+                      }
+                    });
+                  }}
+                >
+                  <Power size={11} />
+                  <span>
+                    {skill.managedPersonal.enabled ? t("pc.skills.disableBtn") : t("pc.skills.enableBtn")}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                className={`${modalStyles.managedActionBtn} ${modalStyles.managedActionDanger}`}
+                disabled={busyKeys.has(`ps-trash:${skill.managedPersonal.id}`)}
+                onClick={() => {
+                  const target = skill.managedPersonal!;
+                  void runAction(`ps-trash:${target.id}`, async () => {
+                    const res = await window.veloom.extensions.removePersonalSkill?.(target.id);
+                    if (res?.ok) {
+                      await refreshManagedPersonal();
+                      await onReloadExtensions();
+                      showNotice(t("pc.skills.trashedNotice", { name: target.name }));
+                    } else if (res?.error) {
+                      showNotice(res.error, "error");
+                    }
+                  });
+                }}
+              >
+                <Trash2 size={11} />
+                <span>{t("pc.skills.trashBtn")}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <span className="vl-skill-card-trailing" aria-hidden="true">
@@ -449,6 +612,20 @@ export function PluginsSkillsDirectory({
               </button>
             )}
           </div>
+          {typeof window !== "undefined" && window.veloom?.extensions?.savePersonalSkill && (
+            <button
+              type="button"
+              className="vl-capsule-pill"
+              onClick={() => {
+                setEditingSkill(undefined);
+                setEditingBody("");
+                setEditorOpen(true);
+              }}
+            >
+              <Plus size={15} />
+              <span>{t("pc.skills.newPersonalBtn")}</span>
+            </button>
+          )}
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-primary"
@@ -558,6 +735,22 @@ export function PluginsSkillsDirectory({
           </div>
         )}
       </div>
+
+      <PersonalSkillEditorModal
+        open={editorOpen}
+        editingSkill={editingSkill}
+        initialBody={editingBody}
+        onClose={() => setEditorOpen(false)}
+        onSubmit={async (input) => {
+          const res = await window.veloom.extensions.savePersonalSkill?.(input);
+          if (!res) return "Unavailable";
+          if (!res.ok) return res.error ?? "Failed";
+          await refreshManagedPersonal();
+          await onReloadExtensions();
+          showNotice(t("pc.skills.savedNotice", { name: input.name }));
+          return null;
+        }}
+      />
     </>
   );
 }

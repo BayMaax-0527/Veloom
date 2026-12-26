@@ -76,6 +76,19 @@ export function RightAgentWorkEvidence({
                 <>
                   <div className={insp.evFactText}>{fact.text}</div>
                   <div className={insp.evFactMeta}>
+                    {fact.factKind === "preference" &&
+                      (fact.basisKind === "owner" || fact.basisKind === "inferred") && (
+                        <span>
+                          {fact.basisKind === "owner"
+                            ? t("lc.rich.ownerExplicit")
+                            : t("lc.rich.inferredPreferenceBasis", {
+                                count: fact.preferenceEvidenceCount ?? 1,
+                              })}
+                          {fact.scopeTarget
+                            ? ` · ${t("lc.rich.preferenceTarget", { target: fact.scopeTarget })}`
+                            : ""}
+                        </span>
+                      )}
                     <span>
                       {fact.invalidAt
                         ? t("dr.ev.validRange", {
@@ -85,16 +98,18 @@ export function RightAgentWorkEvidence({
                         : t("dr.ev.validFrom", { from: date.format(fact.validFrom) })}
                     </span>
                     <span>
-                      {fact.recordedUntil
-                        ? t("dr.ev.recordedRange", {
-                            at: date.format(fact.createdAt),
-                            until: date.format(fact.recordedUntil),
-                          })
-                        : t("dr.ev.recordedAt", { at: date.format(fact.createdAt) })}
+                      {fact.preferenceStopped
+                        ? t("lc.rich.preferenceStopped")
+                        : fact.recordedUntil
+                          ? t("dr.ev.recordedRange", {
+                              at: date.format(fact.createdAt),
+                              until: date.format(fact.recordedUntil),
+                            })
+                          : t("dr.ev.recordedAt", { at: date.format(fact.createdAt) })}
                     </span>
                   </div>
                   <Sources list={fact.citations} />
-                  {!stale && !fact.recordedUntil && (
+                  {!stale && !fact.recordedUntil && !fact.preferenceStopped && (
                     <div className={insp.evFactActions}>
                       <Button
                         size="sm"
@@ -104,6 +119,16 @@ export function RightAgentWorkEvidence({
                       >
                         {t("dr.ev.correctMemory")}
                       </Button>
+                      {fact.factKind === "preference" && fact.basisKind === "inferred" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={!!agent.pending}
+                          onClick={() => void agent.run({ op: "stopPreference", factId: fact.id })}
+                        >
+                          {t("lc.rich.stopPreference")}
+                        </Button>
+                      )}
                       {fact.ownerCorrection && (
                         <Button
                           size="sm"

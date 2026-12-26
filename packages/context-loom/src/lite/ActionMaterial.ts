@@ -2,7 +2,7 @@ import { mailAddress } from "./ActionAddress.js";
 import type { DatabaseSync } from "node:sqlite";
 import { basename, isAbsolute } from "node:path";
 import type { DeliverySelection } from "@veloom/shared/LoomDelivery.js";
-import type { LiteCitation, LiteFacets, LiteFilePlan } from "@veloom/shared/LoomLite.js";
+import type { LiteCitation, LiteDomain, LiteFacets, LiteFilePlan } from "@veloom/shared/LoomLite.js";
 import {
   check,
   hash,
@@ -28,6 +28,7 @@ import { dayMs } from "../core/WindowAging.js";
 import { allowsIsolatedNonTargetGaps } from "../core/SourceVerification.js";
 import { bodyWarning, disclosure, ownerProhibitsMail } from "../core/Disclosure.js";
 import { validLiteOriginalId } from "./LoomOriginalVersions.js";
+import { assertWaitingSatisfiedForDelivery } from "./LoomWorkWaiting.js";
 import { sentBindings, turnAuthority } from "./ActionScope.js";
 export { standaloneRecipient, standaloneSender, standaloneSnapshot } from "./ActionScope.js";
 
@@ -154,6 +155,17 @@ export function actionMaterial(
         .get(item.id),
       changed
     );
+  const waitingFingerprint = work
+    ? assertWaitingSatisfiedForDelivery(
+        db,
+        {
+          work_id: String(work.work_id),
+          domain: String(work.domain) as LiteDomain,
+          next_steps_json: String(work.next_steps_json),
+        },
+        true
+      )
+    : undefined;
   const facets = JSON.parse(String(card.facets_json)) as LiteFacets;
   const matchedEvent = (facets.events ?? []).find(
     (ev) => ev.id === item.proposal && ev.targetCalendarId && (ev.revision ?? 1) === item.revision
@@ -249,7 +261,15 @@ export function actionMaterial(
     );
     return {
       ...material,
-      seal: hash(material, matchedEvent, owners, facts, card.work_id, card.work_revision),
+      seal: hash(
+        material,
+        matchedEvent,
+        owners,
+        facts,
+        card.work_id,
+        card.work_revision,
+        ...(waitingFingerprint ? [waitingFingerprint] : [])
+      ),
     };
   }
   const products = [...(facets.filePlans ?? []), ...(facets.replyDrafts ?? [])].filter(
@@ -617,6 +637,7 @@ export function actionMaterial(
       card.work_id,
       card.work_revision,
       facets.chosenOptionId,
+      ...(waitingFingerprint ? [waitingFingerprint] : []),
       ...(turn ? [turn.proof] : [])
     ),
   };

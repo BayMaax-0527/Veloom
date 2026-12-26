@@ -1,6 +1,6 @@
 # Loomi 记忆可靠性、轻量检索与工作衔接升级方案（精简定稿）
 
-**待实施** · 2026-12-26 · 基于最新本地 `main` 的 Loom Lite v2（`packages/context-loom/src/lite/*`）。本文是在原 2026-12-24 调研方案基础上的**精简定稿版**，遵循 Veloom「**薄本体、防膨胀、只补模型升级无法替代的宿主硬能力**」原则，聚焦以约 30% 工程复杂度换取 80%+ 核心体感提升。
+**已落地（2026-12-26）** · 基于 Loom Lite v2（`packages/context-loom/src/lite/*`）。本文是在原 2026-12-24 调研方案基础上的**精简定稿版**，遵循 Veloom「**薄本体、防膨胀、只补模型升级无法替代的宿主硬能力**」原则，聚焦以约 30% 工程复杂度换取 80%+ 核心体感提升。全部三阶段（M01–M19 自动化验收、UI 与性能门禁）已实现并通过全仓回归与安全审计；真实多引擎与 30 天留出实机验证随 [LocalVerificationHandoff.md](LocalVerificationHandoff.md) 统一收口。
 
 设计边界沿用[主动式轻量脉络](LoomProactiveArchitecture.md)、[Loomi 共享执行](LoomiAgentArchitecture.md)与[对话接续与任务授权](DialogExecutionPlan.md)；与通用对话/工作区文件已落地的基础设施（工具按需加载、工作区 FTS5 目录、产物血缘、零信任污点防护、直连 API 前缀缓存等）保持职责分离，不重复建设。
 

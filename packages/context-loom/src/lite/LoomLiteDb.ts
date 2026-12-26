@@ -13,6 +13,7 @@ import {
   backupLite,
   restoreLite,
   clearOriginals,
+  invalidateWaitingDownstreams,
   pruneLite,
   storageUsage,
   type LiteBackup,
@@ -75,6 +76,7 @@ export interface LiteFact {
   recorded_until?: number | null;
   review_at?: number | null;
   review_json?: string | null;
+  preference_json?: string | null;
 }
 export interface LiteCard {
   card_id?: string;
@@ -118,10 +120,14 @@ export function nextFactReview(from: number, until: number | null, now: number, 
   );
 }
 
-export const LOOM_LITE_SCHEMA_VERSION = 2;
+export const LOOM_LITE_SCHEMA_VERSION = 3;
 
 export class LoomLiteDb {
   readonly db: DatabaseSync;
+  private _mutationVersion = 0;
+  get mutationVersion(): number {
+    return this._mutationVersion;
+  }
   constructor(file: string) {
     const memory = file === ":memory:";
     if (!memory) {
@@ -201,6 +207,12 @@ export class LoomLiteDb {
             (SELECT 1 FROM json_each(citations_json) j JOIN originals o ON o.original_id=json_extract(j.value,'$.originalId') WHERE o.active=0)`)
             .run(Date.now());
         }
+        if (
+          !this.db
+            .prepare("SELECT 1 FROM pragma_table_info('narrative_facts') WHERE name='preference_json'")
+            .get()
+        )
+          this.db.exec("ALTER TABLE narrative_facts ADD COLUMN preference_json TEXT");
         const retired = normalizeRetirements(this.db);
         if (retired) this.invalidate(retired.facts, retired.originals, retired.now, undefined, true);
         // Earlier builds could consume the review marker on an empty decision.
@@ -245,6 +257,7 @@ export class LoomLiteDb {
       const result = fn();
       check(!(result instanceof Promise), "事务内不能等待异步任务");
       this.db.exec(nested ? "RELEASE lite" : "COMMIT");
+      if (!nested) this._mutationVersion += 1;
       return result;
     } catch (err) {
       if (this.db.isTransaction) this.db.exec(nested ? "ROLLBACK TO lite; RELEASE lite" : "ROLLBACK");
@@ -284,6 +297,7 @@ export class LoomLiteDb {
     check(input.source_id && input.category, "来源无效");
     if (input.plan_cache_json) valid(input.plan_cache_json);
     this.insert("sources_cursor", input);
+    this._mutationVersion += 1;
   }
   ingest(input: LiteOriginal): string {
     return this.ingestVersion(input, "direct").id;
@@ -388,7 +402,8 @@ export class LoomLiteDb {
         "UPDATE narrative_facts SET recorded_until=max(created_at,?),review_at=NULL WHERE fact_id=? AND recorded_until IS NULL RETURNING citations_json"
       )
       .get(now, id);
-    if (row)
+    if (row) {
+      this._mutationVersion += 1;
       this.invalidate(
         [id],
         JSON.parse(String(row.citations_json))
@@ -396,6 +411,7 @@ export class LoomLiteDb {
           .filter(Boolean),
         now
       );
+    }
   }
   // A change in applicability has to reach existing work even when a source is silent.
   activateFact(row: FactRow, now: number) {
@@ -462,6 +478,16 @@ export class LoomLiteDb {
         row.work_id
       );
     }
+    const affectedUpstreams = this.db
+      .prepare(
+        "SELECT work_id FROM work_items WHERE progress_state='done' AND (" +
+          refs +
+          " OR (citations_json='[]' AND evidence_orig_id IN (SELECT value FROM json_each(?))))"
+      )
+      .all(...args, args[1])
+      .map((r) => String(r.work_id))
+      .concat(work.map((r) => String(r.work_id)));
+    const downstreamIds = invalidateWaitingDownstreams(this.db, affectedUpstreams, now);
     const affected = this.db
       .prepare(
         "UPDATE work_cards SET card_state='superseded',updated_at=? WHERE " +
@@ -470,7 +496,7 @@ export class LoomLiteDb {
           refs +
           " OR work_id IN (SELECT value FROM json_each(?))) RETURNING turn_id"
       )
-      .all(now, ...args, JSON.stringify(work.map((r) => r.work_id)));
+      .all(now, ...args, JSON.stringify([...work.map((r) => r.work_id), ...downstreamIds]));
     for (const id of new Set(affected.map((c) => c.turn_id))) if (id) refreshUnread(this.db, String(id));
   }
 
@@ -894,6 +920,7 @@ export class LoomLiteDb {
     this.db
       .prepare("DELETE FROM originals WHERE source_id=? AND external_object='' AND active=0")
       .run(sourceId);
+    this._mutationVersion += 1;
   }
   backup(): LiteBackup {
     return this.tx(() => backupLite(this.db));

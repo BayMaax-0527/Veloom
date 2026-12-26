@@ -35,6 +35,7 @@ import type { MatterTurnTarget } from "./MatterAttachment.js";
 import type {
   CliPluginCreateInput,
   CliProbeResult,
+  ManagedPersonalSkill,
   MarketplaceCatalogResponse,
   MarketplacePluginItem,
   MarketplaceSourceConfig,
@@ -44,6 +45,8 @@ import type {
   PluginAuthProbeResult,
   PluginAuthWindowOpenInput,
   PluginManifest,
+  ReadPersonalSkillResult,
+  SavePersonalSkillInput,
   SkillInfo,
 } from "./PluginMarketplaceTypes.js";
 import type { OfficialCliUsageProbe, UsageRange, UsageStatsSummary } from "./UsageTypes.js";
@@ -411,6 +414,27 @@ export interface VeloomApi {
     revealExtensionPath: (targetPath: string) => Promise<{ ok: boolean }>;
     listSkills: (projectPath?: string) => Promise<SkillInfo[]>;
     importSkillFolder: () => Promise<{ ok: boolean; skills?: SkillInfo[]; error?: string }>;
+    listPersonalSkills?: () => Promise<ManagedPersonalSkill[]>;
+    readPersonalSkill?: (
+      id: string
+    ) => Promise<{ ok: boolean; data?: ReadPersonalSkillResult; error?: string }>;
+    savePersonalSkill?: (
+      input: SavePersonalSkillInput
+    ) => Promise<{ ok: boolean; skill?: ManagedPersonalSkill; error?: string }>;
+    resolvePersonalSkillReview?: (
+      requestId: string,
+      decision: { approved: boolean; name?: string; description?: string; body?: string }
+    ) => Promise<{ ok: boolean; skill?: ManagedPersonalSkill; error?: string }>;
+    togglePersonalSkill?: (
+      id: string,
+      enabled: boolean
+    ) => Promise<{ ok: boolean; skills?: ManagedPersonalSkill[]; error?: string }>;
+    approveRestoredPersonalSkill?: (
+      id: string
+    ) => Promise<{ ok: boolean; skills?: ManagedPersonalSkill[]; error?: string }>;
+    removePersonalSkill?: (
+      id: string
+    ) => Promise<{ ok: boolean; skills?: ManagedPersonalSkill[]; error?: string }>;
     listMarketplace: (opts?: {
       forceRefresh?: boolean;
       query?: string;

@@ -1,10 +1,14 @@
 import { getLoomiDisplayName } from "@veloom/shared";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AttachmentImageLightbox } from "../components/ChatAttachments.js";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import {
+  PersonalSkillEditorModal,
+  type PersonalSkillDraftPreview,
+} from "../components/PersonalSkillEditorModal.js";
 import { OnboardingWizard, SettingsModal } from "./LazyAppViews.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
 import { useT } from "./UseLocale.js";
@@ -59,6 +63,22 @@ export function AppModalsHost({ app }: { app: AppState }) {
   } = app;
 
   const [recentItems, setRecentItems] = useState<RecentPaletteRecord[]>([]);
+  const [pendingSkillReview, setPendingSkillReview] = useState<{
+    requestId: string;
+    draft: PersonalSkillDraftPreview;
+  } | null>(null);
+  const submittedSkillReviewRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.veloom?.chat?.onEvent) return;
+    return window.veloom.chat.onEvent((ev) => {
+      if (ev.type === "personal_skill_review_request") {
+        setPendingSkillReview({ requestId: ev.requestId, draft: ev.draft });
+      } else if (ev.type === "personal_skill_review_resolved") {
+        setPendingSkillReview((cur) => (cur?.requestId === ev.requestId ? null : cur));
+      }
+    });
+  }, []);
 
   // Record recently opened session automatically for Cmd+K Recent Visits
   useEffect(() => {
@@ -464,6 +484,39 @@ export function AppModalsHost({ app }: { app: AppState }) {
       />
 
       <ConfirmDialogHost />
+
+      <PersonalSkillEditorModal
+        open={Boolean(pendingSkillReview)}
+        initialDraft={pendingSkillReview?.draft}
+        onClose={() => {
+          const req = pendingSkillReview;
+          setPendingSkillReview(null);
+          if (req && submittedSkillReviewRef.current !== req.requestId) {
+            void window.veloom.extensions.resolvePersonalSkillReview?.(req.requestId, {
+              approved: false,
+            });
+          }
+          if (req && submittedSkillReviewRef.current === req.requestId) {
+            submittedSkillReviewRef.current = null;
+          }
+        }}
+        onSubmit={async (input) => {
+          if (!pendingSkillReview) return null;
+          const reqId = pendingSkillReview.requestId;
+          const res = await window.veloom.extensions.resolvePersonalSkillReview?.(reqId, {
+            approved: true,
+            name: input.name,
+            description: input.description,
+            body: input.body,
+          });
+          if (res?.ok) {
+            submittedSkillReviewRef.current = reqId;
+            setPendingSkillReview(null);
+            return null;
+          }
+          return res?.error ?? t("pc.skills.saveFailed");
+        }}
+      />
 
       {previewMessageImage && (
         <AttachmentImageLightbox

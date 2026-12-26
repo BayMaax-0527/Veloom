@@ -67,6 +67,7 @@ import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
 import { applyTaintGateToPermission, isUntrustedExternalTool, TurnTaintGuard } from "./TurnTaintGuard.js";
 import { scheduleBackgroundCatalogRefresh } from "./WorkspaceCatalogDb.js";
 import { loadWorkspaceInstructions } from "./WorkspaceInstructionsLoader.js";
+import { executeSavePersonalSkillTool } from "./PersonalSkillTool.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
 import { promptNative } from "./NativeMaterials.js";
@@ -327,6 +328,10 @@ export async function openDirectWorkspace({
           ? rt.browserBridge
           : undefined,
       transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
+      savePersonalSkill:
+        !access?.readOnly && !access?.noExtensions
+          ? (args, toolSignal) => executeSavePersonalSkillTool(rt, args, toolSignal)
+          : undefined,
     },
     mcpLoadedTools: rt.mcpLoadedTools,
     deferBuiltinToolSuites: !isLoomiTurn && !managed,

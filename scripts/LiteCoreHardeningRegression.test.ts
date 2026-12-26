@@ -279,7 +279,8 @@ test("P1-5: switching option A -> B -> A keeps card open without superseding, an
     "Switching options must not bump work.revision"
   );
 
-  // Edit draft & run learnPreference twice with identical preference -> confidence rises in place without superseding card
+  // Edit draft & run learnPreference: replaying same adoption stays at 0.25 (deduped),
+  // while a second independent adoption rises to 0.55 without superseding active work cards.
   const draft = afterCard.facets.replyDrafts![0];
   await actOnCard(
     s,
@@ -303,11 +304,34 @@ test("P1-5: switching option A -> B -> A keeps card open without superseding, an
     cardId: card.id,
     productId: editedDraft.id,
     revision: editedDraft.revision,
+    eventKey: "delivery-ticket-1",
   });
+  // Replay of same adoption event must NOT promote to 0.55
+  await learnPreference(
+    s,
+    { ...prefIo, now: baseNow + 5500 },
+    {
+      cardId: card.id,
+      productId: editedDraft.id,
+      revision: editedDraft.revision,
+      eventKey: "delivery-ticket-1",
+    }
+  );
+  const afterReplay = s.db
+    .prepare("SELECT confidence FROM narrative_facts WHERE fact_kind='preference' AND recorded_until IS NULL")
+    .get();
+  assert.equal(afterReplay?.confidence, 0.25, "Replaying identical adoption event must stay at 0.25");
+
+  // Second independent adoption promotes confidence to 0.55 without superseding active card
   await learnPreference(
     s,
     { ...prefIo, now: baseNow + 6000 },
-    { cardId: card.id, productId: editedDraft.id, revision: editedDraft.revision }
+    {
+      cardId: card.id,
+      productId: editedDraft.id,
+      revision: editedDraft.revision,
+      eventKey: "delivery-ticket-2",
+    }
   );
 
   const prefRow = s.db

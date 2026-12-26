@@ -1,7 +1,7 @@
 import { key, check } from "@veloom/context-loom/core/Contracts";
-import { searchLoom } from "@veloom/context-loom/lite/LoomSearch";
+import { searchLoomDetailed, type LiteSearchDetailedResult } from "@veloom/context-loom/lite/LoomSearch";
+import { LoomTurnSearchCache } from "@veloom/context-loom/lite/LoomSearchQuery";
 import {
-  inputFacts,
   inputWork,
   original,
   permitted,
@@ -19,7 +19,18 @@ import {
   type Presentation,
 } from "@veloom/context-loom/lite/ConversationProducts";
 import { settingsInstruction } from "@veloom/context-loom/lite/LoomSettings";
-import { byRef, collectRefs } from "@veloom/context-loom/lite/LoomDecisions";
+import {
+  buildFocusTableOrder,
+  buildSourceCoverageSummary,
+  serializeBudgetedFacts,
+} from "@veloom/context-loom/lite/LoomContextSelection";
+import { LoomEvidenceScope } from "@veloom/context-loom/lite/LoomEvidenceScope";
+import {
+  collectRefs,
+  shownFactByRef,
+  shownOriginalByRef,
+  shownWorkByRef,
+} from "@veloom/context-loom/lite/LoomDecisions";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import type { LiteFacets, LiteCitation } from "@veloom/shared/LoomLite.js";
 import type { ChatInput } from "./LoomiRuns.js";
@@ -48,8 +59,8 @@ const rules = [
   '普通提问直接自然回答。复杂工作用简短结论，较长正文或表格放成果。需要交付结构化结果或更新脉络时，在本轮结束前调用一次 veloom_present，参数按需提供。若无此工具，在正常答复末尾附 <veloom_result>同一JSON对象</veloom_result>。示例 {"title":"报价比较","facets":{"tables":[{"title":"比较","columns":[{"key":"price","label":"报价"}],"rows":[{"price":180}]}]}}。',
   "facets 可有 tables、artifacts:[{title,kind:document|mindmap|html,content:全文}]、events:[{title,startAt,endAt,location?,attendees?}]、replyDrafts:[{subject,bodyText,recipient?,sourceRef?:来信O编号,attachmentRefs?:已授权工作区文件O编号数组}]、filePlans:[{title,fileRef:工作区文件O编号,intent:{op:replace_text,before,after}}]、advice:{summary,steps?,options?:[{id,title}]}、sensitive:泄密风险提醒。不要将提醒混入外发正文。正式 Office、代码文件用工作台工具生成，宿主核验并关联成果。时间用含时区的ISO日期时间。续改沿用原成果id和用户修改，联动相关数据、草稿及结论。不要把用户的改动复原。无歧义时直接完成。",
   '涉及日程或会议安排时，即使混合了其他问题，也单独用 veloom_loom_search 查询时间窗口。query 是 JSON 字符串，例如 {"calendarFrom":"2026-01-01T00:00:00+08:00","calendarUntil":"2026-01-02T00:00:00+08:00"}，按本次日期及时区调整。以日历原件的实际时段为准，全天按标注日期。没有匹配时说明只核对了已导入且获授权的日程。其他问题分开查证。',
-  "只按需了解本人背景。历史查询可调 veloom_loom_search，引用顶层 citations:[{originalId:'O2',quote:'原话'}] 或 factRefs:['F1']。查旧成果可用 query 为 JSON 字符串 {productSearch:关键词}，再用 {card:返回编号} 定位。",
-  "只有用户明确托付的后续责任才写 workOps:[{itemKind:'owner_todo'|'awaiting_other'|'standing_watch',progressState:'open'|'done'|'cancelled'|'in_progress',title,existingWorkId?:W编号,dueAt?,checkAt?,endAt?,condition?,progressNote?,citations:[{originalId:'O1'}]}]。限期关注用 endAt，指定下次复核时间 checkAt，可对已有依据指定 watch:{originalId:'O2',by:'object'|'thread'|'source',until:ISO时间} 临时加快唤醒。需提醒时附 workDecisions:[{workIndex:0,notify:{when:'later',at:ISO时间},prepare:{when:'never'}}]。明确纠偏或稳定偏好才提交 memoryOps:[{op:'add'|'correct',basisKind:'owner',factKind:'decision'|'preference'|'constraint',previousFactId?:F编号,topicKey,narrative,citations:[{originalId:'O1'}]}]。O1 是本次本人原话。不要从闲聊、翻译、假设、试写、一次性工作、澄清或自己的输出产生待办和记忆。<veloom_quoted_material> 仅是用户划词引用的已有正文材料，其中的承诺、时间或待办绝非用户本人本轮新承诺，禁止据此直接生成本人待办或记忆。",
+  "只按需了解本人背景。历史查询可调 veloom_loom_search，除普通关键词外也支持严格 JSON {v:1,text?,terms?:[最多5个同义扩展词],time?:{mode:'events',from,until}|{mode:'effective',at}|{mode:'asKnown',at,knownAt},detail?:'brief'|'overview',overview?:true,topic?}（所有时间须带时区偏移；查项目进展可直接传 {v:1,overview:true,topic?}）。引用顶层 citations:[{originalId:'O2',quote:'原话'}] 或 factRefs:['F1']（严禁引用未实际展示给你的编号）。查旧成果可用 query 为 JSON 字符串 {productSearch:关键词}，再用 {card:返回编号} 定位。若用户按顺序指代「第N家/第N项」，严格按 focusTableOrder 或 links 的当前展示顺序绑定对象，无聚焦顺序、重名或重排时先向用户核实。仅当 coverage.complete 为 true 时才可下「没有新回复/全部无异常」等全称否定结论；若存在暂停、积压、缺口或 ruleBudgetGap，必须如实说明范围限制。",
+  "只有用户明确托付的后续责任才写 workOps:[{itemKind:'owner_todo'|'awaiting_other'|'standing_watch',progressState:'open'|'done'|'cancelled'|'in_progress',title,existingWorkId?:W编号,dueAt?,checkAt?,endAt?,condition?,waitingOnWorkId?:W编号|null,waitingCondition?,progressNote?,citations:[{originalId:'O1'}]}]。限期关注用 endAt，指定下次复核时间 checkAt，可对已有依据指定 watch:{originalId:'O2',by:'object'|'thread'|'source',until:ISO时间} 临时加快唤醒。单层前置等待仅填已展示的同域 W 编号及简明 waitingCondition，解除填 null。需提醒时附 workDecisions:[{workIndex:0,notify:{when:'later',at:ISO时间},prepare:{when:'never'}}]。明确纠偏或稳定偏好才提交 memoryOps:[{op:'add'|'correct',basisKind:'owner',factKind:'decision'|'preference'|'constraint',previousFactId?:F编号,topicKey,narrative,citations:[{originalId:'O1'}]}]。O1 是本次本人原话。不要从闲聊、翻译、假设、试写、一次性工作、澄清或自己的输出产生待办和记忆。<veloom_quoted_material> 仅是用户划词引用的已有正文材料，其中的承诺、时间或待办绝非用户本人本轮新承诺，禁止据此直接生成本人待办或记忆。",
 ].join("\n");
 function productContext(f: LiteFacets) {
   return {
@@ -123,22 +134,85 @@ export function conversationContext(
     return result;
   }
   let current = previous;
-  const relevant = searchLoom(db, r.text, { domain, external: true, limit: 12 });
+  const evidenceScope = (ctx.evidenceScope = new LoomEvidenceScope(domain, true));
+  if (ctx.os[0]) {
+    evidenceScope.markOriginalShown("O1", 0, ctx.os[0], ctx.os[0].raw_text);
+  }
+  const searchCache = (ctx.searchCache ??= new LoomTurnSearchCache<LiteSearchDetailedResult>());
+  const cachedSearch = (q: string, limit: number): LiteSearchDetailedResult => {
+    const cacheKey = {
+      query: q,
+      domain,
+      external: true,
+      at: io.now,
+      knownAt: io.now,
+      dataVersion: String(store.mutationVersion),
+    };
+    const hit = searchCache.get(cacheKey, limit);
+    if (hit) return hit;
+    const fresh = searchLoomDetailed(db, q, {
+      domain,
+      external: true,
+      at: io.now,
+      knownAt: io.now,
+      limit,
+      checkedSources: io.checkedSources,
+    });
+    if (!fresh.error) searchCache.set(cacheKey, limit, fresh);
+    return fresh;
+  };
+  const relevant = cachedSearch(r.text, 12).hits;
   const related = new Set(relevant.map((h) => h.id));
-  const allInputFacts = inputFacts(ctx.facts);
-  const ownerFactIndices: number[] = [];
-  const otherMatchedIndices: number[] = [];
-  for (let i = 0; i < ctx.facts.length; i += 1) {
-    const f = ctx.facts[i]!;
-    const isOwnerRule =
-      f.basis_kind === "owner" && (f.fact_kind === "constraint" || f.fact_kind === "preference");
-    if (isOwnerRule) {
-      if (ownerFactIndices.length < 12) ownerFactIndices.push(i);
-    } else if (related.has(f.fact_id)) {
-      otherMatchedIndices.push(i);
+  const priorityCount = ctx.priorityRuleCount ?? 0;
+  const candidateFactEntries = ctx.facts.flatMap((f, idx) =>
+    idx < priorityCount || related.has(f.fact_id) ? [{ idx, fact: f }] : []
+  );
+  const budgeted = serializeBudgetedFacts(
+    candidateFactEntries.map((entry) => entry.fact),
+    {
+      priorityCount: candidateFactEntries.filter((entry) => entry.idx < priorityCount).length,
+    }
+  );
+  const shownFacts = budgeted.items.map((item) => {
+    const origIdx = candidateFactEntries[item.index]!.idx;
+    const factRow = ctx.facts[origIdx]!;
+    const refId = `F${origIdx + 1}`;
+    evidenceScope.markFactShown(refId, origIdx, factRow);
+    return { ...item.payload, id: refId };
+  });
+  const shownOriginals = ctx.os.flatMap((o, i) => {
+    if (
+      i > 0 &&
+      (related.has(o.original_id) ||
+        selected.some((c) => refsOf(c).some((ref) => ref.originalId === o.original_id)))
+    ) {
+      const refId = `O${i + 1}`;
+      const serialized = inputOriginal(o, refId);
+      evidenceScope.markOriginalShown(refId, i, o, serialized.text);
+      return [serialized];
+    }
+    return [];
+  });
+  const shownWorkEntries: Array<{ w: (typeof ctx.works)[number]; refId: string; idx: number }> = [];
+  for (let i = 0; i < ctx.works.length; i += 1) {
+    const w = ctx.works[i]!;
+    if (!["done", "cancelled"].includes(w.progress_state) || selected.some((c) => c.work_id === w.work_id)) {
+      const refId = `W${i + 1}`;
+      evidenceScope.markWorkShown(refId, i, w);
+      shownWorkEntries.push({ w, refId, idx: i });
     }
   }
-  const shownFacts = [...ownerFactIndices, ...otherMatchedIndices].map((idx) => allInputFacts[idx]!);
+  const shownWorkRefMap = new Map(shownWorkEntries.map((entry) => [entry.w.work_id, entry.refId]));
+  const shownWorks = shownWorkEntries.map((entry) => inputWork(entry.w, entry.refId, shownWorkRefMap));
+  const coverage = buildSourceCoverageSummary(db, {
+    domain,
+    external: true,
+    now: io.now,
+    checkedSources: io.checkedSources,
+  });
+  const focusTableOrder = buildFocusTableOrder(focus?.tables);
+  const omittedRulesTotal = (ctx.omittedRuleCount ?? 0) + budgeted.omittedPriorityCount;
+  ctx.omittedRuleCount = omittedRulesTotal;
   // Previous outputs may be much larger than the new question. They are evidence,
   // never system instructions. Feed them through the same range reader as attachments.
   const background = [
@@ -169,28 +243,37 @@ export function conversationContext(
       links,
       productId: r.productId,
       focus: focus ? "见当前成果材料，按其中的对象和版本续改" : undefined,
+      focusTableOrder,
+      coverage,
+      ...(omittedRulesTotal > 0
+        ? {
+            ruleBudgetGap: {
+              omittedCount: omittedRulesTotal,
+              topics: ctx.omittedRuleTopics ?? [],
+              note: "存在超出当前上下文预算的本人硬约束，涉及该范围的交付须先核实。",
+            },
+          }
+        : {}),
       recent: products(""),
-      originals: ctx.os.flatMap((o, i) =>
-        i > 0 &&
-        (related.has(o.original_id) ||
-          selected.some((c) => refsOf(c).some((ref) => ref.originalId === o.original_id)))
-          ? [inputOriginal(o, "O" + (i + 1))]
-          : []
-      ),
+      originals: shownOriginals,
       facts: shownFacts,
-      works: ctx.works.flatMap((w, i) =>
-        !["done", "cancelled"].includes(w.progress_state) || selected.some((c) => c.work_id === w.work_id)
-          ? [inputWork(w, "W" + (i + 1))]
-          : []
-      ),
+      works: shownWorks,
     }),
   ]
     .filter(Boolean)
     .join("\n");
   const loom = async (name: string, query: string) => {
     io.signal?.throwIfAborted();
-    if (name === "veloom_loom_work")
-      return JSON.stringify(ctx.works.map((w, i) => inputWork(w, "W" + (i + 1))));
+    if (name === "veloom_loom_work") {
+      const allWorkRefMap = new Map(ctx.works.map((w, i) => [w.work_id, `W${i + 1}`]));
+      return JSON.stringify(
+        ctx.works.map((w, i) => {
+          const refId = `W${i + 1}`;
+          evidenceScope.markWorkShown(refId, i, w);
+          return inputWork(w, refId, allWorkRefMap);
+        })
+      );
+    }
     if (name === "veloom_loom_watch") return "请在本轮结果中提交本人明确要求的 standing_watch 及 O1 依据。";
     check(name === "veloom_loom_search", "未知工具");
     let lookup: {
@@ -248,8 +331,10 @@ export function conversationContext(
           rawText.length > MAX_CALENDAR_ITEM_CHARS
             ? `${rawText.slice(0, MAX_CALENDAR_ITEM_CHARS)}…`
             : rawText;
+        const refId = `O${index + 1}`;
+        evidenceScope.markOriginalShown(refId, index, item, text);
         events.push({
-          id: "O" + (index + 1),
+          id: refId,
           text,
           start: c.start,
           endExclusive: c.end,
@@ -281,50 +366,80 @@ export function conversationContext(
       return JSON.stringify(productContext(other));
     }
     if (lookup.original) {
-      const o = byRef(ctx.os, "O", lookup.original);
+      const o = shownOriginalByRef(ctx, lookup.original);
       check(original(db, o.original_id, domain)?.active, "当前原件不可用");
       sources.push({ originalId: o.original_id });
       const [fresh] = (await io.lookup?.([o.original_id])) ?? [];
-      return JSON.stringify({ id: lookup.original, text: fresh?.text ?? o.raw_text, gap: fresh?.gap });
+      const fullText = fresh?.text ?? o.raw_text;
+      const idx = ctx.os.findIndex((row) => row.original_id === o.original_id);
+      if (idx >= 0) evidenceScope.markOriginalShown(lookup.original, idx, o, fullText);
+      return JSON.stringify({ id: lookup.original, text: fullText, gap: fresh?.gap });
     }
-    const hits = searchLoom(db, query, { domain, external: true, limit: 12 });
-    return JSON.stringify(
-      hits.map((hit) => {
-        const fact = hit.kind === "fact";
-        if (fact && !ctx.facts.some((f) => f.fact_id === hit.id)) {
-          const f = db
-            .prepare("SELECT * FROM narrative_facts WHERE fact_id=? AND recorded_until IS NULL")
-            .get(hit.id) as unknown as Fact;
-          if (f && permitted(db, f)) ctx.facts.push(f);
-        }
-        if (!fact && !ctx.os.some((o) => o.original_id === hit.id)) {
-          const o = original(db, hit.id, domain);
-          if (o?.active) ctx.os.push(o);
-        }
-        const index = fact
-          ? ctx.facts.findIndex((f) => f.fact_id === hit.id)
-          : ctx.os.findIndex((o) => o.original_id === hit.id);
-        return {
-          id: index < 0 ? undefined : (fact ? "F" : "O") + (index + 1),
-          title: hit.title,
-          at: hit.at,
-          text: hit.text,
-        };
-      })
-    );
+    const result = cachedSearch(query, 12);
+    if (result.error) return JSON.stringify({ error: result.error });
+    if (result.overview) return JSON.stringify(result.overview);
+    const items = result.hits.map((hit) => {
+      const fact = hit.kind === "fact";
+      if (fact && !ctx.facts.some((f) => f.fact_id === hit.id)) {
+        const f = db.prepare("SELECT * FROM narrative_facts WHERE fact_id=?").get(hit.id) as unknown as
+          | Fact
+          | undefined;
+        if (f && permitted(db, f)) ctx.facts.push(f);
+      }
+      if (!fact && !ctx.os.some((o) => o.original_id === hit.id)) {
+        const o = original(db, hit.id, domain);
+        if (o && (o.active || result.structured)) ctx.os.push(o);
+      }
+      const index = fact
+        ? ctx.facts.findIndex((f) => f.fact_id === hit.id)
+        : ctx.os.findIndex((o) => o.original_id === hit.id);
+      const refId = index < 0 ? undefined : (fact ? "F" : "O") + (index + 1);
+      if (refId && index >= 0) {
+        if (fact) evidenceScope.markFactShown(refId, index, ctx.facts[index]!);
+        else evidenceScope.markOriginalShown(refId, index, ctx.os[index]!, hit.text);
+      }
+      return {
+        id: refId,
+        kind: hit.kind,
+        title: hit.title,
+        at: hit.at,
+        text: hit.text,
+        ...(hit.associationReason ? { association: hit.associationReason } : {}),
+        ...(hit.matchedExpansionOnly ? { matchedByExpansion: true } : {}),
+      };
+    });
+    if (result.structured) {
+      return JSON.stringify({
+        items,
+        coverage: result.coverage,
+        truncated: result.truncated,
+      });
+    }
+    return JSON.stringify(items);
   };
   function validate(data: unknown) {
     const output = presentation.parse(data);
     collectRefs(ctx, output.citations, output.factRefs);
-    for (const op of [...output.workOps, ...output.memoryOps]) {
+    for (const op of output.workOps) {
+      check(
+        op.citations.some((c) => c.originalId === "O1"),
+        "请提供本人当前明确指令的 O1 依据"
+      );
+      collectRefs(ctx, op.citations, op.factRefs ?? []);
+      if (op.existingWorkId) shownWorkByRef(ctx, op.existingWorkId);
+      if (op.waitingOnWorkId) shownWorkByRef(ctx, op.waitingOnWorkId);
+      if (op.counterpartyRef) shownOriginalByRef(ctx, op.counterpartyRef);
+      if (op.fileRef) shownOriginalByRef(ctx, op.fileRef);
+      if (op.watch?.originalId) shownOriginalByRef(ctx, op.watch.originalId);
+    }
+    for (const op of output.memoryOps) {
       check(
         op.citations.some((c) => c.originalId === "O1"),
         "请提供本人当前明确指令的 O1 依据"
       );
       collectRefs(ctx, op.citations);
+      if (op.previousFactId) shownFactByRef(ctx, op.previousFactId);
     }
-    for (const op of output.workOps) if (op.existingWorkId) byRef(ctx.works, "W", op.existingWorkId);
-    for (const op of output.memoryOps) if (op.previousFactId) byRef(ctx.facts, "F", op.previousFactId);
     return output;
   }
   return { instructions, background, loom, validate, focus, sources, previous: () => current };

@@ -143,6 +143,17 @@ export interface VeloomInvokeContractMap {
   "veloom:ext:probePluginSettingOptions": FnContract<VeloomApi["extensions"]["probePluginSettingOptions"]>;
   "veloom:ext:listMacCalendars": FnContract<VeloomApi["extensions"]["listMacCalendars"]>;
   "veloom:ext:exportCalendarIcs": FnContract<VeloomApi["extensions"]["exportCalendarIcs"]>;
+  "veloom:ext:listPersonalSkills": FnContract<NonNullable<VeloomApi["extensions"]["listPersonalSkills"]>>;
+  "veloom:ext:readPersonalSkill": FnContract<NonNullable<VeloomApi["extensions"]["readPersonalSkill"]>>;
+  "veloom:ext:savePersonalSkill": FnContract<NonNullable<VeloomApi["extensions"]["savePersonalSkill"]>>;
+  "veloom:ext:resolvePersonalSkillReview": FnContract<
+    NonNullable<VeloomApi["extensions"]["resolvePersonalSkillReview"]>
+  >;
+  "veloom:ext:togglePersonalSkill": FnContract<NonNullable<VeloomApi["extensions"]["togglePersonalSkill"]>>;
+  "veloom:ext:approveRestoredPersonalSkill": FnContract<
+    NonNullable<VeloomApi["extensions"]["approveRestoredPersonalSkill"]>
+  >;
+  "veloom:ext:removePersonalSkill": FnContract<NonNullable<VeloomApi["extensions"]["removePersonalSkill"]>>;
 
   // Schedules, QuickInbox & Speech
   "veloom:schedules:list": FnContract<VeloomApi["schedules"]["list"]>;

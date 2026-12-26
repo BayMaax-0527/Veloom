@@ -14,6 +14,7 @@ import {
   createManual,
   learnPreference,
   parseCommand,
+  stopPreference,
   updateWork,
 } from "@veloom/context-loom/lite/LoomConversation";
 import {
@@ -453,7 +454,10 @@ export class LiteAssistant {
         store.db
           .prepare("UPDATE agent_turns SET unread=0 WHERE turn_id IN (SELECT value FROM json_each(?))")
           .run(JSON.stringify(r.turnIds));
-      else if (r.op === "correct" || r.op === "undo") {
+      else if (r.op === "stopPreference") {
+        stopPreference(store, r.factId, Date.now());
+        this.notify("correction");
+      } else if (r.op === "correct" || r.op === "undo") {
         const changed = r.op === "correct" ? store.correct(r.factId, r.text, r.validFrom) : undefined;
         if (!changed) store.undoCorrection(r.factId);
         this.notify("correction");

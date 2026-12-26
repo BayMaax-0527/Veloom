@@ -20,6 +20,34 @@ import {
   PORTABLE_PYTHON_TOOL_NAME,
 } from "./PortableRuntimeTools.js";
 
+export const SAVE_PERSONAL_SKILL_TOOL_NAME = "veloom_save_personal_skill";
+
+export const SAVE_PERSONAL_SKILL_TOOL_DEF: ApiToolDefinition = {
+  name: SAVE_PERSONAL_SKILL_TOOL_NAME,
+  kind: "edit",
+  description:
+    "Save a user-requested reusable workflow as a Veloom-managed personal skill (SKILL.md). Only call this when the user explicitly asks to save a workflow as a personal skill. Strip all private names, prices, emails, local paths, tokens, and one-off approvals before calling; host confirmation is always required.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      name: {
+        type: "string",
+        description: "Short skill name (2-64 chars, e.g. 'vendor-quote-comparison' or '供应商比价流程')",
+      },
+      description: {
+        type: "string",
+        description: "One-line summary of when to use this skill (max 220 chars)",
+      },
+      stepsMarkdown: {
+        type: "string",
+        description:
+          "Declarative Markdown instructions (applicable conditions, replaceable inputs, reusable steps, expected output, and actions that always require user confirmation)",
+      },
+    },
+    required: ["name", "description", "stepsMarkdown"],
+  },
+};
+
 /**
  * Shared dispatch bridge for Veloom's thin foundational capability tools
  * (Audio transcription, Portable Python runtime, Right-pane Browser CDP bridge)
@@ -34,6 +62,7 @@ export interface BaseCapabilityBindings {
     filePath: string,
     opts?: { language?: SpeechLanguage }
   ) => Promise<SpeechTranscribeFileResult>;
+  savePersonalSkill?: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<ApiToolExecResult>;
 }
 
 export interface BaseCapabilityExecContext {
@@ -65,6 +94,9 @@ export function getBaseCapabilityToolDefinitions(bindings?: BaseCapabilityBindin
   }
   if (bindings?.browserBridge && bindings.sessionId) {
     defs.push(...BROWSER_BRIDGE_TOOL_DEFINITIONS);
+  }
+  if (bindings?.savePersonalSkill) {
+    defs.push(SAVE_PERSONAL_SKILL_TOOL_DEF);
   }
   return defs;
 }
@@ -104,6 +136,9 @@ export async function executeBaseCapabilityTool(
       permit: ctx.permit,
       denied: ctx.denied,
     });
+  }
+  if (name === SAVE_PERSONAL_SKILL_TOOL_NAME && ctx.bindings?.savePersonalSkill) {
+    return ctx.bindings.savePersonalSkill(args, ctx.signal);
   }
   return null;
 }

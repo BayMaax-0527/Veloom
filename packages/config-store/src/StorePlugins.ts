@@ -44,6 +44,7 @@ import {
   parseSkillFrontmatter,
   scanSkillsDir,
 } from "./StorePluginFs.js";
+import { listManagedPersonalSkillsOp } from "./StorePersonalSkills.js";
 
 export interface StorePluginContext {
   configDir: string;
@@ -403,6 +404,8 @@ export async function listSkillsOp(
     { dir: join(home, ".gemini", "skills"), scope: "global" }
   );
   const plugins = await ctx.listPlugins();
+  const managedPersonal = await listManagedPersonalSkillsOp(ctx.configDir);
+  const managedByPath = new Map(managedPersonal.map((item) => [item.path, item]));
   const lists = await Promise.all(dirs.map(({ dir, scope }) => scanSkillsDir(dir, scope)));
   lists.push(
     ...plugins
@@ -413,6 +416,16 @@ export async function listSkillsOp(
   const merged: SkillInfo[] = [];
   for (const list of lists) {
     for (const skill of list) {
+      const managed = managedByPath.get(skill.path);
+      if (managed) {
+        if (!managed.enabled || managed.pendingRestoreApproval || managed.externallyModified) {
+          continue;
+        }
+        skill.managedPersonalId = managed.id;
+        skill.enabled = managed.enabled;
+        skill.externallyModified = managed.externallyModified;
+        skill.pendingRestoreApproval = managed.pendingRestoreApproval;
+      }
       const key = [skill.scope, skill.name, skill.engineScope ?? "all"].join(":");
       if (!seen.has(key)) {
         seen.add(key);

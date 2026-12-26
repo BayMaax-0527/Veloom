@@ -4,6 +4,7 @@ import type { Context, Outcome } from "./LoomDecisions.js";
 import { collectRefs, commitDecisions } from "./LoomDecisions.js";
 import { nextFactReview, type LoomLiteDb } from "./LoomLiteDb.js";
 import { dueWork, publishObservation } from "./LoomSchedule.js";
+import { consumeBlockedWorkSchedule, isWaitingBlocked } from "./LoomWorkWaiting.js";
 import { withSupplement } from "./LoomTemporary.js";
 import { dueFacts, reviewable } from "./LoomFactReview.js";
 import { citedSources } from "./LoomSearch.js";
@@ -244,20 +245,26 @@ export async function reviewChanges(
   const periodic = io.review && since > 0;
   const due = io.focus
     ? []
-    : dueWork(db, io.now, io.digestTime).filter(
-        (w) =>
-          w.domain === domain &&
-          !w.muted &&
-          (steps(w).checkAt ?? Infinity) <= io.now &&
-          !(
-            w.origin === "manual" &&
+    : dueWork(db, io.now, io.digestTime).filter((w) => {
+        if (
+          w.domain !== domain ||
+          w.muted ||
+          (steps(w).checkAt ?? Infinity) > io.now ||
+          (w.origin === "manual" &&
             !steps(w).condition &&
             !steps(w).invalidated &&
             !steps(w).userSchedule &&
-            steps(w).checkAt === w.due_at
-          ) &&
-          reviewable(db, w)
-      );
+            steps(w).checkAt === w.due_at) ||
+          !reviewable(db, w)
+        ) {
+          return false;
+        }
+        if (isWaitingBlocked(db, w, false)) {
+          consumeBlockedWorkSchedule(db, w, io.now);
+          return false;
+        }
+        return true;
+      });
   const facts = transitions.filter(
     (f) =>
       reviewable(db, f) &&

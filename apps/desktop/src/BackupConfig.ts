@@ -14,12 +14,18 @@ import {
   sanitizePermissionPolicy,
   sanitizePreferences,
 } from "../../../packages/config-store/src/StoreHelpers.js";
+import {
+  PERSONAL_SKILLS_REGISTRY_FILE,
+  sanitizePersonalSkillsRegistryForRestore,
+  type PersistedPersonalSkillsRegistry,
+} from "../../../packages/config-store/src/StorePersonalSkills.js";
 
 export const backupConfigFiles = new Set([
   "preferences.json",
   "permission-policy.json",
   "plugin-marketplaces.json",
   "plugins.state.json",
+  PERSONAL_SKILLS_REGISTRY_FILE,
   "mcp.json",
   "api-providers.json",
   "mail-accounts.json",
@@ -189,6 +195,7 @@ export function restoreConfig(
           "permission-policy.json",
           "plugin-marketplaces.json",
           "plugins.state.json",
+          PERSONAL_SKILLS_REGISTRY_FILE,
         ].includes(name)
       )
         throw error;
@@ -274,6 +281,14 @@ export function restoreConfig(
       nextSettings[id] = cleanedCfg;
     }
     result = { enabled: nextEnabled, settings: nextSettings };
+  } else if (name === PERSONAL_SKILLS_REGISTRY_FILE) {
+    // Restored managed personal skills always start disabled & pending user confirmation
+    // unless an identical locally approved SHA-256 already exists on this machine.
+    const localRegistry =
+      local && typeof local === "object" && !Array.isArray(local)
+        ? (local as PersistedPersonalSkillsRegistry)
+        : undefined;
+    result = sanitizePersonalSkillsRegistryForRestore(safe, localRegistry);
   } else if (name === "plugin-marketplaces.json") {
     const incomingRoot = fields(safe);
     const sources = Array.isArray(incomingRoot.sources)

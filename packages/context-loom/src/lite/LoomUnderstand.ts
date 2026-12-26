@@ -27,10 +27,18 @@ import {
   type Original,
   type Work,
 } from "./LoomWork.js";
+import {
+  buildSourceCoverageSummary,
+  extractTargetHints,
+  selectApplicableFacts,
+  serializeBudgetedFacts,
+} from "./LoomContextSelection.js";
+import { LoomEvidenceScope } from "./LoomEvidenceScope.js";
 import { decisions, repairMemoryEvidence, type Context } from "./LoomDecisions.js";
 import { runSchedule } from "./LoomSchedule.js";
 import { z } from "zod";
-import { isVisible, searchLoom } from "./LoomSearch.js";
+import { isVisible, searchLoomDetailed, type LiteSearchDetailedResult } from "./LoomSearch.js";
+import { LoomTurnSearchCache } from "./LoomSearchQuery.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 export type { LiteIO } from "./LoomWork.js";
 
@@ -45,7 +53,7 @@ const understand = [
   "读完这批新增资料，结合背景独立判断要记住什么、判断有何改变、推进哪些具体工作、何时告知、可提前准备什么。默认静默。所有承诺分开判断，群发要求结合本人角色，办公通知看实质。核对同一组织、职责、生效时点、反证和本人纠偏。核实完成要求，知悉、准备、已提交、对方签收不能混淆。一个线程可有多项独立责任，更新原工作用 W 编号，避免重复登记。同主题不等于同责任。仅有制度、背景或旁观信息时只记忆，禁止给用户编造检查制度、确认信息或跟进他人的责任。工作变为等对方时改为 awaiting_other。非本人责任或假设不凭空创建工作。发现切实重大风险可只给 alert。偏好限对象和场景。时间按资料时点和时区理解，只有日期保留 dueText，不推测具体时刻。涉及潜在泄密时，sensitive 填写给本人的简短外发范围提示，不涉及则省略。",
   "原件、事实和工作的内部编号只放在引用字段中，不写入提醒和记忆正文。同一份材料不同版本的风险用一条通知说清，已在工作中通知的内容不重复发 alert。只返回有实质增量的 JSON，格式 {memoryOps:[],workOps:[],workDecisions:[],alert?:string,citations?:[],factRefs?:[],lookup?:[] }。资料编号仅用本次 O1 等，citations 必须为 [{originalId:'O1',quote:'逐字原文短句'}]。如有结论需核实、且可能改变本轮判断，lookup 可填明确的 O 编号请求补原文，否则省略。",
   "memoryOps 各项 {op:'add'|'update'|'correct'|'withdraw',factKind:'event'|'decision'|'constraint'|'preference'|'hypothesis',basisKind:'evidence'|'owner'|'inferred',topicKey,narrative,tagsText,scopeTarget?,supersessionKey?,previousFactId?,validFrom?,invalidAt?,citations}。factRefs 和 previousFactId 只能引用输入 facts 中已有的 F 编号，没有输入事实就留空，不能引用本次新建记忆。同一维度在不同时段生效的制度要分别输出为独立事实并使用相同 supersessionKey，不能合写。区分申请与批复。只有真正替代的同一维度使用同一 supersessionKey。validFrom 为实际生效时间。撤销旧推测用 withdraw 指明 previousFactId:'F1' 和新证据。保留值得跟进的进展，聚合重复信息。",
-  "workOps 各项 {existingWorkId:'W1'或null,itemKind:'owner_todo'|'awaiting_other'|'standing_watch',progressState:'open'|'acknowledged'|'in_progress'|'done'|'cancelled',title,topicKey,progressNote,dueText?,dueAt?,timeZone?,checkAt?,condition?,counterpartyRef?,fileRef?,sensitive?,citations,factRefs?:['F1']}。counterpartyRef 指明对方发来的 O 编号，fileRef 指工作区文件的 O 编号。不要填地址或路径。条件提醒给出 condition 和 checkAt。所有时间为含时区的 ISO 8601，timeZone 用 IANA。记忆和工作分别提供原件引用。引用制度、职责判断时添加 factRefs，只能使用输入 facts 已列出的 F 编号。新提取的记忆尚无编号，直接引用原件。",
+  "workOps 各项 {existingWorkId:'W1'或null,itemKind:'owner_todo'|'awaiting_other'|'standing_watch',progressState:'open'|'acknowledged'|'in_progress'|'done'|'cancelled',title,topicKey,progressNote,dueText?,dueAt?,timeZone?,checkAt?,condition?,waitingOnWorkId?:'W1'|null,waitingCondition?,counterpartyRef?,fileRef?,sensitive?,citations,factRefs?:['F1']}。counterpartyRef 指明对方发来的 O 编号，fileRef 指工作区文件的 O 编号。不要填地址或路径。单层前置等待填本轮已展示的同域 W 编号及简明 waitingCondition，解除填 null。条件提醒给出 condition 和 checkAt。所有时间为含时区的 ISO 8601，timeZone 用 IANA。记忆和工作分别提供原件引用。引用制度、职责判断时添加 factRefs，只能使用输入 facts 已列出的 F 编号。新提取的记忆尚无编号，直接引用原件。",
   "每个需准备或提醒的工作给一条 workDecisions {workIndex:从0开始的workOps下标,notify:{when:'now'|'next_digest'|'later'|'never',at?,urgency:'urgent'|'normal',reason:给本人看的简明变化和需要决定的内容},prepare:{when:'now'|'later'|'never',at?,neededFacets:['advice','filePlans','replyDrafts']}}。按实际需要选择切面。当有真实文件且能低成本具体修订时，主动选 filePlans 和 fileRef，为每个可行方向做可核实的隔离预览，尚未拍板也可准备，不代表应用。later 必须含 at。准备与告知独立。紧急缺件先通知，常规材料可静默先做。不要为展示通知制造工作。alert 时附顶层 citations 或 factRefs。",
 ].join("\n");
 
@@ -81,38 +89,28 @@ export function makeContext(
   ).filter(visible);
   const topics = [...new Set(pending.flatMap((p) => [p.title, p.actor_name]).filter(Boolean))];
   const q = question || topics.slice(0, 5).join(" ");
-  const hits = q ? searchLoom(db, q, { ...scope, at: io.now, knownAt: io.now, limit: 20 }) : [];
-  const facts = (
-    db
-      .prepare(
-        "SELECT * FROM narrative_facts WHERE domain=? AND created_at<=? AND (recorded_until IS NULL OR recorded_until>?) AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?) ORDER BY (basis_kind='owner') DESC,(fact_kind IN ('constraint','preference','decision')) DESC,created_at DESC LIMIT 200"
-      )
-      .all(domain, io.now, io.now, io.now, io.now) as unknown as Fact[]
-  ).filter(visible);
+  const searchCache = new LoomTurnSearchCache<LiteSearchDetailedResult>();
+  const dataVersion = String(store.mutationVersion);
+  let hits: LiteSearchDetailedResult["hits"] = [];
+  if (q) {
+    const cacheKey = {
+      query: q,
+      domain,
+      external: true,
+      sourceIds: scope.sourceIds,
+      at: io.now,
+      knownAt: io.now,
+      dataVersion,
+    };
+    const res = searchLoomDetailed(db, q, { ...scope, at: io.now, knownAt: io.now, limit: 20 });
+    searchCache.set(cacheKey, 20, res);
+    hits = res.hits;
+  }
   if (pending.some((o) => o.category === "agent_decision" && o.ingest_status === "pending")) {
     // A correction has already invalidated the old plan. Revisit only work linked to that correction.
     const ids = new Set(pending.map((o) => o.original_id));
     works.splice(0, works.length, ...works.filter((w) => refsOf(w).some((r) => ids.has(r.originalId))));
   }
-  const rank = new Set(hits.map((h) => h.id));
-  const ownerRules = facts
-    .filter((f) => f.basis_kind === "owner" && (f.fact_kind === "constraint" || f.fact_kind === "preference"))
-    .slice(0, 12);
-  const picked = [
-    ...ownerRules,
-    ...facts
-      .filter((f) => !ownerRules.some((r) => r.fact_id === f.fact_id))
-      .sort((a, b) => Number(rank.has(b.fact_id)) - Number(rank.has(a.fact_id)))
-      .slice(0, Math.max(0, 32 - ownerRules.length)),
-  ];
-  const last = (
-    db
-      .prepare(
-        "SELECT * FROM narrative_facts WHERE domain=? AND recorded_until IS NULL AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?) AND created_at<=? ORDER BY created_at DESC LIMIT 24"
-      )
-      .all(domain, io.now, io.now, io.now) as unknown as Fact[]
-  ).filter(visible);
-  for (const f of last) if (!picked.some((v) => v.fact_id === f.fact_id)) picked.push(f);
   const related = (w: Work) =>
     pending.some(
       (o) =>
@@ -121,10 +119,15 @@ export function makeContext(
         refsOf(w).some((r) => r.originalId === o.original_id)
     );
   const chosen = works.sort((a, b) => Number(related(b)) - Number(related(a))).slice(0, 40);
-  for (const hit of hits.filter((h) => h.kind === "fact" && !picked.some((f) => f.fact_id === h.id))) {
-    const f = db.prepare("SELECT * FROM narrative_facts WHERE fact_id=?").get(hit.id) as unknown as Fact;
-    if (f && visible(f)) picked.push(f);
-  }
+  const targets = extractTargetHints(pending, chosen.filter(related));
+  const selectedFacts = selectApplicableFacts(db, {
+    domain,
+    now: io.now,
+    visible,
+    hits,
+    targets,
+  });
+  const picked = selectedFacts.facts;
   const survivors = pending.flatMap((o) =>
     o.active
       ? []
@@ -160,6 +163,10 @@ export function makeContext(
     os: [...pending, ...context],
     works: chosen,
     facts: picked,
+    searchCache,
+    priorityRuleCount: selectedFacts.priorityRuleCount,
+    omittedRuleCount: selectedFacts.omittedRuleCount,
+    omittedRuleTopics: selectedFacts.omittedRuleTopics,
   };
 }
 
@@ -268,8 +275,25 @@ export async function evaluate(
     const osSlice = compact
       ? [...ctx.pending, ...ctx.os.slice(ctx.pending.length, ctx.pending.length + maxContextCount)]
       : ctx.os;
-    const factsSlice = compact ? inputFacts(ctx.facts.slice(0, 16), 400, 10000) : inputFacts(ctx.facts);
+    const budgetedFacts = serializeBudgetedFacts(
+      compact ? ctx.facts.slice(0, Math.max(16, ctx.priorityRuleCount ?? 0)) : ctx.facts,
+      {
+        maxNarrative: compact ? 400 : 1200,
+        maxTotalChars: compact ? 10000 : 32000,
+        priorityCount: ctx.priorityRuleCount ?? 0,
+      }
+    );
+    const factsSlice = budgetedFacts.items.map((item) => item.payload);
     const worksSlice = compact ? ctx.works.slice(0, 20) : ctx.works;
+    const workRefMap = new Map(worksSlice.map((w, i) => [w.work_id, "W" + (i + 1)]));
+    const sourceCoverage = buildSourceCoverageSummary(store.db, {
+      domain: ctx.domain,
+      external: true,
+      now: io.now,
+      checkedSources: io.checkedSources,
+      sourceIds: dedicatedReader && one ? [one.source_id] : undefined,
+    });
+    const omittedRulesTotal = (ctx.omittedRuleCount ?? 0) + budgetedFacts.omittedPriorityCount;
     const shown = osSlice.map((o, i) =>
       progress && i < ctx.pending.length
         ? progress.preview(i, previewLength)
@@ -282,7 +306,7 @@ export async function evaluate(
       understand +
         "\n" +
         reviewInstructions +
-        "\nreadRanges 为本次已见区间。resume 是上次中断的请求位置和已展示的补读区间，尚未完成判断。继续按疑点核实，勿将位置记录当作原文。" +
+        "\nreadRanges 为本次已见区间。resume 是上次中断的请求位置和已展示的补读区间，尚未完成判断。继续按疑点核实，勿将位置记录当作原文。仅当 sourceCoverage.complete 为 true 时才可下全称否定结论，若存在暂停、积压、缺口或 ruleBudgetGap，必须如实说明范围限制并暂停受未读约束影响的交付。" +
         (foreground
           ? "\n有同域 Loomi 任务正在进行。只在出现可能实质影响当前成果的重大新变化时，将相应新增原件编号放入 foregroundRefs 数组，供前台自行判断。"
           : "") +
@@ -312,9 +336,19 @@ export async function evaluate(
           ?.filter((e) => ctx.pending.some((o) => o.source_id === e.source))
           .map((e) => ({ source: key(e.source), at: e.at, kind: e.kind })),
         gaps: io.gaps?.(ctx.domain, dedicatedReader ? one.source_id : undefined),
+        sourceCoverage,
+        ...(omittedRulesTotal > 0
+          ? {
+              ruleBudgetGap: {
+                omittedCount: omittedRulesTotal,
+                topics: ctx.omittedRuleTopics ?? [],
+                note: "存在超出当前上下文预算的本人硬约束，涉及该范围的交付须先核实或暂停。",
+              },
+            }
+          : {}),
         materials: shown,
         facts: factsSlice,
-        works: worksSlice.map((w, i) => inputWork(w, "W" + (i + 1))),
+        works: worksSlice.map((w, i) => inputWork(w, "W" + (i + 1), workRefMap)),
         conversation: additional?.body,
         readingNote: reader.note,
         extra: extra ?? (fetched.length ? fetched : undefined),
@@ -358,6 +392,29 @@ export async function evaluate(
     ctx.shownFacts = factsSlice.length;
     ctx.shownWorks = worksSlice.length;
     ctx.shownOriginals = osSlice.length;
+    const scope = (ctx.evidenceScope ??= new LoomEvidenceScope(ctx.domain, true));
+    scope.resetForRetry();
+    for (let i = 0; i < osSlice.length; i += 1) {
+      scope.markOriginalShown(`O${i + 1}`, i, osSlice[i]!, shown[i]?.text);
+    }
+    for (const c of changes ?? []) {
+      const fromIdx = Number(c.from.slice(1)) - 1;
+      const toIdx = Number(c.to.slice(1)) - 1;
+      if (osSlice[fromIdx]) scope.markOriginalShown(c.from, fromIdx, osSlice[fromIdx]!, c.before.excerpt);
+      if (osSlice[toIdx]) scope.markOriginalShown(c.to, toIdx, osSlice[toIdx]!, c.after.excerpt);
+    }
+    for (const frag of fetched) {
+      if (frag.gap) continue;
+      const idx = Number(frag.id.slice(1)) - 1;
+      if (ctx.os[idx]) scope.markOriginalShown(frag.id, idx, ctx.os[idx]!, frag.text);
+    }
+    for (const item of budgetedFacts.items) {
+      const f = ctx.facts[item.index];
+      if (f) scope.markFactShown(`F${item.index + 1}`, item.index, f);
+    }
+    for (let i = 0; i < worksSlice.length; i += 1) {
+      scope.markWorkShown(`W${i + 1}`, i, worksSlice[i]!);
+    }
     reader.displayed(shown, fetched, changes);
     return checked.data;
   };

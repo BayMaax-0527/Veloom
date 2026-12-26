@@ -109,9 +109,15 @@ export interface Steps {
   deferred?: number;
   preference?: string;
   pin?: boolean;
+  waitingOnWorkId?: string;
+  waitingCondition?: string;
+  waitingRef?: LiteCitation;
 }
 export const parse = <T>(s: string): T => JSON.parse(s);
 export const steps = (w: Work) => parse<Steps>(w.next_steps_json);
+export function mergeSteps(prev: Steps, patch: Partial<Steps>): Steps {
+  return { ...prev, ...patch };
+}
 export const nextCheck = (s: Steps) =>
   [s.notifyAt, s.prepareAt, s.checkAt].filter((n): n is number => n != null).sort((a, b) => a - b)[0] ?? null;
 export function saveSteps(db: DatabaseSync, w: Work, s: Steps) {
@@ -235,7 +241,9 @@ export function inputOriginal(o: Original, id: string, max = 4800) {
     truncated: o.raw_text.length > max,
   };
 }
-export function inputWork(w: Work, id: string) {
+export function inputWork(w: Work, id: string, visibleWorkRefById?: ReadonlyMap<string, string>) {
+  const s = steps(w);
+  const waitingRef = s.waitingOnWorkId ? visibleWorkRefById?.get(s.waitingOnWorkId) : undefined;
   return {
     id,
     kind: w.item_kind,
@@ -246,16 +254,24 @@ export function inputWork(w: Work, id: string) {
     thread: w.thread_key ? key(w.thread_key) : undefined,
     due: dueLabel(w),
     note: w.progress_note,
-    condition: steps(w).condition,
-    ownerScheduled: w.origin === "manual" || steps(w).userSchedule,
+    condition: s.condition,
+    ownerScheduled: w.origin === "manual" || s.userSchedule,
     muted: !!w.muted,
-    ownerEdited: { title: steps(w).ownerTitle, due: steps(w).ownerDue, note: steps(w).ownerNote },
-    watchUntil: steps(w).watch ? localStamp(steps(w).watch!.until) : undefined,
-    evidenceChanged: !!steps(w).invalidated,
-    checkAt: steps(w).checkAt ? localStamp(steps(w).checkAt!) : undefined,
-    endAt: steps(w).endAt ? localStamp(steps(w).endAt!) : undefined,
+    ownerEdited: { title: s.ownerTitle, due: s.ownerDue, note: s.ownerNote },
+    watchUntil: s.watch ? localStamp(s.watch!.until) : undefined,
+    evidenceChanged: !!s.invalidated,
+    checkAt: s.checkAt ? localStamp(s.checkAt!) : undefined,
+    endAt: s.endAt ? localStamp(s.endAt!) : undefined,
     lastNotified: w.last_notified_at ? localStamp(w.last_notified_at) : undefined,
     notificationCount: w.notify_count,
+    ...(s.waitingOnWorkId
+      ? waitingRef
+        ? { waitingOnWorkId: waitingRef, waitingCondition: s.waitingCondition }
+        : {
+            waitingStatus: "unverified",
+            ...(s.waitingCondition ? { waitingCondition: s.waitingCondition } : {}),
+          }
+      : {}),
     updated: new Date(w.updated_at).toISOString(),
   };
 }

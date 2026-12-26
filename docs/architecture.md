@@ -1,7 +1,7 @@
 # Veloom 架构与产品边界总纲
 
 > **更新日期**：2026-12-22 · 脉络入口与存储已更新至 v2，并落地 Veloom Surface（LoomSurface）交互面板与桌面体验一阶段升级
-> **关联文档**：[主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络记忆升级方案（待实施）](LoomMemoryPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [脉络历史设计与迁移](LoomDesign.md) · [脉络连续历史回放规范](LoomReplay.md) · [前端工程与设计系统约定](FrontendConventions.md) · [开发待办与路线清单](TODO.md) · [工程铁则](../AGENTS.md)
+> **关联文档**：[主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络记忆升级方案（已落地）](LoomMemoryPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [脉络历史设计与迁移](LoomDesign.md) · [脉络连续历史回放规范](LoomReplay.md) · [前端工程与设计系统约定](FrontendConventions.md) · [开发待办与路线清单](TODO.md) · [工程铁则](../AGENTS.md)
 
 > **Veloom**（`Vela` 借风 + `Loom` 编织）：以「脉络」为核心的本地优先个人工作代理台。
 > **核心理念**：模型厂商竞争底层推理能力，Veloom 做属于用户自己的中立本地工作台——通过持续、只读地梳理多来源工作动态，在「脉络」中沉淀可见可编辑的证据化记忆，将繁杂变化提炼为清晰的待办、判断与可审阅预览，经用户核对并明示授权后通过原通道安全交付。
@@ -114,7 +114,7 @@ Veloom/
 ├── docs/
 │   ├── architecture.md                          # 本架构与安全边界总纲（唯一架构真源）
 │   ├── LoomProactiveArchitecture.md             # 主动式轻量脉络定稿
-│   ├── LoomMemoryPlan.md                        # Loomi 记忆可靠性、工作衔接、轻量检索与个人技能升级方案（待实施）
+│   ├── LoomMemoryPlan.md                        # Loomi 记忆可靠性、工作衔接、轻量检索与个人技能升级方案（已落地）
 │   ├── DesktopExperienceRoadmap.md              # 桌面体验升级路线图（历史检索、划词追问、离线导出与模板）
 │   ├── LoomDesign.md                            # 迁移说明与历史设计
 │   ├── LoomReplay.md                            # 脉络连续历史回放评测规范与 CLI 用法

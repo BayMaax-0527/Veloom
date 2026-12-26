@@ -446,6 +446,11 @@ export const ZH_LOOMI_CORE = {
   "lc.rich.superseded": "{date} 已被替代",
   "lc.rich.effectiveFrom": "{date} 起生效",
   "lc.rich.correct": "更正",
+  "lc.rich.ownerExplicit": "你明确说过",
+  "lc.rich.inferredPreferenceBasis": "根据 {count} 次已采纳改稿推测",
+  "lc.rich.preferenceTarget": "对象：{target}",
+  "lc.rich.stopPreference": "停止采用",
+  "lc.rich.preferenceStopped": "已停止采用",
   "lc.rich.correctionHint": "更正后会保留修订版本，可随时撤销",
   "lc.rich.viewMemoryBasis": "查看记忆与依据",
 

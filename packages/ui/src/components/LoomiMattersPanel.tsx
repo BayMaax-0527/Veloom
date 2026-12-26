@@ -406,6 +406,16 @@ export function LoomiMattersPanel({
                           {inProgress ? t("lc.inProgress") : t("nav.todo")}
                         </span>
                       )}
+                      {work?.waitingLabel && (
+                        <span
+                          className={styles.tag}
+                          data-kind="warn"
+                          title={work.waitingCondition || work.waitingLabel}
+                        >
+                          <span className={styles.statusDot} />
+                          {work.waitingLabel}
+                        </span>
+                      )}
                       {firstEvent && (
                         <span className={styles.tag} data-kind={firstEvent.conflict ? "warn" : "plan"}>
                           <span className={styles.statusDot} />

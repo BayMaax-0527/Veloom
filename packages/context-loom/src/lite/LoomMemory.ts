@@ -15,7 +15,10 @@ function currentOwner(ctx: Context, o: Original) {
   return !!ctx.user && ctx.os[0] === o && o.active && o.origin_class === "owner" && o.raw_text === ctx.user;
 }
 
-function shownQuote(ctx: Context, o: Original, quote: string) {
+function shownQuote(ctx: Context, o: Original, quote: string, ref?: string) {
+  if (ctx.evidenceScope && ref) {
+    return ctx.evidenceScope.isQuoteInShownOriginal(ref, o, quote);
+  }
   return (
     o.title.includes(quote) ||
     (o.raw_text.includes(quote) &&
@@ -35,7 +38,11 @@ function locatable(o: Original, quote: string) {
 // Verify identity, chronology and literal provenance. Authority and the meaning of
 // a change are judgments for the model, never inferred from the wording here.
 function evidenceError(ctx: Context, f: Memory) {
-  const prev = f.previousFactId ? shown(ctx.facts, ctx.shownFacts, "F", f.previousFactId) : undefined;
+  const prev = f.previousFactId
+    ? !ctx.evidenceScope || ctx.evidenceScope.hasFact(f.previousFactId)
+      ? shown(ctx.facts, ctx.shownFacts, "F", f.previousFactId)
+      : undefined
+    : undefined;
   if (f.previousFactId && !prev) return "未展示该记忆";
   if (
     prev &&
@@ -46,10 +53,13 @@ function evidenceError(ctx: Context, f: Memory) {
   let owner = false,
     newEvidence = false;
   for (const r of f.citations) {
-    const o = shown(ctx.os, ctx.shownOriginals, "O", r.originalId);
+    const o =
+      !ctx.evidenceScope || ctx.evidenceScope.hasOriginal(r.originalId)
+        ? shown(ctx.os, ctx.shownOriginals, "O", r.originalId)
+        : undefined;
     if (!o) return "未展示该原件";
     const quote = r.quote?.trim();
-    if (r.quote != null && (!quote || !shownQuote(ctx, o, quote))) return "引文与原件不符";
+    if (r.quote != null && (!quote || !shownQuote(ctx, o, quote, r.originalId))) return "引文与原件不符";
     if (currentOwner(ctx, o)) owner = true;
     if (
       prev &&
@@ -151,7 +161,9 @@ export async function repairMemoryEvidence(
               r.originalId === bad.originalId &&
               (!r.quote ||
                 r.quote === bad.quote ||
-                !ctx.os.some((o, i) => r.originalId === "O" + (i + 1) && shownQuote(ctx, o, r.quote!)))
+                !ctx.os.some(
+                  (o, i) => r.originalId === "O" + (i + 1) && shownQuote(ctx, o, r.quote!, r.originalId)
+                ))
           )
         )
     );
@@ -364,6 +376,16 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
         valid_from: since,
         invalid_at: until,
         review_json: Object.keys(review).length ? JSON.stringify(review) : null,
+        ...(f.factKind === "preference" && owner && !inferred
+          ? {
+              preference_json: JSON.stringify({
+                v: 1,
+                applicability: scope === "*" ? "global" : "target",
+                status: "active",
+                evidenceKeys: [],
+              }),
+            }
+          : {}),
         citations_json: serialized,
       },
       now

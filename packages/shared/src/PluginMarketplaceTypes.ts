@@ -124,6 +124,37 @@ export interface SkillInfo {
   path: string;
   scope: "global" | "project" | "plugin";
   sourceName?: string;
+  managedPersonalId?: string;
+  enabled?: boolean;
+  externallyModified?: boolean;
+  pendingRestoreApproval?: boolean;
+}
+
+export interface ManagedPersonalSkill {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  path: string;
+  enabled: boolean;
+  contentSha256: string;
+  externallyModified: boolean;
+  pendingRestoreApproval: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavePersonalSkillInput {
+  name: string;
+  description: string;
+  body: string;
+  overwriteManagedId?: string;
+}
+
+export interface ReadPersonalSkillResult {
+  skill: ManagedPersonalSkill;
+  body: string;
+  rawMarkdown: string;
 }
 
 export type PluginCapability = "skill" | "mcp" | "cli";

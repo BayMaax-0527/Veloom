@@ -1,5 +1,5 @@
 import { check, key } from "@veloom/context-loom/core/Contracts";
-import { isVisible, searchLoom } from "@veloom/context-loom/lite/LoomSearch";
+import { isVisible, searchLoomDetailed } from "@veloom/context-loom/lite/LoomSearch";
 import { createManual } from "@veloom/context-loom/lite/LoomConversation";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { visibleWork } from "@veloom/context-loom/lite/LoomView";
@@ -51,27 +51,42 @@ export async function loomQuery(
   const scope = { domain: approved.domain, external: true, projectId, limit: 12 };
   const db = store.db;
   if (name === "veloom_loom_search") {
-    return JSON.stringify(
-      searchLoom(db, query, scope).map((h) => ({
-        kind: h.kind,
-        title: h.title,
-        text: h.text,
-        at: new Date(h.at).toISOString(),
-        basis: h.basisKind,
-      }))
-    );
+    const result = searchLoomDetailed(db, query, scope);
+    if (result.error) return JSON.stringify({ error: result.error });
+    if (result.overview) return JSON.stringify(result.overview);
+    const items = result.hits.map((h) => ({
+      kind: h.kind,
+      title: h.title,
+      text: h.text,
+      at: new Date(h.at).toISOString(),
+      basis: h.basisKind,
+      ...(h.associationReason ? { association: h.associationReason } : {}),
+    }));
+    if (result.structured) {
+      return JSON.stringify({
+        items,
+        coverage: result.coverage,
+        truncated: result.truncated,
+      });
+    }
+    return JSON.stringify(items);
   }
   if (name === "veloom_loom_work") {
-    const rows = visibleWork(db, true)
-      .filter(
-        (w) =>
-          w.domain === scope.domain &&
-          isVisible(db, w.citations_json, scope) &&
-          (!query || w.title.includes(query) || w.progress_note.includes(query))
-      )
-      .slice(0, 30);
+    const qLower = query.trim().toLowerCase();
+    const matched = visibleWork(db, true).filter(
+      (w) =>
+        w.domain === scope.domain &&
+        isVisible(db, w.citations_json, scope) &&
+        (!qLower ||
+          w.title.toLowerCase().includes(qLower) ||
+          w.progress_note.toLowerCase().includes(qLower) ||
+          w.topic_key.toLowerCase().includes(qLower) ||
+          w.counterparty_name.toLowerCase().includes(qLower))
+    );
+    const rows = matched.slice(0, 30);
+    const workRefMap = new Map(rows.map((w, i) => [w.work_id, "W" + (i + 1)]));
     return JSON.stringify(
-      rows.map((w, i) => ({ ...inputWork(w, "W" + (i + 1)), sensitive: steps(w).sensitive }))
+      rows.map((w, i) => ({ ...inputWork(w, "W" + (i + 1), workRefMap), sensitive: steps(w).sensitive }))
     );
   }
   const win = rt.mainWindow;
