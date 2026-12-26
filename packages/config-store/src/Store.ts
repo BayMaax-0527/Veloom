@@ -9,10 +9,13 @@ import type {
   CliPluginCreateInput,
   MailAccountConfig,
   MailAccountUpsertInput,
+  ManagedPersonalSkill,
   MarketplaceSourceConfig,
   McpServerConfig,
   PermissionPolicy,
   PluginManifest,
+  ReadPersonalSkillResult,
+  SavePersonalSkillInput,
   SkillInfo,
 } from "../../shared/src/Types.js";
 import {
@@ -50,6 +53,14 @@ import {
   type McpReadFilter,
   type McpReadServer,
 } from "./StoreMcp.js";
+import {
+  approveRestoredPersonalSkillOp,
+  listManagedPersonalSkillsOp,
+  readPersonalSkillOp,
+  removePersonalSkillOp,
+  savePersonalSkillOp,
+  togglePersonalSkillOp,
+} from "./StorePersonalSkills.js";
 import {
   createOrUpdateCliPluginOp,
   importPluginFromDirOp,
@@ -329,6 +340,37 @@ export class ConfigStore {
 
   importSkillFromDir(sourceDir: string, projectPath?: string): Promise<SkillInfo[]> {
     return this.serialize(() => importSkillFromDirOp(this.pluginContext(), sourceDir, projectPath));
+  }
+
+  listManagedPersonalSkills(): Promise<ManagedPersonalSkill[]> {
+    return listManagedPersonalSkillsOp(this.configDir);
+  }
+
+  readPersonalSkill(id: string): Promise<ReadPersonalSkillResult> {
+    return readPersonalSkillOp(this.configDir, id);
+  }
+
+  savePersonalSkill(input: SavePersonalSkillInput): Promise<ManagedPersonalSkill> {
+    return savePersonalSkillOp({ configDir: this.configDir, serialize: (op) => this.serialize(op) }, input);
+  }
+
+  togglePersonalSkill(id: string, enabled: boolean): Promise<ManagedPersonalSkill[]> {
+    return togglePersonalSkillOp(
+      { configDir: this.configDir, serialize: (op) => this.serialize(op) },
+      id,
+      enabled
+    );
+  }
+
+  approveRestoredPersonalSkill(id: string): Promise<ManagedPersonalSkill[]> {
+    return approveRestoredPersonalSkillOp(
+      { configDir: this.configDir, serialize: (op) => this.serialize(op) },
+      id
+    );
+  }
+
+  removePersonalSkill(id: string): Promise<ManagedPersonalSkill[]> {
+    return removePersonalSkillOp({ configDir: this.configDir, serialize: (op) => this.serialize(op) }, id);
   }
 
   /**

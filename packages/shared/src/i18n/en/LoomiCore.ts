@@ -459,6 +459,11 @@ export const EN_LOOMI_CORE = {
   "lc.rich.superseded": "Superseded {date}",
   "lc.rich.effectiveFrom": "Effective {date}",
   "lc.rich.correct": "Correct",
+  "lc.rich.ownerExplicit": "Explicitly stated by you",
+  "lc.rich.inferredPreferenceBasis": "Inferred from {count} adopted edits",
+  "lc.rich.preferenceTarget": "For: {target}",
+  "lc.rich.stopPreference": "Stop using",
+  "lc.rich.preferenceStopped": "Stopped",
   "lc.rich.correctionHint": "Corrections keep revision history and can be undone anytime",
   "lc.rich.viewMemoryBasis": "View memory & evidence",
 

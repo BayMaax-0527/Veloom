@@ -468,6 +468,16 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:ext:revealExtensionPath", targetPath),
     listSkills: (projectPath?: string) => ipcRenderer.invoke("veloom:ext:listSkills", projectPath),
     importSkillFolder: () => ipcRenderer.invoke("veloom:ext:importSkill"),
+    listPersonalSkills: () => ipcRenderer.invoke("veloom:ext:listPersonalSkills"),
+    readPersonalSkill: (id: string) => ipcRenderer.invoke("veloom:ext:readPersonalSkill", id),
+    savePersonalSkill: (input) => ipcRenderer.invoke("veloom:ext:savePersonalSkill", input),
+    resolvePersonalSkillReview: (requestId, decision) =>
+      ipcRenderer.invoke("veloom:ext:resolvePersonalSkillReview", requestId, decision),
+    togglePersonalSkill: (id: string, enabled: boolean) =>
+      ipcRenderer.invoke("veloom:ext:togglePersonalSkill", id, enabled),
+    approveRestoredPersonalSkill: (id: string) =>
+      ipcRenderer.invoke("veloom:ext:approveRestoredPersonalSkill", id),
+    removePersonalSkill: (id: string) => ipcRenderer.invoke("veloom:ext:removePersonalSkill", id),
     listMarketplace: (opts) => ipcRenderer.invoke("veloom:ext:listMarketplace", opts),
     loadMoreMarketplace: (input) => ipcRenderer.invoke("veloom:ext:loadMoreMarketplace", input),
     listMarketplaceSources: () => ipcRenderer.invoke("veloom:ext:listMarketplaceSources"),

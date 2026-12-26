@@ -1,4 +1,6 @@
 import { askDraft } from "./LoomDraftReading.js";
+import { extractTargetHints, selectApplicableFacts, serializeBudgetedFacts } from "./LoomContextSelection.js";
+import { isPreferenceStopped } from "./LoomPreference.js";
 import { reviewable } from "./LoomFactReview.js";
 import { z } from "zod";
 import { check, key } from "../core/Contracts.js";
@@ -13,7 +15,6 @@ import {
   getWork,
   handEdits,
   sensitivityNotes,
-  inputFacts,
   inputOriginal,
   inputWork,
   materials,
@@ -206,21 +207,44 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
         .all(w.domain, who, person.source_id, same, same);
       voice.push(...(rows as unknown as Original[]));
     }
-  const facts = (
+  const applicable = selectApplicableFacts(db, {
+    domain: w.domain,
+    now: io.now,
+    visible: (f) => reviewable(db, f),
+    hits: [],
+    targets: extractTargetHints(originals, [w], people),
+    maxGeneralFacts: 16,
+  });
+  const topicAndCited = (
     db
       .prepare(
-        "SELECT * FROM narrative_facts WHERE domain=? AND recorded_until IS NULL AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?) AND (topic_key=? OR (fact_kind='preference' AND (scope_target='*' OR scope_target=?)) OR fact_id IN (SELECT value FROM json_each(?))) ORDER BY (topic_key=?) DESC,(basis_kind='owner') DESC, created_at DESC LIMIT 32"
+        "SELECT * FROM narrative_facts WHERE domain=? AND recorded_until IS NULL AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?) AND (topic_key=? OR fact_id IN (SELECT value FROM json_each(?))) ORDER BY (topic_key=?) DESC,(basis_kind='owner') DESC, created_at DESC LIMIT 32"
       )
       .all(
         w.domain,
         io.now,
         io.now,
         w.topic_key,
-        w.counterparty_id,
         JSON.stringify(refs.map((r) => r.factId).filter(Boolean)),
         w.topic_key
       ) as unknown as Fact[]
-  ).filter((f) => reviewable(db, f));
+  ).filter((f) => reviewable(db, f) && !isPreferenceStopped(f));
+  const factMap = new Map<string, Fact>();
+  for (const f of [...applicable.facts.slice(0, applicable.priorityRuleCount), ...topicAndCited]) {
+    if (!factMap.has(f.fact_id)) factMap.set(f.fact_id, f);
+  }
+  const facts = [...factMap.values()];
+  const budgetedFacts = serializeBudgetedFacts(facts, {
+    priorityCount: applicable.priorityRuleCount,
+  });
+  const omittedRuleCount = applicable.omittedRuleCount + budgetedFacts.omittedPriorityCount;
+  if (omittedRuleCount > 0) {
+    gaps.push(
+      `存在 ${omittedRuleCount} 条超出预算的本人硬约束未纳入本轮拟稿${
+        applicable.omittedRuleTopics.length ? `（${applicable.omittedRuleTopics.join("、")}）` : ""
+      }，已暂停自动生成可直接交付的草稿，请先核实`
+    );
+  }
   // Re-check after asynchronous file reads and before every continuation.
   const checkInputs = () => {
     check(getWork(db, w.work_id)?.revision === w.revision && reviewable(db, w), "工作依据已变化");
@@ -264,7 +288,16 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
         files,
         gaps,
         voice: voice.map((o) => ({ to: o.recipient_scope, text: o.raw_text.slice(0, 650) })),
-        facts: inputFacts(facts),
+        facts: budgetedFacts.items.map((item) => item.payload),
+        ...(omittedRuleCount > 0
+          ? {
+              ruleBudgetGap: {
+                omittedCount: omittedRuleCount,
+                topics: applicable.omittedRuleTopics,
+                note: "存在超出预算的本人硬约束，暂停自动生成可执行交付稿。",
+              },
+            }
+          : {}),
         requested: s.requested,
         previous: prior && {
           advice: prior.advice,
@@ -334,7 +367,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
   if (!needs.has("replyDrafts") && current === previous) result.replyDrafts = prior?.replyDrafts;
   if ((!a || !needs.has("advice")) && current === previous) result.advice = prior?.advice;
   if (current === previous && prior?.sensitive && !result.sensitive) result.sensitive = prior.sensitive;
-  if (needs.has("filePlans"))
+  if (needs.has("filePlans") && omittedRuleCount === 0)
     for (const p of filePlans ?? []) {
       if (!files[p.fileRef] || !io.verifyPlan) {
         gaps.push("没有可核实的文件版本");
@@ -368,7 +401,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
         gaps.push(target.title + " 修改预览未通过核验，请核对原件");
       }
     }
-  if (needs.has("replyDrafts"))
+  if (needs.has("replyDrafts") && omittedRuleCount === 0)
     for (const d of replyDrafts ?? []) {
       const source = byRef(originals, "O", d.sourceRef);
       if (!replyTargets.includes(d.sourceRef)) {

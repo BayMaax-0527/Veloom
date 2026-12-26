@@ -514,6 +514,12 @@ export type StreamEvent =
   | { type: "file_changed"; filePath: string }
   | { type: "browser_open_url"; url: string }
   | {
+      type: "personal_skill_review_request";
+      requestId: string;
+      draft: { name: string; description: string; body: string; risks: string[] };
+    }
+  | { type: "personal_skill_review_resolved"; requestId: string }
+  | {
       type: "browser_download_updated";
       id: string;
       fileName: string;

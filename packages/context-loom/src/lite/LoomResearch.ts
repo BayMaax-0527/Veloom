@@ -131,7 +131,9 @@ async function confirm(io: IO, o: Original, request: ResearchRequest, works: Wor
     {
       request,
       event: eventExcerpt(o, request.quote),
-      works: works.map((w, i) => inputWork(w, "W" + (i + 1))),
+      works: works.map((w, i) =>
+        inputWork(w, "W" + (i + 1), new Map(works.map((item, idx) => [item.work_id, "W" + (idx + 1)])))
+      ),
       recent,
     }
   );
@@ -418,9 +420,11 @@ export async function judgeResearch(
   check(active(store, o) && o.raw_text.includes(query.publicResearch.eventQuote), "公开求证依据已失效");
   const event = eventExcerpt(o, query.publicResearch.eventQuote);
   const relatedIds = new Set(related(store, o).map((w) => w.work_id));
-  const works = ctx.works
-    .slice(0, ctx.shownWorks)
-    .flatMap((w, i) => (relatedIds.has(w.work_id) ? [inputWork(w, "W" + (i + 1))] : []));
+  const visibleWorksSlice = ctx.works.slice(0, ctx.shownWorks);
+  const visibleWorkRefMap = new Map(visibleWorksSlice.map((w, i) => [w.work_id, "W" + (i + 1)]));
+  const works = visibleWorksSlice.flatMap((w, i) =>
+    relatedIds.has(w.work_id) ? [inputWork(w, "W" + (i + 1), visibleWorkRefMap)] : []
+  );
   const raw = await ask(
     { ...io, owner: "", role: "", rules: undefined },
     "S2",

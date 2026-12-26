@@ -9,7 +9,14 @@ import type {
   LiteDomain,
 } from "@veloom/shared/LoomLite.js";
 import { check, key, type Authorization } from "../core/Contracts.js";
-import { decisions, byRef, collectRefs, uniqueRefs, type Context, type Outcome } from "./LoomDecisions.js";
+import {
+  decisions,
+  collectRefs,
+  shownOriginalByRef,
+  uniqueRefs,
+  type Context,
+  type Outcome,
+} from "./LoomDecisions.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { parse, permitted, refsOf, type LiteIO, type Card } from "./LoomWork.js";
 import { standaloneSender, standaloneRecipient, standaloneSnapshot } from "./ActionScope.js";
@@ -114,6 +121,7 @@ export interface ConversationExecution {
     facets?: LiteFacets;
     title?: string;
     references?: LiteCitation[];
+    explicitCitations?: LiteCitation[];
     previous?: Card;
   }>;
 }
@@ -180,7 +188,8 @@ export async function present(
     }
     return { id: old ? old.id : randomUUID(), revision: old ? (old.revision ?? 0) + 1 : 1 };
   }
-  const dependencies = collectRefs(ctx, raw.citations, raw.factRefs);
+  const explicitCitations = collectRefs(ctx, raw.citations, raw.factRefs);
+  const dependencies = [...explicitCitations];
   if (data.tables?.length)
     next.tables = data.tables.map((t) => ({
       ...t,
@@ -212,7 +221,7 @@ export async function present(
     });
   if (data.replyDrafts?.length)
     next.replyDrafts = data.replyDrafts.map((d) => {
-      const source = d.sourceRef ? byRef(ctx.os, "O", d.sourceRef) : undefined;
+      const source = d.sourceRef ? shownOriginalByRef(ctx, d.sourceRef) : undefined;
       const sourceMeta = source
         ? (JSON.parse(source.metadata_json) as {
             dispatch?: {
@@ -240,7 +249,7 @@ export async function present(
           ? mailAddress(d.recipient.trim())
           : undefined;
       const attachments = (d.attachmentRefs ?? []).map((id) => {
-        const o = byRef(ctx.os, "O", id);
+        const o = shownOriginalByRef(ctx, id);
         check(o.category === "workspace", "附件未核实");
         return o.original_id;
       });
@@ -279,24 +288,30 @@ export async function present(
           ? { pluginActionName: verifiedDispatch.actionName }
           : {}),
         ...(initialTaskMeta && Object.keys(initialTaskMeta).length ? { taskMeta: initialTaskMeta } : {}),
-        deliveryAvailable: source
-          ? source.category === "mail" ||
-            (["cli", "mcp"].includes(source.category) && Boolean(verifiedDispatch))
-          : Boolean(
-              address &&
-                standaloneRecipient(ctx.os[0].raw_text, address) &&
-                standaloneSender(auth, ctx.domain)
-            ),
+        deliveryAvailable:
+          (ctx.omittedRuleCount ?? 0) > 0
+            ? false
+            : source
+              ? source.category === "mail" ||
+                (["cli", "mcp"].includes(source.category) && Boolean(verifiedDispatch))
+              : Boolean(
+                  address &&
+                    standaloneRecipient(ctx.os[0].raw_text, address) &&
+                    standaloneSender(auth, ctx.domain)
+                ),
       };
     });
   for (const p of data.filePlans ?? []) {
-    const file = byRef(ctx.os, "O", p.fileRef);
+    const file = shownOriginalByRef(ctx, p.fileRef);
     check(file.category === "workspace" && io.verifyPlan, "修改对象未获授权");
     const verified = await io.verifyPlan({
       ...p,
       ...version(p.id, prior.filePlans),
       fileRef: file.original_id,
     });
+    if ((ctx.omittedRuleCount ?? 0) > 0 && !verified.error) {
+      verified.error = "存在超出当前预算的本人硬约束未核实，暂不可直接应用该修改";
+    }
     (next.filePlans ??= []).push(verified);
     dependencies.push({ originalId: file.original_id });
   }
@@ -329,6 +344,7 @@ export async function present(
   return {
     facets: Object.keys(next).length ? next : undefined,
     previous: linked,
+    explicitCitations: uniqueRefs(explicitCitations),
     references: uniqueRefs(dependencies),
   };
 }
@@ -359,7 +375,8 @@ export function savePresentation(
   const { replyId, userId, auth } = driver;
   const snap = standaloneSnapshot(auth, ctx.domain, replyId, userId, facets);
   const references = uniqueRefs([...inputs, ...(result.references ?? [])]);
-  const facts = references.flatMap((r) => (r.factId ? [r.factId] : []));
+  const inspectSource = result.explicitCitations?.length ? result.explicitCitations : references;
+  const facts = inspectSource.flatMap((r) => (r.factId ? [r.factId] : []));
   if (facts.length) facets.memoryInspect = facts;
   store.card(
     {

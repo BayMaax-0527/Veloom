@@ -76,7 +76,7 @@ export async function loadSkillContext(
     lines.push(
       options.native
         ? "下列已启用技能可按所列路径读取规则。"
-        : "使用 veloom_read_skill 按名称读取对应的完整规则。"
+        : "使用 veloom_read_skill 按名称读取对应的完整规则。当用户明确要求将当前做法整理保存为个人技能时，可调用 veloom_save_personal_skill 提交去敏草稿供用户审阅确认（切勿未经用户要求主动调用）。"
     );
     const attachedExts = new Set(
       (options.attachmentPaths ?? []).map((p) => extname(p).toLowerCase().replace(/^\./, "")).filter(Boolean)

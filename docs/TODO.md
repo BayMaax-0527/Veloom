@@ -1,7 +1,7 @@
 # Veloom 开发待办与路线清单（TODO）
 
 > **更新日期**：2026-12-26 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验全阶段升级 + Computer Use Live Monitor + 通用底座（HTML 交互/浏览器 CDP/文档边录边写/便携 uv 运行时/PDF 与 Office 工作台）+ 全栈基础设施加固（Phases 1–4）`
-> **权威文档**：[架构与安全总纲](architecture.md) · [脉络记忆升级方案（待实施）](LoomMemoryPlan.md) · [核心通用底座能力增强方案](CoreCapabilitiesPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
+> **权威文档**：[架构与安全总纲](architecture.md) · [脉络记忆升级方案（已落地）](LoomMemoryPlan.md) · [核心通用底座能力增强方案](CoreCapabilitiesPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
 
@@ -43,13 +43,13 @@
 
 ---
 
-## 三、Loomi 记忆可靠性、轻量检索与工作衔接升级（待实施·精简版）
+## 三、Loomi 记忆可靠性、轻量检索与工作衔接升级（已落地·2026-12-26 收口）
 
-> **完整设计方案与验收矩阵（M01–M19）**：详见 [Loomi 记忆可靠性、轻量检索与工作衔接升级方案（LoomMemoryPlan.md）](LoomMemoryPlan.md)（2026-12-26 精简定稿，基于 Loom Lite v2，零额外本地模型/向量库部署，聚焦以 ~30% 工程量换取 80%+ 核心价值，留待后续按阶段执行）。
+> **完整设计方案与验收矩阵（M01–M19）**：详见 [Loomi 记忆可靠性、轻量检索与工作衔接升级方案（LoomMemoryPlan.md）](LoomMemoryPlan.md)（2026-12-26 精简定稿并完成全部三阶段实现、17 项深度审计加固与自动化回归验收，零额外本地模型/向量库部署）。
 
-- [ ] **VEL-LOOM-MEMORY-P1 · 第一阶段：记忆可靠性（P0 必做，M01–M07）** — 适用要求前置选材（修复 `ownerRules.slice(0, 12)` 静默截断，`LoomContextSelection`）、引用与实际展示范围严格一致（`LoomEvidenceScope`）、回答覆盖与盲区诚实声明、偏好学习去重与差异窗口语义归并（`LoomPreference`）。
-- [ ] **VEL-LOOM-MEMORY-P2 · 第二阶段：轻量检索修复与按需综述（P0 必做，M08–M12）** — 恢复 [LoomSearch.ts](../packages/context-loom/src/lite/LoomSearch.ts) 被 JS 丢弃的 FTS5 词法 `rank` 顺位、兼容 500 字符的受控多词与双时态时间窗查询、一层有界关联与同轮查询去重、按需实时投影项目综述（不造持久综述缓存表）。
-- [ ] **VEL-LOOM-MEMORY-P3 · 第三阶段：轻量工作衔接与显式技能保存（P1 按需轻做，M13–M19）** — 复用 `next_steps_json` 的单层前置等待（`waitingOnWorkId` 抑制普通催办并接入交付复核，不做多级 DAG 与快照主版本大改）、以「一句话显式指令 → 去敏草拟 → 本人审阅 → 原子落盘个人 `SKILL.md`」替代后台自动技能挖掘状态机，以及跨阶段迁移与低配电脑性能基准验收。
+- [x] **VEL-LOOM-MEMORY-P1 · 第一阶段：记忆可靠性（P0 必做，M01–M07）** — 适用要求前置选材（修复 `ownerRules.slice(0, 12)` 静默截断，[LoomContextSelection.ts](../packages/context-loom/src/lite/LoomContextSelection.ts) + 硬约束超预算门禁）、引用与实际展示范围严格一致（[LoomEvidenceScope.ts](../packages/context-loom/src/lite/LoomEvidenceScope.ts)）、回答覆盖与盲区诚实声明（[LoomCoverageSummary.ts](../packages/context-loom/src/lite/LoomCoverageSummary.ts)）、偏好学习去重与差异窗口语义归并及「停止采用」（[LoomPreference.ts](../packages/context-loom/src/lite/LoomPreference.ts)）。
+- [x] **VEL-LOOM-MEMORY-P2 · 第二阶段：轻量检索修复与按需综述（P0 必做，M08–M12）** — 恢复 [LoomSearch.ts](../packages/context-loom/src/lite/LoomSearch.ts) FTS5 词法 `rank` 顺位、兼容 500 字符的严格受控多词与双时态时间窗查询（[LoomSearchQuery.ts](../packages/context-loom/src/lite/LoomSearchQuery.ts)）、一层有界关联与同轮查询去重、按需实时投影项目综述（[LoomProjectOverview.ts](../packages/context-loom/src/lite/LoomProjectOverview.ts)，无持久综述缓存表）。
+- [x] **VEL-LOOM-MEMORY-P3 · 第三阶段：轻量工作衔接与显式技能保存（P1 按需轻做，M13–M19）** — 复用 `next_steps_json` 的单层前置等待（[LoomWorkWaiting.ts](../packages/context-loom/src/lite/LoomWorkWaiting.ts) 抑制普通催办与空转、保留本人闹钟与临近截止风险提醒并接入交付复核与撤回/清除联动）、显式指令触发统一弹窗审阅的个人技能原子落盘/停用/废纸篓移除与备份恢复隔离（[StorePersonalSkills.ts](../packages/config-store/src/StorePersonalSkills.ts)、[PersonalSkillTool.ts](../apps/desktop/src/PersonalSkillTool.ts)、[PersonalSkillEditorModal.tsx](../packages/ui/src/components/PersonalSkillEditorModal.tsx)），以及跨阶段迁移与性能基准回归验收。
 
 ---
 

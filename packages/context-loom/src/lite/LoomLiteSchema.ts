@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS narrative_facts (
   recorded_until    INTEGER,
   review_at         INTEGER,
   review_json       TEXT,
+  preference_json   TEXT,
   CHECK (invalid_at IS NULL OR valid_from < invalid_at),
   CHECK (recorded_until IS NULL OR created_at <= recorded_until)
 );

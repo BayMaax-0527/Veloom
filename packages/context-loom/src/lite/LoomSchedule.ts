@@ -17,6 +17,7 @@ import {
   type Work,
 } from "./LoomWork.js";
 import { saveCard, prepareWork } from "./LoomPrepare.js";
+import { consumeBlockedWorkSchedule, isWaitingBlocked } from "./LoomWorkWaiting.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 
 const minute = 60000,
@@ -193,6 +194,18 @@ function notify(
   const s = steps(w);
   const cutoff = digestAt ?? io.now;
   if ((s.notifyAt ?? Infinity) > cutoff || s.invalidated || (s.checkAt ?? Infinity) <= cutoff) return false;
+  if (isWaitingBlocked(db, w, false)) {
+    // Allow a single approaching-deadline risk alert while blocked; suppress ordinary repeated nudges.
+    const approachingDue = w.due_at != null && w.due_at > cutoff && w.due_at - cutoff <= day;
+    if (!approachingDue || w.notify_count > 0 || w.muted) {
+      consumeBlockedWorkSchedule(db, w, cutoff);
+      return false;
+    }
+    if (!s.reason) {
+      s.reason = `仍在等待前置事项完成，「${w.title}」临近截止`;
+      saveSteps(db, w, s);
+    }
+  }
   if (w.muted || w.notify_count >= (s.urgent ? 4 : 3)) {
     s.notifyAt = undefined;
   } else if (digestAt !== undefined) {
@@ -504,6 +517,10 @@ export async function runSchedule(store: LoomLiteDb, io: LiteIO, issues: string[
   if (published) io.onChange?.();
   for (const w of dueWork(db, io.now, io.digestTime)) {
     const s = steps(w);
+    if (isWaitingBlocked(db, w, false) && alarmTime(w, s) == null) {
+      consumeBlockedWorkSchedule(db, w, io.now);
+      continue;
+    }
     if (
       (s.prepareAt ?? Infinity) > io.now ||
       s.invalidated ||

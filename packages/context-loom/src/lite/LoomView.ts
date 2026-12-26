@@ -9,6 +9,8 @@ import type {
   LiteView,
   LiteWorkView,
 } from "@veloom/shared/LoomLite.js";
+import { isPreferenceStopped, preferenceEvidenceCount } from "./LoomPreference.js";
+import { evaluateWorkWaiting } from "./LoomWorkWaiting.js";
 import {
   dueLabel,
   original,
@@ -105,8 +107,9 @@ export function hydrateLiteViewFromTurnRows(
     }
     return { ...match, quote: r.quote, factId: r.factId };
   };
-  const work = visibleWork(db, enabled).map(
-    (w): LiteWorkView => ({
+  const work = visibleWork(db, enabled).map((w): LiteWorkView => {
+    const wait = evaluateWorkWaiting(db, w, { external: false });
+    return {
       id: w.work_id,
       domain: w.domain,
       kind: w.item_kind,
@@ -120,9 +123,16 @@ export function hydrateLiteViewFromTurnRows(
       updatedAt: w.updated_at,
       paths: steps(w).paths ?? [],
       sensitive: steps(w).sensitive,
+      ...(wait.state !== "none"
+        ? {
+            waitingOnWorkId: wait.upstreamWorkId,
+            waitingLabel: wait.label,
+            waitingCondition: wait.condition,
+          }
+        : {}),
       citations: enabled ? refsOf(w).map((r) => cite(w.domain, r)) : [],
-    })
-  );
+    };
+  });
   if (!enabled) return { work, turns: [], cards: [], gaps: [] };
   const turns = turnRows
     .filter((t) => permitted(db, t, false))
@@ -177,6 +187,15 @@ export function hydrateLiteViewFromTurnRows(
           createdAt: f.created_at,
           recordedUntil: f.recorded_until ?? undefined,
           ownerCorrection: !!f.correction_note && f.basis_kind === "owner",
+          basisKind: f.basis_kind,
+          factKind: f.fact_kind,
+          scopeTarget: f.scope_target !== "*" ? f.scope_target : undefined,
+          ...(f.fact_kind === "preference" && f.basis_kind === "inferred"
+            ? {
+                preferenceEvidenceCount: preferenceEvidenceCount(f),
+                preferenceStopped: isPreferenceStopped(f),
+              }
+            : {}),
           citations: refsOf(f).map((r) => cite(c.domain, r)),
         })
       );

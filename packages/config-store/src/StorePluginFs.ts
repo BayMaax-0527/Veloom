@@ -28,7 +28,18 @@ export function parseSkillFrontmatter(
   if (!match) return { name: fallbackName, description: "" };
   const body = match[1];
   const nameMatch = /^name:\s*(.+)$/m.exec(body);
-  const clean = (s?: string) => (s ?? "").trim().replace(/^["']|["']$/g, "");
+  const clean = (s?: string) => {
+    const trimmed = (s ?? "").trim();
+    if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (typeof parsed === "string") return parsed;
+      } catch {
+        // Fall through to plain quote strip
+      }
+    }
+    return trimmed.replace(/^["']|["']$/g, "");
+  };
   let description = "";
   const lines = body.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {

@@ -60,6 +60,11 @@ export interface LiteFactView {
   createdAt: number;
   recordedUntil?: number;
   ownerCorrection?: boolean;
+  basisKind?: "evidence" | "owner" | "inferred";
+  factKind?: "constraint" | "decision" | "preference" | "event" | "hypothesis";
+  scopeTarget?: string;
+  preferenceEvidenceCount?: number;
+  preferenceStopped?: boolean;
   citations: LiteCitation[];
 }
 export interface LiteTableColumn {
@@ -173,6 +178,9 @@ export interface LiteWorkView {
   paths: string[];
   citations: LiteCitation[];
   sensitive?: string;
+  waitingOnWorkId?: string;
+  waitingLabel?: string;
+  waitingCondition?: string;
   updatedAt: number;
 }
 export interface LiteTurn {
@@ -300,6 +308,8 @@ export type LiteRequest =
       muted?: boolean;
       title?: string;
       dueAt?: number | null;
+      waitingOnWorkId?: string | null;
+      waitingCondition?: string | null;
     }
   | {
       op: "chat";
@@ -324,6 +334,7 @@ export type LiteRequest =
   | { op: "dismiss"; cardId: string }
   | { op: "correct"; factId: string; text: string; validFrom?: number }
   | { op: "undo"; factId: string }
+  | { op: "stopPreference"; factId: string }
   | {
       op: "edit";
       cardId: string;

@@ -135,6 +135,8 @@ export const liteCommand = z.discriminatedUnion("op", [
     title: title.optional(),
     muted: z.boolean().optional(),
     dueAt: date.nullish(),
+    waitingOnWorkId: token.nullish(),
+    waitingCondition: z.string().trim().max(300).nullish(),
   }),
   z
     .strictObject({
@@ -171,6 +173,7 @@ export const liteCommand = z.discriminatedUnion("op", [
     validFrom: date.optional(),
   }),
   z.strictObject({ op: z.literal("undo"), factId: token }),
+  z.strictObject({ op: z.literal("stopPreference"), factId: token }),
 ]);
 
 export const parseCommand = (data: unknown): LiteRequest => liteCommand.parse(data);

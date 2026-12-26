@@ -599,26 +599,49 @@ export function LoomiMemoryCard({
                     <div className={styles.factText}>{fact.text}</div>
                     <div className={styles.factMeta}>
                       <span>
+                        {fact.factKind === "preference" &&
+                          (fact.basisKind === "owner"
+                            ? `${t("lc.rich.ownerExplicit")} · `
+                            : fact.basisKind === "inferred"
+                              ? `${t("lc.rich.inferredPreferenceBasis", { count: fact.preferenceEvidenceCount ?? 1 })} · `
+                              : "")}
+                        {fact.scopeTarget
+                          ? `${t("lc.rich.preferenceTarget", { target: fact.scopeTarget })} · `
+                          : ""}
                         {fact.invalidAt != null
                           ? t("lc.rich.effectiveRange", {
                               start: workDateFormatter.format(fact.validFrom),
                               end: workDateFormatter.format(fact.invalidAt),
                             })
                           : t("lc.rich.effectiveFrom", { date: workDateFormatter.format(fact.validFrom) })}
-                        {fact.recordedUntil != null &&
-                          " · " +
-                            t("lc.rich.superseded", { date: workDateFormatter.format(fact.recordedUntil) })}
+                        {fact.preferenceStopped
+                          ? ` · ${t("lc.rich.preferenceStopped")}`
+                          : fact.recordedUntil != null &&
+                            " · " +
+                              t("lc.rich.superseded", { date: workDateFormatter.format(fact.recordedUntil) })}
                         {fact.citations[0]?.title ? ` · ${fact.citations[0].title}` : ""}
                       </span>
-                      {!fact.recordedUntil && (
-                        <button
-                          type="button"
-                          className={`${styles.btn} ${styles.btnXs}`}
-                          disabled={!!agent.pending}
-                          onClick={() => setEditingId(fact.id)}
-                        >
-                          {t("lc.rich.correct")}
-                        </button>
+                      {!fact.recordedUntil && !fact.preferenceStopped && (
+                        <span>
+                          {fact.factKind === "preference" && fact.basisKind === "inferred" && (
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnXs}`}
+                              disabled={!!agent.pending}
+                              onClick={() => void agent.run({ op: "stopPreference", factId: fact.id })}
+                            >
+                              {t("lc.rich.stopPreference")}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={`${styles.btn} ${styles.btnXs}`}
+                            disabled={!!agent.pending}
+                            onClick={() => setEditingId(fact.id)}
+                          >
+                            {t("lc.rich.correct")}
+                          </button>
+                        </span>
                       )}
                     </div>
                   </>

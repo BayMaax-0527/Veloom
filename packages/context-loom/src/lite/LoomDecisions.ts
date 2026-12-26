@@ -1,5 +1,9 @@
 import { commitMemory } from "./LoomMemory.js";
 export { repairMemoryEvidence } from "./LoomMemory.js";
+import type { LoomEvidenceScope } from "./LoomEvidenceScope.js";
+import type { LiteSearchDetailedResult } from "./LoomSearch.js";
+import type { LoomTurnSearchCache } from "./LoomSearchQuery.js";
+import { scheduleDownstreamRecheck, validateWaitingLink } from "./LoomWorkWaiting.js";
 import { researchFields } from "./ResearchContract.js";
 import { z } from "zod";
 import { setting } from "./LoomSettings.js";
@@ -108,6 +112,8 @@ const work = z.object({
     })
     .nullish(),
   condition: z.string().max(500).nullish(),
+  waitingOnWorkId: id.nullish(),
+  waitingCondition: z.string().trim().max(300).nullish(),
   sensitive: sensitivity(300),
 });
 const decision = z.object({
@@ -164,6 +170,11 @@ export interface Context {
   shownFacts?: number;
   shownOriginals?: number;
   shownText?: string[][];
+  evidenceScope?: LoomEvidenceScope;
+  searchCache?: LoomTurnSearchCache<LiteSearchDetailedResult>;
+  priorityRuleCount?: number;
+  omittedRuleCount?: number;
+  omittedRuleTopics?: string[];
   evidenceIssue?: string;
   review?: unknown;
   events?: unknown;
@@ -174,18 +185,38 @@ export function byRef<T>(items: T[], prefix: string, k: string, shown = items.le
   check(k === prefix + n && Number.isInteger(n) && n <= shown && match, "模型引用的编号不在本次材料中");
   return match;
 }
+export function shownOriginalByRef(ctx: Context, ref: string): Original {
+  const o = byRef(ctx.os, "O", ref, ctx.shownOriginals);
+  if (ctx.evidenceScope) ctx.evidenceScope.assertOriginalShown(ref, o);
+  return o;
+}
+export function shownFactByRef(ctx: Context, ref: string): Fact {
+  const f = byRef(ctx.facts, "F", ref, ctx.shownFacts);
+  if (ctx.evidenceScope) ctx.evidenceScope.assertFactShown(ref, f);
+  return f;
+}
+export function shownWorkByRef(ctx: Context, ref: string): Work {
+  const w = byRef(ctx.works, "W", ref, ctx.shownWorks);
+  if (ctx.evidenceScope) ctx.evidenceScope.assertWorkShown(ref, w);
+  return w;
+}
 export function collectRefs(ctx: Context, list: z.infer<typeof refs>, facts: string[] = []): LiteCitation[] {
   const items: LiteCitation[] = [];
   for (const r of list) {
-    const o = byRef(ctx.os, "O", r.originalId, ctx.shownOriginals);
+    const o = shownOriginalByRef(ctx, r.originalId);
     const quote = r.quote?.trim();
+    const quoteValid = quote
+      ? ctx.evidenceScope
+        ? ctx.evidenceScope.isQuoteInShownOriginal(r.originalId, o, quote)
+        : o.raw_text.includes(quote) || o.title.includes(quote)
+      : false;
     items.push({
       originalId: o.original_id,
-      ...(quote && (o.raw_text.includes(quote) || o.title.includes(quote)) ? { quote } : {}),
+      ...(quote && quoteValid ? { quote } : {}),
     });
   }
   for (const ref of facts) {
-    const f = byRef(ctx.facts, "F", ref, ctx.shownFacts);
+    const f = shownFactByRef(ctx, ref);
     for (const r of refsOf(f)) items.push({ ...r, factId: f.fact_id });
   }
   return uniqueRefs(items);
@@ -224,16 +255,14 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
     const cards = new Map<string, Card>();
     for (const item of out.workOps) {
       if (!item.existingWorkId) continue;
-      const w = byRef(ctx.works, "W", item.existingWorkId, ctx.shownWorks);
+      const w = shownWorkByRef(ctx, item.existingWorkId);
       check(getWork(db, w.work_id)?.revision === w.revision, "工作在处理时已更新");
       const card = currentCard(db, w.work_id);
       if (card && card.work_revision === w.revision) cards.set(w.work_id, card);
     }
     commitMemory(store, ctx, out, collectRefs);
     for (const [i, item] of out.workOps.entries()) {
-      const referenced = item.existingWorkId
-        ? byRef(ctx.works, "W", item.existingWorkId, ctx.shownWorks)
-        : undefined;
+      const referenced = item.existingWorkId ? shownWorkByRef(ctx, item.existingWorkId) : undefined;
       const old = referenced ? getWork(db, referenced.work_id) : undefined;
       check(!referenced || (old && permitted(db, old)), "工作已变更或超出本次授权");
       const prev = old ? steps(old) : {};
@@ -242,9 +271,9 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       check(fresh.length > 0, "工作缺少可核对的依据");
       const cited = ctx.os.filter((o) => fresh.some((r) => r.originalId === o.original_id));
       const point = item.counterpartyRef
-        ? byRef(ctx.os, "O", item.counterpartyRef, ctx.shownOriginals)
+        ? shownOriginalByRef(ctx, item.counterpartyRef)
         : cited.find((o) => o.active && o.origin_class !== "owner" && o.category !== "workspace");
-      const file = item.fileRef ? byRef(ctx.os, "O", item.fileRef, ctx.shownOriginals) : undefined;
+      const file = item.fileRef ? shownOriginalByRef(ctx, item.fileRef) : undefined;
       if (file) check(file.active && file.category === "workspace", "文件版本已失效");
       if (item.counterpartyRef) check(point?.active, "沟通对象的依据已失效");
       if (!["done", "cancelled"].includes(item.progressState))
@@ -314,9 +343,23 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         checkAt: endAt && endAt > now ? Math.min(endAt, checkAt ?? Infinity) : checkAt,
         sensitive: sensitivityNotes(prev.sensitive, item.sensitive),
       };
+      if (item.waitingOnWorkId === null) {
+        // Explicit clearing requires fresh citations in this turn (already verified fresh.length > 0).
+        s.waitingOnWorkId = undefined;
+        s.waitingCondition = undefined;
+        s.waitingRef = undefined;
+      } else if (typeof item.waitingOnWorkId === "string") {
+        const upstreamRef = shownWorkByRef(ctx, item.waitingOnWorkId);
+        const validatedUpstream = validateWaitingLink(db, { work_id: id, domain }, upstreamRef.work_id, true);
+        s.waitingOnWorkId = validatedUpstream.work_id;
+        s.waitingCondition = item.waitingCondition ?? prev.waitingCondition;
+        s.waitingRef = fresh[0];
+      } else if (item.waitingCondition !== undefined && s.waitingOnWorkId) {
+        s.waitingCondition = item.waitingCondition ?? undefined;
+      }
       if (item.watch === null || (s.watch && s.watch.until <= now)) s.watch = undefined;
       if (item.watch) {
-        const target = byRef(ctx.os, "O", item.watch.originalId, ctx.shownOriginals);
+        const target = shownOriginalByRef(ctx, item.watch.originalId);
         const until = Math.min(Date.parse(item.watch.until), endAt ?? Infinity);
         if (
           until > now &&
@@ -458,6 +501,12 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         db.prepare(
           "INSERT INTO work_items(item_kind,progress_state,title,topic_key,counterparty_id,counterparty_name,thread_key,target_file_path,due_at,due_text,time_zone,next_check_at,next_steps_json,progress_note,notify_count,last_notified_at,citations_json,evidence_orig_id,updated_at,work_id,domain,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         ).run(...vals, id, domain, now);
+      }
+      if (old && old.progress_state !== item.progressState) {
+        const reopenedOrFailed =
+          (old.progress_state === "done" && item.progressState !== "done") ||
+          item.progressState === "cancelled";
+        scheduleDownstreamRecheck(db, id, domain, now, { invalidated: reopenedOrFailed });
       }
       changes.push(id);
     }

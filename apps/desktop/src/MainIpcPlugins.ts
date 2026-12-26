@@ -11,6 +11,7 @@ import type {
   McpTestResult,
   PluginAuthProbeResult,
   PluginManifest,
+  SavePersonalSkillInput,
 } from "@veloom/shared/Types.js";
 import { dialog, nativeImage, shell } from "electron";
 import { z } from "zod";
@@ -258,6 +259,81 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     { argsSchema: idArg }
   );
   handle("veloom:ext:listSkills", (_e, projectPath?: string) => rt.configStore.listSkills(projectPath));
+  handle("veloom:ext:listPersonalSkills", () => rt.configStore.listManagedPersonalSkills());
+  handle(
+    "veloom:ext:readPersonalSkill",
+    async (_e, id: string) => {
+      try {
+        return { ok: true, data: await rt.configStore.readPersonalSkill(id) };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    { argsSchema: idArg }
+  );
+  handle("veloom:ext:savePersonalSkill", async (_e, input: SavePersonalSkillInput) => {
+    try {
+      const skill = await rt.configStore.savePersonalSkill(input);
+      await rt.loomCore?.sourceChanged?.("plugin");
+      await closeAllLiveSessions(rt, { preserveActiveTurns: true });
+      return { ok: true, skill };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  handle(
+    "veloom:ext:resolvePersonalSkillReview",
+    async (
+      _e,
+      requestId: string,
+      decision: { approved: boolean; name?: string; description?: string; body?: string }
+    ) => {
+      const { resolvePendingPersonalSkillReview } = await import("./PersonalSkillTool.js");
+      return resolvePendingPersonalSkillReview(rt, requestId, decision);
+    }
+  );
+  handle(
+    "veloom:ext:togglePersonalSkill",
+    async (_e, id: string, enabled: boolean) => {
+      try {
+        const skills = await rt.configStore.togglePersonalSkill(id, enabled);
+        await rt.loomCore?.sourceChanged?.("plugin");
+        await closeAllLiveSessions(rt, { preserveActiveTurns: true });
+        return { ok: true, skills };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    { argsSchema: idAndBoolArgs }
+  );
+  handle(
+    "veloom:ext:approveRestoredPersonalSkill",
+    async (_e, id: string) => {
+      try {
+        const skills = await rt.configStore.approveRestoredPersonalSkill(id);
+        await rt.loomCore?.sourceChanged?.("plugin");
+        await closeAllLiveSessions(rt, { preserveActiveTurns: true });
+        return { ok: true, skills };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    { argsSchema: idArg }
+  );
+  handle(
+    "veloom:ext:removePersonalSkill",
+    async (_e, id: string) => {
+      try {
+        const skills = await rt.configStore.removePersonalSkill(id);
+        await rt.loomCore?.sourceChanged?.("plugin");
+        await closeAllLiveSessions(rt, { preserveActiveTurns: true });
+        return { ok: true, skills };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    { argsSchema: idArg }
+  );
   handle("veloom:ext:importSkill", async () => {
     const result = await dialog.showOpenDialog({
       title: "选择包含 SKILL.md 的本地技能目录",

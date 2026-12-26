@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
 import { check, key, requireItem } from "../core/Contracts.js";
 import { normalizeAndValidateCc, safeLine } from "../core/DeliveryPrimitives.js";
 import type { LiteDomain, LiteFacets, LiteRequest, LiteState } from "@veloom/shared/LoomLite.js";
@@ -11,12 +10,12 @@ import {
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { searchLoom, isVisible } from "./LoomSearch.js";
 import { commitBrief, collectRefs, commitDecisions, uniqueRefs } from "./LoomDecisions.js";
+import { scheduleDownstreamRecheck, validateWaitingLink } from "./LoomWorkWaiting.js";
 import { savePresentation, verifyFocus, rows, type ConversationExecution } from "./ConversationProducts.js";
 import { evaluate, makeContext } from "./LoomUnderstand.js";
 import { settingsInstruction, resolveSetting, type ConfigureLoomi } from "./LoomSettings.js";
 import { prepareWork, saveCard } from "./LoomPrepare.js";
 import {
-  ask,
   currentCard,
   getWork,
   insertTurn,
@@ -139,8 +138,24 @@ export function updateWork(
     const progress = r.progress ?? w.progress_state;
     const done = progress === "done" || progress === "cancelled";
     const due = r.dueAt !== undefined ? r.dueAt : w.due_at;
+    const waitingChanged = r.waitingOnWorkId !== undefined || r.waitingCondition !== undefined;
+    if (r.waitingOnWorkId === null) {
+      s.waitingOnWorkId = undefined;
+      s.waitingCondition = undefined;
+      s.waitingRef = undefined;
+    } else if (typeof r.waitingOnWorkId === "string") {
+      const upstream = validateWaitingLink(db, w, r.waitingOnWorkId, false);
+      s.waitingOnWorkId = upstream.work_id;
+      if (r.waitingCondition !== undefined) s.waitingCondition = r.waitingCondition ?? undefined;
+    } else if (r.waitingCondition !== undefined && s.waitingOnWorkId) {
+      s.waitingCondition = r.waitingCondition ?? undefined;
+    }
     const changed =
-      r.title !== undefined || r.dueAt !== undefined || r.progress !== undefined || note !== undefined;
+      r.title !== undefined ||
+      r.dueAt !== undefined ||
+      r.progress !== undefined ||
+      note !== undefined ||
+      waitingChanged;
     if (changed) {
       if (r.title !== undefined) s.ownerTitle = true;
       if (r.dueAt !== undefined) s.ownerDue = true;
@@ -194,6 +209,11 @@ export function updateWork(
       r.workId,
       r.revision
     );
+    if (r.progress !== undefined && r.progress !== w.progress_state) {
+      const reopenedOrCancelled =
+        (w.progress_state === "done" && progress !== "done") || progress === "cancelled";
+      scheduleDownstreamRecheck(db, r.workId, w.domain, now, { invalidated: reopenedOrCancelled });
+    }
   });
 }
 
@@ -822,75 +842,4 @@ export async function chat(
   }
   return id;
 }
-export async function learnPreference(
-  store: LoomLiteDb,
-  io: LiteIO,
-  applied: { cardId: string; productId: string; revision: number }
-) {
-  const card = target(store, applied.cardId);
-  if (!permitted(store.db, card)) return;
-  const pair = [card.initial_snap_json, card.facets_json].map((json) => {
-    const f = parse<LiteFacets>(json);
-    return (
-      f.replyDrafts?.find((x) => x.id === applied.productId) ??
-      f.filePlans?.find((x) => x.id === applied.productId)
-    );
-  });
-  const [before, after] = pair;
-  if (!before || !after?.edited || after.revision !== applied.revision) return;
-  const text = (p: typeof after) =>
-    "bodyText" in p ? p.bodyText : p.intent.op === "replace_text" ? p.intent.after : "";
-  const a = text(before),
-    b = text(after);
-  let first = 0,
-    tail = 0;
-  while (first < a.length && a[first] === b[first]) first++;
-  while (tail < Math.min(a.length, b.length) - first && a.at(-tail - 1) === b.at(-tail - 1)) tail++;
-  if (Math.max(a.length, b.length) - first - tail <= 12) return;
-  const subject =
-    "bodyText" in after
-      ? original(store.db, after.sourceRef, card.domain)?.actor_id || after.recipient
-      : after.title;
-  if (!subject) return;
-  const response = z
-    .object({ preference: z.string().max(240).nullish() })
-    .parse(
-      await ask(
-        io,
-        "S2",
-        "对照用户实际应用的修改，仅提炼可能复用的沟通语气或格式偏好。修改数字、事实、专有名词、临时让步不学习。只返回 {preference:简短偏好或null}。",
-        { before: a.slice(0, 8000), after: b.slice(0, 8000), subject }
-      )
-    );
-  if (!response.preference || !permitted(store.db, card)) return;
-  const prior = store.db
-    .prepare(
-      "SELECT fact_id, confidence FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND narrative=? AND recorded_until IS NULL AND basis_kind='inferred'"
-    )
-    .get(card.domain, subject, response.preference) as
-    | { fact_id: string; confidence: number | null }
-    | undefined;
-  if (prior) {
-    store.db
-      .prepare("UPDATE narrative_facts SET confidence=? WHERE fact_id=?")
-      .run(Math.max(Number(prior.confidence ?? 0.25), 0.55), prior.fact_id);
-    return;
-  }
-  store.fact(
-    {
-      fact_id: key(applied),
-      domain: card.domain,
-      basis_kind: "inferred",
-      fact_kind: "preference",
-      scope_target: subject,
-      topic_key: card.title,
-      narrative: response.preference,
-      confidence: 0.25,
-      valid_from: io.now,
-      citations_json: card.citations_json,
-      supersession_key: key("style", subject, response.preference),
-    },
-    io.now,
-    { invalidate: false }
-  );
-}
+export { learnPreference, stopPreference } from "./LoomPreference.js";

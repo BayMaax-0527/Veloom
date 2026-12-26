@@ -1,4 +1,5 @@
 import { normalizeRetirements } from "./LoomOriginalVersions.js";
+import { sanitizePreferenceMetaForBackup } from "./LoomPreference.js";
 import { rebuildTurnCardSearchIndex, syncTurnCardSearchIndex } from "./LoomTurnSearchIndex.js";
 import { rebuildReport } from "./LoomWork.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -96,10 +97,20 @@ function snapshotRow(table: Table, row: RecordRow) {
       const { outcome, since } = JSON.parse(String(row.review_json));
       row.review_json = outcome || since ? JSON.stringify({ outcome, since }) : null;
     }
+    if ("preference_json" in row) {
+      row.preference_json = sanitizePreferenceMetaForBackup(
+        typeof row.preference_json === "string" ? row.preference_json : null
+      );
+    }
   }
   if (table === "work_items") {
-    const { paths, sensitive } = JSON.parse(String(row.next_steps_json));
-    row.next_steps_json = JSON.stringify({ paths, sensitive });
+    const { paths, sensitive, waitingOnWorkId, waitingCondition } = JSON.parse(String(row.next_steps_json));
+    row.next_steps_json = JSON.stringify({
+      paths,
+      sensitive,
+      ...(typeof waitingOnWorkId === "string" && waitingOnWorkId ? { waitingOnWorkId } : {}),
+      ...(typeof waitingCondition === "string" && waitingCondition ? { waitingCondition } : {}),
+    });
     row.next_check_at = null;
   }
   if (table === "agent_turns") {
@@ -381,9 +392,44 @@ export function clearOriginals(db: DatabaseSync, ids: string[], keepMarker: bool
   db.prepare("DELETE FROM agent_turns WHERE turn_id IN (SELECT value FROM json_each(?))").run(
     JSON.stringify([...turnIds])
   );
+  const deletedWorkIds = new Set([...workIds].filter((id) => !manual.has(id)));
   db.prepare("DELETE FROM work_items WHERE work_id IN (SELECT value FROM json_each(?))").run(
-    JSON.stringify([...workIds].filter((id) => !manual.has(id)))
+    JSON.stringify([...deletedWorkIds])
   );
+  // Strip dangling waiting links whose upstream work or waitingRef was deleted/cleared
+  const clearWaitingStmt = db.prepare(
+    "UPDATE work_items SET revision=revision+1, next_steps_json=?, next_check_at=?, updated_at=? WHERE work_id=?"
+  );
+  for (const row of db
+    .prepare(
+      "SELECT work_id, next_steps_json FROM work_items WHERE json_extract(next_steps_json,'$.waitingOnWorkId') IS NOT NULL"
+    )
+    .all()) {
+    try {
+      const plan = JSON.parse(String(row.next_steps_json)) as Record<string, unknown>;
+      const targetId = typeof plan.waitingOnWorkId === "string" ? plan.waitingOnWorkId : undefined;
+      const wRef =
+        plan.waitingRef && typeof plan.waitingRef === "object"
+          ? (plan.waitingRef as LiteCitation)
+          : undefined;
+      if ((targetId && deletedWorkIds.has(targetId)) || (wRef && affected([wRef]))) {
+        delete plan.waitingOnWorkId;
+        delete plan.waitingCondition;
+        delete plan.waitingRef;
+        const alarmAt = typeof plan.alarmAt === "number" ? plan.alarmAt : undefined;
+        if (alarmAt != null) {
+          plan.notifyAt = alarmAt;
+        } else {
+          delete plan.notifyAt;
+        }
+        delete plan.prepareAt;
+        delete plan.checkAt;
+        clearWaitingStmt.run(JSON.stringify(plan), alarmAt ?? null, now, String(row.work_id));
+      }
+    } catch {
+      // ignore malformed JSON
+    }
+  }
   db.prepare("DELETE FROM narrative_facts WHERE fact_id IN (SELECT value FROM json_each(?))").run(
     JSON.stringify([...facts])
   );
@@ -399,6 +445,29 @@ export function clearOriginals(db: DatabaseSync, ids: string[], keepMarker: bool
       JSON.stringify(ids)
     );
   syncTurnCardSearchIndex(db, { batchSize: 4000 });
+}
+
+export function invalidateWaitingDownstreams(
+  db: DatabaseSync,
+  upstreamIds: readonly string[],
+  now: number
+): string[] {
+  if (!upstreamIds.length) return [];
+  const dsRows = db
+    .prepare(
+      "SELECT work_id FROM work_items WHERE progress_state IN ('open','acknowledged','in_progress') AND json_extract(next_steps_json,'$.waitingOnWorkId') IN (SELECT value FROM json_each(?))"
+    )
+    .all(JSON.stringify([...new Set(upstreamIds)]));
+  const dsUpdate = db.prepare(
+    "UPDATE work_items SET revision=revision+1,next_check_at=min(coalesce(next_check_at,?),?),next_steps_json=json_set(json_remove(next_steps_json,'$.prepareAt','$.reason','$.retry'),'$.checkAt',?,'$.invalidated',1),updated_at=? WHERE work_id=?"
+  );
+  const ids: string[] = [];
+  for (const row of dsRows) {
+    const id = String(row.work_id);
+    ids.push(id);
+    dsUpdate.run(now, now, now, now, id);
+  }
+  return ids;
 }
 
 const day = 86400000;

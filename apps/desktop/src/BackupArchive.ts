@@ -1,7 +1,14 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename } from "node:path";
 import JSZip from "jszip";
+import {
+  PERSONAL_SKILLS_REGISTRY_FILE,
+  sanitizePersonalSkillSlug,
+  type PersistedPersonalSkillRecord,
+  type PersistedPersonalSkillsRegistry,
+} from "../../../packages/config-store/src/StorePersonalSkills.js";
+import { parseSkillFrontmatter } from "../../../packages/config-store/src/StorePluginFs.js";
 import {
   getBlockedClaudePolicyReason,
   isBlockedCliCommand,
@@ -427,6 +434,8 @@ async function restoreLockedBackup(
   const forcedDisabledPluginIds = new Set<string>();
   const modifiedPluginDirs = new Set<string>();
   const pluginDirToId = new Map<string, string>();
+  const restoredSkillFiles = new Map<string, { contents: Buffer; localBuf?: Buffer }>();
+  const localPersonalSkillsBuf = readOptional(resolveUnder(roots.config, PERSONAL_SKILLS_REGISTRY_FILE));
 
   for (const [name, contents] of archive) {
     if (name === "state/workspace.json" || inboxArchiveName(name)) continue;
@@ -451,6 +460,10 @@ async function restoreLockedBackup(
     } else if (config) {
       const local = readOptional(dest);
       restored = sanitizeSkill(basename(dest), contents);
+      const skillMatch = /^skills\/([^/]+)\/SKILL\.md$/.exec(rel);
+      if (skillMatch?.[1]) {
+        restoredSkillFiles.set(skillMatch[1], { contents: restored, localBuf: local });
+      }
       if (rel.startsWith("plugins/")) {
         const pluginDir = rel.split("/")[1];
         if (rel === `plugins/${pluginDir}/plugin.json`) {
@@ -467,6 +480,104 @@ async function restoreLockedBackup(
       if (local && sanitizeSkill(basename(dest), local).equals(restored)) restored = local;
     }
     changes.push({ root, rel, contents: restored, executable: executable.has(name) });
+  }
+
+  // Quarantine any restored config/skills/<slug>/SKILL.md unless identical bytes were already locally approved,
+  // and verify every registry entry's SHA-256 against the actual bytes on disk after restore.
+  const existingPsIdx = changes.findIndex(
+    (c) => c.root === roots.config && c.rel === PERSONAL_SKILLS_REGISTRY_FILE
+  );
+  if (restoredSkillFiles.size > 0 || existingPsIdx >= 0) {
+    const parseRegistry = (buf?: Buffer): PersistedPersonalSkillRecord[] => {
+      if (!buf) return [];
+      try {
+        const parsed = JSON.parse(buf.toString("utf8")) as Partial<PersistedPersonalSkillsRegistry>;
+        return Array.isArray(parsed?.skills)
+          ? parsed.skills.filter(
+              (item): item is PersistedPersonalSkillRecord =>
+                Boolean(item) &&
+                typeof item.id === "string" &&
+                typeof item.slug === "string" &&
+                typeof item.name === "string" &&
+                typeof item.contentSha256 === "string"
+            )
+          : [];
+      } catch {
+        return [];
+      }
+    };
+    const localSkills = parseRegistry(localPersonalSkillsBuf);
+    const localBySlug = new Map(localSkills.map((s) => [s.slug, s]));
+    const plannedSkills = parseRegistry(
+      existingPsIdx >= 0 ? changes[existingPsIdx]!.contents : localPersonalSkillsBuf
+    );
+    const bySlug = new Map<string, PersistedPersonalSkillRecord>(plannedSkills.map((s) => [s.slug, s]));
+    let registryMutated = false;
+
+    for (const [slug, info] of restoredSkillFiles) {
+      const actualSha = createHash("sha256").update(info.contents).digest("hex");
+      const localDiskSha = info.localBuf ? createHash("sha256").update(info.localBuf).digest("hex") : null;
+      const localRec = localBySlug.get(slug);
+      const alreadyApprovedLocal = localRec
+        ? localRec.enabled === true &&
+          !localRec.pendingRestoreApproval &&
+          localRec.contentSha256 === actualSha &&
+          localDiskSha === actualSha
+        : localDiskSha === actualSha;
+      const existing = bySlug.get(slug);
+      if (!alreadyApprovedLocal) {
+        const meta = parseSkillFrontmatter(info.contents.toString("utf8"), slug);
+        const nowIso = new Date().toISOString();
+        bySlug.set(slug, {
+          id: existing?.id ?? `ps:${sanitizePersonalSkillSlug(slug)}:${randomUUID().slice(0, 8)}`,
+          slug,
+          name: meta.name || existing?.name || slug,
+          description: meta.description || existing?.description || "",
+          enabled: false,
+          pendingRestoreApproval: true,
+          contentSha256: actualSha,
+          createdAt: existing?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+        });
+        registryMutated = true;
+      } else if (existing && existing.contentSha256 !== actualSha) {
+        bySlug.set(slug, {
+          ...existing,
+          enabled: false,
+          pendingRestoreApproval: true,
+          contentSha256: actualSha,
+        });
+        registryMutated = true;
+      }
+    }
+
+    // Verify any remaining enabled registry records against actual disk bytes so a forged SHA-256 cannot activate
+    for (const [slug, rec] of bySlug) {
+      if (restoredSkillFiles.has(slug)) continue;
+      if (!rec.enabled || rec.pendingRestoreApproval) continue;
+      const diskBuf = readOptional(resolveUnder(roots.config, `skills/${slug}/SKILL.md`));
+      const diskSha = diskBuf ? createHash("sha256").update(diskBuf).digest("hex") : null;
+      if (!diskSha || diskSha !== rec.contentSha256) {
+        bySlug.set(slug, { ...rec, enabled: false, pendingRestoreApproval: true });
+        registryMutated = true;
+      }
+    }
+
+    if (registryMutated || existingPsIdx >= 0) {
+      const updatedRegistryBuf = Buffer.from(
+        JSON.stringify({ version: 1, skills: [...bySlug.values()] }, null, 2)
+      );
+      if (existingPsIdx >= 0) {
+        changes[existingPsIdx]!.contents = updatedRegistryBuf;
+      } else {
+        changes.push({
+          root: roots.config,
+          rel: PERSONAL_SKILLS_REGISTRY_FILE,
+          contents: updatedRegistryBuf,
+          executable: false,
+        });
+      }
+    }
   }
 
   // If any file inside a plugin directory was added/modified, force-disable that plugin in plugins.state.json

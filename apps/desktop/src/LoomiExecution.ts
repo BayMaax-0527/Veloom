@@ -225,17 +225,24 @@ export async function executeLoomi(
       context.instructions +
       (managed ? "\n当前是应用托管的临时目录。成果可直接在此生成，不冒充已保存到用户项目。" : "");
     let changedAfterStaging = false;
-    const updates = (includeStaged = false) => {
+    const updates = (includeStaged = false, deliveredToModel = false) => {
       const changes = task?.take(ctx, includeStaged);
       if (changes)
         for (const o of changes) {
-          const originalId = ctx.os[Number(o.id.slice(1)) - 1].original_id;
-          if (!context.sources.some((s) => s.originalId === originalId)) context.sources.push({ originalId });
+          const idx = Number(o.id.slice(1)) - 1;
+          const item = ctx.os[idx];
+          if (!item) continue;
+          if (deliveredToModel) {
+            ctx.evidenceScope?.markOriginalShown(o.id, idx, item, o.text);
+            if (!context.sources.some((s) => s.originalId === item.original_id)) {
+              context.sources.push({ originalId: item.original_id });
+            }
+          }
         }
       return changes;
     };
     const attachUpdate = (output: string) => {
-      const fresh = updates();
+      const fresh = updates(false, true);
       if (fresh && (submitted || written.length)) changedAfterStaging = true;
       return !fresh ? output : output + "\n" + JSON.stringify({ loomiChanges: fresh });
     };
