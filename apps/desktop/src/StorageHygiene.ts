@@ -1,0 +1,399 @@
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { isContainedPath } from "@veloom/shared/SecurityRules.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+
+export const DEFAULT_IMAGE_EXTERNALIZE_BYTES = 256 * 1024; // 256 KiB
+export const DEFAULT_WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024; // 64 MiB
+export const DEFAULT_LOOMI_PRODUCTS_CAP_BYTES = 500 * 1024 * 1024; // 500 MiB
+
+interface ExternalizedImageRef {
+  externalMediaPath: string;
+  externalMediaSha256: string;
+  mimeType?: string;
+  [key: string]: unknown;
+}
+
+function extForMime(mimeType: string | undefined): string {
+  const lower = (mimeType ?? "").toLowerCase();
+  if (lower.includes("png")) return ".png";
+  if (lower.includes("webp")) return ".webp";
+  if (lower.includes("gif")) return ".gif";
+  if (lower.includes("svg")) return ".svg";
+  return ".jpg";
+}
+
+function writeAtomicSync(targetPath: string, data: Buffer | string, mode = 0o600): void {
+  mkdirSync(dirname(targetPath), { recursive: true });
+  const tempPath = `${targetPath}.${randomUUID()}.tmp`;
+  writeFileSync(tempPath, data, { mode });
+  renameSync(tempPath, targetPath);
+}
+
+/**
+ * Applies bounded SQLite WAL sizing, checkpoints pending pages, and reclaims free pages.
+ */
+export function applySqliteWalHygiene(
+  db: DatabaseSync,
+  mode: "PASSIVE" | "TRUNCATE" = "PASSIVE",
+  journalSizeLimitBytes = DEFAULT_WAL_SIZE_LIMIT_BYTES
+): void {
+  try {
+    db.exec(`PRAGMA journal_size_limit = ${Math.max(1_048_576, Math.floor(journalSizeLimitBytes))};`);
+  } catch {
+    // ignore if unsupported in memory db
+  }
+  try {
+    db.exec(`PRAGMA wal_checkpoint(${mode});`);
+  } catch {
+    // ignore if db is busy or memory db
+  }
+  try {
+    db.exec("PRAGMA incremental_vacuum(200);");
+  } catch {
+    // ignore if auto_vacuum is not INCREMENTAL
+  }
+}
+
+/**
+ * Moves inline base64 image payloads larger than `thresholdBytes` (default 256 KiB)
+ * out of SQLite `messages.image_payloads_json` into `<dataDir>/chat-media/<sha256>.<ext>`.
+ */
+export function externalizeLargeImagePayloads(
+  dataDir: string | null | undefined,
+  rawJson: string | null,
+  thresholdBytes = DEFAULT_IMAGE_EXTERNALIZE_BYTES
+): string | null {
+  if (!dataDir || !rawJson || rawJson.length < thresholdBytes) return rawJson;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return rawJson;
+  }
+  const mediaDir = join(dataDir, "chat-media");
+  let changed = false;
+
+  const persistB64 = (
+    rawB64: string,
+    mimeType?: string
+  ): { externalMediaPath: string; externalMediaSha256: string } | null => {
+    const estBytes = Math.floor((rawB64.length * 3) / 4);
+    if (estBytes <= thresholdBytes) return null;
+    const bytes = Buffer.from(rawB64, "base64");
+    if (bytes.length <= thresholdBytes) return null;
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const ext = extForMime(mimeType);
+    const relPath = `chat-media/${sha256}${ext}`;
+    const absPath = join(mediaDir, `${sha256}${ext}`);
+    if (!existsSync(absPath)) {
+      writeAtomicSync(absPath, bytes);
+    }
+    return { externalMediaPath: relPath, externalMediaSha256: sha256 };
+  };
+
+  if (Array.isArray(parsed)) {
+    const updated = parsed.map((item) => {
+      if (!item || typeof item !== "object") return item;
+      const rec = item as Record<string, unknown>;
+      const rawB64 = typeof rec.dataBase64 === "string" ? rec.dataBase64 : "";
+      if (!rawB64 || rec.externalMediaPath) return item;
+      const ref = persistB64(rawB64, typeof rec.mimeType === "string" ? rec.mimeType : undefined);
+      if (!ref) return item;
+      changed = true;
+      const copy: ExternalizedImageRef = { ...rec, ...ref };
+      delete copy.dataBase64;
+      return copy;
+    });
+    return changed ? JSON.stringify(updated) : rawJson;
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string") {
+        const ref = persistB64(v);
+        if (ref) {
+          changed = true;
+          out[k] = ref;
+          continue;
+        }
+      }
+      out[k] = v;
+    }
+    return changed ? JSON.stringify(out) : rawJson;
+  }
+  return rawJson;
+}
+
+/**
+ * Transparently re-hydrates `externalMediaPath` image entries back to `dataBase64`
+ * when loading message rows from SQLite (strictly confined inside `<dataDir>/chat-media/`).
+ */
+export function hydrateImagePayloads(
+  dataDir: string | null | undefined,
+  rawJson: string | null
+): string | null {
+  if (!dataDir || !rawJson || !rawJson.includes("externalMediaPath")) return rawJson;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return rawJson;
+  }
+  const mediaRoot = resolve(dataDir, "chat-media");
+  let changed = false;
+
+  const readRef = (ref: Record<string, unknown>): string | null => {
+    const rel = typeof ref.externalMediaPath === "string" ? ref.externalMediaPath : "";
+    if (!rel) return null;
+    const absPath = resolve(dataDir, rel);
+    if (!isContainedPath(absPath, mediaRoot) || !existsSync(absPath)) return null;
+    try {
+      const bytes = readFileSync(absPath);
+      const expectedSha = typeof ref.externalMediaSha256 === "string" ? ref.externalMediaSha256 : "";
+      if (expectedSha && createHash("sha256").update(bytes).digest("hex") !== expectedSha) {
+        return null;
+      }
+      return bytes.toString("base64");
+    } catch {
+      return null;
+    }
+  };
+
+  if (Array.isArray(parsed)) {
+    const updated = parsed.map((item) => {
+      if (!item || typeof item !== "object") return item;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.dataBase64 === "string") return item;
+      const b64 = readRef(rec);
+      if (!b64) return item;
+      changed = true;
+      return { ...rec, dataBase64: b64 };
+    });
+    return changed ? JSON.stringify(updated) : rawJson;
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (v && typeof v === "object" && "externalMediaPath" in (v as object)) {
+        const b64 = readRef(v as Record<string, unknown>);
+        if (b64) {
+          changed = true;
+          out[k] = b64;
+          continue;
+        }
+      }
+      out[k] = v;
+    }
+    return changed ? JSON.stringify(out) : rawJson;
+  }
+  return rawJson;
+}
+
+function getPidManifestPath(dataDir: string): string {
+  return join(dataDir, "runtime-pids.json");
+}
+
+function readPidManifest(dataDir: string): Array<{ pid: number; label: string; startedAt: number }> {
+  const path = getPidManifestPath(dataDir);
+  if (!existsSync(path)) return [];
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8"));
+    return Array.isArray(raw) ? raw.filter((e) => e && typeof e.pid === "number" && e.pid > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function registerSpawnedPid(dataDir: string, pid: number, label: string): void {
+  if (!dataDir || !Number.isInteger(pid) || pid <= 0) return;
+  try {
+    const list = readPidManifest(dataDir).filter((e) => e.pid !== pid);
+    list.push({ pid, label: label.slice(0, 80), startedAt: Date.now() });
+    writeAtomicSync(getPidManifestPath(dataDir), JSON.stringify(list.slice(-128), null, 2));
+  } catch {
+    // non-fatal
+  }
+}
+
+export function unregisterSpawnedPid(dataDir: string, pid: number): void {
+  if (!dataDir || !Number.isInteger(pid) || pid <= 0) return;
+  try {
+    const list = readPidManifest(dataDir);
+    const next = list.filter((e) => e.pid !== pid);
+    if (next.length !== list.length) {
+      writeAtomicSync(getPidManifestPath(dataDir), JSON.stringify(next, null, 2));
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function reapOrphanTrackedPids(dataDir: string): { pruned: number; alive: number } {
+  const list = readPidManifest(dataDir);
+  if (list.length === 0) return { pruned: 0, alive: 0 };
+  const kept: typeof list = [];
+  let pruned = 0;
+  for (const item of list) {
+    if (isPidAlive(item.pid)) {
+      kept.push(item);
+    } else {
+      pruned += 1;
+    }
+  }
+  if (pruned > 0) {
+    try {
+      writeAtomicSync(getPidManifestPath(dataDir), JSON.stringify(kept, null, 2));
+    } catch {
+      // ignore
+    }
+  }
+  return { pruned, alive: kept.length };
+}
+
+async function trashEntriesOlderThan(
+  dirPath: string,
+  maxAgeMs: number,
+  nowMs: number,
+  nameFilter?: (name: string) => boolean
+): Promise<number> {
+  if (!existsSync(dirPath)) return 0;
+  let trashed = 0;
+  const entries = await readdir(dirPath).catch(() => []);
+  for (const name of entries) {
+    if (nameFilter && !nameFilter(name)) continue;
+    const full = join(dirPath, name);
+    const info = await stat(full).catch(() => null);
+    if (!info) continue;
+    if (nowMs - info.mtimeMs >= maxAgeMs) {
+      await moveToSystemTrash(full).catch(() => {});
+      trashed += 1;
+    }
+  }
+  return trashed;
+}
+
+async function dirSizeBytesRecursive(dirPath: string): Promise<number> {
+  const entries = await readdir(dirPath, { withFileTypes: true }).catch(() => []);
+  let total = 0;
+  for (const ent of entries) {
+    const full = join(dirPath, ent.name);
+    if (ent.isDirectory()) total += await dirSizeBytesRecursive(full);
+    else if (ent.isFile()) total += (await stat(full).catch(() => null))?.size ?? 0;
+  }
+  return total;
+}
+
+async function capDirectorySizeWithTrash(dirPath: string, maxBytes: number): Promise<number> {
+  if (!existsSync(dirPath)) return 0;
+  const names = await readdir(dirPath).catch(() => []);
+  const items: Array<{ path: string; mtimeMs: number; size: number }> = [];
+  let total = 0;
+  for (const name of names) {
+    const full = join(dirPath, name);
+    const info = await stat(full).catch(() => null);
+    if (!info) continue;
+    const size = info.isDirectory() ? await dirSizeBytesRecursive(full) : info.size;
+    total += size;
+    items.push({ path: full, mtimeMs: info.mtimeMs, size });
+  }
+  if (total <= maxBytes) return 0;
+  items.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let trashed = 0;
+  for (const item of items) {
+    if (total <= maxBytes) break;
+    await moveToSystemTrash(item.path).catch(() => {});
+    total -= item.size;
+    trashed += 1;
+  }
+  return trashed;
+}
+
+export interface StorageSweepReport {
+  trashedLogs: number;
+  trashedTempDirs: number;
+  trashedCanvasRuns: number;
+  trashedCorruptedBackups: number;
+  trashedLoomiProducts: number;
+  prunedUsageRows: number;
+  prunedScheduleRows: number;
+  prunedStalePids: number;
+}
+
+/**
+ * Performs long-term desktop storage convergence using system Trash only (never permanent delete).
+ */
+export async function sweepLongTermStorage(params: {
+  dataDir: string;
+  db?: {
+    getRawDatabase?: () => DatabaseSync;
+    pruneOldScheduledRuns?: (days?: number) => number;
+  };
+  nowMs?: number;
+  loomiProductsCapBytes?: number;
+  skipOsTmpdir?: boolean;
+}): Promise<StorageSweepReport> {
+  const nowMs = params.nowMs ?? Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const trashedLogs = await trashEntriesOlderThan(join(params.dataDir, "logs"), 30 * day, nowMs);
+  const trashedTempDirs = params.skipOsTmpdir
+    ? 0
+    : await trashEntriesOlderThan(tmpdir(), day, nowMs, (n) => n.startsWith("veloom-"));
+  const trashedCanvasRuns = await trashEntriesOlderThan(join(params.dataDir, "canvas-runs"), 7 * day, nowMs);
+  const trashedCorruptedBackups = await trashEntriesOlderThan(
+    join(params.dataDir, "backups", "corrupted"),
+    30 * day,
+    nowMs
+  );
+  const trashedLoomiProducts = await capDirectorySizeWithTrash(
+    join(params.dataDir, "loomi-products"),
+    params.loomiProductsCapBytes ?? DEFAULT_LOOMI_PRODUCTS_CAP_BYTES
+  );
+
+  let prunedUsageRows = 0;
+  let prunedScheduleRows = 0;
+  const rawDb = params.db?.getRawDatabase?.();
+  if (rawDb) {
+    try {
+      const cutoff = new Date(nowMs - 180 * day).toISOString();
+      const res = rawDb.prepare("DELETE FROM usage_events WHERE created_at < ?").run(cutoff);
+      prunedUsageRows = Number(res.changes ?? 0);
+    } catch {
+      // ignore if table missing
+    }
+    applySqliteWalHygiene(rawDb, "PASSIVE");
+  }
+  if (params.db?.pruneOldScheduledRuns) {
+    try {
+      prunedScheduleRows = params.db.pruneOldScheduledRuns(30);
+    } catch {
+      // ignore
+    }
+  }
+  const pids = reapOrphanTrackedPids(params.dataDir);
+  return {
+    trashedLogs,
+    trashedTempDirs,
+    trashedCanvasRuns,
+    trashedCorruptedBackups,
+    trashedLoomiProducts,
+    prunedUsageRows,
+    prunedScheduleRows,
+    prunedStalePids: pids.pruned,
+  };
+}

@@ -32,6 +32,7 @@ import {
 import { sendAppNavigate } from "./MainWindow.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { sweepLongTermStorage } from "./StorageHygiene.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -406,6 +407,11 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
       } catch {
         // ignore transient kernel access errors
       }
+    }
+
+    // 3) Long-term WAL & storage hygiene (Trash-only)
+    if (rt.dataDir) {
+      await sweepLongTermStorage({ dataDir: rt.dataDir, db: rt.db }).catch(() => {});
     }
   };
 

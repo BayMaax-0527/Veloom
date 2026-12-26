@@ -293,6 +293,7 @@ export function RightBrowserTab({
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [webviewCrashed, setWebviewCrashed] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const toast = useFloatingToast();
 
@@ -444,11 +445,17 @@ export function RightBrowserTab({
       };
       if (detail.isMainFrame === false || detail.errorCode === -3) return; // ignore subframe / ERR_ABORTED
       setLoading(false);
+      setWebviewCrashed(null);
       setErrorMsg(
         detail.errorDescription
           ? translate("dr.browser.loadFailedWith", { error: detail.errorDescription })
           : translate("dr.browser.loadFailed")
       );
+    };
+    const handleRendererGone = (e: Event) => {
+      const detail = e as Event & { reason?: string };
+      setLoading(false);
+      setWebviewCrashed(detail.reason || "crashed");
     };
 
     wv.addEventListener("dom-ready", syncWebContentsId);
@@ -458,6 +465,7 @@ export function RightBrowserTab({
     wv.addEventListener("did-navigate", handleNavigate);
     wv.addEventListener("did-navigate-in-page", handleNavigate);
     wv.addEventListener("did-fail-load", handleFailLoad);
+    wv.addEventListener("render-process-gone", handleRendererGone);
 
     return () => {
       wv.removeEventListener("dom-ready", syncWebContentsId);
@@ -467,6 +475,7 @@ export function RightBrowserTab({
       wv.removeEventListener("did-navigate", handleNavigate);
       wv.removeEventListener("did-navigate-in-page", handleNavigate);
       wv.removeEventListener("did-fail-load", handleFailLoad);
+      wv.removeEventListener("render-process-gone", handleRendererGone);
     };
   }, [committedUrl]);
 
@@ -809,6 +818,22 @@ export function RightBrowserTab({
             </div>
           </div>
         )}
+
+      {webviewCrashed && (
+        <div className="disk-conflict-banner" role="alert">
+          <span>{t("dr.browser.crashedMsg", { reason: webviewCrashed })}</span>
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            onClick={() => {
+              setWebviewCrashed(null);
+              webviewRef.current?.reload();
+            }}
+          >
+            {t("dr.browser.reloadPage")}
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="disk-conflict-banner">

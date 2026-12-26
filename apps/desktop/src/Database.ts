@@ -96,10 +96,12 @@ export { quarantineCorruptedDatabase, verifyDatabaseIntegrity } from "./Database
 export class VeloomDatabase {
   private readonly db: DatabaseSync;
   private readonly fts: FtsState;
+  private readonly dataDir: string | null;
 
   constructor(dbPath: string) {
-    if (dbPath !== ":memory:") {
-      mkdirSync(dirname(dbPath), { recursive: true });
+    this.dataDir = dbPath !== ":memory:" ? dirname(dbPath) : null;
+    if (this.dataDir) {
+      mkdirSync(this.dataDir, { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
     try {
@@ -655,7 +657,7 @@ export class VeloomDatabase {
   }
 
   getMessageAttachmentsForPrompt(message: Pick<MessageRecord, "id" | "attachments">): PromptAttachment[] {
-    return getMessageAttachmentsForPromptRow(this.db, message);
+    return getMessageAttachmentsForPromptRow(this.db, message, this.dataDir);
   }
 
   matterChatOptions() {
@@ -803,7 +805,7 @@ export class VeloomDatabase {
   }
 
   addMessage(params: MessageInput): MessageRecord {
-    return addMessageRow(this.db, this.fts, params);
+    return addMessageRow(this.db, this.fts, params, this.dataDir);
   }
 
   searchMessages(
@@ -932,6 +934,10 @@ export class VeloomDatabase {
       // ignore if DB is busy
     }
     return Number(res.changes ?? 0);
+  }
+
+  getRawDatabase(): DatabaseSync {
+    return this.db;
   }
 
   close(): void {

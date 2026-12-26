@@ -1,4 +1,5 @@
 import type { PdfWorkbenchEditInput } from "@veloom/shared";
+import { capturePreEditSnapshot } from "./FileSnapshotStore.js";
 import { markAppWritten, type MainRuntime } from "./MainRuntime.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
 import { editPdfFromUi, inspectPdfDocument } from "./PdfWorkbenchOps.js";
@@ -31,6 +32,9 @@ export function registerPdfWorkbenchIpc(
           protectedFilePatterns: policy?.protectedFilePatterns,
         });
         return resolved.path;
+      },
+      onBeforeWrite: async (targetPath) => {
+        await capturePreEditSnapshot(rt.dataDir, targetPath).catch(() => {});
       },
       onSaved: (savedPath) => {
         markAppWritten(rt, savedPath);

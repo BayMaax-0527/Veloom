@@ -8,6 +8,8 @@ import {
   type ApiToolExecResult,
 } from "@veloom/acp-gateway";
 import { distinguishMcpInstances, type McpLazyToolDef, type McpServerConfig } from "@veloom/shared/Types.js";
+import { joinUniquePathDirs, readEnvPath, setSingleEnvPath } from "@veloom/shared/WinFsHelpers.js";
+import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import {
   computeMcpServerFingerprint,
   getSharedMcpCatalogCache,
@@ -219,9 +221,18 @@ export class SessionMcpBridgeAdapter {
     connectTimeoutMs = 10_000,
     signal?: AbortSignal
   ): Promise<{ tools: ApiToolDefinition[]; warnings: string[] }> {
-    const enabled = servers.filter(
-      (s) => s.enabled !== false && (!this.scheduled || !isComputerUseMcpServer(s))
-    );
+    const loginPathDirs = getLoginShellPathDirs();
+    const enabled = servers
+      .filter((s) => s.enabled !== false && (!this.scheduled || !isComputerUseMcpServer(s)))
+      .map((s) => {
+        if (s.transport !== "stdio" || loginPathDirs.length === 0) return s;
+        const env: Record<string, string> = { ...(s.env ?? {}) };
+        setSingleEnvPath(
+          env,
+          joinUniquePathDirs([readEnvPath(env), readEnvPath(process.env), ...loginPathDirs])
+        );
+        return { ...s, env };
+      });
     const eagerServers: McpServerConfig[] = [];
     const lazyEntries: Array<{ server: McpServerConfig; toolDefs: McpLazyToolDef[] }> = [];
     const warnings: string[] = [];

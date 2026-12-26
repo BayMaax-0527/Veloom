@@ -51,6 +51,7 @@ import {
   buildWorkflowToolsPrompt,
 } from "./AgentWorkflowTools.js";
 import { buildBackgroundJobsPrompt } from "./JobTools.js";
+import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
 import { promptNative } from "./NativeMaterials.js";
@@ -91,6 +92,8 @@ export async function openDirectWorkspace({
   turnWrittenFiles,
   webSearch,
   access,
+  turnId,
+  anchorMessageId,
 }: TurnInput & {
   providerId: string;
   approvalCacheKey?: string;
@@ -102,6 +105,8 @@ export async function openDirectWorkspace({
   loom?: LoomToolCall;
   turnWrittenFiles: string[];
   webSearch?: WorkspaceWebSearchBinding;
+  turnId?: string;
+  anchorMessageId?: string | null;
 }) {
   const revision = rt.liveSessionRevision;
   const localRevision = rt.sessionRevisions?.get(sessionId);
@@ -219,6 +224,16 @@ export async function openDirectWorkspace({
     ...(canMountTeamBoard ? { teamBoard: { sessionId, board: rt.teamBoard } } : {}),
     ...(canMountGoal ? { goal: { sessionId, driver: rt.goalDriver } } : {}),
   };
+  const checkpointRecorder =
+    !isLoomiTurn && rt.dataDir && typeof rt.db?.getRawDatabase === "function"
+      ? createTurnCheckpointRecorder({
+          db: rt.db.getRawDatabase(),
+          dataDir: rt.dataDir,
+          sessionId,
+          turnId: turnId ?? randomUUID(),
+          anchorMessageId: anchorMessageId ?? null,
+        })
+      : null;
   const rawToolset = await buildApiWorkspaceToolset({
     access,
     current,
@@ -332,6 +347,9 @@ export async function openDirectWorkspace({
       return configured;
     },
     onDraft: () => syncNewDraftsFromDisk(rt),
+    onBeforeWrite: async (targetPath) => {
+      if (checkpointRecorder) await checkpointRecorder.captureBeforeWrite(targetPath).catch(() => {});
+    },
     onWrite: (writtenPath) => {
       task.record(writtenPath);
       markAppWritten(rt, writtenPath);

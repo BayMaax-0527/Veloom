@@ -16,6 +16,7 @@ import type {
 import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
 import type { JobRegistry } from "./JobRegistry.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
+import { prepareSandboxedCommand } from "./OsSandboxRunner.js";
 import { PortableRuntimeInstaller } from "./PortableRuntimeInstaller.js";
 import {
   buildIsolatedPythonEnv,
@@ -212,12 +213,27 @@ export class PortableRuntimeService {
       };
     }
 
+    const scriptsTmpDir = join(paths.rootDir, "scripts-tmp");
+    const sandboxed = prepareSandboxedCommand({
+      command: paths.venvPythonPath,
+      args: ["-Pu", scriptFile, ...extraArgs],
+      cwd: input.projectRoot,
+      projectRoot: input.projectRoot,
+      env,
+      allowNetwork: false,
+      extraWriteDirs: [scriptsTmpDir],
+    });
+    const cleanupAll = () => {
+      cleanupTemp();
+      sandboxed.cleanup?.();
+    };
+
     return await new Promise<RunPortablePythonResult>((resolvePromise) => {
       // `-Pu` enables BOTH `-P` (safe sys.path, prevents workspace `.py` modules from shadowing stdlib/venv)
       // and `-u` (unbuffered stdio) as a single flag token.
-      const child = spawn(paths.venvPythonPath, ["-Pu", scriptFile, ...extraArgs], {
+      const child = spawn(sandboxed.command, sandboxed.args, {
         cwd: input.projectRoot,
-        env,
+        env: sandboxed.env,
         detached: process.platform !== "win32",
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
@@ -255,7 +271,7 @@ export class PortableRuntimeService {
         }
         if (settled) return;
         killProcessTree(child);
-        cleanupTemp();
+        cleanupAll();
         finish({
           ok: false,
           ready: true,
@@ -269,7 +285,7 @@ export class PortableRuntimeService {
       const foregroundHandle = {
         abort: () => {
           killProcessTree(child);
-          cleanupTemp();
+          cleanupAll();
           finish({ ok: false, ready: true, error: "Portable runtime service disposed." });
         },
       };
@@ -287,7 +303,7 @@ export class PortableRuntimeService {
 
       const onAbort = () => {
         killProcessTree(child);
-        cleanupTemp();
+        cleanupAll();
         finish({ ok: false, ready: true, error: "Python execution aborted by user." });
       };
       input.signal?.addEventListener("abort", onAbort, { once: true });

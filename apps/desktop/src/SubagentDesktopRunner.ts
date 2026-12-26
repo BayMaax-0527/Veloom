@@ -206,7 +206,7 @@ export async function runDesktopDirectSubagent(
       defaultToolTimeoutMs: 120_000,
       injectLatestReminder: true,
       locale: rt.cachedPreferences.locale,
-      breaker: rt.llmCircuitBreaker,
+      breaker: rt.backgroundLlmCircuitBreaker,
       fetchImpl: electronFetch,
       signal: runSignal,
       callbacks: {

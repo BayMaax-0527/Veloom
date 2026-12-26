@@ -477,17 +477,30 @@ test("SQLite v7 migration, SessionRecoveryManager crash-loop guard, permission p
       .all() as Array<{ name: string }>
   ).map((r) => r.name);
 
-  const report = runDesktopMigrations(raw);
-  assert.deepEqual(report.appliedVersions, [7, 8]);
-  assert.equal(getDatabaseUserVersion(raw), 8);
-  const tablesAfter = (
+  const v7Report = runDesktopMigrations(raw, { steps: DESKTOP_MIGRATIONS.filter((s) => s.version <= 7) });
+  assert.deepEqual(v7Report.appliedVersions, [7]);
+  assert.equal(getDatabaseUserVersion(raw), 7);
+  const tablesAfterV7 = (
     raw
       .prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
       )
       .all() as Array<{ name: string }>
   ).map((r) => r.name);
-  assert.deepEqual(tablesAfter, tablesBefore, "v7 migration must add zero shadow tables");
+  assert.deepEqual(tablesAfterV7, tablesBefore, "v7 migration must add zero shadow tables");
+
+  const report = runDesktopMigrations(raw);
+  assert.deepEqual(report.appliedVersions, [8, 9]);
+  assert.equal(getDatabaseUserVersion(raw), 9);
+  const tablesAfterV9 = new Set(
+    (
+      raw
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        .all() as Array<{ name: string }>
+    ).map((r) => r.name)
+  );
+  assert.equal(tablesAfterV9.has("turn_checkpoints"), true);
+  assert.equal(tablesAfterV9.has("turn_effect_receipts"), true);
 
   const sessionCols = new Set(
     (raw.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).map((c) => c.name)

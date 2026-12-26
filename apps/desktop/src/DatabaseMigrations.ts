@@ -148,6 +148,34 @@ function applyUsageStageTelemetrySchema(db: DatabaseSync): void {
   addCol("mcp_connect_ms", "INTEGER");
 }
 
+const TURN_CHECKPOINTS_AND_RECEIPTS_DDL = `
+  CREATE TABLE IF NOT EXISTS turn_checkpoints (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    turn_id TEXT,
+    anchor_message_id TEXT,
+    file_path TEXT NOT NULL,
+    pre_blob_sha256 TEXT,
+    existed_before INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_turn_checkpoints_session_anchor
+    ON turn_checkpoints(session_id, anchor_message_id);
+  CREATE TABLE IF NOT EXISTS turn_effect_receipts (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    turn_id TEXT,
+    tool_call_id TEXT,
+    tool_name TEXT NOT NULL,
+    effect_key TEXT,
+    status TEXT NOT NULL,
+    summary TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_turn_effect_receipts_session_turn
+    ON turn_effect_receipts(session_id, turn_id);
+`;
+
 export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
   {
     version: 1,
@@ -198,6 +226,12 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     name: "usage_stage_telemetry_and_estimated_cost",
     checksumSource: USAGE_STAGE_TELEMETRY_SCHEMA_FP,
     up: applyUsageStageTelemetrySchema,
+  },
+  {
+    version: 9,
+    name: "turn_checkpoints_and_effect_receipts",
+    checksumSource: TURN_CHECKPOINTS_AND_RECEIPTS_DDL,
+    up: (db) => db.exec(TURN_CHECKPOINTS_AND_RECEIPTS_DDL),
   },
 ];
 

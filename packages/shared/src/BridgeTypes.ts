@@ -234,6 +234,16 @@ export interface VeloomApi {
     stage: (projectRoot: string, relativePath: string) => Promise<{ ok: boolean }>;
     unstage: (projectRoot: string, relativePath: string) => Promise<{ ok: boolean }>;
     discard: (projectRoot: string, relativePath: string, isUntracked: boolean) => Promise<{ ok: boolean }>;
+    commit: (
+      projectRoot: string,
+      message: string,
+      stageAll?: boolean
+    ) => Promise<{ ok: boolean; commitHash?: string; summary?: string; error?: string }>;
+    applyHunk: (
+      projectRoot: string,
+      hunkPatch: string,
+      mode: "stage" | "unstage" | "discard"
+    ) => Promise<{ ok: boolean; error?: string }>;
   };
   terminal: {
     create: (

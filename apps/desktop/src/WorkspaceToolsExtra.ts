@@ -722,6 +722,7 @@ export interface ExtraWorkspaceToolContext {
   signal?: AbortSignal;
   permit: (request: ToolPermission) => Promise<boolean>;
   denied: () => ApiToolExecResult;
+  onBeforeWrite?: (path: string) => Promise<void>;
   onWrite: (path: string) => void;
 }
 
@@ -785,6 +786,7 @@ export async function executeExtraWorkspaceTool(
       return ctx.denied();
     }
     ctx.signal?.throwIfAborted();
+    await ctx.onBeforeWrite?.(targetPath);
     await saveEditableText(ctx.projectRoot, targetPath, applied.nextContent, current.revision);
     ctx.onWrite(targetPath);
     const diffs = batchEdits
@@ -919,6 +921,7 @@ export async function executeExtraWorkspaceTool(
       return ctx.denied();
     }
     ctx.signal?.throwIfAborted();
+    await ctx.onBeforeWrite?.(targetPath);
     const res =
       name === "veloom_edit_xlsx"
         ? await editXlsxInPlace(targetPath, ops as XlsxEditOp[], recheck)

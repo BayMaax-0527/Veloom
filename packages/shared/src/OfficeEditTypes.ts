@@ -142,18 +142,21 @@ export type OfficeWorkbenchEditInput =
       kind: "xlsx";
       filePath: string;
       projectRoot: string;
+      expectedRevision?: string;
       ops: XlsxEditOp[];
     }
   | {
       kind: "docx";
       filePath: string;
       projectRoot: string;
+      expectedRevision?: string;
       ops: DocxEditOp[];
     }
   | {
       kind: "pptx";
       filePath: string;
       projectRoot: string;
+      expectedRevision?: string;
       ops: PptxEditOp[];
     };
 
@@ -163,5 +166,7 @@ export interface OfficeWorkbenchEditResult {
   appliedOps?: number;
   summary?: string;
   warnings?: string[];
+  revision?: string;
+  conflict?: boolean;
   error?: string;
 }

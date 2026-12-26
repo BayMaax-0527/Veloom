@@ -25,6 +25,7 @@ import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
+import styles from "./RightChangesTab.module.css";
 
 interface RightChangesTabProps {
   projectRoot: string | null;
@@ -122,6 +123,65 @@ function buildDiffRows(oldContent: string, newContent: string): { unified: DiffR
   return { unified, split };
 }
 
+interface ParsedPatchHunk {
+  header: string;
+  patch: string;
+  rows: DiffRow[];
+}
+
+function parsePatchHunks(rawPatch: string): ParsedPatchHunk[] {
+  if (!rawPatch || !rawPatch.includes("@@ ")) return [];
+  const lines = rawPatch.replace(/\r\n/g, "\n").split("\n");
+  const fileHeader: string[] = [];
+  const hunks: ParsedPatchHunk[] = [];
+  let i = 0;
+  while (i < lines.length && !lines[i]!.startsWith("@@ ")) {
+    fileHeader.push(lines[i]!);
+    i += 1;
+  }
+  while (i < lines.length) {
+    const header = lines[i]!;
+    if (!header.startsWith("@@ ")) {
+      i += 1;
+      continue;
+    }
+    const rangeMatch = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/.exec(header);
+    let oldLine = rangeMatch ? Number(rangeMatch[1]) : 1;
+    let newLine = rangeMatch ? Number(rangeMatch[2]) : 1;
+    const bodyLines: string[] = [];
+    const rows: DiffRow[] = [];
+    i += 1;
+    while (i < lines.length && !lines[i]!.startsWith("@@ ")) {
+      const line = lines[i]!;
+      if (line === "" && i === lines.length - 1) {
+        i += 1;
+        break;
+      }
+      bodyLines.push(line);
+      if (line.startsWith("+")) {
+        rows.push({ kind: "add", newLine, text: line.slice(1) });
+        newLine += 1;
+      } else if (line.startsWith("-")) {
+        rows.push({ kind: "del", oldLine, text: line.slice(1) });
+        oldLine += 1;
+      } else if (line.startsWith("\\")) {
+        // "\ No newline at end of file" — keep in patch body only
+      } else {
+        rows.push({ kind: "context", oldLine, newLine, text: line.startsWith(" ") ? line.slice(1) : line });
+        oldLine += 1;
+        newLine += 1;
+      }
+      i += 1;
+    }
+    hunks.push({
+      header,
+      patch: [...fileHeader, header, ...bodyLines].join("\n") + "\n",
+      rows,
+    });
+  }
+  return hunks;
+}
+
 function statusBadge(status: GitFileChange["status"]): { letter: string; cls: string; title: string } {
   switch (status) {
     case "added":
@@ -161,6 +221,8 @@ export function RightChangesTab({
   const [diffData, setDiffData] = useState<GitDiffResult | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffLayout, setDiffLayout] = useState<"unified" | "split">("unified");
+  const [commitMessage, setCommitMessage] = useState("");
+  const [committing, setCommitting] = useState(false);
   const statusSeqRef = useRef(0);
   const diffSeqRef = useRef(0);
   const toast = useFloatingToast();
@@ -285,6 +347,58 @@ export function RightChangesTab({
     if (!diffData || diffData.isBinary) return null;
     return buildDiffRows(diffData.oldContent, diffData.newContent);
   }, [diffData]);
+
+  const patchHunks = useMemo(() => {
+    if (!diffData || diffData.isBinary || diffData.isUntracked) return [];
+    return parsePatchHunks(diffData.patch || "");
+  }, [diffData]);
+
+  const handleCommit = async (stageAll: boolean) => {
+    if (!projectRoot || committing) return;
+    const msg = commitMessage.trim();
+    if (!msg) return;
+    setCommitting(true);
+    try {
+      const res = await window.veloom.git.commit(projectRoot, msg, stageAll);
+      if (res.ok) {
+        setCommitMessage("");
+        flash(t("dr.git.commitSuccess", { hash: res.commitHash ?? "HEAD" }));
+        await loadGitStatus();
+      } else {
+        flash(res.error || t("dr.git.commitFailed"));
+      }
+    } catch (err) {
+      flash(err instanceof Error ? err.message : t("dr.git.commitFailed"));
+    } finally {
+      setCommitting(false);
+    }
+  };
+
+  const handleApplyHunk = async (hunkPatch: string, mode: "stage" | "unstage" | "discard") => {
+    if (!projectRoot || !selectedFile) return;
+    try {
+      const res = await window.veloom.git.applyHunk(projectRoot, hunkPatch, mode);
+      if (!res.ok) {
+        flash(res.error || t("dr.git.hunkFailed"));
+        return;
+      }
+      flash(t("dr.git.hunkApplied"));
+      await loadGitStatus();
+      const refreshed = await window.veloom.git.diff(
+        projectRoot,
+        selectedFile.file.relativePath,
+        selectedFile.staged
+      );
+      if (!refreshed.patch.includes("@@ ")) {
+        setSelectedFile(null);
+        setDiffData(null);
+      } else {
+        setDiffData(refreshed);
+      }
+    } catch (err) {
+      flash(err instanceof Error ? err.message : t("dr.git.hunkFailed"));
+    }
+  };
 
   const handleStage = async (file: GitFileChange) => {
     if (!projectRoot) return;
@@ -561,6 +675,60 @@ export function RightChangesTab({
                 </tbody>
               </table>
             </div>
+          ) : patchHunks.length > 0 ? (
+            <div className="vl-diff-scroll">
+              {patchHunks.map((hunk, hunkIdx) => (
+                <div key={`${hunkIdx}:${hunk.header}`} className={styles.hunkCard}>
+                  <div className={styles.hunkHeader}>
+                    <span className={styles.hunkRange} title={hunk.header}>
+                      {hunk.header}
+                    </span>
+                    <div className={styles.hunkActions}>
+                      {selectedFile.staged ? (
+                        <button
+                          type="button"
+                          className={styles.hunkBtn}
+                          onClick={() => void handleApplyHunk(hunk.patch, "unstage")}
+                        >
+                          {t("dr.git.unstageHunk")}
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className={styles.hunkBtn}
+                            onClick={() => void handleApplyHunk(hunk.patch, "stage")}
+                          >
+                            {t("dr.git.stageHunk")}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.hunkBtn}
+                            onClick={() => void handleApplyHunk(hunk.patch, "discard")}
+                          >
+                            {t("dr.git.discardHunk")}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <table className="vl-diff-table">
+                    <tbody>
+                      {hunk.rows.map((row, idx) => (
+                        <tr key={idx} className={`vl-diff-row is-${row.kind}`}>
+                          <td className="vl-diff-ln">{row.oldLine ?? ""}</td>
+                          <td className="vl-diff-ln">{row.newLine ?? ""}</td>
+                          <td className="vl-diff-sign">
+                            {row.kind === "add" ? "+" : row.kind === "del" ? "-" : " "}
+                          </td>
+                          <td className="vl-diff-code">{row.text}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
           ) : parsedDiff ? (
             <div className="vl-diff-scroll">
               <table className="vl-diff-table">
@@ -589,6 +757,32 @@ export function RightChangesTab({
           <div className="dp-placeholder">{t("dr.git.cleanTree")}</div>
         ) : (
           <div className="vl-changes-scroll">
+            <div className={styles.commitBox}>
+              <textarea
+                className={styles.commitInput}
+                rows={2}
+                value={commitMessage}
+                placeholder={t("dr.git.commitPlaceholder")}
+                aria-label={t("dr.git.commitPlaceholder")}
+                onChange={(e) => setCommitMessage(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && commitMessage.trim() && !committing) {
+                    e.preventDefault();
+                    void handleCommit(stagedFiles.length === 0);
+                  }
+                }}
+              />
+              <div className={styles.commitActions}>
+                <button
+                  type="button"
+                  className={styles.commitBtn}
+                  disabled={!commitMessage.trim() || committing}
+                  onClick={() => void handleCommit(stagedFiles.length === 0)}
+                >
+                  {stagedFiles.length > 0 ? t("dr.git.commitBtn") : t("dr.git.commitAllBtn")}
+                </button>
+              </div>
+            </div>
             {stagedFiles.length > 0 && (
               <section className="vl-git-group">
                 <div className="vl-git-group-head">

@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, Search, X } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
+import { MAX_RENDERED_JSON_NODES } from "./CodeFileEditorGuards.js";
+
+interface JsonRenderBudget {
+  count: number;
+  truncated: boolean;
+}
 
 interface JsonNodeProps {
   name?: string;
@@ -10,6 +16,7 @@ interface JsonNodeProps {
   filter: string;
   defaultOpenDepth: number;
   copiedPath: string | null;
+  budget: JsonRenderBudget;
   onCopyPath: (path: string) => void;
 }
 
@@ -30,6 +37,7 @@ export function JsonTreeNode({
   filter,
   defaultOpenDepth,
   copiedPath,
+  budget,
   onCopyPath,
 }: JsonNodeProps) {
   const { t } = useT();
@@ -42,7 +50,12 @@ export function JsonTreeNode({
     else setOpen(depth < defaultOpenDepth);
   }, [filter, depth, defaultOpenDepth]);
 
+  if (budget.count >= MAX_RENDERED_JSON_NODES) {
+    budget.truncated = true;
+    return null;
+  }
   if (filter && !matchesJsonFilter(name, value, filter)) return null;
+  budget.count += 1;
 
   if (!isObj) {
     const typeClass =
@@ -131,6 +144,7 @@ export function JsonTreeNode({
               filter={filter}
               defaultOpenDepth={defaultOpenDepth}
               copiedPath={copiedPath}
+              budget={budget}
               onCopyPath={onCopyPath}
             />
           );
@@ -198,17 +212,31 @@ export function CodeFileEditorJsonTree({
           </button>
         </div>
       ) : parsedJson ? (
-        <div className="vl-json-tree-scroll">
-          <JsonTreeNode
-            value={parsedJson.data}
-            path="$"
-            depth={0}
-            filter={jsonFilter.trim().toLowerCase()}
-            defaultOpenDepth={jsonOpenDepth}
-            copiedPath={copiedJsonPath}
-            onCopyPath={onCopyPath}
-          />
-        </div>
+        (() => {
+          const budget: JsonRenderBudget = { count: 0, truncated: false };
+          return (
+            <div className="vl-json-tree-scroll">
+              <JsonTreeNode
+                value={parsedJson.data}
+                path="$"
+                depth={0}
+                filter={jsonFilter.trim().toLowerCase()}
+                defaultOpenDepth={jsonOpenDepth}
+                copiedPath={copiedJsonPath}
+                budget={budget}
+                onCopyPath={onCopyPath}
+              />
+              {budget.truncated && (
+                <div className="vl-json-error">
+                  <span>{t("sf.json.truncatedNotice", { max: MAX_RENDERED_JSON_NODES })}</span>
+                  <button type="button" className="btn-primary mm-tool-btn" onClick={onSwitchToSource}>
+                    {t("sf.json.switchToSourceFix")}
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()
       ) : null}
     </div>
   );

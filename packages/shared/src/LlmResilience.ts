@@ -1,4 +1,9 @@
 import type { z } from "zod";
+import {
+  globalLlmConcurrencyLimiter,
+  type LlmRequestPriority,
+  type OriginConcurrencyLimiter,
+} from "./LlmConcurrency.js";
 
 const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 529]);
 
@@ -17,7 +22,10 @@ export function isRetryableFetchError(error: unknown, signal?: AbortSignal): boo
     if (error.name === "AbortError") return false;
     const msg = `${error.name} ${error.message}`;
     if (
-      /\b(ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EPIPE|UND_ERR_|fetch failed|network error|socket hang up|other side closed)\b/i.test(
+      /\b(ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EPIPE|UND_ERR_|GOAWAY|ERR_HTTP2_SERVER_REFUSED_STREAM|fetch failed|network error|socket hang up|other side closed)\b/i.test(
+        msg
+      ) ||
+      /net::ERR_(?:HTTP2_PROTOCOL_ERROR|NETWORK_CHANGED|CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_ABORTED|TIMED_OUT|INTERNET_DISCONNECTED|PROXY_CONNECTION_FAILED)/i.test(
         msg
       )
     ) {
@@ -37,7 +45,7 @@ export function parseRetryAfterMs(headerValue: string | null | undefined, nowMs 
   if (!trimmed) return null;
   if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
     const ms = Math.round(Number(trimmed) * 1000);
-    if (Number.isFinite(ms) && ms > 0) {
+    if (Number.isFinite(ms) && ms >= 0) {
       return Math.max(MIN_RETRY_DELAY_MS, Math.min(MAX_RETRY_DELAY_MS, ms));
     }
     return null;
@@ -58,10 +66,14 @@ export function computeBackoffDelayMs(
   nowMs = Date.now(),
   jitterRatio = Math.random()
 ): number {
+  const clampedJitter = Math.max(0, Math.min(1, jitterRatio));
   const fromHeader = parseRetryAfterMs(retryAfterHeader, nowMs);
-  if (fromHeader !== null) return fromHeader;
+  if (fromHeader !== null) {
+    const headerJitter = Math.round(fromHeader * 0.2 * clampedJitter);
+    return Math.max(MIN_RETRY_DELAY_MS, Math.min(MAX_RETRY_DELAY_MS, fromHeader + headerJitter));
+  }
   const base = Math.min(12_000, 1000 * 2 ** Math.max(0, attempt - 1));
-  const jitter = Math.round(base * 0.25 * Math.max(0, Math.min(1, jitterRatio)));
+  const jitter = Math.round(base * 0.25 * clampedJitter);
   return Math.max(MIN_RETRY_DELAY_MS, Math.min(MAX_RETRY_DELAY_MS, base + jitter));
 }
 
@@ -315,8 +327,14 @@ export class EndpointCircuitBreaker {
     return bucket;
   }
 
-  getState(rawUrlOrKey: string): CircuitStateSnapshot {
-    const endpoint = normalizeEndpointKey(rawUrlOrKey);
+  private formatBucketKey(rawUrlOrKey: string, modelId?: string | null): string {
+    const origin = normalizeEndpointKey(rawUrlOrKey);
+    const cleanModel = modelId?.trim().toLowerCase();
+    return cleanModel ? `${origin}::${cleanModel}` : origin;
+  }
+
+  getState(rawUrlOrKey: string, modelId?: string | null): CircuitStateSnapshot {
+    const endpoint = this.formatBucketKey(rawUrlOrKey, modelId);
     const bucket = this.buckets.get(endpoint);
     if (!bucket || bucket.openedAt === null) {
       return {
@@ -343,8 +361,8 @@ export class EndpointCircuitBreaker {
     };
   }
 
-  beforeRequest(rawUrlOrKey: string): void {
-    const endpoint = normalizeEndpointKey(rawUrlOrKey);
+  beforeRequest(rawUrlOrKey: string, modelId?: string | null): void {
+    const endpoint = this.formatBucketKey(rawUrlOrKey, modelId);
     const bucket = this.buckets.get(endpoint);
     if (!bucket || bucket.openedAt === null) return;
 
@@ -361,13 +379,13 @@ export class EndpointCircuitBreaker {
     bucket.halfOpenInFlight = true;
   }
 
-  recordSuccess(rawUrlOrKey: string): void {
-    const endpoint = normalizeEndpointKey(rawUrlOrKey);
+  recordSuccess(rawUrlOrKey: string, modelId?: string | null): void {
+    const endpoint = this.formatBucketKey(rawUrlOrKey, modelId);
     this.buckets.delete(endpoint);
   }
 
-  recordFailure(rawUrlOrKey: string): void {
-    const endpoint = normalizeEndpointKey(rawUrlOrKey);
+  recordFailure(rawUrlOrKey: string, modelId?: string | null): void {
+    const endpoint = this.formatBucketKey(rawUrlOrKey, modelId);
     const bucket = this.getBucket(endpoint);
     bucket.halfOpenInFlight = false;
     bucket.consecutiveFailures += 1;
@@ -376,8 +394,8 @@ export class EndpointCircuitBreaker {
     }
   }
 
-  releaseHalfOpenProbe(rawUrlOrKey: string): void {
-    const endpoint = normalizeEndpointKey(rawUrlOrKey);
+  releaseHalfOpenProbe(rawUrlOrKey: string, modelId?: string | null): void {
+    const endpoint = this.formatBucketKey(rawUrlOrKey, modelId);
     const bucket = this.buckets.get(endpoint);
     if (!bucket) return;
     bucket.halfOpenInFlight = false;
@@ -394,27 +412,38 @@ export class EndpointCircuitBreaker {
 
 export interface ResilientFetchOptions extends FetchWithRetryParams {
   breaker?: EndpointCircuitBreaker;
+  modelId?: string | null;
+  priority?: LlmRequestPriority;
+  limiter?: OriginConcurrencyLimiter;
 }
 
 export async function fetchWithResilience(options: ResilientFetchOptions): Promise<Response> {
-  const { breaker } = options;
-  breaker?.beforeRequest(options.url);
-  try {
-    const response = await fetchWithRetry(options);
-    if (isRetryableHttpStatus(response.status)) {
-      breaker?.recordFailure(options.url);
-    } else {
-      breaker?.recordSuccess(options.url);
-    }
-    return response;
-  } catch (error) {
-    if (!options.signal?.aborted && isRetryableFetchError(error, options.signal)) {
-      breaker?.recordFailure(options.url);
-    } else if (breaker) {
-      breaker.releaseHalfOpenProbe(options.url);
-    }
-    throw error;
-  }
+  const { breaker, modelId } = options;
+  const limiter = options.limiter ?? globalLlmConcurrencyLimiter;
+  const priority = options.priority ?? "foreground";
+  return await limiter.run(
+    options.url,
+    async () => {
+      breaker?.beforeRequest(options.url, modelId);
+      try {
+        const response = await fetchWithRetry(options);
+        if (isRetryableHttpStatus(response.status)) {
+          breaker?.recordFailure(options.url, modelId);
+        } else {
+          breaker?.recordSuccess(options.url, modelId);
+        }
+        return response;
+      } catch (error) {
+        if (!options.signal?.aborted && isRetryableFetchError(error, options.signal)) {
+          breaker?.recordFailure(options.url, modelId);
+        } else if (breaker) {
+          breaker.releaseHalfOpenProbe(options.url, modelId);
+        }
+        throw error;
+      }
+    },
+    { priority, signal: options.signal }
+  );
 }
 
 function sliceBalancedJsonContainer(input: string): string | null {

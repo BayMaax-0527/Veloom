@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { apiCredentialIssue } from "../../shared/src/CoreTypes.js";
 import { normalizeLoomiAppearance } from "@veloom/shared";
 import {
@@ -123,6 +124,27 @@ async function readRawAppPreferencesOp(
       );
     }
     return sanitizePreferences(null);
+  }
+}
+
+export async function quarantineCorruptPreferencesOp(
+  preferencesPath: string
+): Promise<{ quarantined: boolean; backupPath: string | null }> {
+  let raw: string;
+  try {
+    raw = await readFile(preferencesPath, "utf8");
+  } catch (error) {
+    if (isEnoentError(error)) return { quarantined: false, backupPath: null };
+    throw error;
+  }
+  try {
+    JSON.parse(raw);
+    return { quarantined: false, backupPath: null };
+  } catch {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backupPath = `${preferencesPath}.corrupt-${stamp}`;
+    await renameWithWinRetry(preferencesPath, backupPath);
+    return { quarantined: true, backupPath };
   }
 }
 

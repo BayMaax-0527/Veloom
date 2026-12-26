@@ -239,6 +239,19 @@ export function registerBackupIpc(rt: MainRuntime): void {
         rt.configStore.listMailAccounts().catch(() => []),
       ]);
 
+      const mainDbBytes = (await stat(rt.dbPath).catch(() => null))?.size ?? 0;
+      const mainWalBytes = (await stat(`${rt.dbPath}-wal`).catch(() => null))?.size ?? 0;
+      const loomDbBytes = (await stat(`${rt.dataDir}/loom-lite.sqlite`).catch(() => null))?.size;
+      let quickCheckOk = true;
+      try {
+        const qc = rt.db.getRawDatabase().prepare("PRAGMA quick_check(1)").get() as
+          | Record<string, unknown>
+          | undefined;
+        quickCheckOk = String(Object.values(qc ?? {})[0] ?? "ok").toLowerCase() === "ok";
+      } catch {
+        quickCheckOk = false;
+      }
+
       const report = buildSanitizedDiagnosticsMarkdown({
         appVersion: app.getVersion(),
         platform: `${process.platform}-${process.arch}`,
@@ -270,6 +283,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
           lastError: m.lastError,
         })),
         projectCount: rt.db.listProjects().length,
+        storageSummary: { mainDbBytes, mainWalBytes, loomDbBytes, quickCheckOk },
         workerHealth: rt.loomCore?.workerHealth,
       });
       await writeFile(picked.filePath, report, "utf8");

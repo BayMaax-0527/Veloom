@@ -9,7 +9,10 @@ import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
 import { quarantineCorruptedDatabase, VeloomDatabase } from "./Database.js";
+import { resetAfterSystemResume } from "./AcpSessionPool.js";
 import { DesktopLoom } from "./DesktopLoom.js";
+import { warmLoginShellEnvSnapshot } from "./LoginShellEnv.js";
+import { applySqliteWalHygiene } from "./StorageHygiene.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
 import { registerCoreIpc } from "./MainIpcCore.js";
 import { registerLoomSchedulesIpc } from "./MainIpcLoomSchedules.js";
@@ -132,6 +135,9 @@ async function start() {
   powerMonitor.on("shutdown", () => {
     shutdownFromOS = true;
   });
+  powerMonitor.on("resume", () => {
+    void resetAfterSystemResume(rt);
+  });
   app.on("browser-window-created", (_event, win) => {
     win.on("session-end", () => {
       shutdownFromOS = true;
@@ -233,6 +239,7 @@ async function openInteractive() {
   const stopStartupProviderScan =
     process.env.VELOOM_SMOKE_TEST === "1" ? () => {} : scheduleStartupProviderLaunchScan(rt);
   if (process.env.VELOOM_SMOKE_TEST !== "1") {
+    void warmLoginShellEnvSnapshot().catch(() => {});
     void pruneExpiredCliScreenshots({
       dataDir: rt.dataDir,
       codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
@@ -571,6 +578,7 @@ async function shutDown(): Promise<void> {
     rt.sessionRecovery?.clearTurnRunning(id);
   }
   try {
+    if (rt.db) applySqliteWalHygiene(rt.db.getRawDatabase(), "TRUNCATE");
     rt.db?.close();
   } catch (error) {
     veloomLogger.error("lifecycle", "关闭数据库失败", { error });

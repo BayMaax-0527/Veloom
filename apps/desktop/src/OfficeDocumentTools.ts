@@ -62,6 +62,7 @@ export interface OfficeDocumentToolContext {
   signal?: AbortSignal;
   permit: (permission: ToolPermission) => Promise<boolean>;
   denied: () => ApiToolExecResult;
+  onBeforeWrite?: (path: string) => Promise<void>;
   onWrite: (path: string) => void;
   deps?: OfficeDocumentToolDeps;
 }
@@ -727,6 +728,7 @@ export async function executeOfficeDocumentTool(
             outDir: workDir,
             signal: ctx.signal,
           });
+          await ctx.onBeforeWrite?.(target.path);
           const replacedPath = await stageAndReplaceWorkspaceFile({
             projectRoot: ctx.projectRoot,
             targetPath: target.path,

@@ -601,6 +601,8 @@ async function executeReservedChatTurn(
           sessionAuthorizedPaths,
           documentScopes,
           turnWrittenFiles,
+          turnId,
+          anchorMessageId: savedUserMessageId,
           webSearch: preparedWebSearch?.workspaceBinding,
           access,
           reviewConnection: {
@@ -652,19 +654,29 @@ async function executeReservedChatTurn(
       const current = apiPrompt(promptBlocks);
       history.push(current);
 
+      let lastRecoveryCheckpointAt = 0;
+      const touchRecovery = (phase: "llm" | "tool", force = false) => {
+        const now = Date.now();
+        if (!force && now - lastRecoveryCheckpointAt < 4_000) return;
+        lastRecoveryCheckpointAt = now;
+        rt.sessionRecovery?.checkpointTurn(sessionId, { phase, at: now });
+      };
       const baseCallbacks = apiTurnEvents(sessionId, emitTurnEvent);
       const turnCallbacks = {
         ...baseCallbacks,
         onTextDelta: (chunk: string) => {
           telemetry.markFirstToken();
+          touchRecovery("llm");
           baseCallbacks.onTextDelta?.(chunk);
         },
         onThoughtDelta: (chunk: string) => {
           telemetry.markFirstToken();
+          touchRecovery("llm");
           baseCallbacks.onThoughtDelta?.(chunk);
         },
         onToolCall: (info: Parameters<NonNullable<typeof baseCallbacks.onToolCall>>[0]) => {
           telemetry.markFirstToken();
+          touchRecovery("tool", true);
           baseCallbacks.onToolCall?.(info);
         },
         onUsageProgress: baseCallbacks.onUsage,

@@ -159,6 +159,7 @@ interface WorkspaceToolsInput {
   task?: ScheduledTaskRecord;
   signal?: AbortSignal;
   onDraft: () => Promise<void>;
+  onBeforeWrite?: (path: string) => Promise<void>;
   onWrite: (path: string) => void;
 }
 
@@ -598,53 +599,31 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         if (!approved) return denied();
         activeSignal?.throwIfAborted();
       }
-      if (isOfficeDocumentTool(name)) {
-        return await executeOfficeDocumentTool(name, args, {
-          projectRoot,
-          authorizedLocalPaths: input.authorizedLocalPaths,
-          permissionPolicy: input.permissionPolicy,
-          signal: activeSignal,
-          permit,
-          denied,
-          onWrite: input.onWrite,
-        });
-      }
-      if (isPdfDocumentTool(name)) {
-        return await executePdfDocumentTool(name, args, {
-          projectRoot,
-          authorizedLocalPaths: input.authorizedLocalPaths,
-          permissionPolicy: input.permissionPolicy,
-          signal: activeSignal,
-          permit,
-          denied,
-          onWrite: input.onWrite,
-        });
-      }
-      const capRes = await executeBaseCapabilityTool(name, args, {
+      const toolBase = {
         projectRoot,
         authorizedLocalPaths: input.authorizedLocalPaths,
         permissionPolicy: input.permissionPolicy,
         signal: activeSignal,
         permit,
         denied,
+        onBeforeWrite: input.onBeforeWrite,
         onWrite: input.onWrite,
+      };
+      if (isOfficeDocumentTool(name)) return await executeOfficeDocumentTool(name, args, toolBase);
+      if (isPdfDocumentTool(name)) return await executePdfDocumentTool(name, args, toolBase);
+      const capRes = await executeBaseCapabilityTool(name, args, {
+        ...toolBase,
         bindings: input.capabilities,
       });
       if (capRes) return capRes;
       const extraRes = await executeExtraWorkspaceTool(name, args, {
-        projectRoot,
-        authorizedLocalPaths: input.authorizedLocalPaths,
+        ...toolBase,
         documentScopes: input.documentScopes,
         dataDir: input.dataDir,
-        permissionPolicy: input.permissionPolicy,
         proxyEnabled: input.proxyEnabled,
         resolveProxyActive: input.resolveProxyActive,
         verifyProxyDns: !task,
         fetchImpl: input.mcpFetch,
-        signal: activeSignal,
-        permit,
-        denied,
-        onWrite: input.onWrite,
       });
       if (extraRes) return extraRes;
 
@@ -728,6 +707,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         )
           return denied();
         activeSignal?.throwIfAborted();
+        await input.onBeforeWrite?.(path);
         if (previous) {
           await saveEditableText(projectRoot, path, args.content, previous.revision);
         } else {

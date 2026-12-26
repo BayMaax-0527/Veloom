@@ -242,6 +242,10 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:git:unstage", projectRoot, relativePath),
     discard: (projectRoot: string, relativePath: string, isUntracked: boolean) =>
       ipcRenderer.invoke("veloom:git:discard", projectRoot, relativePath, isUntracked),
+    commit: (projectRoot: string, message: string, stageAll = false) =>
+      ipcRenderer.invoke("veloom:git:commit", projectRoot, message, stageAll),
+    applyHunk: (projectRoot: string, hunkPatch: string, mode: "stage" | "unstage" | "discard") =>
+      ipcRenderer.invoke("veloom:git:applyHunk", projectRoot, hunkPatch, mode),
   },
   terminal: {
     create: (projectRoot: string, cols = 80, rows = 24) =>

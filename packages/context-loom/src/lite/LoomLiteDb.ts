@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { DatabaseSync } from "node:sqlite";
 import { check, hash } from "../core/Contracts.js";
 import { refreshUnread } from "./LoomWork.js";
@@ -117,6 +118,8 @@ export function nextFactReview(from: number, until: number | null, now: number, 
   );
 }
 
+export const LOOM_LITE_SCHEMA_VERSION = 2;
+
 export class LoomLiteDb {
   readonly db: DatabaseSync;
   constructor(file: string) {
@@ -133,8 +136,40 @@ export class LoomLiteDb {
     try {
       if (!memory) chmodSync(file, 0o600);
       this.db.exec(
-        "PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000; PRAGMA foreign_keys=ON; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;"
+        "PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000; PRAGMA foreign_keys=ON; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=33554432; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;"
       );
+      if (!memory) {
+        const qc = this.db.prepare("PRAGMA quick_check(1)").get() as Record<string, unknown> | undefined;
+        const status = String(Object.values(qc ?? {})[0] ?? "ok").toLowerCase();
+        check(status === "ok", `脉络数据库完整性异常: ${status}`);
+        const curVer = Number(
+          (this.db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined)
+            ?.user_version ?? 0
+        );
+        const hasTables = Boolean(
+          this.db
+            .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' LIMIT 1")
+            .get()
+        );
+        if (hasTables && curVer < LOOM_LITE_SCHEMA_VERSION && existsSync(file)) {
+          try {
+            const backupDir = join(dirname(file), "backups");
+            mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+            const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+            const bakPath = join(backupDir, `loom-lite-pre-v${LOOM_LITE_SCHEMA_VERSION}-${stamp}.sqlite`);
+            this.db.exec(`VACUUM INTO '${bakPath.replaceAll("'", "''")}';`);
+            const oldBaks = readdirSync(backupDir)
+              .filter((n) => /^loom-lite-pre-v\d+-.+\.sqlite$/.test(n))
+              .sort();
+            while (oldBaks.length > 3) {
+              const drop = oldBaks.shift()!;
+              void moveToSystemTrash(join(backupDir, drop)).catch(() => {});
+            }
+          } catch {
+            // Non-fatal if VACUUM INTO unavailable
+          }
+        }
+      }
       this.tx(() => {
         const hadTurnsFts = Boolean(
           this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='turns_fts'").get()
@@ -185,6 +220,7 @@ export class LoomLiteDb {
           "INSERT INTO originals_fts(originals_fts,rank) VALUES('secure-delete',1); INSERT INTO facts_fts(facts_fts,rank) VALUES('secure-delete',1);"
         );
         initTurnCardSearchIndex(this.db, hadTurnsFts);
+        this.db.exec(`PRAGMA user_version = ${LOOM_LITE_SCHEMA_VERSION};`);
       });
       prepareShortFts(this.db);
     } catch (err) {
@@ -193,7 +229,14 @@ export class LoomLiteDb {
     }
   }
   close() {
-    if (this.db.isOpen) this.db.close();
+    if (this.db.isOpen) {
+      try {
+        this.db.exec("PRAGMA wal_checkpoint(PASSIVE);");
+      } catch {
+        // ignore if closing in read-only or busy state
+      }
+      this.db.close();
+    }
   }
   tx<T>(fn: () => T): T {
     const nested = this.db.isTransaction;

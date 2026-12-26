@@ -47,6 +47,8 @@ import { registerOfficeEditIpc } from "./OfficeEditIpc.js";
 import { registerPdfWorkbenchIpc } from "./PdfWorkbenchIpc.js";
 import { writeOfficeDeliverableToProject, type GenerateOfficeRequest } from "./OfficeWorkspaceOps.js";
 import {
+  applyGitHunk,
+  commitGitChanges,
   discardGitFile,
   getGitDiff,
   getGitStatus,
@@ -715,6 +717,30 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       );
     },
     { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.boolean()]) }
+  );
+
+  handle(
+    "veloom:git:commit",
+    async (_e, projectRoot: string, message: string, stageAll = false) => {
+      const safeRoot = await assertInside(projectRoot, projectRoot);
+      return commitGitChanges(safeRoot, message, Boolean(stageAll));
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.string().min(1).max(2000), z.boolean().optional()]) }
+  );
+
+  handle(
+    "veloom:git:applyHunk",
+    async (_e, projectRoot: string, hunkPatch: string, mode: "stage" | "unstage" | "discard") => {
+      const safeRoot = await assertInside(projectRoot, projectRoot);
+      return applyGitHunk(safeRoot, hunkPatch, mode);
+    },
+    {
+      argsSchema: z.tuple([
+        z.string().min(1),
+        z.string().min(1).max(256_000),
+        z.enum(["stage", "unstage", "discard"]),
+      ]),
+    }
   );
 
   handle(

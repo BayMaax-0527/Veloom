@@ -73,6 +73,12 @@ export function buildSanitizedDiagnosticsMarkdown(params: {
   mcpSummary: Array<{ name: string; enabled: boolean; transport: string; hasAuth: boolean }>;
   mailSummary: Array<{ name: string; enabled: boolean; hasPassword: boolean; lastError?: string | null }>;
   projectCount: number;
+  storageSummary?: {
+    mainDbBytes: number;
+    mainWalBytes: number;
+    loomDbBytes?: number;
+    quickCheckOk: boolean;
+  };
   workerHealth?: {
     state: string;
     restartsInWindow: number;
@@ -89,6 +95,11 @@ export function buildSanitizedDiagnosticsMarkdown(params: {
     `- 运行平台：${params.platform} · Node ${params.nodeVersion}${params.electronVersion ? ` · Electron ${params.electronVersion}` : ""}`,
     `- 钥匙串加密状态：${params.keychainEncrypted ? "已启用" : "未启用"}`,
     `- 已管理本地空间数：${params.projectCount}`,
+    ...(params.storageSummary
+      ? [
+          `- 主库体积：${Math.round(params.storageSummary.mainDbBytes / 1024)} KiB · WAL：${Math.round(params.storageSummary.mainWalBytes / 1024)} KiB${params.storageSummary.loomDbBytes !== undefined ? ` · 脉络库：${Math.round(params.storageSummary.loomDbBytes / 1024)} KiB` : ""} · 完整性：${params.storageSummary.quickCheckOk ? "OK" : "ERROR"}`,
+        ]
+      : []),
     "",
     "## AI 引擎就绪状态",
     ...params.providersSummary.map(
@@ -130,9 +141,15 @@ export function buildSanitizedDiagnosticsMarkdown(params: {
         const key = `${d.ts}|${d.level}|${d.area}|${d.msg}`;
         if (seen.has(key)) continue;
         seen.add(key);
+        const metaStr =
+          d.meta !== undefined
+            ? ` meta=${redactSensitiveText(
+                typeof d.meta === "string" ? d.meta : JSON.stringify(d.meta)
+              ).slice(0, 400)}`
+            : "";
         merged.push({
           ts: d.ts,
-          line: `- [${d.ts}] [${d.level.toUpperCase()}] (${d.area})${d.traceId ? ` #${d.traceId}` : ""} ${d.msg}`,
+          line: `- [${d.ts}] [${d.level.toUpperCase()}] (${d.area})${d.traceId ? ` #${d.traceId}` : ""} ${d.msg}${metaStr}`,
         });
       }
       if (merged.length > 0) {

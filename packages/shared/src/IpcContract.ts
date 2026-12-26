@@ -73,6 +73,8 @@ export interface VeloomInvokeContractMap {
   "veloom:files:inspectPdf": FnContract<VeloomApi["files"]["inspectPdf"]>;
   "veloom:files:editPdf": FnContract<VeloomApi["files"]["editPdf"]>;
   "veloom:files:editOffice": FnContract<VeloomApi["files"]["editOffice"]>;
+  "veloom:git:commit": FnContract<VeloomApi["git"]["commit"]>;
+  "veloom:git:applyHunk": FnContract<VeloomApi["git"]["applyHunk"]>;
 
   // Chat & Settings
   "veloom:chat:send": FnContract<VeloomApi["chat"]["send"]>;

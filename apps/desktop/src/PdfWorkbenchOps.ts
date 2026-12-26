@@ -2,6 +2,7 @@ import { lstat, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { degrees, PDFDocument } from "pdf-lib";
 import type { PdfInspectResult, PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "@veloom/shared";
+import { computeBufferSha256 } from "./FileSnapshotStore.js";
 import { parsePdfPageSelection } from "./PdfDocumentToolDefs.js";
 import {
   appendStandardPdfAnnotation,
@@ -42,10 +43,12 @@ export async function inspectPdfDocument(absPath: string): Promise<PdfInspectRes
       };
     }
     const rawBuf = await readFile(absPath);
+    const revision = computeBufferSha256(rawBuf);
     const libDoc = await PDFDocument.load(rawBuf, { ignoreEncryption: true });
     return {
       ok: true,
       pageCount: libDoc.getPageCount(),
+      revision,
       metadata: {
         title: libDoc.getTitle() ?? null,
         author: libDoc.getAuthor() ?? null,
@@ -88,8 +91,12 @@ export interface EditPdfFromUiContext {
   safeProjectRoot: string;
   resolveOutputPath: (relPath: string) => Promise<string>;
   resolveMergeSourcePath: (rawPath: string) => Promise<string>;
+  onBeforeWrite?: (targetPath: string) => Promise<void>;
   onSaved?: (savedPath: string) => void;
 }
+
+const MAX_PDF_MERGE_BYTES = 200 * 1024 * 1024;
+const MAX_PDF_MERGE_PAGES = 1_000;
 
 function getActionCopyDefaults(action: PdfWorkbenchEditInput["action"]): {
   suffix: string;
@@ -153,6 +160,16 @@ export async function editPdfFromUi(
           lockHeld: !useAutoCopy,
         };
         const srcBytes = await readValidatedPdfBytes(ctx.safeSourcePath, basename(ctx.safeSourcePath));
+        const currentRevision = computeBufferSha256(srcBytes);
+        if (input.expectedRevision && input.expectedRevision !== currentRevision) {
+          return {
+            ok: false,
+            conflict: true,
+            revision: currentRevision,
+            error: "PDF 文件已被外部修改，请先刷新后再保存（已保留您的当前操作）",
+          };
+        }
+        await ctx.onBeforeWrite?.(targetPath);
 
         if (input.action === "annotate") {
           const ann = input.annotation;
@@ -178,6 +195,7 @@ export async function editPdfFromUi(
             savedPath: targetPath,
             relativePath: relative(ctx.safeProjectRoot, targetPath),
             pageCount: pages.length,
+            revision: computeBufferSha256(outBytes),
           };
         }
 
@@ -203,6 +221,7 @@ export async function editPdfFromUi(
             savedPath: targetPath,
             relativePath: relative(ctx.safeProjectRoot, targetPath),
             pageCount: pages.length,
+            revision: computeBufferSha256(outBytes),
           };
         }
 
@@ -217,6 +236,7 @@ export async function editPdfFromUi(
             savedPath: targetPath,
             relativePath: relative(ctx.safeProjectRoot, targetPath),
             pageCount: doc.getPageCount(),
+            revision: computeBufferSha256(outBytes),
           };
         }
 
@@ -255,6 +275,7 @@ export async function editPdfFromUi(
             savedPath: targetPath,
             relativePath: relative(ctx.safeProjectRoot, targetPath),
             pageCount: finalOrder.length,
+            revision: computeBufferSha256(outBytes),
           };
         }
 
@@ -278,6 +299,7 @@ export async function editPdfFromUi(
             savedPath: targetPath,
             relativePath: relative(ctx.safeProjectRoot, targetPath),
             pageCount: nextDoc.getPageCount(),
+            revision: computeBufferSha256(outBytes),
           };
         }
 
@@ -288,13 +310,26 @@ export async function editPdfFromUi(
           }
           const merged = await PDFDocument.create();
           const baseDoc = await loadEditablePdfDocument(srcBytes, basename(ctx.safeSourcePath));
+          let totalMergeBytes = srcBytes.byteLength;
+          let totalMergePages = baseDoc.getPageCount();
+          if (totalMergePages > MAX_PDF_MERGE_PAGES || totalMergeBytes > MAX_PDF_MERGE_BYTES) {
+            return { ok: false, error: "合并 PDF 超出安全上限（200 MB / 1,000 页）" };
+          }
           const basePages = await merged.copyPages(baseDoc, baseDoc.getPageIndices());
           for (const page of basePages) merged.addPage(page);
 
           for (const rawOther of extraRaw) {
             const safeOther = await ctx.resolveMergeSourcePath(rawOther);
             const otherBytes = await readValidatedPdfBytes(safeOther, basename(safeOther));
+            totalMergeBytes += otherBytes.byteLength;
+            if (totalMergeBytes > MAX_PDF_MERGE_BYTES) {
+              return { ok: false, error: "合并 PDF 总大小超出 200 MB 安全上限" };
+            }
             const otherDoc = await loadEditablePdfDocument(otherBytes, basename(safeOther));
+            totalMergePages += otherDoc.getPageCount();
+            if (totalMergePages > MAX_PDF_MERGE_PAGES) {
+              return { ok: false, error: "合并 PDF 总页数超出 1,000 页安全上限" };
+            }
             const copied = await merged.copyPages(otherDoc, otherDoc.getPageIndices());
             for (const page of copied) merged.addPage(page);
           }
@@ -306,6 +341,7 @@ export async function editPdfFromUi(
             savedPath: targetPath,
             relativePath: relative(ctx.safeProjectRoot, targetPath),
             pageCount: merged.getPageCount(),
+            revision: computeBufferSha256(outBytes),
           };
         }
 
@@ -326,6 +362,7 @@ export async function editPdfFromUi(
           savedPath: targetPath,
           relativePath: relative(ctx.safeProjectRoot, targetPath),
           pageCount,
+          revision: computeBufferSha256(outBytes),
         };
       },
       { projectRoot: ctx.safeProjectRoot }

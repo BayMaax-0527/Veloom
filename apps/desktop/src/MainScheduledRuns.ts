@@ -250,7 +250,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           await checkCalendarAccess?.();
           return electronFetch(input, init);
         },
-        breaker: rt.llmCircuitBreaker,
+        breaker: rt.backgroundLlmCircuitBreaker,
         systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt]
           .filter(Boolean)
           .join("\n\n"),

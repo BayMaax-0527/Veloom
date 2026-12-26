@@ -5,6 +5,7 @@ import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import { sofficeSemaphore } from "./LocalMediaLimiter.js";
 import { officeFontEnvironment } from "./OfficePreview.js";
 
 const execFileAsync = promisify(execFile);
@@ -186,57 +187,59 @@ export interface ConvertIsolatedResult {
  */
 export async function convertIsolated(params: ConvertIsolatedParams): Promise<ConvertIsolatedResult> {
   const { sofficePath, inputPath, convertTo, outDir, timeoutMs = 45_000, signal } = params;
-  const profileParent = join(outDir, `.lo-profile-${randomUUID().slice(0, 8)}`);
-  const profileDir = join(profileParent, "user");
-  await mkdir(profileDir, { recursive: true });
+  return await sofficeSemaphore.run(async () => {
+    const profileParent = join(outDir, `.lo-profile-${randomUUID().slice(0, 8)}`);
+    const profileDir = join(profileParent, "user");
+    await mkdir(profileDir, { recursive: true });
 
-  try {
-    const fontEnv = await officeFontEnvironment(profileParent);
-    const res = await runProcessIsolated(
-      sofficePath,
-      [
-        "--headless",
-        "--nologo",
-        "--nodefault",
-        "--nolockcheck",
-        "--norestore",
-        `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
-        "--convert-to",
-        convertTo,
-        "--outdir",
-        outDir,
-        inputPath,
-      ],
-      {
-        env: fontEnv ?? process.env,
-        timeoutMs,
-        signal,
+    try {
+      const fontEnv = await officeFontEnvironment(profileParent);
+      const res = await runProcessIsolated(
+        sofficePath,
+        [
+          "--headless",
+          "--nologo",
+          "--nodefault",
+          "--nolockcheck",
+          "--norestore",
+          `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+          "--convert-to",
+          convertTo,
+          "--outdir",
+          outDir,
+          inputPath,
+        ],
+        {
+          env: fontEnv ?? process.env,
+          timeoutMs,
+          signal,
+        }
+      );
+
+      if (res.aborted) {
+        throw signal?.reason instanceof Error ? signal.reason : new Error("LibreOffice conversion cancelled");
       }
-    );
+      if (res.timedOut) {
+        throw new Error(`LibreOffice conversion timed out after ${Math.round(timeoutMs / 1000)}s`);
+      }
+      if (res.exitCode !== 0) {
+        const detail = (res.stderr || res.stdout).trim().slice(0, 400);
+        throw new Error(`LibreOffice exited with code ${res.exitCode}${detail ? `: ${detail}` : ""}`);
+      }
 
-    if (res.aborted) {
-      throw signal?.reason instanceof Error ? signal.reason : new Error("LibreOffice conversion cancelled");
+      const baseFormat = convertTo.split(":")[0]!.toLowerCase();
+      const stem = basename(inputPath, extname(inputPath));
+      const expectedPath = join(outDir, `${stem}.${baseFormat}`);
+      await access(expectedPath);
+      return {
+        outputPath: expectedPath,
+        stdout: res.stdout,
+        stderr: res.stderr,
+      };
+    } finally {
+      await rm(profileParent, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
     }
-    if (res.timedOut) {
-      throw new Error(`LibreOffice conversion timed out after ${Math.round(timeoutMs / 1000)}s`);
-    }
-    if (res.exitCode !== 0) {
-      const detail = (res.stderr || res.stdout).trim().slice(0, 400);
-      throw new Error(`LibreOffice exited with code ${res.exitCode}${detail ? `: ${detail}` : ""}`);
-    }
-
-    const baseFormat = convertTo.split(":")[0]!.toLowerCase();
-    const stem = basename(inputPath, extname(inputPath));
-    const expectedPath = join(outDir, `${stem}.${baseFormat}`);
-    await access(expectedPath);
-    return {
-      outputPath: expectedPath,
-      stdout: res.stdout,
-      stderr: res.stderr,
-    };
-  } finally {
-    await rm(profileParent, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
-  }
+  }, signal);
 }
 
 let cachedPdftoppmPath: string | null | undefined;

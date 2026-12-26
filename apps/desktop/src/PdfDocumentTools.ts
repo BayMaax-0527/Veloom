@@ -5,6 +5,8 @@ import { degrees, PDFDocument } from "pdf-lib";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
+import { computeBufferSha256 } from "./FileSnapshotStore.js";
+import { HARDENED_PDFJS_OPTIONS } from "./LocalMediaLimiter.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
 import {
   buildDefaultEditedPdfPath,
@@ -48,6 +50,7 @@ export interface PdfDocumentToolContext {
   signal?: AbortSignal;
   permit: (permission: ToolPermission) => Promise<boolean>;
   denied: () => ApiToolExecResult;
+  onBeforeWrite?: (path: string) => Promise<void>;
   onWrite: (path: string) => void;
 }
 
@@ -156,6 +159,7 @@ async function readPdfTool(
     };
   }
   const rawBuf = await readFile(resolved.path);
+  const revision = computeBufferSha256(rawBuf);
   const libDoc = await PDFDocument.load(rawBuf, { ignoreEncryption: true });
   const totalPages = libDoc.getPageCount();
   if (totalPages === 0) {
@@ -163,6 +167,7 @@ async function readPdfTool(
       outputText: JSON.stringify(
         {
           path: resolved.relativePath,
+          revision,
           pageCount: 0,
           range: { startPage: 0, endPage: 0 },
           metadata: {
@@ -203,9 +208,7 @@ async function readPdfTool(
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(rawBuf),
     ...resolvePdfJsNodeAssetOptions(),
-    disableFontFace: true,
-    useSystemFonts: true,
-    verbosity: 0,
+    ...HARDENED_PDFJS_OPTIONS,
   });
   let jsDoc: PdfJsDocHandle | null = null;
   let outlineTitles: string[] = [];
@@ -248,6 +251,7 @@ async function readPdfTool(
       ctx.signal?.throwIfAborted();
       const fb = await extractScannedPdfFallback(resolved.path, {
         maxPages: Math.min(6, endPage - startPage + 1),
+        signal: ctx.signal,
       });
       if (fb.method !== "none") {
         scannedFallback = {
@@ -265,6 +269,7 @@ async function readPdfTool(
     outputText: JSON.stringify(
       {
         path: resolved.relativePath,
+        revision,
         pageCount: totalPages,
         range: { startPage, endPage },
         metadata: {
@@ -353,6 +358,7 @@ async function runLockedPdfEditWrite(params: {
   targetPath: string;
   ctx: PdfDocumentToolContext;
   recomputeUnderLock: boolean;
+  expectedRevision?: string;
   prepare: () => Promise<PreparedPdfEdit>;
 }): Promise<ApiToolExecResult> {
   const initial = await params.prepare();
@@ -365,14 +371,29 @@ async function runLockedPdfEditWrite(params: {
   const finalResult = await withPdfWriteLock(
     params.targetPath,
     async () => {
+      if (params.expectedRevision) {
+        const currentBytes = await readFile(params.targetPath).catch(() => null);
+        if (currentBytes && computeBufferSha256(currentBytes) !== params.expectedRevision) {
+          return {
+            isError: true,
+            outputText: "PDF file changed on disk since last read (expectedRevision mismatch).",
+          } satisfies ApiToolExecResult;
+        }
+      }
       const committed = params.recomputeUnderLock ? await params.prepare() : initial;
       if ("error" in committed) return committed.error;
+      await params.ctx.onBeforeWrite?.(params.targetPath);
       await writePdfBytesAtomicallyWithTrash(params.targetPath, committed.bytes, {
         projectRoot: params.ctx.projectRoot,
         recheck,
         lockHeld: true,
       });
-      return { outputText: JSON.stringify(committed.payload) } satisfies ApiToolExecResult;
+      return {
+        outputText: JSON.stringify({
+          ...committed.payload,
+          revision: computeBufferSha256(committed.bytes),
+        }),
+      } satisfies ApiToolExecResult;
     },
     { projectRoot: params.ctx.projectRoot, recheck }
   );
@@ -467,6 +488,7 @@ async function editPdfTool(
         targetPath: outResolved.path,
         ctx,
         recomputeUnderLock: isInPlace,
+        expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
         prepare: async () => {
           const merged = await PDFDocument.create();
           for (const src of sources) {
@@ -505,6 +527,7 @@ async function editPdfTool(
         targetPath: outResolved.path,
         ctx,
         recomputeUnderLock: isInPlace,
+        expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
         prepare: async () => {
           const srcBytes = await readValidatedPdfBytes(src.path, src.relativePath);
           const loaded = await loadEditablePdfDocument(srcBytes, src.relativePath);
@@ -545,6 +568,7 @@ async function editPdfTool(
         targetPath: outResolved.path,
         ctx,
         recomputeUnderLock: isInPlace,
+        expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
         prepare: async () => {
           const srcBytes = await readValidatedPdfBytes(src.path, src.relativePath);
           const loaded = await loadEditablePdfDocument(srcBytes, src.relativePath);
@@ -597,6 +621,7 @@ async function editPdfTool(
         targetPath: outResolved.path,
         ctx,
         recomputeUnderLock: isInPlace,
+        expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
         prepare: async () => {
           const srcBytes = await readValidatedPdfBytes(src.path, src.relativePath);
           const doc = await loadEditablePdfDocument(srcBytes, src.relativePath);
@@ -628,6 +653,7 @@ async function editPdfTool(
         targetPath: outResolved.path,
         ctx,
         recomputeUnderLock: isInPlace,
+        expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
         prepare: async () => {
           const srcBytes = await readValidatedPdfBytes(src.path, src.relativePath);
           const doc = await loadEditablePdfDocument(srcBytes, src.relativePath);
@@ -682,9 +708,7 @@ async function editPdfTool(
             quoteLoadingTask = pdfjs.getDocument({
               data: new Uint8Array(srcBytes),
               ...resolvePdfJsNodeAssetOptions(),
-              disableFontFace: true,
-              useSystemFonts: true,
-              verbosity: 0,
+              ...HARDENED_PDFJS_OPTIONS,
             });
             quoteJsDoc = await quoteLoadingTask.promise;
           }

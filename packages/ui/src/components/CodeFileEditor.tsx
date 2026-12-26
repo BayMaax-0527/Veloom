@@ -58,6 +58,7 @@ import {
   veloomHighlightStyle,
 } from "./CodeFileEditorLanguages.js";
 import { CodeFileEditorJsonTree } from "./CodeFileEditorJsonTree.js";
+import { assessCodeFilePerformance } from "./CodeFileEditorGuards.js";
 import { useT } from "../app/UseLocale.js";
 
 const SENSITIVE_DRAFT_EXT_RE =
@@ -148,11 +149,18 @@ export function CodeFileEditor({
   const isSvg = lowerExt === ".svg";
   const isJson = lowerExt === ".json";
   const supportsVisualPreview = isHtml || isSvg;
+  const perf = useMemo(() => assessCodeFilePerformance(value, lowerExt), [value, lowerExt]);
 
   const [draft, setDraft] = useState(value);
   const [editing, setEditing] = useState(initialMode === "edit");
   const [viewKind, setViewKind] = useState<"source" | "preview" | "tree">(() =>
-    initialMode === "edit" ? "source" : supportsVisualPreview ? "preview" : isJson ? "tree" : "source"
+    initialMode === "edit"
+      ? "source"
+      : supportsVisualPreview
+        ? "preview"
+        : isJson && !perf.disableJsonTree
+          ? "tree"
+          : "source"
   );
   const [wordWrap, setWordWrap] = useState(true);
   const [copiedAll, setCopiedAll] = useState(false);
@@ -341,15 +349,15 @@ export function CodeFileEditor({
         highlightActiveLineGutter(),
         highlightActiveLine(),
         history(),
-        foldGutter(),
+        ...(perf.disableHeavyHighlighting
+          ? []
+          : [foldGutter(), indentOnInput(), bracketMatching(), highlightSelectionMatches()]),
         drawSelection(),
-        indentOnInput(),
-        bracketMatching(),
-        highlightSelectionMatches(),
         search({ top: true }),
-        syntaxHighlighting(veloomHighlightStyle, { fallback: true }),
+        ...(perf.disableHeavyHighlighting
+          ? []
+          : [syntaxHighlighting(veloomHighlightStyle, { fallback: true }), ...langInfo.ext]),
         veloomEditorTheme,
-        ...langInfo.ext,
         editableCompartment.current.of([EditorView.editable.of(editing), EditorState.readOnly.of(!editing)]),
         wrapCompartment.current.of(wordWrap ? EditorView.lineWrapping : []),
         jumpHighlightCompartment.current.of([]),

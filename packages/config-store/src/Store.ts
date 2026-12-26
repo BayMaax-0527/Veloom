@@ -72,6 +72,7 @@ import {
   addMarketplaceSourceOp,
   deleteApiProfileOp,
   getAppPreferencesOp,
+  quarantineCorruptPreferencesOp,
   getPermissionPolicyOp,
   maskApiProfileForIpc,
   maskAppPreferencesForIpc,
@@ -291,6 +292,10 @@ export class ConfigStore {
 
   getAppPreferencesPublic(): Promise<AppPreferences> {
     return this.getAppPreferences().then(maskAppPreferencesForIpc);
+  }
+
+  quarantineCorruptPreferences(): Promise<{ quarantined: boolean; backupPath: string | null }> {
+    return this.serialize(() => quarantineCorruptPreferencesOp(this.preferencesPath));
   }
 
   setAppPreferences(patch: AppPreferencesPatch, prepare?: PreparePreferencesWrite): Promise<AppPreferences> {

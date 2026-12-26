@@ -21,7 +21,9 @@ import {
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { WorkspaceJobBinding } from "./JobTools.js";
 import { managedCliBinDirs } from "./ManagedConnectorCli.js";
+import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
+import { prepareSandboxedCommand } from "./OsSandboxRunner.js";
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
 import {
   evaluateShellCommandPolicy,
@@ -228,6 +230,7 @@ export async function executeWorkspaceRunCommand(
       customPath,
       ...(runtimeEnv?.extraPathDirs ?? []),
       readEnvPath(process.env),
+      ...getLoginShellPathDirs(),
       ...platformAdapter.extraSystemBinDirs(),
     ]);
     let shellBin: string;
@@ -272,6 +275,17 @@ export async function executeWorkspaceRunCommand(
     connectorSignal?.throwIfAborted();
     await resolveProjectPath(projectRoot, runCwd);
 
+    const sandboxed = prepareSandboxedCommand({
+      command: shellBin,
+      args: shellArgs,
+      cwd: runCwd,
+      projectRoot,
+      dataDir,
+      env,
+      allowNetwork: true,
+      extraAllowedEnvKeys: new Set(Object.keys(safeCustomVars)),
+    });
+
     const runInBackground = Boolean(args.background);
     if (runInBackground && ctx.jobs) {
       const summary = ctx.jobs.registry.launchShellJob({
@@ -279,9 +293,9 @@ export async function executeWorkspaceRunCommand(
         label: safeSliceUtf16(command, 0, 80),
         command,
         cwd: runCwd,
-        shellBin,
-        shellArgs,
-        env,
+        shellBin: sandboxed.command,
+        shellArgs: sandboxed.args,
+        env: sandboxed.env,
       });
       return {
         outputText: JSON.stringify(
@@ -310,9 +324,9 @@ export async function executeWorkspaceRunCommand(
     const autoDetach = Boolean(ctx.jobs) && args.autoDetachOnTimeout !== false;
 
     const result = await new Promise<ApiToolExecResult>((resolveRun, rejectRun) => {
-      const child = spawn(shellBin, shellArgs, {
+      const child = spawn(sandboxed.command, sandboxed.args, {
         cwd: runCwd,
-        env,
+        env: sandboxed.env,
         detached: process.platform !== "win32",
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
@@ -341,6 +355,7 @@ export async function executeWorkspaceRunCommand(
       const cleanupListeners = () => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
+        sandboxed.cleanup?.();
       };
 
       const onAbort = () => {

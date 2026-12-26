@@ -12,6 +12,7 @@ import { extractPureUserChatTextForLoom } from "../../../packages/shared/src/Cha
 import { splitChatImagePayloads } from "./ChatAttachments.js";
 import { parseHistoryScope, scopedHistory } from "./ConversationHistory.js";
 import { deleteMessageFtsByIds, type FtsState, indexMessageFts, runTransaction } from "./DatabaseSchema.js";
+import { externalizeLargeImagePayloads, hydrateImagePayloads } from "./StorageHygiene.js";
 
 export interface MessageSearchHit {
   messageId: string;
@@ -63,15 +64,17 @@ function buildExcerptSnippet(text: string, query: string, maxLen = 110): string 
 
 export function getMessageAttachmentsForPromptRow(
   db: DatabaseSync,
-  message: Pick<MessageRecord, "id" | "attachments">
+  message: Pick<MessageRecord, "id" | "attachments">,
+  dataDir?: string | null
 ): PromptAttachment[] {
   const items = message.attachments ?? [];
   if (!items.some((item) => item.kind === "image" && !item.dataBase64)) return items;
   const row = db.prepare("SELECT image_payloads_json FROM messages WHERE id = ?").get(message.id);
   if (typeof row?.image_payloads_json !== "string") return items;
+  const hydratedJson = hydrateImagePayloads(dataDir, row.image_payloads_json) ?? row.image_payloads_json;
   let large: Record<number, string> = {};
   try {
-    const parsed = JSON.parse(row.image_payloads_json) as unknown;
+    const parsed = JSON.parse(hydratedJson) as unknown;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       large = parsed as Record<number, string>;
     }
@@ -183,7 +186,12 @@ export function listMessagesRows(db: DatabaseSync, sessionId: string): MessageRe
   });
 }
 
-export function addMessageRow(db: DatabaseSync, fts: FtsState, params: MessageInput): MessageRecord {
+export function addMessageRow(
+  db: DatabaseSync,
+  fts: FtsState,
+  params: MessageInput,
+  dataDir?: string | null
+): MessageRecord {
   return runTransaction(db, () => {
     const id = randomUUID();
     const now = new Date().toISOString();
@@ -222,7 +230,7 @@ export function addMessageRow(db: DatabaseSync, fts: FtsState, params: MessageIn
       JSON.stringify(toolCalls),
       JSON.stringify(blocks),
       JSON.stringify(attachments),
-      payloads,
+      externalizeLargeImagePayloads(dataDir, payloads),
       providerId,
       now
     );

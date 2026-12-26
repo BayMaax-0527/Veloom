@@ -1,0 +1,102 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .commitBox {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 12px 12px;
+    border-bottom: 1px solid var(--vl-border);
+  }
+
+  .commitInput {
+    width: 100%;
+    min-height: 36px;
+    max-height: 96px;
+    padding: 8px 12px;
+    border: 1px solid var(--vl-border);
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-surface);
+    color: var(--vl-ink);
+    font-family: inherit;
+    font-size: var(--vl-text-sm);
+    line-height: 1.4;
+    resize: vertical;
+    outline: none;
+  }
+
+  .commitInput:focus {
+    border-color: var(--vl-accent);
+  }
+
+  .commitActions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .commitBtn {
+    height: 28px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-accent);
+    color: var(--vl-on-accent);
+    font-size: var(--vl-text-xs);
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .commitBtn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .hunkCard {
+    display: flex;
+    flex-direction: column;
+    border-bottom: 1px solid var(--vl-border);
+  }
+
+  .hunkHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    background: var(--vl-hover);
+    font-family: var(--mono);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+
+  .hunkRange {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .hunkActions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+
+  .hunkBtn {
+    height: 20px;
+    padding: 0 8px;
+    border: 1px solid var(--vl-border);
+    border-radius: var(--vl-radius-xs);
+    background: var(--vl-surface);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-2xs);
+    cursor: pointer;
+  }
+
+  .hunkBtn:hover {
+    background: var(--vl-hover);
+  }
+}

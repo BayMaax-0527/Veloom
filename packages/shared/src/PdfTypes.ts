@@ -20,6 +20,7 @@ export interface PdfFormFieldItem {
 export interface PdfInspectResult {
   ok: boolean;
   pageCount: number;
+  revision?: string;
   metadata: {
     title: string | null;
     author: string | null;
@@ -43,6 +44,7 @@ export interface PdfWorkbenchEditInput {
   action: PdfWorkbenchEditAction;
   filePath: string;
   projectRoot: string;
+  expectedRevision?: string;
   saveAsCopy?: boolean;
   outputRelativePath?: string;
   annotation?: {
@@ -75,6 +77,8 @@ export interface PdfWorkbenchEditResult {
   savedPath?: string;
   relativePath?: string;
   pageCount?: number;
+  revision?: string;
+  conflict?: boolean;
   warning?: string;
   error?: string;
 }

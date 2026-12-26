@@ -67,7 +67,6 @@ import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
 import { WebSearchSessionGrantRegistry } from "./WebSearchPolicy.js";
 
 export { extractAcpPromptUsage } from "./AcpPromptUsage.js";
-export { getOrCreateTurnInbox };
 export {
   buildCliSpawnEnv,
   clearTurnPermissions,
@@ -75,33 +74,11 @@ export {
   electronFetch,
   engineSpawnEnv,
   execFileAsync,
+  getOrCreateTurnInbox,
   naturalFileCollator,
 };
-export {
-  applyPreferencesSideEffects,
-  applyServicePreferences,
-  createElectronSecretCodec,
-  prepareGlobalShortcut,
-  setLoomiShortcutHandler,
-  showDesktopNotification,
-  syncGlobalShortcut,
-  testNetworkProxy,
-  unregisterGlobalShortcuts,
-} from "./MainRuntimeSystem.js";
-export {
-  assertInsideProject,
-  draftProjectRoot,
-  markAppWritten,
-  notifyLoom2Updated,
-  readDraftsFromDisk,
-  registeredRoot,
-  resolveCanvasDraft,
-  sendEvent,
-  stopActiveFileWatcher,
-  syncNewDraftsFromDisk,
-  unwatchProjectFile,
-  watchProjectFile,
-} from "./MainRuntimeWorkspace.js";
+export * from "./MainRuntimeSystem.js";
+export * from "./MainRuntimeWorkspace.js";
 
 export const RUNTIME_LRU_LIMITS = {
   selectedExternalPaths: 512,
@@ -214,6 +191,7 @@ export interface MainRuntime {
   readonly cliAgentAuth: CliAgentAuthManager;
   readonly pluginIconCache: PluginIconCache;
   readonly llmCircuitBreaker: EndpointCircuitBreaker;
+  readonly backgroundLlmCircuitBreaker: EndpointCircuitBreaker;
   mainWindow: BrowserWindow | null;
   loomiPopup: BrowserWindow | null;
   pickingLoomiFile: boolean;
@@ -302,6 +280,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
       fetchImpl: electronFetch,
     }),
     llmCircuitBreaker: new EndpointCircuitBreaker({ failureThreshold: 5, cooldownMs: 30_000 }),
+    backgroundLlmCircuitBreaker: new EndpointCircuitBreaker({ failureThreshold: 5, cooldownMs: 30_000 }),
     mainWindow: null,
     loomiPopup: null,
     pickingLoomiFile: false,

@@ -577,6 +577,16 @@ export function createWindow(rt: MainRuntime): void {
     }
 
     guest.on("will-attach-webview", (e) => e.preventDefault());
+    if (isBrowserPartition) {
+      guest.on("render-process-gone", () => {
+        try {
+          if (guest.debugger.isAttached()) guest.debugger.detach();
+        } catch {
+          // ignore
+        }
+        rt.browserBridge?.cancelControl?.();
+      });
+    }
     const guardGuestNav = (e: { preventDefault: () => void }, url: string) => {
       if (!isAllowedGuestUrl(url)) {
         e.preventDefault();

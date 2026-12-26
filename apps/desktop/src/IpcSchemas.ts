@@ -738,6 +738,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       ]),
       filePath: nonEmptyStr.max(4096),
       projectRoot: nonEmptyStr.max(4096),
+      expectedRevision: z.string().max(128).optional(),
       saveAsCopy: z.boolean().optional(),
       outputRelativePath: z.string().max(4096).optional(),
       annotation: z

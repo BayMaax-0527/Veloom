@@ -130,7 +130,7 @@ test("B-1: withToolTimeout aborts immediately on non-cooperative tool & RepeatTo
 test("B-1: Desktop migration v8 adds stage telemetry and estimated cost columns", () => {
   const db = new DatabaseSync(":memory:");
   const report = runDesktopMigrations(db);
-  assert.equal(report.toVersion, 8);
+  assert.ok(report.toVersion >= 8);
   const id = recordUsageEvent(db, {
     source: "chat",
     providerId: "api:test",

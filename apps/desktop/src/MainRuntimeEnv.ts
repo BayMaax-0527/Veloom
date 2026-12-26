@@ -16,6 +16,7 @@ import type { MainRuntime } from "./MainRuntime.js";
 import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { managedConnectorSearchDirs, managedCliBinDirs } from "./ManagedConnectorCli.js";
+import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { sanitizeRuntimeEnvVars, validateElectronFetchUrl } from "./SecurityRules.js";
 
@@ -144,7 +145,14 @@ export function buildCliSpawnEnv(
         })
       : expandSearchBinDirs(extraSearchDirs ?? []);
   const mergedPath = joinUniquePathDirs(
-    [...cliDir, customPathEnv, ...searchDirs, basePath, ...adapter.extraSystemBinDirs()],
+    [
+      ...cliDir,
+      customPathEnv,
+      ...searchDirs,
+      basePath,
+      ...(platform === process.platform ? getLoginShellPathDirs(platform, baseEnv) : []),
+      ...adapter.extraSystemBinDirs(),
+    ],
     platform
   );
   const pathKey = findCanonicalPathKey(baseEnv, platform);
