@@ -7,6 +7,8 @@ import {
   type WebSearchCitationItem,
   type WebSearchGroundingPayload,
 } from "@veloom/shared/WebSearchTypes.js";
+import { createHeaderTimeoutSignal, formatFriendlyUpstreamError } from "./DirectModelAutoAdapt.js";
+import { redactRuntimeSecrets } from "../../shared/src/StructuredLogger.js";
 import { fetchWithResilience } from "./LlmResilience.js";
 import {
   buildOpenAiUrl,
@@ -195,36 +197,40 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const res = await fetchWithResilience({
-    fetchImpl,
-    url,
-    init: {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
+  const headerTimeoutMs = options.headerTimeoutMs ?? 60_000;
+  const headerGuard = createHeaderTimeoutSignal(signal, headerTimeoutMs);
+  let res: Response;
+  try {
+    res = await fetchWithResilience({
+      fetchImpl,
+      url,
+      init: {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: headerGuard.signal,
+      },
+      providerName: profile.name,
+      modelId: model,
+      priority: options.priority,
       signal,
-    },
-    providerName: profile.name,
-    signal,
-    maxRetries: options.maxRetries,
-    sleep: options.retrySleep,
-    breaker: options.breaker,
-    onRetry: (info) => {
-      const sec = (info.delayMs / 1000).toFixed(1);
-      callbacks?.onStage?.(
-        "waiting_response",
-        `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
-      );
-    },
-  });
-
-  if (res.status === 402) {
-    throw new Error(
-      `${profile.name} 需要可用的计费额度（402），请核对所选服务地址、套餐或余额。${await readErrorBody(res)}`
-    );
+      maxRetries: options.maxRetries,
+      sleep: options.retrySleep,
+      breaker: options.breaker,
+      onRetry: (info) => {
+        const sec = (info.delayMs / 1000).toFixed(1);
+        callbacks?.onStage?.(
+          "waiting_response",
+          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+        );
+      },
+    });
+  } finally {
+    headerGuard.clear();
   }
+
   if (!res.ok) {
-    throw new Error(`${profile.name} 请求失败 (${res.status})：${await readErrorBody(res)}`);
+    throw new Error(formatFriendlyUpstreamError(profile.name, res.status, await readErrorBody(res)));
   }
 
   let assistantText = "";
@@ -356,7 +362,7 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
           | string
           | undefined;
         const msg = typeof errRec === "string" ? errRec : errRec?.message || JSON.stringify(errRec ?? parsed);
-        throw new Error(`${profile.name} Responses 流式错误：${msg}`);
+        throw new Error(`${profile.name} Responses 流式错误：${redactRuntimeSecrets(msg)}`);
       }
       if (
         evType === "response.web_search_call.in_progress" ||

@@ -24,6 +24,7 @@ import { managedCliBinDirs } from "./ManagedConnectorCli.js";
 import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
 import { prepareSandboxedCommand } from "./OsSandboxRunner.js";
+import { registerSpawnedPid, unregisterSpawnedPid } from "./StorageHygiene.js";
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
 import {
   evaluateShellCommandPolicy,
@@ -296,6 +297,7 @@ export async function executeWorkspaceRunCommand(
         shellBin: sandboxed.command,
         shellArgs: sandboxed.args,
         env: sandboxed.env,
+        onCleanup: sandboxed.cleanup,
       });
       return {
         outputText: JSON.stringify(
@@ -331,6 +333,7 @@ export async function executeWorkspaceRunCommand(
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       });
+      if (dataDir && child.pid) registerSpawnedPid(dataDir, child.pid, safeSliceUtf16(command, 0, 60));
 
       const stdoutBuf = new HeadTailBuffer({
         headCapBytes: 64 * 1024,
@@ -352,16 +355,19 @@ export async function executeWorkspaceRunCommand(
       child.stdout?.on("data", onStdout);
       child.stderr?.on("data", onStderr);
 
-      const cleanupListeners = () => {
+      const cleanupListeners = (runSandboxCleanup = true) => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
-        sandboxed.cleanup?.();
+        if (runSandboxCleanup) {
+          if (dataDir && child.pid) unregisterSpawnedPid(dataDir, child.pid);
+          sandboxed.cleanup?.();
+        }
       };
 
       const onAbort = () => {
         if (settled) return;
         settled = true;
-        cleanupListeners();
+        cleanupListeners(true);
         killProcessTree(child);
         rejectRun(signal?.reason instanceof Error ? signal.reason : new Error("已手动停止生成"));
       };
@@ -370,11 +376,12 @@ export async function executeWorkspaceRunCommand(
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        cleanupListeners();
+        const willDetach = Boolean(autoDetach && ctx.jobs);
+        cleanupListeners(!willDetach);
         const initialStdout = redactRuntimeSecrets(stdoutBuf.toString());
         const initialStderr = redactRuntimeSecrets(stderrBuf.toString());
 
-        if (autoDetach && ctx.jobs) {
+        if (willDetach && ctx.jobs) {
           child.stdout?.off("data", onStdout);
           child.stderr?.off("data", onStderr);
           const detachedJob = ctx.jobs.registry.attachProcessJob({
@@ -385,6 +392,10 @@ export async function executeWorkspaceRunCommand(
             child,
             initialStdout,
             initialStderr,
+            onCleanup: () => {
+              if (dataDir && child.pid) unregisterSpawnedPid(dataDir, child.pid);
+              sandboxed.cleanup?.();
+            },
           });
           const partialJoined = [
             initialStdout.trim(),

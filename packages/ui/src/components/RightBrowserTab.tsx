@@ -393,6 +393,7 @@ export function RightBrowserTab({
     const handleStartLoading = () => {
       setLoading(true);
       setErrorMsg(null);
+      setWebviewCrashed(null);
     };
     const handleStopLoading = () => {
       setLoading(false);
@@ -827,7 +828,13 @@ export function RightBrowserTab({
             className="btn-ghost mm-tool-btn"
             onClick={() => {
               setWebviewCrashed(null);
-              webviewRef.current?.reload();
+              try {
+                webviewRef.current?.reload();
+              } catch {
+                const target = committedUrl;
+                setCommittedUrl("");
+                queueMicrotask(() => setCommittedUrl(target));
+              }
             }}
           >
             {t("dr.browser.reloadPage")}

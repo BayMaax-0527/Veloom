@@ -60,6 +60,8 @@ interface InternalJob {
   abortController?: AbortController;
   ttlTimer?: ReturnType<typeof setTimeout>;
   detachStreams?: () => void;
+  onCleanup?: () => void;
+  redactionTail?: string;
   waiters: Set<() => void>;
 }
 
@@ -83,6 +85,7 @@ export interface LaunchShellJobInput {
   shellBin: string;
   shellArgs: readonly string[];
   env: NodeJS.ProcessEnv;
+  onCleanup?: () => void;
 }
 
 export interface AttachProcessJobInput {
@@ -93,6 +96,7 @@ export interface AttachProcessJobInput {
   child: ChildProcess;
   initialStdout?: string;
   initialStderr?: string;
+  onCleanup?: () => void;
 }
 
 export interface RegisterTaskJobInput {
@@ -161,6 +165,7 @@ export class JobRegistry {
       command: input.command,
       cwd: input.cwd,
       child,
+      onCleanup: input.onCleanup,
     });
   }
 
@@ -181,6 +186,7 @@ export class JobRegistry {
       spilled: false,
       spillBytes: 0,
       child: input.child,
+      onCleanup: input.onCleanup,
       waiters: new Set(),
     };
     this.jobs.set(id, job);
@@ -275,6 +281,21 @@ export class JobRegistry {
       waiters: new Set(),
     };
     this.jobs.set(id, job);
+    if (this.maxShellJobTtlMs > 0) {
+      const ttlTimer = setTimeout(() => {
+        if (job.status !== "running") return;
+        controller.abort(
+          new Error(
+            `Background task job exceeded max lifetime (${Math.round(this.maxShellJobTtlMs / 1000)}s).`
+          )
+        );
+        this.settleJob(job, "failed", {
+          error: `Background task job exceeded max lifetime (${Math.round(this.maxShellJobTtlMs / 1000)}s) and was aborted.`,
+        });
+      }, this.maxShellJobTtlMs);
+      ttlTimer.unref?.();
+      job.ttlTimer = ttlTimer;
+    }
     this.emitJobsUpdated(job.sessionId, true);
 
     void Promise.resolve()
@@ -442,19 +463,26 @@ export class JobRegistry {
     notify: boolean
   ): void {
     if (!text || job.status !== "running" || this.jobs.get(job.id) !== job) return;
-    const textBytes = Buffer.byteLength(text, "utf8");
+    // Redact with cross-chunk boundary context before storing in ring OR spill file.
+    const priorTail = job.redactionTail ?? "";
+    const combined = priorTail + text;
+    const redactedCombined = redactRuntimeSecrets(combined);
+    const safeText =
+      priorTail.length > 0 && redactedCombined.length >= priorTail.length
+        ? redactedCombined.slice(priorTail.length)
+        : redactRuntimeSecrets(text);
+    job.redactionTail = combined.slice(-96);
+    const textBytes = Buffer.byteLength(safeText, "utf8");
     const prevTotal = job.ring.total;
 
     if (this.spillDir && !job.spilled && prevTotal + textBytes > this.liveRingCapBytes) {
       this.ensureSpillStream(job, prevTotal);
     }
-    job.ring.append(text, channel, this.liveRingCapBytes);
+    job.ring.append(safeText, channel, this.liveRingCapBytes);
     if (job.spillStream && job.spillBytes < MAX_SPILL_FILE_BYTES) {
-      const safeText = redactRuntimeSecrets(text);
-      const safeBytes = Buffer.byteLength(safeText, "utf8");
-      if (job.spillBytes + safeBytes <= MAX_SPILL_FILE_BYTES) {
+      if (job.spillBytes + textBytes <= MAX_SPILL_FILE_BYTES) {
         job.spillStream.write(safeText);
-        job.spillBytes += safeBytes;
+        job.spillBytes += textBytes;
       }
     }
 
@@ -528,6 +556,12 @@ export class JobRegistry {
     }
     job.detachStreams?.();
     job.detachStreams = undefined;
+    try {
+      job.onCleanup?.();
+    } catch {
+      // ignore job cleanup errors
+    }
+    job.onCleanup = undefined;
     if (meta.exitCode !== undefined) job.exitCode = meta.exitCode;
     if (meta.signal !== undefined) job.signal = meta.signal;
     if (meta.error) job.error = meta.error;

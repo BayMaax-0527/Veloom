@@ -59,6 +59,7 @@ import {
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import {
+  buildInterruptedErrorBlocks,
   buildSessionReferenceContext,
   collectSessionAuthorizedPaths,
   commitOverflowRecoveredScope,
@@ -891,7 +892,17 @@ async function executeReservedChatTurn(
         return { ok: true, outcome: "cancelled" };
       }
       const message = error instanceof Error ? error.message : String(error);
-      markSavedUserTurnFailed(message);
+      const partialBlocks = blockAccumulator.getBlocks();
+      if (!retry && partialBlocks.length > 0) {
+        saveCancelledAssistant({
+          rt,
+          sessionId,
+          providerId: sess.providerId,
+          rawBlocks: buildInterruptedErrorBlocks(partialBlocks, message),
+          handoffNotice: handoffNoticePending,
+          commitCancelled: () => commitDirectScope({ unverified: true }),
+        });
+      } else markSavedUserTurnFailed(message);
       emitTurnErrorIfSessionPresent(rt, sessionId, message);
       return { ok: false, error: message, outcome: "error" };
     } finally {

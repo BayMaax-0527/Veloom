@@ -141,6 +141,7 @@ export interface RunApiTurnOptions {
   maxRetries?: number;
   headerTimeoutMs?: number;
   streamIdleTimeoutMs?: number;
+  priority?: import("../../shared/src/LlmConcurrency.js").LlmRequestPriority;
   retrySleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   breaker?: import("./LlmResilience.js").EndpointCircuitBreaker;
   fetchImpl?: typeof fetch;

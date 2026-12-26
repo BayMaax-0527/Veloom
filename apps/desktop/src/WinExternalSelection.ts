@@ -39,6 +39,8 @@ export function buildWinUiaSelectedTextScript(maxChars = EXTERNAL_SELECTION_MAX_
   const safeMax = Math.max(1, Math.min(EXTERNAL_SELECTION_MAX_CHARS, Math.floor(maxChars)));
   return [
     "$ErrorActionPreference = 'Stop'",
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    "$OutputEncoding = [System.Text.Encoding]::UTF8",
     "Add-Type -AssemblyName UIAutomationClient | Out-Null",
     "try {",
     "  $el = [System.Windows.Automation.AutomationElement]::FocusedElement",
@@ -47,7 +49,7 @@ export function buildWinUiaSelectedTextScript(maxChars = EXTERNAL_SELECTION_MAX_
     "  $pidVal = [int]$cur.ProcessId",
     "  $proc = Get-Process -Id $pidVal -ErrorAction SilentlyContinue",
     "  $procName = if ($proc) { [string]$proc.ProcessName } else { '' }",
-    "  $appName = if ($proc -and $proc.MainWindowTitle) { [string]$proc.MainWindowTitle } else { $procName }",
+    "  $appName = $procName",
     "  if ($cur.IsPassword) { @{ status = 'secure_field'; appName = $appName; processName = $procName; pid = $pidVal; isPassword = $true } | ConvertTo-Json -Compress; exit 0 }",
     "  $pattern = $null",
     "  if (-not $el.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {",
@@ -101,7 +103,7 @@ export function evaluateWinExternalSelectionProbe(
   if (options.selfPid && parsed.pid === options.selfPid) return { snapshot: null, reason: "self_app" };
 
   const procName = (parsed.processName ?? "").trim();
-  const appName = (parsed.appName ?? procName).trim();
+  const appName = (procName || parsed.appName || "").trim();
   if (!appName && !procName) return { snapshot: null, reason: "unknown_app" };
   if (PASSWORD_MANAGER_PROCESS_RE.test(procName)) {
     return { snapshot: null, reason: "password_manager" };

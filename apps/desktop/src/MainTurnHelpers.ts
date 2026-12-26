@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { t } from "@veloom/shared/I18nRuntime.js";
-import type { MessageRecord, PromptAttachment, StreamEvent, TurnInboxItem } from "@veloom/shared/Types.js";
+import type {
+  MessageRecord,
+  PromptAttachment,
+  StreamEvent,
+  TimelineBlock,
+  TurnInboxItem,
+} from "@veloom/shared/Types.js";
 import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
 import { buildApiChatHistory } from "./ChatImageHistory.js";
 import { scopedHistory } from "./ConversationHistory.js";
@@ -583,4 +589,20 @@ export async function recoverContextOverflowHistory(params: {
     chatSessionKey: nextStream ?? rt.db.historyScope?.(sessionId)?.stream ?? randomUUID(),
     compacted: didCompact,
   };
+}
+
+export function buildInterruptedErrorBlocks(
+  rawBlocks: readonly TimelineBlock[],
+  errorMessage: string
+): TimelineBlock[] {
+  return [
+    ...rawBlocks,
+    {
+      id: `notice-stream-err-${Date.now().toString(36)}`,
+      type: "notice",
+      severity: "error",
+      title: "生成中断（已保留已输出内容）",
+      description: errorMessage,
+    },
+  ];
 }

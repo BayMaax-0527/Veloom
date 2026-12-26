@@ -287,6 +287,7 @@ export function replaceTurnFromRows(
     assistant: MessageInput;
     acpSessionId?: string;
     onBackupSessionCreated?: (backup: SessionRecord) => void;
+    dataDir?: string | null;
   }
 ): MessageRecord {
   const {
@@ -298,6 +299,7 @@ export function replaceTurnFromRows(
     assistant,
     acpSessionId,
     onBackupSessionCreated,
+    dataDir,
   } = params;
   const { saved, createdBackup } = runTransaction(db, () => {
     const current = listMessagesRows(db, user.sessionId);
@@ -333,7 +335,7 @@ export function replaceTurnFromRows(
         resetAcp: true,
       });
     }
-    const insertedUser = addMessageRow(db, fts, user);
+    const insertedUser = addMessageRow(db, fts, user, dataDir);
     if (replacedUserId) {
       db.prepare(
         "UPDATE sessions SET branch_origin_message_id = ? WHERE id = ? AND branch_origin_message_id = ?"
@@ -342,7 +344,7 @@ export function replaceTurnFromRows(
         "UPDATE sessions SET parent_message_id = ? WHERE parent_session_id = ? AND parent_message_id = ?"
       ).run(insertedUser.id, user.sessionId, replacedUserId);
     }
-    const saved = addMessageRow(db, fts, assistant);
+    const saved = addMessageRow(db, fts, assistant, dataDir);
     if (acpSessionId) helpers.updateSessionAcpId(user.sessionId, acpSessionId);
     return { saved, createdBackup };
   });

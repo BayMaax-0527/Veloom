@@ -62,8 +62,11 @@ export async function evictIdleAcpSessions(
   const closeFn =
     options?.closeSession ??
     (async (sid: string) => {
-      const { closeLiveSession } = await import("./MainRuntimeEnv.js");
-      await closeLiveSession(rt, sid);
+      const target = rt.liveSessions.get(sid);
+      rt.deferredSessionReloads?.delete(sid);
+      if (!target) return;
+      rt.liveSessions.delete(sid);
+      await Promise.all([target.client.close(), target.closeSessionBridges?.()]);
     });
   const evicted: string[] = [];
   for (const sid of toEvict) {
@@ -76,14 +79,37 @@ export async function evictIdleAcpSessions(
   return evicted;
 }
 
+export function startAcpIdlePoolTimer(rt: MainRuntime, intervalMs = 5 * 60 * 1000): () => void {
+  const timer = setInterval(
+    () => {
+      if (rt.isQuitting) return;
+      void evictIdleAcpSessions(rt).catch(() => {});
+    },
+    Math.max(10_000, intervalMs)
+  );
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
 /**
- * Resets transient network/session state after OS sleep/wake so stale circuits
- * and dead ACP sockets never stall the user's next message.
+ * Resets transient network/session state after OS sleep/wake or network changes so stale circuits,
+ * Chromium HTTP pools, and dead ACP sockets never stall the user's next message.
  */
 export async function resetAfterSystemResume(rt: MainRuntime): Promise<void> {
   try {
     (rt as { llmCircuitBreaker?: { reset?: () => void } }).llmCircuitBreaker?.reset?.();
     (rt as { backgroundLlmCircuitBreaker?: { reset?: () => void } }).backgroundLlmCircuitBreaker?.reset?.();
+    if (process.versions.electron) {
+      try {
+        const { session } = await import("electron");
+        await Promise.all([
+          session?.defaultSession?.closeAllConnections?.().catch(() => {}),
+          session?.defaultSession?.clearHostResolverCache?.().catch(() => {}),
+        ]);
+      } catch {
+        // ignore in non-Electron test environments
+      }
+    }
     const evicted = await evictIdleAcpSessions(rt, { maxIdle: 2, ttlMs: 5 * 60 * 1000 });
     veloomLogger.info("lifecycle", "系统唤醒后已完成连接池与熔断器校准", {
       evictedAcpSessions: evicted.length,

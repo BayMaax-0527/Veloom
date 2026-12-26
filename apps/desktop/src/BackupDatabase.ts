@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { BackupConversationScope } from "@veloom/shared/Types.js";
 import { redactSensitiveText } from "./BackupConfig.js";
+import { hydrateImagePayloads } from "./StorageHygiene.js";
 import { type BackupFileTransaction, existingFile, validateDatabaseLocation } from "./BackupFiles.js";
 import { trashFailedDatabase } from "./BackupTrash.js";
 import { migrateDatabase } from "./DatabaseMigrations.js";
@@ -172,6 +173,9 @@ export function exportDatabase(
             serialized.tool_calls_json = redactSensitiveText(serialized.tool_calls_json);
           if (typeof serialized.blocks_json === "string")
             serialized.blocks_json = redactSensitiveText(serialized.blocks_json);
+          if (typeof serialized.image_payloads_json === "string") {
+            serialized.image_payloads_json = hydrateImagePayloads(root, serialized.image_payloads_json);
+          }
           return serialized;
         });
       } else {

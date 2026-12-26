@@ -207,6 +207,7 @@ export async function runDesktopDirectSubagent(
       injectLatestReminder: true,
       locale: rt.cachedPreferences.locale,
       breaker: rt.backgroundLlmCircuitBreaker,
+      priority: "background",
       fetchImpl: electronFetch,
       signal: runSignal,
       callbacks: {

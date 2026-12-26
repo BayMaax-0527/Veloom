@@ -4,11 +4,13 @@ import { t } from "@veloom/shared/I18nRuntime.js";
 import { modelSupportsVision, resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type { UsageInfo } from "../../shared/src/Types.js";
 import {
+  createHeaderTimeoutSignal,
   detectUnsupportedParamFromError,
   formatFriendlyUpstreamError,
   InlineThinkSplitter,
   sharedEndpointModelCompatCache,
 } from "./DirectModelAutoAdapt.js";
+import { redactRuntimeSecrets } from "../../shared/src/StructuredLogger.js";
 import { fetchWithResilience } from "./LlmResilience.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
 import {
@@ -203,32 +205,36 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const headerTimeoutMs = options.headerTimeoutMs ?? 60_000;
   const streamIdleTimeoutMs = options.streamIdleTimeoutMs ?? 90_000;
-  const sendRequest = () => {
-    const headerAbort = headerTimeoutMs > 0 ? AbortSignal.timeout(headerTimeoutMs) : undefined;
-    const reqSignal =
-      signal && headerAbort ? AbortSignal.any([signal, headerAbort]) : (signal ?? headerAbort);
-    return fetchWithResilience({
-      fetchImpl,
-      url,
-      init: {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: reqSignal,
-      },
-      providerName: profile.name,
-      signal,
-      maxRetries: options.maxRetries,
-      sleep: options.retrySleep,
-      breaker: options.breaker,
-      onRetry: (info) => {
-        const sec = (info.delayMs / 1000).toFixed(1);
-        callbacks?.onStage?.(
-          "waiting_response",
-          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
-        );
-      },
-    });
+  const sendRequest = async () => {
+    const headerGuard = createHeaderTimeoutSignal(signal, headerTimeoutMs);
+    try {
+      return await fetchWithResilience({
+        fetchImpl,
+        url,
+        init: {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: headerGuard.signal,
+        },
+        providerName: profile.name,
+        modelId: model,
+        priority: options.priority,
+        signal,
+        maxRetries: options.maxRetries,
+        sleep: options.retrySleep,
+        breaker: options.breaker,
+        onRetry: (info) => {
+          const sec = (info.delayMs / 1000).toFixed(1);
+          callbacks?.onStage?.(
+            "waiting_response",
+            `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+          );
+        },
+      });
+    } finally {
+      headerGuard.clear();
+    }
   };
   let res = await sendRequest();
   for (
@@ -251,9 +257,10 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       res = await sendRequest();
       continue;
     }
-    if (badParam === "noMaxCompletionTokens" && body.max_completion_tokens !== undefined) {
-      sharedEndpointModelCompatCache.add(profile.baseUrl, model, "noMaxCompletionTokens");
-      delete body.max_completion_tokens;
+    if (badParam === "noTools" && body.tools !== undefined) {
+      sharedEndpointModelCompatCache.add(profile.baseUrl, model, "noTools");
+      delete body.tools;
+      delete body.tool_choice;
       res = await sendRequest();
       continue;
     }
@@ -265,6 +272,7 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
 
   let assistantText = "";
   let assistantReasoning = "";
+  let hasNativeReasoning = false;
   const thinkSplitter = new InlineThinkSplitter();
   // Replay OpenRouter's opaque blocks in order on this turn's tool follow-ups only.
   const openRouter = URL.parse(url)?.href === "https://openrouter.ai/api/v1/chat/completions";
@@ -306,7 +314,7 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
     if (json.error) {
       const msg =
         typeof json.error === "string" ? json.error : json.error.message || JSON.stringify(json.error);
-      throw new Error(`${profile.name} 返回错误：${msg}`);
+      throw new Error(`${profile.name} 返回错误：${redactRuntimeSecrets(msg)}`);
     }
     const choice = json.choices?.[0];
     const thought = choice?.message?.reasoning_content || choice?.message?.reasoning || undefined;
@@ -369,7 +377,7 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       if (parsed.error) {
         const errObj = parsed.error as { message?: string } | string;
         const msg = typeof errObj === "string" ? errObj : errObj.message || JSON.stringify(errObj);
-        throw new Error(`${profile.name} 流式响应中断：${msg}`);
+        throw new Error(`${profile.name} 流式响应中断：${redactRuntimeSecrets(msg)}`);
       }
       if (Array.isArray(parsed.citations)) collectedCitations = parsed.citations;
       if (Array.isArray(parsed.search_results)) collectedSearchResults = parsed.search_results;
@@ -420,12 +428,13 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       }
       const thoughtChunk = delta.reasoning_content || delta.reasoning;
       if (thoughtChunk) {
+        hasNativeReasoning = true;
         assistantReasoning += thoughtChunk;
         callbacks?.onStage?.("thinking", t("rt.stage.thinking"));
         callbacks?.onThoughtDelta?.(thoughtChunk);
       }
       if (delta.content) {
-        if (assistantReasoning && !delta.content.includes("<think>")) {
+        if (hasNativeReasoning && !delta.content.includes("<think>")) {
           callbacks?.onStage?.("responding", t("rt.stage.responding"));
           assistantText += delta.content;
           callbacks?.onTextDelta?.(delta.content);
@@ -598,32 +607,36 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const geminiHeaderTimeoutMs = options.headerTimeoutMs ?? 60_000;
   const geminiIdleTimeoutMs = options.streamIdleTimeoutMs ?? 90_000;
-  const sendGemini = () => {
-    const headerAbort = geminiHeaderTimeoutMs > 0 ? AbortSignal.timeout(geminiHeaderTimeoutMs) : undefined;
-    const reqSignal =
-      signal && headerAbort ? AbortSignal.any([signal, headerAbort]) : (signal ?? headerAbort);
-    return fetchWithResilience({
-      fetchImpl,
-      url,
-      init: {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: reqSignal,
-      },
-      providerName: profile.name,
-      signal,
-      maxRetries: options.maxRetries,
-      sleep: options.retrySleep,
-      breaker: options.breaker,
-      onRetry: (info) => {
-        const sec = (info.delayMs / 1000).toFixed(1);
-        callbacks?.onStage?.(
-          "waiting_response",
-          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
-        );
-      },
-    });
+  const sendGemini = async () => {
+    const headerGuard = createHeaderTimeoutSignal(signal, geminiHeaderTimeoutMs);
+    try {
+      return await fetchWithResilience({
+        fetchImpl,
+        url,
+        init: {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: headerGuard.signal,
+        },
+        providerName: profile.name,
+        modelId: model,
+        priority: options.priority,
+        signal,
+        maxRetries: options.maxRetries,
+        sleep: options.retrySleep,
+        breaker: options.breaker,
+        onRetry: (info) => {
+          const sec = (info.delayMs / 1000).toFixed(1);
+          callbacks?.onStage?.(
+            "waiting_response",
+            `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+          );
+        },
+      });
+    } finally {
+      headerGuard.clear();
+    }
   };
   let res = await sendGemini();
   if (res.status === 400 && body.generationConfig) {
@@ -657,7 +670,7 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
     if (parsed.error) {
       const errObj = parsed.error as { message?: string } | string;
       const msg = typeof errObj === "string" ? errObj : errObj.message || JSON.stringify(errObj);
-      throw new Error(`${profile.name} 流式响应错误：${msg}`);
+      throw new Error(`${profile.name} 流式响应错误：${redactRuntimeSecrets(msg)}`);
     }
     const promptFeedback = parsed.promptFeedback as { blockReason?: string } | undefined;
     if (promptFeedback?.blockReason) {

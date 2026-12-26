@@ -18,12 +18,19 @@ interface ExternalizedImageRef {
   [key: string]: unknown;
 }
 
-function extForMime(mimeType: string | undefined): string {
+function extForMime(mimeType: string | undefined, rawB64?: string): string {
   const lower = (mimeType ?? "").toLowerCase();
   if (lower.includes("png")) return ".png";
   if (lower.includes("webp")) return ".webp";
   if (lower.includes("gif")) return ".gif";
   if (lower.includes("svg")) return ".svg";
+  if (lower.includes("jpeg") || lower.includes("jpg")) return ".jpg";
+  if (rawB64) {
+    if (rawB64.startsWith("iVBORw0KGgo")) return ".png";
+    if (rawB64.startsWith("UklGR")) return ".webp";
+    if (rawB64.startsWith("R0lGOD")) return ".gif";
+    if (rawB64.startsWith("/9j/")) return ".jpg";
+  }
   return ".jpg";
 }
 
@@ -87,7 +94,7 @@ export function externalizeLargeImagePayloads(
     const bytes = Buffer.from(rawB64, "base64");
     if (bytes.length <= thresholdBytes) return null;
     const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const ext = extForMime(mimeType);
+    const ext = extForMime(mimeType, rawB64);
     const relPath = `chat-media/${sha256}${ext}`;
     const absPath = join(mediaDir, `${sha256}${ext}`);
     if (!existsSync(absPath)) {
@@ -375,6 +382,26 @@ export async function sweepLongTermStorage(params: {
       prunedUsageRows = Number(res.changes ?? 0);
     } catch {
       // ignore if table missing
+    }
+    try {
+      const mediaDir = join(params.dataDir, "chat-media");
+      if (existsSync(mediaDir)) {
+        const referenced = new Set<string>();
+        const rows = rawDb
+          .prepare(
+            "SELECT image_payloads_json FROM messages WHERE image_payloads_json LIKE '%externalMediaPath%'"
+          )
+          .all() as Array<{ image_payloads_json?: string | null }>;
+        for (const row of rows) {
+          const text = row.image_payloads_json ?? "";
+          for (const m of text.matchAll(/chat-media\/([a-f0-9]{64}\.[a-z0-9]+)/gi)) {
+            if (m[1]) referenced.add(m[1].toLowerCase());
+          }
+        }
+        await trashEntriesOlderThan(mediaDir, day, nowMs, (name) => !referenced.has(name.toLowerCase()));
+      }
+    } catch {
+      // non-fatal chat-media GC
     }
     applySqliteWalHygiene(rawDb, "PASSIVE");
   }

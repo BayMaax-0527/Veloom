@@ -106,7 +106,9 @@ export class VeloomDatabase {
     this.db = new DatabaseSync(dbPath);
     try {
       this.db.exec("PRAGMA busy_timeout = 5000;");
+      this.db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
       this.db.exec("PRAGMA journal_mode = WAL;");
+      this.db.exec("PRAGMA journal_size_limit = 67108864;");
       this.db.exec("PRAGMA synchronous = NORMAL;");
       this.db.exec("PRAGMA foreign_keys = ON;");
       if (dbPath !== ":memory:") {
@@ -796,7 +798,7 @@ export class VeloomDatabase {
         updateSessionConfig: (id, patch) => this.updateSessionConfig(id, patch),
         cloneBackupSession: (source, title, messages) => this.cloneSessionSnapshot(source, title, messages),
       },
-      params
+      { ...params, dataDir: this.dataDir }
     );
   }
 

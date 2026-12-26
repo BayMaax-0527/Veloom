@@ -1,3 +1,5 @@
+import { registerDiscoveredModelMeta } from "@veloom/shared/ModelRegistry.js";
+
 export type EndpointCompatFlag =
   "noStreamOptions" | "noReasoningEffort" | "noMaxCompletionTokens" | "noTools";
 
@@ -82,7 +84,7 @@ export class InlineThinkSplitter {
 
   push(chunk: string): { thought: string; text: string } {
     if (!chunk) return { thought: "", text: "" };
-    if (this.decided && !this.inThink && !chunk.includes("<think>")) {
+    if (this.decided && !this.inThink && !this.buffer && !chunk.includes("<")) {
       return { thought: "", text: chunk };
     }
     this.buffer += chunk;
@@ -186,6 +188,49 @@ export function recordDiscoveredModelMeta(baseUrl: string, modelId: string, meta
   }
   discoveredModelMetaCache.delete(key);
   discoveredModelMetaCache.set(key, meta);
+  registerDiscoveredModelMeta(modelId, meta);
+}
+
+/**
+ * Creates an AbortSignal that aborts ONLY if response headers fail to arrive within
+ * `headerTimeoutMs`. Callers MUST invoke `clear()` immediately once `fetch()` resolves
+ * so healthy long-running response streams are never killed by the header timer.
+ */
+export function createHeaderTimeoutSignal(
+  upstreamSignal: AbortSignal | undefined,
+  headerTimeoutMs: number
+): { signal: AbortSignal | undefined; clear: () => void } {
+  if (!(headerTimeoutMs > 0)) {
+    return { signal: upstreamSignal, clear: () => {} };
+  }
+  const controller = new AbortController();
+  let cleared = false;
+  const onUpstreamAbort = () => {
+    if (!controller.signal.aborted) {
+      controller.abort(upstreamSignal?.reason);
+    }
+  };
+  if (upstreamSignal) {
+    if (upstreamSignal.aborted) {
+      controller.abort(upstreamSignal.reason);
+      return { signal: controller.signal, clear: () => {} };
+    }
+    upstreamSignal.addEventListener("abort", onUpstreamAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    if (!cleared && !controller.signal.aborted) {
+      controller.abort(new DOMException("Response header timeout", "TimeoutError"));
+    }
+  }, headerTimeoutMs);
+  timer.unref?.();
+  return {
+    signal: controller.signal,
+    clear: () => {
+      if (cleared) return;
+      cleared = true;
+      clearTimeout(timer);
+    },
+  };
 }
 
 export function getDiscoveredModelMeta(baseUrl: string, modelId: string): DiscoveredModelMeta | undefined {

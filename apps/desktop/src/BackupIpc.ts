@@ -1,4 +1,5 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { app, dialog } from "electron";
 import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
@@ -241,7 +242,8 @@ export function registerBackupIpc(rt: MainRuntime): void {
 
       const mainDbBytes = (await stat(rt.dbPath).catch(() => null))?.size ?? 0;
       const mainWalBytes = (await stat(`${rt.dbPath}-wal`).catch(() => null))?.size ?? 0;
-      const loomDbBytes = (await stat(`${rt.dataDir}/loom-lite.sqlite`).catch(() => null))?.size;
+      const loomDbBytes = (await stat(join(rt.dataDir, "loom-core", "loom-lite.sqlite")).catch(() => null))
+        ?.size;
       let quickCheckOk = true;
       try {
         const qc = rt.db.getRawDatabase().prepare("PRAGMA quick_check(1)").get() as

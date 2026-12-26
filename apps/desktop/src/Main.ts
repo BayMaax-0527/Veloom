@@ -9,7 +9,7 @@ import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
 import { quarantineCorruptedDatabase, VeloomDatabase } from "./Database.js";
-import { resetAfterSystemResume } from "./AcpSessionPool.js";
+import { resetAfterSystemResume, startAcpIdlePoolTimer } from "./AcpSessionPool.js";
 import { DesktopLoom } from "./DesktopLoom.js";
 import {
   LocalCliSocketServer,
@@ -177,7 +177,13 @@ async function start() {
     createElectronSecretCodec(),
     (grant, signal) => refreshRemoteMcpGrant(grant, electronFetch, signal)
   );
-  rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  try {
+    rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  } catch (prefErr) {
+    veloomLogger.error("config", "preferences.json 损坏，已隔离并恢复默认配置", { error: prefErr });
+    await rt.configStore.quarantineCorruptPreferences().catch(() => {});
+    rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  }
   setActiveLocale(resolveLocalePreference(rt.cachedPreferences.locale, app.getLocale()));
   powerMonitor.on("shutdown", () => {
     shutdownFromOS = true;
@@ -332,9 +338,11 @@ async function openInteractive(loomStartPromise?: Promise<unknown>) {
     }).catch(() => {});
     void rt.jobRegistry?.sweepStaleSpillFiles().catch(() => {});
   }
+  const stopAcpIdlePool = process.env.VELOOM_SMOKE_TEST === "1" ? () => {} : startAcpIdlePoolTimer(rt);
   stopBackgroundLoops = () => {
     stopStartupProviderScan();
     stopMaintenance();
+    stopAcpIdlePool();
   };
 
   if (process.env.VELOOM_SMOKE_TEST === "1") {

@@ -805,6 +805,13 @@ export class SpeechService {
     return raceAbortableTranscribe(queued, signal);
   }
 
+  async cancelActiveSessions(reason: "user" | "preempted" | "external" = "external"): Promise<void> {
+    const currentId = this.activeSession?.id;
+    if (currentId) {
+      await this.cancelSession(currentId, reason).catch(() => {});
+    }
+  }
+
   dispose(): void {
     this.supervisor.stop();
     this.installer.cancel();

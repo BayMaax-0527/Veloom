@@ -167,16 +167,16 @@ export function attachWindowResilience(
       stopActiveFileWatcher(rt);
       rt.terminalManager?.disposeAll();
       for (const [reqId, pending] of Array.from(rt.pendingPermissions?.entries() ?? [])) {
+        if (pending.sessionId.startsWith("loomi:") || pending.sessionId.startsWith("loomi-scope:")) continue;
         rt.pendingPermissions.delete(reqId);
         pending.resolve(null);
       }
       for (const [reqId, pending] of Array.from(rt.pendingElicitations?.entries() ?? [])) {
+        if (pending.sessionId.startsWith("loomi:") || pending.sessionId.startsWith("loomi-scope:")) continue;
         rt.pendingElicitations.delete(reqId);
         pending.resolve({ action: "cancel" });
       }
-      void (rt.speechService as { cancelAll?: () => Promise<void> } | undefined)
-        ?.cancelAll?.()
-        .catch(() => {});
+      void rt.speechService?.cancelActiveSessions?.("external").catch(() => {});
       rt.browserBridge?.cancelControl?.();
     } else if (isLoomiPopupWindow()) {
       rt.loomiPopupRecording = false;
