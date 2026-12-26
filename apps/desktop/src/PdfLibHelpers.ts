@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { access, lstat, mkdir, open, readFile, realpath, rm, stat } from "node:fs/promises";
+import { access, constants, copyFile, lstat, mkdir, open, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import {
@@ -483,7 +483,7 @@ export const DELETABLE_PDF_ANNOTATION_SUBTYPES: ReadonlySet<string> = new Set([
 export function validateDeletablePdfAnnotation(
   page: PDFPage,
   indexOnPage: number
-): { ok: true; annots: PDFArray; subtype: string } | { ok: false; error: string } {
+): { ok: true; annots: PDFArray; entry: PDFDict; subtype: string } | { ok: false; error: string } {
   const annots = page.node.Annots();
   if (!annots || !Number.isInteger(indexOnPage) || indexOnPage < 0 || indexOnPage >= annots.size()) {
     return { ok: false, error: "Annotation index not found on page." };
@@ -500,7 +500,7 @@ export function validateDeletablePdfAnnotation(
       error: `Refusing to delete protected or non-markup PDF annotation subtype "${subtype || "unknown"}".`,
     };
   }
-  return { ok: true, annots, subtype };
+  return { ok: true, annots, entry, subtype };
 }
 
 export function appendStandardPdfAnnotation(
@@ -814,21 +814,25 @@ export async function writePdfBytesAtomicallyWithTrash(
       } finally {
         await fh.close();
       }
-      await options?.recheck?.();
       const preCommit = await verifyPdfWriteTarget(targetPath, options?.projectRoot, false);
       if (!pathsEqual(preCommit.realTargetPath, verified.realTargetPath)) {
         throw new Error(`Target path changed during PDF write: ${targetPath}`);
       }
       if (preCommit.existingRegularFile) {
-        await moveToSystemTrash(preCommit.realTargetPath);
+        // Trash a recoverable copy before the single atomic replacement. Moving
+        // the live file first would leave its path empty if rename failed.
+        const previous = join(verified.realTargetDir, `.veloom-previous-${randomUUID()}.pdf`);
+        await copyFile(
+          preCommit.realTargetPath,
+          previous,
+          constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE
+        );
+        await moveToSystemTrash(previous);
       }
-      const postTrashInfo = await lstat(preCommit.realTargetPath).catch(() => null);
-      if (postTrashInfo) {
-        throw new Error(`Target path reappeared unexpectedly before atomic rename: ${targetPath}`);
-      }
+      await options?.recheck?.();
       await renameWithWinRetry(tempPath, preCommit.realTargetPath);
     } catch (err) {
-      await rm(tempPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+      await moveToSystemTrash(tempPath).catch(() => {});
       throw err;
     }
   };

@@ -4,7 +4,12 @@ import { fileURLToPath } from "node:url";
 
 export interface DocsSyncViolation {
   file: string;
-  rule: "broken-local-link" | "missing-infra-module" | "undocumented-infra-gate" | "stale-baseline";
+  rule:
+    | "broken-local-link"
+    | "missing-infra-module"
+    | "undocumented-infra-gate"
+    | "stale-baseline"
+    | "version-mismatch";
   detail: string;
 }
 
@@ -56,10 +61,46 @@ function stripFencedCodeBlocks(markdown: string): string {
   return markdown.replace(/```[\s\S]*?```/g, "");
 }
 
-export function checkDocsSync(repoRoot: string): DocsSyncReport {
+export function checkReleaseVersions(repoRoot: string): DocsSyncViolation[] {
   const violations: DocsSyncViolation[] = [];
-  const docRelPaths: string[] = [];
+  const { version } = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { version: string };
+  const currentVersion = (file: string, field: string, actual?: string) => {
+    if (actual !== version)
+      violations.push({
+        file,
+        rule: "version-mismatch",
+        detail: `${field} 应为 ${version}，实际为 ${actual ?? "缺失"}`,
+      });
+  };
+  for (const file of [
+    "README.md",
+    "README_EN.md",
+    "site/index.html",
+    "site/en/index.html",
+    "CHANGELOG.md",
+    "CHANGELOG_EN.md",
+  ]) {
+    const raw = existsSync(join(repoRoot, file)) ? readFileSync(join(repoRoot, file), "utf8") : "";
+    if (file.startsWith("CHANGELOG")) {
+      currentVersion(file, "最近发布版本", /^## \[v([^\]]+)\]/m.exec(raw)?.[1]);
+    } else if (file.startsWith("site/")) {
+      const release = raw.split("\n").find((line) => line.includes("<code>AGPL-3.0-only</code>"));
+      currentVersion(file, "页面版本", release?.match(/<code>([0-9][^<]*)<\/code>/)?.[1]);
+      currentVersion(file, "softwareVersion", /"softwareVersion"\s*:\s*"([^"]+)"/.exec(raw)?.[1]);
+    } else {
+      const release = raw
+        .split("\n")
+        .find((line) => line.includes(file === "README.md" ? "当前版本为" : "at version"));
+      currentVersion(file, "当前版本", release?.match(/`([0-9][^`]*)`/)?.[1]);
+    }
+  }
 
+  return violations;
+}
+
+export function checkDocsSync(repoRoot: string): DocsSyncReport {
+  const violations = checkReleaseVersions(repoRoot);
+  const docRelPaths: string[] = [];
   for (const topDoc of ["AGENTS.md", "README.md", "README_EN.md"]) {
     if (existsSync(join(repoRoot, topDoc))) docRelPaths.push(topDoc);
   }

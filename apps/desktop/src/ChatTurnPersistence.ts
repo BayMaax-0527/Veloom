@@ -109,34 +109,42 @@ export function saveTurnAssistant(
   sessionId: string,
   signal: AbortSignal,
   user: MessageInput,
-  savedUserMessageId: string | null,
   retry: RetryTurn | undefined,
   originalProviderId: ProviderId,
   assistant: MessageInput,
   stopReason: string,
-  acpSessionId?: string
+  acpSessionId?: string,
+  intermediate?: MessageInput[]
 ) {
   if (!retry) return rt.db.addMessage(assistant);
-  if (retry.appendToExistingAnchor) {
-    if (signal.aborted || stopReason === "cancelled") {
-      throw new Error("已停止生成，可在当前分支直接重试");
-    }
-    if (!assistant.content.trim() && !assistant.toolCalls?.some((tool) => tool.status === "completed")) {
-      throw new Error("此次分支重答没有有效回复");
-    }
-    if (savedUserMessageId) {
-      rt.db.markMessageBlocks(savedUserMessageId, []);
-    }
-    const saved = rt.db.addMessage(assistant);
-    if (acpSessionId) rt.db.updateSessionAcpId(sessionId, acpSessionId);
-    return saved;
+  if (signal.aborted || stopReason === "cancelled") {
+    throw new Error(
+      retry.appendToExistingAnchor ? "已停止生成，可在当前分支直接重试" : "已停止重新生成，原对话仍可继续使用"
+    );
   }
-  if (signal.aborted || stopReason === "cancelled") throw new Error("已停止重新生成，原对话仍可继续使用");
   if (!assistant.content.trim() && !assistant.toolCalls?.some((tool) => tool.status === "completed")) {
-    throw new Error("此次重新生成没有有效回复");
+    throw new Error(retry.appendToExistingAnchor ? "此次分支重答没有有效回复" : "此次重新生成没有有效回复");
   }
   const saved = rt.db.replaceTurnFrom({
     expectedIds: retry.messages.map((message) => message.id),
+    appendToExistingAnchor: retry.appendToExistingAnchor,
+    intermediate,
+    onIntermediateSaved: (messages) => {
+      const reference = rt.db.getSession(sessionId)?.loomReferenceEnabled;
+      for (const [index, message] of messages.entries()) {
+        if (message.role !== "user") continue;
+        const previous = messages[index - 1];
+        if (reference) rt.loomCore?.conversationSaved?.(sessionId, message.id);
+        sendEvent(rt, {
+          type: "turn_steer_committed",
+          sessionId,
+          ...(previous?.role === "assistant" ? { assistantMessage: previous } : {}),
+          userMessage: message,
+          providerId: message.providerId ?? originalProviderId,
+          startedAt: Date.now(),
+        });
+      }
+    },
     fromIndex: retry.fromIndex,
     expectedProviderId: originalProviderId,
     nextSessionConfig: retry.targetOverride

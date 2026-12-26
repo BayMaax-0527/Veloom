@@ -41,6 +41,7 @@ jobs:
       - run: npm run bench:scale
       - run: npm run test:ui
       - run: npm run test:e2e
+      - run: npm run test:surface
       - run: npm run visual:baseline
       - run: npm run test:loom-eval
       - run: npm run test:audit

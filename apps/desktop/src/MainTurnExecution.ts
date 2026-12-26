@@ -495,6 +495,7 @@ async function executeReservedChatTurn(
   } else if (retry.appendToExistingAnchor) {
     savedUserMessageId = retry.messages[retry.fromIndex]?.id ?? null;
   }
+  const retryMessages: MessageInput[] | undefined = retry ? [] : undefined;
   let handoffNoticePending = handoff.notice;
   function saveAssistant(assistant: MessageInput, stopReason: string, acpSessionId?: string) {
     if (handoffNoticePending) assistant.blocks = [handoffNoticePending, ...(assistant.blocks ?? [])];
@@ -503,12 +504,12 @@ async function executeReservedChatTurn(
       sessionId,
       signal,
       user,
-      savedUserMessageId,
       retry,
       originalProviderId,
       assistant,
       stopReason,
-      acpSessionId
+      acpSessionId,
+      retryMessages
     );
   }
   const turnStartedAt = Date.now();
@@ -705,7 +706,7 @@ async function executeReservedChatTurn(
         modelId: sess.modelId || profile.defaultModel || profile.models[0],
         loomReferenceEnabled: !brief && Boolean(sess.loomReferenceEnabled),
         brief,
-        isRetry: Boolean(retry),
+        retryMessages,
         signal,
         blockAccumulator,
         handoffNotice: handoffNoticePending,

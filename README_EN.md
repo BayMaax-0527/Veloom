@@ -275,7 +275,7 @@ npm run check:bundle       # Main process & UI bundle size budget gate
 
 ## Project Status
 
-Veloom is now publicly open-sourced under **`AGPL-3.0-only`** at version **`0.1.0-alpha.1`**.
+Veloom is now publicly open-sourced under **`AGPL-3.0-only`** at version **`0.2.0-alpha.2`**.
 
 The core Sense → Synthesize → Prepare → Deliver loop, Loomi ↔ Chat capability parity, **Veloom Surface (LoomSurface) inline interactive panels & offline sandboxed apps**, **Phase-1 Desktop Experience Upgrades (FTS5 timeline search, selection quote follow-up, zero-LLM offline Markdown/Word/PDF export, prompt templates)**, standalone Computer Use with live PiP monitoring, full security hardening, and automated quality gates are complete. Pre-release milestones ahead of packaged builds include:
 - Upgrading the Computer Use PiP frame source to a native **15 fps live window video stream** (ScreenCaptureKit / WGC, requesting Screen Recording permission strictly during Computer Use plugin setup)

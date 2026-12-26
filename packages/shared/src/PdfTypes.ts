@@ -33,6 +33,7 @@ export interface PdfInspectResult {
 
 export type PdfWorkbenchEditAction =
   | "annotate"
+  | "update_annotation"
   | "delete_annotation"
   | "fill_form"
   | "reorder_rotate_delete"
@@ -54,6 +55,7 @@ export interface PdfWorkbenchEditInput {
     note?: string;
     author?: string;
   };
+  updateAnnotation?: { page: number; indexOnPage: number; note: string };
   deleteAnnotation?: {
     page: number;
     indexOnPage: number;

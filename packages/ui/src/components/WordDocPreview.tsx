@@ -110,9 +110,8 @@ export function WordDocPreview({
   const [savedNotice, setSavedNotice] = useState(false);
   const savedTimerRef = useRef<number | null>(null);
   const revisionRef = useRef<string | null>(revision ?? null);
-  useEffect(() => {
-    if (revision) revisionRef.current = revision;
-  }, [revision]);
+  // Only a freshly loaded draft may adopt a new base revision. A conflict or
+  // partially applied batch must not authorize replaying this draft on top.
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
   const onEditModeChangeRef = useRef(onEditModeChange);
@@ -154,12 +153,14 @@ export function WordDocPreview({
 
   useEffect(() => {
     if (!editMode) {
+      revisionRef.current = revision ?? null;
       setDraftHistory(buildInitialWordDraft(blocks));
     }
-  }, [blocks, editMode]);
+  }, [blocks, editMode, revision]);
 
   useEffect(() => {
-    if (!initialEditMode || !canEditDocx) return;
+    if (!initialEditMode || !canEditDocx || editMode) return;
+    revisionRef.current = revision ?? null;
     setDraftHistory(buildInitialWordDraft(blocks));
     setSaveError("");
     setSavedNotice(false);
@@ -168,7 +169,7 @@ export function WordDocPreview({
     notifyAnchor(null);
     setEditMode(true);
     consumeInitialEdit();
-  }, [initialEditMode, canEditDocx, blocks]);
+  }, [initialEditMode, canEditDocx, blocks, revision, editMode]);
 
   const compiledOps = useMemo(() => compileWordDraftOps(draftHistory.current), [draftHistory.current]);
   const unsavedCount = compiledOps.length;
@@ -195,11 +196,12 @@ export function WordDocPreview({
     setWordPhrase("");
     setWordSelectionCtx(null);
     notifyAnchor(null);
+    revisionRef.current = revision ?? null;
     setDraftHistory(buildInitialWordDraft(blocks));
     setSaveError("");
     setSavedNotice(false);
     setEditMode(true);
-  }, [blocks, canEditDocx]);
+  }, [blocks, canEditDocx, revision]);
 
   const exitEditMode = useCallback(() => {
     setEditMode(false);
@@ -361,7 +363,6 @@ export function WordDocPreview({
         ops,
         ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
       });
-      if (res?.revision) revisionRef.current = res.revision;
       const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
       const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
       const detail = warnings.join("; ") || res?.error?.trim() || "";

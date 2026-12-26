@@ -68,8 +68,7 @@ export function installSurfaceSandbox() {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Content-Security-Policy":
-          SRC_DOC_PREVIEW_CSP +
-          " sandbox allow-scripts allow-forms; frame-src 'none'; worker-src 'none'; object-src 'none';",
+          SRC_DOC_PREVIEW_CSP + " sandbox allow-scripts allow-forms; frame-src 'none'; worker-src 'none';",
         "Cache-Control": "no-store",
         "Referrer-Policy": "no-referrer",
         "X-DNS-Prefetch-Control": "off",

@@ -707,6 +707,27 @@ test("Marketplace Recommended Rank 2, default-off isolation, remote GitHub pull 
   assert.equal(catOut.isError, false);
   assert.ok(catOut.outputText.includes("增减瀑布图"));
 
+  for (const type of CHART_TYPES) {
+    const catalog = await bridge.callTool(catalogTool.name, { type });
+    assert.equal(catalog.isError, false, type);
+    const { exampleCall } = JSON.parse(catalog.outputText);
+    const result = await bridge.callTool(renderTool.name, exampleCall);
+    assert.equal(result.isError, false, result.outputText);
+    const json = result.outputText.split("```veloom-chart\n")[1]?.split("\n```")[0];
+    assert.ok(json, type);
+    const chart = prepareVeloomChartBlock(JSON.parse(json));
+    assert.equal(chart.definition.type, type);
+    const scene = renderVeloomChartScene(chart, { scheme: "light", width: 640 });
+    assert.ok(scene.svgBody.length > 80, type);
+    assert.doesNotMatch(scene.fullSvg, /NaN|Infinity|undefined/, type);
+  }
+  const invalid = await bridge.callTool(renderTool.name, {
+    title: "错误示例",
+    definition: { type: "pie", xField: "source", yFields: [{ field: "n" }] },
+    rows: [{ source: "A", n: -1 }],
+  });
+  assert.ok(invalid.isError);
+
   const renderOut = await bridge.callTool(renderTool.name, {
     title: "季度营收增长",
     sourceFile: "sales.xlsx",

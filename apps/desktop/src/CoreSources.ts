@@ -24,13 +24,24 @@ import { maxOfficeBytes, officeStamp, officeTypes, officeWarning, readOfficeText
 export { captureBinding, readCaptures } from "./CoreCaptures.js";
 
 const blocked =
-  /^(?:\.|node_modules$|looms?$|loom2$|loom-core$|VeloomLoom$|veloom-data$|backups?$|auto-backups$|dist$|build$|release$|coverage$|target$|vendor$|secrets?(?:\.|$)|credentials?(?:\.|$)|veloom-backup-|脉络备份)/i;
+  /^(?:\.|node_modules$|looms?$|loom2$|loom-core$|VeloomLoom$|veloom-data$|backups?$|auto-backups$|secrets?(?:\.|$)|credentials?(?:\.|$)|veloom-backup-|脉络备份)/i;
 const supported = /\.(?:md|mdx|txt|csv|tsv|rst|json|vmap)$/i;
 const unsupportedDocument = /\.(?:docx?|xlsx?|pptx?|pdf|eml)$/i;
 const maxCandidates = 5000;
 const maxFileBytes = 256000;
 const normalize = (s: string) => s.normalize("NFKC");
-const disallowed = (s: string) => blocked.test(normalize(s)) || isLoomExport(s);
+const protectedName = (s: string) => blocked.test(normalize(s)) || isLoomExport(s);
+const disallowed = (s: string) =>
+  protectedName(s) || /^(?:dist|build|release|coverage|target|vendor)$/i.test(normalize(s));
+
+// Build output is skipped while walking *inside* a selected project. An ordinary
+// ancestor named e.g. Vendor does not make the project a protected location.
+export function allowedProjectRoot(root: string) {
+  const parts = resolve(root).split(sep);
+  return !parts.some(
+    (name, i) => protectedName(name) && !(name === "veloom-data" && parts[i + 1] === "personal-workspace")
+  );
+}
 const legacyNames = new Set(["summary.md", "index.md", "loom.sqlite"]);
 function oldFolder(names: string[]) {
   const lower = names.map((name) => normalize(name).toLowerCase());
@@ -85,13 +96,7 @@ export async function projectBinding(
     "不能把旧版脉络专用目录作为来源"
   );
   const stat = await lstat(root);
-  const parts = root.split(sep);
-  check(
-    !parts.some(
-      (name, i) => disallowed(name) && !(name === "veloom-data" && parts[i + 1] === "personal-workspace")
-    ),
-    "不能把脉络数据或备份作为来源"
-  );
+  check(allowedProjectRoot(root), "不能把脉络数据或备份作为来源");
   const nestedExclusion =
     excludedRoot &&
     excludedLocation(

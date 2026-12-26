@@ -39,8 +39,17 @@ try {
     state: { ok: false },
     elements: { todo: { type: "LoomiTodo", props: { bind: "/ok", title: "跟进试算结果" } } },
   });
-  const html = `<div style="height: 760px">本机示例</div><script>
+  const html = `<div style="height: 760px">本机示例</div>
+ <form action="https://surface.invalid/form"><input name="amount" value="250"></form><script>
  document.addEventListener("securitypolicyviolation",e=>parent.postMessage({type:"blocked",kind:e.effectiveDirective},"*"));
+ const form=document.querySelector("form");
+ form.addEventListener("submit",e=>{e.preventDefault();parent.postMessage({type:"localForm",value:new FormData(form).get("amount")},"*")});
+ form.requestSubmit();
+ window.addEventListener("message",e=>{if(e.data?.type==="tryExternalForm")form.submit()});
+ window.addEventListener("message",e=>{if(e.data?.type==="testScroll"){
+   window.scrollTo(0,document.documentElement.scrollHeight);
+   parent.postMessage({type:"scrollResult",top:window.scrollY,bottom:form.getBoundingClientRect().bottom,viewport:innerHeight},"*");
+ }});
  fetch("https://surface.invalid/test").catch(()=>{});
  const img=new Image();img.src="https://surface.invalid/offline.png";
  window.probeId = Math.random().toString();

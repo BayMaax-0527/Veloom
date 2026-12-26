@@ -20,7 +20,8 @@ import {
   MAX_DEEP_RELATIVE_CROSS_PKG_IMPORTS,
   MAX_RAW_WINDOW_VELOOM_FILES,
 } from "./CheckArchRules.js";
-import { checkDocsSync } from "./CheckDocsSync.js";
+import { isolatedRoot } from "./fixtures/CoreSamples.js";
+import { checkDocsSync, checkReleaseVersions } from "./CheckDocsSync.js";
 import { findPermanentDeleteViolations } from "./CheckIronRules.js";
 import { checkSupplyChain, isLicenseAcceptable } from "./CheckSupplyChain.js";
 import { auditJsxInlineStyles, checkVisualRules } from "./CheckVisualRules.js";
@@ -270,4 +271,32 @@ test("Built desktop/UI bundles pass CheckBundleBudget and include deep E2E probe
   const visualSrc = readFileSync(join(repoRoot, "scripts/CaptureVisualBaseline.ts"), "utf8");
   assert.ok(visualSrc.includes("--use-mock-keychain"));
   assert.ok(visualSrc.includes("geometryChecks"));
+});
+
+test("release checks catch drift in all four public pages, both structured fields and both latest releases", (t) => {
+  const root = isolatedRoot(t);
+  const { version } = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ version }));
+  const pages = [
+    "README.md",
+    "README_EN.md",
+    "CHANGELOG.md",
+    "CHANGELOG_EN.md",
+    "site/index.html",
+    "site/en/index.html",
+  ];
+  for (const file of pages) {
+    const target = join(root, file);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, readFileSync(join(repoRoot, file), "utf8"));
+  }
+  assert.deepEqual(checkReleaseVersions(root), []);
+  for (const file of pages) {
+    const target = join(root, file);
+    writeFileSync(target, readFileSync(target, "utf8").replaceAll(version, "0.0.0-outdated"));
+  }
+  const stale = checkReleaseVersions(root);
+  assert.equal(stale.length, 8);
+  for (const file of pages)
+    assert.equal(stale.filter((item) => item.file === file).length, file.startsWith("site/") ? 2 : 1);
 });

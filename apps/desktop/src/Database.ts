@@ -789,6 +789,9 @@ export class VeloomDatabase {
     };
     user: MessageInput;
     assistant: MessageInput;
+    appendToExistingAnchor?: boolean;
+    intermediate?: MessageInput[];
+    onIntermediateSaved?: (messages: MessageRecord[]) => void;
     acpSessionId?: string;
     onBackupSessionCreated?: (backup: SessionRecord) => void;
   }): MessageRecord {

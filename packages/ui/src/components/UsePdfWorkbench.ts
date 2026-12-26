@@ -198,54 +198,21 @@ export function usePdfWorkbench({
 
   const updateAnnotation = useCallback(
     async (item: PdfAnnotationItem, nextNote: string): Promise<boolean> => {
-      if (!canEdit || !filePath || !projectRoot) return false;
-      const trimmed = nextNote.trim();
-      setSaving(true);
-      try {
-        const delRes = await getVeloomClient().files.editPdf({
-          action: "delete_annotation",
-          filePath,
-          projectRoot,
-          deleteAnnotation: { page: item.page, indexOnPage: item.indexOnPage },
-          ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
-        });
-        if (!delRes.ok) {
-          toast.error(t("sf.pdf.editFailed", { error: delRes.error || "Unknown error" }));
-          return false;
-        }
-        if (delRes.revision) revisionRef.current = delRes.revision;
-        const addRes = await getVeloomClient().files.editPdf({
-          action: "annotate",
-          filePath,
-          projectRoot,
-          annotation: {
-            page: item.page,
-            kind: item.kind === "note" ? "note" : "highlight",
-            rect: item.rect,
-            note: trimmed,
-            author: item.author || undefined,
-          },
-          ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
-        });
-        if (!addRes.ok) {
-          toast.error(t("sf.pdf.editFailed", { error: addRes.error || "Unknown error" }));
-          return false;
-        }
-        if (addRes.revision) revisionRef.current = addRes.revision;
-        toast.success(t("sf.pdf.updatedAnnot"));
-        setDocRevision((prev) => prev + 1);
-        await onReloadFromDisk?.();
-        await refreshInspect();
-        setSelectedAnnotationId(null);
-        return true;
-      } catch (err) {
-        toast.error(t("sf.pdf.editFailed", { error: err instanceof Error ? err.message : String(err) }));
+      if (!annotations.includes(item)) {
+        toast.error(t("sf.pdf.editFailed", { error: t("sf.pdf.annotationChanged") }));
         return false;
-      } finally {
-        setSaving(false);
       }
+      const saved = await runEdit(
+        {
+          action: "update_annotation",
+          updateAnnotation: { page: item.page, indexOnPage: item.indexOnPage, note: nextNote.trim() },
+        },
+        () => t("sf.pdf.updatedAnnot")
+      );
+      if (saved) setSelectedAnnotationId(null);
+      return saved;
     },
-    [canEdit, filePath, projectRoot, onReloadFromDisk, refreshInspect, toast, t]
+    [annotations, runEdit, t, toast]
   );
 
   const deleteAnnotation = useCallback(

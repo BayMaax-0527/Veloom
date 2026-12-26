@@ -633,6 +633,7 @@ export const ZH_SPACE = {
   "sf.pdf.annotationsEmpty": "暂无批注。在正文划词或框选区域后即可添加高亮与批注。",
   "sf.pdf.editAnnotBtn": "编辑",
   "sf.pdf.saveAnnotBtn": "保存批注",
+  "sf.pdf.annotationChanged": "批注已变化，请重新选择后再编辑。",
   "sf.pdf.updatedAnnot": "已更新批注内容",
   "sf.pdf.copyTextBtn": "复制",
   "sf.pdf.copyTextTitle": "复制选中的 PDF 正文文本",

@@ -16,17 +16,25 @@ export function registerOfficeEditIpc(
         const safeRoot = await assertInside(input.projectRoot, input.projectRoot);
         const safeSource = await assertInside(input.filePath, safeRoot);
         const currentRev = await computeFileRevisionSha256(safeSource);
-        if (input.expectedRevision && currentRev && input.expectedRevision !== currentRev) {
+        if (input.expectedRevision && input.expectedRevision !== currentRev) {
           return {
             ok: false,
             conflict: true,
-            revision: currentRev,
+            revision: currentRev ?? undefined,
             error: "文件已被外部修改，请先刷新后再应用改动（当前草稿已保留）",
           };
         }
         await capturePreEditSnapshot(rt.dataDir, safeSource).catch(() => {});
         const recheck = async () => {
           await assertInside(safeSource, safeRoot);
+          // The initial check precedes the per-file write lock. Recheck under
+          // that lock and immediately before replacing the file.
+          if (
+            input.expectedRevision &&
+            (await computeFileRevisionSha256(safeSource)) !== input.expectedRevision
+          ) {
+            throw new Error("文件已被外部修改，请先刷新后再应用改动（当前草稿已保留）");
+          }
         };
 
         if (input.kind === "xlsx") {

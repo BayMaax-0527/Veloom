@@ -1,8 +1,8 @@
 import { lstat, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative } from "node:path";
-import { degrees, PDFDocument } from "pdf-lib";
+import { degrees, PDFDocument, PDFHexString, PDFName } from "pdf-lib";
 import type { PdfInspectResult, PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "@veloom/shared";
-import { computeBufferSha256 } from "./FileSnapshotStore.js";
+import { computeBufferSha256, computeFileRevisionSha256 } from "./FileSnapshotStore.js";
 import { parsePdfPageSelection } from "./PdfDocumentToolDefs.js";
 import {
   appendStandardPdfAnnotation,
@@ -105,6 +105,7 @@ function getActionCopyDefaults(action: PdfWorkbenchEditInput["action"]): {
   switch (action) {
     case "annotate":
       return { suffix: "annotated", forceCopy: false };
+    case "update_annotation":
     case "delete_annotation":
       return { suffix: "edited", forceCopy: false };
     case "fill_form":
@@ -199,22 +200,33 @@ export async function editPdfFromUi(
           };
         }
 
-        if (input.action === "delete_annotation") {
-          const del = input.deleteAnnotation;
-          if (!del) return { ok: false, error: "Missing deleteAnnotation payload." };
+        if (input.action === "delete_annotation" || input.action === "update_annotation") {
+          const update = input.action === "update_annotation" ? input.updateAnnotation : undefined;
+          const target = input.action === "update_annotation" ? update : input.deleteAnnotation;
+          if (!target) return { ok: false, error: "Missing annotation target." };
+          if (update && (typeof update.note !== "string" || update.note.length > 20_000)) {
+            return { ok: false, error: "Invalid annotation contents." };
+          }
           const doc = await loadEditablePdfDocument(srcBytes, basename(ctx.safeSourcePath));
           const pages = doc.getPages();
-          if (del.page < 1 || del.page > pages.length) {
-            return { ok: false, error: `Page ${del.page} is out of range.` };
+          const page = pages[target.page - 1];
+          if (!page) return { ok: false, error: `Page ${target.page} is out of range.` };
+          const targetAnnot = validateDeletablePdfAnnotation(page, target.indexOnPage);
+          if (!targetAnnot.ok) return { ok: false, error: targetAnnot.error };
+          if (update) {
+            targetAnnot.entry.set(PDFName.of("Contents"), PDFHexString.fromText(update.note));
+          } else {
+            targetAnnot.annots.remove(target.indexOnPage);
           }
-          const page = pages[del.page - 1]!;
-          const targetAnnot = validateDeletablePdfAnnotation(page, del.indexOnPage);
-          if (!targetAnnot.ok) {
-            return { ok: false, error: targetAnnot.error };
-          }
-          targetAnnot.annots.remove(del.indexOnPage);
           const outBytes = await doc.save();
-          await writePdfBytesAtomicallyWithTrash(targetPath, outBytes, writeOptions);
+          await writePdfBytesAtomicallyWithTrash(targetPath, outBytes, {
+            ...writeOptions,
+            recheck: async () => {
+              if ((await computeFileRevisionSha256(ctx.safeSourcePath)) !== currentRevision) {
+                throw new Error("PDF 文件已被外部修改，请先刷新后再保存（已保留您的当前操作）");
+              }
+            },
+          });
           ctx.onSaved?.(targetPath);
           return {
             ok: true,

@@ -11,6 +11,7 @@ import {
   type TimelineBlock,
   type TurnInboxItem,
 } from "@veloom/shared/Types.js";
+import type { MessageInput } from "./Database.js";
 import { restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
@@ -28,7 +29,7 @@ export interface DirectSteerPersistenceContext {
   modelId: string | undefined;
   loomReferenceEnabled: boolean;
   brief: boolean;
-  isRetry: boolean;
+  retryMessages?: MessageInput[];
   signal: AbortSignal;
   blockAccumulator: MutableTimelineAccumulator;
   handoffNotice?: TimelineBlock;
@@ -66,7 +67,7 @@ export function createDirectSteerHandlers(ctx: DirectSteerPersistenceContext): {
     if (userSteers.length === 0) return;
     for (const item of userSteers) persistedSteerIds.add(item.id);
 
-    if (ctx.brief || ctx.isRetry) {
+    if (ctx.brief) {
       sendEvent(ctx.rt, {
         type: "turn_stage",
         sessionId: ctx.sessionId,
@@ -88,10 +89,10 @@ export function createDirectSteerHandlers(ctx: DirectSteerPersistenceContext): {
     const sanitizedPreBlocks = sanitizeBlocksForPersistence(rawPreBlocks);
     const attachedNotice = !handoffNoticeConsumed && ctx.handoffNotice ? ctx.handoffNotice : undefined;
     const preBlocks = attachedNotice ? [attachedNotice, ...sanitizedPreBlocks] : sanitizedPreBlocks;
-    let savedPreAssistant: ReturnType<MainRuntime["db"]["addMessage"]> | undefined;
+    let preAssistant: MessageInput | undefined;
     if (preBlocks.length > 0) {
       const summary = extractLegacySummaryFromBlocks(preBlocks);
-      savedPreAssistant = ctx.rt.db.addMessage({
+      preAssistant = {
         sessionId: ctx.sessionId,
         role: "assistant",
         content: summary.content || "",
@@ -99,7 +100,7 @@ export function createDirectSteerHandlers(ctx: DirectSteerPersistenceContext): {
         toolCalls: summary.toolCalls,
         blocks: preBlocks,
         providerId: ctx.providerId,
-      });
+      };
       if (attachedNotice) {
         handoffNoticeConsumed = true;
         ctx.consumeHandoffNotice();
@@ -112,27 +113,36 @@ export function createDirectSteerHandlers(ctx: DirectSteerPersistenceContext): {
       .filter(Boolean)
       .join("\n\n");
     const combinedAttachments = userSteers.flatMap((item) => item.attachments ?? []);
-    const savedSteerUser = ctx.rt.db.addMessage({
+    const steerUser: MessageInput = {
       sessionId: ctx.sessionId,
       role: "user",
       content: combinedText,
       attachments: combinedAttachments.length > 0 ? combinedAttachments : undefined,
       blocks: buildUserSteerMarkerBlocks(),
       providerId: ctx.providerId,
-    });
-    ctx.onUserMessageSaved(savedSteerUser.id);
-    if (ctx.loomReferenceEnabled) {
-      ctx.rt.loomCore?.conversationSaved?.(ctx.sessionId, savedSteerUser.id);
-    }
+    };
+    // A retry still owns a reversible snapshot of the original turn. Buffer
+    // its intermediate messages until the replacement commits successfully.
+    if (ctx.retryMessages) {
+      if (preAssistant) ctx.retryMessages.push(preAssistant);
+      ctx.retryMessages.push(steerUser);
+    } else {
+      const savedPreAssistant = preAssistant && ctx.rt.db.addMessage(preAssistant);
+      const savedSteerUser = ctx.rt.db.addMessage(steerUser);
+      ctx.onUserMessageSaved(savedSteerUser.id);
+      if (ctx.loomReferenceEnabled) {
+        ctx.rt.loomCore?.conversationSaved?.(ctx.sessionId, savedSteerUser.id);
+      }
 
-    sendEvent(ctx.rt, {
-      type: "turn_steer_committed",
-      sessionId: ctx.sessionId,
-      ...(savedPreAssistant ? { assistantMessage: savedPreAssistant } : {}),
-      userMessage: savedSteerUser,
-      providerId: ctx.providerId,
-      startedAt: Date.now(),
-    });
+      sendEvent(ctx.rt, {
+        type: "turn_steer_committed",
+        sessionId: ctx.sessionId,
+        ...(savedPreAssistant ? { assistantMessage: savedPreAssistant } : {}),
+        userMessage: savedSteerUser,
+        providerId: ctx.providerId,
+        startedAt: Date.now(),
+      });
+    }
     sendEvent(ctx.rt, {
       type: "turn_stage",
       sessionId: ctx.sessionId,

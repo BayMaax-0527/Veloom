@@ -43,11 +43,30 @@ app.once("browser-window-created", (_, win) => {
   win.webContents.setBackgroundThrottling(false);
   const wc = win.webContents;
   const errors = [];
+  let formFailure;
+  wc.on("did-fail-load", (_event, _code, reason, url) => {
+    if (url.startsWith("https://surface.invalid/form")) formFailure = reason;
+  });
   wc.on("console-message", (e) => {
     if (e.level === "error" && !e.message.includes("https://surface.invalid/"))
       errors.push(e.message.slice(0, 320));
   });
   const read = (code) => wc.executeJavaScript(code, true);
+  const verifyStage = async () => {
+    const frame = 'document.querySelector("iframe[title=应用预览]")';
+    await until(frame + "?.clientHeight>=320");
+    await read(frame + ".scrollIntoView({block:'center'})");
+    const bounds = await read(`(() => {
+      const frame = ${frame}, box = frame.getBoundingClientRect();
+      return { width: box.width, height: box.height, parent: frame.parentElement.clientWidth,
+        viewport: innerHeight, visible: document.elementFromPoint(box.x + box.width/2, box.y + box.height/2) === frame,
+        sandbox: frame.getAttribute("sandbox") };
+    })()`);
+    console.log("preview", bounds);
+    assert.ok(bounds.visible && bounds.width > 0 && Math.abs(bounds.parent - bounds.width) < 2);
+    assert.ok(Math.abs(bounds.height - Math.max(320, Math.min(540, bounds.viewport * 0.48))) < 2);
+    assert.equal(bounds.sandbox, "allow-scripts allow-forms");
+  };
   const shot = async (name) => {
     await wait(280);
     writeFileSync(join(out, name + ".png"), (await wc.capturePage()).toPNG());
@@ -133,17 +152,24 @@ app.once("browser-window-created", (_, win) => {
           'Array.from(document.querySelectorAll("textarea")).some(t=>t.value.includes("250")&&t.value.includes("15"))'
         );
         await read(
-          'window.themeEvents=[];window.blocked=[];window.addEventListener("message",e=>{if(e.data?.type==="blocked")window.blocked.push(e.data.kind);if(e.data?.type==="testTheme") window.themeEvents.push(e.data)})'
+          'window.themeEvents=[];window.blocked=[];window.addEventListener("message",e=>{if(e.data?.type==="localForm")window.formValue=e.data.value;if(e.data?.type==="scrollResult")window.scrollResult=e.data;if(e.data?.type==="blocked")window.blocked.push(e.data.kind);if(e.data?.type==="testTheme") window.themeEvents.push(e.data)})'
         );
         await button("运行");
-        await until(
-          'document.querySelector("iframe[title=应用预览]")?.height==="640"&&window.themeEvents.length>0'
-        );
+        await until('window.themeEvents.length>0 && window.formValue==="250"');
         await until('document.body.innerText.includes("继续测算")');
-        assert.equal(
-          await read('document.querySelector("iframe[title=应用预览]").getAttribute("sandbox")'),
-          "allow-scripts"
+        await verifyStage();
+        const scale = 'button[title="切换自动微缩适配与 100% 原始尺寸"]';
+        await click(scale);
+        await until(`document.querySelector('${scale}').getAttribute("aria-pressed")==="false"`);
+        await read(
+          'document.querySelector("iframe[title=应用预览]").contentWindow.postMessage({type:"testScroll"},"*")'
         );
+        await until("window.scrollResult?.top>0");
+        const scroll = await read("window.scrollResult");
+        console.log("original size scroll", scroll);
+        assert.ok(scroll.bottom > 0 && scroll.bottom <= scroll.viewport + 1);
+        await shot("OriginalSize");
+        await click(scale);
         assert.equal(
           await read(
             'Array.from(document.querySelectorAll("textarea")).some(t=>t.value.includes("继续测算"))'
@@ -163,6 +189,13 @@ app.once("browser-window-created", (_, win) => {
         await until(
           'Array.from(document.querySelectorAll("textarea")).some(t=>t.value.includes("继续测算"))'
         );
+        await read(
+          'document.querySelector("iframe[title=应用预览]").contentWindow.postMessage({type:"tryExternalForm"},"*")'
+        );
+        await until('window.blocked.includes("form-action")');
+        for (let i = 0; i < 20 && !formFailure; i++) await wait(50);
+        assert.equal(formFailure, "ERR_BLOCKED_BY_CSP");
+        console.log("offline form", formFailure, await read("window.blocked"));
         await button("停止");
         await until('!document.querySelector("iframe[title=应用预览]")');
       } else {
@@ -198,6 +231,7 @@ app.once("browser-window-created", (_, win) => {
         const originalDraft = await read('document.querySelector("#agent-input").value');
         await button("运行");
         await until('document.body.innerText.includes("核对样品需要几步？")');
+        await verifyStage();
         await shot("LoomiAppRequest");
         assert.equal(await read('document.querySelector("#agent-input").value'), originalDraft);
         await button("填入草稿");

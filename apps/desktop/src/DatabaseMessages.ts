@@ -285,6 +285,9 @@ export function replaceTurnFromRows(
     };
     user: MessageInput;
     assistant: MessageInput;
+    appendToExistingAnchor?: boolean;
+    intermediate?: MessageInput[];
+    onIntermediateSaved?: (messages: MessageRecord[]) => void;
     acpSessionId?: string;
     onBackupSessionCreated?: (backup: SessionRecord) => void;
     dataDir?: string | null;
@@ -301,7 +304,7 @@ export function replaceTurnFromRows(
     onBackupSessionCreated,
     dataDir,
   } = params;
-  const { saved, createdBackup } = runTransaction(db, () => {
+  const { saved, createdBackup, intermediate } = runTransaction(db, () => {
     const current = listMessagesRows(db, user.sessionId);
     const sourceSession = helpers.getSession(user.sessionId);
     const requiredProviderId = expectedProviderId ?? user.providerId;
@@ -309,45 +312,55 @@ export function replaceTurnFromRows(
       current.length !== expectedIds.length ||
       current.some((message, index) => message.id !== expectedIds[index]) ||
       current[fromIndex]?.role !== "user" ||
-      sourceSession?.providerId !== requiredProviderId
+      sourceSession?.archived ||
+      sourceSession?.providerId !== requiredProviderId ||
+      (params.appendToExistingAnchor && fromIndex !== current.length - 1)
     ) {
       throw new Error("对话已更新，请重新选择要重试的消息");
     }
     let createdBackup: SessionRecord | null = null;
-    const hasSubsequentUserTurns = current.slice(fromIndex + 1).some((m) => m.role === "user");
-    if (hasSubsequentUserTurns && sourceSession && helpers.cloneBackupSession) {
-      const cleanBase =
-        stripSuffixLabel(stripSuffixLabel(sourceSession.title, "（重发前备份）"), "（分支）") || "对话";
-      const backupTitle = `${cleanBase.slice(0, 22)}（重发前备份）`;
-      createdBackup = helpers.cloneBackupSession(sourceSession, backupTitle, current);
+    if (params.appendToExistingAnchor) {
+      markMessageBlocksRow(db, current[fromIndex].id, []);
+    } else {
+      const hasSubsequentUserTurns = current.slice(fromIndex + 1).some((m) => m.role === "user");
+      if (hasSubsequentUserTurns && sourceSession && helpers.cloneBackupSession) {
+        const cleanBase =
+          stripSuffixLabel(stripSuffixLabel(sourceSession.title, "（重发前备份）"), "（分支）") || "对话";
+        const backupTitle = `${cleanBase.slice(0, 22)}（重发前备份）`;
+        createdBackup = helpers.cloneBackupSession(sourceSession, backupTitle, current);
+      }
+      const replacedUserId = current[fromIndex]?.id;
+      const discarded = current.slice(fromIndex).map((message) => message.id);
+      const remove = db.prepare("DELETE FROM messages WHERE id = ?");
+      for (const id of discarded) remove.run(id);
+      deleteMessageFtsByIds(db, fts, discarded);
+      if (nextSessionConfig && helpers.updateSessionConfig) {
+        helpers.updateSessionConfig(user.sessionId, {
+          providerId: nextSessionConfig.providerId,
+          modelId: nextSessionConfig.modelId,
+          thoughtLevel: nextSessionConfig.thoughtLevel ?? null,
+          modeId: nextSessionConfig.modeId ?? null,
+          resetAcp: true,
+        });
+      }
+      const insertedUser = addMessageRow(db, fts, user, dataDir);
+      if (replacedUserId) {
+        db.prepare(
+          "UPDATE sessions SET branch_origin_message_id = ? WHERE id = ? AND branch_origin_message_id = ?"
+        ).run(insertedUser.id, user.sessionId, replacedUserId);
+        db.prepare(
+          "UPDATE sessions SET parent_message_id = ? WHERE parent_session_id = ? AND parent_message_id = ?"
+        ).run(insertedUser.id, user.sessionId, replacedUserId);
+      }
     }
-    const replacedUserId = current[fromIndex]?.id;
-    const discarded = current.slice(fromIndex).map((message) => message.id);
-    const remove = db.prepare("DELETE FROM messages WHERE id = ?");
-    for (const id of discarded) remove.run(id);
-    deleteMessageFtsByIds(db, fts, discarded);
-    if (nextSessionConfig && helpers.updateSessionConfig) {
-      helpers.updateSessionConfig(user.sessionId, {
-        providerId: nextSessionConfig.providerId,
-        modelId: nextSessionConfig.modelId,
-        thoughtLevel: nextSessionConfig.thoughtLevel ?? null,
-        modeId: nextSessionConfig.modeId ?? null,
-        resetAcp: true,
-      });
-    }
-    const insertedUser = addMessageRow(db, fts, user, dataDir);
-    if (replacedUserId) {
-      db.prepare(
-        "UPDATE sessions SET branch_origin_message_id = ? WHERE id = ? AND branch_origin_message_id = ?"
-      ).run(insertedUser.id, user.sessionId, replacedUserId);
-      db.prepare(
-        "UPDATE sessions SET parent_message_id = ? WHERE parent_session_id = ? AND parent_message_id = ?"
-      ).run(insertedUser.id, user.sessionId, replacedUserId);
-    }
+    const intermediate = (params.intermediate ?? []).map((message) =>
+      addMessageRow(db, fts, message, dataDir)
+    );
     const saved = addMessageRow(db, fts, assistant, dataDir);
     if (acpSessionId) helpers.updateSessionAcpId(user.sessionId, acpSessionId);
-    return { saved, createdBackup };
+    return { saved, createdBackup, intermediate };
   });
+  if (intermediate.length) params.onIntermediateSaved?.(intermediate);
   if (createdBackup) {
     onBackupSessionCreated?.(createdBackup);
   }

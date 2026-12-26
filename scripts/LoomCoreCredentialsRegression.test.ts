@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { restoreConfig, sanitizeConfig } from "../apps/desktop/src/BackupConfig.js";
+import { VeloomDatabase } from "../apps/desktop/src/Database.js";
+import { readProject } from "../apps/desktop/src/CoreSources.js";
+import { readChat } from "../apps/desktop/src/CoreChatSource.js";
+import {
+  exportSanitizedBackupBuffer,
+  restoreSanitizedBackupBuffer,
+} from "../apps/desktop/src/BackupDiagnostics.js";
 import { coreCompletion } from "../apps/desktop/src/CoreModel.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { buildApiProviderInfo, testApiProfile } from "../packages/acp-gateway/src/ApiClient.js";
@@ -186,4 +193,82 @@ test("T7 missing mailbox password cannot grant access or unlock restored matter 
   assert.match(next.options.scopeIssue ?? "", /来源/);
   assert.match(next.options.mail[0].unavailable ?? "", /授权|凭据|密码/);
   assert.equal((await findAccess(normal, scope, 1, false, next.auth)).auth.bindings.length, 0);
+});
+
+test("project selection and refresh use the same root exclusions without indexing nested outputs", async (t) => {
+  const root = isolatedRoot(t),
+    dataDir = join(root, "App", "Data");
+  const db = new VeloomDatabase(join(dataDir, "veloom.sqlite"));
+  t.after(() => db.close());
+  const rt = Object.assign(runtime([profile]), { db, dataDir });
+  const accepted = ["Monthly", "Vendor", "Release", "Build", "Dist", "Target", "Coverage"];
+  for (const name of [...accepted, "Backups", ".hidden", "secrets", "credentials", "veloom-data", "Loom"]) {
+    const path = join(root, "Work", name, "Report");
+    await mkdir(join(path, "Build"), { recursive: true });
+    await writeFile(join(path, "Review.md"), "approved");
+    await writeFile(join(path, "Build", "generated.md"), "not approved");
+    db.upsertProject(name, path);
+  }
+  const { options } = await findAccess(rt, owner, 0, true);
+  assert.deepEqual(options.projects.map((p) => p.name).sort(), accepted.sort());
+  const selection = { ...owner, projectIds: options.projects.map((p) => p.id) };
+  const initial = await findAccess(rt, selection, 1, true);
+  const next = await findAccess(rt, selection, 2, false, initial.auth);
+  for (const project of options.projects) {
+    const b = next.auth.bindings.find((b) => b.account === project.id);
+    assert.ok(b, project.name);
+    const names: string[] = [];
+    for await (const page of readProject(
+      b,
+      project,
+      new Date(Date.now() + 1000).toISOString(),
+      new AbortController().signal
+    )) {
+      names.push(...page.items.map((x) => x.title));
+    }
+    assert.deepEqual(names, ["Review.md"]);
+  }
+});
+
+test("repeated restores and reopen cannot reauthorize opted-out or archived chats via explicit or automatic selection", async (t) => {
+  const root = isolatedRoot(t),
+    dataDir = join(root, "App", "Data"),
+    path = join(root, "Work");
+  await mkdir(path);
+  const file = join(dataDir, "veloom.sqlite");
+  let db = new VeloomDatabase(file);
+  t.after(() => db.close());
+  const rt = Object.assign(runtime([profile]), { db, dataDir });
+  const project = db.upsertProject("Work", path);
+  const chats = ["closed", "archived"].map((name) => db.createSession(project.id, "api:fixture", name));
+  for (const chat of chats) db.updateSessionConfig(chat.id, { loomReferenceEnabled: true });
+  const explicit = { ...owner, chatIds: chats.map((c) => c.id) };
+  const automatic = { ...owner, projectIds: [project.id], autoProjectChats: true };
+  const previous = await Promise.all([explicit, automatic].map((scope) => findAccess(rt, scope, 1, true)));
+  const { buffer } = await exportSanitizedBackupBuffer({ dataDir, conversationScope: "loom_only" });
+  db.updateSessionConfig(chats[0]!.id, { loomReferenceEnabled: false });
+  db.setSessionArchived(chats[1]!.id, true);
+  for (const chat of chats) db.addMessage({ sessionId: chat.id, role: "user", content: "private ABC-93" });
+  for (let i = 0; i < 2; i++)
+    assert.ok((await restoreSanitizedBackupBuffer({ dataDir, zipBuffer: buffer })).ok);
+  db.close();
+  db = new VeloomDatabase(file);
+  rt.db = db;
+  assert.equal(db.getSession(chats[0]!.id)?.loomReferenceEnabled, false);
+  assert.equal(db.getSession(chats[1]!.id)?.archived, true);
+  for (const [index, scope] of [explicit, automatic].entries()) {
+    const before = previous[index]!.auth;
+    const stale = before.bindings.filter((b) => b.category === "chat");
+    assert.equal(stale.length, 2);
+    const after = await findAccess(rt, scope, 2, false, before);
+    assert.equal(
+      after.auth.bindings.some((b) => b.category === "chat"),
+      false
+    );
+    for (const b of stale)
+      await assert.rejects(
+        readChat(db, b, new Date().toISOString(), new AbortController().signal, []).next(),
+        /未开启脉络或已归档/
+      );
+  }
 });

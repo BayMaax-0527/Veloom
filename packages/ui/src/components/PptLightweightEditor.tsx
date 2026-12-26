@@ -108,9 +108,8 @@ export function PptLightweightEditor({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const revisionRef = useRef<string | null>(revision ?? null);
-  useEffect(() => {
-    if (revision) revisionRef.current = revision;
-  }, [revision]);
+  // Only a freshly loaded draft may adopt a new base revision. A conflict or
+  // partially applied batch must not authorize replaying this draft on top.
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
 
@@ -396,7 +395,6 @@ export function PptLightweightEditor({
         ops: allOps,
         ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
       });
-      if (res?.revision) revisionRef.current = res.revision;
       const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
       const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
       const detail = warnings.join("; ") || res?.error?.trim() || "";

@@ -392,3 +392,84 @@ test("backup restore preserves damaged preferences byte for byte and refuses unr
   assert.equal(originals.length, 1);
   assert.deepEqual(await readFile(join(dir, originals[0])), damaged);
 });
+
+test("repeat merge preserves complete local messages, tool output, attachments and FTS, while a new device gets only redacted data", async (t) => {
+  const root = await temp(t),
+    dataDir = join(root, "local"),
+    other = join(root, "fresh");
+  const db = new VeloomDatabase(join(dataDir, "veloom.sqlite"));
+  t.after(() => db.close());
+  const project = db.upsertProject("Review", join(root, "Work"));
+  const chat = db.createSession(project.id, "api:fixture", "Review");
+  db.updateSessionConfig(chat.id, { loomReferenceEnabled: true });
+  const url = "https://example.invalid/catalog?key=Q4Launch&locale=cn";
+  const msg = db.addMessage({
+    sessionId: chat.id,
+    role: "user",
+    content: url,
+    attachments: [{ id: "p", kind: "pasted_text", name: "Link", previewText: url }],
+    toolCalls: [
+      { toolCallId: "read", title: "catalog", kind: "read", status: "completed", outputPreview: url },
+    ],
+    thought: url,
+  });
+  const { buffer } = await exportSanitizedBackupBuffer({ dataDir, conversationScope: "loom_only" });
+  db.addMessage({ sessionId: chat.id, role: "user", content: "local-only" });
+  const local = db.listMessages(chat.id);
+  for (const dir of [dataDir, other]) {
+    for (let i = 0; i < 2; i++) {
+      const result = await restore(buffer, dir);
+      assert.ok(result.ok, JSON.stringify(result));
+    }
+  }
+  assert.deepEqual(db.listMessages(chat.id), local);
+  assert.deepEqual(
+    db.searchMessages("Q4Launch").map((x) => x.messageId),
+    [msg.id]
+  );
+  const fresh = new VeloomDatabase(join(other, "veloom.sqlite"));
+  t.after(() => fresh.close());
+  const copy = fresh.listMessages(chat.id);
+  assert.equal(fresh.getSession(chat.id)?.loomReferenceEnabled, true);
+  assert.equal(copy.length, 1);
+  assert.equal(copy[0]!.id, msg.id);
+  assert.doesNotMatch(JSON.stringify(copy), /Q4Launch|local-only/);
+  for (const text of [
+    copy[0]!.content,
+    copy[0]!.thought,
+    copy[0]!.attachments?.[0]?.previewText,
+    copy[0]!.toolCalls?.[0]?.outputPreview,
+  ]) {
+    assert.match(text ?? "", /\[REDACTED\]/);
+  }
+  assert.equal(fresh.searchMessages("Q4Launch").length, 0);
+});
+
+test("empty and partial task restores leave unrelated local scheduling cursors and summaries intact", async (t) => {
+  const dataDir = await temp(t);
+  const db = new VeloomDatabase(join(dataDir, "veloom.sqlite"));
+  t.after(() => db.close());
+  const project = db.upsertProject("Work", join(dataDir, "Work"));
+  const save = async () => (await exportSanitizedBackupBuffer({ dataDir, conversationScope: "none" })).buffer;
+  const task = (name: string) =>
+    db.upsertScheduledTask({
+      name,
+      projectId: project.id,
+      enabled: true,
+      cron: "* * * * *",
+      providerId: "api:fixture",
+      prompt: "counter",
+    });
+  const empty = await save();
+  const imported = task("imported");
+  const partial = await save();
+  const local = task("local");
+  const past = new Date(Date.now() - 180_000).toISOString();
+  db.getRawDatabase().prepare("UPDATE scheduled_tasks SET schedule_since = ?").run(past);
+  const before = db.getScheduledTask(local.id);
+  for (const buffer of [empty, partial]) {
+    assert.ok((await restore(buffer, dataDir)).ok);
+    assert.deepEqual(db.getScheduledTask(local.id), before);
+  }
+  assert.ok(db.getScheduledTask(imported.id)!.scheduleSince! > past);
+});

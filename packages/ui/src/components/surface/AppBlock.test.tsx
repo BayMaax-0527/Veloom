@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/re
 import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { MarkdownView } from "../MarkdownView.js";
 import { createMockVeloomClient, resetVeloomClient, setVeloomClient } from "../../services/VeloomClient.js";
+import AppBlock from "./AppBlock.js";
 import { loomiSurface } from "./LoomiSurface.js";
 
 const SANDBOX_URL = "veloom-app://sandbox/01234567-0123-0123-0123-012345678901";
@@ -29,6 +30,24 @@ afterEach(() => {
 });
 
 describe("AppBlock Loomi 离线应用", () => {
+  it("embedded previews clamp large and small resize requests without remounting", async () => {
+    const app = vi.fn(async () => SANDBOX_URL);
+    setVeloomClient(createMockVeloomClient({ surface: { app } }));
+    const view = render(<AppBlock code={APP_HTML} active embedded />);
+    fireEvent.click(await view.findByText("运行"));
+    const frame = (await view.findByTitle("应用预览")) as HTMLIFrameElement;
+    const { fakeWin } = mountFakeFrame(frame);
+    for (const [height, expected] of [
+      [760, "640"],
+      [372, "372"],
+      [30, "120"],
+    ]) {
+      emitFromFrame(fakeWin, { type: "resize", height });
+      await waitFor(() => expect(frame.height).toBe(expected));
+      expect(view.getByTitle("应用预览")).toBe(frame);
+    }
+  });
+
   it("Loomi 离线应用在 canShare=true 时经只读复核后可填入草稿", async () => {
     const app = vi.fn(async () => SANDBOX_URL);
     const state = vi.fn(async (_req: SurfaceRequest) => ({ revision: 0, changes: {}, canShare: true }));

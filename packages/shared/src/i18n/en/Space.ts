@@ -647,6 +647,7 @@ export const EN_SPACE = {
     "No annotations yet. Select text or drag a region on any page to highlight or comment.",
   "sf.pdf.editAnnotBtn": "Edit",
   "sf.pdf.saveAnnotBtn": "Save Note",
+  "sf.pdf.annotationChanged": "The annotation has changed. Select it again before editing.",
   "sf.pdf.updatedAnnot": "Annotation updated",
   "sf.pdf.copyTextBtn": "Copy",
   "sf.pdf.copyTextTitle": "Copy selected PDF text",

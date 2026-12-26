@@ -275,7 +275,7 @@ npm run check:bundle       # 主进程/前端产物包体积预算检查
 
 ## 项目状态
 
-Veloom 现已以 **`AGPL-3.0-only`** 协议公开开源，当前版本为 **`0.1.0-alpha.1`**。
+Veloom 现已以 **`AGPL-3.0-only`** 协议公开开源，当前版本为 **`0.2.0-alpha.2`**。
 
 核心多源整理与脉络闭环、Loomi 与常规对话能力全互通、**Veloom Surface（LoomSurface）交互面板与离线沙箱应用**、**桌面体验一阶段升级（FTS5 历史检索定位 / 划词追问与转存 / 零 LLM 离线多格式导出 / 提示词模板）**、独立 Computer Use 插件与实时画中画监控、全套安全审计加固及自动化工程门禁均已落地。正式封包发布前的重点里程碑包括：
 - 面向正式签名封包版本的 **15 fps 原生窗口实时视频流**（ScreenCaptureKit / WGC，仅安装 Computer Use 插件时引导录屏授权）

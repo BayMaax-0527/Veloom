@@ -23,7 +23,7 @@ import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 import { isBackgroundPausedByBudget } from "./SecurityRules.js";
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { excludedLocation, projectBinding, readProject } from "./CoreSources.js";
+import { allowedProjectRoot, excludedLocation, projectBinding, readProject } from "./CoreSources.js";
 import { captureBinding, type CaptureIndex, type CaptureReads, readCaptures } from "./CoreCaptures.js";
 import { mailBinding, readMailbox } from "./CoreMail.js";
 import { visionRequest, visionText } from "./CoreCaptureVision.js";
@@ -123,13 +123,7 @@ export function eligibleProject(dataDir: string, path: string) {
   const appData = dirname(dataDir);
   if (within(path, appData) || dirname(resolve(path)) === resolve(path)) return false;
   if (within(appData, path) && !within(join(dataDir, "personal-workspace"), path)) return false;
-  return !resolve(path)
-    .split(sep)
-    .some((n) =>
-      /^(?:\.|node_modules$|looms?$|loom2$|loom-core$|VeloomLoom$|backups?$|auto-backups$|veloom-backup-)/i.test(
-        n.normalize("NFKC")
-      )
-    );
+  return allowedProjectRoot(path);
 }
 
 export async function findAccess(

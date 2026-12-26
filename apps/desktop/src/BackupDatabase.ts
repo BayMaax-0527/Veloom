@@ -408,7 +408,11 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
     const fields = columns.filter((col) => !pk.includes(col));
     const values = columns.map(() => "?").join(",");
     let query = `INSERT INTO ${table} (${columns.join(",")}) VALUES (${values})`;
-    if (pk.length && fields.length) {
+    // An exported message can be redacted or have portable attachment payloads.
+    // A matching ID already has its authoritative local row. Diverged branches
+    // have been assigned distinct IDs before this merge.
+    const preserveLocalMessage = dataRoot && table === "messages";
+    if (pk.length && fields.length && !preserveLocalMessage) {
       const update = fields.map((col) => `${col} = excluded.${col}`).join(",");
       const changed = fields.map((col) => `${table}.${col} IS NOT excluded.${col}`).join(" OR ");
       query += ` ON CONFLICT (${pk.join(",")}) DO UPDATE SET ${update} WHERE ${changed}`;
@@ -452,18 +456,21 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
         parseHistoryScope(row.history_scope_json);
       }
       if (table === "sessions" && dataRoot) {
-        const local = db.prepare("SELECT history_scope_json FROM sessions WHERE id=?").get(decode(row.id));
+        const local = db
+          .prepare("SELECT history_scope_json, loom_reference_enabled, archived FROM sessions WHERE id=?")
+          .get(decode(row.id));
         restoredScope = restoredHistoryScope(local?.history_scope_json, row);
-        if (Object.hasOwn(row, "acp_session_id")) effectiveRow = { ...row, acp_session_id: null };
+        effectiveRow = { ...row, acp_session_id: null };
+        // Only a local action can reopen a closed or archived conversation to Loom.
+        if (local?.loom_reference_enabled === 0) effectiveRow.loom_reference_enabled = 0;
+        if (local?.archived === 1) effectiveRow.archived = 1;
       }
       if (table === "scheduled_tasks") {
         const decodedTaskId = decode(row.id);
         const local = (
           dataRoot
             ? db
-                .prepare(
-                  "SELECT project_id, enabled, updated_at, schedule_since FROM scheduled_tasks WHERE id = ?"
-                )
+                .prepare("SELECT project_id, enabled, updated_at FROM scheduled_tasks WHERE id = ?")
                 .get(decodedTaskId)
             : db.prepare("SELECT project_id FROM scheduled_tasks WHERE id = ?").get(decodedTaskId)
         ) as
@@ -471,7 +478,6 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
               project_id?: string;
               enabled?: number;
               updated_at?: string;
-              schedule_since?: string | null;
             }
           | undefined;
         if (local && local.project_id !== row.project_id) throw new Error("定时规则标识已绑定到其他项目");
@@ -487,13 +493,6 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
               effectiveRow.updated_at = local.updated_at;
             }
           }
-          if (Number(effectiveRow.enabled) === 1 && Object.hasOwn(effectiveRow, "schedule_since")) {
-            const incomingSince =
-              typeof effectiveRow.schedule_since === "string" ? effectiveRow.schedule_since : "";
-            if (!incomingSince || incomingSince < restoreNowIso) {
-              effectiveRow.schedule_since = restoreNowIso;
-            }
-          }
         }
       }
       insert.run(...columns.map((key) => decode(effectiveRow[key])));
@@ -504,52 +503,47 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
         );
     }
   }
-  if (dataRoot && restoreNowIso) {
-    const hasTasksTable = Boolean(
-      db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'scheduled_tasks'").get()
+  if (restoreNowIso && tables.scheduled_tasks?.length) {
+    // Apply the catch-up boundary to imported IDs only, including older archives
+    // which predate the schedule_since column.
+    const advanceBoundary = db.prepare(
+      "UPDATE scheduled_tasks SET schedule_since = ? WHERE id = ? AND enabled = 1 AND (schedule_since IS NULL OR schedule_since < ?)"
     );
-    if (hasTasksTable) {
-      const taskCols = db.prepare("PRAGMA table_info(scheduled_tasks)").all() as Array<{ name: string }>;
-      if (taskCols.some((c) => c.name === "schedule_since")) {
-        db.prepare(
-          "UPDATE scheduled_tasks SET schedule_since = ? WHERE enabled = 1 AND (schedule_since IS NULL OR schedule_since < ?)"
-        ).run(restoreNowIso, restoreNowIso);
+    const restoredTask = db.prepare(
+      "SELECT id, last_run_at, last_scheduled_at FROM scheduled_tasks WHERE id = ?"
+    );
+    const latestRunStmt = db.prepare(
+      "SELECT status, COALESCE(finished_at, started_at) AS run_at FROM scheduled_task_runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1"
+    );
+    const maxScheduledStmt = db.prepare(
+      "SELECT MAX(scheduled_at) AS max_scheduled_at FROM scheduled_task_runs WHERE task_id = ? AND scheduled_at IS NOT NULL"
+    );
+    const syncRunStmt = db.prepare(
+      "UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = ? WHERE id = ?"
+    );
+    const syncScheduledStmt = db.prepare("UPDATE scheduled_tasks SET last_scheduled_at = ? WHERE id = ?");
+    for (const row of tables.scheduled_tasks) {
+      const id = decode(row.id);
+      advanceBoundary.run(restoreNowIso, id, restoreNowIso);
+      const t = restoredTask.get(id) as {
+        id: string;
+        last_run_at: string | null;
+        last_scheduled_at: string | null;
+      };
+      const latest = latestRunStmt.get(t.id) as { status?: string; run_at?: string } | undefined;
+      if (
+        latest?.run_at &&
+        latest.status &&
+        (!t.last_run_at || String(latest.run_at) >= String(t.last_run_at))
+      ) {
+        syncRunStmt.run(latest.run_at, latest.status, t.id);
       }
-    }
-    const hasRunsTable = Boolean(
-      db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'scheduled_task_runs'").get()
-    );
-    if (hasRunsTable && hasTasksTable) {
-      const allTasks = db
-        .prepare("SELECT id, last_run_at, last_scheduled_at FROM scheduled_tasks")
-        .all() as Array<{ id?: string; last_run_at?: string | null; last_scheduled_at?: string | null }>;
-      const latestRunStmt = db.prepare(
-        "SELECT status, COALESCE(finished_at, started_at) AS run_at FROM scheduled_task_runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1"
-      );
-      const maxScheduledStmt = db.prepare(
-        "SELECT MAX(scheduled_at) AS max_scheduled_at FROM scheduled_task_runs WHERE task_id = ? AND scheduled_at IS NOT NULL"
-      );
-      const syncRunStmt = db.prepare(
-        "UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = ? WHERE id = ?"
-      );
-      const syncScheduledStmt = db.prepare("UPDATE scheduled_tasks SET last_scheduled_at = ? WHERE id = ?");
-      for (const t of allTasks) {
-        if (!t.id) continue;
-        const latest = latestRunStmt.get(t.id) as { status?: string; run_at?: string } | undefined;
-        if (
-          latest?.run_at &&
-          latest.status &&
-          (!t.last_run_at || String(latest.run_at) >= String(t.last_run_at))
-        ) {
-          syncRunStmt.run(latest.run_at, latest.status, t.id);
-        }
-        const sched = maxScheduledStmt.get(t.id) as { max_scheduled_at?: string | null } | undefined;
-        if (
-          sched?.max_scheduled_at &&
-          (!t.last_scheduled_at || String(sched.max_scheduled_at) > String(t.last_scheduled_at))
-        ) {
-          syncScheduledStmt.run(sched.max_scheduled_at, t.id);
-        }
+      const sched = maxScheduledStmt.get(t.id) as { max_scheduled_at?: string | null } | undefined;
+      if (
+        sched?.max_scheduled_at &&
+        (!t.last_scheduled_at || String(sched.max_scheduled_at) > String(t.last_scheduled_at))
+      ) {
+        syncScheduledStmt.run(sched.max_scheduled_at, t.id);
       }
     }
   }

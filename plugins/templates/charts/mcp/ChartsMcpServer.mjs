@@ -47,16 +47,14 @@ const TOOLS = [
   },
 ];
 
-async function handleToolCall(name, args = {}) {
-  if (name === "veloom_chart_catalog") {
-    const requested = typeof args.type === "string" ? args.type.trim().toLowerCase() : "";
-    const matched = requested ? CATALOG.filter((c) => c.type === requested) : CATALOG;
-    const example = {
+function chartExample(type) {
+  if (type === "combo") {
+    return {
       title: "季度营收与同比增长趋势",
       subtitle: "单位：百万元 / %",
       sourceNote: "经营分析报表",
       definition: {
-        type: requested && CHART_TYPES.includes(requested) ? requested : "combo",
+        type: "combo",
         xField: "quarter",
         yFields: [
           { field: "revenue", label: "营收规模", mark: "column", axis: "left" },
@@ -69,6 +67,56 @@ async function handleToolCall(name, args = {}) {
         { quarter: "Q3", revenue: 184, yoy: "22.1%" },
       ],
     };
+  }
+  // Each example is passed unchanged to veloom_chart_render.
+  const sample = (title, xField, metrics, values, options = {}) => ({
+    title,
+    definition: { type, xField, yFields: metrics.map((field) => ({ field, label: field })), ...options },
+    rows: values.map(([x, ...ys]) => Object.fromEntries([
+      [xField, x],
+      ...metrics.map((field, i) => [field, ys[i]]),
+      ...(options.seriesField ? [[options.seriesField, ys[metrics.length]]] : []),
+    ])),
+  });
+  switch (type) {
+    case "line":
+    case "area":
+    case "column":
+      return sample("季度发货量", "季度", ["件数"], [["Q1", 120], ["Q2", 155], ["Q3", 142], ["Q4", 190]]);
+    case "bar":
+    case "ranking":
+    case "pie":
+    case "donut":
+    case "treemap":
+      return sample("各渠道订单量", "渠道", ["订单数"], [["门店", 480], ["商城", 320], ["分销", 200]]);
+    case "funnel":
+      return sample("客户转化", "阶段", ["人数"], [["访问", 1000], ["试用", 350], ["付费", 120]]);
+    case "waterfall":
+      return sample("库存变化", "环节", ["件数"], [["期初", 90], ["入库", 35], ["出库", -25], ["期末", 100]], { totalRows: [0, 3] });
+    case "heatmap":
+      return sample("门店分时客流", "时段", ["人数"], [["上午", 36, "东店"], ["下午", 55, "东店"], ["上午", 58, "西店"], ["下午", 42, "西店"]], { seriesField: "门店" });
+    case "pareto":
+      return sample("退货原因贡献", "原因", ["订单数"], [["尺码", 62], ["色差", 23], ["破损", 10], ["其他", 5]]);
+    case "boxplot":
+      return sample("配送耗时（小时）", "区域", ["下须", "第一四分位", "中位数", "第三四分位", "上须"], [["城区", 1, 2, 3, 4, 6], ["郊区", 2, 4, 5, 7, 9]]);
+    case "histogram":
+      return sample("配送耗时分布", "小时区间", ["订单数"], [["0–2", 15], ["2–4", 53], ["4–6", 29], ["6–8", 8]]);
+    case "scatter":
+      return sample("广告投入与新增客户", "投入元", ["新增客户数"], [[200, 14], [300, 24], [450, 21], [600, 38]]);
+    case "radar":
+      return sample("服务评分（满分 100）", "维度", ["评分"], [["速度", 83], ["沟通", 91], ["准确性", 96], ["售后", 86]]);
+    case "progress":
+      return sample("月度交付进度", "团队", ["已交付", "目标"], [["一组", 72, 90], ["二组", 98, 120]]);
+    default:
+      throw new Error(`Missing chart example for ${type}`);
+  }
+}
+
+async function handleToolCall(name, args = {}) {
+  if (name === "veloom_chart_catalog") {
+    const requested = typeof args.type === "string" ? args.type.trim().toLowerCase() : "";
+    const matched = requested ? CATALOG.filter((c) => c.type === requested) : CATALOG;
+    const example = chartExample(matched.length === 1 ? matched[0].type : "combo");
     return {
       content: [
         {

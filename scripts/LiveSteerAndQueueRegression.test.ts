@@ -157,7 +157,6 @@ test("Direct API abortOnMidStreamSteer cuts in immediately during prose streamin
     modelId: "gpt-test",
     loomReferenceEnabled: false,
     brief: false,
-    isRetry: false,
     signal: new AbortController().signal,
     blockAccumulator: accumulator,
     consumeHandoffNotice: () => {},

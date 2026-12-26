@@ -756,6 +756,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     z.strictObject({
       action: z.enum([
         "annotate",
+        "update_annotation",
         "delete_annotation",
         "fill_form",
         "reorder_rotate_delete",
@@ -780,6 +781,13 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
           }),
           note: z.string().max(20_000).optional(),
           author: z.string().max(256).optional(),
+        })
+        .optional(),
+      updateAnnotation: z
+        .strictObject({
+          page: z.number().int().min(1).max(100_000),
+          indexOnPage: z.number().int().min(0).max(10_000),
+          note: z.string().max(20_000),
         })
         .optional(),
       deleteAnnotation: z
