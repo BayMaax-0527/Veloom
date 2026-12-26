@@ -189,7 +189,7 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
   ) {
     body.stream_options = { include_usage: true };
   }
-  if (toolDefs.length > 0 && !sharedEndpointModelCompatCache.has(profile.baseUrl, model, "noTools")) {
+  if (toolDefs.length > 0) {
     body.tools = toolDefs;
     body.tool_choice = "auto";
   }
@@ -254,13 +254,6 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
     if (badParam === "noReasoningEffort" && body.reasoning_effort !== undefined) {
       sharedEndpointModelCompatCache.add(profile.baseUrl, model, "noReasoningEffort");
       delete body.reasoning_effort;
-      res = await sendRequest();
-      continue;
-    }
-    if (badParam === "noTools" && body.tools !== undefined) {
-      sharedEndpointModelCompatCache.add(profile.baseUrl, model, "noTools");
-      delete body.tools;
-      delete body.tool_choice;
       res = await sendRequest();
       continue;
     }

@@ -5,7 +5,6 @@ import { ApprovalSuggestionTracker } from "./ApprovalRuleSuggestions.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { type MainRuntime, sendEvent, showDesktopNotification } from "./MainRuntime.js";
-import { dismissDesktopNotification, updatePendingAttentionBadge } from "./MainRuntimeSystem.js";
 import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
 
 // Identical requests in the same turn may share the prompt. Only a deliberate
@@ -23,7 +22,20 @@ function getSuggestionTracker(rt: MainRuntime): ApprovalSuggestionTracker {
 }
 
 function syncAttentionBadge(rt: MainRuntime): void {
-  updatePendingAttentionBadge(rt.pendingPermissions.size + rt.pendingElicitations.size);
+  const count = (rt.pendingPermissions?.size ?? 0) + (rt.pendingElicitations?.size ?? 0);
+  void import("./MainRuntimeSystem.js")
+    .then((sys) => {
+      sys.updatePendingAttentionBadge?.(count);
+    })
+    .catch(() => {});
+}
+
+function dismissPermNotification(tag: string): void {
+  void import("./MainRuntimeSystem.js")
+    .then((sys) => {
+      sys.dismissDesktopNotification?.(tag);
+    })
+    .catch(() => {});
 }
 
 function isLoomiSessionId(sessionId?: string | null): boolean {
@@ -171,7 +183,7 @@ export async function requestDirectPermission(
   const choice = new Promise<string | null>((resolveChoice) => {
     const abort = () => {
       if (!rt.pendingPermissions.delete(requestId)) return;
-      dismissDesktopNotification(notifTag);
+      dismissPermNotification(notifTag);
       syncAttentionBadge(rt);
       rt.sessionWorkflows?.clearApprovalPending(sessionId, requestId);
       sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
@@ -183,7 +195,7 @@ export async function requestDirectPermission(
       ...(lifecycleSignal ? { lifecycleOwned: true } : {}),
       resolve: (value) => {
         signal?.removeEventListener("abort", abort);
-        dismissDesktopNotification(notifTag);
+        dismissPermNotification(notifTag);
         syncAttentionBadge(rt);
         rt.sessionWorkflows?.clearApprovalPending(sessionId, requestId);
         resolveChoice(value);
@@ -221,7 +233,7 @@ export async function requestDirectPermission(
   }
 
   const chosen = await choice;
-  dismissDesktopNotification(notifTag);
+  dismissPermNotification(notifTag);
   syncAttentionBadge(rt);
   if (scope && registry.get(scope) === choice) registry.delete(scope);
   if (!current()) return false;

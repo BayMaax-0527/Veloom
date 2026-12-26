@@ -49,7 +49,7 @@ export function classifyBuiltinToolSuite(toolName: string): BuiltinToolSuiteId |
     return "browser";
   }
   if (
-    /^veloom_(?:subagent|spawn_subagent|list_agents|send_agent_message|wait_agent|interrupt_agent|team_|goal_|get_goal|create_goal|update_goal|cross_session|send_to_session|list_sessions|session_search|session_trace|session_send_message)/i.test(
+    /^veloom_(?:subagent|spawn_subagent|list_agents|send_agent_message|wait_agent|interrupt_agent|team_|goal_|get_goal|create_goal|update_goal|cross_session|send_to_session)/i.test(
       toolName
     )
   ) {

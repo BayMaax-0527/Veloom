@@ -12,7 +12,15 @@ import type {
 } from "@veloom/shared/Types.js";
 import { historyId, historyText, scopedHistory, type HistoryScope } from "./ConversationHistory.js";
 import { type MainRuntime, sendEvent } from "./MainRuntime.js";
-import { updatePendingAttentionBadge } from "./MainRuntimeSystem.js";
+
+function syncHandoffAttentionBadge(rt: MainRuntime): void {
+  const count = (rt.pendingPermissions?.size ?? 0) + (rt.pendingElicitations?.size ?? 0);
+  void import("./MainRuntimeSystem.js")
+    .then((sys) => {
+      sys.updatePendingAttentionBadge?.(count);
+    })
+    .catch(() => {});
+}
 
 export function inferModelVendorFamily(modelId?: string | null): string | null {
   const raw = (modelId ?? "").trim().toLowerCase();
@@ -178,13 +186,13 @@ async function decide(rt: MainRuntime, event: HistoryPreviewEvent, signal: Abort
       signal.removeEventListener("abort", cancel);
       dismissNotif?.(notifTag);
       if (rt.pendingPermissions.delete(requestId)) {
-        updatePendingAttentionBadge(rt.pendingPermissions.size + rt.pendingElicitations.size);
+        syncHandoffAttentionBadge(rt);
         sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
       }
       resolve(value);
     }
     rt.pendingPermissions.set(requestId, { sessionId, resolve: finish });
-    updatePendingAttentionBadge(rt.pendingPermissions.size + rt.pendingElicitations.size);
+    syncHandoffAttentionBadge(rt);
     signal.addEventListener("abort", cancel, { once: true });
     if (
       rt.mainWindow &&

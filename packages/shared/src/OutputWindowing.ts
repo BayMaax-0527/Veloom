@@ -180,33 +180,24 @@ export function formatNumberedFileSlice(
 
   if (!hasLineMode) {
     const maxChars = Math.max(1, Math.floor(Number(options.maxChars) || 32_000));
-    const maxLineChars = Math.max(120, Math.floor(options.maxLineChars ?? 2_000));
     const startOffset = snapUtf16Start(content, Number(options.offset) || 0);
     const rawChunk = safeSliceUtf16(content, startOffset, startOffset + maxChars);
     const nextOffset = startOffset + rawChunk.length < content.length ? startOffset + rawChunk.length : null;
     const totalLines = content.length === 0 ? 0 : content.split("\n").length;
     const startLine = totalLines === 0 ? 1 : content.slice(0, startOffset).split("\n").length;
     const chunkLines = rawChunk.split("\n");
-    const cappedChunk = chunkLines
-      .map((line) => {
-        const clean = line.replace(/\r$/, "");
-        return clean.length > maxLineChars
-          ? `${safeSliceUtf16(clean, 0, maxLineChars)}...[line truncated, ${clean.length} chars]`
-          : line;
-      })
-      .join("\n");
     const endLine =
       totalLines === 0 ? 0 : Math.min(totalLines, startLine + Math.max(0, chunkLines.length - 1));
     const text =
       nextOffset !== null
-        ? `${cappedChunk}\n…（已返回字符 ${startOffset}..${nextOffset} / 共 ${content.length}；如需继续读取，请传入 offset: ${nextOffset}）`
-        : cappedChunk;
+        ? `${rawChunk}\n…（已返回字符 ${startOffset}..${nextOffset} / 共 ${content.length}；如需继续读取，请传入 offset: ${nextOffset}）`
+        : rawChunk;
     return {
       text,
       totalLines,
       startLine,
       endLine,
-      truncated: nextOffset !== null || cappedChunk !== rawChunk,
+      truncated: nextOffset !== null,
       nextStartLine: null,
       nextOffset,
     };
