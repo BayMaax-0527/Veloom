@@ -6,6 +6,24 @@ This file documents major releases and core capability milestones of **Veloom** 
 
 ---
 
+## [v0.2.0-alpha.2] - 2026-12-26
+
+> Milestone Theme: **Lightweight In-Place Office Editing, Settings Regrouping & Full-Repo Cross-Platform Hardening**
+
+### 1. Lossless Lightweight In-Place Office Editing (Excel / Word / PPT)
+- **Excel (`.xlsx`)**: Added double-click inline cell editing, sheet add/rename/delete, and row/column insertion & deletion with lossless OOXML write-back preserving formulas and >15-digit numeric precision.
+- **Word (`.docx`)**: Added inline paragraph editing plus paragraph insertion and deletion while preserving original styling, comments, tracked changes, and headers/footers.
+- **PowerPoint (`.pptx`)**: Added inline text-block editing in outline mode plus slide add, duplicate, reorder, and delete while preserving layouts, decorative shapes, and embedded charts.
+
+### 2. Settings Architecture Regrouping & OS Proxy Adoption
+- **4-Group, 13-Section Settings Layout**: Reorganized Settings into 4 clear groups with Loomi promoted to its own dedicated section group; removed built-in manual proxy configuration in favor of dynamic OS system proxy detection across Windows, macOS, and Linux.
+
+### 3. Cross-Platform Parity, Sandbox Security & Runtime Hardening
+- **Windows / macOS / Linux Parity**: Unified cross-platform path normalization across desktop and UI, added Windows process-tree teardown and shell-free launchers, harmonized local media/CLI tool resolution, and standardized CJK IME composition guards across inputs and modals.
+- **Full-Repo Security & Stability**: Hardened offline HTML / Surface / sandboxed PDF printing and `veloom-media://` icon proxying, sealed `Plan Mode` read-only boundaries, strengthened approval provenance and sensitive draft scrubbing, optimized SQLite scale indexing, and achieved full light/dark WCAG AA contrast and WAI-ARIA compliance.
+
+---
+
 ## [v0.2.0-alpha.1] - 2026-12-25
 
 > Milestone Theme: **Native Agent Execution Core, Five Foundational Capabilities & Unified Document Workbench**
