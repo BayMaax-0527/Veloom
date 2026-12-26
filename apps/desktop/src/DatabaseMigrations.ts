@@ -176,6 +176,38 @@ const TURN_CHECKPOINTS_AND_RECEIPTS_DDL = `
     ON turn_effect_receipts(session_id, turn_id);
 `;
 
+const EGRESS_AND_LINEAGE_DDL = `
+  CREATE TABLE IF NOT EXISTS egress_ledger (
+    id TEXT PRIMARY KEY,
+    session_id TEXT,
+    turn_id TEXT,
+    provider_id TEXT,
+    model_id TEXT,
+    endpoint_origin TEXT,
+    local_path TEXT,
+    scope_summary TEXT,
+    pii_shield_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_egress_ledger_session_created
+    ON egress_ledger(session_id, created_at);
+  CREATE TABLE IF NOT EXISTS artifact_lineage (
+    id TEXT PRIMARY KEY,
+    session_id TEXT,
+    turn_id TEXT,
+    output_path TEXT NOT NULL,
+    output_revision TEXT,
+    source_path TEXT NOT NULL,
+    source_revision TEXT,
+    source_range TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_artifact_lineage_output
+    ON artifact_lineage(output_path);
+  CREATE INDEX IF NOT EXISTS idx_artifact_lineage_session
+    ON artifact_lineage(session_id);
+`;
+
 export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
   {
     version: 1,
@@ -232,6 +264,12 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     name: "turn_checkpoints_and_effect_receipts",
     checksumSource: TURN_CHECKPOINTS_AND_RECEIPTS_DDL,
     up: (db) => db.exec(TURN_CHECKPOINTS_AND_RECEIPTS_DDL),
+  },
+  {
+    version: 10,
+    name: "egress_ledger_and_artifact_lineage",
+    checksumSource: EGRESS_AND_LINEAGE_DDL,
+    up: (db) => db.exec(EGRESS_AND_LINEAGE_DDL),
   },
 ];
 

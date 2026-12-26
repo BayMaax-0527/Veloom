@@ -32,6 +32,7 @@ import {
 import { sendAppNavigate } from "./MainWindow.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { listEgressLedger } from "./EgressLedgerService.js";
 import { sweepLongTermStorage } from "./StorageHygiene.js";
 
 const execFileAsync = promisify(execFile);
@@ -353,6 +354,21 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
 
   handle("veloom:settings:runAutoBackupNow", () => runLocalAutoBackup(rt));
   handle("veloom:settings:getBudgetStatus", () => computeBudgetStatus(rt));
+  handle(
+    "veloom:security:listEgressLedger",
+    (_e, options?: { sessionId?: string | null; limit?: number }) =>
+      listEgressLedger(rt.db.getRawDatabase(), options),
+    {
+      argsSchema: z.tuple([
+        z
+          .strictObject({
+            sessionId: z.string().max(256).nullish(),
+            limit: z.number().int().min(1).max(500).optional(),
+          })
+          .optional(),
+      ]),
+    }
+  );
 }
 
 const notifiedDueKeys = new Set<string>();

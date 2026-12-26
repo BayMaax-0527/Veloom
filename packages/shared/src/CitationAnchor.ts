@@ -1,0 +1,115 @@
+export type ParsedCitationAnchor =
+  | { kind: "pdf"; filePath: string; page: number; quote?: string }
+  | { kind: "spreadsheet"; filePath: string; sheet: string; cellRange?: string }
+  | { kind: "word"; filePath: string; blockIndex: number }
+  | { kind: "ppt"; filePath: string; slideNumber: number }
+  | { kind: "audio"; filePath: string; seconds: number }
+  | { kind: "line"; filePath: string; startLine: number; endLine?: number };
+
+function parseTimestampSeconds(raw: string): number | null {
+  const clean = raw.trim();
+  if (/^\d+(?:\.\d+)?s?$/i.test(clean)) {
+    const n = Number.parseFloat(clean);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  const parts = clean.split(":").map((p) => Number.parseFloat(p));
+  if (parts.length === 2 && parts.every((n) => Number.isFinite(n) && n >= 0)) {
+    return parts[0]! * 60 + parts[1]!;
+  }
+  if (parts.length === 3 && parts.every((n) => Number.isFinite(n) && n >= 0)) {
+    return parts[0]! * 3600 + parts[1]! * 60 + parts[2]!;
+  }
+  return null;
+}
+
+/**
+ * Parses rich local citation anchors across all Veloom document formats:
+ * - PDF: `#p3`, `#page=3`, `#p3&quote=...`
+ * - Spreadsheet: `#sheet=Sales&cell=C10` or `#Sales!C10:D20`
+ * - Word: `#block=12` or `#para=12`
+ * - PowerPoint: `#slide=4`
+ * - Audio/Transcript: `#t=125` or `#t=02:05`
+ * - Code/Markdown: `#L42` or `#L42-L58`
+ */
+export function parseCitationAnchor(rawHref: string): ParsedCitationAnchor | null {
+  const trimmed = (rawHref ?? "").trim();
+  const hashIdx = trimmed.indexOf("#");
+  if (hashIdx < 0) return null;
+  const filePath = trimmed.slice(0, hashIdx);
+  const rawHash = trimmed.slice(hashIdx + 1).trim();
+  if (!rawHash) return null;
+
+  let decodedHash = rawHash;
+  try {
+    decodedHash = decodeURIComponent(rawHash);
+  } catch {
+    decodedHash = rawHash;
+  }
+
+  // PDF: #p3, #page=3, #p3&quote=...
+  const pdfMatch = /^(?:p|page=)(\d+)(?:&quote=([\s\S]*))?$/i.exec(decodedHash);
+  if (pdfMatch && (filePath.toLowerCase().endsWith(".pdf") || /^page=/i.test(decodedHash) || pdfMatch[2])) {
+    const page = Number.parseInt(pdfMatch[1]!, 10);
+    if (page >= 1) {
+      const quote = pdfMatch[2]?.trim() || undefined;
+      return { kind: "pdf", filePath, page, ...(quote ? { quote } : {}) };
+    }
+  }
+
+  // Spreadsheet: #sheet=Sales&cell=C10
+  const sheetParamMatch = /^sheet=([^&]+)(?:&cell=([^&]+))?$/i.exec(decodedHash);
+  if (sheetParamMatch) {
+    const sheet = sheetParamMatch[1]!.trim();
+    const cellRange = sheetParamMatch[2]?.trim() || undefined;
+    if (sheet) return { kind: "spreadsheet", filePath, sheet, ...(cellRange ? { cellRange } : {}) };
+  }
+
+  // Spreadsheet: #Sales!C10:D20
+  const bangMatch = /^([^!#]+)!([A-Z]+\d+(?::[A-Z]+\d+)?)$/i.exec(decodedHash);
+  if (bangMatch) {
+    return {
+      kind: "spreadsheet",
+      filePath,
+      sheet: bangMatch[1]!.trim(),
+      cellRange: bangMatch[2]!.toUpperCase(),
+    };
+  }
+
+  // Word: #block=12 or #para=12
+  const wordMatch = /^(?:block|para)=(\d+)$/i.exec(decodedHash);
+  if (wordMatch) {
+    const blockIndex = Number.parseInt(wordMatch[1]!, 10);
+    if (blockIndex >= 1) return { kind: "word", filePath, blockIndex };
+  }
+
+  // PowerPoint: #slide=4
+  const slideMatch = /^slide=(\d+)$/i.exec(decodedHash);
+  if (slideMatch) {
+    const slideNumber = Number.parseInt(slideMatch[1]!, 10);
+    if (slideNumber >= 1) return { kind: "ppt", filePath, slideNumber };
+  }
+
+  // Audio/Transcript: #t=125 or #t=02:05
+  const audioMatch = /^t=([0-9:.s]+)$/i.exec(decodedHash);
+  if (audioMatch) {
+    const seconds = parseTimestampSeconds(audioMatch[1]!);
+    if (seconds !== null) return { kind: "audio", filePath, seconds };
+  }
+
+  // Line anchor: #L42 or #L42-L58 or #42
+  const lineMatch = /^L?(\d+)(?:-L?(\d+))?$/i.exec(decodedHash);
+  if (lineMatch) {
+    const startLine = Number.parseInt(lineMatch[1]!, 10);
+    const endLine = lineMatch[2] ? Number.parseInt(lineMatch[2], 10) : undefined;
+    if (startLine >= 1) {
+      return {
+        kind: "line",
+        filePath,
+        startLine,
+        ...(endLine !== undefined && endLine >= startLine ? { endLine } : {}),
+      };
+    }
+  }
+
+  return null;
+}

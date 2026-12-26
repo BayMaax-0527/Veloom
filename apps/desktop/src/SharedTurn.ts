@@ -51,7 +51,9 @@ import {
   buildWorkflowToolsPrompt,
 } from "./AgentWorkflowTools.js";
 import { buildBackgroundJobsPrompt } from "./JobTools.js";
+import { recordArtifactLineage } from "./ArtifactLineageService.js";
 import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
+import { applyTaintGateToPermission, isUntrustedExternalTool, TurnTaintGuard } from "./TurnTaintGuard.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
 import { promptNative } from "./NativeMaterials.js";
@@ -224,6 +226,8 @@ export async function openDirectWorkspace({
     ...(canMountTeamBoard ? { teamBoard: { sessionId, board: rt.teamBoard } } : {}),
     ...(canMountGoal ? { goal: { sessionId, driver: rt.goalDriver } } : {}),
   };
+  const taintGuard = new TurnTaintGuard();
+  let currentExecutingTool = "";
   const checkpointRecorder =
     !isLoomiTurn && rt.dataDir && typeof rt.db?.getRawDatabase === "function"
       ? createTurnCheckpointRecorder({
@@ -304,7 +308,8 @@ export async function openDirectWorkspace({
           })
         : undefined,
     authorize: async (permission, connectorSignal, reviewed) => {
-      const granted = await task.authorize(permission, connectorSignal, reviewed);
+      const gated = applyTaintGateToPermission(taintGuard, currentExecutingTool, permission);
+      const granted = await task.authorize(gated, connectorSignal, reviewed);
       if (granted) await verify?.();
       return granted && current();
     },
@@ -355,11 +360,44 @@ export async function openDirectWorkspace({
       markAppWritten(rt, writtenPath);
       rt.loomCore?.workspaceSaved?.(writtenPath);
       turnWrittenFiles.push(relative(project.path, writtenPath));
+      if (!isLoomiTurn && typeof rt.db?.getRawDatabase === "function" && documentScopes.size > 0) {
+        try {
+          recordArtifactLineage(rt.db.getRawDatabase(), {
+            sessionId,
+            turnId: turnId ?? null,
+            outputPath: writtenPath,
+            sources: Array.from(documentScopes.entries()).map(([srcPath, scope]) => ({
+              path: srcPath,
+              revision:
+                typeof (scope as { revision?: unknown })?.revision === "string"
+                  ? String((scope as { revision?: unknown }).revision)
+                  : null,
+            })),
+          });
+        } catch {
+          // non-fatal lineage tracking
+        }
+      }
     },
     signal,
   });
+  const origExecuteTool = rawToolset.executeTool;
+  const wrappedExecuteTool: typeof origExecuteTool = async (toolName, toolArgs, toolSignal) => {
+    const prevTool = currentExecutingTool;
+    currentExecutingTool = toolName;
+    try {
+      const res = await origExecuteTool(toolName, toolArgs, toolSignal);
+      if (!res.isError && isUntrustedExternalTool(toolName)) {
+        taintGuard.markTainted(toolName);
+      }
+      return res;
+    } finally {
+      currentExecutingTool = prevTool;
+    }
+  };
   const toolset = {
     ...rawToolset,
+    executeTool: wrappedExecuteTool,
     get tools() {
       return typeof rawToolset.getTools === "function" ? rawToolset.getTools() : rawToolset.tools;
     },

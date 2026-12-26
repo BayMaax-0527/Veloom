@@ -128,6 +128,7 @@ export interface VeloomInvokeContractMap {
   "veloom:settings:setPermissionPolicy": FnContract<VeloomApi["settings"]["setPermissionPolicy"]>;
   "veloom:settings:getPreferences": FnContract<VeloomApi["settings"]["getPreferences"]>;
   "veloom:settings:setPreferences": FnContract<VeloomApi["settings"]["setPreferences"]>;
+  "veloom:security:listEgressLedger": FnContract<NonNullable<VeloomApi["settings"]["listEgressLedger"]>>;
   "veloom:ext:openPluginAuthWindow": FnContract<VeloomApi["extensions"]["openPluginAuthWindow"]>;
   "veloom:ext:importLocalCliTokenToMcp": FnContract<VeloomApi["extensions"]["importLocalCliTokenToMcp"]>;
   "veloom:ext:startMailOAuthLogin": FnContract<VeloomApi["extensions"]["startMailOAuthLogin"]>;

@@ -85,7 +85,7 @@ export function makeContext(
   const facts = (
     db
       .prepare(
-        "SELECT * FROM narrative_facts WHERE domain=? AND created_at<=? AND (recorded_until IS NULL OR recorded_until>?) AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?) ORDER BY (basis_kind='owner') DESC,(fact_kind IN ('constraint','decision')) DESC,created_at DESC LIMIT 200"
+        "SELECT * FROM narrative_facts WHERE domain=? AND created_at<=? AND (recorded_until IS NULL OR recorded_until>?) AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?) ORDER BY (basis_kind='owner') DESC,(fact_kind IN ('constraint','preference','decision')) DESC,created_at DESC LIMIT 200"
       )
       .all(domain, io.now, io.now, io.now, io.now) as unknown as Fact[]
   ).filter(visible);
@@ -95,7 +95,16 @@ export function makeContext(
     works.splice(0, works.length, ...works.filter((w) => refsOf(w).some((r) => ids.has(r.originalId))));
   }
   const rank = new Set(hits.map((h) => h.id));
-  const picked = facts.sort((a, b) => Number(rank.has(b.fact_id)) - Number(rank.has(a.fact_id))).slice(0, 32);
+  const ownerRules = facts.filter(
+    (f) => f.basis_kind === "owner" && (f.fact_kind === "constraint" || f.fact_kind === "preference")
+  );
+  const picked = [
+    ...ownerRules,
+    ...facts
+      .filter((f) => !ownerRules.some((r) => r.fact_id === f.fact_id))
+      .sort((a, b) => Number(rank.has(b.fact_id)) - Number(rank.has(a.fact_id)))
+      .slice(0, Math.max(0, 32 - ownerRules.length)),
+  ];
   const last = (
     db
       .prepare(

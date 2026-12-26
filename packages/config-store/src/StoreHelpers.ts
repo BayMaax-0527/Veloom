@@ -756,6 +756,19 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         (raw as { veloAppearance?: Partial<AppPreferences["loomiAppearance"]> } | undefined)?.veloAppearance
     ),
     ...sanitizePromptTemplatesState(raw?.promptTemplates, raw?.promptTemplatesCustomized),
+    ...(typeof raw?.egressPiiShield === "boolean" ? { egressPiiShield: raw.egressPiiShield } : {}),
+    ...(raw?.projectReadOnlyMounts && typeof raw.projectReadOnlyMounts === "object"
+      ? {
+          projectReadOnlyMounts: Object.fromEntries(
+            Object.entries(raw.projectReadOnlyMounts)
+              .filter(([k, v]) => k.trim() && Array.isArray(v))
+              .map(([k, v]) => [
+                k.trim(),
+                v.filter((d): d is string => typeof d === "string" && d.trim().length > 0).slice(0, 32),
+              ])
+          ),
+        }
+      : {}),
     loomiImportExternalSelection: Boolean(raw?.loomiImportExternalSelection),
     locale:
       raw?.locale === "system" || raw?.locale === "zh-CN" || raw?.locale === "en-US"

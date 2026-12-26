@@ -535,6 +535,20 @@ export interface VeloomApi {
       error?: string;
     }>;
     getBudgetStatus: () => Promise<import("./CoreTypes.js").BudgetStatusSnapshot>;
+    listEgressLedger?: (options?: { sessionId?: string | null; limit?: number }) => Promise<
+      Array<{
+        id: string;
+        sessionId: string | null;
+        turnId: string | null;
+        providerId: string | null;
+        modelId: string | null;
+        endpointOrigin: string | null;
+        localPath: string | null;
+        scopeSummary: string | null;
+        piiShieldCount: number;
+        createdAt: string;
+      }>
+    >;
     onLocaleChanged?: (
       listener: (payload: {
         preference: import("./I18n.js").LocalePreference;

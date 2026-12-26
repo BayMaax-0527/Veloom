@@ -2,6 +2,12 @@ import { join } from "node:path";
 import { acpSteerStrategyToUiMode, TurnInbox } from "@veloom/acp-gateway";
 import { inferDefaultSteerMode, type TurnInboxSnapshot, type TurnSteerMode } from "@veloom/shared/Types.js";
 import { AgentTeamBoard } from "./AgentTeamBoard.js";
+import {
+  loadPersistedAgentRuntimeState,
+  savePersistedAgentRuntimeState,
+  type PersistedSubagentSummary,
+  type PersistedTeamBoardSnapshot,
+} from "./AgentStatePersistence.js";
 import { CrossSessionDispatchGuard } from "./CrossSessionTools.js";
 import { GoalDriver } from "./GoalDriver.js";
 import { JobRegistry } from "./JobRegistry.js";
@@ -156,8 +162,52 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
   });
   (rt as { crossSessionGuard: CrossSessionDispatchGuard }).crossSessionGuard =
     new CrossSessionDispatchGuard();
+  const persistedAgentState = loadPersistedAgentRuntimeState(dataDir);
+  const persistedSubagents = new Map<string, PersistedSubagentSummary>(
+    persistedAgentState.subagents.map((s) => [s.id, s])
+  );
+  const persistedBoards = new Map<string, PersistedTeamBoardSnapshot>(
+    persistedAgentState.teamBoards.map((b) => [b.sessionId, b])
+  );
+  let persistAgentTimer: ReturnType<typeof setTimeout> | null = null;
+  const schedulePersistAgentState = () => {
+    if (persistAgentTimer) return;
+    persistAgentTimer = setTimeout(() => {
+      persistAgentTimer = null;
+      void savePersistedAgentRuntimeState(dataDir, {
+        version: 1,
+        subagents: Array.from(persistedSubagents.values()),
+        teamBoards: Array.from(persistedBoards.values()),
+      }).catch(() => {});
+    }, 500);
+    persistAgentTimer.unref?.();
+  };
   (rt as { teamBoard: AgentTeamBoard }).teamBoard = new AgentTeamBoard({
     onUpdated: (board) => {
+      const b = board as unknown as {
+        rootSessionId?: string;
+        tasks?: Array<{ id?: string; title?: string; status?: string; owner?: string }>;
+        messages?: Array<{ id?: string; from?: string; content?: string; text?: string; at?: number }>;
+      };
+      if (b.rootSessionId) {
+        persistedBoards.set(b.rootSessionId, {
+          sessionId: b.rootSessionId,
+          tasks: (b.tasks ?? []).map((t) => ({
+            id: String(t.id ?? ""),
+            title: String(t.title ?? ""),
+            status: String(t.status ?? ""),
+            ...(t.owner ? { owner: String(t.owner) } : {}),
+          })),
+          messages: (b.messages ?? []).map((m) => ({
+            id: String(m.id ?? ""),
+            from: String(m.from ?? ""),
+            text: String(m.text ?? m.content ?? ""),
+            at: Number(m.at ?? Date.now()),
+          })),
+          updatedAt: Date.now(),
+        });
+        schedulePersistAgentState();
+      }
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:teamBoardUpdated", board);
     },
   });
@@ -179,6 +229,17 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       rt.dispatchIdleSessionTurn?.(rootSessionId);
     },
     onSubagentsUpdated: (payload) => {
+      for (const s of payload.subagents) {
+        persistedSubagents.set(s.id, {
+          id: s.id,
+          parentSessionId: payload.parentSessionId || s.parentSessionId,
+          label: s.name || s.role,
+          status: s.status,
+          summary: s.lastMessagePreview ?? "",
+          updatedAt: s.updatedAt || Date.now(),
+        });
+      }
+      if (payload.subagents.length > 0) schedulePersistAgentState();
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:subagentsUpdated", payload);
     },
     runDirectSubagent: async (params) => {
@@ -197,7 +258,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       rt.db?.recordUsageEvent?.(input);
     },
     fetchImpl: electronFetch,
-    breaker: rt.llmCircuitBreaker,
+    breaker: rt.backgroundLlmCircuitBreaker,
   });
   (rt as { goalDriver: GoalDriver }).goalDriver = new GoalDriver({
     getPersistedGoal: (sessionId) => rt.db?.getSessionActiveGoal?.(sessionId) ?? null,

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DirectUsageCounter, TurnTelemetryTracker } from "./DirectUsageCounter.js";
+import { prepareTurnEgressContext } from "./EgressLedgerService.js";
 import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import {
@@ -652,6 +653,20 @@ async function executeReservedChatTurn(
         authorizedLocalPaths: sessionAuthorizedPaths,
       });
       const current = apiPrompt(promptBlocks);
+      const egressCtx = prepareTurnEgressContext({
+        db: typeof rt.db?.getRawDatabase === "function" ? rt.db.getRawDatabase() : null,
+        enabledPiiShield: rt.cachedPreferences.egressPiiShield === true,
+        sessionId,
+        turnId,
+        providerId: sess.providerId,
+        modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
+        baseUrl: profile.baseUrl,
+        attachedPaths: [...sessionAuthorizedPaths],
+        outboundText: current.content,
+      });
+      if (egressCtx.shield && egressCtx.maskedText !== current.content) {
+        current.content = egressCtx.maskedText;
+      }
       history.push(current);
 
       let lastRecoveryCheckpointAt = 0;
@@ -667,7 +682,8 @@ async function executeReservedChatTurn(
         onTextDelta: (chunk: string) => {
           telemetry.markFirstToken();
           touchRecovery("llm");
-          baseCallbacks.onTextDelta?.(chunk);
+          const out = egressCtx.streamUnmasker ? egressCtx.streamUnmasker.push(chunk) : chunk;
+          if (out) baseCallbacks.onTextDelta?.(out);
         },
         onThoughtDelta: (chunk: string) => {
           telemetry.markFirstToken();

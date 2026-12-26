@@ -520,6 +520,8 @@ const api: VeloomApi = {
     cleanupStorage: () => ipcRenderer.invoke("veloom:settings:cleanupStorage"),
     runAutoBackupNow: () => ipcRenderer.invoke("veloom:settings:runAutoBackupNow"),
     getBudgetStatus: () => ipcRenderer.invoke("veloom:settings:getBudgetStatus"),
+    listEgressLedger: (options?: { sessionId?: string | null; limit?: number }) =>
+      ipcRenderer.invoke("veloom:security:listEgressLedger", options),
     onLocaleChanged: (listener) => subscribePushEvent("veloom:settings:localeChanged", listener),
   },
   usage: {

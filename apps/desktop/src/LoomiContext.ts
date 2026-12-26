@@ -128,7 +128,8 @@ export function conversationContext(
   const shownFacts = inputFacts(ctx.facts).filter(
     (_, i) =>
       related.has(ctx.facts[i].fact_id) ||
-      (ctx.facts[i].basis_kind === "owner" && ctx.facts[i].fact_kind === "constraint")
+      (ctx.facts[i].basis_kind === "owner" &&
+        (ctx.facts[i].fact_kind === "constraint" || ctx.facts[i].fact_kind === "preference"))
   );
   // Previous outputs may be much larger than the new question. They are evidence,
   // never system instructions. Feed them through the same range reader as attachments.

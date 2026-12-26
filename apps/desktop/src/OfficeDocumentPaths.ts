@@ -7,6 +7,7 @@ import {
   type ZipByteTracker,
 } from "@veloom/shared/SafeOfficeZip.js";
 import { isBlockedSensitiveHostPath, isContainedPath, isProtectedSensitiveFile } from "./SecurityRules.js";
+import { resolveReadOnlyMountedPath } from "./ProjectMountTable.js";
 import { resolvePdfJsNodeAssetOptions } from "./PdfJsNodeOptions.js";
 
 export const DOCUMENT_RENDER_TOOL_NAME = "veloom_document_render";
@@ -161,6 +162,7 @@ export async function resolveAuthorizedOfficePath(params: {
   mode: "read" | "write";
   allowMissing?: boolean;
   authorizedLocalPaths?: ReadonlySet<string>;
+  readOnlyMountDirs?: readonly string[];
   protectedFilePatterns?: string[];
 }): Promise<{ path: string; relativePath: string; insideProject: boolean }> {
   const cleaned = params.rawPath.trim();
@@ -189,6 +191,19 @@ export async function resolveAuthorizedOfficePath(params: {
       if (!info.isFile()) throw new Error(`Target is not a regular file: ${cleaned}`);
       assertNotSensitivePath(target, params.protectedFilePatterns);
       return { path: target, relativePath: basename(target), insideProject: false };
+    }
+  }
+
+  if (!insideByResolved && !insideByReal && params.mode === "read" && params.readOnlyMountDirs?.length) {
+    const mounted = resolveReadOnlyMountedPath(
+      params.readOnlyMountDirs,
+      candidate,
+      params.protectedFilePatterns
+    );
+    if (mounted) {
+      const info = await stat(mounted);
+      if (!info.isFile()) throw new Error(`Target is not a regular file: ${cleaned}`);
+      return { path: mounted, relativePath: basename(mounted), insideProject: false };
     }
   }
 
