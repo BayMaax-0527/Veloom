@@ -283,6 +283,23 @@ async function openInteractive(loomStartPromise?: Promise<unknown>) {
   registerMediaProtocol(rt);
   registerIpcHandlers();
   createWindow(rt);
+  let smokeCspViolations = 0;
+  let smokeLoadPromise: Promise<void> | null = null;
+  if (process.env.VELOOM_SMOKE_TEST === "1" && rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+    const wc = rt.mainWindow.webContents;
+    wc.on("console-message", (event) => {
+      if (
+        typeof event.message === "string" &&
+        event.message.includes("Refused to") &&
+        event.message.includes("Content Security Policy")
+      ) {
+        smokeCspViolations++;
+      }
+    });
+    smokeLoadPromise = wc.isLoading()
+      ? new Promise<void>((resolve) => wc.once("did-finish-load", () => resolve()))
+      : Promise.resolve();
+  }
   if (loomStartPromise) await loomStartPromise;
   if (pendingDeepLink) {
     const action = pendingDeepLink;
@@ -321,18 +338,8 @@ async function openInteractive(loomStartPromise?: Promise<unknown>) {
   };
 
   if (process.env.VELOOM_SMOKE_TEST === "1") {
-    let smokeCspViolations = 0;
-    rt.mainWindow?.webContents.on("console-message", (event) => {
-      if (
-        typeof event.message === "string" &&
-        event.message.includes("Refused to") &&
-        event.message.includes("Content Security Policy")
-      ) {
-        smokeCspViolations++;
-      }
-    });
-    rt.mainWindow?.webContents.once("did-finish-load", () => {
-      void (async () => {
+    void (smokeLoadPromise ?? Promise.resolve())
+      .then(async () => {
         if (process.env.VELOOM_SMOKE_DEEP === "1" && rt.mainWindow && !rt.mainWindow.isDestroyed()) {
           const probe = await rt.mainWindow.webContents.executeJavaScript(
             `(async () => {
@@ -472,12 +479,12 @@ async function openInteractive(loomStartPromise?: Promise<unknown>) {
           rt.isQuitting = true;
           app.quit();
         }, 400);
-      })().catch((error) => {
+      })
+      .catch((error) => {
         console.error("VELOOM_SMOKE_START_FAILED", error);
         rt.isQuitting = true;
         app.exit(1);
       });
-    });
   }
 }
 
