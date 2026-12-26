@@ -22,6 +22,7 @@ import { ownsLoomFrame } from "./CoreLoomIpc.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { type MainRuntime, sendEvent } from "./MainRuntime.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
+import { rewindSessionFilesToMessage } from "./TurnCheckpointService.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 
 const inFlightModelRetries = new Map<string, Promise<ModelRetryExecuteResult>>();
@@ -503,6 +504,20 @@ export async function executeModelSwitchRetry(
         originalSessionId: req.sessionId,
         originalUserMessageId: forked.originalUserMessageId,
       };
+    }
+
+    if (req.rewindWorkspaceFiles && rt.dataDir && typeof rt.db?.getRawDatabase === "function") {
+      const sess = rt.db.getSession(req.sessionId);
+      const proj = sess
+        ? rt.db.listProjects({ includeHidden: true }).find((p) => p.id === sess.projectId)
+        : null;
+      await rewindSessionFilesToMessage({
+        db: rt.db.getRawDatabase(),
+        dataDir: rt.dataDir,
+        sessionId: req.sessionId,
+        anchorMessageId: anchor.userMsg.id,
+        projectRoot: proj?.path ?? null,
+      }).catch(() => {});
     }
 
     let backupSession: SessionRecord | null = null;

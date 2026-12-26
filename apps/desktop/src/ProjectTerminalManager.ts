@@ -6,6 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import type { TerminalEvent } from "@veloom/shared/Types.js";
+import { findPowerShellExecutable, spawnWindowsConPty } from "./WinConPtyBridge.js";
 
 export function findExecutable(name: string, candidates: string[]): string | null {
   const isWin = process.platform === "win32";
@@ -177,7 +178,6 @@ export class TerminalSessionManager {
       ? findExecutable("python3", ["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"])
       : null;
 
-    const usePtyBridge = Boolean(pythonBin);
     const cleanEnv: Record<string, string | undefined> = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (!/^(?:VELOOM|ELECTRON)_/i.test(k)) cleanEnv[k] = v;
@@ -195,13 +195,20 @@ export class TerminalSessionManager {
       detached: !platformAdapter.isWindows,
       windowsHide: true,
     };
-    const child = usePtyBridge
-      ? spawn(
-          pythonBin!,
-          ["-u", "-c", PYTHON_PTY_BRIDGE, shell, String(safeCols), String(safeRows)],
-          spawnOpts
-        )
-      : spawn(shell, platformAdapter.isWindows ? [] : ["-i"], spawnOpts);
+    const winConPtyChild =
+      platformAdapter.isWindows && findPowerShellExecutable(cleanEnv)
+        ? spawnWindowsConPty({ shell, cwd: safeRoot, cols: safeCols, rows: safeRows, env: cleanEnv })
+        : null;
+    const usePtyBridge = Boolean(pythonBin || winConPtyChild);
+    const child =
+      winConPtyChild ??
+      (pythonBin
+        ? spawn(
+            pythonBin,
+            ["-u", "-c", PYTHON_PTY_BRIDGE, shell, String(safeCols), String(safeRows)],
+            spawnOpts
+          )
+        : spawn(shell, platformAdapter.isWindows ? [] : ["-i"], spawnOpts));
     child.stdin?.on("error", () => {});
 
     const decoder = new StringDecoder("utf8");

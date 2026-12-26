@@ -97,6 +97,7 @@ export function recordUsageEvent(
   const contextSize = safeInt(input.contextSize);
   const searchCount = safeInt(input.searchCount);
   const durationMs = safeInt(input.durationMs);
+  const optInt = (n?: number | null): number | null => (validCount(n) ? Math.round(n) : null);
   const charges = Object.entries(input.costsByCurrency ?? {}).filter(
     ([code, value]) => /^[A-Z]{3}$/.test(code) && validCount(value)
   );
@@ -127,9 +128,10 @@ export function recordUsageEvent(
       `INSERT INTO usage_events (
          id, session_id, project_id, source, provider_id, model_id,
          input_tokens, output_tokens, thought_tokens, cached_tokens, total_tokens, tokens_reported,
-         context_used, context_size, cost_amount, cost_currency, cumulative_cost_session_id,
-         cumulative_cost_amount, search_count, duration_ms, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         context_used, context_size, cost_amount, cost_currency, cost_estimated,
+         cumulative_cost_session_id, cumulative_cost_amount, search_count, duration_ms,
+         turn_id, actor_kind, ttft_ms, tool_duration_ms, approval_wait_ms, mcp_connect_ms, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       input.sessionId ?? null,
@@ -147,10 +149,17 @@ export function recordUsageEvent(
       contextSize,
       costAmount,
       costCurrency,
+      Number(Boolean(input.costEstimated && costAmount !== null)),
       cumulativeSession,
       cumulativeSession ? reportedCost : null,
       searchCount,
       durationMs,
+      input.turnId?.trim() || null,
+      input.actorKind?.trim() || null,
+      optInt(input.ttftMs),
+      optInt(input.toolDurationMs),
+      optInt(input.approvalWaitMs),
+      optInt(input.mcpConnectMs),
       createdAt
     );
     if (charges.length > 1) {
@@ -589,7 +598,9 @@ export function getUsageStats(
               u.input_tokens, u.output_tokens, u.total_tokens,
               COALESCE(u.tokens_reported, u.total_tokens > 0 OR u.input_tokens > 0 OR u.output_tokens > 0) AS tokens_reported,
               u.context_used, u.context_size, u.cost_amount, u.cost_currency,
-              COALESCE(u.search_count, 0) AS search_count, u.duration_ms, u.created_at
+              COALESCE(u.cost_estimated, 0) AS cost_estimated,
+              COALESCE(u.search_count, 0) AS search_count, u.duration_ms,
+              u.ttft_ms, u.tool_duration_ms, u.approval_wait_ms, u.mcp_connect_ms, u.created_at
        FROM usage_events u
        ${whereClause}
        ORDER BY u.created_at DESC
@@ -610,8 +621,13 @@ export function getUsageStats(
     contextSize: Number(r.context_size ?? 0),
     costAmount: r.cost_amount != null ? Number(r.cost_amount) : null,
     costCurrency: r.cost_currency ? String(r.cost_currency) : null,
+    costEstimated: Boolean(r.cost_estimated),
     searchCount: Math.max(0, Math.round(Number(r.search_count ?? 0))),
     durationMs: Number(r.duration_ms ?? 0),
+    ttftMs: r.ttft_ms != null ? Number(r.ttft_ms) : null,
+    toolDurationMs: r.tool_duration_ms != null ? Number(r.tool_duration_ms) : null,
+    approvalWaitMs: r.approval_wait_ms != null ? Number(r.approval_wait_ms) : null,
+    mcpConnectMs: r.mcp_connect_ms != null ? Number(r.mcp_connect_ms) : null,
     createdAt: String(r.created_at),
   }));
 

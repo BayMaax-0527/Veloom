@@ -105,6 +105,7 @@ export const modelRetryExecuteRequestSchema = z.strictObject({
   target: modelRetryTargetSchema,
   mode: modelRetryModeSchema,
   confirmedDisclosure: z.boolean().optional(),
+  rewindWorkspaceFiles: z.boolean().optional(),
   access: retryAccessSchema.extend({ preset: z.literal("ask") }).optional(),
   expected: matterTurnTargetSchema,
   webSearch: webSearchTurnRequestSchema,

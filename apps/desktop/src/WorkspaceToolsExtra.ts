@@ -27,6 +27,7 @@ import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import type { WebSearchProviderId, WebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { editDocxInPlace, editXlsxInPlace, type DocxEditOp, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
+import { applyMultiHunkTextEdits, applyTolerantTextEdit } from "./WorkspaceFileEdit.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import {
@@ -56,19 +57,35 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
     name: "edit_project_file",
     kind: "edit",
     description:
-      "Perform a targeted in-place text replacement inside an existing UTF-8 project file without overwriting unrelated content. Fails safely if oldText is missing or ambiguous (unless replaceAll=true).",
+      "Perform targeted in-place text replacement(s) inside an existing UTF-8 project file without overwriting unrelated content. Supports either single {oldText, newText} or atomic multi-hunk {edits: [{oldText, newText, replaceAll?}]}. Uses tolerant line-ending/whitespace/indentation matching and fails safely if ambiguous.",
     inputSchema: {
       type: "object",
       properties: {
         path: { type: "string", description: "Relative or absolute path inside the current project" },
-        oldText: { type: "string", description: "Exact existing text snippet to find and replace" },
-        newText: { type: "string", description: "Replacement text" },
+        oldText: {
+          type: "string",
+          description: "Existing text snippet to find and replace (single edit mode)",
+        },
+        newText: { type: "string", description: "Replacement text (single edit mode)" },
         replaceAll: {
           type: "boolean",
           description: "Replace all occurrences (default false; requires unique match when false)",
         },
+        edits: {
+          type: "array",
+          description: "Optional atomic batch of sequential replacements applied in memory before saving",
+          items: {
+            type: "object",
+            properties: {
+              oldText: { type: "string" },
+              newText: { type: "string" },
+              replaceAll: { type: "boolean" },
+            },
+            required: ["oldText", "newText"],
+          },
+        },
       },
-      required: ["path", "oldText", "newText"],
+      required: ["path"],
     },
   },
   {
@@ -82,6 +99,10 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
         query: { type: "string", description: "Keyword or regex pattern to search for" },
         regex: { type: "boolean", description: "Treat query as regular expression (default false)" },
         caseSensitive: { type: "boolean", description: "Case-sensitive matching (default false)" },
+        glob: { type: "string", description: "Optional glob filter (e.g. '*.ts, !*.test.ts')" },
+        subdir: { type: "string", description: "Optional subdirectory to scope the search" },
+        contextLines: { type: "number", description: "Optional context lines around each match (0-5)" },
+        filesOnly: { type: "boolean", description: "When true, return only matching files (1 hit/file)" },
         maxResults: {
           type: "number",
           description: "Maximum number of matches to return (default 40, max 100)",
@@ -501,26 +522,9 @@ export function applyTargetedTextEdit(
   newText: string,
   replaceAll = false
 ): { ok: true; nextContent: string; replacements: number } | { ok: false; error: string } {
-  if (!oldText) {
-    return { ok: false, error: "oldText 不能为空" };
-  }
-  const occurrences = content.split(oldText).length - 1;
-  if (occurrences === 0) {
-    return {
-      ok: false,
-      error: "未在文件中找到完全匹配的 oldText，请先用 read_project_file 核对原文（含缩进与换行）后重试。",
-    };
-  }
-  if (occurrences > 1 && !replaceAll) {
-    return {
-      ok: false,
-      error: `oldText 在文件中匹配到 ${occurrences} 处，为避免误改已中止。请提供更长的上下文使匹配唯一，或显式设置 replaceAll: true。`,
-    };
-  }
-  const nextContent = replaceAll
-    ? content.split(oldText).join(newText)
-    : content.replace(oldText, () => newText);
-  return { ok: true, nextContent, replacements: replaceAll ? occurrences : 1 };
+  const res = applyTolerantTextEdit(content, oldText, newText, replaceAll);
+  if (!res.ok) return res;
+  return { ok: true, nextContent: res.nextContent, replacements: res.replacements };
 }
 
 async function readBoundedResponseText(res: Response, maxBytes: number): Promise<string> {
@@ -718,6 +722,7 @@ export interface ExtraWorkspaceToolContext {
   signal?: AbortSignal;
   permit: (request: ToolPermission) => Promise<boolean>;
   denied: () => ApiToolExecResult;
+  onBeforeWrite?: (path: string) => Promise<void>;
   onWrite: (path: string) => void;
 }
 
@@ -740,11 +745,14 @@ export async function executeExtraWorkspaceTool(
 
   if (name === "edit_project_file") {
     const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+    const batchEdits = Array.isArray(args.edits)
+      ? (args.edits as Array<{ oldText: string; newText: string; replaceAll?: boolean }>)
+      : null;
     const oldText = typeof args.oldText === "string" ? args.oldText : "";
     const newText = typeof args.newText === "string" ? args.newText : "";
     const replaceAll = Boolean(args.replaceAll);
-    if (!rawPath || !oldText) {
-      return { outputText: "请提供有效的文件路径 path 与要替换的原文 oldText", isError: true };
+    if (!rawPath || (!batchEdits && !oldText)) {
+      return { outputText: "请提供有效的文件路径 path 以及 oldText/newText 或 edits 数组", isError: true };
     }
     const rawProt = isProtectedSensitiveFile(rawPath, ctx.permissionPolicy?.protectedFilePatterns);
     if (rawProt.protected) {
@@ -759,7 +767,9 @@ export async function executeExtraWorkspaceTool(
       };
     }
     const current = await readEditableText(targetPath);
-    const applied = applyTargetedTextEdit(current.content, oldText, newText, replaceAll);
+    const applied = batchEdits
+      ? applyMultiHunkTextEdits(current.content, batchEdits)
+      : applyTolerantTextEdit(current.content, oldText, newText, replaceAll);
     if (!applied.ok) {
       return { outputText: applied.error, isError: true };
     }
@@ -776,8 +786,22 @@ export async function executeExtraWorkspaceTool(
       return ctx.denied();
     }
     ctx.signal?.throwIfAborted();
+    await ctx.onBeforeWrite?.(targetPath);
     await saveEditableText(ctx.projectRoot, targetPath, applied.nextContent, current.revision);
     ctx.onWrite(targetPath);
+    const diffs = batchEdits
+      ? batchEdits.slice(0, 8).map((h) => ({
+          path: targetPath,
+          oldText: safeSliceUtf16(String(h.oldText ?? ""), 0, 1500),
+          newText: safeSliceUtf16(String(h.newText ?? ""), 0, 1500),
+        }))
+      : [
+          {
+            path: targetPath,
+            oldText: safeSliceUtf16(oldText, 0, 3000),
+            newText: safeSliceUtf16(newText, 0, 3000),
+          },
+        ];
     return {
       outputText: JSON.stringify({
         ok: true,
@@ -786,13 +810,7 @@ export async function executeExtraWorkspaceTool(
         replacements: applied.replacements,
       }),
       locations: [{ path: targetPath }],
-      diffs: [
-        {
-          path: targetPath,
-          oldText: safeSliceUtf16(oldText, 0, 3000),
-          newText: safeSliceUtf16(newText, 0, 3000),
-        },
-      ],
+      diffs,
     };
   }
 
@@ -803,6 +821,10 @@ export async function executeExtraWorkspaceTool(
     const res = await searchProjectContent(ctx.projectRoot, query, {
       regex: Boolean(args.regex),
       caseSensitive: Boolean(args.caseSensitive),
+      ...(typeof args.glob === "string" && args.glob.trim() ? { glob: args.glob.trim() } : {}),
+      ...(typeof args.subdir === "string" && args.subdir.trim() ? { subdir: args.subdir.trim() } : {}),
+      ...(typeof args.contextLines === "number" ? { contextLines: args.contextLines } : {}),
+      ...(args.filesOnly === true ? { filesOnly: true } : {}),
       maxMatches: maxResults + 20,
     });
     const safeMatches: Array<{ path: string; line: number; preview: string; location?: unknown }> = [];
@@ -899,6 +921,7 @@ export async function executeExtraWorkspaceTool(
       return ctx.denied();
     }
     ctx.signal?.throwIfAborted();
+    await ctx.onBeforeWrite?.(targetPath);
     const res =
       name === "veloom_edit_xlsx"
         ? await editXlsxInPlace(targetPath, ops as XlsxEditOp[], recheck)

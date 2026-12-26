@@ -12,6 +12,7 @@ import type {
   ProjectContentSearchOptions,
   SearchLocation,
 } from "../../../packages/shared/src/Types.js";
+import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
 import {
   createGlobFilter,
   createSearchPattern,
@@ -138,6 +139,8 @@ async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
 
 async function cachedBlocks(file: SearchFile): Promise<SearchBlock[]> {
   try {
+    const placeholder = await detectCloudPlaceholder(file.path, file.name);
+    if (placeholder.isPlaceholder) return [];
     const info = await stat(file.path);
     if (!info.isFile() || !info.size || info.size > MAX_INDEXABLE_BYTES) return [];
     const existing = textCache.get(file.path);

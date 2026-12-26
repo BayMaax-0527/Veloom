@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { ocrSemaphore } from "./LocalMediaLimiter.js";
 import { resolveOfficePdfJsAssetOptions } from "./OfficePreview.js";
 import { findPdftoppmBinary } from "./OfficeProcessRunner.js";
 
@@ -516,7 +517,26 @@ export async function extractScannedPdfFallback(
     maxImageBytes?: number;
     cacheDir?: string;
     totalPagesHint?: number;
+    signal?: AbortSignal;
     /** Skip OS-specific external tools (Swift Vision / pdftoppm) to force bundled pdfjs-canvas fallback. */
+    preferBundledRenderer?: boolean;
+  }
+): Promise<ScannedPdfFallbackResult> {
+  options?.signal?.throwIfAborted();
+  return await ocrSemaphore.run(async () => {
+    options?.signal?.throwIfAborted();
+    return await extractScannedPdfFallbackInner(filePath, options);
+  }, options?.signal);
+}
+
+async function extractScannedPdfFallbackInner(
+  filePath: string,
+  options?: {
+    maxPages?: number;
+    maxImageBytes?: number;
+    cacheDir?: string;
+    totalPagesHint?: number;
+    signal?: AbortSignal;
     preferBundledRenderer?: boolean;
   }
 ): Promise<ScannedPdfFallbackResult> {
@@ -589,6 +609,7 @@ export async function extractScannedPdfFallback(
         const { stdout } = await execFileAsync(compiledBin, [filePath, outDir, String(maxPages)], {
           timeout: 20_000,
           maxBuffer: 8 * 1024 * 1024,
+          signal: options?.signal,
         });
         const parsed = JSON.parse(stdout.trim()) as {
           totalPages?: number;

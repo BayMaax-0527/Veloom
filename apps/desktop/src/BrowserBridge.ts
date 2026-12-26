@@ -20,7 +20,6 @@ import {
   ALLOWED_BROWSER_BRIDGE_PARTITION,
   assertSafeBrowserNavigationUrl,
   classifyBrowserHostScope,
-  resolveSafeManagedInboxDownload,
 } from "./BrowserBridgePolicy.js";
 import {
   type PendingHumanHandoff,
@@ -31,6 +30,7 @@ import {
   waitForGuestLoadSettle,
   waitForPendingTabOpen,
 } from "./BrowserBridgeWaiters.js";
+import { routeManagedBrowserDownload } from "./BrowserDownloadGuard.js";
 
 export interface BrowserBridgeHost {
   openBrowserTab: (url: string) => void;
@@ -313,28 +313,17 @@ export class BrowserBridge {
     const projectRoot = this.sessionProjectRoots.get(ownerSessionId);
     if (!projectRoot) return { managed: false };
 
-    const target = resolveSafeManagedInboxDownload(
+    return routeManagedBrowserDownload({
       projectRoot,
-      item.getFilename(),
-      this.reservedDownloadPaths
-    );
-    if (!target) return { managed: false };
-    try {
-      this.reservedDownloadPaths.add(target.absPath);
-      item.setSavePath(target.absPath);
-      item.once("done", (_event, state) => {
-        this.reservedDownloadPaths.delete(target.absPath);
-        if (state === "completed") {
-          guestRec.recentDownloads.push(target.relativePath);
-          if (guestRec.recentDownloads.length > 20) guestRec.recentDownloads.shift();
-          this.updateState({ lastDownloadRelativePath: target.relativePath });
-          this.host.onDownloadSaved?.(target.absPath, target.relativePath);
-        }
-      });
-      return { managed: true, savePath: target.absPath, relativePath: target.relativePath };
-    } catch {
-      return { managed: false };
-    }
+      item,
+      reservedPaths: this.reservedDownloadPaths,
+      onSaved: (absPath, relativePath) => {
+        guestRec.recentDownloads.push(relativePath);
+        if (guestRec.recentDownloads.length > 20) guestRec.recentDownloads.shift();
+        this.updateState({ lastDownloadRelativePath: relativePath });
+        this.host.onDownloadSaved?.(absPath, relativePath);
+      },
+    });
   }
 
   pauseByUser(reason = "你已暂停 AI 操控，可直接在页面操作"): BrowserBridgeControlState {
@@ -356,13 +345,35 @@ export class BrowserBridge {
     return this.getState();
   }
 
+  getApprovedPrivateHostsForGuest(guestWebContentsId: number): ReadonlySet<string> | undefined {
+    const ownerSessionId =
+      (this.state.phase !== "idle" && this.state.tabWebContentsId === guestWebContentsId
+        ? this.state.sessionId
+        : null) ?? this.tabOwners.get(guestWebContentsId);
+    if (!ownerSessionId) return undefined;
+    return this.approvedPrivateHostsBySession.get(ownerSessionId);
+  }
+
+  private detachDebuggerForGuest(guestWebContentsId: number | null): void {
+    if (guestWebContentsId === null) return;
+    const rec = this.guests.get(guestWebContentsId);
+    if (!rec || rec.webContents.isDestroyed()) return;
+    try {
+      if (rec.webContents.debugger.isAttached()) rec.webContents.debugger.detach();
+    } catch {
+      // ignore detach errors on closing guest
+    }
+  }
+
   cancelControl(): BrowserBridgeControlState {
     const activeSid = this.state.sessionId;
+    const controlledTabId = this.state.tabWebContentsId;
     if (activeSid) {
       this.cancelledSessions.add(activeSid);
       this.clearGraceForSession(activeSid);
       rejectPendingOpensForSession(this.pendingOpens, activeSid, "用户已取消浏览器操控。");
     }
+    this.detachDebuggerForGuest(controlledTabId);
     this.resetToIdle("cancelled");
     return this.getState();
   }
@@ -381,6 +392,7 @@ export class BrowserBridge {
       });
     }
     if (this.state.sessionId === sessionId) {
+      this.detachDebuggerForGuest(this.state.tabWebContentsId ?? managedTabId);
       this.resetToIdle("cancelled");
     }
   }

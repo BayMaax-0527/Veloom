@@ -756,6 +756,58 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         (raw as { veloAppearance?: Partial<AppPreferences["loomiAppearance"]> } | undefined)?.veloAppearance
     ),
     ...sanitizePromptTemplatesState(raw?.promptTemplates, raw?.promptTemplatesCustomized),
+    ...(typeof raw?.egressPiiShield === "boolean" ? { egressPiiShield: raw.egressPiiShield } : {}),
+    ...(raw?.projectReadOnlyMounts && typeof raw.projectReadOnlyMounts === "object"
+      ? {
+          projectReadOnlyMounts: Object.fromEntries(
+            Object.entries(raw.projectReadOnlyMounts)
+              .filter(([k, v]) => k.trim() && Array.isArray(v))
+              .map(([k, v]) => [
+                k.trim(),
+                v.filter((d): d is string => typeof d === "string" && d.trim().length > 0).slice(0, 32),
+              ])
+          ),
+        }
+      : {}),
+    ...(raw?.modelRouting && typeof raw.modelRouting === "object"
+      ? {
+          modelRouting: {
+            ...(typeof raw.modelRouting.lightProfileId === "string" && raw.modelRouting.lightProfileId.trim()
+              ? { lightProfileId: raw.modelRouting.lightProfileId.trim().slice(0, 120) }
+              : {}),
+            ...(typeof raw.modelRouting.lightModelId === "string" && raw.modelRouting.lightModelId.trim()
+              ? { lightModelId: raw.modelRouting.lightModelId.trim().slice(0, 200) }
+              : {}),
+            ...(typeof raw.modelRouting.visionFallbackProfileId === "string" &&
+            raw.modelRouting.visionFallbackProfileId.trim()
+              ? { visionFallbackProfileId: raw.modelRouting.visionFallbackProfileId.trim().slice(0, 120) }
+              : {}),
+            ...(typeof raw.modelRouting.visionFallbackModelId === "string" &&
+            raw.modelRouting.visionFallbackModelId.trim()
+              ? { visionFallbackModelId: raw.modelRouting.visionFallbackModelId.trim().slice(0, 200) }
+              : {}),
+            ...(Array.isArray(raw.modelRouting.fallbackChain)
+              ? {
+                  fallbackChain: raw.modelRouting.fallbackChain
+                    .filter(
+                      (entry) =>
+                        entry &&
+                        typeof entry === "object" &&
+                        typeof entry.profileId === "string" &&
+                        entry.profileId.trim().length > 0 &&
+                        typeof entry.modelId === "string" &&
+                        entry.modelId.trim().length > 0
+                    )
+                    .slice(0, 8)
+                    .map((entry) => ({
+                      profileId: entry.profileId.trim().slice(0, 120),
+                      modelId: entry.modelId.trim().slice(0, 200),
+                    })),
+                }
+              : {}),
+          },
+        }
+      : {}),
     loomiImportExternalSelection: Boolean(raw?.loomiImportExternalSelection),
     locale:
       raw?.locale === "system" || raw?.locale === "zh-CN" || raw?.locale === "en-US"

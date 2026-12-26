@@ -740,17 +740,8 @@ export async function fetchDynamicAcpRegistry(
   }
 }
 
-export function stripAnsiAndControls(raw: string): string {
-  return (
-    raw
-      // OSC sequences (e.g. OSC-8 hyperlinks)
-      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-      // CSI ANSI color/cursor sequences
-      .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
-      // Other single-char ESC sequences
-      .replace(/\x1b[@-Z\\-_]/g, "")
-  );
-}
+import { stripAnsiAndControls } from "@veloom/shared/OutputWindowing.js";
+export { stripAnsiAndControls };
 
 export function isSafeExternalAuthUrl(rawUrl: string): boolean {
   try {

@@ -20,6 +20,7 @@ import {
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { OfficePreviewData, PptSlidePreview, WordBlockPreview } from "@veloom/shared/Types.js";
 import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
+import { HARDENED_PDFJS_OPTIONS, sofficeSemaphore } from "./LocalMediaLimiter.js";
 import { parseStyledPptxSlides } from "./PptxPreviewParser.js";
 
 export { decodeXmlEntities };
@@ -308,8 +309,7 @@ export async function assessOfficePdfCjkFidelity(
     const task = pdfjs.getDocument({
       data: new Uint8Array(pdfBuf),
       ...resolveOfficePdfJsAssetOptions(),
-      useSystemFonts: true,
-      verbosity: 0,
+      ...HARDENED_PDFJS_OPTIONS,
     });
     try {
       const doc = await task.promise;
@@ -413,24 +413,28 @@ export async function tryConvertOfficeToPdfBase64(
           const timeoutMs = options?.timeoutMs ?? 30_000;
           const env = await officeFontEnvironment(workDir);
           if (options?.runConvert) {
-            await options.runConvert({ soffice, filePath, workDir, profileDir, timeoutMs, env });
+            await sofficeSemaphore.run(() =>
+              options.runConvert!({ soffice, filePath, workDir, profileDir, timeoutMs, env })
+            );
           } else {
-            await runSofficeIsolatedProcess(
-              soffice,
-              [
-                "--headless",
-                "--nologo",
-                "--nodefault",
-                "--nolockcheck",
-                "--norestore",
-                `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                workDir,
-                filePath,
-              ],
-              { timeoutMs, env }
+            await sofficeSemaphore.run(() =>
+              runSofficeIsolatedProcess(
+                soffice,
+                [
+                  "--headless",
+                  "--nologo",
+                  "--nodefault",
+                  "--nolockcheck",
+                  "--norestore",
+                  `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+                  "--convert-to",
+                  "pdf",
+                  "--outdir",
+                  workDir,
+                  filePath,
+                ],
+                { timeoutMs, env }
+              )
             );
           }
           const stem = basename(filePath, extname(filePath));
@@ -838,14 +842,16 @@ export async function readOfficePreviewData(filePath: string, cacheDir: string):
   }
 
   if (ext === ".docx" || ext === ".doc") {
-    const [parsed, pdfBase64] = await Promise.all([
-      readWordBlocks(filePath),
-      tryConvertOfficeToPdfBase64(filePath, cacheDir),
-    ]);
-    const warnings = [...parsed.warnings];
+    // `.doc` triggers soffice inside `readWordBlocks`, so serialize it to avoid double concurrent spawns.
+    const parsed = ext === ".doc" ? await readWordBlocks(filePath) : undefined;
+    const [finalParsed, pdfBase64] =
+      ext === ".doc"
+        ? [parsed!, await tryConvertOfficeToPdfBase64(filePath, cacheDir)]
+        : await Promise.all([readWordBlocks(filePath), tryConvertOfficeToPdfBase64(filePath, cacheDir)]);
+    const warnings = [...finalParsed.warnings];
     let pdfCjkDegraded = false;
-    if (pdfBase64 && parsed.blocks.length > 0) {
-      const sampleText = parsed.blocks
+    if (pdfBase64 && finalParsed.blocks.length > 0) {
+      const sampleText = finalParsed.blocks
         .slice(0, 24)
         .map((b) => b.text)
         .join("\n");
@@ -857,7 +863,7 @@ export async function readOfficePreviewData(filePath: string, cacheDir: string):
     }
     return {
       kind: "word",
-      wordBlocks: parsed.blocks,
+      wordBlocks: finalParsed.blocks,
       pdfBase64: pdfBase64 ?? undefined,
       libreOfficeUsed: Boolean(pdfBase64),
       pdfCjkDegraded: pdfCjkDegraded || undefined,
@@ -912,8 +918,7 @@ export async function* readPdfPages(filePath: string, maxPages = Infinity) {
   const task = pdfjs.getDocument({
     data: new Uint8Array(buf),
     ...resolveOfficePdfJsAssetOptions(),
-    useSystemFonts: true,
-    verbosity: 0,
+    ...HARDENED_PDFJS_OPTIONS,
   });
   try {
     const doc = await task.promise;

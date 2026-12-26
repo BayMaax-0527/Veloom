@@ -4,18 +4,13 @@ import { constants as fsConstants } from "node:fs";
 import { access, mkdir, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, extname, join, posix } from "node:path";
-import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { DOMParser } from "@xmldom/xmldom";
 import type JSZip from "jszip";
 import { selectPages, type DocumentContent, type DocumentReadOptions } from "./DocumentReadContract.js";
 import { createPlatformAdapter, platformAdapter } from "./PlatformAdapter.js";
-import {
-  loadBoundedOfficeZip,
-  readBoundedZipText,
-  MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES,
-} from "./SafeOfficeZip.js";
+import { loadBoundedOfficeZip, readBoundedZipBuffer, readBoundedZipText } from "./SafeOfficeZip.js";
 import { readEnvPath } from "./WinFsHelpers.js";
 
 const execFileAsync = promisify(execFile);
@@ -98,20 +93,7 @@ class Parts {
     if (existing) return existing;
     const entry = this.zip.file(path);
     if (!entry) throw new Error("内嵌图片不存在");
-    let size = 0;
-    const chunks: Buffer[] = [];
-    for await (const chunk of new Readable().wrap(entry.nodeStream("nodebuffer"))) {
-      const bytes = Buffer.from(chunk);
-      size += bytes.length;
-      this.tracker.totalUncompressedBytes += bytes.length;
-      if (
-        size > 10 * 1024 * 1024 ||
-        this.tracker.totalUncompressedBytes > MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES
-      )
-        throw new Error("嵌入图片解压超过安全范围");
-      chunks.push(bytes);
-    }
-    const buffer = Buffer.concat(chunks);
+    const buffer = await readBoundedZipBuffer(entry, this.tracker, 10 * 1024 * 1024);
     this.cache.set(path, buffer);
     return buffer;
   }

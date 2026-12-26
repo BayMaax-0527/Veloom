@@ -5,6 +5,7 @@ import type * as acp from "@agentclientprotocol/sdk";
 import type { MessageRecord, PromptAttachment } from "@veloom/shared/Types.js";
 import { modelSupportsVision, resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import { nativeCaptureRead } from "./CoreCaptureVision.js";
+import { extractImageOcrFallback, formatImageOcrFallbackBlock } from "./VisionOcrFallback.js";
 import { documentIdentity } from "@veloom/shared/DocumentReader.js";
 import {
   assertSameDocument,
@@ -107,6 +108,28 @@ export async function buildPromptBlocks(
         if (inlineVersion(att, att.dataBase64, "base64").revision !== ref.revision)
           throw new Error("图片已变化，请重新选择。");
         files.set(att.path, ref);
+      }
+      if (params.model && modelSupportsVision(params.model) === false) {
+        const ocr = await extractImageOcrFallback({
+          dataBase64: att.dataBase64,
+          mimeType: validMime,
+          label,
+          signal: params.signal,
+        });
+        if (ocr.ok && ocr.text) {
+          const ref = att.path ? files.get(att.path)! : inlineVersion(att, ocr.text, "utf8");
+          refLines.push(`[图片 OCR 降级 · ${label}]`);
+          materials.push(
+            materialBlock({
+              ...ref,
+              label,
+              text: formatImageOcrFallbackBlock(label, ocr.text, ocr.partial),
+            })
+          );
+        } else {
+          refLines.push(`[图片仅作元信息参考（当前模型不支持视觉且本机 OCR 未提取到文本）：${label}]`);
+        }
+        continue;
       }
       const image = explicitImage(
         { ...att, documentRef: att.path ? files.get(att.path) : undefined },

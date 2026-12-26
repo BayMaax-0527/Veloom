@@ -544,12 +544,14 @@ test("Google-style anonymous-200 MCP with RFC 9728 metadata requires OAuth setup
   };
 
   // 1. Anonymous HTTP 200 tools/list MUST NOT report ready when RFC 9728 metadata requires OAuth
+  const mockGoogleLookup = async () => [{ address: "142.250.190.78" }];
   const [initialServer] = await store.listMcpServersWithAuth();
   const unconfiguredProbe = await probeHttpMcpAuthState({
     pluginKey: `mcp:${serverId}`,
     target: initialServer,
     tested: { ok: true, latencyMs: 40, tools: [{ name: "list_messages" }] },
     fetchImpl: googleFetch,
+    lookupImpl: mockGoogleLookup,
   });
   assert.equal(unconfiguredProbe.state, "needs_config");
   assert.equal(unconfiguredProbe.requiresOAuthClientConfig, true);
@@ -584,6 +586,7 @@ test("Google-style anonymous-200 MCP with RFC 9728 metadata requires OAuth setup
     target: configuredServer,
     tested: { ok: true, latencyMs: 35, tools: [{ name: "list_messages" }] },
     fetchImpl: googleFetch,
+    lookupImpl: mockGoogleLookup,
   });
   assert.equal(readyToLoginProbe.state, "needs_login");
   assert.equal(readyToLoginProbe.canOpenLoginWindow, true);
@@ -596,6 +599,7 @@ test("Google-style anonymous-200 MCP with RFC 9728 metadata requires OAuth setup
   const manager = new PluginAuthWindowManager({
     getParentWindow: () => null,
     fetchImpl: googleFetch,
+    lookupImpl: mockGoogleLookup,
     openExternal: async (url) => {
       launchedExternal = true;
       const auth = new URL(url);
@@ -623,6 +627,7 @@ test("Google-style anonymous-200 MCP with RFC 9728 metadata requires OAuth setup
         target: srv,
         tested: { ok: true, latencyMs: 30, tools: [{ name: "list_messages" }] },
         fetchImpl: googleFetch,
+        lookupImpl: mockGoogleLookup,
       });
     },
     onAuthChanged: () => {},
@@ -655,7 +660,9 @@ test("Google-style anonymous-200 MCP with RFC 9728 metadata requires OAuth setup
       tokenEndpoint: "https://oauth2.googleapis.com/token",
       resource: gmailUrl,
     },
-    googleFetch
+    googleFetch,
+    undefined,
+    { lookupImpl: mockGoogleLookup }
   );
   assert.equal(refreshCalls, 1);
   assert.equal(refreshed.accessToken, "google-access-2");

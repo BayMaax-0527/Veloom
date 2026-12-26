@@ -12,6 +12,7 @@ import {
   exchangeMcpAuthorization,
   isLoopbackOAuthHost,
   oauthUrl,
+  type OAuthDnsLookup,
   registerMcpClient,
   resolveSafeOAuthTarget,
 } from "./PluginOAuth.js";
@@ -31,6 +32,7 @@ interface Dependencies {
   showWindow?: boolean;
   getParentWindow: () => BrowserWindow | null;
   fetchImpl: typeof fetch;
+  lookupImpl?: OAuthDnsLookup;
   saveMcpToken: (id: string, grant: McpOAuthGrant, binding: McpAuthBinding) => Promise<void>;
   probeAuth: (input: {
     pluginKey: string;
@@ -326,6 +328,7 @@ export class PluginAuthWindowManager {
     await resolveSafeOAuthTarget(trusted.href, {
       resource: originResource,
       signal,
+      lookupImpl: this.deps.lookupImpl,
       allowUnresolvableTestTld: isMockFetch,
     });
     signal.throwIfAborted();
@@ -388,6 +391,7 @@ export class PluginAuthWindowManager {
       webSecurity: true,
       webviewTag: false,
       plugins: false,
+      navigateOnDragDrop: false,
     };
     const showAuthWindow = this.deps.showWindow ?? true;
     const win = new BrowserWindow({
@@ -636,6 +640,7 @@ export class PluginAuthWindowManager {
     const discovery = await discoverRemoteMcpOAuth(binding.url, fetchImpl, signal, binding.resourceHeaders, {
       checkProtectedResourceOnOk: true,
       staticClientId: binding.oauthClientId,
+      lookupImpl: this.deps.lookupImpl,
     });
     signal.throwIfAborted();
     if (discovery.unavailable) throw new Error(discovery.detail);
@@ -662,7 +667,11 @@ export class PluginAuthWindowManager {
       pluginTitle: input.title,
       onSettled: () => focusParentWindow(this.deps.getParentWindow()),
     });
-    const clientId = configuredClientId || (await registerMcpClient(oauth, redirectUri, fetchImpl, signal));
+    const clientId =
+      configuredClientId ||
+      (await registerMcpClient(oauth, redirectUri, fetchImpl, signal, {
+        lookupImpl: this.deps.lookupImpl,
+      }));
     const authUrl = new URL(oauth.authorizationEndpoint);
     const params = {
       response_type: "code",
@@ -703,7 +712,8 @@ export class PluginAuthWindowManager {
       verifier,
       fetchImpl,
       signal,
-      binding.oauthClientSecret
+      binding.oauthClientSecret,
+      { lookupImpl: this.deps.lookupImpl }
     );
     signal.throwIfAborted();
     await this.deps.saveMcpToken(input.mcpServerId!, grant, binding);

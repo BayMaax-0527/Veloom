@@ -1,0 +1,290 @@
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { findExecutable } from "./ProjectTerminalManager.js";
+
+export type OsSandboxMode = "seatbelt" | "bwrap" | "win-job" | "env-only";
+
+export interface PreparedSandboxedCommand {
+  command: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  mode: OsSandboxMode;
+  cleanup?: () => void;
+}
+
+const EXPLICIT_SECRET_ENV_NAMES = new Set([
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "CLAUDE_API_KEY",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_TOKEN",
+  "GITLAB_TOKEN",
+  "NPM_TOKEN",
+  "PYPI_TOKEN",
+  "AZURE_OPENAI_API_KEY",
+  "MISTRAL_API_KEY",
+  "GROQ_API_KEY",
+]);
+
+const SECRET_ENV_SUFFIX_RE = /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_PRIVATE_KEY)$/i;
+const INTERNAL_HOST_ENV_RE = /^(?:VELOOM|ELECTRON)_/i;
+
+/**
+ * Strips cloud/AI/VCS credentials and host-internal Electron/Veloom environment variables
+ * before spawning user or model-requested subprocesses. Explicit `extraAllowed` keys (e.g.
+ * user-configured custom runtime vars) are preserved verbatim.
+ */
+export function scrubSandboxEnv(
+  rawEnv: NodeJS.ProcessEnv,
+  extraAllowed?: ReadonlySet<string>
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(rawEnv)) {
+    if (v === undefined) continue;
+    if (extraAllowed?.has(k)) {
+      out[k] = v;
+      continue;
+    }
+    if (INTERNAL_HOST_ENV_RE.test(k)) continue;
+    if (EXPLICIT_SECRET_ENV_NAMES.has(k.toUpperCase())) continue;
+    if (SECRET_ENV_SUFFIX_RE.test(k)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+function escapeSbplString(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+}
+
+function buildSeatbeltProfile(params: {
+  writeRoots: string[];
+  denyReadDirs: string[];
+  allowNetwork: boolean;
+}): string {
+  const lines: string[] = ["(version 1)", "(allow default)"];
+  for (const denyDir of params.denyReadDirs) {
+    lines.push(`(deny file-read* (subpath "${escapeSbplString(denyDir)}"))`);
+  }
+  lines.push("(deny file-write*)");
+  for (const root of params.writeRoots) {
+    lines.push(`(allow file-write* (subpath "${escapeSbplString(root)}"))`);
+  }
+  lines.push('(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))');
+  if (!params.allowNetwork) {
+    lines.push("(deny network*)");
+  }
+  return lines.join("\n");
+}
+
+function buildWindowsJobWrapperScript(command: string, args: string[]): string {
+  const escapePs = (s: string) => s.replaceAll("'", "''");
+  const argLiterals = args.map((a) => `'${escapePs(a)}'`).join(", ");
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$src = @'",
+    "using System;",
+    "using System.Runtime.InteropServices;",
+    "public static class VeloomJob {",
+    "  [StructLayout(LayoutKind.Sequential)]",
+    "  public struct JOBOBJECT_BASIC_LIMIT_INFORMATION {",
+    "    public long PerProcessUserTimeLimit;",
+    "    public long PerJobUserTimeLimit;",
+    "    public uint LimitFlags;",
+    "    public UIntPtr MinimumWorkingSetSize;",
+    "    public UIntPtr MaximumWorkingSetSize;",
+    "    public uint ActiveProcessLimit;",
+    "    public UIntPtr Affinity;",
+    "    public uint PriorityClass;",
+    "    public uint SchedulingClass;",
+    "  }",
+    "  [StructLayout(LayoutKind.Sequential)]",
+    "  public struct IO_COUNTERS {",
+    "    public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;",
+    "    public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;",
+    "  }",
+    "  [StructLayout(LayoutKind.Sequential)]",
+    "  public struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {",
+    "    public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;",
+    "    public IO_COUNTERS IoInfo;",
+    "    public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;",
+    "  }",
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]',
+    "  public static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string lpName);",
+    '  [DllImport("kernel32.dll")]',
+    "  public static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION lpInfo, uint cbLength);",
+    '  [DllImport("kernel32.dll")]',
+    "  public static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);",
+    "  public static IntPtr CreateKillOnCloseJob() {",
+    "    IntPtr hJob = CreateJobObjectW(IntPtr.Zero, null);",
+    "    if (hJob == IntPtr.Zero) return IntPtr.Zero;",
+    "    var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();",
+    "    info.BasicLimitInformation.LimitFlags = 0x2000;", // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    "    SetInformationJobObject(hJob, 9, ref info, (uint)Marshal.SizeOf(info));",
+    "    return hJob;",
+    "  }",
+    "}",
+    "'@",
+    "Add-Type -TypeDefinition $src -Language CSharp | Out-Null",
+    "$job = [VeloomJob]::CreateKillOnCloseJob()",
+    `$psi = New-Object System.Diagnostics.ProcessStartInfo`,
+    `$psi.FileName = '${escapePs(command)}'`,
+    `$psi.UseShellExecute = $false`,
+    `$argList = @(${argLiterals})`,
+    "foreach ($a in $argList) { [void]$psi.ArgumentList.Add($a) }",
+    "$proc = [System.Diagnostics.Process]::Start($psi)",
+    "if ($job -ne [IntPtr]::Zero -and $proc) { [void][VeloomJob]::AssignProcessToJobObject($job, $proc.Handle) }",
+    "$proc.WaitForExit()",
+    "exit $proc.ExitCode",
+  ].join("\n");
+}
+
+function sensitiveUserDirs(home: string): string[] {
+  return [
+    join(home, ".ssh"),
+    join(home, ".aws"),
+    join(home, ".gnupg"),
+    join(home, ".kube"),
+    join(home, "Library", "Keychains"),
+  ].filter((d) => existsSync(d));
+}
+
+function canonicalizePaths(paths: string[]): string[] {
+  const out = new Set<string>();
+  for (const raw of paths) {
+    const resolved = resolve(raw);
+    out.add(resolved);
+    try {
+      const real = realpathSync(resolved);
+      out.add(real);
+    } catch {
+      // directory may not exist yet
+    }
+  }
+  return Array.from(out);
+}
+
+/**
+ * Wraps a subprocess command in a platform-native OS sandbox when available:
+ * - macOS: Seatbelt (`/usr/bin/sandbox-exec`)
+ * - Linux: Bubblewrap (`bwrap`)
+ * - Windows: PowerShell Job Object (`KILL_ON_JOB_CLOSE`)
+ * Always applies `scrubSandboxEnv` even when falling back to `env-only`.
+ */
+export function prepareSandboxedCommand(params: {
+  command: string;
+  args: string[];
+  cwd: string;
+  projectRoot: string;
+  dataDir?: string | null;
+  env: NodeJS.ProcessEnv;
+  allowNetwork?: boolean;
+  extraAllowedEnvKeys?: ReadonlySet<string>;
+  extraReadDirs?: string[];
+  extraWriteDirs?: string[];
+  platform?: NodeJS.Platform;
+}): PreparedSandboxedCommand {
+  const platform = params.platform ?? process.platform;
+  const cleanEnv = scrubSandboxEnv(params.env, params.extraAllowedEnvKeys);
+  if (process.env.VELOOM_DISABLE_OS_SANDBOX === "1") {
+    return { command: params.command, args: params.args, env: cleanEnv, mode: "env-only" };
+  }
+
+  const allowNetwork = params.allowNetwork !== false;
+  const home = cleanEnv.HOME?.trim() || homedir();
+  const denyDirs = canonicalizePaths(sensitiveUserDirs(home));
+  const writeRoots = canonicalizePaths([
+    params.projectRoot,
+    params.cwd,
+    tmpdir(),
+    ...(platform === "darwin" ? ["/private/tmp"] : []),
+    ...(cleanEnv.TMPDIR ? [cleanEnv.TMPDIR] : []),
+    ...(params.extraWriteDirs ?? []),
+  ]);
+
+  if (platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
+    const profile = buildSeatbeltProfile({
+      writeRoots,
+      denyReadDirs: denyDirs,
+      allowNetwork,
+    });
+    return {
+      command: "/usr/bin/sandbox-exec",
+      args: ["-p", profile, params.command, ...params.args],
+      env: cleanEnv,
+      mode: "seatbelt",
+    };
+  }
+
+  if (platform === "linux") {
+    const bwrapBin = findExecutable("bwrap", ["/usr/bin/bwrap", "/usr/local/bin/bwrap"]);
+    if (bwrapBin) {
+      const bwrapArgs: string[] = [
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "--die-with-parent",
+      ];
+      for (const root of writeRoots) {
+        if (root !== "/tmp" && existsSync(root)) {
+          bwrapArgs.push("--bind", root, root);
+        }
+      }
+      for (const denyDir of denyDirs) {
+        bwrapArgs.push("--tmpfs", denyDir);
+      }
+      if (!allowNetwork) {
+        bwrapArgs.push("--unshare-net");
+      }
+      bwrapArgs.push("--", params.command, ...params.args);
+      return {
+        command: bwrapBin,
+        args: bwrapArgs,
+        env: cleanEnv,
+        mode: "bwrap",
+      };
+    }
+  }
+
+  if (platform === "win32") {
+    const psBin = findExecutable("pwsh.exe", []) ?? findExecutable("powershell.exe", []);
+    if (psBin) {
+      const scriptPath = join(tmpdir(), `veloom-winjob-${randomUUID()}.ps1`);
+      try {
+        writeFileSync(scriptPath, buildWindowsJobWrapperScript(params.command, params.args), "utf8");
+        return {
+          command: psBin,
+          args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
+          env: cleanEnv,
+          mode: "win-job",
+          cleanup: () => {
+            void moveToSystemTrash(scriptPath).catch(() => {});
+          },
+        };
+      } catch {
+        // fall through to env-only
+      }
+    }
+  }
+
+  return {
+    command: params.command,
+    args: params.args,
+    env: cleanEnv,
+    mode: "env-only",
+  };
+}

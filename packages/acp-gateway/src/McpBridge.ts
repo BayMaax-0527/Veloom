@@ -9,6 +9,8 @@ import {
   StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { execFile } from "node:child_process";
 import {
   assertAllowedMcpServer,
   isBlockedMcpServer,
@@ -539,7 +541,10 @@ function formatMcpContentResult(
  * tool-name sanitization, timeout protection, and clean teardown.
  */
 export class ExternalMcpBridge {
-  constructor(private readonly fetchImpl?: typeof fetch) {}
+  constructor(
+    private readonly fetchImpl?: typeof fetch,
+    private readonly onToolsListChanged?: (serverId: string) => void
+  ) {}
   private readonly connections: ConnectedMcpServer[] = [];
   private readonly routes = new Map<string, RoutedMcpTool>();
   private disposed = false;
@@ -584,6 +589,15 @@ export class ExternalMcpBridge {
             signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
           };
           transport = await connectMcpWithFallback(client, srv, options, this.fetchImpl);
+          if (this.onToolsListChanged) {
+            try {
+              client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+                this.onToolsListChanged?.(srv.id);
+              });
+            } catch {
+              // ignore servers that do not declare notification capabilities
+            }
+          }
           const listed = await listMcpTools(client, options);
           if (this.disposed || options.signal.aborted) {
             await client.close().catch(() => {});
@@ -750,6 +764,8 @@ export class ExternalMcpBridge {
     const list = this.connections.splice(0, this.connections.length);
     await Promise.all(
       list.map(async (conn) => {
+        const transportPid =
+          conn.server.transport === "stdio" ? (conn.transport as { pid?: number | null }).pid : null;
         try {
           await conn.client.close();
         } catch {
@@ -760,7 +776,38 @@ export class ExternalMcpBridge {
         } catch {
           // ignore
         }
+        if (typeof transportPid === "number" && transportPid > 0) {
+          terminateMcpProcessTree(transportPid);
+        }
       })
     );
   }
+}
+
+function terminateMcpProcessTree(pid: number): void {
+  if (process.platform === "win32") {
+    execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      return;
+    }
+  }
+  const timer = setTimeout(() => {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // already exited
+      }
+    }
+  }, 500);
+  timer.unref?.();
 }

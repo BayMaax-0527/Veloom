@@ -1,0 +1,94 @@
+import type { MainRuntime } from "./MainRuntime.js";
+import { veloomLogger } from "./VeloomLogger.js";
+
+export const DEFAULT_MAX_IDLE_ACP_SESSIONS = 4;
+export const DEFAULT_ACP_IDLE_TTL_MS = 15 * 60 * 1000;
+
+const lastActivityBySession = new Map<string, number>();
+
+export function touchAcpSessionActivity(sessionId: string, nowMs = Date.now()): void {
+  lastActivityBySession.set(sessionId, nowMs);
+}
+
+export function forgetAcpSessionActivity(sessionId: string): void {
+  lastActivityBySession.delete(sessionId);
+}
+
+/**
+ * Evicts idle ACP sessions past TTL or over the idle pool cap.
+ * Strictly preserves any session with `entry.inTurn === true` or an entry in `rt.activeTurns`.
+ */
+export async function evictIdleAcpSessions(
+  rt: MainRuntime,
+  options?: {
+    maxIdle?: number;
+    ttlMs?: number;
+    nowMs?: number;
+    closeSession?: (sessionId: string) => Promise<void>;
+  }
+): Promise<string[]> {
+  const maxIdle = Math.max(0, options?.maxIdle ?? DEFAULT_MAX_IDLE_ACP_SESSIONS);
+  const ttlMs = Math.max(0, options?.ttlMs ?? DEFAULT_ACP_IDLE_TTL_MS);
+  const nowMs = options?.nowMs ?? Date.now();
+
+  const idleEntries: Array<{ sessionId: string; lastActive: number }> = [];
+  for (const [sessionId, entry] of rt.liveSessions.entries()) {
+    if (entry.inTurn || rt.activeTurns?.has(sessionId)) {
+      touchAcpSessionActivity(sessionId, nowMs);
+      continue;
+    }
+    const lastActive = lastActivityBySession.get(sessionId) ?? 0;
+    if (lastActive === 0) {
+      touchAcpSessionActivity(sessionId, nowMs);
+      idleEntries.push({ sessionId, lastActive: nowMs });
+    } else {
+      idleEntries.push({ sessionId, lastActive });
+    }
+  }
+
+  idleEntries.sort((a, b) => a.lastActive - b.lastActive);
+  const toEvict = new Set<string>();
+  for (const item of idleEntries) {
+    if (nowMs - item.lastActive >= ttlMs) {
+      toEvict.add(item.sessionId);
+    }
+  }
+  const remainingIdle = idleEntries.filter((item) => !toEvict.has(item.sessionId));
+  while (remainingIdle.length > maxIdle) {
+    const oldest = remainingIdle.shift();
+    if (oldest) toEvict.add(oldest.sessionId);
+  }
+
+  const closeFn =
+    options?.closeSession ??
+    (async (sid: string) => {
+      const { closeLiveSession } = await import("./MainRuntimeEnv.js");
+      await closeLiveSession(rt, sid);
+    });
+  const evicted: string[] = [];
+  for (const sid of toEvict) {
+    const entry = rt.liveSessions.get(sid);
+    if (!entry || entry.inTurn || rt.activeTurns?.has(sid)) continue;
+    forgetAcpSessionActivity(sid);
+    evicted.push(sid);
+    await closeFn(sid).catch(() => {});
+  }
+  return evicted;
+}
+
+/**
+ * Resets transient network/session state after OS sleep/wake so stale circuits
+ * and dead ACP sockets never stall the user's next message.
+ */
+export async function resetAfterSystemResume(rt: MainRuntime): Promise<void> {
+  try {
+    (rt as { llmCircuitBreaker?: { reset?: () => void } }).llmCircuitBreaker?.reset?.();
+    (rt as { backgroundLlmCircuitBreaker?: { reset?: () => void } }).backgroundLlmCircuitBreaker?.reset?.();
+    const evicted = await evictIdleAcpSessions(rt, { maxIdle: 2, ttlMs: 5 * 60 * 1000 });
+    veloomLogger.info("lifecycle", "系统唤醒后已完成连接池与熔断器校准", {
+      evictedAcpSessions: evicted.length,
+    });
+  } catch (err) {
+    veloomLogger.warn("lifecycle", "系统唤醒恢复检查异常", { error: err });
+  }
+}

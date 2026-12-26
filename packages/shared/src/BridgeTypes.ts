@@ -234,6 +234,16 @@ export interface VeloomApi {
     stage: (projectRoot: string, relativePath: string) => Promise<{ ok: boolean }>;
     unstage: (projectRoot: string, relativePath: string) => Promise<{ ok: boolean }>;
     discard: (projectRoot: string, relativePath: string, isUntracked: boolean) => Promise<{ ok: boolean }>;
+    commit: (
+      projectRoot: string,
+      message: string,
+      stageAll?: boolean
+    ) => Promise<{ ok: boolean; commitHash?: string; summary?: string; error?: string }>;
+    applyHunk: (
+      projectRoot: string,
+      hunkPatch: string,
+      mode: "stage" | "unstage" | "discard"
+    ) => Promise<{ ok: boolean; error?: string }>;
   };
   terminal: {
     create: (
@@ -525,6 +535,22 @@ export interface VeloomApi {
       error?: string;
     }>;
     getBudgetStatus: () => Promise<import("./CoreTypes.js").BudgetStatusSnapshot>;
+    listEgressLedger?: (options?: { sessionId?: string | null; limit?: number }) => Promise<
+      Array<{
+        id: string;
+        sessionId: string | null;
+        turnId: string | null;
+        providerId: string | null;
+        modelId: string | null;
+        endpointOrigin: string | null;
+        localPath: string | null;
+        scopeSummary: string | null;
+        piiShieldCount: number;
+        createdAt: string;
+      }>
+    >;
+    getUpdaterStatus?: () => Promise<import("./CoreTypes.js").AppUpdaterStatus>;
+    checkForUpdates?: () => Promise<import("./CoreTypes.js").AppUpdaterStatus>;
     onLocaleChanged?: (
       listener: (payload: {
         preference: import("./I18n.js").LocalePreference;

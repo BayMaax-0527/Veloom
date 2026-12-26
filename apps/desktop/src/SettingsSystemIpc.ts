@@ -32,6 +32,9 @@ import {
 import { sendAppNavigate } from "./MainWindow.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { listEgressLedger } from "./EgressLedgerService.js";
+import { AppAutoUpdater } from "./AppAutoUpdater.js";
+import { sweepLongTermStorage } from "./StorageHygiene.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -352,6 +355,33 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
 
   handle("veloom:settings:runAutoBackupNow", () => runLocalAutoBackup(rt));
   handle("veloom:settings:getBudgetStatus", () => computeBudgetStatus(rt));
+  handle(
+    "veloom:security:listEgressLedger",
+    (_e, options?: { sessionId?: string | null; limit?: number }) =>
+      listEgressLedger(rt.db.getRawDatabase(), options),
+    {
+      argsSchema: z.tuple([
+        z
+          .strictObject({
+            sessionId: z.string().max(256).nullish(),
+            limit: z.number().int().min(1).max(500).optional(),
+          })
+          .optional(),
+      ]),
+    }
+  );
+  const autoUpdater = new AppAutoUpdater({
+    currentVersion: app.getVersion(),
+    dataDir: rt.dataDir,
+    feedUrl: process.env.VELOOM_UPDATE_FEED_URL ?? null,
+    fetchImpl: electronFetch,
+  });
+  handle("veloom:updater:getStatus", () => autoUpdater.getStatus(), {
+    argsSchema: z.tuple([]),
+  });
+  handle("veloom:updater:check", () => autoUpdater.checkForUpdates(), {
+    argsSchema: z.tuple([]),
+  });
 }
 
 const notifiedDueKeys = new Set<string>();
@@ -406,6 +436,11 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
       } catch {
         // ignore transient kernel access errors
       }
+    }
+
+    // 3) Long-term WAL & storage hygiene (Trash-only)
+    if (rt.dataDir) {
+      await sweepLongTermStorage({ dataDir: rt.dataDir, db: rt.db }).catch(() => {});
     }
   };
 
@@ -567,105 +602,179 @@ export async function compactSessionHistory(
         return `[${roleLabel}]\n${body}`;
       })
       .join("\n\n---\n\n");
-    if (transcript.length > 96_000) return stopped("历史超出单次摘要范围，已保留原文。");
-    const userPrompt = `请压缩以下 ${validToCompact.length} 条对话记录：\n\n${transcript}`;
+
+    const buildExtractiveSummary = (): string => {
+      const userGoals = validToCompact
+        .filter((m) => m.role === "user")
+        .slice(-4)
+        .map((m) => `- ${historyText(m).replace(/\s+/g, " ").trim().slice(0, 140)}`)
+        .filter((s) => s.length > 2);
+      const lastAssistant = validToCompact
+        .filter((m) => m.role === "assistant")
+        .slice(-2)
+        .map((m) => `- ${historyText(m).replace(/\s+/g, " ").trim().slice(0, 180)}`)
+        .filter((s) => s.length > 2);
+      const fileRefs = Array.from(
+        new Set((transcript.match(/(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]+/g) ?? []).slice(0, 10))
+      );
+      return [
+        "### 核心目标与用户要求",
+        ...(userGoals.length ? userGoals : ["- （见后续保留消息）"]),
+        ...(fileRefs.length ? ["", "### 涉及文件路径", ...fileRefs.map((p) => `- \`${p}\``)] : []),
+        ...(lastAssistant.length ? ["", "### 近期结论", ...lastAssistant] : []),
+      ]
+        .join("\n")
+        .slice(0, 1200);
+    };
+
+    const CHUNK_CHARS = 72_000;
+    const chunks: string[] = [];
+    for (let offset = 0; offset < transcript.length; offset += CHUNK_CHARS) {
+      chunks.push(transcript.slice(offset, offset + CHUNK_CHARS));
+    }
 
     const compactionStartedAt = Date.now();
-    const timer = setTimeout(() => abort.abort(), 18_000);
+    const timer = setTimeout(() => abort.abort(), 45_000);
+    let extractiveFallback = false;
     try {
       if (!current()) return stopped(unavailable);
       let collected = "";
-      if (!profile) {
-        const provider = (await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true })).find(
-          (p) => p.id === sess.providerId && p.ready
-        );
-        if (!provider || !current()) return stopped(unavailable);
-        const result = await runCoreAcpCompletion(
-          rt,
-          {
-            engine: "acp:" + provider.id + ":" + modelId,
-            provider: provider.id,
-            model: modelId,
-            thoughtLevel: null,
-            acpProvider: provider,
-          },
-          { stage: "S1", system: systemPrompt, input: userPrompt, hash: sessionId },
-          signal,
-          (res, charge) => {
-            const hasTokens =
-              typeof res.tokens === "number" ||
-              typeof res.inputTokens === "number" ||
-              typeof res.outputTokens === "number";
-            if (!hasTokens && !charge) return;
-            try {
-              rt.db.recordUsageEvent({
-                sessionId,
-                projectId: sess.projectId,
-                source: "chat",
-                providerId: sess.providerId,
-                modelId: res.reported || modelId,
-                tokensReported: hasTokens,
-                inputTokens: res.inputTokens ?? 0,
-                outputTokens: res.outputTokens ?? 0,
-                totalTokens: res.tokens ?? (res.inputTokens ?? 0) + (res.outputTokens ?? 0),
-                contextUsed: res.tokens ?? 0,
-                contextSize: 0,
-                costAmount: charge?.amount ?? null,
-                costCurrency: charge?.currency ?? null,
-                durationMs: Date.now() - compactionStartedAt,
-              });
-            } catch {
-              // ignore ledger write failure
-            }
-          },
-          undefined,
-          () => Boolean(current())
-        );
-        collected = result.text;
-      } else {
-        const meter = new DirectUsageCounter();
-        try {
-          await runApiTurn({
-            profile,
-            modelId,
-            thoughtLevel: null,
-            maxToolRounds: 0,
-            systemPrompt,
-            messages: [{ role: "user", content: userPrompt }],
-            tools: [],
-            executeTool: async () => ({ outputText: "" }),
-            nativeSearch: { enabled: false, forceDisable: true },
+      const runSummaryOnce = async (promptBody: string): Promise<string> => {
+        let out = "";
+        if (!profile) {
+          const provider = (await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true })).find(
+            (p) => p.id === sess.providerId && p.ready
+          );
+          if (!provider || !current()) throw new Error(unavailable);
+          const result = await runCoreAcpCompletion(
+            rt,
+            {
+              engine: "acp:" + provider.id + ":" + modelId,
+              provider: provider.id,
+              model: modelId,
+              thoughtLevel: null,
+              acpProvider: provider,
+            },
+            { stage: "S1", system: systemPrompt, input: promptBody, hash: sessionId },
             signal,
-            fetchImpl: async (url, init) => {
-              if (!(await authorized()) || !current()) throw new Error(unavailable);
-              return electronFetch(url, { ...init, redirect: "error" });
+            (res, charge) => {
+              const hasTokens =
+                typeof res.tokens === "number" ||
+                typeof res.inputTokens === "number" ||
+                typeof res.outputTokens === "number";
+              if (!hasTokens && !charge) return;
+              try {
+                rt.db.recordUsageEvent({
+                  sessionId,
+                  projectId: sess.projectId,
+                  source: "chat",
+                  providerId: sess.providerId,
+                  modelId: res.reported || modelId,
+                  tokensReported: hasTokens,
+                  inputTokens: res.inputTokens ?? 0,
+                  outputTokens: res.outputTokens ?? 0,
+                  totalTokens: res.tokens ?? (res.inputTokens ?? 0) + (res.outputTokens ?? 0),
+                  contextUsed: res.tokens ?? 0,
+                  contextSize: 0,
+                  costAmount: charge?.amount ?? null,
+                  costCurrency: charge?.currency ?? null,
+                  durationMs: Date.now() - compactionStartedAt,
+                });
+              } catch {
+                // ignore ledger write failure
+              }
             },
-            breaker: rt.llmCircuitBreaker,
-            callbacks: {
-              onTextDelta: (d) => {
-                collected += d;
+            undefined,
+            () => Boolean(current())
+          );
+          out = result.text;
+        } else {
+          const meter = new DirectUsageCounter();
+          try {
+            await runApiTurn({
+              profile,
+              modelId,
+              thoughtLevel: null,
+              maxToolRounds: 0,
+              systemPrompt,
+              messages: [{ role: "user", content: promptBody }],
+              tools: [],
+              executeTool: async () => ({ outputText: "" }),
+              nativeSearch: { enabled: false, forceDisable: true },
+              signal,
+              fetchImpl: async (url, init) => {
+                if (!(await authorized()) || !current()) throw new Error(unavailable);
+                return electronFetch(url, { ...init, redirect: "error" });
               },
-              onUsage: (usage) => {
-                meter.add(usage);
+              breaker: rt.llmCircuitBreaker,
+              callbacks: {
+                onTextDelta: (d) => {
+                  out += d;
+                },
+                onUsage: (usage) => {
+                  meter.add(usage);
+                },
               },
-            },
-          });
-        } finally {
-          recordDirectTurnUsage(rt, {
-            sessionId,
-            projectId: sess.projectId,
-            providerId: sess.providerId,
-            modelId,
-            startedAt: compactionStartedAt,
-            totals: { ...meter.totals, searchCount: 0 },
-          });
+            });
+          } finally {
+            recordDirectTurnUsage(rt, {
+              sessionId,
+              projectId: sess.projectId,
+              providerId: sess.providerId,
+              modelId,
+              startedAt: compactionStartedAt,
+              totals: { ...meter.totals, searchCount: 0 },
+              actorKind: "compaction",
+            });
+          }
         }
+        return out.trim();
+      };
+
+      try {
+        if (chunks.length <= 1) {
+          collected = await runSummaryOnce(
+            `请压缩以下 ${validToCompact.length} 条对话记录：\n\n${transcript}`
+          );
+        } else {
+          const partials: string[] = [];
+          for (let i = 0; i < chunks.length; i += 1) {
+            if (options?.signal?.aborted) break;
+            const part = await runSummaryOnce(
+              `请提取第 ${i + 1}/${chunks.length} 段历史记录的关键目标、结论、文件路径与待办：\n\n${chunks[i]}`
+            );
+            if (part) partials.push(part);
+          }
+          if (partials.length > 0 && !options?.signal?.aborted) {
+            collected = await runSummaryOnce(
+              `请将以下 ${partials.length} 段分块摘要合并为一份最终精炼摘要（500 字以内）：\n\n${partials.join("\n\n---\n\n")}`
+            );
+            if (!collected) collected = partials.join("\n\n");
+          }
+        }
+      } catch {
+        if (options?.signal?.aborted) return stopped("压缩取消，已保留原文。");
+        if (!(await authorized()) || !current()) return stopped(unavailable);
+        collected = buildExtractiveSummary();
+        extractiveFallback = true;
       }
-      if (!collected.trim() || !(await authorized())) return stopped(unavailable);
+
+      if (options?.signal?.aborted) return stopped("压缩取消，已保留原文。");
+      if (!collected.trim()) {
+        if (!(await authorized()) || !current()) return stopped(unavailable);
+        collected = buildExtractiveSummary();
+        extractiveFallback = true;
+      }
+      if (!(await authorized())) return stopped(unavailable);
       if (!options?.allowActiveTurn) await closeLiveSession(rt, sessionId);
       if (!(await authorized()) || !current()) return stopped(unavailable);
       const summary =
-        "### 对话上下文压缩摘要（已压缩 " + toCompactIds.length + " 条历史消息）\n\n" + collected.trim();
+        "### 对话上下文压缩摘要（已压缩 " +
+        toCompactIds.length +
+        " 条历史消息" +
+        (extractiveFallback ? " · 本地抽取兜底" : "") +
+        "）\n\n" +
+        collected.trim();
       if (scope) {
         const ids = validToCompact.map((m) => m.originMessageId || m.id);
         const nextStream = randomUUID();
@@ -708,7 +817,13 @@ export async function compactSessionHistory(
           });
           rt.db.updateSessionConfig?.(sessionId, { resetAcp: true });
         }
-        return { ok: true, compactedCount: ids.length, summary, nextStream };
+        return {
+          ok: true,
+          compactedCount: ids.length,
+          summary,
+          nextStream,
+          ...(extractiveFallback ? { extractiveFallback: true } : {}),
+        };
       }
       const { compactedCount } = rt.db.replaceSessionMessagesWithCompaction(
         sessionId,
@@ -716,7 +831,13 @@ export async function compactSessionHistory(
         keepRecent,
         toCompactIds
       );
-      return { ok: true, compactedCount, summary, nextStream: randomUUID() };
+      return {
+        ok: true,
+        compactedCount,
+        summary,
+        nextStream: randomUUID(),
+        ...(extractiveFallback ? { extractiveFallback: true } : {}),
+      };
     } catch {
       return stopped(signal.aborted ? "压缩取消或超时，已保留原文。" : "当前模型未能完成压缩，已保留原文。");
     } finally {

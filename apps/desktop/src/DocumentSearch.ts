@@ -1,6 +1,8 @@
 import { readdir } from "node:fs/promises";
 import { extname, join, matchesGlob, relative, sep } from "node:path";
 import type { ProjectContentSearchOptions } from "@veloom/shared/Types.js";
+import { detectCloudPlaceholder, isCloudPlaceholderName } from "./CloudPlaceholderGuard.js";
+import { loadGitignoreMatcher } from "./WorkspaceFileSearch.js";
 
 export interface SearchFile {
   path: string;
@@ -25,6 +27,7 @@ const MAX_REGEX_LENGTH = 512;
 
 export async function listSearchFiles(root: string): Promise<SearchFile[]> {
   const files: SearchFile[] = [];
+  const matcher = await loadGitignoreMatcher(root);
   const directories: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
   while (directories.length && files.length < MAX_SEARCH_FILES) {
     const { dir, depth } = directories.pop()!;
@@ -32,13 +35,18 @@ export async function listSearchFiles(root: string): Promise<SearchFile[]> {
     for (const entry of entries) {
       if (files.length >= MAX_SEARCH_FILES) break;
       if (entry.name.startsWith(".") || SKIP_SEARCH_DIRS.has(entry.name)) continue;
+      if (isCloudPlaceholderName(entry.name)) continue;
       const path = join(dir, entry.name);
+      const relPosix = relative(root, path).split(sep).join("/");
+      if (matcher.isIgnored(relPosix, entry.isDirectory())) continue;
       if (entry.isDirectory()) {
         if (depth < MAX_SEARCH_DEPTH) directories.push({ dir: path, depth: depth + 1 });
       } else if (entry.isFile()) {
+        const placeholder = await detectCloudPlaceholder(path, entry.name);
+        if (placeholder.isPlaceholder) continue;
         files.push({
           path,
-          relativePath: relative(root, path).split(sep).join("/"),
+          relativePath: relPosix,
           name: entry.name,
           ext: extname(entry.name).toLowerCase(),
         });

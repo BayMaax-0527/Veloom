@@ -51,6 +51,10 @@ import {
   buildWorkflowToolsPrompt,
 } from "./AgentWorkflowTools.js";
 import { buildBackgroundJobsPrompt } from "./JobTools.js";
+import { recordArtifactLineage } from "./ArtifactLineageService.js";
+import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
+import { applyTaintGateToPermission, isUntrustedExternalTool, TurnTaintGuard } from "./TurnTaintGuard.js";
+import { loadWorkspaceInstructions } from "./WorkspaceInstructionsLoader.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
 import { promptNative } from "./NativeMaterials.js";
@@ -91,6 +95,8 @@ export async function openDirectWorkspace({
   turnWrittenFiles,
   webSearch,
   access,
+  turnId,
+  anchorMessageId,
 }: TurnInput & {
   providerId: string;
   approvalCacheKey?: string;
@@ -102,6 +108,8 @@ export async function openDirectWorkspace({
   loom?: LoomToolCall;
   turnWrittenFiles: string[];
   webSearch?: WorkspaceWebSearchBinding;
+  turnId?: string;
+  anchorMessageId?: string | null;
 }) {
   const revision = rt.liveSessionRevision;
   const localRevision = rt.sessionRevisions?.get(sessionId);
@@ -219,6 +227,18 @@ export async function openDirectWorkspace({
     ...(canMountTeamBoard ? { teamBoard: { sessionId, board: rt.teamBoard } } : {}),
     ...(canMountGoal ? { goal: { sessionId, driver: rt.goalDriver } } : {}),
   };
+  const taintGuard = new TurnTaintGuard();
+  let currentExecutingTool = "";
+  const checkpointRecorder =
+    !isLoomiTurn && rt.dataDir && typeof rt.db?.getRawDatabase === "function"
+      ? createTurnCheckpointRecorder({
+          db: rt.db.getRawDatabase(),
+          dataDir: rt.dataDir,
+          sessionId,
+          turnId: turnId ?? randomUUID(),
+          anchorMessageId: anchorMessageId ?? null,
+        })
+      : null;
   const rawToolset = await buildApiWorkspaceToolset({
     access,
     current,
@@ -269,6 +289,12 @@ export async function openDirectWorkspace({
       transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
     },
     mcpLoadedTools: rt.mcpLoadedTools,
+    deferBuiltinToolSuites: !isLoomiTurn && !managed,
+    builtinToolHints: {
+      text: trimmed,
+      filePaths: [...sessionAuthorizedPaths],
+      hasActiveBrowserTab: Boolean(rt.browserBridge && rt.browserBridge.getState().tabWebContentsId !== null),
+    },
     review:
       access?.preset === "assist" && modelId
         ? createTaskReviewer({
@@ -283,7 +309,8 @@ export async function openDirectWorkspace({
           })
         : undefined,
     authorize: async (permission, connectorSignal, reviewed) => {
-      const granted = await task.authorize(permission, connectorSignal, reviewed);
+      const gated = applyTaintGateToPermission(taintGuard, currentExecutingTool, permission);
+      const granted = await task.authorize(gated, connectorSignal, reviewed);
       if (granted) await verify?.();
       return granted && current();
     },
@@ -326,16 +353,52 @@ export async function openDirectWorkspace({
       return configured;
     },
     onDraft: () => syncNewDraftsFromDisk(rt),
+    onBeforeWrite: async (targetPath) => {
+      if (checkpointRecorder) await checkpointRecorder.captureBeforeWrite(targetPath).catch(() => {});
+    },
     onWrite: (writtenPath) => {
       task.record(writtenPath);
       markAppWritten(rt, writtenPath);
       rt.loomCore?.workspaceSaved?.(writtenPath);
       turnWrittenFiles.push(relative(project.path, writtenPath));
+      if (!isLoomiTurn && typeof rt.db?.getRawDatabase === "function" && documentScopes.size > 0) {
+        try {
+          recordArtifactLineage(rt.db.getRawDatabase(), {
+            sessionId,
+            turnId: turnId ?? null,
+            outputPath: writtenPath,
+            sources: Array.from(documentScopes.entries()).map(([srcPath, scope]) => ({
+              path: srcPath,
+              revision:
+                typeof (scope as { revision?: unknown })?.revision === "string"
+                  ? String((scope as { revision?: unknown }).revision)
+                  : null,
+            })),
+          });
+        } catch {
+          // non-fatal lineage tracking
+        }
+      }
     },
     signal,
   });
+  const origExecuteTool = rawToolset.executeTool;
+  const wrappedExecuteTool: typeof origExecuteTool = async (toolName, toolArgs, toolSignal) => {
+    const prevTool = currentExecutingTool;
+    currentExecutingTool = toolName;
+    try {
+      const res = await origExecuteTool(toolName, toolArgs, toolSignal);
+      if (!res.isError && isUntrustedExternalTool(toolName)) {
+        taintGuard.markTainted(toolName);
+      }
+      return res;
+    } finally {
+      currentExecutingTool = prevTool;
+    }
+  };
   const toolset = {
     ...rawToolset,
+    executeTool: wrappedExecuteTool,
     get tools() {
       return typeof rawToolset.getTools === "function" ? rawToolset.getTools() : rawToolset.tools;
     },
@@ -395,13 +458,24 @@ export async function openDirectWorkspace({
   if (toolset.mcpCatalogPrompt) {
     systemParts.push(toolset.mcpCatalogPrompt);
   }
+  if (toolset.builtinToolsPromptHint) {
+    systemParts.push(toolset.builtinToolsPromptHint);
+  }
+  const workspaceInstructions = await loadWorkspaceInstructions({
+    projectRoot: project.path,
+    focusPaths: [...sessionAuthorizedPaths],
+  }).catch(() => ({ prompt: "", sources: [] }));
+  if (workspaceInstructions.prompt) {
+    systemParts.push(workspaceInstructions.prompt);
+  }
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   if (customInstructions) {
     systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
   }
-  if (skillContext.prompt) systemParts.push(skillContext.prompt);
+  if (skillContext.catalogPrompt) systemParts.push(skillContext.catalogPrompt);
   const guide = surfaceGuide(skillContext.skills);
   if (guide) systemParts.push(guide);
+  if (skillContext.selectedSkillPrompt) systemParts.push(skillContext.selectedSkillPrompt);
 
   return { toolset, systemParts };
 }
@@ -426,6 +500,7 @@ export function executeDirect(
     messages: ApiChatTurnMessage[];
     tools?: ApiToolDefinition[];
     getTools?: () => ApiToolDefinition[];
+    resolveDeferredTool?: (name: string) => boolean;
     executeTool?: (
       name: string,
       args: Record<string, unknown>,
@@ -459,6 +534,7 @@ export function executeDirect(
     toolDispatchBudget: baseRounds,
     cuaToolDispatchBudget: brief ? 0 : Math.max(36, baseRounds),
     maxParallelToolCalls,
+    defaultToolTimeoutMs: 120_000,
     injectLatestReminder: !brief,
     locale: rt.cachedPreferences.locale,
     breaker: rt.llmCircuitBreaker,
@@ -527,13 +603,20 @@ export async function executeNative({
     !nativeCommand && !isLoomiSession && rt.sessionWorkflows
       ? buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId))
       : "";
+  const workspaceInstructions = await loadWorkspaceInstructions({
+    projectRoot: project.path,
+    focusPaths: [...sessionAuthorizedPaths],
+  }).catch(() => ({ prompt: "", sources: [] }));
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   const customPrefix =
     !nativeCommand && customInstructions && !entry.customInstructionsInjected
       ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
       : "";
+  const workspacePrefix =
+    !nativeCommand && !entry.customInstructionsInjected ? workspaceInstructions.prompt : "";
   const injectedLead = [
     planPrompt,
+    workspacePrefix,
     customPrefix,
     skillContext?.prompt ?? "",
     surfaceGuide(skillContext?.skills ?? []),

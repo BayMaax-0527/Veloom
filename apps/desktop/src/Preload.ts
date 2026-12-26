@@ -242,6 +242,10 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:git:unstage", projectRoot, relativePath),
     discard: (projectRoot: string, relativePath: string, isUntracked: boolean) =>
       ipcRenderer.invoke("veloom:git:discard", projectRoot, relativePath, isUntracked),
+    commit: (projectRoot: string, message: string, stageAll = false) =>
+      ipcRenderer.invoke("veloom:git:commit", projectRoot, message, stageAll),
+    applyHunk: (projectRoot: string, hunkPatch: string, mode: "stage" | "unstage" | "discard") =>
+      ipcRenderer.invoke("veloom:git:applyHunk", projectRoot, hunkPatch, mode),
   },
   terminal: {
     create: (projectRoot: string, cols = 80, rows = 24) =>
@@ -516,6 +520,10 @@ const api: VeloomApi = {
     cleanupStorage: () => ipcRenderer.invoke("veloom:settings:cleanupStorage"),
     runAutoBackupNow: () => ipcRenderer.invoke("veloom:settings:runAutoBackupNow"),
     getBudgetStatus: () => ipcRenderer.invoke("veloom:settings:getBudgetStatus"),
+    listEgressLedger: (options?: { sessionId?: string | null; limit?: number }) =>
+      ipcRenderer.invoke("veloom:security:listEgressLedger", options),
+    getUpdaterStatus: () => ipcRenderer.invoke("veloom:updater:getStatus"),
+    checkForUpdates: () => ipcRenderer.invoke("veloom:updater:check"),
     onLocaleChanged: (listener) => subscribePushEvent("veloom:settings:localeChanged", listener),
   },
   usage: {

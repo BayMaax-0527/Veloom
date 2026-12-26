@@ -418,6 +418,8 @@ export const EN_SPACE = {
   "sf.json.filterAria": "Filter JSON nodes",
   "sf.json.collapseAll": "Collapse All",
   "sf.json.expandAll": "Expand All",
+  "sf.json.truncatedNotice":
+    "Too many JSON nodes. Showing the first {max} nodes for responsiveness; switch to Source view for the full file.",
   "sf.json.syntaxError": "JSON syntax error: {error}",
   "sf.json.switchToSourceFix": "Fix in Source",
 

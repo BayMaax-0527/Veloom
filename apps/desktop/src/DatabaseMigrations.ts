@@ -127,6 +127,87 @@ function applySessionRuntimeStateSchema(db: DatabaseSync): void {
   }
 }
 
+const USAGE_STAGE_TELEMETRY_SCHEMA_FP =
+  "usage_stage_telemetry_v8:usage_events(turn_id,actor_kind,cost_estimated,ttft_ms,tool_duration_ms,approval_wait_ms,mcp_connect_ms)";
+
+function applyUsageStageTelemetrySchema(db: DatabaseSync): void {
+  const cols = new Set(
+    (db.prepare("PRAGMA table_info(usage_events)").all() as Array<{ name?: string }>).map((c) =>
+      String(c.name ?? "")
+    )
+  );
+  const addCol = (name: string, ddl: string) => {
+    if (!cols.has(name)) db.exec(`ALTER TABLE usage_events ADD COLUMN ${name} ${ddl}`);
+  };
+  addCol("turn_id", "TEXT");
+  addCol("actor_kind", "TEXT");
+  addCol("cost_estimated", "INTEGER NOT NULL DEFAULT 0");
+  addCol("ttft_ms", "INTEGER");
+  addCol("tool_duration_ms", "INTEGER");
+  addCol("approval_wait_ms", "INTEGER");
+  addCol("mcp_connect_ms", "INTEGER");
+}
+
+const TURN_CHECKPOINTS_AND_RECEIPTS_DDL = `
+  CREATE TABLE IF NOT EXISTS turn_checkpoints (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    turn_id TEXT,
+    anchor_message_id TEXT,
+    file_path TEXT NOT NULL,
+    pre_blob_sha256 TEXT,
+    existed_before INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_turn_checkpoints_session_anchor
+    ON turn_checkpoints(session_id, anchor_message_id);
+  CREATE TABLE IF NOT EXISTS turn_effect_receipts (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    turn_id TEXT,
+    tool_call_id TEXT,
+    tool_name TEXT NOT NULL,
+    effect_key TEXT,
+    status TEXT NOT NULL,
+    summary TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_turn_effect_receipts_session_turn
+    ON turn_effect_receipts(session_id, turn_id);
+`;
+
+const EGRESS_AND_LINEAGE_DDL = `
+  CREATE TABLE IF NOT EXISTS egress_ledger (
+    id TEXT PRIMARY KEY,
+    session_id TEXT,
+    turn_id TEXT,
+    provider_id TEXT,
+    model_id TEXT,
+    endpoint_origin TEXT,
+    local_path TEXT,
+    scope_summary TEXT,
+    pii_shield_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_egress_ledger_session_created
+    ON egress_ledger(session_id, created_at);
+  CREATE TABLE IF NOT EXISTS artifact_lineage (
+    id TEXT PRIMARY KEY,
+    session_id TEXT,
+    turn_id TEXT,
+    output_path TEXT NOT NULL,
+    output_revision TEXT,
+    source_path TEXT NOT NULL,
+    source_revision TEXT,
+    source_range TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_artifact_lineage_output
+    ON artifact_lineage(output_path);
+  CREATE INDEX IF NOT EXISTS idx_artifact_lineage_session
+    ON artifact_lineage(session_id);
+`;
+
 export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
   {
     version: 1,
@@ -171,6 +252,24 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     name: "session_runtime_state",
     checksumSource: SESSION_RUNTIME_STATE_SCHEMA_FP,
     up: applySessionRuntimeStateSchema,
+  },
+  {
+    version: 8,
+    name: "usage_stage_telemetry_and_estimated_cost",
+    checksumSource: USAGE_STAGE_TELEMETRY_SCHEMA_FP,
+    up: applyUsageStageTelemetrySchema,
+  },
+  {
+    version: 9,
+    name: "turn_checkpoints_and_effect_receipts",
+    checksumSource: TURN_CHECKPOINTS_AND_RECEIPTS_DDL,
+    up: (db) => db.exec(TURN_CHECKPOINTS_AND_RECEIPTS_DDL),
+  },
+  {
+    version: 10,
+    name: "egress_ledger_and_artifact_lineage",
+    checksumSource: EGRESS_AND_LINEAGE_DDL,
+    up: (db) => db.exec(EGRESS_AND_LINEAGE_DDL),
   },
 ];
 

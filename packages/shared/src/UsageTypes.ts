@@ -18,11 +18,18 @@ export interface UsageEventInput {
   contextSize?: number;
   costAmount?: number | null;
   costCurrency?: string | null;
+  costEstimated?: boolean;
   costsByCurrency?: Record<string, number>;
   cumulativeCostSessionId?: string | null;
   tokensReported?: boolean;
   searchCount?: number;
   durationMs?: number;
+  turnId?: string | null;
+  actorKind?: string | null;
+  ttftMs?: number | null;
+  toolDurationMs?: number | null;
+  approvalWaitMs?: number | null;
+  mcpConnectMs?: number | null;
 }
 
 export interface UsageRollup {
@@ -116,8 +123,13 @@ export interface UsageStatsSummary {
     contextSize: number;
     costAmount: number | null;
     costCurrency: string | null;
+    costEstimated?: boolean;
     searchCount?: number;
     durationMs: number;
+    ttftMs?: number | null;
+    toolDurationMs?: number | null;
+    approvalWaitMs?: number | null;
+    mcpConnectMs?: number | null;
     createdAt: string;
   }>;
 }

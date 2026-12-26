@@ -1,3 +1,4 @@
+import { stripAnsiAndControls } from "@veloom/shared/OutputWindowing.js";
 import type { BackgroundJobOutputChannel, BackgroundJobOutputChunk } from "@veloom/shared/Types.js";
 
 export const LIVE_RING_CAP_BYTES = 256 * 1024;
@@ -143,7 +144,7 @@ export class OutputRing {
     const nextOffset = out.length > 0 ? cursor : Math.max(startOffset, this.total);
     return {
       chunks: out,
-      text: out.map((c) => c.text).join(""),
+      text: stripAnsiAndControls(out.map((c) => c.text).join("")),
       nextOffset,
       lossy,
     };
@@ -152,6 +153,6 @@ export class OutputRing {
   tailText(maxBytes = MAX_WAKEUP_TAIL_BYTES): string {
     const from = Math.max(0, this.total - maxBytes);
     const read = this.readFrom(from, maxBytes);
-    return utf8Tail(read.text, maxBytes).text;
+    return stripAnsiAndControls(utf8Tail(read.text, maxBytes).text);
   }
 }

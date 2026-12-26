@@ -1,5 +1,6 @@
-import type { MainRuntime } from "./MainRuntime.js";
+import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import type { ProviderId } from "@veloom/shared/Types.js";
+import type { MainRuntime } from "./MainRuntime.js";
 export interface DirectUsageTotals {
   tokensReported: boolean;
   inputTokens: number;
@@ -13,6 +14,40 @@ export interface DirectUsageTotals {
   searchCount: number;
 }
 
+export class TurnTelemetryTracker {
+  private readonly startedAt: number;
+  private firstTokenAt: number | null = null;
+  toolDurationMs = 0;
+  approvalWaitMs = 0;
+  mcpConnectMs = 0;
+
+  constructor(startedAt = Date.now()) {
+    this.startedAt = startedAt;
+  }
+
+  markFirstToken(now = Date.now()): void {
+    if (this.firstTokenAt === null) {
+      this.firstTokenAt = Math.max(this.startedAt, now);
+    }
+  }
+
+  addToolDuration(ms: number): void {
+    if (Number.isFinite(ms) && ms > 0) this.toolDurationMs += Math.round(ms);
+  }
+
+  addApprovalWait(ms: number): void {
+    if (Number.isFinite(ms) && ms > 0) this.approvalWaitMs += Math.round(ms);
+  }
+
+  addMcpConnect(ms: number): void {
+    if (Number.isFinite(ms) && ms > 0) this.mcpConnectMs += Math.round(ms);
+  }
+
+  get ttftMs(): number | null {
+    return this.firstTokenAt !== null ? Math.max(0, this.firstTokenAt - this.startedAt) : null;
+  }
+}
+
 export function recordDirectTurnUsage(
   rt: MainRuntime,
   params: {
@@ -22,6 +57,9 @@ export function recordDirectTurnUsage(
     modelId: string | null;
     startedAt: number;
     totals: DirectUsageTotals;
+    turnId?: string | null;
+    actorKind?: string | null;
+    telemetry?: TurnTelemetryTracker;
   }
 ): void {
   const { totals } = params;
@@ -32,6 +70,20 @@ export function recordDirectTurnUsage(
     totals.totalTokens === 0
   ) {
     return;
+  }
+  const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
+  let costsByCurrency = totals.costsByCurrency;
+  let costEstimated = false;
+  if (!hasUpstreamCost && totals.inputTokens + totals.outputTokens > 0) {
+    const estimatedUsd = estimateModelCostUsd(params.modelId, {
+      inputTokens: totals.inputTokens,
+      outputTokens: totals.outputTokens,
+      cachedTokens: totals.cachedTokens,
+    });
+    if (estimatedUsd !== null && estimatedUsd > 0) {
+      costsByCurrency = { USD: estimatedUsd };
+      costEstimated = true;
+    }
   }
   try {
     rt.db.recordUsageEvent({
@@ -48,9 +100,16 @@ export function recordDirectTurnUsage(
       totalTokens: totals.totalTokens,
       contextUsed: totals.maxContextUsed,
       contextSize: totals.maxContextSize,
-      costsByCurrency: totals.costsByCurrency,
+      costsByCurrency,
+      costEstimated,
       searchCount: totals.searchCount,
-      durationMs: Date.now() - params.startedAt,
+      durationMs: Math.max(0, Date.now() - params.startedAt - (params.telemetry?.approvalWaitMs ?? 0)),
+      turnId: params.turnId ?? null,
+      actorKind: params.actorKind ?? "chat",
+      ttftMs: params.telemetry?.ttftMs ?? null,
+      toolDurationMs: params.telemetry ? params.telemetry.toolDurationMs : null,
+      approvalWaitMs: params.telemetry ? params.telemetry.approvalWaitMs : null,
+      mcpConnectMs: params.telemetry ? params.telemetry.mcpConnectMs : null,
     });
   } catch {
     // ignore ledger write failure

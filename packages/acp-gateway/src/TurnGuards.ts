@@ -2,10 +2,14 @@ import type { ApiToolExecResult } from "./ApiClientStream.js";
 
 export const TOOL_TIMEOUT_CODE = "TOOL_TIMEOUT";
 export const DEFAULT_REPEAT_TOOL_THRESHOLDS = [3, 5, 8] as const;
+export const DEFAULT_REPEAT_HARD_PAUSE_COUNT = 10;
+export const DEFAULT_OSCILLATION_PAUSE_PAIRS = 5;
 const DEFAULT_ARGUMENTS_PREVIEW_CHARS = 500;
 
 export interface RepeatToolTrackerOptions {
   thresholds?: readonly number[];
+  hardPauseCount?: number;
+  oscillationPausePairs?: number;
   include?: readonly string[];
   exclude?: readonly string[];
   restartCountAfter?: readonly string[];
@@ -24,6 +28,8 @@ export interface RepeatToolReminder {
   toolName: string;
   canonicalArgs: string;
   reminderText: string;
+  hardPause?: boolean;
+  pattern?: "repeat" | "oscillation";
 }
 
 export class ToolTimeoutError extends Error {
@@ -116,15 +122,27 @@ function buildDetailedReminderBody(toolName: string, count: number, preview: str
 export class RepeatToolTracker {
   private readonly thresholds: number[];
   private readonly thresholdSet: Set<number>;
+  private readonly hardPauseCount: number;
+  private readonly oscillationPausePairs: number;
   private readonly includePatterns: RegExp[];
   private readonly excludePatterns: RegExp[];
   private readonly restartPatterns: RegExp[];
   private readonly argumentsPreviewChars: number;
   private chain: { key: string; toolName: string; count: number } | null = null;
+  private recentCalls: Array<{ key: string; toolName: string }> = [];
+  private oscillationPairs = 0;
 
   constructor(options: RepeatToolTrackerOptions = {}) {
     this.thresholds = validateThresholds(options.thresholds ?? DEFAULT_REPEAT_TOOL_THRESHOLDS);
     this.thresholdSet = new Set(this.thresholds);
+    this.hardPauseCount = Math.max(
+      this.thresholds[this.thresholds.length - 1] ?? DEFAULT_REPEAT_HARD_PAUSE_COUNT,
+      Math.floor(options.hardPauseCount ?? DEFAULT_REPEAT_HARD_PAUSE_COUNT)
+    );
+    this.oscillationPausePairs = Math.max(
+      2,
+      Math.floor(options.oscillationPausePairs ?? DEFAULT_OSCILLATION_PAUSE_PAIRS)
+    );
     this.includePatterns = (options.include ?? []).map(wildcardToRegExp);
     this.excludePatterns = (options.exclude ?? []).map(wildcardToRegExp);
     this.restartPatterns = (options.restartCountAfter ?? []).map(wildcardToRegExp);
@@ -138,7 +156,7 @@ export class RepeatToolTracker {
   observe(observation: RepeatToolObservation): RepeatToolReminder | null {
     const { toolName, args, isError } = observation;
     if (!isError && this.restartPatterns.some((pattern) => pattern.test(toolName))) {
-      this.chain = null;
+      this.reset();
       return null;
     }
     if (!this.isTracked(toolName)) {
@@ -149,33 +167,76 @@ export class RepeatToolTracker {
     const count = this.chain && this.chain.key === key ? this.chain.count + 1 : 1;
     this.chain = { key, toolName, count };
 
-    if (!this.thresholdSet.has(count)) {
-      return null;
+    this.recentCalls.push({ key, toolName });
+    if (this.recentCalls.length > 6) this.recentCalls.shift();
+
+    if (count >= this.hardPauseCount || this.thresholdSet.has(count)) {
+      const hardPause = count >= this.hardPauseCount;
+      const level: "gentle" | "detailed" = count === this.thresholds[0] && !hardPause ? "gentle" : "detailed";
+      const body =
+        level === "gentle"
+          ? GENTLE_REMINDER_BODY
+          : buildDetailedReminderBody(
+              toolName,
+              count,
+              previewCanonicalArgs(canonicalArgs, this.argumentsPreviewChars)
+            );
+      return {
+        count,
+        level,
+        toolName,
+        canonicalArgs,
+        reminderText: `<system_reminder>\n${body}\n</system_reminder>`,
+        hardPause,
+        pattern: "repeat",
+      };
     }
-    const level: "gentle" | "detailed" = count === this.thresholds[0] ? "gentle" : "detailed";
-    const body =
-      level === "gentle"
-        ? GENTLE_REMINDER_BODY
-        : buildDetailedReminderBody(
-            toolName,
-            count,
-            previewCanonicalArgs(canonicalArgs, this.argumentsPreviewChars)
-          );
-    return {
-      count,
-      level,
-      toolName,
-      canonicalArgs,
-      reminderText: `<system_reminder>\n${body}\n</system_reminder>`,
-    };
+
+    // Detect 2-step oscillating loops: A -> B -> A -> B (with A !== B).
+    const n = this.recentCalls.length;
+    if (
+      n >= 4 &&
+      this.recentCalls[n - 1]!.key === this.recentCalls[n - 3]!.key &&
+      this.recentCalls[n - 2]!.key === this.recentCalls[n - 4]!.key &&
+      this.recentCalls[n - 1]!.key !== this.recentCalls[n - 2]!.key
+    ) {
+      this.oscillationPairs = this.oscillationPairs === 0 ? 2 : this.oscillationPairs + 0.5;
+      const pairs = Math.floor(this.oscillationPairs);
+      const isWholePair = Math.abs(this.oscillationPairs - pairs) < 0.01;
+      if (isWholePair && (pairs === 2 || pairs === 3 || pairs >= this.oscillationPausePairs)) {
+        const other = this.recentCalls[n - 2]!.toolName;
+        const hardPause = pairs >= this.oscillationPausePairs;
+        const body = [
+          "Oscillating tool call loop detected:",
+          `- cycle: ${other} <-> ${toolName}`,
+          `- repeated_pairs: ${pairs}`,
+          "Alternating between the same two calls is not making progress. Change strategy, inspect state, or stop and explain the blocker.",
+        ].join("\n");
+        return {
+          count: pairs,
+          level: pairs === 2 ? "gentle" : "detailed",
+          toolName,
+          canonicalArgs,
+          reminderText: `<system_reminder>\n${body}\n</system_reminder>`,
+          hardPause,
+          pattern: "oscillation",
+        };
+      }
+    } else if (n >= 4) {
+      this.oscillationPairs = 0;
+    }
+
+    return null;
   }
 
   resetOnUserInput(): void {
-    this.chain = null;
+    this.reset();
   }
 
   reset(): void {
     this.chain = null;
+    this.recentCalls = [];
+    this.oscillationPairs = 0;
   }
 
   getState(): { toolName: string; count: number } | null {
@@ -212,10 +273,21 @@ export async function withToolTimeout(
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const onUpstreamAbort = () => {
-    deadlineController.abort(signal?.reason ?? new Error("Operation cancelled"));
-  };
-  signal?.addEventListener("abort", onUpstreamAbort, { once: true });
+  let onUpstreamAbort: (() => void) | undefined;
+  let rejectOnAbort: ((reason: unknown) => void) | undefined;
+  const upstreamAbortPromise = signal
+    ? new Promise<never>((_, reject) => {
+        rejectOnAbort = reject;
+      })
+    : null;
+  if (signal) {
+    onUpstreamAbort = () => {
+      const reason = signal.reason ?? new Error("Operation cancelled");
+      deadlineController.abort(reason);
+      rejectOnAbort?.(reason instanceof Error ? reason : new Error(String(reason)));
+    };
+    signal.addEventListener("abort", onUpstreamAbort, { once: true });
+  }
 
   const timeoutPromise = new Promise<ApiToolExecResult>((resolve) => {
     timer = setTimeout(() => {
@@ -230,11 +302,13 @@ export async function withToolTimeout(
   });
 
   const execPromise = Promise.resolve().then(() => fn(deadlineController.signal));
-  // Attach catch handler so a late rejection after timeout never triggers unhandledRejection.
+  // Attach catch handler so a late rejection after timeout/abort never triggers unhandledRejection.
   execPromise.catch(() => {});
 
   try {
-    const result = await Promise.race([execPromise, timeoutPromise]);
+    const racers: Array<Promise<ApiToolExecResult>> = [execPromise, timeoutPromise];
+    if (upstreamAbortPromise) racers.push(upstreamAbortPromise);
+    const result = await Promise.race(racers);
     if (signal?.aborted) {
       throw signal.reason instanceof Error ? signal.reason : new Error("Operation cancelled");
     }
@@ -258,7 +332,7 @@ export async function withToolTimeout(
     throw err;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
-    signal?.removeEventListener("abort", onUpstreamAbort);
+    if (onUpstreamAbort) signal?.removeEventListener("abort", onUpstreamAbort);
   }
 }
 

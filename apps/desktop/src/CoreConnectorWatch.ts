@@ -3,6 +3,17 @@ import type { Original } from "../../../packages/context-loom/src/core/Contracts
 import { ensure, type Capability, type Session } from "./CoreConnectorSession.js";
 import type { Probe, ProbeContext } from "./CoreConnectorProbe.js";
 
+const CONNECTOR_BACKOFF_BASE_MS = 30_000;
+const CONNECTOR_BACKOFF_MAX_MS = 600_000;
+const CONNECTOR_QUARANTINE_FAILURES = 6;
+
+const watchFailureCounts = new WeakMap<Probe, number>();
+
+export function computeConnectorBackoffMs(failures: number): number {
+  const step = Math.max(0, Math.min(failures - 1, 5));
+  return Math.min(CONNECTOR_BACKOFF_MAX_MS, CONNECTOR_BACKOFF_BASE_MS * 2 ** step);
+}
+
 /** The long-lived session only receives invalidations. Re-open a short, guarded read
  * for each burst to verify current credentials, tool revision, account and quota. */
 export async function watchProbe(
@@ -29,12 +40,18 @@ export async function watchProbe(
   }
   const fail = async () => {
     if (context.listenerSignal.aborted || probe.plan !== plan || deliberate) return;
+    const failures = (watchFailureCounts.get(probe) ?? 0) + 1;
+    watchFailureCounts.set(probe, failures);
+    const quarantined = failures >= CONNECTOR_QUARANTINE_FAILURES;
+    const delayMs = quarantined ? CONNECTOR_BACKOFF_MAX_MS : computeConnectorBackoffMs(failures);
     await context.publish({
       status: "limited",
       review: "failed",
       changes: [],
-      reason: "原生监听中断，将重连并补查",
-      nextProbeAt: new Date(Date.now() + 30000).toISOString(),
+      reason: quarantined
+        ? `原生监听连续失败 ${failures} 次，已自动降频隔离（需手动重试或修改配置）`
+        : "原生监听中断，将按退避策略重连并补查",
+      nextProbeAt: new Date(Date.now() + delayMs).toISOString(),
     });
   };
   probe.stop = stop;
@@ -49,6 +66,7 @@ export async function watchProbe(
       session.check();
       const result = await read(quota);
       session.check();
+      watchFailureCounts.delete(probe);
       await context.publish(result);
     } catch {
       session.close();

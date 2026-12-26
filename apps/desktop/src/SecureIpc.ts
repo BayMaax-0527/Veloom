@@ -53,6 +53,34 @@ function isWindowMainFrame(
   return true;
 }
 
+const MAX_IPC_PAYLOAD_BYTES = 32 * 1024 * 1024;
+
+function estimateIpcPayloadBytes(value: unknown, seen: WeakSet<object>, limit: number): number {
+  if (value === null || value === undefined) return 0;
+  if (typeof value === "string") return value.length * 2;
+  if (typeof value === "number" || typeof value === "boolean") return 8;
+  if (typeof value === "bigint") return 16;
+  if (ArrayBuffer.isView(value)) return value.byteLength;
+  if (value instanceof ArrayBuffer) return value.byteLength;
+  if (typeof value !== "object") return 0;
+  if (seen.has(value)) return 0;
+  seen.add(value);
+  let total = 0;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      total += estimateIpcPayloadBytes(value[i], seen, limit - total);
+      if (total > limit) return total;
+    }
+    return total;
+  }
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    total += key.length * 2;
+    total += estimateIpcPayloadBytes((value as Record<string, unknown>)[key], seen, limit - total);
+    if (total > limit) return total;
+  }
+  return total;
+}
+
 export function isTrustedIpcEvent(
   rt: MainRuntime,
   event: IpcMainInvokeEvent,
@@ -86,6 +114,10 @@ export function registerSecureIpc<TArgs extends unknown[], TResult>(
       veloomLogger.warn("ipc-security", "拒绝未授权窗口的 IPC 调用", { channel, scope }, traceId);
       if (options.onDeny) return options.onDeny();
       throw new Error(denyMessage);
+    }
+    if (estimateIpcPayloadBytes(rawArgs, new WeakSet(), MAX_IPC_PAYLOAD_BYTES) > MAX_IPC_PAYLOAD_BYTES) {
+      veloomLogger.warn("ipc-security", "拦截超限载荷的 IPC 调用", { channel }, traceId);
+      throw new Error("请求载荷超过安全上限");
     }
     if (containsDangerousOwnKey(rawArgs)) {
       veloomLogger.warn("ipc-security", "拦截含危险原型键的 IPC 入参", { channel }, traceId);

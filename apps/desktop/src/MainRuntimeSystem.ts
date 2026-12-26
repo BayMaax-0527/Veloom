@@ -231,14 +231,42 @@ export function applyPreferencesSideEffects(prefs: AppPreferences, syncShortcut 
 }
 
 const liveNotifications = new Set<Notification>();
+const taggedNotifications = new Map<string, { notification: Notification; cleanup: () => void }>();
+
+export function dismissDesktopNotification(tag: string): boolean {
+  const entry = taggedNotifications.get(tag);
+  if (!entry) return false;
+  taggedNotifications.delete(tag);
+  try {
+    entry.notification.close();
+  } catch {
+    // ignore close error on dismissed/destroyed notification
+  }
+  entry.cleanup();
+  return true;
+}
+
+export function updatePendingAttentionBadge(pendingCount: number): void {
+  try {
+    if (process.env.VELOOM_SMOKE_TEST === "1" || !app.isReady()) return;
+    if (process.platform === "darwin" && app.dock) {
+      const normalized = Number.isFinite(pendingCount) ? Math.max(0, Math.floor(pendingCount)) : 0;
+      app.dock.setBadge(normalized > 0 ? (normalized > 99 ? "99+" : String(normalized)) : "");
+    }
+  } catch {
+    // ignore badge errors on unsupported platforms
+  }
+}
 
 export function showDesktopNotification(
   title: string,
   body: string,
   onClick?: () => void,
   onFailed?: () => void,
-  override?: { authorized: boolean; modelDecision: boolean }
+  override?: { authorized: boolean; modelDecision: boolean },
+  options?: { tag?: string }
 ): void {
+  const tag = typeof options?.tag === "string" && options.tag.trim() ? options.tag.trim() : undefined;
   let notified = false;
   let cleanup = () => {};
   const failed = () => {
@@ -257,6 +285,9 @@ export function showDesktopNotification(
       failed();
       return;
     }
+    if (tag) {
+      dismissDesktopNotification(tag);
+    }
     const notification = new Notification({ title, body });
     liveNotifications.add(notification);
     const gcTimer = setTimeout(() => cleanup(), 20_000);
@@ -264,8 +295,14 @@ export function showDesktopNotification(
     cleanup = () => {
       notified = true;
       liveNotifications.delete(notification);
+      if (tag && taggedNotifications.get(tag)?.notification === notification) {
+        taggedNotifications.delete(tag);
+      }
       clearTimeout(gcTimer);
     };
+    if (tag) {
+      taggedNotifications.set(tag, { notification, cleanup });
+    }
     notification.on("failed", failed);
     notification.on("show", () => {
       notified = true;

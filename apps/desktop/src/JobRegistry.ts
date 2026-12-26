@@ -5,6 +5,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { TurnInbox } from "@veloom/acp-gateway";
+import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type {
   BackgroundJobKind,
@@ -32,6 +33,7 @@ export {
 } from "./JobOutputRing.js";
 
 const MAX_SPILL_FILE_BYTES = 16 * 1024 * 1024;
+export const DEFAULT_MAX_SHELL_JOB_TTL_MS = 30 * 60 * 1000;
 
 interface InternalJob {
   id: string;
@@ -56,6 +58,7 @@ interface InternalJob {
   spillBytes: number;
   child?: ChildProcess;
   abortController?: AbortController;
+  ttlTimer?: ReturnType<typeof setTimeout>;
   detachStreams?: () => void;
   waiters: Set<() => void>;
 }
@@ -65,6 +68,7 @@ export interface JobRegistryOptions {
   liveRingCapBytes?: number;
   settledTailCapBytes?: number;
   maxConsecutiveWakes?: number;
+  maxShellJobTtlMs?: number;
   getInbox?: (sessionId: string) => TurnInbox | undefined;
   isTurnActive?: (sessionId: string) => boolean;
   onIdleWakeup?: (sessionId: string) => void;
@@ -117,6 +121,7 @@ export class JobRegistry {
   private readonly liveRingCapBytes: number;
   private readonly settledTailCapBytes: number;
   private readonly maxConsecutiveWakes: number;
+  private readonly maxShellJobTtlMs: number;
   private readonly getInbox?: (sessionId: string) => TurnInbox | undefined;
   private readonly isTurnActive?: (sessionId: string) => boolean;
   private readonly onIdleWakeup?: (sessionId: string) => void;
@@ -127,6 +132,7 @@ export class JobRegistry {
     this.liveRingCapBytes = Math.max(256, options.liveRingCapBytes ?? LIVE_RING_CAP_BYTES);
     this.settledTailCapBytes = Math.max(128, options.settledTailCapBytes ?? SETTLED_TAIL_CAP_BYTES);
     this.maxConsecutiveWakes = Math.max(1, options.maxConsecutiveWakes ?? DEFAULT_MAX_CONSECUTIVE_WAKES);
+    this.maxShellJobTtlMs = Math.max(0, options.maxShellJobTtlMs ?? DEFAULT_MAX_SHELL_JOB_TTL_MS);
     this.getInbox = options.getInbox;
     this.isTurnActive = options.isTurnActive;
     this.onIdleWakeup = options.onIdleWakeup;
@@ -234,6 +240,18 @@ export class JobRegistry {
         ...(code !== 0 ? { error: sig ? `Terminated by signal ${sig}` : `Exited with code ${code}` } : {}),
       });
     });
+
+    if (this.maxShellJobTtlMs > 0) {
+      const ttlTimer = setTimeout(() => {
+        if (job.status !== "running") return;
+        if (job.child) killProcessTree(job.child);
+        this.settleJob(job, "failed", {
+          error: `Background shell job exceeded max lifetime (${Math.round(this.maxShellJobTtlMs / 1000)}s) and was terminated.`,
+        });
+      }, this.maxShellJobTtlMs);
+      ttlTimer.unref?.();
+      job.ttlTimer = ttlTimer;
+    }
 
     this.emitJobsUpdated(job.sessionId, true);
     return this.toSummary(job);
@@ -432,9 +450,11 @@ export class JobRegistry {
     }
     job.ring.append(text, channel, this.liveRingCapBytes);
     if (job.spillStream && job.spillBytes < MAX_SPILL_FILE_BYTES) {
-      if (job.spillBytes + textBytes <= MAX_SPILL_FILE_BYTES) {
-        job.spillStream.write(text);
-        job.spillBytes += textBytes;
+      const safeText = redactRuntimeSecrets(text);
+      const safeBytes = Buffer.byteLength(safeText, "utf8");
+      if (job.spillBytes + safeBytes <= MAX_SPILL_FILE_BYTES) {
+        job.spillStream.write(safeText);
+        job.spillBytes += safeBytes;
       }
     }
 
@@ -451,8 +471,9 @@ export class JobRegistry {
       stream.on("error", () => {});
       const prior = job.ring.readFrom(0, this.liveRingCapBytes);
       if (prior.text && prevTotal > 0) {
-        stream.write(prior.text);
-        job.spillBytes += Buffer.byteLength(prior.text, "utf8");
+        const safePrior = redactRuntimeSecrets(prior.text);
+        stream.write(safePrior);
+        job.spillBytes += Buffer.byteLength(safePrior, "utf8");
       }
       job.spilled = true;
       job.spillPath = spillPath;
@@ -501,6 +522,10 @@ export class JobRegistry {
     if (job.status !== "running") return;
     job.status = status;
     job.finishedAt = Date.now();
+    if (job.ttlTimer) {
+      clearTimeout(job.ttlTimer);
+      job.ttlTimer = undefined;
+    }
     job.detachStreams?.();
     job.detachStreams = undefined;
     if (meta.exitCode !== undefined) job.exitCode = meta.exitCode;
@@ -523,13 +548,14 @@ export class JobRegistry {
     this.consecutiveWakesBySession.set(job.sessionId, currentWakes + 1);
 
     const summary = this.toSummary(job);
-    const tail = job.ring.tailText(MAX_WAKEUP_TAIL_BYTES).trim();
+    const tail = redactRuntimeSecrets(job.ring.tailText(MAX_WAKEUP_TAIL_BYTES).trim());
+    const safeError = summary.error ? redactRuntimeSecrets(summary.error) : undefined;
     const payload = [
       `<job_completed id="${summary.id}" status="${summary.status}" duration_ms="${summary.durationMs}"${
         summary.exitCode !== undefined && summary.exitCode !== null ? ` exit_code="${summary.exitCode}"` : ""
       }>`,
       `Label: ${summary.label}`,
-      ...(summary.error ? [`Error: ${summary.error}`] : []),
+      ...(safeError ? [`Error: ${safeError}`] : []),
       ...(summary.spilled && summary.spillPath ? [`Full output spilled to: ${summary.spillPath}`] : []),
       ...(tail ? ["Output tail:", tail] : ["(no output)"]),
       "</job_completed>",

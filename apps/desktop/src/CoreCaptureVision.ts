@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { z } from "zod";
 import { extractStructuredJson } from "../../../packages/acp-gateway/src/LlmResilience.js";
+import { ocrSemaphore } from "./LocalMediaLimiter.js";
 import {
   check,
   hash,
@@ -106,31 +107,35 @@ export const nativeCaptureRead: LocalRead = async (bytes, pdf, signal) => {
     }
     throw new Error("本机未提供系统文字识别");
   }
-  return new Promise((resolve, reject) => {
-    const failure = () => reject(new Error("系统文字识别不可用"));
-    const child = execFile(
-      "/usr/bin/osascript",
-      ["-l", "JavaScript", "-e", recognize, pdf ? "pdf" : "image"],
-      { signal, timeout: 18000, killSignal: "SIGKILL", maxBuffer: 3 * 1024 * 1024, encoding: "utf8" },
-      (err, out) => {
-        if (err) return failure();
-        try {
-          const read = JSON.parse(out);
-          if (
-            typeof read.text !== "string" ||
-            typeof read.partial !== "boolean" ||
-            (read.preview !== undefined && typeof read.preview !== "string")
-          )
-            return failure();
-          resolve(read);
-        } catch {
-          failure();
-        }
-      }
-    );
-    child.stdin?.on("error", () => {});
-    child.stdin?.end(bytes);
-  });
+  return await ocrSemaphore.run(
+    () =>
+      new Promise((resolve, reject) => {
+        const failure = () => reject(new Error("系统文字识别不可用"));
+        const child = execFile(
+          "/usr/bin/osascript",
+          ["-l", "JavaScript", "-e", recognize, pdf ? "pdf" : "image"],
+          { signal, timeout: 18000, killSignal: "SIGKILL", maxBuffer: 3 * 1024 * 1024, encoding: "utf8" },
+          (err, out) => {
+            if (err) return failure();
+            try {
+              const read = JSON.parse(out);
+              if (
+                typeof read.text !== "string" ||
+                typeof read.partial !== "boolean" ||
+                (read.preview !== undefined && typeof read.preview !== "string")
+              )
+                return failure();
+              resolve(read);
+            } catch {
+              failure();
+            }
+          }
+        );
+        child.stdin?.on("error", () => {});
+        child.stdin?.end(bytes);
+      }),
+    signal
+  );
 };
 
 export function visionRequest(source: string): Request {

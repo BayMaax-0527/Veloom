@@ -8,6 +8,13 @@ import {
   type ApiToolExecResult,
 } from "@veloom/acp-gateway";
 import { distinguishMcpInstances, type McpLazyToolDef, type McpServerConfig } from "@veloom/shared/Types.js";
+import { joinUniquePathDirs, readEnvPath, setSingleEnvPath } from "@veloom/shared/WinFsHelpers.js";
+import { getLoginShellPathDirs } from "./LoginShellEnv.js";
+import {
+  computeMcpServerFingerprint,
+  getSharedMcpCatalogCache,
+  type McpCatalogCache,
+} from "./McpCatalogCache.js";
 
 const DEFAULT_LAZY_IDLE_MS = 10 * 60 * 1000;
 let lazyIdleTimeoutMs = DEFAULT_LAZY_IDLE_MS;
@@ -66,23 +73,7 @@ function poolKey(sessionKey: string, serverId: string): string {
 }
 
 function serverFingerprint(srv: McpServerConfig): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify({
-        id: srv.id,
-        name: srv.name,
-        transport: srv.transport,
-        command: srv.command ?? "",
-        args: srv.args ?? [],
-        url: srv.url ?? "",
-        httpMode: srv.httpMode ?? "",
-        env: srv.env ?? {},
-        headers: srv.headers ?? {},
-        connectTimeoutMs: srv.connectTimeoutMs ?? 0,
-        toolTimeoutMs: srv.toolTimeoutMs ?? 0,
-      })
-    )
-    .digest("hex");
+  return computeMcpServerFingerprint(srv);
 }
 
 function clearIdle(entry: PooledLazyBridge): void {
@@ -208,12 +199,21 @@ export class SessionMcpBridgeAdapter {
   private readonly sessionKey?: string;
   private readonly fetchImpl?: typeof fetch;
   private readonly scheduled: boolean;
+  private readonly catalogCache: McpCatalogCache;
 
-  constructor(options: { sessionKey?: string; fetchImpl?: typeof fetch; scheduled?: boolean }) {
+  constructor(options: {
+    sessionKey?: string;
+    fetchImpl?: typeof fetch;
+    scheduled?: boolean;
+    dataDir?: string | null;
+  }) {
     this.sessionKey = options.sessionKey;
     this.fetchImpl = options.fetchImpl;
     this.scheduled = Boolean(options.scheduled);
-    this.eagerBridge = new ExternalMcpBridge(options.fetchImpl);
+    this.catalogCache = getSharedMcpCatalogCache(options.dataDir);
+    this.eagerBridge = new ExternalMcpBridge(options.fetchImpl, (serverId) => {
+      this.catalogCache.invalidate(serverId);
+    });
   }
 
   async connectServers(
@@ -221,30 +221,76 @@ export class SessionMcpBridgeAdapter {
     connectTimeoutMs = 10_000,
     signal?: AbortSignal
   ): Promise<{ tools: ApiToolDefinition[]; warnings: string[] }> {
-    const enabled = servers.filter(
-      (s) => s.enabled !== false && (!this.scheduled || !isComputerUseMcpServer(s))
-    );
+    const loginPathDirs = getLoginShellPathDirs();
+    const enabled = servers
+      .filter((s) => s.enabled !== false && (!this.scheduled || !isComputerUseMcpServer(s)))
+      .map((s) => {
+        if (s.transport !== "stdio" || loginPathDirs.length === 0) return s;
+        const env: Record<string, string> = { ...(s.env ?? {}) };
+        setSingleEnvPath(
+          env,
+          joinUniquePathDirs([readEnvPath(env), readEnvPath(process.env), ...loginPathDirs])
+        );
+        return { ...s, env };
+      });
     const eagerServers: McpServerConfig[] = [];
-    const lazyServers: McpServerConfig[] = [];
+    const lazyEntries: Array<{ server: McpServerConfig; toolDefs: McpLazyToolDef[] }> = [];
+    const warnings: string[] = [];
 
     for (const srv of distinguishMcpInstances(enabled)) {
       if (srv.sessionScopedLazy && this.sessionKey && !this.scheduled && srv.lazyToolDefs?.length) {
-        lazyServers.push(srv);
-      } else {
-        eagerServers.push(srv);
+        lazyEntries.push({ server: srv, toolDefs: srv.lazyToolDefs });
+        continue;
       }
+      const avail = this.catalogCache.checkAvailability(srv);
+      if (!avail.allowed) {
+        if (avail.reason) warnings.push(avail.reason);
+        continue;
+      }
+      if (this.sessionKey && !this.scheduled) {
+        const cached = this.catalogCache.getCachedTools(srv);
+        if (cached && cached.length > 0) {
+          lazyEntries.push({ server: srv, toolDefs: cached });
+          continue;
+        }
+      }
+      eagerServers.push(srv);
     }
 
     const eagerResult =
       eagerServers.length > 0
         ? await this.eagerBridge.connectServers(eagerServers, connectTimeoutMs, signal)
         : { tools: [], warnings: [] };
+    warnings.push(...eagerResult.warnings);
 
-    for (const t of eagerResult.tools) this.usedNames.add(t.name);
+    // Populate catalog cache from freshly connected eager servers and track failures for backoff.
+    const toolsByServer = new Map<string, McpLazyToolDef[]>();
+    for (const tool of eagerResult.tools) {
+      this.usedNames.add(tool.name);
+      const desc = this.eagerBridge.describeTool(tool.name);
+      if (!desc) continue;
+      const list = toolsByServer.get(desc.serverId) ?? [];
+      list.push({
+        name: desc.originalToolName,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      });
+      toolsByServer.set(desc.serverId, list);
+    }
+    for (const srv of eagerServers) {
+      const listed = toolsByServer.get(srv.id);
+      if (listed && listed.length > 0) {
+        this.catalogCache.recordSuccess(srv.id);
+        this.catalogCache.setCachedTools(srv, listed);
+      } else {
+        const matchWarn = eagerResult.warnings.find((w) => w.includes(srv.name || srv.id));
+        if (matchWarn) this.catalogCache.recordFailure(srv, matchWarn);
+      }
+    }
 
     const lazyTools: ApiToolDefinition[] = [];
-    for (const srv of lazyServers) {
-      for (const toolDef of srv.lazyToolDefs ?? []) {
+    for (const { server: srv, toolDefs } of lazyEntries) {
+      for (const toolDef of toolDefs) {
         const exposedName = buildExposedMcpToolName(srv.id, srv.name, toolDef.name, this.usedNames);
         this.lazyRoutes.set(exposedName, { exposedName, server: srv, toolDef });
         lazyTools.push({
@@ -258,7 +304,7 @@ export class SessionMcpBridgeAdapter {
 
     return {
       tools: [...eagerResult.tools, ...lazyTools],
-      warnings: eagerResult.warnings,
+      warnings,
     };
   }
 
@@ -326,7 +372,19 @@ export class SessionMcpBridgeAdapter {
       // only cancel the underlying connect if ALL concurrent waiters abort or the entry is evicted.
       let createdPromise: Promise<ExternalMcpBridge> | null = null;
       createdPromise = (async () => {
-        const bridge = new ExternalMcpBridge(this.fetchImpl);
+        const avail = this.catalogCache.checkAvailability(server);
+        if (!avail.allowed) {
+          throw new Error(avail.reason || `MCP「${server.name || server.id}」暂时隔离`);
+        }
+        const bridge = new ExternalMcpBridge(this.fetchImpl, (serverId) => {
+          this.catalogCache.invalidate(serverId);
+          const pooledKey = poolKey(this.sessionKey || "default", serverId);
+          const pooled = sessionLazyPools.get(pooledKey);
+          if (pooled && pooled.activeCalls === 0) {
+            sessionLazyPools.delete(pooledKey);
+            evictEntry(pooled, true);
+          }
+        });
         try {
           const timeout =
             server.connectTimeoutMs && server.connectTimeoutMs > 0 ? server.connectTimeoutMs : 120_000;
@@ -343,16 +401,33 @@ export class SessionMcpBridgeAdapter {
           }
           if (connected.tools.length === 0) {
             await bridge.dispose().catch(() => {});
-            throw new Error(connected.warnings[0] || `MCP「${server.name || server.id}」未返回可用工具`);
+            const errMsg = connected.warnings[0] || `MCP「${server.name || server.id}」未返回可用工具`;
+            this.catalogCache.recordFailure(server, errMsg);
+            throw new Error(errMsg);
           }
+          this.catalogCache.recordSuccess(server.id);
+          const freshDefs: McpLazyToolDef[] = [];
           targetEntry.exposedByOriginal.clear();
           for (const t of connected.tools) {
             const desc = bridge.describeTool(t.name);
-            if (desc) targetEntry.exposedByOriginal.set(desc.originalToolName, t.name);
+            if (desc) {
+              targetEntry.exposedByOriginal.set(desc.originalToolName, t.name);
+              freshDefs.push({
+                name: desc.originalToolName,
+                description: t.description,
+                inputSchema: t.inputSchema,
+              });
+            }
+          }
+          if (freshDefs.length > 0 && !server.sessionScopedLazy) {
+            this.catalogCache.setCachedTools(server, freshDefs);
           }
           targetEntry.bridge = bridge;
           return bridge;
         } catch (err) {
+          if (!connectAbort.signal.aborted) {
+            this.catalogCache.recordFailure(server, err instanceof Error ? err.message : String(err));
+          }
           await bridge.dispose().catch(() => {});
           if (sessionLazyPools.get(key) === targetEntry) {
             sessionLazyPools.delete(key);

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type BrowserWindow, screen } from "electron";
 
@@ -79,7 +80,9 @@ export function saveWindowState(dataDir: string, win: BrowserWindow): void {
     };
     const filePath = join(dataDir, "window-state.json");
     mkdirSync(dirname(filePath), { recursive: true });
-    writeFileSync(filePath, JSON.stringify(payload, null, 2), "utf8");
+    const tempPath = `${filePath}.${randomUUID()}.tmp`;
+    writeFileSync(tempPath, JSON.stringify(payload, null, 2), "utf8");
+    renameSync(tempPath, filePath);
   } catch {
     // ignore non-fatal window bounds persistence failure
   }

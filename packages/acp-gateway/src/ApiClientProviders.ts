@@ -3,6 +3,12 @@ import { assertAllowedApiRequest } from "@veloom/shared/BlockedProviders.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { modelSupportsVision, resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type { UsageInfo } from "../../shared/src/Types.js";
+import {
+  detectUnsupportedParamFromError,
+  formatFriendlyUpstreamError,
+  InlineThinkSplitter,
+  sharedEndpointModelCompatCache,
+} from "./DirectModelAutoAdapt.js";
 import { fetchWithResilience } from "./LlmResilience.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
 import {
@@ -175,26 +181,40 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
     messages: options.wireMessages,
     stream: true,
   };
-  if (options.features.streamUsage) body.stream_options = { include_usage: true };
-  if (toolDefs.length > 0) {
+  if (
+    options.features.streamUsage &&
+    !sharedEndpointModelCompatCache.has(profile.baseUrl, model, "noStreamOptions")
+  ) {
+    body.stream_options = { include_usage: true };
+  }
+  if (toolDefs.length > 0 && !sharedEndpointModelCompatCache.has(profile.baseUrl, model, "noTools")) {
     body.tools = toolDefs;
     body.tool_choice = "auto";
   }
-  if (options.thoughtLevel && !["off", "none", "disabled"].includes(options.thoughtLevel.toLowerCase())) {
+  if (
+    options.thoughtLevel &&
+    !["off", "none", "disabled"].includes(options.thoughtLevel.toLowerCase()) &&
+    !sharedEndpointModelCompatCache.has(profile.baseUrl, model, "noReasoningEffort")
+  ) {
     body.reasoning_effort = options.thoughtLevel;
   }
   decorateOpenAiChatRequestForSearch(body, searchCap, options.nativeSearch);
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const sendRequest = () =>
-    fetchWithResilience({
+  const headerTimeoutMs = options.headerTimeoutMs ?? 60_000;
+  const streamIdleTimeoutMs = options.streamIdleTimeoutMs ?? 90_000;
+  const sendRequest = () => {
+    const headerAbort = headerTimeoutMs > 0 ? AbortSignal.timeout(headerTimeoutMs) : undefined;
+    const reqSignal =
+      signal && headerAbort ? AbortSignal.any([signal, headerAbort]) : (signal ?? headerAbort);
+    return fetchWithResilience({
       fetchImpl,
       url,
       init: {
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        signal,
+        signal: reqSignal,
       },
       providerName: profile.name,
       signal,
@@ -209,29 +229,43 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
         );
       },
     });
+  };
   let res = await sendRequest();
-  if (res.status === 402)
-    throw new Error(
-      profile.name +
-        " 需要可用的计费额度（402），请核对所选服务地址、套餐或余额。" +
-        (await readErrorBody(res))
-    );
-  if (options.features.streamUsage && (res.status === 400 || res.status === 422)) {
+  for (
+    let adaptAttempt = 0;
+    adaptAttempt < 3 && (res.status === 400 || res.status === 422);
+    adaptAttempt += 1
+  ) {
     const detail = await readErrorBody(res);
-    if (!/\b(stream_options|include_usage)\b/i.test(detail)) {
-      throw new Error(`${profile.name} 请求失败 (${res.status})：${detail}`);
+    const badParam = detectUnsupportedParamFromError(res.status, detail);
+    if (badParam === "noStreamOptions" && body.stream_options) {
+      options.features.streamUsage = false;
+      sharedEndpointModelCompatCache.add(profile.baseUrl, model, "noStreamOptions");
+      delete body.stream_options;
+      res = await sendRequest();
+      continue;
     }
-    // Some compatible endpoints explicitly reject this optional protocol field.
-    options.features.streamUsage = false;
-    delete body.stream_options;
-    res = await sendRequest();
+    if (badParam === "noReasoningEffort" && body.reasoning_effort !== undefined) {
+      sharedEndpointModelCompatCache.add(profile.baseUrl, model, "noReasoningEffort");
+      delete body.reasoning_effort;
+      res = await sendRequest();
+      continue;
+    }
+    if (badParam === "noMaxCompletionTokens" && body.max_completion_tokens !== undefined) {
+      sharedEndpointModelCompatCache.add(profile.baseUrl, model, "noMaxCompletionTokens");
+      delete body.max_completion_tokens;
+      res = await sendRequest();
+      continue;
+    }
+    throw new Error(formatFriendlyUpstreamError(profile.name, res.status, detail));
   }
   if (!res.ok) {
-    throw new Error(`${profile.name} 请求失败 (${res.status})：${await readErrorBody(res)}`);
+    throw new Error(formatFriendlyUpstreamError(profile.name, res.status, await readErrorBody(res)));
   }
 
   let assistantText = "";
   let assistantReasoning = "";
+  const thinkSplitter = new InlineThinkSplitter();
   // Replay OpenRouter's opaque blocks in order on this turn's tool follow-ups only.
   const openRouter = URL.parse(url)?.href === "https://openrouter.ai/api/v1/chat/completions";
   const reasoningDetails: unknown[] = [];
@@ -284,8 +318,23 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       mergeReasoningDetails(reasoningDetails, choice.message.reasoning_details);
     }
     if (choice?.message?.content) {
-      assistantText = choice.message.content;
-      callbacks?.onTextDelta?.(assistantText);
+      if (thought) {
+        assistantText = choice.message.content;
+        callbacks?.onTextDelta?.(assistantText);
+      } else {
+        const split = thinkSplitter.push(choice.message.content);
+        const tail = thinkSplitter.flush();
+        const inlineThought = `${split.thought}${tail.thought}`;
+        const cleanText = `${split.text}${tail.text}`;
+        if (inlineThought) {
+          assistantReasoning += inlineThought;
+          callbacks?.onThoughtDelta?.(inlineThought);
+        }
+        if (cleanText) {
+          assistantText = cleanText;
+          callbacks?.onTextDelta?.(cleanText);
+        }
+      }
     }
     if (Array.isArray(choice?.message?.annotations)) {
       collectedAnnotations.push(...choice.message.annotations);
@@ -306,7 +355,7 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
     stopReason = choice?.finish_reason || "end_turn";
     finished = true;
   } else {
-    for await (const ev of iterateSseEvents(res.body, signal)) {
+    for await (const ev of iterateSseEvents(res.body, signal, streamIdleTimeoutMs)) {
       if (ev.data === "[DONE]") {
         finished = true;
         break;
@@ -376,9 +425,23 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
         callbacks?.onThoughtDelta?.(thoughtChunk);
       }
       if (delta.content) {
-        callbacks?.onStage?.("responding", t("rt.stage.responding"));
-        assistantText += delta.content;
-        callbacks?.onTextDelta?.(delta.content);
+        if (assistantReasoning && !delta.content.includes("<think>")) {
+          callbacks?.onStage?.("responding", t("rt.stage.responding"));
+          assistantText += delta.content;
+          callbacks?.onTextDelta?.(delta.content);
+        } else {
+          const split = thinkSplitter.push(delta.content);
+          if (split.thought) {
+            assistantReasoning += split.thought;
+            callbacks?.onStage?.("thinking", t("rt.stage.thinking"));
+            callbacks?.onThoughtDelta?.(split.thought);
+          }
+          if (split.text) {
+            callbacks?.onStage?.("responding", t("rt.stage.responding"));
+            assistantText += split.text;
+            callbacks?.onTextDelta?.(split.text);
+          }
+        }
       }
       if (Array.isArray(delta.tool_calls)) {
         for (const tc of delta.tool_calls) {
@@ -438,6 +501,15 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
   }
 
   if (roundUsage) callbacks?.onUsage?.(roundUsage);
+  const thinkTail = thinkSplitter.flush();
+  if (thinkTail.thought) {
+    assistantReasoning += thinkTail.thought;
+    callbacks?.onThoughtDelta?.(thinkTail.thought);
+  }
+  if (thinkTail.text) {
+    assistantText += thinkTail.text;
+    callbacks?.onTextDelta?.(thinkTail.text);
+  }
   if (signal?.aborted) return { stopReason: "cancelled" };
   if (!finished) throw new Error(`${profile.name} 流式响应提前结束，未收到完成事件`);
   const pendingTools = Array.from(toolCallsByIndex.entries())
@@ -524,15 +596,20 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
   decorateGeminiRequestForSearch(body, searchCap, options.nativeSearch);
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const sendGemini = () =>
-    fetchWithResilience({
+  const geminiHeaderTimeoutMs = options.headerTimeoutMs ?? 60_000;
+  const geminiIdleTimeoutMs = options.streamIdleTimeoutMs ?? 90_000;
+  const sendGemini = () => {
+    const headerAbort = geminiHeaderTimeoutMs > 0 ? AbortSignal.timeout(geminiHeaderTimeoutMs) : undefined;
+    const reqSignal =
+      signal && headerAbort ? AbortSignal.any([signal, headerAbort]) : (signal ?? headerAbort);
+    return fetchWithResilience({
       fetchImpl,
       url,
       init: {
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        signal,
+        signal: reqSignal,
       },
       providerName: profile.name,
       signal,
@@ -547,6 +624,7 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
         );
       },
     });
+  };
   let res = await sendGemini();
   if (res.status === 400 && body.generationConfig) {
     const errDetail = await readErrorBody(res);
@@ -554,11 +632,11 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
       delete body.generationConfig;
       res = await sendGemini();
     } else {
-      throw new Error(`${profile.name} 请求失败 (${res.status})：${errDetail}`);
+      throw new Error(formatFriendlyUpstreamError(profile.name, res.status, errDetail));
     }
   }
   if (!res.ok) {
-    throw new Error(`${profile.name} 请求失败 (${res.status})：${await readErrorBody(res)}`);
+    throw new Error(formatFriendlyUpstreamError(profile.name, res.status, await readErrorBody(res)));
   }
 
   const modelParts: Array<Record<string, unknown>> = [];
@@ -569,7 +647,7 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
 
   let finished = false;
   if (!res.body) throw new Error(`${profile.name} 未返回响应流`);
-  for await (const ev of iterateSseEvents(res.body, signal)) {
+  for await (const ev of iterateSseEvents(res.body, signal, geminiIdleTimeoutMs)) {
     let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(ev.data) as Record<string, unknown>;

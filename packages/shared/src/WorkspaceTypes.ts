@@ -348,6 +348,9 @@ export interface ProjectContentSearchOptions {
   caseSensitive?: boolean;
   regex?: boolean;
   glob?: string;
+  subdir?: string;
+  contextLines?: number;
+  filesOnly?: boolean;
   maxMatches?: number;
 }
 

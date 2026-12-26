@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, win32 as win32Path } from "node:path";
@@ -24,6 +25,7 @@ import {
   searchWorkspaceRichDocs,
 } from "./FullTextIndexer.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
+import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import { findExecutable, TerminalSessionManager } from "./ProjectTerminalManager.js";
 
 export { TerminalSessionManager };
@@ -144,17 +146,27 @@ export async function searchProjectContent(
     return { query: "", files: [], totalMatches: 0, truncated: false, engine: "node" };
   }
 
+  const searchRoot = opts.subdir?.trim() ? resolve(safeRoot, opts.subdir.trim()) : safeRoot;
+  const effectiveRoot = searchRoot.startsWith(safeRoot) && existsSync(searchRoot) ? searchRoot : safeRoot;
   const maxMatches = Math.max(1, Math.min(500, Math.floor(opts.maxMatches ?? 250)));
-  const rgBin = findExecutable("rg", resolveRipgrepCandidates());
+  const rgBin = findExecutable("rg", [
+    ...resolveRipgrepCandidates(),
+    ...getLoginShellPathDirs().map((d) => join(d, process.platform === "win32" ? "rg.exe" : "rg")),
+  ]);
   let baseResult: ProjectContentSearchResult;
   if (rgBin) {
     try {
-      baseResult = await searchWithRipgrep(rgBin, safeRoot, query, opts, maxMatches);
+      baseResult = await searchWithRipgrep(rgBin, safeRoot, query, opts, maxMatches, effectiveRoot);
     } catch {
-      baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches);
+      baseResult = await searchWithNodeFallback(effectiveRoot, query, opts, maxMatches);
     }
   } else {
-    baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches);
+    baseResult = await searchWithNodeFallback(effectiveRoot, query, opts, maxMatches);
+  }
+  if (opts.filesOnly) {
+    for (const group of baseResult.files) {
+      group.matches = group.matches.slice(0, 1);
+    }
   }
 
   if (!baseResult.truncated) {
@@ -184,7 +196,8 @@ function searchWithRipgrep(
   safeRoot: string,
   query: string,
   opts: ProjectContentSearchOptions,
-  maxMatches: number
+  maxMatches: number,
+  searchTarget = safeRoot
 ): Promise<ProjectContentSearchResult> {
   return new Promise((resolveResult, rejectResult) => {
     const args: string[] = [
@@ -202,6 +215,11 @@ function searchWithRipgrep(
     ];
     if (!opts.caseSensitive) args.push("--ignore-case");
     if (!opts.regex) args.push("--fixed-strings");
+    const ctxLines =
+      typeof opts.contextLines === "number" && Number.isFinite(opts.contextLines)
+        ? Math.max(0, Math.min(5, Math.floor(opts.contextLines)))
+        : 0;
+    if (ctxLines > 0 && !opts.filesOnly) args.push("-C", String(ctxLines));
     if (opts.glob?.trim()) {
       for (const part of opts.glob
         .split(",")
@@ -210,7 +228,7 @@ function searchWithRipgrep(
         args.push("--glob", part);
       }
     }
-    args.push("--", query, safeRoot);
+    args.push("--", query, searchTarget);
 
     const child = spawn(rgBin, args, {
       cwd: safeRoot,
@@ -375,10 +393,22 @@ async function searchWithNodeFallback(
 // ---------------------------------------------------------------------------
 
 async function runGit(cwd: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
+  const pathSep = process.platform === "win32" ? ";" : ":";
+  const pathDirs = [
+    ...(process.env.PATH ?? process.env.Path ?? "").split(pathSep).filter(Boolean),
+    ...getLoginShellPathDirs(),
+  ];
+  const mergedPath = Array.from(new Set(pathDirs)).join(pathSep);
   return execFileAsync("git", args, {
     cwd,
     maxBuffer: 10 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1", LC_ALL: "C" },
+    env: {
+      ...process.env,
+      PATH: mergedPath,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_LITERAL_PATHSPECS: "1",
+      LC_ALL: "C",
+    },
   });
 }
 
@@ -680,4 +710,78 @@ export async function discardGitFile(
   }
   await runGit(safeRoot, ["checkout", "--", safeRel]);
   return { ok: true };
+}
+
+export async function commitGitChanges(
+  safeRoot: string,
+  message: string,
+  stageAll = false
+): Promise<{ ok: boolean; commitHash?: string; summary?: string; error?: string }> {
+  const trimmed = message.trim();
+  if (!trimmed) return { ok: false, error: "提交信息不能为空" };
+  if (trimmed.length > 2000) return { ok: false, error: "提交信息过长（上限 2000 字符）" };
+  try {
+    if (stageAll) {
+      await runGit(safeRoot, ["add", "-A"]);
+    }
+    const stagedCheck = await runGit(safeRoot, ["diff", "--cached", "--name-only"]);
+    if (!stagedCheck.stdout.trim()) {
+      return { ok: false, error: "暂无已暂存的改动可提交" };
+    }
+    await runGit(safeRoot, ["commit", "-m", trimmed]);
+    const head = await runGit(safeRoot, ["rev-parse", "--short", "HEAD"]);
+    return {
+      ok: true,
+      commitHash: head.stdout.trim() || undefined,
+      summary: trimmed.split(/\r?\n/)[0] ?? trimmed,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function applyGitHunk(
+  safeRoot: string,
+  hunkPatch: string,
+  mode: "stage" | "unstage" | "discard"
+): Promise<{ ok: boolean; error?: string }> {
+  const normalized = hunkPatch.replace(/\r\n/g, "\n");
+  if (!normalized.trim() || !normalized.includes("@@ ")) {
+    return { ok: false, error: "无效的 Diff Hunk 补丁" };
+  }
+  const patchText = normalized.endsWith("\n") ? normalized : `${normalized}\n`;
+  const args =
+    mode === "stage"
+      ? ["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "-"]
+      : mode === "unstage"
+        ? ["apply", "--cached", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"]
+        : ["apply", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"];
+  const gitBin = findExecutable("git", ["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git"]);
+  if (!gitBin) return { ok: false, error: "未找到 git 命令" };
+  return new Promise((resolveRes) => {
+    const child = spawn(gitBin, args, {
+      cwd: safeRoot,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let stderr = "";
+    const timer = setTimeout(() => {
+      killProcessTree(child, 500);
+      resolveRes({ ok: false, error: "应用 Hunk 超时" });
+    }, 8000);
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      resolveRes({ ok: false, error: err.message });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolveRes({ ok: true });
+      else resolveRes({ ok: false, error: stderr.trim() || `git apply exited with code ${code}` });
+    });
+    child.stdin?.end(patchText, "utf8");
+  });
 }

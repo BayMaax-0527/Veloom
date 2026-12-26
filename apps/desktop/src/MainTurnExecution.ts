@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { DirectUsageCounter } from "./DirectUsageCounter.js";
+import { DirectUsageCounter, TurnTelemetryTracker } from "./DirectUsageCounter.js";
+import { prepareTurnEgressContext } from "./EgressLedgerService.js";
 import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import {
@@ -532,6 +533,7 @@ async function executeReservedChatTurn(
   if (profile) {
     let disposeToolset: (() => Promise<void>) | null = null;
     const meter = new DirectUsageCounter();
+    const telemetry = new TurnTelemetryTracker(turnStartedAt);
     let usageRecorded = false;
     const recordDirectUsage = () => {
       if (usageRecorded) return;
@@ -547,6 +549,9 @@ async function executeReservedChatTurn(
         providerId: sess.providerId,
         modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
         startedAt: turnStartedAt,
+        turnId,
+        actorKind: brief ? "brief" : "chat",
+        telemetry,
         totals: { ...meter.totals, searchCount: totalTurnSearchCount() },
       });
     };
@@ -597,6 +602,8 @@ async function executeReservedChatTurn(
           sessionAuthorizedPaths,
           documentScopes,
           turnWrittenFiles,
+          turnId,
+          anchorMessageId: savedUserMessageId,
           webSearch: preparedWebSearch?.workspaceBinding,
           access,
           reviewConnection: {
@@ -646,11 +653,48 @@ async function executeReservedChatTurn(
         authorizedLocalPaths: sessionAuthorizedPaths,
       });
       const current = apiPrompt(promptBlocks);
+      const egressCtx = prepareTurnEgressContext({
+        db: typeof rt.db?.getRawDatabase === "function" ? rt.db.getRawDatabase() : null,
+        enabledPiiShield: rt.cachedPreferences.egressPiiShield === true,
+        sessionId,
+        turnId,
+        providerId: sess.providerId,
+        modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
+        baseUrl: profile.baseUrl,
+        attachedPaths: [...sessionAuthorizedPaths],
+        outboundText: current.content,
+      });
+      if (egressCtx.shield && egressCtx.maskedText !== current.content) {
+        current.content = egressCtx.maskedText;
+      }
       history.push(current);
 
+      let lastRecoveryCheckpointAt = 0;
+      const touchRecovery = (phase: "llm" | "tool", force = false) => {
+        const now = Date.now();
+        if (!force && now - lastRecoveryCheckpointAt < 4_000) return;
+        lastRecoveryCheckpointAt = now;
+        rt.sessionRecovery?.checkpointTurn(sessionId, { phase, at: now });
+      };
       const baseCallbacks = apiTurnEvents(sessionId, emitTurnEvent);
       const turnCallbacks = {
         ...baseCallbacks,
+        onTextDelta: (chunk: string) => {
+          telemetry.markFirstToken();
+          touchRecovery("llm");
+          const out = egressCtx.streamUnmasker ? egressCtx.streamUnmasker.push(chunk) : chunk;
+          if (out) baseCallbacks.onTextDelta?.(out);
+        },
+        onThoughtDelta: (chunk: string) => {
+          telemetry.markFirstToken();
+          touchRecovery("llm");
+          baseCallbacks.onThoughtDelta?.(chunk);
+        },
+        onToolCall: (info: Parameters<NonNullable<typeof baseCallbacks.onToolCall>>[0]) => {
+          telemetry.markFirstToken();
+          touchRecovery("tool", true);
+          baseCallbacks.onToolCall?.(info);
+        },
         onUsageProgress: baseCallbacks.onUsage,
         onWebGrounding: (grounding: import("@veloom/shared/WebSearchTypes.js").WebSearchGroundingPayload) => {
           if (grounding.channelKind === "native") {
@@ -709,7 +753,17 @@ async function executeReservedChatTurn(
           messages: turnMessages,
           tools: toolset?.tools,
           getTools: toolset?.getTools,
-          executeTool: toolset?.executeTool,
+          resolveDeferredTool: toolset?.resolveDeferredTool,
+          executeTool: toolset
+            ? async (toolName, toolArgs, toolSignal) => {
+                const toolStarted = Date.now();
+                try {
+                  return await toolset!.executeTool(toolName, toolArgs, toolSignal);
+                } finally {
+                  telemetry.addToolDuration(Date.now() - toolStarted);
+                }
+              }
+            : undefined,
           nativeSearch: preparedWebSearch?.nativeSearchOptions((svc) =>
             toolset ? toolset.activateFallbackSearch(svc) : Promise.resolve(null)
           ),

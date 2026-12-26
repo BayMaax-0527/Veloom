@@ -62,6 +62,7 @@ import {
 // Keep SurfaceEntry and CompactTables after RichFormatting so Rolldown shares the editor chunk.
 import { SurfaceEntry } from "./surface/SurfaceEntry.js";
 import { separateCompactTables } from "@veloom/shared/CompactTables.js";
+import { parseCitationAnchor } from "@veloom/shared/CitationAnchor.js";
 
 interface MarkdownViewProps extends RenderContext {
   content: string;
@@ -339,6 +340,24 @@ function parseFileHref(
       const pdfAnchor = parsePdfAnchorHash(rawHash);
       if (pdfAnchor) {
         return { location: { kind: "pdf", page: pdfAnchor.page, quote: pdfAnchor.quote } };
+      }
+    }
+    const parsed = parseCitationAnchor(`${decodedPath}#${rawHash}`);
+    if (parsed) {
+      if (parsed.kind === "pdf") {
+        return { location: { kind: "pdf", page: parsed.page, quote: parsed.quote } };
+      }
+      if (parsed.kind === "spreadsheet") {
+        return { location: { kind: "spreadsheet", sheet: parsed.sheet, row: 1, column: 1 } };
+      }
+      if (parsed.kind === "word") {
+        return { location: { kind: "word", block: parsed.blockIndex } };
+      }
+      if (parsed.kind === "ppt") {
+        return { location: { kind: "ppt", slide: parsed.slideNumber } };
+      }
+      if (parsed.kind === "line") {
+        return { line: parsed.startLine };
       }
     }
     const m = /^L?(\d+)/i.exec(rawHash);

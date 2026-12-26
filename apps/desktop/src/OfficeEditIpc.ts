@@ -1,4 +1,5 @@
 import type { OfficeWorkbenchEditInput, OfficeWorkbenchEditResult } from "@veloom/shared";
+import { capturePreEditSnapshot, computeFileRevisionSha256 } from "./FileSnapshotStore.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { markAppWritten } from "./MainRuntimeWorkspace.js";
 import { editDocxInPlace, editPptxInPlace, editXlsxInPlace } from "./OfficeInPlaceEditor.js";
@@ -14,6 +15,16 @@ export function registerOfficeEditIpc(
       try {
         const safeRoot = await assertInside(input.projectRoot, input.projectRoot);
         const safeSource = await assertInside(input.filePath, safeRoot);
+        const currentRev = await computeFileRevisionSha256(safeSource);
+        if (input.expectedRevision && currentRev && input.expectedRevision !== currentRev) {
+          return {
+            ok: false,
+            conflict: true,
+            revision: currentRev,
+            error: "文件已被外部修改，请先刷新后再应用改动（当前草稿已保留）",
+          };
+        }
+        await capturePreEditSnapshot(rt.dataDir, safeSource).catch(() => {});
         const recheck = async () => {
           await assertInside(safeSource, safeRoot);
         };
@@ -24,12 +35,14 @@ export function registerOfficeEditIpc(
             markAppWritten(rt, safeSource);
             rt.loomCore?.workspaceSaved?.(safeSource);
           }
+          const nextRev = await computeFileRevisionSha256(safeSource);
           const incomplete = !res.ok || res.appliedOps < input.ops.length || res.skippedOps.length > 0;
           return {
             ok: !incomplete,
             path: res.path,
             appliedOps: res.appliedOps,
             summary: res.summary,
+            ...(nextRev ? { revision: nextRev } : {}),
             ...(incomplete ? { error: res.summary } : {}),
           };
         }
@@ -41,6 +54,7 @@ export function registerOfficeEditIpc(
             markAppWritten(rt, safeSource);
             rt.loomCore?.workspaceSaved?.(safeSource);
           }
+          const nextRev = await computeFileRevisionSha256(safeSource);
           const warnings = res.warnings ?? [];
           const fullyApplied = applied > 0 && applied >= input.ops.length && warnings.length === 0;
           return {
@@ -48,6 +62,7 @@ export function registerOfficeEditIpc(
             path: res.path,
             appliedOps: applied,
             warnings,
+            ...(nextRev ? { revision: nextRev } : {}),
             ...(!fullyApplied
               ? {
                   error:
@@ -66,6 +81,7 @@ export function registerOfficeEditIpc(
           markAppWritten(rt, safeSource);
           rt.loomCore?.workspaceSaved?.(safeSource);
         }
+        const nextRev = await computeFileRevisionSha256(safeSource);
         const warnings = res.warnings ?? [];
         const fullyApplied =
           res.appliedOps > 0 && res.appliedOps >= input.ops.length && warnings.length === 0;
@@ -74,6 +90,7 @@ export function registerOfficeEditIpc(
           path: res.path,
           appliedOps: res.appliedOps,
           warnings,
+          ...(nextRev ? { revision: nextRev } : {}),
           ...(!fullyApplied
             ? {
                 error:

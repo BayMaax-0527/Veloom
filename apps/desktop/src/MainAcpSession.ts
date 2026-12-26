@@ -1,3 +1,4 @@
+import { touchAcpSessionActivity, evictIdleAcpSessions } from "./AcpSessionPool.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join, relative } from "node:path";
@@ -858,6 +859,8 @@ export async function ensureLiveSession(
     if (!foreground && !staged) rt.db.updateSessionAcpId(sessionId, created.sessionId);
     turnSignal?.removeEventListener("abort", onStartupAbort);
     rt.liveSessions.set(sessionId, entry);
+    touchAcpSessionActivity(sessionId);
+    void evictIdleAcpSessions(rt).catch(() => {});
     if (!foreground) pushSessionInboxSnapshot(rt, sessionId);
     sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
     return entry;

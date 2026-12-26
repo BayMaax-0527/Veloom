@@ -415,6 +415,7 @@ export const ZH_SPACE = {
   "sf.json.filterAria": "筛选 JSON 节点",
   "sf.json.collapseAll": "全部折叠",
   "sf.json.expandAll": "全部展开",
+  "sf.json.truncatedNotice": "节点数量过多，已仅展示前 {max} 项以保持流畅；请切换源码视图查看完整内容。",
   "sf.json.syntaxError": "JSON 语法错误：{error}",
   "sf.json.switchToSourceFix": "切换到源码修复",
 

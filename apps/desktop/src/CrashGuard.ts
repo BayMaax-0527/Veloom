@@ -1,3 +1,4 @@
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as electron from "electron";
@@ -64,6 +65,19 @@ export function installMainProcessCrashGuards(rt: MainRuntime): void {
   let lastUncaughtDialogAt = 0;
   process.on("uncaughtException", (error, origin) => {
     const summary = `[${origin}] ${formatErrorSummary(error)}`;
+    try {
+      if (rt.dataDir) {
+        const logDir = join(rt.dataDir, "logs");
+        mkdirSync(logDir, { recursive: true });
+        appendFileSync(
+          join(logDir, "fatal-crash.log"),
+          `[${new Date().toISOString()}] uncaughtException ${summary}\n`,
+          "utf8"
+        );
+      }
+    } catch {
+      // last-resort sync fallback must never throw
+    }
     appendRuntimeDiagnostic("error", "uncaughtException", summary);
     veloomLogger.error("process", "未捕获的主进程异常", { origin, error });
 
@@ -152,6 +166,18 @@ export function attachWindowResilience(
     if (mainWin) {
       stopActiveFileWatcher(rt);
       rt.terminalManager?.disposeAll();
+      for (const [reqId, pending] of Array.from(rt.pendingPermissions?.entries() ?? [])) {
+        rt.pendingPermissions.delete(reqId);
+        pending.resolve(null);
+      }
+      for (const [reqId, pending] of Array.from(rt.pendingElicitations?.entries() ?? [])) {
+        rt.pendingElicitations.delete(reqId);
+        pending.resolve({ action: "cancel" });
+      }
+      void (rt.speechService as { cancelAll?: () => Promise<void> } | undefined)
+        ?.cancelAll?.()
+        .catch(() => {});
+      rt.browserBridge?.cancelControl?.();
     } else if (isLoomiPopupWindow()) {
       rt.loomiPopupRecording = false;
     }
@@ -202,13 +228,45 @@ export function attachWindowResilience(
       .catch(() => {});
   });
 
+  let unresponsiveTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearUnresponsiveTimer = () => {
+    if (unresponsiveTimer) {
+      clearTimeout(unresponsiveTimer);
+      unresponsiveTimer = null;
+    }
+  };
   win.on("unresponsive", () => {
     appendRuntimeDiagnostic("warn", "renderer-hang", `[${options.label}] Window became unresponsive`);
+    if (rt.isQuitting || process.env.VELOOM_SMOKE_TEST === "1" || unresponsiveTimer) return;
+    unresponsiveTimer = setTimeout(() => {
+      unresponsiveTimer = null;
+      if (win.isDestroyed() || rt.isQuitting) return;
+      void dialog
+        .showMessageBox(win, {
+          type: "warning",
+          title: t("rt.dialog.crashRendererTitle"),
+          message: t("rt.dialog.crashRendererMsg"),
+          buttons: [t("rt.dialog.crashContinue"), t("rt.dialog.crashReload")],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        .then(({ response }) => {
+          if (response === 1 && !win.isDestroyed()) {
+            if (options.reloadTarget) options.reloadTarget();
+            else win.webContents.reload();
+          }
+        })
+        .catch(() => {});
+    }, 15_000);
+    unresponsiveTimer.unref?.();
   });
 
   win.on("responsive", () => {
+    clearUnresponsiveTimer();
     appendRuntimeDiagnostic("info", "renderer-hang", `[${options.label}] Window recovered responsiveness`);
   });
+
+  win.on("closed", clearUnresponsiveTimer);
 
   wc.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;

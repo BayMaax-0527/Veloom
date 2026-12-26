@@ -205,6 +205,20 @@ const appPreferencesPatchSchema = z.looseObject({
   globalShortcut: z.string().max(128).nullish(),
   promptTemplates: z.array(promptTemplateItemSchema).max(100).optional(),
   promptTemplatesCustomized: z.boolean().optional(),
+  egressPiiShield: z.boolean().optional(),
+  projectReadOnlyMounts: z.record(z.string().max(256), z.array(z.string().max(4096)).max(32)).optional(),
+  modelRouting: z
+    .strictObject({
+      lightProfileId: z.string().max(120).optional(),
+      lightModelId: z.string().max(200).optional(),
+      visionFallbackProfileId: z.string().max(120).optional(),
+      visionFallbackModelId: z.string().max(200).optional(),
+      fallbackChain: z
+        .array(z.strictObject({ profileId: z.string().min(1).max(120), modelId: z.string().min(1).max(200) }))
+        .max(8)
+        .optional(),
+    })
+    .optional(),
   loomiImportExternalSelection: z.boolean().optional(),
   locale: z.enum(["system", "zh-CN", "en-US"]).optional(),
   onboardingCompleted: z.boolean().optional(),
@@ -738,6 +752,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       ]),
       filePath: nonEmptyStr.max(4096),
       projectRoot: nonEmptyStr.max(4096),
+      expectedRevision: z.string().max(128).optional(),
       saveAsCopy: z.boolean().optional(),
       outputRelativePath: z.string().max(4096).optional(),
       annotation: z
