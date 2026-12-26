@@ -355,12 +355,15 @@ export function CommandPalette({
     }
 
     setGlobalResult(null);
+    let pending = false;
     const timer = window.setTimeout(
       () => {
+        pending = true;
         void window.veloom.search
           .global(projectId, query)
           .then((items) => {
             if (!cancelled) {
+              pending = false;
               setGlobalResult({ projectId, loomRefreshSignal, query, items, error: null });
             }
           })
@@ -382,6 +385,7 @@ export function CommandPalette({
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      if (pending) void window.veloom.search.cancelGlobal?.().catch(() => {});
     };
   }, [open, mode, projectId, projectRoot, loomRefreshSignal, query, caseSensitive, regex, attempt]);
 

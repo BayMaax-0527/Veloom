@@ -131,6 +131,8 @@ export interface PptSlidePreview {
 
 export interface OfficePreviewData {
   kind: "pdf" | "word" | "ppt";
+  /** Desktop PDFs travel as bytes. Converted document layers and legacy readers use Base64. */
+  pdfBytes?: ArrayBuffer;
   pdfBase64?: string;
   libreOfficeUsed?: boolean;
   pdfCjkDegraded?: boolean;

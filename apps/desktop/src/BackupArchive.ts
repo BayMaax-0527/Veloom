@@ -23,6 +23,7 @@ import {
   sanitizeConfig,
   sanitizeSkill,
 } from "./BackupConfig.js";
+import { runFileJob } from "./FileJob.js";
 import { BackupDatabaseTransaction, exportDatabase, readBackupDatabases } from "./BackupDatabase.js";
 import {
   BackupFileTransaction,
@@ -125,6 +126,11 @@ export async function exportSanitizedBackupBuffer(params: Locations): Promise<Sa
   return withInboxLock(params.dataDir, () => exportLockedBackup(params));
 }
 
+function serializeMetadata(root: string) {
+  const snapshot = exportDatabase(root, { conversationScope: "none" });
+  return snapshot && Buffer.from(JSON.stringify(snapshot));
+}
+
 async function exportLockedBackup(params: Locations) {
   const roots = backupRoots(params.dataDir, params.configDir);
   const archive: Archive = new Map();
@@ -157,8 +163,17 @@ async function exportLockedBackup(params: Locations) {
   ]
     .filter(Boolean)
     .join("。");
-  const workspace = exportDatabase(roots.data, { conversationScope: params.conversationScope });
-  if (workspace) archive.set("state/workspace.json", Buffer.from(JSON.stringify(workspace)));
+  // No message content is read for a metadata-only backup.
+  const scope = params.conversationScope;
+  const workspace =
+    scope === "none"
+      ? serializeMetadata(roots.data)
+      : await runFileJob({ type: "export", root: roots.data, conversationScope: scope });
+  if (workspace)
+    archive.set(
+      "state/workspace.json",
+      Buffer.from(workspace.buffer, workspace.byteOffset, workspace.byteLength)
+    );
   const zip = new JSZip();
   for (const [name, contents] of archive) {
     zip.file(name, contents, { unixPermissions: executable.has(name) ? 0o100700 : 0o100600 });
@@ -309,7 +324,11 @@ export async function restoreSanitizedBackupBuffer(
     const notices: string[] = [];
     const omitted = coreMissing ? "所选备份未包含脉络" : omissions(core, false);
     if (omitted) notices.push(omitted);
-    const snapshots = readBackupDatabases(archive);
+    const bytes = archive.get("state/workspace.json");
+    const snapshots =
+      bytes && bytes.byteLength > 256 * 1024
+        ? await runFileJob({ type: "validate", bytes })
+        : readBackupDatabases(archive);
     const inbox = readInboxArchive(archive, inboxMissing);
     if (inboxMissing.size) notices.push(inboxNotice);
     if (skipped || snapshots.skipped)
@@ -639,7 +658,7 @@ async function restoreLockedBackup(
   let clean = true;
   try {
     files.stage(changes);
-    databases.prepare(roots.data, snapshots);
+    await databases.prepareCooperatively(roots.data, snapshots);
     files.publish();
     databases.commit();
     committed = true;

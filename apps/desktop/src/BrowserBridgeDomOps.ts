@@ -88,6 +88,60 @@ export async function ensureGuestDebugger(rec: ManagedGuestRecord): Promise<void
   }
 }
 
+// Query actual AX nodes for candidate controls. Never synthesize their roles,
+// accessible names or interaction IDs from page-supplied markup. If the
+// candidate set cannot fill the snapshot, fall back to the full tree.
+async function compactControls(rec: ManagedGuestRecord, limit: number, signal?: AbortSignal) {
+  const cdp = rec.webContents.debugger;
+  const max = Math.max(10, Math.min(250, Math.floor(limit)));
+  const { frameTree } = await cdp.sendCommand("Page.getFrameTree");
+  const { executionContextId } = await cdp.sendCommand("Page.createIsolatedWorld", {
+    frameId: frameTree.frame.id,
+    worldName: "VeloomSnapshot",
+  });
+  const objectGroup = "VeloomSnapshot" + crypto.randomUUID();
+  try {
+    const { result } = await cdp.sendCommand("Runtime.evaluate", {
+      contextId: executionContextId,
+      objectGroup,
+      expression: `(()=>{
+  const controls=document.querySelectorAll("button,a[href],area[href],input,textarea,select,option,summary,[role],[contenteditable],[tabindex]");
+  if(controls.length<${max}||document.querySelector("iframe,object,embed,[aria-owns]"))return null;
+  for (const element of document.querySelectorAll("*"))if(element.shadowRoot)return null;
+  return Array.from(controls).slice(0,${max * 2});
+ })()`,
+    });
+    if (!result.objectId) return;
+    const props = await cdp.sendCommand("Runtime.getProperties", {
+      objectId: result.objectId,
+      ownProperties: true,
+    });
+    const nodeIds: string[] = props.result.flatMap((p: { name: string; value?: { objectId?: string } }) =>
+      p.value?.objectId && /^\d+$/.test(p.name) ? [p.value.objectId] : []
+    );
+    const nodes: RawCdpAxNode[] = [];
+    for (let i = 0; i < Math.min(nodeIds.length, max * 2); i += Math.min(16, max)) {
+      signal?.throwIfAborted();
+      const batch = await Promise.all(
+        nodeIds.slice(i, i + Math.min(16, max)).map(async (objectId: string) => {
+          const response = await cdp.sendCommand("Accessibility.getPartialAXTree", {
+            objectId,
+            fetchRelatives: false,
+          });
+          return response.nodes?.[0] as RawCdpAxNode | undefined;
+        })
+      );
+      for (const node of batch) if (node) nodes.push(node);
+      if (nodes.length >= max) {
+        const snapshot = buildCompactAxSnapshot(nodes, max);
+        if (snapshot.elements.length === max) return snapshot;
+      }
+    }
+  } finally {
+    await cdp.sendCommand("Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
+  }
+}
+
 export async function captureAxSnapshotOnGuest(
   rec: ManagedGuestRecord,
   opts?: { maxElements?: number; signal?: AbortSignal }
@@ -98,11 +152,14 @@ export async function captureAxSnapshotOnGuest(
 }> {
   await ensureGuestDebugger(rec);
   await rec.webContents.debugger.sendCommand("Accessibility.enable").catch(() => {});
-  const axRes = (await rec.webContents.debugger.sendCommand("Accessibility.getFullAXTree")) as {
-    nodes?: RawCdpAxNode[];
-  };
-  const { elements, summaryText } = buildCompactAxSnapshot(axRes.nodes ?? [], opts?.maxElements ?? 120);
-
+  const limit = opts?.maxElements ?? 120;
+  let snapshot = await compactControls(rec, limit, opts?.signal).catch(() => undefined);
+  opts?.signal?.throwIfAborted();
+  if (!snapshot) {
+    const axRes = await rec.webContents.debugger.sendCommand("Accessibility.getFullAXTree");
+    snapshot = buildCompactAxSnapshot(axRes.nodes ?? [], limit);
+  }
+  const { elements, summaryText } = snapshot;
   // Batch DOM.describeNode only for textbox/searchbox inputs (parallelism=16) to keep snapshot fast
   rec.refMap.clear();
   const inputEls = elements.filter((el) => el.role === "textbox" || el.role === "searchbox");

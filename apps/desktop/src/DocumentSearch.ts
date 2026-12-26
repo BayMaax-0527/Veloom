@@ -27,17 +27,37 @@ const MAX_REGEX_LENGTH = 512;
 
 export async function listSearchFiles(
   root: string,
-  options?: { includePlaceholders?: boolean; readOnlyMountDirs?: readonly string[] }
+  options?: {
+    signal?: AbortSignal;
+    accept?: (name: string, ext: string) => boolean;
+    includePlaceholders?: boolean;
+    readOnlyMountDirs?: readonly string[];
+  }
 ): Promise<SearchFile[]> {
   const files: SearchFile[] = [];
   const includePlaceholders = options?.includePlaceholders === true;
   const walkRoot = async (scanRoot: string, relPrefix: string) => {
     const matcher = await loadGitignoreMatcher(scanRoot);
     const directories: Array<{ dir: string; depth: number }> = [{ dir: scanRoot, depth: 0 }];
+    const batch: SearchFile[] = [];
+    async function flush() {
+      if (!batch.length || options?.signal?.aborted) return;
+      const available = await Promise.all(
+        batch.map(
+          async (item) =>
+            options?.includePlaceholders ||
+            !(await detectCloudPlaceholder(item.path, item.name)).isPlaceholder
+        )
+      );
+      files.push(...batch.filter((_, i) => available[i]).slice(0, MAX_SEARCH_FILES - files.length));
+      batch.length = 0;
+    }
     while (directories.length && files.length < MAX_SEARCH_FILES) {
+      if (options?.signal?.aborted) return;
       const { dir, depth } = directories.pop()!;
       const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const entry of entries) {
+        if (options?.signal?.aborted) return;
         if (files.length >= MAX_SEARCH_FILES) break;
         const isCloudStub = isCloudPlaceholderName(entry.name);
         if (entry.name.startsWith(".") && !(includePlaceholders && isCloudStub)) continue;
@@ -50,19 +70,18 @@ export async function listSearchFiles(
         if (entry.isDirectory()) {
           if (depth < MAX_SEARCH_DEPTH) directories.push({ dir: path, depth: depth + 1 });
         } else if (entry.isFile()) {
-          if (!includePlaceholders) {
-            const placeholder = await detectCloudPlaceholder(path, entry.name);
-            if (placeholder.isPlaceholder) continue;
-          }
-          files.push({
+          if (options?.accept && !options.accept(entry.name, extname(entry.name).toLowerCase())) continue;
+          batch.push({
             path,
             relativePath: relPosix,
             name: entry.name,
             ext: extname(entry.name).toLowerCase(),
           });
+          if (batch.length >= 32) await flush();
         }
       }
     }
+    await flush();
   };
   await walkRoot(root, "");
   if (options?.readOnlyMountDirs?.length) {

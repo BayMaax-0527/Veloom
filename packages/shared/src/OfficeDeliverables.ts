@@ -1,3 +1,4 @@
+import { Writable } from "node:stream";
 import {
   BorderStyle,
   Document,
@@ -345,12 +346,30 @@ function estimateDisplayWidth(value: unknown): number {
   return w;
 }
 
+export function needsStreamingWorkbook(input: XlsxGenerationInput): boolean {
+  return (
+    input.sheets.reduce((sum, sheet) => sum + sheet.rows.reduce((n, row) => n + row.length, 0), 0) >= 25000
+  );
+}
 export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Buffer> {
-  const workbook = new ExcelJS.Workbook();
+  const streamRows = needsStreamingWorkbook(input);
+  const chunks: Buffer[] = [];
+  const writer = streamRows
+    ? new ExcelJS.stream.xlsx.WorkbookWriter({
+        useStyles: true,
+        useSharedStrings: true,
+        stream: new Writable({
+          write(chunk, _encoding, done) {
+            chunks.push(chunk);
+            done();
+          },
+        }),
+      })
+    : null;
+  const workbook = writer ?? new ExcelJS.Workbook();
   workbook.creator = input.creator?.trim() || "Veloom";
   workbook.created = new Date();
   if (input.title) workbook.title = input.title;
-
   const sheets = input.sheets.length > 0 ? input.sheets : [{ name: "Sheet1", headers: ["项目"], rows: [] }];
   const usedNames = new Set<string>();
 
@@ -371,10 +390,35 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
     }
     usedNames.add(uniqueName.toLowerCase());
 
-    const ws = workbook.addWorksheet(uniqueName);
     const headers = spec.columns?.map((c) => c.header) ?? spec.headers ?? [];
     const colCount = maxColumnCount(headers.length, spec.rows);
 
+    const ws = workbook.addWorksheet(
+      uniqueName,
+      headers.length && spec.freezeHeader !== false ? { views: [{ state: "frozen", ySplit: 1 }] } : {}
+    );
+    for (let c = 1; c <= colCount; c += 1) {
+      const explicitWidth = spec.columns?.[c - 1]?.width;
+      if (explicitWidth) {
+        ws.getColumn(c).width = explicitWidth;
+        continue;
+      }
+      let maxW = estimateDisplayWidth(headers[c - 1] ?? "");
+      for (const row of spec.rows.slice(0, 200)) {
+        const val = row[c - 1];
+        const preview =
+          val && typeof val === "object" && "formula" in val ? (val.result ?? val.formula) : val;
+        maxW = Math.max(maxW, estimateDisplayWidth(preview));
+      }
+      ws.getColumn(c).width = Math.min(46, Math.max(12, maxW + 4));
+    }
+
+    if (headers.length > 0 && spec.autoFilter !== false && spec.rows.length > 0) {
+      ws.autoFilter = {
+        from: { row: 1, column: 1 },
+        to: { row: spec.rows.length + 1, column: colCount },
+      };
+    }
     if (headers.length > 0) {
       const headerRow = ws.addRow(headers);
       headerRow.height = 24;
@@ -389,6 +433,7 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
           right: { style: "thin", color: { argb: "FFE2E8F0" } },
         };
       });
+      if (writer) headerRow.commit();
     }
 
     spec.rows.forEach((rawRow, rIdx) => {
@@ -433,35 +478,15 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
           right: { style: "thin", color: { argb: "FFE2E8F0" } },
         };
       });
+      if (writer) row.commit();
     });
 
-    for (let c = 1; c <= colCount; c += 1) {
-      const explicitWidth = spec.columns?.[c - 1]?.width;
-      if (explicitWidth) {
-        ws.getColumn(c).width = explicitWidth;
-        continue;
-      }
-      let maxW = estimateDisplayWidth(headers[c - 1] ?? "");
-      for (const row of spec.rows.slice(0, 200)) {
-        const val = row[c - 1];
-        const preview =
-          val && typeof val === "object" && "formula" in val ? (val.result ?? val.formula) : val;
-        maxW = Math.max(maxW, estimateDisplayWidth(preview));
-      }
-      ws.getColumn(c).width = Math.min(46, Math.max(12, maxW + 4));
-    }
-
-    if (headers.length > 0 && spec.freezeHeader !== false) {
-      ws.views = [{ state: "frozen", ySplit: 1 }];
-    }
-    if (headers.length > 0 && spec.autoFilter !== false && spec.rows.length > 0) {
-      ws.autoFilter = {
-        from: { row: 1, column: 1 },
-        to: { row: spec.rows.length + 1, column: colCount },
-      };
-    }
+    if (writer) ws.commit();
   }
-
+  if (writer) {
+    await writer.commit();
+    return Buffer.concat(chunks);
+  }
   const arrBuf = await workbook.xlsx.writeBuffer();
   return Buffer.from(arrBuf);
 }

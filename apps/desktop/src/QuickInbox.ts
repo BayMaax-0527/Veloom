@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync } from "node:fs";
-import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstatSync, constants } from "node:fs";
+import { open, lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
@@ -315,6 +315,41 @@ export async function loadQuickInboxEvidenceImages(
     result.push({ mimeType, dataBase64: bytes.toString("base64") });
   }
   return result;
+}
+
+// Search in descending date order, without computing unused summaries or
+// following symlinks. Bound outstanding reads, including on a cold mailbox.
+export async function* searchInboxDays(dataDir: string, projectId: string, signal: AbortSignal) {
+  const dir = resolveQuickInboxDir(dataDir, projectId);
+  const entries = (await readdir(dir, { withFileTypes: true }))
+    .filter((e) => e.isFile() && /^\d{4}-\d{2}-\d{2}\.md$/.test(e.name))
+    .map((e) => e.name)
+    .sort()
+    .reverse();
+  for (let i = 0; i < entries.length && !signal.aborted; i += 12) {
+    const rows = await Promise.all(
+      entries.slice(i, i + 12).map(async (name) => {
+        const path = resolveUnder(dir, name);
+        const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => null);
+        if (!fd) return null;
+        try {
+          if (signal.aborted || !(await fd.stat()).isFile()) return null;
+          const markdown = await fd.readFile("utf8");
+          return { date: name.slice(0, 10), markdown };
+        } finally {
+          await fd.close();
+        }
+      })
+    );
+    for (const row of rows)
+      if (row && !signal.aborted)
+        yield {
+          ...row,
+          get entryCount() {
+            return dayEntries(row.markdown).length;
+          },
+        };
+  }
 }
 
 export async function listQuickInboxDays(

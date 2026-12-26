@@ -92,6 +92,7 @@ export function splitPcm16ForCloudChunks(
     let cut = hardEnd;
     if (hardEnd < pcm16.length && searchWindowSamples >= frameSamples * 2) {
       const searchStart = Math.max(start + Math.floor(safeMaxSamples * 0.5), hardEnd - searchWindowSamples);
+      let maxEnergy = 0;
       let bestEnergy = Number.POSITIVE_INFINITY;
       let bestPos = hardEnd;
       for (let pos = searchStart; pos + frameSamples <= hardEnd; pos += frameSamples) {
@@ -100,12 +101,13 @@ export function splitPcm16ForCloudChunks(
           const s = pcm16[i]!;
           energy += s * s;
         }
+        maxEnergy = Math.max(maxEnergy, energy);
         if (energy < bestEnergy) {
           bestEnergy = energy;
           bestPos = pos + Math.floor(frameSamples / 2);
         }
       }
-      if (bestPos > start && bestPos <= hardEnd) {
+      if (bestEnergy < maxEnergy && bestPos > start && bestPos <= hardEnd) {
         cut = bestPos;
       }
     }
@@ -217,20 +219,28 @@ export async function transcribePcmWithCloudApi(
   req.signal?.throwIfAborted();
   const maxChunkSec = getCloudChunkMaxSec(req.profile.protocol, req.maxChunkSec);
   const chunks = splitPcm16ForCloudChunks(req.pcm16, maxChunkSec, PCM_SAMPLE_RATE);
-  const segments: SpeechTranscriptSegment[] = [];
-  for (const chunk of chunks) {
-    req.signal?.throwIfAborted();
-    const wav = encodePcm16Wav(chunk.pcm16, PCM_SAMPLE_RATE, 1);
-    const piece = (
-      await transcribeSingleWavWithCloudApi({
-        ...req,
-        wavBuffer: wav,
-      })
-    ).trim();
-    if (piece) {
-      segments.push({ startSec: chunk.startSec, endSec: chunk.endSec, text: piece });
+  const parts: SpeechTranscriptSegment[] = [];
+  const stop = new AbortController();
+  const signal = req.signal ? AbortSignal.any([req.signal, stop.signal]) : stop.signal;
+  let next = 0;
+  async function send() {
+    while (next < chunks.length) {
+      signal.throwIfAborted();
+      const index = next++;
+      const chunk = chunks[index]!;
+      const wavBuffer = encodePcm16Wav(chunk.pcm16, PCM_SAMPLE_RATE, 1);
+      try {
+        const text = (await transcribeSingleWavWithCloudApi({ ...req, signal, wavBuffer })).trim();
+        if (text) parts[index] = { startSec: chunk.startSec, endSec: chunk.endSec, text };
+      } catch (error) {
+        stop.abort(error);
+        throw error;
+      }
     }
   }
+  await Promise.all(Array.from({ length: Math.min(2, chunks.length) }, () => send()));
+  signal.throwIfAborted();
+  const segments = parts.filter(Boolean);
   return {
     text: joinTranscriptParts(segments.map((s) => s.text)),
     segments,

@@ -43,6 +43,8 @@ interface SearchBlock {
 }
 
 interface CachedRichDoc {
+  ctimeMs: number;
+  ino: number;
   mtimeMs: number;
   size: number;
   blocks: SearchBlock[];
@@ -144,24 +146,37 @@ async function cachedBlocks(file: SearchFile): Promise<SearchBlock[]> {
     const info = await stat(file.path);
     if (!info.isFile() || !info.size || info.size > MAX_INDEXABLE_BYTES) return [];
     const existing = textCache.get(file.path);
-    if (existing?.mtimeMs === info.mtimeMs && existing.size === info.size) {
+    if (
+      existing?.mtimeMs === info.mtimeMs &&
+      existing.size === info.size &&
+      existing.ctimeMs === info.ctimeMs &&
+      existing.ino === info.ino
+    ) {
       // Refresh insertion order for true LRU eviction.
       textCache.delete(file.path);
       textCache.set(file.path, existing);
       return existing.blocks;
     }
     const blocks = await readBlocks(file);
-    const weight = blocks.reduce((sum, block) => sum + 160 + block.text.length * 2, 0);
+    const weight =
+      512 + 2 * file.path.length + blocks.reduce((sum, block) => sum + 160 + block.text.length * 2, 0);
     const replaced = textCache.get(file.path);
     if (replaced) {
       textCache.delete(file.path);
       cacheWeight -= replaced.weight;
     }
     if (weight <= CACHE_BUDGET) {
-      textCache.set(file.path, { mtimeMs: info.mtimeMs, size: info.size, blocks, weight });
+      textCache.set(file.path, {
+        ctimeMs: info.ctimeMs,
+        ino: info.ino,
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        blocks,
+        weight,
+      });
       cacheWeight += weight;
       for (const [path, old] of textCache) {
-        if (cacheWeight <= CACHE_BUDGET && textCache.size <= 240) break;
+        if (cacheWeight <= CACHE_BUDGET) break;
         textCache.delete(path);
         cacheWeight -= old.weight;
       }
@@ -217,6 +232,7 @@ export async function searchWorkspaceRichDocs(
     maxHits?: number;
     maxHitsPerFile?: number;
     files?: SearchFile[];
+    signal?: AbortSignal;
   } = {}
 ): Promise<RichDocSearchHit[]> {
   const query = rawQuery.trim();
@@ -225,10 +241,13 @@ export async function searchWorkspaceRichDocs(
   if (!query || limit <= 0 || perFile <= 0) return [];
   const matcher = createSearchPattern(query, options);
   const glob = createGlobFilter(options.glob);
-  const files = options.files ?? (await listSearchFiles(projectRoot));
+
   const hits: RichDocSearchHit[] = [];
   const isCandidate = options.onlyBinaryOffice ? isBinaryOfficeOrRichFile : isRichIndexableFile;
+  const files =
+    options.files ?? (await listSearchFiles(projectRoot, { accept: isCandidate, signal: options.signal }));
   for (const file of files) {
+    if (options.signal?.aborted) return [];
     if (!isCandidate(file.name, file.ext) || !glob(file)) continue;
     let fileHits = 0;
     const blocks = await cachedBlocks(file);

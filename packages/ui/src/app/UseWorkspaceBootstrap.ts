@@ -34,6 +34,21 @@ export function isSessionSending(sessionId: string): boolean {
   return (activeSendingSessionCounts.get(sessionId) ?? 0) > 0;
 }
 
+const histories = new WeakMap<
+  React.MutableRefObject<number>,
+  { id: string; token: string; messages: MessageRecord[] }
+>();
+export async function fetchTranscript(id: string, ref: React.MutableRefObject<number>) {
+  const sessions = window.veloom.sessions;
+  if (!("getMessagesSince" in sessions) || !sessions.getMessagesSince) return sessions.getMessages(id);
+  const seq = ref.current;
+  const prev = histories.get(ref);
+  const base = prev?.id === id ? prev : null;
+  const result = await sessions.getMessagesSince(id, base?.token ?? null);
+  const messages = result.append && base ? base.messages.concat(result.rows) : result.rows;
+  if (seq === ref.current) histories.set(ref, { id, token: result.token, messages });
+  return messages;
+}
 const sharedMessagesFetchSeqBySessionRef = new WeakMap<
   React.MutableRefObject<string | null>,
   React.MutableRefObject<number>
@@ -137,8 +152,11 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
   useEffect(() => {
     let active = true;
     void (async () => {
-      const [provs, projs, persistedPrefs] = await Promise.all([
-        window.veloom.providers.list(),
+      const providers = window.veloom.providers.list().catch((err) => {
+        if (active) setErrorText(String(err));
+        return null;
+      });
+      const [projs, persistedPrefs] = await Promise.all([
         window.veloom.projects.list(),
         window.veloom.settings.getPreferences().catch((error) => {
           if (active) setErrorText(String(error));
@@ -148,6 +166,14 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       if (!active) return;
       const savedPrefs = persistedPrefs ?? DEFAULT_PREFERENCES;
       setPreferences(savedPrefs);
+      setProjects(projs);
+      if (projs.length > 0) {
+        const savedProjectId = loadPersistedWorkspace().lastProjectId;
+        const matched = savedProjectId ? projs.find((p) => p.id === savedProjectId) : null;
+        setActiveProjectId(matched?.id ?? projs[0].id);
+      }
+      const provs = await providers;
+      if (!active || !provs) return;
       setProviders(provs);
       const visibleProvs = provs.filter((p) => !p.hidden);
       const preferredReady =
@@ -163,12 +189,6 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       if (preferredReady) {
         setDraftModelId(savedPrefs.defaultModelId);
         setDraftThoughtLevel(savedPrefs.defaultThoughtLevel);
-      }
-      setProjects(projs);
-      if (projs.length > 0) {
-        const savedProjectId = loadPersistedWorkspace().lastProjectId;
-        const matched = savedProjectId ? projs.find((p) => p.id === savedProjectId) : null;
-        setActiveProjectId(matched?.id ?? projs[0].id);
       }
       if (
         persistedPrefs &&
@@ -346,6 +366,7 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
   useEffect(() => {
     const seq = ++messagesFetchSeqRef.current;
     if (!activeSessionId) {
+      histories.delete(messagesFetchSeqRef);
       setMessages([]);
       return;
     }
@@ -353,8 +374,7 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
     setShowJumpBottom(false);
     let live = true;
     setMessages((previous) => previous.filter((m) => m.sessionId === activeSessionId));
-    void window.veloom.sessions
-      .getMessages(activeSessionId)
+    void fetchTranscript(activeSessionId, messagesFetchSeqRef)
       .then((result) => {
         if (live && seq === messagesFetchSeqRef.current && activeSessionRef.current === activeSessionId) {
           const hydrated = params.hydrateEphemeralGrounding

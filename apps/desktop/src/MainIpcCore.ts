@@ -1,3 +1,4 @@
+import { readTranscript } from "./DatabaseMessages.js";
 import { formatSessionMarkdownExport } from "./ChatWordExport.js";
 import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
@@ -235,6 +236,13 @@ export function registerCoreIpc(rt: MainRuntime): void {
     updateSessionConfigWithPlanGuard(rt, sessionId, patch)
   );
 
+  handle(
+    "veloom:sessions:getMessagesSince",
+    (_e, sessionId: string, token: string | null) => readTranscript(rt.db.getRawDatabase(), sessionId, token),
+    {
+      argsSchema: z.tuple([z.string().min(1), z.string().uuid().nullable()]),
+    }
+  );
   handle("veloom:sessions:getMessages", (_e, sessionId: string) => rt.db.listMessages(sessionId), {
     argsSchema: idArg,
   });

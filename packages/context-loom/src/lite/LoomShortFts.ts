@@ -72,7 +72,13 @@ export function prepareShortFts(db: DatabaseSync): boolean {
     }
     db.exec("SAVEPOINT lite_bi_setup");
     try {
+      // Dropping our connection-local FTS trees avoids thousands of secure-delete
+      // updates when a different writer advances SQLite's data_version.
+      if (shortFtsVersion.has(db))
+        db.exec("DROP TABLE IF EXISTS temp.originals_bi_fts; DROP TABLE IF EXISTS temp.facts_bi_fts;");
       db.exec(`
+        CREATE TEMP TABLE IF NOT EXISTS lite_bi_covered(token TEXT PRIMARY KEY) WITHOUT ROWID;
+        DELETE FROM temp.lite_bi_covered;
         CREATE TEMP TABLE IF NOT EXISTS lite_bi_dirty (
           kind   INTEGER NOT NULL,
           row_id INTEGER NOT NULL,
@@ -89,6 +95,7 @@ export function prepareShortFts(db: DatabaseSync): boolean {
         END;
         CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_au AFTER UPDATE OF title, actor_name, raw_text, active, external_object, origin_class ON main.originals BEGIN
           DELETE FROM originals_bi_fts WHERE rowid = old.rowid;
+          DELETE FROM lite_bi_covered;
           INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (0, new.rowid);
         END;
         CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_ad AFTER DELETE ON main.originals BEGIN
@@ -101,6 +108,7 @@ export function prepareShortFts(db: DatabaseSync): boolean {
         END;
         CREATE TEMP TRIGGER IF NOT EXISTS facts_bi_au AFTER UPDATE OF topic_key, tags_text, narrative ON main.narrative_facts BEGIN
           DELETE FROM facts_bi_fts WHERE rowid = old.rowid;
+          DELETE FROM lite_bi_covered;
           INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (1, new.rowid);
         END;
         CREATE TEMP TRIGGER IF NOT EXISTS facts_bi_ad AFTER DELETE ON main.narrative_facts BEGIN
@@ -127,24 +135,44 @@ export function prepareShortFts(db: DatabaseSync): boolean {
   }
 }
 
-export function ensureShortFts(db: DatabaseSync): boolean {
+export function ensureShortFts(db: DatabaseSync, terms: readonly string[]): boolean {
   if (!prepareShortFts(db)) return false;
   try {
     if (!db.prepare("SELECT 1 FROM temp.lite_bi_dirty LIMIT 1").get()) return true;
+    // New rows already enter the FTS via triggers. For old rows, tokenize
+    // only candidates for the requested bigram, once per version. Keep the
+    // coverage set transactional, including during nested/rolled-back writes.
+    const covered = db.prepare("SELECT 1 FROM temp.lite_bi_covered WHERE token=?");
+    const tokens = [...new Set(terms.map(twoCharQueryToken))].filter(
+      (t): t is string => !!t && !covered.get(t)
+    );
+    if (!tokens.length) return true;
     db.exec("SAVEPOINT lite_bi_sync");
     try {
-      db.exec(`
-        INSERT OR REPLACE INTO temp.originals_bi_fts(rowid, tokens)
-          SELECT r.rowid, veloom_short_tokens(r.title, r.actor_name, r.raw_text)
-          FROM temp.lite_bi_dirty d JOIN main.originals r ON r.rowid=d.row_id
-          WHERE d.kind=0 AND r.active=1 AND r.external_object<>'' AND r.origin_class<>'system';
-        INSERT OR REPLACE INTO temp.facts_bi_fts(rowid, tokens)
-          SELECT r.rowid, veloom_short_tokens(r.topic_key, r.tags_text, r.narrative)
-          FROM temp.lite_bi_dirty d JOIN main.narrative_facts r ON r.rowid=d.row_id
-          WHERE d.kind=1;
-        DELETE FROM temp.lite_bi_dirty;
-        RELEASE lite_bi_sync;
-      `);
+      for (const token of tokens) {
+        const ascii = /^[a-z0-9]{2}$/.test(token);
+        for (const kind of [0, 1]) {
+          const [src, dst, fields] = kind
+            ? (["narrative_facts", "facts_bi_fts", ["topic_key", "tags_text", "narrative"]] as const)
+            : (["originals", "originals_bi_fts", ["title", "actor_name", "raw_text"]] as const);
+          const values = fields.map((f) => "r." + f);
+          const match = values.map((v) => "instr(" + (ascii ? "lower(" + v + ")" : v) + ",?)>0").join(" OR ");
+          db.prepare(`INSERT OR REPLACE INTO temp.${dst}(rowid,tokens)
+          SELECT r.rowid,veloom_short_tokens(${values.join(",")})
+          FROM temp.lite_bi_dirty d CROSS JOIN main.${src} r ON r.rowid=d.row_id
+          WHERE d.kind=? AND (${match}) ${kind ? "" : "AND r.active=1 AND r.external_object<>'' AND r.origin_class<>'system'"}`).run(
+            kind,
+            token,
+            token,
+            token
+          );
+          db.prepare(
+            `DELETE FROM temp.lite_bi_dirty WHERE kind=? AND row_id IN (SELECT rowid FROM temp.${dst})`
+          ).run(kind);
+        }
+        db.prepare("INSERT INTO temp.lite_bi_covered VALUES(?)").run(token);
+      }
+      db.exec("RELEASE lite_bi_sync");
     } catch (err) {
       db.exec("ROLLBACK TO lite_bi_sync; RELEASE lite_bi_sync");
       throw err;

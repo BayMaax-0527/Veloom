@@ -1,3 +1,4 @@
+import { gzip } from "node:zlib";
 import { execFile } from "node:child_process";
 import { dirname, win32 as win32Path } from "node:path";
 import { promisify } from "node:util";
@@ -51,6 +52,15 @@ export function filterHeadersForCrossOriginRedirect(headers: Headers): Headers {
   return safe;
 }
 
+// Response Accept-Encoding (RFC 7694) describes the encodings accepted
+// for subsequent requests. Never guess support from compressed responses.
+const uploadZip = new Map<string, number>();
+const gzipAsync = promisify(gzip);
+function acceptsGzip(value: string) {
+  return value
+    .split(",")
+    .some((item) => /^\s*gzip(?:\s*;\s*q=(?:1(?:\.0*)?|0?\.\d*[1-9]\d*))?\s*$/i.test(item));
+}
 export const electronFetch: typeof fetch = async (input, init) => {
   const initialUrl = validateElectronFetchUrl(input);
   const reqObj = input instanceof Request ? input : null;
@@ -61,7 +71,8 @@ export const electronFetch: typeof fetch = async (input, init) => {
     signal: init?.signal ?? reqObj?.signal,
     bypassCustomProtocolHandlers: true,
   };
-  if (requestedRedirect === "manual" || requestedRedirect === "error") {
+  const direct = requestedRedirect === "manual" || requestedRedirect === "error";
+  if (direct && (reqObj || typeof init?.body !== "string" || init.method?.toUpperCase() !== "POST")) {
     return net.fetch(
       input as Parameters<typeof net.fetch>[0],
       baseInit as Parameters<typeof net.fetch>[1]
@@ -80,17 +91,50 @@ export const electronFetch: typeof fetch = async (input, init) => {
     new Headers(init.headers).forEach((val, key) => headers.set(key, val));
   }
   for (let hop = 0; hop <= 5; hop++) {
-    const res = (await net.fetch(
-      currentUrl.href as Parameters<typeof net.fetch>[0],
-      {
-        ...baseInit,
-        method,
-        body,
-        headers,
-        redirect: "manual",
-      } as Parameters<typeof net.fetch>[1]
-    )) as unknown as Response;
-    if (!ELECTRON_FETCH_REDIRECTS.has(res.status)) return res;
+    const send = (payload: BodyInit | null | undefined, requestHeaders: Headers) =>
+      net.fetch(
+        currentUrl.href as Parameters<typeof net.fetch>[0],
+        {
+          ...baseInit,
+          method,
+          body: payload,
+          headers: requestHeaders,
+          redirect: direct ? requestedRedirect : "manual",
+        } as Parameters<typeof net.fetch>[1]
+      ) as unknown as Promise<Response>;
+    const canNegotiate =
+      method === "POST" &&
+      typeof body === "string" &&
+      headers.get("content-type")?.toLowerCase().startsWith("application/json") &&
+      !headers.has("content-encoding") &&
+      !headers.has("content-length") &&
+      !currentUrl.search &&
+      /\/(?:chat\/completions|responses)$/.test(currentUrl.pathname);
+    const url = currentUrl.href;
+    let res: Response;
+    if (
+      canNegotiate &&
+      typeof body === "string" &&
+      body.length >= 16384 &&
+      (uploadZip.get(url) ?? 0) > Date.now()
+    ) {
+      const wireHeaders = new Headers(headers);
+      wireHeaders.set("content-encoding", "gzip");
+      const compressed = await gzipAsync(body, { level: 3 });
+      res = await send(Uint8Array.from(compressed), wireHeaders);
+      if (res.status === 415) {
+        uploadZip.delete(url);
+        await res.body?.cancel().catch(() => {});
+        res = await send(body, headers);
+      }
+    } else res = await send(body, headers);
+    if (canNegotiate && res.ok) {
+      if (acceptsGzip(res.headers.get("accept-encoding") ?? "")) {
+        if (uploadZip.size >= 64) uploadZip.delete(uploadZip.keys().next().value!);
+        uploadZip.set(url, Date.now() + 15 * 60_000);
+      } else uploadZip.delete(url);
+    }
+    if (direct || !ELECTRON_FETCH_REDIRECTS.has(res.status)) return res;
     const loc = res.headers.get("location");
     if (!loc) return res;
     await res.body?.cancel().catch(() => {});

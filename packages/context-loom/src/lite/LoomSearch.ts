@@ -319,7 +319,7 @@ function runTermBranch(
     !scope.history &&
     timeFilter?.mode !== "asKnown" &&
     terms.some((t) => twoCharQueryToken(t) !== null) &&
-    ensureShortFts(db);
+    ensureShortFts(db, terms);
 
   for (const facts of [true, false]) {
     const fields = facts ? ["topic_key", "tags_text", "narrative"] : ["title", "actor_name", "raw_text"];

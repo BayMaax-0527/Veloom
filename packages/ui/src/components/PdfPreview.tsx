@@ -73,7 +73,7 @@ interface Props {
   projectRoot?: string;
   canEdit?: boolean;
   onReloadFromDisk?: () => Promise<boolean | void> | void;
-  pdfBase64: string;
+  pdfBase64: string | ArrayBuffer;
   docKindLabel?: string;
   modeSwitchItem?: ToolbarActionItem;
   primaryAction?: React.ReactNode;

@@ -1,3 +1,4 @@
+import { fetchBodyBatch } from "./MailImapTlsHelpers.js";
 import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import {
   check,
@@ -452,6 +453,7 @@ export async function* readMailbox(
             )
           )
         : undefined;
+      let bodies = new Map<number, Awaited<ReturnType<typeof imapCommand>>>();
       for (const uid of pending) {
         signal.throwIfAborted();
         const entry = metadata?.get(uid);
@@ -517,7 +519,28 @@ export async function* readMailbox(
           continue;
         }
         restriction?.live();
-        const msg = await imapCommand(socket, "A" + ++seq, "UID FETCH " + uid + " (UID BODY.PEEK[])");
+        // Scoped reads re-check their grant before every command and stay serial.
+        if (!restriction && !bodies.has(uid)) {
+          const group: number[] = [];
+          for (const candidate of pending.slice(pending.indexOf(uid), pending.indexOf(uid) + 8)) {
+            const info = metadata?.get(candidate);
+            if (!info || info.bytes > IMAP_LITERAL_KEEP_BYTES) break;
+            const delivered = sent ? info.when : info.arrival;
+            if (
+              delivered > date(until) ||
+              delivered < date(from) ||
+              info.when <= 0 ||
+              (!sent && info.when < Math.min(date(from), date(windowStart(until))))
+            )
+              break;
+            group.push(candidate);
+          }
+          if (group.length > 1) bodies = await fetchBodyBatch(socket, group, () => "A" + ++seq);
+        }
+        const msg =
+          bodies.get(uid) ??
+          (await imapCommand(socket, "A" + ++seq, "UID FETCH " + uid + " (UID BODY.PEEK[])"));
+        bodies.delete(uid);
         // A tagged NO rejects one UID. A broken connection or protocol error is unsafe to resume in-place.
         if (msg.status === "NO") {
           gaps.push("UID " + uid + " 读取失败");

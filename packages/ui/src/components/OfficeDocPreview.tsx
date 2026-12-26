@@ -80,7 +80,8 @@ export function OfficeDocPreview({
   const { t } = useT();
   const resolvedBackLabel = backLabel ?? t("sf.common.backToFiles");
   const displayName = fileName || basenameWorkspacePath(relativePath) || relativePath;
-  const hasPdfLayer = Boolean(data.pdfBase64);
+  const pdfSource = data.pdfBytes ?? data.pdfBase64;
+  const hasPdfLayer = Boolean(pdfSource);
   const canUsePdfLayout = hasPdfLayer && !data.pdfCjkDegraded;
   const defaultNonPdfMode: "canvas" | "structured" =
     data.kind === "ppt" && (data.pptSlides?.length ?? 0) > 0 ? "canvas" : "structured";
@@ -165,7 +166,7 @@ export function OfficeDocPreview({
         ? "structured"
         : slide
           ? "canvas"
-          : data.kind === "pdf" || (data.pdfBase64 && !data.pdfCjkDegraded)
+          : data.kind === "pdf" || (pdfSource && !data.pdfCjkDegraded)
             ? "pdf"
             : data.kind === "ppt" && (data.pptSlides?.length ?? 0) > 0
               ? "canvas"
@@ -197,7 +198,7 @@ export function OfficeDocPreview({
   }, [relativePath, data, location]);
 
   // Pure PDF file or LibreOffice PDF layout mode — single unified capsule header owned by PdfPreview
-  if ((data.kind === "pdf" || viewMode === "pdf") && data.pdfBase64) {
+  if ((data.kind === "pdf" || viewMode === "pdf") && pdfSource) {
     const structuredLabel = data.kind === "word" ? t("sf.office.paragraph") : t("sf.office.structure");
     const docKindLabel =
       data.kind === "word"
@@ -272,7 +273,7 @@ export function OfficeDocPreview({
         canEdit={data.kind === "pdf" && Boolean(filePath && projectRoot)}
         primaryAction={officeEditFromPdfBtn}
         onReloadFromDisk={onReloadFromDisk}
-        pdfBase64={data.pdfBase64}
+        pdfBase64={pdfSource}
         docKindLabel={docKindLabel}
         modeSwitchItem={modeSwitchItem}
         location={location?.kind === "pdf" ? location : undefined}

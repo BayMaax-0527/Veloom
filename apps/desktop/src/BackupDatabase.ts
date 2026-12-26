@@ -380,7 +380,13 @@ function restoredHistoryScope(local: unknown, row: Row) {
   });
 }
 
-function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, dataRoot?: string): void {
+function* applyTables(
+  db: DatabaseSync,
+  names: string[],
+  snapshot: Snapshot,
+  dataRoot?: string
+): Generator<void> {
+  let processed = 0;
   const rawTables = snapshot.tables;
   if (Object.keys(rawTables).some((name) => !names.includes(name)))
     throw new Error("备份包含本版本不支持的数据表");
@@ -496,6 +502,7 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
         }
       }
       insert.run(...columns.map((key) => decode(effectiveRow[key])));
+      if (++processed % 256 === 0) yield;
       if (restoredScope)
         db.prepare("UPDATE sessions SET history_scope_json=?, acp_session_id=NULL WHERE id=?").run(
           restoredScope,
@@ -550,14 +557,28 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
   const hasMessagesFts = Boolean(
     db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'messages_fts'").get()
   );
-  if (hasMessagesFts && Array.isArray(tables.messages) && tables.messages.length > 0) {
-    try {
-      db.exec("DELETE FROM messages_fts;");
-      db.exec(
-        "INSERT INTO messages_fts (message_id, session_id, project_id, content) SELECT m.id, m.session_id, COALESCE(s.project_id, ''), m.content FROM messages m LEFT JOIN sessions s ON s.id = m.session_id WHERE m.content IS NOT NULL AND m.content != '';"
-      );
-    } catch {
-      // Ignore if FTS virtual table cannot be populated in constrained test environments
+  // The validation database is discarded. Only rebuild the live index,
+  // in bounded rowid ranges inside the same restore transaction.
+  if (dataRoot && hasMessagesFts && tables.messages?.length) {
+    // Clearing a populated FTS table on a repeat restore can itself block
+    // the main thread for longer than an entire insert batch.
+    const clear = db.prepare(
+      "DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages_fts LIMIT 256)"
+    );
+    while (clear.run().changes) yield;
+    const next = db.prepare(
+      "SELECT max(rowid) AS last FROM (SELECT rowid FROM messages WHERE rowid > ? ORDER BY rowid LIMIT 256)"
+    );
+    const insert = db.prepare(`INSERT INTO messages_fts(message_id,session_id,project_id,content)
+      SELECT m.id,m.session_id,COALESCE(s.project_id,''),m.content FROM messages m
+      LEFT JOIN sessions s ON s.id=m.session_id WHERE m.rowid>? AND m.rowid<=? AND m.content IS NOT NULL AND m.content!=''`);
+    let start = Number.MIN_SAFE_INTEGER;
+    while (true) {
+      const end = next.get(start)?.last;
+      if (typeof end !== "number") break;
+      insert.run(start, end);
+      start = end;
+      yield;
     }
   }
 }
@@ -589,7 +610,9 @@ export function readBackupDatabases(archive: ArchiveFiles) {
   try {
     migrateDatabase(validation);
     validation.exec("PRAGMA foreign_keys=ON; BEGIN");
-    applyTables(validation, workspaceTables, snapshot);
+    for (const _ of applyTables(validation, workspaceTables, snapshot)) {
+      /* Synchronous validation in the worker. */
+    }
   } finally {
     validation.close();
   }
@@ -601,6 +624,20 @@ export class BackupDatabaseTransaction {
   constructor(private readonly files: BackupFileTransaction) {}
 
   prepare(root: string, inputs: ReturnType<typeof readBackupDatabases>): void {
+    for (const _ of this.stage(root, inputs)) {
+      /* Synchronous transaction API. */
+    }
+  }
+  async prepareCooperatively(root: string, inputs: ReturnType<typeof readBackupDatabases>) {
+    let start = performance.now();
+    for (const _ of this.stage(root, inputs)) {
+      if (performance.now() - start >= 8) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        start = performance.now();
+      }
+    }
+  }
+  private *stage(root: string, inputs: ReturnType<typeof readBackupDatabases>) {
     if (!inputs.snapshot) return;
     const path = validateDatabaseLocation(root, "veloom.sqlite");
     this.files.ensureDirectory(dirname(path));
@@ -610,7 +647,7 @@ export class BackupDatabaseTransaction {
     db.exec("PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON");
     migrateDatabase(db);
     db.exec("BEGIN IMMEDIATE");
-    applyTables(db, workspaceTables, inputs.snapshot, root);
+    yield* applyTables(db, workspaceTables, inputs.snapshot, root);
   }
 
   commit(): void {

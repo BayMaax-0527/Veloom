@@ -136,12 +136,12 @@ export function listMatterChatRows(
   }));
 }
 
-export function listMessagesRows(db: DatabaseSync, sessionId: string): MessageRecord[] {
+export function listMessagesRows(db: DatabaseSync, sessionId: string, skip = 0): MessageRecord[] {
   const rows = db
     .prepare(
-      "SELECT id, origin_message_id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC"
+      "SELECT id, origin_message_id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC LIMIT -1 OFFSET ?"
     )
-    .all(sessionId) as Array<Record<string, string | null>>;
+    .all(sessionId, skip) as Array<Record<string, string | null>>;
   return rows.map((r) => {
     let blocks: TimelineBlock[] | undefined;
     try {
@@ -540,4 +540,75 @@ export function replaceSessionMessagesWithCompactionRows(
       },
     };
   });
+}
+
+interface TranscriptCursor {
+  sessionId: string;
+  version: number;
+  count: number;
+  timestamp: string;
+  token: string;
+}
+
+const transcriptState = new WeakMap<DatabaseSync, { cursor?: TranscriptCursor }>();
+
+// Keep only a cursor in the main process. Any rewrite, deletion, backdated
+// insert, database replacement or external commit forces a complete refresh.
+// Trigger invalidations during a rollback merely cause an extra full read.
+export function readTranscript(db: DatabaseSync, sessionId: string, token: string | null) {
+  let state = transcriptState.get(db);
+  if (!state) {
+    const local: { cursor?: TranscriptCursor } = {};
+    db.function("veloom_invalidate_history", { directOnly: true }, (session, time) => {
+      const cursor = local.cursor;
+      if (cursor?.sessionId === session && (time == null || String(time) < cursor.timestamp))
+        local.cursor = undefined;
+      return null;
+    });
+    db.exec(`
+   CREATE TEMP TRIGGER transcript_updated AFTER UPDATE ON main.messages BEGIN
+    SELECT veloom_invalidate_history(old.session_id,NULL),veloom_invalidate_history(new.session_id,NULL);
+   END;
+   CREATE TEMP TRIGGER transcript_removed AFTER DELETE ON main.messages BEGIN
+    SELECT veloom_invalidate_history(old.session_id,NULL);
+   END;
+   CREATE TEMP TRIGGER transcript_replace BEFORE INSERT ON main.messages BEGIN
+    SELECT veloom_invalidate_history(session_id,NULL) FROM messages WHERE id=new.id;
+   END;
+   CREATE TEMP TRIGGER transcript_inserted AFTER INSERT ON main.messages BEGIN
+    SELECT veloom_invalidate_history(new.session_id,
+      CASE WHEN EXISTS (SELECT 1 FROM messages WHERE session_id=new.session_id
+         AND created_at=new.created_at AND rowid>new.rowid) THEN NULL ELSE new.created_at END);
+   END;
+  `);
+    state = local;
+    transcriptState.set(db, state);
+  }
+  const version = Number(db.prepare("PRAGMA main.data_version").get()?.data_version);
+  const prev = state.cursor;
+  const append =
+    !!prev &&
+    prev.token === token &&
+    prev.sessionId === sessionId &&
+    prev.version === version &&
+    !db.isTransaction;
+  const skip = append ? prev.count : 0;
+  const rows = listMessagesRows(db, sessionId, skip);
+  const next = randomUUID();
+  // An external writer may commit between reading data_version and reading
+  // the suffix. Never concatenate that suffix with an older prefix.
+  if (append && version !== Number(db.prepare("PRAGMA main.data_version").get()?.data_version)) {
+    state.cursor = undefined;
+    return { rows: listMessagesRows(db, sessionId), append: false, token: next };
+  }
+  state.cursor = db.isTransaction
+    ? undefined
+    : {
+        sessionId,
+        version,
+        count: skip + rows.length,
+        timestamp: rows.at(-1)?.createdAt ?? (append ? prev.timestamp : ""),
+        token: next,
+      };
+  return { rows, append, token: next };
 }

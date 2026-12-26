@@ -23,8 +23,6 @@ import type {
   TimelineBlock,
   ToolCallItem,
   UsageEventInput,
-  UsageRange,
-  UsageStatsSummary,
 } from "@veloom/shared/Types.js";
 import {
   deleteSessionAuxiliaryRows,
@@ -57,7 +55,7 @@ import {
   upsertScheduledTask as upsertScheduledTaskRow,
 } from "./DatabaseScheduledTasks.js";
 import {
-  getUsageStats as queryUsageStats,
+  queryUsage,
   listSessionUsageRows,
   recordUsageEvent as insertUsageEvent,
   type SessionUsageEventRow,
@@ -923,9 +921,7 @@ export class VeloomDatabase {
     return insertUsageEvent(this.db, input, createdAtOverride);
   }
 
-  getUsageStats(range: UsageRange, projectId?: string | null): UsageStatsSummary {
-    return queryUsageStats(this.db, range, projectId);
-  }
+  getUsageStats = queryUsage;
 
   listSessionUsageEvents(sessionId: string): SessionUsageEventRow[] {
     return listSessionUsageRows(this.db, sessionId);
