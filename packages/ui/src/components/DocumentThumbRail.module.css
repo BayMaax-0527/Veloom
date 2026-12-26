@@ -363,10 +363,12 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
   }
 
   .railActionBtn {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
     height: 28px;
     padding: 0 8px;
     border-radius: var(--vl-radius-pill);
@@ -381,7 +383,19 @@
     justify-content: center;
     gap: 4px;
     cursor: pointer;
+    overflow: hidden;
     white-space: nowrap;
+  }
+
+  .railActionBtn > svg {
+    flex-shrink: 0;
+  }
+
+  .railActionBtn > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
   }
 
   .railActionBtn:hover:not(:disabled) {
