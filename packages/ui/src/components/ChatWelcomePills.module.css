@@ -1,0 +1,95 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .strip {
+    margin-top: 14px;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    max-width: 224px;
+    padding: 0 12px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-card-tint);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease;
+  }
+
+  .pill:hover {
+    background: var(--vl-hover);
+    border-color: var(--vl-border-strong);
+    color: var(--vl-ink);
+  }
+
+  .pill:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .pillAccent {
+    background: var(--vl-accent-soft);
+    border-color: var(--vl-accent-border);
+    color: var(--vl-ink);
+  }
+
+  .pillAccent:hover {
+    background: color-mix(in srgb, var(--vl-accent) 15%, var(--vl-bg));
+    border-color: var(--vl-accent);
+  }
+
+  .pillDanger {
+    background: var(--vl-danger-soft);
+    border-color: var(--vl-danger-border);
+    color: var(--vl-danger);
+  }
+
+  .pillDanger:hover {
+    background: color-mix(in srgb, var(--vl-danger) 13%, var(--vl-bg));
+    border-color: var(--vl-danger);
+  }
+
+  .icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--vl-muted);
+  }
+
+  .pill:hover .icon {
+    color: var(--vl-ink-2);
+  }
+
+  .pillAccent .icon {
+    color: var(--vl-accent);
+  }
+
+  .pillDanger .icon {
+    color: var(--vl-danger);
+  }
+
+  .label {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

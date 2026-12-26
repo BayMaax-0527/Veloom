@@ -5,6 +5,7 @@ import type {
   ConversationOrganization,
   LoomiAppearanceConfig,
   ProjectRecord,
+  ProviderInfo,
   SessionRecord,
   SessionStatusInfo,
 } from "../../../shared/src/Types.js";
@@ -73,6 +74,7 @@ export interface AppUnifiedSidebarProps {
   onDiscardDraftSession?: () => void;
   onSelectSession: (id: string) => void;
   onToggleTheme: () => void;
+  providers?: ProviderInfo[];
   onOpenUsage: () => void;
   onOpenSettings: () => void;
   setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
@@ -112,6 +114,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
     onDiscardDraftSession,
     onSelectSession,
     onToggleTheme,
+    providers,
     onOpenUsage,
     onOpenSettings,
     setSessions,
@@ -163,6 +166,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onDiscardDraftSession={onDiscardDraftSession}
       onSelectSession={onSelectSession}
       onToggleTheme={onToggleTheme}
+      providers={providers}
       onOpenUsage={onOpenUsage}
       onOpenSettings={onOpenSettings}
       onRenameSession={async (id, title) => {
