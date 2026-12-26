@@ -72,6 +72,9 @@ jobs:
       - name: Configure isolated trash directory
         shell: bash
         run: node -e 'const fs=require("node:fs"),p=require("node:path");fs.appendFileSync(process.env.GITHUB_ENV,`VELOOM_TRASH_DIR=${p.join(process.env.RUNNER_TEMP,"veloom-ci-trash")}\n`);'
+      - name: Install Linux CJK font for PDF embedding tests
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
       - run: npm ci
       - name: Install Electron runtime binary
         run: node node_modules/electron/install.js

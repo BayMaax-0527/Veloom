@@ -446,11 +446,13 @@ test("R4-P1-07: embeds real CJK .ttc fonts accurately and fails closed (never ov
   assert.match(asciiExtracted, /CONFIDENTIAL/);
   assert.doesNotMatch(asciiExtracted, /VELOOM/);
 
-  // 2. Real .ttc embedding (macOS STHeiti / Songti / Hiragino TTC or system CJK font)
+  // 2. Real .ttc embedding (macOS STHeiti / Songti / Hiragino TTC or Linux Noto / WQY TTC)
   const ttcCandidates = [
     "/System/Library/Fonts/STHeiti Light.ttc",
     "/System/Library/Fonts/Supplemental/Songti.ttc",
     "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
   ].filter((p) => existsSync(p));
 
   const cjkDoc = await PDFDocument.create();
