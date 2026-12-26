@@ -35,6 +35,7 @@ export interface GoalDriverOptions {
   getInbox?: (sessionId: string) => TurnInbox | undefined;
   isTurnActive?: (sessionId: string) => boolean;
   isQuitting?: () => boolean;
+  checkBudget?: (sessionId: string) => string | null;
   waitForTreeWork?: (sessionId: string, signal?: AbortSignal) => Promise<void>;
   launchFullTurn?: (sessionId: string) => void;
   onGoalUpdated?: (payload: { sessionId: string; goal: SessionGoalState | null }) => void;
@@ -410,6 +411,19 @@ export class GoalDriver {
           ...latest,
           status: "paused",
           activation: "disarmed",
+          revision: latest.revision + 1,
+          updatedAt: Date.now(),
+        });
+        return;
+      }
+      const budgetReason = this.opts.checkBudget?.(sessionId) ?? null;
+      if (budgetReason) {
+        this.armedSessions.delete(sessionId);
+        this.saveGoal(sessionId, {
+          ...latest,
+          status: "paused",
+          activation: "disarmed",
+          lastProgressSummary: budgetReason,
           revision: latest.revision + 1,
           updatedAt: Date.now(),
         });

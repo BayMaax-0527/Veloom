@@ -269,6 +269,12 @@ export async function openDirectWorkspace({
       transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
     },
     mcpLoadedTools: rt.mcpLoadedTools,
+    deferBuiltinToolSuites: !isLoomiTurn && !managed,
+    builtinToolHints: {
+      text: trimmed,
+      filePaths: [...sessionAuthorizedPaths],
+      hasActiveBrowserTab: Boolean(rt.browserBridge && rt.browserBridge.getState().tabWebContentsId !== null),
+    },
     review:
       access?.preset === "assist" && modelId
         ? createTaskReviewer({
@@ -395,13 +401,17 @@ export async function openDirectWorkspace({
   if (toolset.mcpCatalogPrompt) {
     systemParts.push(toolset.mcpCatalogPrompt);
   }
+  if (toolset.builtinToolsPromptHint) {
+    systemParts.push(toolset.builtinToolsPromptHint);
+  }
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   if (customInstructions) {
     systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
   }
-  if (skillContext.prompt) systemParts.push(skillContext.prompt);
+  if (skillContext.catalogPrompt) systemParts.push(skillContext.catalogPrompt);
   const guide = surfaceGuide(skillContext.skills);
   if (guide) systemParts.push(guide);
+  if (skillContext.selectedSkillPrompt) systemParts.push(skillContext.selectedSkillPrompt);
 
   return { toolset, systemParts };
 }
@@ -426,6 +436,7 @@ export function executeDirect(
     messages: ApiChatTurnMessage[];
     tools?: ApiToolDefinition[];
     getTools?: () => ApiToolDefinition[];
+    resolveDeferredTool?: (name: string) => boolean;
     executeTool?: (
       name: string,
       args: Record<string, unknown>,
@@ -459,6 +470,7 @@ export function executeDirect(
     toolDispatchBudget: baseRounds,
     cuaToolDispatchBudget: brief ? 0 : Math.max(36, baseRounds),
     maxParallelToolCalls,
+    defaultToolTimeoutMs: 120_000,
     injectLatestReminder: !brief,
     locale: rt.cachedPreferences.locale,
     breaker: rt.llmCircuitBreaker,

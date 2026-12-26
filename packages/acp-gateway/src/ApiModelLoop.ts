@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { t } from "@veloom/shared/I18nRuntime.js";
-import { findModelSpec } from "@veloom/shared/ModelRegistry.js";
+import { findModelSpec, resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
+import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import {
   prepareMessagesForModelVision,
   requestCompletion,
@@ -105,6 +106,24 @@ async function runCheckpointSafely(fn: (() => void | Promise<void>) | undefined)
   }
 }
 
+function findClosestToolNames(target: string, available: readonly string[], limit = 3): string[] {
+  const needle = target.toLowerCase();
+  return available
+    .map((name) => {
+      const lower = name.toLowerCase();
+      let score = 0;
+      if (lower.includes(needle) || needle.includes(lower)) score += 10;
+      for (const part of needle.split(/[^a-z0-9]+/).filter((p) => p.length >= 2)) {
+        if (lower.includes(part)) score += 3;
+      }
+      return { name, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .slice(0, limit)
+    .map((item) => item.name);
+}
+
 async function execute(
   options: RunApiTurnOptions,
   call: ApiToolRequest,
@@ -112,7 +131,12 @@ async function execute(
 ): Promise<ToolReply> {
   const { callbacks, executeTool } = options;
   const { id, name, parsed } = call;
-  const definition = options.tools?.find((tool) => tool.name === name);
+  let toolsList = options.tools;
+  let definition = toolsList?.find((tool) => tool.name === name);
+  if (!definition && options.resolveDeferredTool?.(name)) {
+    toolsList = options.getTools ? options.getTools() : toolsList;
+    definition = toolsList?.find((tool) => tool.name === name);
+  }
   const allowed = Boolean(definition && executeTool && parsed.ok);
   callbacks?.onStage?.("tooling", t("rt.stage.runningTool", { title: name }));
   callbacks?.onToolCall?.({
@@ -144,19 +168,31 @@ async function execute(
       };
     }
   } else {
-    result = { isError: true, outputText: parsed.ok ? "当前执行未开放此工具" : parsed.error };
+    const closeNames =
+      parsed.ok && !definition
+        ? findClosestToolNames(
+            name,
+            (toolsList ?? []).map((t) => t.name)
+          )
+        : [];
+    const hint = closeNames.length > 0 ? `（相近可用工具：${closeNames.join(", ")}）` : "";
+    result = { isError: true, outputText: parsed.ok ? `当前执行未开放此工具${hint}` : parsed.error };
   }
   if (options.signal?.aborted) {
     throw options.signal.reason instanceof Error ? options.signal.reason : new Error("已手动停止生成");
   }
+  const safeResult: ApiToolExecResult =
+    typeof result.outputText === "string"
+      ? { ...result, outputText: redactRuntimeSecrets(result.outputText) }
+      : result;
   callbacks?.onToolCallUpdate?.({
     toolCallId: id,
-    status: result.isError ? "failed" : "completed",
-    outputPreview: truncatePreview(result.outputText, 2400),
-    locations: result.locations,
-    diffs: result.diffs,
+    status: safeResult.isError ? "failed" : "completed",
+    outputPreview: truncatePreview(safeResult.outputText, 2400),
+    locations: safeResult.locations,
+    diffs: safeResult.diffs,
   });
-  return { call, error: Boolean(result.isError), payload: materials.tool(id, name, result) };
+  return { call, error: Boolean(safeResult.isError), payload: materials.tool(id, name, safeResult) };
 }
 
 function attachReminderToReply(reply: ToolReply, reminderText: string): ToolReply {
@@ -194,6 +230,35 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   const initial = base.map((msg) => ({ role: msg.role, payload: materials.message(msg) }));
   materials.plan(options);
   const history: Array<() => Wire[]> = [];
+  const pruneHistoryOldToolOutputs = () => {
+    if (round < 3 || history.length <= 2) return;
+    const contextCharsBudget = Math.min(120_000, Math.floor(resolveModelContextWindow(model) * 3 * 0.6));
+    let olderChars = 0;
+    const cutoff = history.length - 2;
+    for (let i = 0; i < cutoff; i += 1) {
+      for (const msg of history[i]!()) {
+        if (typeof msg.content === "string") olderChars += msg.content.length;
+        else if (Array.isArray(msg.parts)) olderChars += JSON.stringify(msg.parts).length;
+      }
+    }
+    if (olderChars <= contextCharsBudget) return;
+    for (let i = 0; i < cutoff; i += 1) {
+      const materialized = history[i]!();
+      let changed = false;
+      const compacted = materialized.map((msg) => {
+        if (msg.role === "tool" && typeof msg.content === "string" && msg.content.length > 4_000) {
+          changed = true;
+          const label = typeof msg.name === "string" ? msg.name : "tool";
+          return {
+            ...msg,
+            content: `[compacted earlier tool result: ${label}, ${msg.content.length} chars; re-read specific line range if needed]`,
+          };
+        }
+        return msg;
+      });
+      if (changed) history[i] = () => compacted;
+    }
+  };
   const features = { streamUsage: true };
   let native = findModelSpec(model)?.supportsTools !== false;
   let activeTools = options.getTools ? options.getTools() : options.tools;
@@ -336,6 +401,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       if (i === latest && guidance) data.text = [data.text, guidance].filter(Boolean).join("\n\n");
       if (data.text.trim() || data.images.length) wire.push(chatMessage(protocol, m.role, data));
     }
+    pruneHistoryOldToolOutputs();
     for (const block of history) wire.push(...block());
     const normalizedWire = protocol === "gemini" ? mergeConsecutiveGeminiUserTurns(wire) : wire;
     const safeWire = repairDanglingWireToolCalls({
@@ -609,6 +675,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
 
       if (signal?.aborted) return { stopReason: "cancelled" };
 
+      let hitHardPause = "";
       const enrichedReplies = replies.map((reply) => {
         if (shortCircuitedReads.has(reply.call.id)) return reply;
         const reminder = repeatTracker.observe({
@@ -616,11 +683,21 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           args: reply.call.parsed.ok ? reply.call.parsed.args : reply.call.rawJson,
           isError: reply.error,
         });
+        if (reminder?.hardPause) {
+          hitHardPause =
+            reminder.pattern === "oscillation"
+              ? `检测到工具振荡循环（${reminder.toolName} 反复往返 ${reminder.count} 轮），已自动暂停以防空转。`
+              : `检测到工具连续重复调用（${reminder.toolName} ×${reminder.count}），已自动暂停以防空转。`;
+        }
         return reminder ? attachReminderToReply(reply, reminder.reminderText) : reply;
       });
 
       const assistant = step.assistant;
       history.push(() => [assistant, ...toolMessages(protocol, model, enrichedReplies)]);
+      if (hitHardPause) {
+        paused = hitHardPause;
+        return finish("repeat_tool_guard");
+      }
       await claimAndAppendStepInbox();
       round += 1;
       continue;

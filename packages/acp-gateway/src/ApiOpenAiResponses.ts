@@ -338,7 +338,7 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
     stopReason = typeof json.status === "string" && json.status === "incomplete" ? "length" : "end_turn";
     finished = true;
   } else {
-    for await (const ev of iterateSseEvents(res.body, signal)) {
+    for await (const ev of iterateSseEvents(res.body, signal, options.streamIdleTimeoutMs ?? 90_000)) {
       if (ev.data === "[DONE]") {
         finished = true;
         break;

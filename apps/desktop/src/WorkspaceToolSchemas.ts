@@ -17,7 +17,7 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
     name: "read_project_file",
     kind: "read",
     description:
-      "Read UTF-8 text content of a file inside the current project directory or a user-attached local file (supports optional character offset pagination).",
+      "Read UTF-8 text content of a file inside the current project directory or a user-attached local file. Prefer startLine/endLine for large files to receive 1-based line-numbered slices.",
     inputSchema: {
       type: "object",
       properties: {
@@ -25,13 +25,25 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
           type: "string",
           description: "Relative project path or absolute path of a user-attached local file",
         },
+        startLine: {
+          type: "number",
+          description: "Optional 1-based start line (inclusive). Enables line-numbered slicing.",
+        },
+        endLine: {
+          type: "number",
+          description: "Optional 1-based end line (inclusive). Defaults to up to 400 lines / 32000 chars.",
+        },
+        lineNumbers: {
+          type: "boolean",
+          description: "When true, prefix each returned line with its 1-based line number.",
+        },
         offset: {
           type: "number",
           description: "Optional 0-based character offset for reading subsequent sections of long files",
         },
         maxChars: {
           type: "number",
-          description: "Choose the range length in characters or omit to read the remainder",
+          description: "Choose the range length in characters (defaults to 32000 when omitted)",
         },
       },
       required: ["path"],

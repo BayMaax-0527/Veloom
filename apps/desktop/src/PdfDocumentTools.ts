@@ -148,6 +148,7 @@ async function readPdfTool(
   }
 
   const fileInfo = await stat(resolved.path);
+  ctx.signal?.throwIfAborted();
   if (fileInfo.size > MAX_PDF_READ_BYTES) {
     return {
       isError: true,
@@ -222,7 +223,9 @@ async function readPdfTool(
       }
     }
     for (let p = startPage; p <= endPage; p += 1) {
+      ctx.signal?.throwIfAborted();
       const page = await jsDoc.getPage(p);
+      ctx.signal?.throwIfAborted();
       const tc = await page.getTextContent();
       const text = tc.items
         .map((it) => (typeof it.str === "string" ? it.str : ""))
@@ -237,10 +240,12 @@ async function readPdfTool(
     await (loadingTask.destroy?.() ?? jsDoc?.destroy?.() ?? Promise.resolve()).catch(() => {});
   }
 
+  ctx.signal?.throwIfAborted();
   const assessment = assessPdfTextLayer(samples);
   let scannedFallback: { method: string; ocrText: string | null; note?: string } | undefined;
   if (assessment.isLikelyScanned) {
     try {
+      ctx.signal?.throwIfAborted();
       const fb = await extractScannedPdfFallback(resolved.path, {
         maxPages: Math.min(6, endPage - startPage + 1),
       });

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { stripAnsiAndControls } from "@veloom/shared/OutputWindowing.js";
 import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
@@ -333,8 +334,8 @@ export class PortableRuntimeService {
         cleanupTemp();
         input.onComplete?.(handedToJob);
         if (handedToJob) return;
-        const finalOut = trimAppend(stdout, stdoutDecoder.end());
-        const finalErr = trimAppend(stderr, stderrDecoder.end());
+        const finalOut = stripAnsiAndControls(trimAppend(stdout, stdoutDecoder.end()));
+        const finalErr = stripAnsiAndControls(trimAppend(stderr, stderrDecoder.end()));
         finish({
           ok: code === 0,
           ready: true,

@@ -1,0 +1,230 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import type { McpLazyToolDef, McpServerConfig } from "@veloom/shared/Types.js";
+
+const CACHE_FILE_NAME = "mcp-catalog-cache.json";
+const DEFAULT_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const BACKOFF_STEPS_MS = [5_000, 15_000, 45_000, 120_000] as const;
+const QUARANTINE_STRIKE_THRESHOLD = 3;
+const QUARANTINE_DURATION_MS = 5 * 60 * 1000;
+
+export interface CachedMcpServerCatalog {
+  serverId: string;
+  fingerprint: string;
+  updatedAt: number;
+  tools: McpLazyToolDef[];
+}
+
+interface PersistedCatalogFile {
+  version: 1;
+  servers: Record<string, CachedMcpServerCatalog>;
+}
+
+interface ServerHealthRecord {
+  fingerprint: string;
+  consecutiveFailures: number;
+  nextRetryAt: number;
+  quarantinedUntil: number;
+  lastError: string;
+}
+
+function collectLocalScriptMtimes(srv: McpServerConfig): Array<[string, number]> {
+  if (srv.transport !== "stdio") return [];
+  const candidates: string[] = [];
+  if (srv.command && isAbsolute(srv.command)) candidates.push(srv.command);
+  for (const arg of srv.args ?? []) {
+    if (typeof arg === "string" && isAbsolute(arg)) candidates.push(arg);
+  }
+  const mtimes: Array<[string, number]> = [];
+  for (const filePath of candidates.slice(0, 6)) {
+    try {
+      const st = statSync(filePath);
+      if (st.isFile()) mtimes.push([filePath, Math.round(st.mtimeMs)]);
+    } catch {
+      // ignore missing/unreadable paths
+    }
+  }
+  return mtimes;
+}
+
+/**
+ * Computes a deterministic server fingerprint including config fields and local script mtimes.
+ * Hashes secret values via SHA-256 without storing any credential or env value in the cache.
+ */
+export function computeMcpServerFingerprint(srv: McpServerConfig): string {
+  const scriptMtimes = collectLocalScriptMtimes(srv);
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        id: srv.id,
+        name: srv.name,
+        transport: srv.transport,
+        command: srv.command ?? "",
+        args: srv.args ?? [],
+        url: srv.url ?? "",
+        httpMode: srv.httpMode ?? "",
+        env: Object.entries(srv.env ?? {}).sort(),
+        headers: Object.entries(srv.headers ?? {}).sort(),
+        connectTimeoutMs: srv.connectTimeoutMs ?? 0,
+        toolTimeoutMs: srv.toolTimeoutMs ?? 0,
+        scriptMtimes,
+      })
+    )
+    .digest("hex");
+}
+
+function sanitizeCachedTools(tools: readonly McpLazyToolDef[]): McpLazyToolDef[] {
+  return tools
+    .filter((t) => t && typeof t.name === "string" && t.name.trim().length > 0)
+    .slice(0, 200)
+    .map((t) => ({
+      name: t.name.trim(),
+      ...(typeof t.description === "string" ? { description: t.description.slice(0, 600) } : {}),
+      ...(t.inputSchema && typeof t.inputSchema === "object" ? { inputSchema: t.inputSchema } : {}),
+    }));
+}
+
+export class McpCatalogCache {
+  private readonly cachePath: string | null;
+  private readonly servers = new Map<string, CachedMcpServerCatalog>();
+  private readonly health = new Map<string, ServerHealthRecord>();
+  private loaded = false;
+
+  constructor(dataDir?: string | null) {
+    this.cachePath = dataDir ? join(dataDir, "cache", CACHE_FILE_NAME) : null;
+  }
+
+  private ensureLoaded(): void {
+    if (this.loaded) return;
+    this.loaded = true;
+    if (!this.cachePath || !existsSync(this.cachePath)) return;
+    try {
+      const parsed = JSON.parse(readFileSync(this.cachePath, "utf8")) as Partial<PersistedCatalogFile>;
+      if (parsed?.version !== 1 || !parsed.servers || typeof parsed.servers !== "object") return;
+      for (const [id, entry] of Object.entries(parsed.servers)) {
+        if (
+          entry &&
+          typeof entry.fingerprint === "string" &&
+          typeof entry.updatedAt === "number" &&
+          Array.isArray(entry.tools)
+        ) {
+          this.servers.set(id, {
+            serverId: id,
+            fingerprint: entry.fingerprint,
+            updatedAt: entry.updatedAt,
+            tools: sanitizeCachedTools(entry.tools),
+          });
+        }
+      }
+    } catch {
+      // Corrupt cache is ignored and rebuilt lazily.
+    }
+  }
+
+  private persist(): void {
+    if (!this.cachePath) return;
+    const payload: PersistedCatalogFile = {
+      version: 1,
+      servers: Object.fromEntries(this.servers.entries()),
+    };
+    try {
+      mkdirSync(dirname(this.cachePath), { recursive: true });
+      const tmp = `${this.cachePath}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      renameSync(tmp, this.cachePath);
+    } catch {
+      // Best-effort cache write.
+    }
+  }
+
+  getCachedTools(
+    srv: McpServerConfig,
+    maxAgeMs = DEFAULT_CACHE_MAX_AGE_MS,
+    now = Date.now()
+  ): McpLazyToolDef[] | null {
+    this.ensureLoaded();
+    const entry = this.servers.get(srv.id);
+    if (!entry) return null;
+    if (entry.fingerprint !== computeMcpServerFingerprint(srv)) return null;
+    if (now - entry.updatedAt > maxAgeMs) return null;
+    return entry.tools;
+  }
+
+  setCachedTools(srv: McpServerConfig, tools: readonly McpLazyToolDef[], now = Date.now()): void {
+    this.ensureLoaded();
+    const clean = sanitizeCachedTools(tools);
+    if (clean.length === 0) return;
+    this.servers.set(srv.id, {
+      serverId: srv.id,
+      fingerprint: computeMcpServerFingerprint(srv),
+      updatedAt: now,
+      tools: clean,
+    });
+    this.persist();
+  }
+
+  invalidate(serverId: string): void {
+    this.ensureLoaded();
+    if (this.servers.delete(serverId)) {
+      this.persist();
+    }
+    this.health.delete(serverId);
+  }
+
+  recordSuccess(serverId: string): void {
+    this.health.delete(serverId);
+  }
+
+  recordFailure(srv: McpServerConfig, errorMessage: string, now = Date.now()): ServerHealthRecord {
+    const fingerprint = computeMcpServerFingerprint(srv);
+    const prev = this.health.get(srv.id);
+    const consecutiveFailures = prev && prev.fingerprint === fingerprint ? prev.consecutiveFailures + 1 : 1;
+    const backoffMs = BACKOFF_STEPS_MS[Math.min(consecutiveFailures - 1, BACKOFF_STEPS_MS.length - 1)]!;
+    const quarantinedUntil =
+      consecutiveFailures >= QUARANTINE_STRIKE_THRESHOLD ? now + QUARANTINE_DURATION_MS : 0;
+    const next: ServerHealthRecord = {
+      fingerprint,
+      consecutiveFailures,
+      nextRetryAt: Math.max(now + backoffMs, quarantinedUntil),
+      quarantinedUntil,
+      lastError: errorMessage.slice(0, 300),
+    };
+    this.health.set(srv.id, next);
+    return next;
+  }
+
+  checkAvailability(
+    srv: McpServerConfig,
+    now = Date.now()
+  ): { allowed: boolean; reason?: string; retryAfterMs?: number } {
+    const record = this.health.get(srv.id);
+    if (!record) return { allowed: true };
+    if (record.fingerprint !== computeMcpServerFingerprint(srv)) {
+      this.health.delete(srv.id);
+      return { allowed: true };
+    }
+    if (now >= record.nextRetryAt) {
+      return { allowed: true };
+    }
+    const retryAfterMs = record.nextRetryAt - now;
+    const waitSec = Math.max(1, Math.ceil(retryAfterMs / 1000));
+    const reason =
+      record.quarantinedUntil > now
+        ? `MCP「${srv.name || srv.id}」连续失败 ${record.consecutiveFailures} 次，已自动隔离（约 ${waitSec}s 后可重试；最近错误：${record.lastError}）`
+        : `MCP「${srv.name || srv.id}」退避冷却中（约 ${waitSec}s 后重试；最近错误：${record.lastError}）`;
+    return { allowed: false, reason, retryAfterMs };
+  }
+}
+
+const cachesByDataDir = new Map<string, McpCatalogCache>();
+
+export function getSharedMcpCatalogCache(dataDir?: string | null): McpCatalogCache {
+  const key = dataDir?.trim() || "__memory__";
+  let cache = cachesByDataDir.get(key);
+  if (!cache) {
+    cache = new McpCatalogCache(dataDir);
+    cachesByDataDir.set(key, cache);
+  }
+  return cache;
+}

@@ -213,6 +213,27 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       if (rt.isQuitting || rt.activeTurns.has(sessionId)) return;
       rt.dispatchIdleSessionTurn?.(sessionId);
     },
+    checkBudget: () => {
+      const budget = rt.cachedPreferences.budget;
+      if (!budget?.pauseBackgroundOnLimit || !rt.db) return null;
+      const usdOf = (range: "today" | "30d") =>
+        rt.db.getUsageStats(range, null).totals.costsByCurrency?.USD ?? 0;
+      if (
+        budget.dailyLimitUsd != null &&
+        budget.dailyLimitUsd > 0 &&
+        usdOf("today") >= budget.dailyLimitUsd
+      ) {
+        return `已达今日预算上限（$${budget.dailyLimitUsd}），持续目标已自动暂停。`;
+      }
+      if (
+        budget.monthlyLimitUsd != null &&
+        budget.monthlyLimitUsd > 0 &&
+        usdOf("30d") >= budget.monthlyLimitUsd
+      ) {
+        return `已达本月预算上限（$${budget.monthlyLimitUsd}），持续目标已自动暂停。`;
+      }
+      return null;
+    },
     onGoalUpdated: (payload) => {
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:goalUpdated", payload);
     },

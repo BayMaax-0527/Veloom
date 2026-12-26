@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { DirectUsageCounter } from "./DirectUsageCounter.js";
+import { DirectUsageCounter, TurnTelemetryTracker } from "./DirectUsageCounter.js";
 import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import {
@@ -532,6 +532,7 @@ async function executeReservedChatTurn(
   if (profile) {
     let disposeToolset: (() => Promise<void>) | null = null;
     const meter = new DirectUsageCounter();
+    const telemetry = new TurnTelemetryTracker(turnStartedAt);
     let usageRecorded = false;
     const recordDirectUsage = () => {
       if (usageRecorded) return;
@@ -547,6 +548,9 @@ async function executeReservedChatTurn(
         providerId: sess.providerId,
         modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
         startedAt: turnStartedAt,
+        turnId,
+        actorKind: brief ? "brief" : "chat",
+        telemetry,
         totals: { ...meter.totals, searchCount: totalTurnSearchCount() },
       });
     };
@@ -651,6 +655,18 @@ async function executeReservedChatTurn(
       const baseCallbacks = apiTurnEvents(sessionId, emitTurnEvent);
       const turnCallbacks = {
         ...baseCallbacks,
+        onTextDelta: (chunk: string) => {
+          telemetry.markFirstToken();
+          baseCallbacks.onTextDelta?.(chunk);
+        },
+        onThoughtDelta: (chunk: string) => {
+          telemetry.markFirstToken();
+          baseCallbacks.onThoughtDelta?.(chunk);
+        },
+        onToolCall: (info: Parameters<NonNullable<typeof baseCallbacks.onToolCall>>[0]) => {
+          telemetry.markFirstToken();
+          baseCallbacks.onToolCall?.(info);
+        },
         onUsageProgress: baseCallbacks.onUsage,
         onWebGrounding: (grounding: import("@veloom/shared/WebSearchTypes.js").WebSearchGroundingPayload) => {
           if (grounding.channelKind === "native") {
@@ -709,7 +725,17 @@ async function executeReservedChatTurn(
           messages: turnMessages,
           tools: toolset?.tools,
           getTools: toolset?.getTools,
-          executeTool: toolset?.executeTool,
+          resolveDeferredTool: toolset?.resolveDeferredTool,
+          executeTool: toolset
+            ? async (toolName, toolArgs, toolSignal) => {
+                const toolStarted = Date.now();
+                try {
+                  return await toolset!.executeTool(toolName, toolArgs, toolSignal);
+                } finally {
+                  telemetry.addToolDuration(Date.now() - toolStarted);
+                }
+              }
+            : undefined,
           nativeSearch: preparedWebSearch?.nativeSearchOptions((svc) =>
             toolset ? toolset.activateFallbackSearch(svc) : Promise.resolve(null)
           ),

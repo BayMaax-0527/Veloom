@@ -6,7 +6,9 @@ import { extname, join, relative } from "node:path";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
+import { HeadTailBuffer, windowCommandOutput } from "@veloom/shared/OutputWindowing.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import type { FileEntry, PermissionPolicy, PluginManifest, RuntimeEnvConfig } from "@veloom/shared/Types.js";
@@ -316,29 +318,21 @@ export async function executeWorkspaceRunCommand(
         windowsHide: true,
       });
 
-      const stdoutParts: Buffer[] = [];
-      const stderrParts: Buffer[] = [];
-      let stdoutLen = 0;
-      let stderrLen = 0;
+      const stdoutBuf = new HeadTailBuffer({
+        headCapBytes: 64 * 1024,
+        tailCapBytes: FOREGROUND_MAX_BUFFER_BYTES - 64 * 1024,
+      });
+      const stderrBuf = new HeadTailBuffer({
+        headCapBytes: 64 * 1024,
+        tailCapBytes: FOREGROUND_MAX_BUFFER_BYTES - 64 * 1024,
+      });
       let settled = false;
 
       const onStdout = (chunk: Buffer) => {
-        if (stdoutLen >= FOREGROUND_MAX_BUFFER_BYTES) return;
-        const slice =
-          stdoutLen + chunk.length > FOREGROUND_MAX_BUFFER_BYTES
-            ? chunk.subarray(0, FOREGROUND_MAX_BUFFER_BYTES - stdoutLen)
-            : chunk;
-        stdoutParts.push(slice);
-        stdoutLen += slice.length;
+        stdoutBuf.push(chunk);
       };
       const onStderr = (chunk: Buffer) => {
-        if (stderrLen >= FOREGROUND_MAX_BUFFER_BYTES) return;
-        const slice =
-          stderrLen + chunk.length > FOREGROUND_MAX_BUFFER_BYTES
-            ? chunk.subarray(0, FOREGROUND_MAX_BUFFER_BYTES - stderrLen)
-            : chunk;
-        stderrParts.push(slice);
-        stderrLen += slice.length;
+        stderrBuf.push(chunk);
       };
 
       child.stdout?.on("data", onStdout);
@@ -362,8 +356,8 @@ export async function executeWorkspaceRunCommand(
         if (settled) return;
         settled = true;
         cleanupListeners();
-        const initialStdout = Buffer.concat(stdoutParts).toString("utf8");
-        const initialStderr = Buffer.concat(stderrParts).toString("utf8");
+        const initialStdout = redactRuntimeSecrets(stdoutBuf.toString());
+        const initialStderr = redactRuntimeSecrets(stderrBuf.toString());
 
         if (autoDetach && ctx.jobs) {
           child.stdout?.off("data", onStdout);
@@ -383,7 +377,7 @@ export async function executeWorkspaceRunCommand(
           ]
             .filter(Boolean)
             .join("\n\n");
-          const partial = safeSliceUtf16(partialJoined, -4000);
+          const partial = windowCommandOutput(partialJoined, { maxChars: 4_000, headRatio: 0.15 }).text;
           resolveRun({
             outputText: JSON.stringify(
               {
@@ -410,7 +404,7 @@ export async function executeWorkspaceRunCommand(
         ]
           .filter(Boolean)
           .join("\n\n");
-        resolveRun({ outputText: safeSliceUtf16(combined, 0, 16_000), isError: true });
+        resolveRun({ outputText: windowCommandOutput(combined, { maxChars: 16_000 }).text, isError: true });
       }, timeoutMs);
       timer.unref?.();
 
@@ -418,24 +412,24 @@ export async function executeWorkspaceRunCommand(
         if (settled) return;
         settled = true;
         cleanupListeners();
-        resolveRun({ outputText: `命令执行失败：${err.message}`, isError: true });
+        resolveRun({
+          outputText: redactRuntimeSecrets(`命令执行失败：${err.message}`),
+          isError: true,
+        });
       });
 
       child.once("close", (code, sig) => {
         if (settled) return;
         settled = true;
         cleanupListeners();
-        const stdout = Buffer.concat(stdoutParts).toString("utf8");
-        const stderr = Buffer.concat(stderrParts).toString("utf8");
+        const stdout = redactRuntimeSecrets(stdoutBuf.toString());
+        const stderr = redactRuntimeSecrets(stderrBuf.toString());
         if (code === 0) {
           const merged = [stdout.trim(), stderr.trim() ? `[stderr]\n${stderr.trim()}` : ""]
             .filter(Boolean)
             .join("\n\n");
-          const clipped =
-            merged.length > 20_000
-              ? `${safeSliceUtf16(merged, 0, 20_000)}\n…（输出已截断，共 ${merged.length} 字符）`
-              : merged;
-          resolveRun({ outputText: clipped || "（命令执行成功，无输出）" });
+          const windowed = windowCommandOutput(merged, { maxChars: 20_000 });
+          resolveRun({ outputText: windowed.text || "（命令执行成功，无输出）" });
           return;
         }
         const combined = [
@@ -445,22 +439,24 @@ export async function executeWorkspaceRunCommand(
         ]
           .filter(Boolean)
           .join("\n\n");
-        resolveRun({ outputText: safeSliceUtf16(combined, 0, 16_000), isError: true });
+        resolveRun({ outputText: windowCommandOutput(combined, { maxChars: 16_000 }).text, isError: true });
       });
     });
     return result;
   } catch (err) {
     if (signal?.aborted) throw err;
     const e = err as { stdout?: string; stderr?: string; message?: string; code?: number };
-    const combined = [
-      `命令执行退出码：${e.code ?? "error"}`,
-      e.stdout?.trim() ? `[stdout]\n${e.stdout.trim()}` : "",
-      e.stderr?.trim() ? `[stderr]\n${e.stderr.trim()}` : "",
-      !e.stdout && !e.stderr ? (e.message ?? String(err)) : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    return { outputText: safeSliceUtf16(combined, 0, 16_000), isError: true };
+    const combined = redactRuntimeSecrets(
+      [
+        `命令执行退出码：${e.code ?? "error"}`,
+        e.stdout?.trim() ? `[stdout]\n${e.stdout.trim()}` : "",
+        e.stderr?.trim() ? `[stderr]\n${e.stderr.trim()}` : "",
+        !e.stdout && !e.stderr ? (e.message ?? String(err)) : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+    );
+    return { outputText: windowCommandOutput(combined, { maxChars: 16_000 }).text, isError: true };
   }
 }
 

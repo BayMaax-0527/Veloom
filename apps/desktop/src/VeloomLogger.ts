@@ -8,6 +8,7 @@ import {
   LOG_LEVEL_RANK,
   type LogLevel,
   redactSensitiveLogText,
+  redactStructuredMeta,
   type StructuredLogEntry,
   setStructuredLogSink,
 } from "@veloom/shared/StructuredLogger.js";
@@ -281,7 +282,9 @@ export function readRecentPersistedLogs(limit = 80, logsDirOverride?: string): S
               area: typeof parsed.area === "string" ? parsed.area : "app",
               msg: redactSensitiveLogText(parsed.msg),
               ...(typeof parsed.traceId === "string" ? { traceId: parsed.traceId } : {}),
-              ...(parsed.meta && typeof parsed.meta === "object" ? { meta: parsed.meta } : {}),
+              ...(parsed.meta && typeof parsed.meta === "object"
+                ? { meta: redactStructuredMeta(parsed.meta) as Record<string, unknown> }
+                : {}),
             });
           }
         } catch {

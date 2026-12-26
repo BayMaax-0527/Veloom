@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { sanitizeApiBaseUrl } from "@veloom/shared/ApiEndpoint.js";
 import { resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
+import { redactRuntimeSecrets } from "../../shared/src/StructuredLogger.js";
 import type {
   ApiProviderProfile,
   ToolCallDiffPreview,
@@ -97,6 +98,8 @@ export interface RunApiTurnOptions {
   tools?: ApiToolDefinition[];
   /** Optional dynamic tool provider evaluated before each model step (e.g., for on-demand MCP tool loading). */
   getTools?: () => ApiToolDefinition[];
+  /** Optional hook to transparently activate a deferred built-in or cached lazy tool when called directly. */
+  resolveDeferredTool?: (name: string) => boolean;
   executeTool?: (
     name: string,
     args: Record<string, unknown>,
@@ -136,6 +139,8 @@ export interface RunApiTurnOptions {
   /** Expanded budget automatically unlocked when Computer Use (CUA) tools are invoked during the turn. */
   cuaToolDispatchBudget?: number;
   maxRetries?: number;
+  headerTimeoutMs?: number;
+  streamIdleTimeoutMs?: number;
   retrySleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   breaker?: import("./LlmResilience.js").EndpointCircuitBreaker;
   fetchImpl?: typeof fetch;
@@ -218,6 +223,31 @@ export function buildGeminiUrl(baseUrl: string, path: string, _deprecatedApiKey?
   return `${base}${path}`;
 }
 
+function tryRecoverJsonObject(raw: string): Record<string, unknown> | null {
+  const candidates: string[] = [];
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  if (fenced?.[1]) candidates.push(fenced[1].trim());
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    candidates.push(trimmed.slice(firstBrace, lastBrace + 1));
+  }
+  candidates.push(trimmed);
+  for (const cand of candidates) {
+    const cleaned = cand.replace(/,\s*([}\]])/g, "$1");
+    try {
+      const parsed = JSON.parse(cleaned);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // try next recovery candidate
+    }
+  }
+  return null;
+}
+
 export function parseToolArgsStrict(
   raw: string
 ): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
@@ -230,6 +260,8 @@ export function parseToolArgsStrict(
     }
     return { ok: false, error: "工具参数必须是 JSON 对象" };
   } catch (err) {
+    const recovered = tryRecoverJsonObject(trimmed);
+    if (recovered) return { ok: true, args: recovered };
     return {
       ok: false,
       error: `工具参数 JSON 解析失败（可能被截断）：${err instanceof Error ? err.message : String(err)}`,
@@ -332,7 +364,7 @@ export function safeJsonParse(raw: string): Record<string, unknown> {
       ? (parsed as Record<string, unknown>)
       : {};
   } catch {
-    return {};
+    return tryRecoverJsonObject(raw) ?? {};
   }
 }
 
@@ -358,9 +390,12 @@ export function parseSseChunk(chunk: string): { event?: string; data: string } |
   return { event, data: dataLines.join("\n") };
 }
 
+export const DEFAULT_SSE_IDLE_TIMEOUT_MS = 90_000;
+
 export async function* iterateSseEvents(
   body: ReadableStream<Uint8Array>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  idleTimeoutMs = DEFAULT_SSE_IDLE_TIMEOUT_MS
 ): AsyncGenerator<{ event?: string; data: string }> {
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8");
@@ -376,7 +411,28 @@ export async function* iterateSseEvents(
   try {
     while (true) {
       if (signal?.aborted) break;
-      const { value, done } = await reader.read();
+      let readResult: Awaited<ReturnType<typeof reader.read>>;
+      if (idleTimeoutMs > 0 && Number.isFinite(idleTimeoutMs)) {
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        const idlePromise = new Promise<never>((_, reject) => {
+          idleTimer = setTimeout(() => {
+            const err = new Error(
+              `流式响应空闲超时（超过 ${Math.round(idleTimeoutMs / 1000)}s 未收到新数据）`
+            );
+            void reader.cancel(err).catch(() => {});
+            reject(err);
+          }, idleTimeoutMs);
+          idleTimer.unref?.();
+        });
+        try {
+          readResult = await Promise.race([reader.read(), idlePromise]);
+        } finally {
+          if (idleTimer !== undefined) clearTimeout(idleTimer);
+        }
+      } else {
+        readResult = await reader.read();
+      }
+      const { value, done } = readResult;
       if (done) {
         completedNormally = true;
         buffer += decoder.decode();
@@ -451,15 +507,16 @@ export async function readErrorBody(res: Response): Promise<string> {
         error?: { message?: string; code?: string } | string;
         message?: string;
       };
-      if (typeof json.error === "string") return json.error;
-      if (json.error?.code === "context_length_exceeded")
-        return [json.error.code, json.error.message].filter(Boolean).join(" ");
-      if (json.error?.message) return json.error.message;
-      if (json.message) return json.message;
+      if (typeof json.error === "string") return redactRuntimeSecrets(json.error);
+      if (json.error?.code === "context_length_exceeded") {
+        return redactRuntimeSecrets([json.error.code, json.error.message].filter(Boolean).join(" "));
+      }
+      if (json.error?.message) return redactRuntimeSecrets(json.error.message);
+      if (json.message) return redactRuntimeSecrets(json.message);
     } catch {
       // raw text fallback
     }
-    return text.slice(0, 320) || `HTTP ${res.status}`;
+    return redactRuntimeSecrets(text.slice(0, 320) || `HTTP ${res.status}`);
   } catch {
     return `HTTP ${res.status}`;
   }

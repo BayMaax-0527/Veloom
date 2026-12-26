@@ -1,4 +1,5 @@
 import { t } from "./I18nRuntime.js";
+import { redactRuntimeSecrets } from "./StructuredLogger.js";
 import type { MessageRecord, StreamEvent, TimelineBlock, ToolCallItem } from "./Types.js";
 
 let blockSeq = 0;
@@ -631,16 +632,35 @@ export function sanitizeBlocksForPersistence(blocks: TimelineBlock[]): TimelineB
       result.push(block);
       continue;
     }
-    if (block.type === "tool" && block.tool.images && block.tool.images.length > 0) {
-      const compactImages = block.tool.images
-        .map(({ dataBase64: _dropBase64, url: _dropUrl, ...rest }) => rest)
-        .filter((img) => Boolean(img.localPath));
+    if (block.type === "tool") {
+      const nextTool = {
+        ...block.tool,
+        ...(typeof block.tool.inputPreview === "string"
+          ? { inputPreview: redactRuntimeSecrets(block.tool.inputPreview) }
+          : {}),
+        ...(typeof block.tool.outputPreview === "string"
+          ? { outputPreview: redactRuntimeSecrets(block.tool.outputPreview) }
+          : {}),
+      };
+      if (nextTool.images && nextTool.images.length > 0) {
+        const compactImages = nextTool.images
+          .map(({ dataBase64: _dropBase64, url: _dropUrl, ...rest }) => rest)
+          .filter((img) => Boolean(img.localPath));
+        nextTool.images = compactImages.length > 0 ? compactImages : undefined;
+      }
       result.push({
         ...block,
-        tool: {
-          ...block.tool,
-          images: compactImages.length > 0 ? compactImages : undefined,
-        },
+        tool: nextTool,
+      });
+      continue;
+    }
+    if (block.type === "notice") {
+      result.push({
+        ...block,
+        title: redactRuntimeSecrets(block.title),
+        ...(typeof block.description === "string"
+          ? { description: redactRuntimeSecrets(block.description) }
+          : {}),
       });
       continue;
     }

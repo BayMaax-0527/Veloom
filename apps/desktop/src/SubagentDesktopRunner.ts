@@ -3,6 +3,7 @@ import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { requestDirectPermission } from "./DirectPermission.js";
+import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import { DirectUsageCounter } from "./DirectUsageCounter.js";
 import { electronFetch, markAppWritten, syncNewDraftsFromDisk, type MainRuntime } from "./MainRuntime.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
@@ -188,6 +189,8 @@ export async function runDesktopDirectSubagent(
     let text = "";
     const baseRounds = rt.cachedPreferences.agent?.maxToolRounds ?? 12;
     const maxParallelToolCalls = rt.cachedPreferences.agentRuntime?.maxParallelToolCalls ?? 6;
+    const subagentDeadline = AbortSignal.timeout(10 * 60 * 1000);
+    const runSignal = params.signal ? AbortSignal.any([params.signal, subagentDeadline]) : subagentDeadline;
     const result = await runApiTurn({
       profile: params.profile,
       modelId: params.modelId,
@@ -200,11 +203,12 @@ export async function runDesktopDirectSubagent(
       inbox: params.inbox,
       toolDispatchBudget: baseRounds,
       maxParallelToolCalls,
+      defaultToolTimeoutMs: 120_000,
       injectLatestReminder: true,
       locale: rt.cachedPreferences.locale,
       breaker: rt.llmCircuitBreaker,
       fetchImpl: electronFetch,
-      signal: params.signal,
+      signal: runSignal,
       callbacks: {
         onTextDelta: (chunk) => {
           text += chunk;
@@ -227,6 +231,15 @@ export async function runDesktopDirectSubagent(
     ) {
       try {
         const rootSession = rt.db.getSession?.(params.rootSessionId);
+        const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
+        const estUsd =
+          !hasUpstreamCost && totals.inputTokens + totals.outputTokens > 0
+            ? estimateModelCostUsd(params.modelId, {
+                inputTokens: totals.inputTokens,
+                outputTokens: totals.outputTokens,
+                cachedTokens: totals.cachedTokens,
+              })
+            : null;
         rt.db.recordUsageEvent({
           sessionId: params.rootSessionId,
           projectId: rootSession?.projectId ?? null,
@@ -241,9 +254,11 @@ export async function runDesktopDirectSubagent(
           totalTokens: totals.totalTokens,
           contextUsed: totals.maxContextUsed,
           contextSize: totals.maxContextSize,
-          costsByCurrency: totals.costsByCurrency,
+          costsByCurrency: estUsd && estUsd > 0 ? { USD: estUsd } : totals.costsByCurrency,
+          costEstimated: Boolean(estUsd && estUsd > 0),
           searchCount: 0,
           durationMs: Date.now() - startedAt,
+          actorKind: "subagent",
         });
       } catch {
         // ignore usage ledger write failure

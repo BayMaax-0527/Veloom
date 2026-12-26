@@ -388,6 +388,7 @@ export class PluginAuthWindowManager {
       webSecurity: true,
       webviewTag: false,
       plugins: false,
+      navigateOnDragDrop: false,
     };
     const showAuthWindow = this.deps.showWindow ?? true;
     const win = new BrowserWindow({

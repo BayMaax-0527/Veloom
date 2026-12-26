@@ -197,8 +197,12 @@ export class ComputerUseDesktopOverlay {
               contextIsolation: true,
               nodeIntegration: false,
               webviewTag: false,
+              navigateOnDragDrop: false,
             },
           });
+          overlay.webContents.on("will-navigate", (e) => e.preventDefault());
+          overlay.webContents.on("will-attach-webview", (e) => e.preventDefault());
+          overlay.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
           overlay.setIgnoreMouseEvents(true, { forward: true });
           // Prevent this highlight overlay from appearing in ScreenCaptureKit / model screenshots.
           overlay.setContentProtection(true);

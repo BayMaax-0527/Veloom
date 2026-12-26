@@ -56,15 +56,23 @@ export function redactSensitiveLogText(input: string): string {
     )
     .replace(/\b((?:x-goog-api-key|x-api-key|api-key)\s*:\s*)[^\s"',;}\r\n]+/gi, "$1[REDACTED]")
     .replace(
-      /\b(sk-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z\-_]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{12,})\b/g,
+      /\b(sk-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z\-_]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{12,})\b/g,
       "[REDACTED_KEY]"
     )
+    .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "[REDACTED_AWS_KEY]")
+    .replace(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+      "[REDACTED_PRIVATE_KEY]"
+    )
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED_JWT]")
     .replace(/enc:v1:[A-Za-z0-9+/=]{8,}/g, "[REDACTED_ENCRYPTED]")
     .replace(
       /("(?:apiKey|x-goog-api-key|x-api-key|api-key|password|encryptedPassword|accessToken|refreshToken|idToken|access_token|refresh_token|id_token|oauthAccessToken|oauthRefreshToken|encryptedOauthAccessToken|encryptedOauthRefreshToken|code_verifier|client_secret|token|secret|authorization|cookie)"\s*:\s*)"[^"]*"/gi,
       '$1"[REDACTED]"'
     );
 }
+
+export const redactRuntimeSecrets = redactSensitiveLogText;
 
 export function redactStructuredMeta(value: unknown, depth = 0): unknown {
   if (depth > 4) return "[MAX_DEPTH]";

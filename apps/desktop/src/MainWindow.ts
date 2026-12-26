@@ -16,6 +16,7 @@ import {
   GuestPopupGuard,
   sanitizeBrowserDownloadFilename,
 } from "./BrowserBridgePolicy.js";
+import { isBlockedBrowserSubresourceUrl } from "./BrowserDownloadGuard.js";
 import { attachWindowResilience } from "./CrashGuard.js";
 import {
   buildLocalHtmlPreviewPartition,
@@ -113,6 +114,19 @@ function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): v
     });
     return;
   }
+  guestSession.webRequest.onBeforeRequest((details, callback) => {
+    const guestId =
+      typeof details.webContentsId === "number" && details.webContentsId > 0 ? details.webContentsId : null;
+    const approvedHosts =
+      guestId !== null && rt.browserBridge
+        ? rt.browserBridge.getApprovedPrivateHostsForGuest(guestId)
+        : undefined;
+    if (isBlockedBrowserSubresourceUrl(details.url, approvedHosts)) {
+      callback({ cancel: true });
+      return;
+    }
+    callback({ cancel: false });
+  });
   guestSession.on("will-download", (_event, item, webContents) => {
     const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const rawFileName = item.getFilename() || t("rt.download.fallbackName");
@@ -589,6 +603,9 @@ export function createWindow(rt: MainRuntime): void {
     };
     guest.on("will-navigate", guardGuestNav);
     guest.on("will-redirect", guardGuestNav);
+    guest.on("will-frame-navigate", (e) => {
+      if (typeof e.url === "string") guardGuestNav(e, e.url);
+    });
     guest.setWindowOpenHandler(({ url }) => {
       if (!isBrowserPartition) return { action: "deny" };
       const decision = guestPopupGuard.evaluatePopup({

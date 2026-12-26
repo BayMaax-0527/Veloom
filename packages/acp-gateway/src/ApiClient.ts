@@ -27,7 +27,9 @@ import {
   type RunApiTurnOptions,
 } from "./ApiClientStream.js";
 import { runModelLoop } from "./ApiModelLoop.js";
+import { recordDiscoveredModelMeta } from "./DirectModelAutoAdapt.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
+export { discoveredModelMetaCache, getDiscoveredModelMeta } from "./DirectModelAutoAdapt.js";
 
 export type { ApiChatTurnMessage, ApiToolDefinition, ApiToolExecResult, ApiTurnCallbacks, RunApiTurnOptions };
 
@@ -121,6 +123,11 @@ export function buildApiProviderConfigState(profile: ApiProviderProfile): Provid
 interface ListedModel {
   id?: string;
   type?: string;
+  context_length?: number;
+  max_context_length?: number;
+  max_output_tokens?: number;
+  architecture?: { modality?: string; input_modalities?: string[] };
+  modalities?: { input?: string[] };
   api?: Record<string, unknown>;
   cost?: { text?: { input?: { price?: number }; output?: { price?: number } } };
 }
@@ -185,6 +192,23 @@ export async function fetchApiModels(
         endpoint?.origin === "https://opencode.ai" &&
         /^\/(?:inference\/(?:go\/)?openai|zen(?:\/go)?)\/v1$/.test(endpoint.pathname);
       const items = Array.isArray(json.data) ? (json.data as ListedModel[]) : [];
+      for (const item of items) {
+        if (!item || typeof item !== "object" || !item.id) continue;
+        const ctxLen = item.context_length ?? item.max_context_length;
+        const inputMods = item.modalities?.input ?? item.architecture?.input_modalities;
+        const supportsVision = Array.isArray(inputMods)
+          ? inputMods.some((m) => String(m).toLowerCase() === "image")
+          : item.architecture?.modality
+            ? item.architecture.modality.toLowerCase().includes("image")
+            : undefined;
+        recordDiscoveredModelMeta(resolvedBase, String(item.id).trim(), {
+          ...(typeof ctxLen === "number" && ctxLen > 0 ? { contextWindow: ctxLen } : {}),
+          ...(typeof item.max_output_tokens === "number" && item.max_output_tokens > 0
+            ? { maxOutputTokens: item.max_output_tokens }
+            : {}),
+          ...(supportsVision !== undefined ? { supportsVision } : {}),
+        });
+      }
       const models = filterAllowedModelIds(
         items
           .filter(
@@ -214,7 +238,12 @@ export async function fetchApiModels(
       const res = await fetchImpl(url.toString(), { method: "GET", headers, signal: controller.signal });
       if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
       const page = (await res.json()) as {
-        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+        models?: Array<{
+          name?: string;
+          supportedGenerationMethods?: string[];
+          inputTokenLimit?: number;
+          outputTokenLimit?: number;
+        }>;
         nextPageToken?: string;
       };
       for (const item of page.models ?? []) {
@@ -223,7 +252,17 @@ export async function fetchApiModels(
         const id = String(item.name ?? "")
           .replace(/^models\//, "")
           .trim();
-        if (id && !isBlockedModelId(id)) models.add(id);
+        if (id && !isBlockedModelId(id)) {
+          models.add(id);
+          recordDiscoveredModelMeta(effectiveBase, id, {
+            ...(typeof item.inputTokenLimit === "number" && item.inputTokenLimit > 0
+              ? { contextWindow: item.inputTokenLimit }
+              : {}),
+            ...(typeof item.outputTokenLimit === "number" && item.outputTokenLimit > 0
+              ? { maxOutputTokens: item.outputTokenLimit }
+              : {}),
+          });
+        }
       }
       if (!page.nextPageToken) break;
       const next = page.nextPageToken;

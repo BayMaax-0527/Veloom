@@ -127,6 +127,27 @@ function applySessionRuntimeStateSchema(db: DatabaseSync): void {
   }
 }
 
+const USAGE_STAGE_TELEMETRY_SCHEMA_FP =
+  "usage_stage_telemetry_v8:usage_events(turn_id,actor_kind,cost_estimated,ttft_ms,tool_duration_ms,approval_wait_ms,mcp_connect_ms)";
+
+function applyUsageStageTelemetrySchema(db: DatabaseSync): void {
+  const cols = new Set(
+    (db.prepare("PRAGMA table_info(usage_events)").all() as Array<{ name?: string }>).map((c) =>
+      String(c.name ?? "")
+    )
+  );
+  const addCol = (name: string, ddl: string) => {
+    if (!cols.has(name)) db.exec(`ALTER TABLE usage_events ADD COLUMN ${name} ${ddl}`);
+  };
+  addCol("turn_id", "TEXT");
+  addCol("actor_kind", "TEXT");
+  addCol("cost_estimated", "INTEGER NOT NULL DEFAULT 0");
+  addCol("ttft_ms", "INTEGER");
+  addCol("tool_duration_ms", "INTEGER");
+  addCol("approval_wait_ms", "INTEGER");
+  addCol("mcp_connect_ms", "INTEGER");
+}
+
 export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
   {
     version: 1,
@@ -171,6 +192,12 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     name: "session_runtime_state",
     checksumSource: SESSION_RUNTIME_STATE_SCHEMA_FP,
     up: applySessionRuntimeStateSchema,
+  },
+  {
+    version: 8,
+    name: "usage_stage_telemetry_and_estimated_cost",
+    checksumSource: USAGE_STAGE_TELEMETRY_SCHEMA_FP,
+    up: applyUsageStageTelemetrySchema,
   },
 ];
 

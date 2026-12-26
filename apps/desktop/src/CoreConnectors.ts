@@ -643,20 +643,34 @@ export async function connectorChanges(
       );
     }
     const result: ConnectorChangeSet<Original> = await read(until, signal, guard, context);
+    connectorRetryFailures.delete(binding);
     if (context && probe.listening) result.listening = true;
     return result;
   } catch (e) {
     if (signal.aborted || context?.listenerSignal.aborted) throw publicIssue(e);
     if (context && plan === probe.plan) invalidateProbe(probe, issueText(e));
+    const retry = computeConnectorRetryMs(binding);
     return {
       status: "limited",
       changes: [],
-      reason: issueText(e),
+      reason: retry.quarantined ? `连接器连续异常，已降频隔离（${issueText(e)}）` : issueText(e),
       ...(context
-        ? { review: "failed" as const, nextProbeAt: new Date(Date.parse(until) + 60000).toISOString() }
+        ? {
+            review: "failed" as const,
+            nextProbeAt: new Date(Date.parse(until) + retry.delayMs).toISOString(),
+          }
         : {}),
     };
   }
+}
+
+const connectorRetryFailures = new WeakMap<Binding, number>();
+
+function computeConnectorRetryMs(binding: Binding): { delayMs: number; quarantined: boolean } {
+  const count = (connectorRetryFailures.get(binding) ?? 0) + 1;
+  connectorRetryFailures.set(binding, count);
+  const delayMs = Math.min(600_000, 30_000 * 2 ** Math.min(count - 1, 5));
+  return { delayMs, quarantined: count >= 6 };
 }
 
 export async function historicalConnector(

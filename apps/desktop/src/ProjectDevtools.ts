@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, win32 as win32Path } from "node:path";
@@ -144,17 +145,24 @@ export async function searchProjectContent(
     return { query: "", files: [], totalMatches: 0, truncated: false, engine: "node" };
   }
 
+  const searchRoot = opts.subdir?.trim() ? resolve(safeRoot, opts.subdir.trim()) : safeRoot;
+  const effectiveRoot = searchRoot.startsWith(safeRoot) && existsSync(searchRoot) ? searchRoot : safeRoot;
   const maxMatches = Math.max(1, Math.min(500, Math.floor(opts.maxMatches ?? 250)));
   const rgBin = findExecutable("rg", resolveRipgrepCandidates());
   let baseResult: ProjectContentSearchResult;
   if (rgBin) {
     try {
-      baseResult = await searchWithRipgrep(rgBin, safeRoot, query, opts, maxMatches);
+      baseResult = await searchWithRipgrep(rgBin, safeRoot, query, opts, maxMatches, effectiveRoot);
     } catch {
-      baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches);
+      baseResult = await searchWithNodeFallback(effectiveRoot, query, opts, maxMatches);
     }
   } else {
-    baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches);
+    baseResult = await searchWithNodeFallback(effectiveRoot, query, opts, maxMatches);
+  }
+  if (opts.filesOnly) {
+    for (const group of baseResult.files) {
+      group.matches = group.matches.slice(0, 1);
+    }
   }
 
   if (!baseResult.truncated) {
@@ -184,7 +192,8 @@ function searchWithRipgrep(
   safeRoot: string,
   query: string,
   opts: ProjectContentSearchOptions,
-  maxMatches: number
+  maxMatches: number,
+  searchTarget = safeRoot
 ): Promise<ProjectContentSearchResult> {
   return new Promise((resolveResult, rejectResult) => {
     const args: string[] = [
@@ -202,6 +211,11 @@ function searchWithRipgrep(
     ];
     if (!opts.caseSensitive) args.push("--ignore-case");
     if (!opts.regex) args.push("--fixed-strings");
+    const ctxLines =
+      typeof opts.contextLines === "number" && Number.isFinite(opts.contextLines)
+        ? Math.max(0, Math.min(5, Math.floor(opts.contextLines)))
+        : 0;
+    if (ctxLines > 0 && !opts.filesOnly) args.push("-C", String(ctxLines));
     if (opts.glob?.trim()) {
       for (const part of opts.glob
         .split(",")
@@ -210,7 +224,7 @@ function searchWithRipgrep(
         args.push("--glob", part);
       }
     }
-    args.push("--", query, safeRoot);
+    args.push("--", query, searchTarget);
 
     const child = spawn(rgBin, args, {
       cwd: safeRoot,

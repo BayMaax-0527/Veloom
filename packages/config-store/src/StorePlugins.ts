@@ -541,7 +541,34 @@ export async function importSkillFromDirOp(
     }
   }
   const targetDir = join(skillsRoot, folderName);
-  await cp(sourceDir, targetDir, { recursive: true, force: true });
+  const stagingDir = await mkdtemp(join(skillsRoot, ".skill-import-"));
+  let backupDir: string | null = null;
+  try {
+    await cp(sourceDir, stagingDir, { recursive: true, force: true });
+    const targetExists = await stat(targetDir)
+      .then(() => true)
+      .catch(() => false);
+    if (targetExists) {
+      backupDir = await mkdtemp(join(skillsRoot, ".skill-backup-"));
+      await moveProjectEntryExclusive(targetDir, join(backupDir, "prev"));
+    }
+    await moveProjectEntryExclusive(stagingDir, targetDir);
+    if (backupDir) {
+      await moveToSystemTrash(backupDir).catch(() => {});
+      backupDir = null;
+    }
+  } catch (err) {
+    if (backupDir) {
+      try {
+        moveProjectEntryExclusive(join(backupDir, "prev"), targetDir);
+      } catch {
+        // best-effort rollback
+      }
+      await moveToSystemTrash(backupDir).catch(() => {});
+    }
+    await moveToSystemTrash(stagingDir).catch(() => {});
+    throw err;
+  }
   return listSkillsOp(ctx, projectPath);
 }
 

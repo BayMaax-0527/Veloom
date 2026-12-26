@@ -23,7 +23,13 @@ export async function loadSkillContext(
     allowLoom?: boolean;
     native?: boolean;
   }
-): Promise<{ skills: SkillInfo[]; cli: PluginManifest[]; prompt: string | null }> {
+): Promise<{
+  skills: SkillInfo[];
+  cli: PluginManifest[];
+  prompt: string | null;
+  catalogPrompt: string | null;
+  selectedSkillPrompt: string | null;
+}> {
   const [available, plugins] = await Promise.all([
     store.listSkills(projectRoot, options.providerId),
     store.listPlugins(),
@@ -57,10 +63,13 @@ export async function loadSkillContext(
           plugin.cli?.command
       )
     : [];
-  if (!skills.length && !cli.length) return { skills, cli, prompt: null };
+  if (!skills.length && !cli.length) {
+    return { skills, cli, prompt: null, catalogPrompt: null, selectedSkillPrompt: null };
+  }
   const lines = ["<veloom_active_skills>"];
   for (const plugin of cli)
     lines.push(`CLI · ${plugin.name} (${plugin.cli!.command}) · ${plugin.description}`);
+  let selectedSkillPrompt: string | null = null;
   if (skills.length) {
     lines.push(
       options.native
@@ -72,9 +81,16 @@ export async function loadSkillContext(
     const selectedName = /^\s*\/([^\s/]+)/u.exec(text)?.[1];
     const selected =
       selectedName && skills.find((skill) => skill.name.toLowerCase() === selectedName.toLowerCase());
-    if (selected)
-      lines.push(`当前选用技能「${selected.name}」`, await readSkillInstructions(skills, selected.name));
+    if (selected) {
+      selectedSkillPrompt = [
+        `<veloom_selected_skill name="${selected.name}">`,
+        await readSkillInstructions(skills, selected.name),
+        "</veloom_selected_skill>",
+      ].join("\n");
+    }
   }
   lines.push("</veloom_active_skills>");
-  return { skills, cli, prompt: lines.join("\n") };
+  const catalogPrompt = lines.join("\n");
+  const prompt = selectedSkillPrompt ? `${catalogPrompt}\n\n${selectedSkillPrompt}` : catalogPrompt;
+  return { skills, cli, prompt, catalogPrompt, selectedSkillPrompt };
 }

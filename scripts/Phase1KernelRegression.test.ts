@@ -478,8 +478,8 @@ test("SQLite v7 migration, SessionRecoveryManager crash-loop guard, permission p
   ).map((r) => r.name);
 
   const report = runDesktopMigrations(raw);
-  assert.deepEqual(report.appliedVersions, [7]);
-  assert.equal(getDatabaseUserVersion(raw), 7);
+  assert.deepEqual(report.appliedVersions, [7, 8]);
+  assert.equal(getDatabaseUserVersion(raw), 8);
   const tablesAfter = (
     raw
       .prepare(

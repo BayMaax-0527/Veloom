@@ -3,13 +3,21 @@ import { dirname, relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
-import {
-  resolveAuthorizedReadTarget,
-  documentIdentity,
-  type DocumentScope,
-} from "@veloom/shared/DocumentReader.js";
+import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { loomTools, type LoomToolCall } from "@veloom/shared/LoomTools";
-import { safeSliceUtf16, snapUtf16StartOffset } from "@veloom/shared/OfficeXmlHelpers.js";
+import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
+import {
+  BuiltinToolCatalog,
+  detectAutoActivatedSuites,
+  LOAD_BUILTIN_TOOLS_NAME,
+  type BuiltinToolSuiteId,
+} from "./BuiltinToolCatalog.js";
+import {
+  executeGlobProjectFilesTool,
+  executeReadProjectFileTool,
+  GLOB_PROJECT_FILES_TOOL,
+} from "./WorkspaceFileSearch.js";
+import { executeGitInspectTool, VELOOM_GIT_INSPECT_TOOL } from "./WorkspaceGitTools.js";
 import {
   createTextFile,
   isMissingFile,
@@ -145,6 +153,8 @@ interface WorkspaceToolsInput {
   capabilities?: BaseCapabilityBindings;
   mcpLoadedTools?: Map<string, Map<string, Set<string>>>;
   mcpOnDemandThreshold?: number;
+  deferBuiltinToolSuites?: boolean;
+  builtinToolHints?: { text?: string; filePaths?: readonly string[]; hasActiveBrowserTab?: boolean };
   skills?: SkillInfo[];
   task?: ScheduledTaskRecord;
   signal?: AbortSignal;
@@ -166,6 +176,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     sessionKey: input.sessionKey,
     fetchImpl: input.mcpFetch,
     scheduled: Boolean(task),
+    dataDir: input.dataDir,
   });
   const connectorSignal =
     input.mcpSignal && signal ? AbortSignal.any([input.mcpSignal, signal]) : (input.mcpSignal ?? signal);
@@ -237,6 +248,9 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   }
   if (!task && input.collab) {
     tools.push(...getCollabToolDefinitions(input.collab));
+  }
+  if (!task) {
+    tools.push(GLOB_PROJECT_FILES_TOOL, VELOOM_GIT_INSPECT_TOOL);
   }
 
   const mcpSessionId = input.sessionKey ?? "default";
@@ -335,6 +349,14 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         return true;
       });
   const allowedTools = new Map(exposedTools.map((tool) => [tool.name, tool]));
+  const builtinCatalog =
+    !task && input.deferBuiltinToolSuites
+      ? new BuiltinToolCatalog(exposedTools, detectAutoActivatedSuites(input.builtinToolHints ?? {}))
+      : null;
+  const resolveDeferredTool = (toolName: string): boolean => {
+    if (builtinCatalog?.activateForTool(toolName)) return true;
+    return false;
+  };
   const resolveProjectTarget = (path: string, allowMissing = false) =>
     resolveProjectPath(projectRoot, path, allowMissing);
   const denied = () => ({ outputText: "操作未获用户授权", isError: true });
@@ -347,6 +369,13 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     toolSignal?: AbortSignal
   ): Promise<ApiToolExecResult> => {
     const activeSignal = toolSignal ?? signal;
+    if (name === LOAD_BUILTIN_TOOLS_NAME && builtinCatalog && (!input.current || input.current())) {
+      const requested = Array.isArray(payload.suites) ? payload.suites : [];
+      const activated = requested.flatMap((s) =>
+        builtinCatalog.activateSuite(String(s) as BuiltinToolSuiteId)
+      );
+      return { outputText: JSON.stringify({ ok: true, activatedCount: activated.length, tools: activated }) };
+    }
     const tool = allowedTools.get(name);
     if (!tool || (input.current && !input.current())) return denied();
     try {
@@ -619,6 +648,18 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       });
       if (extraRes) return extraRes;
 
+      if (name === "glob_project_files") {
+        return await executeGlobProjectFilesTool(projectRoot, args, {
+          protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
+          signal: activeSignal,
+        });
+      }
+      if (name === "veloom_git_inspect") {
+        return await executeGitInspectTool(projectRoot, args, {
+          protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
+          signal: activeSignal,
+        });
+      }
       if (name === "veloom_read_skill") {
         return { outputText: await readSkillInstructions(input.skills ?? [], String(args.name ?? "")) };
       }
@@ -631,45 +672,16 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           ),
         };
       }
-
       if (name === "read_project_file") {
-        let targetPath: string;
-        try {
-          targetPath = await resolveAuthorizedReadTarget({
-            rawPath: String(args.path ?? ""),
-            projectRoot,
-            authorizedLocalPaths: input.authorizedLocalPaths,
-            trustedExternalReadDirs: input.permissionPolicy?.trustedExternalReadDirs,
-            protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
-            dataDir: input.dataDir,
-          });
-        } catch (err) {
-          return {
-            outputText: err instanceof Error ? err.message : String(err),
-            isError: true,
-          };
-        }
-        const bound = input.documentScopes?.get(targetPath);
-        if (bound?.allowedNodeIds)
-          return { outputText: "仅授权所选导图分支，请使用 veloom_read_document", isError: true };
-        const rawContent = (await readEditableText(targetPath)).content;
-        if (bound) {
-          const current = await documentIdentity(targetPath, activeSignal);
-          if ((bound.sourceId && current.sourceId !== bound.sourceId) || current.revision !== bound.revision)
-            return { outputText: "附件已变化，请重新选择", isError: true };
-        }
-        const startOffset = snapUtf16StartOffset(rawContent, Number(args.offset) || 0);
-        const limit = Math.max(1, Math.floor(Number(args.maxChars) || rawContent.length));
-        const chunk = safeSliceUtf16(rawContent, startOffset, startOffset + limit);
-        const nextOffset = startOffset + chunk.length < rawContent.length ? startOffset + chunk.length : null;
-        const outputText =
-          nextOffset !== null
-            ? `${chunk}\n…（已返回字符 ${startOffset}..${nextOffset} / 共 ${rawContent.length}；如需继续读取，请传入 offset: ${nextOffset}）`
-            : chunk;
-        return {
-          outputText,
-          locations: [{ path: targetPath }],
-        };
+        return await executeReadProjectFileTool(args, {
+          projectRoot,
+          authorizedLocalPaths: input.authorizedLocalPaths,
+          trustedExternalReadDirs: input.permissionPolicy?.trustedExternalReadDirs,
+          protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
+          dataDir: input.dataDir,
+          documentScopes: input.documentScopes,
+          signal: activeSignal,
+        });
       }
 
       if (name === "read_external_reference" && task) {
@@ -684,20 +696,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
 
       if (name === "write_project_file") {
-        if (typeof args.path !== "string" || !args.path.trim() || typeof args.content !== "string") {
+        const rawP = typeof args.path === "string" ? args.path.trim() : "";
+        if (!rawP || typeof args.content !== "string") {
           return { outputText: "请提供文件路径和完整文本", isError: true };
         }
-        const protectedCheck = isProtectedSensitiveFile(
-          args.path,
-          input.permissionPolicy?.protectedFilePatterns
-        );
-        if (protectedCheck.protected) {
-          return {
-            outputText: `拒绝写入受保护敏感文件（命中规则「${protectedCheck.matchedRule}」；可在设置 → 权限与安全中调整）`,
-            isError: true,
-          };
+        const prot = isProtectedSensitiveFile(rawP, input.permissionPolicy?.protectedFilePatterns);
+        if (prot.protected) {
+          return { outputText: `拒绝写入受保护敏感文件（命中规则「${prot.matchedRule}」）`, isError: true };
         }
-        const path = await resolveProjectTarget(args.path, true);
+        const path = await resolveProjectTarget(rawP, true);
         const resolvedCheck = isProtectedSensitiveFile(path, input.permissionPolicy?.protectedFilePatterns);
         if (resolvedCheck.protected) {
           return {
@@ -843,10 +850,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     }
   };
 
-  const getExposedTools = () =>
-    input.workflow?.manager.getPlanMode(input.workflow.sessionId)
+  const getExposedTools = () => {
+    const base = input.workflow?.manager.getPlanMode(input.workflow.sessionId)
       ? exposedTools.filter((item) => item.name !== SESSION_SEND_MESSAGE_TOOL_NAME)
-      : [...exposedTools];
+      : exposedTools;
+    if (!builtinCatalog) return [...base];
+    const visible = base.filter((item) => !builtinCatalog.isDeferred(item.name));
+    const loaderDef = builtinCatalog.buildLoaderToolDefinition();
+    return loaderDef ? [...visible, loaderDef] : visible;
+  };
 
   const activateFallbackSearch = async (
     fallbackService: WebSearchServiceDescriptor
@@ -921,6 +933,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       return getExposedTools();
     },
     getTools: getExposedTools,
+    resolveDeferredTool,
+    builtinToolsPromptHint: builtinCatalog?.buildPromptHint() ?? "",
     mcpCatalogPrompt,
     executeTool,
     activateFallbackSearch,
