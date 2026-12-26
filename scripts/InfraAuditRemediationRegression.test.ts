@@ -27,10 +27,17 @@ import {
   type FailoverCandidate,
 } from "../apps/desktop/src/ModelFailoverRouter.js";
 import {
+  buildBwrapMountArgs,
+  buildBwrapMountSpecs,
   buildWindowsJobWrapperScript,
   prepareSandboxedCommand,
   scrubSandboxEnv,
 } from "../apps/desktop/src/OsSandboxRunner.js";
+import {
+  PORTABLE_CORE_PACKAGES,
+  resolvePortableRuntimePaths,
+} from "../apps/desktop/src/PortableRuntimeManifest.js";
+import { PortableRuntimeService } from "../apps/desktop/src/PortableRuntimeService.js";
 import { externalizeLargeImagePayloads, hydrateImagePayloads } from "../apps/desktop/src/StorageHygiene.js";
 import { SubagentService } from "../apps/desktop/src/SubagentService.js";
 import {
@@ -457,4 +464,130 @@ test("Batch 4: vendor family inference, continuation session, non-vision image s
     tracker.recordManualApproval("s1", { kind: "edit", permKey: "w", title: "Write", isReadOnly: false }),
     null
   );
+});
+
+test("OsSandboxRunner bwrap mount ordering & PortableRuntimeService dataDir isolation", async () => {
+  // 1. Linux bwrap: parent-before-child ordering ensures --tmpfs <dataDir> never wipes out
+  //    carved-out --ro-bind <dataDir>/runtime/portable-py, while $HOME/.ssh always stays masked.
+  const specs = buildBwrapMountSpecs({
+    extraReadDirs: ["/tmp/veloom-test/data/runtime/portable-py", "/home/alice", "/home/alice/.ssh/keys"],
+    baseWriteRoots: [
+      "/",
+      "/tmp",
+      "/tmp/veloom-test/proj",
+      "/tmp/veloom-test/data/ambient-tmp",
+      "/home/alice/.ssh/sub",
+    ],
+    explicitWriteDirs: ["/tmp/veloom-test/data/runtime/portable-py/scripts-tmp"],
+    dataDenyDirs: ["/tmp/veloom-test/data"],
+    sensitiveDirs: ["/home/alice/.ssh"],
+  });
+
+  const idxOf = (p: string) => specs.findIndex((s) => s.path === p);
+  assert.equal(idxOf("/"), -1);
+  assert.equal(idxOf("/tmp"), -1);
+  assert.equal(idxOf("/home/alice/.ssh/keys"), -1, "sensitive dirs cannot be pierced by extraReadDirs");
+  assert.equal(idxOf("/home/alice/.ssh/sub"), -1, "sensitive dirs cannot be pierced by baseWriteRoots");
+  assert.equal(
+    idxOf("/tmp/veloom-test/data/ambient-tmp"),
+    -1,
+    "ambient baseWriteRoots cannot pierce dataDenyDirs"
+  );
+
+  assert.equal(specs[idxOf("/home/alice")]?.kind, "ro-bind");
+  assert.equal(specs[idxOf("/home/alice/.ssh")]?.kind, "tmpfs");
+  assert.ok(
+    idxOf("/home/alice") < idxOf("/home/alice/.ssh"),
+    "broad parent mount must precede narrower sensitive --tmpfs denial"
+  );
+
+  assert.equal(specs[idxOf("/tmp/veloom-test/data")]?.kind, "tmpfs");
+  assert.equal(specs[idxOf("/tmp/veloom-test/data/runtime/portable-py")]?.kind, "ro-bind");
+  assert.equal(specs[idxOf("/tmp/veloom-test/data/runtime/portable-py/scripts-tmp")]?.kind, "bind");
+  assert.ok(
+    idxOf("/tmp/veloom-test/data") < idxOf("/tmp/veloom-test/data/runtime/portable-py"),
+    "--tmpfs <dataDir> must precede --ro-bind <dataDir>/runtime/portable-py"
+  );
+  assert.ok(
+    idxOf("/tmp/veloom-test/data/runtime/portable-py") <
+      idxOf("/tmp/veloom-test/data/runtime/portable-py/scripts-tmp"),
+    "--ro-bind <portable-py> must precede narrower --bind <scripts-tmp>"
+  );
+
+  const flatArgs = buildBwrapMountArgs({
+    extraReadDirs: ["/tmp/veloom-test/data/runtime/portable-py"],
+    baseWriteRoots: ["/tmp/veloom-test/proj"],
+    explicitWriteDirs: [],
+    dataDenyDirs: ["/tmp/veloom-test/data"],
+    sensitiveDirs: [],
+  });
+  const tmpfsIdx = flatArgs.indexOf("--tmpfs");
+  const roBindIdx = flatArgs.indexOf("--ro-bind");
+  assert.ok(tmpfsIdx >= 0 && roBindIdx > tmpfsIdx, `unexpected bwrap args: ${flatArgs.join(" ")}`);
+
+  // 2. End-to-end PortableRuntimeService sandbox: Python executes from portable-py while dataDir secrets stay blocked
+  if (process.platform === "darwin" || process.platform === "linux") {
+    const workDir = mkdtempSync(join(tmpdir(), "veloom-py-sandbox-"));
+    try {
+      const dataDir = join(workDir, "data");
+      const projDir = join(workDir, "proj");
+      const paths = resolvePortableRuntimePaths(dataDir);
+      mkdirSync(paths.venvBinDir, { recursive: true });
+      mkdirSync(paths.uvBinDir, { recursive: true });
+      mkdirSync(projDir, { recursive: true });
+      const secretPath = join(dataDir, "secret.txt");
+      writeFileSync(secretPath, "TOP_SECRET_DATA_DIR_TOKEN", "utf8");
+      writeFileSync(paths.uvBinaryPath, "#!/bin/sh\necho uv\n", { mode: 0o755 });
+      writeFileSync(
+        paths.venvPythonPath,
+        [
+          "#!/bin/sh",
+          `exec "${process.execPath}" -e 'const fs=require("fs");const f=process.argv[1];const secret=process.argv[2];let readRes="BLOCKED";try{readRes="LEAK:"+fs.readFileSync(secret,"utf8");}catch(e){readRes="BLOCKED:"+e.code;}console.log("SANDBOX_OK:"+fs.readFileSync(f,"utf8").trim()+":"+readRes);' -- "$2" "$3"`,
+        ].join("\n"),
+        { mode: 0o755 }
+      );
+      writeFileSync(
+        paths.manifestPath,
+        JSON.stringify({
+          version: 1,
+          status: "ready",
+          uvVersion: "0.7.12",
+          pythonVersion: "3.12",
+          sourceLabel: "test",
+          packages: [...PORTABLE_CORE_PACKAGES],
+          installedAt: new Date().toISOString(),
+        }),
+        "utf8"
+      );
+
+      const service = new PortableRuntimeService({
+        dataDir,
+        fetchImpl: fetch,
+        emitInstallProgress: () => {},
+      });
+      const res = await service.runPython({
+        projectRoot: projDir,
+        code: "HELLO_PY",
+        args: [secretPath],
+      });
+      assert.equal(res.ok, true, res.error || res.stderr);
+      assert.ok(res.stdout?.includes("SANDBOX_OK:HELLO_PY:"), `unexpected stdout: ${res.stdout}`);
+      const probe = prepareSandboxedCommand({
+        command: "/bin/true",
+        args: [],
+        cwd: projDir,
+        projectRoot: projDir,
+        dataDir,
+        env: { PATH: "/usr/bin" },
+      });
+      if (probe.mode === "seatbelt" || probe.mode === "bwrap") {
+        assert.ok(
+          res.stdout?.includes("BLOCKED:") && !res.stdout?.includes("TOP_SECRET_DATA_DIR_TOKEN"),
+          `expected OS sandbox (${probe.mode}) to block dataDir secret read, got: ${res.stdout}`
+        );
+      }
+    } finally {
+      await moveToSystemTrash(workDir).catch(() => {});
+    }
+  }
 });

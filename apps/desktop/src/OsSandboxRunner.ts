@@ -81,26 +81,181 @@ function isContainedOrEqual(parent: string, child: string): boolean {
   return child === parent || child.startsWith(normP);
 }
 
+function isContainedOrEqualPosix(parent: string, child: string): boolean {
+  const normP = parent === "/" ? "/" : parent.replace(/\/+$/, "");
+  const normC = child === "/" ? "/" : child.replace(/\/+$/, "");
+  if (normP === "/") return normC.startsWith("/");
+  return normC === normP || normC.startsWith(`${normP}/`);
+}
+
+function posixDepth(p: string): number {
+  const trimmed = p.replace(/\/+$/, "");
+  if (!trimmed || trimmed === "/") return 0;
+  return trimmed.split("/").filter(Boolean).length;
+}
+
+function collectIntermediateAncestors(parent: string, child: string): string[] {
+  const out: string[] = [];
+  let cur = resolve(child);
+  const stop = resolve(parent);
+  if (!isContainedOrEqual(stop, cur) || cur === stop) return out;
+  while (cur !== stop) {
+    const next = resolve(cur, "..");
+    if (next === cur) break;
+    cur = next;
+    out.push(cur);
+    if (cur === stop) break;
+  }
+  return out.reverse();
+}
+
+export type BwrapMountKind = "ro-bind" | "bind" | "tmpfs";
+
+export interface BwrapMountSpec {
+  path: string;
+  kind: BwrapMountKind;
+}
+
+/**
+ * Computes Bubblewrap mount arguments in strict parent-before-child order so
+ * broader mounts (e.g. `--tmpfs <dataDir>` or `--bind $HOME`) never clobber
+ * narrower carved-out mounts (`--ro-bind <dataDir>/runtime/portable-py`) or
+ * narrower denials (`--tmpfs $HOME/.ssh`).
+ *
+ * Security invariants:
+ * - `"/"` and `"/tmp"` are never re-mounted (base `--ro-bind / /` and `--tmpfs /tmp` win).
+ * - Sensitive user dirs (`~/.ssh`, `~/.aws`, ...) can NEVER be pierced by read/write carve-outs.
+ * - Ambient `baseWriteRoots` (e.g. `tmpdir()` / `TMPDIR`) cannot pierce `dataDenyDirs`;
+ *   only explicit `extraReadDirs` and `explicitWriteDirs` may carve out subpaths inside `dataDenyDirs`.
+ */
+export function buildBwrapMountSpecs(params: {
+  extraReadDirs: readonly string[];
+  baseWriteRoots: readonly string[];
+  explicitWriteDirs: readonly string[];
+  dataDenyDirs: readonly string[];
+  sensitiveDirs: readonly string[];
+}): BwrapMountSpec[] {
+  const norm = (p: string): string => {
+    const trimmed = p.replace(/\/+$/, "");
+    return trimmed || "/";
+  };
+  const sensitive = params.sensitiveDirs.map(norm).filter((p) => p !== "/" && p !== "/tmp");
+  const dataDeny = params.dataDenyDirs.map(norm).filter((p) => p !== "/" && p !== "/tmp");
+  const insideSensitive = (p: string) => sensitive.some((s) => isContainedOrEqualPosix(s, p));
+  const insideDataDeny = (p: string) => dataDeny.some((d) => isContainedOrEqualPosix(d, p));
+
+  const mounts = new Map<string, BwrapMountKind>();
+  const rank: Record<BwrapMountKind, number> = { "ro-bind": 1, bind: 2, tmpfs: 3 };
+  const put = (rawPath: string, kind: BwrapMountKind) => {
+    const p = norm(rawPath);
+    if (p === "/" || p === "/tmp") return;
+    const prev = mounts.get(p);
+    if (!prev || rank[kind] > rank[prev]) {
+      mounts.set(p, kind);
+    }
+  };
+
+  for (const dir of params.extraReadDirs) {
+    const p = norm(dir);
+    if (insideSensitive(p)) continue;
+    put(p, "ro-bind");
+  }
+  for (const dir of params.baseWriteRoots) {
+    const p = norm(dir);
+    if (insideSensitive(p) || insideDataDeny(p)) continue;
+    put(p, "bind");
+  }
+  for (const dir of params.explicitWriteDirs) {
+    const p = norm(dir);
+    if (insideSensitive(p)) continue;
+    put(p, "bind");
+  }
+  for (const dir of dataDeny) {
+    put(dir, "tmpfs");
+  }
+  for (const dir of sensitive) {
+    put(dir, "tmpfs");
+  }
+
+  return Array.from(mounts.entries())
+    .map(([path, kind]) => ({ path, kind }))
+    .sort(
+      (a, b) =>
+        posixDepth(a.path) - posixDepth(b.path) ||
+        a.path.length - b.path.length ||
+        a.path.localeCompare(b.path)
+    );
+}
+
+export function buildBwrapMountArgs(params: {
+  extraReadDirs: readonly string[];
+  baseWriteRoots: readonly string[];
+  explicitWriteDirs: readonly string[];
+  dataDenyDirs: readonly string[];
+  sensitiveDirs: readonly string[];
+}): string[] {
+  const args: string[] = [];
+  for (const spec of buildBwrapMountSpecs(params)) {
+    if (spec.kind === "ro-bind") {
+      args.push("--ro-bind", spec.path, spec.path);
+    } else if (spec.kind === "bind") {
+      args.push("--bind", spec.path, spec.path);
+    } else {
+      args.push("--tmpfs", spec.path);
+    }
+  }
+  return args;
+}
+
 function buildSeatbeltProfile(params: {
-  writeRoots: string[];
-  denyReadDirs: string[];
+  baseWriteRoots: string[];
+  explicitWriteDirs: string[];
+  dataDenyDirs: string[];
+  sensitiveDirs: string[];
   extraReadDirs: string[];
   allowNetwork: boolean;
 }): string {
+  const insideSensitive = (p: string) => params.sensitiveDirs.some((s) => isContainedOrEqual(s, p));
+  const safeExtraReadDirs = params.extraReadDirs.filter((d) => !insideSensitive(d));
+  const safeExplicitWriteDirs = params.explicitWriteDirs.filter((d) => !insideSensitive(d));
+
   const lines: string[] = ["(version 1)", "(allow default)"];
-  for (const denyDir of params.denyReadDirs) {
+  for (const denyDir of params.dataDenyDirs) {
     lines.push(`(deny file-read* (subpath "${escapeSbplString(denyDir)}"))`);
   }
-  for (const readDir of params.extraReadDirs) {
+  // Allow stat/lstat metadata traversal on intermediate directories between dataDenyDirs and carved-out subpaths.
+  const metadataAncestors = new Set<string>();
+  for (const carveOut of [...safeExtraReadDirs, ...safeExplicitWriteDirs]) {
+    for (const denyDir of params.dataDenyDirs) {
+      for (const anc of collectIntermediateAncestors(denyDir, carveOut)) {
+        metadataAncestors.add(anc);
+      }
+    }
+  }
+  for (const anc of metadataAncestors) {
+    lines.push(`(allow file-read-metadata (literal "${escapeSbplString(anc)}"))`);
+  }
+  for (const readDir of safeExtraReadDirs) {
     lines.push(`(allow file-read* (subpath "${escapeSbplString(readDir)}"))`);
   }
+  // Sensitive dirs (~/.ssh, ~/.aws, Keychains, etc.) are always denied LAST so broad extraReadDirs cannot pierce them.
+  for (const sensitiveDir of params.sensitiveDirs) {
+    lines.push(`(deny file-read* (subpath "${escapeSbplString(sensitiveDir)}"))`);
+  }
+
   lines.push("(deny file-write*)");
-  for (const root of params.writeRoots) {
+  for (const root of params.baseWriteRoots) {
     lines.push(`(allow file-write* (subpath "${escapeSbplString(root)}"))`);
   }
-  // Re-deny writes on sensitive dirs AFTER writeRoots so projectRoot === $HOME cannot write ~/.ssh, etc.
-  for (const denyDir of params.denyReadDirs) {
+  for (const denyDir of params.dataDenyDirs) {
     lines.push(`(deny file-write* (subpath "${escapeSbplString(denyDir)}"))`);
+  }
+  for (const dir of safeExplicitWriteDirs) {
+    lines.push(`(allow file-write* (subpath "${escapeSbplString(dir)}"))`);
+  }
+  // Re-deny writes on sensitive dirs LAST so projectRoot === $HOME cannot write ~/.ssh, etc.
+  for (const sensitiveDir of params.sensitiveDirs) {
+    lines.push(`(deny file-write* (subpath "${escapeSbplString(sensitiveDir)}"))`);
   }
   lines.push(
     '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/dtracehelper") (subpath "/dev/fd"))'
@@ -300,7 +455,8 @@ export function prepareSandboxedCommand(params: {
       return resolve(params.projectRoot);
     }
   })();
-  const rawDeny = [...sensitiveUserDirs(home)];
+  const sensitiveDirs = canonicalizePaths(sensitiveUserDirs(home));
+  const dataDenyRaw: string[] = [];
   if (params.dataDir?.trim() && existsSync(params.dataDir)) {
     const dataReal = (() => {
       try {
@@ -310,24 +466,26 @@ export function prepareSandboxedCommand(params: {
       }
     })();
     if (!isContainedOrEqual(projectReal, dataReal) && !isContainedOrEqual(dataReal, projectReal)) {
-      rawDeny.push(params.dataDir);
+      dataDenyRaw.push(params.dataDir);
     }
   }
-  const denyDirs = canonicalizePaths(rawDeny);
+  const dataDenyDirs = canonicalizePaths(dataDenyRaw);
   const extraReadDirs = canonicalizePaths((params.extraReadDirs ?? []).filter((d) => existsSync(d)));
-  const writeRoots = canonicalizePaths([
+  const baseWriteRoots = canonicalizePaths([
     params.projectRoot,
     params.cwd,
     tmpdir(),
     ...(platform === "darwin" ? ["/private/tmp"] : []),
     ...(cleanEnv.TMPDIR ? [cleanEnv.TMPDIR] : []),
-    ...(params.extraWriteDirs ?? []),
   ]);
+  const explicitWriteDirs = canonicalizePaths((params.extraWriteDirs ?? []).filter((d) => existsSync(d)));
 
   if (platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
     const profile = buildSeatbeltProfile({
-      writeRoots,
-      denyReadDirs: denyDirs,
+      baseWriteRoots,
+      explicitWriteDirs,
+      dataDenyDirs,
+      sensitiveDirs,
       extraReadDirs,
       allowNetwork,
     });
@@ -358,22 +516,26 @@ export function prepareSandboxedCommand(params: {
       if (existsSync("/dev/shm")) {
         bwrapArgs.push("--bind", "/dev/shm", "/dev/shm");
       }
-      for (const readDir of realNonSymlinkDirs(extraReadDirs)) {
-        bwrapArgs.push("--ro-bind", readDir, readDir);
-      }
-      for (const root of realNonSymlinkDirs(writeRoots)) {
-        if (root !== "/tmp") {
-          bwrapArgs.push("--bind", root, root);
-        }
-      }
-      for (const denyDir of realNonSymlinkDirs(denyDirs)) {
-        bwrapArgs.push("--tmpfs", denyDir);
-      }
+      bwrapArgs.push(
+        ...buildBwrapMountArgs({
+          extraReadDirs: realNonSymlinkDirs(extraReadDirs),
+          baseWriteRoots: realNonSymlinkDirs(baseWriteRoots),
+          explicitWriteDirs: realNonSymlinkDirs(explicitWriteDirs),
+          dataDenyDirs: realNonSymlinkDirs(dataDenyDirs),
+          sensitiveDirs: realNonSymlinkDirs(sensitiveDirs),
+        })
+      );
       if (!allowNetwork) {
         bwrapArgs.push("--unshare-net");
       }
       if (params.cwd && existsSync(params.cwd)) {
-        bwrapArgs.push("--chdir", params.cwd);
+        let bwrapCwd = resolve(params.cwd);
+        try {
+          bwrapCwd = realpathSync(bwrapCwd);
+        } catch {
+          // keep resolved path
+        }
+        bwrapArgs.push("--chdir", bwrapCwd);
       }
       bwrapArgs.push("--", params.command, ...params.args);
       return {

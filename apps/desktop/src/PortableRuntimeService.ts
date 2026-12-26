@@ -213,15 +213,15 @@ export class PortableRuntimeService {
       };
     }
 
-    const scriptsTmpDir = join(paths.rootDir, "scripts-tmp");
     const sandboxed = prepareSandboxedCommand({
       command: paths.venvPythonPath,
       args: ["-Pu", scriptFile, ...extraArgs],
       cwd: input.projectRoot,
       projectRoot: input.projectRoot,
+      dataDir: this.host.dataDir,
       env,
       allowNetwork: false,
-      extraWriteDirs: [scriptsTmpDir],
+      extraReadDirs: [paths.rootDir],
     });
     const cleanupAll = () => {
       cleanupTemp();
