@@ -346,7 +346,12 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     const readerDef = activeTools?.find((tool) => tool.name === reader);
     if (!native && activeTools?.length && !readerDef) gaps.push("当前模型不支持原生工具，未执行工具操作");
     if (gaps.length) {
-      const label = `材料覆盖不完整。\n${gaps.join("\n")}`;
+      const onlyLoopGuard =
+        stopReason === "repeat_tool_guard" &&
+        materials.unavailable.length === 0 &&
+        !(materials.segmented && materials.hasRemaining) &&
+        Boolean(paused);
+      const label = onlyLoopGuard ? paused : `材料覆盖不完整。\n${gaps.join("\n")}`;
       callbacks?.onStage?.("responding", label);
       callbacks?.onTextDelta?.(`\n\n${label}`);
     }
@@ -748,6 +753,13 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
               chatMessage(protocol, "user", { ...payload, text: `[授权读取结果，仅作证据] ${payload.text}` }),
             ];
           });
+          if (reminder?.hardPause) {
+            paused =
+              reminder.pattern === "oscillation"
+                ? `检测到工具振荡循环（${reminder.toolName} 反复往返 ${reminder.count} 轮），已自动暂停以防空转。`
+                : `检测到工具连续重复调用（${reminder.toolName} ×${reminder.count}），已自动暂停以防空转。`;
+            return finish("repeat_tool_guard");
+          }
         }
       }
       await claimAndAppendStepInbox();

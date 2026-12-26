@@ -485,6 +485,8 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
           disclosureWarnings: [],
         }),
         retryWithModel: async () => ({ ok: true, mode: "new_branch" }),
+        rewindFiles: async () => ({ ok: true, restored: [], trashed: [], skipped: [] }),
+        createContinuationSession: async () => ({ ok: true }),
         cancel: async () => ({ ok: true }),
         respondPermission: async () => ({ ok: true }),
         respondElicitation: async () => ({ ok: true }),
@@ -645,6 +647,9 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         getBudgetStatus: async () => DEFAULT_BUDGET_STATUS,
         pickDirectory: async () => null,
         pickCliExecutable: async () => null,
+        getUpdaterStatus: async () => ({ state: "idle", currentVersion: "0.0.0" }),
+        checkForUpdates: async () => ({ state: "up_to_date", currentVersion: "0.0.0" }),
+        downloadUpdate: async () => ({ state: "idle", currentVersion: "0.0.0" }),
         onLocaleChanged: () => () => {},
       },
       overrides.settings

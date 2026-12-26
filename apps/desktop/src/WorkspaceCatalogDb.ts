@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { dirname, extname } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PDFDocument } from "pdf-lib";
 import { isSpreadsheetExt } from "@veloom/shared/AttachmentTypes.js";
 import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
 import { listSearchFiles } from "./DocumentSearch.js";
-import { readPptxSlides, readWordBlocks } from "./OfficePreview.js";
+import { readPdfPages, readPptxSlides, readWordBlocks } from "./OfficePreview.js";
 import { readSpreadsheetPreview } from "./Spreadsheet.js";
 
 export type StructuredFileMetadata =
@@ -98,9 +98,31 @@ export async function extractStructuredFileMetadata(
     if (lower === ".pdf") {
       const buf = await readFile(filePath);
       const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
+      const pageCount = doc.getPageCount();
+      const outline: string[] = [];
+      const textChunks: string[] = [];
+      const metaText = [doc.getTitle(), doc.getAuthor(), doc.getSubject()].filter(Boolean).join(" ");
+      if (metaText) textChunks.push(metaText);
+      try {
+        let chars = metaText.length;
+        for await (const page of readPdfPages(filePath, 8)) {
+          const snippet = page.text.trim();
+          if (snippet) {
+            textChunks.push(snippet);
+            chars += snippet.length;
+            if (outline.length < 24) {
+              const firstLine = snippet.split(/\r?\n/)[0]?.trim().slice(0, 80);
+              if (firstLine) outline.push(`P${page.number}: ${firstLine}`);
+            }
+          }
+          if (chars >= 12_000) break;
+        }
+      } catch {
+        // Fallback to metadata-only indexing when pdfjs extraction fails
+      }
       return {
-        metadata: { kind: "pdf", pageCount: doc.getPageCount(), outline: [] },
-        indexText: [doc.getTitle(), doc.getAuthor(), doc.getSubject()].filter(Boolean).join(" "),
+        metadata: { kind: "pdf", pageCount, outline },
+        indexText: textChunks.join("\n").slice(0, 16_000),
       };
     }
     if (lower === ".docx" || lower === ".doc") {
@@ -188,10 +210,15 @@ export class WorkspaceCatalogDb {
 
   async indexProjectFiles(
     projectRoot: string,
-    options?: { maxFiles?: number }
-  ): Promise<{ indexed: number; skippedUnchanged: number; placeholders: number }> {
+    options?: { maxFiles?: number; readOnlyMountDirs?: readonly string[] }
+  ): Promise<{ indexed: number; skippedUnchanged: number; placeholders: number; pruned: number }> {
     const maxFiles = Math.max(1, options?.maxFiles ?? MAX_CATALOG_INDEX_FILES);
-    const files = (await listSearchFiles(projectRoot)).slice(0, maxFiles);
+    const allScanned = await listSearchFiles(projectRoot, {
+      includePlaceholders: true,
+      readOnlyMountDirs: options?.readOnlyMountDirs,
+    });
+    const truncated = allScanned.length > maxFiles;
+    const files = allScanned.slice(0, maxFiles);
     const selectExisting = this.db.prepare(
       "SELECT size, mtime_ms, is_placeholder FROM catalog_files WHERE file_path = ?"
     );
@@ -205,6 +232,7 @@ export class WorkspaceCatalogDb {
          meta_json=excluded.meta_json, indexed_at=excluded.indexed_at`
     );
     const deleteFts = this.db.prepare("DELETE FROM catalog_chunks_fts WHERE file_path = ?");
+    const deleteFileRow = this.db.prepare("DELETE FROM catalog_files WHERE file_path = ?");
     const insertFts = this.db.prepare(
       "INSERT INTO catalog_chunks_fts (file_path, project_root, rel_path, locator, location_json, body) VALUES (?, ?, ?, ?, ?, ?)"
     );
@@ -212,10 +240,13 @@ export class WorkspaceCatalogDb {
     let indexed = 0;
     let skippedUnchanged = 0;
     let placeholders = 0;
+    let pruned = 0;
     const now = Date.now();
+    const seenPaths = new Set<string>();
 
     for (const file of files) {
       if (!existsSync(file.path)) continue;
+      seenPaths.add(file.path);
       const placeholder = await detectCloudPlaceholder(file.path, file.name);
       if (placeholder.isPlaceholder) {
         placeholders += 1;
@@ -267,7 +298,20 @@ export class WorkspaceCatalogDb {
       indexed += 1;
     }
 
-    return { indexed, skippedUnchanged, placeholders };
+    if (!truncated) {
+      const existingRows = this.db
+        .prepare("SELECT file_path FROM catalog_files WHERE project_root = ?")
+        .all(projectRoot) as Array<{ file_path: string }>;
+      for (const row of existingRows) {
+        if (!seenPaths.has(row.file_path)) {
+          deleteFileRow.run(row.file_path);
+          deleteFts.run(row.file_path);
+          pruned += 1;
+        }
+      }
+    }
+
+    return { indexed, skippedUnchanged, placeholders, pruned };
   }
 
   searchFts(projectRoot: string, query: string, limit = 30): CatalogFtsHit[] {
@@ -351,4 +395,51 @@ export class WorkspaceCatalogDb {
       this.db.close();
     }
   }
+}
+
+const sharedCatalogDbs = new Map<string, WorkspaceCatalogDb>();
+const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function getSharedWorkspaceCatalogDb(dataDir: string): WorkspaceCatalogDb {
+  const dbPath = join(dataDir, "cache", "workspace-catalog.sqlite");
+  let inst = sharedCatalogDbs.get(dbPath);
+  if (!inst || !inst.db.isOpen) {
+    inst = new WorkspaceCatalogDb(dbPath);
+    sharedCatalogDbs.set(dbPath, inst);
+  }
+  return inst;
+}
+
+export function scheduleBackgroundCatalogRefresh(
+  dataDir: string | null | undefined,
+  projectRoot: string,
+  readOnlyMountDirs?: readonly string[]
+): void {
+  if (!dataDir?.trim() || !projectRoot?.trim()) return;
+  const key = `${dataDir}::${projectRoot}`;
+  if (refreshTimers.has(key)) return;
+  const timer = setTimeout(() => {
+    refreshTimers.delete(key);
+    try {
+      const db = getSharedWorkspaceCatalogDb(dataDir);
+      void db.indexProjectFiles(projectRoot, { readOnlyMountDirs }).catch(() => {});
+    } catch {
+      // non-fatal background refresh
+    }
+  }, 1_500);
+  timer.unref?.();
+  refreshTimers.set(key, timer);
+}
+
+export function closeAllWorkspaceCatalogDbs(): void {
+  for (const timer of refreshTimers.values()) clearTimeout(timer);
+  refreshTimers.clear();
+  for (const db of sharedCatalogDbs.values()) {
+    try {
+      db.close();
+    } catch {
+      // ignore
+    }
+  }
+  sharedCatalogDbs.clear();
 }

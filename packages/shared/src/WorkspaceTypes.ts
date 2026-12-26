@@ -138,6 +138,7 @@ export interface OfficePreviewData {
   pptSlides?: PptSlidePreview[];
   aspectRatio?: number;
   warnings?: string[];
+  revision?: string;
 }
 
 export interface CanvasDraftRecord {
@@ -177,6 +178,7 @@ export interface SpreadsheetSheetPreview {
 export interface SpreadsheetPreviewData {
   sheets: SpreadsheetSheetPreview[];
   truncated: boolean;
+  revision?: string;
 }
 
 export interface LoomNoteFields {
@@ -361,6 +363,7 @@ export interface ProjectContentSearchMatch {
   text: string;
   matchStart: number;
   matchEnd: number;
+  isContext?: boolean;
 }
 
 export interface ProjectContentSearchFileGroup {

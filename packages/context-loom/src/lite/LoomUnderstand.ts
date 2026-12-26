@@ -95,9 +95,9 @@ export function makeContext(
     works.splice(0, works.length, ...works.filter((w) => refsOf(w).some((r) => ids.has(r.originalId))));
   }
   const rank = new Set(hits.map((h) => h.id));
-  const ownerRules = facts.filter(
-    (f) => f.basis_kind === "owner" && (f.fact_kind === "constraint" || f.fact_kind === "preference")
-  );
+  const ownerRules = facts
+    .filter((f) => f.basis_kind === "owner" && (f.fact_kind === "constraint" || f.fact_kind === "preference"))
+    .slice(0, 12);
   const picked = [
     ...ownerRules,
     ...facts

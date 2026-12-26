@@ -463,14 +463,59 @@ export function findModelSpec(modelId: string | null | undefined): ModelSpec | n
 
 const VISION_MODEL_HINT_RE = /(?:^|[-_/.])(?:vl\d*|vision|omni|multimodal|pixtral|4v|4\.5v)(?:$|[-_/.])/i;
 
+interface RuntimeDiscoveredModelMeta {
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  supportsVision?: boolean;
+}
+
+const MAX_RUNTIME_DISCOVERED_MODELS = 512;
+const runtimeDiscoveredModels = new Map<string, RuntimeDiscoveredModelMeta>();
+
+function normalizeRuntimeModelKey(modelId: string): string {
+  return modelId.trim().toLowerCase();
+}
+
+export function registerDiscoveredModelMeta(
+  modelId: string | null | undefined,
+  meta: RuntimeDiscoveredModelMeta
+): void {
+  if (!modelId || !modelId.trim()) return;
+  if (!meta.contextWindow && !meta.maxOutputTokens && meta.supportsVision === undefined) return;
+  const key = normalizeRuntimeModelKey(modelId);
+  const existing = runtimeDiscoveredModels.get(key) ?? {};
+  const merged: RuntimeDiscoveredModelMeta = {
+    ...existing,
+    ...(typeof meta.contextWindow === "number" && meta.contextWindow > 0
+      ? { contextWindow: meta.contextWindow }
+      : {}),
+    ...(typeof meta.maxOutputTokens === "number" && meta.maxOutputTokens > 0
+      ? { maxOutputTokens: meta.maxOutputTokens }
+      : {}),
+    ...(meta.supportsVision !== undefined ? { supportsVision: meta.supportsVision } : {}),
+  };
+  if (runtimeDiscoveredModels.size >= MAX_RUNTIME_DISCOVERED_MODELS && !runtimeDiscoveredModels.has(key)) {
+    const oldest = runtimeDiscoveredModels.keys().next();
+    if (!oldest.done) runtimeDiscoveredModels.delete(oldest.value);
+  }
+  runtimeDiscoveredModels.delete(key);
+  runtimeDiscoveredModels.set(key, merged);
+}
+
 export function modelSupportsVision(modelId: string | null | undefined): boolean | null {
   if (!modelId || !modelId.trim()) return null;
+  const discovered = runtimeDiscoveredModels.get(normalizeRuntimeModelKey(modelId));
+  if (discovered?.supportsVision !== undefined) return discovered.supportsVision;
   if (VISION_MODEL_HINT_RE.test(modelId.trim())) return true;
   const spec = findModelSpec(modelId);
   return spec ? spec.supportsVision : null;
 }
 
 export function resolveModelContextWindow(modelId: string | null | undefined, fallback = 128_000): number {
+  if (modelId && modelId.trim()) {
+    const discovered = runtimeDiscoveredModels.get(normalizeRuntimeModelKey(modelId));
+    if (discovered?.contextWindow && discovered.contextWindow > 0) return discovered.contextWindow;
+  }
   return findModelSpec(modelId)?.contextWindow ?? fallback;
 }
 

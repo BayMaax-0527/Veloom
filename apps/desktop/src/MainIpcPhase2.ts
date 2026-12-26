@@ -1,11 +1,17 @@
 import type {
   ModelRetryExecuteRequest,
   ModelRetryPreviewRequest,
+  ModelRetryTarget,
   ProviderId,
   WebSearchConfigPatch,
   WebSearchProviderId,
 } from "@veloom/shared/Types.js";
-import { executeModelSwitchRetry, previewModelSwitchRetry } from "./ChatBranchRetry.js";
+import { createContinuationSession } from "./ChatHandoff.js";
+import {
+  executeModelSwitchRetry,
+  previewModelSwitchRetry,
+  rewindSessionWorkspaceFiles,
+} from "./ChatBranchRetry.js";
 import { electronFetch, invalidateTaskApprovals, type MainRuntime } from "./MainRuntime.js";
 import { hasProxyEnvConfigured, resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
@@ -110,6 +116,16 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
 
   handleMain("veloom:chat:retryWithModel", async (event, req: ModelRetryExecuteRequest) =>
     executeModelSwitchRetry(rt, event, req)
+  );
+
+  handleMain("veloom:chat:rewindFiles", async (_event, req: { sessionId: string; messageId: string }) =>
+    rewindSessionWorkspaceFiles(rt, req)
+  );
+
+  handleMain(
+    "veloom:chat:createContinuationSession",
+    (_event, req: { sessionId: string; title?: string; target?: ModelRetryTarget }) =>
+      createContinuationSession(rt, req)
   );
 
   handleMain("veloom:sessions:listBranches", (_event, sessionId: string) =>

@@ -42,9 +42,15 @@ interface PooledLazyBridge {
   connectAbort: AbortController | null;
   connectWaiters: number;
   evicted: boolean;
+  stale: boolean;
   idleTimer: ReturnType<typeof setTimeout> | null;
   activeCalls: number;
   exposedByOriginal: Map<string, string>;
+}
+
+function stripMcpDescriptionPrefix(description: string | undefined): string | undefined {
+  if (typeof description !== "string") return undefined;
+  return description.replace(/^\[MCP:\s*[^\]]*\]\s*/i, "");
 }
 
 async function waitForPromiseWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -238,13 +244,13 @@ export class SessionMcpBridgeAdapter {
     const warnings: string[] = [];
 
     for (const srv of distinguishMcpInstances(enabled)) {
-      if (srv.sessionScopedLazy && this.sessionKey && !this.scheduled && srv.lazyToolDefs?.length) {
-        lazyEntries.push({ server: srv, toolDefs: srv.lazyToolDefs });
-        continue;
-      }
       const avail = this.catalogCache.checkAvailability(srv);
       if (!avail.allowed) {
         if (avail.reason) warnings.push(avail.reason);
+        continue;
+      }
+      if (srv.sessionScopedLazy && this.sessionKey && !this.scheduled && srv.lazyToolDefs?.length) {
+        lazyEntries.push({ server: srv, toolDefs: srv.lazyToolDefs });
         continue;
       }
       if (this.sessionKey && !this.scheduled) {
@@ -272,8 +278,10 @@ export class SessionMcpBridgeAdapter {
       const list = toolsByServer.get(desc.serverId) ?? [];
       list.push({
         name: desc.originalToolName,
-        description: tool.description,
+        description: stripMcpDescriptionPrefix(tool.description),
         inputSchema: tool.inputSchema,
+        ...(typeof desc.readOnlyHint === "boolean" ? { readOnlyHint: desc.readOnlyHint } : {}),
+        ...(typeof desc.destructiveHint === "boolean" ? { destructiveHint: desc.destructiveHint } : {}),
       });
       toolsByServer.set(desc.serverId, list);
     }
@@ -283,7 +291,9 @@ export class SessionMcpBridgeAdapter {
         this.catalogCache.recordSuccess(srv.id);
         this.catalogCache.setCachedTools(srv, listed);
       } else {
-        const matchWarn = eagerResult.warnings.find((w) => w.includes(srv.name || srv.id));
+        const matchWarn = eagerResult.warnings.find(
+          (w) => w.includes(srv.id) || (Boolean(srv.name?.trim()) && w.includes(srv.name.trim()))
+        );
         if (matchWarn) this.catalogCache.recordFailure(srv, matchWarn);
       }
     }
@@ -355,6 +365,7 @@ export class SessionMcpBridgeAdapter {
         connectAbort: null,
         connectWaiters: 0,
         evicted: false,
+        stale: false,
         idleTimer: null,
         activeCalls: 0,
         exposedByOriginal: new Map(),
@@ -380,9 +391,13 @@ export class SessionMcpBridgeAdapter {
           this.catalogCache.invalidate(serverId);
           const pooledKey = poolKey(this.sessionKey || "default", serverId);
           const pooled = sessionLazyPools.get(pooledKey);
-          if (pooled && pooled.activeCalls === 0) {
-            sessionLazyPools.delete(pooledKey);
-            evictEntry(pooled, true);
+          if (pooled) {
+            if (pooled.activeCalls === 0) {
+              sessionLazyPools.delete(pooledKey);
+              evictEntry(pooled, true);
+            } else {
+              pooled.stale = true;
+            }
           }
         });
         try {
@@ -414,8 +429,12 @@ export class SessionMcpBridgeAdapter {
               targetEntry.exposedByOriginal.set(desc.originalToolName, t.name);
               freshDefs.push({
                 name: desc.originalToolName,
-                description: t.description,
+                description: stripMcpDescriptionPrefix(t.description),
                 inputSchema: t.inputSchema,
+                ...(typeof desc.readOnlyHint === "boolean" ? { readOnlyHint: desc.readOnlyHint } : {}),
+                ...(typeof desc.destructiveHint === "boolean"
+                  ? { destructiveHint: desc.destructiveHint }
+                  : {}),
               });
             }
           }
@@ -537,7 +556,12 @@ export class SessionMcpBridgeAdapter {
     } finally {
       entry.activeCalls = Math.max(0, entry.activeCalls - 1);
       if (sessionLazyPools.get(key) === entry) {
-        scheduleIdle(key, entry);
+        if (entry.stale && entry.activeCalls === 0) {
+          sessionLazyPools.delete(key);
+          evictEntry(entry, true);
+        } else {
+          scheduleIdle(key, entry);
+        }
       }
     }
   }

@@ -57,14 +57,38 @@ export async function executeGitInspectTool(
 
     if (action === "diff") {
       const relPath = typeof args.path === "string" ? args.path.trim() : "";
+      const staged = Boolean(args.staged);
       if (!relPath) {
-        return { isError: true, outputText: "action='diff' requires a relative file path." };
+        const diffArgs = staged ? ["diff", "--cached", "--no-color"] : ["diff", "--no-color"];
+        const { stdout } = await execFileAsync("git", diffArgs, {
+          cwd: projectRoot,
+          timeout: 8_000,
+          maxBuffer: 2 * 1024 * 1024,
+          windowsHide: true,
+          signal: options?.signal,
+          env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+        });
+        // Omit diff sections belonging to protected sensitive files.
+        const filtered = stdout
+          .split(/(?=^diff --git )/m)
+          .filter((section) => {
+            const header = /^diff --git a\/(.+?) b\/(.+?)\r?\n/.exec(section);
+            if (!header) return true;
+            return (
+              !isProtectedSensitiveFile(header[1]!, options?.protectedFilePatterns).protected &&
+              !isProtectedSensitiveFile(header[2]!, options?.protectedFilePatterns).protected
+            );
+          })
+          .join("");
+        const windowed = windowCommandOutput(filtered.trim() || "(no diff)", { maxChars: 24_000 });
+        return { outputText: windowed.text };
       }
       const prot = isProtectedSensitiveFile(relPath, options?.protectedFilePatterns);
       if (prot.protected) {
         return { isError: true, outputText: `Protected sensitive file blocked (${prot.matchedRule}).` };
       }
-      const diff = await getGitDiff(projectRoot, relPath, Boolean(args.staged));
+      options?.signal?.throwIfAborted();
+      const diff = await getGitDiff(projectRoot, relPath, staged);
       if (diff.isBinary) {
         return { outputText: `Binary file: ${relPath} (diff omitted)` };
       }

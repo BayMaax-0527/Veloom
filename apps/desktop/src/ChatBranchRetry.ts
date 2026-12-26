@@ -20,7 +20,7 @@ import type {
 import type { IpcMainInvokeEvent } from "electron";
 import { ownsLoomFrame } from "./CoreLoomIpc.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { type MainRuntime, sendEvent } from "./MainRuntime.js";
+import { type MainRuntime, markAppWritten, sendEvent } from "./MainRuntime.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { rewindSessionFilesToMessage } from "./TurnCheckpointService.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
@@ -506,18 +506,26 @@ export async function executeModelSwitchRetry(
       };
     }
 
+    let rewindResult:
+      | { restored: string[]; trashed: string[]; skipped: Array<{ filePath: string; reason: string }> }
+      | undefined;
     if (req.rewindWorkspaceFiles && rt.dataDir && typeof rt.db?.getRawDatabase === "function") {
       const sess = rt.db.getSession(req.sessionId);
       const proj = sess
         ? rt.db.listProjects({ includeHidden: true }).find((p) => p.id === sess.projectId)
         : null;
-      await rewindSessionFilesToMessage({
+      rewindResult = await rewindSessionFilesToMessage({
         db: rt.db.getRawDatabase(),
         dataDir: rt.dataDir,
         sessionId: req.sessionId,
         anchorMessageId: anchor.userMsg.id,
         projectRoot: proj?.path ?? null,
-      }).catch(() => {});
+      }).catch(() => undefined);
+      if (rewindResult) {
+        for (const fp of [...rewindResult.restored, ...rewindResult.trashed]) {
+          markAppWritten(rt, fp);
+        }
+      }
     }
 
     let backupSession: SessionRecord | null = null;
@@ -547,6 +555,7 @@ export async function executeModelSwitchRetry(
       originalSessionId: req.sessionId,
       originalUserMessageId: anchor.userMsg.id,
       backupSessionCreated: Boolean(backupSession),
+      ...(rewindResult ? { rewindResult } : {}),
     };
   })().finally(() => {
     inFlightModelRetries.delete(dedupeKey);
@@ -557,4 +566,44 @@ export async function executeModelSwitchRetry(
 
   inFlightModelRetries.set(dedupeKey, runPromise);
   return runPromise;
+}
+
+export async function rewindSessionWorkspaceFiles(
+  rt: MainRuntime,
+  params: { sessionId: string; messageId: string }
+): Promise<{
+  ok: boolean;
+  error?: string;
+  restored: string[];
+  trashed: string[];
+  skipped: Array<{ filePath: string; reason: string }>;
+}> {
+  if (rt.activeTurns.has(params.sessionId)) {
+    return {
+      ok: false,
+      error: "当前对话正在生成，暂不可回退工作区文件。",
+      restored: [],
+      trashed: [],
+      skipped: [],
+    };
+  }
+  const sess = rt.db.getSession(params.sessionId);
+  if (!sess) {
+    return { ok: false, error: "会话不存在", restored: [], trashed: [], skipped: [] };
+  }
+  if (!rt.dataDir || typeof rt.db?.getRawDatabase !== "function") {
+    return { ok: false, error: "当前环境不支持文件快照回退。", restored: [], trashed: [], skipped: [] };
+  }
+  const proj = rt.db.listProjects({ includeHidden: true }).find((p) => p.id === sess.projectId);
+  const res = await rewindSessionFilesToMessage({
+    db: rt.db.getRawDatabase(),
+    dataDir: rt.dataDir,
+    sessionId: params.sessionId,
+    anchorMessageId: params.messageId,
+    projectRoot: proj?.path ?? null,
+  });
+  for (const fp of [...res.restored, ...res.trashed]) {
+    markAppWritten(rt, fp);
+  }
+  return { ok: true, ...res };
 }

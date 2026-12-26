@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { t } from "@veloom/shared/I18nRuntime.js";
-import type { MessageRecord, PromptAttachment, StreamEvent, TurnInboxItem } from "@veloom/shared/Types.js";
+import type {
+  MessageRecord,
+  PromptAttachment,
+  StreamEvent,
+  TimelineBlock,
+  TurnInboxItem,
+} from "@veloom/shared/Types.js";
 import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
 import { buildApiChatHistory } from "./ChatImageHistory.js";
 import { scopedHistory } from "./ConversationHistory.js";
@@ -582,5 +588,104 @@ export async function recoverContextOverflowHistory(params: {
     messages: reducedHistory,
     chatSessionKey: nextStream ?? rt.db.historyScope?.(sessionId)?.stream ?? randomUUID(),
     compacted: didCompact,
+  };
+}
+
+export function buildInterruptedErrorBlocks(
+  rawBlocks: readonly TimelineBlock[],
+  errorMessage: string
+): TimelineBlock[] {
+  return [
+    ...rawBlocks,
+    {
+      id: `notice-stream-err-${Date.now().toString(36)}`,
+      type: "notice",
+      severity: "error",
+      title: "生成中断（已保留已输出内容）",
+      description: errorMessage,
+    },
+  ];
+}
+
+export function createDirectTurnCallbacks(params: {
+  rt: MainRuntime;
+  sessionId: string;
+  baseCallbacks: import("@veloom/acp-gateway").ApiTurnCallbacks;
+  telemetry: import("./DirectUsageCounter.js").TurnTelemetryTracker;
+  meter: import("./DirectUsageCounter.js").DirectUsageCounter;
+  streamUnmasker?: { push(chunk: string): string } | null;
+  thoughtUnmasker?: { push(chunk: string): string } | null;
+  onExternalTainted?: (source: string) => void;
+  onNativeGroundingCount: (count: number) => void;
+  onUsageCommitted: (usageSearchCount: number) => void;
+}): import("@veloom/acp-gateway").ApiTurnCallbacks {
+  const { rt, sessionId, baseCallbacks, telemetry, meter } = params;
+  let lastRecoveryCheckpointAt = 0;
+  const activeToolMap = new Map<string, string>();
+  const touchRecovery = (phase: "llm" | "tool", force = false) => {
+    const now = Date.now();
+    if (!force && now - lastRecoveryCheckpointAt < 4_000) return;
+    lastRecoveryCheckpointAt = now;
+    rt.sessionRecovery?.checkpointTurn(sessionId, {
+      phase,
+      at: now,
+      ...(phase === "tool" && activeToolMap.size > 0
+        ? {
+            activeToolCallIds: Array.from(activeToolMap.keys()),
+            activeToolNames: Array.from(activeToolMap.values()),
+          }
+        : {}),
+    });
+  };
+  return {
+    ...baseCallbacks,
+    onTextDelta: (chunk) => {
+      telemetry.markFirstToken();
+      touchRecovery("llm");
+      const out = params.streamUnmasker ? params.streamUnmasker.push(chunk) : chunk;
+      if (out) baseCallbacks.onTextDelta?.(out);
+    },
+    onThoughtDelta: (chunk) => {
+      telemetry.markFirstToken();
+      touchRecovery("llm");
+      const out = params.thoughtUnmasker ? params.thoughtUnmasker.push(chunk) : chunk;
+      if (out) baseCallbacks.onThoughtDelta?.(out);
+    },
+    onToolCall: (info) => {
+      telemetry.markFirstToken();
+      if (info.toolCallId) activeToolMap.set(info.toolCallId, info.name || info.title || info.toolCallId);
+      touchRecovery("tool", true);
+      baseCallbacks.onToolCall?.(info);
+    },
+    onToolCallUpdate: (update) => {
+      if (update.toolCallId && (update.status === "completed" || update.status === "failed")) {
+        activeToolMap.delete(update.toolCallId);
+      }
+      baseCallbacks.onToolCallUpdate?.(update);
+    },
+    onUsageProgress: baseCallbacks.onUsage,
+    onWebGrounding: (grounding) => {
+      params.onExternalTainted?.("web_grounding");
+      if (grounding.channelKind === "native") {
+        params.onNativeGroundingCount(Math.max(0, grounding.searchCount));
+      }
+      baseCallbacks.onWebGrounding?.(grounding);
+    },
+    onUsage: (usage) => {
+      baseCallbacks.onUsage?.(usage);
+      meter.add(usage);
+      params.onUsageCommitted(usage.searchCount ?? 0);
+    },
+    onMaterialProgress: (info) => {
+      if (info && info.requested.length > 0) {
+        sendEvent(rt, {
+          type: "turn_stage",
+          sessionId,
+          stage: "connecting",
+          label: `正在同步材料 (${info.delivered.length}/${info.requested.length})`,
+        });
+      }
+      baseCallbacks.onMaterialProgress?.(info);
+    },
   };
 }

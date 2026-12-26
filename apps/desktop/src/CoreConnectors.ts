@@ -643,7 +643,7 @@ export async function connectorChanges(
       );
     }
     const result: ConnectorChangeSet<Original> = await read(until, signal, guard, context);
-    connectorRetryFailures.delete(binding);
+    connectorRetryFailures.delete(connectorRetryKey(binding));
     if (context && probe.listening) result.listening = true;
     return result;
   } catch (e) {
@@ -653,22 +653,36 @@ export async function connectorChanges(
     return {
       status: "limited",
       changes: [],
-      reason: retry.quarantined ? `连接器连续异常，已降频隔离（${issueText(e)}）` : issueText(e),
+      reason: retry.quarantined
+        ? `连接器连续异常，已停止自动重试并隔离，需手动重试或修改配置（${issueText(e)}）`
+        : issueText(e),
       ...(context
         ? {
             review: "failed" as const,
-            nextProbeAt: new Date(Date.parse(until) + retry.delayMs).toISOString(),
+            ...(!retry.quarantined
+              ? { nextProbeAt: new Date(Date.parse(until) + retry.delayMs).toISOString() }
+              : {}),
           }
         : {}),
     };
   }
 }
 
-const connectorRetryFailures = new WeakMap<Binding, number>();
+const connectorRetryFailures = new Map<string, number>();
+
+function connectorRetryKey(binding: Binding): string {
+  return `${binding.source}::${binding.fingerprint}`;
+}
 
 function computeConnectorRetryMs(binding: Binding): { delayMs: number; quarantined: boolean } {
-  const count = (connectorRetryFailures.get(binding) ?? 0) + 1;
-  connectorRetryFailures.set(binding, count);
+  const k = connectorRetryKey(binding);
+  const count = (connectorRetryFailures.get(k) ?? 0) + 1;
+  connectorRetryFailures.delete(k);
+  connectorRetryFailures.set(k, count);
+  if (connectorRetryFailures.size > 256) {
+    const oldest = connectorRetryFailures.keys().next().value;
+    if (oldest !== undefined) connectorRetryFailures.delete(oldest);
+  }
   const delayMs = Math.min(600_000, 30_000 * 2 ** Math.min(count - 1, 5));
   return { delayMs, quarantined: count >= 6 };
 }

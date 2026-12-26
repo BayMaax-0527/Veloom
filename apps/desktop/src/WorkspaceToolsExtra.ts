@@ -1,6 +1,4 @@
-import { emptyAppendResult, officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
 import { decodeHtmlEntities, safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
-import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
@@ -26,7 +24,6 @@ import { readEditableText, resolveProjectPath, saveEditableText } from "@veloom/
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import type { WebSearchProviderId, WebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
-import { editDocxInPlace, editXlsxInPlace, type DocxEditOp, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
 import { applyMultiHunkTextEdits, applyTolerantTextEdit } from "./WorkspaceFileEdit.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
@@ -712,6 +709,7 @@ export async function fetchPublicWebPage(params: {
 export interface ExtraWorkspaceToolContext {
   projectRoot: string;
   authorizedLocalPaths?: ReadonlySet<string>;
+  readOnlyMountDirs?: readonly string[];
   documentScopes?: ReadonlyMap<string, DocumentScope>;
   dataDir?: string | null;
   permissionPolicy?: PermissionPolicy;
@@ -736,7 +734,10 @@ export async function executeExtraWorkspaceTool(
       projectRoot: ctx.projectRoot,
       authorizedLocalPaths: ctx.authorizedLocalPaths,
       documentScopes: ctx.documentScopes,
-      trustedExternalReadDirs: ctx.permissionPolicy?.trustedExternalReadDirs,
+      trustedExternalReadDirs: [
+        ...(ctx.permissionPolicy?.trustedExternalReadDirs ?? []),
+        ...(ctx.readOnlyMountDirs ?? []),
+      ],
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
       dataDir: ctx.dataDir,
       signal: ctx.signal,
@@ -767,6 +768,15 @@ export async function executeExtraWorkspaceTool(
       };
     }
     const current = await readEditableText(targetPath);
+    if (
+      typeof args.expectedRevision === "string" &&
+      args.expectedRevision.trim() &&
+      current.revision !== args.expectedRevision.trim()
+    )
+      return {
+        outputText: "File changed on disk since last read (expectedRevision mismatch).",
+        isError: true,
+      };
     const applied = batchEdits
       ? applyMultiHunkTextEdits(current.content, batchEdits)
       : applyTolerantTextEdit(current.content, oldText, newText, replaceAll);
@@ -881,61 +891,6 @@ export async function executeExtraWorkspaceTool(
     });
     return {
       outputText: JSON.stringify(result, null, 2),
-    };
-  }
-
-  if (name === "veloom_edit_xlsx" || name === "veloom_edit_docx") {
-    const rawPath = typeof args.path === "string" ? args.path.trim() : "";
-    const ops = Array.isArray(args.ops) ? args.ops : [];
-    if (!rawPath || ops.length === 0) {
-      return { outputText: "请提供有效的文件路径 path 与非空的 ops 操作列表", isError: true };
-    }
-    const rawProt = isProtectedSensitiveFile(rawPath, ctx.permissionPolicy?.protectedFilePatterns);
-    if (rawProt.protected) {
-      return { outputText: `拒绝修改受保护敏感文件（命中规则「${rawProt.matchedRule}」）`, isError: true };
-    }
-    const targetPath = await resolveProjectPath(ctx.projectRoot, rawPath);
-    const resolvedProt = isProtectedSensitiveFile(targetPath, ctx.permissionPolicy?.protectedFilePatterns);
-    if (resolvedProt.protected) {
-      return {
-        outputText: `拒绝修改受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`,
-        isError: true,
-      };
-    }
-    const label = relative(ctx.projectRoot, targetPath);
-    const grant = ctx.documentScopes?.get(targetPath);
-    const recheck = await guardDocumentEdit(ctx.projectRoot, rawPath, targetPath, grant, ctx.signal);
-    const empty = name === "veloom_edit_xlsx" && emptyAppendResult(ops);
-    if (empty) return { isError: true, outputText: JSON.stringify({ ...empty, relativePath: label }) };
-    const formatLabel = name === "veloom_edit_xlsx" ? "Excel (.xlsx)" : "Word (.docx)";
-    if (
-      !(await ctx.permit({
-        kind: "edit",
-        title: `原地修改 ${formatLabel}：${label}`,
-        summary: [label, await officeEditPreview(targetPath, ops)].filter(Boolean).join("\n"),
-        file: { path: targetPath, create: false },
-        permKey: `office_edit::${label}`,
-        onceOnly: true,
-      }))
-    ) {
-      return ctx.denied();
-    }
-    ctx.signal?.throwIfAborted();
-    await ctx.onBeforeWrite?.(targetPath);
-    const res =
-      name === "veloom_edit_xlsx"
-        ? await editXlsxInPlace(targetPath, ops as XlsxEditOp[], recheck)
-        : await editDocxInPlace(targetPath, ops as DocxEditOp[], recheck);
-    if (!res.written)
-      return {
-        isError: true,
-        outputText: JSON.stringify({ ...res, ok: false, relativePath: label, changed: false }),
-      };
-    if (grant && ctx.documentScopes?.get(targetPath) === grant) Object.assign(grant, res.written);
-    ctx.onWrite(targetPath);
-    return {
-      outputText: JSON.stringify({ ...res, relativePath: label }, null, 2),
-      locations: [{ path: targetPath }],
     };
   }
 

@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   resolveLocalCliEndpoint,
   resolveLocalCliTokenPath,
@@ -11,11 +12,13 @@ import {
 
 function defaultDataDir(): string {
   if (process.env.VELOOM_DATA_DIR?.trim()) return process.env.VELOOM_DATA_DIR.trim();
-  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "Veloom");
-  if (process.platform === "win32") {
-    return join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Veloom");
+  if (process.platform === "darwin") {
+    return join(homedir(), "Library", "Application Support", "Veloom", "veloom-data");
   }
-  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "Veloom");
+  if (process.platform === "win32") {
+    return join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Veloom", "veloom-data");
+  }
+  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "Veloom", "veloom-data");
 }
 
 async function sendCliRequest(
@@ -69,7 +72,7 @@ async function main(): Promise<void> {
   process.exitCode = 2;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   void main().catch((err) => {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 1;

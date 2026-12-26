@@ -113,6 +113,7 @@ export interface LiveSessionEntry {
   handoffInjected: boolean;
   requestedForegroundMode?: string | null;
   customInstructionsInjected: boolean;
+  workspaceInstructionsHash?: string;
   approvedPermissionKeys: Set<string>;
   nativeCommands: Set<string>;
   connectorTurn?: AbortController;
@@ -213,6 +214,7 @@ export interface MainRuntime {
   openInteractive?: () => Promise<void>;
   openBrief?: () => void;
   onComputerUseTurnEnded?: (sessionId: string) => void;
+  flushAgentRuntimeState?: () => Promise<void>;
   isQuitting: boolean;
   shutdown: Promise<void> | null;
   shutdownComplete: boolean;

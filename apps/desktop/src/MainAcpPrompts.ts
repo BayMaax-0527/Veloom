@@ -203,6 +203,22 @@ export async function handleAcpPermissionRequest(
     "waiting_permission",
     t("rt.stage.waitingPermission", { title: verdict.title })
   );
+  const syncBadge = () => {
+    const count = (rt.pendingPermissions?.size ?? 0) + (rt.pendingElicitations?.size ?? 0);
+    void import("./MainRuntimeSystem.js")
+      .then((sys) => {
+        sys.updatePendingAttentionBadge?.(count);
+      })
+      .catch(() => {});
+  };
+  const dismissNotif = (tag: string) => {
+    void import("./MainRuntimeSystem.js")
+      .then((sys) => {
+        sys.dismissDesktopNotification?.(tag);
+      })
+      .catch(() => {});
+  };
+  const notifTag = `perm:${requestId}`;
   const choice = new Promise<string | null>((resolveChoice) => {
     if (cancelSignal?.aborted) {
       sendEvent(rt, { type: "permission_resolved", sessionId: eventSessionId, requestId });
@@ -211,6 +227,8 @@ export async function handleAcpPermissionRequest(
     }
     const onAbort = () => {
       if (rt.pendingPermissions.delete(requestId)) {
+        dismissNotif(notifTag);
+        syncBadge();
         rt.sessionWorkflows?.clearApprovalPending(eventSessionId, requestId);
         sendEvent(rt, { type: "permission_resolved", sessionId: eventSessionId, requestId });
         resolveChoice(null);
@@ -221,10 +239,13 @@ export async function handleAcpPermissionRequest(
       sessionId: eventSessionId,
       resolve: (value) => {
         cancelSignal?.removeEventListener("abort", onAbort);
+        dismissNotif(notifTag);
+        syncBadge();
         rt.sessionWorkflows?.clearApprovalPending(eventSessionId, requestId);
         resolveChoice(value);
       },
     });
+    syncBadge();
     rt.sessionWorkflows?.setApprovalPending(eventSessionId, requestId, verdict.title);
   });
   sendEvent(rt, { type: "permission_request", sessionId: eventSessionId, request: payload });
@@ -234,11 +255,18 @@ export async function handleAcpPermissionRequest(
     (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
   ) {
     const targetSess = rt.db.getSession(sessionId);
-    showDesktopNotification(t("rt.perm.notifTitle"), verdict.title, () =>
-      sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
+    showDesktopNotification(
+      t("rt.perm.notifTitle"),
+      verdict.title,
+      () => sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId }),
+      undefined,
+      undefined,
+      { tag: notifTag }
     );
   }
   const chosenOptionId = await choice;
+  dismissNotif(notifTag);
+  syncBadge();
   if (!chosenOptionId) {
     if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
       emitStage(rt, eventSessionId, entry, "waiting_response", t("rt.stage.cancelledWaiting"));

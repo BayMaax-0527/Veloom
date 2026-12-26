@@ -1,12 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, Search, X } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 import { MAX_RENDERED_JSON_NODES } from "./CodeFileEditorGuards.js";
-
-interface JsonRenderBudget {
-  count: number;
-  truncated: boolean;
-}
 
 interface JsonNodeProps {
   name?: string;
@@ -16,7 +11,7 @@ interface JsonNodeProps {
   filter: string;
   defaultOpenDepth: number;
   copiedPath: string | null;
-  budget: JsonRenderBudget;
+  allowedPaths: ReadonlySet<string> | null;
   onCopyPath: (path: string) => void;
 }
 
@@ -29,6 +24,47 @@ function matchesJsonFilter(name: string | undefined, value: unknown, q: string):
   return Object.entries(value as Record<string, unknown>).some(([k, v]) => matchesJsonFilter(k, v, q));
 }
 
+function buildChildPath(parentPath: string, key: string, isArr: boolean): string {
+  if (isArr) return `${parentPath}[${key}]`;
+  return /^[a-zA-Z_$][\w$]*$/.test(key) ? `${parentPath}.${key}` : `${parentPath}[${JSON.stringify(key)}]`;
+}
+
+/**
+ * Pure, deterministic pre-pass computing the allowed visible node paths up to
+ * `maxNodes` so React never mutates counters during render and toggling nodes
+ * never causes rendered elements to disappear.
+ */
+export function computeBoundedJsonPaths(
+  root: unknown,
+  filter: string,
+  maxNodes = MAX_RENDERED_JSON_NODES
+): { allowedPaths: Set<string>; truncated: boolean } {
+  const allowedPaths = new Set<string>();
+  let truncated = false;
+  const walk = (name: string | undefined, value: unknown, path: string): void => {
+    if (allowedPaths.size >= maxNodes) {
+      truncated = true;
+      return;
+    }
+    if (filter && !matchesJsonFilter(name, value, filter)) return;
+    allowedPaths.add(path);
+    if (value === null || typeof value !== "object") return;
+    const isArr = Array.isArray(value);
+    const entries = isArr
+      ? (value as unknown[]).map((v, i) => [String(i), v] as const)
+      : Object.entries(value as Record<string, unknown>);
+    for (const [k, v] of entries) {
+      if (allowedPaths.size >= maxNodes) {
+        truncated = true;
+        return;
+      }
+      walk(k, v, buildChildPath(path, k, isArr));
+    }
+  };
+  walk(undefined, root, "$");
+  return { allowedPaths, truncated };
+}
+
 export function JsonTreeNode({
   name,
   value,
@@ -37,7 +73,7 @@ export function JsonTreeNode({
   filter,
   defaultOpenDepth,
   copiedPath,
-  budget,
+  allowedPaths,
   onCopyPath,
 }: JsonNodeProps) {
   const { t } = useT();
@@ -50,12 +86,8 @@ export function JsonTreeNode({
     else setOpen(depth < defaultOpenDepth);
   }, [filter, depth, defaultOpenDepth]);
 
-  if (budget.count >= MAX_RENDERED_JSON_NODES) {
-    budget.truncated = true;
-    return null;
-  }
+  if (allowedPaths && !allowedPaths.has(path)) return null;
   if (filter && !matchesJsonFilter(name, value, filter)) return null;
-  budget.count += 1;
 
   if (!isObj) {
     const typeClass =
@@ -129,11 +161,7 @@ export function JsonTreeNode({
       </div>
       {open &&
         entries.map(([k, v]) => {
-          const childPath = isArr
-            ? `${path}[${k}]`
-            : /^[a-zA-Z_$][\w$]*$/.test(k)
-              ? `${path}.${k}`
-              : `${path}[${JSON.stringify(k)}]`;
+          const childPath = buildChildPath(path, k, isArr);
           return (
             <JsonTreeNode
               key={childPath}
@@ -144,7 +172,7 @@ export function JsonTreeNode({
               filter={filter}
               defaultOpenDepth={defaultOpenDepth}
               copiedPath={copiedPath}
-              budget={budget}
+              allowedPaths={allowedPaths}
               onCopyPath={onCopyPath}
             />
           );
@@ -177,6 +205,12 @@ export function CodeFileEditorJsonTree({
   onSwitchToSource,
 }: CodeFileEditorJsonTreeProps) {
   const { t } = useT();
+  const normalizedFilter = jsonFilter.trim().toLowerCase();
+  const bounded = useMemo(() => {
+    if (!parsedJson || !parsedJson.ok) return null;
+    return computeBoundedJsonPaths(parsedJson.data, normalizedFilter, MAX_RENDERED_JSON_NODES);
+  }, [parsedJson, normalizedFilter]);
+
   return (
     <div className="vl-json-tree-wrap">
       <div className="vl-json-tree-bar">
@@ -211,32 +245,27 @@ export function CodeFileEditorJsonTree({
             {t("sf.json.switchToSourceFix")}
           </button>
         </div>
-      ) : parsedJson ? (
-        (() => {
-          const budget: JsonRenderBudget = { count: 0, truncated: false };
-          return (
-            <div className="vl-json-tree-scroll">
-              <JsonTreeNode
-                value={parsedJson.data}
-                path="$"
-                depth={0}
-                filter={jsonFilter.trim().toLowerCase()}
-                defaultOpenDepth={jsonOpenDepth}
-                copiedPath={copiedJsonPath}
-                budget={budget}
-                onCopyPath={onCopyPath}
-              />
-              {budget.truncated && (
-                <div className="vl-json-error">
-                  <span>{t("sf.json.truncatedNotice", { max: MAX_RENDERED_JSON_NODES })}</span>
-                  <button type="button" className="btn-primary mm-tool-btn" onClick={onSwitchToSource}>
-                    {t("sf.json.switchToSourceFix")}
-                  </button>
-                </div>
-              )}
+      ) : parsedJson && bounded ? (
+        <div className="vl-json-tree-scroll">
+          <JsonTreeNode
+            value={parsedJson.data}
+            path="$"
+            depth={0}
+            filter={normalizedFilter}
+            defaultOpenDepth={jsonOpenDepth}
+            copiedPath={copiedJsonPath}
+            allowedPaths={bounded.allowedPaths}
+            onCopyPath={onCopyPath}
+          />
+          {bounded.truncated && (
+            <div className="vl-json-error">
+              <span>{t("sf.json.truncatedNotice", { max: MAX_RENDERED_JSON_NODES })}</span>
+              <button type="button" className="btn-primary mm-tool-btn" onClick={onSwitchToSource}>
+                {t("sf.json.switchToSourceFix")}
+              </button>
             </div>
-          );
-        })()
+          )}
+        </div>
       ) : null}
     </div>
   );

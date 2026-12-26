@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import {
   extractApiProfileId,
   isApiProviderId,
@@ -379,6 +380,15 @@ export class SidechatService {
               Object.keys(totals.costsByCurrency).length > 0)
           ) {
             try {
+              const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
+              const estUsd =
+                !hasUpstreamCost && totals.inputTokens + totals.outputTokens > 0
+                  ? estimateModelCostUsd(runner.modelId, {
+                      inputTokens: totals.inputTokens,
+                      outputTokens: totals.outputTokens,
+                      cachedTokens: totals.cachedTokens,
+                    })
+                  : null;
               this.opts.recordUsageEvent({
                 sessionId: thread.parentSessionId,
                 projectId: thread.projectId,
@@ -393,7 +403,9 @@ export class SidechatService {
                 totalTokens: totals.totalTokens,
                 contextUsed: totals.maxContextUsed,
                 contextSize: totals.maxContextSize,
-                costsByCurrency: totals.costsByCurrency,
+                costsByCurrency: estUsd && estUsd > 0 ? { USD: estUsd } : totals.costsByCurrency,
+                costEstimated: Boolean(estUsd && estUsd > 0),
+                actorKind: "sidechat",
                 searchCount: 0,
                 durationMs: Date.now() - startedAt,
               });

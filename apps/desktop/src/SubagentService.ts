@@ -204,6 +204,57 @@ export class SubagentService {
     return out.sort((a, b) => a.createdAt - b.createdAt);
   }
 
+  hydrateFromSnapshot(
+    summaries: ReadonlyArray<{
+      id: string;
+      parentSessionId: string;
+      label: string;
+      status: string;
+      summary: string;
+      updatedAt: number;
+    }>
+  ): void {
+    const validStatuses = new Set<SubagentStatus>(["completed", "failed", "interrupted", "idle"]);
+    for (const item of summaries) {
+      if (!item.id || !item.parentSessionId || this.agents.has(item.id)) continue;
+      const status: SubagentStatus = validStatuses.has(item.status as SubagentStatus)
+        ? (item.status as SubagentStatus)
+        : "interrupted";
+      const ts = item.updatedAt || Date.now();
+      const restored: InternalSubagent = {
+        id: item.id,
+        name: item.label || item.id,
+        parentSessionId: item.parentSessionId,
+        rootSessionId: item.parentSessionId,
+        providerKind: "spawn",
+        role: item.label || "subagent",
+        projectRoot: "",
+        projectName: "",
+        status,
+        depth: 1,
+        createdAt: ts,
+        updatedAt: ts,
+        lastMessagePreview: item.summary || undefined,
+        prefixMessages: [],
+        transcript: item.summary
+          ? [
+              {
+                id: `sm_hist_${item.id.slice(-8)}`,
+                role: status === "completed" ? "assistant" : "system",
+                text: item.summary,
+                createdAt: ts,
+              },
+            ]
+          : [],
+        inbox: new TurnInbox(),
+        activeAbort: null,
+        activeRunPromise: null,
+        pendingParentMessageIds: new Map(),
+      };
+      this.agents.set(item.id, restored);
+    }
+  }
+
   async launchSubagent(
     input: LaunchSubagentInput
   ): Promise<{ ok: boolean; agent?: SubagentSummary; error?: string }> {

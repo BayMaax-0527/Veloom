@@ -468,6 +468,8 @@ export async function coreCompletion(
           body: JSON.stringify(bodyObj),
         },
         providerName: profile.name || profile.id || protocol,
+        modelId: model,
+        priority: "background",
         signal: attemptSignal,
         maxRetries,
         breaker: resilience?.breaker,

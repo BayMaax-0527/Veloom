@@ -19,6 +19,7 @@ import {
   safeRelativeInsideRoot,
 } from "@veloom/shared/WinFsHelpers.js";
 import { createGlobFilter, createSearchPattern, listSearchFiles, matchExcerpt } from "./DocumentSearch.js";
+import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
 import {
   groupRichHitsForProjectSearch,
   isBinaryOfficeOrRichFile,
@@ -147,7 +148,8 @@ export async function searchProjectContent(
   }
 
   const searchRoot = opts.subdir?.trim() ? resolve(safeRoot, opts.subdir.trim()) : safeRoot;
-  const effectiveRoot = searchRoot.startsWith(safeRoot) && existsSync(searchRoot) ? searchRoot : safeRoot;
+  const effectiveRoot =
+    isInsideResolvedRoot(searchRoot, safeRoot) && existsSync(searchRoot) ? searchRoot : safeRoot;
   const maxMatches = Math.max(1, Math.min(500, Math.floor(opts.maxMatches ?? 250)));
   const rgBin = findExecutable("rg", [
     ...resolveRipgrepCandidates(),
@@ -158,10 +160,10 @@ export async function searchProjectContent(
     try {
       baseResult = await searchWithRipgrep(rgBin, safeRoot, query, opts, maxMatches, effectiveRoot);
     } catch {
-      baseResult = await searchWithNodeFallback(effectiveRoot, query, opts, maxMatches);
+      baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches, effectiveRoot);
     }
   } else {
-    baseResult = await searchWithNodeFallback(effectiveRoot, query, opts, maxMatches);
+    baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches, effectiveRoot);
   }
   if (opts.filesOnly) {
     for (const group of baseResult.files) {
@@ -172,10 +174,16 @@ export async function searchProjectContent(
   if (!baseResult.truncated) {
     const remaining = maxMatches - baseResult.totalMatches;
     try {
+      const scopedFiles =
+        effectiveRoot !== safeRoot
+          ? (await listSearchFiles(safeRoot)).filter((f) => isInsideResolvedRoot(f.path, effectiveRoot))
+          : undefined;
       const richHits = await searchWorkspaceRichDocs(safeRoot, query, {
         ...opts,
         onlyBinaryOffice: true,
         maxHits: remaining + 1,
+        ...(opts.filesOnly ? { maxHitsPerFile: 1 } : {}),
+        ...(scopedFiles ? { files: scopedFiles } : {}),
       });
       const visible = richHits.slice(0, remaining);
       baseResult.files.push(...groupRichHitsForProjectSearch(visible));
@@ -219,6 +227,7 @@ function searchWithRipgrep(
       typeof opts.contextLines === "number" && Number.isFinite(opts.contextLines)
         ? Math.max(0, Math.min(5, Math.floor(opts.contextLines)))
         : 0;
+    if (opts.filesOnly) args.push("-m", "1");
     if (ctxLines > 0 && !opts.filesOnly) args.push("-C", String(ctxLines));
     if (opts.glob?.trim()) {
       for (const part of opts.glob
@@ -273,7 +282,7 @@ function searchWithRipgrep(
       } catch {
         return;
       }
-      if (parsed.type !== "match") return;
+      if (parsed.type !== "match" && !(ctxLines > 0 && !opts.filesOnly && parsed.type === "context")) return;
       const data = parsed.data;
       const filePath: string | undefined = data?.path?.text;
       const lineNum: number | undefined = data?.line_number;
@@ -282,6 +291,23 @@ function searchWithRipgrep(
 
       const lineText = lineTextRaw.replace(/\r?\n$/, "");
       if (truncated || isBinaryOfficeOrRichFile(basename(filePath), extname(filePath))) return;
+      if (parsed.type === "context") {
+        let group = byFile.get(filePath);
+        if (!group) {
+          group = { filePath, relativePath: normalizeRelPath(safeRoot, filePath), matches: [] };
+          byFile.set(filePath, group);
+        }
+        group.matches.push({
+          line: lineNum,
+          column: 1,
+          text: lineText.slice(0, 240),
+          matchStart: 0,
+          matchEnd: 0,
+          isContext: true,
+          location: { kind: "line", line: lineNum, column: 1, length: 0 },
+        });
+        return;
+      }
       const bytes = Buffer.from(lineText);
       let previousByte = 0;
       let previousIndex = 0;
@@ -343,14 +369,20 @@ async function searchWithNodeFallback(
   safeRoot: string,
   query: string,
   opts: ProjectContentSearchOptions,
-  maxMatches: number
+  maxMatches: number,
+  effectiveRoot = safeRoot
 ): Promise<ProjectContentSearchResult> {
   const files: ProjectContentSearchFileGroup[] = [];
   let totalMatches = 0;
   let truncated = false;
   const matcher = createSearchPattern(query, opts);
   const include = createGlobFilter(opts.glob);
+  const ctxLines =
+    typeof opts.contextLines === "number" && Number.isFinite(opts.contextLines)
+      ? Math.max(0, Math.min(5, Math.floor(opts.contextLines)))
+      : 0;
   for (const file of await listSearchFiles(safeRoot)) {
+    if (effectiveRoot !== safeRoot && !isInsideResolvedRoot(file.path, effectiveRoot)) continue;
     if (!include(file) || isBinaryOfficeOrRichFile(file.name, file.ext)) continue;
     if (
       file.relativePath
@@ -361,17 +393,40 @@ async function searchWithNodeFallback(
       continue;
     const info = await stat(file.path).catch(() => null);
     if (!info || info.size > 2 * 1024 * 1024) continue;
+    const placeholder = await detectCloudPlaceholder(file.path, file.name).catch(() => ({
+      isPlaceholder: false,
+    }));
+    if (placeholder.isPlaceholder) continue;
     const bytes = await readFile(file.path).catch(() => null);
     if (!bytes || bytes.includes(0)) continue;
     const lines = bytes.toString("utf8").split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();
     const matches: ProjectContentSearchFileGroup["matches"] = [];
+    const emittedContextLines = new Set<number>();
+    let matchedFile = false;
     for (let i = 0; i < lines.length && !truncated; i++) {
       for (const match of lines[i].matchAll(matcher)) {
         if (totalMatches >= maxMatches) {
           truncated = true;
           break;
         }
+        if (ctxLines > 0 && !opts.filesOnly) {
+          for (let c = Math.max(0, i - ctxLines); c < i; c += 1) {
+            if (!emittedContextLines.has(c)) {
+              emittedContextLines.add(c);
+              matches.push({
+                line: c + 1,
+                column: 1,
+                text: lines[c]!.slice(0, 240),
+                matchStart: 0,
+                matchEnd: 0,
+                isContext: true,
+                location: { kind: "line", line: c + 1, column: 1, length: 0 },
+              });
+            }
+          }
+        }
+        emittedContextLines.add(i);
         matches.push({
           line: i + 1,
           column: match.index + 1,
@@ -379,7 +434,10 @@ async function searchWithNodeFallback(
           location: { kind: "line", line: i + 1, column: match.index + 1, length: match[0].length },
         });
         totalMatches++;
+        matchedFile = true;
+        if (opts.filesOnly) break;
       }
+      if (matchedFile && opts.filesOnly) break;
     }
     if (matches.length) files.push({ filePath: file.path, relativePath: file.relativePath, matches });
     if (truncated) break;
@@ -745,24 +803,76 @@ export async function applyGitHunk(
   hunkPatch: string,
   mode: "stage" | "unstage" | "discard"
 ): Promise<{ ok: boolean; error?: string }> {
-  const normalized = hunkPatch.replace(/\r\n/g, "\n");
-  if (!normalized.trim() || !normalized.includes("@@ ")) {
+  if (!hunkPatch.trim() || !hunkPatch.includes("@@ ")) {
     return { ok: false, error: "无效的 Diff Hunk 补丁" };
   }
-  const patchText = normalized.endsWith("\n") ? normalized : `${normalized}\n`;
+  // Validate every target path in patch headers before invoking git apply.
+  const rawLines = hunkPatch.split("\n");
+  const filteredLines: string[] = [];
+  let sawTargetPath = false;
+  let inHeader = true;
+  for (const line of rawLines) {
+    const cleanLine = line.replace(/\r$/, "");
+    if (cleanLine.startsWith("@@ ")) inHeader = false;
+    if (inHeader) {
+      if (mode === "discard" && (/^old mode /.test(cleanLine) || /^new mode /.test(cleanLine))) {
+        continue;
+      }
+      if (cleanLine.startsWith("--- ") || cleanLine.startsWith("+++ ")) {
+        const rawPath = cleanLine
+          .slice(4)
+          .split("\t")[0]!
+          .trim()
+          .replace(/^"(.*)"$/, "$1");
+        if (rawPath !== "/dev/null") {
+          const stripped = rawPath.replace(/^[ab]\//, "");
+          try {
+            await assertSafeRelativePath(safeRoot, stripped);
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : "补丁包含非法路径" };
+          }
+          sawTargetPath = true;
+        }
+      }
+    }
+    filteredLines.push(line);
+  }
+  if (!sawTargetPath) {
+    return { ok: false, error: "补丁缺少有效目标文件路径" };
+  }
+  const reconstructed = filteredLines.join("\n");
+  const patchText = reconstructed.endsWith("\n") ? reconstructed : `${reconstructed}\n`;
   const args =
     mode === "stage"
       ? ["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "-"]
       : mode === "unstage"
         ? ["apply", "--cached", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"]
         : ["apply", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"];
-  const gitBin = findExecutable("git", ["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git"]);
+  const pathSep = process.platform === "win32" ? ";" : ":";
+  const pathDirs = [
+    ...(process.env.PATH ?? process.env.Path ?? "").split(pathSep).filter(Boolean),
+    ...getLoginShellPathDirs(),
+  ];
+  const mergedPath = Array.from(new Set(pathDirs)).join(pathSep);
+  const gitBin = findExecutable("git", [
+    "/usr/bin/git",
+    "/opt/homebrew/bin/git",
+    "/usr/local/bin/git",
+    ...getLoginShellPathDirs().map((d) => join(d, process.platform === "win32" ? "git.exe" : "git")),
+  ]);
   if (!gitBin) return { ok: false, error: "未找到 git 命令" };
   return new Promise((resolveRes) => {
     const child = spawn(gitBin, args, {
       cwd: safeRoot,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      env: {
+        ...process.env,
+        PATH: mergedPath,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_LITERAL_PATHSPECS: "1",
+        LC_ALL: "C",
+      },
     });
     let stderr = "";
     const timer = setTimeout(() => {

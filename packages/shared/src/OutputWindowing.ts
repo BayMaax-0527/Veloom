@@ -181,18 +181,22 @@ export function formatNumberedFileSlice(
   if (!hasLineMode) {
     const maxChars = Math.max(1, Math.floor(Number(options.maxChars) || 32_000));
     const startOffset = snapUtf16Start(content, Number(options.offset) || 0);
-    const chunk = safeSliceUtf16(content, startOffset, startOffset + maxChars);
-    const nextOffset = startOffset + chunk.length < content.length ? startOffset + chunk.length : null;
+    const rawChunk = safeSliceUtf16(content, startOffset, startOffset + maxChars);
+    const nextOffset = startOffset + rawChunk.length < content.length ? startOffset + rawChunk.length : null;
     const totalLines = content.length === 0 ? 0 : content.split("\n").length;
+    const startLine = totalLines === 0 ? 1 : content.slice(0, startOffset).split("\n").length;
+    const chunkLines = rawChunk.split("\n");
+    const endLine =
+      totalLines === 0 ? 0 : Math.min(totalLines, startLine + Math.max(0, chunkLines.length - 1));
     const text =
       nextOffset !== null
-        ? `${chunk}\n…（已返回字符 ${startOffset}..${nextOffset} / 共 ${content.length}；如需继续读取，请传入 offset: ${nextOffset}）`
-        : chunk;
+        ? `${rawChunk}\n…（已返回字符 ${startOffset}..${nextOffset} / 共 ${content.length}；如需继续读取，请传入 offset: ${nextOffset}）`
+        : rawChunk;
     return {
       text,
       totalLines,
-      startLine: 1,
-      endLine: totalLines,
+      startLine,
+      endLine,
       truncated: nextOffset !== null,
       nextStartLine: null,
       nextOffset,
@@ -217,12 +221,27 @@ export function formatNumberedFileSlice(
     };
   }
 
+  const requestedStart = Number(options.startLine);
+  if (Number.isFinite(requestedStart) && Math.floor(requestedStart) > totalLines) {
+    const req = Math.floor(requestedStart);
+    return {
+      text: `[startLine ${req} exceeds totalLines ${totalLines}]`,
+      totalLines,
+      startLine: req,
+      endLine: 0,
+      truncated: false,
+      nextStartLine: null,
+      nextOffset: null,
+    };
+  }
+
   const startLine = Math.max(1, Math.min(totalLines, Math.floor(Number(options.startLine) || 1)));
   const reqEnd = Number(options.endLine);
   const hardEnd = Math.min(totalLines, startLine + maxLines - 1);
+  const explicitCap = options.maxLines !== undefined ? maxLines : 1000;
   const endLimit =
     Number.isFinite(reqEnd) && reqEnd >= startLine
-      ? Math.min(totalLines, Math.min(Math.floor(reqEnd), startLine + Math.max(maxLines, 1000) - 1))
+      ? Math.min(totalLines, Math.min(Math.floor(reqEnd), startLine + explicitCap - 1))
       : hardEnd;
 
   const out: string[] = [];

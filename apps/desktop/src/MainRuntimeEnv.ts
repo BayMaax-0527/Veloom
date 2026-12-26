@@ -18,6 +18,7 @@ import { systemCliProxy } from "./MarketplaceActions.js";
 import { managedConnectorSearchDirs, managedCliBinDirs } from "./ManagedConnectorCli.js";
 import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import { platformAdapter } from "./PlatformAdapter.js";
+import { forgetAcpSessionActivity } from "./AcpSessionPool.js";
 import { sanitizeRuntimeEnvVars, validateElectronFetchUrl } from "./SecurityRules.js";
 
 export const execFileAsync = promisify(execFile);
@@ -251,6 +252,7 @@ export async function closeLiveSession(rt: MainRuntime, sessionId: string): Prom
   const existing = rt.liveSessions.get(sessionId);
   clearTurnPermissions(rt, sessionId);
   rt.deferredSessionReloads.delete(sessionId);
+  forgetAcpSessionActivity(sessionId);
   if (!existing) return;
   rt.liveSessions.delete(sessionId);
   await Promise.all([existing.client.close(), existing.closeSessionBridges?.()]);

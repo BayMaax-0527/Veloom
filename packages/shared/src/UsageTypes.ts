@@ -94,6 +94,7 @@ export interface UsageStatsSummary {
     maxContextUsed: number;
     maxContextSize: number;
     avgDurationMs: number;
+    cacheHitRate?: number | null;
   };
   cliOnlyTotals: UsageRollup & {
     turns: number;
@@ -126,6 +127,8 @@ export interface UsageStatsSummary {
     costEstimated?: boolean;
     searchCount?: number;
     durationMs: number;
+    turnId?: string | null;
+    actorKind?: string | null;
     ttftMs?: number | null;
     toolDurationMs?: number | null;
     approvalWaitMs?: number | null;

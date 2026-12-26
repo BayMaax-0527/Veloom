@@ -78,6 +78,7 @@ export function usePdfWorkbench({
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const inspectSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const revisionRef = useRef<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -96,6 +97,7 @@ export function usePdfWorkbench({
     setDocRevision(0);
     setAnnotations([]);
     setFormFields([]);
+    revisionRef.current = null;
   }, [filePath]);
 
   const refreshInspect = useCallback(async () => {
@@ -109,6 +111,7 @@ export function usePdfWorkbench({
       const res = await getVeloomClient().files.inspectPdf(filePath, projectRoot);
       if (!mountedRef.current || seq !== inspectSeqRef.current) return;
       if (res.ok) {
+        if (res.revision) revisionRef.current = res.revision;
         setAnnotations(res.annotations);
         setFormFields(res.formFields);
       }
@@ -150,11 +153,13 @@ export function usePdfWorkbench({
           ...payload,
           filePath,
           projectRoot,
+          ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
         });
         if (!res.ok) {
           toast.error(t("sf.pdf.editFailed", { error: res.error || "Unknown error" }));
           return false;
         }
+        if (res.revision && !payload.saveAsCopy) revisionRef.current = res.revision;
         toast.success(successMessage(res));
         if (reloadInPlace && !payload.saveAsCopy) {
           setDocRevision((prev) => prev + 1);

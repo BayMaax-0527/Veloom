@@ -80,6 +80,10 @@ export interface VeloomInvokeContractMap {
   "veloom:chat:send": FnContract<VeloomApi["chat"]["send"]>;
   "veloom:chat:previewModelRetry": FnContract<VeloomApi["chat"]["previewModelRetry"]>;
   "veloom:chat:retryWithModel": FnContract<VeloomApi["chat"]["retryWithModel"]>;
+  "veloom:chat:rewindFiles": FnContract<NonNullable<VeloomApi["chat"]["rewindFiles"]>>;
+  "veloom:chat:createContinuationSession": FnContract<
+    NonNullable<VeloomApi["chat"]["createContinuationSession"]>
+  >;
   "veloom:agent:steer": FnContract<VeloomApi["agent"]["steer"]>;
   "veloom:agent:queueFollowup": FnContract<VeloomApi["agent"]["queueFollowup"]>;
   "veloom:agent:editQueued": FnContract<VeloomApi["agent"]["editQueued"]>;
@@ -131,6 +135,7 @@ export interface VeloomInvokeContractMap {
   "veloom:security:listEgressLedger": FnContract<NonNullable<VeloomApi["settings"]["listEgressLedger"]>>;
   "veloom:updater:getStatus": FnContract<NonNullable<VeloomApi["settings"]["getUpdaterStatus"]>>;
   "veloom:updater:check": FnContract<NonNullable<VeloomApi["settings"]["checkForUpdates"]>>;
+  "veloom:updater:download": FnContract<NonNullable<VeloomApi["settings"]["downloadUpdate"]>>;
   "veloom:ext:openPluginAuthWindow": FnContract<VeloomApi["extensions"]["openPluginAuthWindow"]>;
   "veloom:ext:importLocalCliTokenToMcp": FnContract<VeloomApi["extensions"]["importLocalCliTokenToMcp"]>;
   "veloom:ext:startMailOAuthLogin": FnContract<VeloomApi["extensions"]["startMailOAuthLogin"]>;

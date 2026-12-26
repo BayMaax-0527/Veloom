@@ -341,13 +341,13 @@ export class PortableRuntimeService {
 
       child.once("error", (err) => {
         clearTimeout(hardTimeoutTimer);
-        cleanupTemp();
+        cleanupAll();
         finish({ ok: false, ready: true, stdout, stderr, error: err.message });
       });
 
       child.once("close", (code) => {
         clearTimeout(hardTimeoutTimer);
-        cleanupTemp();
+        cleanupAll();
         input.onComplete?.(handedToJob);
         if (handedToJob) return;
         const finalOut = stripAnsiAndControls(trimAppend(stdout, stdoutDecoder.end()));

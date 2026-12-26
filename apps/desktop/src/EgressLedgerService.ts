@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { createReversiblePiiShield, type ReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 
 export interface EgressLedgerEntry {
@@ -112,6 +113,70 @@ export function listEgressLedger(
   }));
 }
 
+function summarizeDocumentScope(scope: DocumentScope | undefined): string {
+  if (!scope) return "attachment_or_document";
+  const parts: string[] = [];
+  if (scope.revision) parts.push(`rev:${scope.revision.slice(0, 12)}`);
+  if (scope.allowedNodeIds?.length) parts.push(`nodes:${scope.allowedNodeIds.length}`);
+  const imgCount = scope.imageRevisions ? Object.keys(scope.imageRevisions).length : 0;
+  if (imgCount > 0) parts.push(`images:${imgCount}`);
+  return parts.length > 0 ? parts.join(";") : "attachment_or_document";
+}
+
+function resolveOrigin(baseUrl?: string | null): string | null {
+  if (!baseUrl) return null;
+  try {
+    return new URL(baseUrl).origin;
+  } catch {
+    return baseUrl.slice(0, 128);
+  }
+}
+
+export function unmaskToolArgsDeep(shield: ReversiblePiiShield, value: unknown, depth = 0): unknown {
+  if (depth > 8 || value == null) return value;
+  if (typeof value === "string") return shield.unmask(value);
+  if (Array.isArray(value)) return value.map((item) => unmaskToolArgsDeep(shield, item, depth + 1));
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = unmaskToolArgsDeep(shield, v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function recordDynamicEgressRead(
+  db: DatabaseSync | null | undefined,
+  meta: {
+    sessionId: string;
+    turnId: string;
+    providerId: string;
+    modelId: string | null;
+    baseUrl?: string | null;
+  },
+  localPath: string,
+  scopeSummary = "tool_read"
+): void {
+  if (!db || !localPath.trim() || isLocalEndpointOrigin(meta.baseUrl)) return;
+  try {
+    recordEgressEntries(db, [
+      {
+        sessionId: meta.sessionId,
+        turnId: meta.turnId,
+        providerId: meta.providerId,
+        modelId: meta.modelId,
+        endpointOrigin: resolveOrigin(meta.baseUrl),
+        localPath: localPath.trim(),
+        scopeSummary,
+        piiShieldCount: 0,
+      },
+    ]);
+  } catch {
+    // non-fatal ledger write
+  }
+}
+
 export function prepareTurnEgressContext(params: {
   db?: DatabaseSync | null;
   enabledPiiShield: boolean;
@@ -122,45 +187,66 @@ export function prepareTurnEgressContext(params: {
   baseUrl?: string | null;
   attachedPaths: readonly string[];
   outboundText: string;
+  messages?: Array<{ content: string; materials?: Array<{ text: string }> }>;
+  documentScopes?: ReadonlyMap<string, DocumentScope>;
 }): {
   maskedText: string;
   shield: ReversiblePiiShield | null;
   streamUnmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> | null;
+  thoughtUnmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> | null;
+  unmaskArgs: (args: Record<string, unknown>) => Record<string, unknown>;
+  flushAll: (onText?: (chunk: string) => void, onThought?: (chunk: string) => void) => void;
+  recordDynamicRead: (localPath: string, scopeSummary?: string) => void;
 } {
   const isLocal = isLocalEndpointOrigin(params.baseUrl);
   let shield: ReversiblePiiShield | null = null;
   let streamUnmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> | null = null;
+  let thoughtUnmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> | null = null;
   let maskedText = params.outboundText;
   let replacedCount = 0;
 
   if (params.enabledPiiShield && !isLocal) {
     shield = createReversiblePiiShield();
-    const res = shield.mask(params.outboundText);
-    maskedText = res.text;
-    replacedCount = res.replacedCount;
+    if (params.messages && params.messages.length > 0) {
+      for (const msg of params.messages) {
+        if (typeof msg.content === "string" && msg.content.length > 0) {
+          const res = shield.mask(msg.content);
+          msg.content = res.text;
+          replacedCount += res.replacedCount;
+        }
+        if (Array.isArray(msg.materials)) {
+          for (const mat of msg.materials) {
+            if (typeof mat.text === "string" && mat.text.length > 0) {
+              const res = shield.mask(mat.text);
+              mat.text = res.text;
+              replacedCount += res.replacedCount;
+            }
+          }
+        }
+      }
+      maskedText = params.messages.at(-1)?.content ?? params.outboundText;
+    } else {
+      const res = shield.mask(params.outboundText);
+      maskedText = res.text;
+      replacedCount = res.replacedCount;
+    }
     streamUnmasker = shield.createStreamUnmasker();
+    thoughtUnmasker = shield.createStreamUnmasker();
   }
 
   if (params.db && !isLocal && (params.attachedPaths.length > 0 || replacedCount > 0)) {
-    let origin: string | null = null;
-    if (params.baseUrl) {
-      try {
-        origin = new URL(params.baseUrl).origin;
-      } catch {
-        origin = params.baseUrl.slice(0, 128);
-      }
-    }
+    const origin = resolveOrigin(params.baseUrl);
     const items =
       params.attachedPaths.length > 0
-        ? params.attachedPaths.slice(0, 50).map((localPath) => ({
+        ? params.attachedPaths.slice(0, 50).map((localPath, idx) => ({
             sessionId: params.sessionId,
             turnId: params.turnId,
             providerId: params.providerId,
             modelId: params.modelId,
             endpointOrigin: origin,
             localPath,
-            scopeSummary: "attachment_or_document",
-            piiShieldCount: replacedCount,
+            scopeSummary: summarizeDocumentScope(params.documentScopes?.get(localPath)),
+            piiShieldCount: idx === 0 ? replacedCount : 0,
           }))
         : [
             {
@@ -180,5 +266,25 @@ export function prepareTurnEgressContext(params: {
       // non-fatal ledger write
     }
   }
-  return { maskedText, shield, streamUnmasker };
+
+  const seenDynamicReads = new Set<string>(params.attachedPaths);
+  return {
+    maskedText,
+    shield,
+    streamUnmasker,
+    thoughtUnmasker,
+    unmaskArgs: (args) => (shield ? (unmaskToolArgsDeep(shield, args) as Record<string, unknown>) : args),
+    flushAll: (onText, onThought) => {
+      const textTail = streamUnmasker?.flush();
+      if (textTail) onText?.(textTail);
+      const thoughtTail = thoughtUnmasker?.flush();
+      if (thoughtTail) onThought?.(thoughtTail);
+    },
+    recordDynamicRead: (localPath, scopeSummary = "tool_read") => {
+      const clean = localPath.trim();
+      if (!clean || seenDynamicReads.has(clean) || seenDynamicReads.size > 200) return;
+      seenDynamicReads.add(clean);
+      recordDynamicEgressRead(params.db, params, clean, scopeSummary);
+    },
+  };
 }

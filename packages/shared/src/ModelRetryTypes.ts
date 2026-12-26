@@ -68,4 +68,9 @@ export interface ModelRetryExecuteResult {
   originalUserMessageId?: string;
   backupSessionCreated?: boolean;
   deduplicated?: boolean;
+  rewindResult?: {
+    restored: string[];
+    trashed: string[];
+    skipped: Array<{ filePath: string; reason: string }>;
+  };
 }

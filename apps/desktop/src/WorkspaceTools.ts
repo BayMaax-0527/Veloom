@@ -130,6 +130,7 @@ interface WorkspaceToolsInput {
   projectName: string;
   documentScopes?: ReadonlyMap<string, DocumentScope>;
   authorizedLocalPaths?: ReadonlySet<string>;
+  readOnlyMountDirs?: readonly string[];
   dataDir?: string | null;
   canvasFile?: string;
   draftsDir: string;
@@ -158,6 +159,7 @@ interface WorkspaceToolsInput {
   skills?: SkillInfo[];
   task?: ScheduledTaskRecord;
   signal?: AbortSignal;
+  onMcpConnectDuration?: (ms: number) => void;
   onDraft: () => Promise<void>;
   onBeforeWrite?: (path: string) => Promise<void>;
   onWrite: (path: string) => void;
@@ -212,11 +214,13 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       );
       managedComputerUse = !Array.isArray(resultSet) && resultSet.managedComputerUse;
       connectorSignal?.throwIfAborted();
+      const mcpConnectStartedAt = Date.now();
       const result = await mcpBridge.connectServers(
         bindChartWorkspace(configs, workspace),
         10_000,
         connectorSignal
       );
+      input.onMcpConnectDuration?.(Date.now() - mcpConnectStartedAt);
       connectorSignal?.throwIfAborted();
       mcpTools = result.tools.filter((tool) => {
         if (!activeWebSearchPlan) return true;
@@ -602,6 +606,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       const toolBase = {
         projectRoot,
         authorizedLocalPaths: input.authorizedLocalPaths,
+        readOnlyMountDirs: input.readOnlyMountDirs,
         permissionPolicy: input.permissionPolicy,
         signal: activeSignal,
         permit,
@@ -656,6 +661,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           projectRoot,
           authorizedLocalPaths: input.authorizedLocalPaths,
           trustedExternalReadDirs: input.permissionPolicy?.trustedExternalReadDirs,
+          readOnlyMountDirs: input.readOnlyMountDirs,
           protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
           dataDir: input.dataDir,
           documentScopes: input.documentScopes,
@@ -695,6 +701,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           if (isMissingFile(error)) return null;
           throw error;
         });
+        if (
+          typeof args.expectedRevision === "string" &&
+          args.expectedRevision.trim() &&
+          (!previous || previous.revision !== args.expectedRevision.trim())
+        )
+          return {
+            outputText: "File changed on disk since last read (expectedRevision mismatch).",
+            isError: true,
+          };
         const label = relative(projectRoot, path);
         if (
           !(await permit({
@@ -744,6 +759,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           resolveProjectTarget,
           permit,
           denied,
+          onBeforeWrite: input.onBeforeWrite,
           onWrite: input.onWrite,
         });
       }
@@ -756,6 +772,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           cliPlugins: input.cliPlugins,
           permissionPolicy: input.permissionPolicy,
           runtimeEnv: input.runtimeEnv,
+          readOnlyMountDirs: input.readOnlyMountDirs,
           jobs: input.jobs,
           signal: activeSignal,
           connectorSignal,
@@ -881,11 +898,13 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         hostProvider: null,
         allowedSearchMcpServerIds: new Set([fallbackService.mcpServerId]),
       };
+      const mcpFallbackStartedAt = Date.now();
       const conn = await mcpBridge.connectServers(
         bindChartWorkspace([targetServer], workspace),
         10_000,
         connectorSignal
       );
+      input.onMcpConnectDuration?.(Date.now() - mcpFallbackStartedAt);
       let addedSearchTool = false;
       for (const tool of conn.tools) {
         if (!isSearchMcpToolDeclaration(tool)) continue;

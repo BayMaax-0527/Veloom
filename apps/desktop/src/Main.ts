@@ -9,7 +9,7 @@ import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
 import { quarantineCorruptedDatabase, VeloomDatabase } from "./Database.js";
-import { resetAfterSystemResume } from "./AcpSessionPool.js";
+import { resetAfterSystemResume, startAcpIdlePoolTimer } from "./AcpSessionPool.js";
 import { DesktopLoom } from "./DesktopLoom.js";
 import {
   LocalCliSocketServer,
@@ -85,13 +85,17 @@ function dispatchDeepLinkAction(action: VeloomDeepLinkAction) {
     return;
   }
   if (action.type === "file") {
-    sendAppNavigate(rt, { tab: "space" });
+    sendAppNavigate(rt, { tab: "space", filePath: action.path });
     return;
   }
   const projectKey = action.project;
   const projects = projectKey ? (rt.db?.listProjects?.() ?? []) : [];
   const matched = projectKey ? projects.find((p) => p.id === projectKey || p.name === projectKey) : undefined;
-  sendAppNavigate(rt, { tab: "chat", ...(matched ? { projectId: matched.id } : {}) });
+  sendAppNavigate(rt, {
+    tab: "chat",
+    ...(matched ? { projectId: matched.id } : {}),
+    ...(action.type === "chat" && action.prompt ? { prefillPrompt: action.prompt } : {}),
+  });
 }
 function handleRawDeepLink(rawUrl: string) {
   const action = parseVeloomDeepLink(rawUrl);
@@ -146,6 +150,12 @@ else {
       activate();
     }
   });
+  const coldStartDeepLink = process.argv.find(
+    (arg) => typeof arg === "string" && arg.startsWith("veloom://")
+  );
+  if (coldStartDeepLink) {
+    handleRawDeepLink(coldStartDeepLink);
+  }
   ready = app.whenReady().then(start);
   void ready.catch((error) => {
     veloomLogger.error("lifecycle", "Veloom 启动失败", { error });
@@ -177,7 +187,13 @@ async function start() {
     createElectronSecretCodec(),
     (grant, signal) => refreshRemoteMcpGrant(grant, electronFetch, signal)
   );
-  rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  try {
+    rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  } catch (prefErr) {
+    veloomLogger.error("config", "preferences.json 损坏，已隔离并恢复默认配置", { error: prefErr });
+    await rt.configStore.quarantineCorruptPreferences().catch(() => {});
+    rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  }
   setActiveLocale(resolveLocalePreference(rt.cachedPreferences.locale, app.getLocale()));
   powerMonitor.on("shutdown", () => {
     shutdownFromOS = true;
@@ -332,9 +348,11 @@ async function openInteractive(loomStartPromise?: Promise<unknown>) {
     }).catch(() => {});
     void rt.jobRegistry?.sweepStaleSpillFiles().catch(() => {});
   }
+  const stopAcpIdlePool = process.env.VELOOM_SMOKE_TEST === "1" ? () => {} : startAcpIdlePoolTimer(rt);
   stopBackgroundLoops = () => {
     stopStartupProviderScan();
     stopMaintenance();
+    stopAcpIdlePool();
   };
 
   if (process.env.VELOOM_SMOKE_TEST === "1") {
@@ -618,9 +636,13 @@ async function shutDown(): Promise<void> {
       Promise.all([
         import("./SessionMcpPool.js").then((m) => m.disposeAllSessionMcpPools()),
         import("./LocalHtmlPreviewServer.js").then((m) => m.closeLocalHtmlPreviewServer()),
+        import("./WorkspaceCatalogDb.js").then((m) => m.closeAllWorkspaceCatalogDbs()),
       ]),
-      "关闭会话 MCP 连接池与本地预览服务"
+      "关闭会话 MCP 连接池、本地预览与工作区目录索引"
     );
+    const flushAgentState = rt.flushAgentRuntimeState
+      ? settle(rt.flushAgentRuntimeState(), "刷新子代理与协作看板持久化状态", 2000)
+      : Promise.resolve();
     const closeCuaBridge = settle(
       Promise.all([
         import("./ComputerUseApprovalBridge.js").then((m) => m.closeComputerUseApprovalBridge(rt)),
@@ -647,6 +669,7 @@ async function shutDown(): Promise<void> {
       disposeSidechats,
       disposeSubagents,
       disposePools,
+      flushAgentState,
       closeCuaBridge,
       disposeAuth,
       stopLocalCli,

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import type { PermissionRequestPayload } from "@veloom/shared/Types.js";
+import { ApprovalSuggestionTracker } from "./ApprovalRuleSuggestions.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { type MainRuntime, sendEvent, showDesktopNotification } from "./MainRuntime.js";
@@ -9,6 +10,33 @@ import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./Security
 // Identical requests in the same turn may share the prompt. Only a deliberate
 // session grant can authorize more than one dispatch. Never share one-use cards.
 const pendingScopes = new WeakMap<MainRuntime, Map<string, Promise<string | null>>>();
+const approvalSuggestionTrackers = new WeakMap<MainRuntime, ApprovalSuggestionTracker>();
+
+function getSuggestionTracker(rt: MainRuntime): ApprovalSuggestionTracker {
+  let tracker = approvalSuggestionTrackers.get(rt);
+  if (!tracker) {
+    tracker = new ApprovalSuggestionTracker();
+    approvalSuggestionTrackers.set(rt, tracker);
+  }
+  return tracker;
+}
+
+function syncAttentionBadge(rt: MainRuntime): void {
+  const count = (rt.pendingPermissions?.size ?? 0) + (rt.pendingElicitations?.size ?? 0);
+  void import("./MainRuntimeSystem.js")
+    .then((sys) => {
+      sys.updatePendingAttentionBadge?.(count);
+    })
+    .catch(() => {});
+}
+
+function dismissPermNotification(tag: string): void {
+  void import("./MainRuntimeSystem.js")
+    .then((sys) => {
+      sys.dismissDesktopNotification?.(tag);
+    })
+    .catch(() => {});
+}
 
 function isLoomiSessionId(sessionId?: string | null): boolean {
   return Boolean(sessionId && (sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:")));
@@ -37,16 +65,27 @@ export async function requestDirectPermission(
   if (!current()) return false;
   const isMcpCall = params.permKey.startsWith('["mcp",');
   if (isMcpCall) {
-    if (!params.onceOnly && params.isReadOnly && policy.autoApproveExternalMcpReads) {
+    if (
+      !params.onceOnly &&
+      !params.requireLiveConfirm &&
+      params.isReadOnly &&
+      policy.autoApproveExternalMcpReads
+    ) {
       return true;
     }
   } else {
-    if (!params.onceOnly && params.isReadOnly && policy.autoApproveProjectReads) {
+    if (
+      !params.onceOnly &&
+      !params.requireLiveConfirm &&
+      params.isReadOnly &&
+      policy.autoApproveProjectReads
+    ) {
       return true;
     }
     if (
       !isLoomi &&
       !params.onceOnly &&
+      !params.requireLiveConfirm &&
       params.kind === "edit" &&
       params.permKey.startsWith("edit::") &&
       policy.autoApproveProjectWrites
@@ -65,7 +104,8 @@ export async function requestDirectPermission(
         dataDir: rt.dataDir,
       });
       if (verdict.decision === "deny") return false;
-      if (verdict.decision === "allow" && !isLoomi && !params.onceOnly) return true;
+      if (verdict.decision === "allow" && !isLoomi && !params.onceOnly && !params.requireLiveConfirm)
+        return true;
     }
   }
   const approvedSet = rt.apiSessionApprovedPermissions.get(cacheKey) ?? new Set<string>();
@@ -73,7 +113,11 @@ export async function requestDirectPermission(
   const rememberKey = params.rememberKey ?? params.permKey;
   const unscopedCommand = params.permKey.startsWith("execute::") && !params.rememberKey;
   const allowRemember =
-    !unscopedCommand && !params.onceOnly && !skipRemember && Boolean(policy.rememberSessionApprovals);
+    !unscopedCommand &&
+    !params.onceOnly &&
+    !params.requireLiveConfirm &&
+    !skipRemember &&
+    Boolean(policy.rememberSessionApprovals);
   if (allowRemember && approvedSet.has(rememberKey)) {
     return true;
   }
@@ -135,9 +179,12 @@ export async function requestDirectPermission(
     ownerSignal && connectorSignal
       ? AbortSignal.any([ownerSignal, connectorSignal])
       : (ownerSignal ?? connectorSignal);
+  const notifTag = `perm:${requestId}`;
   const choice = new Promise<string | null>((resolveChoice) => {
     const abort = () => {
       if (!rt.pendingPermissions.delete(requestId)) return;
+      dismissPermNotification(notifTag);
+      syncAttentionBadge(rt);
       rt.sessionWorkflows?.clearApprovalPending(sessionId, requestId);
       sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
       resolveChoice(null);
@@ -148,10 +195,13 @@ export async function requestDirectPermission(
       ...(lifecycleSignal ? { lifecycleOwned: true } : {}),
       resolve: (value) => {
         signal?.removeEventListener("abort", abort);
+        dismissPermNotification(notifTag);
+        syncAttentionBadge(rt);
         rt.sessionWorkflows?.clearApprovalPending(sessionId, requestId);
         resolveChoice(value);
       },
     });
+    syncAttentionBadge(rt);
   });
   rt.sessionWorkflows?.setApprovalPending(sessionId, requestId, params.title);
 
@@ -172,12 +222,19 @@ export async function requestDirectPermission(
     (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
   ) {
     const targetSess = rt.db.getSession(sessionId);
-    showDesktopNotification(t("rt.perm.notifTitle"), params.title, () =>
-      sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
+    showDesktopNotification(
+      t("rt.perm.notifTitle"),
+      params.title,
+      () => sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId }),
+      undefined,
+      undefined,
+      { tag: notifTag }
     );
   }
 
   const chosen = await choice;
+  dismissPermNotification(notifTag);
+  syncAttentionBadge(rt);
   if (scope && registry.get(scope) === choice) registry.delete(scope);
   if (!current()) return false;
   if (chosen === "allow_task" && params.grantTask) {
@@ -189,6 +246,27 @@ export async function requestDirectPermission(
       const latest = rt.apiSessionApprovedPermissions.get(cacheKey) ?? approvedSet;
       latest.add(rememberKey);
       rt.apiSessionApprovedPermissions.set(cacheKey, latest);
+    } else if (
+      chosen === "allow_once" &&
+      params.isReadOnly &&
+      !params.onceOnly &&
+      !params.requireLiveConfirm
+    ) {
+      const suggestion = getSuggestionTracker(rt).recordManualApproval(sessionId, {
+        kind: params.kind,
+        permKey: rememberKey,
+        title: params.title,
+        isReadOnly: true,
+      });
+      if (suggestion?.suggestRemember) {
+        sendEvent(rt, {
+          type: "notice",
+          sessionId,
+          severity: "info",
+          title: "可记住此类只读权限",
+          description: `您已连续 ${suggestion.count} 次手动批准「${params.title}」，下次可选择「本会话同类允许」以减少打断。`,
+        });
+      }
     }
     sendEvent(rt, {
       type: "turn_stage",

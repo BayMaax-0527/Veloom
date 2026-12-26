@@ -157,6 +157,29 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   } | null>(null);
 
   useEffect(() => {
+    let deltaRafId: number | null = null;
+    const cancelDeltaRaf = () => {
+      if (deltaRafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(deltaRafId);
+      }
+      deltaRafId = null;
+    };
+    const flushLiveTurnsSnapshot = () => {
+      cancelDeltaRaf();
+      setLiveTurns(liveTurnsRef.current);
+    };
+    const scheduleDeltaFlush = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        setLiveTurns(liveTurnsRef.current);
+        return;
+      }
+      if (deltaRafId !== null) return;
+      deltaRafId = requestAnimationFrame(() => {
+        deltaRafId = null;
+        if (!mountedRef.current) return;
+        setLiveTurns(liveTurnsRef.current);
+      });
+    };
     const unsub = window.veloom.chat.onEvent((ev) => {
       if (ev.type === "draft_proposed") {
         if (ev.draft.projectRoot !== activeProjectPathRef.current) return;
@@ -279,6 +302,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_started") {
+        cancelDeltaRaf();
         const startedState: LiveTurnState = {
           providerId: ev.providerId,
           startedAt: ev.startedAt,
@@ -287,10 +311,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           blocks: [],
         };
         liveTurnsRef.current = { ...liveTurnsRef.current, [ev.sessionId]: startedState };
-        setLiveTurns((prev) => ({
-          ...prev,
-          [ev.sessionId]: startedState,
-        }));
+        setLiveTurns(liveTurnsRef.current);
         setSessions((prev) =>
           prev.map((s) =>
             s.id === ev.sessionId ? { ...s, messageCount: Math.max(1, s.messageCount ?? 0) } : s
@@ -322,6 +343,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_steer_committed") {
+        cancelDeltaRaf();
         const nextLiveState: LiveTurnState = {
           providerId: ev.providerId,
           startedAt: ev.startedAt,
@@ -351,6 +373,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_released") {
+        cancelDeltaRaf();
         if (ev.outcome === "cancelled" && ev.sessionId in liveTurnsRef.current) {
           const nextRef = { ...liveTurnsRef.current };
           delete nextRef[ev.sessionId];
@@ -372,6 +395,8 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
             ...liveTurnsRef.current,
             [ev.sessionId]: { ...curRef, stage: ev.stage, stageLabel: ev.label },
           };
+          flushLiveTurnsSnapshot();
+          return;
         }
         setLiveTurns((prev) => {
           const cur = prev[ev.sessionId];
@@ -406,6 +431,12 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
               blocks: applyStreamEventToBlocks(curRef.blocks, ev),
             },
           };
+          if (ev.type === "text_delta" || ev.type === "thought_delta") {
+            scheduleDeltaFlush();
+          } else {
+            flushLiveTurnsSnapshot();
+          }
+          return;
         }
         setLiveTurns((prev) => {
           const cur = prev[ev.sessionId];
@@ -487,6 +518,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_completed") {
+        cancelDeltaRaf();
         const liveRef = liveTurnsRef.current[ev.sessionId];
         if (liveRef) {
           const ephemeral = liveRef.blocks.filter(
@@ -567,6 +599,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "app_state_restored") {
+        cancelDeltaRaf();
         messagesFetchSeqRef.current += 1;
         liveTurnsRef.current = {};
         ephemeralGroundingRef.current.clear();
@@ -579,6 +612,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_error") {
+        cancelDeltaRaf();
         if (ev.sessionId in liveTurnsRef.current) {
           const nextRef = { ...liveTurnsRef.current };
           delete nextRef[ev.sessionId];
@@ -638,7 +672,10 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         }
       }
     });
-    return unsub;
+    return () => {
+      cancelDeltaRaf();
+      unsub();
+    };
   }, [activeProjectId]);
 
   const activeLiveTurn = activeSessionId ? (liveTurns[activeSessionId] ?? null) : null;

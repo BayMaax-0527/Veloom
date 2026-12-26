@@ -43,6 +43,7 @@ export interface PptLightweightEditorProps {
   displayName: string;
   filePath: string;
   projectRoot: string;
+  revision?: string;
   slides: PptSlidePreview[];
   aspectRatio?: number;
   initialSlideIndex: number;
@@ -60,6 +61,7 @@ export function PptLightweightEditor({
   displayName,
   filePath,
   projectRoot,
+  revision,
   slides,
   aspectRatio = 16 / 9,
   initialSlideIndex,
@@ -80,6 +82,10 @@ export function PptLightweightEditor({
   const [canvasZoom, setCanvasZoom] = useState(1);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const revisionRef = useRef<string | null>(revision ?? null);
+  useEffect(() => {
+    if (revision) revisionRef.current = revision;
+  }, [revision]);
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
 
@@ -90,6 +96,7 @@ export function PptLightweightEditor({
   useEffect(() => {
     setHistory(createInitialPptHistory(slides, initialSlideIndex));
     setSaveError("");
+    revisionRef.current = revision ?? null;
   }, [filePath]);
 
   const currentSlides = history.current.slides;
@@ -338,7 +345,9 @@ export function PptLightweightEditor({
         filePath,
         projectRoot,
         ops: allOps,
+        ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
       });
+      if (res?.revision) revisionRef.current = res.revision;
       const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
       const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
       const detail = warnings.join("; ") || res?.error?.trim() || "";

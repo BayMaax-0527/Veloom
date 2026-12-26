@@ -170,40 +170,38 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     persistedAgentState.teamBoards.map((b) => [b.sessionId, b])
   );
   let persistAgentTimer: ReturnType<typeof setTimeout> | null = null;
+  const flushAgentRuntimeState = async (): Promise<void> => {
+    if (persistAgentTimer) {
+      clearTimeout(persistAgentTimer);
+      persistAgentTimer = null;
+    }
+    await savePersistedAgentRuntimeState(dataDir, {
+      version: 1,
+      subagents: Array.from(persistedSubagents.values()),
+      teamBoards: Array.from(persistedBoards.values()),
+    }).catch(() => {});
+  };
+  rt.flushAgentRuntimeState = flushAgentRuntimeState;
   const schedulePersistAgentState = () => {
     if (persistAgentTimer) return;
     persistAgentTimer = setTimeout(() => {
       persistAgentTimer = null;
-      void savePersistedAgentRuntimeState(dataDir, {
-        version: 1,
-        subagents: Array.from(persistedSubagents.values()),
-        teamBoards: Array.from(persistedBoards.values()),
-      }).catch(() => {});
+      void flushAgentRuntimeState();
     }, 500);
     persistAgentTimer.unref?.();
   };
   (rt as { teamBoard: AgentTeamBoard }).teamBoard = new AgentTeamBoard({
     onUpdated: (board) => {
-      const b = board as unknown as {
-        rootSessionId?: string;
-        tasks?: Array<{ id?: string; title?: string; status?: string; owner?: string }>;
-        messages?: Array<{ id?: string; from?: string; content?: string; text?: string; at?: number }>;
-      };
-      if (b.rootSessionId) {
-        persistedBoards.set(b.rootSessionId, {
-          sessionId: b.rootSessionId,
-          tasks: (b.tasks ?? []).map((t) => ({
+      if (board.sessionId) {
+        persistedBoards.set(board.sessionId, {
+          sessionId: board.sessionId,
+          tasks: (board.tasks ?? []).map((t) => ({
             id: String(t.id ?? ""),
             title: String(t.title ?? ""),
             status: String(t.status ?? ""),
             ...(t.owner ? { owner: String(t.owner) } : {}),
           })),
-          messages: (b.messages ?? []).map((m) => ({
-            id: String(m.id ?? ""),
-            from: String(m.from ?? ""),
-            text: String(m.text ?? m.content ?? ""),
-            at: Number(m.at ?? Date.now()),
-          })),
+          messages: [],
           updatedAt: Date.now(),
         });
         schedulePersistAgentState();
@@ -211,6 +209,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:teamBoardUpdated", board);
     },
   });
+  rt.teamBoard.hydrateFromSnapshot(persistedAgentState.teamBoards);
   (rt as { subagents: SubagentService }).subagents = new SubagentService({
     getSession: (sessionId) => rt.db?.getSession(sessionId),
     getProject: (projectId) => rt.db?.getProject(projectId),
@@ -260,6 +259,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     fetchImpl: electronFetch,
     breaker: rt.backgroundLlmCircuitBreaker,
   });
+  rt.subagents.hydrateFromSnapshot(persistedAgentState.subagents);
   (rt as { goalDriver: GoalDriver }).goalDriver = new GoalDriver({
     getPersistedGoal: (sessionId) => rt.db?.getSessionActiveGoal?.(sessionId) ?? null,
     setPersistedGoal: (sessionId, goal) => {

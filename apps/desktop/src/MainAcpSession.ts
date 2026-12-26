@@ -222,6 +222,7 @@ export async function ensureLiveSession(
     if (foreground) {
       existing!.foregroundHooks = { verify: foreground.verify, loom: foreground.loom };
     }
+    touchAcpSessionActivity(sessionId);
     return existing!;
   }
 
@@ -264,6 +265,7 @@ export async function ensureLiveSession(
     if (foreground) {
       existing!.foregroundHooks = { verify: foreground.verify, loom: foreground.loom };
     }
+    touchAcpSessionActivity(sessionId);
     return existing!;
   }
 
@@ -753,11 +755,43 @@ export async function ensureLiveSession(
         description: unsupported.join("、"),
       });
     }
-    const created = await client.createSession({
-      cwd: project.path,
-      mcpServers: supportedServers,
-      additionalDirectories,
-    });
+    const persistedAcpId =
+      !foreground &&
+      !staged &&
+      !sessionOverride &&
+      "acpSessionId" in sess &&
+      typeof sess.acpSessionId === "string"
+        ? sess.acpSessionId.trim()
+        : "";
+    let created: {
+      sessionId: string;
+      configOptions?: import("@agentclientprotocol/sdk").SessionConfigOption[] | null;
+      modes?: import("@agentclientprotocol/sdk").SessionModeState | null;
+    } | null = null;
+    if (persistedAcpId && initialized.agentCapabilities?.loadSession === true) {
+      try {
+        const loaded = await client.loadSession({
+          sessionId: persistedAcpId,
+          cwd: project.path,
+          mcpServers: supportedServers,
+        });
+        created = {
+          sessionId: persistedAcpId,
+          configOptions: loaded.configOptions,
+          modes: loaded.modes,
+        };
+        entry.handoffInjected = true;
+      } catch {
+        created = null;
+      }
+    }
+    if (!created) {
+      created = await client.createSession({
+        cwd: project.path,
+        mcpServers: supportedServers,
+        additionalDirectories,
+      });
+    }
     const sessionCua = detectNativeCuaFromHandshake({
       agentCapabilities: initialized.agentCapabilities,
       configOptions: created.configOptions,

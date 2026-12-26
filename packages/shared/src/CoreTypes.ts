@@ -647,6 +647,7 @@ export type SearchLocation =
   | { kind: "word"; block: number }
   | { kind: "ppt"; slide: number; blockId?: string }
   | { kind: "mindmap"; nodeId: string }
+  | { kind: "audio"; seconds: number }
   | { kind: "line"; line: number; column: number; length?: number };
 
 export interface GlobalSearchItem {

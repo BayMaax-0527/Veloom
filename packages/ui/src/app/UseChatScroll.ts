@@ -5,6 +5,7 @@ import type {
   PermissionRequestPayload,
 } from "../../../shared/src/Types.js";
 import type { AppNavTab, LiveTurnState } from "./AppTypes.js";
+import { loadSessionScrollOffset, saveSessionScrollOffset } from "./WorkspaceScenePersistence.js";
 
 export function useChatScroll(params: {
   navTab: AppNavTab;
@@ -57,12 +58,19 @@ export function useChatScroll(params: {
       Boolean(activeLiveTurn);
 
     if (isInitialEntry) {
-      stickToBottomRef.current = true;
-      setShowJumpBottom(false);
-      if (el) {
-        el.scrollTop = el.scrollHeight;
+      const savedOffset = !isStreaming ? loadSessionScrollOffset(activeSessionId) : 0;
+      if (el && savedOffset > 0 && savedOffset < Math.max(0, el.scrollHeight - el.clientHeight - 40)) {
+        stickToBottomRef.current = false;
+        setShowJumpBottom(true);
+        el.scrollTop = savedOffset;
       } else {
-        chatEndRef.current?.scrollIntoView({ behavior: "auto" });
+        stickToBottomRef.current = true;
+        setShowJumpBottom(false);
+        if (el) {
+          el.scrollTop = el.scrollHeight;
+        } else {
+          chatEndRef.current?.scrollIntoView({ behavior: "auto" });
+        }
       }
       if (hasSessionContent) {
         hydratedSessionRef.current = activeSessionId;
@@ -124,12 +132,16 @@ export function useChatScroll(params: {
     const nearBottom = distance < 88;
     stickToBottomRef.current = nearBottom;
     setShowJumpBottom(!nearBottom && (isStreaming || distance > 180));
+    if (activeSessionId) {
+      saveSessionScrollOffset(activeSessionId, nearBottom ? 0 : el.scrollTop);
+    }
   }
 
   function scrollToBottomNow() {
     stickToBottomRef.current = true;
     setShowJumpBottom(false);
     setMessageTarget(null);
+    if (activeSessionId) saveSessionScrollOffset(activeSessionId, 0);
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }
 

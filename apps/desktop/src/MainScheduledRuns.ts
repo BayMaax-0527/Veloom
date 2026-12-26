@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { AcpGatewaySession, extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
+import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import type { ScheduledTaskRecord, UsageInfo } from "@veloom/shared/Types.js";
 import { OFFICE_TOOL_NAMES, openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { dialog, shell } from "electron";
@@ -154,6 +155,18 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     const recordScheduleApiUsage = () => {
       if (usageRecorded) return;
       usageRecorded = true;
+      const estimatedUsd =
+        accCostAmount <= 0 && accInput + accOutput > 0
+          ? estimateModelCostUsd(usedModelId, {
+              inputTokens: accInput,
+              outputTokens: accOutput,
+              cachedTokens: accCached,
+            })
+          : null;
+      const finalCost =
+        accCostAmount > 0 ? accCostAmount : estimatedUsd && estimatedUsd > 0 ? estimatedUsd : null;
+      const finalCurrency =
+        accCostAmount > 0 ? (accCostCurrency ?? "USD") : finalCost !== null ? "USD" : null;
       try {
         rt.db.recordUsageEvent({
           sessionId: run.id,
@@ -169,8 +182,10 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           totalTokens: accTotal,
           contextUsed: maxUsed,
           contextSize: maxSize,
-          costAmount: accCostAmount > 0 ? accCostAmount : null,
-          costCurrency: accCostAmount > 0 ? (accCostCurrency ?? "USD") : null,
+          costAmount: finalCost,
+          costCurrency: finalCurrency,
+          costEstimated: accCostAmount <= 0 && finalCost !== null,
+          actorKind: "schedule",
           searchCount: accSearchCount,
           durationMs: Date.now() - runStartedAt,
         });
@@ -270,9 +285,24 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
                 tier: classifyProfilePrivacyTier(profile),
               },
             ];
+      let attemptMutated = false;
+      const resetAttemptUsage = () => {
+        tokensReported = false;
+        accInput = 0;
+        accOutput = 0;
+        accThought = 0;
+        accCached = 0;
+        accTotal = 0;
+        accSearchCount = 0;
+        maxUsed = 0;
+        maxSize = 0;
+        accCostAmount = 0;
+        accCostCurrency = null;
+      };
       const outcome = await runWithSamePrivacyFailover(
         activeCandidates,
         (candidate) => {
+          attemptMutated = false;
           usedProviderId = `api:${candidate.profile.id}`;
           usedModelId = candidate.modelId;
           return runApiTurn({
@@ -286,15 +316,31 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
               return electronFetch(input, init);
             },
             breaker: rt.backgroundLlmCircuitBreaker,
+            priority: "background",
             systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt]
               .filter(Boolean)
               .join("\n\n"),
             messages: [{ role: "user", content: prompt }],
             tools: toolset.tools,
-            executeTool: toolset.executeTool,
+            executeTool: async (toolName, toolArgs, toolSignal) => {
+              attemptMutated = true;
+              return toolset.executeTool(toolName, toolArgs, toolSignal);
+            },
             nativeSearch: preparedWebSearch.nativeSearchOptions((svc) => toolset.activateFallbackSearch(svc)),
             callbacks: {
               ...baseCallbacks,
+              onTextDelta: (chunk) => {
+                if (chunk) attemptMutated = true;
+                baseCallbacks.onTextDelta?.(chunk);
+              },
+              onThoughtDelta: (chunk) => {
+                if (chunk) attemptMutated = true;
+                baseCallbacks.onThoughtDelta?.(chunk);
+              },
+              onToolCall: (info) => {
+                attemptMutated = true;
+                baseCallbacks.onToolCall?.(info);
+              },
               onUsageProgress: baseCallbacks.onUsage,
               onUsage: (u) => {
                 baseCallbacks.onUsage?.(u);
@@ -305,7 +351,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         },
         {
           signal,
+          canFailover: () => !attemptMutated,
           onSwitch: (from, to) => {
+            resetAttemptUsage();
             emit({
               type: "notice",
               sessionId: run.id,

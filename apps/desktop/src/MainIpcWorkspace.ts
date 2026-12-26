@@ -59,6 +59,7 @@ import {
 import { moveProjectItems } from "./ProjectMoves.js";
 import { readSpreadsheetPreview } from "./Spreadsheet.js";
 import { walkProjectFiles } from "./WorkspaceTools.js";
+import { getSharedWorkspaceCatalogDb, scheduleBackgroundCatalogRefresh } from "./WorkspaceCatalogDb.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export function registerWorkspaceIpc(rt: MainRuntime): void {
@@ -657,7 +658,36 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     "veloom:files:searchContent",
     async (_e, projectRoot: string, query: string, opts?: ProjectContentSearchOptions) => {
       const safeRoot = await assertInside(projectRoot, projectRoot);
-      return searchProjectContent(safeRoot, query, opts ?? {});
+      scheduleBackgroundCatalogRefresh(rt.dataDir, safeRoot);
+      const result = await searchProjectContent(safeRoot, query, opts ?? {});
+      if (!opts?.regex && !opts?.subdir && !opts?.filesOnly && query.trim().length >= 2 && rt.dataDir) {
+        try {
+          const ftsHits = getSharedWorkspaceCatalogDb(rt.dataDir).searchFts(safeRoot, query, 20);
+          const existingPaths = new Set(result.files.map((f) => f.filePath));
+          for (const hit of ftsHits) {
+            if (existingPaths.has(hit.filePath)) continue;
+            existingPaths.add(hit.filePath);
+            const snippet = hit.body.slice(0, 220).replace(/\s+/g, " ").trim();
+            result.files.push({
+              filePath: hit.filePath,
+              relativePath: hit.relPath,
+              matches: [
+                {
+                  line: 1,
+                  column: 1,
+                  text: snippet,
+                  matchStart: 0,
+                  matchEnd: 0,
+                },
+              ],
+            });
+            result.totalMatches += 1;
+          }
+        } catch {
+          // Non-fatal catalog merge failure
+        }
+      }
+      return result;
     }
   );
 

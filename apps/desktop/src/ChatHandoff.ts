@@ -5,12 +5,91 @@ import type {
   ApiProviderProfile,
   HistoryPreviewEvent,
   MessageRecord,
+  ModelRetryTarget,
   PromptAttachment,
   SessionRecord,
   TimelineBlock,
 } from "@veloom/shared/Types.js";
 import { historyId, historyText, scopedHistory, type HistoryScope } from "./ConversationHistory.js";
 import { type MainRuntime, sendEvent } from "./MainRuntime.js";
+
+function syncHandoffAttentionBadge(rt: MainRuntime): void {
+  const count = (rt.pendingPermissions?.size ?? 0) + (rt.pendingElicitations?.size ?? 0);
+  void import("./MainRuntimeSystem.js")
+    .then((sys) => {
+      sys.updatePendingAttentionBadge?.(count);
+    })
+    .catch(() => {});
+}
+
+export function inferModelVendorFamily(modelId?: string | null): string | null {
+  const raw = (modelId ?? "").trim().toLowerCase();
+  if (!raw) return null;
+  const slashIdx = raw.indexOf("/");
+  if (slashIdx > 0) {
+    const prefix = raw.slice(0, slashIdx);
+    if (prefix === "openai") return "openai";
+    if (prefix === "google" || prefix === "gemini") return "google";
+    if (prefix === "deepseek") return "deepseek";
+    if (prefix === "qwen" || prefix === "alibaba") return "qwen";
+    if (prefix === "moonshot" || prefix === "moonshotai") return "kimi";
+    if (prefix === "zhipu" || prefix === "z-ai") return "glm";
+    if (prefix === "minimax") return "minimax";
+    if (prefix === "mistralai" || prefix === "mistral") return "mistral";
+    if (prefix === "meta-llama" || prefix === "meta") return "meta";
+    if (prefix === "x-ai" || prefix === "xai") return "xai";
+    if (prefix === "bytedance" || prefix === "volcengine") return "doubao";
+    return prefix;
+  }
+  if (/^(?:gpt|o1|o3|o4|chatgpt)/.test(raw)) return "openai";
+  if (/^gemini/.test(raw)) return "google";
+  if (/^deepseek/.test(raw)) return "deepseek";
+  if (/^(?:qwen|qwq)/.test(raw)) return "qwen";
+  if (/^(?:kimi|moonshot)/.test(raw)) return "kimi";
+  if (/^(?:glm|chatglm)/.test(raw)) return "glm";
+  if (/^(?:minimax|abab)/.test(raw)) return "minimax";
+  if (/^(?:doubao|seed)/.test(raw)) return "doubao";
+  if (/^(?:mistral|mixtral|codestral|pixtral)/.test(raw)) return "mistral";
+  if (/^llama/.test(raw)) return "meta";
+  if (/^grok/.test(raw)) return "xai";
+  return null;
+}
+
+export function createContinuationSession(
+  rt: MainRuntime,
+  params: {
+    sessionId: string;
+    title?: string;
+    target?: ModelRetryTarget;
+  }
+): { ok: boolean; error?: string; session?: SessionRecord; handoffSummary?: string } {
+  const source = rt.db.getSession(params.sessionId);
+  if (!source) return { ok: false, error: "原会话不存在" };
+  const rawMessages = rt.db.listMessages(params.sessionId);
+  const scope = rt.db.historyScope?.(params.sessionId);
+  const visible = scopedHistory(rawMessages, scope);
+  const handoffSummary = buildStructuredContinuationHandoff(visible);
+  const baseTitle = source.title.endsWith("（续）") ? source.title.slice(0, -3).trim() : source.title.trim();
+  const nextTitle = params.title?.trim() || `${baseTitle.slice(0, 26) || "对话"}（续）`;
+  const nextProviderId = params.target?.providerId ?? source.providerId;
+  const created = rt.db.createSession(source.projectId, nextProviderId, nextTitle);
+  const updated = rt.db.updateSessionConfig(created.id, {
+    providerId: nextProviderId,
+    modelId: params.target ? params.target.modelId : source.modelId,
+    thoughtLevel:
+      params.target?.thoughtLevel !== undefined ? params.target.thoughtLevel : source.thoughtLevel,
+    modeId: params.target?.modeId !== undefined ? params.target.modeId : (source.modeId ?? null),
+    loomReferenceEnabled: Boolean(source.loomReferenceEnabled),
+  });
+  if (handoffSummary) {
+    rt.db.addMessage({
+      sessionId: updated.id,
+      role: "system",
+      content: handoffSummary,
+    });
+  }
+  return { ok: true, session: updated, handoffSummary };
+}
 
 function recipient(stream: string, profile?: ApiProviderProfile | null) {
   return profile
@@ -106,11 +185,14 @@ async function decide(rt: MainRuntime, event: HistoryPreviewEvent, signal: Abort
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
       dismissNotif?.(notifTag);
-      if (rt.pendingPermissions.delete(requestId))
+      if (rt.pendingPermissions.delete(requestId)) {
+        syncHandoffAttentionBadge(rt);
         sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
+      }
       resolve(value);
     }
     rt.pendingPermissions.set(requestId, { sessionId, resolve: finish });
+    syncHandoffAttentionBadge(rt);
     signal.addEventListener("abort", cancel, { once: true });
     if (
       rt.mainWindow &&
@@ -184,12 +266,23 @@ export async function prepareHandoff(
   const removed = retryId && previous?.materials[retryId];
   const outside =
     retryId && (previous?.exclude.includes(retryId) || (removed && removed.length !== handles.length));
+  const prevVendor = inferModelVendorFamily(previous?.model);
+  const nextVendor = inferModelVendorFamily(model);
+  const crossVendorAggregatorSwitch = Boolean(
+    previous?.model &&
+      model &&
+      previous.provider === session.providerId &&
+      prevVendor &&
+      nextVendor &&
+      prevVendor !== nextVendor
+  );
   const changed =
     !brief &&
     !skipForNativeCommand &&
     (outside ||
       ((visible.length > 0 || retry) &&
         ((source && source !== session.providerId) ||
+          crossVendorAggregatorSwitch ||
           (previous && previous.recipient !== recipient(salt, profile)))));
   const stream = changed || retry ? randomUUID() : old;
   const scope: HistoryScope = {

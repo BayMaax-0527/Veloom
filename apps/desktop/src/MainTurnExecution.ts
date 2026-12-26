@@ -59,9 +59,11 @@ import {
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import {
+  buildInterruptedErrorBlocks,
   buildSessionReferenceContext,
   collectSessionAuthorizedPaths,
   commitOverflowRecoveredScope,
+  createDirectTurnCallbacks,
   emitTurnErrorIfSessionPresent,
   handleTurnSettledAutomation,
   handleTurnSlashCommands,
@@ -566,6 +568,7 @@ async function executeReservedChatTurn(
     try {
       const turnWrittenFiles: string[] = [];
       let toolset: Awaited<ReturnType<typeof buildApiWorkspaceToolset>> | undefined;
+      let markExternalTainted: ((source: string) => void) | undefined;
       const systemParts: string[] = [];
       const guardedFetch = matters
         ? matters.guard(electronFetch)
@@ -603,19 +606,21 @@ async function executeReservedChatTurn(
           documentScopes,
           turnWrittenFiles,
           turnId,
-          anchorMessageId: savedUserMessageId,
+          anchorMessageId: savedUserMessageId ?? retry?.messages[retry.fromIndex]?.id ?? null,
+          telemetry,
           webSearch: preparedWebSearch?.workspaceBinding,
           access,
           reviewConnection: {
             profile,
             fetchImpl: guardedFetch,
-            onUsage: (usage) => turnCallbacks.onUsage(usage),
+            onUsage: (usage) => turnCallbacks.onUsage?.(usage),
             history: () => reviewHistory,
           },
           verify: destination?.assertCurrent,
           loom: sess.loomReferenceEnabled ? scopedTools(rt, project.id, sessionId, signal) : undefined,
         });
         toolset = workspace.toolset;
+        markExternalTainted = workspace.markExternalTainted;
         disposeToolset = toolset.dispose;
 
         if (toolset.mcpWarnings.length > 0) {
@@ -639,9 +644,12 @@ async function executeReservedChatTurn(
         }
       }
 
+      const activeModelId = sess.modelId || profile.defaultModel || profile.models[0] || null;
       const history = brief
         ? []
-        : await buildApiChatHistory(prior, (msg) => handoff.attachments(msg), imageAccess, resolveMentions);
+        : await buildApiChatHistory(prior, (msg) => handoff.attachments(msg), imageAccess, resolveMentions, {
+            modelId: activeModelId,
+          });
       const promptBlocks = await buildPromptBlocks(rt, {
         text: trimmed,
         attachments: safeAttachments,
@@ -653,6 +661,7 @@ async function executeReservedChatTurn(
         authorizedLocalPaths: sessionAuthorizedPaths,
       });
       const current = apiPrompt(promptBlocks);
+      history.push(current);
       const egressCtx = prepareTurnEgressContext({
         db: typeof rt.db?.getRawDatabase === "function" ? rt.db.getRawDatabase() : null,
         enabledPiiShield: rt.cachedPreferences.egressPiiShield === true,
@@ -663,55 +672,28 @@ async function executeReservedChatTurn(
         baseUrl: profile.baseUrl,
         attachedPaths: [...sessionAuthorizedPaths],
         outboundText: current.content,
+        messages: history,
+        documentScopes,
       });
-      if (egressCtx.shield && egressCtx.maskedText !== current.content) {
-        current.content = egressCtx.maskedText;
-      }
-      history.push(current);
 
-      let lastRecoveryCheckpointAt = 0;
-      const touchRecovery = (phase: "llm" | "tool", force = false) => {
-        const now = Date.now();
-        if (!force && now - lastRecoveryCheckpointAt < 4_000) return;
-        lastRecoveryCheckpointAt = now;
-        rt.sessionRecovery?.checkpointTurn(sessionId, { phase, at: now });
-      };
       const baseCallbacks = apiTurnEvents(sessionId, emitTurnEvent);
-      const turnCallbacks = {
-        ...baseCallbacks,
-        onTextDelta: (chunk: string) => {
-          telemetry.markFirstToken();
-          touchRecovery("llm");
-          const out = egressCtx.streamUnmasker ? egressCtx.streamUnmasker.push(chunk) : chunk;
-          if (out) baseCallbacks.onTextDelta?.(out);
+      const turnCallbacks = createDirectTurnCallbacks({
+        rt,
+        sessionId,
+        baseCallbacks,
+        telemetry,
+        meter,
+        streamUnmasker: egressCtx.streamUnmasker,
+        thoughtUnmasker: egressCtx.thoughtUnmasker,
+        onExternalTainted: (src) => markExternalTainted?.(src),
+        onNativeGroundingCount: (cnt) => {
+          roundNativeGroundingCount = Math.max(roundNativeGroundingCount, cnt);
         },
-        onThoughtDelta: (chunk: string) => {
-          telemetry.markFirstToken();
-          touchRecovery("llm");
-          baseCallbacks.onThoughtDelta?.(chunk);
-        },
-        onToolCall: (info: Parameters<NonNullable<typeof baseCallbacks.onToolCall>>[0]) => {
-          telemetry.markFirstToken();
-          touchRecovery("tool", true);
-          baseCallbacks.onToolCall?.(info);
-        },
-        onUsageProgress: baseCallbacks.onUsage,
-        onWebGrounding: (grounding: import("@veloom/shared/WebSearchTypes.js").WebSearchGroundingPayload) => {
-          if (grounding.channelKind === "native") {
-            roundNativeGroundingCount = Math.max(
-              roundNativeGroundingCount,
-              Math.max(0, grounding.searchCount)
-            );
-          }
-          baseCallbacks.onWebGrounding?.(grounding);
-        },
-        onUsage: (usage: Parameters<NonNullable<typeof baseCallbacks.onUsage>>[0]) => {
-          baseCallbacks.onUsage?.(usage);
-          meter.add(usage);
-          accNativeSearchCount += Math.max(usage.searchCount ?? 0, roundNativeGroundingCount);
+        onUsageCommitted: (searchCnt) => {
+          accNativeSearchCount += Math.max(searchCnt, roundNativeGroundingCount);
           roundNativeGroundingCount = 0;
         },
-      };
+      });
 
       const confirmRecipient = captureApiRecipient(rt, sess, profile);
       const directSteer = createDirectSteerHandlers({
@@ -757,8 +739,16 @@ async function executeReservedChatTurn(
           executeTool: toolset
             ? async (toolName, toolArgs, toolSignal) => {
                 const toolStarted = Date.now();
+                const cleanArgs = egressCtx.unmaskArgs(toolArgs);
                 try {
-                  return await toolset!.executeTool(toolName, toolArgs, toolSignal);
+                  const res = await toolset!.executeTool(toolName, cleanArgs, toolSignal);
+                  if (
+                    !res.isError &&
+                    typeof cleanArgs.path === "string" &&
+                    /read_project_file|read_document|read_pdf/.test(toolName)
+                  )
+                    egressCtx.recordDynamicRead(cleanArgs.path, toolName);
+                  return res;
                 } finally {
                   telemetry.addToolDuration(Date.now() - toolStarted);
                 }
@@ -775,6 +765,7 @@ async function executeReservedChatTurn(
             rt.sessionRecovery?.checkpointTurn(sessionId, { phase: "llm" });
           },
           onBeforeToolExecute: ({ calls }) => {
+            egressCtx.flushAll(baseCallbacks.onTextDelta, baseCallbacks.onThoughtDelta);
             recordTurnToolBatchStep(rt, sessionId, calls);
           },
           onInboxClaimed: directSteer.onInboxClaimed,
@@ -818,6 +809,7 @@ async function executeReservedChatTurn(
         result = await executeDirectTurn(recovered.messages, overflowRecoveredStream);
       }
 
+      egressCtx.flushAll(baseCallbacks.onTextDelta, baseCallbacks.onThoughtDelta);
       if (!brief) await syncNewDraftsFromDisk(rt);
       const currentBlocks = blockAccumulator.getBlocks();
       const persistedBlocks = sanitizeBlocksForPersistence(currentBlocks);
@@ -891,7 +883,17 @@ async function executeReservedChatTurn(
         return { ok: true, outcome: "cancelled" };
       }
       const message = error instanceof Error ? error.message : String(error);
-      markSavedUserTurnFailed(message);
+      const partialBlocks = blockAccumulator.getBlocks();
+      if (!retry && partialBlocks.length > 0) {
+        saveCancelledAssistant({
+          rt,
+          sessionId,
+          providerId: sess.providerId,
+          rawBlocks: buildInterruptedErrorBlocks(partialBlocks, message),
+          handoffNotice: handoffNoticePending,
+          commitCancelled: () => commitDirectScope({ unverified: true }),
+        });
+      } else markSavedUserTurnFailed(message);
       emitTurnErrorIfSessionPresent(rt, sessionId, message);
       return { ok: false, error: message, outcome: "error" };
     } finally {

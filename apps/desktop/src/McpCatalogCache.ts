@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { McpLazyToolDef, McpServerConfig } from "@veloom/shared/Types.js";
 
 const CACHE_FILE_NAME = "mcp-catalog-cache.json";
@@ -31,13 +31,40 @@ interface ServerHealthRecord {
 
 function collectLocalScriptMtimes(srv: McpServerConfig): Array<[string, number]> {
   if (srv.transport !== "stdio") return [];
-  const candidates: string[] = [];
-  if (srv.command && isAbsolute(srv.command)) candidates.push(srv.command);
+  const candidates = new Set<string>();
+  const addWithSidecars = (rawPath: string) => {
+    const absPath = isAbsolute(rawPath) ? rawPath : resolve(rawPath);
+    try {
+      const st = statSync(absPath);
+      if (!st.isFile()) return;
+      candidates.add(absPath);
+      const dir = dirname(absPath);
+      for (const sidecar of ["plugin.json", "package.json"]) {
+        const direct = join(dir, sidecar);
+        if (existsSync(direct)) candidates.add(direct);
+        const parent = join(dirname(dir), sidecar);
+        if (existsSync(parent)) candidates.add(parent);
+      }
+    } catch {
+      // ignore missing/unreadable paths
+    }
+  };
+  if (srv.command && (isAbsolute(srv.command) || srv.command.includes("/") || srv.command.includes("\\"))) {
+    addWithSidecars(srv.command);
+  }
   for (const arg of srv.args ?? []) {
-    if (typeof arg === "string" && isAbsolute(arg)) candidates.push(arg);
+    if (typeof arg !== "string" || !arg.trim() || arg.startsWith("-")) continue;
+    if (
+      isAbsolute(arg) ||
+      arg.includes("/") ||
+      arg.includes("\\") ||
+      /\.(?:mjs|cjs|js|ts|py|sh|exe)$/i.test(arg)
+    ) {
+      addWithSidecars(arg);
+    }
   }
   const mtimes: Array<[string, number]> = [];
-  for (const filePath of candidates.slice(0, 6)) {
+  for (const filePath of Array.from(candidates).slice(0, 12)) {
     try {
       const st = statSync(filePath);
       if (st.isFile()) mtimes.push([filePath, Math.round(st.mtimeMs)]);
@@ -82,6 +109,8 @@ function sanitizeCachedTools(tools: readonly McpLazyToolDef[]): McpLazyToolDef[]
       name: t.name.trim(),
       ...(typeof t.description === "string" ? { description: t.description.slice(0, 600) } : {}),
       ...(t.inputSchema && typeof t.inputSchema === "object" ? { inputSchema: t.inputSchema } : {}),
+      ...(typeof t.readOnlyHint === "boolean" ? { readOnlyHint: t.readOnlyHint } : {}),
+      ...(typeof t.destructiveHint === "boolean" ? { destructiveHint: t.destructiveHint } : {}),
     }));
 }
 

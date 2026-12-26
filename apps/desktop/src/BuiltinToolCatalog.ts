@@ -34,7 +34,12 @@ const SUITE_DESCRIPTORS: readonly SuiteDescriptor[] = [
 ];
 
 export function classifyBuiltinToolSuite(toolName: string): BuiltinToolSuiteId | null {
-  if (/^veloom_(?:edit|create|write|build|update|inspect)_(?:xlsx|docx|pptx|office|chart)/i.test(toolName)) {
+  if (
+    /^veloom_(?:edit|create|write|build|update|inspect|generate)_(?:xlsx|docx|pptx|office|chart|mindmap)/i.test(
+      toolName
+    ) ||
+    /^veloom_document_(?:render|convert|recalculate)$/i.test(toolName)
+  ) {
     return "office";
   }
   if (/^veloom_.*pdf/i.test(toolName)) {
@@ -44,7 +49,7 @@ export function classifyBuiltinToolSuite(toolName: string): BuiltinToolSuiteId |
     return "browser";
   }
   if (
-    /^veloom_(?:subagent|spawn_subagent|team_|goal_|update_goal|cross_session|send_to_session)/i.test(
+    /^veloom_(?:subagent|spawn_subagent|list_agents|send_agent_message|wait_agent|interrupt_agent|team_|goal_|get_goal|create_goal|update_goal|cross_session|send_to_session)/i.test(
       toolName
     )
   ) {
@@ -68,6 +73,7 @@ export function detectAutoActivatedSuites(params: {
       lower.endsWith(".xlsm") ||
       lower.endsWith(".docx") ||
       lower.endsWith(".pptx") ||
+      lower.endsWith(".vmap") ||
       lower.endsWith(".csv")
     ) {
       active.add("office");
@@ -76,7 +82,8 @@ export function detectAutoActivatedSuites(params: {
   if (params.hasActiveBrowserTab) active.add("browser");
   const hay = (params.text ?? "").toLowerCase();
   if (/\bpdf\b|\.pdf\b/.test(hay)) active.add("pdf");
-  if (/\b(?:xlsx|excel|docx|word|pptx|powerpoint|chart|spreadsheet)\b/.test(hay)) active.add("office");
+  if (/\b(?:xlsx|excel|docx|word|pptx|powerpoint|chart|spreadsheet|mindmap|vmap)\b/.test(hay))
+    active.add("office");
   if (/\b(?:browser|http:\/\/|https:\/\/|website|webpage)\b/.test(hay)) active.add("browser");
   if (/\b(?:subagent|goal|team|parallel|delegate)\b/.test(hay)) active.add("collab");
   return active;

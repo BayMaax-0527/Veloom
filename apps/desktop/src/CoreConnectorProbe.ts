@@ -77,6 +77,7 @@ const decision = z.strictObject({
 });
 type Decision = z.infer<typeof decision>;
 export interface Probe {
+  source?: string;
   policy: number;
   reviewAt?: number;
   plan?: Decision;
@@ -98,7 +99,13 @@ export function probeFor(rt: ConnectorHost, source: string, revision?: number) {
   let current = probes.get(source);
   if (!current || (revision !== undefined && current.policy !== revision)) {
     current?.stop?.();
-    current = { policy: revision ?? -1, expires: 0, effects: current?.effects ?? [], last: new Map() };
+    current = {
+      source,
+      policy: revision ?? -1,
+      expires: 0,
+      effects: current?.effects ?? [],
+      last: new Map(),
+    };
     probes.set(source, current);
     if (probes.size > 128) {
       const oldest = probes.keys().next().value!;

@@ -313,6 +313,38 @@ export class AgentTeamBoard {
     this.emit({ sessionId, enabled: false, tasks: [] });
   }
 
+  hydrateFromSnapshot(
+    snapshots: ReadonlyArray<{
+      sessionId: string;
+      tasks: ReadonlyArray<{ id: string; title: string; status: string; owner?: string }>;
+      updatedAt?: number;
+    }>
+  ): void {
+    for (const snap of snapshots) {
+      if (!snap.sessionId || this.boards.has(snap.sessionId)) continue;
+      const tasks = new Map<string, AgentTeamTask>();
+      for (const item of snap.tasks) {
+        if (!item.id || !item.title) continue;
+        const status: AgentTeamTaskStatus = VALID_TASK_STATUSES.has(item.status as AgentTeamTaskStatus)
+          ? (item.status as AgentTeamTaskStatus)
+          : "pending";
+        tasks.set(item.id, {
+          id: item.id,
+          title: item.title.slice(0, 200),
+          description: "",
+          status,
+          ...(item.owner ? { owner: item.owner } : {}),
+          blockedBy: [],
+          revision: 1,
+          updatedAt: snap.updatedAt ?? Date.now(),
+        });
+      }
+      if (tasks.size > 0) {
+        this.boards.set(snap.sessionId, { enabled: true, tasks });
+      }
+    }
+  }
+
   private emit(board: AgentTeamBoardState): void {
     try {
       this.onUpdated?.(board);

@@ -131,7 +131,7 @@ interface ParsedPatchHunk {
 
 function parsePatchHunks(rawPatch: string): ParsedPatchHunk[] {
   if (!rawPatch || !rawPatch.includes("@@ ")) return [];
-  const lines = rawPatch.replace(/\r\n/g, "\n").split("\n");
+  const lines = rawPatch.split("\n");
   const fileHeader: string[] = [];
   const hunks: ParsedPatchHunk[] = [];
   let i = 0;
@@ -140,7 +140,8 @@ function parsePatchHunks(rawPatch: string): ParsedPatchHunk[] {
     i += 1;
   }
   while (i < lines.length) {
-    const header = lines[i]!;
+    const rawHeader = lines[i]!;
+    const header = rawHeader.replace(/\r$/, "");
     if (!header.startsWith("@@ ")) {
       i += 1;
       continue;
@@ -152,12 +153,13 @@ function parsePatchHunks(rawPatch: string): ParsedPatchHunk[] {
     const rows: DiffRow[] = [];
     i += 1;
     while (i < lines.length && !lines[i]!.startsWith("@@ ")) {
-      const line = lines[i]!;
-      if (line === "" && i === lines.length - 1) {
+      const rawLine = lines[i]!;
+      const line = rawLine.replace(/\r$/, "");
+      if (rawLine === "" && i === lines.length - 1) {
         i += 1;
         break;
       }
-      bodyLines.push(line);
+      bodyLines.push(rawLine);
       if (line.startsWith("+")) {
         rows.push({ kind: "add", newLine, text: line.slice(1) });
         newLine += 1;
@@ -175,7 +177,7 @@ function parsePatchHunks(rawPatch: string): ParsedPatchHunk[] {
     }
     hunks.push({
       header,
-      patch: [...fileHeader, header, ...bodyLines].join("\n") + "\n",
+      patch: [...fileHeader, rawHeader, ...bodyLines].join("\n") + "\n",
       rows,
     });
   }
@@ -376,6 +378,15 @@ export function RightChangesTab({
 
   const handleApplyHunk = async (hunkPatch: string, mode: "stage" | "unstage" | "discard") => {
     if (!projectRoot || !selectedFile) return;
+    if (mode === "discard") {
+      const confirmed = await confirmAction({
+        title: t("dr.git.discardHunk"),
+        description: selectedFile.file.relativePath,
+        confirmLabel: t("dr.git.discardHunk"),
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
     try {
       const res = await window.veloom.git.applyHunk(projectRoot, hunkPatch, mode);
       if (!res.ok) {

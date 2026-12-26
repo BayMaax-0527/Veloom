@@ -56,6 +56,11 @@ export function useSpreadsheetEdit({
   const [savedNotice, setSavedNotice] = useState(false);
   const savedTimerRef = useRef<number | null>(null);
   const prevDataRef = useRef(data);
+  const revisionRef = useRef<string | null>(data.revision ?? null);
+
+  useEffect(() => {
+    if (data.revision) revisionRef.current = data.revision;
+  }, [data.revision]);
 
   useEffect(() => {
     return () => {
@@ -87,6 +92,7 @@ export function useSpreadsheetEdit({
     setEditingCell(null);
     setSaveError("");
     setSavedNotice(false);
+    revisionRef.current = data.revision ?? null;
     setHistory(createSpreadsheetEditHistory(data));
   }, [filePath]);
 
@@ -286,10 +292,12 @@ export function useSpreadsheetEdit({
           filePath,
           projectRoot,
           ops: opsToSend,
+          ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
         });
         if (!res?.ok) {
           throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
         }
+        if (res.revision) revisionRef.current = res.revision;
         setHistory((prev) => ({
           current: { data: prev.current.data, ops: [], dirtyCells: [] },
           undoStack: [],

@@ -265,8 +265,24 @@ export async function withToolTimeout(
     throw signal.reason instanceof Error ? signal.reason : new Error("Operation cancelled");
   }
   if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    const fallbackController = new AbortController();
-    return fn(signal ?? fallbackController.signal);
+    if (!signal) {
+      return fn(new AbortController().signal);
+    }
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => {
+        const reason = signal.reason ?? new Error("Operation cancelled");
+        reject(reason instanceof Error ? reason : new Error(String(reason)));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    const execPromise = Promise.resolve().then(() => fn(signal));
+    execPromise.catch(() => {});
+    try {
+      return await Promise.race([execPromise, aborted]);
+    } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
   }
 
   const deadlineController = new AbortController();

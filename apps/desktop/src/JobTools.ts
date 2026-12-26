@@ -1,4 +1,5 @@
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
+import { stripAnsiAndControls, windowCommandOutput } from "@veloom/shared/OutputWindowing.js";
 import type { JobRegistry } from "./JobRegistry.js";
 
 export const JOB_LIST_TOOL_NAME = "veloom_job_list";
@@ -135,8 +136,19 @@ export async function executeJobTool(
         outputText: `Background job "${jobId}" not found in this session.`,
       };
     }
+    const windowed = windowCommandOutput(result.text, {
+      maxChars: 24_000,
+      headRatio: 0.2,
+      spillPath: result.spillPath,
+    });
+    const cleanResult = {
+      ...result,
+      text: windowed.text,
+      chunks: result.chunks.map((c) => ({ ...c, text: stripAnsiAndControls(c.text) })),
+      ...(windowed.truncated ? { outputWindowTruncated: true } : {}),
+    };
     return {
-      outputText: JSON.stringify(result, null, 2),
+      outputText: JSON.stringify(cleanResult, null, 2),
     };
   }
 

@@ -650,6 +650,7 @@ async function extractScannedPdfFallbackInner(
           };
         }
       } catch (err) {
+        if (options?.signal?.aborted) throw err;
         warnings.push(
           `macOS Vision OCR 不可用，已尝试图像渲染回退：${err instanceof Error ? err.message : String(err)}`
         );
@@ -668,6 +669,7 @@ async function extractScannedPdfFallbackInner(
         {
           timeout: 20_000,
           windowsHide: true,
+          signal: options?.signal,
         }
       );
       const files = (await readdir(outDir))
@@ -700,7 +702,8 @@ async function extractScannedPdfFallbackInner(
           warnings,
         };
       }
-    } catch {
+    } catch (err) {
+      if (options?.signal?.aborted) throw err;
       // continue to bundled pdfjs-dist + @napi-rs/canvas renderer
     }
   }
@@ -739,7 +742,7 @@ async function extractScannedPdfFallbackInner(
       await execFileAsync(
         "/usr/bin/sips",
         ["-s", "format", "jpeg", "-s", "formatOptions", "78", "-Z", "1440", filePath, "--out", outPath],
-        { timeout: 12_000 }
+        { timeout: 12_000, signal: options?.signal }
       );
       const img = await readImageIfBounded(outPath, 1, "image/jpeg", maxImageBytes, docName);
       if (img) {
@@ -752,7 +755,8 @@ async function extractScannedPdfFallbackInner(
         });
         return { method: "sips", ocrText: null, images: [img], totalPages, renderedPages: 1, warnings };
       }
-    } catch {
+    } catch (err) {
+      if (options?.signal?.aborted) throw err;
       // continue to qlmanage
     }
   }
@@ -762,6 +766,7 @@ async function extractScannedPdfFallbackInner(
     try {
       await execFileAsync("/usr/bin/qlmanage", ["-t", "-s", "1440", "-o", outDir, filePath], {
         timeout: 12_000,
+        signal: options?.signal,
       });
       const pngs = (await readdir(outDir)).filter((f) => f.toLowerCase().endsWith(".png")).sort();
       if (pngs[0]) {
@@ -777,7 +782,8 @@ async function extractScannedPdfFallbackInner(
           return { method: "qlmanage", ocrText: null, images: [img], totalPages, renderedPages: 1, warnings };
         }
       }
-    } catch {
+    } catch (err) {
+      if (options?.signal?.aborted) throw err;
       // fall through
     }
   }

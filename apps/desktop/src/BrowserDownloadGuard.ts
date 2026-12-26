@@ -74,10 +74,21 @@ function isLoopbackHost(host: string): boolean {
   return false;
 }
 
+function isPrivateNetworkHost(host: string): boolean {
+  const clean = host.startsWith("::ffff:") ? host.slice(7) : host;
+  if (/^10\.\d+\.\d+\.\d+$/.test(clean) || /^192\.168\.\d+\.\d+$/.test(clean)) return true;
+  const m172 = /^172\.(\d+)\.\d+\.\d+$/.exec(clean);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  const m100 = /^100\.(\d+)\.\d+\.\d+$/.exec(clean);
+  if (m100 && Number(m100[1]) >= 64 && Number(m100[1]) <= 127) return true;
+  if (/^f[cd][0-9a-f]{2}:/i.test(host)) return true;
+  return false;
+}
+
 /**
  * Synchronous SSRF guard for `persist:veloom-browser` subresources and subframes.
  * Always blocks cloud metadata/link-local hosts and unknown schemes; blocks loopback
- * hosts unless explicitly present in `approvedPrivateHosts`.
+ * and private RFC1918/ULA hosts unless explicitly present in `approvedPrivateHosts`.
  */
 export function isBlockedBrowserSubresourceUrl(
   rawUrl: string,
@@ -107,7 +118,7 @@ export function isBlockedBrowserSubresourceUrl(
   if (isCloudMetadataOrLinkLocalHost(host)) {
     return true;
   }
-  if (isLoopbackHost(host)) {
+  if (isLoopbackHost(host) || isPrivateNetworkHost(host)) {
     if (approvedPrivateHosts?.has(host) || approvedPrivateHosts?.has(parsed.host.toLowerCase())) {
       return false;
     }
@@ -121,16 +132,34 @@ export function routeManagedBrowserDownload(params: {
   item: DownloadItem;
   reservedPaths: Set<string>;
   onSaved: (absPath: string, relativePath: string) => void;
-}): { managed: boolean; savePath?: string; relativePath?: string } {
+}): { managed: boolean; blocked?: boolean; reason?: string; savePath?: string; relativePath?: string } {
   const filename = params.item.getFilename();
   const totalBytes = typeof params.item.getTotalBytes === "function" ? params.item.getTotalBytes() : 0;
   const guard = validateManagedBrowserDownload(filename, totalBytes);
-  if (!guard.allowed) return { managed: false };
+  if (!guard.allowed) {
+    try {
+      params.item.cancel();
+    } catch {
+      // ignore cancel error
+    }
+    return { managed: false, blocked: true, reason: guard.reason };
+  }
   const target = resolveSafeManagedInboxDownload(params.projectRoot, filename, params.reservedPaths);
   if (!target) return { managed: false };
   try {
     params.reservedPaths.add(target.absPath);
     params.item.setSavePath(target.absPath);
+    params.item.on("updated", () => {
+      const received =
+        typeof params.item.getReceivedBytes === "function" ? params.item.getReceivedBytes() : 0;
+      if (Number.isFinite(received) && received > MAX_MANAGED_DOWNLOAD_BYTES) {
+        try {
+          params.item.cancel();
+        } catch {
+          // ignore
+        }
+      }
+    });
     params.item.once("done", (_event, state) => {
       params.reservedPaths.delete(target.absPath);
       if (state === "completed") {

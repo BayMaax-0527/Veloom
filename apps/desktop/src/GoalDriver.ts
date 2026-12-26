@@ -64,10 +64,12 @@ interface PendingQueuedGoalRound {
 }
 
 const MAX_CANCELLED_ROUND_IDS = 128;
+const MAX_GOAL_ARMED_MS = 4 * 60 * 60 * 1000;
 
 export class GoalDriver {
   private readonly cache = new Map<string, SessionGoalState | null>();
   private readonly armedSessions = new Set<string>();
+  private readonly armedSince = new Map<string, number>();
   private readonly pendingWaits = new Map<string, AbortController>();
   private readonly pendingQueuedRounds = new Map<string, PendingQueuedGoalRound>();
   private readonly cancelledRoundItemIds = new Set<string>();
@@ -118,6 +120,7 @@ export class GoalDriver {
       updatedAt: Date.now(),
     };
     this.armedSessions.add(sessionId);
+    this.armedSince.set(sessionId, Date.now());
     this.saveGoal(sessionId, goal);
     return { ok: true, goal: { ...goal } };
   }
@@ -169,6 +172,7 @@ export class GoalDriver {
           nextStatus = "blocked";
           nextActivation = "disarmed";
           this.armedSessions.delete(sessionId);
+          this.armedSince.delete(sessionId);
           this.cancelPendingRound(sessionId);
         }
       } else if (patch.status === "complete") {
@@ -177,11 +181,13 @@ export class GoalDriver {
         nextBlockedChecks = 0;
         nextBlockedReason = undefined;
         this.armedSessions.delete(sessionId);
+        this.armedSince.delete(sessionId);
         this.cancelPendingRound(sessionId);
       } else if (patch.status === "paused") {
         nextStatus = "paused";
         nextActivation = "disarmed";
         this.armedSessions.delete(sessionId);
+        this.armedSince.delete(sessionId);
         this.cancelPendingRound(sessionId);
       } else if (patch.status === "active") {
         nextStatus = "active";
@@ -189,6 +195,7 @@ export class GoalDriver {
         nextBlockedChecks = 0;
         nextBlockedReason = undefined;
         this.armedSessions.add(sessionId);
+        this.armedSince.set(sessionId, Date.now());
       }
     } else if (patch.progressSummary?.trim()) {
       nextBlockedChecks = 0;
@@ -379,6 +386,7 @@ export class GoalDriver {
   disposeSession(sessionId: string): void {
     this.cancelPendingRound(sessionId, { replayNotices: false });
     this.armedSessions.delete(sessionId);
+    this.armedSince.delete(sessionId);
     this.cache.delete(sessionId);
   }
 
@@ -386,6 +394,7 @@ export class GoalDriver {
     const sessionIds = new Set([...this.pendingWaits.keys(), ...this.pendingQueuedRounds.keys()]);
     for (const sessionId of sessionIds) this.cancelPendingRound(sessionId, { replayNotices: false });
     this.armedSessions.clear();
+    this.armedSince.clear();
     this.cache.clear();
     this.cancelledRoundItemIds.clear();
   }
@@ -411,6 +420,20 @@ export class GoalDriver {
           ...latest,
           status: "paused",
           activation: "disarmed",
+          revision: latest.revision + 1,
+          updatedAt: Date.now(),
+        });
+        return;
+      }
+      const startedAt = this.armedSince.get(sessionId);
+      if (startedAt && Date.now() - startedAt > MAX_GOAL_ARMED_MS) {
+        this.armedSessions.delete(sessionId);
+        this.armedSince.delete(sessionId);
+        this.saveGoal(sessionId, {
+          ...latest,
+          status: "paused",
+          activation: "disarmed",
+          lastProgressSummary: "已达到连续目标单次安全运行时长上限（4 小时），已自动暂停。",
           revision: latest.revision + 1,
           updatedAt: Date.now(),
         });

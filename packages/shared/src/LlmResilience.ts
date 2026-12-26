@@ -406,7 +406,12 @@ export class EndpointCircuitBreaker {
       this.buckets.clear();
       return;
     }
-    this.buckets.delete(normalizeEndpointKey(rawUrlOrKey));
+    const base = normalizeEndpointKey(rawUrlOrKey);
+    this.buckets.delete(base);
+    const prefix = `${base}::`;
+    for (const key of Array.from(this.buckets.keys())) {
+      if (key.startsWith(prefix)) this.buckets.delete(key);
+    }
   }
 }
 
