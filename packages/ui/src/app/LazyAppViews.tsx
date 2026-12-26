@@ -23,6 +23,15 @@ const LazySettingsModal = lazy(async () => ({
 const LazyOnboardingWizard = lazy(async () => ({
   default: (await import("../components/OnboardingWizard.js")).OnboardingWizard,
 }));
+const LazyTrajectoryView = lazy(async () => ({
+  default: (await import("../components/TrajectoryView.js")).TrajectoryView,
+}));
+const LazyCommandPalette = lazy(async () => ({
+  default: (await import("../components/CommandPalette.js")).CommandPalette,
+}));
+const LazyPersonalSkillEditorModal = lazy(async () => ({
+  default: (await import("../components/PersonalSkillEditorModal.js")).PersonalSkillEditorModal,
+}));
 
 function ViewLoadingFallback({ label }: { label: string }) {
   const { t } = useT();
@@ -116,5 +125,34 @@ export function OnboardingWizard(props: ComponentProps<typeof LazyOnboardingWiza
         <LazyOnboardingWizard {...props} />
       </Suspense>
     </ErrorBoundary>
+  );
+}
+
+export function TrajectoryView(props: ComponentProps<typeof LazyTrajectoryView>) {
+  const { t } = useT();
+  return (
+    <ErrorBoundary variant="panel" resetKey="trajectory" title={t("ah.err.timeline")}>
+      <Suspense fallback={<ViewLoadingFallback label={t("ah.err.timeline")} />}>
+        <LazyTrajectoryView {...props} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
+
+export function CommandPalette(props: ComponentProps<typeof LazyCommandPalette>) {
+  if (!props.open) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyCommandPalette {...props} />
+    </Suspense>
+  );
+}
+
+export function PersonalSkillEditorModal(props: ComponentProps<typeof LazyPersonalSkillEditorModal>) {
+  if (!props.open) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyPersonalSkillEditorModal {...props} />
+    </Suspense>
   );
 }

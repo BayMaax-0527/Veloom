@@ -242,6 +242,7 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
               ? rt.loomCore.searchLite(q).catch(() => [])
               : Promise.resolve([]),
           ]);
+          if (signal.aborted) return [];
           if (ownsLoomFrame(rt, _e)) {
             const coreHits = searchCore(state, q);
             const seenLoomTargets = new Set(coreHits.map((item) => item.targetId));

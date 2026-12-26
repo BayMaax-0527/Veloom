@@ -126,5 +126,5 @@ await Promise.all([
 ]);
 
 console.log(
-  "Built Veloom backend bundles (main.js, CoreWorker.cjs, CoreOfficeWorker.js, preload.cjs, speech-worker.cjs, cua-proxy.js, cua-observer.mjs, workspace-mcp/server.js)"
+  "Built Veloom backend bundles (main.js, CoreWorker.cjs, CoreOfficeWorker.js, BackupWorker.js, SheetWorker.js, preload.cjs, speech-worker.cjs, cua-proxy.js, cua-observer.mjs, workspace-mcp/server.js)"
 );

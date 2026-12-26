@@ -8,6 +8,8 @@ export const desktopEntries = [
   "dist/desktop/preload.cjs",
   "dist/desktop/CoreWorker.cjs",
   "dist/desktop/CoreOfficeWorker.js",
+  "dist/desktop/BackupWorker.js",
+  "dist/desktop/SheetWorker.js",
   "dist/desktop/speech-worker.cjs",
   "dist/desktop/cua-proxy.js",
   "dist/desktop/cua-observer.mjs",

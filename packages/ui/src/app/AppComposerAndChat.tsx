@@ -27,9 +27,9 @@ import { SessionActivityPanel } from "../components/SessionActivityPanel.js";
 import { SubagentActivitySection } from "../components/SubagentActivitySection.js";
 import { normalizeSettingsTarget } from "../components/SettingsSectionMeta.js";
 import { TaskMenuContext } from "../components/TaskAccessMenu.js";
-import { TrajectoryView } from "../components/TrajectoryView.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { AppChatTimeline } from "./AppChatTimeline.js";
+import { TrajectoryView } from "./LazyAppViews.js";
 import type { AppState } from "./UseAppState.js";
 import { useT } from "./UseLocale.js";
 import { loadSessionDraft, saveSessionDraft } from "./WorkspaceSessionStorage.js";
@@ -593,6 +593,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         errorText={errorText}
         showJumpBottom={scroll.showJumpBottom}
         messageTargetId={messageTarget?.id ?? null}
+        messageTargetToken={messageTarget ?? null}
         chatScrollRef={scroll.chatScrollRef}
         chatEndRef={scroll.chatEndRef}
         stickToBottomRef={scroll.stickToBottomRef}

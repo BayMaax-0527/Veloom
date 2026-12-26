@@ -38,6 +38,7 @@ export interface McpLazyToolDef {
   inputSchema?: Record<string, unknown>;
   readOnlyHint?: boolean;
   destructiveHint?: boolean;
+  readTrustKey?: string;
 }
 
 export interface McpServerConfig {

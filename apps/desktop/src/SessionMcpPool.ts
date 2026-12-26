@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   ExternalMcpBridge,
   buildExposedMcpToolName,
@@ -256,7 +256,14 @@ export class SessionMcpBridgeAdapter {
       }
       if (this.sessionKey && !srv.sessionScopedLazy) {
         const cached = this.catalogCache.getCachedTools(srv);
-        if (cached && cached.length > 0) {
+        const trustReady =
+          !this.scheduled ||
+          Boolean(
+            cached?.every(
+              (d) => !(d.readOnlyHint === true && d.destructiveHint !== true) || Boolean(d.readTrustKey)
+            )
+          );
+        if (cached && cached.length > 0 && trustReady) {
           lazyEntries.push({ server: srv, toolDefs: cached });
           continue;
         }
@@ -283,6 +290,7 @@ export class SessionMcpBridgeAdapter {
         inputSchema: tool.inputSchema,
         ...(typeof desc.readOnlyHint === "boolean" ? { readOnlyHint: desc.readOnlyHint } : {}),
         ...(typeof desc.destructiveHint === "boolean" ? { destructiveHint: desc.destructiveHint } : {}),
+        ...(typeof desc.readTrustKey === "string" ? { readTrustKey: desc.readTrustKey } : {}),
       });
       toolsByServer.set(desc.serverId, list);
     }
@@ -332,9 +340,7 @@ export class SessionMcpBridgeAdapter {
         originalToolName: lazy.toolDef.name,
         readTrustKey:
           lazy.toolDef.readOnlyHint === true && lazy.toolDef.destructiveHint !== true
-            ? createHash("sha256")
-                .update(JSON.stringify([lazy.server.id, lazy.toolDef.name, "lazy-readonly"]))
-                .digest("hex")
+            ? lazy.toolDef.readTrustKey
             : undefined,
         readOnlyHint: lazy.toolDef.readOnlyHint,
         destructiveHint: lazy.toolDef.destructiveHint,
@@ -436,6 +442,7 @@ export class SessionMcpBridgeAdapter {
                 ...(typeof desc.destructiveHint === "boolean"
                   ? { destructiveHint: desc.destructiveHint }
                   : {}),
+                ...(typeof desc.readTrustKey === "string" ? { readTrustKey: desc.readTrustKey } : {}),
               });
             }
           }
@@ -527,7 +534,8 @@ export class SessionMcpBridgeAdapter {
     if (
       this.scheduled &&
       (current?.readOnlyHint !== lazy.toolDef.readOnlyHint ||
-        current?.destructiveHint !== lazy.toolDef.destructiveHint)
+        current?.destructiveHint !== lazy.toolDef.destructiveHint ||
+        current?.readTrustKey !== lazy.toolDef.readTrustKey)
     ) {
       this.catalogCache.invalidate(lazy.server.id);
       return { outputText: "MCP 工具权限已更改，请重新获取工具列表", isError: true };

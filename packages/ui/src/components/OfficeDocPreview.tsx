@@ -166,7 +166,7 @@ export function OfficeDocPreview({
         ? "structured"
         : slide
           ? "canvas"
-          : data.kind === "pdf" || (pdfSource && !data.pdfCjkDegraded)
+          : data.kind === "pdf" || ((data.pdfBytes ?? data.pdfBase64) && !data.pdfCjkDegraded)
             ? "pdf"
             : data.kind === "ppt" && (data.pptSlides?.length ?? 0) > 0
               ? "canvas"

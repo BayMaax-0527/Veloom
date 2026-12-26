@@ -78,6 +78,7 @@ export interface AppChatTimelineProps {
   errorText: string | null;
   showJumpBottom: boolean;
   messageTargetId: string | null;
+  messageTargetToken?: unknown;
   chatScrollRef: React.RefObject<HTMLDivElement | null>;
   chatEndRef: React.RefObject<HTMLDivElement | null>;
   stickToBottomRef: React.MutableRefObject<boolean>;
@@ -137,6 +138,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     errorText,
     showJumpBottom,
     messageTargetId,
+    messageTargetToken,
     chatScrollRef,
     chatEndRef,
     stickToBottomRef,
@@ -294,7 +296,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     chatScrollRef,
     activeSession?.id,
     messageTargetId,
-    editingUserMsgId
+    editingUserMsgId,
+    messageTargetToken ?? messageTargetId
   );
   const handleJumpToSearchMatch = useCallback(
     (msgId: string) => {

@@ -321,7 +321,8 @@ export async function loadQuickInboxEvidenceImages(
 // following symlinks. Bound outstanding reads, including on a cold mailbox.
 export async function* searchInboxDays(dataDir: string, projectId: string, signal: AbortSignal) {
   const dir = resolveQuickInboxDir(dataDir, projectId);
-  const entries = (await readdir(dir, { withFileTypes: true }))
+  const rawEntries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const entries = rawEntries
     .filter((e) => e.isFile() && /^\d{4}-\d{2}-\d{2}\.md$/.test(e.name))
     .map((e) => e.name)
     .sort()
@@ -330,14 +331,16 @@ export async function* searchInboxDays(dataDir: string, projectId: string, signa
     const rows = await Promise.all(
       entries.slice(i, i + 12).map(async (name) => {
         const path = resolveUnder(dir, name);
-        const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => null);
+        const fd = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => null);
         if (!fd) return null;
         try {
           if (signal.aborted || !(await fd.stat()).isFile()) return null;
           const markdown = await fd.readFile("utf8");
           return { date: name.slice(0, 10), markdown };
+        } catch {
+          return null;
         } finally {
-          await fd.close();
+          await fd.close().catch(() => {});
         }
       })
     );

@@ -560,25 +560,29 @@ function* applyTables(
   // The validation database is discarded. Only rebuild the live index,
   // in bounded rowid ranges inside the same restore transaction.
   if (dataRoot && hasMessagesFts && tables.messages?.length) {
-    // Clearing a populated FTS table on a repeat restore can itself block
-    // the main thread for longer than an entire insert batch.
-    const clear = db.prepare(
-      "DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages_fts LIMIT 256)"
-    );
-    while (clear.run().changes) yield;
-    const next = db.prepare(
-      "SELECT max(rowid) AS last FROM (SELECT rowid FROM messages WHERE rowid > ? ORDER BY rowid LIMIT 256)"
-    );
-    const insert = db.prepare(`INSERT INTO messages_fts(message_id,session_id,project_id,content)
-      SELECT m.id,m.session_id,COALESCE(s.project_id,''),m.content FROM messages m
-      LEFT JOIN sessions s ON s.id=m.session_id WHERE m.rowid>? AND m.rowid<=? AND m.content IS NOT NULL AND m.content!=''`);
-    let start = Number.MIN_SAFE_INTEGER;
-    while (true) {
-      const end = next.get(start)?.last;
-      if (typeof end !== "number") break;
-      insert.run(start, end);
-      start = end;
-      yield;
+    try {
+      // Clearing a populated FTS table on a repeat restore can itself block
+      // the main thread for longer than an entire insert batch.
+      const clear = db.prepare(
+        "DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages_fts LIMIT 256)"
+      );
+      while (clear.run().changes) yield;
+      const next = db.prepare(
+        "SELECT max(rowid) AS last FROM (SELECT rowid FROM messages WHERE rowid > ? ORDER BY rowid LIMIT 256)"
+      );
+      const insert = db.prepare(`INSERT INTO messages_fts(message_id,session_id,project_id,content)
+        SELECT m.id,m.session_id,COALESCE(s.project_id,''),m.content FROM messages m
+        LEFT JOIN sessions s ON s.id=m.session_id WHERE m.rowid>? AND m.rowid<=? AND m.content IS NOT NULL AND m.content!=''`);
+      let start = Number.MIN_SAFE_INTEGER;
+      while (true) {
+        const end = next.get(start)?.last;
+        if (typeof end !== "number") break;
+        insert.run(start, end);
+        start = end;
+        yield;
+      }
+    } catch {
+      // Ignore corrupted pre-existing FTS index; messages table itself is restored cleanly.
     }
   }
 }

@@ -267,11 +267,18 @@ async function readTaggedReply(
       conn.write("\r\n");
       continue;
     }
-    if (remaining && /^A[0-9]+ (?:OK|NO|BAD)\b/i.test(line)) {
-      tag = line.split(" ", 1)[0];
-      if (!remaining.delete(tag)) throw new Error("邮箱返回了未知的命令标识");
-    }
-    if (line.startsWith(`${tag} `)) {
+    if (remaining) {
+      if (/^A[0-9]+ (?:OK|NO|BAD)\b/i.test(line)) {
+        const matchedTag = line.split(" ", 1)[0];
+        if (!remaining.delete(matchedTag)) throw new Error("邮箱返回了未知的命令标识");
+        const token = line
+          .slice(matchedTag.length + 1)
+          .split(" ", 1)[0]
+          .toUpperCase();
+        const status: "OK" | "NO" | "BAD" = token === "OK" || token === "NO" ? token : "BAD";
+        return { tag: matchedTag, status, lines, literals };
+      }
+    } else if (line.startsWith(`${tag} `)) {
       const token = line
         .slice(tag.length + 1)
         .split(" ", 1)[0]
@@ -302,13 +309,30 @@ export async function fetchBodyBatch(conn: LineSocket, uids: number[], nextTag: 
   const replies = new Map<number, Awaited<ReturnType<typeof imapCommand>>>();
   conn.write(uids.map((uid, i) => `${tags[i]} UID FETCH ${uid} (UID BODY.PEEK[])\r\n`).join(""));
   let ambiguous = false;
+  let sawBad = false;
   for (let i = 0; i < tags.length; i++) {
     const response = await readTaggedReply(conn, tags[i], "", IMAP_LITERAL_KEEP_BYTES, remaining);
-    if (response.status === "BAD") throw new Error("邮箱拒绝只读查询");
-    if (response.literals.length > 1) ambiguous = true;
-    replies.set(uids[tags.indexOf(response.tag)], response);
+    if (response.status === "BAD") sawBad = true;
+    const tagIndex = tags.indexOf(response.tag);
+    const expectedUid = tagIndex >= 0 ? uids[tagIndex] : -1;
+    if (response.tag !== tags[i] || response.literals.length > 1) {
+      ambiguous = true;
+    } else if (response.status === "NO" && response.literals.length > 0) {
+      ambiguous = true;
+    } else if (response.status === "OK") {
+      const bodyIdx = response.lines.findIndex((line) =>
+        /^\*\s+\d+\s+FETCH\s+\(.*\bBODY\[\]\s+\{\d+\}$/i.test(line)
+      );
+      const bodyLine = bodyIdx < 0 ? "" : response.lines.slice(bodyIdx, bodyIdx + 2).join(" ");
+      const received = Array.from(bodyLine.matchAll(/\bUID\s+(\d+)\b/gi));
+      if (response.literals.length !== 1 || received.length !== 1 || Number(received[0][1]) !== expectedUid) {
+        ambiguous = true;
+      }
+    }
+    if (expectedUid >= 0) replies.set(expectedUid, response);
   }
-  // Some servers interleave untagged responses before the first completion.
+  if (sawBad) throw new Error("邮箱拒绝只读查询");
+  // Some servers complete pipelined fetches out of order or interleave untagged responses.
   // Drain all tags first and re-issue ambiguous reads individually.
   if (ambiguous) replies.clear();
   return replies;

@@ -38,6 +38,8 @@ async function main() {
     join(repoRoot, "dist", "desktop", "main.js"),
     join(repoRoot, "dist", "desktop", "preload.cjs"),
     join(repoRoot, "dist", "desktop", "CoreOfficeWorker.js"),
+    join(repoRoot, "dist", "desktop", "BackupWorker.js"),
+    join(repoRoot, "dist", "desktop", "SheetWorker.js"),
     join(repoRoot, "dist", "desktop", "speech-worker.cjs"),
     join(repoRoot, "dist", "desktop", "cua-proxy.js"),
     join(repoRoot, "dist", "desktop", "cua-observer.mjs"),

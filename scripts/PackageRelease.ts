@@ -155,6 +155,8 @@ export function shouldUnpackFromAsar(relPath: string): boolean {
   if (
     norm === "dist/desktop/CoreWorker.cjs" ||
     norm === "dist/desktop/CoreOfficeWorker.js" ||
+    norm === "dist/desktop/BackupWorker.js" ||
+    norm === "dist/desktop/SheetWorker.js" ||
     norm === "dist/desktop/speech-worker.cjs" ||
     norm === "dist/desktop/cua-proxy.js" ||
     norm === "dist/desktop/cua-observer.mjs" ||

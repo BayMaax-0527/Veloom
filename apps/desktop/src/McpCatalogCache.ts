@@ -111,6 +111,9 @@ function sanitizeCachedTools(tools: readonly McpLazyToolDef[]): McpLazyToolDef[]
       ...(t.inputSchema && typeof t.inputSchema === "object" ? { inputSchema: t.inputSchema } : {}),
       ...(typeof t.readOnlyHint === "boolean" ? { readOnlyHint: t.readOnlyHint } : {}),
       ...(typeof t.destructiveHint === "boolean" ? { destructiveHint: t.destructiveHint } : {}),
+      ...(typeof t.readTrustKey === "string" && /^[a-f0-9]{16,128}$/i.test(t.readTrustKey)
+        ? { readTrustKey: t.readTrustKey }
+        : {}),
     }));
 }
 

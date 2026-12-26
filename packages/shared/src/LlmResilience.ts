@@ -438,6 +438,7 @@ async function fetchAttempt(
     const res = await options.fetchImpl(url, init);
     if (
       !res.ok ||
+      res.redirected ||
       !res.body ||
       !res.headers?.get?.("content-type")?.toLowerCase().includes("text/event-stream")
     )

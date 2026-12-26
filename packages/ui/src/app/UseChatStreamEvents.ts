@@ -158,39 +158,54 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
   useEffect(() => {
     let deltaRafId: number | null = null;
+    const burstBySession = new Map<string, { lastPaint: number; burstLength: number }>();
+    const pendingSessions = new Set<string>();
     const cancelDeltaRaf = () => {
       if (deltaRafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(deltaRafId);
       }
       deltaRafId = null;
+      pendingSessions.clear();
     };
     const flushLiveTurnsSnapshot = () => {
       cancelDeltaRaf();
       setLiveTurns(liveTurnsRef.current);
     };
-    let lastPaint = 0;
-    let burstLength = 0;
-    let lastSession = "";
     const scheduleDeltaFlush = (sessionId: string, length: number) => {
       // The first fragment and short responses stay responsive. As Markdown
-      // grows, batch more fragments per parse. Non-text updates always flush.
-      if (sessionId !== lastSession) {
-        lastPaint = 0;
-        burstLength = 0;
-        lastSession = sessionId;
-      }
-      burstLength += length;
+      // grows, batch more fragments per parse per session. Non-text updates always flush.
+      const state = burstBySession.get(sessionId) ?? { lastPaint: 0, burstLength: 0 };
+      state.burstLength += length;
+      burstBySession.set(sessionId, state);
+      pendingSessions.add(sessionId);
       if (typeof requestAnimationFrame !== "function") {
+        pendingSessions.clear();
         setLiveTurns(liveTurnsRef.current);
         return;
       }
       if (deltaRafId !== null) return;
       const paint = (now: number) => {
-        if (lastPaint > 0 && now - lastPaint < Math.min(100, 25 + burstLength / 42)) {
+        let ready = pendingSessions.size === 0;
+        for (const sid of pendingSessions) {
+          const entry = burstBySession.get(sid);
+          if (
+            !entry ||
+            entry.lastPaint === 0 ||
+            now - entry.lastPaint >= Math.min(100, 25 + entry.burstLength / 42)
+          ) {
+            ready = true;
+            break;
+          }
+        }
+        if (!ready) {
           deltaRafId = requestAnimationFrame(paint);
           return;
         }
-        lastPaint = now;
+        for (const sid of pendingSessions) {
+          const entry = burstBySession.get(sid);
+          if (entry) entry.lastPaint = now;
+        }
+        pendingSessions.clear();
         deltaRafId = null;
         if (!mountedRef.current) return;
         setLiveTurns(liveTurnsRef.current);
@@ -319,7 +334,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_started") {
-        cancelDeltaRaf();
+        burstBySession.delete(ev.sessionId);
         const startedState: LiveTurnState = {
           providerId: ev.providerId,
           startedAt: ev.startedAt,
@@ -328,7 +343,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           blocks: [],
         };
         liveTurnsRef.current = { ...liveTurnsRef.current, [ev.sessionId]: startedState };
-        setLiveTurns(liveTurnsRef.current);
+        flushLiveTurnsSnapshot();
         setSessions((prev) =>
           prev.map((s) =>
             s.id === ev.sessionId ? { ...s, messageCount: Math.max(1, s.messageCount ?? 0) } : s
@@ -359,8 +374,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_steer_committed") {
-        cancelDeltaRaf();
-        lastSession = "";
+        burstBySession.delete(ev.sessionId);
         const nextLiveState: LiveTurnState = {
           providerId: ev.providerId,
           startedAt: ev.startedAt,
@@ -369,10 +383,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           blocks: [],
         };
         liveTurnsRef.current = { ...liveTurnsRef.current, [ev.sessionId]: nextLiveState };
-        setLiveTurns((prev) => ({
-          ...prev,
-          [ev.sessionId]: nextLiveState,
-        }));
+        flushLiveTurnsSnapshot();
         if (ev.sessionId === activeSessionRef.current) {
           messagesFetchSeqRef.current += 1;
           setMessages((prev) => {
@@ -390,18 +401,13 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_released") {
-        cancelDeltaRaf();
+        burstBySession.delete(ev.sessionId);
         if (ev.outcome === "cancelled" && ev.sessionId in liveTurnsRef.current) {
           const nextRef = { ...liveTurnsRef.current };
           delete nextRef[ev.sessionId];
           liveTurnsRef.current = nextRef;
-          setLiveTurns((prev) => {
-            if (!(ev.sessionId in prev)) return prev;
-            const next = { ...prev };
-            delete next[ev.sessionId];
-            return next;
-          });
         }
+        flushLiveTurnsSnapshot();
         return;
       }
 
@@ -537,7 +543,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_completed") {
-        cancelDeltaRaf();
+        burstBySession.delete(ev.sessionId);
         const liveRef = liveTurnsRef.current[ev.sessionId];
         if (liveRef) {
           const ephemeral = liveRef.blocks.filter(
@@ -550,21 +556,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           delete nextRef[ev.sessionId];
           liveTurnsRef.current = nextRef;
         }
-        setLiveTurns((prev) => {
-          const live = prev[ev.sessionId];
-          if (!live) return prev;
-          if (!liveRef && ev.message?.id) {
-            const ephemeral = live.blocks.filter(
-              (b) => b.type === "web_grounding" && !b.grounding.persistAllowed
-            );
-            if (ephemeral.length > 0) {
-              ephemeralGroundingRef.current.set(ev.message.id, ephemeral);
-            }
-          }
-          const next = { ...prev };
-          delete next[ev.sessionId];
-          return next;
-        });
+        flushLiveTurnsSnapshot();
         setPendingPermissionsBySession((prev) => {
           if (!(ev.sessionId in prev)) return prev;
           const next = { ...prev };
@@ -617,6 +609,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "app_state_restored") {
+        burstBySession.clear();
         cancelDeltaRaf();
         messagesFetchSeqRef.current += 1;
         liveTurnsRef.current = {};
@@ -630,18 +623,13 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_error") {
-        cancelDeltaRaf();
+        burstBySession.delete(ev.sessionId);
         if (ev.sessionId in liveTurnsRef.current) {
           const nextRef = { ...liveTurnsRef.current };
           delete nextRef[ev.sessionId];
           liveTurnsRef.current = nextRef;
         }
-        setLiveTurns((prev) => {
-          if (!(ev.sessionId in prev)) return prev;
-          const next = { ...prev };
-          delete next[ev.sessionId];
-          return next;
-        });
+        flushLiveTurnsSnapshot();
         setSessions((prev) =>
           prev.map((s) =>
             s.id === ev.sessionId ? { ...s, messageCount: Math.max(1, s.messageCount ?? 0) } : s

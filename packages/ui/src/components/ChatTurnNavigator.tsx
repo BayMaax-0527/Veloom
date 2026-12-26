@@ -43,7 +43,15 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
 
   const railScrollerRef = useRef<HTMLDivElement | null>(null);
   const pointerInsideRef = useRef(false);
+  const focusInsideRef = useRef(false);
+  const keyFocusRafRef = useRef(0);
   const previewId = useId();
+
+  useEffect(() => {
+    return () => {
+      if (keyFocusRafRef.current) window.cancelAnimationFrame(keyFocusRafRef.current);
+    };
+  }, []);
 
   const totalHeight = useMemo(
     () => (items.length > 0 ? items.length * TURN_SPACING_PX + RAIL_INSET_PX * 2 : 0),
@@ -94,10 +102,14 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
     scroller.addEventListener("scroll", onScroll, { passive: true });
     const ro = new ResizeObserver(onScroll);
     ro.observe(scroller);
+    const chatContainer = scroller.querySelector<HTMLElement>(".chat-container");
+    const mo = chatContainer ? new MutationObserver(onScroll) : null;
+    if (chatContainer && mo) mo.observe(chatContainer, { childList: true });
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       scroller.removeEventListener("scroll", onScroll);
       ro.disconnect();
+      mo?.disconnect();
     };
   }, [computeActiveTurn, items.length, scrollContainerRef]);
 
@@ -115,10 +127,17 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
     return () => ro.disconnect();
   }, [items.length]);
 
-  // Keep active mark centered in the fade-free band when pointer is elsewhere
+  // Keep active mark centered in the fade-free band when pointer and keyboard focus are elsewhere
   useEffect(() => {
     const el = railScrollerRef.current;
-    if (!el || pointerInsideRef.current || activeTurn === null || railViewHeight <= 0) return;
+    if (
+      !el ||
+      pointerInsideRef.current ||
+      focusInsideRef.current ||
+      activeTurn === null ||
+      railViewHeight <= 0
+    )
+      return;
     const idx = items.findIndex((i) => i.turn === activeTurn);
     if (idx < 0) return;
     const center = RAIL_INSET_PX + idx * TURN_SPACING_PX + TURN_SPACING_PX / 2;
@@ -152,10 +171,15 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
 
   const previewIndex = previewTurn === null ? -1 : items.findIndex((i) => i.turn === previewTurn);
   const preview = previewIndex >= 0 ? items[previewIndex] : null;
-  const previewCenterY =
+  const rawPreviewCenterY =
     previewIndex >= 0
       ? RAIL_INSET_PX + previewIndex * TURN_SPACING_PX + TURN_SPACING_PX / 2 - railScrollTop
       : 0;
+  const previewHalfH = 52;
+  const previewCenterY =
+    railViewHeight > previewHalfH * 2
+      ? Math.max(previewHalfH, Math.min(railViewHeight - previewHalfH, rawPreviewCenterY))
+      : rawPreviewCenterY;
 
   const start = Math.max(0, Math.floor(railScrollTop / TURN_SPACING_PX) - 12);
   const fadeTop = railScrollTop > 1;
@@ -173,6 +197,15 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
         onPointerLeave={() => {
           pointerInsideRef.current = false;
           setPreviewTurn(null);
+        }}
+        onFocus={() => {
+          focusInsideRef.current = true;
+        }}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            focusInsideRef.current = false;
+            setPreviewTurn(null);
+          }
         }}
       >
         <div
@@ -216,11 +249,13 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
                     event.preventDefault();
                     rail.scrollTop = RAIL_INSET_PX + position * TURN_SPACING_PX - rail.clientHeight / 2;
                     setRailScrollTop(rail.scrollTop);
-                    requestAnimationFrame(() =>
+                    if (keyFocusRafRef.current) window.cancelAnimationFrame(keyFocusRafRef.current);
+                    keyFocusRafRef.current = window.requestAnimationFrame(() => {
+                      keyFocusRafRef.current = 0;
                       rail
                         .querySelector<HTMLElement>(`[data-rail-index="${position}"]`)
-                        ?.focus({ preventScroll: true })
-                    );
+                        ?.focus({ preventScroll: true });
+                    });
                   }}
                   data-rail-index={idx}
                   onFocus={() => setPreviewTurn(item.turn)}

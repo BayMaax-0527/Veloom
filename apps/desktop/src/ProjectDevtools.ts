@@ -179,7 +179,8 @@ export async function searchProjectContent(
         effectiveRoot,
         scan?.signal
       );
-    } catch {
+    } catch (err) {
+      if (scan?.signal.aborted) throw err;
       baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches, effectiveRoot, scan);
     }
   } else {
@@ -301,8 +302,12 @@ function searchWithRipgrep(
 
     const abort = () => {
       terminateChild();
-      finish(signal?.reason);
+      finish(signal?.reason instanceof Error ? signal.reason : new Error("搜索已取消"));
     };
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
     signal?.addEventListener("abort", abort, { once: true });
     const processLine = (line: string) => {
       if (settled) return;

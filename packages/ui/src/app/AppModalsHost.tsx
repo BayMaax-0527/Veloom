@@ -2,14 +2,11 @@ import { getLoomiDisplayName } from "@veloom/shared";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AttachmentImageLightbox } from "../components/ChatAttachments.js";
-import { CommandPalette, type PaletteAction } from "../components/CommandPalette.js";
+import type { PaletteAction } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
-import {
-  PersonalSkillEditorModal,
-  type PersonalSkillDraftPreview,
-} from "../components/PersonalSkillEditorModal.js";
-import { OnboardingWizard, SettingsModal } from "./LazyAppViews.js";
+import type { PersonalSkillDraftPreview } from "../components/PersonalSkillEditorModal.js";
+import { CommandPalette, OnboardingWizard, PersonalSkillEditorModal, SettingsModal } from "./LazyAppViews.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
 import { useT } from "./UseLocale.js";
 import type { AppState } from "./UseAppState.js";

@@ -558,6 +558,11 @@ const transcriptState = new WeakMap<DatabaseSync, { cursor?: TranscriptCursor }>
 export function readTranscript(db: DatabaseSync, sessionId: string, token: string | null) {
   let state = transcriptState.get(db);
   if (!state) {
+    // Do not create TEMP triggers inside an active transaction that may roll back
+    // and leave transcriptState populated without live invalidation triggers.
+    if (db.isTransaction) {
+      return { rows: listMessagesRows(db, sessionId), append: false, token: randomUUID() };
+    }
     const local: { cursor?: TranscriptCursor } = {};
     db.function("veloom_invalidate_history", { directOnly: true }, (session, time) => {
       const cursor = local.cursor;

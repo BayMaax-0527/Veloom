@@ -1,10 +1,10 @@
 import { Worker } from "node:worker_threads";
+import type { XlsxGenerationInput } from "@veloom/shared/OfficeDeliverables.js";
 import type {
   BackupConversationScope,
-  SpreadsheetSearchLocation,
   SpreadsheetPreviewData,
+  SpreadsheetSearchLocation,
 } from "@veloom/shared/Types.js";
-import type { XlsxGenerationInput } from "../../../packages/shared/src/OfficeDeliverables.js";
 import type { readBackupDatabases } from "./BackupDatabase.js";
 
 export type FileJob =
@@ -20,9 +20,28 @@ interface Results {
   generate: Uint8Array;
 }
 
+const DEFAULT_FILE_JOB_TIMEOUT_MS = 120_000;
+
+function minimalWorkerEnv(sourceTree: boolean): Record<string, string> {
+  const env: Record<string, string> = {};
+  if (process.platform === "win32") {
+    if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
+    if (sourceTree) {
+      if (process.env.TEMP) env.TEMP = process.env.TEMP;
+      if (process.env.TMP) env.TMP = process.env.TMP;
+    }
+  } else if (sourceTree && process.env.TMPDIR) {
+    env.TMPDIR = process.env.TMPDIR;
+  }
+  return env;
+}
+
 // Each CPU-heavy operation has an isolated heap which is returned on exit.
 // No worker owns a live write transaction or the user's credentials.
-export function runFileJob<J extends FileJob>(job: J): Promise<Results[J["type"]]> {
+export function runFileJob<J extends FileJob>(
+  job: J,
+  timeoutMs = DEFAULT_FILE_JOB_TIMEOUT_MS
+): Promise<Results[J["type"]]> {
   return new Promise((resolve, reject) => {
     const source = import.meta.url.endsWith(".ts");
     const entry = job.type === "generate" || job.type === "sheet" ? "SheetWorker" : "BackupWorker";
@@ -31,20 +50,36 @@ export function runFileJob<J extends FileJob>(job: J): Promise<Results[J["type"]
       {
         name: entry,
         execArgv: [],
-        env: {},
+        env: minimalWorkerEnv(source),
         workerData: { entry, job },
       }
     );
     let result: Results[J["type"]] | undefined;
     let completed = false;
+    let settled = false;
+    const finish = (err?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err !== undefined) {
+        void worker.terminate().catch(() => {});
+        reject(err);
+      } else {
+        resolve(result as Results[J["type"]]);
+      }
+    };
+    const timer = setTimeout(() => {
+      finish(new Error("文件处理进程超时"));
+    }, timeoutMs);
+    timer.unref?.();
     worker.once("message", (value) => {
       result = value;
       completed = true;
     });
-    worker.once("error", reject);
+    worker.once("error", (err) => finish(err));
     worker.once("exit", (code) => {
-      if (code !== 0 || !completed) reject(new Error("文件处理进程意外退出"));
-      else resolve(result as Results[J["type"]]);
+      if (code !== 0 || !completed) finish(new Error("文件处理进程意外退出"));
+      else finish();
     });
   });
 }

@@ -173,6 +173,7 @@ function enforceCascadeLayerOrderPlugin(): Plugin {
 
 function resolveManualChunk(id: string): string | undefined {
   const normalized = id.replaceAll("\\", "/");
+  if (normalized.endsWith("/components/ProviderBrandIcon.tsx")) return "provider-brand-icons";
   if (!normalized.includes("/node_modules/")) return undefined;
   if (normalized.includes("/node_modules/pdfjs-dist/")) return "vendor-pdf";
   if (normalized.includes("/node_modules/@xterm/")) return "vendor-terminal";

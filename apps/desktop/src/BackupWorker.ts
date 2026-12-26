@@ -8,5 +8,6 @@ if (job.type === "export") {
   const bytes = workspace ? new TextEncoder().encode(JSON.stringify(workspace)) : undefined;
   parentPort!.postMessage(bytes, bytes ? [bytes.buffer] : []);
 } else if (job.type === "validate") {
-  parentPort!.postMessage(readBackupDatabases(new Map([["state/workspace.json", Buffer.from(job.bytes)]])));
+  const view = Buffer.from(job.bytes.buffer, job.bytes.byteOffset, job.bytes.byteLength);
+  parentPort!.postMessage(readBackupDatabases(new Map([["state/workspace.json", view]])));
 }

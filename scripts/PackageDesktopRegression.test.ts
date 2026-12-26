@@ -88,6 +88,8 @@ test("R5-P1-17: uiFiles packages allowlisted dist/ui/pdfjs cmaps and standard_fo
 
 test("packaged roots cover Office, MCP, bundled connectors and their skills", () => {
   assert.ok(desktopEntries.includes("dist/desktop/CoreOfficeWorker.js"));
+  assert.ok(desktopEntries.includes("dist/desktop/BackupWorker.js"));
+  assert.ok(desktopEntries.includes("dist/desktop/SheetWorker.js"));
   assert.ok(desktopEntries.includes("dist/desktop/cua-proxy.js"));
   assert.ok(desktopEntries.includes("dist/desktop/cua-observer.mjs"));
   assert.ok(desktopEntries.includes("dist/workspace-mcp/relay.js"));

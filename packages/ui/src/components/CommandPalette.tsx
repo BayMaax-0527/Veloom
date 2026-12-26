@@ -363,7 +363,6 @@ export function CommandPalette({
           .global(projectId, query)
           .then((items) => {
             if (!cancelled) {
-              pending = false;
               setGlobalResult({ projectId, loomRefreshSignal, query, items, error: null });
             }
           })
@@ -377,6 +376,9 @@ export function CommandPalette({
                 error: err instanceof Error ? err.message : String(err),
               });
             }
+          })
+          .finally(() => {
+            pending = false;
           });
       },
       query ? 90 : 0

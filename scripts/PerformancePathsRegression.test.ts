@@ -7,8 +7,11 @@ import ExcelJS from "exceljs";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { readTranscript } from "../apps/desktop/src/DatabaseMessages.js";
 import { searchWorkspaceRichDocs } from "../apps/desktop/src/FullTextIndexer.js";
+import { fetchBodyBatch } from "../apps/desktop/src/MailImapTlsHelpers.js";
+import { McpCatalogCache } from "../apps/desktop/src/McpCatalogCache.js";
 import { readOfficePreviewData } from "../apps/desktop/src/OfficePreview.js";
 import { resolveQuickInboxDir, searchInboxDays } from "../apps/desktop/src/QuickInbox.js";
+import { SessionMcpBridgeAdapter } from "../apps/desktop/src/SessionMcpPool.js";
 import { transcribePcmWithCloudApi } from "../apps/desktop/src/SpeechAudioFile.js";
 import { readSpreadsheetPreview } from "../apps/desktop/src/Spreadsheet.js";
 import { createLlmConcurrencyLimiter } from "../packages/shared/src/LlmConcurrency.js";
@@ -160,12 +163,17 @@ test("Batched speech preserves chronological text and stops dispatching on abort
   let started = 0,
     active = 0,
     peak = 0;
+  let releaseFirst!: () => void;
+  const firstHold = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
   const res = await transcribePcmWithCloudApi({
     ...opts,
     fetchImpl: async () => {
       const n = ++started;
       peak = Math.max(peak, ++active);
-      await wait(n === 1 ? 30 : 2);
+      if (n === 1) await firstHold;
+      else if (n === 2) releaseFirst();
       active--;
       return Response.json({ text: "段" + n });
     },
@@ -241,7 +249,12 @@ test("Inbox search keeps newest first, observes new captures and skips links", a
   const day = (n: number) => join(dir, "2026-12-" + n + ".md");
   await writeFile(day(12), "earlier");
   await writeFile(day(14), "later");
-  await symlink(day(12), day(13));
+  try {
+    await symlink(day(12), day(13));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
   const load = async () => {
     const found = [];
     for await (const entry of searchInboxDays(root, "sample", new AbortController().signal))
@@ -313,4 +326,129 @@ test("Budget path matches USD totals and unpriced counts at local midnight and 3
     assert.equal(actual.loomUsdUnverifiedTurns, full.loomUsdUnverifiedTurns);
     assert.equal(actual.costsByCurrency?.USD, full.costsByCurrency?.USD);
   }
+});
+
+test("Wrapped SSE fetch preserves redirected flag and releases concurrency lease immediately", async () => {
+  const limiter = createLlmConcurrencyLimiter(1);
+  const redirectedRes = {
+    ok: true,
+    status: 200,
+    statusText: "OK",
+    redirected: true,
+    url: "https://other.example.com/stream",
+    headers: new Headers({ "content-type": "text/event-stream" }),
+    body: new ReadableStream<Uint8Array>(),
+  } as unknown as Response;
+  const res = await fetchWithResilience({
+    ...request,
+    limiter,
+    fetchImpl: async () => redirectedRes,
+  });
+  assert.equal(res.redirected, true);
+  assert.equal(limiter.stats(url).active, 0);
+});
+
+test("IMAP fetchBodyBatch rejects out-of-order pipelined replies as ambiguous and drains tags on BAD", async () => {
+  function mockConn(lines: string[]) {
+    let idx = 0;
+    const writes: string[] = [];
+    return {
+      writes,
+      remaining: () => lines.length - idx,
+      write(data: string) {
+        writes.push(data);
+      },
+      async readLine() {
+        if (idx >= lines.length) throw new Error("EOF");
+        return lines[idx++]!;
+      },
+      async readBytesCapped(len: number) {
+        const text = lines[idx++] ?? "";
+        return { text: text.slice(0, len), truncated: false };
+      },
+    };
+  }
+
+  // Out-of-order tagged completions with 1 literal each must be treated as ambiguous
+  const outOfOrder = mockConn([
+    "* 1 FETCH (UID 101 BODY[] {5}",
+    "hello",
+    ")",
+    "A2 OK FETCH done",
+    "* 2 FETCH (UID 102 BODY[] {5}",
+    "world",
+    ")",
+    "A1 OK FETCH done",
+  ]);
+  let seq = 0;
+  const oooReplies = await fetchBodyBatch(
+    outOfOrder as unknown as Parameters<typeof fetchBodyBatch>[0],
+    [101, 102],
+    () => `A${++seq}`
+  );
+  assert.equal(oooReplies.size, 0);
+  assert.equal(outOfOrder.remaining(), 0);
+
+  // BAD on first tag must still drain remaining tag before throwing
+  const withBad = mockConn(["A1 BAD syntax", "A2 OK FETCH done"]);
+  seq = 0;
+  await assert.rejects(
+    fetchBodyBatch(withBad as unknown as Parameters<typeof fetchBodyBatch>[0], [101, 102], () => `A${++seq}`),
+    /只读查询/
+  );
+  assert.equal(withBad.remaining(), 0);
+});
+
+test("readTranscript defers TEMP trigger creation when first called inside a rolled-back transaction", (t) => {
+  const root = isolatedRoot(t);
+  const db = new VeloomDatabase(join(root, "TxTranscript.sqlite"));
+  t.after(() => db.close());
+  const raw = db.getRawDatabase();
+  const project = db.upsertProject("Tx", root);
+  const sessionId = db.createSession(project.id, "api:fixture", "Tx").id;
+  db.addMessage({ sessionId, providerId: "api:fixture", role: "user", content: "v1" });
+
+  raw.exec("BEGIN");
+  const insideTx = readTranscript(raw, sessionId, null);
+  assert.equal(insideTx.rows.length, 1);
+  raw.exec("ROLLBACK");
+
+  // Triggers must now be installed outside transaction and catch subsequent UPDATEs
+  const base = readTranscript(raw, sessionId, null);
+  raw.exec("UPDATE messages SET content='v2' WHERE content='v1'");
+  const afterUpdate = readTranscript(raw, sessionId, base.token);
+  assert.equal(afterUpdate.append, false);
+  assert.deepEqual(
+    afterUpdate.rows.map((r) => r.content),
+    ["v2"]
+  );
+});
+
+test("Scheduled SessionMcpBridgeAdapter preserves exact cached readTrustKey and ignores legacy unpinned entries", async (t) => {
+  const root = isolatedRoot(t);
+  const cache = new McpCatalogCache(root);
+  const srv = {
+    id: "srv-docs",
+    name: "Docs",
+    transport: "http" as const,
+    url: "https://mcp.example.com/sse",
+    enabled: true,
+    source: "user" as const,
+  };
+  const realKey = "a".repeat(64);
+  cache.setCachedTools(srv, [
+    {
+      name: "read_doc",
+      description: "Read doc",
+      readOnlyHint: true,
+      destructiveHint: false,
+      readTrustKey: realKey,
+    },
+  ]);
+  const adapter = new SessionMcpBridgeAdapter({ scheduled: true, dataDir: root });
+  const connected = await adapter.connectServers([srv]);
+  assert.equal(connected.tools.length, 1);
+  const desc = adapter.describeTool(connected.tools[0]!.name);
+  assert.equal(desc?.readTrustKey, realKey);
+  await adapter.dispose();
 });

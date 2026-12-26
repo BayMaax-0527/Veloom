@@ -189,6 +189,9 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       if (preferredReady) {
         setDraftModelId(savedPrefs.defaultModelId);
         setDraftThoughtLevel(savedPrefs.defaultThoughtLevel);
+      } else {
+        setDraftModelId(null);
+        setDraftThoughtLevel(null);
       }
       if (
         persistedPrefs &&
