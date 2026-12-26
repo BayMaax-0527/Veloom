@@ -1,39 +1,41 @@
-import { useEffectEvent } from "react";
 import type { PdfRegionRect, SearchLocation } from "@veloom/shared";
-import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { t as translate } from "@veloom/shared/I18n.js";
 import { ArrowLeft, Check, Edit3, FileText, Loader2 } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { CanvasZoomBar } from "./CanvasZoomBar.js";
-import zoomStyles from "./CanvasZoomBar.module.css";
+import type React from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
+import { CanvasPageDock } from "./CanvasPageDock.js";
+import railStyles from "./DocumentThumbRail.module.css";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import {
   PdfAnnotationLayer,
   PdfFormFieldsPanel,
-  PdfPageOrganizerPanel,
+  type PdfWatermarkLivePreview,
+  PdfWatermarkOverlay,
   PdfWatermarkPanel,
 } from "./PdfEditOverlays.js";
+import { PdfPageThumbRail } from "./PdfPageThumbRail.js";
 import {
   buildPdfToolbarItems,
   PdfAnchorSelectionBar,
   PdfQuoteAnchorBar,
   PdfSearchBar,
+  PdfTopEditTools,
 } from "./PdfPreviewBars.js";
 import {
   base64ToUint8Array,
   buildHitSnippet,
+  type CachedPageText,
   clamp01,
   computeMatchRects,
   extractPageSearchIndex,
   findQuoteMatchRects,
-  type CachedPageText,
   type PdfAnchor,
   type PdfSearchHit,
 } from "./PdfPreviewHelpers.js";
 import { usePdfWorkbench } from "./UsePdfWorkbench.js";
-import { t as translate } from "@veloom/shared/I18n.js";
-import { useT } from "../app/UseLocale.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -118,7 +120,8 @@ export function PdfPreview({
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [pageNumber, setPageNumber] = useState(1);
-  const [pageInput, setPageInput] = useState("1");
+  const [railOpen, setRailOpen] = useState(!compact);
+  const [wmLivePreview, setWmLivePreview] = useState<PdfWatermarkLivePreview | null>(null);
   const [zoom, setZoom] = useState(1.0);
   const [stageWidth, setStageWidth] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -128,6 +131,16 @@ export function PdfPreview({
   const activeDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const pageNumberRef = useRef(1);
   pageNumberRef.current = pageNumber;
+
+  useEffect(() => {
+    setRailOpen(!compact);
+  }, [compact]);
+
+  useEffect(() => {
+    if (!workbench.editMode || workbench.activePanel !== "watermark") {
+      setWmLivePreview(null);
+    }
+  }, [workbench.editMode, workbench.activePanel]);
 
   // In-document search state
   const [searchOpen, setSearchOpen] = useState(false);
@@ -158,10 +171,6 @@ export function PdfPreview({
   const currentViewportRef = useRef<pdfjsLib.PageViewport | null>(null);
   const currentPageRef = useRef<pdfjsLib.PDFPageProxy | null>(null);
   const pageTextCacheRef = useRef<Map<number, CachedPageText>>(new Map());
-
-  useEffect(() => {
-    setPageInput(String(pageNumber));
-  }, [pageNumber]);
 
   const notifyAnchor = useEffectEvent(onAnchorChange);
   const docIdentity = filePath || relativePath;
@@ -590,19 +599,9 @@ export function PdfPreview({
   function goPage(next: number) {
     if (numPages <= 0) return;
     const clamped = Math.max(1, Math.min(numPages, Math.floor(next)));
-    setPageInput(String(clamped));
     if (clamped === pageNumber) return;
     setPageNumber(clamped);
     clearAnchor();
-  }
-
-  function commitPageInput() {
-    const parsed = Number.parseInt(pageInput.trim(), 10);
-    if (Number.isFinite(parsed) && numPages > 0) {
-      goPage(parsed);
-    } else {
-      setPageInput(String(pageNumber));
-    }
   }
 
   const displayRect = draftRect ?? (anchor?.pageNumber === pageNumber ? (anchor.regionRect ?? null) : null);
@@ -661,28 +660,28 @@ export function PdfPreview({
           </span>
         </div>
 
+        {isEditable && workbench.editMode && (
+          <PdfTopEditTools
+            railOpen={railOpen}
+            activePanel={workbench.activePanel}
+            formFieldCount={workbench.formFields.length}
+            onTogglePagesRail={() => setRailOpen((v) => !v)}
+            onSelectAnnotate={() => workbench.setActivePanel("annotate")}
+            onTogglePanel={(panel) => workbench.togglePanel(panel)}
+          />
+        )}
+
         <div className="editor-header-actions">
           <ResponsiveToolbarActions
             items={buildPdfToolbarItems({
               t,
-              pageNumber,
-              numPages,
-              pageInput,
               searchOpen,
-              canEdit: isEditable,
-              editMode: workbench.editMode,
-              activePanel: workbench.activePanel,
-              formFieldCount: workbench.formFields.length,
+              editMode: isEditable && workbench.editMode,
               modeSwitchItem,
-              onChangePageInput: setPageInput,
-              onCommitPageInput: commitPageInput,
-              onResetPageInput: () => setPageInput(String(pageNumber)),
-              onGoPage: goPage,
               onToggleSearch: () => {
                 if (searchOpen) setSearchOpen(false);
                 else openSearchBar();
               },
-              onTogglePanel: workbench.togglePanel,
               onAskHere,
               onAnchorFullPage: () => void handleAnchorFullPage(),
             })}
@@ -713,37 +712,6 @@ export function PdfPreview({
         </div>
       </header>
 
-      {isEditable && workbench.editMode && workbench.activePanel === "pages" && numPages > 0 && (
-        <PdfPageOrganizerPanel
-          numPages={numPages}
-          currentPage={pageNumber}
-          saving={workbench.saving}
-          reloadNonce={docLoadNonce + workbench.docRevision}
-          onJumpPage={goPage}
-          onApply={workbench.applyPageChanges}
-          onExtract={workbench.extractPages}
-          onMerge={workbench.mergePdfs}
-          onClose={() => workbench.setActivePanel("none")}
-        />
-      )}
-
-      {isEditable && workbench.editMode && workbench.activePanel === "forms" && (
-        <PdfFormFieldsPanel
-          fields={workbench.formFields}
-          saving={workbench.saving}
-          onSave={workbench.saveForm}
-          onClose={() => workbench.setActivePanel("none")}
-        />
-      )}
-
-      {isEditable && workbench.editMode && workbench.activePanel === "watermark" && (
-        <PdfWatermarkPanel
-          saving={workbench.saving}
-          onApply={workbench.applyWatermark}
-          onClose={() => workbench.setActivePanel("none")}
-        />
-      )}
-
       {searchOpen && (
         <PdfSearchBar
           relativePath={relativePath}
@@ -771,81 +739,142 @@ export function PdfPreview({
         />
       )}
 
-      <div className={zoomStyles.stageHost}>
-        <div className="pdf-stage" ref={stageRef}>
-          {loading ? (
-            <div className="tl-waiting" style={{ margin: "32px auto" }}>
-              <Loader2 size={14} className="spin" />
-              <span>{t("sf.pdf.rendering")}</span>
-            </div>
-          ) : error ? (
-            <div className="error-banner" style={{ margin: 16 }}>
-              {error}
-            </div>
-          ) : (
-            <div ref={canvasBoxRef} className="pdf-canvas-box" onMouseDown={handleMouseDown}>
-              <canvas ref={canvasRef} className="pdf-canvas" />
-              <PdfAnnotationLayer
-                annotations={workbench.annotations}
-                pageNumber={pageNumber}
-                editMode={isEditable && workbench.editMode}
-                saving={workbench.saving}
-                selectedId={workbench.selectedAnnotationId}
-                onSelect={workbench.setSelectedAnnotationId}
-                onDelete={(item) => void workbench.deleteAnnotation(item)}
-              />
-              {quoteAnchor &&
-                quoteAnchor.page === pageNumber &&
-                quoteAnchor.rects.map((rect, idx) => (
+      <div className={railStyles.workspaceSplit}>
+        {railOpen && numPages > 0 && (
+          <PdfPageThumbRail
+            numPages={numPages}
+            currentPage={pageNumber}
+            compact={compact}
+            editable={isEditable && workbench.editMode}
+            saving={workbench.saving}
+            reloadNonce={docLoadNonce + workbench.docRevision}
+            onJumpPage={(p) => {
+              goPage(p);
+              if (compact && !(isEditable && workbench.editMode)) setRailOpen(false);
+            }}
+            onApply={workbench.applyPageChanges}
+            onExtract={workbench.extractPages}
+            onMerge={workbench.mergePdfs}
+            onClose={() => setRailOpen(false)}
+          />
+        )}
+
+        <div className={railStyles.stageColumn}>
+          <div className="pdf-stage" ref={stageRef}>
+            {loading ? (
+              <div className="tl-waiting" style={{ margin: "32px auto" }}>
+                <Loader2 size={14} className="spin" />
+                <span>{t("sf.pdf.rendering")}</span>
+              </div>
+            ) : error ? (
+              <div className="error-banner" style={{ margin: 16 }}>
+                {error}
+              </div>
+            ) : (
+              <div ref={canvasBoxRef} className="pdf-canvas-box" onMouseDown={handleMouseDown}>
+                <canvas ref={canvasRef} className="pdf-canvas" />
+                <PdfAnnotationLayer
+                  annotations={workbench.annotations}
+                  pageNumber={pageNumber}
+                  editMode={isEditable && workbench.editMode}
+                  saving={workbench.saving}
+                  selectedId={workbench.selectedAnnotationId}
+                  onSelect={workbench.setSelectedAnnotationId}
+                  onDelete={(item) => void workbench.deleteAnnotation(item)}
+                />
+                {isEditable &&
+                  workbench.editMode &&
+                  workbench.activePanel === "watermark" &&
+                  wmLivePreview && (
+                    <PdfWatermarkOverlay
+                      preview={wmLivePreview}
+                      pageNumber={pageNumber}
+                      totalPages={numPages}
+                    />
+                  )}
+                {quoteAnchor &&
+                  quoteAnchor.page === pageNumber &&
+                  quoteAnchor.rects.map((rect, idx) => (
+                    <div
+                      key={`quote-${idx}`}
+                      ref={idx === 0 ? firstQuoteRectRef : undefined}
+                      className="pdf-quote-hit"
+                      style={{
+                        left: `${rect.x * 100}%`,
+                        top: `${rect.y * 100}%`,
+                        width: `${rect.w * 100}%`,
+                        height: `${rect.h * 100}%`,
+                      }}
+                    />
+                  ))}
+                {pageHighlightRects.map((item) => (
                   <div
-                    key={`quote-${idx}`}
-                    ref={idx === 0 ? firstQuoteRectRef : undefined}
-                    className="pdf-quote-hit"
+                    key={item.key}
+                    className={`pdf-search-hit ${item.isActive ? "active" : ""}`}
                     style={{
-                      left: `${rect.x * 100}%`,
-                      top: `${rect.y * 100}%`,
-                      width: `${rect.w * 100}%`,
-                      height: `${rect.h * 100}%`,
+                      left: `${item.rect.x * 100}%`,
+                      top: `${item.rect.y * 100}%`,
+                      width: `${item.rect.w * 100}%`,
+                      height: `${item.rect.h * 100}%`,
                     }}
                   />
                 ))}
-              {pageHighlightRects.map((item) => (
-                <div
-                  key={item.key}
-                  className={`pdf-search-hit ${item.isActive ? "active" : ""}`}
-                  style={{
-                    left: `${item.rect.x * 100}%`,
-                    top: `${item.rect.y * 100}%`,
-                    width: `${item.rect.w * 100}%`,
-                    height: `${item.rect.h * 100}%`,
-                  }}
-                />
-              ))}
-              {displayRect && (
-                <div
-                  className="pdf-region-box"
-                  style={{
-                    left: `${displayRect.x * 100}%`,
-                    top: `${displayRect.y * 100}%`,
-                    width: `${displayRect.w * 100}%`,
-                    height: `${displayRect.h * 100}%`,
-                  }}
-                />
-              )}
-            </div>
+                {displayRect && (
+                  <div
+                    className="pdf-region-box"
+                    style={{
+                      left: `${displayRect.x * 100}%`,
+                      top: `${displayRect.y * 100}%`,
+                      width: `${displayRect.w * 100}%`,
+                      height: `${displayRect.h * 100}%`,
+                    }}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+          {!loading && !error && (
+            <CanvasPageDock
+              currentPage={pageNumber}
+              totalPages={numPages}
+              compact={compact}
+              navAriaLabel={t("sf.pdf.pagingAria")}
+              prevLabel={t("sf.pdf.prevPage")}
+              nextLabel={t("sf.pdf.nextPage")}
+              railOpen={railOpen}
+              onToggleRail={() => setRailOpen((v) => !v)}
+              onGoPage={goPage}
+              zoom={{
+                zoom,
+                minZoom: 0.5,
+                maxZoom: 2.2,
+                fitActive: Math.abs(zoom - 1) < 0.001,
+                onZoomIn: () => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2)))),
+                onZoomOut: () => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2)))),
+                onReset: () => setZoom(1),
+                onFit: () => setZoom(1),
+              }}
+            />
           )}
         </div>
-        {!loading && !error && (
-          <CanvasZoomBar
-            zoom={zoom}
-            minZoom={0.5}
-            maxZoom={2.2}
-            fitActive={Math.abs(zoom - 1) < 0.001}
+
+        {isEditable && workbench.editMode && workbench.activePanel === "forms" && (
+          <PdfFormFieldsPanel
             compact={compact}
-            onZoomIn={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-            onZoomOut={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-            onReset={() => setZoom(1)}
-            onFit={() => setZoom(1)}
+            fields={workbench.formFields}
+            saving={workbench.saving}
+            onSave={workbench.saveForm}
+            onClose={() => workbench.setActivePanel("none")}
+          />
+        )}
+
+        {isEditable && workbench.editMode && workbench.activePanel === "watermark" && (
+          <PdfWatermarkPanel
+            compact={compact}
+            saving={workbench.saving}
+            onPreviewChange={setWmLivePreview}
+            onApply={workbench.applyWatermark}
+            onClose={() => workbench.setActivePanel("none")}
           />
         )}
       </div>

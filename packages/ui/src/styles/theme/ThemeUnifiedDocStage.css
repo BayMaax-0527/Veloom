@@ -9,7 +9,7 @@
 /* Document & canvas stage tokens live in styles/tokens/TokenSemanticLight.css & TokenSemanticDark.css */
 
 /* ── 0.5px Top Bar Seam ONLY When Header Transitions Into a Stage, Grid, Split, Outline, or Code Gutter ── */
-.office-wrap:has(.ppt-stage-scroll, .ppt-filmstrip) > .editor-header,
+.office-wrap:has(.ppt-stage-scroll) > .editor-header,
 .mde-root:has(.mde-body.mode-split, .mde-outline, .mde-find-bar) > .editor-header,
 .pdf-wrap > .editor-header,
 .vl-code-editor-root > .editor-header,
@@ -196,7 +196,12 @@
    ========================================================= */
 
 .ppt-stage-scroll,
-.pdf-stage,
+.pdf-stage {
+  scrollbar-gutter: stable both-edges;
+  background: var(--vl-doc-stage-bg);
+  padding: 20px calc(24px - var(--vl-scrollbar-width, 8px)) 64px;
+}
+
 .dp-image-stage {
   scrollbar-gutter: stable both-edges;
   background: var(--vl-doc-stage-bg);
@@ -214,7 +219,10 @@
 }
 
 .office-wrap.compact .ppt-stage-scroll,
-.pdf-wrap.compact .pdf-stage,
+.pdf-wrap.compact .pdf-stage {
+  padding: 12px calc(14px - var(--vl-scrollbar-width, 8px)) 56px;
+}
+
 .right-pane .dp-image-stage,
 .mde-root.compact .dp-image-stage {
   padding: 12px calc(14px - var(--vl-scrollbar-width, 8px)) 24px;
@@ -222,37 +230,6 @@
 
 .right-pane .dp-video-stage {
   padding: 12px 14px 24px;
-}
-
-.ppt-filmstrip {
-  padding: 8px 20px;
-  background: var(--vl-bg);
-  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
-}
-
-.office-wrap.compact .ppt-filmstrip {
-  padding: 6px 12px;
-}
-
-.ppt-thumb {
-  border: var(--vl-border-width) solid var(--vl-border-l2);
-  border-radius: var(--vl-radius-pill);
-  corner-shape: round;
-  background: var(--vl-layer-1);
-  color: var(--vl-ink-2);
-}
-
-.ppt-thumb:hover {
-  background: var(--vl-hover);
-  border-color: var(--vl-border-l3);
-  color: var(--vl-ink);
-}
-
-.ppt-thumb.active {
-  background: var(--vl-nav-active);
-  border-color: var(--vl-border-l3);
-  color: var(--vl-ink);
-  font-weight: var(--vl-weight-medium);
 }
 
 .ppt-slide-card,

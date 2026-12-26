@@ -1,5 +1,6 @@
 import type { Stats } from "node:fs";
 import { EditorView } from "@codemirror/view";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { setActiveLocale, t } from "@veloom/shared/I18n.js";
 import { transferProjectFileIdentity } from "@veloom/shared/ProjectFiles.js";
 import type {
@@ -8,10 +9,9 @@ import type {
   ProjectRecord,
   SpreadsheetPreviewData,
 } from "@veloom/shared/Types.js";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useAppNavigation, type UseAppNavigationParams } from "../app/UseAppNavigation.js";
+import { type UseAppNavigationParams, useAppNavigation } from "../app/UseAppNavigation.js";
 import { installMockVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves, registerAutoSaveFlush, useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { CodeFileEditor } from "./CodeFileEditor.js";
@@ -847,8 +847,9 @@ describe("R1-P1-13 (host side): Office/Spreadsheet dirty protection against exte
 
     // R1-P1-13 + R1-P1-14 wired: insert paragraph after table marks workbench dirty, then saves afterTableIndex: 0
     fireEvent.click(await screen.findByRole("button", { name: /^编辑$|^Edit$/i }));
-    const insertBtns = screen.getAllByRole("button", { name: /下方插入|Insert Below/i });
-    fireEvent.click(insertBtns[0]!);
+    const gripBtns = screen.getAllByRole("button", { name: /段落操作|Block actions/i });
+    fireEvent.click(gripBtns[0]!);
+    fireEvent.click(screen.getByRole("menuitem", { name: /下方插段|Insert Below/i }));
     const insertedBox = screen
       .getAllByPlaceholderText(/输入段落内容|Enter paragraph text/i)
       .find((el) => (el as HTMLTextAreaElement).value === "");

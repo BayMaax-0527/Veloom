@@ -85,7 +85,10 @@
    so formatting / mind-map tools get maximum horizontal room, matching EverCalc DocumentEditorSurface. */
   .right-pane .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
   .mde-root.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
-  .mm-wrap.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
+  .mm-wrap.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
+  .office-wrap.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
+  .sheet-wrap.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
+  .pdf-wrap.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
     display: none;
   }
 
@@ -119,7 +122,10 @@
 
   .right-pane .editor-tool-seat,
   .mde-root.compact .editor-tool-seat,
-  .mm-wrap.compact .editor-tool-seat {
+  .mm-wrap.compact .editor-tool-seat,
+  .office-wrap.compact .editor-tool-seat,
+  .sheet-wrap.compact .editor-tool-seat,
+  .pdf-wrap.compact .editor-tool-seat {
     padding: 2px 4px;
   }
 
@@ -134,7 +140,10 @@
 
   .right-pane .editor-command,
   .mde-root.compact .editor-command,
-  .mm-wrap.compact .editor-command {
+  .mm-wrap.compact .editor-command,
+  .office-wrap.compact .editor-command,
+  .sheet-wrap.compact .editor-command,
+  .pdf-wrap.compact .editor-command {
     flex: 0 0 22px;
     width: 22px;
     height: 22px;
@@ -146,6 +155,10 @@
     width: auto;
   }
 
+  .editor-tool-rail[data-strip-labeled="true"]
+    .editor-tool-seat
+    > .editor-command
+    > button:is(.vl-fmt-pill, .mm-pill-btn),
   .editor-tool-rail[data-strip-labeled="true"]
     .editor-tool-seat
     > .editor-command
@@ -162,6 +175,16 @@
     filter: none;
   }
 
+  .editor-tool-rail[data-strip-labeled="true"]
+    .editor-tool-seat
+    > .editor-command
+    > button:is(.vl-fmt-pill, .mm-pill-btn)
+    > span,
+  .editor-tool-rail[data-strip-labeled="true"]
+    .editor-tool-seat
+    > .editor-command
+    > button:is(.vl-fmt-pill, .mm-pill-btn)
+    > svg,
   .editor-tool-rail[data-strip-labeled="true"]
     .editor-tool-seat
     > .editor-command
@@ -207,21 +230,46 @@
   .mde-root.compact .editor-strip-more,
   .mm-wrap.compact .editor-tool-seat > .editor-command > button,
   .mm-wrap.compact .editor-tool-seat > .editor-command > div > button,
-  .mm-wrap.compact .editor-strip-more {
+  .mm-wrap.compact .editor-strip-more,
+  .office-wrap.compact .editor-tool-seat > .editor-command > button,
+  .office-wrap.compact .editor-tool-seat > .editor-command > div > button,
+  .office-wrap.compact .editor-strip-more,
+  .sheet-wrap.compact .editor-tool-seat > .editor-command > button,
+  .sheet-wrap.compact .editor-tool-seat > .editor-command > div > button,
+  .sheet-wrap.compact .editor-strip-more,
+  .pdf-wrap.compact .editor-tool-seat > .editor-command > button,
+  .pdf-wrap.compact .editor-tool-seat > .editor-command > div > button,
+  .pdf-wrap.compact .editor-strip-more {
     width: 22px;
     height: 22px;
   }
 
+  .editor-tool-seat > .editor-command > button > span,
+  .editor-tool-seat > .editor-command > button > svg:not(:first-child),
   .editor-tool-seat > .editor-command > div > button > span,
   .editor-tool-seat > .editor-command > div > button > svg:not(:first-child) {
     display: none;
   }
 
   .editor-tool-seat .editor-command button:hover:not(:disabled),
+  .editor-tool-seat .editor-command button.active,
+  .editor-tool-seat .editor-command button.is-active,
+  .editor-tool-seat .editor-command button[aria-pressed="true"],
   .editor-strip-more:hover:not(:disabled),
   .editor-strip-more[aria-expanded="true"] {
     background: var(--vl-hover);
     color: var(--vl-ink);
+  }
+
+  .editor-tool-seat .editor-command button.active,
+  .editor-tool-seat .editor-command button.is-active,
+  .editor-tool-seat .editor-command button[aria-pressed="true"] {
+    background: var(--vl-selected);
+  }
+
+  .editor-tool-seat .editor-command button.vl-fmt-danger:hover:not(:disabled) {
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger-ink);
   }
 
   /* Active-state passthrough badge on folded `···` or strip chevron (e.g. revision mode / active tool folded) */
@@ -333,13 +381,19 @@
 
   .right-pane .editor-header .editor-tool-seat,
   .mde-root.compact .editor-header .editor-tool-seat,
-  .mm-wrap.compact .editor-header .editor-tool-seat {
+  .mm-wrap.compact .editor-header .editor-tool-seat,
+  .office-wrap.compact .editor-header .editor-tool-seat,
+  .sheet-wrap.compact .editor-header .editor-tool-seat,
+  .pdf-wrap.compact .editor-header .editor-tool-seat {
     position: static;
   }
 
   .right-pane .editor-header .editor-tool-seat .editor-format-popover,
   .mde-root.compact .editor-header .editor-tool-seat .editor-format-popover,
-  .mm-wrap.compact .editor-header .editor-tool-seat .editor-format-popover {
+  .mm-wrap.compact .editor-header .editor-tool-seat .editor-format-popover,
+  .office-wrap.compact .editor-header .editor-tool-seat .editor-format-popover,
+  .sheet-wrap.compact .editor-header .editor-tool-seat .editor-format-popover,
+  .pdf-wrap.compact .editor-header .editor-tool-seat .editor-format-popover {
     top: calc(100% - 2px);
     right: 12px;
     width: min(236px, calc(100% - 24px));
@@ -439,6 +493,7 @@
     content: attr(title);
   }
 
+  .editor-format-popover .editor-command > button > span,
   .editor-format-popover .editor-command > div > button > span {
     display: none;
   }

@@ -1,6 +1,6 @@
 /* =========================================================================
    Interactive PDF Bidirectional Editing Workbench
-   (Canvas Annotations, Selection Actions, Page Organizer, Forms, Watermark)
+   (Canvas Annotations, Selection Actions, Right-Side Inspector, Live Watermark)
    ========================================================================= */
 
 .vl-pdf-annot-highlight {
@@ -139,46 +139,78 @@
   border-color: var(--vl-danger);
 }
 
-/* Collapsible PDF Edit Workbench Panels (Pages / Forms / Watermark) */
-.vl-pdf-panel {
+/* Right-Side PDF Inspector Drawer (AcroForm / Watermark) */
+.vl-pdf-inspector {
+  width: 272px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 16px 12px;
-  border-bottom: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-surface);
-  flex-shrink: 0;
+  background: var(--vl-side);
+  border-inline-start: var(--vl-border-width) solid var(--vl-modal-hair);
+  overflow: hidden;
 }
 
-.pdf-wrap.compact .vl-pdf-panel {
-  padding: 8px 12px 10px;
+.vl-pdf-inspector.is-compact {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: var(--vl-z-popover);
+  width: min(272px, 86%);
+  box-shadow: var(--vl-float-card-shadow);
 }
 
-.vl-pdf-panel-head {
+.vl-pdf-inspector-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+  padding: 10px 12px 8px;
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
+  flex-shrink: 0;
 }
 
-.vl-pdf-panel-title {
+.vl-pdf-inspector-title {
   font-size: var(--vl-text-xs);
   font-weight: 600;
   color: var(--vl-ink);
 }
 
-.vl-pdf-panel-head-actions {
+.vl-pdf-inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.vl-pdf-panel-empty {
-  padding: 8px 0;
+.vl-pdf-inspector-hint {
+  margin: 0;
+  font-size: var(--vl-text-2xs);
+  line-height: 1.5;
+  color: var(--vl-muted);
+}
+
+.vl-pdf-inspector-empty {
+  padding: 16px 12px;
   font-size: var(--vl-text-xs);
   color: var(--vl-muted);
+}
+
+.vl-pdf-inspector-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
+  flex-shrink: 0;
+}
+
+.vl-pdf-inspector-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .vl-pdf-chip-btn {
@@ -213,6 +245,7 @@
 .vl-pdf-primary-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   height: 28px;
   padding: 0 12px;
@@ -236,45 +269,7 @@
   cursor: not-allowed;
 }
 
-/* Page Organizer Strip */
-.vl-pdf-page-strip {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 2px 0 4px;
-}
-
-.vl-pdf-page-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 120px;
-  padding: 8px;
-  border-radius: var(--vl-radius-sm);
-  border: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-subtle);
-  flex-shrink: 0;
-  transition:
-    border-color 120ms ease,
-    background-color 120ms ease;
-}
-
-.vl-pdf-page-card.is-current {
-  border-color: var(--vl-border-strong);
-  background: var(--vl-layer-1);
-}
-
-.vl-pdf-page-card.is-checked {
-  border-color: var(--vl-accent);
-  background: var(--vl-selected);
-}
-
-.vl-pdf-page-card-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
+/* Page Thumb Jump & Rotation Badge */
 .vl-pdf-page-card-jump {
   display: inline-flex;
   align-items: center;
@@ -297,23 +292,7 @@
   background: var(--vl-hover);
 }
 
-.vl-pdf-page-card-ops {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2px;
-}
-
 /* Form & Watermark Fields */
-.vl-pdf-form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
-  gap: 8px 12px;
-  max-height: 200px;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
 .vl-pdf-form-field {
   display: flex;
   flex-direction: column;
@@ -338,7 +317,7 @@
 }
 
 .vl-pdf-field-input:focus {
-  border-color: var(--vl-border-strong);
+  border-color: var(--vl-focus-ring);
 }
 
 .vl-pdf-form-check-row {
@@ -360,23 +339,6 @@
   cursor: pointer;
 }
 
-.vl-pdf-panel-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding-top: 6px;
-  border-top: var(--vl-border-width) solid var(--vl-border);
-}
-
-.vl-pdf-panel-toggles {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
 .vl-pdf-check-label {
   display: inline-flex;
   align-items: center;
@@ -386,15 +348,49 @@
   cursor: pointer;
 }
 
-/* Selection Bar Inline Note Input */
-.vl-pdf-anchor-actions {
+/* Live Watermark / Header / Footer Overlay over PDF Canvas */
+.vl-pdf-wm-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: var(--vl-z-above);
   display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  flex-wrap: wrap;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 20px;
 }
 
+.vl-pdf-wm-header {
+  text-align: center;
+  font-size: var(--vl-text-xs);
+  color: color-mix(in srgb, var(--vl-ink) 45%, transparent);
+  letter-spacing: 0.02em;
+}
+
+.vl-pdf-wm-diagonal {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-32deg);
+  font-size: var(--vl-text-2xl);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: color-mix(in srgb, var(--vl-ink) 12%, transparent);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.vl-pdf-wm-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--vl-text-2xs);
+  color: color-mix(in srgb, var(--vl-ink) 45%, transparent);
+}
+
+/* Selection Bar Inline Note Input */
 .vl-pdf-note-inline-row {
   display: flex;
   align-items: center;

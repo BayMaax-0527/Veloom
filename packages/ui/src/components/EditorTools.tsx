@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react";
 import type React from "react";
 import {
   Children,
@@ -12,7 +13,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 import {
   CascadingSubmenuPortal,
@@ -645,7 +645,11 @@ export function EditorToolStrip({
     const el = rail.current;
     if (!el) return;
     const measure = () => {
-      const compact = Boolean(el.closest(".right-pane, .mde-root.compact, .mm-wrap.compact"));
+      const compact = Boolean(
+        el.closest(
+          ".right-pane, .mde-root.compact, .mm-wrap.compact, .office-wrap.compact, .sheet-wrap.compact, .pdf-wrap.compact"
+        )
+      );
       const width = el.clientWidth;
       setMetrics((prev) => (prev.width === width && prev.compact === compact ? prev : { width, compact }));
     };
@@ -662,7 +666,7 @@ export function EditorToolStrip({
   const avail = Math.max(0, metrics.width - chromePadding);
 
   const fitKey = `${metrics.width}/${metrics.compact ? 1 : 0}/${labeled ? 1 : 0}/${items.length}`;
-  const estimatedAll = items.length * pitch <= avail;
+  const estimatedAll = metrics.width === 0 ? true : items.length * pitch <= avail;
   const estimatedCount = estimatedAll ? items.length : Math.max(0, Math.floor((avail - pitch) / pitch));
   const limit = fit?.key === fitKey ? Math.min(estimatedCount, fit.maxVisible) : estimatedCount;
 

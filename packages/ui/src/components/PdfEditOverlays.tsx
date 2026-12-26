@@ -1,22 +1,11 @@
+import type { PdfAnnotationItem, PdfFormFieldItem } from "@veloom/shared";
+import { Check, Highlighter, Loader2, MessageSquare, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  FilePlus2,
-  FileOutput,
-  Highlighter,
-  Loader2,
-  MessageSquare,
-  RotateCcw,
-  RotateCw,
-  Trash2,
-  X,
-} from "lucide-react";
-import type { PdfAnnotationItem, PdfFormFieldItem } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Select.js";
+
+export { PdfPageThumbRail as PdfPageOrganizerPanel } from "./PdfPageThumbRail.js";
 
 /* =========================================================================
    1. Canvas Annotation Layer (visible in both Read & Edit modes)
@@ -156,244 +145,11 @@ export function PdfAnnotationLayer({
 }
 
 /* =========================================================================
-   2. Page Organizer Panel (Reorder, Rotate, Delete, Extract, Merge)
-   ========================================================================= */
-
-interface DraftPageItem {
-  origPage: number;
-  rotation: number;
-}
-
-interface PdfPageOrganizerPanelProps {
-  numPages: number;
-  currentPage: number;
-  saving: boolean;
-  reloadNonce?: number;
-  onJumpPage: (page: number) => void;
-  onApply: (opts: {
-    order: number[];
-    deletePages: number[];
-    rotations: Record<string, number>;
-  }) => Promise<boolean>;
-  onExtract: (pages: number[]) => Promise<boolean>;
-  onMerge: () => Promise<boolean>;
-  onClose: () => void;
-}
-
-export function PdfPageOrganizerPanel({
-  numPages,
-  currentPage,
-  saving,
-  reloadNonce = 0,
-  onJumpPage,
-  onApply,
-  onExtract,
-  onMerge,
-  onClose,
-}: PdfPageOrganizerPanelProps) {
-  const { t } = useT();
-  const [draft, setDraft] = useState<DraftPageItem[]>(() =>
-    Array.from({ length: numPages }, (_, i) => ({ origPage: i + 1, rotation: 0 }))
-  );
-  const [selectedSet, setSelectedSet] = useState<Set<number>>(new Set());
-
-  useEffect(() => {
-    setDraft(Array.from({ length: numPages }, (_, i) => ({ origPage: i + 1, rotation: 0 })));
-    setSelectedSet(new Set());
-  }, [numPages, reloadNonce]);
-
-  const hasChanges = useMemo(() => {
-    if (draft.length !== numPages) return true;
-    return draft.some((item, idx) => item.origPage !== idx + 1 || item.rotation !== 0);
-  }, [draft, numPages]);
-
-  function movePage(idx: number, delta: -1 | 1) {
-    const nextIdx = idx + delta;
-    if (nextIdx < 0 || nextIdx >= draft.length) return;
-    setDraft((prev) => {
-      const next = [...prev];
-      const [moved] = next.splice(idx, 1);
-      if (moved) next.splice(nextIdx, 0, moved);
-      return next;
-    });
-  }
-
-  function rotatePage(idx: number) {
-    setDraft((prev) =>
-      prev.map((item, i) => (i === idx ? { ...item, rotation: (item.rotation + 90) % 360 } : item))
-    );
-  }
-
-  function removePage(origPage: number) {
-    if (draft.length <= 1) return;
-    setDraft((prev) => prev.filter((item) => item.origPage !== origPage));
-    setSelectedSet((prev) => {
-      const next = new Set(prev);
-      next.delete(origPage);
-      return next;
-    });
-  }
-
-  function toggleSelect(origPage: number) {
-    setSelectedSet((prev) => {
-      const next = new Set(prev);
-      if (next.has(origPage)) next.delete(origPage);
-      else next.add(origPage);
-      return next;
-    });
-  }
-
-  async function handleApply() {
-    const keptSet = new Set(draft.map((d) => d.origPage));
-    const deletePages: number[] = [];
-    for (let p = 1; p <= numPages; p += 1) {
-      if (!keptSet.has(p)) deletePages.push(p);
-    }
-    const rotations: Record<string, number> = {};
-    for (const item of draft) {
-      if (item.rotation !== 0) rotations[String(item.origPage)] = item.rotation;
-    }
-    const nextPageCount = draft.length;
-    const ok = await onApply({
-      order: draft.map((d) => d.origPage),
-      deletePages,
-      rotations,
-    });
-    if (ok) {
-      setDraft(Array.from({ length: nextPageCount }, (_, i) => ({ origPage: i + 1, rotation: 0 })));
-      setSelectedSet(new Set());
-    }
-  }
-
-  const selectedOrigPages = draft.map((d) => d.origPage).filter((p) => selectedSet.has(p));
-
-  return (
-    <section className="vl-pdf-panel" aria-label={t("sf.pdf.orgTitle")}>
-      <div className="vl-pdf-panel-head">
-        <strong className="vl-pdf-panel-title">{t("sf.pdf.orgTitle")}</strong>
-        <div className="vl-pdf-panel-head-actions">
-          <button
-            type="button"
-            className="vl-pdf-chip-btn"
-            disabled={saving || selectedOrigPages.length === 0}
-            onClick={() => void onExtract(selectedOrigPages)}
-          >
-            <FileOutput size={12} />
-            <span>{t("sf.pdf.orgExtractBtn", { count: selectedOrigPages.length })}</span>
-          </button>
-          <button type="button" className="vl-pdf-chip-btn" disabled={saving} onClick={() => void onMerge()}>
-            <FilePlus2 size={12} />
-            <span>{t("sf.pdf.orgMergeBtn")}</span>
-          </button>
-          {hasChanges && (
-            <button
-              type="button"
-              className="vl-pdf-chip-btn"
-              disabled={saving}
-              onClick={() =>
-                setDraft(Array.from({ length: numPages }, (_, i) => ({ origPage: i + 1, rotation: 0 })))
-              }
-            >
-              <RotateCcw size={12} />
-              <span>{t("sf.pdf.orgResetBtn")}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="vl-pdf-primary-btn"
-            disabled={saving || !hasChanges}
-            onClick={() => void handleApply()}
-          >
-            {saving ? <Loader2 size={12} className="spin" /> : <Check size={12} />}
-            <span>{t("sf.pdf.orgApplyBtn")}</span>
-          </button>
-          <button type="button" className="icon-btn-sm" aria-label={t("sf.pdf.cancelBtn")} onClick={onClose}>
-            <X size={13} />
-          </button>
-        </div>
-      </div>
-
-      <div className="vl-pdf-page-strip">
-        {draft.map((item, idx) => {
-          const isCurrent = item.origPage === currentPage;
-          const isChecked = selectedSet.has(item.origPage);
-          return (
-            <div
-              key={item.origPage}
-              className={`vl-pdf-page-card${isCurrent ? " is-current" : ""}${isChecked ? " is-checked" : ""}`}
-            >
-              <div className="vl-pdf-page-card-top">
-                <input
-                  type="checkbox"
-                  className="vl-pdf-checkbox"
-                  checked={isChecked}
-                  aria-label={t("sf.pdf.orgSelectExtract")}
-                  onChange={() => toggleSelect(item.origPage)}
-                />
-                <button
-                  type="button"
-                  className="vl-pdf-page-card-jump"
-                  onClick={() => onJumpPage(item.origPage)}
-                >
-                  <span>{t("sf.pdf.orgPageLabel", { page: item.origPage })}</span>
-                  {item.rotation !== 0 && <span className="vl-pdf-rot-badge">+{item.rotation}°</span>}
-                </button>
-              </div>
-              <div className="vl-pdf-page-card-ops">
-                <button
-                  type="button"
-                  className="icon-btn-sm"
-                  disabled={saving || idx === 0}
-                  title={t("sf.pdf.orgMoveLeft")}
-                  aria-label={t("sf.pdf.orgMoveLeft")}
-                  onClick={() => movePage(idx, -1)}
-                >
-                  <ArrowLeft size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn-sm"
-                  disabled={saving || idx === draft.length - 1}
-                  title={t("sf.pdf.orgMoveRight")}
-                  aria-label={t("sf.pdf.orgMoveRight")}
-                  onClick={() => movePage(idx, 1)}
-                >
-                  <ArrowRight size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn-sm"
-                  disabled={saving}
-                  title={t("sf.pdf.orgRotateCw")}
-                  aria-label={t("sf.pdf.orgRotateCw")}
-                  onClick={() => rotatePage(idx)}
-                >
-                  <RotateCw size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn-sm"
-                  disabled={saving || draft.length <= 1}
-                  title={t("sf.pdf.orgDeletePage")}
-                  aria-label={t("sf.pdf.orgDeletePage")}
-                  onClick={() => removePage(item.origPage)}
-                >
-                  <Trash2 size={12} />
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
-/* =========================================================================
-   3. AcroForm Fields Panel
+   2. Right-Side AcroForm Inspector Drawer
    ========================================================================= */
 
 interface PdfFormFieldsPanelProps {
+  compact?: boolean;
   fields: PdfFormFieldItem[];
   saving: boolean;
   onSave: (
@@ -404,7 +160,13 @@ interface PdfFormFieldsPanelProps {
   onClose: () => void;
 }
 
-export function PdfFormFieldsPanel({ fields, saving, onSave, onClose }: PdfFormFieldsPanelProps) {
+export function PdfFormFieldsPanel({
+  compact = false,
+  fields,
+  saving,
+  onSave,
+  onClose,
+}: PdfFormFieldsPanelProps) {
   const { t } = useT();
   const [values, setValues] = useState<Record<string, string | boolean | string[]>>({});
   const [flatten, setFlatten] = useState(false);
@@ -428,19 +190,19 @@ export function PdfFormFieldsPanel({ fields, saving, onSave, onClose }: PdfFormF
   const editableFields = fields.filter((f) => f.type !== "other");
 
   return (
-    <section className="vl-pdf-panel" aria-label={t("sf.pdf.formTitle")}>
-      <div className="vl-pdf-panel-head">
-        <strong className="vl-pdf-panel-title">{t("sf.pdf.formTitle")}</strong>
+    <aside className={`vl-pdf-inspector${compact ? " is-compact" : ""}`} aria-label={t("sf.pdf.formTitle")}>
+      <div className="vl-pdf-inspector-head">
+        <strong className="vl-pdf-inspector-title">{t("sf.pdf.formTitle")}</strong>
         <button type="button" className="icon-btn-sm" aria-label={t("sf.pdf.cancelBtn")} onClick={onClose}>
           <X size={13} />
         </button>
       </div>
 
       {editableFields.length === 0 ? (
-        <div className="vl-pdf-panel-empty">{t("sf.pdf.formEmpty")}</div>
+        <div className="vl-pdf-inspector-empty">{t("sf.pdf.formEmpty")}</div>
       ) : (
         <>
-          <div className="vl-pdf-form-grid">
+          <div className="vl-pdf-inspector-body">
             {editableFields.map((f, idx) => {
               const fieldId = `vl-pdf-form-${idx}`;
               return (
@@ -516,8 +278,8 @@ export function PdfFormFieldsPanel({ fields, saving, onSave, onClose }: PdfFormF
             })}
           </div>
 
-          <div className="vl-pdf-panel-footer">
-            <div className="vl-pdf-panel-toggles">
+          <div className="vl-pdf-inspector-footer">
+            <div className="vl-pdf-inspector-toggles">
               <label className="vl-pdf-check-label">
                 <input
                   type="checkbox"
@@ -549,16 +311,25 @@ export function PdfFormFieldsPanel({ fields, saving, onSave, onClose }: PdfFormF
           </div>
         </>
       )}
-    </section>
+    </aside>
   );
 }
 
 /* =========================================================================
-   4. Watermark / Header / Footer / Page Numbers Panel
+   3. Right-Side Watermark / Header / Footer Inspector + Live Canvas Overlay
    ========================================================================= */
 
+export interface PdfWatermarkLivePreview {
+  watermark: string;
+  header: string;
+  footer: string;
+  pageNumbers: boolean;
+}
+
 interface PdfWatermarkPanelProps {
+  compact?: boolean;
   saving: boolean;
+  onPreviewChange?: (preview: PdfWatermarkLivePreview | null) => void;
   onApply: (opts: {
     watermark: string;
     header: string;
@@ -569,7 +340,13 @@ interface PdfWatermarkPanelProps {
   onClose: () => void;
 }
 
-export function PdfWatermarkPanel({ saving, onApply, onClose }: PdfWatermarkPanelProps) {
+export function PdfWatermarkPanel({
+  compact = false,
+  saving,
+  onPreviewChange,
+  onApply,
+  onClose,
+}: PdfWatermarkPanelProps) {
   const { t } = useT();
   const [watermark, setWatermark] = useState("");
   const [header, setHeader] = useState("");
@@ -577,16 +354,27 @@ export function PdfWatermarkPanel({ saving, onApply, onClose }: PdfWatermarkPane
   const [pageNumbers, setPageNumbers] = useState(true);
   const [saveAsCopy, setSaveAsCopy] = useState(false);
 
+  useEffect(() => {
+    onPreviewChange?.({ watermark, header, footer, pageNumbers });
+  }, [watermark, header, footer, pageNumbers, onPreviewChange]);
+
+  useEffect(() => {
+    return () => {
+      onPreviewChange?.(null);
+    };
+  }, [onPreviewChange]);
+
   return (
-    <section className="vl-pdf-panel" aria-label={t("sf.pdf.wmTitle")}>
-      <div className="vl-pdf-panel-head">
-        <strong className="vl-pdf-panel-title">{t("sf.pdf.wmTitle")}</strong>
+    <aside className={`vl-pdf-inspector${compact ? " is-compact" : ""}`} aria-label={t("sf.pdf.wmTitle")}>
+      <div className="vl-pdf-inspector-head">
+        <strong className="vl-pdf-inspector-title">{t("sf.pdf.wmTitle")}</strong>
         <button type="button" className="icon-btn-sm" aria-label={t("sf.pdf.cancelBtn")} onClick={onClose}>
           <X size={13} />
         </button>
       </div>
 
-      <div className="vl-pdf-form-grid">
+      <div className="vl-pdf-inspector-body">
+        <p className="vl-pdf-inspector-hint">{t("sf.pdf.wmLivePreviewHint")}</p>
         <label className="vl-pdf-form-field">
           <span className="vl-pdf-form-label">{t("sf.pdf.wmWatermarkLabel")}</span>
           <input
@@ -619,8 +407,8 @@ export function PdfWatermarkPanel({ saving, onApply, onClose }: PdfWatermarkPane
         </label>
       </div>
 
-      <div className="vl-pdf-panel-footer">
-        <div className="vl-pdf-panel-toggles">
+      <div className="vl-pdf-inspector-footer">
+        <div className="vl-pdf-inspector-toggles">
           <label className="vl-pdf-check-label">
             <input
               type="checkbox"
@@ -654,6 +442,38 @@ export function PdfWatermarkPanel({ saving, onApply, onClose }: PdfWatermarkPane
           <span>{t("sf.pdf.wmApplyBtn")}</span>
         </button>
       </div>
-    </section>
+    </aside>
+  );
+}
+
+export function PdfWatermarkOverlay({
+  preview,
+  pageNumber,
+  totalPages,
+}: {
+  preview: PdfWatermarkLivePreview;
+  pageNumber: number;
+  totalPages: number;
+}) {
+  const wm = preview.watermark.trim();
+  const hd = preview.header.trim();
+  const ft = preview.footer.trim();
+  if (!wm && !hd && !ft && !preview.pageNumbers) return null;
+
+  return (
+    <div className="vl-pdf-wm-preview" aria-hidden="true">
+      {hd && <div className="vl-pdf-wm-header">{hd}</div>}
+      {wm && <div className="vl-pdf-wm-diagonal">{wm}</div>}
+      {(ft || preview.pageNumbers) && (
+        <div className="vl-pdf-wm-footer">
+          <span>{ft}</span>
+          {preview.pageNumbers && (
+            <span>
+              {pageNumber} / {totalPages || "—"}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

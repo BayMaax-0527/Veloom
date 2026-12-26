@@ -1,8 +1,7 @@
-import type React from "react";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   Edit3,
   FileText,
   Heading,
@@ -11,27 +10,28 @@ import {
   Plus,
   Redo2,
   Sparkles,
-  Trash2,
   Undo2,
   X,
 } from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { WordBlockPreview } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
-import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import {
-  FloatingSelectionBar,
   type FloatingSelectionAnchor,
+  FloatingSelectionBar,
   getWindowSelectionAnchor,
 } from "./FloatingSelectionBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
+import { WordBlockEditor } from "./WordBlockEditor.js";
 import {
   buildInitialWordDraft,
   cloneWordDraftState,
   compileWordDraftOps,
-  isWordBlockDirty,
   nextWordDraftUid,
   pushWordDraftState,
   redoWordDraft,
@@ -40,6 +40,8 @@ import {
   type WordDraftHistory,
   type WordHeadingLevel,
 } from "./WordEditHelpers.js";
+
+const WORD_TOOL_PRIORITY = ["undo", "redo", "style", "add-para", "add-heading"] as const;
 
 export interface WordDocAnchorPayload {
   kind: "word";
@@ -98,6 +100,9 @@ export function WordDocPreview({
   const canEditDocx = Boolean(filePath && projectRoot && filePath.toLowerCase().endsWith(".docx"));
   const [editMode, setEditMode] = useState(false);
   const [draftHistory, setDraftHistory] = useState<WordDraftHistory>(() => buildInitialWordDraft(blocks));
+  const [focusedBlockUid, setFocusedBlockUid] = useState<string | null>(null);
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const styleMenuRef = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
@@ -293,6 +298,7 @@ export function WordDocPreview({
           draft.blocks.splice(afterIdx + 1, 0, newBlock);
         }
       });
+      setFocusedBlockUid(newBlock.uid);
     },
     [mutateDraft]
   );
@@ -540,6 +546,36 @@ export function WordDocPreview({
     { level: 3, label: t("sf.officeEdit.docx.levelH3") },
   ];
 
+  useEffect(() => {
+    if (!styleMenuOpen) return;
+    const close = (e: PointerEvent) => {
+      if (styleMenuRef.current && e.target instanceof Node && styleMenuRef.current.contains(e.target)) return;
+      setStyleMenuOpen(false);
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setStyleMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", onEsc);
+    };
+  }, [styleMenuOpen]);
+
+  const focusedIdx = draftHistory.current.blocks.findIndex((b) => b.uid === focusedBlockUid);
+  const focusedBlock = focusedIdx >= 0 ? draftHistory.current.blocks[focusedIdx] : null;
+  const canStyleFocused = Boolean(
+    focusedBlock && focusedBlock.type !== "table" && focusedBlock.type !== "list"
+  );
+  const activeStyleLabel =
+    focusedBlock?.type === "table"
+      ? t("sf.officeEdit.docx.tableBadge")
+      : focusedBlock?.type === "list"
+        ? t("sf.officeEdit.docx.listBadge")
+        : (levelChoices.find((opt) => opt.level === (focusedBlock?.level ?? 0))?.label ??
+          t("sf.officeEdit.docx.levelBody"));
+
   return (
     <div
       className={`office-wrap${compact ? " compact" : ""}`}
@@ -584,12 +620,133 @@ export function WordDocPreview({
           >
             <FileText size={14} />
             <strong>{displayName}</strong>
+            {editMode && unsavedCount > 0 && (
+              <>
+                <span className={editStyles.dirtyDot} aria-hidden="true" />
+                <span className={editStyles.dirtyCount}>{unsavedCount}</span>
+              </>
+            )}
+            {savedNotice && !editMode && (
+              <span className={editStyles.savedInlineChip}>
+                <Check size={12} />
+                <span>{t("sf.officeEdit.saved")}</span>
+              </span>
+            )}
           </span>
           <span className="vl-right-header-meta">
             <FileText size={13} />
             <span>{t("sf.office.wordReadMeta", { count: blocks.length })}</span>
           </span>
         </div>
+
+        {editMode && (
+          <EditorToolStrip
+            label={t("sf.officeEdit.docx.toolbarAria")}
+            priority={WORD_TOOL_PRIORITY}
+            labeledThreshold={420}
+          >
+            <button
+              type="button"
+              data-tool-id="undo"
+              className="mde-fmt-btn"
+              disabled={draftHistory.undoStack.length === 0 || saving}
+              title={t("sf.officeEdit.undo")}
+              aria-label={t("sf.officeEdit.undo")}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleUndo}
+            >
+              <Undo2 size={13} />
+            </button>
+            <button
+              type="button"
+              data-tool-id="redo"
+              className="mde-fmt-btn"
+              disabled={draftHistory.redoStack.length === 0 || saving}
+              title={t("sf.officeEdit.redo")}
+              aria-label={t("sf.officeEdit.redo")}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleRedo}
+            >
+              <Redo2 size={13} />
+            </button>
+
+            <span className="mde-fmt-sep" />
+
+            <div
+              ref={styleMenuRef}
+              data-tool-id="style"
+              className={`vl-rich-menu-wrap ${editStyles.stripMenuWrap}`}
+            >
+              <button
+                type="button"
+                className={`mde-fmt-btn vl-fmt-pill${styleMenuOpen ? " active" : ""}`}
+                disabled={!canStyleFocused || saving}
+                title={t("sf.officeEdit.docx.paragraphStyle")}
+                aria-label={t("sf.officeEdit.docx.paragraphStyle")}
+                aria-haspopup="menu"
+                aria-expanded={styleMenuOpen}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setStyleMenuOpen((v) => !v)}
+              >
+                <Heading size={12} />
+                <span>{activeStyleLabel}</span>
+                <ChevronDown size={11} />
+              </button>
+              {styleMenuOpen && focusedBlock && (
+                <div className={`vl-rich-popover ${editStyles.stripPopover}`} role="menu">
+                  {levelChoices.map((opt) => (
+                    <button
+                      key={opt.level}
+                      type="button"
+                      role="menuitem"
+                      className={`vl-rich-menu-item ${editStyles.stripMenuItem}${
+                        focusedBlock.level === opt.level ? ` ${editStyles.stripMenuItemActive}` : ""
+                      }`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        handleChangeLevel(focusedBlock.uid, opt.level);
+                        setStyleMenuOpen(false);
+                      }}
+                    >
+                      <span>{opt.label}</span>
+                      {focusedBlock.level === opt.level && <Check size={12} />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <span className="mde-fmt-sep" />
+
+            <button
+              type="button"
+              data-tool-id="add-para"
+              className="mde-fmt-btn vl-fmt-pill"
+              disabled={saving}
+              title={t("sf.officeEdit.docx.addPara")}
+              aria-label={t("sf.officeEdit.docx.addPara")}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => handleInsertAfter(null, 0)}
+            >
+              <Plus size={13} />
+              <span>{t("sf.officeEdit.docx.addPara")}</span>
+            </button>
+            <button
+              type="button"
+              data-tool-id="add-heading"
+              className="mde-fmt-btn vl-fmt-pill"
+              disabled={saving}
+              title={t("sf.officeEdit.docx.addHeading")}
+              aria-label={t("sf.officeEdit.docx.addHeading")}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => handleInsertAfter(null, 2)}
+            >
+              <Heading size={13} />
+              <span>{t("sf.officeEdit.docx.addHeading")}</span>
+            </button>
+          </EditorToolStrip>
+        )}
+
         <div className="editor-header-actions">
           <ResponsiveToolbarActions
             items={wordItems}
@@ -599,59 +756,6 @@ export function WordDocPreview({
           />
         </div>
       </header>
-
-      {editMode && (
-        <div className={`${editStyles.editSubbar}${compact ? ` ${editStyles.editSubbarCompact}` : ""}`}>
-          <div className={editStyles.editGroup}>
-            <button
-              type="button"
-              className={`${editStyles.editBtn} ${editStyles.editBtnIcon}`}
-              disabled={draftHistory.undoStack.length === 0 || saving}
-              title={t("sf.officeEdit.undo")}
-              aria-label={t("sf.officeEdit.undo")}
-              onClick={handleUndo}
-            >
-              <Undo2 size={13} />
-            </button>
-            <button
-              type="button"
-              className={`${editStyles.editBtn} ${editStyles.editBtnIcon}`}
-              disabled={draftHistory.redoStack.length === 0 || saving}
-              title={t("sf.officeEdit.redo")}
-              aria-label={t("sf.officeEdit.redo")}
-              onClick={handleRedo}
-            >
-              <Redo2 size={13} />
-            </button>
-          </div>
-          <span className={editStyles.editDivider} aria-hidden="true" />
-          <div className={editStyles.editGroup}>
-            <button
-              type="button"
-              className={editStyles.editBtn}
-              disabled={saving}
-              onClick={() => handleInsertAfter(null, 0)}
-            >
-              <Plus size={12} />
-              <span>{t("sf.officeEdit.docx.addPara")}</span>
-            </button>
-            <button
-              type="button"
-              className={editStyles.editBtn}
-              disabled={saving}
-              onClick={() => handleInsertAfter(null, 2)}
-            >
-              <Heading size={12} />
-              <span>{t("sf.officeEdit.docx.addHeading")}</span>
-            </button>
-          </div>
-          {unsavedCount > 0 && (
-            <span className={editStyles.editStatusBadge}>
-              {t("sf.officeEdit.unsavedCount", { count: unsavedCount })}
-            </span>
-          )}
-        </div>
-      )}
 
       {saveError && (
         <div className={editStyles.editErrorBanner} role="alert">
@@ -677,114 +781,16 @@ export function WordDocPreview({
       >
         <div className={`word-sheet ${compact ? "compact" : ""}`}>
           {editMode ? (
-            draftHistory.current.blocks.length === 0 ? (
-              <div className="space-empty">{t("sf.officeEdit.docx.emptyHint")}</div>
-            ) : (
-              draftHistory.current.blocks.map((block, bIdx) => {
-                const dirty = isWordBlockDirty(block);
-                const levelClass =
-                  block.level === 1
-                    ? ` ${editStyles.wordTextareaH1}`
-                    : block.level === 2
-                      ? ` ${editStyles.wordTextareaH2}`
-                      : block.level === 3
-                        ? ` ${editStyles.wordTextareaH3}`
-                        : "";
-                return (
-                  <div
-                    key={block.uid}
-                    className={`${editStyles.wordBlockCard}${dirty ? ` ${editStyles.wordBlockCardDirty}` : ""}`}
-                  >
-                    <div className={editStyles.wordBlockBar}>
-                      {block.type === "table" ? (
-                        <span className={editStyles.wordKindBadge}>{t("sf.officeEdit.docx.tableBadge")}</span>
-                      ) : block.type === "list" ? (
-                        <span className={editStyles.wordKindBadge}>{t("sf.officeEdit.docx.listBadge")}</span>
-                      ) : (
-                        <div className={editStyles.wordLevelGroup} role="group">
-                          {levelChoices.map((opt) => (
-                            <button
-                              key={opt.level}
-                              type="button"
-                              className={`${editStyles.wordLevelBtn}${
-                                block.level === opt.level ? ` ${editStyles.wordLevelBtnActive}` : ""
-                              }`}
-                              onClick={() => handleChangeLevel(block.uid, opt.level)}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      <div className={editStyles.wordBlockActions}>
-                        <button
-                          type="button"
-                          className={editStyles.wordMiniBtn}
-                          onClick={() => handleInsertAfter(bIdx, 0)}
-                        >
-                          <Plus size={11} />
-                          <span>{t("sf.officeEdit.docx.insertBelow")}</span>
-                        </button>
-                        {block.type !== "table" && (
-                          <button
-                            type="button"
-                            className={`${editStyles.wordMiniBtn} ${editStyles.wordMiniBtnDanger}`}
-                            aria-label={t("sf.officeEdit.docx.deleteBlock")}
-                            title={t("sf.officeEdit.docx.deleteBlock")}
-                            onClick={() => handleDeleteBlock(block.uid)}
-                          >
-                            <Trash2 size={11} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {block.type === "table" && block.rows ? (
-                      <div className="md-table-wrap" style={{ margin: 0 }}>
-                        <table className="md-table">
-                          <tbody>
-                            {block.rows.map((row, ri) => (
-                              <tr key={ri}>
-                                {row.map((cell, ci) => {
-                                  const CellTag = ri === 0 ? "th" : "td";
-                                  return (
-                                    <CellTag key={ci}>
-                                      <input
-                                        type="text"
-                                        className={editStyles.wordTableInput}
-                                        value={cell}
-                                        onChange={(e) =>
-                                          handleUpdateTableCell(block.uid, ri, ci, e.target.value)
-                                        }
-                                      />
-                                    </CellTag>
-                                  );
-                                })}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : (
-                      <textarea
-                        className={`${editStyles.wordTextarea}${levelClass}`}
-                        rows={Math.max(
-                          2,
-                          Math.min(10, block.text.split("\n").length + (block.type === "list" ? 1 : 0))
-                        )}
-                        value={block.text}
-                        placeholder={
-                          block.type === "list"
-                            ? t("sf.officeEdit.docx.listPlaceholder")
-                            : t("sf.officeEdit.docx.paraPlaceholder")
-                        }
-                        onChange={(e) => handleUpdateText(block.uid, e.target.value)}
-                      />
-                    )}
-                  </div>
-                );
-              })
-            )
+            <WordBlockEditor
+              blocks={draftHistory.current.blocks}
+              focusedBlockUid={focusedBlockUid}
+              onFocusBlock={setFocusedBlockUid}
+              onUpdateText={handleUpdateText}
+              onChangeLevel={handleChangeLevel}
+              onUpdateTableCell={handleUpdateTableCell}
+              onInsertAfter={handleInsertAfter}
+              onDeleteBlock={handleDeleteBlock}
+            />
           ) : blocks.length === 0 ? (
             <div className="space-empty">{t("sf.office.wordEmpty")}</div>
           ) : (
@@ -888,21 +894,15 @@ export function WordDocPreview({
           </span>
         </span>
         <span className="vl-viewer-statusbar-right">
-          {saving ? (
-            <span className={editStyles.editStatusBadge}>{t("sf.officeEdit.saving")}</span>
-          ) : editMode && unsavedCount > 0 ? (
-            <span className={editStyles.editStatusBadge}>
-              {t("sf.officeEdit.unsavedCount", { count: unsavedCount })}
-            </span>
-          ) : savedNotice ? (
-            <span className={`${editStyles.editStatusBadge} ${editStyles.editStatusSaved}`}>
-              {t("sf.officeEdit.saved")}
-            </span>
-          ) : editMode ? (
-            t("sf.officeEdit.cleanStatus")
-          ) : (
-            t("sf.common.readOnlyPreview")
-          )}
+          {saving
+            ? t("sf.officeEdit.saving")
+            : editMode && unsavedCount > 0
+              ? t("sf.officeEdit.unsavedCount", { count: unsavedCount })
+              : savedNotice
+                ? t("sf.officeEdit.saved")
+                : editMode
+                  ? t("sf.officeEdit.cleanStatus")
+                  : t("sf.common.readOnlyPreview")}
         </span>
       </footer>
     </div>

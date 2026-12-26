@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   PdfAnnotationItem,
   PdfFormFieldItem,
   PdfRegionRect,
   PdfWorkbenchEditInput,
 } from "@veloom/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
-export type PdfEditPanel = "none" | "pages" | "forms" | "watermark";
+export type PdfEditPanel = "none" | "pages" | "annotate" | "forms" | "watermark";
 
 export interface UsePdfWorkbenchOptions {
   filePath?: string;

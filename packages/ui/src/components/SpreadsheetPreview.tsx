@@ -1,5 +1,3 @@
-import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -13,14 +11,16 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../../shared/src/Types.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
-import { formatIpcError } from "../app/ErrorMessages.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import { colIndexToLetter, computeSpreadsheetSelection } from "./SpreadsheetEditHelpers.js";
-import { SpreadsheetEditorBar } from "./SpreadsheetEditorBar.js";
+import { SpreadsheetFormulaStrip, SpreadsheetTopTools } from "./SpreadsheetEditorBar.js";
 import { SpreadsheetFloatingSelection, SpreadsheetFooter } from "./SpreadsheetFooter.js";
 import { useSpreadsheetEdit, useSpreadsheetFormulaSession } from "./UseSpreadsheetEdit.js";
 
@@ -546,9 +546,21 @@ function SpreadsheetGrid({
           <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={relativePath}>
             <FileSpreadsheet size={14} />
             <strong>{displayName}</strong>
-            <span className="vl-capsule-count">
-              {sheet.totalRows} × {sheet.totalCols}
-            </span>
+            {edit.editMode && formula.totalUnsavedCount > 0 ? (
+              <>
+                <span className={editStyles.dirtyDot} aria-hidden="true" />
+                <span className={editStyles.dirtyCount}>{formula.totalUnsavedCount}</span>
+              </>
+            ) : edit.savedNotice && !edit.editMode ? (
+              <span className={editStyles.savedInlineChip}>
+                <Check size={12} />
+                <span>{t("sf.officeEdit.saved")}</span>
+              </span>
+            ) : (
+              <span className="vl-capsule-count">
+                {sheet.totalRows} × {sheet.totalCols}
+              </span>
+            )}
           </span>
           <span className="vl-right-header-meta">
             <FileSpreadsheet size={13} />
@@ -557,6 +569,31 @@ function SpreadsheetGrid({
             </span>
           </span>
         </div>
+
+        {edit.editMode && (
+          <SpreadsheetTopTools
+            canUndo={edit.canUndo}
+            canRedo={edit.canRedo}
+            canDeleteRow={Boolean(selection && sheet.totalRows > 1)}
+            saving={edit.saving}
+            onUndo={() => {
+              formula.clearPendingFormulaTarget();
+              edit.handleUndo();
+            }}
+            onRedo={() => {
+              formula.clearPendingFormulaTarget();
+              edit.handleRedo();
+            }}
+            onInsertRow={() => {
+              formula.commitPendingEditsBeforeNavigation();
+              edit.insertRow(sheet, displayedRows, selection);
+            }}
+            onDeleteRow={() => {
+              formula.commitPendingEditsBeforeNavigation();
+              edit.deleteSelectedRows(sheet, displayedRows, selection);
+            }}
+          />
+        )}
 
         <div className="editor-header-actions">
           {!edit.editMode &&
@@ -623,48 +660,17 @@ function SpreadsheetGrid({
       </header>
 
       {edit.editMode && (
-        <SpreadsheetEditorBar
+        <SpreadsheetFormulaStrip
           compact={compact}
           formulaInputRef={formula.formulaInputRef}
           cellRefLabel={activeCellRefLabel}
           formulaValue={formula.formulaDraft}
           canCommitCell={Boolean(selection)}
-          canDeleteRow={Boolean(selection && sheet.totalRows > 1)}
-          canUndo={edit.canUndo}
-          canRedo={edit.canRedo}
-          unsavedCount={formula.totalUnsavedCount}
-          savedNotice={edit.savedNotice}
-          saveError={edit.saveError}
-          sheetNames={activeData.sheets.map((s) => s.name)}
-          currentSheetName={sheet.name}
           saving={edit.saving}
+          saveError={edit.saveError}
           onChangeFormula={formula.handleFormulaChange}
           onCommitFormula={formula.handleFormulaCommit}
           onRevertFormula={formula.handleFormulaRevert}
-          onUndo={() => {
-            formula.clearPendingFormulaTarget();
-            edit.handleUndo();
-          }}
-          onRedo={() => {
-            formula.clearPendingFormulaTarget();
-            edit.handleRedo();
-          }}
-          onInsertRow={() => {
-            formula.commitPendingEditsBeforeNavigation();
-            edit.insertRow(sheet, displayedRows, selection);
-          }}
-          onDeleteRow={() => {
-            formula.commitPendingEditsBeforeNavigation();
-            edit.deleteSelectedRows(sheet, displayedRows, selection);
-          }}
-          onAddSheet={(name) => {
-            formula.commitPendingEditsBeforeNavigation();
-            edit.addSheet(name);
-          }}
-          onRenameSheet={(nextName) => {
-            formula.commitPendingEditsBeforeNavigation();
-            edit.renameSheet(sheet.name, nextName);
-          }}
           onClearError={() => edit.setSaveError("")}
         />
       )}
@@ -858,14 +864,32 @@ function SpreadsheetGrid({
         </table>
       </div>
 
-      {!edit.editMode && selection && !dragMode && (
+      {selection && !dragMode && !edit.editingCell && (
         <SpreadsheetFloatingSelection
           sheetScrollRef={sheetScrollRef}
           gridRef={grid}
           sheetIdx={sheetIdx}
           relativePath={relativePath}
           resolvedAskLabel={resolvedAskLabel}
+          editMode={edit.editMode}
+          saving={edit.saving}
           selection={selection}
+          onEditCell={
+            edit.editMode
+              ? () => {
+                  formula.commitPendingEditsBeforeNavigation();
+                  edit.startInlineEdit(selection.r1, selection.c1, activeCellValue);
+                }
+              : undefined
+          }
+          onInsertRow={
+            edit.editMode
+              ? () => {
+                  formula.commitPendingEditsBeforeNavigation();
+                  edit.insertRow(sheet, displayedRows, selection);
+                }
+              : undefined
+          }
           onAskAiForRange={onAskAiForRange}
           onClearSelection={clearSelection}
         />
@@ -881,6 +905,7 @@ function SpreadsheetGrid({
         matchedBodyRows={matchedBodyRows}
         totalBodyRows={totalBodyRows}
         editMode={edit.editMode}
+        saving={edit.saving}
         pagingBusy={pagingBusy}
         pagingError={pagingError}
         onSelectSheet={(idx) => {
@@ -890,6 +915,14 @@ function SpreadsheetGrid({
           clearSelection();
           setSortCol(null);
           setFilterText("");
+        }}
+        onAddSheet={(name) => {
+          formula.commitPendingEditsBeforeNavigation();
+          edit.addSheet(name);
+        }}
+        onRenameSheet={(nextName) => {
+          formula.commitPendingEditsBeforeNavigation();
+          edit.renameSheet(sheet.name, nextName);
         }}
         onLoadWindow={onLoadWindow}
       />

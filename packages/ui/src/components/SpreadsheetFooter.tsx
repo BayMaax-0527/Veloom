@@ -1,8 +1,12 @@
+import { ChevronLeft, ChevronRight, FileSpreadsheet, PencilLine, Plus, Sparkles, X } from "lucide-react";
 import type React from "react";
-import { ChevronLeft, ChevronRight, FileSpreadsheet, Sparkles, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { SpreadsheetPreviewData } from "../../../shared/src/Types.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { FloatingSelectionBar } from "./FloatingSelectionBar.js";
+import editStyles from "./OfficeLightweightEditor.module.css";
+import { type ExcelSheetNameError, validateExcelSheetName } from "./SpreadsheetEditHelpers.js";
 
 export interface SpreadsheetFloatingSelectionProps {
   sheetScrollRef: React.RefObject<HTMLDivElement | null>;
@@ -10,6 +14,8 @@ export interface SpreadsheetFloatingSelectionProps {
   sheetIdx: number;
   relativePath: string;
   resolvedAskLabel: string;
+  editMode?: boolean;
+  saving?: boolean;
   selection: {
     r1: number;
     r2: number;
@@ -18,6 +24,8 @@ export interface SpreadsheetFloatingSelectionProps {
     range: string;
     previewText: string;
   };
+  onEditCell?: () => void;
+  onInsertRow?: () => void;
   onAskAiForRange: (promptText: string) => void;
   onClearSelection: () => void;
 }
@@ -28,7 +36,11 @@ export function SpreadsheetFloatingSelection({
   sheetIdx,
   relativePath,
   resolvedAskLabel,
+  editMode = false,
+  saving = false,
   selection,
+  onEditCell,
+  onInsertRow,
   onAskAiForRange,
   onClearSelection,
 }: SpreadsheetFloatingSelectionProps) {
@@ -36,7 +48,7 @@ export function SpreadsheetFloatingSelection({
   return (
     <FloatingSelectionBar
       boundaryRef={sheetScrollRef}
-      repositionKey={`${sheetIdx}:${selection.range}`}
+      repositionKey={`${sheetIdx}:${selection.range}:${editMode ? 1 : 0}`}
       ariaLabel={t("cm.quote.toolbarAria")}
       getAnchor={() => {
         const table = gridRef.current;
@@ -63,6 +75,18 @@ export function SpreadsheetFloatingSelection({
       </span>
       <span className="vl-doc-selection-float-sep" aria-hidden="true" />
       <div className="vl-doc-selection-float-actions">
+        {editMode && onEditCell && (
+          <button type="button" className={editStyles.floatQuickBtn} disabled={saving} onClick={onEditCell}>
+            <PencilLine size={12} />
+            <span>{t("sf.officeEdit.xlsx.editCell")}</span>
+          </button>
+        )}
+        {editMode && onInsertRow && (
+          <button type="button" className={editStyles.floatQuickBtn} disabled={saving} onClick={onInsertRow}>
+            <Plus size={12} />
+            <span>{t("sf.officeEdit.xlsx.insertRow")}</span>
+          </button>
+        )}
         <button
           type="button"
           className="btn-primary mm-tool-btn"
@@ -103,9 +127,12 @@ export interface SpreadsheetFooterProps {
   matchedBodyRows: number;
   totalBodyRows: number;
   editMode: boolean;
+  saving?: boolean;
   pagingBusy: boolean;
   pagingError: string;
   onSelectSheet: (idx: number) => void;
+  onAddSheet?: (name: string) => void;
+  onRenameSheet?: (newName: string) => void;
   onLoadWindow?: (sheetName: string, centerRow: number, centerColumn: number) => void;
 }
 
@@ -119,28 +146,210 @@ export function SpreadsheetFooter({
   matchedBodyRows,
   totalBodyRows,
   editMode,
+  saving = false,
   pagingBusy,
   pagingError,
   onSelectSheet,
+  onAddSheet,
+  onRenameSheet,
   onLoadWindow,
 }: SpreadsheetFooterProps) {
   const { t } = useT();
+  const [sheetPrompt, setSheetPrompt] = useState<{ mode: "add" | "rename"; targetIdx?: number } | null>(null);
+  const [sheetDraft, setSheetDraft] = useState("");
+  const [sheetError, setSheetError] = useState("");
+  const sheetInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!editMode) {
+      setSheetPrompt(null);
+      setSheetError("");
+    }
+  }, [editMode]);
+
+  useEffect(() => {
+    if (!sheetPrompt) return;
+    const frame = requestAnimationFrame(() => {
+      sheetInputRef.current?.focus();
+      sheetInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sheetPrompt]);
+
+  function formatSheetNameError(code: ExcelSheetNameError | undefined): string {
+    switch (code) {
+      case "empty":
+        return t("sf.officeEdit.xlsx.sheetNameEmpty");
+      case "too_long":
+        return t("sf.officeEdit.xlsx.sheetNameTooLong");
+      case "invalid_chars":
+        return t("sf.officeEdit.xlsx.sheetNameInvalidChars");
+      case "edge_quote":
+        return t("sf.officeEdit.xlsx.sheetNameEdgeQuote");
+      case "reserved_history":
+        return t("sf.officeEdit.xlsx.sheetNameReserved");
+      default:
+        return t("sf.officeEdit.xlsx.sheetExists");
+    }
+  }
+
+  function openAddSheet() {
+    if (saving || !onAddSheet) return;
+    const lowerNames = new Set(sheets.map((s) => s.name.toLowerCase()));
+    let idx = sheets.length + 1;
+    while (lowerNames.has(`sheet${idx}`)) idx += 1;
+    setSheetDraft(`Sheet${idx}`);
+    setSheetError("");
+    setSheetPrompt({ mode: "add" });
+  }
+
+  function openRenameSheet(idx: number) {
+    if (!editMode || saving || !onRenameSheet) return;
+    if (idx !== sheetIdx) onSelectSheet(idx);
+    setSheetDraft(sheets[idx]?.name ?? sheet.name);
+    setSheetError("");
+    setSheetPrompt({ mode: "rename", targetIdx: idx });
+  }
+
+  function submitSheetPrompt(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (!sheetPrompt) return;
+    const allNames = sheets.map((s) => s.name);
+    const currentTargetName =
+      sheetPrompt.mode === "rename"
+        ? (sheets[sheetPrompt.targetIdx ?? sheetIdx]?.name ?? sheet.name)
+        : undefined;
+    const validation = validateExcelSheetName(sheetDraft, allNames, currentTargetName);
+    if (!validation.ok) {
+      setSheetError(formatSheetNameError(validation.error));
+      return;
+    }
+    if (sheetPrompt.mode === "add") {
+      onAddSheet?.(validation.cleaned);
+    } else if (validation.cleaned !== currentTargetName) {
+      onRenameSheet?.(validation.cleaned);
+    }
+    setSheetPrompt(null);
+    setSheetError("");
+  }
+
+  const showTabBar = sheets.length > 1 || editMode;
+
   return (
     <footer className="sheet-footer">
-      {sheets.length > 1 ? (
+      {showTabBar ? (
         <div className="sheet-tabs" role="tablist" aria-label={t("cm.sheet.tabsAria")}>
-          {sheets.map((s, idx) => (
+          {sheets.map((s, idx) => {
+            const isRenaming = sheetPrompt?.mode === "rename" && sheetPrompt.targetIdx === idx;
+            if (isRenaming) {
+              return (
+                <form
+                  key={`rename-${s.name}`}
+                  className={editStyles.sheetInlineNameForm}
+                  onSubmit={submitSheetPrompt}
+                >
+                  <input
+                    ref={sheetInputRef}
+                    type="text"
+                    className={editStyles.sheetInlineNameInput}
+                    value={sheetDraft}
+                    maxLength={31}
+                    placeholder={t("sf.officeEdit.xlsx.sheetNamePlaceholder")}
+                    aria-label={t("sf.officeEdit.xlsx.renameSheet")}
+                    onChange={(e) => {
+                      setSheetDraft(e.target.value);
+                      setSheetError("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (isImeComposing(e)) {
+                        if (e.key === "Enter") e.preventDefault();
+                        return;
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setSheetPrompt(null);
+                        setSheetError("");
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!sheetError) submitSheetPrompt();
+                    }}
+                  />
+                </form>
+              );
+            }
+            return (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={idx === sheetIdx}
+                key={s.name}
+                className={`sheet-tab ${idx === sheetIdx ? "active" : ""}`}
+                title={editMode ? t("sf.officeEdit.xlsx.renameSheetHint") : s.name}
+                onClick={() => {
+                  if (sheetPrompt) {
+                    setSheetPrompt(null);
+                    setSheetError("");
+                  }
+                  onSelectSheet(idx);
+                }}
+                onDoubleClick={() => openRenameSheet(idx)}
+              >
+                {s.name}
+              </button>
+            );
+          })}
+
+          {editMode && sheetPrompt?.mode === "add" && (
+            <form className={editStyles.sheetInlineNameForm} onSubmit={submitSheetPrompt}>
+              <input
+                ref={sheetInputRef}
+                type="text"
+                className={editStyles.sheetInlineNameInput}
+                value={sheetDraft}
+                maxLength={31}
+                placeholder={t("sf.officeEdit.xlsx.sheetNamePlaceholder")}
+                aria-label={t("sf.officeEdit.xlsx.sheetNamePlaceholder")}
+                onChange={(e) => {
+                  setSheetDraft(e.target.value);
+                  setSheetError("");
+                }}
+                onKeyDown={(e) => {
+                  if (isImeComposing(e)) {
+                    if (e.key === "Enter") e.preventDefault();
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setSheetPrompt(null);
+                    setSheetError("");
+                  }
+                }}
+                onBlur={() => {
+                  if (!sheetError) submitSheetPrompt();
+                }}
+              />
+            </form>
+          )}
+
+          {editMode && onAddSheet && sheetPrompt?.mode !== "add" && (
             <button
               type="button"
-              role="tab"
-              aria-selected={idx === sheetIdx}
-              key={s.name}
-              className={`sheet-tab ${idx === sheetIdx ? "active" : ""}`}
-              onClick={() => onSelectSheet(idx)}
+              className={editStyles.sheetTabAddBtn}
+              disabled={saving}
+              title={t("sf.officeEdit.xlsx.addSheet")}
+              aria-label={t("sf.officeEdit.xlsx.addSheet")}
+              onClick={openAddSheet}
             >
-              {s.name}
+              <Plus size={12} />
             </button>
-          ))}
+          )}
+
+          {sheetError && (
+            <span className={editStyles.sheetInlineNameErr} role="alert">
+              {sheetError}
+            </span>
+          )}
         </div>
       ) : (
         <span className="vl-viewer-statusbar-left">

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { setActiveLocale, t } from "@veloom/shared/I18n.js";
 import type { MindMapDocument } from "@veloom/shared/Mindmap.js";
 import type {
   FileEntry,
@@ -7,7 +8,6 @@ import type {
   PromptAttachment,
   SpreadsheetPreviewData,
 } from "@veloom/shared/Types.js";
-import { setActiveLocale, t } from "@veloom/shared/I18n.js";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppQuickChat } from "../app/AppQuickChat.js";
@@ -28,7 +28,7 @@ import { isDarkSlideSurface, PptSlideCanvas } from "./PptSlideCanvas.js";
 import { RightBrowserTab } from "./RightBrowserTab.js";
 import { RightWorkbenchTabStrip } from "./RightWorkbenchTabStrip.js";
 import { SpaceOrganizerPanel } from "./SpaceOrganizerPanel.js";
-import { SpreadsheetEditorBar } from "./SpreadsheetEditorBar.js";
+import { SpreadsheetFormulaStrip } from "./SpreadsheetEditorBar.js";
 import { SpreadsheetFloatingSelection } from "./SpreadsheetFooter.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 import { WordDocPreview } from "./WordDocPreview.js";
@@ -242,28 +242,15 @@ describe("R4-P1-08 & R1-P1-23: Shared isImeComposing guard across workspace and 
     const onCommitFormula = vi.fn();
     const onRevertFormula = vi.fn();
     render(
-      <SpreadsheetEditorBar
+      <SpreadsheetFormulaStrip
         cellRefLabel="A1"
         formulaValue="123"
         canCommitCell
-        canDeleteRow
-        canUndo={false}
-        canRedo={false}
-        unsavedCount={0}
-        savedNotice={false}
         saveError=""
-        sheetNames={["Sheet1"]}
-        currentSheetName="Sheet1"
         saving={false}
         onChangeFormula={vi.fn()}
         onCommitFormula={onCommitFormula}
         onRevertFormula={onRevertFormula}
-        onUndo={vi.fn()}
-        onRedo={vi.fn()}
-        onInsertRow={vi.fn()}
-        onDeleteRow={vi.fn()}
-        onAddSheet={vi.fn()}
-        onRenameSheet={vi.fn()}
         onClearError={vi.fn()}
       />
     );
@@ -502,23 +489,13 @@ describe("R4-P2-12: Single CanvasZoomBar source of truth & ImageZoomStage fitSca
 
     const pdfItems = buildPdfToolbarItems({
       t: ((k: string) => k) as never,
-      pageNumber: 1,
-      numPages: 5,
-      pageInput: "1",
       searchOpen: false,
-      canEdit: false,
       editMode: false,
-      activePanel: "none",
-      formFieldCount: 0,
-      onChangePageInput: vi.fn(),
-      onCommitPageInput: vi.fn(),
-      onResetPageInput: vi.fn(),
-      onGoPage: vi.fn(),
       onToggleSearch: vi.fn(),
-      onTogglePanel: vi.fn(),
       onAnchorFullPage: vi.fn(),
     });
     expect(pdfItems.some((item) => item.id === "pdf-zoom")).toBe(false);
+    expect(pdfItems.some((item) => item.id === "pdf-pages")).toBe(false);
   });
 
   it("syncs fitScale to parent onZoomChange on image load and handleFit, and zooms out from fitScale", () => {

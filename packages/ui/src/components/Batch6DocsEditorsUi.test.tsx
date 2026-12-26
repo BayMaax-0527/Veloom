@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { useState } from "react";
 import { t } from "@veloom/shared/I18n.js";
 import { parseSurfaceSpec } from "@veloom/shared/surface/SurfaceProtocol.js";
 import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
-import { parseMindMapJson, type MindMapDocument } from "../../../shared/src/Mindmap.js";
+import { useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type MindMapDocument, parseMindMapJson } from "../../../shared/src/Mindmap.js";
 import type { FileEntry, PdfFormFieldItem, PptSlidePreview } from "../../../shared/src/Types.js";
 import { useAppKeyboardShortcuts } from "../app/UseAppKeyboardShortcuts.js";
 import { createMockVeloomClient, resetVeloomClient, setVeloomClient } from "../services/VeloomClient.js";
@@ -13,28 +13,28 @@ import { CodeFileEditor, isSensitiveCodeDraftTarget } from "./CodeFileEditor.js"
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
 import { MarkdownView } from "./MarkdownView.js";
+import {
+  buildSandboxedPrintHtml,
+  buildStandaloneDocumentHtml,
+  printStandaloneHtml,
+} from "./markdown/Export.js";
+import { type MarkdownDocAudioBarHandle, MarkdownDocAudioOverlay } from "./markdown/MarkdownDocAudioBar.js";
+import { useMarkdownSourceOps } from "./markdown/MarkdownEditorSourceOps.js";
+import { MarkdownEditorHeader } from "./markdown/MarkdownEditorToolbar.js";
+import { isSafeDocumentUrl, isSafeStandaloneExportUrl } from "./markdown/RichFormatting.js";
+import { exportMindMapToFile } from "./mindmap/Export.js";
+import { useMindMapGraph } from "./mindmap/UseMindMapGraph.js";
 import { PdfAnnotationLayer, PdfFormFieldsPanel } from "./PdfEditOverlays.js";
 import { PdfAnchorSelectionBar } from "./PdfPreviewBars.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";
 import { SpaceViewEditorStage } from "./SpaceViewEditorStage.js";
 import * as SpaceViewHelpers from "./SpaceViewHelpers.js";
 import { parseExcelInputToOp } from "./SpreadsheetEditHelpers.js";
+import AppBlock from "./surface/AppBlock.js";
+import { useSurfaceSession } from "./surface/SurfaceSession.js";
 import { usePdfWorkbench } from "./UsePdfWorkbench.js";
 import { createSpaceFileMutations } from "./UseSpaceFileMutations.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
-import {
-  buildSandboxedPrintHtml,
-  buildStandaloneDocumentHtml,
-  printStandaloneHtml,
-} from "./markdown/Export.js";
-import { MarkdownDocAudioOverlay, type MarkdownDocAudioBarHandle } from "./markdown/MarkdownDocAudioBar.js";
-import { useMarkdownSourceOps } from "./markdown/MarkdownEditorSourceOps.js";
-import { MarkdownEditorHeader } from "./markdown/MarkdownEditorToolbar.js";
-import { isSafeDocumentUrl, isSafeStandaloneExportUrl } from "./markdown/RichFormatting.js";
-import { exportMindMapToFile } from "./mindmap/Export.js";
-import { useMindMapGraph } from "./mindmap/UseMindMapGraph.js";
-import AppBlock from "./surface/AppBlock.js";
-import { useSurfaceSession } from "./surface/SurfaceSession.js";
 
 vi.mock("@xyflow/react", () => ({
   useReactFlow: () => ({ fitView: vi.fn(async () => true) }),
@@ -120,7 +120,7 @@ describe("R1-P2-14: PptLightweightEditor skips decorative/chart blocks and prese
     expect(textareas.some((el) => el.value.includes("Unmarked shape"))).toBe(false);
 
     fireEvent.change(textareas[1]!, { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: t("sf.officeEdit.pptx.moveNext") }));
+    fireEvent.click(screen.getByRole("button", { name: `${t("sf.officeEdit.pptx.moveNext")} #1` }));
 
     const afterMove = screen.getAllByRole("textbox") as HTMLTextAreaElement[];
     expect(afterMove).toHaveLength(3);

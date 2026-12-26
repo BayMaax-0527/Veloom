@@ -1,10 +1,7 @@
-import type React from "react";
-import { useEffect, useState } from "react";
+import type { PdfRegionRect } from "@veloom/shared";
 import {
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   ClipboardList,
   FileCheck2,
@@ -17,12 +14,15 @@ import {
   Stamp,
   X,
 } from "lucide-react";
-import type { PdfRegionRect } from "@veloom/shared";
+import type React from "react";
+import { useEffect, useState } from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
-import type { ToolbarActionItem } from "./EditorTools.js";
-import { FloatingSelectionBar, type FloatingSelectionAnchor } from "./FloatingSelectionBar.js";
+import { EditorToolStrip, type ToolbarActionItem } from "./EditorTools.js";
+import { type FloatingSelectionAnchor, FloatingSelectionBar } from "./FloatingSelectionBar.js";
 import type { PdfEditPanel } from "./UsePdfWorkbench.js";
+
+const PDF_EDIT_TOOL_PRIORITY = ["pages", "annotate", "forms", "watermark"] as const;
 
 export interface PdfSearchHitItem {
   pageNumber: number;
@@ -37,6 +37,96 @@ export interface PdfAnchorBarItem {
 
 function formatRectPct(rect: PdfRegionRect): string {
   return `${Math.round(rect.x * 100)}%,${Math.round(rect.y * 100)}% · ${Math.round(rect.w * 100)}%×${Math.round(rect.h * 100)}%`;
+}
+
+export interface PdfTopEditToolsProps {
+  railOpen: boolean;
+  activePanel: PdfEditPanel;
+  formFieldCount: number;
+  onTogglePagesRail: () => void;
+  onSelectAnnotate: () => void;
+  onTogglePanel: (panel: "forms" | "watermark") => void;
+}
+
+/**
+ * Centered header capsule tools for PDF editing, matching Markdown's unified
+ * EditorToolStrip pattern and auto-folding cleanly on compact right-pane viewports.
+ */
+export function PdfTopEditTools({
+  railOpen,
+  activePanel,
+  formFieldCount,
+  onTogglePagesRail,
+  onSelectAnnotate,
+  onTogglePanel,
+}: PdfTopEditToolsProps) {
+  const { t } = useT();
+  const annotateActive = activePanel === "none" || activePanel === "annotate";
+  const formsLabel =
+    formFieldCount > 0
+      ? t("sf.pdf.formsPanelBtnCount", { count: formFieldCount })
+      : t("sf.pdf.formsPanelBtn");
+
+  return (
+    <EditorToolStrip
+      label={t("sf.pdf.editToolbarAria")}
+      priority={PDF_EDIT_TOOL_PRIORITY}
+      labeledThreshold={400}
+    >
+      <button
+        type="button"
+        data-tool-id="pages"
+        className={`mde-fmt-btn vl-fmt-pill${railOpen ? " active" : ""}`}
+        aria-pressed={railOpen}
+        title={t("sf.pdf.pagesPanelTitle")}
+        aria-label={t("sf.pdf.pagesPanelBtn")}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onTogglePagesRail}
+      >
+        <Layers size={13} />
+        <span>{t("sf.pdf.pagesPanelBtn")}</span>
+      </button>
+      <button
+        type="button"
+        data-tool-id="annotate"
+        className={`mde-fmt-btn vl-fmt-pill${annotateActive ? " active" : ""}`}
+        aria-pressed={annotateActive}
+        title={t("sf.pdf.annotateTitle")}
+        aria-label={t("sf.pdf.annotateBtn")}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onSelectAnnotate}
+      >
+        <Highlighter size={13} />
+        <span>{t("sf.pdf.annotateBtn")}</span>
+      </button>
+      <button
+        type="button"
+        data-tool-id="forms"
+        className={`mde-fmt-btn vl-fmt-pill${activePanel === "forms" ? " active" : ""}`}
+        aria-pressed={activePanel === "forms"}
+        title={t("sf.pdf.formsPanelTitle")}
+        aria-label={formsLabel}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => onTogglePanel("forms")}
+      >
+        <ClipboardList size={13} />
+        <span>{formsLabel}</span>
+      </button>
+      <button
+        type="button"
+        data-tool-id="watermark"
+        className={`mde-fmt-btn vl-fmt-pill${activePanel === "watermark" ? " active" : ""}`}
+        aria-pressed={activePanel === "watermark"}
+        title={t("sf.pdf.watermarkPanelTitle")}
+        aria-label={t("sf.pdf.watermarkPanelBtn")}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => onTogglePanel("watermark")}
+      >
+        <Stamp size={13} />
+        <span>{t("sf.pdf.watermarkPanelBtn")}</span>
+      </button>
+    </EditorToolStrip>
+  );
 }
 
 export interface PdfSearchBarProps {
@@ -382,157 +472,24 @@ export function PdfAnchorSelectionBar({
 
 export interface BuildPdfToolbarItemsArgs {
   t: ReturnType<typeof useT>["t"];
-  pageNumber: number;
-  numPages: number;
-  pageInput: string;
   searchOpen: boolean;
-  canEdit: boolean;
   editMode: boolean;
-  activePanel: PdfEditPanel;
-  formFieldCount: number;
   modeSwitchItem?: ToolbarActionItem;
-  onChangePageInput: (next: string) => void;
-  onCommitPageInput: () => void;
-  onResetPageInput: () => void;
-  onGoPage: (next: number) => void;
   onToggleSearch: () => void;
-  onTogglePanel: (panel: Exclude<PdfEditPanel, "none">) => void;
   onAskHere?: () => void;
   onAnchorFullPage: () => void;
 }
 
 export function buildPdfToolbarItems({
   t,
-  pageNumber,
-  numPages,
-  pageInput,
   searchOpen,
-  canEdit,
   editMode,
-  activePanel,
-  formFieldCount,
   modeSwitchItem,
-  onChangePageInput,
-  onCommitPageInput,
-  onResetPageInput,
-  onGoPage,
   onToggleSearch,
-  onTogglePanel,
   onAskHere,
   onAnchorFullPage,
 }: BuildPdfToolbarItemsArgs): ToolbarActionItem[] {
-  const editTools: ToolbarActionItem[] =
-    canEdit && editMode
-      ? [
-          {
-            id: "pdf-pages-org",
-            label: t("sf.pdf.pagesPanelBtn"),
-            title: t("sf.pdf.pagesPanelTitle"),
-            icon: <Layers size={13} />,
-            display: "pill",
-            priority: 12,
-            active: activePanel === "pages",
-            onSelect: () => onTogglePanel("pages"),
-          },
-          {
-            id: "pdf-forms",
-            label:
-              formFieldCount > 0
-                ? t("sf.pdf.formsPanelBtnCount", { count: formFieldCount })
-                : t("sf.pdf.formsPanelBtn"),
-            title: t("sf.pdf.formsPanelTitle"),
-            icon: <ClipboardList size={13} />,
-            display: "pill",
-            priority: 14,
-            active: activePanel === "forms",
-            onSelect: () => onTogglePanel("forms"),
-          },
-          {
-            id: "pdf-watermark",
-            label: t("sf.pdf.watermarkPanelBtn"),
-            title: t("sf.pdf.watermarkPanelTitle"),
-            icon: <Stamp size={13} />,
-            display: "pill",
-            priority: 16,
-            active: activePanel === "watermark",
-            onSelect: () => onTogglePanel("watermark"),
-          },
-        ]
-      : [];
-
   return [
-    {
-      id: "pdf-pages",
-      label: t("sf.pdf.pagingLabel", { page: pageNumber, total: numPages || "—" }),
-      icon: <ChevronRight size={14} />,
-      priority: 5,
-      control: (
-        <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label={t("sf.pdf.pagingAria")}>
-          <button
-            type="button"
-            className="vl-capsule-view-btn"
-            disabled={pageNumber <= 1}
-            onClick={() => onGoPage(pageNumber - 1)}
-            title={t("sf.pdf.prevPage")}
-            aria-label={t("sf.pdf.prevPage")}
-          >
-            <ChevronLeft size={13} />
-          </button>
-          <span className="pdf-page-jump">
-            <input
-              type="text"
-              inputMode="numeric"
-              className="pdf-page-input"
-              aria-label={t("sf.pdf.jumpPageAria")}
-              title={t("sf.pdf.jumpPageTitle")}
-              value={pageInput}
-              disabled={numPages <= 0}
-              onChange={(e) => onChangePageInput(e.target.value.replace(/[^\d]/g, ""))}
-              onBlur={onCommitPageInput}
-              onKeyDown={(e) => {
-                if (isImeComposing(e)) return;
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  onCommitPageInput();
-                  e.currentTarget.blur();
-                } else if (e.key === "Escape") {
-                  onResetPageInput();
-                  e.currentTarget.blur();
-                }
-              }}
-            />
-            <span className="pdf-page-total">/ {numPages || "—"}</span>
-          </span>
-          <button
-            type="button"
-            className="vl-capsule-view-btn"
-            disabled={pageNumber >= numPages}
-            onClick={() => onGoPage(pageNumber + 1)}
-            title={t("sf.pdf.nextPage")}
-            aria-label={t("sf.pdf.nextPage")}
-          >
-            <ChevronRight size={13} />
-          </button>
-        </div>
-      ),
-      submenu: [
-        {
-          id: "pdf-prev",
-          label: t("sf.pdf.prevPage"),
-          icon: <ChevronLeft size={14} />,
-          disabled: pageNumber <= 1,
-          onSelect: () => onGoPage(pageNumber - 1),
-        },
-        {
-          id: "pdf-next",
-          label: t("sf.pdf.nextPage"),
-          icon: <ChevronRight size={14} />,
-          disabled: pageNumber >= numPages,
-          onSelect: () => onGoPage(pageNumber + 1),
-        },
-      ],
-    },
-    ...editTools,
     {
       id: "pdf-search",
       label: t("sf.pdf.searchLabel"),
@@ -543,8 +500,8 @@ export function buildPdfToolbarItems({
       activeHint: t("sf.pdf.searchOpenHint"),
       onSelect: onToggleSearch,
     },
-    ...(modeSwitchItem ? [modeSwitchItem] : []),
-    ...(onAskHere
+    ...(!editMode && modeSwitchItem ? [modeSwitchItem] : []),
+    ...(!editMode && onAskHere
       ? [
           {
             id: "ask-here",

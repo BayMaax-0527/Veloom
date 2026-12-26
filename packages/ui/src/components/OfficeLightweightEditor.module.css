@@ -1,93 +1,31 @@
 @layer tokens, base, vendor, components, themes, overrides;
 
 @layer components {
-  /* ── Shared Office Lightweight Edit Subbar & Feedback ── */
-  .editSubbar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 8px 12px;
-    background: var(--vl-side);
-    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+  /* ── Unified Identity Dirty Dot & Feedback Banners ── */
+  .dirtyDot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--vl-accent);
     flex-shrink: 0;
   }
 
-  .editSubbarCompact {
-    padding: 6px 8px;
-    gap: 6px;
-  }
-
-  .editGroup {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .editDivider {
-    width: 1px;
-    height: 16px;
-    background: var(--vl-border-l3);
-    margin: 0 2px;
-    flex-shrink: 0;
-  }
-
-  .editBtn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 28px;
-    padding: 0 10px;
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border-l3);
-    background: var(--vl-surface);
-    color: var(--vl-ink);
+  .dirtyCount {
     font-size: var(--vl-text-xs);
     font-weight: 500;
-    cursor: pointer;
-    white-space: nowrap;
-    transition:
-      background-color 120ms ease,
-      border-color 120ms ease,
-      color 120ms ease;
+    color: var(--vl-accent);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
   }
 
-  .editBtn:hover:not(:disabled) {
-    background: var(--vl-hover);
-    border-color: var(--vl-border-strong);
-  }
-
-  .editBtn:disabled {
-    opacity: 0.42;
-    cursor: not-allowed;
-  }
-
-  .editBtnIcon {
-    width: 28px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .editBtnDanger {
-    color: var(--vl-danger-ink);
-  }
-
-  .editBtnDanger:hover:not(:disabled) {
-    background: var(--vl-danger-soft);
-    border-color: var(--vl-danger-border);
-    color: var(--vl-danger-ink);
-  }
-
-  .editBtnPrimary {
-    background: var(--vl-primary-bg);
-    color: var(--vl-primary-fg);
-    border-color: var(--vl-primary-bg);
-  }
-
-  .editBtnPrimary:hover:not(:disabled) {
-    background: var(--vl-primary-bg-hover);
-    border-color: var(--vl-primary-bg-hover);
-    color: var(--vl-primary-fg);
+  .savedInlineChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--vl-text-xs);
+    font-weight: 500;
+    color: var(--vl-success-ink);
+    flex-shrink: 0;
   }
 
   .editErrorBanner {
@@ -95,7 +33,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 8px 12px;
+    padding: 8px 16px;
     background: var(--vl-danger-soft);
     border-bottom: var(--vl-border-width) solid var(--vl-danger-border);
     color: var(--vl-danger-ink);
@@ -103,44 +41,101 @@
     flex-shrink: 0;
   }
 
-  .editStatusBadge {
+  /* ── Shared Markdown-Aligned Strip Popover Menu ── */
+  .stripMenuWrap {
+    position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 8px;
-    border-radius: var(--vl-radius-pill);
-    background: var(--vl-accent-soft);
+  }
+
+  .stripPopover {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: var(--vl-z-menu-portal);
+    min-width: 156px;
+    padding: 4px;
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-surface);
+    box-shadow: var(--vl-float-card-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .stripMenuItem {
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
     color: var(--vl-ink);
-    border: var(--vl-border-width) solid var(--vl-accent-border);
-    font-size: var(--vl-text-2xs);
+    font-size: var(--vl-text-xs);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+    text-align: left;
+  }
+
+  .stripMenuItem:hover:not(:disabled) {
+    background: var(--vl-hover);
+  }
+
+  .stripMenuItemActive {
+    background: var(--vl-selected);
     font-weight: 500;
   }
 
-  .editStatusSaved {
-    background: var(--vl-success-soft);
-    color: var(--vl-success-ink);
-    border-color: var(--vl-success-border);
+  .stripMenuItemDanger {
+    color: var(--vl-danger-ink);
   }
 
-  /* ── Excel Formula Bar & Inline Cell Editor ── */
-  .formulaWrap {
+  .stripMenuItemDanger:hover:not(:disabled) {
+    background: var(--vl-danger-soft);
+  }
+
+  .stripMenuDivider {
+    height: 1px;
+    background: var(--vl-modal-hair);
+    margin: 4px 6px;
+  }
+
+  .stripMenuHeading {
+    padding: 4px 10px 2px;
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+
+  /* ── 1. Excel Thin Pure-White Formula Strip, Dirty Corner Marker & Bottom Sheet Controls ── */
+  .fxStrip {
+    height: 34px;
+    padding: 0 12px;
+    background: var(--vl-bg);
+    border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
     display: flex;
     align-items: center;
-    gap: 6px;
-    flex: 1;
-    min-width: 200px;
+    gap: 8px;
+    flex-shrink: 0;
   }
 
-  .cellRefBadge {
+  .fxStripCompact {
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .fxRefBadge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 52px;
-    height: 28px;
+    min-width: 48px;
+    height: 22px;
     padding: 0 8px;
     border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border-l3);
-    background: var(--vl-surface);
+    background: var(--vl-subtle);
     color: var(--vl-ink-2);
     font-family: var(--mono);
     font-size: var(--vl-text-xs);
@@ -148,48 +143,31 @@
     flex-shrink: 0;
   }
 
-  .formulaInput {
+  .fxSymbol {
+    font-family: var(--mono);
+    font-style: italic;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    user-select: none;
+    flex-shrink: 0;
+  }
+
+  .fxInput {
     flex: 1;
-    min-width: 120px;
-    height: 28px;
-    padding: 0 10px;
+    min-width: 0;
+    height: 24px;
+    padding: 0 8px;
     border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border-l3);
-    background: var(--vl-input-major);
+    border: var(--vl-border-width) solid transparent;
+    background: transparent;
     color: var(--vl-ink);
     font-family: var(--mono);
     font-size: var(--vl-text-xs);
     outline: none;
   }
 
-  .formulaInput:focus {
-    border-color: var(--vl-focus-ring);
-    box-shadow: 0 0 0 2px var(--vl-accent-soft);
-  }
-
-  .sheetNamePrompt {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    background: var(--vl-subtle);
-    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
-    flex-shrink: 0;
-  }
-
-  .sheetNameInput {
-    height: 28px;
-    width: 200px;
-    padding: 0 8px;
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border-l3);
+  .fxInput:focus {
     background: var(--vl-input-major);
-    color: var(--vl-ink);
-    font-size: var(--vl-text-xs);
-    outline: none;
-  }
-
-  .sheetNameInput:focus {
     border-color: var(--vl-focus-ring);
   }
 
@@ -209,7 +187,20 @@
   }
 
   :global(.sheet-table) td.cellDirty {
-    background: var(--vl-accent-soft);
+    position: relative;
+  }
+
+  :global(.sheet-table) td.cellDirty::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 0;
+    height: 0;
+    border-style: solid;
+    border-width: 0 7px 7px 0;
+    border-color: transparent var(--vl-accent) transparent transparent;
+    pointer-events: none;
   }
 
   :global(.sheet-table) td.cellEditing {
@@ -220,151 +211,165 @@
     background: var(--vl-input-major);
   }
 
-  /* ── Word Structured Block Editor ── */
-  .wordBlockCard {
+  .sheetTabAddBtn {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-ink-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .sheetTabAddBtn:hover:not(:disabled) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .sheetInlineNameForm {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .sheetInlineNameInput {
+    height: 22px;
+    width: 112px;
+    padding: 0 6px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-focus-ring);
+    background: var(--vl-input-major);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+    outline: none;
+  }
+
+  .sheetInlineNameErr {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-danger-ink);
+    white-space: nowrap;
+  }
+
+  /* ── 2. Word Seamless 780px Stream Matching Markdown WYSIWYG 1:1 ── */
+  .wordBlockRow {
     position: relative;
-    padding: 10px 12px;
-    margin-bottom: 10px;
+    padding: 4px 10px;
+    margin-inline: -10px;
+    border-radius: var(--vl-radius-sm);
+    transition: background-color 110ms ease;
+  }
+
+  .wordBlockRow:hover,
+  .wordBlockRowFocused {
+    background: color-mix(in srgb, var(--vl-ink) 2.5%, transparent);
+  }
+
+  .wordBlockDirty::before {
+    content: "";
+    position: absolute;
+    left: -6px;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-accent);
+  }
+
+  .wordGripBtn {
+    position: absolute;
+    left: -28px;
+    top: 5px;
+    width: 22px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+    transition:
+      opacity 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .wordBlockRow:hover .wordGripBtn,
+  .wordBlockRowFocused .wordGripBtn,
+  .wordGripBtnOpen {
+    opacity: 1;
+  }
+
+  .wordGripBtn:hover,
+  .wordGripBtnOpen {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .wordGripMenu {
+    position: absolute;
+    left: -28px;
+    top: 32px;
+    z-index: var(--vl-z-popover);
+    min-width: 168px;
+    padding: 4px;
     border-radius: var(--vl-radius-md);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-surface);
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease;
-  }
-
-  .wordBlockCard:focus-within {
-    border-color: var(--vl-accent-border);
-    box-shadow: 0 0 0 2px var(--vl-accent-soft);
-  }
-
-  .wordBlockCardDirty {
-    border-color: var(--vl-accent-border);
-    background: var(--vl-card-fill);
-  }
-
-  .wordBlockBar {
+    box-shadow: var(--vl-float-card-shadow);
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 6px;
+    flex-direction: column;
+    gap: 2px;
   }
 
-  .wordLevelGroup {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .wordLevelBtn {
-    height: 24px;
-    padding: 0 8px;
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid transparent;
-    background: transparent;
-    color: var(--vl-ink-2);
-    font-size: var(--vl-text-2xs);
-    font-weight: 500;
-    cursor: pointer;
-  }
-
-  .wordLevelBtn:hover {
-    background: var(--vl-hover);
-    color: var(--vl-ink);
-  }
-
-  .wordLevelBtnActive {
-    background: var(--vl-accent-soft);
-    border-color: var(--vl-accent-border);
-    color: var(--vl-ink);
-  }
-
-  .wordKindBadge {
-    display: inline-flex;
-    align-items: center;
-    height: 22px;
-    padding: 0 8px;
-    border-radius: var(--vl-radius-pill);
-    background: var(--vl-subtle);
-    color: var(--vl-ink-2);
-    font-size: var(--vl-text-2xs);
-    font-weight: 500;
-  }
-
-  .wordBlockActions {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .wordMiniBtn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-surface);
-    color: var(--vl-ink-2);
-    font-size: var(--vl-text-2xs);
-    cursor: pointer;
-  }
-
-  .wordMiniBtn:hover {
-    background: var(--vl-hover);
-    color: var(--vl-ink);
-  }
-
-  .wordMiniBtnDanger:hover {
-    background: var(--vl-danger-soft);
-    border-color: var(--vl-danger-border);
-    color: var(--vl-danger-ink);
-  }
-
-  .wordTextarea {
+  .wordSeamlessTextarea {
     width: 100%;
-    min-height: 44px;
-    padding: 8px 10px;
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-input-major);
+    padding: 2px 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
     color: var(--vl-ink);
     font-family: inherit;
-    font-size: var(--vl-text-sm);
-    line-height: 1.65;
-    resize: vertical;
+    font-size: var(--vl-content-font-size);
+    line-height: 1.72;
+    resize: none;
+    overflow: hidden;
     outline: none;
+    display: block;
     box-sizing: border-box;
   }
 
-  .wordTextarea:focus {
-    border-color: var(--vl-focus-ring);
-  }
-
-  .wordTextareaH1 {
+  .wordSeamlessH1 {
     font-size: var(--vl-text-xl);
     font-weight: 600;
-    line-height: 1.35;
+    line-height: 1.38;
   }
 
-  .wordTextareaH2 {
+  .wordSeamlessH2 {
     font-size: var(--vl-text-lg);
+    font-weight: 600;
+    line-height: 1.38;
+  }
+
+  .wordSeamlessH3 {
+    font-size: var(--vl-text-md);
     font-weight: 600;
     line-height: 1.4;
   }
 
-  .wordTextareaH3 {
-    font-size: var(--vl-text-md);
-    font-weight: 600;
-    line-height: 1.45;
-  }
-
   .wordTableInput {
     width: 100%;
-    min-width: 72px;
-    padding: 4px 6px;
+    min-width: 64px;
+    padding: 2px 4px;
     border: var(--vl-border-width) solid transparent;
     border-radius: var(--vl-radius-xs);
     background: transparent;
@@ -383,67 +388,122 @@
     border-color: var(--vl-focus-ring);
   }
 
-  /* ── PPT Lightweight Slide Editor ── */
-  .pptEditCanvas {
+  /* ── 3. PPT True 16:9 Live In-Canvas Slide Editor & Collapsible Notes ── */
+  .pptCanvasPaper {
     width: 100%;
-    max-width: 820px;
+    max-width: 780px;
+    min-height: 360px;
     margin: 0 auto;
+    padding: 28px 32px;
+    border-radius: var(--vl-radius-lg);
+    border: var(--vl-border-width) solid var(--vl-doc-paper-border);
+    background: var(--vl-doc-paper-bg);
+    box-shadow: var(--vl-doc-paper-shadow);
     display: flex;
     flex-direction: column;
     gap: 12px;
+    flex-shrink: 0;
   }
 
-  .pptEditBlockCard {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 12px;
+  .pptCanvasPaperCompact {
+    padding: 16px;
+    min-height: 220px;
     border-radius: var(--vl-radius-md);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-surface);
   }
 
-  .pptEditBlockCard:focus-within {
-    border-color: var(--vl-accent-border);
-    box-shadow: 0 0 0 2px var(--vl-accent-soft);
-  }
-
-  .pptEditBlockHeader {
+  .pptCanvasMeta {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    font-family: var(--mono);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
   }
 
-  .pptEditTextarea {
-    width: 100%;
-    min-height: 60px;
-    padding: 8px 10px;
+  .pptCanvasSlot {
     border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-input-major);
+    padding: 6px 8px;
+    border: var(--vl-border-width) dashed transparent;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .pptCanvasSlot:hover {
+    border-color: var(--vl-border-l3);
+  }
+
+  .pptCanvasSlot:focus-within {
+    border-style: solid;
+    border-color: var(--vl-accent);
+    background: color-mix(in srgb, var(--vl-accent) 4%, transparent);
+  }
+
+  .pptCanvasTextarea {
+    width: 100%;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    background: transparent;
     color: var(--vl-ink);
     font-family: inherit;
     font-size: var(--vl-text-sm);
-    line-height: 1.55;
-    resize: vertical;
+    line-height: 1.65;
+    resize: none;
     outline: none;
+    display: block;
     box-sizing: border-box;
   }
 
-  .pptEditTextarea:focus {
-    border-color: var(--vl-focus-ring);
+  .pptCanvasTitle {
+    font-size: var(--vl-text-xl);
+    font-weight: 600;
+    line-height: 1.35;
   }
 
-  .pptEditTextareaTitle {
-    min-height: 44px;
-    font-size: var(--vl-text-lg);
-    font-weight: 600;
+  .pptNotesAccordion {
+    width: 100%;
+    max-width: 780px;
+    margin: 0 auto;
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-doc-paper-border);
+    background: var(--vl-surface);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .pptNotesToggle {
+    width: 100%;
+    height: 34px;
+    padding: 0 12px;
+    border: 0;
+    background: transparent;
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+  }
+
+  .pptNotesToggle:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .pptNotesToggleLeft {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pptNotesBody {
+    padding: 0 12px 10px;
   }
 
   .pptNotesEditor {
     width: 100%;
-    min-height: 72px;
+    min-height: 64px;
     padding: 8px 10px;
     border-radius: var(--vl-radius-sm);
     border: var(--vl-border-width) solid var(--vl-border-l2);
@@ -464,6 +524,34 @@
   .pptReadOnlyHint {
     font-size: var(--vl-text-xs);
     color: var(--vl-muted);
-    padding: 4px 0;
+    padding: 2px 8px;
+  }
+
+  /* ── Markdown-Style Nearby Chip Action inside FloatingSelectionBar ── */
+  .floatQuickBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    background: transparent;
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .floatQuickBtn:hover:not(:disabled) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .floatQuickBtnDanger:hover:not(:disabled) {
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger-ink);
   }
 }

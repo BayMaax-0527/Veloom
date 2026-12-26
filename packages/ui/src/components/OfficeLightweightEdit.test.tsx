@@ -1,5 +1,5 @@
-import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   OfficePreviewData,
@@ -101,17 +101,17 @@ describe("Excel (.xlsx) lightweight editing UI", () => {
     fireEvent.click(screen.getByRole("button", { name: /撤销|Undo/i }));
     fireEvent.click(screen.getByRole("button", { name: /重做|Redo/i }));
 
-    // Add sheet via inline sheet-name bar
+    // Add sheet via bottom sheet tab bar inline input (submit with Enter)
     fireEvent.click(screen.getByRole("button", { name: /新建表|Add Sheet/i }));
     const sheetInput = screen.getByPlaceholderText(/输入工作表名称|Enter sheet name/i);
     fireEvent.change(sheetInput, { target: { value: "明细" } });
-    fireEvent.click(screen.getByRole("button", { name: /确定|Confirm/i }));
+    fireEvent.submit(sheetInput.closest("form")!);
 
-    // Rename newly added sheet
-    fireEvent.click(screen.getByRole("button", { name: /重命名表|Rename Sheet/i }));
+    // Rename newly added sheet via double-click on bottom sheet tab
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "明细" }));
     const renameInput = screen.getByPlaceholderText(/输入工作表名称|Enter sheet name/i);
     fireEvent.change(renameInput, { target: { value: "费用明细" } });
-    fireEvent.click(screen.getByRole("button", { name: /确定|Confirm/i }));
+    fireEvent.submit(renameInput.closest("form")!);
 
     // Save
     fireEvent.click(screen.getByRole("button", { name: /保存|Save/i }));
@@ -190,9 +190,10 @@ describe("Word (.docx) lightweight editing UI", () => {
     const paraArea = screen.getByDisplayValue("第一段内容");
     fireEvent.change(paraArea, { target: { value: "更新后的第一段" } });
 
-    // Promote paragraph to H2
-    const h2Buttons = screen.getAllByRole("button", { name: /标题 2|H2/i });
-    fireEvent.click(h2Buttons[1]!);
+    // Promote paragraph to H2 via Markdown-aligned top style menu
+    fireEvent.focus(paraArea);
+    fireEvent.click(screen.getByRole("button", { name: /段落样式|Paragraph style/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /标题 2|H2/i }));
 
     // Edit table cell
     const cellInput = screen.getByDisplayValue("张三");
@@ -315,12 +316,12 @@ describe("PowerPoint (.pptx) lightweight editing UI", () => {
     fireEvent.change(screen.getByDisplayValue("封面标题"), { target: { value: "新封面标题" } });
     fireEvent.change(screen.getByDisplayValue("第一页备注"), { target: { value: "更新后的备注" } });
 
-    // Duplicate slide 1 -> now on slide 2; move it later -> slide 3
-    fireEvent.click(screen.getByRole("button", { name: /复制页|Duplicate/i }));
-    fireEvent.click(screen.getByRole("button", { name: /后移|Move Later/i }));
+    // Duplicate slide 1 -> now on slide 2; move it later -> slide 3 via left rail hover op
+    fireEvent.click(screen.getByRole("button", { name: /^(复制页|Duplicate)$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /后移 #2|Move Later #2/i }));
 
-    // Add a new slide after slide 3
-    fireEvent.click(screen.getByRole("button", { name: /新增页|Add Slide/i }));
+    // Add a new slide after slide 3 via top EditorToolStrip
+    fireEvent.click(screen.getAllByRole("button", { name: /新增页|Add Slide/i })[0]!);
 
     // Save
     fireEvent.click(screen.getByRole("button", { name: /保存|Save/i }));
@@ -367,7 +368,7 @@ describe("PowerPoint (.pptx) lightweight editing UI", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /编辑|Edit/i }));
-    fireEvent.click(screen.getByRole("button", { name: /新增页|Add Slide/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: /新增页|Add Slide/i })[0]!);
 
     // Edit newly added slide's title, body (multi-line), and speaker notes
     const textareas = screen.getAllByRole("textbox");
@@ -826,7 +827,7 @@ describe("Batch 2 Office Lightweight Editor UI Regressions (8 P1s)", () => {
     const sheetInput = screen.getByPlaceholderText(/输入工作表名称|Enter sheet name/i);
     for (const invalid of ["Q1/Q2", "sheet1", "History"]) {
       fireEvent.change(sheetInput, { target: { value: invalid } });
-      fireEvent.click(screen.getByRole("button", { name: /确定|Confirm/i }));
+      fireEvent.submit(sheetInput.closest("form")!);
       expect(screen.getByRole("alert")).toBeTruthy();
     }
   });

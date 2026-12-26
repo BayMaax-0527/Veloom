@@ -1,9 +1,6 @@
-import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import {
   ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
   Edit3,
   FileCheck2,
   FileText,
@@ -14,22 +11,25 @@ import {
   StickyNote,
   X,
 } from "lucide-react";
+import type { ComponentProps } from "react";
+import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
   OfficePreviewData,
-  SearchLocation,
   PdfRegionRect,
   PptBlockPreview,
+  SearchLocation,
 } from "../../../shared/src/Types.js";
-import type { ComponentProps } from "react";
+import { useT } from "../app/UseLocale.js";
+import { CanvasPageDock } from "./CanvasPageDock.js";
+import railStyles from "./DocumentThumbRail.module.css";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import { CanvasZoomBar } from "./CanvasZoomBar.js";
-import zoomStyles from "./CanvasZoomBar.module.css";
 import { FloatingSelectionBar, rectToFloatingAnchor } from "./FloatingSelectionBar.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";
-import { PptSlideCanvas, PptSlideThumbSwatch } from "./PptSlideCanvas.js";
+import { PptSlideCanvas } from "./PptSlideCanvas.js";
+import { PptSlideThumbRail } from "./PptSlideThumbRail.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { WordDocPreview } from "./WordDocPreview.js";
-import { useT } from "../app/UseLocale.js";
+
 const LazyPdf = React.lazy(async () => ({ default: (await import("./PdfPreview.js")).PdfPreview }));
 
 function PdfPreview(props: ComponentProps<typeof LazyPdf>) {
@@ -114,13 +114,18 @@ export function OfficeDocPreview({
     data.kind === "ppt" && filePath && projectRoot && filePath.toLowerCase().endsWith(".pptx")
   );
 
-  // PPT anchor & canvas zoom state
+  // PPT anchor, thumbnail rail & canvas zoom state
   const [slideIdx, setSlideIdx] = useState(0);
+  const [pptRailOpen, setPptRailOpen] = useState(!compact);
   const [selectedSlideBlock, setSelectedSlideBlock] = useState<PptBlockPreview | null>(null);
   const [anchorWholeSlide, setAnchorWholeSlide] = useState(false);
   const [pptZoom, setPptZoom] = useState(1);
   const [pptFitMode, setPptFitMode] = useState(true);
   const [pptStageDims, setPptStageDims] = useState({ w: 0, h: 0 });
+
+  useEffect(() => {
+    setPptRailOpen(!compact);
+  }, [compact]);
 
   const selectedElement = useRef<HTMLDivElement>(null);
   const pptStageRef = useRef<HTMLDivElement>(null);
@@ -445,6 +450,7 @@ export function OfficeDocPreview({
         filePath={filePath}
         projectRoot={projectRoot}
         slides={slides}
+        aspectRatio={data.aspectRatio && data.aspectRatio > 0 ? data.aspectRatio : 16 / 9}
         initialSlideIndex={slideIdx}
         compact={compact}
         onBack={onBack}
@@ -518,34 +524,6 @@ export function OfficeDocPreview({
       ? Math.round(pptBaseW * activePptZoom)
       : undefined;
 
-  const slideNavCapsule = (
-    <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label={t("sf.office.slideNavAria")}>
-      <button
-        type="button"
-        className="vl-capsule-view-btn"
-        disabled={slideIdx <= 0}
-        onClick={() => goSlide(slideIdx - 1)}
-        title={t("sf.office.prevSlide")}
-        aria-label={t("sf.office.prevSlide")}
-      >
-        <ChevronLeft size={13} />
-      </button>
-      <span className="dp-zoom-label">
-        {currentSlide ? currentSlide.slideNumber : 0} / {slides.length}
-      </span>
-      <button
-        type="button"
-        className="vl-capsule-view-btn"
-        disabled={slideIdx >= slides.length - 1}
-        onClick={() => goSlide(slideIdx + 1)}
-        title={t("sf.office.nextSlide")}
-        aria-label={t("sf.office.nextSlide")}
-      >
-        <ChevronRight size={13} />
-      </button>
-    </div>
-  );
-
   return (
     <div className={`office-wrap${compact ? " compact" : ""}`}>
       <header
@@ -562,42 +540,15 @@ export function OfficeDocPreview({
             <Presentation size={14} />
             <strong>{displayName}</strong>
           </span>
-          {compact && slides.length > 0 && slideNavCapsule}
+          <span className="vl-right-header-meta">
+            <Presentation size={13} />
+            <span>{t("sf.office.pptCompactStatus", { total: slides.length })}</span>
+          </span>
         </div>
 
         <div className="editor-header-actions">
           {(() => {
             const pptItems: ToolbarActionItem[] = [
-              ...(!compact
-                ? [
-                    {
-                      id: "ppt-nav",
-                      label: t("sf.office.slideProgress", {
-                        current: currentSlide ? currentSlide.slideNumber : 0,
-                        total: slides.length,
-                      }),
-                      icon: <ChevronRight size={14} />,
-                      priority: 5,
-                      control: slideNavCapsule,
-                      submenu: [
-                        {
-                          id: "ppt-prev",
-                          label: t("sf.office.prevSlide"),
-                          icon: <ChevronLeft size={14} />,
-                          disabled: slideIdx <= 0,
-                          onSelect: () => goSlide(slideIdx - 1),
-                        },
-                        {
-                          id: "ppt-next",
-                          label: t("sf.office.nextSlide"),
-                          icon: <ChevronRight size={14} />,
-                          disabled: slideIdx >= slides.length - 1,
-                          onSelect: () => goSlide(slideIdx + 1),
-                        },
-                      ],
-                    },
-                  ]
-                : []),
               ...(onAskHere
                 ? [
                     {
@@ -698,137 +649,154 @@ export function OfficeDocPreview({
         <div className="draft-feedback">{data.warnings.join(" ")}</div>
       )}
 
-      {/* Filmstrip slide picker */}
-      {slides.length > 1 && (
-        <div className="ppt-filmstrip">
-          {slides.map((s, idx) => (
-            <button
-              type="button"
-              key={s.slideNumber}
-              className={`ppt-thumb ${idx === slideIdx ? "active" : ""}`}
-              onClick={() => goSlide(idx)}
-              title={s.title}
-            >
-              <PptSlideThumbSwatch slide={s} />
-              <span className="ppt-thumb-num">{s.slideNumber}</span>
-              <span className="ppt-thumb-title">{s.title}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className={zoomStyles.stageHost}>
-        <div className="ppt-stage-scroll" ref={pptStageRef}>
-          {!currentSlide ? (
-            <div className="space-empty">{t("sf.office.pptEmpty")}</div>
-          ) : (
-            <>
-              {viewMode === "canvas" ? (
-                <PptSlideCanvas
-                  slide={currentSlide}
-                  aspectRatio={pptAspect}
-                  displayWidth={pptDisplayWidth}
-                  selectedBlockId={selectedSlideBlock?.id ?? null}
-                  anchoredWholeSlide={anchorWholeSlide}
-                  selectedBlockRef={selectedElement}
-                  onSelectBlock={handleSelectSlideBlock}
-                />
-              ) : (
-                <div
-                  className={`ppt-slide-card ${anchorWholeSlide ? "anchored" : ""}`}
-                  style={{
-                    aspectRatio: String(pptAspect),
-                    ...(Math.abs(activePptZoom - 1) > 0.001 ? { zoom: activePptZoom } : {}),
-                  }}
-                >
-                  {(() => {
-                    const structuredBlocks = currentSlide.blocks.filter(
-                      (b) => !b.decorative && (b.text.trim() || b.kind === "table" || b.kind === "image")
-                    );
-                    if (structuredBlocks.length === 0) {
-                      return <div className="space-empty">{t("sf.office.slideNoTextOrTable")}</div>;
-                    }
-                    return (
-                      <div className="ppt-slide-blocks">
-                        {structuredBlocks.map((block, bIdx) => {
-                          const isSelected = selectedSlideBlock?.id === block.id;
-                          return (
-                            <div
-                              key={block.id}
-                              ref={isSelected ? selectedElement : undefined}
-                              className={`ppt-block kind-${block.kind} ${isSelected ? "selected" : ""}`}
-                              onClick={() => handleSelectSlideBlock(block)}
-                            >
-                              <span className="ppt-block-tag">#{bIdx + 1}</span>
-                              {block.kind === "table" && block.rows ? (
-                                <div className="md-table-wrap" style={{ margin: 0 }}>
-                                  <table className="md-table">
-                                    <tbody>
-                                      {block.rows.map((row, ri) => (
-                                        <tr key={ri}>
-                                          {row.map((cell, ci) =>
-                                            ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
-                                          )}
-                                        </tr>
-                                      ))}
-                                    </tbody>
-                                  </table>
-                                </div>
-                              ) : block.kind === "image" && block.imageDataUrl ? (
-                                <img
-                                  src={block.imageDataUrl}
-                                  alt={block.text || t("sf.office.slideImageAlt")}
-                                  style={{ maxWidth: "100%", maxHeight: 240, objectFit: "contain" }}
-                                />
-                              ) : (
-                                <div className="ppt-block-text">{block.text}</div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-
-              {currentSlide.notes && (
-                <div className="ppt-notes-card" ref={anchorWholeSlide ? selectedElement : undefined}>
-                  <div className="ppt-notes-head">
-                    <StickyNote size={12} />
-                    <span>{t("sf.office.speakerNotes", { page: currentSlide.slideNumber })}</span>
-                  </div>
-                  <div className="ppt-notes-body">{currentSlide.notes}</div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-        {currentSlide && (
-          <CanvasZoomBar
-            zoom={activePptZoom}
-            minZoom={0.4}
-            maxZoom={2.5}
-            fitActive={pptFitMode}
+      <div className={railStyles.workspaceSplit}>
+        {pptRailOpen && slides.length > 0 && (
+          <PptSlideThumbRail
+            slides={slides.map((s) => ({
+              key: String(s.slideNumber),
+              slideNumber: s.slideNumber,
+              title: s.title,
+              snippet: s.blocks.find((b) => !b.decorative && b.kind === "text")?.text.split("\n")[0] ?? "",
+              background: s.background,
+            }))}
+            activeIndex={slideIdx}
             compact={compact}
-            onZoomIn={() => {
-              setPptFitMode(false);
-              setPptZoom(Math.min(2.5, Number((activePptZoom + 0.15).toFixed(2))));
+            onSelect={(idx) => {
+              goSlide(idx);
+              if (compact) setPptRailOpen(false);
             }}
-            onZoomOut={() => {
-              setPptFitMode(false);
-              setPptZoom(Math.max(0.4, Number((activePptZoom - 0.15).toFixed(2))));
-            }}
-            onReset={() => {
-              setPptFitMode(false);
-              setPptZoom(1);
-            }}
-            onFit={() => {
-              setPptFitMode(true);
-              setPptZoom(pptFitZoom);
-            }}
+            onClose={() => setPptRailOpen(false)}
           />
         )}
+
+        <div className={railStyles.stageColumn}>
+          <div className="ppt-stage-scroll" ref={pptStageRef}>
+            {!currentSlide ? (
+              <div className="space-empty">{t("sf.office.pptEmpty")}</div>
+            ) : (
+              <>
+                {viewMode === "canvas" ? (
+                  <PptSlideCanvas
+                    slide={currentSlide}
+                    aspectRatio={pptAspect}
+                    displayWidth={pptDisplayWidth}
+                    selectedBlockId={selectedSlideBlock?.id ?? null}
+                    anchoredWholeSlide={anchorWholeSlide}
+                    selectedBlockRef={selectedElement}
+                    onSelectBlock={handleSelectSlideBlock}
+                  />
+                ) : (
+                  <div
+                    className={`ppt-slide-card ${anchorWholeSlide ? "anchored" : ""}`}
+                    style={{
+                      aspectRatio: String(pptAspect),
+                      ...(Math.abs(activePptZoom - 1) > 0.001 ? { zoom: activePptZoom } : {}),
+                    }}
+                  >
+                    {(() => {
+                      const structuredBlocks = currentSlide.blocks.filter(
+                        (b) => !b.decorative && (b.text.trim() || b.kind === "table" || b.kind === "image")
+                      );
+                      if (structuredBlocks.length === 0) {
+                        return <div className="space-empty">{t("sf.office.slideNoTextOrTable")}</div>;
+                      }
+                      return (
+                        <div className="ppt-slide-blocks">
+                          {structuredBlocks.map((block, bIdx) => {
+                            const isSelected = selectedSlideBlock?.id === block.id;
+                            return (
+                              <div
+                                key={block.id}
+                                ref={isSelected ? selectedElement : undefined}
+                                className={`ppt-block kind-${block.kind} ${isSelected ? "selected" : ""}`}
+                                onClick={() => handleSelectSlideBlock(block)}
+                              >
+                                <span className="ppt-block-tag">#{bIdx + 1}</span>
+                                {block.kind === "table" && block.rows ? (
+                                  <div className="md-table-wrap" style={{ margin: 0 }}>
+                                    <table className="md-table">
+                                      <tbody>
+                                        {block.rows.map((row, ri) => (
+                                          <tr key={ri}>
+                                            {row.map((cell, ci) =>
+                                              ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
+                                            )}
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                ) : block.kind === "image" && block.imageDataUrl ? (
+                                  <img
+                                    src={block.imageDataUrl}
+                                    alt={block.text || t("sf.office.slideImageAlt")}
+                                    style={{ maxWidth: "100%", maxHeight: 240, objectFit: "contain" }}
+                                  />
+                                ) : (
+                                  <div className="ppt-block-text">{block.text}</div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {currentSlide.notes && (
+                  <div className="ppt-notes-card" ref={anchorWholeSlide ? selectedElement : undefined}>
+                    <div className="ppt-notes-head">
+                      <StickyNote size={12} />
+                      <span>{t("sf.office.speakerNotes", { page: currentSlide.slideNumber })}</span>
+                    </div>
+                    <div className="ppt-notes-body">{currentSlide.notes}</div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {slides.length > 0 && (
+            <CanvasPageDock
+              currentPage={currentSlide ? currentSlide.slideNumber : 0}
+              totalPages={slides.length}
+              compact={compact}
+              navAriaLabel={t("sf.office.slideNavAria")}
+              prevLabel={t("sf.office.prevSlide")}
+              nextLabel={t("sf.office.nextSlide")}
+              railOpen={pptRailOpen}
+              onToggleRail={() => setPptRailOpen((v) => !v)}
+              onGoPage={(page) => goSlide(page - 1)}
+              zoom={
+                currentSlide
+                  ? {
+                      zoom: activePptZoom,
+                      minZoom: 0.4,
+                      maxZoom: 2.5,
+                      fitActive: pptFitMode,
+                      onZoomIn: () => {
+                        setPptFitMode(false);
+                        setPptZoom(Math.min(2.5, Number((activePptZoom + 0.15).toFixed(2))));
+                      },
+                      onZoomOut: () => {
+                        setPptFitMode(false);
+                        setPptZoom(Math.max(0.4, Number((activePptZoom - 0.15).toFixed(2))));
+                      },
+                      onReset: () => {
+                        setPptFitMode(false);
+                        setPptZoom(1);
+                      },
+                      onFit: () => {
+                        setPptFitMode(true);
+                        setPptZoom(pptFitZoom);
+                      },
+                    }
+                  : undefined
+              }
+            />
+          )}
+        </div>
       </div>
 
       {currentSlide && (selectedSlideBlock || anchorWholeSlide) && (
