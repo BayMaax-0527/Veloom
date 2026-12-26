@@ -293,6 +293,7 @@ Veloom 现已以 **`AGPL-3.0-only`** 协议公开开源，当前版本为 **`0.1
 - [llms.txt](llms.txt) — 面向 AI Agent 与检索爬虫的项目结构化摘要
 - [docs/architecture.md](docs/architecture.md) — 系统架构、模块边界与安全纵深防御总纲
 - [docs/LoomProactiveArchitecture.md](docs/LoomProactiveArchitecture.md) — 主动式轻量脉络（Loom Lite v2）架构与存储设计
+- [docs/LoomMemoryPlan.md](docs/LoomMemoryPlan.md) — Loomi 记忆可靠性、工作衔接、轻量检索与个人技能升级方案（待实施）
 - [docs/LoomiAgentArchitecture.md](docs/LoomiAgentArchitecture.md) — Loomi 与常规对话共享执行与无截断材料读取方案
 - [docs/LoomiParityAndComputerUse.md](docs/LoomiParityAndComputerUse.md) — Loomi 能力全互通、独立 Computer Use 插件与实时可视化监控架构方案
 - [docs/DesktopExperienceRoadmap.md](docs/DesktopExperienceRoadmap.md) — 桌面体验升级路线图（历史检索定位、划词追问、零 LLM 离线导出与模板等阶段规划）

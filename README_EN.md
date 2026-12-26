@@ -295,6 +295,7 @@ See [docs/TODO.md](docs/TODO.md) for the full roadmap and release checklist.
 - [llms.txt](llms.txt) — Structured project overview for LLM agents and search crawlers
 - [docs/architecture.md](docs/architecture.md) — System architecture, module boundaries & defense-in-depth overview
 - [docs/LoomProactiveArchitecture.md](docs/LoomProactiveArchitecture.md) — Proactive Loom Lite v2 architecture & SQLite schema
+- [docs/LoomMemoryPlan.md](docs/LoomMemoryPlan.md) — Loomi memory reliability, work dependencies, lightweight retrieval & personal skill upgrade plan (planned)
 - [docs/LoomiAgentArchitecture.md](docs/LoomiAgentArchitecture.md) — Shared Loomi/Chat execution & adaptive material reading design
 - [docs/LoomiParityAndComputerUse.md](docs/LoomiParityAndComputerUse.md) — Loomi ↔ Chat capability parity, standalone Computer Use plugin & live visual monitoring architecture
 - [docs/DesktopExperienceRoadmap.md](docs/DesktopExperienceRoadmap.md) — Desktop experience upgrade roadmap (history search, selection quotes, zero-LLM offline exports & prompt templates)
