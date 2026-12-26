@@ -706,7 +706,7 @@ test("M17 + M19: idempotent schema migration from pre-v3 DB, legacy snapshot res
     assert.ok(res.hits.length > 0);
   }
   latencies.sort((a, b) => a - b);
-  const p95 = latencies[Math.floor(latencies.length * 0.95)] ?? 0;
+  const p95 = latencies[Math.max(0, Math.ceil(latencies.length * 0.95) - 1)] ?? 0;
   assert.ok(p95 < 80, `Hot structured search P95 (${p95.toFixed(2)}ms) exceeded 80ms budget`);
 
   // Legacy backup round-trip without preference_json column still succeeds

@@ -337,11 +337,11 @@ function runTermBranch(
       });
       if (!words.length) continue;
 
-      const join =
+      const fromJoin =
         mode === "trigram"
-          ? `JOIN ${fts} ON ${fts}.rowid=r.rowid`
+          ? `${fts} CROSS JOIN ${table} r ON r.rowid=${fts}.rowid`
           : mode === "bigram"
-            ? `JOIN temp.${biFts} ON ${biFts}.rowid=r.rowid`
+            ? `temp.${biFts} CROSS JOIN ${table} r ON r.rowid=${biFts}.rowid`
             : "";
       const instrCond = words
         .map(() => fields.map((f) => `instr(lower(r.${f}),lower(?))>0`).join(" OR "))
@@ -369,13 +369,14 @@ function runTermBranch(
           ? `SELECT r.* FROM (SELECT * FROM ${table} r WHERE ${where.join(" AND ")} ORDER BY ${
               facts ? "r.created_at DESC" : "r.occurred_at DESC"
             } LIMIT ${MAX_FALLBACK_SCAN_ROWS}) r WHERE (${cond}) ORDER BY ${order}`
-          : `SELECT r.* FROM ${table} r ${join} WHERE ${where.join(" AND ")} AND (${cond}) ORDER BY ${order}`;
+          : `SELECT r.* FROM ${fromJoin} WHERE (${cond}) AND ${where.join(" AND ")} ORDER BY ${order}`;
+      const queryArgs = mode === "scan" ? [...bound, ...params] : [...params, ...bound];
 
       const rowCap = Math.max(80, limit * 6);
       let taken = 0;
       let branchRank = 0;
       let scannedRows = 0;
-      for (const raw of db.prepare(sql).iterate(...bound, ...params)) {
+      for (const raw of db.prepare(sql).iterate(...queryArgs)) {
         scannedRows += 1;
         const row = raw as Record<string, unknown>;
         if (!facts && timeFilter?.mode === "events") {

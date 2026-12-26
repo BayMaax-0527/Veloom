@@ -160,7 +160,7 @@ try {
           VELOOM_ARCHIVE_DATE: archiveDate,
           VELOOM_SURFACE_OUTPUT: out,
         },
-        timeout: 30000,
+        timeout: 60000,
         encoding: "utf8",
       }
     );

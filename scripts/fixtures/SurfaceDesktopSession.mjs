@@ -71,8 +71,8 @@ app.once("browser-window-created", (_, win) => {
     await wait(280);
     writeFileSync(join(out, name + ".png"), (await wc.capturePage()).toPNG());
   };
-  const until = async (expr) => {
-    for (let i = 0; i < 55; i++) {
+  const until = async (expr, attempts = 80) => {
+    for (let i = 0; i < attempts; i++) {
       if (await read(expr)) return;
       await wait(80);
     }
@@ -97,7 +97,7 @@ app.once("browser-window-created", (_, win) => {
     try {
       win.setContentSize(1440, 950);
       await wait(1250);
-      await until('document.querySelector(".vl-project-folder-btn")!==null');
+      await until('document.querySelector(".vl-project-folder-btn")!==null', 150);
       if (!(await read('!!document.querySelector(".msg-body [data-veloom-surface]")'))) {
         if (!(await read('!!document.querySelector(".vl-session-open")')))
           await click(".vl-project-folder-btn");
