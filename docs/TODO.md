@@ -43,14 +43,13 @@
 
 ---
 
-## 三、Loomi 记忆可靠性、工作衔接、轻量检索与个人技能升级（待实施）
+## 三、Loomi 记忆可靠性、轻量检索与工作衔接升级（待实施·精简版）
 
-> **完整设计方案与验收矩阵（M01–M26）**：详见 [脉络优化与新能力开发方案（LoomMemoryPlan.md）](LoomMemoryPlan.md)（基于 Loom Lite v2，坚持零额外本地模型/向量库部署，留待后续按阶段执行）。
+> **完整设计方案与验收矩阵（M01–M19）**：详见 [Loomi 记忆可靠性、轻量检索与工作衔接升级方案（LoomMemoryPlan.md）](LoomMemoryPlan.md)（2026-12-26 精简定稿，基于 Loom Lite v2，零额外本地模型/向量库部署，聚焦以 ~30% 工程量换取 80%+ 核心价值，留待后续按阶段执行）。
 
-- [ ] **VEL-LOOM-MEMORY-P1 · 第一阶段：记忆可靠性（M01–M07）** — 适用要求前置选材（`LoomContextSelection`）、引用与实际展示范围严格一致（`LoomEvidenceScope`）、回答范围与来源覆盖/时效声明、偏好按独立采纳证据学习与去重（`LoomPreference`）。
-- [ ] **VEL-LOOM-MEMORY-P2 · 第二阶段：工作衔接（M08–M11）** — 显式前置工作依赖（`Steps.blockedByWorkIds` 与 `LoomWorkDependencies`）、条件满足后定向复核与重开联动、交付与持续委托前置版本复核。
-- [ ] **VEL-LOOM-MEMORY-P3 · 第三阶段：轻量检索与项目综述（M12–M18）** — 词法顺位与受控扩词/一层有界关联检索（兼容 500 字符查询契约）、双时态时间窗、渐进读取与预算控制、增量整理与按变化失效的项目综述。
-- [ ] **VEL-LOOM-MEMORY-P4 · 第四阶段：个人技能沉淀（M19–M22）** — 从独立成功工作中提取可复用步骤草稿、本人审阅去敏后原子保存至 Veloom 管理的个人技能目录、编辑/停用/废纸篓移除与备份恢复隔离，以及跨阶段迁移、离线降级与低配电脑性能基准验收（M23–M26）。
+- [ ] **VEL-LOOM-MEMORY-P1 · 第一阶段：记忆可靠性（P0 必做，M01–M07）** — 适用要求前置选材（修复 `ownerRules.slice(0, 12)` 静默截断，`LoomContextSelection`）、引用与实际展示范围严格一致（`LoomEvidenceScope`）、回答覆盖与盲区诚实声明、偏好学习去重与差异窗口语义归并（`LoomPreference`）。
+- [ ] **VEL-LOOM-MEMORY-P2 · 第二阶段：轻量检索修复与按需综述（P0 必做，M08–M12）** — 恢复 [LoomSearch.ts](../packages/context-loom/src/lite/LoomSearch.ts) 被 JS 丢弃的 FTS5 词法 `rank` 顺位、兼容 500 字符的受控多词与双时态时间窗查询、一层有界关联与同轮查询去重、按需实时投影项目综述（不造持久综述缓存表）。
+- [ ] **VEL-LOOM-MEMORY-P3 · 第三阶段：轻量工作衔接与显式技能保存（P1 按需轻做，M13–M19）** — 复用 `next_steps_json` 的单层前置等待（`waitingOnWorkId` 抑制普通催办并接入交付复核，不做多级 DAG 与快照主版本大改）、以「一句话显式指令 → 去敏草拟 → 本人审阅 → 原子落盘个人 `SKILL.md`」替代后台自动技能挖掘状态机，以及跨阶段迁移与低配电脑性能基准验收。
 
 ---
 
