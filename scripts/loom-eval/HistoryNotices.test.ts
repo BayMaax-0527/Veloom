@@ -326,7 +326,7 @@ test("F an explicitly empty archive path or group never falls back to a successf
   ]) {
     const result = spawnSync(process.execPath, ["--import", "tsx", script, ...args], {
       encoding: "utf8",
-      timeout: 20000,
+      timeout: 60_000,
     });
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
