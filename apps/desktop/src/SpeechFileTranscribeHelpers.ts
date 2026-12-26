@@ -73,6 +73,7 @@ export interface FileWorkerRuntimePaths {
   senseVoiceModelPath: string;
   senseVoiceTokensPath: string;
   sileroVadPath: string;
+  punctModelPath?: string;
 }
 
 /**
@@ -282,6 +283,7 @@ export class SpeechFileWorkerClient {
           modelPath,
           tokensPath,
           vadModelPath: paths.sileroVadPath,
+          punctModelPath: paths.punctModelPath,
           language,
           modelKind,
         },
@@ -423,6 +425,7 @@ export async function executeAudioFileTranscription(params: {
           senseVoiceModelPath: paths.senseVoiceModelPath,
           senseVoiceTokensPath: paths.senseVoiceTokensPath,
           sileroVadPath: paths.sileroVadPath,
+          punctModelPath: paths.punctModelPath,
         },
         pcm16: decoded.pcm16,
         language,

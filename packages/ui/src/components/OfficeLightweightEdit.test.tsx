@@ -842,6 +842,11 @@ describe("Batch 2 Office Lightweight Editor UI Regressions (8 P1s)", () => {
     const editingTd = container.querySelector('td[data-editing="true"]')!;
     expect(editingTd).toBeTruthy();
     expect(editingTd.className).toContain(editStyles.cellEditing);
+    // Avoid double blue border when inline editing an active selection cell
+    expect(editingTd.className).not.toContain("sel-top");
+    expect(editingTd.className).not.toContain("sel-bottom");
+    expect(editingTd.className).not.toContain("sel-left");
+    expect(editingTd.className).not.toContain("sel-right");
     const input = editingTd.querySelector("input")!;
     expect(input.className).toContain(editStyles.inlineCellEditor);
     fireEvent.change(input, { target: { value: "555" } });

@@ -136,9 +136,10 @@ async function transcribeSingleWavWithCloudApi(req: CloudTranscribeRequest): Pro
     if (req.language && req.language !== "auto") {
       form.append("language", req.language === "yue" ? "zh" : req.language);
     }
-    if (glossary.length > 0) {
-      form.append("prompt", `常用术语与专有名词：${glossary.join("、")}`);
-    }
+    const basePunctHint = req.language === "en" ? "Use natural punctuation." : "请使用自然标点输出转写正文。";
+    const whisperPrompt =
+      glossary.length > 0 ? `${basePunctHint} 常用术语与专有名词：${glossary.join("、")}` : basePunctHint;
+    form.append("prompt", whisperPrompt);
     const res = await fetcher(endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${req.profile.apiKey}` },

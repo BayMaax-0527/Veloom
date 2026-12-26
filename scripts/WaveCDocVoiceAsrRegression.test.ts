@@ -36,12 +36,13 @@ import { DEFAULT_APP_PREFERENCES, sanitizePreferences } from "../packages/config
 
 test("Wave C: Paraformer manifest SHA-256 digests, model tier preference, and ASR text cleanup", () => {
   assert.equal(PARAFORMER_MODEL_ID, "sherpa-onnx-paraformer-zh-2024-03-09");
-  assert.equal(PARAFORMER_SPEECH_MODEL_FILES.length, 3);
+  assert.equal(PARAFORMER_SPEECH_MODEL_FILES.length, 4);
   for (const spec of PARAFORMER_SPEECH_MODEL_FILES) {
     assert.match(spec.sha256, /^[0-9a-f]{64}$/);
   }
-  assert.equal(getSpeechModelFiles("paraformer_zh_en").length, 3);
-  assert.equal(getSpeechModelFiles("sensevoice_small").length, 3);
+  assert.equal(getSpeechModelFiles("paraformer_zh_en").length, 4);
+  assert.equal(getSpeechModelFiles("sensevoice_small").length, 4);
+  assert.ok(PARAFORMER_SPEECH_MODEL_FILES.some((f) => f.id === "punct_ct_transformer"));
   assert.equal(resolveSpeechModelTier(undefined), "paraformer_zh_en");
   assert.equal(resolveSpeechModelTier({ modelTier: "sensevoice_small" }), "sensevoice_small");
 

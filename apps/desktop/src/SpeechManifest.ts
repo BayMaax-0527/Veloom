@@ -8,6 +8,7 @@ import type {
 export const SHERPA_ONNX_VERSION = "2.0.4";
 export const SENSEVOICE_MODEL_ID = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09";
 export const PARAFORMER_MODEL_ID = "sherpa-onnx-paraformer-zh-2024-03-09";
+export const PUNCT_MODEL_ID = "sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8";
 export const SILERO_VAD_REPO = "csukuangfj/vad";
 
 export interface SpeechRegistryMirror {
@@ -32,10 +33,16 @@ export const SPEECH_REGISTRY_MIRROR: SpeechRegistryMirror = {
 };
 
 export interface SpeechModelFileSpec {
-  id: "silero_vad" | "sensevoice_tokens" | "sensevoice_model" | "paraformer_tokens" | "paraformer_model";
+  id:
+    | "silero_vad"
+    | "punct_ct_transformer"
+    | "sensevoice_tokens"
+    | "sensevoice_model"
+    | "paraformer_tokens"
+    | "paraformer_model";
   label: string;
   fileName: string;
-  subdir: "vad" | "sensevoice" | "paraformer";
+  subdir: "vad" | "punct" | "sensevoice" | "paraformer";
   repoId: string;
   sizeBytes: number;
   sha256: string;
@@ -53,8 +60,23 @@ const SILERO_VAD_SPEC: SpeechModelFileSpec = {
   githubFallbackUrl: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
 };
 
+/**
+ * Official k2-fsa/sherpa-onnx CT-Transformer INT8 bilingual Chinese/English punctuation model
+ * (SHA-256 verified bit-for-bit identical to GitHub release punctuation-models archive).
+ */
+export const PUNCT_CT_TRANSFORMER_SPEC: SpeechModelFileSpec = {
+  id: "punct_ct_transformer",
+  label: "CT-Transformer 中英离线标点模型",
+  fileName: "model.int8.onnx",
+  subdir: "punct",
+  repoId: `ranger810/${PUNCT_MODEL_ID}`,
+  sizeBytes: 75_519_198,
+  sha256: "65a3fb9f5ad7bfb96bf69e0dc4481df97f6ee60513c1d94ce981ba6effd524b1",
+};
+
 export const OFFICIAL_SPEECH_MODEL_FILES: readonly SpeechModelFileSpec[] = [
   SILERO_VAD_SPEC,
+  PUNCT_CT_TRANSFORMER_SPEC,
   {
     id: "sensevoice_tokens",
     label: "SenseVoice 词表",
@@ -77,6 +99,7 @@ export const OFFICIAL_SPEECH_MODEL_FILES: readonly SpeechModelFileSpec[] = [
 
 export const PARAFORMER_SPEECH_MODEL_FILES: readonly SpeechModelFileSpec[] = [
   SILERO_VAD_SPEC,
+  PUNCT_CT_TRANSFORMER_SPEC,
   {
     id: "paraformer_tokens",
     label: "Paraformer 双语词表",
@@ -187,11 +210,13 @@ export interface SpeechInstallPaths {
   senseVoiceDir: string;
   paraformerDir: string;
   vadDir: string;
+  punctDir: string;
   senseVoiceModelPath: string;
   senseVoiceTokensPath: string;
   paraformerModelPath: string;
   paraformerTokensPath: string;
   sileroVadPath: string;
+  punctModelPath: string;
   manifestPath: string;
 }
 
@@ -209,6 +234,7 @@ export function resolveSpeechPaths(
   const senseVoiceDir = join(modelsDir, "sensevoice");
   const paraformerDir = join(modelsDir, "paraformer");
   const vadDir = join(modelsDir, "vad");
+  const punctDir = join(modelsDir, "punct");
   return {
     rootDir,
     tmpDir,
@@ -220,11 +246,13 @@ export function resolveSpeechPaths(
     senseVoiceDir,
     paraformerDir,
     vadDir,
+    punctDir,
     senseVoiceModelPath: join(senseVoiceDir, "model.int8.onnx"),
     senseVoiceTokensPath: join(senseVoiceDir, "tokens.txt"),
     paraformerModelPath: join(paraformerDir, "model.int8.onnx"),
     paraformerTokensPath: join(paraformerDir, "tokens.txt"),
     sileroVadPath: join(vadDir, "silero_vad.onnx"),
+    punctModelPath: join(punctDir, "model.int8.onnx"),
     manifestPath: join(rootDir, "manifest.json"),
   };
 }
@@ -364,6 +392,50 @@ export function cleanAsrTranscript(
     out += ch;
   }
   return out.replace(/\s{2,}/g, " ").trim();
+}
+
+/**
+ * Normalizes punctuation inserted by CT-Transformer across Chinese, mixed ZH/EN, and
+ * pure English utterances. For pure Latin text (no CJK characters), converts full-width
+ * Chinese punctuation to crisp ASCII punctuation with proper spacing.
+ */
+export function normalizePunctuatedTranscript(
+  raw: string,
+  options?: { stripTrailingPeriod?: boolean }
+): string {
+  let text = cleanSenseVoiceTranscript(raw);
+  if (!text) return "";
+  let hasCjk = false;
+  for (let i = 0; i < text.length; i += 1) {
+    if (isCjkIdeograph(text.charCodeAt(i))) {
+      hasCjk = true;
+      break;
+    }
+  }
+  if (!hasCjk) {
+    text = text
+      .replace(/，/g, ", ")
+      .replace(/。/g, ". ")
+      .replace(/？/g, "? ")
+      .replace(/！/g, "! ")
+      .replace(/、/g, ", ")
+      .replace(/；/g, "; ")
+      .replace(/：/g, ": ")
+      .replace(/\s+([,.!?;:])/g, "$1")
+      .replace(/([,.!?;:])(?=[A-Za-z0-9])/g, "$1 ")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  } else {
+    text = text
+      .replace(/[，、]{2,}/g, "，")
+      .replace(/[。]{2,}/g, "。")
+      .replace(/[，、]([。？！])/g, "$1")
+      .replace(/([。？！])[，、]/g, "$1");
+  }
+  if (options?.stripTrailingPeriod) {
+    text = text.replace(/[。.]$/, "").trim();
+  }
+  return text;
 }
 
 /**

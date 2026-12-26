@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -13,6 +14,7 @@ import {
   buildModelCandidateUrls,
   cleanSenseVoiceTranscript,
   encodePcm16Wav,
+  normalizePunctuatedTranscript,
   OFFICIAL_SPEECH_MODEL_FILES,
   orderMirrorsByPreference,
   resolvePlatformPackageName,
@@ -68,10 +70,11 @@ test("package.json bundles zero native speech dependencies or model weights", as
     assert.ok(!dep.includes("onnxruntime"), `Unexpected bundled onnx runtime dependency: ${dep}`);
   }
   assert.equal(SHERPA_ONNX_VERSION, "2.0.4");
-  assert.equal(OFFICIAL_SPEECH_MODEL_FILES.length, 3);
+  assert.equal(OFFICIAL_SPEECH_MODEL_FILES.length, 4);
   for (const spec of OFFICIAL_SPEECH_MODEL_FILES) {
     assert.match(spec.sha256, /^[0-9a-f]{64}$/);
   }
+  assert.ok(OFFICIAL_SPEECH_MODEL_FILES.some((f) => f.id === "punct_ct_transformer"));
 });
 
 test("encodePcm16Wav, cleanSenseVoiceTranscript, applyGlossaryCorrections, and URL builders", () => {
@@ -95,6 +98,23 @@ test("encodePcm16Wav, cleanSenseVoiceTranscript, applyGlossaryCorrections, and U
     ["Veloom", "HRBP", "OKR", "Q3", "中文术语"]
   );
   assert.equal(corrected, "今天和 HRBP 同步 Veloom 的 Q3 OKR，同时别改动 cookbook 里的词。");
+
+  assert.equal(
+    normalizePunctuatedTranscript("你好，今天天气真不错，我们下午三点开会吧，好吗？"),
+    "你好，今天天气真不错，我们下午三点开会吧，好吗？"
+  );
+  assert.equal(
+    normalizePunctuatedTranscript("please check the API response，and let me know if it works。"),
+    "please check the API response, and let me know if it works."
+  );
+  assert.equal(
+    normalizePunctuatedTranscript("我觉得这个方案没问题。", { stripTrailingPeriod: true }),
+    "我觉得这个方案没问题"
+  );
+  assert.equal(
+    normalizePunctuatedTranscript("今天要开会吗？", { stripTrailingPeriod: true }),
+    "今天要开会吗？"
+  );
 
   assert.equal(resolvePlatformPackageName("darwin", "arm64"), "sherpa-onnx-darwin-arm64");
   assert.equal(resolvePlatformPackageName("win32", "x64"), "sherpa-onnx-win-x64");
@@ -530,4 +550,76 @@ test("SpeechVoiceCapsule renders space-style inline capsule without legacy statu
     cssSrc,
     /\.vl-speech-capsule-btn\.is-confirm\s*\{[\s\S]*background:\s*var\(--vl-success-soft\);/
   );
+});
+
+test("electronFetch uses net.request for manual and followed redirects instead of failing on net.fetch Redirect was cancelled", async () => {
+  const electronStubCode = `
+    import { EventEmitter } from "node:events";
+    export const app = { getPath: () => "/tmp" };
+    export const BrowserWindow = {};
+    export const Menu = {};
+    export const Tray = {};
+    export const ipcMain = {};
+    export const shell = {};
+    export const dialog = {};
+    export const globalShortcut = {};
+    export const nativeTheme = {};
+    export const session = { defaultSession: { resolveProxy: async () => "DIRECT" } };
+    export const safeStorage = {};
+    export const screen = {};
+    export const nativeImage = {};
+    export const protocol = {};
+    export const Notification = { isSupported: () => false };
+    export const net = {
+      async fetch() {
+        throw new Error("Redirect was cancelled");
+      },
+      request(opts) {
+        const req = new EventEmitter();
+        req.setHeader = () => {};
+        req.write = () => {};
+        req.abort = () => {};
+        req.end = () => {
+          queueMicrotask(() => {
+            if (opts.url.includes("/hop1")) {
+              req.emit("redirect", 302, "GET", "https://cdn.example.com/hop2", {
+                location: ["https://cdn.example.com/hop2"],
+              });
+              return;
+            }
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            res.statusMessage = "OK";
+            res.headers = { "content-type": "application/octet-stream" };
+            res.pause = () => {};
+            res.resume = () => {};
+            req.emit("response", res);
+            queueMicrotask(() => {
+              res.emit("data", Buffer.from("paraformer-ok"));
+              res.emit("end");
+            });
+          });
+        };
+        return req;
+      },
+    };
+  `;
+  const stubUrl = `data:text/javascript,${encodeURIComponent(electronStubCode)}`;
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      return specifier === "electron" ? { shortCircuit: true, url: stubUrl } : next(specifier, context);
+    },
+  });
+  try {
+    const mod = await import(`../apps/desktop/src/MainRuntimeEnv.js?redirectTest=${Date.now()}`);
+    const manual = await mod.electronFetch("https://hf-mirror.com/hop1", { redirect: "manual" });
+    assert.equal(manual.status, 302);
+    assert.equal(manual.headers.get("location"), "https://cdn.example.com/hop2");
+
+    const followed = await mod.electronFetch("https://hf-mirror.com/hop1");
+    assert.equal(followed.status, 200);
+    assert.equal(await followed.text(), "paraformer-ok");
+  } finally {
+    hook.deregister();
+  }
 });
