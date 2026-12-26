@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight, Minus, PanelLeft, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Minus, PanelLeft, Plus, Scan } from "lucide-react";
+import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
@@ -9,30 +10,36 @@ export interface CanvasPageDockProps {
   currentPage: number;
   totalPages: number;
   compact?: boolean;
+  /** Merge zoom inline into the centered pagination dock (e.g., when both left rail & right inspector are open). */
+  mergeZoom?: boolean;
   navAriaLabel: string;
   prevLabel: string;
   nextLabel: string;
   railOpen?: boolean;
   onToggleRail?: () => void;
+  /** Optional icon button placed beside the left-rail toggle (e.g., PDF continuous/single scroll switch). */
+  extraLeading?: React.ReactNode;
   onGoPage: (page: number) => void;
-  /** Optional zoom controller: in wide mode renders CanvasZoomBar bottom-right; in compact mode merges inline! */
+  /** Optional zoom controller: in wide mode renders CanvasZoomBar bottom-right; when compact or mergeZoom merges inline! */
   zoom?: Omit<CanvasZoomBarProps, "compact">;
 }
 
 /**
  * Unified floating bottom canvas navigation dock shared by PPT & PDF:
  * - Wide viewport: bottom-center glass pagination capsule + bottom-right CanvasZoomBar.
- * - Compact right-pane viewport: merges rail toggle + pagination + zoom into a single compact pill.
+ * - Compact right-pane or dual-rail viewport: merges rail toggle + pagination + zoom into a single centered pill.
  */
 export function CanvasPageDock({
   currentPage,
   totalPages,
   compact = false,
+  mergeZoom = false,
   navAriaLabel,
   prevLabel,
   nextLabel,
   railOpen = false,
   onToggleRail,
+  extraLeading,
   onGoPage,
   zoom,
 }: CanvasPageDockProps) {
@@ -64,6 +71,7 @@ export function CanvasPageDock({
 
   const canNavigate = totalPages > 0;
   const pct = zoom ? Math.round(zoom.zoom * 100) : 100;
+  const isMerged = compact || mergeZoom;
 
   return (
     <>
@@ -73,18 +81,21 @@ export function CanvasPageDock({
           role="group"
           aria-label={navAriaLabel}
         >
-          {onToggleRail && (
+          {(onToggleRail || extraLeading) && (
             <>
-              <button
-                type="button"
-                className={`${styles.dockBtn}${railOpen ? ` ${styles.dockBtnActive}` : ""}`}
-                title={t("sf.office.toggleThumbRail")}
-                aria-label={t("sf.office.toggleThumbRail")}
-                aria-pressed={railOpen}
-                onClick={onToggleRail}
-              >
-                <PanelLeft size={13} />
-              </button>
+              {onToggleRail && (
+                <button
+                  type="button"
+                  className={`${styles.dockBtn}${railOpen ? ` ${styles.dockBtnActive}` : ""}`}
+                  title={t("sf.office.toggleThumbRail")}
+                  aria-label={t("sf.office.toggleThumbRail")}
+                  aria-pressed={railOpen}
+                  onClick={onToggleRail}
+                >
+                  <PanelLeft size={13} />
+                </button>
+              )}
+              {extraLeading}
               <span className={styles.dockSep} aria-hidden="true" />
             </>
           )}
@@ -153,7 +164,7 @@ export function CanvasPageDock({
             <ChevronRight size={13} />
           </button>
 
-          {compact && zoom && (
+          {isMerged && zoom && (
             <>
               <span className={styles.dockSep} aria-hidden="true" />
               <button
@@ -185,12 +196,24 @@ export function CanvasPageDock({
               >
                 <Plus size={12} />
               </button>
+              {!compact && (
+                <button
+                  type="button"
+                  className={`${styles.dockBtn}${zoom.fitLabel ? ` ${styles.dockBtnLabeled}` : ""}${zoom.fitActive ? ` ${styles.dockBtnActive}` : ""}`}
+                  title={zoom.fitTitle ?? t("sf.common.zoomFit")}
+                  aria-label={zoom.fitTitle ?? t("sf.common.zoomFit")}
+                  onClick={zoom.onFit}
+                >
+                  <Scan size={12} />
+                  {zoom.fitLabel && <span>{zoom.fitLabel}</span>}
+                </button>
+              )}
             </>
           )}
         </div>
       </div>
 
-      {!compact && zoom && <CanvasZoomBar {...zoom} compact={false} />}
+      {!isMerged && zoom && <CanvasZoomBar {...zoom} compact={false} />}
     </>
   );
 }

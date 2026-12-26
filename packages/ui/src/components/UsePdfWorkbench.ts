@@ -9,7 +9,7 @@ import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
-export type PdfEditPanel = "none" | "pages" | "annotate" | "forms" | "watermark";
+export type PdfEditPanel = "none" | "pages" | "annotate" | "annotations" | "forms" | "watermark";
 
 export interface UsePdfWorkbenchOptions {
   filePath?: string;
@@ -38,6 +38,7 @@ export interface PdfWorkbenchController {
     rect: PdfRegionRect;
     note?: string;
   }) => Promise<boolean>;
+  updateAnnotation: (item: PdfAnnotationItem, nextNote: string) => Promise<boolean>;
   deleteAnnotation: (item: PdfAnnotationItem) => Promise<boolean>;
   saveForm: (
     fields: Record<string, string | boolean | string[]>,
@@ -56,6 +57,7 @@ export interface PdfWorkbenchController {
     header: string;
     footer: string;
     pageNumbers: boolean;
+    opacity?: number;
     saveAsCopy: boolean;
   }) => Promise<boolean>;
 }
@@ -194,6 +196,58 @@ export function usePdfWorkbench({
     [runEdit, t]
   );
 
+  const updateAnnotation = useCallback(
+    async (item: PdfAnnotationItem, nextNote: string): Promise<boolean> => {
+      if (!canEdit || !filePath || !projectRoot) return false;
+      const trimmed = nextNote.trim();
+      setSaving(true);
+      try {
+        const delRes = await getVeloomClient().files.editPdf({
+          action: "delete_annotation",
+          filePath,
+          projectRoot,
+          deleteAnnotation: { page: item.page, indexOnPage: item.indexOnPage },
+          ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
+        });
+        if (!delRes.ok) {
+          toast.error(t("sf.pdf.editFailed", { error: delRes.error || "Unknown error" }));
+          return false;
+        }
+        if (delRes.revision) revisionRef.current = delRes.revision;
+        const addRes = await getVeloomClient().files.editPdf({
+          action: "annotate",
+          filePath,
+          projectRoot,
+          annotation: {
+            page: item.page,
+            kind: item.kind === "note" ? "note" : "highlight",
+            rect: item.rect,
+            note: trimmed,
+            author: item.author || undefined,
+          },
+          ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
+        });
+        if (!addRes.ok) {
+          toast.error(t("sf.pdf.editFailed", { error: addRes.error || "Unknown error" }));
+          return false;
+        }
+        if (addRes.revision) revisionRef.current = addRes.revision;
+        toast.success(t("sf.pdf.updatedAnnot"));
+        setDocRevision((prev) => prev + 1);
+        await onReloadFromDisk?.();
+        await refreshInspect();
+        setSelectedAnnotationId(null);
+        return true;
+      } catch (err) {
+        toast.error(t("sf.pdf.editFailed", { error: err instanceof Error ? err.message : String(err) }));
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [canEdit, filePath, projectRoot, onReloadFromDisk, refreshInspect, toast, t]
+  );
+
   const deleteAnnotation = useCallback(
     async (item: PdfAnnotationItem) => {
       const ok = await runEdit(
@@ -278,6 +332,7 @@ export function usePdfWorkbench({
       header: string;
       footer: string;
       pageNumbers: boolean;
+      opacity?: number;
       saveAsCopy: boolean;
     }) => {
       if (!opts.watermark.trim() && !opts.header.trim() && !opts.footer.trim() && !opts.pageNumbers) {
@@ -291,6 +346,7 @@ export function usePdfWorkbench({
           header: opts.header.trim() || undefined,
           footer: opts.footer.trim() || undefined,
           pageNumbers: opts.pageNumbers,
+          ...(opts.opacity !== undefined ? { opacity: opts.opacity } : {}),
           saveAsCopy: opts.saveAsCopy,
         },
         (res) =>
@@ -317,6 +373,7 @@ export function usePdfWorkbench({
     selectedAnnotationId,
     setSelectedAnnotationId,
     addAnnotation,
+    updateAnnotation,
     deleteAnnotation,
     saveForm,
     applyPageChanges,

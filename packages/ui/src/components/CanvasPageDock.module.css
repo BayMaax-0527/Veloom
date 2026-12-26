@@ -75,6 +75,15 @@
     color: var(--vl-ink);
   }
 
+  .dockBtnLabeled {
+    width: auto;
+    padding: 0 8px;
+    gap: 4px;
+    font-size: var(--vl-text-2xs);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
   .dockSep {
     width: 1px;
     height: 14px;

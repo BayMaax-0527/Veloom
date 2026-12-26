@@ -115,8 +115,122 @@
 .vl-pdf-annot-popover-actions {
   display: flex;
   justify-content: flex-end;
-  padding-top: 4px;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
   border-top: var(--vl-border-width) solid var(--vl-border);
+}
+
+.vl-pdf-annot-edit-area {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--vl-radius-sm);
+  border: var(--vl-border-width) solid var(--vl-border);
+  background: var(--vl-input-major);
+  color: var(--vl-ink);
+  font-family: inherit;
+  font-size: var(--vl-text-xs);
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.vl-pdf-annot-edit-area:focus {
+  border-color: var(--vl-focus-ring);
+}
+
+.vl-pdf-annot-list-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-card-fill);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.vl-pdf-annot-list-card:hover {
+  background: var(--vl-hover);
+}
+
+.vl-pdf-annot-list-card.is-active {
+  border-color: var(--vl-accent);
+  background: var(--vl-surface);
+}
+
+.vl-pdf-annot-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.vl-pdf-annot-list-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--vl-text-2xs);
+  font-weight: 500;
+  color: var(--vl-muted);
+}
+
+.vl-pdf-annot-list-body {
+  margin: 0;
+  font-size: var(--vl-text-xs);
+  line-height: 1.5;
+  color: var(--vl-ink);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.vl-pdf-wm-range {
+  width: 100%;
+  accent-color: var(--vl-accent);
+  cursor: pointer;
+}
+
+/* Native PDF TextLayer Overlay & Continuous Page Stack */
+.vl-pdf-page-shell {
+  position: relative;
+  flex-shrink: 0;
+  margin: 0 auto;
+}
+
+.pdf-canvas-box.is-text-mode {
+  cursor: text;
+  user-select: text;
+}
+
+.pdf-canvas-box.is-region-mode {
+  cursor: crosshair;
+  user-select: none;
+}
+
+.vl-pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: var(--vl-z-base);
+  user-select: text;
+  line-height: 1;
+}
+
+.vl-pdf-text-span {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  transform-origin: 0% 0%;
+  cursor: text;
+}
+
+.vl-pdf-text-span::selection {
+  background: color-mix(in srgb, var(--vl-accent) 26%, transparent);
+  color: transparent;
 }
 
 .vl-pdf-annot-del-btn {

@@ -1,8 +1,9 @@
 import { ArrowDown, ArrowUp, CopyPlus, GripVertical, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { PptSlidePreview } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 import railStyles from "./DocumentThumbRail.module.css";
-import { PptSlideThumbSwatch } from "./PptSlideCanvas.js";
+import { PptSlideCanvas, PptSlideThumbSwatch } from "./PptSlideCanvas.js";
 
 export interface PptSlideThumbItem {
   key: string;
@@ -10,12 +11,15 @@ export interface PptSlideThumbItem {
   title: string;
   snippet?: string;
   background?: string;
+  slidePreview?: PptSlidePreview;
 }
 
 export interface PptSlideThumbRailProps {
   slides: PptSlideThumbItem[];
   activeIndex: number;
+  aspectRatio?: number;
   compact?: boolean;
+  overlay?: boolean;
   editable?: boolean;
   saving?: boolean;
   onSelect: (index: number) => void;
@@ -28,12 +32,16 @@ export interface PptSlideThumbRailProps {
 
 /**
  * Collapsible left 16:9 slide thumbnail rail for PPT preview and edit modes.
- * Supports direct HTML5 drag-and-drop reordering as well as hover Up/Down/Duplicate/Delete actions.
+ * Renders real scaled miniature PptSlideCanvas thumbnails when slidePreview is
+ * provided, supports direct HTML5 drag-and-drop reordering, auto-scrolls the
+ * active slide into view, and surfaces Up/Down/Duplicate/Delete controls on hover.
  */
 export function PptSlideThumbRail({
   slides,
   activeIndex,
+  aspectRatio = 16 / 9,
   compact = false,
+  overlay = false,
   editable = false,
   saving = false,
   onSelect,
@@ -44,14 +52,23 @@ export function PptSlideThumbRail({
   onAddSlide,
 }: PptSlideThumbRailProps) {
   const { t } = useT();
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<{ index: number; pos: "before" | "after" } | null>(null);
 
+  useEffect(() => {
+    const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-slide-thumb-index="${activeIndex}"]`);
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex]);
+
   const canDrag = editable && !saving && Boolean(onReorder);
+  const useOverlay = compact || overlay;
 
   return (
     <aside
-      className={`${railStyles.thumbRail}${compact ? ` ${railStyles.thumbRailCompact}` : ""}`}
+      className={`${railStyles.thumbRail}${useOverlay ? ` ${railStyles.thumbRailCompact}` : ""}`}
       aria-label={t("sf.office.slidesRailTitle", { count: slides.length })}
     >
       <div className={railStyles.railHeader}>
@@ -68,6 +85,7 @@ export function PptSlideThumbRail({
       </div>
 
       <div
+        ref={listRef}
         className={railStyles.railList}
         role="listbox"
         aria-label={t("sf.office.slidesRailTitle", { count: slides.length })}
@@ -225,19 +243,33 @@ export function PptSlideThumbRail({
                 </div>
               )}
 
-              <div className={railStyles.slidePreviewFrame}>
-                <div className={railStyles.slidePreviewTitle}>{s.title || `#${s.slideNumber}`}</div>
-                {s.snippet && <div className={railStyles.slidePreviewSnippet}>{s.snippet}</div>}
-                <PptSlideThumbSwatch
-                  slide={{
-                    slideNumber: s.slideNumber,
-                    title: s.title,
-                    notes: "",
-                    background: s.background,
-                    blocks: [],
-                  }}
-                />
-              </div>
+              {s.slidePreview ? (
+                <div
+                  className={railStyles.slideMiniCanvasBox}
+                  style={aspectRatio > 0 ? { aspectRatio: String(aspectRatio) } : undefined}
+                >
+                  <PptSlideCanvas
+                    slide={s.slidePreview}
+                    aspectRatio={aspectRatio}
+                    displayWidth={168}
+                    thumbnail
+                  />
+                </div>
+              ) : (
+                <div className={railStyles.slidePreviewFrame}>
+                  <div className={railStyles.slidePreviewTitle}>{s.title || `#${s.slideNumber}`}</div>
+                  {s.snippet && <div className={railStyles.slidePreviewSnippet}>{s.snippet}</div>}
+                  <PptSlideThumbSwatch
+                    slide={{
+                      slideNumber: s.slideNumber,
+                      title: s.title,
+                      notes: "",
+                      background: s.background,
+                      blocks: [],
+                    }}
+                  />
+                </div>
+              )}
 
               <div className={railStyles.thumbMeta}>
                 <span className={railStyles.thumbNum}>{s.slideNumber}</span>

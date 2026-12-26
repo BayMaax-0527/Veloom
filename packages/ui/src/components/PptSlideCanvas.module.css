@@ -23,6 +23,20 @@
       var(--vl-elevation-panel);
   }
 
+  .canvasFrameThumbnail {
+    width: 100%;
+    max-width: none;
+    border-radius: 0;
+    border: 0;
+    box-shadow: none;
+    pointer-events: none;
+  }
+
+  .thumbText::before {
+    content: attr(data-thumb-text);
+    white-space: pre-wrap;
+  }
+
   .stage {
     position: absolute;
     top: 0;
@@ -95,6 +109,46 @@
     outline-offset: -1px;
     box-shadow: 0 0 0 4px var(--vl-accent-soft);
     z-index: var(--vl-z-above);
+  }
+
+  .blockEditable {
+    outline: 2px dashed transparent;
+    outline-offset: -1px;
+    border-radius: var(--vl-radius-sm);
+    cursor: text;
+    transition:
+      outline-color 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .blockEditable:hover {
+    outline-color: var(--vl-accent-border);
+    background: color-mix(in srgb, var(--vl-accent) 4%, transparent);
+  }
+
+  .blockEditable:focus-within {
+    outline: 2px solid var(--vl-accent);
+    background: color-mix(in srgb, var(--vl-accent) 8%, transparent);
+    z-index: var(--vl-z-above);
+  }
+
+  .editableTextarea {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    resize: none;
+    outline: none;
+    overflow: auto;
+    display: block;
+    box-sizing: border-box;
+    word-break: break-word;
+    white-space: pre-wrap;
   }
 
   .lineRule {

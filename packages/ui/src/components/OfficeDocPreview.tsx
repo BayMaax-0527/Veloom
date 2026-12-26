@@ -1,16 +1,5 @@
 import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
-import {
-  ArrowLeft,
-  Edit3,
-  FileCheck2,
-  FileText,
-  Layers,
-  Presentation,
-  RefreshCw,
-  Sparkles,
-  StickyNote,
-  X,
-} from "lucide-react";
+import { ArrowLeft, Edit3, FileText, Layers, RefreshCw, Sparkles } from "lucide-react";
 import type { ComponentProps } from "react";
 import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
@@ -20,13 +9,9 @@ import type {
   SearchLocation,
 } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
-import { CanvasPageDock } from "./CanvasPageDock.js";
-import railStyles from "./DocumentThumbRail.module.css";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import { FloatingSelectionBar, rectToFloatingAnchor } from "./FloatingSelectionBar.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";
-import { PptSlideCanvas } from "./PptSlideCanvas.js";
-import { PptSlideThumbRail } from "./PptSlideThumbRail.js";
+import { PptPreviewStage } from "./PptPreviewStage.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { WordDocPreview } from "./WordDocPreview.js";
 
@@ -114,21 +99,12 @@ export function OfficeDocPreview({
     data.kind === "ppt" && filePath && projectRoot && filePath.toLowerCase().endsWith(".pptx")
   );
 
-  // PPT anchor, thumbnail rail & canvas zoom state
+  // PPT anchor & slide state
   const [slideIdx, setSlideIdx] = useState(0);
-  const [pptRailOpen, setPptRailOpen] = useState(!compact);
   const [selectedSlideBlock, setSelectedSlideBlock] = useState<PptBlockPreview | null>(null);
   const [anchorWholeSlide, setAnchorWholeSlide] = useState(false);
-  const [pptZoom, setPptZoom] = useState(1);
-  const [pptFitMode, setPptFitMode] = useState(true);
-  const [pptStageDims, setPptStageDims] = useState({ w: 0, h: 0 });
-
-  useEffect(() => {
-    setPptRailOpen(!compact);
-  }, [compact]);
 
   const selectedElement = useRef<HTMLDivElement>(null);
-  const pptStageRef = useRef<HTMLDivElement>(null);
   const prevPathRef = useRef<string | null>(null);
   const prevLocationRef = useRef<SearchLocation | undefined>(location);
   const onDirtyChangeRef = useRef(onDirtyChange);
@@ -156,18 +132,6 @@ export function OfficeDocPreview({
       onDirtyChangeRef.current?.(false);
     };
   }, []);
-
-  useEffect(() => {
-    if (data.kind !== "ppt" || viewMode === "pdf") return;
-    const el = pptStageRef.current;
-    if (!el) return;
-    const sync = () => setPptStageDims({ w: el.clientWidth, h: el.clientHeight });
-    sync();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(sync);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [data.kind, viewMode]);
 
   useEffect(() => {
     const isSameFile = prevPathRef.current === relativePath;
@@ -291,7 +255,7 @@ export function OfficeDocPreview({
             } else if (canEditPptx) {
               pptEditModeRef.current = true;
               setPptEditMode(true);
-              setViewMode("structured");
+              setViewMode("canvas");
             }
           }}
         >
@@ -316,6 +280,14 @@ export function OfficeDocPreview({
         onBack={onBack}
         backLabel={resolvedBackLabel}
         fileActions={fileActions}
+        onPageChange={
+          data.kind === "ppt"
+            ? (pageNo) => {
+                const total = data.pptSlides?.length ?? 0;
+                if (total > 0) setSlideIdx(Math.max(0, Math.min(total - 1, pageNo - 1)));
+              }
+            : undefined
+        }
         onAnchorChange={(a) =>
           onAnchorChange(
             a
@@ -513,384 +485,44 @@ export function OfficeDocPreview({
   }
 
   const pptAspect = data.aspectRatio && data.aspectRatio > 0 ? data.aspectRatio : 16 / 9;
-  const pptBaseW =
-    pptStageDims.w > 0 ? Math.min(960, Math.max(280, pptStageDims.w - (compact ? 24 : 40))) : 960;
-  const pptAvailH = pptStageDims.h > 0 ? Math.max(180, pptStageDims.h - (compact ? 28 : 44)) : 0;
-  const pptFitZoom =
-    viewMode === "canvas" && pptAvailH > 0
-      ? Math.max(0.4, Math.min(1, Number(((pptAvailH * pptAspect) / pptBaseW).toFixed(2))))
-      : 1;
-  const activePptZoom = pptFitMode ? pptFitZoom : pptZoom;
-  const pptDisplayWidth =
-    viewMode === "canvas" && pptStageDims.w > 0 && Math.abs(activePptZoom - 1) > 0.001
-      ? Math.round(pptBaseW * activePptZoom)
-      : undefined;
 
   return (
-    <div className={`office-wrap${compact ? " compact" : ""}`}>
-      <header
-        className="editor-header office-single-header"
-        role="toolbar"
-        aria-label={t("sf.office.slideToolbarAria")}
-      >
-        <div className="editor-header-start">
-          {backButton}
-          <span
-            className="vl-capsule-pill vl-capsule-identity editor-identity"
-            title={filePath || relativePath}
-          >
-            <Presentation size={14} />
-            <strong>{displayName}</strong>
-          </span>
-          <span className="vl-right-header-meta">
-            <Presentation size={13} />
-            <span>{t("sf.office.pptCompactStatus", { total: slides.length })}</span>
-          </span>
-        </div>
-
-        <div className="editor-header-actions">
-          {(() => {
-            const pptItems: ToolbarActionItem[] = [
-              ...(onAskHere
-                ? [
-                    {
-                      id: "ask-here",
-                      label: t("sf.common.askHere"),
-                      icon: <Sparkles size={14} />,
-                      display: "pill" as const,
-                      priority: 10,
-                      onSelect: onAskHere,
-                    },
-                  ]
-                : []),
-              ...(slides.length > 0
-                ? [
-                    {
-                      id: "ppt-view-mode",
-                      label:
-                        viewMode === "structured"
-                          ? t("sf.office.switchToLayoutPreview")
-                          : t("sf.office.switchToStructuredOutline"),
-                      icon: <Layers size={14} />,
-                      priority: 15,
-                      control: (
-                        <ViewFilterStrip
-                          ariaLabel={t("sf.office.pptViewModeAria")}
-                          groupKey={`office-mode:${relativePath}`}
-                          items={[
-                            {
-                              id: canUsePdfLayout ? "pdf" : "canvas",
-                              label: t("sf.office.layout"),
-                              title: canUsePdfLayout
-                                ? t("sf.office.renderLibreOfficePdfTitle")
-                                : t("sf.office.renderCanvasTitle"),
-                              active: viewMode !== "structured",
-                              onSelect: () => setViewMode(canUsePdfLayout ? "pdf" : "canvas"),
-                            },
-                            {
-                              id: "structured",
-                              label: t("sf.office.structure"),
-                              title: t("sf.office.pptTextOutlineTitle"),
-                              active: viewMode === "structured",
-                              onSelect: () => setViewMode("structured"),
-                            },
-                          ]}
-                        />
-                      ),
-                      onSelect: () =>
-                        setViewMode(
-                          viewMode === "structured" ? (canUsePdfLayout ? "pdf" : "canvas") : "structured"
-                        ),
-                    },
-                  ]
-                : []),
-              ...(currentSlide
-                ? [
-                    {
-                      id: "ppt-anchor-slide",
-                      label: t("sf.office.anchorSlideForAi"),
-                      icon: <FileCheck2 size={14} />,
-                      menuOnly: true,
-                      onSelect: handleAnchorSlide,
-                    },
-                  ]
-                : []),
-            ];
-
-            return (
-              <ResponsiveToolbarActions
-                items={pptItems}
-                primary={
-                  canEditPptx ? (
-                    <button
-                      type="button"
-                      className="vl-capsule-pill vl-capsule-primary"
-                      title={t("sf.officeEdit.editTitle")}
-                      onClick={() => {
-                        setSelectedSlideBlock(null);
-                        setAnchorWholeSlide(false);
-                        onAnchorChange(null);
-                        pptEditModeRef.current = true;
-                        setPptEditMode(true);
-                      }}
-                    >
-                      <Edit3 size={14} />
-                      <span>{t("sf.officeEdit.edit")}</span>
-                    </button>
-                  ) : undefined
-                }
-                menuLabel={t("sf.office.moreSlideActions")}
-                extraMenuChildren={fileActions}
-              />
-            );
-          })()}
-        </div>
-      </header>
-
-      {data.warnings && data.warnings.length > 0 && (
-        <div className="draft-feedback">{data.warnings.join(" ")}</div>
-      )}
-
-      <div className={railStyles.workspaceSplit}>
-        {pptRailOpen && slides.length > 0 && (
-          <PptSlideThumbRail
-            slides={slides.map((s) => ({
-              key: String(s.slideNumber),
-              slideNumber: s.slideNumber,
-              title: s.title,
-              snippet: s.blocks.find((b) => !b.decorative && b.kind === "text")?.text.split("\n")[0] ?? "",
-              background: s.background,
-            }))}
-            activeIndex={slideIdx}
-            compact={compact}
-            onSelect={(idx) => {
-              goSlide(idx);
-              if (compact) setPptRailOpen(false);
-            }}
-            onClose={() => setPptRailOpen(false)}
-          />
-        )}
-
-        <div className={railStyles.stageColumn}>
-          <div className="ppt-stage-scroll" ref={pptStageRef}>
-            {!currentSlide ? (
-              <div className="space-empty">{t("sf.office.pptEmpty")}</div>
-            ) : (
-              <>
-                {viewMode === "canvas" ? (
-                  <PptSlideCanvas
-                    slide={currentSlide}
-                    aspectRatio={pptAspect}
-                    displayWidth={pptDisplayWidth}
-                    selectedBlockId={selectedSlideBlock?.id ?? null}
-                    anchoredWholeSlide={anchorWholeSlide}
-                    selectedBlockRef={selectedElement}
-                    onSelectBlock={handleSelectSlideBlock}
-                  />
-                ) : (
-                  <div
-                    className={`ppt-slide-card ${anchorWholeSlide ? "anchored" : ""}`}
-                    style={{
-                      aspectRatio: String(pptAspect),
-                      ...(Math.abs(activePptZoom - 1) > 0.001 ? { zoom: activePptZoom } : {}),
-                    }}
-                  >
-                    {(() => {
-                      const structuredBlocks = currentSlide.blocks.filter(
-                        (b) => !b.decorative && (b.text.trim() || b.kind === "table" || b.kind === "image")
-                      );
-                      if (structuredBlocks.length === 0) {
-                        return <div className="space-empty">{t("sf.office.slideNoTextOrTable")}</div>;
-                      }
-                      return (
-                        <div className="ppt-slide-blocks">
-                          {structuredBlocks.map((block, bIdx) => {
-                            const isSelected = selectedSlideBlock?.id === block.id;
-                            return (
-                              <div
-                                key={block.id}
-                                ref={isSelected ? selectedElement : undefined}
-                                className={`ppt-block kind-${block.kind} ${isSelected ? "selected" : ""}`}
-                                onClick={() => handleSelectSlideBlock(block)}
-                              >
-                                <span className="ppt-block-tag">#{bIdx + 1}</span>
-                                {block.kind === "table" && block.rows ? (
-                                  <div className="md-table-wrap" style={{ margin: 0 }}>
-                                    <table className="md-table">
-                                      <tbody>
-                                        {block.rows.map((row, ri) => (
-                                          <tr key={ri}>
-                                            {row.map((cell, ci) =>
-                                              ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
-                                            )}
-                                          </tr>
-                                        ))}
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                ) : block.kind === "image" && block.imageDataUrl ? (
-                                  <img
-                                    src={block.imageDataUrl}
-                                    alt={block.text || t("sf.office.slideImageAlt")}
-                                    style={{ maxWidth: "100%", maxHeight: 240, objectFit: "contain" }}
-                                  />
-                                ) : (
-                                  <div className="ppt-block-text">{block.text}</div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      );
-                    })()}
-                  </div>
-                )}
-
-                {currentSlide.notes && (
-                  <div className="ppt-notes-card" ref={anchorWholeSlide ? selectedElement : undefined}>
-                    <div className="ppt-notes-head">
-                      <StickyNote size={12} />
-                      <span>{t("sf.office.speakerNotes", { page: currentSlide.slideNumber })}</span>
-                    </div>
-                    <div className="ppt-notes-body">{currentSlide.notes}</div>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-
-          {slides.length > 0 && (
-            <CanvasPageDock
-              currentPage={currentSlide ? currentSlide.slideNumber : 0}
-              totalPages={slides.length}
-              compact={compact}
-              navAriaLabel={t("sf.office.slideNavAria")}
-              prevLabel={t("sf.office.prevSlide")}
-              nextLabel={t("sf.office.nextSlide")}
-              railOpen={pptRailOpen}
-              onToggleRail={() => setPptRailOpen((v) => !v)}
-              onGoPage={(page) => goSlide(page - 1)}
-              zoom={
-                currentSlide
-                  ? {
-                      zoom: activePptZoom,
-                      minZoom: 0.4,
-                      maxZoom: 2.5,
-                      fitActive: pptFitMode,
-                      onZoomIn: () => {
-                        setPptFitMode(false);
-                        setPptZoom(Math.min(2.5, Number((activePptZoom + 0.15).toFixed(2))));
-                      },
-                      onZoomOut: () => {
-                        setPptFitMode(false);
-                        setPptZoom(Math.max(0.4, Number((activePptZoom - 0.15).toFixed(2))));
-                      },
-                      onReset: () => {
-                        setPptFitMode(false);
-                        setPptZoom(1);
-                      },
-                      onFit: () => {
-                        setPptFitMode(true);
-                        setPptZoom(pptFitZoom);
-                      },
-                    }
-                  : undefined
-              }
-            />
-          )}
-        </div>
-      </div>
-
-      {currentSlide && (selectedSlideBlock || anchorWholeSlide) && (
-        <FloatingSelectionBar
-          ariaLabel={t("sf.office.slideToolbarAria")}
-          boundaryRef={pptStageRef}
-          repositionKey={`${currentSlide.slideNumber}:${selectedSlideBlock?.id ?? "whole"}:${activePptZoom}`}
-          getAnchor={() =>
-            rectToFloatingAnchor(
-              selectedElement.current?.getBoundingClientRect() ??
-                pptStageRef.current?.firstElementChild?.getBoundingClientRect()
-            )
-          }
-        >
-          <span className="vl-doc-selection-float-label">
-            {selectedSlideBlock
-              ? t("sf.office.slideAnchorBlock", {
-                  page: currentSlide.slideNumber,
-                  blockId: selectedSlideBlock.id,
-                })
-              : t("sf.office.slideAnchorWhole", { page: currentSlide.slideNumber })}
-          </span>
-          <span className="vl-doc-selection-float-sep" aria-hidden="true" />
-          <div className="vl-doc-selection-float-actions">
-            <button
-              type="button"
-              className="btn-primary mm-tool-btn"
-              onClick={() => {
-                const targetDesc = selectedSlideBlock
-                  ? t("sf.office.slideTargetBlock", {
-                      page: currentSlide.slideNumber,
-                      kind:
-                        selectedSlideBlock.kind === "title"
-                          ? t("sf.office.slideBlockKindTitle")
-                          : selectedSlideBlock.kind === "table"
-                            ? t("sf.office.slideBlockKindTable")
-                            : t("sf.office.slideBlockKindBody"),
-                    })
-                  : t("sf.office.slideTargetWhole", {
-                      page: currentSlide.slideNumber,
-                      title: currentSlide.title,
-                    });
-                const excerpt = selectedSlideBlock
-                  ? selectedSlideBlock.text
-                  : currentSlide.blocks.map((b) => b.text).join("\n");
-                onAskAi(
-                  t("sf.office.pptAskPrompt", {
-                    path: relativePath,
-                    target: targetDesc,
-                    excerpt: excerpt.slice(0, 500),
-                  })
-                );
-              }}
-            >
-              <Sparkles size={12} />
-              <span>{t("sf.office.optimizeSlide")}</span>
-            </button>
-            <button
-              type="button"
-              className="icon-btn-sm"
-              onClick={() => {
-                setSelectedSlideBlock(null);
-                setAnchorWholeSlide(false);
-                onAnchorChange(null);
-              }}
-              title={t("sf.common.clearAnchor")}
-              aria-label={t("sf.common.clearAnchor")}
-            >
-              <X size={13} />
-            </button>
-          </div>
-        </FloatingSelectionBar>
-      )}
-
-      <footer className="vl-viewer-statusbar">
-        <span className="vl-viewer-statusbar-left">
-          <Presentation size={12} />
-          <span>
-            {compact
-              ? t("sf.office.pptCompactStatus", { total: slides.length })
-              : t("sf.office.pptStatus", {
-                  current: currentSlide ? currentSlide.slideNumber : 0,
-                  total: slides.length,
-                })}
-          </span>
-        </span>
-        <span className="vl-viewer-statusbar-right">
-          {viewMode === "canvas" && !hasPdfLayer && !compact
-            ? t("sf.office.builtinLayoutHint")
-            : t("sf.common.readOnlyPreview")}
-        </span>
-      </footer>
-    </div>
+    <PptPreviewStage
+      relativePath={relativePath}
+      displayName={displayName}
+      filePath={filePath}
+      slides={slides}
+      aspectRatio={pptAspect}
+      slideIdx={slideIdx}
+      viewMode={viewMode === "structured" ? "structured" : "canvas"}
+      hasPdfLayer={hasPdfLayer}
+      canUsePdfLayout={canUsePdfLayout}
+      canEditPptx={canEditPptx}
+      compact={compact}
+      warnings={data.warnings}
+      selectedSlideBlock={selectedSlideBlock}
+      anchorWholeSlide={anchorWholeSlide}
+      selectedElement={selectedElement}
+      backButton={backButton}
+      fileActions={fileActions}
+      onAskHere={onAskHere}
+      onAskAi={onAskAi}
+      onGoSlide={goSlide}
+      onSelectBlock={handleSelectSlideBlock}
+      onAnchorSlide={handleAnchorSlide}
+      onClearSelection={() => {
+        setSelectedSlideBlock(null);
+        setAnchorWholeSlide(false);
+        onAnchorChange(null);
+      }}
+      onChangeViewMode={(nextMode) => setViewMode(nextMode)}
+      onEnterEditMode={() => {
+        setSelectedSlideBlock(null);
+        setAnchorWholeSlide(false);
+        onAnchorChange(null);
+        pptEditModeRef.current = true;
+        setPptEditMode(true);
+      }}
+    />
   );
 }
