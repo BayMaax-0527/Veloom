@@ -766,10 +766,10 @@ function SpreadsheetGrid({
                     const cellClasses = [
                       "sheet-cell",
                       isSelected ? "selected" : "",
-                      isSelected && dispRow === selection!.r1 ? "sel-top" : "",
-                      isSelected && dispRow === selection!.r2 ? "sel-bottom" : "",
-                      isSelected && c === selection!.c1 ? "sel-left" : "",
-                      isSelected && c === selection!.c2 ? "sel-right" : "",
+                      isSelected && !isEditingThis && dispRow === selection!.r1 ? "sel-top" : "",
+                      isSelected && !isEditingThis && dispRow === selection!.r2 ? "sel-bottom" : "",
+                      isSelected && !isEditingThis && c === selection!.c1 ? "sel-left" : "",
+                      isSelected && !isEditingThis && c === selection!.c2 ? "sel-right" : "",
                       isDirty ? editStyles.cellDirty : "",
                       isEditingThis ? editStyles.cellEditing : "",
                     ]

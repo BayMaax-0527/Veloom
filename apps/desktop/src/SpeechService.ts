@@ -503,6 +503,7 @@ export class SpeechService {
           modelPath,
           tokensPath,
           vadModelPath: paths.sileroVadPath,
+          punctModelPath: paths.punctModelPath,
           language,
           modelKind,
         },

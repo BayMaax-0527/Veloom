@@ -15,6 +15,7 @@ import {
   safeExtractNpmTarball,
   SPEECH_REDIRECT_STATUSES,
 } from "./SpeechInstallerHelpers.js";
+import { veloomLogger } from "./VeloomLogger.js";
 export { assertSafeSpeechDownloadUrl, getDirectorySizeBytes, parseIntegrityHash, safeExtractNpmTarball };
 import type {
   SpeechDownloadSource,
@@ -32,6 +33,7 @@ import {
   getSpeechModelFiles,
   getSpeechModelId,
   orderMirrorsByPreference,
+  PUNCT_MODEL_ID,
   resolvePlatformPackageName,
   resolveSpeechModelTier,
   resolveSpeechPaths,
@@ -154,6 +156,7 @@ export class SpeechInstaller {
   private resolveModelFileDest(spec: SpeechModelFileSpec): string {
     const paths = this.getPaths();
     if (spec.subdir === "vad") return join(paths.vadDir, spec.fileName);
+    if (spec.subdir === "punct") return join(paths.punctDir, spec.fileName);
     if (spec.subdir === "paraformer") return join(paths.paraformerDir, spec.fileName);
     return join(paths.senseVoiceDir, spec.fileName);
   }
@@ -262,7 +265,8 @@ export class SpeechInstaller {
       ...tierFiles.map((spec, idx) => ({
         id: spec.id,
         label: spec.label,
-        version: spec.subdir === "vad" ? "Silero VAD" : activeModelId,
+        version:
+          spec.subdir === "vad" ? "Silero VAD" : spec.subdir === "punct" ? PUNCT_MODEL_ID : activeModelId,
         approxBytes: spec.sizeBytes,
         officialUrl: `${this.officialMirror.hfBaseUrl}/${spec.repoId}/resolve/main/${spec.fileName}`,
         integrityType: "SHA-256" as const,
@@ -612,6 +616,7 @@ export class SpeechInstaller {
         await mkdir(paths.senseVoiceDir, { recursive: true });
         await mkdir(paths.paraformerDir, { recursive: true });
         await mkdir(paths.vadDir, { recursive: true });
+        await mkdir(paths.punctDir, { recursive: true });
 
         emit({ state: "downloading", currentItem: "正在检测最快官方下载源…" }, true);
         const fastest = source === "auto" ? await this.probeFastestMirror(controller.signal) : undefined;
@@ -778,6 +783,7 @@ export class SpeechInstaller {
           result = { ok: false, canceled: true };
         } else {
           const msg = err instanceof Error ? err.message : String(err);
+          veloomLogger.warn("speech-install", "离线语音组件安装失败", { tier: targetTier, error: msg });
           this.lastErrorByTier.set(targetTier, msg);
           emit({ state: "error", currentItem: "下载未完成", error: msg }, true);
           this.progress = null;

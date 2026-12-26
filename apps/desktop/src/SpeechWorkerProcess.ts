@@ -3,11 +3,12 @@
  * Zero native dependencies bundled: dynamically loads user-downloaded sherpa-onnx-node
  * from <userData>/speech/runtime/node_modules at runtime.
  */
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { cleanAsrTranscript } from "./SpeechManifest.js";
+import { cleanAsrTranscript, normalizePunctuatedTranscript } from "./SpeechManifest.js";
 
 interface SherpaStream {
   acceptWaveform(obj: { samples: Float32Array; sampleRate: number }): void;
@@ -28,11 +29,16 @@ interface SherpaVad {
   reset(): void;
 }
 
+interface SherpaOfflinePunctuation {
+  addPunct(text: string): string;
+}
+
 interface SherpaModule {
   OfflineRecognizer: {
     createAsync(config: Record<string, unknown>): Promise<SherpaOfflineRecognizer>;
   };
   Vad: new (config: Record<string, unknown>, bufferSizeInSeconds: number) => SherpaVad;
+  OfflinePunctuation?: new (config: Record<string, unknown>) => SherpaOfflinePunctuation;
 }
 
 type WorkerModelKind = "paraformer" | "sensevoice";
@@ -45,6 +51,7 @@ type WorkerRequest =
       modelPath: string;
       tokensPath: string;
       vadModelPath: string;
+      punctModelPath?: string;
       language: string;
       modelKind?: WorkerModelKind;
     }
@@ -64,6 +71,7 @@ const MAX_PARTIAL_SAMPLES = SAMPLE_RATE * 20;
 let sherpaMod: SherpaModule | null = null;
 let loadedVadModelPath = "";
 let recognizer: SherpaOfflineRecognizer | null = null;
+let punctuator: SherpaOfflinePunctuation | null = null;
 let vad: SherpaVad | null = null;
 let activeModelKind: WorkerModelKind = "sensevoice";
 let activeSessionId: string | null = null;
@@ -159,12 +167,24 @@ function computeRms(samples: Float32Array): number {
   return Math.sqrt(sum / samples.length);
 }
 
-async function decodeSamples(samples: Float32Array): Promise<string> {
+async function decodeSamples(samples: Float32Array, options?: { isPartial?: boolean }): Promise<string> {
   if (!recognizer || samples.length < SAMPLE_RATE * 0.12) return "";
   const stream = recognizer.createStream();
   stream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE });
   const raw = await recognizer.decodeAsync(stream);
-  return cleanAsrTranscript(raw?.text ?? "", activeModelKind);
+  const cleaned = cleanAsrTranscript(raw?.text ?? "", activeModelKind);
+  if (!cleaned) return "";
+  if (punctuator && !/[，。！？；,.!?]/.test(cleaned)) {
+    try {
+      const punctuated = punctuator.addPunct(cleaned);
+      if (punctuated) {
+        return normalizePunctuatedTranscript(punctuated, { stripTrailingPeriod: options?.isPartial });
+      }
+    } catch {
+      // fall back to unpunctuated ASR output
+    }
+  }
+  return cleaned;
 }
 
 async function drainVadSegments(
@@ -225,6 +245,7 @@ async function handleInit(req: Extract<WorkerRequest, { type: "init" }>): Promis
 
   sherpaMod = sherpa;
   loadedVadModelPath = req.vadModelPath;
+  punctuator = null;
   recognizer = await sherpa.OfflineRecognizer.createAsync({
     featConfig: {
       sampleRate: SAMPLE_RATE,
@@ -232,8 +253,26 @@ async function handleInit(req: Extract<WorkerRequest, { type: "init" }>): Promis
     },
     modelConfig,
   });
+  if (
+    req.punctModelPath &&
+    existsSync(req.punctModelPath) &&
+    typeof sherpa.OfflinePunctuation === "function"
+  ) {
+    try {
+      punctuator = new sherpa.OfflinePunctuation({
+        model: {
+          ctTransformer: req.punctModelPath,
+          numThreads: 1,
+          debug: 0,
+          provider: "cpu",
+        },
+      });
+    } catch {
+      punctuator = null;
+    }
+  }
   vad = createSileroVadInstance();
-  send({ type: "response", id: req.id, ok: true, modelKind: kind });
+  send({ type: "response", id: req.id, ok: true, modelKind: kind, punctuationReady: Boolean(punctuator) });
 }
 
 async function handleAudioChunk(req: Extract<WorkerRequest, { type: "audio_chunk" }>): Promise<void> {
@@ -286,7 +325,7 @@ async function handleAudioChunk(req: Extract<WorkerRequest, { type: "audio_chunk
     lastPartialDecodeAt = now;
     try {
       const merged = concatFloat32(liveSpeechBuffer, liveSpeechSamples);
-      const partial = await decodeSamples(padSpeechSegment(merged));
+      const partial = await decodeSamples(padSpeechSegment(merged), { isPartial: true });
       if (partial && activeSessionId === req.sessionId) {
         send({ type: "partial", sessionId: req.sessionId, text: partial });
       }

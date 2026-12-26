@@ -61,6 +61,226 @@ function acceptsGzip(value: string) {
     .split(",")
     .some((item) => /^\s*gzip(?:\s*;\s*q=(?:1(?:\.0*)?|0?\.\d*[1-9]\d*))?\s*$/i.test(item));
 }
+function normalizeNodeResponseHeaders(raw: Record<string, string | string[]>): Headers {
+  const headers = new Headers();
+  for (const [key, val] of Object.entries(raw)) {
+    if (Array.isArray(val)) {
+      for (const item of val) headers.append(key, item);
+    } else if (typeof val === "string") {
+      headers.set(key, val);
+    }
+  }
+  return headers;
+}
+
+/**
+ * Electron's Chromium-backed `net.fetch(..., { redirect: "manual" })` rejects with
+ * `Error: Redirect was cancelled` instead of returning a 3xx Response with `Location`.
+ * `net.request({ redirect: "manual" })` uses the exact same Chromium network stack and
+ * system proxy settings, emits `"redirect"` with the target URL before following, and
+ * streams large response bodies cleanly with backpressure.
+ */
+async function electronNetRequestManual(
+  url: string,
+  options: {
+    method: string;
+    headers: Headers;
+    body?: BodyInit | null;
+    signal?: AbortSignal | null;
+  }
+): Promise<Response> {
+  const { method, signal } = options;
+  const headers = new Headers(options.headers);
+  let payload: Buffer | undefined;
+  const rawBody = options.body;
+  if (rawBody !== undefined && rawBody !== null && method !== "GET" && method !== "HEAD") {
+    if (typeof rawBody === "string") {
+      payload = Buffer.from(rawBody, "utf8");
+    } else if (rawBody instanceof Uint8Array) {
+      payload = Buffer.from(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+    } else if (rawBody instanceof ArrayBuffer) {
+      payload = Buffer.from(rawBody);
+    } else {
+      const tmp = new Response(rawBody);
+      const autoCt = tmp.headers.get("content-type");
+      if (autoCt && !headers.has("content-type")) headers.set("content-type", autoCt);
+      payload = Buffer.from(await tmp.arrayBuffer());
+    }
+  }
+
+  return await new Promise<Response>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+      return;
+    }
+    const req = net.request({
+      url,
+      method,
+      redirect: "manual",
+      credentials: "omit",
+    });
+    headers.forEach((val, key) => {
+      try {
+        req.setHeader(key, val);
+      } catch {
+        // ignore forbidden/auto-managed headers
+      }
+    });
+
+    let settled = false;
+    type PausableIncoming = Electron.IncomingMessage & { pause?: () => void; resume?: () => void };
+    let activeRes: PausableIncoming | null = null;
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+    const cleanupSignal = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      const reason = signal?.reason ?? new DOMException("The operation was aborted.", "AbortError");
+      try {
+        req.abort();
+      } catch {
+        // ignore
+      }
+      if (!settled) {
+        settled = true;
+        cleanupSignal();
+        reject(reason);
+      } else if (streamController) {
+        const ctrl = streamController;
+        streamController = null;
+        cleanupSignal();
+        try {
+          ctrl.error(reason);
+        } catch {
+          // ignore already closed stream
+        }
+      }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    req.on("redirect", (statusCode, _method, redirectUrl, responseHeaders) => {
+      if (settled) return;
+      settled = true;
+      cleanupSignal();
+      const respHeaders = normalizeNodeResponseHeaders(responseHeaders);
+      if (redirectUrl && !respHeaders.has("location")) {
+        respHeaders.set("location", redirectUrl);
+      }
+      try {
+        req.abort();
+      } catch {
+        // ignore
+      }
+      resolve(new Response(null, { status: statusCode, headers: respHeaders }));
+    });
+
+    req.on("response", (res) => {
+      const streamRes = res as PausableIncoming;
+      if (settled) {
+        streamRes.resume?.();
+        return;
+      }
+      settled = true;
+      activeRes = streamRes;
+      const respHeaders = normalizeNodeResponseHeaders(res.headers);
+      const status = res.statusCode || 200;
+      const statusText = res.statusMessage || "";
+      const nullBody =
+        method === "HEAD" || status === 204 || status === 304 || (status >= 100 && status < 200);
+      if (nullBody) {
+        cleanupSignal();
+        streamRes.resume?.();
+        resolve(new Response(null, { status, statusText, headers: respHeaders }));
+        return;
+      }
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streamController = controller;
+          res.on("data", (chunk: Buffer) => {
+            if (!streamController) return;
+            try {
+              controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+              if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+                streamRes.pause?.();
+              }
+            } catch {
+              // ignore if cancelled
+            }
+          });
+          res.on("end", () => {
+            if (!streamController) return;
+            streamController = null;
+            cleanupSignal();
+            try {
+              controller.close();
+            } catch {
+              // ignore
+            }
+          });
+          res.on("error", (err) => {
+            if (!streamController) return;
+            streamController = null;
+            cleanupSignal();
+            try {
+              controller.error(err);
+            } catch {
+              // ignore
+            }
+          });
+          res.on("aborted", () => {
+            if (!streamController) return;
+            streamController = null;
+            cleanupSignal();
+            try {
+              controller.error(
+                signal?.reason ?? new DOMException("The operation was aborted.", "AbortError")
+              );
+            } catch {
+              // ignore
+            }
+          });
+        },
+        pull() {
+          activeRes?.resume?.();
+        },
+        cancel() {
+          streamController = null;
+          cleanupSignal();
+          try {
+            req.abort();
+          } catch {
+            // ignore
+          }
+        },
+      });
+      resolve(new Response(stream, { status, statusText, headers: respHeaders }));
+    });
+
+    req.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        cleanupSignal();
+        reject(err);
+      } else if (streamController) {
+        const ctrl = streamController;
+        streamController = null;
+        cleanupSignal();
+        try {
+          ctrl.error(err);
+        } catch {
+          // ignore
+        }
+      }
+    });
+
+    if (payload && payload.byteLength > 0) {
+      req.write(payload);
+    }
+    req.end();
+  });
+}
+
 export const electronFetch: typeof fetch = async (input, init) => {
   const initialUrl = validateElectronFetchUrl(input);
   const reqObj = input instanceof Request ? input : null;
@@ -71,8 +291,22 @@ export const electronFetch: typeof fetch = async (input, init) => {
     signal: init?.signal ?? reqObj?.signal,
     bypassCustomProtocolHandlers: true,
   };
+  const useNetRequest = typeof net?.request === "function";
+  if (
+    requestedRedirect === "error" &&
+    (reqObj || typeof init?.body !== "string" || init.method?.toUpperCase() !== "POST")
+  ) {
+    return net.fetch(
+      input as Parameters<typeof net.fetch>[0],
+      baseInit as Parameters<typeof net.fetch>[1]
+    ) as unknown as Promise<Response>;
+  }
   const direct = requestedRedirect === "manual" || requestedRedirect === "error";
-  if (direct && (reqObj || typeof init?.body !== "string" || init.method?.toUpperCase() !== "POST")) {
+  if (
+    direct &&
+    !useNetRequest &&
+    (reqObj || typeof init?.body !== "string" || init.method?.toUpperCase() !== "POST")
+  ) {
     return net.fetch(
       input as Parameters<typeof net.fetch>[0],
       baseInit as Parameters<typeof net.fetch>[1]
@@ -91,8 +325,16 @@ export const electronFetch: typeof fetch = async (input, init) => {
     new Headers(init.headers).forEach((val, key) => headers.set(key, val));
   }
   for (let hop = 0; hop <= 5; hop++) {
-    const send = (payload: BodyInit | null | undefined, requestHeaders: Headers) =>
-      net.fetch(
+    const send = (payload: BodyInit | null | undefined, requestHeaders: Headers) => {
+      if (useNetRequest && requestedRedirect !== "error") {
+        return electronNetRequestManual(currentUrl.href, {
+          method,
+          headers: requestHeaders,
+          body: payload,
+          signal: (baseInit.signal as AbortSignal | null | undefined) ?? null,
+        });
+      }
+      return net.fetch(
         currentUrl.href as Parameters<typeof net.fetch>[0],
         {
           ...baseInit,
@@ -102,6 +344,7 @@ export const electronFetch: typeof fetch = async (input, init) => {
           redirect: direct ? requestedRedirect : "manual",
         } as Parameters<typeof net.fetch>[1]
       ) as unknown as Promise<Response>;
+    };
     const canNegotiate =
       method === "POST" &&
       typeof body === "string" &&

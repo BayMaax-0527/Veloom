@@ -382,7 +382,7 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.speech.mktInstalling": "安装中 {percent}%",
   "sp.speech.mktNotInstalled": "未安装离线包",
   "sp.speech.mktLocalModel": "本地模型",
-  "sp.speech.mktModelSpec": "Paraformer INT8 高精双语 / SenseVoice 多语（约 240 MB）",
+  "sp.speech.mktModelSpec": "Paraformer INT8 高精双语 / SenseVoice 多语 + 自动标点（约 310 MB）",
   "sp.speech.mktCurrentMode": "当前识别模式",
   "sp.speech.mktModeCloud": "云端 API 转写",
   "sp.speech.mktModeLocal": "本地离线转写（默认）",
