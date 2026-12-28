@@ -24,6 +24,7 @@ export function AppPluginsPage({ app }: { app: AppState }) {
           view.kind === "marketplace" && !view.category ? nav.openPluginHome() : nav.openPluginView(view)
         }
         catalog={ext.marketplace.catalog}
+        fallbackCatalog={ext.marketplace.installedCatalog}
         resolvedCatalogQuery={ext.marketplace.query}
         loadingCatalog={ext.marketplace.loading}
         catalogError={ext.marketplace.error}

@@ -14,11 +14,17 @@ import {
   Film,
   Image as ImageIcon,
   MessageSquare,
+  Music,
   Sparkles,
 } from "lucide-react";
 import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
 import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
-import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
+import {
+  buildLocalMediaUrl,
+  isAudioMediaExt,
+  isImageMediaExt,
+  isVideoMediaExt,
+} from "../../../shared/src/MediaPortals.js";
 import { sanitizeMindMapWebUrl } from "../../../shared/src/Mindmap.js";
 import type {
   CanvasDraftRecord,
@@ -34,6 +40,7 @@ import { canReviewDraftFile } from "./EditorDrafts.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import type { FileMenuItem } from "./FileActionMenu.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
+import { MediaPreviewStage } from "./MediaPreviewStage.js";
 import {
   CodeFileEditor,
   MarkdownEditor,
@@ -477,6 +484,8 @@ export function SpaceViewEditorStage({
               ) : kind === "media" ? (
                 isVideoMediaExt(openFile.ext) ? (
                   <Film size={14} />
+                ) : isAudioMediaExt(openFile.ext) ? (
+                  <Music size={14} />
                 ) : (
                   <ImageIcon size={14} />
                 )
@@ -711,38 +720,36 @@ export function SpaceViewEditorStage({
             onDirtyChange={reportDirty}
           />
         ) : kind === "media" && !isSvg ? (
-          <div className="dp-image-view">
-            {isVideoMediaExt(openFile.ext) ? (
-              <div className="dp-video-stage">
-                <video
-                  key={openFile.path}
-                  className="dp-video-player"
-                  src={buildLocalMediaUrl(project.path, openFile.path)}
-                  controls
-                  playsInline
-                  preload="metadata"
-                />
-              </div>
-            ) : (
+          isVideoMediaExt(openFile.ext) || isAudioMediaExt(openFile.ext) ? (
+            <MediaPreviewStage
+              kind={isVideoMediaExt(openFile.ext) ? "video" : "audio"}
+              projectRoot={project.path}
+              filePath={openFile.path}
+              fileName={openFile.name}
+              statusLeft={`${openFile.ext.replace(/^\./, "").toUpperCase()}${openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}`}
+              statusRight={t("sf.common.readOnlyPreview")}
+            />
+          ) : (
+            <div className="dp-image-view">
               <ImageZoomStage
                 src={buildLocalMediaUrl(project.path, openFile.path)}
                 alt={openFile.name}
                 zoom={mediaZoom}
                 onZoomChange={onChangeMediaZoom}
               />
-            )}
-            <footer className="vl-viewer-statusbar">
-              <span className="vl-viewer-statusbar-left">
-                {openFile.ext.replace(/^\./, "").toUpperCase()}
-                {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
-              </span>
-              <span className="vl-viewer-statusbar-right">
-                {isImageMediaExt(openFile.ext)
-                  ? t("sf.stage.mediaReadOnly", { pct: Math.round(mediaZoom * 100) })
-                  : t("sf.common.readOnlyPreview")}
-              </span>
-            </footer>
-          </div>
+              <footer className="vl-viewer-statusbar">
+                <span className="vl-viewer-statusbar-left">
+                  {openFile.ext.replace(/^\./, "").toUpperCase()}
+                  {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
+                </span>
+                <span className="vl-viewer-statusbar-right">
+                  {isImageMediaExt(openFile.ext)
+                    ? t("sf.stage.mediaReadOnly", { pct: Math.round(mediaZoom * 100) })
+                    : t("sf.common.readOnlyPreview")}
+                </span>
+              </footer>
+            </div>
+          )
         ) : isMarkdownFile ? (
           <MarkdownEditor
             initialLine={effectiveLine}

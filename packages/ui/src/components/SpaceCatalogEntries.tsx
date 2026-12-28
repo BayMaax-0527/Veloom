@@ -10,10 +10,16 @@ import {
   GitBranch,
   Image as ImageIcon,
   MoreHorizontal,
+  Music,
   Presentation,
   Square,
 } from "lucide-react";
-import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
+import {
+  buildLocalMediaUrl,
+  isAudioMediaExt,
+  isImageMediaExt,
+  isVideoMediaExt,
+} from "../../../shared/src/MediaPortals.js";
 import type { FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 import type { FileMenuAnchor } from "./FileActionMenu.js";
@@ -126,6 +132,7 @@ export function SpaceCatalogEntries({
           const isSelected = selectedPaths.includes(entry.path);
           const isImg = !entry.isDirectory && isImageMediaExt(entry.ext);
           const isVid = !entry.isDirectory && isVideoMediaExt(entry.ext);
+          const isAud = !entry.isDirectory && isAudioMediaExt(entry.ext);
           const isInboxRoot = isSpaceInboxRootDir(entry);
           const isDragging = draggingPaths.includes(entry.path);
           const isDropTarget = entry.isDirectory && listDropTarget === entry.path;
@@ -185,6 +192,11 @@ export function SpaceCatalogEntries({
                 ) : isVid ? (
                   <div className="space-grid-glyph">
                     <Film size={24} />
+                    <span>{entry.ext.replace(/^\./, "").toUpperCase()}</span>
+                  </div>
+                ) : isAud ? (
+                  <div className="space-grid-glyph">
+                    <Music size={24} />
                     <span>{entry.ext.replace(/^\./, "").toUpperCase()}</span>
                   </div>
                 ) : (
@@ -296,6 +308,8 @@ export function SpaceCatalogEntries({
                   ) : kind === "media" ? (
                     isVideoMediaExt(entry.ext) ? (
                       <Film size={16} />
+                    ) : isAudioMediaExt(entry.ext) ? (
+                      <Music size={16} />
                     ) : (
                       <ImageIcon size={16} />
                     )
@@ -329,7 +343,9 @@ export function SpaceCatalogEntries({
                         : kind === "media"
                           ? isVideoMediaExt(entry.ext)
                             ? t("sf.common.video")
-                            : t("sf.common.image")
+                            : isAudioMediaExt(entry.ext)
+                              ? t("sf.picker.kind.audio")
+                              : t("sf.common.image")
                           : entry.ext || t("sf.common.file")}
             </span>
             <span className="space-row-mtime">{formatModifiedTime(entry.mtimeMs) || "—"}</span>

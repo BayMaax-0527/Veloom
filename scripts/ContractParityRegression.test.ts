@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PDFDocument } from "pdf-lib";
 import { embedFontForText } from "../apps/desktop/src/PdfLibHelpers.js";
+import { isAudioMediaExt, isPreviewableMediaExt } from "../packages/shared/src/MediaPortals.js";
 import { checkContractParity } from "./CheckContractParity.js";
 import { DUAL_ENGINE_EVAL_SCENARIOS } from "./DualEngineEvalScenarios.js";
 
@@ -48,4 +49,13 @@ test("macOS PDF CJK font selection prefers single-face Unicode/Hiragino fonts ah
       `Expected Arial Unicode or Hiragino ahead of STHeiti on macOS, got: ${res.fontPath}`
     );
   }
+});
+
+test("MediaPortals classifies audio extensions (.wav/.mp3/.m4a/.ogg/.flac/.aac) as previewable media", () => {
+  for (const ext of [".wav", ".WAV", ".mp3", ".m4a", ".ogg", ".flac", ".aac"]) {
+    assert.equal(isAudioMediaExt(ext), true, `Expected ${ext} to be audio media`);
+    assert.equal(isPreviewableMediaExt(ext), true, `Expected ${ext} to be previewable media`);
+  }
+  assert.equal(isAudioMediaExt(".pdf"), false);
+  assert.equal(isAudioMediaExt(".docx"), false);
 });

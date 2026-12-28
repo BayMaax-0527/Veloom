@@ -218,6 +218,41 @@
   box-shadow: var(--vl-doc-paper-shadow);
 }
 
+.dp-audio-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--vl-doc-stage-bg);
+  padding: 24px;
+}
+
+.dp-audio-card {
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  border-radius: var(--vl-radius-lg);
+  background: var(--vl-doc-paper-bg);
+  border: var(--vl-border-width) solid var(--vl-doc-paper-border);
+  box-shadow: var(--vl-doc-paper-shadow);
+}
+
+.dp-audio-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--vl-ink);
+  font-size: var(--vl-text-md);
+}
+
+.dp-audio-player {
+  width: 100%;
+}
+
 .office-wrap.compact .ppt-stage-scroll,
 .pdf-wrap.compact .pdf-stage {
   padding: 12px calc(14px - var(--vl-scrollbar-width, 8px)) 68px;
