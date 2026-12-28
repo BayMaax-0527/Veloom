@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { type BrowserWindow, screen } from "electron";
 
 export interface PersistedWindowBounds {
@@ -81,8 +83,12 @@ export function saveWindowState(dataDir: string, win: BrowserWindow): void {
     const filePath = join(dataDir, "window-state.json");
     mkdirSync(dirname(filePath), { recursive: true });
     const tempPath = `${filePath}.${randomUUID()}.tmp`;
-    writeFileSync(tempPath, JSON.stringify(payload, null, 2), "utf8");
-    renameSync(tempPath, filePath);
+    try {
+      writeFileSync(tempPath, JSON.stringify(payload, null, 2), "utf8");
+      renameSyncWithWinRetry(tempPath, filePath);
+    } catch {
+      void moveToSystemTrash(tempPath).catch(() => {});
+    }
   } catch {
     // ignore non-fatal window bounds persistence failure
   }

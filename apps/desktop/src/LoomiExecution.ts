@@ -1,53 +1,53 @@
-import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
-import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
-import { openLoomiTask } from "@veloom/context-loom/lite/LoomCoordination";
-import { recheckAnswer } from "./LoomiRecheck.js";
 import { basename } from "node:path";
-import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
-import { check, requireItem, hash } from "@veloom/context-loom/core/Contracts";
-import type { LiteIO } from "@veloom/context-loom/lite/LoomWork";
-import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
+import { check, hash, requireItem } from "@veloom/context-loom/core/Contracts";
 import {
-  present,
-  presentation,
   type Preparation,
   type Presentation,
+  present,
+  presentation,
   verifyFocus,
 } from "@veloom/context-loom/lite/ConversationProducts";
-import type { LiteFacets, LiteView } from "@veloom/shared/LoomLite.js";
-import { isApiProviderId, extractApiProfileId } from "@veloom/acp-gateway";
-import { extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
+import { openLoomiTask } from "@veloom/context-loom/lite/LoomCoordination";
+import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import type { LiteIO } from "@veloom/context-loom/lite/LoomWork";
 import { documentIdentity } from "@veloom/shared/DocumentReader.js";
-import { type MainRuntime, closeLiveSession, extractAcpPromptUsage, electronFetch } from "./MainRuntime.js";
+import type { LiteFacets, LiteView } from "@veloom/shared/LoomLite.js";
+import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
+import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
+import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
+import { extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
+import { isSafeCitationHttpUrl } from "@veloom/shared/WebSearchTypes.js";
 import type { Access } from "./CoreAccess.js";
-import type { ChatInput, ForegroundRun } from "./LoomiRuns.js";
-import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
-import {
-  isLocalOnlyModelEndpoint,
-  runInLoomiScopePool,
-  loomiScopeSessionKey,
-  touchLoomiApiScope,
-} from "./LoomiSessionPool.js";
-import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
-import {
-  executeNative,
-  executeDirect,
-  openDirectWorkspace,
-  apiPrompt,
-  type TurnModel,
-} from "./SharedTurn.js";
 import { conversationContext, presentTool, takeResponse } from "./LoomiContext.js";
 import {
   assertInside,
   parseManagedLoomiWorkspaceId,
   prepareFiles,
+  releaseEmptyWorkspace,
   turnProject,
   writtenProducts,
-  releaseEmptyWorkspace,
 } from "./LoomiFiles.js";
+import { recheckAnswer } from "./LoomiRecheck.js";
+import type { ChatInput, ForegroundRun } from "./LoomiRuns.js";
+import {
+  isLocalOnlyModelEndpoint,
+  loomiScopeSessionKey,
+  runInLoomiScopePool,
+  touchLoomiApiScope,
+} from "./LoomiSessionPool.js";
+import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
+import { closeLiveSession, electronFetch, extractAcpPromptUsage, type MainRuntime } from "./MainRuntime.js";
+import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
-import { isSafeCitationHttpUrl } from "@veloom/shared/WebSearchTypes.js";
+import {
+  apiPrompt,
+  executeDirect,
+  executeNative,
+  openDirectWorkspace,
+  type TurnModel,
+} from "./SharedTurn.js";
 import {
   canonicalLoomiWebSearchScope,
   hasLocalOnlyTurnMaterial,
@@ -184,7 +184,7 @@ export async function executeLoomi(
   };
   await verifyCardArtifacts(context.focus);
   assertVerifiedQuoteAttachments(
-    { chatDb: rt.db, loomDb: store.db, externalModel: isCloudModel },
+    { chatDb: rt.db, loomDb: store.db, activeDomain: ctx.domain, externalModel: isCloudModel },
     r.attachments
   );
   if (r.attachments?.length) run.update("正在读取 " + r.attachments[0].name);
@@ -200,7 +200,7 @@ export async function executeLoomi(
     const verify = async () => {
       signal.throwIfAborted();
       assertVerifiedQuoteAttachments(
-        { chatDb: rt.db, loomDb: store.db, externalModel: isCloudModel },
+        { chatDb: rt.db, loomDb: store.db, activeDomain: ctx.domain, externalModel: isCloudModel },
         r.attachments
       );
       const current = await latest();
@@ -479,7 +479,7 @@ export async function executeLoomi(
             "参考网页来源：" +
             webCitations
               .slice(0, 6)
-              .map((c, idx) => `[${idx + 1}] [${c.title.replace(/[\[\]]/g, "")}](${c.url})`)
+              .map((c, idx) => `[${idx + 1}] [${c.title.replace(/[[\]]/g, "")}](${c.url})`)
               .join(" · ");
           notices.push(refsLine);
         }
@@ -508,6 +508,7 @@ export async function executeLoomi(
           const result = await executeNative({
             ...common,
             sessionId,
+            liveSessionKey: loomSessionKey,
             entry,
             safeAttachments,
             prior: [],

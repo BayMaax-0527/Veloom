@@ -59,7 +59,26 @@ export function prepareSurfaceApp(senderId: number, html: string, options?: Surf
   return url;
 }
 
+function isSandboxFrameUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  const lower = url.trim().toLowerCase();
+  return lower.startsWith(prefix) || lower.startsWith("about:srcdoc") || lower.startsWith("data:");
+}
+
+function isFromSandboxFrame(frame: Electron.WebFrameMain | null | undefined, referrer?: string): boolean {
+  if (isSandboxFrameUrl(referrer)) return true;
+  let cur = frame;
+  let depth = 0;
+  while (cur && depth < 16) {
+    if (isSandboxFrameUrl(cur.url) || cur.parent) return true;
+    cur = cur.parent;
+    depth += 1;
+  }
+  return false;
+}
+
 export function installSurfaceSandbox() {
+  installRequestGuard();
   protocol.handle("veloom-app", (request) => {
     if (request.method !== "GET") return new Response(null, { status: 404 });
     const entry = deletePending(request.url);
@@ -79,45 +98,78 @@ export function installSurfaceSandbox() {
   });
 }
 
-// Electron allows only one onBeforeRequest handler on a session. Keep the
-// default session untouched until a user actually starts an offline app.
+// Electron allows only one onBeforeRequest handler on a session.
 let guarding = false;
 function installRequestGuard() {
   if (guarding) return;
   session.defaultSession.webRequest.onBeforeRequest((d, respond) => {
-    if (d.url.startsWith("veloom-app:")) {
+    const urlLower = d.url.trim().toLowerCase();
+    if (urlLower.startsWith("veloom-app:")) {
       const item = pending.get(d.url);
       respond({ cancel: !item || item.senderId !== d.webContentsId || d.resourceType !== "subFrame" });
       return;
     }
+    // Block about:srcdoc, data:, veloom-media:, and any external/non-allowed protocol subframe navigations.
+    if (d.resourceType === "subFrame") {
+      respond({ cancel: urlLower !== "about:blank" });
+      return;
+    }
     let fromApp = true;
     try {
-      fromApp = !!d.frame?.url.startsWith(prefix) || d.referrer.startsWith(prefix);
+      fromApp = isFromSandboxFrame(d.frame, d.referrer);
     } catch {
       // A detached frame has no valid network authority.
     }
-    respond({ cancel: fromApp && !d.url.startsWith("data:") && !d.url.startsWith("blob:") });
+    if (fromApp) {
+      // Sandboxed offline apps may only access inline data: or blob: subresources
+      // (blocking veloom-media://, file://, http(s)://, and all other external/custom protocols).
+      respond({ cancel: !urlLower.startsWith("data:") && !urlLower.startsWith("blob:") });
+      return;
+    }
+    respond({ cancel: false });
   });
   guarding = true;
 }
 
 export function guardSurfaceNavigation(contents: WebContents) {
   contents.on("will-frame-navigate", (event) => {
-    if (event.isMainFrame && event.url.startsWith("veloom-app:")) {
-      event.preventDefault();
+    const urlLower = event.url.trim().toLowerCase();
+    if (event.isMainFrame) {
+      if (
+        urlLower.startsWith("veloom-app:") ||
+        urlLower.startsWith("veloom-media:") ||
+        urlLower.startsWith("about:srcdoc") ||
+        urlLower.startsWith("data:")
+      ) {
+        event.preventDefault();
+      }
       return;
     }
-    const initiatorIsSandbox = Boolean(event.initiator?.url.startsWith(prefix));
+    const initiatorIsSandbox = isSandboxFrameUrl(event.initiator?.url);
     if (initiatorIsSandbox) {
       event.preventDefault();
       return;
     }
-    if (event.frame?.url.startsWith(prefix)) {
+    if (urlLower === "about:blank") {
+      return;
+    }
+    if (
+      urlLower.startsWith("about:srcdoc") ||
+      urlLower.startsWith("data:") ||
+      urlLower.startsWith("veloom-media:")
+    ) {
+      event.preventDefault();
+      return;
+    }
+    if (urlLower.startsWith(prefix)) {
       // Allow host-initiated iframe.src live updates only when targeting a fresh pending token owned by this host.
-      const nextPending = event.url.startsWith(prefix) ? pending.get(event.url) : undefined;
+      const nextPending = pending.get(event.url);
       if (!nextPending || nextPending.senderId !== contents.id) {
         event.preventDefault();
       }
+      return;
     }
+    // Block any other external or non-allowed protocol subframe navigations inside host windows.
+    event.preventDefault();
   });
 }

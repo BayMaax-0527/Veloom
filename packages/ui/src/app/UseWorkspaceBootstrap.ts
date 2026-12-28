@@ -299,65 +299,82 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
     }
     const projectChanged = prevSessionsProjectRef.current !== activeProjectId;
     prevSessionsProjectRef.current = activeProjectId;
+    if (projectChanged) {
+      setSessions((prev) => prev.filter((s) => s.projectId === activeProjectId));
+    }
     const filteringByQuery = Boolean(searchQuery.trim());
     let cancelled = false;
     void (async () => {
-      const [rawList, org] = await Promise.all([
-        window.veloom.sessions.list(activeProjectId, searchQuery),
-        window.veloom.sessions.getOrganization(activeProjectId),
-      ]);
-      if (cancelled) return;
-      let list = rawList;
-      if (!filteringByQuery) {
-        const effectiveProtectedIds = new Set<string>(
-          emptySessionGuardsRef.current.streamingSessionIds ?? []
-        );
-        if (emptySessionGuardsRef.current.protectedSessionIds) {
-          for (const sid of emptySessionGuardsRef.current.protectedSessionIds) {
+      try {
+        const [rawList, org] = await Promise.all([
+          window.veloom.sessions.list(activeProjectId, searchQuery),
+          window.veloom.sessions.getOrganization(activeProjectId),
+        ]);
+        if (cancelled) return;
+        let list = rawList;
+        if (!filteringByQuery) {
+          const effectiveProtectedIds = new Set<string>(
+            emptySessionGuardsRef.current.streamingSessionIds ?? []
+          );
+          if (emptySessionGuardsRef.current.protectedSessionIds) {
+            for (const sid of emptySessionGuardsRef.current.protectedSessionIds) {
+              effectiveProtectedIds.add(sid);
+            }
+          }
+          const liveSendingKey = emptySessionGuardsRef.current.sendingKey;
+          if (liveSendingKey && !liveSendingKey.startsWith("new:")) {
+            effectiveProtectedIds.add(liveSendingKey);
+          }
+          if (activeSessionRef.current) effectiveProtectedIds.add(activeSessionRef.current);
+          if (pendingJumpSessionIdRef.current) effectiveProtectedIds.add(pendingJumpSessionIdRef.current);
+          for (const sid of activeSendingSessionCounts.keys()) {
             effectiveProtectedIds.add(sid);
           }
+          const { kept, prunable } = partitionPrunableEmptySessions(activeProjectId, rawList, {
+            protectedSessionIds: effectiveProtectedIds,
+            readDraftText: (scopeKey) => {
+              try {
+                const [pid, sid] = JSON.parse(scopeKey) as [string | null, string | null];
+                return loadSessionDraft(pid, sid);
+              } catch {
+                return "";
+              }
+            },
+            hasDraftAttachments: emptySessionGuardsRef.current.hasDraftAttachments,
+          });
+          list = kept;
+          for (const empty of prunable) {
+            void window.veloom.sessions.delete(empty.id).catch(() => {});
+          }
         }
-        const liveSendingKey = emptySessionGuardsRef.current.sendingKey;
-        if (liveSendingKey && !liveSendingKey.startsWith("new:")) {
-          effectiveProtectedIds.add(liveSendingKey);
+        setSessions(list);
+        setOrganization(org);
+        const jumpTarget = pendingJumpSessionIdRef.current;
+        if (jumpTarget && list.some((s) => s.id === jumpTarget)) {
+          pendingJumpSessionIdRef.current = null;
+          setActiveSessionId(jumpTarget);
+        } else {
+          const persistedSessionId = loadPersistedWorkspace().lastSessionByProject?.[activeProjectId];
+          setActiveSessionId((cur) => {
+            if (cur && list.some((s) => s.id === cur)) return cur;
+            // Do not kick the user out of an open chat session just because sidebar search filtered the list
+            if (!projectChanged && filteringByQuery && cur) return cur;
+            if (persistedSessionId && list.some((s) => s.id === persistedSessionId))
+              return persistedSessionId;
+            return list[0]?.id ?? null;
+          });
         }
-        if (activeSessionRef.current) effectiveProtectedIds.add(activeSessionRef.current);
-        if (pendingJumpSessionIdRef.current) effectiveProtectedIds.add(pendingJumpSessionIdRef.current);
-        for (const sid of activeSendingSessionCounts.keys()) {
-          effectiveProtectedIds.add(sid);
+      } catch (err) {
+        if (cancelled) return;
+        if (projectChanged) {
+          messagesFetchSeqRef.current += 1;
+          setSessions([]);
+          setOrganization(DEFAULT_ORG);
+          activeSessionRef.current = null;
+          setActiveSessionId(null);
+          setMessages([]);
         }
-        const { kept, prunable } = partitionPrunableEmptySessions(activeProjectId, rawList, {
-          protectedSessionIds: effectiveProtectedIds,
-          readDraftText: (scopeKey) => {
-            try {
-              const [pid, sid] = JSON.parse(scopeKey) as [string | null, string | null];
-              return loadSessionDraft(pid, sid);
-            } catch {
-              return "";
-            }
-          },
-          hasDraftAttachments: emptySessionGuardsRef.current.hasDraftAttachments,
-        });
-        list = kept;
-        for (const empty of prunable) {
-          void window.veloom.sessions.delete(empty.id).catch(() => {});
-        }
-      }
-      setSessions(list);
-      setOrganization(org);
-      const jumpTarget = pendingJumpSessionIdRef.current;
-      if (jumpTarget && list.some((s) => s.id === jumpTarget)) {
-        pendingJumpSessionIdRef.current = null;
-        setActiveSessionId(jumpTarget);
-      } else {
-        const persistedSessionId = loadPersistedWorkspace().lastSessionByProject?.[activeProjectId];
-        setActiveSessionId((cur) => {
-          if (cur && list.some((s) => s.id === cur)) return cur;
-          // Do not kick the user out of an open chat session just because sidebar search filtered the list
-          if (!projectChanged && filteringByQuery && cur) return cur;
-          if (persistedSessionId && list.some((s) => s.id === persistedSessionId)) return persistedSessionId;
-          return list[0]?.id ?? null;
-        });
+        setErrorText(err instanceof Error ? err.message : String(err));
       }
     })();
     return () => {

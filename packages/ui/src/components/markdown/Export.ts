@@ -288,6 +288,8 @@ export function buildSandboxedPrintHtml(html: string): string {
   return `${withCsp}${scriptTag}`;
 }
 
+const PRINT_FALLBACK_TIMEOUT_MS = 20_000;
+
 export function printStandaloneHtml(html: string): Promise<MarkdownExportResult> {
   return new Promise((resolve) => {
     const iframe = document.createElement("iframe");
@@ -304,9 +306,15 @@ export function printStandaloneHtml(html: string): Promise<MarkdownExportResult>
 
     let settled = false;
     let removeTimer: ReturnType<typeof setTimeout> | null = null;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const finish = (result: MarkdownExportResult) => {
       if (settled) return;
       settled = true;
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      iframe.onerror = null;
       window.removeEventListener("message", onMessage);
       window.removeEventListener("beforeunload", onUnload);
       removeTimer = setTimeout(() => {
@@ -317,7 +325,12 @@ export function printStandaloneHtml(html: string): Promise<MarkdownExportResult>
     };
 
     const onUnload = () => {
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
       if (removeTimer !== null) clearTimeout(removeTimer);
+      iframe.onerror = null;
       iframe.remove();
     };
 
@@ -332,8 +345,14 @@ export function printStandaloneHtml(html: string): Promise<MarkdownExportResult>
       }
     };
 
+    iframe.onerror = () => {
+      finish({ ok: false, error: t("mr.export.printViewFailed") });
+    };
     window.addEventListener("message", onMessage);
     window.addEventListener("beforeunload", onUnload, { once: true });
+    fallbackTimer = setTimeout(() => {
+      finish({ ok: false, error: t("mr.export.printViewFailed") });
+    }, PRINT_FALLBACK_TIMEOUT_MS);
     try {
       iframe.srcdoc = buildSandboxedPrintHtml(html);
       document.body.appendChild(iframe);

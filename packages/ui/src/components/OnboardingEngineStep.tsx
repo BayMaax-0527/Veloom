@@ -1,7 +1,5 @@
-import { useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
-import { ArrowRight, ArrowUpRight, Loader2, RefreshCw } from "lucide-react";
 import type {
   ApiProviderProfile,
   AppPreferences,
@@ -9,6 +7,8 @@ import type {
   ProviderId,
   ProviderInfo,
 } from "@veloom/shared";
+import { ArrowRight, ArrowUpRight, Loader2, RefreshCw } from "lucide-react";
+import { useMemo, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
@@ -206,6 +206,8 @@ export function OnboardingEngineStep({
     setInlineApiNotice(null);
     try {
       await onRefreshProviders();
+    } catch (err) {
+      setInlineApiNotice({ ok: false, text: formatIpcError(err, t("error.actionFailed")) });
     } finally {
       setProbingCli(false);
     }
@@ -254,7 +256,9 @@ export function OnboardingEngineStep({
                 <button
                   type="button"
                   className="vl-modal-text-btn"
+                  disabled={connectingApi || savingChoice}
                   onClick={() => {
+                    if (connectingApi || savingChoice) return;
                     onClose();
                     onOpenSettingsProviders();
                   }}
@@ -328,6 +332,14 @@ export function OnboardingEngineStep({
                 </div>
               </div>
             ))}
+            {inlineApiNotice && (
+              <p
+                role="status"
+                className={`vl-onboarding-inline-msg${inlineApiNotice.ok ? " is-ok" : " is-err"}`}
+              >
+                {inlineApiNotice.text}
+              </p>
+            )}
           </div>
 
           <div className="vl-onboarding-group">
@@ -489,7 +501,9 @@ export function OnboardingEngineStep({
               <button
                 type="button"
                 className="vl-modal-text-btn"
+                disabled={connectingApi || savingChoice}
                 onClick={() => {
+                  if (connectingApi || savingChoice) return;
                   onClose();
                   onOpenSettingsProviders();
                 }}

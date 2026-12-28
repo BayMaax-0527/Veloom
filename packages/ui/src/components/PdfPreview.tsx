@@ -6,6 +6,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type React from "react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
+import type { AutoSaveScope } from "./AutoSaveRegistry.js";
 import { CanvasPageDock } from "./CanvasPageDock.js";
 import dockStyles from "./CanvasPageDock.module.css";
 import { confirmAction } from "./ConfirmDialog.js";
@@ -27,7 +28,9 @@ import {
   type CachedPageText,
   extractPageSearchIndex,
   findQuoteMatchRects,
+  isEditablePdfKeyboardTarget,
   type PdfAnchor,
+  resolveBrowserPdfJsAssetOptions,
 } from "./PdfPreviewHelpers.js";
 import { PdfRightInspectorHost } from "./PdfRightInspectorHost.js";
 import { usePdfDraftOverlays } from "./UsePdfDraftOverlays.js";
@@ -36,36 +39,7 @@ import { type PdfEditPanel, usePdfWorkbench } from "./UsePdfWorkbench.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-export function resolveBrowserPdfJsAssetOptions(baseHrefOverride?: string): {
-  cMapUrl: string;
-  cMapPacked: true;
-  standardFontDataUrl: string;
-} {
-  const baseHref =
-    baseHrefOverride ??
-    (typeof window !== "undefined" && window.location?.href && window.location.href !== "about:blank"
-      ? window.location.href
-      : "http://localhost/");
-  const resolveDir = (rel: string): string => {
-    try {
-      const href = new URL(rel, baseHref).href;
-      return href.endsWith("/") ? href : `${href}/`;
-    } catch {
-      return rel.endsWith("/") ? rel : `${rel}/`;
-    }
-  };
-  return {
-    cMapUrl: resolveDir("./pdfjs/cmaps/"),
-    cMapPacked: true,
-    standardFontDataUrl: resolveDir("./pdfjs/standard_fonts/"),
-  };
-}
-
-function isEditableKeyboardTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
-}
+export { resolveBrowserPdfJsAssetOptions };
 
 interface Props {
   relativePath: string;
@@ -74,6 +48,8 @@ interface Props {
   projectRoot?: string;
   canEdit?: boolean;
   onReloadFromDisk?: () => Promise<boolean | void> | void;
+  onDirtyChange?: (dirty: boolean) => void;
+  autoSaveScope?: AutoSaveScope;
   pdfBase64: string | ArrayBuffer;
   docKindLabel?: string;
   modeSwitchItem?: ToolbarActionItem;
@@ -97,6 +73,8 @@ export function PdfPreview({
   projectRoot,
   canEdit = false,
   onReloadFromDisk,
+  onDirtyChange,
+  autoSaveScope,
   pdfBase64,
   docKindLabel = "PDF",
   modeSwitchItem,
@@ -128,7 +106,6 @@ export function PdfPreview({
   const [numPages, setNumPages] = useState(0);
   const [pageNumber, setPageNumber] = useState(1);
   const [railOpen, setRailOpen] = useState(!compact);
-  const [pagesDirty, setPagesDirty] = useState(false);
   const [readFlow, setReadFlow] = useState<"continuous" | "single">("continuous");
   const [selectMode, setSelectMode] = useState<PdfSelectMode>("text");
   const [fitMode, setFitMode] = useState<PdfFitMode>("width");
@@ -185,8 +162,15 @@ export function PdfPreview({
 
   const drafts = usePdfDraftOverlays({
     pdfDoc,
+    numPages,
+    reloadNonce: docLoadNonce + workbench.docRevision,
     currentPage: pageNumber,
     workbench,
+    isEditable,
+    compact,
+    filePath,
+    autoSaveScope,
+    onDirtyChange,
     onError: (msg) => toast.error(t("sf.pdf.editFailed", { error: msg })),
   });
 
@@ -217,7 +201,6 @@ export function PdfPreview({
       setWmLivePreview(null);
     }
     if (!workbench.editMode) {
-      setPagesDirty(false);
       drafts.clearAllDrafts();
     }
   }, [workbench.editMode, workbench.activePanel]);
@@ -234,7 +217,6 @@ export function PdfPreview({
       setNumPages(0);
       setLoading(true);
       setQuoteAnchor(null);
-      setPagesDirty(false);
     }
     setError(null);
     setAnchor(null);
@@ -477,21 +459,28 @@ export function PdfPreview({
     [workbench, search, isNarrowOrMedium]
   );
 
+  const confirmDiscardPdfDrafts = useCallback(async () => {
+    if (!drafts.hasUnsavedDrafts) return true;
+    const ok = await confirmAction({
+      title: t("sf.pdf.unsavedPagesTitle"),
+      description: t("sf.pdf.unsavedPagesConfirm"),
+      confirmLabel: t("sf.pdf.unsavedPagesDiscard"),
+      cancelLabel: t("sf.officeEdit.keepEditing"),
+      tone: "danger",
+    });
+    if (ok) drafts.clearAllDrafts();
+    return ok;
+  }, [drafts, t]);
+
   const handleToggleEditMode = useCallback(async () => {
-    if (workbench.editMode && (pagesDirty || drafts.hasDraftOverlays)) {
-      const ok = await confirmAction({
-        title: t("sf.pdf.unsavedPagesTitle"),
-        description: t("sf.pdf.unsavedPagesConfirm"),
-        confirmLabel: t("sf.pdf.unsavedPagesDiscard"),
-        cancelLabel: t("sf.officeEdit.keepEditing"),
-        tone: "danger",
-      });
-      if (!ok) return;
-      setPagesDirty(false);
-      drafts.clearAllDrafts();
-    }
+    if (workbench.editMode && !(await confirmDiscardPdfDrafts())) return;
     workbench.toggleEditMode();
-  }, [workbench, pagesDirty, drafts, t]);
+  }, [workbench, confirmDiscardPdfDrafts]);
+
+  const handleRequestBack = useCallback(async () => {
+    if (!onBack || !(await confirmDiscardPdfDrafts())) return;
+    onBack();
+  }, [confirmDiscardPdfDrafts, onBack]);
 
   const handleJumpSelectAnnotation = useCallback(
     (item: PdfAnnotationItem) => {
@@ -575,7 +564,7 @@ export function PdfPreview({
           workbench.setActivePanel("none");
           return;
         }
-        if (isEditableKeyboardTarget(e.target) || numPages <= 0) return;
+        if (isEditablePdfKeyboardTarget(e.target) || numPages <= 0) return;
         if (e.key === "ArrowLeft" || e.key === "PageUp") {
           if (pageNumber > 1) {
             e.preventDefault();
@@ -607,7 +596,7 @@ export function PdfPreview({
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title={resolvedBackLabel}
               aria-label={resolvedBackLabel}
-              onClick={onBack}
+              onClick={() => void handleRequestBack()}
             >
               <ArrowLeft size={15} />
             </button>
@@ -621,7 +610,7 @@ export function PdfPreview({
           </span>
           <span className="vl-right-header-meta">
             <FileText size={13} />
-            <span>PDF</span>
+            <span>{docKindLabel}</span>
           </span>
         </div>
 
@@ -722,7 +711,8 @@ export function PdfPreview({
             editable={isEditable && workbench.editMode}
             saving={workbench.saving}
             reloadNonce={docLoadNonce + workbench.docRevision}
-            onDirtyChange={setPagesDirty}
+            draft={drafts.pageDraft}
+            onDraftChange={drafts.setPageDraft}
             onJumpPage={(p) => {
               goPage(p);
               if (isNarrowOrMedium && !(isEditable && workbench.editMode)) setRailOpen(false);

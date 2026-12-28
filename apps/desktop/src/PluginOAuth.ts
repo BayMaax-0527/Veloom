@@ -326,8 +326,10 @@ async function request(
   options?: { lookupImpl?: OAuthDnsLookup; pinResolvedIp?: boolean }
 ): Promise<Response> {
   const timeoutSignal = signalFor(signal, 7000);
-  const isMockFetch =
-    fetchImpl !== globalThis.fetch && fetchImpl.name !== "electronFetch" && !options?.pinResolvedIp;
+  const isElectronFetch = Boolean(
+    (fetchImpl as { __veloomElectronFetch?: boolean } | undefined)?.__veloomElectronFetch
+  );
+  const isMockFetch = fetchImpl !== globalThis.fetch && !isElectronFetch && !options?.pinResolvedIp;
   const target = await resolveSafeOAuthTarget(url, {
     resource,
     signal: timeoutSignal,

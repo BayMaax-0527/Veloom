@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 
 const UNTRUSTED_EXTERNAL_TOOLS = new Set([
@@ -16,6 +17,24 @@ const HIGH_RISK_EXPORT_TOOLS = new Set([
   "veloom_session_send_message",
   "veloom_send_session_message",
 ]);
+
+const TAINT_GATED_BROWSER_ACTIONS = new Set([
+  "veloom_browser_navigate",
+  "veloom_browser_act",
+  "veloom_browser_type",
+  "veloom_browser_click",
+  "veloom_browser_eval",
+]);
+
+const activeTaintGuardStorage = new AsyncLocalStorage<TurnTaintGuard>();
+
+export function runWithActiveTaintGuard<T>(guard: TurnTaintGuard, fn: () => T): T {
+  return activeTaintGuardStorage.run(guard, fn);
+}
+
+export function getActiveTaintGuard(): TurnTaintGuard | undefined {
+  return activeTaintGuardStorage.getStore();
+}
 
 export function isUntrustedExternalTool(toolName: string): boolean {
   const lower = toolName.toLowerCase();
@@ -37,11 +56,13 @@ export function isUntrustedExternalTool(toolName: string): boolean {
 export function isHighRiskExportAction(
   toolName: string,
   permissionKind?: string,
-  isOutsideProject = false
+  isOutsideProject = false,
+  isReadOnly?: boolean
 ): boolean {
   const lower = toolName.toLowerCase();
   if (isOutsideProject && permissionKind === "edit") return true;
   if (HIGH_RISK_EXPORT_TOOLS.has(lower)) return true;
+  if (TAINT_GATED_BROWSER_ACTIONS.has(lower)) return true;
   if (
     lower.startsWith("veloom_send_") ||
     lower.includes("computer_use") ||
@@ -54,6 +75,11 @@ export function isHighRiskExportAction(
   ) {
     return true;
   }
+  if (lower.startsWith("mcp__")) {
+    const effectivelyReadOnly =
+      isReadOnly === true || (isReadOnly === undefined && permissionKind === "read");
+    if (!effectivelyReadOnly) return true;
+  }
   return false;
 }
 
@@ -61,10 +87,22 @@ export function isHighRiskExportAction(
  * Runtime Lethal-Trifecta taint guard: once a turn ingests untrusted external data
  * (web pages, search results, external mail, third-party MCP, browser content),
  * subsequent high-risk egress actions (shell, Python, outbound send, CUA, outside-root
- * writes) downgrade to mandatory single-shot human confirmation (`onceOnly: true`).
+ * writes, non-read-only external MCP, mutating/navigating browser actions) downgrade to
+ * mandatory single-shot human confirmation (`onceOnly: true`, `requireLiveConfirm: true`).
  */
 export class TurnTaintGuard {
   private readonly sources = new Set<string>();
+
+  constructor(initialSources?: Iterable<string> | null) {
+    if (initialSources) this.seedSources(initialSources);
+  }
+
+  seedSources(sources?: Iterable<string> | null): void {
+    if (!sources) return;
+    for (const source of sources) {
+      this.markTainted(source);
+    }
+  }
 
   markTainted(source: string): void {
     const clean = source.trim();
@@ -78,6 +116,10 @@ export class TurnTaintGuard {
   getSources(): string[] {
     return Array.from(this.sources);
   }
+
+  getTaintedSources(): string[] {
+    return this.getSources();
+  }
 }
 
 export function applyTaintGateToPermission(
@@ -87,14 +129,15 @@ export function applyTaintGateToPermission(
   isOutsideProject = false
 ): ToolPermission {
   if (!guard || !guard.isTainted()) return permission;
-  if (!isHighRiskExportAction(toolName, permission.kind, isOutsideProject)) {
+  if (!isHighRiskExportAction(toolName, permission.kind, isOutsideProject, permission.isReadOnly)) {
     return permission;
   }
-  const srcList = guard.getSources().slice(0, 4).join(", ");
+  const srcList = guard.getTaintedSources().slice(0, 4).join(", ");
   const note = `[Taint Gate: this turn read external untrusted input (${srcList}); single-use confirmation required]`;
   return {
     ...permission,
     onceOnly: true,
+    allowSessionRemember: false,
     requireLiveConfirm: true,
     summary: permission.summary ? `${permission.summary}\n${note}` : note,
   };

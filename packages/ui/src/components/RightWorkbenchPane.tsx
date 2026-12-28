@@ -615,7 +615,7 @@ export function RightWorkbenchPane({
     const target = tabsRef.current.find((t) => t.id === tabId);
     if (!target) return;
     if (target.kind === "preview" && target.dirty) {
-      if (!(await flushAllAutoSaves("workbench"))) {
+      if (!(await flushAllAutoSaves(`workbench:${target.entry.path}`))) {
         const discard = await confirmAction({
           title: tr("dr.pane.autosaveFailTitle"),
           description: tr("dr.pane.autosaveFailDesc"),

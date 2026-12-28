@@ -5,6 +5,11 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import {
+  resolveMacPluginHelperExecutable,
+  toUnpackedAsarPath,
+  VELOOM_SELF_BUNDLE_IDS,
+} from "@veloom/shared/AsarPath.js";
+import {
   COMPUTER_USE_PLUGIN_ID,
   type ComputerUseAppDecision,
   type ComputerUseAppRule,
@@ -418,8 +423,19 @@ export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
     if (!cliPath) {
       const whichCmd = process.platform === "win32" ? "where" : "which";
       try {
-        const { stdout } = await execFileAsync(whichCmd, ["dsh"], { timeout: 3000 });
-        const found = stdout.trim().split(/\r?\n/)[0]?.trim();
+        const { stdout } = await execFileAsync(whichCmd, ["dsh"], {
+          timeout: 3000,
+          windowsHide: true,
+        });
+        const lines = stdout
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        const found =
+          (process.platform === "win32"
+            ? lines.find((line) => /\.(?:exe|cmd|bat|com)$/i.test(line))
+            : undefined) ?? lines[0];
         if (found) cliPath = found;
       } catch {
         cliPath = null;
@@ -446,7 +462,7 @@ export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
     try {
       const execEnv = isJsEntrypoint(cliPath) ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;
       const launch = isJsEntrypoint(cliPath)
-        ? { command: process.execPath, args: [cliPath, "--version"] }
+        ? { command: resolveMacPluginHelperExecutable(), args: [cliPath, "--version"] }
         : resolveWindowsBatchLaunch(cliPath, ["--version"], execEnv);
       const { stdout, stderr } = await execFileAsync(launch.command, launch.args, {
         timeout: 5000,
@@ -476,7 +492,7 @@ export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
     const workspace = join(dshHome, "workspace");
     if (isJsEntrypoint(cliPath)) {
       return {
-        command: process.execPath,
+        command: resolveMacPluginHelperExecutable(),
         args: [cliPath, "--profile", "cua-mcp"],
         env: {
           ELECTRON_RUN_AS_NODE: "1",
@@ -587,7 +603,7 @@ export async function buildManagedComputerUseMcpServer(params: {
     recursive: true,
     mode: 0o700,
   });
-  const observerScript = join(params.rt.appRoot, "dist", "desktop", "cua-observer.mjs");
+  const observerScript = toUnpackedAsarPath(join(params.rt.appRoot, "dist", "desktop", "cua-observer.mjs"));
   const upstreamArgs = [...upstream.args];
   if (await fileExists(observerScript)) {
     const patchPath = join(runtimeRoot, "cua-observer.patch.yml");
@@ -602,7 +618,7 @@ export async function buildManagedComputerUseMcpServer(params: {
     upstreamArgs.push("--patch", patchPath);
   }
   const resolvedObserverToken = params.observerToken || getComputerUseObserverToken(params.rt) || "";
-  const proxyScript = join(params.rt.appRoot, "dist", "desktop", "cua-proxy.js");
+  const proxyScript = toUnpackedAsarPath(join(params.rt.appRoot, "dist", "desktop", "cua-proxy.js"));
   return {
     id: `plugin:${COMPUTER_USE_PLUGIN_ID}:cua`,
     name: `${COMPUTER_USE_PLUGIN_ID}/cua`,
@@ -620,7 +636,7 @@ export async function buildManagedComputerUseMcpServer(params: {
       VELOOM_CUA_SESSION_ID: params.sessionId,
       VELOOM_CUA_VISION_ENABLED: params.visionEnabled ? "1" : "0",
       VELOOM_SELF_PID: String(process.pid),
-      VELOOM_SELF_BUNDLE_ID: "com.veloom.desktop",
+      VELOOM_SELF_BUNDLE_ID: VELOOM_SELF_BUNDLE_IDS[0],
     },
     enabled: true,
     source: "plugin",

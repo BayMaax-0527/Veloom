@@ -7,9 +7,9 @@ import { useT } from "../app/UseLocale.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { formatMessageCompactTimestamp, ThoughtBlockView } from "./MessageTimelineItems.js";
+import styles from "./SidechatTab.module.css";
 import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
-import styles from "./SidechatTab.module.css";
 
 export interface SidechatTabProps {
   thread: SidechatThread | null;
@@ -150,11 +150,25 @@ export function SidechatTab({
 
   const handleStop = async () => {
     if (!thread || stopping) return;
+    const targetThreadId = thread.id;
     setStopping(true);
     try {
-      await onStop(thread.id);
+      const res = await onStop(targetThreadId);
+      if (mountedRef.current && res && !res.ok) {
+        setSendErrorState({
+          threadId: targetThreadId,
+          message: t("error.actionFailed"),
+        });
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setSendErrorState({
+          threadId: targetThreadId,
+          message: err instanceof Error ? err.message : t("error.actionFailed"),
+        });
+      }
     } finally {
-      setStopping(false);
+      if (mountedRef.current) setStopping(false);
     }
   };
 

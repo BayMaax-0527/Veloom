@@ -7,6 +7,7 @@ import { COMPUTER_USE_PLUGIN_ID, type ComputerUseRoutePolicy } from "@veloom/sha
 import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import { resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { ensureComputerUseApprovalBridge } from "./ComputerUseApprovalBridge.js";
 import {
   buildManagedComputerUseMcpServer,
@@ -189,11 +190,21 @@ export function scheduleBackgroundBinaryCuaSniff(params: {
         cliPath,
       });
       if (existing) return;
-      const { stdout, stderr } = await execFileAsync(cliPath, ["--help"], {
-        timeout: BINARY_SNIFF_TIMEOUT_MS,
-        maxBuffer: 512 * 1024,
-        env: params.env,
-      }).catch(() => ({ stdout: "", stderr: "" }));
+      let stdout = "";
+      let stderr = "";
+      try {
+        const launch = resolveSafeSpawnCommand(cliPath, ["--help"], params.env ?? process.env);
+        const res = await execFileAsync(launch.command, launch.args, {
+          timeout: BINARY_SNIFF_TIMEOUT_MS,
+          maxBuffer: 512 * 1024,
+          env: params.env,
+          windowsHide: true,
+        });
+        stdout = res.stdout;
+        stderr = res.stderr;
+      } catch {
+        // ignore failed help sniff
+      }
       const detected = sniffHelpTextForNativeCua(`${stdout}\n${stderr}`);
       await recordNativeCuaSignal({
         dataDir: params.dataDir,

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import {
   collectBranchIds,
   reviseMindMapText,
@@ -53,14 +52,22 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   const [past, setPast] = useState<MindMapDocument[]>([]);
   const [future, setFuture] = useState<MindMapDocument[]>([]);
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const docVersionRef = useRef(0);
+  const explicitConfirmRef = useRef(false);
 
   const [selected, setSelected] = useState<string[]>(() => (initialMode === "read" ? [] : [doc.rootId]));
   const [typing, setTyping] = useState<{ id: string; text: string } | null>(null);
+  const typingRef = useRef(typing);
+  typingRef.current = typing;
   const captionDraft = useRef<string | null>(null);
   const selectionRangeRef = useRef<{ start: number; end: number } | null>(null);
   const [noteId, setNoteId] = useState<string | null>(null);
   const noteChangedRef = useRef(false);
   const [relation, setRelation] = useState<RelationSelection | null>(null);
+  const relationRef = useRef(relation);
+  relationRef.current = relation;
   useLayoutEffect(() => {
     if (!relation?.point) captionDraft.current = null;
   }, [relation]);
@@ -101,8 +108,10 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   const remember = useCallback(
     (next: MindMapDocument) => {
       liveDoc.current = next;
+      docVersionRef.current += 1;
       setDoc(next);
       recovery.record(JSON.stringify(next, null, 2));
+      dirtyRef.current = true;
       setDirty(true);
     },
     [recovery.record]
@@ -150,9 +159,15 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     setTyping(null);
   }, [typing, flushTypingToDoc, doc, commitDoc]);
 
-  const cancelTyping = useCallback(() => setTyping(null), []);
+  const cancelTyping = useCallback(() => {
+    typingRef.current = null;
+    setTyping(null);
+  }, []);
 
   const setTypingText = useCallback((id: string, text: string) => {
+    if (typingRef.current?.id === id) {
+      typingRef.current = { id, text };
+    }
     setTyping((current) => (current?.id === id ? { id, text } : current));
   }, []);
 
@@ -189,10 +204,80 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     setRelation(null);
   }, [future, doc, remember]);
 
+  const applyPendingInlineDrafts = useCallback(
+    (base: MindMapDocument): MindMapDocument => {
+      let next = base;
+      const curTyping = typingRef.current;
+      if (curTyping) {
+        const trimmed = curTyping.text.trim();
+        const curNode = next.nodes[curTyping.id];
+        if (curNode && trimmed && curNode.label !== trimmed) {
+          next = updateNode(next, curTyping.id, (n) => reviseMindMapText(n, trimmed));
+        }
+      }
+      const curRelation = relationRef.current;
+      const rawCaption = captionDraft.current;
+      if (curRelation?.point && rawCaption !== null) {
+        const label = rawCaption.trim().slice(0, 60);
+        if (curRelation.kind === "frame") {
+          const frame = next.frames.find((f) => f.id === curRelation.id);
+          if (frame && frame.name !== label) {
+            next = {
+              ...next,
+              frames: next.frames.map((f) => (f === frame ? { ...f, name: label } : f)),
+            };
+          }
+        } else if (curRelation.kind === "link") {
+          const link = next.links.find((l) => l.id === curRelation.id);
+          if (link && (link.label ?? "") !== label) {
+            next = {
+              ...next,
+              links: next.links.map((l) => (l === link ? { ...l, label: label || undefined } : l)),
+            };
+          }
+        } else if ((next.nodes[curRelation.id]?.branchLabel ?? "") !== label) {
+          next = updateNode(next, curRelation.id, (n) => ({ ...n, branchLabel: label || undefined }));
+        }
+      }
+      return next;
+    },
+    [updateNode]
+  );
+
+  const hasPendingInlineDraft = useCallback((): boolean => {
+    const base = liveDoc.current;
+    return applyPendingInlineDrafts(base) !== base;
+  }, [applyPendingInlineDrafts]);
+
+  const commitPendingInlineDrafts = useCallback((): boolean => {
+    const baseDoc = liveDoc.current;
+    const merged = applyPendingInlineDrafts(baseDoc);
+    const hadTyping = Boolean(typingRef.current);
+    const hadCaption = Boolean(relationRef.current?.point);
+    if (hadTyping) {
+      typingRef.current = null;
+      setTyping(null);
+    }
+    if (hadCaption) {
+      captionDraft.current = null;
+      relationRef.current = relationRef.current ? { ...relationRef.current, point: null } : null;
+      setRelation((current) => (current ? { ...current, point: null } : current));
+    }
+    if (merged !== baseDoc) {
+      commitDoc(merged);
+      return true;
+    }
+    return false;
+  }, [applyPendingInlineDrafts, commitDoc]);
+
   const persistLiveDoc = useCallback(async () => {
+    if (explicitConfirmRef.current) {
+      commitPendingInlineDrafts();
+    }
     const snapshot = liveDoc.current;
     const serialized = JSON.stringify(snapshot, null, 2);
     if (serialized === disk.current) {
+      dirtyRef.current = false;
       setDirty(false);
       return;
     }
@@ -201,12 +286,15 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     disk.current = serialized;
     recovery.forget(serialized);
     if (liveDoc.current === snapshot) {
+      dirtyRef.current = false;
       setDirty(false);
     }
-  }, [onSave, recovery.forget]);
+  }, [commitPendingInlineDrafts, onSave, recovery.forget]);
 
   const { saving, flushNow } = useDebouncedAutoSave({
     dirty,
+    isDirty: () => dirtyRef.current || (explicitConfirmRef.current && hasPendingInlineDraft()),
+    getChangeKey: () => docVersionRef.current,
     enabled: !recoveryPending,
     changeKey: doc,
     delayMs: 550,
@@ -380,15 +468,15 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   );
 
   const saveNow = useCallback(async () => {
-    // Explicit save confirms an inline draft before the registry checks its dirty flag.
-    if (typing || relation?.point) {
-      flushSync(() => {
-        finishTyping();
-        finishCaption(false);
-      });
+    // Explicit save confirms any active inline typing/caption draft before flushing.
+    explicitConfirmRef.current = true;
+    try {
+      commitPendingInlineDrafts();
+      return await flushNow();
+    } finally {
+      explicitConfirmRef.current = false;
     }
-    return flushNow();
-  }, [typing, relation, finishTyping, finishCaption, flushNow]);
+  }, [commitPendingInlineDrafts, flushNow]);
 
   const removeActiveRelation = useCallback(() => {
     if (!relation || relation.kind === "branch") return;

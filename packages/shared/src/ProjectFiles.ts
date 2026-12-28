@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   type Stats,
+  closeSync,
   constants,
   copyFileSync,
   cpSync,
+  fsyncSync,
   linkSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   rmSync,
   rmdirSync,
@@ -16,6 +19,7 @@ import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { parseMindMapJson } from "./Mindmap.js";
+import { moveToSystemTrash } from "./SafeTrash.js";
 import {
   isDirectCanonicalMatchAsync,
   pathsEqual,
@@ -333,7 +337,14 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
         return;
       }
       if (code === "EXDEV") {
-        cpSync(source, destination, { recursive: true, errorOnExist: true, force: false });
+        try {
+          cpSync(source, destination, { recursive: true, errorOnExist: true, force: false });
+        } catch (cpErr) {
+          if (lstatSync(destination, { throwIfNoEntry: false })) {
+            void moveToSystemTrash(destination).catch(() => {});
+          }
+          throw cpErr;
+        }
         rmSync(source, { recursive: true, force: true }); // iron-rule-3-allow: hardlink-move
         return;
       }
@@ -350,6 +361,36 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
       }
       if (code === "EXDEV") {
         copyFileSync(source, destination, constants.COPYFILE_EXCL);
+        let fd: number | null = null;
+        try {
+          try {
+            fd = openSync(destination, "r+");
+          } catch (openErr) {
+            const openCode = (openErr as NodeJS.ErrnoException)?.code ?? "";
+            if (openCode === "EACCES" || openCode === "EPERM") {
+              fd = openSync(destination, "r");
+            } else {
+              throw openErr;
+            }
+          }
+          try {
+            fsyncSync(fd);
+          } catch (fsyncErr) {
+            const fsyncCode = (fsyncErr as NodeJS.ErrnoException)?.code ?? "";
+            if (fsyncCode !== "EINVAL" && fsyncCode !== "EBADF" && fsyncCode !== "EPERM") {
+              throw fsyncErr;
+            }
+          }
+        } catch (syncErr) {
+          try {
+            unlinkSync(destination); // iron-rule-3-allow: hardlink-move
+          } catch {
+            // ignore rollback error
+          }
+          throw syncErr;
+        } finally {
+          if (fd !== null) closeSync(fd);
+        }
         try {
           unlinkSync(source); // iron-rule-3-allow: hardlink-move
         } catch (unlinkErr) {

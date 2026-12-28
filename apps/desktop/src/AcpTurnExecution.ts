@@ -31,6 +31,7 @@ import {
 } from "./MainTurnHelpers.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { executeNative } from "./SharedTurn.js";
+import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
 
 export interface RunAcpTurnBranchParams {
   rt: MainRuntime;
@@ -56,6 +57,8 @@ export interface RunAcpTurnBranchParams {
     strict?: boolean
   ) => Promise<PromptAttachment[]>;
   turnStartedAt: number;
+  turnId?: string;
+  anchorMessageId?: string | null;
   onUserMessageSaved: (id: string) => void;
   saveAssistant: (assistant: MessageInput, stopReason: string, acpSessionId?: string) => MessageRecord;
   markSavedUserTurnFailed: (errorMessage: string) => void;
@@ -87,6 +90,8 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     imageAccess,
     resolveMentions,
     turnStartedAt,
+    turnId,
+    anchorMessageId,
     onUserMessageSaved,
     saveAssistant,
     markSavedUserTurnFailed,
@@ -114,6 +119,19 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     rt.sessionRecovery?.checkpointTurn(sessionId, { phase: "acp" });
     const sessionRefCtx = buildSessionReferenceContext(rt, sessionId, trimmed);
     const concurrentPrompts = createConcurrentPromptTracker();
+    entry.activeCheckpointRecorder =
+      !sessionId.startsWith("loomi:") &&
+      !sessionId.startsWith("loomi-scope:") &&
+      rt.dataDir &&
+      typeof rt.db?.getRawDatabase === "function"
+        ? createTurnCheckpointRecorder({
+            db: rt.db.getRawDatabase(),
+            dataDir: rt.dataDir,
+            sessionId,
+            turnId: turnId ?? `acp-${turnStartedAt}`,
+            anchorMessageId: anchorMessageId ?? null,
+          })
+        : undefined;
     entry.activeSteerHandler = createAcpActiveSteerHandler({
       rt,
       sessionId,
@@ -271,6 +289,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
   } finally {
     if (entry) {
       entry.activeSteerHandler = undefined;
+      entry.activeCheckpointRecorder = undefined;
     }
   }
 }

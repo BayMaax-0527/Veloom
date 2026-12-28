@@ -205,7 +205,7 @@ export function PdfSignaturePanel({
                   </button>
                   <button
                     type="button"
-                    className="icon-btn-sm"
+                    className={`icon-btn-sm ${extras.sigSlotDeleteBtn}`}
                     aria-label={t("sf.pdf.deleteAnnotBtn")}
                     onClick={() => setSavedSigs(removeSavedPdfSignature(idx))}
                   >

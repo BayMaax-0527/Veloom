@@ -8,6 +8,7 @@ import {
   isPrivateOrReservedIp,
   pinPublicWebRoute,
   pinnedWebSocketOptions,
+  publicWebHostname,
   type PublicWebRoute,
 } from "./PublicWebDns.js";
 export { isPrivateOrReservedIp };
@@ -402,23 +403,24 @@ export async function resolveSafePublicHttpTarget(
     throw new Error("拒绝包含内嵌凭据的 URL");
   }
   const host = parsed.hostname.trim().toLowerCase().replace(/\.$/, "");
-  if (
-    !host ||
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host === "metadata.google.internal"
-  ) {
-    throw new Error(`出于安全限制，拒绝访问本地或内网地址：${host || rawUrl}`);
-  }
-
   const strippedHost = host.replace(/^\[|\]$/g, "");
+  if (!strippedHost) {
+    throw new Error(`出于安全限制，拒绝访问本地或内网地址：${rawUrl}`);
+  }
   if (isIP(strippedHost) !== 0) {
     if (isPrivateOrReservedIp(strippedHost)) {
       throw new Error(`出于安全限制，拒绝访问内网/保留 IP 地址：${strippedHost}`);
     }
     return { url: parsed, pinnedAddress: strippedHost };
+  }
+  const isMockLookup = lookupImpl !== defaultLookup;
+  const isMockTestDomain =
+    isMockLookup &&
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.(?:example|test|invalid)$/i.test(
+      strippedHost
+    );
+  if (!publicWebHostname(strippedHost) && !isMockTestDomain) {
+    throw new Error(`出于安全限制，拒绝访问本地或内网地址：${strippedHost}`);
   }
 
   let resolved: Array<{ address: string }>;

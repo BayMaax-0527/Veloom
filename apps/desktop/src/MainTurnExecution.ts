@@ -1,18 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { DirectUsageCounter, TurnTelemetryTracker } from "./DirectUsageCounter.js";
-import { prepareTurnEgressContext } from "./EgressLedgerService.js";
-import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
-import {
-  briefForcedSearchError,
-  isLikelyNativeSlashCommand,
-  markUserTurnMessageFailed,
-  maybeScheduleFirstReplyAutoTitle,
-  recordDirectTurnUsage,
-  saveCancelledAssistant,
-  saveTurnAssistant,
-  shouldAutoCompactDirectTurn,
-} from "./ChatTurnPersistence.js";
+import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
 import {
   extractApiProfileId,
   isApiProviderId,
@@ -31,22 +19,29 @@ import {
   sanitizeBlocksForPersistence,
 } from "../../../packages/shared/src/Timeline.js";
 import type { MessageRecord, PromptAttachment, StreamEvent } from "../../../packages/shared/src/Types.js";
+import { runAcpTurnBranch } from "./AcpTurnExecution.js";
+import { prepareHandoff } from "./ChatHandoff.js";
 import { bindDocumentScopes, buildApiChatHistory, restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { bindMatterDestination, type MatterDestination, prepareChatMatters } from "./ChatMatterReferences.js";
 import { createChatMentionResolver } from "./ChatMentionReferences.js";
 import { captureApiRecipient } from "./ChatRecipient.js";
-import { prepareHandoff } from "./ChatHandoff.js";
+import {
+  briefForcedSearchError,
+  isLikelyNativeSlashCommand,
+  markUserTurnMessageFailed,
+  maybeScheduleFirstReplyAutoTitle,
+  recordDirectTurnUsage,
+  saveCancelledAssistant,
+  saveTurnAssistant,
+  shouldAutoCompactDirectTurn,
+} from "./ChatTurnPersistence.js";
 import type { MessageInput } from "./Database.js";
 import { buildUserSteerMarkerBlocks, createDirectSteerHandlers } from "./DirectTurnSteer.js";
-import { runAcpTurnBranch } from "./AcpTurnExecution.js";
+import { DirectUsageCounter, TurnTelemetryTracker } from "./DirectUsageCounter.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
-import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
-import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
-import { apiPrompt, executeDirect, openDirectWorkspace } from "./SharedTurn.js";
-
-import { notifyCompletedReply } from "./LoomNotification.js";
-
+import { prepareTurnEgressContext } from "./EgressLedgerService.js";
 import { scopedTools } from "./LiteTools.js";
+import { notifyCompletedReply } from "./LoomNotification.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import {
   assertInsideProject,
@@ -75,13 +70,18 @@ import {
   trackActiveTurn,
   validateDirectProfileForTurn,
 } from "./MainTurnHelpers.js";
+import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
+import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
+import { apiPrompt, executeDirect, openDirectWorkspace } from "./SharedTurn.js";
+
 export { drainAllActiveTurns, waitForActiveTurn } from "./MainTurnHelpers.js";
+
+import type { WebSearchTurnRequest } from "@veloom/shared/WebSearchTypes.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { apiTurnEvents } from "./TurnEvents.js";
 import { hasLocalOnlyTurnMaterial, prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 import type { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
-import type { WebSearchTurnRequest } from "@veloom/shared/WebSearchTypes.js";
 
 export interface RetryTurn {
   messages: MessageRecord[];
@@ -94,6 +94,7 @@ export interface RetryTurn {
     modeId?: string | null;
   };
   onBackupSessionCreated?: (backup: import("@veloom/shared/Types.js").SessionRecord) => void;
+  beforeTurnExecution?: () => Promise<void>;
   onTurnStarted?: () => void;
 }
 
@@ -225,6 +226,7 @@ export async function executeChatTurn(
     try {
       try {
         clearTurnPermissions(rt, sessionId);
+        rt.turnInboxes?.get(sessionId)?.drainWhere?.((item) => item.source === "todo-reminder");
         rt.sessionRecovery?.clearTurnRunning(sessionId);
         if (!succeeded || forceCloseLiveSession || (turnOutcome === "cancelled" && !isSteerInterrupt))
           await closeLiveSession(rt, sessionId);
@@ -532,6 +534,8 @@ async function executeReservedChatTurn(
     sendEvent(rt, { type: "turn_error", sessionId, error: profileErr });
     return { ok: false, error: profileErr, outcome: "error" };
   }
+  await retry?.beforeTurnExecution?.();
+  signal.throwIfAborted();
 
   if (profile) {
     let disposeToolset: (() => Promise<void>) | null = null;
@@ -570,6 +574,7 @@ async function executeReservedChatTurn(
       const turnWrittenFiles: string[] = [];
       let toolset: Awaited<ReturnType<typeof buildApiWorkspaceToolset>> | undefined;
       let markExternalTainted: ((source: string) => void) | undefined;
+      let checkpointRecorder: { setAnchorMessageId?: (id: string | null) => void } | null = null;
       const systemParts: string[] = [];
       const guardedFetch = matters
         ? matters.guard(electronFetch)
@@ -622,6 +627,7 @@ async function executeReservedChatTurn(
         });
         toolset = workspace.toolset;
         markExternalTainted = workspace.markExternalTainted;
+        checkpointRecorder = workspace.checkpointRecorder;
         disposeToolset = toolset.dispose;
 
         if (toolset.mcpWarnings.length > 0) {
@@ -716,6 +722,7 @@ async function executeReservedChatTurn(
         imageAccess,
         resolveMentions,
         sessionAuthorizedPaths,
+        checkpointRecorder,
         onUserMessageSaved: (id) => {
           savedUserMessageId = id;
         },
@@ -926,6 +933,8 @@ async function executeReservedChatTurn(
     imageAccess,
     resolveMentions,
     turnStartedAt,
+    turnId,
+    anchorMessageId: savedUserMessageId ?? retry?.messages[retry.fromIndex]?.id ?? null,
     onUserMessageSaved: (id) => {
       savedUserMessageId = id;
     },

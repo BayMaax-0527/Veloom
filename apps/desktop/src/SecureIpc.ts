@@ -1,13 +1,14 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import * as electron from "electron";
+import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import type { z } from "zod";
 import type {
   IpcInvokeArgs,
   IpcInvokeResult,
   VeloomTypedInvokeChannel,
 } from "../../../packages/shared/src/IpcContract.js";
-import { isAllowedIpcSenderUrl } from "./CrashGuardPolicy.js";
+import { isAllowedIpcSenderUrl, resolveTrustedDevUrl } from "./CrashGuardPolicy.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "./IpcSchemas.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import {
@@ -41,15 +42,18 @@ function isWindowMainFrame(
 ): boolean {
   if (!win || win.isDestroyed()) return false;
   const wc = win.webContents;
-  if (!wc) return false;
+  if (!wc || wc.isDestroyed?.() || !event.senderFrame) return false;
   if (!(event.sender === wc && event.senderFrame === wc.mainFrame)) return false;
-  const rawFrameUrl = event.senderFrame?.url;
-  if (typeof rawFrameUrl === "string") {
-    const allowedEntryFileUrl = rt.appRoot
-      ? pathToFileURL(join(rt.appRoot, "dist", "ui", "index.html")).href
-      : null;
-    if (!isAllowedIpcSenderUrl(rawFrameUrl, process.env.VELOOM_DEV_URL, allowedEntryFileUrl)) return false;
+  const rawFrameUrl = event.senderFrame.url;
+  if (typeof rawFrameUrl !== "string") {
+    return !process.versions.electron;
   }
+  const allowedEntryFileUrl = rt.appRoot
+    ? pathToFileURL(join(rt.appRoot, "dist", "ui", "index.html")).href
+    : null;
+  const isPackaged = Boolean((electron as { app?: { isPackaged?: boolean } }).app?.isPackaged);
+  const devUrl = resolveTrustedDevUrl(isPackaged);
+  if (!isAllowedIpcSenderUrl(rawFrameUrl, devUrl, allowedEntryFileUrl)) return false;
   return true;
 }
 
@@ -108,7 +112,7 @@ export function registerSecureIpc<TArgs extends unknown[], TResult>(
   const scope = options.scope ?? "main-only";
   const denyMessage = options.denyMessage ?? `未授权窗口禁止调用通道 ${channel}`;
 
-  ipcMain.handle(channel, async (event, ...rawArgs: unknown[]) => {
+  electron.ipcMain.handle(channel, async (event, ...rawArgs: unknown[]) => {
     const traceId = createTraceId();
     if (!isTrustedIpcEvent(rt, event, scope)) {
       veloomLogger.warn("ipc-security", "拒绝未授权窗口的 IPC 调用", { channel, scope }, traceId);

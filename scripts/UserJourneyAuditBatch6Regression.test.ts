@@ -62,11 +62,36 @@ test("P0-10 & P2-10: Backup restore preserves locally paused scheduled tasks, ad
       .run();
     srcDb.close();
 
-    const { buffer } = await exportSanitizedBackupBuffer({ dataDir: srcDir });
+    const passphrase = "veloom-batch6-backup-passphrase";
+    const { buffer: unsignedBuffer } = await exportSanitizedBackupBuffer({ dataDir: srcDir });
+    const { buffer } = await exportSanitizedBackupBuffer({
+      dataDir: srcDir,
+      encrypted: true,
+      passphrase,
+    });
 
-    // 2. Restore into a brand-new machine (freshDir): enabled tasks advance schedule_since >= beforeFreshIso (zero burst)
+    // 1b. Unsigned ZIP restore must quarantine newly imported scheduled tasks (enabled=false) to prevent unattended RCE
+    const unsignedDir = join(dir, "unsigned-fresh");
+    const restoredUnsigned = await restoreSanitizedBackupBuffer({
+      dataDir: unsignedDir,
+      zipBuffer: unsignedBuffer,
+    });
+    assert.equal(restoredUnsigned.ok, true, restoredUnsigned.error);
+    const checkUnsignedDb = new VeloomDatabase(join(unsignedDir, "veloom.sqlite"));
+    try {
+      assert.equal(checkUnsignedDb.getScheduledTask(t1.id)?.enabled, false);
+      assert.equal(checkUnsignedDb.getScheduledTask(t2.id)?.enabled, false);
+    } finally {
+      checkUnsignedDb.close();
+    }
+
+    // 2. Trusted encrypted restore into a brand-new machine (freshDir): enabled tasks stay enabled & advance schedule_since >= beforeFreshIso (zero burst)
     const beforeFreshIso = new Date().toISOString();
-    const restoredFresh = await restoreSanitizedBackupBuffer({ dataDir: freshDir, zipBuffer: buffer });
+    const restoredFresh = await restoreSanitizedBackupBuffer({
+      dataDir: freshDir,
+      zipBuffer: buffer,
+      passphrase,
+    });
     assert.equal(restoredFresh.ok, true, restoredFresh.error);
     const checkFreshDb = new VeloomDatabase(join(freshDir, "veloom.sqlite"));
     try {
@@ -92,8 +117,12 @@ test("P0-10 & P2-10: Backup restore preserves locally paused scheduled tasks, ad
       checkFreshDb.close();
     }
 
-    // 3. Same-machine re-restore: seed dstDir from backup, locally pause t1 & run t2, then restore the older backup again
-    const initialSeed = await restoreSanitizedBackupBuffer({ dataDir: dstDir, zipBuffer: buffer });
+    // 3. Same-machine re-restore: seed dstDir from trusted encrypted backup, locally pause t1 & run t2, then restore the older backup again
+    const initialSeed = await restoreSanitizedBackupBuffer({
+      dataDir: dstDir,
+      zipBuffer: buffer,
+      passphrase,
+    });
     assert.equal(initialSeed.ok, true, initialSeed.error);
     const dstDb = new VeloomDatabase(join(dstDir, "veloom.sqlite"));
     dstDb.toggleScheduledTask(t1.id, false);
@@ -108,7 +137,11 @@ test("P0-10 & P2-10: Backup restore preserves locally paused scheduled tasks, ad
     dstDb.close();
 
     const beforeReRestoreIso = new Date().toISOString();
-    const restoredSameMachine = await restoreSanitizedBackupBuffer({ dataDir: dstDir, zipBuffer: buffer });
+    const restoredSameMachine = await restoreSanitizedBackupBuffer({
+      dataDir: dstDir,
+      zipBuffer: buffer,
+      passphrase,
+    });
     assert.equal(restoredSameMachine.ok, true, restoredSameMachine.error);
 
     const checkDstDb = new VeloomDatabase(join(dstDir, "veloom.sqlite"));

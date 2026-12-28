@@ -1,15 +1,19 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AcpGatewaySession } from "../../../packages/acp-gateway/src/Index.js";
-import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
+import {
+  assertAllowedCliProvider,
+  BLOCKED_CLAUDE_POLICY_REASON,
+  findBlockedConfigModel,
+} from "@veloom/shared/BlockedProviders.js";
 import { extractStructuredJson, isContextOverflowError } from "@veloom/shared/LlmResilience.js";
-import type { ProviderConfigState, ProviderInfo, UsageInfo } from "../../../packages/shared/src/Types.js";
+import { AcpGatewaySession } from "../../../packages/acp-gateway/src/Index.js";
 import {
   check,
-  matchesReportedModel,
   type ModelResponse,
+  matchesReportedModel,
   type Request,
 } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { ProviderConfigState, ProviderInfo, UsageInfo } from "../../../packages/shared/src/Types.js";
 import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 import type { CoreRoute } from "./CoreProvider.js";
 import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
@@ -60,6 +64,7 @@ interface PooledAcpClient {
   onTextDelta?: (chunk: string) => void;
   onToolAttempt?: () => void;
   onUsageUpdate?: (usage: UsageInfo) => void;
+  onBlockedModel?: (modelId: string) => void;
 }
 
 const runtimePools = new WeakMap<object, Map<string, PooledAcpClient>>();
@@ -158,6 +163,19 @@ async function acquirePooledClient(
     },
     onEvent: (event) => {
       entry.onActivity?.();
+      if (event.type === "config_option_update") {
+        const blocked = findBlockedConfigModel(event.configOptions);
+        if (blocked) {
+          if (entry.onBlockedModel) {
+            entry.onBlockedModel(blocked);
+          } else {
+            const activePool = runtimePools.get(rt);
+            if (activePool?.get(entry.key) === entry) activePool.delete(entry.key);
+            void client.close().catch(() => {});
+          }
+        }
+        return;
+      }
       if (event.type === "text_delta") {
         entry.onTextDelta?.(event.text);
       } else if (event.type === "tool_call") {
@@ -226,6 +244,7 @@ export async function runCoreAcpCompletion(
   let lastUsage: UsageInfo | null = null;
   let overflowed = false;
   let destroyClient = false;
+  let blockedModelError: Error | null = null;
 
   let entry: PooledAcpClient;
   let pooled: boolean;
@@ -256,6 +275,11 @@ export async function runCoreAcpCompletion(
   entry.onUsageUpdate = (u) => {
     lastUsage = u;
   };
+  entry.onBlockedModel = () => {
+    if (!blockedModelError) blockedModelError = new Error(BLOCKED_CLAUDE_POLICY_REASON);
+    destroyClient = true;
+    void client.close().catch(() => {});
+  };
 
   const onAbort = () => {
     destroyClient = true;
@@ -279,6 +303,7 @@ export async function runCoreAcpCompletion(
       },
       created.configOptions
     );
+    if (blockedModelError) throw blockedModelError;
     combined.throwIfAborted();
 
     if (
@@ -287,6 +312,7 @@ export async function runCoreAcpCompletion(
     )
       throw new Error("摘要目标已变更或引擎未确认所选模型。");
     const promptResult = await client.prompt(buildPureInferencePrompt(request));
+    if (blockedModelError) throw blockedModelError;
     combined.throwIfAborted();
 
     const extracted = extractAcpPromptUsage(promptResult, lastUsage);
@@ -356,6 +382,7 @@ export async function runCoreAcpCompletion(
     return result;
   } catch (error) {
     destroyClient = true;
+    if (blockedModelError) throw blockedModelError;
     if (signal.aborted) signal.throwIfAborted();
     if (timeoutSignal.aborted) {
       throw new Error(`CLI 引擎「${provider.label}」响应超时，已保留断点`);
@@ -371,6 +398,7 @@ export async function runCoreAcpCompletion(
     entry.onTextDelta = undefined;
     entry.onToolAttempt = undefined;
     entry.onUsageUpdate = undefined;
+    entry.onBlockedModel = undefined;
     entry.busy = false;
     const pool = runtimePools.get(rt);
     if (destroyClient || !pooled || !client.isConnected || !pool) {

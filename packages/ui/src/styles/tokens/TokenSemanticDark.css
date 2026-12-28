@@ -242,6 +242,15 @@
   --vl-doc-stage-bg: var(--vl-bg);
   --vl-doc-paper-bg: var(--vl-layer-1);
   --vl-pdf-paper-ink: var(--vl-palette-gray-700);
+  --vl-paper-canvas-bg: var(--vl-palette-white);
+  --vl-paper-selection-stroke: var(--vl-palette-gray-950);
+  --vl-paper-ink: var(--vl-palette-gray-950);
+  --vl-paper-ink-muted: var(--vl-palette-gray-600);
+  --vl-paper-border: color-mix(in srgb, var(--vl-palette-gray-950) 14%, transparent);
+  --vl-paper-hover: color-mix(in srgb, var(--vl-palette-gray-950) 8%, transparent);
+  --vl-paper-yellow-swatch: var(--vl-palette-amber-500);
+  --vl-paper-yellow-ink: var(--vl-palette-amber-800);
+  --vl-paper-yellow-highlight: color-mix(in srgb, var(--vl-palette-amber-400) 42%, transparent);
   --vl-doc-paper-border: rgba(255, 255, 255, 0.085);
   --vl-doc-paper-shadow: 0 2px 12px rgba(0, 0, 0, 0.36);
   --vl-canvas-stage-bg: var(--vl-bg);

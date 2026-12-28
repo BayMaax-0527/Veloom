@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { LiteDomain, LiteTableView } from "@veloom/shared/LoomLite.js";
-import type { LiteHit } from "./LoomSearch.js";
 import { isPreferenceStopped, parsePreferenceMeta, preferenceEvidenceCount } from "./LoomPreference.js";
+import type { LiteHit } from "./LoomSearch.js";
 import type { Fact, Work } from "./LoomWork.js";
 
 export interface SelectedFactsResult {
@@ -77,6 +77,28 @@ function classifyRuleTier(fact: Fact, targetSet: Set<string>): number | null {
   return null;
 }
 
+function isPreferenceEligibleForContext(fact: Fact, targetSet: Set<string>): boolean {
+  if (fact.fact_kind !== "preference") return true;
+  if (isPreferenceStopped(fact)) return false;
+  const meta = parsePreferenceMeta(fact.preference_json);
+  const specific = fact.scope_target !== "*";
+  const targetHit = matchesTarget(fact.scope_target, targetSet);
+
+  if (fact.basis_kind === "owner") {
+    if (specific && targetSet.size > 0 && !targetHit) return false;
+    return true;
+  }
+
+  if (fact.basis_kind === "inferred") {
+    if (Number(fact.confidence ?? 0) < 0.55) return false;
+    if (meta?.counterexampleKeys?.length) return false;
+    if (specific) return targetHit;
+    return meta?.applicability === "global";
+  }
+
+  return false;
+}
+
 /**
  * Select applicable owner rules & confirmed preferences BEFORE general candidate LIMIT truncation,
  * then fill remaining context with search hits (in ranked order) and recent facts.
@@ -143,6 +165,7 @@ export function selectApplicableFacts(db: DatabaseSync, opts: SelectFactsOptions
     if (hit.kind !== "fact" || seen.has(hit.id)) continue;
     const row = byId.get(hit.id) as unknown as Fact | undefined;
     if (!row || !visible(row) || isPreferenceStopped(row)) continue;
+    if (!isPreferenceEligibleForContext(row, targetSet)) continue;
     selected.push(row);
     seen.add(row.fact_id);
     if (++generalAdded >= maxGeneralFacts) break;
@@ -164,12 +187,7 @@ export function selectApplicableFacts(db: DatabaseSync, opts: SelectFactsOptions
     for (const row of recent) {
       if (seen.has(row.fact_id)) continue;
       // Never leak another counterparty's scoped preference or an unconfirmed inferred preference via recency fallback
-      if (row.fact_kind === "preference") {
-        if (row.basis_kind === "inferred" && Number(row.confidence ?? 0) < 0.55) continue;
-        if (row.scope_target !== "*" && targetSet.size > 0 && !matchesTarget(row.scope_target, targetSet)) {
-          continue;
-        }
-      }
+      if (!isPreferenceEligibleForContext(row, targetSet)) continue;
       selected.push(row);
       seen.add(row.fact_id);
       if (++generalAdded >= maxGeneralFacts) break;

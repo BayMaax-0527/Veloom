@@ -264,7 +264,7 @@ npm run typecheck          # 全量及多环境隔离 tsconfig 类型检查
 npm run test:ui            # 前端组件 Vitest + Testing Library 测试
 npm run test:surface       # 真实 Electron 桌面端交互面板、离线沙箱与 Loomi 检索端到端验收
 npm run test:e2e           # 真实构建产物无头 Electron E2E（IPC / SQLite / 沙箱 / 0 CSP 违规）
-npm run visual:baseline    # 亮/暗双主题 20 场景真实组件溢出与 BoundingBox 几何基线校验
+npm run visual:baseline    # 22 场景 × 亮/暗双主题 = 44 张截图真实组件溢出与 BoundingBox 几何基线校验
 npm run test:loom-eval     # 脉络离线录制与历史回放评测
 npm run test:audit         # 全量自动化回归测试套件
 npm run bench:scale        # 万级消息与脉络记录 SQLite P95 延迟与内存基准压测

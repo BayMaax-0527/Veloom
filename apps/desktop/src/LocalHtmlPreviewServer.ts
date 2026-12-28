@@ -45,9 +45,24 @@ export const LOCAL_HTML_PREVIEW_CSP =
 
 const LOCAL_HTML_PREVIEW_URL_RE = /^http:\/\/127\.0\.0\.1:(\d+)\/([a-f0-9]{32})(?:\/|$)/i;
 
-export function extractLocalHtmlPreviewToken(rawUrl: string): string | null {
+export function getActiveLocalHtmlPreviewPort(): number {
+  return boundPort;
+}
+
+export function extractLocalHtmlPreviewToken(rawUrl: string, expectedPort?: number): string | null {
   const m = LOCAL_HTML_PREVIEW_URL_RE.exec(rawUrl.trim());
-  return m?.[2] ? m[2].toLowerCase() : null;
+  if (!m?.[1] || !m?.[2]) return null;
+  const port = Number(m[1]);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  if (expectedPort !== undefined && (expectedPort <= 0 || port !== expectedPort)) {
+    return null;
+  }
+  return m[2].toLowerCase();
+}
+
+export function extractActiveLocalHtmlPreviewToken(rawUrl: string): string | null {
+  if (boundPort <= 0) return null;
+  return extractLocalHtmlPreviewToken(rawUrl, boundPort);
 }
 
 export function buildLocalHtmlPreviewPartition(token: string): string {

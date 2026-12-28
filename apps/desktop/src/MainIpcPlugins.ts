@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { toUnpackedAsarPath } from "@veloom/shared/AsarPath.js";
 import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import type {
   CliPluginCreateInput,
@@ -231,7 +232,8 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   handle(
     "veloom:ext:revealExtensionPath",
     async (_e, targetPath: string) => {
-      const resolved = await realpath(resolve(targetPath)).catch(() => resolve(targetPath));
+      const candidatePath = toUnpackedAsarPath(resolve(targetPath));
+      const resolved = await realpath(candidatePath).catch(() => candidatePath);
       const home = homedir();
       const allowedRoots = await Promise.all(
         [
@@ -253,7 +255,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       });
       if (!allowed && !(await isDiscoveredHostSkillPath(resolved)))
         throw new Error("目标路径不在已授权插件或项目目录范围内");
-      shell.showItemInFolder(resolved);
+      shell.showItemInFolder(toUnpackedAsarPath(resolved));
       return { ok: true };
     },
     { argsSchema: idArg }

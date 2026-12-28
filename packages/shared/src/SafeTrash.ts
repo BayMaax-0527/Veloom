@@ -178,6 +178,7 @@ export async function moveToSystemTrash(targetPath: string, trashFn?: TrashPathF
       await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
         timeout: 15_000,
         env: { ...process.env, VELOOM_TRASH_TARGET: absTarget },
+        windowsHide: true,
       });
       return true;
     }

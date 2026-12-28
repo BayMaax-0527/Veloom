@@ -15,6 +15,7 @@ import {
   saveEditableText,
 } from "../../../packages/shared/src/ProjectFiles.js";
 import { writeStateJson } from "../../../packages/shared/src/StateFiles.js";
+import { canonicalPathsEqualSync } from "../../../packages/shared/src/WinFsHelpers.js";
 import type {
   ActiveCanvasState,
   DraftResolutionInput,
@@ -170,12 +171,11 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handle(
     "veloom:files:fetchRemoteImageDataUrl",
     async (_e, rawUrl: string) => {
-      const proxyActive = await resolveSystemProxyActive(rawUrl);
       return fetchPublicImageDataUrl({
         url: rawUrl,
         fetchImpl: electronFetch,
-        pinResolvedIp: !proxyActive,
-        allowProxyDnsFallback: proxyActive,
+        pinResolvedIp: true,
+        resolveProxyActive: resolveSystemProxyActive,
       });
     },
     { argsSchema: pathArg }
@@ -285,7 +285,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     async (_e, sourcePath: string, projectRoot: string) => {
       const root = registeredRoot(rt, projectRoot);
       const safeSource = await assertInside(sourcePath, root, false);
-      if (resolve(safeSource) === resolve(root)) {
+      if (canonicalPathsEqualSync(safeSource, root)) {
         throw new Error("不能复制项目根目录");
       }
       const info = await stat(safeSource);
@@ -317,8 +317,9 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handle(
     "veloom:files:deleteItem",
     async (_e, targetPath: string, projectRoot: string) => {
-      const safeTarget = await assertInside(targetPath, projectRoot);
-      if (resolve(safeTarget) === resolve(projectRoot)) {
+      const root = registeredRoot(rt, projectRoot);
+      const safeTarget = await assertInside(targetPath, root);
+      if (canonicalPathsEqualSync(safeTarget, root)) {
         throw new Error("不能删除项目根目录");
       }
       await shell.trashItem(safeTarget);

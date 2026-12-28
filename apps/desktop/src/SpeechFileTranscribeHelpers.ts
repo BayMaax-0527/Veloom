@@ -2,8 +2,9 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { resolveMacPluginHelperExecutable } from "@veloom/shared/AsarPath.js";
 import type {
   ApiProviderProfile,
   SpeechLanguage,
@@ -12,6 +13,12 @@ import type {
   SpeechTranscribeFileResult,
   SpeechTranscriptSegment,
 } from "@veloom/shared/Types.js";
+import {
+  joinUniquePathDirs,
+  mergeProcessEnv,
+  readEnvPath,
+  setSingleEnvPath,
+} from "@veloom/shared/WinFsHelpers.js";
 import {
   joinTranscriptParts,
   loadAudioFileAsPcm16Mono16k,
@@ -24,17 +31,19 @@ import { applyGlossaryCorrections, cleanAsrTranscript } from "./SpeechManifest.j
 const FILE_WORKER_IDLE_TIMEOUT_MS = 60_000;
 const DEFAULT_FORCE_KILL_MS = 1_500;
 
-export function buildSpeechWorkerEnv(nativePackageDir: string): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = {
-    ...process.env,
-    ELECTRON_RUN_AS_NODE: "1",
-  };
-  if (process.platform === "darwin") {
-    env.DYLD_LIBRARY_PATH = [nativePackageDir, process.env.DYLD_LIBRARY_PATH].filter(Boolean).join(":");
-  } else if (process.platform === "linux") {
-    env.LD_LIBRARY_PATH = [nativePackageDir, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":");
-  } else if (process.platform === "win32") {
-    env.PATH = [nativePackageDir, process.env.PATH].filter(Boolean).join(delimiter);
+export function buildSpeechWorkerEnv(
+  nativePackageDir: string,
+  baseEnv: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform
+): Record<string, string | undefined> {
+  const env = mergeProcessEnv(baseEnv, { ELECTRON_RUN_AS_NODE: "1" }, platform);
+  if (platform === "darwin") {
+    env.DYLD_LIBRARY_PATH = [nativePackageDir, env.DYLD_LIBRARY_PATH].filter(Boolean).join(":");
+  } else if (platform === "linux") {
+    env.LD_LIBRARY_PATH = [nativePackageDir, env.LD_LIBRARY_PATH].filter(Boolean).join(":");
+  } else if (platform === "win32") {
+    const currentPath = readEnvPath(env, platform);
+    setSingleEnvPath(env, joinUniquePathDirs([nativePackageDir, currentPath], platform), platform);
   }
   return env;
 }
@@ -230,9 +239,10 @@ export class SpeechFileWorkerClient {
     const modelPath = modelKind === "paraformer" ? paths.paraformerModelPath : paths.senseVoiceModelPath;
     const tokensPath = modelKind === "paraformer" ? paths.paraformerTokensPath : paths.senseVoiceTokensPath;
 
-    const child = spawn(process.execPath, [this.getWorkerScriptPath()], {
+    const child = spawn(resolveMacPluginHelperExecutable(process.execPath), [this.getWorkerScriptPath()], {
       stdio: ["pipe", "pipe", "pipe"],
       env: buildSpeechWorkerEnv(paths.nativePackageDir),
+      windowsHide: true,
     });
     this.worker = child;
 

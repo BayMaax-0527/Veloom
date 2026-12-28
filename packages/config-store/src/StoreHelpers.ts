@@ -10,11 +10,11 @@ import {
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
 import {
+  type BuiltInPromptTemplateId,
   cloneDefaultPromptTemplates,
   MAX_PROMPT_TEMPLATE_BODY_CHARS,
   MAX_PROMPT_TEMPLATES,
   normalizePromptTemplateTrigger,
-  type BuiltInPromptTemplateId,
   type PromptTemplateItem,
 } from "@veloom/shared/PromptTemplates.js";
 import { isMissingFile } from "../../shared/src/ProjectFiles.js";
@@ -754,8 +754,11 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         typeof raw?.speech?.cloudProfileId === "string" && raw.speech.cloudProfileId.trim()
           ? raw.speech.cloudProfileId.trim().slice(0, 120)
           : null,
-      cloudModel:
-        typeof raw?.speech?.cloudModel === "string" ? raw.speech.cloudModel.trim().slice(0, 120) : "",
+      cloudModel: (() => {
+        const cleaned =
+          typeof raw?.speech?.cloudModel === "string" ? raw.speech.cloudModel.trim().slice(0, 120) : "";
+        return cleaned && !isBlockedModelId(cleaned) ? cleaned : "";
+      })(),
       injectLoomGlossary: raw?.speech?.injectLoomGlossary !== false,
     },
     loomiAppearance: normalizeLoomiAppearance(
@@ -782,7 +785,9 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
             ...(typeof raw.modelRouting.lightProfileId === "string" && raw.modelRouting.lightProfileId.trim()
               ? { lightProfileId: raw.modelRouting.lightProfileId.trim().slice(0, 120) }
               : {}),
-            ...(typeof raw.modelRouting.lightModelId === "string" && raw.modelRouting.lightModelId.trim()
+            ...(typeof raw.modelRouting.lightModelId === "string" &&
+            raw.modelRouting.lightModelId.trim() &&
+            !isBlockedModelId(raw.modelRouting.lightModelId)
               ? { lightModelId: raw.modelRouting.lightModelId.trim().slice(0, 200) }
               : {}),
             ...(typeof raw.modelRouting.visionFallbackProfileId === "string" &&
@@ -790,7 +795,8 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
               ? { visionFallbackProfileId: raw.modelRouting.visionFallbackProfileId.trim().slice(0, 120) }
               : {}),
             ...(typeof raw.modelRouting.visionFallbackModelId === "string" &&
-            raw.modelRouting.visionFallbackModelId.trim()
+            raw.modelRouting.visionFallbackModelId.trim() &&
+            !isBlockedModelId(raw.modelRouting.visionFallbackModelId)
               ? { visionFallbackModelId: raw.modelRouting.visionFallbackModelId.trim().slice(0, 200) }
               : {}),
             ...(Array.isArray(raw.modelRouting.fallbackChain)
@@ -803,7 +809,8 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
                         typeof entry.profileId === "string" &&
                         entry.profileId.trim().length > 0 &&
                         typeof entry.modelId === "string" &&
-                        entry.modelId.trim().length > 0
+                        entry.modelId.trim().length > 0 &&
+                        !isBlockedModelId(entry.modelId)
                     )
                     .slice(0, 8)
                     .map((entry) => ({

@@ -134,7 +134,7 @@ export class CliAgentAuthManager {
       message: `正在连接 ${provider.label} ACP 授权通道…`,
     });
 
-    const cwd = this.rt.db?.listProjects?.()?.[0]?.path ?? this.rt.appRoot;
+    const cwd = this.rt.db?.listProjects?.()?.[0]?.path ?? this.rt.dataDir;
     const acpClient = new AcpGatewaySession({
       command: provider.launchCommand!,
       args: provider.launchArgs,

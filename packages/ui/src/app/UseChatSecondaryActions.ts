@@ -1,7 +1,5 @@
 import { formatSessionTitle, t } from "@veloom/shared/I18n.js";
 import { retryAccess } from "@veloom/shared/TaskAccess.js";
-import type React from "react";
-import { isImageMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   FileEntry,
   GlobalSearchItem,
@@ -12,6 +10,9 @@ import type {
   SearchLocation,
   SessionRecord,
 } from "@veloom/shared/Types.js";
+import { isPathWithinRoot } from "@veloom/shared/WorkspacePath.js";
+import type React from "react";
+import { isImageMediaExt } from "../../../shared/src/MediaPortals.js";
 import { confirmAction } from "../components/ConfirmDialog.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
@@ -247,11 +248,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       setErrorText(res.error || t("ah.chat.exportMdFailed"));
       return;
     }
-    if (
-      res.savedPath &&
-      activeProject &&
-      res.savedPath.startsWith(`${activeProject.path.replace(/\/$/, "")}/`)
-    ) {
+    if (res.savedPath && activeProject && isPathWithinRoot(res.savedPath, activeProject.path)) {
       if (await setNavTab("chat")) {
         if (setChatRightPaneOpen) setChatRightPaneOpen(true);
         else setShowRightPane(true);
@@ -275,11 +272,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       setErrorText(res.error || t("ah.chat.exportDocxFailed"));
       return;
     }
-    if (
-      res.savedPath &&
-      activeProject &&
-      res.savedPath.startsWith(`${activeProject.path.replace(/\/$/, "")}/`)
-    ) {
+    if (res.savedPath && activeProject && isPathWithinRoot(res.savedPath, activeProject.path)) {
       if (await setNavTab("chat")) {
         if (setChatRightPaneOpen) setChatRightPaneOpen(true);
         else setShowRightPane(true);
@@ -414,13 +407,17 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
             ) {
               switchedBranch = true;
               const forked = ev.session;
-              setSessions((prev) =>
-                prev.some((s) => s.id === forked.id)
-                  ? prev.map((s) => (s.id === forked.id ? forked : s))
-                  : [forked, ...prev]
-              );
-              activeSessionRef.current = forked.id;
-              setActiveSessionId(forked.id);
+              if (displayedProjectId.current === forked.projectId) {
+                setSessions((prev) =>
+                  prev.some((s) => s.id === forked.id)
+                    ? prev.map((s) => (s.id === forked.id ? forked : s))
+                    : [forked, ...prev]
+                );
+                if (activeSessionRef.current === req.sessionId) {
+                  activeSessionRef.current = forked.id;
+                  setActiveSessionId(forked.id);
+                }
+              }
             }
           })
         : null;
@@ -430,14 +427,16 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       if (res.deduplicated) return false;
       if (res.mode === "new_branch" && res.session) {
         const forked = res.session;
-        setSessions((prev) =>
-          prev.some((s) => s.id === forked.id)
-            ? prev.map((s) => (s.id === forked.id ? forked : s))
-            : [forked, ...prev]
-        );
-        if (!switchedBranch) {
-          activeSessionRef.current = forked.id;
-          setActiveSessionId(forked.id);
+        if (displayedProjectId.current === forked.projectId) {
+          setSessions((prev) =>
+            prev.some((s) => s.id === forked.id)
+              ? prev.map((s) => (s.id === forked.id ? forked : s))
+              : [forked, ...prev]
+          );
+          if (!switchedBranch && activeSessionRef.current === req.sessionId) {
+            activeSessionRef.current = forked.id;
+            setActiveSessionId(forked.id);
+          }
         }
       }
       if (!res.ok) {

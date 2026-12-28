@@ -1,17 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import type { McpServerConfig } from "@veloom/shared/Types.js";
+import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
+import { requestDirectPermission } from "./DirectPermission.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
-import { openDesktopMcp } from "./ScheduledMcp.js";
-import { requestDirectPermission } from "./DirectPermission.js";
 import {
   electronFetch,
+  type LiveSessionEntry,
+  type MainRuntime,
   markAppWritten,
   sendEvent,
-  type MainRuntime,
-  type LiveSessionEntry,
 } from "./MainRuntime.js";
+import { openDesktopMcp } from "./ScheduledMcp.js";
 
 /**
  * Resolves the active interactive turn and enforces Plan Mode + foreground/turn invariants
@@ -84,8 +85,8 @@ export async function attachInteractiveMcp(
       onWrite: (writtenPath) => {
         markAppWritten(rt, writtenPath);
         rt.loomCore?.workspaceSaved?.(writtenPath);
-        const rel = relative(entry.projectPath, writtenPath);
-        if (rel && !rel.startsWith("..")) entry.turnWrittenFiles.add(rel);
+        const rel = toProjectRelativePosixPath(entry.projectPath, writtenPath);
+        if (rel) entry.turnWrittenFiles.add(rel);
       },
     },
     {

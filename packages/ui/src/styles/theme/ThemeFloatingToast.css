@@ -1,4 +1,9 @@
 /* ── Global & Right-Pane Floating Auto-Dismiss Toast System ── */
+html[data-loomi-popup] {
+  --vl-sidebar-width: 0px;
+  --vl-right-width: 0px;
+}
+
 .vl-toast-viewport {
   display: flex;
   flex-direction: column;

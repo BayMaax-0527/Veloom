@@ -116,7 +116,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const targetProject =
         (sessionId && rt.db.getSession(sessionId)?.projectId) || projectId || rt.activeProjectId;
       const cwd =
-        (targetProject ? rt.db.getProject(targetProject)?.path : rt.db.listProjects()[0]?.path) ?? rt.appRoot;
+        (targetProject ? rt.db.getProject(targetProject)?.path : rt.db.listProjects()[0]?.path) ?? rt.dataDir;
       return probeProviderConfig(rt, providerId, cwd);
     }
   );

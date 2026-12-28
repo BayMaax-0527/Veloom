@@ -27,6 +27,37 @@ export function isBenignTransientError(error: unknown): boolean {
   return /\b(EPIPE|ECONNRESET|write EPIPE|broken pipe)\b/i.test(message);
 }
 
+function isLoopbackDevHost(hostname: string): boolean {
+  const host = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
+
+/**
+ * Resolves the optional Vite/dev server URL only in unpackaged development builds
+ * and only when it targets an explicit loopback HTTP(S) host without embedded credentials.
+ */
+export function resolveTrustedDevUrl(
+  isPackaged: boolean,
+  raw: string | undefined = process.env.VELOOM_DEV_URL
+): string | null {
+  if (isPackaged) return null;
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    if (!isLoopbackDevHost(parsed.hostname)) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Verifies whether a navigation target is permitted inside Veloom's own
  * trusted Electron host windows (main window / Loomi dialog).
@@ -105,6 +136,7 @@ export function isAllowedIpcSenderUrl(
       const expected = new URL(devUrl);
       if (
         (expected.protocol === "http:" || expected.protocol === "https:") &&
+        isLoopbackDevHost(expected.hostname) &&
         parsed.origin === expected.origin
       ) {
         return true;

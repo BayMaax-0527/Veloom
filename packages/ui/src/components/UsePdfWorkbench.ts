@@ -33,6 +33,7 @@ export interface PdfWorkbenchController {
   setActivePanel: (panel: PdfEditPanel) => void;
   togglePanel: (panel: Exclude<PdfEditPanel, "none">) => void;
   saving: boolean;
+  setPreparing: (busy: boolean) => void;
   canUndo: boolean;
   docRevision: number;
   annotations: PdfAnnotationItem[];
@@ -87,6 +88,7 @@ export function usePdfWorkbench({
   const [editMode, setEditModeRaw] = useState(false);
   const [activePanel, setActivePanel] = useState<PdfEditPanel>("none");
   const [saving, setSaving] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [docRevision, setDocRevision] = useState(0);
   const [annotations, setAnnotations] = useState<PdfAnnotationItem[]>([]);
@@ -94,6 +96,9 @@ export function usePdfWorkbench({
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const inspectSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const activeFilePathRef = useRef(filePath);
+  activeFilePathRef.current = filePath;
   const revisionRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -109,6 +114,7 @@ export function usePdfWorkbench({
     inspectSeqRef.current += 1;
     setEditModeRaw(false);
     setActivePanel("none");
+    setPreparing(false);
     setSelectedAnnotationId(null);
     setDocRevision(0);
     setAnnotations([]);
@@ -164,15 +170,18 @@ export function usePdfWorkbench({
       successMessage: (res: { relativePath?: string; pageCount?: number }) => string,
       reloadInPlace = true
     ): Promise<boolean> => {
-      if (!canEdit || !filePath || !projectRoot) return false;
+      if (!canEdit || !filePath || !projectRoot || inFlightRef.current) return false;
+      const targetFilePath = filePath;
+      inFlightRef.current = true;
       setSaving(true);
       try {
         const res = await getVeloomClient().files.editPdf({
           ...payload,
-          filePath,
+          filePath: targetFilePath,
           projectRoot,
           ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
         });
+        if (!mountedRef.current || activeFilePathRef.current !== targetFilePath) return false;
         if (!res.ok) {
           toast.error(t("sf.pdf.editFailed", { error: res.error || "Unknown error" }));
           return false;
@@ -183,14 +192,18 @@ export function usePdfWorkbench({
         if (reloadInPlace && !payload.saveAsCopy) {
           setDocRevision((prev) => prev + 1);
           await onReloadFromDisk?.();
+          if (!mountedRef.current || activeFilePathRef.current !== targetFilePath) return true;
           await refreshInspect();
         }
         return true;
       } catch (err) {
-        toast.error(t("sf.pdf.editFailed", { error: err instanceof Error ? err.message : String(err) }));
+        if (mountedRef.current && activeFilePathRef.current === targetFilePath) {
+          toast.error(t("sf.pdf.editFailed", { error: err instanceof Error ? err.message : String(err) }));
+        }
         return false;
       } finally {
-        setSaving(false);
+        inFlightRef.current = false;
+        if (mountedRef.current) setSaving(false);
       }
     },
     [canEdit, filePath, projectRoot, onReloadFromDisk, refreshInspect, toast, t]
@@ -403,7 +416,8 @@ export function usePdfWorkbench({
     activePanel,
     setActivePanel,
     togglePanel,
-    saving,
+    saving: saving || preparing,
+    setPreparing,
     canUndo,
     docRevision,
     annotations,

@@ -1,21 +1,21 @@
-import { formatTurnInboxItemsForModel, type ApiChatTurnMessage } from "@veloom/acp-gateway";
+import { type ApiChatTurnMessage, formatTurnInboxItemsForModel } from "@veloom/acp-gateway";
 import {
   extractLegacySummaryFromBlocks,
-  sanitizeBlocksForPersistence,
   type MutableTimelineAccumulator,
+  sanitizeBlocksForPersistence,
 } from "@veloom/shared/Timeline.js";
 import {
-  USER_STEER_MESSAGE_BLOCK_ID,
   type PromptAttachment,
   type ProviderId,
   type TimelineBlock,
   type TurnInboxItem,
+  USER_STEER_MESSAGE_BLOCK_ID,
 } from "@veloom/shared/Types.js";
-import type { MessageInput } from "./Database.js";
 import { restoreChatImageAttachments } from "./ChatImageHistory.js";
+import type { MessageInput } from "./Database.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
-import { sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { type MainRuntime, sendEvent } from "./MainRuntime.js";
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
 import { apiPrompt } from "./SharedTurn.js";
@@ -42,6 +42,7 @@ export interface DirectSteerPersistenceContext {
   ) => Promise<PromptAttachment[]>;
   sessionAuthorizedPaths: Set<string>;
   onUserMessageSaved: (messageId: string) => void;
+  checkpointRecorder?: { setAnchorMessageId?: (id: string | null) => void } | null;
 }
 
 export function buildUserSteerMarkerBlocks(): TimelineBlock[] {
@@ -129,6 +130,7 @@ export function createDirectSteerHandlers(ctx: DirectSteerPersistenceContext): {
     } else {
       const savedPreAssistant = preAssistant && ctx.rt.db.addMessage(preAssistant);
       const savedSteerUser = ctx.rt.db.addMessage(steerUser);
+      ctx.checkpointRecorder?.setAnchorMessageId?.(savedSteerUser.id);
       ctx.onUserMessageSaved(savedSteerUser.id);
       if (ctx.loomReferenceEnabled) {
         ctx.rt.loomCore?.conversationSaved?.(ctx.sessionId, savedSteerUser.id);

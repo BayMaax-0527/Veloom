@@ -15,6 +15,11 @@ import { getDshSearchDirs } from "./ComputerUseRuntime.js";
 import { findSofficeBinary, resetSofficeBinaryCache, setCustomSofficeBinaryPath } from "./OfficePreview.js";
 import { isPrivateOrReservedIp, publicWebHostname } from "./PublicWebDns.js";
 import { assertSafeArchiveDownloadUrl } from "./SafeArchiveExtract.js";
+import {
+  resolveEffectiveProxyActive,
+  resolveSafePublicHttpTarget,
+  type LookupAddressesFn,
+} from "./WorkspaceToolsExtra.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -23,6 +28,7 @@ export const LIBREOFFICE_DOWNLOAD_URL = "https://www.libreoffice.org/download/do
 export const LIBREOFFICE_MAC_TEAM_ID = "7P5S3ZLCN7";
 const LIBREOFFICE_STABLE_INDEX_URL = "https://download.documentfoundation.org/libreoffice/stable/";
 const MAX_LIBREOFFICE_REDIRECT_HOPS = 5;
+const MAX_LIBREOFFICE_DMG_BYTES = 600 * 1024 * 1024;
 const LIBREOFFICE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /**
@@ -55,14 +61,37 @@ export function assertSafeLibreOfficeDownloadUrl(rawUrl: string): string {
   return validated;
 }
 
+async function verifyLibreOfficePublicDns(
+  rawUrl: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal,
+  lookupImpl?: LookupAddressesFn
+): Promise<void> {
+  const isElectronFetch = Boolean(
+    (fetchImpl as { __veloomElectronFetch?: boolean } | undefined)?.__veloomElectronFetch
+  );
+  const isMockFetch = fetchImpl !== globalThis.fetch && !isElectronFetch && !lookupImpl;
+  const proxyActive = await resolveEffectiveProxyActive({ targetUrl: rawUrl }).catch(() => false);
+  try {
+    await resolveSafePublicHttpTarget(rawUrl, lookupImpl, proxyActive, !proxyActive ? signal : undefined);
+  } catch (err) {
+    if (isMockFetch && err instanceof Error && /^(?:域名解析失败|域名未解析出有效地址)/.test(err.message)) {
+      return;
+    }
+    throw err;
+  }
+}
+
 export async function fetchLibreOfficeWithSafeRedirects(
   fetchImpl: typeof fetch,
   initialUrl: string,
-  timeoutMs: number
+  timeoutMs: number,
+  lookupImpl?: LookupAddressesFn
 ): Promise<Response> {
   let currentUrl = assertSafeLibreOfficeDownloadUrl(initialUrl);
   const signal = AbortSignal.timeout(timeoutMs);
   for (let hop = 0; hop <= MAX_LIBREOFFICE_REDIRECT_HOPS; hop += 1) {
+    await verifyLibreOfficePublicDns(currentUrl, fetchImpl, signal, lookupImpl);
     const res = await fetchImpl(currentUrl, { redirect: "manual", signal });
     if (LIBREOFFICE_REDIRECT_STATUSES.has(res.status)) {
       const location = res.headers.get("location");
@@ -77,7 +106,10 @@ export async function fetchLibreOfficeWithSafeRedirects(
       continue;
     }
     if (res.url) {
-      assertSafeLibreOfficeDownloadUrl(res.url);
+      const finalSafe = assertSafeLibreOfficeDownloadUrl(res.url);
+      if (finalSafe !== currentUrl) {
+        await verifyLibreOfficePublicDns(finalSafe, fetchImpl, signal, lookupImpl);
+      }
     }
     return res;
   }
@@ -250,11 +282,22 @@ async function installOfficialMacDmg(fetchImpl: typeof fetch): Promise<string> {
     if (!dmgRes.ok || !dmgRes.body) {
       throw new Error(`官方安装包下载失败（HTTP ${dmgRes.status}）`);
     }
+    const declaredLen = Number(dmgRes.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_LIBREOFFICE_DMG_BYTES) {
+      await dmgRes.body.cancel().catch(() => {});
+      throw new Error("官方安装包体积超过 600 MB 安全上限，已中止安装");
+    }
 
+    let downloadedBytes = 0;
     const hash = createHash("sha256");
     const reader = Readable.fromWeb(dmgRes.body as unknown as WebReadableStream<Uint8Array>);
     const hasher = new Transform({
-      transform(chunk, _encoding, callback) {
+      transform(chunk: Buffer, _encoding, callback) {
+        downloadedBytes += chunk.byteLength;
+        if (downloadedBytes > MAX_LIBREOFFICE_DMG_BYTES) {
+          callback(new Error("官方安装包下载体积超过 600 MB 安全上限，已中止安装"));
+          return;
+        }
         hash.update(chunk);
         callback(null, chunk);
       },

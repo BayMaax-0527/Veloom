@@ -1,7 +1,7 @@
 import { t as translate } from "@veloom/shared/I18n.js";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { Terminal as XTerm } from "@xterm/xterm";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "../styles/vendor/VendorXterm.css";
 import { Eraser, RotateCw, Terminal as TerminalIcon } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
@@ -78,7 +78,9 @@ export function RightTerminalTab({
     try {
       fit.fit();
       if (sessionIdRef.current) {
-        void window.veloom.terminal.resize(sessionIdRef.current, term.cols, term.rows);
+        void Promise.resolve(window.veloom.terminal.resize(sessionIdRef.current, term.cols, term.rows)).catch(
+          () => {}
+        );
       }
     } catch {
       // ignore transient layout measurement
@@ -141,7 +143,7 @@ export function RightTerminalTab({
 
     const dataDisposable = term.onData((data) => {
       if (sessionIdRef.current) {
-        void window.veloom.terminal.write(sessionIdRef.current, data);
+        void Promise.resolve(window.veloom.terminal.write(sessionIdRef.current, data)).catch(() => {});
       }
     });
 
@@ -159,7 +161,7 @@ export function RightTerminalTab({
         .create(projectRoot, cols, rows)
         .then((created) => {
           if (disposed) {
-            void window.veloom.terminal.kill(created.id);
+            void Promise.resolve(window.veloom.terminal.kill(created.id)).catch(() => {});
             return;
           }
           sessionIdRef.current = created.id;
@@ -176,6 +178,7 @@ export function RightTerminalTab({
         .catch((err) => {
           releaseEvents();
           if (!disposed) {
+            setExited(-1);
             term.writeln(
               translate("dr.term.startFailed", { error: err instanceof Error ? err.message : String(err) })
             );
@@ -199,7 +202,7 @@ export function RightTerminalTab({
       dataDisposable.dispose();
       const sid = sessionIdRef.current;
       sessionIdRef.current = null;
-      if (sid) void window.veloom.terminal.kill(sid);
+      if (sid) void Promise.resolve(window.veloom.terminal.kill(sid)).catch(() => {});
       term.dispose();
       termRef.current = null;
       fitRef.current = null;

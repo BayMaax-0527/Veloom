@@ -1,29 +1,29 @@
-import { runCoreAcpCompletion } from "./CoreAcpModel.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { promisify } from "node:util";
 import { extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
 import { getActiveLocale } from "@veloom/shared/I18nRuntime.js";
 import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
-import { confirmedSummaryModel } from "./ChatRecipient.js";
-import { DirectUsageCounter, recordDirectTurnUsage } from "./DirectUsageCounter.js";
 import type {
   BudgetStatusSnapshot,
   RuntimeEnvProbeResult,
-  RuntimeToolProbeItem,
   StorageBreakdownResult,
   UsageStatsSummary,
 } from "@veloom/shared/Types.js";
+import { readEnvPath } from "@veloom/shared/WinFsHelpers.js";
 import { app, dialog, shell } from "electron";
 import { z } from "zod";
-import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
-import { resolveAutoBackupDir } from "./BackupDir.js";
+import { AppAutoUpdater } from "./AppAutoUpdater.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
+import { resolveAutoBackupDir } from "./BackupDir.js";
+import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
+import { confirmedSummaryModel } from "./ChatRecipient.js";
 import { effectiveHistory, historyText, scopedHistory } from "./ConversationHistory.js";
+import { runCoreAcpCompletion } from "./CoreAcpModel.js";
+import { DirectUsageCounter, recordDirectTurnUsage } from "./DirectUsageCounter.js";
+import { listEgressLedger } from "./EgressLedgerService.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   buildCliSpawnEnv,
   closeLiveSession,
@@ -32,90 +32,10 @@ import {
   showDesktopNotification,
 } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
-import { platformAdapter } from "./PlatformAdapter.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
-import { listEgressLedger } from "./EgressLedgerService.js";
-import { AppAutoUpdater } from "./AppAutoUpdater.js";
+import { sanitizeRuntimeEnvVars } from "./SecurityRules.js";
+import { dirSizeBytes, fileSizeBytes, probeSingleTool, RUNTIME_PROBES } from "./SettingsRuntimeProbes.js";
 import { sweepLongTermStorage } from "./StorageHygiene.js";
-
-const execFileAsync = promisify(execFile);
-
-const RUNTIME_PROBES: ReadonlyArray<{ id: string; label: string; command: string; args: string[] }> = [
-  { id: "node", label: "Node.js", command: "node", args: ["--version"] },
-  { id: "npm", label: "npm", command: "npm", args: ["--version"] },
-  { id: "npx", label: "npx", command: "npx", args: ["--version"] },
-  { id: "python3", label: "Python 3", command: "python3", args: ["--version"] },
-  { id: "uvx", label: "uvx", command: "uvx", args: ["--version"] },
-  { id: "git", label: "Git", command: "git", args: ["--version"] },
-];
-
-async function dirSizeBytes(targetPath: string): Promise<number> {
-  try {
-    const info = await stat(targetPath);
-    if (!info.isDirectory()) return info.size;
-    const entries = await readdir(targetPath, { withFileTypes: true });
-    let sum = 0;
-    for (const entry of entries) {
-      const full = join(targetPath, entry.name);
-      if (entry.isDirectory()) {
-        sum += await dirSizeBytes(full);
-      } else if (entry.isFile()) {
-        const s = await stat(full).catch(() => null);
-        if (s) sum += s.size;
-      }
-    }
-    return sum;
-  } catch {
-    return 0;
-  }
-}
-
-async function fileSizeBytes(targetPath: string): Promise<number> {
-  try {
-    const info = await stat(targetPath);
-    return info.isFile() ? info.size : 0;
-  } catch {
-    return 0;
-  }
-}
-
-async function probeSingleTool(
-  spec: { id: string; label: string; command: string; args: string[] },
-  env: Record<string, string | undefined>
-): Promise<RuntimeToolProbeItem> {
-  try {
-    const [verRes, whichRes] = await Promise.all([
-      execFileAsync(spec.command, spec.args, { timeout: 3500, env }),
-      execFileAsync(platformAdapter.whichCommand, [spec.command], {
-        timeout: 2500,
-        env,
-      }).catch(() => ({ stdout: "" })),
-    ]);
-    const rawVer = (verRes.stdout || verRes.stderr || "").trim().split(/\r?\n/)[0] ?? "";
-    const shortVer = rawVer
-      .replace(/^(?:python3?|git\s+version|uvx|uv|node|npm|npx)\s+/i, "")
-      .split(/\s+/)[0]
-      ?.trim();
-    const resolvedPath = (whichRes.stdout || "").trim().split(/\r?\n/)[0] || null;
-    return {
-      id: spec.id,
-      label: spec.label,
-      command: spec.command,
-      available: true,
-      version: (shortVer || rawVer).slice(0, 32) || "已安装",
-      path: resolvedPath,
-    };
-  } catch {
-    return {
-      id: spec.id,
-      label: spec.label,
-      command: spec.command,
-      available: false,
-      version: null,
-      path: null,
-    };
-  }
-}
 
 function reportedUsd(totals: Pick<UsageStatsSummary["totals"], "turns" | "costsByCurrency">) {
   return totals.costsByCurrency?.USD ?? (totals.turns ? null : 0);
@@ -236,9 +156,11 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []),
       ...(prefs.runtimeEnv?.extraPathDirs ?? []),
     ];
-    const customVars = { ...(prefs.runtimeEnv?.customVars ?? {}) };
-    const customPath = customVars.PATH || customVars.Path;
-    if (process.platform === "win32" && "Path" in customVars) delete customVars.Path;
+    const customVars = sanitizeRuntimeEnvVars(prefs.runtimeEnv?.customVars);
+    const customPath = readEnvPath(customVars);
+    for (const key of Object.keys(customVars)) {
+      if (key.toLowerCase() === "path") delete customVars[key];
+    }
     const spawnEnv: Record<string, string | undefined> = {
       ...process.env,
       ...customVars,
@@ -402,14 +324,45 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
 }
 
 const notifiedDueKeys = new Set<string>();
+const activeMaintenanceTicksByRuntime = new WeakMap<MainRuntime, Set<Promise<void>>>();
+
+export async function drainSettingsMaintenanceTick(rt: MainRuntime, timeoutMs = 4000): Promise<boolean> {
+  const active = activeMaintenanceTicksByRuntime.get(rt);
+  if (!active || active.size === 0) return true;
+  let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  try {
+    await Promise.race([
+      Promise.allSettled([...active]),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(
+          () => {
+            timedOut = true;
+            resolve();
+          },
+          Math.max(50, timeoutMs)
+        );
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return !timedOut;
+}
 
 /**
  * Starts lightweight 15-minute desktop maintenance loop:
  * 1) Scheduled local sanitized auto-backups
  * 2) Todo due-date desktop notifications (within 2 hours of dueAt)
  */
-export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
+export function startSettingsMaintenanceLoop(rt: MainRuntime): (() => void) & { drain: () => Promise<void> } {
+  let stopped = false;
+  let sweepInFlight = false;
+  const activeTicks = new Set<Promise<void>>();
+  activeMaintenanceTicksByRuntime.set(rt, activeTicks);
   const tick = async () => {
+    if (stopped || rt.isQuitting) return;
     const prefs = rt.cachedPreferences;
 
     // 1) Local Auto-Backup check
@@ -420,11 +373,13 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
         await runLocalAutoBackup(rt);
       }
     }
+    if (stopped || rt.isQuitting) return;
 
     // 2) Todo due-date desktop reminder (due within next 2 hours, once per day per todo)
     if (prefs.notifications?.todoDueReminder !== false) {
       try {
         const actions = await rt.loomCore.actions();
+        if (stopped || rt.isQuitting) return;
         const now = Date.now();
         const twoHours = 2 * 60 * 60 * 1000;
         const localNow = new Date(now);
@@ -454,19 +409,45 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
         // ignore transient kernel access errors
       }
     }
+    if (stopped || rt.isQuitting) return;
 
     // 3) Long-term WAL & storage hygiene (Trash-only)
-    if (rt.dataDir) {
-      await sweepLongTermStorage({ dataDir: rt.dataDir, db: rt.db }).catch(() => {});
+    if (rt.dataDir && !sweepInFlight) {
+      sweepInFlight = true;
+      try {
+        const sweepParams: Parameters<typeof sweepLongTermStorage>[0] & { excludeNames?: string[] } = {
+          dataDir: rt.dataDir,
+          db: rt.db,
+          ...(rt.canvasRuntimeDir ? { excludeNames: [basename(rt.canvasRuntimeDir)] } : {}),
+        };
+        await sweepLongTermStorage(sweepParams).catch(() => {});
+      } finally {
+        sweepInFlight = false;
+      }
     }
   };
 
-  const initialTimer = setTimeout(() => void tick(), 30_000);
-  const intervalTimer = setInterval(() => void tick(), 15 * 60 * 1000);
-  return () => {
-    clearTimeout(initialTimer);
-    clearInterval(intervalTimer);
+  const runTick = (): Promise<void> => {
+    if (stopped || rt.isQuitting) return Promise.resolve();
+    const task = tick().finally(() => {
+      activeTicks.delete(task);
+    });
+    activeTicks.add(task);
+    return task;
   };
+
+  const initialTimer = setTimeout(() => void runTick(), 30_000);
+  const intervalTimer = setInterval(() => void runTick(), 15 * 60 * 1000);
+  return Object.assign(
+    () => {
+      stopped = true;
+      clearTimeout(initialTimer);
+      clearInterval(intervalTimer);
+    },
+    {
+      drain: () => Promise.allSettled([...activeTicks]).then(() => {}),
+    }
+  );
 }
 
 // Only a previously verified recipient may receive history. Failed compaction preserves the originals.

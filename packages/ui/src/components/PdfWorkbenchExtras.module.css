@@ -31,7 +31,7 @@
   }
 
   .swatchYellow {
-    background: var(--vl-search-hit-bg);
+    background: var(--vl-paper-yellow-swatch);
   }
 
   .swatchGreen {
@@ -48,7 +48,7 @@
 
   /* ── Semantic Ink Swatches for FreeText ── */
   .inkBlack {
-    background: var(--vl-ink);
+    background: var(--vl-paper-selection-stroke);
   }
 
   .inkBlue {
@@ -76,7 +76,7 @@
   }
 
   .highlightYellow {
-    background: color-mix(in srgb, var(--vl-search-hit-bg) 42%, transparent);
+    background: var(--vl-paper-yellow-highlight);
   }
 
   .highlightGreen {
@@ -92,7 +92,7 @@
   }
 
   .underlineYellow {
-    border-bottom: 2px solid var(--vl-search-hit-ink);
+    border-bottom: 2px solid var(--vl-paper-yellow-ink);
   }
 
   .underlineGreen {
@@ -121,7 +121,7 @@
   }
 
   .strikeYellow::after {
-    background: var(--vl-search-hit-ink);
+    background: var(--vl-paper-yellow-ink);
   }
 
   .strikeGreen::after {
@@ -241,6 +241,15 @@
     display: block;
   }
 
+  .sigSlotDeleteBtn {
+    color: var(--vl-paper-ink-muted);
+  }
+
+  .sigSlotDeleteBtn:hover:not(:disabled) {
+    background: var(--vl-paper-hover);
+    color: var(--vl-paper-ink);
+  }
+
   .draftList {
     display: flex;
     flex-direction: column;
@@ -282,7 +291,7 @@
   /* ── Interactive Draft Overlays on PDF Canvas ── */
   .freeTextPin {
     position: absolute;
-    z-index: var(--vl-z-popover);
+    z-index: var(--vl-z-sticky);
     padding: 2px 6px;
     border-radius: var(--vl-radius-xs);
     border: var(--vl-border-width) dashed var(--vl-focus-ring);
@@ -321,7 +330,7 @@
 
   .stampBox {
     position: absolute;
-    z-index: var(--vl-z-popover);
+    z-index: var(--vl-z-sticky);
     border: var(--vl-border-width) dashed var(--vl-focus-ring);
     background: transparent;
     cursor: move;
@@ -369,7 +378,7 @@
 
   .redactDraftBox {
     position: absolute;
-    z-index: var(--vl-z-popover);
+    z-index: var(--vl-z-sticky);
     background: var(--vl-media-stage-bg);
     border: var(--vl-border-width) solid var(--vl-danger);
     box-sizing: border-box;

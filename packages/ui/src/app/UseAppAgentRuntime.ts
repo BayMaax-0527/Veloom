@@ -54,12 +54,13 @@ export function useAppAgentRuntime({
       replaceGuideId?: string;
       reuseEmpty?: boolean;
       toastScope?: ToastScope;
-    }) => {
+    }): Promise<{ ok: boolean; error?: string }> => {
       const sid = activeSessionRef.current;
       const scope = opts?.toastScope;
       if (!sid) {
-        pushFloatingToast(t("apt.sidechat.noSessionToast"), scope ? { scope } : undefined);
-        return;
+        const error = t("apt.sidechat.noSessionToast");
+        pushFloatingToast(error, scope ? { scope } : undefined);
+        return { ok: false, error };
       }
       if (opts?.reuseEmpty && !opts.initialPrompt?.trim() && !opts.quoteText?.trim()) {
         const reusable = agentPowerTools.sidechats.find(
@@ -75,37 +76,50 @@ export function useAppAgentRuntime({
             replaceGuideId: opts.replaceGuideId,
             seq: Date.now(),
           });
-          return;
+          return { ok: true };
         }
       }
-      const res = await agentPowerTools.createSidechat({
-        parentSessionId: sid,
-        title: opts?.title,
-        quoteText: opts?.quoteText,
-        sourceMessageId: opts?.sourceMessageId,
-      });
-      if (!res.ok || !res.thread) {
-        pushFloatingToast(res.error || t("apt.sidechat.createFailedToast"), {
+      try {
+        const res = await agentPowerTools.createSidechat({
+          parentSessionId: sid,
+          title: opts?.title,
+          quoteText: opts?.quoteText,
+          sourceMessageId: opts?.sourceMessageId,
+        });
+        if (!res.ok || !res.thread) {
+          const error = res.error || t("apt.sidechat.createFailedToast");
+          pushFloatingToast(error, {
+            tone: "error",
+            ...(scope ? { scope } : {}),
+          });
+          return { ok: false, error };
+        }
+        if (setChatRightPaneOpen) setChatRightPaneOpen(true, sid);
+        else setShowRightPane(true);
+        setRequestedSidechat({
+          sidechatId: res.thread.id,
+          sessionId: sid,
+          title: res.thread.title,
+          replaceGuideId: opts?.replaceGuideId,
+          seq: Date.now(),
+        });
+        if (opts?.initialPrompt?.trim()) {
+          void agentPowerTools
+            .sendSidechatMessage(res.thread.id, opts.initialPrompt.trim())
+            .then((sendRes) => {
+              if (!sendRes.ok && sendRes.error) {
+                pushFloatingToast(sendRes.error, { tone: "error", ...(scope ? { scope } : {}) });
+              }
+            });
+        }
+        return { ok: true };
+      } catch (err) {
+        const error = err instanceof Error ? err.message : t("apt.sidechat.createFailedToast");
+        pushFloatingToast(error, {
           tone: "error",
           ...(scope ? { scope } : {}),
         });
-        return;
-      }
-      if (setChatRightPaneOpen) setChatRightPaneOpen(true, sid);
-      else setShowRightPane(true);
-      setRequestedSidechat({
-        sidechatId: res.thread.id,
-        sessionId: sid,
-        title: res.thread.title,
-        replaceGuideId: opts?.replaceGuideId,
-        seq: Date.now(),
-      });
-      if (opts?.initialPrompt?.trim()) {
-        void agentPowerTools.sendSidechatMessage(res.thread.id, opts.initialPrompt.trim()).then((sendRes) => {
-          if (!sendRes.ok && sendRes.error) {
-            pushFloatingToast(sendRes.error, { tone: "error", ...(scope ? { scope } : {}) });
-          }
-        });
+        return { ok: false, error };
       }
     },
     [activeSessionRef, agentPowerTools, setChatRightPaneOpen, setShowRightPane, setRequestedSidechat]

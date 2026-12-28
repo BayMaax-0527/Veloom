@@ -38,7 +38,7 @@ npm run release:preflight  # 发布环境、版本号与跨平台签名凭据预
 npm run bench:scale        # 10,000 条消息 + 2,000 条脉络记录 SQLite WAL P95 延迟与内存增量基准压测
 npm run test:ui            # 前端原语与组件 Vitest + Testing Library 交互测试
 npm run test:e2e           # 真实构建产物 Electron 深度无头 E2E（React 挂载/Preload->SecureIpc->SQLite 往返/沙箱隔离/0 CSP 违规）
-npm run visual:baseline    # 无头 Electron 亮/暗 18 场景真实组件溢出、BoundingBox 几何不变量与像素基线校验
+npm run visual:baseline    # 无头 Electron 22 场景 × 亮/暗双主题 = 44 张截图真实组件溢出、BoundingBox 几何不变量与像素基线校验
 npm run test:loom-eval     # 脉络离线回放与录制重放评测
 npm run test:audit         # 全量回归测试（内含铁则/视觉/架构/IPC契约/规模压测守卫）
 ```

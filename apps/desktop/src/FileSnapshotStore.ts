@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, type Stats } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, type Stats, statSync } from "node:fs";
 import { lstat, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
@@ -182,7 +182,12 @@ export async function restorePreEditSnapshot(
   if (!preBlobSha256) {
     return { ok: false, error: "Snapshot blob digest missing (file may have exceeded 64 MiB)." };
   }
-  const blobPath = getBlobPath(dataDir, preBlobSha256);
+  let blobPath: string;
+  try {
+    blobPath = getBlobPath(dataDir, preBlobSha256);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
   const blobInfo = await stat(blobPath).catch(() => null);
   if (!blobInfo?.isFile()) {
     return { ok: false, error: "Snapshot blob no longer exists (evicted by LRU storage cap)." };

@@ -2,6 +2,7 @@ import { type ChildProcess, type ChildProcessWithoutNullStreams, spawn } from "n
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import { StringDecoder } from "node:string_decoder";
+import { VELOOM_SELF_BUNDLE_IDS } from "@veloom/shared/AsarPath.js";
 
 /**
  * Thin protocol-level MCP stdio proxy for Veloom Computer Use:
@@ -37,7 +38,10 @@ const bridgeToken = process.env.VELOOM_CUA_BRIDGE_TOKEN || "";
 const sessionId = process.env.VELOOM_CUA_SESSION_ID || "cua";
 const visionEnabled = process.env.VELOOM_CUA_VISION_ENABLED !== "0";
 const selfPid = process.env.VELOOM_SELF_PID || "";
-const selfBundleId = (process.env.VELOOM_SELF_BUNDLE_ID || "com.veloom.desktop").toLowerCase();
+const selfBundleId = (process.env.VELOOM_SELF_BUNDLE_ID || VELOOM_SELF_BUNDLE_IDS[0]).toLowerCase();
+const selfBundleTokens = Array.from(
+  new Set([...VELOOM_SELF_BUNDLE_IDS, selfBundleId].map((id) => id.toLowerCase()))
+);
 
 const VISION_GATE_NOTICE =
   "[Veloom 视觉门控：当前模型不支持图像输入，已自动剥离窗口截图。请仅使用无障碍树语义 API（snapshot / getElements / invoke / setValue）继续操作，或提示用户切换多模态模型。]";
@@ -137,8 +141,7 @@ function writeDownstream(msg: JsonRpcMessage): void {
 export function referencesVeloomSelf(code: string): boolean {
   const lower = code.toLowerCase();
   if (
-    lower.includes(selfBundleId) ||
-    lower.includes("com.veloom.app") ||
+    selfBundleTokens.some((bundleId) => lower.includes(bundleId)) ||
     lower.includes('"veloom"') ||
     lower.includes("'veloom'") ||
     lower.includes("`veloom`")

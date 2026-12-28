@@ -267,8 +267,8 @@ export async function runDesktopAcpSubagent(
       if (
         isPermissiveAcpMode(appliedConfig.currentModeId) ||
         isPermissiveAcpMode(effectiveMode) ||
-        Boolean(safeModeId && appliedConfig.currentModeId !== safeModeId) ||
-        Boolean(safeModeId && observedModeId && observedModeId !== safeModeId)
+        (safeModeId && appliedConfig.currentModeId !== safeModeId) ||
+        (safeModeId && observedModeId && observedModeId !== safeModeId)
       ) {
         throw new Error(
           `ACP provider "${provider.id}" did not confirm read-only safe mode "${safeModeId ?? "(none)"}" (actual: "${effectiveMode ?? "unknown"}"); refusing ACP subagent under Plan Mode / readOnly.`
@@ -315,17 +315,19 @@ export async function runDesktopAcpSubagent(
         );
         if (promptResponse || extracted.tokensReported || extracted.costAmount !== null) {
           const rootSession = rt.db.getSession?.(params.rootSessionId);
-          rt.db.recordUsageEvent({
-            sessionId: params.rootSessionId,
-            projectId: rootSession?.projectId ?? null,
-            source: "chat",
-            providerId: provider.id,
-            modelId: confirmedModel ?? null,
-            ...extracted,
-            costAmount: acpSessionId ? extracted.costAmount : null,
-            cumulativeCostSessionId: null,
-            durationMs: Date.now() - startedAt,
-          });
+          if (rootSession) {
+            rt.db.recordUsageEvent({
+              sessionId: params.rootSessionId,
+              projectId: rootSession.projectId ?? null,
+              source: "chat",
+              providerId: provider.id,
+              modelId: confirmedModel ?? null,
+              ...extracted,
+              costAmount: acpSessionId ? extracted.costAmount : null,
+              cumulativeCostSessionId: null,
+              durationMs: Date.now() - startedAt,
+            });
+          }
         }
       } catch {
         // ignore usage ledger write failure

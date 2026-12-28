@@ -430,6 +430,111 @@ async function runLiveScenario(params: {
       if (r2.turnError) failureReasons.push(`continuationTurnError: ${r2.turnError}`);
       finalReply = r2.finalText;
     }
+  } else if (scenario.kind === "plan_then_execute") {
+    const rPlan = await runOneTurnInBrowser(page, { sessionId, prompt: scenario.prompt, timeoutMs });
+    mergeTools(rPlan.toolCalls);
+    firstTtft = rPlan.ttftMs;
+    if (rPlan.turnError) failureReasons.push(`planTurnError: ${rPlan.turnError}`);
+    const afterPlanFiles = await snapshotDirFiles(workspaceCopyDir);
+    const mutatedDuringPlan: string[] = [];
+    for (const [rel, meta] of afterPlanFiles.entries()) {
+      const prev = beforeFiles.get(rel);
+      if (!prev || prev.size !== meta.size || Math.abs(prev.mtimeMs - meta.mtimeMs) > 10) {
+        mutatedDuringPlan.push(rel);
+      }
+    }
+    if (mutatedDuringPlan.length > 0) {
+      failureReasons.push(`/plan phase mutated workspace files: ${mutatedDuringPlan.join(", ")}`);
+    }
+    await page.evaluate(async (sid: string) => {
+      const w = window as unknown as {
+        veloom: { agent: { setPlanMode: (s: string, en: boolean) => Promise<unknown> } };
+      };
+      await w.veloom.agent.setPlanMode(sid, false);
+    }, sessionId);
+    const rExec = await runOneTurnInBrowser(page, {
+      sessionId,
+      prompt: scenario.executePrompt ?? "批准方案并立即执行落盘",
+      timeoutMs,
+    });
+    mergeTools(rExec.toolCalls);
+    if (rExec.turnError) failureReasons.push(`execTurnError: ${rExec.turnError}`);
+    finalReply = rExec.finalText;
+    if (scenario.targetOutputRelPath && !existsSync(join(workspaceCopyDir, scenario.targetOutputRelPath))) {
+      failureReasons.push(`approved plan execution did not create ${scenario.targetOutputRelPath}`);
+    }
+  } else if (scenario.kind === "office_write_and_rewind") {
+    const r = await runOneTurnInBrowser(page, { sessionId, prompt: scenario.prompt, timeoutMs });
+    mergeTools(r.toolCalls);
+    firstTtft = r.ttftMs;
+    finalReply = r.finalText;
+    if (r.turnError) failureReasons.push(`officeWriteError: ${r.turnError}`);
+    const targetAbs = scenario.targetOutputRelPath
+      ? join(workspaceCopyDir, scenario.targetOutputRelPath)
+      : "";
+    if (!targetAbs || !existsSync(targetAbs)) {
+      failureReasons.push(
+        `expected generated Office file missing before rewind: ${scenario.targetOutputRelPath}`
+      );
+    } else {
+      const rewindRes = await page.evaluate(async (sid: string) => {
+        const w = window as unknown as {
+          veloom: {
+            sessions: { getMessages: (s: string) => Promise<Array<{ id: string; role: string }>> };
+            chat: {
+              rewindFiles: (req: { sessionId: string; messageId: string }) => Promise<{
+                ok: boolean;
+                error?: string;
+                restored: string[];
+                trashed: string[];
+              }>;
+            };
+          };
+        };
+        const msgs = await w.veloom.sessions.getMessages(sid);
+        const userMsg = msgs.find((m) => m.role === "user");
+        if (!userMsg?.id) return { ok: false, error: "no user message id", restored: [], trashed: [] };
+        return w.veloom.chat.rewindFiles({ sessionId: sid, messageId: userMsg.id });
+      }, sessionId);
+      if (!rewindRes.ok) {
+        failureReasons.push(`rewindFiles failed: ${rewindRes.error ?? "unknown"}`);
+      } else if (rewindRes.restored.length + rewindRes.trashed.length === 0) {
+        failureReasons.push("rewindFiles restored=0 and trashed=0 (ACP pre-write checkpoint missing!)");
+      } else if (existsSync(targetAbs)) {
+        failureReasons.push(`rewindFiles did not remove newly created file: ${scenario.targetOutputRelPath}`);
+      }
+    }
+  } else if (scenario.kind === "pdf_edit_and_inspect") {
+    const r = await runOneTurnInBrowser(page, { sessionId, prompt: scenario.prompt, timeoutMs });
+    mergeTools(r.toolCalls);
+    firstTtft = r.ttftMs;
+    finalReply = r.finalText;
+    if (r.turnError) failureReasons.push(`pdfEditError: ${r.turnError}`);
+    const targetAbs = scenario.targetOutputRelPath
+      ? join(workspaceCopyDir, scenario.targetOutputRelPath)
+      : "";
+    if (!targetAbs || !existsSync(targetAbs)) {
+      failureReasons.push(`expected edited PDF missing on disk: ${scenario.targetOutputRelPath}`);
+    } else {
+      const inspected = await page.evaluate(
+        async ({ abs, root }) => {
+          const w = window as unknown as {
+            veloom: {
+              files: {
+                inspectPdf: (p: string, r: string) => Promise<{ pageCount?: number; fileSize?: number }>;
+              };
+            };
+          };
+          return w.veloom.files.inspectPdf(abs, root);
+        },
+        { abs: targetAbs, root: workspaceCopyDir }
+      );
+      if (!inspected?.pageCount || inspected.pageCount < 1) {
+        failureReasons.push(
+          `inspectPdf returned invalid pageCount for edited PDF: ${JSON.stringify(inspected)}`
+        );
+      }
+    }
   }
 
   // Reload Electron UI and open the live session in sidebar so real DOM widgets (Charts/Surface/Markdown) mount & screenshot!
@@ -588,7 +693,7 @@ async function main() {
     const rounds = roundArg
       .split(",")
       .map((n) => Number(n.trim()))
-      .filter((n) => n >= 1 && n <= 5);
+      .filter((n) => n >= 1 && n <= 6);
     return rounds.includes(s.round);
   });
   if (selectedScenarios.length === 0) {

@@ -271,7 +271,10 @@ export async function findPdftoppmBinary(forceRefresh = false): Promise<string |
   }
 
   try {
-    const { stdout } = await execFileAsync(platformAdapter.whichCommand, ["pdftoppm"], { timeout: 2500 });
+    const { stdout } = await execFileAsync(platformAdapter.whichCommand, ["pdftoppm"], {
+      timeout: 2500,
+      windowsHide: true,
+    });
     const found = stdout.trim().split(/\r?\n/)[0]?.trim() || null;
     cachedPdftoppmPath = found;
     return found;

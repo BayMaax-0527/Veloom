@@ -1,42 +1,80 @@
 import { randomUUID } from "node:crypto";
-import { check, key, requireItem } from "../core/Contracts.js";
-import { normalizeAndValidateCc, safeLine } from "../core/DeliveryPrimitives.js";
 import type { LiteDomain, LiteFacets, LiteRequest, LiteState } from "@veloom/shared/LoomLite.js";
 import {
   computeQuoteVersionDigest,
   isValidQuoteSelectionText,
   normalizeQuoteSourceText,
 } from "@veloom/shared/SelectionQuote.js";
+import { check, key, requireItem } from "../core/Contracts.js";
+import { normalizeAndValidateCc, safeLine } from "../core/DeliveryPrimitives.js";
+import { type ConversationExecution, rows, savePresentation, verifyFocus } from "./ConversationProducts.js";
+import { collectRefs, commitBrief, commitDecisions, uniqueRefs } from "./LoomDecisions.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
-import { searchLoom, isVisible } from "./LoomSearch.js";
-import { commitBrief, collectRefs, commitDecisions, uniqueRefs } from "./LoomDecisions.js";
-import { scheduleDownstreamRecheck, validateWaitingLink } from "./LoomWorkWaiting.js";
-import { savePresentation, verifyFocus, rows, type ConversationExecution } from "./ConversationProducts.js";
-import { evaluate, makeContext } from "./LoomUnderstand.js";
-import { settingsInstruction, resolveSetting, type ConfigureLoomi } from "./LoomSettings.js";
 import { prepareWork, saveCard } from "./LoomPrepare.js";
+import { isVisible, searchLoom } from "./LoomSearch.js";
+import { type ConfigureLoomi, resolveSetting, settingsInstruction } from "./LoomSettings.js";
+import { evaluate, makeContext } from "./LoomUnderstand.js";
 import {
+  type Card,
   currentCard,
   getWork,
   insertTurn,
+  type LiteIO,
   materials,
   nextCheck,
   original,
   parse,
   permitted,
   refsOf,
-  steps,
-  saveSteps,
-  type Card,
-  type LiteIO,
   type Steps,
+  saveSteps,
+  steps,
 } from "./LoomWork.js";
+import { scheduleDownstreamRecheck, validateWaitingLink } from "./LoomWorkWaiting.js";
+
 export {
   foregroundOptions,
   liteCommand,
   parseCommand,
   popupForegroundOptions,
 } from "./LoomCommandSchema.js";
+
+function normalizeQuoteCompare(raw: string): string {
+  return normalizeQuoteSourceText(raw).replace(/[ \t]+/g, " ");
+}
+
+function stripQuoteMarkdownTokens(raw: string): string {
+  return raw
+    .replace(/[*_`~#>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function matchesQuotedSourceExcerpt(
+  currentText: string,
+  quote: { text: string; startOffset: number; endOffset: number; truncated?: boolean }
+): boolean {
+  const normSource = normalizeQuoteSourceText(currentText);
+  const normQuote = normalizeQuoteSourceText(quote.text);
+  if (!normQuote) return false;
+  if (
+    Number.isInteger(quote.startOffset) &&
+    Number.isInteger(quote.endOffset) &&
+    quote.startOffset >= 0 &&
+    quote.endOffset >= quote.startOffset &&
+    quote.endOffset <= normSource.length
+  ) {
+    const slice = normalizeQuoteSourceText(normSource.slice(quote.startOffset, quote.endOffset));
+    if (slice === normQuote || (quote.truncated && slice.startsWith(normQuote))) return true;
+    const flatSlice = normalizeQuoteCompare(slice);
+    const flatQuote = normalizeQuoteCompare(normQuote);
+    if (flatSlice === flatQuote || (quote.truncated && flatSlice.startsWith(flatQuote))) return true;
+  }
+  if (normSource.includes(normQuote)) return true;
+  if (normalizeQuoteCompare(normSource).includes(normalizeQuoteCompare(normQuote))) return true;
+  const strippedQuote = stripQuoteMarkdownTokens(normQuote);
+  return strippedQuote.length >= 2 && stripQuoteMarkdownTokens(normSource).includes(strippedQuote);
+}
 
 export function ownerOriginal(
   store: LoomLiteDb,
@@ -561,6 +599,13 @@ export async function chat(
   );
   for (const quote of quotedMaterials) {
     check(isValidQuoteSelectionText(quote.text), "引用片段无效或长度不足，请重新划词选择");
+    check(
+      Number.isFinite(quote.startOffset) &&
+        Number.isFinite(quote.endOffset) &&
+        quote.startOffset >= 0 &&
+        quote.endOffset >= quote.startOffset,
+      "引用选区范围无效，请重新划词选择"
+    );
     if (quote.sourceKind === "loomi_turn") {
       const sourceTurn = db
         .prepare("SELECT turn_id, domain, role, content_md, citations_json FROM agent_turns WHERE turn_id=?")
@@ -568,15 +613,17 @@ export async function chat(
         | { turn_id: string; domain: LiteDomain; role: string; content_md: string; citations_json: string }
         | undefined;
       check(
-        sourceTurn && permitted(db, sourceTurn, false),
-        "所引用内容的来源权限已撤回或已清除，请移除引用后重试"
+        sourceTurn && sourceTurn.domain === domain && permitted(db, sourceTurn, false),
+        "所引用内容的来源权限已撤回、已清除或不属于当前域，请移除引用后重试"
       );
+      check(!quote.domain || quote.domain === sourceTurn.domain, "所引用内容不属于当前域，请移除引用后重试");
       check(offline || permitted(db, sourceTurn, true), "所引用内容仅限本机查看，无法随消息发给所选模型");
+      const currentText = normalizeQuoteSourceText(String(sourceTurn.content_md ?? ""));
       check(
-        computeQuoteVersionDigest(normalizeQuoteSourceText(String(sourceTurn.content_md ?? ""))) ===
-          quote.versionDigest,
+        computeQuoteVersionDigest(currentText) === quote.versionDigest,
         "所引用原文已变更，请重新划词选择"
       );
+      check(matchesQuotedSourceExcerpt(currentText, quote), "所引用文本与原文不匹配，请重新划词选择");
     }
   }
   const o = ownerOriginal(store, domain, "本人对话", r.text, io.now, userId);

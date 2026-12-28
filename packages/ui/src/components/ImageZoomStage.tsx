@@ -1,4 +1,6 @@
+import { ImageOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { CanvasZoomBar } from "./CanvasZoomBar.js";
 import styles from "./CanvasZoomBar.module.css";
 
@@ -20,11 +22,13 @@ function clampZoom(v: number): number {
 }
 
 export function ImageZoomStage({ src, alt, compact = false, zoom, onZoomChange }: ImageZoomStageProps) {
+  const { t } = useT();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [internalZoom, setInternalZoom] = useState(1);
   const [fitMode, setFitMode] = useState(true);
   const [fitScale, setFitScale] = useState(1);
+  const [imgBroken, setImgBroken] = useState(false);
   const fitModeRef = useRef(fitMode);
   fitModeRef.current = fitMode;
   const activeZoom = zoom ?? internalZoom;
@@ -49,6 +53,7 @@ export function ImageZoomStage({ src, alt, compact = false, zoom, onZoomChange }
       fitModeRef.current = true;
       setFitMode(true);
       setFitScale(1);
+      setImgBroken(false);
       return;
     }
     if (zoom !== undefined && zoom !== lastEmittedZoomRef.current) {
@@ -141,16 +146,25 @@ export function ImageZoomStage({ src, alt, compact = false, zoom, onZoomChange }
   return (
     <div className={styles.stageHost}>
       <div ref={stageRef} className={`${styles.imageStage}${compact ? ` ${styles.imageStageCompact}` : ""}`}>
-        <img
-          ref={imgRef}
-          src={src}
-          alt={alt}
-          onLoad={() => {
-            recomputeFit();
-          }}
-          className={`${styles.imageStageImg}${fitMode ? ` ${styles.imageStageImgFit}` : ""}`}
-          style={fitMode ? undefined : { zoom: activeZoom }}
-        />
+        {imgBroken ? (
+          <div className="dp-placeholder" role="alert">
+            <ImageOff size={18} />
+            <span>{t("cm.media.imgUnavailable")}</span>
+          </div>
+        ) : (
+          <img
+            ref={imgRef}
+            src={src}
+            alt={alt}
+            onLoad={() => {
+              setImgBroken(false);
+              recomputeFit();
+            }}
+            onError={() => setImgBroken(true)}
+            className={`${styles.imageStageImg}${fitMode ? ` ${styles.imageStageImgFit}` : ""}`}
+            style={fitMode ? undefined : { zoom: activeZoom }}
+          />
+        )}
       </div>
       <CanvasZoomBar
         zoom={effectiveZoom}

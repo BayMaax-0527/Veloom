@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { AppUpdaterStatus } from "@veloom/shared/Types.js";
+import { classifyBrowserHostScope } from "./BrowserBridgePolicy.js";
+import { atomicReplaceFile } from "./SafeArchiveExtract.js";
 
 export interface UpdatePlatformAsset {
   url: string;
@@ -82,37 +85,6 @@ export function compareSemver(a: string, b: string): number {
   return 0;
 }
 
-function isDisallowedUpdateHost(rawHostname: string): boolean {
-  const host = rawHostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "")
-    .replace(/\.$/, "");
-  if (!host) return true;
-  if (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "0.0.0.0" ||
-    host === "metadata.google.internal" ||
-    host.endsWith(".metadata.google.internal") ||
-    host.endsWith(".local") ||
-    host.endsWith(".localhost")
-  ) {
-    return true;
-  }
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (ipv4) {
-    const a = Number(ipv4[1]);
-    const b = Number(ipv4[2]);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-  }
-  return false;
-}
-
 export function validateUpdateFeedUrl(rawUrl: string, allowLoopbackHttp = false): string {
   const trimmed = rawUrl.trim();
   let parsed: URL;
@@ -121,18 +93,21 @@ export function validateUpdateFeedUrl(rawUrl: string, allowLoopbackHttp = false)
   } catch {
     throw new Error("Invalid update feed URL");
   }
-  const host = parsed.hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
-  if (allowLoopbackHttp && isLoopback && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+  if (parsed.username || parsed.password) {
+    throw new Error("Update feed URL must not contain embedded credentials");
+  }
+  const hostScope = classifyBrowserHostScope(parsed.href);
+  if (
+    allowLoopbackHttp &&
+    hostScope.scope === "loopback" &&
+    (parsed.protocol === "http:" || parsed.protocol === "https:")
+  ) {
     return parsed.href;
   }
   if (parsed.protocol !== "https:") {
     throw new Error("Update feed URL must use HTTPS");
   }
-  if (isDisallowedUpdateHost(host)) {
+  if (hostScope.scope !== "public") {
     throw new Error("Update feed URL must not target private, loopback, or metadata hosts");
   }
   return parsed.href;
@@ -267,26 +242,120 @@ export class AppAutoUpdater {
       ...this.status,
       state: "downloading",
     };
-    const updateDir = join(this.dataDir, "updates", version.replace(/[^0-9A-Za-z._-]/g, "_"));
+    const safeVersion = version.replace(/[^0-9A-Za-z._-]/g, "_");
+    const updateDir = join(this.dataDir, "updates", safeVersion);
     await mkdir(updateDir, { recursive: true });
     const parsed = new URL(safeAssetUrl);
-    const safeName = basename(parsed.pathname || `veloom-${version}.bin`).replace(/[^0-9A-Za-z._-]/g, "_");
+    const rawBase = basename(parsed.pathname || "").replace(/[^0-9A-Za-z._-]/g, "_");
+    const safeName = !rawBase || /^\.+$/.test(rawBase) ? `veloom-${safeVersion}.bin` : rawBase;
     const tempPath = join(updateDir, `${safeName}.tmp`);
     const finalPath = join(updateDir, safeName);
     try {
       const res = await this.fetchImpl(safeAssetUrl, { signal, redirect: "error" });
       if (!res.ok) throw new Error(`Update download failed with HTTP ${res.status}`);
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length === 0 || buf.length > MAX_DOWNLOAD_BYTES) {
+      const declaredLen = Number(res.headers.get("content-length") ?? "0");
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_DOWNLOAD_BYTES) {
+        await res.body?.cancel().catch(() => {});
         throw new Error("Update payload size out of bounds");
       }
-      const actualHash = createHash("sha256").update(buf).digest("hex").toLowerCase();
-      await writeFile(tempPath, buf, { mode: 0o600 });
+      const hash = createHash("sha256");
+      let totalBytes = 0;
+      if (res.body) {
+        const out = createWriteStream(tempPath, { mode: 0o600 });
+        let streamErr: Error | null = null;
+        const onStreamErr = (err: Error) => {
+          streamErr = err;
+        };
+        out.on("error", onStreamErr);
+        const reader = res.body.getReader();
+        try {
+          while (true) {
+            if (streamErr) throw streamErr;
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+            totalBytes += value.byteLength;
+            if (totalBytes > MAX_DOWNLOAD_BYTES) {
+              throw new Error("Update payload size out of bounds");
+            }
+            const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+            hash.update(buf);
+            if (!out.write(buf)) {
+              await new Promise<void>((resDrain, rejDrain) => {
+                const cleanup = () => {
+                  out.off("drain", onDrain);
+                  out.off("error", onDrainErr);
+                };
+                const onDrain = () => {
+                  cleanup();
+                  resDrain();
+                };
+                const onDrainErr = (err: Error) => {
+                  cleanup();
+                  rejDrain(err);
+                };
+                out.once("drain", onDrain);
+                out.once("error", onDrainErr);
+              });
+            }
+          }
+          if (streamErr) throw streamErr;
+          await new Promise<void>((resEnd, rejEnd) => {
+            const cleanup = () => {
+              out.off("finish", onFinish);
+              out.off("error", onEndErr);
+            };
+            const onFinish = () => {
+              cleanup();
+              resEnd();
+            };
+            const onEndErr = (err: Error) => {
+              cleanup();
+              rejEnd(err);
+            };
+            out.once("finish", onFinish);
+            out.once("error", onEndErr);
+            out.end();
+          });
+          out.off("error", onStreamErr);
+        } catch (err) {
+          await reader.cancel().catch(() => {});
+          out.on("error", () => {});
+          out.off("error", onStreamErr);
+          await new Promise<void>((resClose) => {
+            if (out.closed || out.destroyed) {
+              resClose();
+              return;
+            }
+            out.once("close", resClose);
+            out.destroy();
+          });
+          throw err;
+        } finally {
+          try {
+            reader.releaseLock();
+          } catch {
+            // ignore
+          }
+        }
+      } else {
+        const buf = Buffer.from(await res.arrayBuffer());
+        totalBytes = buf.byteLength;
+        if (totalBytes === 0 || totalBytes > MAX_DOWNLOAD_BYTES) {
+          throw new Error("Update payload size out of bounds");
+        }
+        hash.update(buf);
+        await writeFile(tempPath, buf, { mode: 0o600 });
+      }
+      if (totalBytes === 0 || totalBytes > MAX_DOWNLOAD_BYTES) {
+        throw new Error("Update payload size out of bounds");
+      }
+      const actualHash = hash.digest("hex").toLowerCase();
       if (actualHash !== asset.sha256.toLowerCase()) {
         await moveToSystemTrash(tempPath).catch(() => {});
         throw new Error("Update SHA-256 verification failed");
       }
-      await rename(tempPath, finalPath);
+      await atomicReplaceFile(tempPath, finalPath);
       this.status = {
         ...this.status,
         state: "downloaded",

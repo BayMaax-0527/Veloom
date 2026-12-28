@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import type {
   MessageRecord,
@@ -7,16 +8,19 @@ import type {
   TimelineBlock,
   TurnInboxItem,
 } from "@veloom/shared/Types.js";
-import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
+import { parsePlanSlashCommand, TODO_WRITE_TOOL_NAME } from "./AgentWorkflowSchemas.js";
 import { buildApiChatHistory } from "./ChatImageHistory.js";
 import { scopedHistory } from "./ConversationHistory.js";
 import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { getOrCreateTurnInbox, sendEvent } from "./MainRuntime.js";
-import { TODO_WRITE_TOOL_NAME, parsePlanSlashCommand } from "./AgentWorkflowSchemas.js";
-export { parsePlanSlashCommand, type PlanSlashParseResult } from "./AgentWorkflowSchemas.js";
+
+export { type PlanSlashParseResult, parsePlanSlashCommand } from "./AgentWorkflowSchemas.js";
+
 import { applyGoalSlashCommand } from "./GoalDriverHelpers.js";
-export { parseGoalSlashCommand, type GoalSlashParseResult } from "./GoalDriver.js";
+
+export { type GoalSlashParseResult, parseGoalSlashCommand } from "./GoalDriver.js";
+
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { enrichPromptWithSessionReferences } from "./SessionReferenceService.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
@@ -236,8 +240,15 @@ export function scheduleQueuedFollowupTurn(
   if (rt.isQuitting || isRuntimeQuiescing(rt) || isSessionTearingDown(rt, sessionId)) return false;
   const inbox = rt.turnInboxes?.get(sessionId);
   if (!inbox) return false;
+  // Ephemeral internal workflow nudges must never persist or run as standalone user turns.
+  inbox.drainWhere?.((item) => item.source === "todo-reminder");
   if (inbox.hasNextStep) {
-    const stepItems = inbox.claimStep();
+    const rawStepItems = inbox.claimStep();
+    const discardedIds = rawStepItems
+      .filter((item) => item.source === "todo-reminder")
+      .map((item) => item.id);
+    if (discardedIds.length > 0) inbox.settleClaims(discardedIds);
+    const stepItems = rawStepItems.filter((item) => item.source !== "todo-reminder");
     const claimedClearGen = inbox.clearGeneration;
     const claimedIds = stepItems.map((item) => item.id);
     const combinedText = formatTurnInboxItemsForStandaloneTurn(stepItems).trim();
@@ -293,6 +304,10 @@ export function scheduleQueuedFollowupTurn(
   while (inbox.hasNextTurn) {
     const nextItem: TurnInboxItem | null = inbox.claimTurn();
     if (!nextItem) return false;
+    if (nextItem.source === "todo-reminder") {
+      inbox.settleClaims([nextItem.id]);
+      continue;
+    }
     const claimedClearGen = inbox.clearGeneration;
     if (nextItem.source === "goal-round" && rt.goalDriver && !rt.goalDriver.hasArmedGoal(sessionId)) {
       inbox.settleClaims([nextItem.id]);

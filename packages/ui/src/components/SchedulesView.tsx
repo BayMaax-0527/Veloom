@@ -1,13 +1,12 @@
+import * as Switch from "@radix-ui/react-switch";
 import type { I18nKey } from "@veloom/shared/I18n.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
-import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import * as Switch from "@radix-ui/react-switch";
+import { joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import {
-  CircleAlert,
-  CircleStop,
   CalendarClock,
   CheckCircle2,
+  CircleAlert,
+  CircleStop,
   Clock,
   History,
   Play,
@@ -19,6 +18,8 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ProjectRecord,
   ProviderId,
@@ -27,16 +28,16 @@ import type {
   ScheduledTaskRunRecord,
 } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
-import {
-  ScheduleRunDetails,
-  ScheduleTaskHistory,
-  getRunStatusLabel,
-  formatScheduleTime,
-} from "./ScheduleRunDetails.js";
-import { ScheduleTaskEditor, type ScheduleEditorDraftGuard } from "./ScheduleTaskEditor.js";
-import { scheduleFrequencyLabel } from "./ScheduleTiming.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import {
+  formatScheduleTime,
+  getRunStatusLabel,
+  ScheduleRunDetails,
+  ScheduleTaskHistory,
+} from "./ScheduleRunDetails.js";
+import { type ScheduleEditorDraftGuard, ScheduleTaskEditor } from "./ScheduleTaskEditor.js";
+import { scheduleFrequencyLabel } from "./ScheduleTiming.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 
 export type ScheduleSidebarView = "all" | "enabled" | "paused" | "history";
@@ -199,18 +200,51 @@ function ScheduleWorkspace({
     void refresh();
   }, [refresh, currentEvent]);
 
+  const confirmLeaveEditor = useCallback(async (): Promise<boolean> => {
+    const guard = editorGuardRef.current;
+    if (!guard || !guard.dirty) return true;
+    if (leavingEditorRef.current) return false;
+    leavingEditorRef.current = true;
+    try {
+      if (guard.invalidReason) {
+        return await confirmAction({
+          title: t("sk.discardInvalidTitle"),
+          description: t("sk.discardInvalidDesc", { reason: guard.invalidReason }),
+          confirmLabel: t("sk.discardChanges"),
+          tone: "danger",
+        });
+      }
+      await guard.flush();
+      return true;
+    } finally {
+      leavingEditorRef.current = false;
+    }
+  }, [t]);
+
   useEffect(() => {
     if (activeView !== priorView.current) {
       priorView.current = activeView;
       if (activeView !== "history") setFilter(activeView);
       setSearch("");
-      setPanel(null);
+      if (editorGuardRef.current?.dirty) {
+        void confirmLeaveEditor().then((ok) => {
+          if (ok && alive.current) setPanel(null);
+        });
+      } else {
+        setPanel(null);
+      }
     }
     if (priorSignal.current !== createSignal) {
       priorSignal.current = createSignal;
-      setPanel({ kind: "new" });
+      if (editorGuardRef.current?.dirty) {
+        void confirmLeaveEditor().then((ok) => {
+          if (ok && alive.current) setPanel({ kind: "new" });
+        });
+      } else {
+        setPanel({ kind: "new" });
+      }
     }
-  }, [activeView, createSignal]);
+  }, [activeView, createSignal, confirmLeaveEditor]);
   useEffect(() => {
     if (!selectedTaskId) {
       previousSelection.current = null;
@@ -241,27 +275,6 @@ function ScheduleWorkspace({
   const handleDraftGuardChange = useCallback((guard: ScheduleEditorDraftGuard | null) => {
     editorGuardRef.current = guard;
   }, []);
-
-  async function confirmLeaveEditor(): Promise<boolean> {
-    const guard = editorGuardRef.current;
-    if (!guard || !guard.dirty) return true;
-    if (leavingEditorRef.current) return false;
-    leavingEditorRef.current = true;
-    try {
-      if (guard.invalidReason) {
-        return await confirmAction({
-          title: t("sk.discardInvalidTitle"),
-          description: t("sk.discardInvalidDesc", { reason: guard.invalidReason }),
-          confirmLabel: t("sk.discardChanges"),
-          tone: "danger",
-        });
-      }
-      await guard.flush();
-      return true;
-    } finally {
-      leavingEditorRef.current = false;
-    }
-  }
 
   function finishClosePanel() {
     setPanel(null);
@@ -347,8 +360,8 @@ function ScheduleWorkspace({
     const outputDirName = SPACE_INBOX_DIR_NAME;
     const safeName = name.replace(/[\\/:*?"<>|]+/g, "-").trim() || t("sk.outputDir");
     const stamp = new Date(run.startedAt).toISOString().slice(0, -1).replace(/[:.]/g, "-");
-    const dir = `${project.path.replace(/\/$/, "")}/${outputDirName}`;
-    const path = `${dir}/${safeName}-${stamp}.md`;
+    const dir = joinWorkspacePath(project.path, outputDirName);
+    const path = joinWorkspacePath(dir, `${safeName}-${stamp}.md`);
     try {
       await window.veloom.files.createDir(dir, project.path).catch((reason) => {
         // i18n-allow-cjk: matches backend MainIpcWorkspace/ProjectFiles existing-target error message

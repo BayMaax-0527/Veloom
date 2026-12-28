@@ -1,9 +1,9 @@
 import { t } from "@veloom/shared/I18n.js";
-import { publishProjectPathChange } from "../app/ProjectPathChanges.js";
-import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
 import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type { FileEntry } from "../../../shared/src/Types.js";
+import { publishProjectPathChange } from "../app/ProjectPathChanges.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { clearEditorDraft } from "./EditorDrafts.js";
 import type { FloatingToastOptions } from "./FloatingToast.js";
@@ -43,6 +43,9 @@ export interface SpaceFileMutationsInput {
   refreshFiles: () => Promise<void>;
   openEntry: (entry: FileEntry, mode?: MarkdownEditorMode) => Promise<boolean | void>;
 }
+
+const inFlightCreateByProject = new Set<string>();
+const inFlightRenameByProject = new Set<string>();
 
 export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
   const {
@@ -88,10 +91,11 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
   }
 
   async function handleCreateSubmit() {
-    if (!projectRoot || !createModal) return;
+    if (!projectRoot || !createModal || inFlightCreateByProject.has(projectRoot)) return;
+    const raw = createName.trim();
+    if (!raw) return;
+    inFlightCreateByProject.add(projectRoot);
     try {
-      const raw = createName.trim();
-      if (!raw) return;
       const safe = raw.replace(/[\\/:*?"<>|]/g, "-");
 
       if (createModal === "folder") {
@@ -175,6 +179,8 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
       setStatusMessage(
         t("cm.spaceMut.createFailed", { message: error instanceof Error ? error.message : String(error) })
       );
+    } finally {
+      inFlightCreateByProject.delete(projectRoot);
     }
   }
 
@@ -199,7 +205,9 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
   }
 
   async function handleRenameSubmit() {
-    if (!projectRoot || !renameTarget || !renameValue.trim()) return;
+    if (!projectRoot || !renameTarget || !renameValue.trim() || inFlightRenameByProject.has(projectRoot))
+      return;
+    inFlightRenameByProject.add(projectRoot);
     try {
       await flushWorkspaceAutoSaves();
       const result = await window.veloom.files.renameItem(renameTarget.path, renameValue.trim(), projectRoot);
@@ -218,6 +226,8 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
       setStatusMessage(
         t("cm.spaceMut.renameFailed", { message: error instanceof Error ? error.message : String(error) })
       );
+    } finally {
+      inFlightRenameByProject.delete(projectRoot);
     }
   }
 
@@ -278,16 +288,20 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         });
       }
       if (res.error) {
-        const destinations = res.moved
-          .map((item) => item.to.slice(projectRoot.length + 1))
-          .join(t("cm.common.listSep"));
-        setStatusMessage(
-          t("cm.spaceMut.movedPartialError", {
-            count: res.moved.length,
-            destinations,
-            error: res.error,
-          })
-        );
+        if (res.moved.length === 0) {
+          setStatusMessage(t("cm.spaceMut.moveFailed", { message: res.error }));
+        } else {
+          const destinations = res.moved
+            .map((item) => item.to.slice(projectRoot.length + 1))
+            .join(t("cm.common.listSep"));
+          setStatusMessage(
+            t("cm.spaceMut.movedPartialError", {
+              count: res.moved.length,
+              destinations,
+              error: res.error,
+            })
+          );
+        }
       } else {
         clearSelected();
         setSelectionMode(false);
@@ -366,16 +380,20 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         });
       }
       if (res.error) {
-        const destinations = res.moved
-          .map((item) => item.to.slice(projectRoot.length + 1))
-          .join(t("cm.common.listSep"));
-        setStatusMessage(
-          t("cm.spaceMut.movedPartialError", {
-            count: res.moved.length,
-            destinations,
-            error: res.error,
-          })
-        );
+        if (res.moved.length === 0) {
+          setStatusMessage(t("cm.spaceMut.moveFailed", { message: res.error }));
+        } else {
+          const destinations = res.moved
+            .map((item) => item.to.slice(projectRoot.length + 1))
+            .join(t("cm.common.listSep"));
+          setStatusMessage(
+            t("cm.spaceMut.movedPartialError", {
+              count: res.moved.length,
+              destinations,
+              error: res.error,
+            })
+          );
+        }
         return res.moved.length > 0;
       }
       if (res.moved.length === 0) return false;

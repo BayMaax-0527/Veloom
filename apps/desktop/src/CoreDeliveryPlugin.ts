@@ -18,7 +18,7 @@ import {
   safeConnectorCustomEnv,
   stdio,
 } from "./CoreConnectorProcess.js";
-import { verifyCliDispatchIdentity } from "./CoreConnectorCli.js";
+import { resolveTrustedCliCommandOverride, verifyCliDispatchIdentity } from "./CoreConnectorCli.js";
 import { field, pathValue, payload } from "./CoreConnectorRows.js";
 import { ConnectorIssue, ensure, json, Session } from "./CoreConnectorSession.js";
 import { validateMcp, verifyMcpToken } from "./CoreConnectorMcp.js";
@@ -213,12 +213,12 @@ export async function submitCliPluginDispatch(
   const dirs = managedConnectorSearchDirs(req.dataDir).filter(
     (dir) => basename(dir) === "plugin-cli-runtime" || "veloom.connector." + basename(dir) === req.plugin.id
   );
-  const configuredCmd =
-    typeof settings.cliCommand === "string" && settings.cliCommand.trim()
-      ? settings.cliCommand.trim()
-      : req.plugin.cli.command;
-  const effectiveCmd =
-    basename(configuredCmd) === basename(req.plugin.cli.command) ? configuredCmd : req.plugin.cli.command;
+  const effectiveCmd = await resolveTrustedCliCommandOverride(
+    settings.cliCommand,
+    req.plugin.cli.command,
+    req.dataDir,
+    dirs
+  );
   const proc = await program(
     effectiveCmd,
     [],

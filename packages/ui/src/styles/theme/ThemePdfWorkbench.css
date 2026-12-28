@@ -76,7 +76,7 @@
   background: var(--vl-surface);
   color: var(--vl-ink);
   box-shadow: var(--vl-elevation-prominent);
-  z-index: var(--vl-z-popover);
+  z-index: var(--vl-z-dropdown);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -258,7 +258,7 @@
   position: absolute;
   top: 10px;
   inset-inline-end: 14px;
-  z-index: var(--vl-z-popover);
+  z-index: var(--vl-z-dropdown);
   width: min(312px, calc(100% - 28px));
   max-height: min(460px, calc(100% - 92px));
   display: flex;
@@ -284,7 +284,7 @@
   top: 10px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: var(--vl-z-popover);
+  z-index: var(--vl-z-dropdown);
   max-width: min(740px, calc(100% - 24px));
   width: max-content;
   display: flex;

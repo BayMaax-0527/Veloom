@@ -1,13 +1,13 @@
 import { join } from "node:path";
 import { acpSteerStrategyToUiMode, TurnInbox } from "@veloom/acp-gateway";
 import { inferDefaultSteerMode, type TurnInboxSnapshot, type TurnSteerMode } from "@veloom/shared/Types.js";
-import { AgentTeamBoard } from "./AgentTeamBoard.js";
 import {
   loadPersistedAgentRuntimeState,
-  savePersistedAgentRuntimeState,
   type PersistedSubagentSummary,
   type PersistedTeamBoardSnapshot,
+  savePersistedAgentRuntimeState,
 } from "./AgentStatePersistence.js";
+import { AgentTeamBoard } from "./AgentTeamBoard.js";
 import { CrossSessionDispatchGuard } from "./CrossSessionTools.js";
 import { GoalDriver } from "./GoalDriver.js";
 import { JobRegistry } from "./JobRegistry.js";
@@ -193,18 +193,24 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
   (rt as { teamBoard: AgentTeamBoard }).teamBoard = new AgentTeamBoard({
     onUpdated: (board) => {
       if (board.sessionId) {
-        persistedBoards.set(board.sessionId, {
-          sessionId: board.sessionId,
-          tasks: (board.tasks ?? []).map((t) => ({
-            id: String(t.id ?? ""),
-            title: String(t.title ?? ""),
-            status: String(t.status ?? ""),
-            ...(t.owner ? { owner: String(t.owner) } : {}),
-          })),
-          messages: [],
-          updatedAt: Date.now(),
-        });
-        schedulePersistAgentState();
+        if (!board.enabled && (board.tasks?.length ?? 0) === 0) {
+          if (persistedBoards.delete(board.sessionId)) {
+            schedulePersistAgentState();
+          }
+        } else {
+          persistedBoards.set(board.sessionId, {
+            sessionId: board.sessionId,
+            tasks: (board.tasks ?? []).map((t) => ({
+              id: String(t.id ?? ""),
+              title: String(t.title ?? ""),
+              status: String(t.status ?? ""),
+              ...(t.owner ? { owner: String(t.owner) } : {}),
+            })),
+            messages: [],
+            updatedAt: Date.now(),
+          });
+          schedulePersistAgentState();
+        }
       }
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:teamBoardUpdated", board);
     },
@@ -228,17 +234,29 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       rt.dispatchIdleSessionTurn?.(rootSessionId);
     },
     onSubagentsUpdated: (payload) => {
+      const scopeId = payload.parentSessionId;
+      const liveIds = new Set(payload.subagents.map((s) => s.id));
+      let changed = false;
+      if (scopeId) {
+        for (const [id, existing] of persistedSubagents.entries()) {
+          if (existing.parentSessionId === scopeId && !liveIds.has(id)) {
+            persistedSubagents.delete(id);
+            changed = true;
+          }
+        }
+      }
       for (const s of payload.subagents) {
         persistedSubagents.set(s.id, {
           id: s.id,
-          parentSessionId: payload.parentSessionId || s.parentSessionId,
+          parentSessionId: scopeId || s.parentSessionId,
           label: s.name || s.role,
           status: s.status,
           summary: s.lastMessagePreview ?? "",
           updatedAt: s.updatedAt || Date.now(),
         });
+        changed = true;
       }
-      if (payload.subagents.length > 0) schedulePersistAgentState();
+      if (changed) schedulePersistAgentState();
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:subagentsUpdated", payload);
     },
     runDirectSubagent: async (params) => {

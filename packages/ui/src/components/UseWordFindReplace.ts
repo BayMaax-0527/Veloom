@@ -57,8 +57,8 @@ export function useWordFindReplace({
   }, []);
 
   const matchEntries = useMemo<WordSearchMatchEntry[]>(() => {
-    const q = findQuery.trim().toLowerCase();
-    if (!q) return [];
+    const q = findQuery.toLowerCase();
+    if (!q.trim()) return [];
     const list: WordSearchMatchEntry[] = [];
     const sourceBlocks = editMode ? draftHistory.current.blocks : blocks;
     for (const blk of sourceBlocks) {
@@ -123,6 +123,10 @@ export function useWordFindReplace({
   const handleReplaceAll = useCallback(() => {
     if (!editMode || !findQuery) return;
     const res = applyWordReplaceAll(draftHistory.current, findQuery, replaceValue, includeHeadersFooters);
+    if (res.count === 0) {
+      toast.info(t("sf.officeEdit.find.replacedCount", { count: 0 }));
+      return;
+    }
     setDraftHistory((prev) => pushWordDraftState(prev, res.state, true, null));
     toast.success(t("sf.officeEdit.find.replacedCount", { count: res.count }));
     onAfterMutate();

@@ -575,14 +575,16 @@ export function isShellSegmentSafeForAutoAllow(
       pastDoubleDash = true;
       continue;
     }
-    const isFlag = !pastDoubleDash && arg.startsWith("-") && arg.length > 1;
-    if (isFlag) {
+    if (!pastDoubleDash && arg.startsWith("-") && arg.length > 1) {
       const eqIdx = arg.indexOf("=");
-      if (eqIdx > 0 && eqIdx < arg.length - 1) {
-        const rhs = arg.slice(eqIdx + 1);
-        if (isUnsafeAutoAllowPathToken(rhs, mergedSensitivePatterns, isFileReader, false, context)) {
-          return false;
-        }
+      const tail =
+        eqIdx > 0 && eqIdx < arg.length - 1
+          ? arg.slice(eqIdx + 1)
+          : (!arg.startsWith("--") && arg.length > 2) || /[/\\~]|\.\./.test(arg)
+            ? arg.slice(2)
+            : "";
+      if (tail && isUnsafeAutoAllowPathToken(tail, mergedSensitivePatterns, isFileReader, false, context)) {
+        return false;
       }
       continue;
     }

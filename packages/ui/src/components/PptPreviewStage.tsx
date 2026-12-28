@@ -180,14 +180,17 @@ export function PptPreviewStage({
     setActiveMatchIdx(0);
   }, [findQuery]);
 
+  const slideIdxRef = useRef(slideIdx);
+  slideIdxRef.current = slideIdx;
+
   useEffect(() => {
     if (!findOpen) return;
     const clamped = findMatches.length > 0 ? Math.min(activeMatchIdx, findMatches.length - 1) : 0;
     const hit = findMatches[clamped];
     if (!hit) return;
-    if (hit.slideIdx !== slideIdx) onGoSlide(hit.slideIdx);
+    if (hit.slideIdx !== slideIdxRef.current) onGoSlide(hit.slideIdx);
     if (hit.target === "notes") setNotesOpen(true);
-  }, [activeMatchIdx, findMatches, findOpen, onGoSlide, slideIdx]);
+  }, [activeMatchIdx, findMatches, findOpen, onGoSlide]);
 
   const pptItems: ToolbarActionItem[] = [
     ...(slides.length > 0

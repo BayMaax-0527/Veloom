@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
+import { VELOOM_SELF_BUNDLE_IDS } from "@veloom/shared/AsarPath.js";
 
 /**
  * Lightweight Cordis observer plugin injected into `dsh --profile cua-mcp` via `--patch`.
@@ -160,7 +161,7 @@ class ObserverBridgeEmitter {
   }
 }
 
-const SELF_PROTECTED_TARGET_TOKENS = ["veloom", "com.veloom.desktop", "com.veloom.app", "veloom helper"];
+const SELF_PROTECTED_TARGET_TOKENS = ["veloom", "veloom helper", ...VELOOM_SELF_BUNDLE_IDS];
 
 function isSelfProtectedTarget(target?: { appId?: string; appName?: string; windowId?: string }): boolean {
   if (!target) return false;

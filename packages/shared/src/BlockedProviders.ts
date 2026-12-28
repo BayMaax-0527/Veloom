@@ -29,6 +29,8 @@ const BLOCKED_CLI_STEMS: ReadonlySet<string> = new Set([
   "claude-code",
   "claude-acp",
   "claude-agent-acp",
+  "anthropic",
+  "anthropic-cli",
 ]);
 
 const CLI_RUNNER_STEMS: ReadonlySet<string> = new Set([
@@ -51,13 +53,24 @@ const CLI_RUNNER_STEMS: ReadonlySet<string> = new Set([
   "sudo",
   "curl",
   "wget",
+  "python",
+  "python3",
+  "deno",
+  "pipx",
+  "nohup",
+  "nice",
+  "timeout",
+  "xargs",
+  "ruby",
+  "perl",
+  "exec",
 ]);
 
 const BLOCKED_MODEL_CLAUDE_RE = /(?:^|[/._:@-])claude(?:$|[/._:@-\d])/i;
 const BLOCKED_MODEL_ANTHROPIC_RE = /(?:^|[/._:@-])anthropic(?:$|[/._:@-])/i;
 const BLOCKED_HOST_LABEL_RE = /(?:^|[.-])(?:anthropic|claude)(?:$|[.-])/i;
 const BLOCKED_CLI_PATH_SEGMENT_RE =
-  /(?:^|[\/=:\s'"`])(?:@anthropic-ai\/|@agentclientprotocol\/claude|claude-agent-acp(?:\/|$)|claude-code(?:\/|$)|\.claude(?:\/|$)|claude-plugins-official(?:\/|$))/i;
+  /(?:^|[/=:\s'"`])(?:@anthropic-ai\/|@agentclientprotocol\/claude|claude-agent-acp(?:\/|$)|claude-code(?:\/|$)|\.claude(?:\/|$)|claude-plugins-official(?:\/|$))/i;
 
 const SHELL_RUNNER_STEMS: ReadonlySet<string> = new Set([
   "sh",
@@ -240,6 +253,24 @@ export function isBlockedModelId(modelId?: string | null): boolean {
   const clean = modelId?.trim();
   if (!clean) return false;
   return BLOCKED_MODEL_CLAUDE_RE.test(clean) || BLOCKED_MODEL_ANTHROPIC_RE.test(clean);
+}
+
+export function findBlockedConfigModel(
+  options?: ReadonlyArray<{
+    type?: string;
+    id?: string;
+    category?: string | null;
+    currentValue?: unknown;
+  }> | null
+): string | null {
+  if (!Array.isArray(options)) return null;
+  const opt = options.find(
+    (o) => (!o?.type || o.type === "select") && (o?.category === "model" || o?.id === "model")
+  );
+  if (opt && typeof opt.currentValue === "string" && isBlockedModelId(opt.currentValue)) {
+    return opt.currentValue;
+  }
+  return null;
 }
 
 export function filterAllowedModelIds(models?: ReadonlyArray<string> | null): string[] {

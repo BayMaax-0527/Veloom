@@ -91,6 +91,18 @@ export function useMarkdownSourceOps({
   const [replaceQuery, setReplaceQuery] = useState("");
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const selectedSource = useRef<{ text: string; start: number; body: string } | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const documentFilePathRef = useRef(documentFilePath);
+  documentFilePathRef.current = documentFilePath;
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const matchOffsets = useMemo(() => {
     if (!findQuery) return [];
@@ -114,7 +126,7 @@ export function useMarkdownSourceOps({
   }, [matchOffsets.length, activeMatchIdx]);
 
   function changeSource(text: string, forceHistory = false) {
-    commitChange(applyTextareaChange(draft, text), forceHistory);
+    commitChange(applyTextareaChange(draftRef.current, text), forceHistory);
   }
 
   function focusSelection(start: number, end: number) {
@@ -179,9 +191,11 @@ export function useMarkdownSourceOps({
       flashToast(t("mr.source.imageTooLarge"));
       return;
     }
+    const startDocPath = documentFilePathRef.current;
+    const isStillActive = () => mountedRef.current && documentFilePathRef.current === startDocPath;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result !== "string") return;
+      if (!isStillActive() || typeof reader.result !== "string") return;
       const dataUrl = reader.result;
       const alt = file.name
         .replace(/\.[^.]+$/, "")
@@ -195,13 +209,15 @@ export function useMarkdownSourceOps({
             fileName: file.name || "image.png",
             mimeType: file.type || "image/png",
             dataBase64: dataUrl,
-            documentPath: documentFilePath ?? null,
+            documentPath: startDocPath ?? null,
           })
           .then((saved) => {
+            if (!isStillActive()) return;
             insertSnippet(`![${alt}](${saved.markdownPath})\n`);
             flashToast(t("mr.source.imageSavedTo", { path: saved.relativePath }));
           })
           .catch(() => {
+            if (!isStillActive()) return;
             insertSnippet(`![${alt}](${dataUrl})\n`);
           });
         return;

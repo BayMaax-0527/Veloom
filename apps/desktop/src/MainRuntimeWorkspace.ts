@@ -16,7 +16,7 @@ import type {
   DraftResolutionInput,
   StreamEvent,
 } from "@veloom/shared/Types.js";
-import { canonicalPathsEqualSync, pathsEqual, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
+import { canonicalPathsEqualSync, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
 const activeEventSessionByPool = new WeakMap<MainRuntime, Map<string, string>>();
@@ -152,7 +152,7 @@ export async function resolveCanvasDraft(
     if (!ownerRoot || !canonicalPathsEqualSync(ownerRoot, root)) throw new Error("该草稿属于另一项目");
     // Rejection remains possible after a file is removed.
     const file = await resolveProjectPath(root, target.filePath, params.status === "rejected");
-    if (!target.filePath || pathsEqual(file, root)) throw new Error("修订草稿未关联项目文件");
+    if (!target.filePath || canonicalPathsEqualSync(file, root)) throw new Error("修订草稿未关联项目文件");
     let updatedContent: string | undefined;
     let revision: string | undefined;
     if (params.status === "applied") {

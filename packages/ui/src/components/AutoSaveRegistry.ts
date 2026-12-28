@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type AutoSaveScope =
-  "todo" | "loom" | "space" | "workbench" | "loomPane" | "schedule" | "settings" | "default";
+  | "todo"
+  | "loom"
+  | "space"
+  | "workbench"
+  | `workbench:${string}`
+  | "loomPane"
+  | "schedule"
+  | "settings"
+  | "default";
 
 type FlushHandler = () => Promise<boolean>;
 const flushHandlers = new Map<FlushHandler, AutoSaveScope>();
@@ -28,7 +36,14 @@ export function trackPendingAutoSaveFlush(
 
 export async function flushAllAutoSaves(scope?: AutoSaveScope): Promise<boolean> {
   // Project changes unmount the entire right pane. A source change affects its Loom editors only.
-  const applies = (s: AutoSaveScope) => s === scope || (scope === "workbench" && s === "loomPane");
+  // A single-tab workbench flush (`workbench:<path>`) only flushes that tab (plus unscoped `"workbench"`).
+  const applies = (s: AutoSaveScope) => {
+    if (!scope) return true;
+    if (s === scope) return true;
+    if (scope === "workbench") return s === "loomPane" || s.startsWith("workbench:");
+    if (scope.startsWith("workbench:")) return s === "workbench";
+    return false;
+  };
   const targets = scope
     ? [...flushHandlers.entries()].filter(([, s]) => applies(s)).map(([fn]) => fn)
     : [...flushHandlers.keys()];

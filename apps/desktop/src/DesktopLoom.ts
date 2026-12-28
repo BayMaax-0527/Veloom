@@ -1,53 +1,53 @@
-import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
-import { surfaceRecord } from "./SurfaceStorage.js";
-import { dialog } from "electron";
-import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
+import { nextAlarm, nextWake } from "@veloom/context-loom/lite/LoomSchedule";
 import type { CoreSelection, CoreState, LoomCoreBridge, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
+import type { LiteRequest } from "@veloom/shared/LoomLite.js";
+import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
+import { dialog } from "electron";
 import {
   check,
   emptySelection,
   hash,
   requireItem,
 } from "../../../packages/context-loom/src/core/Contracts.js";
+import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
 import type { CoreBackup, SnapshotPort } from "../../../packages/context-loom/src/core/SnapshotSchema.js";
 import type { TaskOperation } from "../../../packages/context-loom/src/core/TaskContract.js";
-import {
-  closeAllLiveSessions,
-  notifyLoom2Updated,
-  revokeExtensionConnections,
-  type MainRuntime,
-} from "./MainRuntime.js";
-import type { CoreWorkerClient } from "./CoreWorkerClient.js";
-import { LiteStateHost } from "./LiteStateHost.js";
-import { findAccess, invalidateCoreAcpProviderCache, type Access, ReadSession } from "./CoreAccess.js";
+import type {
+  DeliveryBatch,
+  DeliveryIssue,
+  DeliverySelection,
+} from "../../../packages/shared/src/LoomDelivery.js";
+import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
+import { ActionDelivery } from "./ActionDelivery.js";
+import { captureConnectorVersions } from "./ConnectorCapture.js";
+import { type Access, findAccess, invalidateCoreAcpProviderCache, ReadSession } from "./CoreAccess.js";
 import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import type { CaptureIndex } from "./CoreCaptures.js";
-import type {
-  DeliverySelection,
-  DeliveryIssue,
-  DeliveryBatch,
-} from "../../../packages/shared/src/LoomDelivery.js";
-import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
+import { CoreContinuity } from "./CoreContinuity.js";
+import { retainExportOrigin } from "./CoreExportOrigins.js";
 import { routeReceipt } from "./CoreRoutes.js";
+import { allowClearedSource, removeSource } from "./CoreScope.js";
+import type { CoreWorkerClient } from "./CoreWorkerClient.js";
 import {
   configureDesktopLoomScope,
   inspectDesktopLoomConnector,
   resolveDesktopLoomAccess,
 } from "./DesktopLoomScopeOps.js";
-import { retainExportOrigin } from "./CoreExportOrigins.js";
-import { captureConnectorVersions } from "./ConnectorCapture.js";
-import { nextWake, nextAlarm } from "@veloom/context-loom/lite/LoomSchedule";
-import { interruptTemporaryMail, nextTemporaryWake } from "./LiteTemporaryScope.js";
-import { LoomRunQueue, resolveRunFocus } from "./LoomRunQueue.js";
-import { CoreContinuity } from "./CoreContinuity.js";
-import { allowClearedSource, removeSource } from "./CoreScope.js";
-import { ActionDelivery } from "./ActionDelivery.js";
-import { loomQuery } from "./LiteTools.js";
 import { LiteAssistant } from "./LiteAssistant.js";
-import type { LiteRequest } from "@veloom/shared/LoomLite.js";
+import { LiteStateHost } from "./LiteStateHost.js";
+import { interruptTemporaryMail, nextTemporaryWake } from "./LiteTemporaryScope.js";
+import { loomQuery } from "./LiteTools.js";
+import { LoomRunQueue, resolveRunFocus } from "./LoomRunQueue.js";
+import {
+  closeAllLiveSessions,
+  type MainRuntime,
+  notifyLoom2Updated,
+  revokeExtensionConnections,
+} from "./MainRuntime.js";
 import { migrateQuickInbox } from "./QuickInboxMigration.js";
+import { surfaceRecord } from "./SurfaceStorage.js";
 import { veloomLogger } from "./VeloomLogger.js";
-import { isFatalWorkerFault, WorkerSupervisor, type WorkerHealthSnapshot } from "./WorkerSupervisor.js";
+import { isFatalWorkerFault, type WorkerHealthSnapshot, WorkerSupervisor } from "./WorkerSupervisor.js";
 
 const HOST_STORAGE_FAULT_RE =
   /SQLITE_|file is not a database|not a database|database is not open|database has been closed|cannot operate on a closed database|I\/O error|disk full/i;
@@ -307,6 +307,10 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     await this.suspendPromise;
     await this.delivery?.close().catch(() => {});
     this.delivery = undefined;
+    const prev = this.connection;
+    this.connection = undefined;
+    await prev?.close().catch(() => {});
+    if (this.closing || this.rt.isQuitting) return;
     await this.attachWorker();
     if (this.closing || this.rt.isQuitting) return;
     await this.refresh();
@@ -823,6 +827,18 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     this.delivery?.suspend();
     try {
       await this.stopRun("interruptRun", true);
+      let drainTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          this.runs.drain().catch(() => {}),
+          new Promise<void>((resolve) => {
+            drainTimer = setTimeout(resolve, 4000);
+            drainTimer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (drainTimer) clearTimeout(drainTimer);
+      }
       const restore = this.assistant?.prepareRestore(value);
       const hasLitePayload = Boolean(restore && value.data.lite);
       await this.delivery?.invalidate();

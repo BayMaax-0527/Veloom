@@ -224,7 +224,7 @@ export function updateSessionConfigWithPlanGuard(
     );
     if (patch.loomReferenceEnabled !== undefined) await rt.loomCore?.sourceChanged?.("chat", sessionId);
     let config: ProviderConfigState | null = null;
-    const projectPath = rt.db.getProject(current.projectId)?.path ?? rt.appRoot;
+    const projectPath = rt.db.getProject(current.projectId)?.path ?? rt.dataDir;
 
     const modelOrThoughtOrModeChanged =
       patch.modelId !== undefined || patch.thoughtLevel !== undefined || patch.modeId !== undefined;

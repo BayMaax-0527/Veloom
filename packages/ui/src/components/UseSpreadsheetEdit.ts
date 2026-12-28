@@ -65,8 +65,10 @@ export function useSpreadsheetEdit({
   const revisionRef = useRef<string | null>(data.revision ?? null);
 
   useEffect(() => {
-    if (data.revision) revisionRef.current = data.revision;
-  }, [data.revision]);
+    if (data.revision && (!editMode || history.current.ops.length === 0)) {
+      revisionRef.current = data.revision;
+    }
+  }, [data.revision, editMode, history.current.ops.length]);
 
   useEffect(() => {
     return () => {
@@ -351,6 +353,26 @@ export function useSpreadsheetEdit({
           ...(saveAsCopy ? { saveAsCopy: true } : {}),
           ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
         });
+        const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
+        const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
+        const detail = warnings.join("; ") || res?.error?.trim() || "";
+        if (appliedOps === 0) {
+          const base = t("sf.officeEdit.saveNoneApplied");
+          setSaveError(detail ? `${base}: ${detail}` : base);
+          return;
+        }
+        if (appliedOps !== undefined && appliedOps < opsToSend.length) {
+          const base = t("sf.officeEdit.savePartialWarning", {
+            applied: appliedOps,
+            total: opsToSend.length,
+          });
+          setSaveError(detail ? `${base}: ${detail}` : base);
+          return;
+        }
+        if (warnings.length > 0) {
+          setSaveError(`${t("sf.officeEdit.saveCompletedWithWarnings")}: ${warnings.join("; ")}`);
+          return;
+        }
         if (!res?.ok) {
           throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
         }

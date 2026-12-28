@@ -1,3 +1,4 @@
+import { crc32, inflateRawSync } from "node:zlib";
 import JSZip from "jszip";
 import ZipStream from "zip-stream";
 import { backupConfigFiles, excludedBackupPart } from "./BackupConfig.js";
@@ -119,35 +120,149 @@ export function compressBackupArchive(
   });
 }
 
+interface JsZipCompressedData {
+  compressedSize?: number;
+  uncompressedSize?: number;
+  crc32?: number;
+  compression?: { magic?: string };
+  compressedContent?: Uint8Array | Buffer;
+}
+
+interface JsZipWorkerLike {
+  isPaused?: boolean;
+  isFinished?: boolean;
+  previous?: JsZipWorkerLike | null;
+  cleanUp?: () => void;
+  pause?: () => void;
+}
+
+interface JsZipInternalStreamLike {
+  _worker?: JsZipWorkerLike;
+  on: (event: string, cb: (...args: unknown[]) => void) => JsZipInternalStreamLike;
+  resume: () => JsZipInternalStreamLike;
+  pause: () => JsZipInternalStreamLike;
+}
+
+function isZlibMaxOutputError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as { code?: unknown }).code;
+  const message = (err as { message?: unknown }).message;
+  return (
+    code === "ERR_BUFFER_TOO_LARGE" ||
+    (typeof message === "string" && message.includes("Cannot create a Buffer larger than"))
+  );
+}
+
+function haltJsZipWorkerChain(worker?: JsZipWorkerLike): void {
+  const chain: JsZipWorkerLike[] = [];
+  const seen = new Set<JsZipWorkerLike>();
+  let cur: JsZipWorkerLike | null | undefined = worker;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    chain.push(cur);
+    cur.isPaused = true;
+    cur.isFinished = true;
+    cur = cur.previous;
+  }
+  queueMicrotask(() => {
+    for (const w of chain) {
+      try {
+        w.cleanUp?.();
+      } catch {
+        // ignore
+      }
+    }
+  });
+}
+
 async function readBoundedZipEntryBuffer(
   item: JSZip.JSZipObject,
   maxEntryBytes: number,
   remainingTotalBytes: number
 ): Promise<Buffer> {
-  const cap = Math.min(maxEntryBytes, remainingTotalBytes);
-  const declared = Number(
-    (item as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize
-  );
+  const cap = Math.floor(Math.min(maxEntryBytes, remainingTotalBytes));
+  if (cap < 0) {
+    throw new Error(`备份解压体积超过安全上限：${item.name}`);
+  }
+  const rawData = (item as unknown as { _data?: JsZipCompressedData })._data;
+  const declared = Number(rawData?.uncompressedSize);
   if (Number.isFinite(declared) && declared > cap) {
     throw new Error(`备份条目体积超过安全上限：${item.name}`);
   }
-  const chunks: Buffer[] = [];
-  let total = 0;
-  await new Promise<void>((resolveRead, rejectRead) => {
-    const stream = item.nodeStream("nodebuffer");
-    stream.on("data", (chunk: Buffer) => {
-      total += chunk.byteLength;
-      if (total > cap) {
-        stream.pause();
-        rejectRead(new Error(`备份解压体积超过安全上限：${item.name}`));
-        return;
+  const magic = rawData?.compression?.magic;
+  const compressed = rawData?.compressedContent;
+  if (compressed instanceof Uint8Array && (magic === "\x00\x00" || magic === "\x08\x00")) {
+    let out: Buffer;
+    if (magic === "\x00\x00") {
+      if (compressed.byteLength > cap) {
+        throw new Error(`备份解压体积超过安全上限：${item.name}`);
       }
-      chunks.push(chunk);
-    });
-    stream.on("end", () => resolveRead());
-    stream.on("error", rejectRead);
+      out = Buffer.from(compressed.buffer, compressed.byteOffset, compressed.byteLength);
+    } else {
+      try {
+        out = inflateRawSync(compressed, { maxOutputLength: Math.max(1, cap) });
+      } catch (err) {
+        if (isZlibMaxOutputError(err)) {
+          throw new Error(`备份解压体积超过安全上限：${item.name}`);
+        }
+        throw new Error(`备份 ZIP 条目损坏：${item.name}`, { cause: err });
+      }
+      if (out.byteLength > cap) {
+        throw new Error(`备份解压体积超过安全上限：${item.name}`);
+      }
+    }
+    if (typeof rawData?.crc32 === "number" && crc32(out) >>> 0 !== rawData.crc32 >>> 0) {
+      throw new Error(`备份条目校验和不匹配，文件可能已损坏：${item.name}`);
+    }
+    return out;
+  }
+
+  // Fallback for in-memory or Promise-backed JSZip entries using internalStream + worker halt.
+  return new Promise<Buffer>((resolveRead, rejectRead) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const helper = (
+      item as unknown as { internalStream: (type: "nodebuffer") => JsZipInternalStreamLike }
+    ).internalStream("nodebuffer");
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      try {
+        helper.pause();
+      } catch {
+        // ignore
+      }
+      haltJsZipWorkerChain(helper._worker);
+      rejectRead(err);
+    };
+
+    helper
+      .on("data", (chunk: unknown) => {
+        if (settled) return;
+        const buf = Buffer.isBuffer(chunk)
+          ? chunk
+          : chunk instanceof Uint8Array
+            ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+            : Buffer.from(String(chunk));
+        total += buf.byteLength;
+        if (total > cap) {
+          fail(new Error(`备份解压体积超过安全上限：${item.name}`));
+          return;
+        }
+        chunks.push(buf);
+      })
+      .on("error", (err: unknown) => {
+        fail(err instanceof Error ? err : new Error(String(err)));
+      })
+      .on("end", () => {
+        if (settled) return;
+        settled = true;
+        resolveRead(Buffer.concat(chunks));
+      })
+      .resume();
   });
-  return Buffer.concat(chunks);
 }
 
 export async function readBackupArchiveZip(buffer: Buffer, trustedEncrypted: boolean) {

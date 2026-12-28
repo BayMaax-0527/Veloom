@@ -3,6 +3,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { ElicitationDecisionPayload, PermissionRequestPayload } from "@veloom/shared/Types.js";
+import { HOST_WORKSPACE_READ_TOOL_NAMES } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import {
   buildAcpElicitationResponse,
   type createAcpMcpApprovalTracker,
@@ -17,7 +18,6 @@ import {
   sendEvent,
   showDesktopNotification,
 } from "./MainRuntime.js";
-import { HOST_WORKSPACE_READ_TOOL_NAMES } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { type createScheduledAcpRelayGuard, matchScopedMcpPermissionRequest } from "./ScheduledAcpRelay.js";
 import { isPathInsideTrustedExternalDirs, isProtectedSensitiveFile } from "./SecurityRules.js";
@@ -163,6 +163,19 @@ export async function handleAcpPermissionRequest(
     );
   }
 
+  const captureApprovedEditCheckpoints = async () => {
+    const toolKind = params.toolCall.kind ?? "other";
+    if (toolKind !== "edit" && toolKind !== "delete" && toolKind !== "move") return;
+    if (!entry.activeCheckpointRecorder || locations.length === 0) return;
+    for (const loc of locations) {
+      if (!loc?.path) continue;
+      const resolvedInProject = await resolveProjectPath(projectPath, loc.path, true).catch(() => null);
+      if (resolvedInProject) {
+        await entry.activeCheckpointRecorder.captureBeforeWrite(resolvedInProject).catch(() => {});
+      }
+    }
+  };
+
   const verdict = evaluateInteractiveAcpPermission({
     params,
     policy,
@@ -174,6 +187,8 @@ export async function handleAcpPermissionRequest(
   });
   if (!current()) return { outcome: { outcome: "cancelled" } };
   if (verdict.decision === "allow") {
+    await captureApprovedEditCheckpoints();
+    if (!current()) return { outcome: { outcome: "cancelled" } };
     return { outcome: { outcome: "selected", optionId: verdict.optionId } };
   }
   if (verdict.decision === "deny") {
@@ -312,6 +327,8 @@ export async function handleAcpPermissionRequest(
     const onceOpt = params.options.find((o) => o.kind === "allow_once");
     if (onceOpt) wireOptionId = onceOpt.optionId;
   }
+  await captureApprovedEditCheckpoints();
+  if (!current()) return { outcome: { outcome: "cancelled" } };
   if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
     emitStage(
       rt,

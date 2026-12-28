@@ -1,33 +1,33 @@
 import { t } from "@veloom/shared/I18n.js";
-import { formatIpcError } from "./ErrorMessages.js";
+import { useCallback, useRef, useState } from "react";
+import {
+  briefTurnIssue,
+  hasBrief,
+  type MatterTurnTarget,
+  matterAttachmentHandle,
+} from "../../../shared/src/MatterAttachment.js";
+import { MIND_MAP_BRANCH_ERROR } from "../../../shared/src/Mindmap.js";
+import type { MessageRecord, ProjectRecord, ProviderId } from "../../../shared/src/Types.js";
+import { hasChatPayload, parseControlSlashCommand } from "../components/ComposerHelpers.js";
+import { clearProjectEditorDrafts } from "../components/EditorDrafts.js";
+import { pushFloatingToast } from "../components/FloatingToast.js";
+import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
 import {
   chatScope,
   references,
   removeReferences,
   withReferences,
 } from "../components/surface/SurfaceReferences.js";
-import { runInlineAiRewriteAction } from "./UseChatInlineRewrite.js";
-import { createSendingSession } from "./ChatSendSession.js";
-import { useSyncDraftProvider } from "./UseAppRestoreSync.js";
-import { markSessionSending, unmarkSessionSending } from "./UseWorkspaceBootstrap.js";
-import { useCallback, useRef, useState } from "react";
-import {
-  briefTurnIssue,
-  hasBrief,
-  matterAttachmentHandle,
-  type MatterTurnTarget,
-} from "../../../shared/src/MatterAttachment.js";
-import type { MessageRecord, ProjectRecord, ProviderId } from "../../../shared/src/Types.js";
 import { addReference } from "./AppTypes.js";
+import { createSendingSession } from "./ChatSendSession.js";
+import { formatIpcError } from "./ErrorMessages.js";
+import { useSyncDraftProvider } from "./UseAppRestoreSync.js";
+import type { UseChatActionsParams } from "./UseChatActionsTypes.js";
+import { runInlineAiRewriteAction } from "./UseChatInlineRewrite.js";
 import { createChatSecondaryActions } from "./UseChatSecondaryActions.js";
 import { useRejectedChatDraft } from "./UseMatterDrafts.js";
-import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
-import { MIND_MAP_BRANCH_ERROR } from "../../../shared/src/Mindmap.js";
-import { hasChatPayload, parseControlSlashCommand } from "../components/ComposerHelpers.js";
-import { clearProjectEditorDrafts } from "../components/EditorDrafts.js";
-import { pushFloatingToast } from "../components/FloatingToast.js";
+import { markSessionSending, unmarkSessionSending } from "./UseWorkspaceBootstrap.js";
 import { clearProjectSessionDrafts } from "./WorkspaceSessionStorage.js";
-import type { UseChatActionsParams } from "./UseChatActionsTypes.js";
 
 export type { UseChatActionsParams } from "./UseChatActionsTypes.js";
 
@@ -478,9 +478,17 @@ export function useChatActions(params: UseChatActionsParams) {
         flashSessionToast(t("apt.sidechat.noSessionToast"));
         return;
       }
-      changeInput("");
+      if (!params.onOpenSidechat) return;
       const initialPrompt = sideMatch[1]?.trim() || undefined;
-      await params.onOpenSidechat?.({ initialPrompt });
+      try {
+        const res = await params.onOpenSidechat({ initialPrompt });
+        if (res && !res.ok) {
+          return;
+        }
+        changeInput((previous) => (previous.trim() === text ? "" : previous));
+      } catch (err) {
+        flashSessionToast(err instanceof Error ? err.message : t("apt.sidechat.createFailedToast"));
+      }
       return;
     }
     const controlCmd = !inline && sentAttachments.length === 0 ? parseControlSlashCommand(text) : null;

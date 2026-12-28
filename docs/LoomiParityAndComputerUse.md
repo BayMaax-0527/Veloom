@@ -177,7 +177,7 @@
      - `cua/operation-submit`：提取 `sessionId`、`method`、`target: { appId, appName, windowId }`、`useSystemInput`，并在 `finished` 兑现后上报完成事件及 `activate`/`show` 返回的新 `windowId`；
      - `cua/operation-prepare`：**同步非阻塞**上报窗口点坐标（macOS window points，与 `window.bounds` 同坐标系）下的 `pointer`（`move` / `click(count, holdMs)` / `drag(toX, toY, durationMs)`）、`key`（含 `modifiers`）与脱敏后的 `text` 事件，确保对上游原生操控 **0 ms 阻塞延迟**；
      - 密码与敏感文本脱敏：对 `typeText` / `paste` 事件默认**不向前端或日志明文广播长文本/密码内容**（仅展示字符数或脱敏摘要，如「输入文本（12 字符）」或低敏短标签，且绝不落盘）。
-   - 通过环境变量传入的 `VELOOM_CUA_BRIDGE_ENDPOINT` + `VELOOM_CUA_BRIDGE_TOKEN` 将事件以 NDJSON 实时推回 Veloom 主进程 [ComputerUseApprovalBridge.ts](../apps/desktop/src/ComputerUseApprovalBridge.ts)。
+   - 通过环境变量传入的 `VELOOM_CUA_BRIDGE_ENDPOINT` + `VELOOM_CUA_OBSERVER_TOKEN` 将事件以 NDJSON 实时推回 Veloom 主进程 [ComputerUseApprovalBridge.ts](../apps/desktop/src/ComputerUseApprovalBridge.ts)。
 2. **主进程监控中枢与帧采集器（`ComputerUseMonitorHub.ts` + 扩展 `ComputerUseNativeMacHelper.ts`）**：
    - **三类帧源协同（全部 0 token 消耗、不进模型上下文、不写磁盘）**：
      1. **免费复用帧**：拦截 `cua-proxy.js` 返回的 `cua_run_code` 内联 `image` 块，直接同步为对应窗口最新帧；

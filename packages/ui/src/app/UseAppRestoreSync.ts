@@ -1,6 +1,3 @@
-import type React from "react";
-import type { UseChatActionsParams } from "./UseChatActions.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AppPreferences,
   CanvasDraftRecord,
@@ -14,13 +11,16 @@ import type {
   ScheduledTaskRecord,
   SessionRecord,
 } from "@veloom/shared";
+import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import type React from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  type AppNavTab,
   buildInlineAiStatusMap,
   FALLBACK_PROVIDER_LABELS,
-  resolveProviderDisplayLabel,
-  type AppNavTab,
   type InlineAiTaskState,
   type LiveTurnState,
+  resolveProviderDisplayLabel,
 } from "./AppTypes.js";
 import {
   formatDraftPreviewTitle,
@@ -28,6 +28,7 @@ import {
   makeChatDraftScopeKey,
   sessionHasDraft,
 } from "./EmptySessionGuard.js";
+import type { UseChatActionsParams } from "./UseChatActions.js";
 import { clearSessionDraft, patchPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
 type EmptySessionRightPaneCleaner = (sessionId: string) => void;
@@ -194,8 +195,8 @@ export function useProjectDraftState(
           draft.status === "pending" &&
           activeProjectPath &&
           (draft.projectRoot
-            ? draft.projectRoot === activeProjectPath
-            : draft.filePath?.startsWith(activeProjectPath.replace(/\/$/, "") + "/"))
+            ? sameWorkspacePath(draft.projectRoot, activeProjectPath)
+            : isPathWithinRoot(draft.filePath, activeProjectPath))
       ),
     [drafts, activeProjectPath]
   );

@@ -1,6 +1,3 @@
-import { t as translate } from "@veloom/shared/I18n.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { diffLines } from "diff";
 import {
   ArrowLeft,
   Check,
@@ -14,6 +11,7 @@ import {
   RotateCcw,
   Rows2,
 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CanvasDraftRecord,
   GitDiffResult,
@@ -24,8 +22,9 @@ import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
-import { ViewFilterStrip } from "./ViewFilterStrip.js";
+import { buildDiffRows, parsePatchHunks, statusBadge } from "./RightChangesDiffHelpers.js";
 import styles from "./RightChangesTab.module.css";
+import { ViewFilterStrip } from "./ViewFilterStrip.js";
 
 interface RightChangesTabProps {
   projectRoot: string | null;
@@ -39,164 +38,6 @@ interface RightChangesTabProps {
   onRejectDraft: (draftId: string) => Promise<void>;
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
   onSendDiffToChat?: (prompt: string) => void;
-}
-
-interface DiffRow {
-  kind: "context" | "add" | "del";
-  oldLine?: number;
-  newLine?: number;
-  text: string;
-}
-
-interface SplitRow {
-  left?: { line: number; text: string; kind: "context" | "del" };
-  right?: { line: number; text: string; kind: "context" | "add" };
-}
-
-function buildDiffRows(oldContent: string, newContent: string): { unified: DiffRow[]; split: SplitRow[] } {
-  const parts = diffLines(oldContent, newContent);
-  const unified: DiffRow[] = [];
-  const split: SplitRow[] = [];
-  let oldLine = 1;
-  let newLine = 1;
-
-  for (let i = 0; i < parts.length; i += 1) {
-    const part = parts[i];
-    const rawLines = part.value.split("\n");
-    if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
-
-    if (!part.added && !part.removed) {
-      for (const text of rawLines) {
-        unified.push({ kind: "context", oldLine, newLine, text });
-        split.push({
-          left: { line: oldLine, text, kind: "context" },
-          right: { line: newLine, text, kind: "context" },
-        });
-        oldLine += 1;
-        newLine += 1;
-      }
-      continue;
-    }
-
-    if (part.removed && parts[i + 1]?.added) {
-      const next = parts[i + 1];
-      const nextLines = next.value.split("\n");
-      if (nextLines.length > 0 && nextLines[nextLines.length - 1] === "") nextLines.pop();
-
-      for (const text of rawLines) {
-        unified.push({ kind: "del", oldLine, text });
-        oldLine += 1;
-      }
-      const startNew = newLine;
-      for (const text of nextLines) {
-        unified.push({ kind: "add", newLine, text });
-        newLine += 1;
-      }
-
-      const maxLen = Math.max(rawLines.length, nextLines.length);
-      const startOld = oldLine - rawLines.length;
-      for (let k = 0; k < maxLen; k += 1) {
-        split.push({
-          left: k < rawLines.length ? { line: startOld + k, text: rawLines[k], kind: "del" } : undefined,
-          right: k < nextLines.length ? { line: startNew + k, text: nextLines[k], kind: "add" } : undefined,
-        });
-      }
-      i += 1;
-      continue;
-    }
-
-    if (part.removed) {
-      for (const text of rawLines) {
-        unified.push({ kind: "del", oldLine, text });
-        split.push({ left: { line: oldLine, text, kind: "del" } });
-        oldLine += 1;
-      }
-    } else if (part.added) {
-      for (const text of rawLines) {
-        unified.push({ kind: "add", newLine, text });
-        split.push({ right: { line: newLine, text, kind: "add" } });
-        newLine += 1;
-      }
-    }
-  }
-
-  return { unified, split };
-}
-
-interface ParsedPatchHunk {
-  header: string;
-  patch: string;
-  rows: DiffRow[];
-}
-
-function parsePatchHunks(rawPatch: string): ParsedPatchHunk[] {
-  if (!rawPatch || !rawPatch.includes("@@ ")) return [];
-  const lines = rawPatch.split("\n");
-  const fileHeader: string[] = [];
-  const hunks: ParsedPatchHunk[] = [];
-  let i = 0;
-  while (i < lines.length && !lines[i]!.startsWith("@@ ")) {
-    fileHeader.push(lines[i]!);
-    i += 1;
-  }
-  while (i < lines.length) {
-    const rawHeader = lines[i]!;
-    const header = rawHeader.replace(/\r$/, "");
-    if (!header.startsWith("@@ ")) {
-      i += 1;
-      continue;
-    }
-    const rangeMatch = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/.exec(header);
-    let oldLine = rangeMatch ? Number(rangeMatch[1]) : 1;
-    let newLine = rangeMatch ? Number(rangeMatch[2]) : 1;
-    const bodyLines: string[] = [];
-    const rows: DiffRow[] = [];
-    i += 1;
-    while (i < lines.length && !lines[i]!.startsWith("@@ ")) {
-      const rawLine = lines[i]!;
-      const line = rawLine.replace(/\r$/, "");
-      if (rawLine === "" && i === lines.length - 1) {
-        i += 1;
-        break;
-      }
-      bodyLines.push(rawLine);
-      if (line.startsWith("+")) {
-        rows.push({ kind: "add", newLine, text: line.slice(1) });
-        newLine += 1;
-      } else if (line.startsWith("-")) {
-        rows.push({ kind: "del", oldLine, text: line.slice(1) });
-        oldLine += 1;
-      } else if (line.startsWith("\\")) {
-        // "\ No newline at end of file" — keep in patch body only
-      } else {
-        rows.push({ kind: "context", oldLine, newLine, text: line.startsWith(" ") ? line.slice(1) : line });
-        oldLine += 1;
-        newLine += 1;
-      }
-      i += 1;
-    }
-    hunks.push({
-      header,
-      patch: [...fileHeader, rawHeader, ...bodyLines].join("\n") + "\n",
-      rows,
-    });
-  }
-  return hunks;
-}
-
-function statusBadge(status: GitFileChange["status"]): { letter: string; cls: string; title: string } {
-  switch (status) {
-    case "added":
-      return { letter: "A", cls: "is-added", title: translate("dr.git.added") };
-    case "deleted":
-      return { letter: "D", cls: "is-deleted", title: translate("dr.git.deleted") };
-    case "renamed":
-      return { letter: "R", cls: "is-renamed", title: translate("dr.git.renamed") };
-    case "untracked":
-      return { letter: "?", cls: "is-added", title: translate("dr.git.untracked") };
-    default:
-      return { letter: "M", cls: "is-modified", title: translate("dr.git.modified") };
-  }
 }
 
 export function RightChangesTab({
@@ -225,9 +66,23 @@ export function RightChangesTab({
   const [diffLayout, setDiffLayout] = useState<"unified" | "split">("unified");
   const [commitMessage, setCommitMessage] = useState("");
   const [committing, setCommitting] = useState(false);
+  const [applyingHunk, setApplyingHunk] = useState(false);
+  const applyingHunkRef = useRef(false);
+  const mountedRef = useRef(true);
+  const projectRootRef = useRef(projectRoot);
+  projectRootRef.current = projectRoot;
+  const selectedFileRef = useRef(selectedFile);
+  selectedFileRef.current = selectedFile;
   const statusSeqRef = useRef(0);
   const diffSeqRef = useRef(0);
   const toast = useFloatingToast();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const flash = useCallback(
     (msg: string) => {
@@ -377,29 +232,40 @@ export function RightChangesTab({
   };
 
   const handleApplyHunk = async (hunkPatch: string, mode: "stage" | "unstage" | "discard") => {
-    if (!projectRoot || !selectedFile) return;
+    if (!projectRoot || !selectedFile || applyingHunkRef.current) return;
+    const targetRoot = projectRoot;
+    const targetPath = selectedFile.file.relativePath;
+    const targetStaged = selectedFile.staged;
+    const isSameSelection = () =>
+      mountedRef.current &&
+      projectRootRef.current === targetRoot &&
+      selectedFileRef.current?.file.relativePath === targetPath &&
+      selectedFileRef.current?.staged === targetStaged;
     if (mode === "discard") {
       const confirmed = await confirmAction({
         title: t("dr.git.discardHunk"),
-        description: selectedFile.file.relativePath,
+        description: targetPath,
         confirmLabel: t("dr.git.discardHunk"),
         tone: "danger",
       });
-      if (!confirmed) return;
+      if (!confirmed || !isSameSelection()) return;
     }
+    if (applyingHunkRef.current) return;
+    applyingHunkRef.current = true;
+    setApplyingHunk(true);
     try {
-      const res = await window.veloom.git.applyHunk(projectRoot, hunkPatch, mode);
+      const res = await window.veloom.git.applyHunk(targetRoot, hunkPatch, mode);
+      if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
       if (!res.ok) {
         flash(res.error || t("dr.git.hunkFailed"));
         return;
       }
       flash(t("dr.git.hunkApplied"));
       await loadGitStatus();
-      const refreshed = await window.veloom.git.diff(
-        projectRoot,
-        selectedFile.file.relativePath,
-        selectedFile.staged
-      );
+      if (!isSameSelection()) return;
+      const seq = ++diffSeqRef.current;
+      const refreshed = await window.veloom.git.diff(targetRoot, targetPath, targetStaged);
+      if (!isSameSelection() || diffSeqRef.current !== seq) return;
       if (!refreshed.patch.includes("@@ ")) {
         setSelectedFile(null);
         setDiffData(null);
@@ -407,7 +273,12 @@ export function RightChangesTab({
         setDiffData(refreshed);
       }
     } catch (err) {
-      flash(err instanceof Error ? err.message : t("dr.git.hunkFailed"));
+      if (mountedRef.current && projectRootRef.current === targetRoot) {
+        flash(err instanceof Error ? err.message : t("dr.git.hunkFailed"));
+      }
+    } finally {
+      applyingHunkRef.current = false;
+      if (mountedRef.current) setApplyingHunk(false);
     }
   };
 
@@ -699,6 +570,7 @@ export function RightChangesTab({
                         <button
                           type="button"
                           className={styles.hunkBtn}
+                          disabled={applyingHunk}
                           onClick={() => void handleApplyHunk(hunk.patch, "unstage")}
                         >
                           {t("dr.git.unstageHunk")}
@@ -708,6 +580,7 @@ export function RightChangesTab({
                           <button
                             type="button"
                             className={styles.hunkBtn}
+                            disabled={applyingHunk}
                             onClick={() => void handleApplyHunk(hunk.patch, "stage")}
                           >
                             {t("dr.git.stageHunk")}
@@ -715,6 +588,7 @@ export function RightChangesTab({
                           <button
                             type="button"
                             className={styles.hunkBtn}
+                            disabled={applyingHunk}
                             onClick={() => void handleApplyHunk(hunk.patch, "discard")}
                           >
                             {t("dr.git.discardHunk")}

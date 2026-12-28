@@ -1,0 +1,51 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .fallbackWrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    min-height: 120px;
+    padding: var(--vl-space-4);
+    box-sizing: border-box;
+    background: var(--vl-doc-stage-bg);
+  }
+
+  .fallbackCard {
+    width: 100%;
+    max-width: 480px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-loomi-card-inset);
+    overflow: hidden;
+  }
+
+  .fallbackChrome {
+    height: 28px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
+    background: var(--vl-subtle);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+
+  .fallbackTitle {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .fallbackNotice {
+    padding: 10px 12px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+    line-height: 1.55;
+  }
+}

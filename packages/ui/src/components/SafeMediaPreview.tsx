@@ -1,8 +1,10 @@
-import type React from "react";
-import { useEffect, useState } from "react";
 import { Check, Download, ImageOff, Loader2 } from "lucide-react";
-import { useT } from "../app/UseLocale.js";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ToolCallImagePreview } from "../../../shared/src/Types.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
+import { pushFloatingToast } from "./FloatingToast.js";
 
 const SAFE_RASTER_MIME_RE = /^image\/(?:png|jpeg|jpg|webp|gif)$/i;
 const SAFE_DATA_RASTER_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
@@ -91,9 +93,20 @@ function ToolImageItem({
 }) {
   const { t } = useT();
   const { src, loading, failed } = useLazyMediaDataUrl(img, projectRoot);
-  const [imgBroken, setImgBroken] = useState(false);
+  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+  const imgBroken = Boolean(src && brokenSrc === src);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [savedRel, setSavedRel] = useState<string | null>(img.relativePath ?? null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const canPromote =
     Boolean(projectRoot) &&
@@ -103,18 +116,23 @@ function ToolImageItem({
 
   const handlePromote = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!projectRoot || !img.localPath || saving) return;
+    if (!projectRoot || !img.localPath || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
+    setSaveError(null);
     try {
       const res = await window.veloom.files.promoteToolScreenshotToProject({
         sourcePath: img.localPath,
         projectRoot,
       });
-      setSavedRel(res.relativePath);
-    } catch {
-      // ignore failure silently; user can retry
+      if (mountedRef.current) setSavedRel(res.relativePath);
+    } catch (err) {
+      const msg = formatIpcError(err, t("error.saveFailed"));
+      if (mountedRef.current) setSaveError(msg);
+      pushFloatingToast(msg, { tone: "error" });
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -142,7 +160,7 @@ function ToolImageItem({
             <span>{t("cm.media.shotUnavailable")}</span>
           </span>
         ) : (
-          <img src={src} alt={alt} loading="lazy" onError={() => setImgBroken(true)} />
+          <img src={src} alt={alt} loading="lazy" onError={() => setBrokenSrc(src)} />
         )}
       </button>
       {(canPromote || savedRel) && (
@@ -157,12 +175,17 @@ function ToolImageItem({
               type="button"
               className="tl-term-img-save-btn"
               disabled={saving || broken}
-              title={t("cm.media.saveShotToAssetsTitle")}
+              title={saveError || t("cm.media.saveShotToAssetsTitle")}
               onClick={(e) => void handlePromote(e)}
             >
               <Download size={11} />
               <span>{saving ? t("cm.common.savingEllipsis") : t("cm.media.saveToProject")}</span>
             </button>
+          )}
+          {saveError && (
+            <span role="alert" className="tl-term-img-placeholder">
+              {saveError}
+            </span>
           )}
         </div>
       )}
@@ -225,7 +248,12 @@ export function ConversationImageCard({
 }) {
   const { t } = useT();
   const { src, loading, failed } = useLazyMediaDataUrl(block, projectRoot);
-  const [imgBroken, setImgBroken] = useState(false);
+  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+  const imgBroken = Boolean(src && brokenSrc === src);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [savedRel, setSavedRel] = useState<string | null>(
     block.storageScope === "project" ? (block.relativePath ?? null) : null
   );
@@ -234,6 +262,55 @@ export function ConversationImageCard({
   );
   const alt = block.alt || t("cm.media.aiImageAlt");
   const broken = failed || imgBroken || (!loading && !src);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const handleSaveToProject = async () => {
+    if (!projectRoot || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      if (block.localPath && typeof window.veloom?.files?.promoteToolScreenshotToProject === "function") {
+        const res = await window.veloom.files.promoteToolScreenshotToProject({
+          sourcePath: block.localPath,
+          projectRoot,
+        });
+        if (mountedRef.current) {
+          setSavedRel(res.relativePath);
+          setSavedFilePath(res.path);
+        }
+      } else if (block.dataBase64) {
+        const ext = block.mimeType?.includes("jpeg")
+          ? "jpg"
+          : block.mimeType?.includes("webp")
+            ? "webp"
+            : "png";
+        const res = await window.veloom.files.saveImageAsset({
+          projectRoot,
+          fileName: `chat-image-${Date.now()}.${ext}`,
+          mimeType: block.mimeType || "image/png",
+          dataBase64: block.dataBase64,
+        });
+        if (mountedRef.current) {
+          setSavedRel(res.relativePath);
+          setSavedFilePath(res.path);
+        }
+      }
+    } catch (err) {
+      const msg = formatIpcError(err, t("error.saveFailed"));
+      if (mountedRef.current) setSaveError(msg);
+      pushFloatingToast(msg, { tone: "error" });
+    } finally {
+      savingRef.current = false;
+      if (mountedRef.current) setSaving(false);
+    }
+  };
 
   return (
     <div className="tl-image-card">
@@ -257,11 +334,16 @@ export function ConversationImageCard({
             <span>{t("cm.media.imgUnavailable")}</span>
           </span>
         ) : (
-          <img src={src} alt={alt} onError={() => setImgBroken(true)} />
+          <img src={src} alt={alt} onError={() => setBrokenSrc(src)} />
         )}
       </button>
       <div className="tl-image-actions">
         <span>{savedRel ? t("cm.media.savedAtRel", { path: savedRel }) : alt}</span>
+        {saveError && (
+          <span role="alert" className="tl-term-img-placeholder">
+            {saveError}
+          </span>
+        )}
         <div className="tl-image-actions-btns">
           {savedRel && savedFilePath && onOpenLocalFile && (
             <button type="button" className="btn-ghost btn-sm" onClick={() => onOpenLocalFile(savedFilePath)}>
@@ -272,41 +354,11 @@ export function ConversationImageCard({
             <button
               type="button"
               className="btn-ghost btn-sm"
-              onClick={() => {
-                if (
-                  block.localPath &&
-                  typeof window.veloom?.files?.promoteToolScreenshotToProject === "function"
-                ) {
-                  void window.veloom.files
-                    .promoteToolScreenshotToProject({ sourcePath: block.localPath, projectRoot })
-                    .then((res) => {
-                      setSavedRel(res.relativePath);
-                      setSavedFilePath(res.path);
-                    })
-                    .catch(() => {});
-                } else if (block.dataBase64) {
-                  const ext = block.mimeType?.includes("jpeg")
-                    ? "jpg"
-                    : block.mimeType?.includes("webp")
-                      ? "webp"
-                      : "png";
-                  void window.veloom.files
-                    .saveImageAsset({
-                      projectRoot,
-                      fileName: `chat-image-${Date.now()}.${ext}`,
-                      mimeType: block.mimeType || "image/png",
-                      dataBase64: block.dataBase64,
-                    })
-                    .then((res) => {
-                      setSavedRel(res.relativePath);
-                      setSavedFilePath(res.path);
-                    })
-                    .catch(() => {});
-                }
-              }}
+              disabled={saving || broken}
+              onClick={() => void handleSaveToProject()}
             >
               <Download size={12} />
-              {t("cm.media.saveToProject")}
+              {saving ? t("cm.common.savingEllipsis") : t("cm.media.saveToProject")}
             </button>
           )}
         </div>

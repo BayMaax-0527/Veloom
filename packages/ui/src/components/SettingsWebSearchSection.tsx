@@ -160,8 +160,10 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
           ? { searchEngineId: engineIdDrafts[providerId]!.trim() }
           : {}),
       });
+      if (!mountedRef.current) return;
       setTestResults((prev) => ({ ...prev, [providerId]: res }));
     } catch (err) {
+      if (!mountedRef.current) return;
       setTestResults((prev) => ({
         ...prev,
         [providerId]: {
@@ -177,7 +179,9 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
         },
       }));
     } finally {
-      setTestingId(null);
+      if (mountedRef.current) {
+        setTestingId((cur) => (cur === providerId ? null : cur));
+      }
     }
   }
 

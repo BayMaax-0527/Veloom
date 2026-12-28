@@ -7,6 +7,7 @@ import {
   isPrivateOrReservedIp,
   pinPublicWebRoute,
   pinnedWebSocketOptions,
+  publicWebHostname,
   type PublicWebRoute,
 } from "./PublicWebDns.js";
 
@@ -79,23 +80,24 @@ export async function validateSearchEndpointTarget(
     }
   }
   const host = parsed.hostname.trim().toLowerCase().replace(/\.$/, "");
-  if (
-    !host ||
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host === "metadata.google.internal"
-  ) {
-    throw new Error(`出于安全限制，拒绝访问本地或内网搜索地址：${host || rawUrl}`);
-  }
-
   const strippedHost = host.replace(/^\[|\]$/g, "");
+  if (!strippedHost) {
+    throw new Error(`出于安全限制，拒绝访问本地或内网搜索地址：${rawUrl}`);
+  }
   if (isIP(strippedHost) !== 0) {
     if (isPrivateOrReservedIp(strippedHost)) {
       throw new Error(`出于安全限制，拒绝访问内网/保留 IP 搜索地址：${strippedHost}`);
     }
     return { url: parsed, pinnedAddress: strippedHost };
+  }
+  const isRfc2606TestDomain =
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.(?:example|test|invalid)$/i.test(
+      strippedHost
+    );
+  const allowTestDomainToProxyOrMock =
+    isRfc2606TestDomain && (Boolean(options.lookupImpl) || (options.proxyActive && options.isCustomEndpoint));
+  if (!publicWebHostname(strippedHost) && !allowTestDomainToProxyOrMock) {
+    throw new Error(`出于安全限制，拒绝访问本地或内网搜索地址：${strippedHost}`);
   }
 
   if (options.proxyActive && options.isCustomEndpoint) {

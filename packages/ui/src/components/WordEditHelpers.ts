@@ -625,35 +625,86 @@ export function applyWordReplaceAll(
   includeHeadersFooters = true
 ): { state: WordDraftState; count: number } {
   if (!find) return { state, count: 0 };
-  let count = 0;
-  const flushed = flushWordDraftToCommittedOps(state);
-  const replaceStr = (s: string) => {
-    const parts = s.split(find);
-    if (parts.length > 1) {
-      count += parts.length - 1;
-      return parts.join(replace);
+  const needleLower = find.toLowerCase();
+  const needleLen = find.length;
+  const matchedLiterals: string[] = [];
+  const matchedSet = new Set<string>();
+
+  const replaceCaseInsensitive = (source: string): { next: string; hits: number } => {
+    const lower = source.toLowerCase();
+    let idx = lower.indexOf(needleLower);
+    if (idx < 0) return { next: source, hits: 0 };
+    let out = "";
+    let cursor = 0;
+    let hits = 0;
+    while (idx >= 0) {
+      const literal = source.slice(idx, idx + needleLen);
+      if (!matchedSet.has(literal)) {
+        matchedSet.add(literal);
+        matchedLiterals.push(literal);
+      }
+      out += source.slice(cursor, idx) + replace;
+      cursor = idx + needleLen;
+      hits += 1;
+      idx = lower.indexOf(needleLower, cursor);
     }
-    return s;
+    out += source.slice(cursor);
+    return { next: out, hits };
   };
-  const nextBlocks = flushed.blocks.map((b) => {
-    if (b.type === "table" && b.rows) {
-      const rows = b.rows.map((r) => r.map(replaceStr));
-      return { ...b, rows, text: rows.map((r) => r.join(" | ")).join("\n") };
-    }
-    return { ...b, text: replaceStr(b.text) };
-  });
-  const nextOp: DocxEditOp = {
+
+  let count = 0;
+  const applyToBlocks = (blocks: WordDraftBlock[]): WordDraftBlock[] =>
+    blocks.map((b) => {
+      if (b.type === "table" && b.rows) {
+        const rows = b.rows.map((r) =>
+          r.map((cell) => {
+            const res = replaceCaseInsensitive(cell);
+            count += res.hits;
+            return res.next;
+          })
+        );
+        return { ...b, rows, text: rows.map((r) => r.join(" | ")).join("\n") };
+      }
+      const res = replaceCaseInsensitive(b.text);
+      count += res.hits;
+      return { ...b, text: res.next };
+    });
+
+  // First probe against current blocks so zero-match never mutates state or poisons committedOps.
+  const cloned = cloneWordDraftState(state);
+  const directBlocks = applyToBlocks(cloned.blocks);
+  if (count === 0) return { state, count: 0 };
+
+  const canEmitSequentialReplaceOps =
+    matchedLiterals.length === 1 || matchedLiterals.slice(1).every((lit) => !replace.includes(lit));
+
+  if (!canEmitSequentialReplaceOps) {
+    return {
+      state: { ...cloned, blocks: directBlocks },
+      count,
+    };
+  }
+
+  // Re-run cleanly on flushed state so committedOps + rebased origins stay exact-case aligned with DOCX XML.
+  const flushed = flushWordDraftToCommittedOps(state);
+  count = 0;
+  matchedLiterals.length = 0;
+  matchedSet.clear();
+  const nextBlocks = applyToBlocks(flushed.blocks);
+  if (count === 0) return { state, count: 0 };
+
+  const replaceOps: DocxEditOp[] = matchedLiterals.map((literal) => ({
     op: "replace_text",
-    find,
+    find: literal,
     replace,
     replaceAll: true,
     includeHeadersFooters,
-  };
+  }));
   return {
     state: rebasingDraftOrigins({
       blocks: nextBlocks,
       deletedOrigins: [],
-      committedOps: [...flushed.committedOps, nextOp],
+      committedOps: [...flushed.committedOps, ...replaceOps],
     }),
     count,
   };

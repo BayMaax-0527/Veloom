@@ -67,6 +67,39 @@ export function registerVeloomMediaSchemePrivileges(): void {
   ]);
 }
 
+const BLOCKED_MEDIA_FETCH_DESTS = new Set([
+  "document",
+  "iframe",
+  "frame",
+  "fencedframe",
+  "object",
+  "embed",
+  "script",
+  "worker",
+  "sharedworker",
+  "serviceworker",
+]);
+
+function isSandboxedMediaOriginHeader(raw: string | null): boolean {
+  if (!raw) return false;
+  const lower = raw.trim().toLowerCase();
+  return lower.startsWith("veloom-app:") || lower.startsWith("about:srcdoc") || lower.startsWith("data:");
+}
+
+export function isBlockedVeloomMediaRequest(headers: Pick<Headers, "get">): boolean {
+  const dest = (headers.get("sec-fetch-dest") ?? "").trim().toLowerCase();
+  if (dest && BLOCKED_MEDIA_FETCH_DESTS.has(dest)) {
+    return true;
+  }
+  if (
+    isSandboxedMediaOriginHeader(headers.get("referer")) ||
+    isSandboxedMediaOriginHeader(headers.get("origin"))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function registerVeloomMediaProtocol(params: {
   registeredRoot: (projectRoot: string) => string;
   assertInsideProject: (targetPath: string, projectRoot: string, allowMissing?: boolean) => Promise<string>;
@@ -77,6 +110,9 @@ export function registerVeloomMediaProtocol(params: {
       const method = (request.method || "GET").toUpperCase();
       if (method !== "GET" && method !== "HEAD") {
         return new Response("Method Not Allowed", { status: 405 });
+      }
+      if (isBlockedVeloomMediaRequest(request.headers)) {
+        return new Response("Forbidden", { status: 403 });
       }
       const url = new URL(request.url);
       if (url.hostname === "plugin-icon" && params.handlePluginIcon) {

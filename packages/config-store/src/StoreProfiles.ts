@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
-import { apiCredentialIssue } from "../../shared/src/CoreTypes.js";
 import { normalizeLoomiAppearance } from "@veloom/shared";
 import {
   assertAllowedApiProfile,
@@ -13,6 +11,8 @@ import {
   isBlockedMarketplaceSource,
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
+import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
+import { apiCredentialIssue } from "../../shared/src/CoreTypes.js";
 import { isBlockedRuntimeEnvVarName } from "../../shared/src/SecurityRules.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import type {
@@ -25,19 +25,19 @@ import type {
 } from "../../shared/src/Types.js";
 import {
   DEFAULT_MARKETPLACE_SOURCES,
-  ENCRYPTED_PREFIX,
-  MASKED_SECRET,
   decryptRecord,
   decryptSecret,
+  ENCRYPTED_PREFIX,
   encryptRecord,
   encryptSecret,
+  MASKED_SECRET,
   marketplaceSourceIdentity,
   maskRecord,
   readJson,
+  type SecretCodec,
   sanitizeCliOverrideEntry,
   sanitizePermissionPolicy,
   sanitizePreferences,
-  type SecretCodec,
 } from "./StoreHelpers.js";
 
 function isEnoentError(err: unknown): boolean {
@@ -359,10 +359,34 @@ export function setAppPreferencesOp(
               patch.speech.cloudProfileId !== undefined
                 ? patch.speech.cloudProfileId
                 : (current.speech?.cloudProfileId ?? null),
-            cloudModel: patch.speech.cloudModel ?? current.speech?.cloudModel ?? "",
+            cloudModel: (() => {
+              const candidate = (patch.speech.cloudModel ?? current.speech?.cloudModel ?? "").trim();
+              return candidate && !isBlockedModelId(candidate) ? candidate : "";
+            })(),
             injectLoomGlossary: patch.speech.injectLoomGlossary ?? current.speech?.injectLoomGlossary ?? true,
           }
         : current.speech,
+      ...(patch.modelRouting !== undefined
+        ? {
+            modelRouting: {
+              ...patch.modelRouting,
+              ...(patch.modelRouting.lightModelId && isBlockedModelId(patch.modelRouting.lightModelId)
+                ? { lightModelId: undefined }
+                : {}),
+              ...(patch.modelRouting.visionFallbackModelId &&
+              isBlockedModelId(patch.modelRouting.visionFallbackModelId)
+                ? { visionFallbackModelId: undefined }
+                : {}),
+              ...(Array.isArray(patch.modelRouting.fallbackChain)
+                ? {
+                    fallbackChain: patch.modelRouting.fallbackChain.filter(
+                      (entry) => entry && !isBlockedModelId(entry.modelId)
+                    ),
+                  }
+                : {}),
+            },
+          }
+        : {}),
       loomiAppearance: patch.loomiAppearance
         ? normalizeLoomiAppearance(patch.loomiAppearance, normalizeLoomiAppearance(current.loomiAppearance))
         : current.loomiAppearance,

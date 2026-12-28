@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,12 @@ import {
   resolveFailoverCandidates,
   runWithSamePrivacyFailover,
 } from "../apps/desktop/src/ModelFailoverRouter.js";
+import {
+  createTurnCheckpointRecorder,
+  listTurnCheckpoints,
+  rewindSessionFilesToMessage,
+} from "../apps/desktop/src/TurnCheckpointService.js";
+import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import {
   extractImageOcrFallback,
   formatImageOcrFallbackBlock,
@@ -373,6 +380,8 @@ test("B-9: parseVeloomDeepLink and LocalCliSocketServer validate strictly and au
     project: "demo",
   });
   assert.deepEqual(parseVeloomDeepLink("veloom://loomi"), { type: "loomi" });
+  assert.deepEqual(parseVeloomDeepLink("veloom://loomi?mode=popup"), { type: "loomi", popup: true });
+  assert.equal(parseVeloomDeepLink("veloom://loomi?mode=evil"), null);
   assert.equal(parseVeloomDeepLink("veloom://file?path=../secret.txt"), null);
   assert.equal(parseVeloomDeepLink("veloom://file?path=/Users/u/.ssh/id_rsa"), null);
   assert.equal(parseVeloomDeepLink("veloom://file?path=.env.production"), null);
@@ -465,4 +474,59 @@ test("B-9: WinExternalSelection enforces password block, app blocklist, self PID
   assert.equal(ok.reason, "ok");
   assert.equal(ok.snapshot?.text, "Quarterly forecast");
   assert.equal(ok.snapshot?.epoch, 7);
+});
+
+test("ACP pre-write checkpoint recorder enables rewinding newly generated and edited Office/PDF files", async (t) => {
+  const workDir = await mkdtemp(join(tmpdir(), "veloom-p4-acp-rewind-"));
+  const projectRoot = join(workDir, "project");
+  const dataDir = join(workDir, "data");
+  await mkdir(projectRoot, { recursive: true });
+  await mkdir(dataDir, { recursive: true });
+  const db = new VeloomDatabase(":memory:");
+  t.after(async () => {
+    db.close();
+    await moveToSystemTrash(workDir).catch(() => {});
+  });
+  const proj = db.upsertProject("rewind-proj", projectRoot);
+  const sess = db.createSession(proj.id, "opencode", "ACP Rewind Test");
+
+  const existingPdf = join(projectRoot, "existing-report.pdf");
+  const createdDocx = join(projectRoot, "generated-brief.docx");
+  await writeFile(existingPdf, "ORIGINAL_PDF_BYTES", "utf8");
+
+  const userMsg = db.addMessage({
+    sessionId: sess.id,
+    role: "user",
+    content: "Generate DOCX and update PDF",
+    providerId: "opencode",
+  });
+  const rawDb = db.getRawDatabase();
+  const recorder = createTurnCheckpointRecorder({
+    db: rawDb,
+    dataDir,
+    sessionId: sess.id,
+    turnId: "acp-turn-rewind-1",
+    anchorMessageId: userMsg.id,
+  });
+
+  await recorder.captureBeforeWrite(existingPdf);
+  await recorder.captureBeforeWrite(createdDocx);
+  await writeFile(existingPdf, "MODIFIED_PDF_BYTES", "utf8");
+  await writeFile(createdDocx, "NEW_DOCX_BYTES", "utf8");
+
+  const checkpoints = listTurnCheckpoints(rawDb, sess.id, userMsg.id);
+  assert.equal(checkpoints.length, 2);
+
+  const rewound = await rewindSessionFilesToMessage({
+    db: rawDb,
+    dataDir,
+    sessionId: sess.id,
+    anchorMessageId: userMsg.id,
+    projectRoot,
+  });
+  assert.deepEqual(rewound.skipped, []);
+  assert.deepEqual(rewound.restored, [existingPdf]);
+  assert.deepEqual(rewound.trashed, [createdDocx]);
+  assert.equal(await readFile(existingPdf, "utf8"), "ORIGINAL_PDF_BYTES");
+  assert.equal(existsSync(createdDocx), false);
 });

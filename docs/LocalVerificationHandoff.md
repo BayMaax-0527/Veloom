@@ -32,7 +32,7 @@ npm run test:audit
 
 - [x] **本地 macOS（arm64）全量 16 项门禁与 Darwin 专属用例复跑通过**（零跳过）：
   - 静态与构建门禁：`check:rules`（铁则 / 视觉含 45 项 WCAG AA 与 JSX 内联审计 / 架构单向依赖 / 正则基线 / Biome 告警基线 / 文档真源同步）、`check:supply-chain`、`format:check`、`lint`、`typecheck`（8 个环境隔离 tsconfig）、`build`、`check:bundle`、`release:preflight`、`PackageRelease.ts --dry-run`（已验证 macOS `Info.plist` 隐私说明键与 entitlements）、`bench:scale` 全绿；
-  - 自动化测试门禁：`test:ui`（32 文件 / 226 项）、`test:e2e`（真实 Electron 无头打包产物、0 CSP 违规、SQLite IPC 往返）、`visual:baseline`（亮/暗 15 场景共 30 张截图 + 114 项几何/溢出断言，含 `onboarding_step1/2/3_en`、`settings_general_en`、`shell_chat_en` 英文界面逐张视觉核验无截断、无残留中文）、`test:surface`、`test:loom-eval`、`test:audit`（1711 / 1711 通过，含 macOS 原生 `B3-01` JXA 桥接与 `B2-04` 真实 macOS EventKit 只读预检，0 跳过）。
+  - 自动化测试门禁：`test:ui`（32 文件 / 226 项）、`test:e2e`（真实 Electron 无头打包产物、0 CSP 违规、SQLite IPC 往返）、`visual:baseline`（22 场景 × 亮/暗双主题 = 44 张截图与几何/溢出断言，含 `onboarding_step1/2/3_en`、`settings_general_en`、`shell_chat_en` 英文界面逐张视觉核验无截断、无残留中文）、`test:surface`、`test:loom-eval`、`test:audit`（1711 / 1711 通过，含 macOS 原生 `B3-01` JXA 桥接与 `B2-04` 真实 macOS EventKit 只读预检，0 跳过）。
 - [x] **全方案端到端审计与集中修复已完成**（覆盖 Phase 2 联网搜索与分支重答、Phase 3 Gmail/M365 OAuth / 多群 CLI 隔离 / 日历与 `.ics`、Phase 4 敏感附件/RFC 5322/CLI 外发信任与诚实回执/macOS 日历写入、独立项 `B3-01` macOS 外部划词与 `B4-03` 中英双语完整任务路径及排版）。
 - 以下第 1–5 节保留为**真账号 / 真 API 密钥 / 真机交互式 GUI 人工抽检清单**（需使用用户本机真实第三方账号、密钥、macOS 辅助功能/日历系统授权弹窗及真实桌面软件打开核对）。
 

@@ -24,7 +24,7 @@
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
-    z-index: var(--vl-z-popover);
+    z-index: var(--vl-z-dropdown);
     width: 216px;
     box-shadow: var(--vl-float-card-shadow);
   }
@@ -301,7 +301,7 @@
     border-radius: var(--vl-radius-sm);
     border: var(--vl-border-width) solid var(--vl-doc-paper-border);
     background: var(--vl-paper-canvas-bg);
-    color: var(--vl-ink);
+    color: var(--vl-paper-ink);
     padding: 6px;
     display: flex;
     flex-direction: column;
@@ -331,7 +331,7 @@
     font-family: var(--mono);
     font-size: var(--vl-text-2xs);
     font-weight: 600;
-    color: var(--vl-ink-2);
+    color: var(--vl-paper-ink-muted);
   }
 
   .pdfThumbLines {
@@ -343,7 +343,7 @@
   .pdfThumbLine {
     height: 3px;
     border-radius: var(--vl-radius-xs);
-    background: var(--vl-border-l2);
+    background: var(--vl-paper-border);
   }
 
   .pdfThumbLineShort {

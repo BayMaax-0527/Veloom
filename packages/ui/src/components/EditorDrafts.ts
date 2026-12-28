@@ -7,7 +7,9 @@ import { pushFloatingToast } from "./FloatingToast.js";
 
 export const EDITOR_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_EDITOR_DRAFTS = 40;
+const PRUNE_COOLDOWN_MS = 60_000;
 const DRAFT_KEY_PREFIX_RE = /^veloom:(md|map)-draft:([\s\S]+)$/;
+let lastPrunedAt = 0;
 
 export function canReviewDraftFile(ext: string): boolean {
   return isTextReviewableExt(ext);
@@ -111,6 +113,7 @@ function deleteIndexedDbKeys(keys: readonly string[]): void {
 }
 
 export function pruneEditorDrafts(now = Date.now()): void {
+  lastPrunedAt = now;
   for (const [key, draft] of [...inFlight.entries()]) {
     const parsed = parseDraftKey(key);
     if (!parsed || !isDraftEligibleFile(parsed.file) || isDraftExpired(draft, now)) {
@@ -188,6 +191,11 @@ export function pruneEditorDrafts(now = Date.now()): void {
         })
     )
   ).catch(() => {});
+}
+
+function maybePruneEditorDrafts(now: number): void {
+  if (now - lastPrunedAt < PRUNE_COOLDOWN_MS) return;
+  pruneEditorDrafts(now);
 }
 
 function localDraft(key: string): Draft | undefined {
@@ -400,7 +408,7 @@ export function useEditorDraft(file: string | undefined, kind: "md" | "map", sou
         localStorage.setItem(key, JSON.stringify(draft));
         inFlight.delete(key);
         setError(false);
-        pruneEditorDrafts(draft.savedAt);
+        maybePruneEditorDrafts(draft.savedAt);
         return;
       } catch {
         /* A document with embedded images can exceed the localStorage quota. */
@@ -417,7 +425,7 @@ export function useEditorDraft(file: string | undefined, kind: "md" | "map", sou
           if (inFlight.get(key) !== draft) return;
           removeLocalStorageKey(key);
           setError(false);
-          pruneEditorDrafts(draft.savedAt);
+          maybePruneEditorDrafts(draft.savedAt);
         })
       ).catch(() => setError(true));
     },

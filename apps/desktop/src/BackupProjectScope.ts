@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { BackupConversationScope } from "@veloom/shared/Types.js";
 import { redactSensitiveText } from "./BackupConfig.js";
@@ -65,9 +66,42 @@ export function serializeBackupRow(row: Record<string, unknown>): BackupRow {
   );
 }
 
+const SENSITIVE_JSON_KEY_RE =
+  /(?:apikey|password|passwd|token|secret|privatekey|authorization|cookie|codeverifier|clientsecret|xgoogapikey|xapikey)/;
+
 function redactField(row: BackupRow, field: string): void {
   if (typeof row[field] === "string" && row[field]) {
     row[field] = redactSensitiveText(row[field] as string);
+  }
+}
+
+function redactJsonValueForBackup(value: unknown, depth = 0): unknown {
+  if (depth > 24) return value;
+  if (typeof value === "string") return redactSensitiveText(value);
+  if (Array.isArray(value)) return value.map((item) => redactJsonValueForBackup(item, depth + 1));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      const normalized = key.replace(/[_-]/g, "").toLowerCase();
+      if (typeof child === "string" && SENSITIVE_JSON_KEY_RE.test(normalized)) {
+        out[key] = "[REDACTED]";
+      } else {
+        out[key] = redactJsonValueForBackup(child, depth + 1);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function redactJsonField(row: BackupRow, field: string): void {
+  const raw = row[field];
+  if (typeof raw !== "string" || !raw) return;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    row[field] = JSON.stringify(redactJsonValueForBackup(parsed));
+  } catch {
+    row[field] = redactSensitiveText(raw);
   }
 }
 
@@ -80,9 +114,9 @@ export function sanitizeMessageRowForBackup(
   if (!unredacted) {
     redactField(serialized, "content");
     redactField(serialized, "thought");
-    redactField(serialized, "attachments_json");
-    redactField(serialized, "tool_calls_json");
-    redactField(serialized, "blocks_json");
+    redactJsonField(serialized, "attachments_json");
+    redactJsonField(serialized, "tool_calls_json");
+    redactJsonField(serialized, "blocks_json");
   }
   if (typeof serialized.image_payloads_json === "string") {
     serialized.image_payloads_json = hydrateImagePayloads(root, serialized.image_payloads_json);
@@ -123,7 +157,7 @@ export function exportSupplementaryTables(
         if (!unredacted) {
           redactField(r, "summary");
           redactField(r, "output");
-          redactField(r, "blocks_json");
+          redactJsonField(r, "blocks_json");
           redactField(r, "error");
         }
         return r;
@@ -275,9 +309,13 @@ export function prepareProjectSnapshotForRestore(
   }>;
   const targetKey = normalizeProjectPathForCompare(effectivePath);
   const localByPath = existingRows.find((r) => normalizeProjectPathForCompare(r.path) === targetKey);
-  const targetId = localByPath ? localByPath.id : incomingId;
+  const resolvedPath = localByPath ? localByPath.path : effectivePath;
+  const idCollidesOnOtherPath =
+    !localByPath &&
+    existingRows.some((r) => r.id === incomingId && normalizeProjectPathForCompare(r.path) !== targetKey);
+  const targetId = localByPath ? localByPath.id : idCollidesOnOtherPath ? randomUUID() : incomingId;
 
-  if (effectivePath === incomingProj.path && targetId === incomingId) {
+  if (resolvedPath === incomingProj.path && targetId === incomingId) {
     return rawTables;
   }
 
@@ -286,7 +324,7 @@ export function prepareProjectSnapshotForRestore(
 
   return {
     ...rawTables,
-    projects: [{ ...incomingProj, id: targetId, path: effectivePath }],
+    projects: [{ ...incomingProj, id: targetId, path: resolvedPath }],
     conversation_groups: remapField(rawTables.conversation_groups, "project_id"),
     project_org_prefs: remapField(rawTables.project_org_prefs, "project_id"),
     scheduled_tasks: remapField(rawTables.scheduled_tasks, "project_id"),

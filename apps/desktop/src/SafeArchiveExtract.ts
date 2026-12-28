@@ -13,12 +13,13 @@ import {
   rename,
   rm,
   symlink,
+  writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { Transform, Writable } from "node:stream";
+import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { createGunzip } from "node:zlib";
+import { crc32, createGunzip, createInflateRaw } from "node:zlib";
 import JSZip from "jszip";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 
@@ -237,8 +238,16 @@ export async function safeExtractTarGzArchive(
 ): Promise<void> {
   const maxBytes = options.maxUncompressedBytes ?? MAX_ARCHIVE_UNCOMPRESSED_BYTES;
   const [{ stdout: namesOut }, { stdout: verboseOut }] = await Promise.all([
-    execFileAsync("tar", ["-tzf", tgzPath], { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }),
-    execFileAsync("tar", ["-tvzf", tgzPath], { timeout: 30_000, maxBuffer: 12 * 1024 * 1024 }),
+    execFileAsync("tar", ["-tzf", tgzPath], {
+      timeout: 30_000,
+      maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+    }),
+    execFileAsync("tar", ["-tvzf", tgzPath], {
+      timeout: 30_000,
+      maxBuffer: 12 * 1024 * 1024,
+      windowsHide: true,
+    }),
   ]);
   const nameLines = namesOut.split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (nameLines.length > MAX_ARCHIVE_ENTRIES) {
@@ -270,7 +279,11 @@ export async function safeExtractTarGzArchive(
       args.push(`--strip-components=${options.stripComponents}`);
     }
     args.push("-C", stageDir);
-    await execFileAsync("tar", args, { timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
+    await execFileAsync("tar", args, {
+      timeout: 60_000,
+      maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+    });
     await verifyExtractedTreeNoSymlinkEscape(stageDir, maxBytes);
     await commitStagedDirectory(stageDir, destDir, Boolean(options.mergeIntoDest));
   } finally {
@@ -319,18 +332,58 @@ async function extractZipViaJsZip(
       continue;
     }
     await mkdir(dirname(outPath), { recursive: true });
-    // Stream entry through a bounded byte counter instead of buffering whole entries in RAM.
-    const limiter = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        totalBytes += chunk.byteLength;
-        if (totalBytes > maxBytes) {
-          callback(new Error("安全拦截：ZIP 安装包解压总体积超过上限"));
-          return;
-        }
-        callback(null, chunk);
-      },
-    });
-    await pipeline(entry.nodeStream("nodebuffer"), limiter, createWriteStream(outPath));
+    // Stream entry through a bounded byte counter using Node zlib when raw compressed bytes are available
+    // so zip bombs terminate immediately at the C/zlib boundary instead of buffering whole entries.
+    const rawData = (
+      entry as unknown as {
+        _data?: {
+          crc32?: number;
+          compression?: { magic?: string };
+          compressedContent?: Uint8Array | Buffer;
+        };
+      }
+    )._data;
+    const magic = rawData?.compression?.magic;
+    const compressed = rawData?.compressedContent;
+    if (compressed instanceof Uint8Array && magic === "\x00\x00") {
+      totalBytes += compressed.byteLength;
+      if (totalBytes > maxBytes) {
+        throw new Error("安全拦截：ZIP 安装包解压总体积超过上限");
+      }
+      if (typeof rawData?.crc32 === "number" && crc32(compressed) >>> 0 !== rawData.crc32 >>> 0) {
+        throw new Error(`安全拦截：ZIP 条目校验和不匹配（${entry.name}）`);
+      }
+      await writeFile(outPath, compressed);
+    } else if (compressed instanceof Uint8Array && magic === "\x08\x00") {
+      let entryCrc = 0;
+      const limiter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          totalBytes += chunk.byteLength;
+          if (totalBytes > maxBytes) {
+            callback(new Error("安全拦截：ZIP 安装包解压总体积超过上限"));
+            return;
+          }
+          entryCrc = crc32(chunk, entryCrc);
+          callback(null, chunk);
+        },
+      });
+      await pipeline(Readable.from([compressed]), createInflateRaw(), limiter, createWriteStream(outPath));
+      if (typeof rawData?.crc32 === "number" && entryCrc >>> 0 !== rawData.crc32 >>> 0) {
+        throw new Error(`安全拦截：ZIP 条目校验和不匹配（${entry.name}）`);
+      }
+    } else {
+      const limiter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          totalBytes += chunk.byteLength;
+          if (totalBytes > maxBytes) {
+            callback(new Error("安全拦截：ZIP 安装包解压总体积超过上限"));
+            return;
+          }
+          callback(null, chunk);
+        },
+      });
+      await pipeline(entry.nodeStream("nodebuffer"), limiter, createWriteStream(outPath));
+    }
     if (
       process.platform !== "win32" &&
       typeof entry.unixPermissions === "number" &&
@@ -356,40 +409,9 @@ export async function safeExtractZipArchive(
   await mkdir(parentDir, { recursive: true });
   const stageDir = await mkdtemp(join(parentDir, ".veloom-stage-zip-"));
   try {
-    let usedNativeUnzip = false;
-    if (process.platform !== "win32" && !options.forceJsZip) {
-      try {
-        const [{ stdout: namesOut }, { stdout: detailOut }] = await Promise.all([
-          execFileAsync("unzip", ["-Z1", zipPath], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }),
-          execFileAsync("unzip", ["-Z", "-l", zipPath], { timeout: 20_000, maxBuffer: 12 * 1024 * 1024 }),
-        ]);
-        const nameLines = namesOut.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        if (nameLines.length > MAX_ARCHIVE_ENTRIES) {
-          throw new Error(`安全拦截：ZIP 安装包条目数超过上限（${MAX_ARCHIVE_ENTRIES}）`);
-        }
-        for (const line of nameLines) assertCleanEntryPath(line);
-        for (const rawLine of detailOut.split(/\r?\n/)) {
-          const trimmed = rawLine.trim();
-          if (/^l[rwxstST-]{9}\b/.test(trimmed)) {
-            throw new Error(`安全拦截：ZIP 安装包包含不允许的符号链接条目（${trimmed.slice(0, 120)}）`);
-          }
-        }
-        const declaredBytes = parseZipInfoDeclaredBytes(detailOut);
-        if (declaredBytes > maxBytes) {
-          throw new Error("安全拦截：ZIP 安装包声明解压总体积超过上限");
-        }
-        await execFileAsync("unzip", ["-o", zipPath, "-d", stageDir], {
-          timeout: 60_000,
-          maxBuffer: 8 * 1024 * 1024,
-        });
-        usedNativeUnzip = true;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
-      }
-    }
-    if (!usedNativeUnzip) {
-      await extractZipViaJsZip(zipPath, stageDir, maxBytes);
-    }
+    // Always route untrusted ZIP extraction through bounded streaming extraction so forged
+    // central-directory sizes can never bypass maxUncompressedBytes on any OS.
+    await extractZipViaJsZip(zipPath, stageDir, maxBytes);
     await verifyExtractedTreeNoSymlinkEscape(stageDir, maxBytes);
     await commitStagedDirectory(stageDir, destDir, options.mergeIntoDest ?? true);
   } finally {
@@ -402,16 +424,18 @@ const WIN_REPLACE_RETRY_CODES = new Set(["EEXIST", "EPERM", "EACCES"]);
 /**
  * Atomically replaces `destPath` with `srcPath` without a delete-before-rename crash window.
  * On POSIX, `rename()` atomically replaces an existing destination file in one syscall.
- * On Windows, tries direct `rename()` first and falls back only on `EEXIST`/`EPERM`/`EACCES`.
+ * On Windows, tries direct `rename()` first and falls back to backing up `destPath` safely
+ * before renaming `srcPath` into place, restoring the backup on error.
  */
 export async function atomicReplaceFile(
   srcPath: string,
   destPath: string,
   platform: NodeJS.Platform = process.platform
 ): Promise<void> {
-  await mkdir(dirname(resolve(destPath)), { recursive: true });
+  const resolvedDest = resolve(destPath);
+  await mkdir(dirname(resolvedDest), { recursive: true });
   try {
-    await rename(srcPath, destPath);
+    await rename(srcPath, resolvedDest);
     return;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | null)?.code;
@@ -419,8 +443,19 @@ export async function atomicReplaceFile(
       throw err;
     }
   }
-  await rm(destPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
-  await rename(srcPath, destPath);
+  const backupPath = join(dirname(resolvedDest), `.veloom-replace-bak-${randomUUID().slice(0, 8)}`);
+  let backedUp = false;
+  try {
+    await rename(resolvedDest, backupPath);
+    backedUp = true;
+    await rename(srcPath, resolvedDest);
+  } catch (err) {
+    if (backedUp) {
+      await rename(backupPath, resolvedDest).catch(() => {});
+    }
+    throw err;
+  }
+  await moveToSystemTrash(backupPath).catch(() => {});
 }
 
 /**

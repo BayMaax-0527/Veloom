@@ -1,9 +1,11 @@
-import { type I18nKey, t as translate } from "@veloom/shared/I18n.js";
-import type React from "react";
-import { MAX_SCHEDULED_CALENDARS, scheduledCalendarOptions } from "@veloom/shared/ScheduledCalendars.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
+import { t as translate } from "@veloom/shared/I18n.js";
+import { MAX_SCHEDULED_CALENDARS, scheduledCalendarOptions } from "@veloom/shared/ScheduledCalendars.js";
 import { ChevronDown, FolderOpen, FolderPlus, ShieldCheck, X } from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
+import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import type {
   FileEntry,
   ProjectRecord,
@@ -14,84 +16,13 @@ import type {
   ScheduledTaskPermissions,
   ScheduledTaskRecord,
 } from "../../../shared/src/Types.js";
-import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
-import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import {
+  SCHEDULE_PERMISSIONS as PERMISSIONS,
+  SCHEDULE_TEMPLATES as TEMPLATES,
+} from "./ScheduleTaskPresets.js";
 import { ScheduleTiming } from "./ScheduleTiming.js";
-
-const PERMISSIONS = [
-  {
-    key: "projectWrites",
-    labelKey: "sk.permProjectWritesLabel",
-    descKey: "sk.permProjectWritesDesc",
-    summaryKey: "sk.permProjectWritesSummary",
-  },
-  {
-    key: "commands",
-    labelKey: "sk.permCommandsLabel",
-    descKey: "sk.permCommandsDesc",
-    summaryKey: "sk.permCommandsSummary",
-  },
-  {
-    key: "externalMcp",
-    labelKey: "sk.permExternalMcpLabel",
-    descKey: "sk.permExternalMcpDesc",
-    summaryKey: "sk.permExternalMcpSummary",
-  },
-  {
-    key: "webSearch",
-    labelKey: "sk.permWebSearchLabel",
-    descKey: "sk.permWebSearchDesc",
-    summaryKey: "sk.permWebSearchSummary",
-  },
-] as const;
-
-const TEMPLATES: Array<{
-  id: string;
-  labelKey: I18nKey;
-  nameKey: I18nKey;
-  cron: string;
-  promptKey: I18nKey;
-  projectWrites?: boolean;
-}> = [
-  {
-    id: "morning_brief",
-    labelKey: "sk.tplMorningLabel",
-    nameKey: "sk.tplMorningName",
-    cron: "50 8 * * 1-5",
-    promptKey: "sk.tplMorningPrompt",
-  },
-  {
-    id: "pre_meeting",
-    labelKey: "sk.tplPreMeetingLabel",
-    nameKey: "sk.tplPreMeetingName",
-    cron: "30 9 * * 1-5",
-    promptKey: "sk.tplPreMeetingPrompt",
-  },
-  {
-    id: "evening_recap",
-    labelKey: "sk.tplEveningLabel",
-    nameKey: "sk.tplEveningName",
-    cron: "0 18 * * 1-5",
-    promptKey: "sk.tplEveningPrompt",
-  },
-  {
-    id: "weekly_report_docx",
-    labelKey: "sk.tplWeeklyLabel",
-    nameKey: "sk.tplWeeklyName",
-    cron: "0 16 * * 5",
-    promptKey: "sk.tplWeeklyPrompt",
-    projectWrites: true,
-  },
-  {
-    id: "mindmap",
-    labelKey: "sk.tplMindmapLabel",
-    nameKey: "sk.tplMindmapName",
-    cron: "0 9 * * 1-5",
-    promptKey: "sk.tplMindmapPrompt",
-  },
-];
 
 function isMindMap(entry: FileEntry) {
   return isMindMapFileName(entry.name);
@@ -373,19 +304,18 @@ function ActiveTaskEditor({
     const { enabled: _enabled, ...editable } = buildTaskInput();
     return JSON.stringify(editable);
   }, [buildTaskInput]);
-  const lastSavedSigRef = useRef(task ? formSignature : null);
-  const existingDirty = Boolean(
-    task && lastSavedSigRef.current !== null && formSignature !== lastSavedSigRef.current
-  );
-  const invalidReason =
-    task && existingDirty && !canSave
-      ? blockReason ||
-        (needsNative
-          ? t("sk.nativeAuthBanner", { provider: providerLabel })
-          : task.lastRunStatus === "running"
-            ? t("sk.waitRunFinishToSave")
-            : t("sk.blockTimingInvalid"))
-      : null;
+  const lastSavedSigRef = useRef(formSignature);
+  const formDirty = formSignature !== lastSavedSigRef.current;
+  const existingDirty = Boolean(task && formDirty);
+  const draftInvalidReason = !canSave
+    ? blockReason ||
+      (needsNative
+        ? t("sk.nativeAuthBanner", { provider: providerLabel })
+        : task?.lastRunStatus === "running"
+          ? t("sk.waitRunFinishToSave")
+          : t("sk.blockTimingInvalid"))
+    : null;
+  const invalidReason = existingDirty ? draftInvalidReason : null;
 
   const persistExistingTask = useCallback(async () => {
     if (!task || !canSave) return;
@@ -417,9 +347,26 @@ function ActiveTaskEditor({
 
   useEffect(() => {
     if (!onDraftGuardChange) return;
-    onDraftGuardChange(task ? { dirty: existingDirty, invalidReason, flush: flushExistingSave } : null);
+    onDraftGuardChange(
+      task
+        ? { dirty: existingDirty, invalidReason, flush: flushExistingSave }
+        : {
+            dirty: formDirty,
+            invalidReason: formDirty ? (draftInvalidReason ?? t("sk.newTask")) : null,
+            flush: async () => false,
+          }
+    );
     return () => onDraftGuardChange(null);
-  }, [onDraftGuardChange, task, existingDirty, invalidReason, flushExistingSave]);
+  }, [
+    onDraftGuardChange,
+    task,
+    existingDirty,
+    formDirty,
+    invalidReason,
+    draftInvalidReason,
+    flushExistingSave,
+    t,
+  ]);
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -433,6 +380,7 @@ function ActiveTaskEditor({
     setError("");
     try {
       const saved = await window.veloom.schedules.upsert(buildTaskInput());
+      lastSavedSigRef.current = formSignature;
       onSaved(saved);
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason));

@@ -5,11 +5,11 @@ import type {
   UserQuestionSubmitInput,
 } from "@veloom/shared/Types.js";
 import { dispatchLiveAcpSteer } from "./AcpTurnSteer.js";
-import { getOrCreateTurnInbox, sendEvent, type MainRuntime } from "./MainRuntime.js";
-import { enrichInboxSnapshot } from "./MainRuntimeAgent.js";
 import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
 import { registerAgentCollabIpc } from "./MainIpcAgentCollab.js";
 import { registerAgentPowerIpc } from "./MainIpcAgentPower.js";
+import { getOrCreateTurnInbox, type MainRuntime, sendEvent } from "./MainRuntime.js";
+import { enrichInboxSnapshot } from "./MainRuntimeAgent.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
@@ -169,6 +169,8 @@ export function registerAgentIpc(rt: MainRuntime): void {
       scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
         executeChatTurn(rt, sessionId, followupText)
       );
+    } else if (res.ok && res.deliveredMode === "steer" && rt.activeTurns.has(sessionId)) {
+      void dispatchLiveAcpSteer(rt, sessionId);
     }
     return res;
   });

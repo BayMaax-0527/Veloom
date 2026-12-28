@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import { Loader2, Plus, Trash2, X } from "lucide-react";
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CliProbeResult,
   MarketplaceCatalogResponse,
@@ -76,12 +76,48 @@ export function PluginsWorkbenchDialogs({
   const newCliGeneration = useRef(0);
   const [newCliProbe, setNewCliProbe] = useState<CliProbeResult | null>(null);
 
+  const resetSourceForm = useCallback(() => {
+    setNewSourceName("");
+    setNewSourceUrl("");
+  }, []);
+
+  const resetMcpForm = useCallback(() => {
+    setNewMcpName("");
+    setNewMcpTransport("http");
+    setNewMcpUrl("");
+    setNewMcpHeaders("");
+    setNewMcpCommand("");
+    setNewMcpArgs("");
+    setNewMcpEnv("");
+  }, []);
+
+  const resetCliForm = useCallback(() => {
+    newCliGeneration.current++;
+    setNewCliName("");
+    setNewCliCommand("");
+    setNewCliVersionArgs('["--version"]');
+    setNewCliDesc("");
+    setNewCliInstructions("");
+    setNewCliProbe(null);
+  }, []);
+
   useEffect(() => {
-    if (!sourceManagerOpen) return;
+    if (!sourceManagerOpen) {
+      resetSourceForm();
+      return;
+    }
     void runAction("sources", async () => {
       setSourcesList(await window.veloom.extensions.listMarketplaceSources());
     });
-  }, [sourceManagerOpen]);
+  }, [sourceManagerOpen, resetSourceForm]);
+
+  useEffect(() => {
+    if (!mcpModalOpen) resetMcpForm();
+  }, [mcpModalOpen, resetMcpForm]);
+
+  useEffect(() => {
+    if (!cliModalOpen) resetCliForm();
+  }, [cliModalOpen, resetCliForm]);
 
   useEffect(() => {
     if (mcpPrefill) {
@@ -217,7 +253,13 @@ export function PluginsWorkbenchDialogs({
         </Dialog.Portal>
       </Dialog.Root>
 
-      <Dialog.Root open={sourceManagerOpen} onOpenChange={onSourceManagerOpenChange}>
+      <Dialog.Root
+        open={sourceManagerOpen}
+        onOpenChange={(open) => {
+          if (!open) resetSourceForm();
+          onSourceManagerOpenChange(open);
+        }}
+      >
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
@@ -354,7 +396,13 @@ export function PluginsWorkbenchDialogs({
       {/* =========================================================
           DIALOG 2: ADD CUSTOM MCP SERVER
           ========================================================= */}
-      <Dialog.Root open={mcpModalOpen} onOpenChange={onMcpModalOpenChange}>
+      <Dialog.Root
+        open={mcpModalOpen}
+        onOpenChange={(open) => {
+          if (!open) resetMcpForm();
+          onMcpModalOpenChange(open);
+        }}
+      >
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
@@ -464,7 +512,10 @@ export function PluginsWorkbenchDialogs({
                 <button
                   type="button"
                   className="vl-mp-secondary-btn"
-                  onClick={() => onMcpModalOpenChange(false)}
+                  onClick={() => {
+                    resetMcpForm();
+                    onMcpModalOpenChange(false);
+                  }}
                 >
                   {t("common.cancel")}
                 </button>
@@ -484,7 +535,13 @@ export function PluginsWorkbenchDialogs({
       {/* =========================================================
           DIALOG 3: REGISTER LOCAL CLI PLUGIN
           ========================================================= */}
-      <Dialog.Root open={cliModalOpen} onOpenChange={onCliModalOpenChange}>
+      <Dialog.Root
+        open={cliModalOpen}
+        onOpenChange={(open) => {
+          if (!open) resetCliForm();
+          onCliModalOpenChange(open);
+        }}
+      >
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
@@ -592,7 +649,10 @@ export function PluginsWorkbenchDialogs({
                 <button
                   type="button"
                   className="vl-mp-secondary-btn"
-                  onClick={() => onCliModalOpenChange(false)}
+                  onClick={() => {
+                    resetCliForm();
+                    onCliModalOpenChange(false);
+                  }}
                 >
                   {t("common.cancel")}
                 </button>

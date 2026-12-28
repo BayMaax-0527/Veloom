@@ -786,7 +786,7 @@ export async function readWordBlocks(
       try {
         const { stdout } = await execFileAsync(
           "/usr/bin/textutil",
-          ["-convert", "txt", "-stdout", filePath],
+          ["-convert", "txt", "-stdout", "-noload", "-nostore", "--", filePath],
           {
             timeout: 10_000,
             maxBuffer: 8 * 1024 * 1024,

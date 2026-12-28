@@ -1,5 +1,5 @@
-import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { createManual } from "@veloom/context-loom/lite/LoomConversation";
+import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { permitted } from "@veloom/context-loom/lite/LoomWork";
 import type { LiteDomain } from "@veloom/shared/LoomLite.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
@@ -25,8 +25,47 @@ export interface QuoteVerificationContext {
   loomDb?: LoomLiteDb["db"];
   /** When provided, regular chat quote attachments must belong to this active session. */
   activeSessionId?: string;
+  /** When provided, Loomi turn quotes must belong to this active domain. */
+  activeDomain?: LiteDomain;
   /** True when the quote is about to leave the device to a cloud/external model. */
   externalModel: boolean;
+}
+
+function normalizeQuoteCompare(raw: string): string {
+  return normalizeQuoteSourceText(raw).replace(/[ \t]+/g, " ");
+}
+
+function stripQuoteMarkdownTokens(raw: string): string {
+  return raw
+    .replace(/[*_`~#>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function matchesQuotedSourceExcerpt(
+  currentText: string,
+  quote: Pick<SelectionQuotePayload, "text" | "startOffset" | "endOffset" | "truncated">
+): boolean {
+  const normSource = normalizeQuoteSourceText(currentText);
+  const normQuote = normalizeQuoteSourceText(quote.text);
+  if (!normQuote) return false;
+  if (
+    Number.isInteger(quote.startOffset) &&
+    Number.isInteger(quote.endOffset) &&
+    quote.startOffset >= 0 &&
+    quote.endOffset >= quote.startOffset &&
+    quote.endOffset <= normSource.length
+  ) {
+    const slice = normalizeQuoteSourceText(normSource.slice(quote.startOffset, quote.endOffset));
+    if (slice === normQuote || (quote.truncated && slice.startsWith(normQuote))) return true;
+    const flatSlice = normalizeQuoteCompare(slice);
+    const flatQuote = normalizeQuoteCompare(normQuote);
+    if (flatSlice === flatQuote || (quote.truncated && flatSlice.startsWith(flatQuote))) return true;
+  }
+  if (normSource.includes(normQuote)) return true;
+  if (normalizeQuoteCompare(normSource).includes(normalizeQuoteCompare(normQuote))) return true;
+  const strippedQuote = stripQuoteMarkdownTokens(normQuote);
+  return strippedQuote.length >= 2 && stripQuoteMarkdownTokens(normSource).includes(strippedQuote);
 }
 
 export type QuoteVerificationResult =
@@ -52,7 +91,12 @@ export function verifySelectionQuote(
   if (!quote || !isValidQuoteSelectionText(quote.text)) {
     return { ok: false, reason: "invalid", message: "引用片段无效或长度不足，请重新划词选择。" };
   }
-  if (quote.endOffset < quote.startOffset) {
+  if (
+    !Number.isFinite(quote.startOffset) ||
+    !Number.isFinite(quote.endOffset) ||
+    quote.startOffset < 0 ||
+    quote.endOffset < quote.startOffset
+  ) {
     return { ok: false, reason: "invalid", message: "引用选区范围无效，请重新划词选择。" };
   }
 
@@ -84,6 +128,13 @@ export function verifySelectionQuote(
         message: "所引用原文已变更，请重新划词选择后再发送。",
       };
     }
+    if (!matchesQuotedSourceExcerpt(currentText, quote)) {
+      return {
+        ok: false,
+        reason: "invalid",
+        message: "所引用文本与原文不匹配，请重新划词选择。",
+      };
+    }
     return { ok: true, sourceText: currentText };
   }
 
@@ -101,6 +152,16 @@ export function verifySelectionQuote(
         message: "所引用内容的来源权限已撤回或已清除，请移除引用后重试。",
       };
     }
+    if (
+      (ctx.activeDomain && row.domain !== ctx.activeDomain) ||
+      (quote.domain && quote.domain !== row.domain)
+    ) {
+      return {
+        ok: false,
+        reason: "revoked",
+        message: "引用来自其他域，不能跨工作/个人域直接附带，请移除引用后重试。",
+      };
+    }
     if (ctx.externalModel && !permitted(ctx.loomDb, row, true)) {
       return {
         ok: false,
@@ -114,6 +175,13 @@ export function verifySelectionQuote(
         ok: false,
         reason: "version_changed",
         message: "所引用原文已变更，请重新划词选择后再发送。",
+      };
+    }
+    if (!matchesQuotedSourceExcerpt(currentText, quote)) {
+      return {
+        ok: false,
+        reason: "invalid",
+        message: "所引用文本与原文不匹配，请重新划词选择。",
       };
     }
     return { ok: true, sourceText: currentText, domain: row.domain };

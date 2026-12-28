@@ -140,6 +140,7 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
     for (const [id, rawEntry] of Object.entries(servers)) {
       if (["__proto__", "prototype", "constructor"].includes(id)) continue;
       const item = asFields(rawEntry);
+      const decodedHeaders = decodeSecretRecord(codec, item.headers);
       if (
         isBlockedMcpServer({
           id,
@@ -148,13 +149,14 @@ export function exportEncryptedConfig(name: string, input: unknown, codec?: Secr
           command: typeof item.command === "string" ? item.command : undefined,
           args: Array.isArray(item.args) ? item.args.map((a) => String(a ?? "")) : undefined,
           url: typeof item.url === "string" ? item.url : undefined,
+          headers: decodedHeaders,
         })
       ) {
         continue;
       }
       out[id] = {
         ...item,
-        headers: decodeSecretRecord(codec, item.headers),
+        headers: decodedHeaders,
         env: decodeSecretRecord(codec, item.env),
       };
     }
@@ -324,6 +326,10 @@ export function restoreEncryptedConfig(
     for (const [id, rawEntry] of Object.entries(servers)) {
       if (["__proto__", "prototype", "constructor"].includes(id)) continue;
       const item = asFields(rawEntry);
+      const rawHeaders =
+        item.headers && typeof item.headers === "object" && !Array.isArray(item.headers)
+          ? (item.headers as Record<string, string>)
+          : undefined;
       if (
         isBlockedMcpServer({
           id,
@@ -332,6 +338,7 @@ export function restoreEncryptedConfig(
           command: typeof item.command === "string" ? item.command : undefined,
           args: Array.isArray(item.args) ? item.args.map((a) => String(a ?? "")) : undefined,
           url: typeof item.url === "string" ? item.url : undefined,
+          headers: rawHeaders,
         })
       ) {
         continue;
