@@ -1,9 +1,8 @@
-import { mkdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
 import type { ProjectRecord } from "@veloom/shared/Types.js";
 import { closeLiveSession } from "./MainRuntimeEnv.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { disposeSessionMcpPool } from "./SessionMcpPool.js";
+import { resolveDefaultPersonalProject } from "./UserDataIsolation.js";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_HOT_LOOMI_SESSIONS = 4;
@@ -241,11 +240,6 @@ export function isLocalOnlyModelEndpoint(baseUrl?: string | null): boolean {
   }
 }
 
-export async function ensureDefaultPersonalProject(rt: MainRuntime): Promise<ProjectRecord> {
-  const existing = rt.db.listProjects()[0];
-  if (existing) return existing;
-  const personalDir = join(rt.dataDir, "personal-workspace");
-  await mkdir(personalDir, { recursive: true });
-  const normalizedDir = await realpath(personalDir).catch(() => personalDir);
-  return rt.db.upsertProject("个人工作区", normalizedDir);
+export async function ensureDefaultPersonalProject(rt: MainRuntime): Promise<ProjectRecord | null> {
+  return resolveDefaultPersonalProject(rt.db);
 }

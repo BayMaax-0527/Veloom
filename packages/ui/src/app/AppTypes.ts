@@ -163,6 +163,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
     intervalDays: 7,
     maxCopies: 5,
     lastBackupAt: null,
+    conversationScope: "all",
+    backupDir: null,
   },
   budget: {
     dailyLimitUsd: null,

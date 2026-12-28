@@ -267,6 +267,7 @@ const appPreferencesPatchSchema = z.looseObject({
       maxCopies: z.number().int().min(1).max(50).optional(),
       lastBackupAt: z.string().max(128).nullish(),
       conversationScope: z.enum(["loom_only", "all", "none"]).optional(),
+      backupDir: z.string().max(4096).nullish(),
     })
     .optional(),
   budget: z
@@ -555,8 +556,43 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:settings:getPreferences": emptyTuple,
   "veloom:settings:pickCliExecutable": emptyTuple,
   "veloom:settings:openDataDir": emptyTuple,
-  "veloom:settings:exportBackup": emptyTuple,
-  "veloom:settings:restoreBackup": emptyTuple,
+  "veloom:settings:openBackupDir": emptyTuple,
+  "veloom:settings:pickBackupDir": z.tuple([
+    z.strictObject({ projectId: z.string().min(1).max(256).optional() }).optional(),
+  ]),
+  "veloom:settings:listBackups": z.tuple([
+    z.strictObject({ projectId: z.string().max(256).nullish() }).optional(),
+  ]),
+  "veloom:settings:inspectBackup": z.tuple([z.string().max(4096).optional()]),
+  "veloom:settings:exportBackup": z.tuple([
+    z
+      .strictObject({
+        scope: z.enum(["global", "project"]).optional(),
+        projectId: z.string().min(1).max(256).optional(),
+        encrypted: z.boolean().optional(),
+        passphrase: z.string().max(512).optional(),
+        saveToDir: z.string().max(4096).optional(),
+      })
+      .optional(),
+  ]),
+  "veloom:settings:restoreBackup": z.tuple([
+    z
+      .strictObject({
+        filePath: z.string().max(4096).optional(),
+        passphrase: z.string().max(512).optional(),
+        targetProjectPath: z.string().max(4096).optional(),
+      })
+      .optional(),
+  ]),
+  "veloom:projects:rebindPath": z.tuple([
+    nonEmptyStr,
+    z
+      .strictObject({
+        folderPath: z.string().max(4096).optional(),
+        migrateLegacyFiles: z.boolean().optional(),
+      })
+      .optional(),
+  ]),
   "veloom:settings:exportDiagnostics": emptyTuple,
   "veloom:settings:getRuntimeEnvCheck": emptyTuple,
   "veloom:settings:getStorageBreakdown": emptyTuple,

@@ -153,6 +153,10 @@ export class ConfigStore {
     return Boolean(this.secretCodec?.isAvailable());
   }
 
+  getSecretCodec(): SecretCodec | undefined {
+    return this.secretCodec;
+  }
+
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
     const previous = configWrites.get(this.configDir) ?? Promise.resolve();
     const result = previous.catch(() => {}).then(operation);

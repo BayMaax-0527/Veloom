@@ -4,34 +4,37 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { BackupConversationScope } from "@veloom/shared/Types.js";
 import { redactSensitiveText } from "./BackupConfig.js";
-import { hydrateImagePayloads } from "./StorageHygiene.js";
 import { type BackupFileTransaction, existingFile, validateDatabaseLocation } from "./BackupFiles.js";
+import {
+  type BackupRow,
+  type BackupSnapshot,
+  type BackupTables,
+  type BackupValue,
+  OPTIONAL_WORKSPACE_TABLES,
+  REQUIRED_WORKSPACE_TABLES,
+  WORKSPACE_TABLES_ORDERED,
+  exportSupplementaryTables,
+  filterScheduledTaskChildren,
+  prepareProjectSnapshotForRestore,
+  sanitizeMessageRowForBackup,
+  serializeBackupRow,
+} from "./BackupProjectScope.js";
 import { trashFailedDatabase } from "./BackupTrash.js";
 import { migrateDatabase } from "./DatabaseMigrations.js";
 import { storedScheduleBlockReason } from "./TaskPermissions.js";
 
-const requiredWorkspaceTables = ["projects", "scheduled_tasks"];
-const optionalWorkspaceTables = [
-  "conversation_groups",
-  "project_org_prefs",
-  "scheduled_mcp_read_grants",
-  "sessions",
-  "messages",
-];
-const workspaceTables = [...requiredWorkspaceTables, ...optionalWorkspaceTables];
+const requiredWorkspaceTables: readonly string[] = REQUIRED_WORKSPACE_TABLES;
+const optionalWorkspaceTables: readonly string[] = OPTIONAL_WORKSPACE_TABLES;
+const workspaceTables = WORKSPACE_TABLES_ORDERED;
 
-type Value = string | number | null | { base64: string } | { int64: string };
-type Row = Record<string, Value>;
-type Tables = Record<string, Row[]>;
-
-interface Snapshot {
-  projectId?: string;
-  tables: Tables;
-}
+type Value = BackupValue;
+type Row = BackupRow;
+type Tables = BackupTables;
+type Snapshot = BackupSnapshot;
 
 type ArchiveFiles = Map<string, Buffer>;
 
-function readTables(db: DatabaseSync, names: string[]): Tables {
+function readTables(db: DatabaseSync, names: string[], projectId?: string): Tables {
   const present = new Set(
     db
       .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
@@ -42,22 +45,29 @@ function readTables(db: DatabaseSync, names: string[]): Tables {
     names
       .filter((name) => present.has(name))
       .map((table) => {
-        const rows = db.prepare(`SELECT * FROM ${table}`).all();
-        return [
-          table,
-          rows.map((row) =>
-            Object.fromEntries(
-              Object.entries(row).map(([key, value]) => [
-                key,
-                value instanceof Uint8Array
-                  ? { base64: Buffer.from(value).toString("base64") }
-                  : typeof value === "bigint"
-                    ? { int64: value.toString() }
-                    : value,
-              ])
-            )
-          ),
-        ];
+        let rows: Record<string, unknown>[];
+        if (projectId) {
+          if (table === "projects") {
+            rows = db.prepare("SELECT * FROM projects WHERE id = ?").all(projectId) as Record<
+              string,
+              unknown
+            >[];
+          } else if (
+            table === "scheduled_tasks" ||
+            table === "conversation_groups" ||
+            table === "project_org_prefs"
+          ) {
+            rows = db.prepare(`SELECT * FROM ${table} WHERE project_id = ?`).all(projectId) as Record<
+              string,
+              unknown
+            >[];
+          } else {
+            rows = db.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[];
+          }
+        } else {
+          rows = db.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[];
+        }
+        return [table, rows.map((row) => serializeBackupRow(row))];
       })
   );
 }
@@ -65,33 +75,20 @@ function readTables(db: DatabaseSync, names: string[]): Tables {
 function withoutLegacySchedules(snapshot: Snapshot): number {
   const before = snapshot.tables.scheduled_tasks;
   snapshot.tables.scheduled_tasks = before.filter((row) => !storedScheduleBlockReason(row));
-  const keptTaskIds = new Set(
-    snapshot.tables.scheduled_tasks.map((row) => (typeof row.id === "string" ? row.id : "")).filter(Boolean)
-  );
-  if (Array.isArray(snapshot.tables.scheduled_mcp_read_grants)) {
-    snapshot.tables.scheduled_mcp_read_grants = snapshot.tables.scheduled_mcp_read_grants.filter(
-      (row) => typeof row.task_id === "string" && keptTaskIds.has(row.task_id)
-    );
-  }
+  filterScheduledTaskChildren(snapshot.tables);
   return before.length - snapshot.tables.scheduled_tasks.length;
 }
 
-function serializeRow(row: Record<string, unknown>): Row {
-  return Object.fromEntries(
-    Object.entries(row).map(([key, value]) => [
-      key,
-      value instanceof Uint8Array
-        ? { base64: Buffer.from(value).toString("base64") }
-        : typeof value === "bigint"
-          ? { int64: value.toString() }
-          : (value as Value),
-    ])
-  );
-}
+const serializeRow = serializeBackupRow;
 
 export function exportDatabase(
   root: string,
-  options?: { includeAllConversations?: boolean; conversationScope?: BackupConversationScope }
+  options?: {
+    includeAllConversations?: boolean;
+    conversationScope?: BackupConversationScope;
+    unredacted?: boolean;
+    projectId?: string;
+  }
 ): Snapshot | undefined {
   const path = validateDatabaseLocation(root, "veloom.sqlite");
   if (!existingFile(path)) return undefined;
@@ -104,6 +101,8 @@ export function exportDatabase(
         .all()
         .map((row) => String(row.name))
     );
+    const projectId = options?.projectId?.trim() || undefined;
+    const unredacted = Boolean(options?.unredacted);
     const baseNames = [
       "projects",
       "scheduled_tasks",
@@ -111,27 +110,38 @@ export function exportDatabase(
       "project_org_prefs",
       "scheduled_mcp_read_grants",
     ];
-    const tables = readTables(db, baseNames);
+    const tables = readTables(db, baseNames, projectId);
     // Older workspaces can predate scheduling. Never turn a missing projects table into an empty export.
     if (!Array.isArray(tables.projects)) throw new Error("工作区缺少项目数据表");
+    if (projectId && tables.projects.length === 0) {
+      throw new Error("未找到要备份的项目");
+    }
     tables.scheduled_tasks ??= [];
     for (const opt of ["conversation_groups", "project_org_prefs", "scheduled_mcp_read_grants"]) {
       tables[opt] ??= [];
     }
+    if (projectId) {
+      filterScheduledTaskChildren(tables);
+    }
     const scope: BackupConversationScope =
-      options?.conversationScope ?? (options?.includeAllConversations ? "all" : "loom_only");
+      options?.conversationScope ?? (projectId || options?.includeAllConversations ? "all" : "loom_only");
     if (present.has("sessions") && scope !== "none") {
-      const sessionRows =
-        scope === "all"
+      const sessionRows = projectId
+        ? scope === "all"
+          ? db.prepare("SELECT * FROM sessions WHERE project_id = ?").all(projectId)
+          : db
+              .prepare("SELECT * FROM sessions WHERE project_id = ? AND loom_reference_enabled = 1")
+              .all(projectId)
+        : scope === "all"
           ? db.prepare("SELECT * FROM sessions").all()
           : db.prepare("SELECT * FROM sessions WHERE loom_reference_enabled = 1").all();
       tables.sessions = sessionRows.map((row) => {
         const saved = serializeRow(row as Record<string, unknown>);
-        let scope: ReturnType<typeof parseHistoryScope> = null;
+        let parsedScope: ReturnType<typeof parseHistoryScope> = null;
         try {
-          scope = parseHistoryScope(saved.history_scope_json);
+          parsedScope = parseHistoryScope(saved.history_scope_json);
         } catch {
-          scope = {
+          parsedScope = {
             provider: String(saved.provider_id ?? ""),
             model: typeof saved.model_id === "string" ? saved.model_id : null,
             recipient: "unverified",
@@ -140,10 +150,12 @@ export function exportDatabase(
             materials: {},
           };
         }
-        if (scope) {
-          if (scope.summary) scope.summary.text = redactSensitiveText(scope.summary.text);
+        if (parsedScope) {
+          if (!unredacted && parsedScope.summary) {
+            parsedScope.summary.text = redactSensitiveText(parsedScope.summary.text);
+          }
           saved.history_scope_json = JSON.stringify({
-            ...scope,
+            ...parsedScope,
             recipient: "unverified",
             salt: undefined,
             stream: "offline",
@@ -152,32 +164,31 @@ export function exportDatabase(
         return saved;
       });
       if (present.has("messages") && tables.sessions.length > 0) {
+        const exportedSessionIds = new Set(
+          tables.sessions.map((s) => (typeof s.id === "string" ? s.id : "")).filter(Boolean)
+        );
         const msgRows = (
-          scope === "all"
-            ? db.prepare(
-                "SELECT m.* FROM messages m INNER JOIN sessions s ON m.session_id = s.id ORDER BY m.created_at ASC, m.rowid ASC"
-              )
-            : db.prepare(
-                "SELECT m.* FROM messages m INNER JOIN sessions s ON m.session_id = s.id WHERE s.loom_reference_enabled = 1 ORDER BY m.created_at ASC, m.rowid ASC"
-              )
-        ).all();
-        tables.messages = msgRows.map((raw) => {
-          const serialized = serializeRow(raw as Record<string, unknown>);
-          if (typeof serialized.content === "string")
-            serialized.content = redactSensitiveText(serialized.content);
-          if (typeof serialized.thought === "string")
-            serialized.thought = redactSensitiveText(serialized.thought);
-          if (typeof serialized.attachments_json === "string")
-            serialized.attachments_json = redactSensitiveText(serialized.attachments_json);
-          if (typeof serialized.tool_calls_json === "string")
-            serialized.tool_calls_json = redactSensitiveText(serialized.tool_calls_json);
-          if (typeof serialized.blocks_json === "string")
-            serialized.blocks_json = redactSensitiveText(serialized.blocks_json);
-          if (typeof serialized.image_payloads_json === "string") {
-            serialized.image_payloads_json = hydrateImagePayloads(root, serialized.image_payloads_json);
-          }
-          return serialized;
-        });
+          projectId
+            ? db
+                .prepare(
+                  "SELECT m.* FROM messages m INNER JOIN sessions s ON m.session_id = s.id WHERE s.project_id = ? ORDER BY m.created_at ASC, m.rowid ASC"
+                )
+                .all(projectId)
+            : scope === "all"
+              ? db
+                  .prepare(
+                    "SELECT m.* FROM messages m INNER JOIN sessions s ON m.session_id = s.id ORDER BY m.created_at ASC, m.rowid ASC"
+                  )
+                  .all()
+              : db
+                  .prepare(
+                    "SELECT m.* FROM messages m INNER JOIN sessions s ON m.session_id = s.id WHERE s.loom_reference_enabled = 1 ORDER BY m.created_at ASC, m.rowid ASC"
+                  )
+                  .all()
+        ).filter((raw) => exportedSessionIds.has(String((raw as Record<string, unknown>).session_id ?? "")));
+        tables.messages = msgRows.map((raw) =>
+          sanitizeMessageRowForBackup(root, raw as Record<string, unknown>, unredacted)
+        );
       } else {
         tables.messages = [];
       }
@@ -185,7 +196,18 @@ export function exportDatabase(
       tables.sessions = [];
       tables.messages = [];
     }
-    const snapshot = { tables };
+    exportSupplementaryTables(db, present, tables, { scope, unredacted, projectId });
+    const projMeta = projectId ? tables.projects[0] : undefined;
+    const snapshot: Snapshot = {
+      ...(projectId
+        ? {
+            projectId,
+            projectName: typeof projMeta?.name === "string" ? projMeta.name : undefined,
+            projectPath: typeof projMeta?.path === "string" ? projMeta.path : undefined,
+          }
+        : {}),
+      tables,
+    };
     withoutLegacySchedules(snapshot);
     return snapshot;
   } finally {
@@ -313,12 +335,14 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
     }
   }
 
+  const remappedMessageIds = new Map<string, string>();
   const remappedMessages: Row[] = incomingMessages.map((msg) => {
     const sid = typeof msg.session_id === "string" ? msg.session_id : "";
     const splitSid = divergedSessionMap.get(sid);
     if (!splitSid) return msg;
     const origId = String(msg.id ?? "");
     const splitMsgId = createHash("sha256").update(`${splitSid}:${origId}`).digest("hex").slice(0, 32);
+    remappedMessageIds.set(origId, splitMsgId);
     return {
       ...msg,
       id: splitMsgId,
@@ -329,10 +353,29 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
     };
   });
 
+  const remappedSurfaces: Row[] = (tables.surface_states ?? []).map((row) => {
+    const owner = typeof row.owner_id === "string" ? row.owner_id : "";
+    const nextOwner = remappedMessageIds.get(owner);
+    return nextOwner ? { ...row, owner_id: nextOwner } : row;
+  });
+
+  const remapSessionField = (rows: Row[] | undefined): Row[] =>
+    (rows ?? []).map((row) => {
+      const sid = typeof row.session_id === "string" ? row.session_id : "";
+      const splitSid = divergedSessionMap.get(sid);
+      return splitSid ? { ...row, session_id: splitSid } : row;
+    });
+
   return {
     ...tables,
     sessions: remappedSessions,
     messages: remappedMessages,
+    surface_states: remappedSurfaces,
+    usage_events: remapSessionField(tables.usage_events),
+    turn_checkpoints: remapSessionField(tables.turn_checkpoints),
+    turn_effect_receipts: remapSessionField(tables.turn_effect_receipts),
+    egress_ledger: remapSessionField(tables.egress_ledger),
+    artifact_lineage: remapSessionField(tables.artifact_lineage),
   };
 }
 
@@ -405,10 +448,14 @@ function* applyTables(
   db: DatabaseSync,
   names: string[],
   snapshot: Snapshot,
-  dataRoot?: string
+  dataRoot?: string,
+  options?: { targetProjectPath?: string; trustedEncrypted?: boolean }
 ): Generator<void> {
   let processed = 0;
-  const rawTables = snapshot.tables;
+  const rawTables =
+    dataRoot && snapshot.projectId
+      ? prepareProjectSnapshotForRestore(db, snapshot, options?.targetProjectPath)
+      : snapshot.tables;
   if (Object.keys(rawTables).some((name) => !names.includes(name)))
     throw new Error("备份包含本版本不支持的数据表");
   const tables = dataRoot ? isolateDivergedSessionHistories(db, rawTables) : rawTables;
@@ -610,14 +657,24 @@ function* applyTables(
 }
 
 export function readBackupDatabases(archive: ArchiveFiles) {
-  const workspace = archive.get("state/workspace.json");
-  if (!workspace) return { snapshot: undefined, skipped: 0 };
-  const snapshot: Snapshot = JSON.parse(workspace.toString("utf8"));
+  const projectEntry = archive.get("state/project.json");
+  const workspaceEntry = archive.get("state/workspace.json");
+  if (projectEntry && workspaceEntry) {
+    throw new Error("备份同时包含全局库与单项目库，格式无效");
+  }
+  const raw = projectEntry ?? workspaceEntry;
+  if (!raw) return { snapshot: undefined, skipped: 0, scope: "global" as const };
+  const isProjectScope = Boolean(projectEntry);
+  const snapshot: Snapshot = JSON.parse(raw.toString("utf8"));
   if (
-    snapshot.projectId !== undefined ||
+    (isProjectScope && (typeof snapshot.projectId !== "string" || !snapshot.projectId.trim())) ||
+    (!isProjectScope && snapshot.projectId !== undefined) ||
     !requiredWorkspaceTables.every((name) => Array.isArray(snapshot.tables?.[name]))
   ) {
     throw new Error("项目数据库备份格式无效");
+  }
+  if (isProjectScope && snapshot.tables.projects.length !== 1) {
+    throw new Error("单项目备份必须仅包含一个项目记录");
   }
   // Normalize legacy snapshots written with the misspelled "scheduled_task_read_grants" key.
   if (Object.hasOwn(snapshot.tables, "scheduled_task_read_grants")) {
@@ -642,28 +699,40 @@ export function readBackupDatabases(archive: ArchiveFiles) {
   } finally {
     validation.close();
   }
-  return { snapshot, skipped };
+  return { snapshot, skipped, scope: isProjectScope ? ("project" as const) : ("global" as const) };
 }
 
 export class BackupDatabaseTransaction {
   private pending?: { db: DatabaseSync; path: string; created: boolean };
   constructor(private readonly files: BackupFileTransaction) {}
 
-  prepare(root: string, inputs: ReturnType<typeof readBackupDatabases>): void {
-    for (const _ of this.stage(root, inputs)) {
+  prepare(
+    root: string,
+    inputs: ReturnType<typeof readBackupDatabases>,
+    options?: { targetProjectPath?: string; trustedEncrypted?: boolean }
+  ): void {
+    for (const _ of this.stage(root, inputs, options)) {
       /* Synchronous transaction API. */
     }
   }
-  async prepareCooperatively(root: string, inputs: ReturnType<typeof readBackupDatabases>) {
+  async prepareCooperatively(
+    root: string,
+    inputs: ReturnType<typeof readBackupDatabases>,
+    options?: { targetProjectPath?: string; trustedEncrypted?: boolean }
+  ) {
     let start = performance.now();
-    for (const _ of this.stage(root, inputs)) {
+    for (const _ of this.stage(root, inputs, options)) {
       if (performance.now() - start >= 8) {
         await new Promise<void>((resolve) => setImmediate(resolve));
         start = performance.now();
       }
     }
   }
-  private *stage(root: string, inputs: ReturnType<typeof readBackupDatabases>) {
+  private *stage(
+    root: string,
+    inputs: ReturnType<typeof readBackupDatabases>,
+    options?: { targetProjectPath?: string; trustedEncrypted?: boolean }
+  ) {
     if (!inputs.snapshot) return;
     const path = validateDatabaseLocation(root, "veloom.sqlite");
     this.files.ensureDirectory(dirname(path));
@@ -673,7 +742,7 @@ export class BackupDatabaseTransaction {
     db.exec("PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON");
     migrateDatabase(db);
     db.exec("BEGIN IMMEDIATE");
-    yield* applyTables(db, workspaceTables, inputs.snapshot, root);
+    yield* applyTables(db, workspaceTables, inputs.snapshot, root, options);
   }
 
   commit(): void {

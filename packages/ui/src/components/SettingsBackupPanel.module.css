@@ -1,0 +1,168 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .subCard {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-card-fill);
+    border: 1px solid var(--vl-border-l2);
+  }
+
+  .rowStack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .rowBetween {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .warnBanner {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-warn-soft);
+    border: 1px solid var(--vl-warn-border);
+    color: var(--vl-warn-label);
+    font-size: var(--vl-text-xs);
+    line-height: 1.5;
+  }
+
+  .safeNote {
+    color: var(--vl-success-ink);
+    font-size: var(--vl-text-xs);
+    line-height: 1.45;
+  }
+
+  .hintText {
+    color: var(--vl-muted);
+    font-size: var(--vl-text-xs);
+    line-height: 1.5;
+    margin: 0;
+  }
+
+  .inputRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .passInput {
+    flex: 1 1 180px;
+    min-width: 160px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--vl-radius-sm);
+    border: 1px solid var(--vl-border);
+    background: var(--vl-input-major);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-sm);
+    outline: none;
+  }
+
+  .passInput:focus {
+    border-color: var(--vl-accent);
+  }
+
+  .errorText {
+    color: var(--vl-danger);
+    font-size: var(--vl-text-xs);
+    margin: 0;
+  }
+
+  .snapshotList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .snapshotItem {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-bg);
+    border: 1px solid var(--vl-border-l2);
+  }
+
+  .snapshotMeta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .snapshotNameRow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .snapshotName {
+    font-size: var(--vl-text-xs);
+    font-weight: 500;
+    color: var(--vl-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .snapshotSub {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 6px;
+    border-radius: var(--vl-radius-pill);
+    font-size: var(--vl-text-2xs);
+    font-weight: 500;
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+  }
+
+  .badgeAccent {
+    background: var(--vl-accent-soft);
+    color: var(--vl-accent);
+  }
+
+  .badgeWarn {
+    background: var(--vl-warn-soft);
+    color: var(--vl-warn-label);
+  }
+
+  .resultList {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .resultItem {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink);
+  }
+}

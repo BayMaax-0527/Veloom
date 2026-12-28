@@ -63,8 +63,10 @@ import { createPortableRuntimeService, registerPortableRuntimeIpc } from "./Port
 import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
 import { registerSurfaceIpc } from "./SurfaceIpc.js";
 import { registerLoomiPopup, toggleLoomiPopup } from "./LoomiPopup.js";
+import { applyDevUserDataIsolation } from "./UserDataIsolation.js";
 
 registerVeloomMediaSchemePrivileges();
+applyDevUserDataIsolation(app, process.argv, process.env);
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(currentDir, "../..");

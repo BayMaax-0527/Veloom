@@ -3,6 +3,7 @@ import {
   Clock,
   Folder,
   FolderOpen,
+  FolderSync,
   Moon,
   Search,
   Settings,
@@ -56,6 +57,7 @@ export interface UnifiedSidebarProps {
   onSearchQueryChange: (q: string) => void;
   onSelectProject: (projectId: string) => void;
   onPickProject: () => void;
+  onRebindProject?: (projectId: string, options?: { migrateLegacyFiles?: boolean }) => void;
   onRemoveProject: (projectId: string) => void;
   onNewSession: () => void;
   unsentDraftTitle?: string | null;
@@ -346,6 +348,29 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                   </button>
 
                   <div className="vl-project-folder-actions">
+                    {(proj.pathMissing || proj.inAppData) && props.onRebindProject && (
+                      <button
+                        type="button"
+                        className="vl-icon-button vl-icon-button-xs"
+                        title={
+                          proj.inAppData ? t("sc.data.legacyProjectWarn") : t("sc.data.projectMissingWarn")
+                        }
+                        aria-label={
+                          proj.inAppData
+                            ? t("sc.data.legacyProjectMigrateBtn")
+                            : t("sc.data.projectRebindBtn")
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          props.onRebindProject?.(
+                            proj.id,
+                            proj.inAppData ? { migrateLegacyFiles: true } : undefined
+                          );
+                        }}
+                      >
+                        <FolderSync size={12} />
+                      </button>
+                    )}
                     {isActiveProj && (
                       <button
                         type="button"

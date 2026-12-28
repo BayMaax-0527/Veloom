@@ -212,6 +212,7 @@ export function App() {
               onSearchQueryChange={setSearchQuery}
               onSelectProject={nav.selectProject}
               onPickProject={() => void actions.handlePickProject()}
+              onRebindProject={(id, opts) => void actions.handleRebindProject(id, opts)}
               onRemoveProject={(id) => void actions.handleRemoveProject(id)}
               onNewSession={() => void actions.handleNewSession()}
               unsentDraftTitle={app.unsentDraftTitle}

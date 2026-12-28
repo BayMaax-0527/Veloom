@@ -1,11 +1,20 @@
-import { readFile, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { app, dialog } from "electron";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { app, dialog, shell } from "electron";
 import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
+import type { BackupExportOptions, BackupRestoreOptions } from "@veloom/shared/Types.js";
 import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
-import { restoreSanitizedBackupBuffer } from "./BackupArchive.js";
+import { inspectBackupBuffer, restoreSanitizedBackupBuffer } from "./BackupArchive.js";
+import {
+  listBackupArchivesInDir,
+  resolveAutoBackupDir,
+  resolveProjectBackupDir,
+  validateCustomBackupDir,
+} from "./BackupDir.js";
 import { pausedRestore, runtimeArchive, saveUserArchive } from "./BackupRuntime.js";
+import { isInsideAppDataDir } from "./UserDataIsolation.js";
 import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
@@ -81,12 +90,20 @@ export async function quiesceRuntimeForBackupRestore(rt: MainRuntime): Promise<v
 
 export async function restoreBackupBufferWithQuiesce(
   rt: MainRuntime,
-  zipBuffer: Buffer
+  zipBuffer: Buffer,
+  options: { passphrase?: string; targetProjectPath?: string } = {}
 ): Promise<Awaited<ReturnType<typeof restoreSanitizedBackupBuffer>>> {
   let quiesced = false;
   try {
     const res = await restoreSanitizedBackupBuffer(
-      { zipBuffer, dataDir: rt.dataDir, core: rt.loomCore },
+      {
+        zipBuffer,
+        dataDir: rt.dataDir,
+        core: rt.loomCore,
+        passphrase: options.passphrase,
+        targetProjectPath: options.targetProjectPath,
+        secretCodec: rt.configStore.getSecretCodec?.(),
+      },
       async (apply) => {
         quiesced = true;
         setRuntimeQuiescing(rt, true);
@@ -180,10 +197,12 @@ export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<st
   return notice;
 }
 
-function backupAction<T>(action: () => Promise<T>): () => Promise<T | { ok: false; error: string }> {
-  return async () => {
+function backupAction<A extends unknown[], T>(
+  action: (...args: A) => Promise<T>
+): (...args: A) => Promise<T | { ok: false; error: string }> {
+  return async (...args: A) => {
     try {
-      return await action();
+      return await action(...args);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       appendRuntimeDiagnostic("error", "backup", message);
@@ -192,46 +211,218 @@ function backupAction<T>(action: () => Promise<T>): () => Promise<T | { ok: fals
   };
 }
 
+function sanitizeBackupSlug(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[\\/:*?"<>|\s]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return (cleaned || "project").slice(0, 40);
+}
+
+function findContainingProject(
+  rt: MainRuntime,
+  dirPath: string
+): { id: string; name: string; path: string } | undefined {
+  const target = resolve(dirPath);
+  for (const proj of rt.db.listProjects()) {
+    const root = resolve(proj.path);
+    const rel = relative(root, target);
+    if (rel === "" || (!rel.startsWith("..") && rel !== ".." && !isAbsolute(rel))) {
+      return proj;
+    }
+  }
+  return undefined;
+}
+
 export function registerBackupIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
 
   handle(
-    "veloom:settings:exportBackup",
+    "veloom:settings:openBackupDir",
     backupAction(async () => {
+      const resolved = resolveAutoBackupDir(rt.dataDir, rt.cachedPreferences?.autoBackup?.backupDir);
+      await mkdir(resolved.dir, { recursive: true, mode: 0o700 });
+      const err = await shell.openPath(resolved.dir);
+      if (err) return { ok: false, path: resolved.dir, error: err };
+      return { ok: true, path: resolved.dir };
+    })
+  );
+
+  handle(
+    "veloom:settings:pickBackupDir",
+    backupAction(async (_e, options?: { projectId?: string }) => {
+      let chosenDir = "";
+      if (options?.projectId) {
+        const proj = rt.db.getProject(options.projectId);
+        if (!proj) return { ok: false, error: "未找到所选项目" };
+        if (isInsideAppDataDir(rt.dataDir, proj.path)) {
+          return { ok: false, error: "该项目位于应用内部目录中，请先迁移到外部目录后再设为备份目录" };
+        }
+        chosenDir = resolveProjectBackupDir(proj.path);
+      } else {
+        const picked = await dialog.showOpenDialog({
+          title: "选择自动备份存放目录",
+          properties: ["openDirectory", "createDirectory"],
+        });
+        if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
+        chosenDir = picked.filePaths[0];
+      }
+      const validated = validateCustomBackupDir(rt.dataDir, chosenDir);
+      await mkdir(validated, { recursive: true, mode: 0o700 });
+      rt.cachedPreferences = await rt.configStore.setAppPreferences({
+        autoBackup: { backupDir: validated },
+      });
+      const containing = findContainingProject(rt, validated);
+      return {
+        ok: true,
+        dir: validated,
+        insideProject: Boolean(containing),
+        ...(containing ? { projectName: containing.name } : {}),
+      };
+    })
+  );
+
+  handle("veloom:settings:listBackups", async (_e, options?: { projectId?: string | null }) => {
+    const resolved = resolveAutoBackupDir(rt.dataDir, rt.cachedPreferences?.autoBackup?.backupDir);
+    const items = await listBackupArchivesInDir(resolved.dir, "auto");
+    const targetProjId = options?.projectId ?? rt.activeProjectId;
+    const proj = targetProjId ? rt.db.getProject(targetProjId) : null;
+    const projectItems =
+      proj && existsSync(proj.path)
+        ? await listBackupArchivesInDir(resolveProjectBackupDir(proj.path), "project", proj.name)
+        : [];
+    return {
+      dir: resolved.dir,
+      isCustom: resolved.isCustom,
+      insideAppData: resolved.insideAppData,
+      items,
+      projectItems,
+    };
+  });
+
+  handle(
+    "veloom:settings:inspectBackup",
+    backupAction(async (_e, filePath?: string) => {
+      let targetPath = filePath?.trim() || "";
+      if (!targetPath) {
+        const picked = await dialog.showOpenDialog({
+          title: t("rt.dialog.restoreBackupTitle"),
+          properties: ["openFile"],
+          filters: [{ name: t("rt.dialog.restoreBackupFilterName"), extensions: ["zip", "vbackup"] }],
+        });
+        if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
+        targetPath = picked.filePaths[0];
+      }
+      const fileInfo = await stat(targetPath);
+      if (fileInfo.size > 256 * 1024 * 1024) {
+        return { ok: false, error: "备份文件体积超过 256 MB 安全上限" };
+      }
+      const buf = await readFile(targetPath);
+      const meta = await inspectBackupBuffer(buf);
+      return {
+        ok: true,
+        filePath: targetPath,
+        sizeBytes: fileInfo.size,
+        ...meta,
+      };
+    })
+  );
+
+  handle(
+    "veloom:settings:exportBackup",
+    backupAction(async (_e, options?: BackupExportOptions) => {
+      const scope = options?.scope === "project" ? "project" : "global";
+      const encrypted = Boolean(options?.encrypted);
+      const ext = encrypted ? "vbackup" : "zip";
       const stamp = new Date().toISOString().slice(0, 10);
+
+      let defaultName = `veloom-backup-${stamp}.${ext}`;
+      let defaultDir: string | undefined;
+      if (scope === "project") {
+        const projectId = options?.projectId?.trim();
+        if (!projectId) return { ok: false, error: "单项目备份缺少项目标识" };
+        const proj = rt.db.getProject(projectId);
+        if (!proj) return { ok: false, error: "未找到要备份的项目" };
+        defaultName = `veloom-project-${sanitizeBackupSlug(proj.name)}-${stamp}.${ext}`;
+        defaultDir = options?.saveToDir?.trim() || resolveProjectBackupDir(proj.path);
+        if (existsSync(proj.path)) {
+          await mkdir(defaultDir, { recursive: true, mode: 0o700 }).catch(() => {});
+        }
+      } else {
+        const customDir = rt.cachedPreferences?.autoBackup?.backupDir?.trim();
+        if (options?.saveToDir?.trim()) {
+          defaultDir = options.saveToDir.trim();
+        } else if (customDir && existsSync(customDir)) {
+          defaultDir = customDir;
+        }
+      }
+
       const picked = await dialog.showSaveDialog({
-        title: t("rt.dialog.exportBackupTitle"),
-        defaultPath: `veloom-backup-${stamp}.zip`,
-        filters: [{ name: t("rt.dialog.backupFilterName"), extensions: ["zip"] }],
+        title:
+          scope === "project"
+            ? encrypted
+              ? "导出单项目加密完整备份 (.vbackup)"
+              : "导出单项目备份 (.zip)"
+            : encrypted
+              ? "导出全局加密完整备份 (.vbackup)"
+              : t("rt.dialog.exportBackupTitle"),
+        defaultPath: defaultDir ? join(defaultDir, defaultName) : defaultName,
+        filters: [
+          {
+            name: encrypted ? "Veloom 加密完整备份 (.vbackup)" : t("rt.dialog.backupFilterName"),
+            extensions: [ext],
+          },
+        ],
       });
       if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
-      const archive = await runtimeArchive(rt);
+      const archive = await runtimeArchive(rt, {
+        scope,
+        projectId: options?.projectId,
+        encrypted,
+        passphrase: options?.passphrase,
+      });
       const { savedPath, notice } = await saveUserArchive(picked.filePath, archive);
       const { fileCount, omittedCount } = archive;
       appendRuntimeDiagnostic(
         notice ? "warn" : "info",
         "backup",
-        "Exported sanitized backup (" + fileCount + " files)" + (notice ? " with omissions" : "")
+        `Exported ${scope} ${encrypted ? "encrypted" : "standard"} backup (${fileCount} files)` +
+          (notice ? " with omissions" : "")
       );
-      return { ok: true, savedPath, fileCount, omittedCount, notice };
+      return { ok: true, savedPath, fileCount, omittedCount, encrypted, scope, notice };
     })
   );
 
   handle(
     "veloom:settings:restoreBackup",
-    backupAction(async () => {
-      const picked = await dialog.showOpenDialog({
-        title: t("rt.dialog.restoreBackupTitle"),
-        properties: ["openFile"],
-        filters: [{ name: t("rt.dialog.restoreBackupFilterName"), extensions: ["zip"] }],
-      });
-      if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
-      const fileInfo = await stat(picked.filePaths[0]);
-      if (fileInfo.size > 256 * 1024 * 1024) {
-        return { ok: false, restoredFiles: 0, error: "备份 ZIP 文件体积超过 256 MB 安全上限" };
+    backupAction(async (_e, options?: BackupRestoreOptions) => {
+      let targetPath = options?.filePath?.trim() || "";
+      if (!targetPath) {
+        const picked = await dialog.showOpenDialog({
+          title: t("rt.dialog.restoreBackupTitle"),
+          properties: ["openFile"],
+          filters: [{ name: t("rt.dialog.restoreBackupFilterName"), extensions: ["zip", "vbackup"] }],
+        });
+        if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
+        targetPath = picked.filePaths[0];
       }
-      const buf = await readFile(picked.filePaths[0]);
-      return restoreBackupBufferWithQuiesce(rt, buf);
+      const fileInfo = await stat(targetPath);
+      if (fileInfo.size > 256 * 1024 * 1024) {
+        return { ok: false, restoredFiles: 0, error: "备份文件体积超过 256 MB 安全上限" };
+      }
+      const buf = await readFile(targetPath);
+      let resolvedTargetProjectPath: string | undefined;
+      if (options?.targetProjectPath?.trim()) {
+        const targetDir = options.targetProjectPath.trim();
+        resolvedTargetProjectPath = await realpath(targetDir);
+        if (isInsideAppDataDir(rt.dataDir, resolvedTargetProjectPath)) {
+          return { ok: false, restoredFiles: 0, error: "不能将项目还原到应用内部数据目录中" };
+        }
+      }
+      return restoreBackupBufferWithQuiesce(rt, buf, {
+        passphrase: options?.passphrase,
+        targetProjectPath: resolvedTargetProjectPath,
+      });
     })
   );
 

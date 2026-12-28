@@ -8,8 +8,14 @@ import type {
 import type { readBackupDatabases } from "./BackupDatabase.js";
 
 export type FileJob =
-  | { type: "export"; root: string; conversationScope?: BackupConversationScope }
-  | { type: "validate"; bytes: Uint8Array }
+  | {
+      type: "export";
+      root: string;
+      conversationScope?: BackupConversationScope;
+      unredacted?: boolean;
+      projectId?: string;
+    }
+  | { type: "validate"; bytes: Uint8Array; entryName?: "state/workspace.json" | "state/project.json" }
   | { type: "cells"; ext: string; bytes: Uint8Array; limit: number }
   | { type: "sheet"; ext: string; bytes: Uint8Array; target?: SpreadsheetSearchLocation }
   | { type: "generate"; input: XlsxGenerationInput };

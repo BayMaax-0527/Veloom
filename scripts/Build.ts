@@ -51,6 +51,7 @@ await Promise.all([
     bundle: true,
     minifySyntax: true,
     minifyWhitespace: true,
+    minifyIdentifiers: true,
     platform: "node",
     format: "esm",
     target: "node24",

@@ -4,15 +4,14 @@ import * as Switch from "@radix-ui/react-switch";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import {
-  Archive,
   ChevronRight,
   ExternalLink,
   FileWarning,
   FolderOpen,
+  FolderSync,
   HardDrive,
   Loader2,
   RefreshCw,
-  RotateCcw,
   Trash2,
 } from "lucide-react";
 import type {
@@ -23,6 +22,8 @@ import type {
 } from "../../../shared/src/Types.js";
 import { GLOBAL_LOOM_ID } from "../../../shared/src/LoomTypes.js";
 import { QuickInboxHistoryCard } from "./QuickInboxHistoryCard.js";
+import { SettingsBackupPanel } from "./SettingsBackupPanel.js";
+import backupStyles from "./SettingsBackupPanel.module.css";
 
 interface SettingsDataStorageSectionProps {
   requestedDate?: string;
@@ -31,6 +32,10 @@ interface SettingsDataStorageSectionProps {
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   project: ProjectRecord | null;
   onPickProject?: () => Promise<void>;
+  onRebindProject?: (
+    projectId: string,
+    options?: { folderPath?: string; migrateLegacyFiles?: boolean }
+  ) => Promise<ProjectRecord | null | void>;
   onNotice?: (message: string | null) => void;
 }
 
@@ -49,6 +54,7 @@ export function SettingsDataStorageSection({
   requestedDate,
   refreshSignal,
   onPickProject,
+  onRebindProject,
   onNotice,
 }: SettingsDataStorageSectionProps) {
   const { locale, t } = useT();
@@ -72,9 +78,10 @@ export function SettingsDataStorageSection({
     intervalDays: 7 as const,
     maxCopies: 5,
     lastBackupAt: null,
-    conversationScope: "loom_only" as const,
+    conversationScope: "all" as const,
+    backupDir: null,
   };
-  const conversationScope = autoBackup.conversationScope ?? "loom_only";
+  const conversationScope = autoBackup.conversationScope ?? "all";
   const effectiveLastBackupAt = storage?.lastAutoBackupAt ?? autoBackup.lastBackupAt;
 
   const refreshStorage = useCallback(async () => {
@@ -251,6 +258,29 @@ export function SettingsDataStorageSection({
             )}
           </div>
 
+          {project && (project.inAppData || project.pathMissing) && onRebindProject && (
+            <div className={backupStyles.warnBanner}>
+              <span>
+                {project.inAppData ? t("sc.data.legacyProjectWarn") : t("sc.data.projectMissingWarn")}
+              </span>
+              <button
+                type="button"
+                className="vl-modal-pill-btn"
+                onClick={() =>
+                  void onRebindProject(
+                    project.id,
+                    project.inAppData ? { migrateLegacyFiles: true } : undefined
+                  )
+                }
+              >
+                <FolderSync size={13} />
+                <span>
+                  {project.inAppData ? t("sc.data.legacyProjectMigrateBtn") : t("sc.data.projectRebindBtn")}
+                </span>
+              </button>
+            </div>
+          )}
+
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("sc.data.dataDirLabel")}</div>
@@ -393,62 +423,15 @@ export function SettingsDataStorageSection({
             </>
           )}
 
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">{t("sc.data.manualBackupLabel")}</div>
-              <p>{t("sc.data.manualBackupDesc")}</p>
-            </div>
-            <div className="vl-settings-inline-actions">
-              <button
-                type="button"
-                className="vl-modal-pill-btn"
-                onClick={() => {
-                  void window.veloom.settings
-                    .exportBackup()
-                    .then((res) => {
-                      if (res.canceled) return;
-                      const omitted =
-                        "omittedCount" in res && typeof res.omittedCount === "number" && res.omittedCount > 0
-                          ? t("sc.data.exportOmitted", { count: res.omittedCount })
-                          : "";
-                      onNotice?.(
-                        res.ok
-                          ? (res.notice ?? t("sc.data.exportDone", { files: res.fileCount ?? 0, omitted }))
-                          : res.error || t("sc.data.exportFailed")
-                      );
-                    })
-                    .catch(() => onNotice?.(t("sc.data.exportRetry")));
-                }}
-              >
-                <Archive size={13} />
-                <span>{t("sc.data.exportBtn")}</span>
-              </button>
-              <button
-                type="button"
-                className="vl-modal-pill-btn"
-                onClick={() => {
-                  void window.veloom.settings
-                    .restoreBackup()
-                    .then((res) => {
-                      if (res.canceled) return;
-                      if (res.ok) void refreshStorage();
-                      onNotice?.(
-                        res.ok
-                          ? t("sc.data.restoreDone", {
-                              files: res.restoredFiles ?? 0,
-                              notice: res.notice ?? t("sc.data.restoreDefaultNotice"),
-                            })
-                          : res.error || t("sc.data.restoreFailed")
-                      );
-                    })
-                    .catch(() => onNotice?.(t("sc.data.restoreRetry")));
-                }}
-              >
-                <RotateCcw size={13} />
-                <span>{t("sc.data.restoreBtn")}</span>
-              </button>
-            </div>
-          </div>
+          <SettingsBackupPanel
+            preferences={preferences}
+            storage={storage}
+            project={project}
+            onApplyPreferences={applyPreferences}
+            onRefreshStorage={refreshStorage}
+            onRebindProject={onRebindProject}
+            onNotice={onNotice}
+          />
         </div>
       </section>
 

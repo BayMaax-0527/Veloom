@@ -1,4 +1,5 @@
 import { t } from "@veloom/shared/I18n.js";
+import { formatIpcError } from "./ErrorMessages.js";
 import {
   chatScope,
   references,
@@ -224,13 +225,45 @@ export function useChatActions(params: UseChatActionsParams) {
 
   async function handlePickProject() {
     if (!(await saveBeforeProjectChange())) return;
-    const proj = await window.veloom.projects.pickAndOpen();
+    let proj: ProjectRecord | null = null;
+    try {
+      proj = await window.veloom.projects.pickAndOpen();
+    } catch (err) {
+      flashSessionToast(formatIpcError(err, t("error.actionFailed")));
+      return;
+    }
     if (!proj) return;
     const list = await window.veloom.projects.list();
     if (!(await setNavTab("chat", proj.id))) return;
     setProjects(list);
     setActiveProjectId(proj.id);
     setSearchQuery("");
+  }
+
+  async function handleRebindProject(
+    projectId: string,
+    options?: { folderPath?: string; migrateLegacyFiles?: boolean }
+  ) {
+    if (!(await saveBeforeProjectChange(projectId))) return null;
+    try {
+      const res = await window.veloom.projects.rebindPath?.(projectId, options);
+      if (!res || res.canceled) return null;
+      if (!res.ok || !res.project) {
+        flashSessionToast(res.error || t("error.actionFailed"));
+        return null;
+      }
+      const list = await window.veloom.projects.list();
+      setProjects(list);
+      flashSessionToast(
+        options?.migrateLegacyFiles
+          ? t("ah.project.migrated", { count: res.copiedFiles ?? 0 })
+          : t("ah.project.rebound", { name: res.project.name })
+      );
+      return res.project;
+    } catch (err) {
+      flashSessionToast(formatIpcError(err, t("error.actionFailed")));
+      return null;
+    }
   }
 
   async function handleRemoveProject(projectId: string) {
@@ -499,6 +532,18 @@ export function useChatActions(params: UseChatActionsParams) {
       if (!projectId) {
         if (!(await saveBeforeProjectChange())) return;
         ensuredProject = await window.veloom.projects.ensureDefault();
+        if (!ensuredProject) {
+          try {
+            ensuredProject = await window.veloom.projects.pickAndOpen();
+          } catch (err) {
+            flashSessionToast(formatIpcError(err, t("error.actionFailed")));
+            return;
+          }
+        }
+        if (!ensuredProject) {
+          flashSessionToast(t("ah.chat.pickProjectRequired"));
+          return;
+        }
         projectId = ensuredProject.id;
         if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== sessionId) return;
       }
@@ -705,6 +750,7 @@ export function useChatActions(params: UseChatActionsParams) {
     refreshProviders,
     handleToggleLoomReference,
     handlePickProject,
+    handleRebindProject,
     handleRemoveProject,
     resetDraftSession,
     handleNewSession,

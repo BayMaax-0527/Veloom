@@ -39,8 +39,15 @@ import {
   clearTurnPermissions,
   closeLiveSession,
   sendEvent,
+  stopActiveFileWatcher,
   type MainRuntime,
 } from "./MainRuntime.js";
+import {
+  annotateProjectPathStatus,
+  copyLegacyWorkspaceFiles,
+  isInsideAppDataDir,
+  rebindProjectPath,
+} from "./UserDataIsolation.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
@@ -122,7 +129,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
   registerApiProfiles(rt);
 
-  handle("veloom:projects:list", () => rt.db.listProjects());
+  handle("veloom:projects:list", () =>
+    rt.db.listProjects().map((proj) => annotateProjectPathStatus(rt.dataDir, proj))
+  );
 
   handle("veloom:projects:pick", async () => {
     const result = await dialog.showOpenDialog({
@@ -131,14 +140,69 @@ export function registerCoreIpc(rt: MainRuntime): void {
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     const folderPath = await realpath(result.filePaths[0]);
-    return rt.db.upsertProject(basename(folderPath), folderPath);
+    if (isInsideAppDataDir(rt.dataDir, folderPath)) {
+      throw new Error(
+        "不能将应用内部数据目录作为项目文件夹（卸载或清理应用时会清空该目录），请选择独立的本地文件夹"
+      );
+    }
+    return annotateProjectPathStatus(rt.dataDir, rt.db.upsertProject(basename(folderPath), folderPath));
   });
 
-  handle("veloom:projects:ensureDefault", async () => ensureDefaultPersonalProject(rt));
+  handle("veloom:projects:ensureDefault", async () => {
+    const proj = await ensureDefaultPersonalProject(rt);
+    return proj ? annotateProjectPathStatus(rt.dataDir, proj) : null;
+  });
 
   handle("veloom:projects:remove", (_e, projectId: string) => removeProjectWithTeardown(rt, projectId), {
     argsSchema: idArg,
   });
+
+  handle(
+    "veloom:projects:rebindPath",
+    async (_e, projectId: string, options?: { folderPath?: string; migrateLegacyFiles?: boolean }) => {
+      try {
+        const current = rt.db.getProject(projectId, { includeHidden: true });
+        if (!current) return { ok: false, error: "未找到该项目" };
+        let targetDir = options?.folderPath?.trim() || "";
+        if (!targetDir) {
+          const picked = await dialog.showOpenDialog({
+            title: "选择新的项目文件夹",
+            properties: ["openDirectory", "createDirectory"],
+          });
+          if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
+          targetDir = picked.filePaths[0];
+        }
+        const resolvedDir = await realpath(targetDir);
+        if (isInsideAppDataDir(rt.dataDir, resolvedDir)) {
+          return {
+            ok: false,
+            error: "不能将项目关联到应用内部数据目录中，请选择独立的本地文件夹",
+          };
+        }
+        let copiedFiles = 0;
+        let skippedConflicts = 0;
+        if (options?.migrateLegacyFiles && isInsideAppDataDir(rt.dataDir, current.path)) {
+          const migrated = await copyLegacyWorkspaceFiles(current.path, resolvedDir);
+          copiedFiles = migrated.copiedFiles;
+          skippedConflicts = migrated.skippedConflicts;
+        }
+        const updated = rebindProjectPath(rt.db, projectId, resolvedDir);
+        stopActiveFileWatcher(rt);
+        await rt.loomCore.settingsChanged().catch(() => {});
+        return {
+          ok: true,
+          project: annotateProjectPathStatus(rt.dataDir, updated),
+          copiedFiles,
+          skippedConflicts,
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
 
   handle(
     "veloom:sessions:list",
