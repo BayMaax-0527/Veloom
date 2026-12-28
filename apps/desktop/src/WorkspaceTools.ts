@@ -7,9 +7,9 @@ import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { loomTools, type LoomToolCall } from "@veloom/shared/LoomTools";
 import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import {
-  BuiltinToolCatalog,
-  detectAutoActivatedSuites,
+  createBuiltinToolCatalog,
   LOAD_BUILTIN_TOOLS_NAME,
+  type BuiltinToolHints,
   type BuiltinToolSuiteId,
 } from "./BuiltinToolCatalog.js";
 import {
@@ -155,7 +155,7 @@ interface WorkspaceToolsInput {
   mcpLoadedTools?: Map<string, Map<string, Set<string>>>;
   mcpOnDemandThreshold?: number;
   deferBuiltinToolSuites?: boolean;
-  builtinToolHints?: { text?: string; filePaths?: readonly string[]; hasActiveBrowserTab?: boolean };
+  builtinToolHints?: BuiltinToolHints;
   skills?: SkillInfo[];
   task?: ScheduledTaskRecord;
   signal?: AbortSignal;
@@ -356,7 +356,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const allowedTools = new Map(exposedTools.map((tool) => [tool.name, tool]));
   const builtinCatalog =
     !task && input.deferBuiltinToolSuites
-      ? new BuiltinToolCatalog(exposedTools, detectAutoActivatedSuites(input.builtinToolHints ?? {}))
+      ? createBuiltinToolCatalog(exposedTools, input.builtinToolHints)
       : null;
   const resolveDeferredTool = (toolName: string): boolean => {
     if (builtinCatalog?.activateForTool(toolName)) return true;

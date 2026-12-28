@@ -23,6 +23,7 @@ export async function loadSkillContext(
     allowExternalMcp?: boolean;
     allowLoom?: boolean;
     native?: boolean;
+    hasReadSkillTool?: boolean;
     attachmentPaths?: readonly string[];
   }
 ): Promise<{
@@ -75,7 +76,9 @@ export async function loadSkillContext(
   if (skills.length) {
     lines.push(
       options.native
-        ? "下列已启用技能可按所列路径读取规则。"
+        ? options.hasReadSkillTool
+          ? "优先调用工作台 MCP 工具 veloom_read_skill 按名称读取下列已启用技能的完整规则（免跨目录路径审批）；若不可用再按所列路径读取。"
+          : "下列已启用技能可按所列路径读取规则。"
         : "使用 veloom_read_skill 按名称读取对应的完整规则。当用户明确要求将当前做法整理保存为个人技能时，可调用 veloom_save_personal_skill 提交去敏草稿供用户审阅确认（切勿未经用户要求主动调用）。"
     );
     const attachedExts = new Set(

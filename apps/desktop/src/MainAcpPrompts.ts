@@ -17,9 +17,15 @@ import {
   sendEvent,
   showDesktopNotification,
 } from "./MainRuntime.js";
+import { HOST_WORKSPACE_READ_TOOL_NAMES } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { sendAppNavigate } from "./MainWindow.js";
-import type { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
+import { type createScheduledAcpRelayGuard, matchScopedMcpPermissionRequest } from "./ScheduledAcpRelay.js";
 import { isPathInsideTrustedExternalDirs, isProtectedSensitiveFile } from "./SecurityRules.js";
+
+const PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS = new Set<string>([
+  ...HOST_WORKSPACE_READ_TOOL_NAMES,
+  "veloom_read_document",
+]);
 
 export function pickAllowOption(options: acp.PermissionOption[]): acp.PermissionOption | undefined {
   return options.find((o) => o.kind === "allow_once");
@@ -108,10 +114,15 @@ export async function handleAcpPermissionRequest(
   const mcpApproval = mcpTracker.resolveMcpApproval(params);
   if (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
     const toolKind = params.toolCall.kind ?? "other";
+    const isPlanReadSafeWorkspaceMcp =
+      (mcpApproval?.server === "veloom-workspace" &&
+        Boolean(mcpApproval.tool && PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS.has(mcpApproval.tool))) ||
+      matchScopedMcpPermissionRequest(params, "veloom-workspace", PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS);
     const isPlanReadSafe =
-      !mcpApproval &&
-      params._meta?.is_mcp_tool_approval !== true &&
-      (toolKind === "read" || toolKind === "search");
+      isPlanReadSafeWorkspaceMcp ||
+      (!mcpApproval &&
+        params._meta?.is_mcp_tool_approval !== true &&
+        (toolKind === "read" || toolKind === "search"));
     if (!isPlanReadSafe) {
       return { outcome: { outcome: "cancelled" } };
     }

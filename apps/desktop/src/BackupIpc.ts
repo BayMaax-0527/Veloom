@@ -74,6 +74,7 @@ export async function quiesceRuntimeForBackupRestore(rt: MainRuntime): Promise<v
     rt.browserBridge?.clearSession(sid);
   }
   rt.mcpLoadedTools?.clear();
+  rt.activatedBuiltinToolSuites?.clear();
   rt.apiSessionApprovedPermissions?.clear();
   rt.autoTitleEligibleSessions?.clear();
   rt.webSearchGrants?.invalidateAll();
@@ -167,6 +168,7 @@ export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<st
   rt.turnInboxes?.clear();
   rt.sessionWorkflows?.disposeAll();
   rt.mcpLoadedTools?.clear();
+  rt.activatedBuiltinToolSuites?.clear();
   rt.apiSessionApprovedPermissions?.clear();
   rt.autoTitleEligibleSessions?.clear();
   rt.webSearchGrants?.invalidateAll();

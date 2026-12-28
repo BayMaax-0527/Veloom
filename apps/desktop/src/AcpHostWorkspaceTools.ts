@@ -1,0 +1,202 @@
+import { relative } from "node:path";
+import type { ProjectRecord } from "@veloom/shared/Types.js";
+import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
+import type { HostWorkspaceToolHandler } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
+import { executeAgentWorkflowTool, PRESENT_FILES_TOOL_NAME } from "./AgentWorkflowTools.js";
+import { requestDirectPermission } from "./DirectPermission.js";
+import { executeGoalTool, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
+import { isLoomiSessionId } from "./LoomiSessionPool.js";
+import { markAppWritten, type LiveSessionEntry, type MainRuntime } from "./MainRuntime.js";
+import { executePdfDocumentTool, PDF_EDIT_TOOL_NAME, PDF_READ_TOOL_NAME } from "./PdfDocumentTools.js";
+import { normalizeMountTable } from "./ProjectMountTable.js";
+import { loadSkillContext, readSkillInstructions } from "./SkillContext.js";
+
+export interface AcpHostWorkspaceToolsInput {
+  rt: MainRuntime;
+  sessionId: string;
+  project: Pick<ProjectRecord, "id" | "name" | "path">;
+  entry: LiveSessionEntry;
+  isLoomi?: boolean;
+}
+
+export function createAcpHostWorkspaceToolHandler(
+  input: AcpHostWorkspaceToolsInput
+): HostWorkspaceToolHandler {
+  const { rt, sessionId, project, entry } = input;
+
+  return async (name, args, reqSignal) => {
+    const eventSessionId = entry.activeEventSessionId ?? sessionId;
+    const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
+    if (
+      !entry.inTurn ||
+      !turn ||
+      turn.signal.aborted ||
+      reqSignal.aborted ||
+      rt.liveSessions.get(sessionId) !== entry
+    ) {
+      return { isError: true, outputText: "当前会话不可用或已停止" };
+    }
+    const signal = AbortSignal.any([turn.signal, reqSignal]);
+    const isLoomi =
+      Boolean(input.isLoomi) ||
+      isLoomiSessionId(sessionId) ||
+      isLoomiSessionId(eventSessionId) ||
+      project.id.startsWith("loomi:");
+    const isPlanMode = !isLoomi && Boolean(rt.sessionWorkflows?.getPlanMode(eventSessionId));
+    const branchRestricted = Array.from(entry.activeDocumentScopes?.values() ?? []).some(
+      (scope) => (scope.allowedNodeIds?.length ?? 0) > 0
+    );
+    const approvalCacheKey = eventSessionId.startsWith("loomi:") ? eventSessionId : sessionId;
+
+    if (name === "veloom_read_skill") {
+      const skillName = typeof args.name === "string" ? args.name.trim() : "";
+      if (!skillName) {
+        return { isError: true, outputText: "veloom_read_skill 需要提供技能名称 name" };
+      }
+      const skills =
+        entry.activeTurnSkills && entry.activeTurnSkills.length > 0
+          ? [...entry.activeTurnSkills]
+          : (
+              await loadSkillContext(rt.configStore, project.path, "", {
+                allowCommands: true,
+                providerId: entry.providerId,
+                native: true,
+                hasReadSkillTool: true,
+              })
+            ).skills;
+      try {
+        const content = await readSkillInstructions(skills, skillName);
+        return { outputText: content };
+      } catch (err) {
+        return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    if (branchRestricted) {
+      return {
+        isError: true,
+        outputText: "本轮仅授权查看指定导图分支，无法用其他工具绕过选区读取或编辑原件",
+      };
+    }
+
+    if (name === PDF_READ_TOOL_NAME || name === PDF_EDIT_TOOL_NAME) {
+      if (name === PDF_EDIT_TOOL_NAME && isLoomi) {
+        return { isError: true, outputText: "当前会话不支持原地编辑 PDF 文档" };
+      }
+      if (name === PDF_EDIT_TOOL_NAME && isPlanMode) {
+        return {
+          isError: true,
+          outputText: "Plan mode is active (read-only research). Draft your plan before editing PDF files.",
+        };
+      }
+      const permissionPolicy = await rt.configStore.getPermissionPolicy();
+      signal.throwIfAborted();
+      const readOnlyMountDirs =
+        normalizeMountTable(
+          rt.cachedPreferences.projectReadOnlyMounts,
+          permissionPolicy.protectedFilePatterns
+        )[project.id] ?? [];
+
+      if (name === PDF_READ_TOOL_NAME) {
+        const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+        const approved = await requestDirectPermission(
+          rt,
+          eventSessionId,
+          {
+            kind: "read",
+            title: "读取 PDF 文档",
+            summary: rawPath ? `读取 PDF：${rawPath}` : "读取工作区 PDF 文档",
+            permKey: JSON.stringify(["read", project.path, rawPath || project.path, PDF_READ_TOOL_NAME]),
+            isReadOnly: true,
+          },
+          signal,
+          approvalCacheKey
+        );
+        if (!approved) return { isError: true, outputText: "读取 PDF 未获用户授权" };
+        signal.throwIfAborted();
+      }
+
+      const res = await executePdfDocumentTool(name, args, {
+        projectRoot: project.path,
+        authorizedLocalPaths: entry.activeAuthorizedPaths,
+        readOnlyMountDirs,
+        permissionPolicy,
+        signal,
+        permit: async (permission) => {
+          if (isPlanMode) return false;
+          const relSummary = permission.file?.path
+            ? relative(project.path, permission.file.path) || permission.file.path
+            : "";
+          const granted = await requestDirectPermission(
+            rt,
+            eventSessionId,
+            {
+              ...permission,
+              onceOnly: true,
+              summary: [relSummary, permission.summary].filter(Boolean).join("\n"),
+            },
+            signal,
+            approvalCacheKey
+          );
+          if (granted) await entry.foregroundHooks?.verify();
+          return granted && entry.inTurn && !signal.aborted;
+        },
+        denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
+        onWrite: (writtenPath) => {
+          markAppWritten(rt, writtenPath);
+          rt.loomCore?.workspaceSaved?.(writtenPath);
+          const rel = toProjectRelativePosixPath(project.path, writtenPath);
+          if (rel) entry.turnWrittenFiles.add(rel);
+        },
+      });
+      return { outputText: res.outputText, isError: res.isError };
+    }
+
+    if (name === PRESENT_FILES_TOOL_NAME) {
+      if (isPlanMode) {
+        return {
+          isError: true,
+          outputText:
+            "Plan mode is active (read-only research). Complete execution before presenting deliverables.",
+        };
+      }
+      if (isLoomi || !rt.sessionWorkflows) {
+        return { isError: true, outputText: "当前会话未启用成果交付卡" };
+      }
+      const permissionPolicy = await rt.configStore.getPermissionPolicy();
+      signal.throwIfAborted();
+      const res = await executeAgentWorkflowTool(
+        PRESENT_FILES_TOOL_NAME,
+        args,
+        { sessionId: eventSessionId, manager: rt.sessionWorkflows },
+        {
+          projectRoot: project.path,
+          permissionPolicy,
+          dataDir: rt.dataDir,
+          signal,
+        }
+      );
+      return { outputText: res.outputText, isError: res.isError };
+    }
+
+    if (name === GET_GOAL_TOOL_NAME || name === UPDATE_GOAL_TOOL_NAME) {
+      if (isLoomi || !rt.goalDriver) {
+        return { isError: true, outputText: "当前会话未启用持续目标工具" };
+      }
+      if (name === UPDATE_GOAL_TOOL_NAME && isPlanMode) {
+        return {
+          isError: true,
+          outputText:
+            "Plan mode is active (read-only research). Approve the plan before updating goal state.",
+        };
+      }
+      const res = executeGoalTool(name, args, {
+        sessionId: eventSessionId,
+        driver: rt.goalDriver,
+      });
+      return { outputText: res.outputText, isError: res.isError };
+    }
+
+    return { isError: true, outputText: `未知工作台宿主工具：${name}` };
+  };
+}

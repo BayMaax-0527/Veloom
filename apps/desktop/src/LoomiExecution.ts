@@ -109,6 +109,7 @@ const status: Record<string, string> = {
   edit_project_file: "正在修改文件",
   write_project_file: "正在写入文件",
   veloom_read_skill: "正在查阅技能",
+  veloom_read_pdf: "正在读取 PDF",
 };
 
 export async function executeLoomi(

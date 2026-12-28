@@ -57,9 +57,11 @@ import { attachInteractiveMcp } from "./InteractiveMcp.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 export { requestDirectPermission };
 import {
+  HOST_WORKSPACE_TOOL_NAMES,
   openOfficeWriteApproval,
   OFFICE_TOOL_NAMES,
 } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
+import { createAcpHostWorkspaceToolHandler } from "./AcpHostWorkspaceTools.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { sanitizeAutoSessionTitle } from "./SessionAutoTitle.js";
 import { nativeMcpHeaderKey } from "./MarketplaceActions.js";
@@ -679,6 +681,7 @@ export async function ensureLiveSession(
       extraMcpServers: preparedLaunch.extraMcpServers,
       env: preparedLaunch.env,
     });
+    const isLoomiAcp = Boolean(foreground || isLoomiSessionId(sessionId) || project.id.startsWith("loomi:"));
     const approval = await openOfficeWriteApproval(
       async (target, disconnected, summary) => {
         const eventSessionId = entry.activeEventSessionId ?? sessionId;
@@ -720,12 +723,15 @@ export async function ensureLiveSession(
           name,
           query
         );
-      }
+      },
+      createAcpHostWorkspaceToolHandler({ rt, sessionId, project, entry, isLoomi: isLoomiAcp })
     );
     entry.closeSessionBridges = approval.close;
+    const hostTools = isLoomiAcp ? "skill,pdf_read" : "skill,pdf_read,pdf_edit,present_files,goal";
     const mcpServers = await buildMcpServersForSession(rt, project, undefined, approval.endpoint, {
       authorizationFile: entry.authorizationFile,
       extraMcpServers: extraMcpWithCua,
+      hostTools,
     });
     const relay = await attachInteractiveMcp(
       rt,
@@ -806,7 +812,10 @@ export async function ensureLiveSession(
         source: sessionCua.source ?? "handshake",
       });
     }
-    officeGuard.bind(created.sessionId, "veloom-workspace", OFFICE_TOOL_NAMES);
+    const boundWorkspaceTools = isLoomiAcp
+      ? [...OFFICE_TOOL_NAMES, "veloom_read_skill", "veloom_read_pdf"]
+      : [...OFFICE_TOOL_NAMES, ...HOST_WORKSPACE_TOOL_NAMES];
+    officeGuard.bind(created.sessionId, "veloom-workspace", boundWorkspaceTools);
     if (relay) officeGuard.bind(created.sessionId, relay.definition.name, relay.toolNames);
     entry.configState = extractProviderConfigState(sess.providerId, created.configOptions, created.modes, {
       ...entry.configState,

@@ -58,44 +58,125 @@ export function classifyBuiltinToolSuite(toolName: string): BuiltinToolSuiteId |
   return null;
 }
 
-export function detectAutoActivatedSuites(params: {
+export interface BuiltinToolHints {
   text?: string;
   filePaths?: readonly string[];
+  activeCanvasPath?: string | null;
   hasActiveBrowserTab?: boolean;
-}): Set<BuiltinToolSuiteId> {
-  const active = new Set<BuiltinToolSuiteId>();
-  const allPaths = params.filePaths ?? [];
-  for (const p of allPaths) {
-    const lower = p.toLowerCase();
-    if (lower.endsWith(".pdf")) active.add("pdf");
-    if (
-      lower.endsWith(".xlsx") ||
-      lower.endsWith(".xlsm") ||
-      lower.endsWith(".docx") ||
-      lower.endsWith(".pptx") ||
-      lower.endsWith(".vmap") ||
-      lower.endsWith(".csv")
-    ) {
-      active.add("office");
-    }
+  persistedSuites?: Set<BuiltinToolSuiteId>;
+}
+
+const SUITE_CJK_AND_PHRASE_TRIGGERS: Record<BuiltinToolSuiteId, readonly string[]> = {
+  pdf: [
+    "acroform",
+    "扫描件",
+    "水印",
+    "页眉",
+    "页脚",
+    "批注",
+    "签章",
+    "抽页",
+    "合并页",
+    "拆分页",
+    "填表",
+    "审阅合同",
+    "合同审阅",
+    "合同审查",
+    "合同",
+  ],
+  office: [
+    "表格",
+    "电子表格",
+    "工作表",
+    "工作簿",
+    "幻灯片",
+    "演示文稿",
+    "汇报",
+    "文档",
+    "脑图",
+    "思维导图",
+    "图表",
+    "柱状图",
+    "折线图",
+    "饼图",
+    "漏斗图",
+    "瀑布图",
+    "甘特图",
+    "雷达图",
+  ],
+  browser: ["浏览器", "网页", "网站", "打开页面", "开网页", "查后台", "登录后台", "抓取网页", "右栏浏览器"],
+  collab: ["子代理", "并行", "拆分任务", "持续目标", "长期目标", "跨会话", "多代理", "协同", "分工"],
+};
+
+function addSuitesForPath(rawPath: string, active: Set<BuiltinToolSuiteId>): void {
+  const lower = rawPath.trim().toLowerCase();
+  if (!lower) return;
+  if (lower.endsWith(".pdf")) active.add("pdf");
+  if (
+    lower.endsWith(".xlsx") ||
+    lower.endsWith(".xlsm") ||
+    lower.endsWith(".xls") ||
+    lower.endsWith(".docx") ||
+    lower.endsWith(".doc") ||
+    lower.endsWith(".pptx") ||
+    lower.endsWith(".ppt") ||
+    lower.endsWith(".vmap") ||
+    lower.endsWith(".vchart") ||
+    lower.endsWith(".csv")
+  ) {
+    active.add("office");
+  }
+}
+
+export function detectAutoActivatedSuites(params: BuiltinToolHints): Set<BuiltinToolSuiteId> {
+  const active = new Set<BuiltinToolSuiteId>(params.persistedSuites ?? []);
+  for (const p of params.filePaths ?? []) {
+    addSuitesForPath(p, active);
+  }
+  if (params.activeCanvasPath) {
+    addSuitesForPath(params.activeCanvasPath, active);
   }
   if (params.hasActiveBrowserTab) active.add("browser");
   const hay = (params.text ?? "").toLowerCase();
+  if (!hay) return active;
+
   if (/\bpdf\b|\.pdf\b/.test(hay)) active.add("pdf");
-  if (/\b(?:xlsx|excel|docx|word|pptx|powerpoint|chart|spreadsheet|mindmap|vmap)\b/.test(hay))
+  if (
+    /\b(?:xlsx|xlsm|xls|excel|docx|doc|word|pptx|ppt|powerpoint|slides?|deck|chart|vchart|spreadsheet|csv|mindmap|vmap)\b/.test(
+      hay
+    )
+  ) {
     active.add("office");
-  if (/\b(?:browser|http:\/\/|https:\/\/|website|webpage)\b/.test(hay)) active.add("browser");
-  if (/\b(?:subagent|goal|team|parallel|delegate)\b/.test(hay)) active.add("collab");
+  }
+  if (/\b(?:browser|http:\/\/|https:\/\/|website|webpage|playwright)\b/.test(hay)) active.add("browser");
+  if (/\b(?:subagent|goal|team|parallel|delegate|cross[-_ ]?session)\b/.test(hay)) active.add("collab");
+
+  for (const suite of ["pdf", "office", "browser", "collab"] as const) {
+    if (active.has(suite)) continue;
+    if (SUITE_CJK_AND_PHRASE_TRIGGERS[suite].some((term) => hay.includes(term))) {
+      active.add(suite);
+    }
+  }
   return active;
 }
 
 export class BuiltinToolCatalog {
   private readonly loadedSuites: Set<BuiltinToolSuiteId>;
+  private readonly persistedSuites?: Set<BuiltinToolSuiteId>;
   private readonly suiteTools = new Map<BuiltinToolSuiteId, ApiToolDefinition[]>();
   private readonly toolToSuite = new Map<string, BuiltinToolSuiteId>();
 
-  constructor(allTools: readonly ApiToolDefinition[], initialSuites?: Iterable<BuiltinToolSuiteId>) {
+  constructor(
+    allTools: readonly ApiToolDefinition[],
+    initialSuites?: Iterable<BuiltinToolSuiteId>,
+    persistedSuites?: Set<BuiltinToolSuiteId>
+  ) {
+    this.persistedSuites = persistedSuites;
     this.loadedSuites = new Set(initialSuites ?? []);
+    if (this.persistedSuites) {
+      for (const s of this.persistedSuites) this.loadedSuites.add(s);
+      for (const s of this.loadedSuites) this.persistedSuites.add(s);
+    }
     for (const tool of allTools) {
       const suite = classifyBuiltinToolSuite(tool.name);
       if (!suite) continue;
@@ -115,6 +196,7 @@ export class BuiltinToolCatalog {
   activateSuite(suite: BuiltinToolSuiteId): string[] {
     if (!this.suiteTools.has(suite)) return [];
     this.loadedSuites.add(suite);
+    this.persistedSuites?.add(suite);
     return (this.suiteTools.get(suite) ?? []).map((t) => t.name);
   }
 
@@ -122,6 +204,7 @@ export class BuiltinToolCatalog {
     const suite = this.toolToSuite.get(toolName);
     if (!suite) return false;
     this.loadedSuites.add(suite);
+    this.persistedSuites?.add(suite);
     return true;
   }
 
@@ -163,6 +246,14 @@ export class BuiltinToolCatalog {
     const lines = deferred.map(
       (d) => `- ${d.id} (${this.suiteTools.get(d.id)?.length ?? 0} tools): ${d.summary}`
     );
-    return `Additional built-in tool suites are available on demand via \`${LOAD_BUILTIN_TOOLS_NAME}\`:\n${lines.join("\n")}`;
+    return `Additional built-in tool suites are available on demand — call \`${LOAD_BUILTIN_TOOLS_NAME}\` first when needed (do not fall back to manual scripting before loading):\n${lines.join("\n")}`;
   }
+}
+
+export function createBuiltinToolCatalog(
+  allTools: readonly ApiToolDefinition[],
+  hints?: BuiltinToolHints
+): BuiltinToolCatalog {
+  const safeHints = hints ?? {};
+  return new BuiltinToolCatalog(allTools, detectAutoActivatedSuites(safeHints), safeHints.persistedSuites);
 }
