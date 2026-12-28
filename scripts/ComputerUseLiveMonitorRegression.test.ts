@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import "./LoomCoreWorkerTestHarness.js";
+import { buildDesktopOverlayHtml } from "../apps/desktop/src/ComputerUseDesktopOverlay.js";
 import { ComputerUseKillSwitch } from "../apps/desktop/src/ComputerUseKillSwitch.js";
 import {
   ComputerUseMonitorHub,
@@ -460,4 +461,20 @@ test("ComputerUseKillSwitch and MonitorHub hold steady across multi-step turns, 
     hub.dispose();
     ks.dispose();
   }
+});
+
+test("ComputerUseDesktopOverlay renders pure ambient rim mist without top-edge pill and honors reduced motion", () => {
+  const url = buildDesktopOverlayHtml();
+  assert.ok(url.startsWith("data:text/html;charset=utf-8,"));
+  const html = decodeURIComponent(url.slice("data:text/html;charset=utf-8,".length));
+  assert.match(html, /@property --mist-angle/);
+  assert.match(html, /class="mist-glow"/);
+  assert.match(html, /class="mist-rim"/);
+  assert.match(html, /prefers-reduced-motion:reduce/);
+  assert.match(html, /\.frame\.pending \.mist-rim/);
+  assert.match(html, /\.frame\.done \.mist-rim/);
+  assert.match(html, /\.frame\.stopped \.mist-rim/);
+  assert.doesNotMatch(html, /class="tag"/);
+  assert.doesNotMatch(html, /Veloom 操控中/);
+  assert.match(html, /window\.__veloomCuaOverlayUpdate/);
 });

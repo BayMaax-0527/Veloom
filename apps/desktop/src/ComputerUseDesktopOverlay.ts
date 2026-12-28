@@ -9,9 +9,8 @@ import type { BrowserWindow } from "electron";
 /**
  * Click-through, screenshot-excluded native desktop overlay drawn tightly around a foreground
  * Computer Use target window:
- * - Animated cobalt-blue glowing border + top-left status pill
- * - 60fps virtual pointer with glow halo & Veloom badge
- * - Dual-ring click ripples, dashed drag trajectory, and keycap toast
+ * - Pure ambient rim mist (1.5px glass-bevel rim + soft 4px-blur slow-drifting conic mist)
+ * - Restrained virtual pointer, single-ring click ripple, thin drag trajectory, and keycap toast
  */
 
 const BORDER_PAD = 18;
@@ -23,49 +22,46 @@ interface DesktopOverlayPayload {
   keyCue: ComputerUseKeyCue | null;
 }
 
-function buildDesktopOverlayHtml(): string {
+export function buildDesktopOverlayHtml(): string {
   const html = `<!doctype html><meta charset="utf-8"><title>Veloom CUA Desktop Overlay</title><style>
-*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif}
+@property --mist-angle{syntax:"<angle>";initial-value:0deg;inherits:false}
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 html,body{width:100vw;height:100vh;background:transparent;overflow:hidden;user-select:none;pointer-events:none}
 .frame{position:fixed;inset:${BORDER_PAD}px;border-radius:14px;pointer-events:none}
-.ring{position:absolute;inset:-3px;border-radius:17px;border:2.5px solid #3b71eb;box-shadow:0 0 0 1px rgba(122,170,255,.65) inset,0 0 16px 2px rgba(59,113,235,.48),0 0 34px 4px rgba(59,113,235,.22);animation:breathe 2.4s ease-in-out infinite;transition:border-color .22s,box-shadow .22s}
-.ring.pending{border-color:#f59e0b;box-shadow:0 0 0 1px rgba(255,197,141,.65) inset,0 0 16px 2px rgba(245,158,11,.45),0 0 32px 4px rgba(245,158,11,.20)}
-.ring.stopped{border-color:#dc2626;animation:none;box-shadow:0 0 16px 2px rgba(220,38,38,.40)}
-.ring.done{border-color:rgba(59,113,235,.55);animation:none;box-shadow:0 0 12px 1px rgba(59,113,235,.22)}
-@keyframes breathe{0%,100%{box-shadow:0 0 0 1px rgba(122,170,255,.62) inset,0 0 14px 2px rgba(59,113,235,.44),0 0 30px 3px rgba(59,113,235,.18)}50%{box-shadow:0 0 0 1.5px rgba(147,197,253,.85) inset,0 0 22px 4px rgba(59,113,235,.66),0 0 42px 6px rgba(59,113,235,.28)}}
-.tag{position:absolute;top:-11px;left:14px;height:22px;padding:0 9px;border-radius:999px;background:#2563eb;color:#fff;font-size:10.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;box-shadow:0 4px 12px rgba(37,99,235,.42)}
-.tag.pending{background:#d97706}
-.tag.stopped{background:#dc2626}
-.tag.done{background:rgba(37,99,235,.86)}
-.tag-dot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.82)}
+.mist-glow{position:absolute;inset:-4px;border-radius:18px;padding:4px;background:conic-gradient(from var(--mist-angle),rgba(96,146,232,.08) 0deg,rgba(86,140,236,.42) 55deg,rgba(128,152,236,.24) 115deg,rgba(96,146,232,.06) 200deg,rgba(110,168,232,.28) 290deg,rgba(96,146,232,.08) 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;filter:blur(4px);opacity:.85;animation:mistSpin 12s linear infinite;transition:opacity .3s ease}
+.mist-rim{position:absolute;inset:-1.5px;border-radius:15.5px;padding:1.5px;background:conic-gradient(from var(--mist-angle),rgba(120,152,212,.22) 0deg,rgba(94,146,238,.62) 60deg,rgba(148,166,224,.32) 130deg,rgba(120,152,212,.16) 220deg,rgba(112,164,234,.44) 300deg,rgba(120,152,212,.22) 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:mistSpin 12s linear infinite;transition:opacity .3s ease}
+@keyframes mistSpin{to{--mist-angle:360deg}}
+.frame.pending .mist-glow{background:conic-gradient(from var(--mist-angle),rgba(230,158,48,.08),rgba(235,162,52,.42) 80deg,rgba(230,158,48,.08) 220deg,rgba(235,162,52,.26) 310deg,rgba(230,158,48,.08))}
+.frame.pending .mist-rim{background:conic-gradient(from var(--mist-angle),rgba(220,152,48,.22),rgba(238,165,52,.62) 80deg,rgba(220,152,48,.16) 220deg,rgba(238,165,52,.42) 310deg,rgba(220,152,48,.22))}
+.frame.done .mist-glow{opacity:.35;animation:none;background:rgba(46,168,108,.30)}
+.frame.done .mist-rim{animation:none;background:rgba(46,168,108,.42)}
+.frame.stopped .mist-glow{opacity:.45;animation:none;background:rgba(218,72,72,.38)}
+.frame.stopped .mist-rim{animation:none;background:rgba(218,72,72,.56)}
 .stage{position:absolute;inset:0;border-radius:14px;overflow:hidden}
 .drag-svg{position:absolute;inset:0;width:100%;height:100%}
-.cursor{position:absolute;left:50%;top:50%;transform:translate(-4px,-3px);transition:left .34s cubic-bezier(.22,1,.36,1),top .34s cubic-bezier(.22,1,.36,1),opacity .2s;opacity:0;filter:drop-shadow(0 3px 6px rgba(15,23,42,.42));display:flex;align-items:flex-start;gap:4px}
+.cursor{position:absolute;left:50%;top:50%;transform:translate(-4px,-3px);transition:left .34s cubic-bezier(.22,1,.36,1),top .34s cubic-bezier(.22,1,.36,1),opacity .2s;opacity:0;filter:drop-shadow(0 2px 5px rgba(15,23,42,.28));display:flex;align-items:flex-start;gap:4px}
 .cursor.visible{opacity:1}
-.cursor.clicking svg{transform:scale(.82);transition:transform .12s ease}
-.halo{position:absolute;left:-6px;top:-6px;width:16px;height:16px;border-radius:50%;background:radial-gradient(circle,rgba(59,113,235,.55) 0%,rgba(59,113,235,0) 70%);animation:pointerGlow 1.6s ease-in-out infinite}
-@keyframes pointerGlow{0%,100%{transform:scale(.9);opacity:.65}50%{transform:scale(1.45);opacity:1}}
-.ctag{margin-top:14px;padding:2px 7px;border-radius:999px;background:#2563eb;color:#fff;font-size:10px;font-weight:600;box-shadow:0 2px 8px rgba(37,99,235,.4);white-space:nowrap}
+.cursor.clicking svg{transform:scale(.84);transition:transform .11s ease}
+.halo{position:absolute;left:-4px;top:-4px;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle,rgba(71,118,214,.24) 0%,rgba(71,118,214,0) 70%);opacity:.7}
+.ctag{margin-top:13px;padding:1.5px 7px;border-radius:999px;background:rgba(20,23,30,.82);color:rgba(248,250,252,.94);border:.75px solid rgba(255,255,255,.14);font-size:9.5px;font-weight:500;box-shadow:0 2px 8px rgba(15,23,42,.18);white-space:nowrap}
 .ripple{position:absolute;width:0;height:0}
-.r1,.r2{position:absolute;left:-24px;top:-24px;width:48px;height:48px;border-radius:50%;border:2px solid #3b71eb;background:rgba(59,113,235,.22);opacity:0}
-.r2{border-width:1.5px;background:transparent;border-color:#7aaaff}
-.ripple.fire .r1{animation:rout .62s cubic-bezier(.16,1,.3,1) forwards}
-.ripple.fire .r2{animation:rout .78s cubic-bezier(.16,1,.3,1) .1s forwards}
-@keyframes rout{0%{transform:scale(.32);opacity:.95}100%{transform:scale(1.85);opacity:0}}
-.key{position:absolute;left:50%;bottom:16px;transform:translateX(-50%) translateY(6px);padding:5px 13px;border-radius:999px;background:rgba(15,17,21,.86);color:#f9fafb;border:1px solid rgba(255,255,255,.16);font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;opacity:0;transition:opacity .18s,transform .18s;backdrop-filter:blur(8px);white-space:nowrap}
+.r1{position:absolute;left:-18px;top:-18px;width:36px;height:36px;border-radius:50%;border:1.25px solid rgba(71,118,214,.65);background:rgba(71,118,214,.08);opacity:0}
+.ripple.fire .r1{animation:rout .54s cubic-bezier(.16,1,.3,1) forwards}
+@keyframes rout{0%{transform:scale(.32);opacity:.85}100%{transform:scale(1.72);opacity:0}}
+.key{position:absolute;left:50%;bottom:14px;transform:translateX(-50%) translateY(6px);padding:4px 11px;border-radius:999px;background:rgba(20,23,30,.84);color:#f7f9fc;border:.75px solid rgba(255,255,255,.14);font-size:11px;font-weight:500;display:inline-flex;align-items:center;gap:6px;opacity:0;transition:opacity .18s ease,transform .18s ease;white-space:nowrap}
 .key.visible{opacity:1;transform:translateX(-50%) translateY(0)}
-.key kbd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.16)}
-@media (prefers-reduced-motion:reduce){.ring{animation:none}.cursor{transition:none}}
+.key kbd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.14)}
+@media (prefers-reduced-motion:reduce){.mist-glow,.mist-rim{animation:none}.cursor{transition:none}}
 </style>
-<div class="frame">
-  <div class="ring" id="ring"></div>
-  <div class="tag" id="tag"><span class="tag-dot"></span><span id="tagTxt">Veloom 操控中</span></div>
+<div class="frame" id="frame">
+  <div class="mist-glow" aria-hidden="true"></div>
+  <div class="mist-rim" aria-hidden="true"></div>
   <div class="stage">
     <svg class="drag-svg" id="dragSvg" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
-    <div class="ripple" id="ripple"><div class="r1"></div><div class="r2"></div></div>
+    <div class="ripple" id="ripple"><div class="r1"></div></div>
     <div class="cursor" id="cursor">
       <div class="halo"></div>
-      <svg viewBox="0 0 24 24" width="24" height="24" fill="none"><path d="M5.5 3.2L19.2 12.1L12.6 13.7L9.3 19.8L5.5 3.2Z" fill="#3B71EB" stroke="#FFFFFF" stroke-width="1.9" stroke-linejoin="round"/></svg>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M5.5 3.2L19.2 12.1L12.6 13.7L9.3 19.8L5.5 3.2Z" fill="#1D2433" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/></svg>
       <span class="ctag">Veloom</span>
     </div>
     <div class="key" id="keyBadge"></div>
@@ -74,18 +70,14 @@ html,body{width:100vw;height:100vh;background:transparent;overflow:hidden;user-s
 <script>
 let lastPtrId = "", lastKeyId = "", keyTimer = null, clickTimer = null;
 window.__veloomCuaOverlayUpdate = function(d) {
-  const ring = document.getElementById("ring");
-  const tag = document.getElementById("tag");
-  const tagTxt = document.getElementById("tagTxt");
+  const frame = document.getElementById("frame");
   const cursor = document.getElementById("cursor");
   const ripple = document.getElementById("ripple");
   const dragSvg = document.getElementById("dragSvg");
   const keyBadge = document.getElementById("keyBadge");
 
   const phaseCls = d.phase === "pending_auth" ? "pending" : d.phase === "stopped" ? "stopped" : d.phase === "done" ? "done" : "";
-  ring.className = "ring" + (phaseCls ? " " + phaseCls : "");
-  tag.className = "tag" + (phaseCls ? " " + phaseCls : "");
-  tagTxt.textContent = d.phase === "stopped" ? "已紧急停止" : d.phase === "pending_auth" ? ("等待授权 · " + d.appName) : d.phase === "done" ? ("已完成 · " + d.appName) : ("Veloom 操控中 · " + d.appName);
+  frame.className = "frame" + (phaseCls ? " " + phaseCls : "");
 
   const ptr = d.pointerCue;
   if (ptr && d.phase === "running") {
@@ -105,12 +97,12 @@ window.__veloomCuaOverlayUpdate = function(d) {
           ripple.style.top = (ptr.normY * 100) + "%";
           void ripple.offsetWidth;
           ripple.classList.add("fire");
-          setTimeout(() => cursor.classList.remove("clicking"), 240);
+          setTimeout(() => cursor.classList.remove("clicking"), 220);
         }, 120);
       } else if (ptr.gesture && ptr.gesture.kind === "drag" && typeof ptr.normToX === "number" && typeof ptr.normToY === "number") {
         const x1 = (ptr.normX * 100).toFixed(2), y1 = (ptr.normY * 100).toFixed(2);
         const x2 = (ptr.normToX * 100).toFixed(2), y2 = (ptr.normToY * 100).toFixed(2);
-        dragSvg.innerHTML = '<line x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'" stroke="#3b71eb" stroke-width="0.95" stroke-dasharray="2.4 1.8" stroke-linecap="round"/><circle cx="'+x1+'" cy="'+y1+'" r="1.3" fill="#3b71eb"/><circle cx="'+x2+'" cy="'+y2+'" r="1.8" fill="none" stroke="#3b71eb" stroke-width="0.9"/>';
+        dragSvg.innerHTML = '<line x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'" stroke="rgba(71,118,214,0.72)" stroke-width="0.65" stroke-dasharray="2.2 1.8" stroke-linecap="round"/><circle cx="'+x1+'" cy="'+y1+'" r="1.0" fill="rgba(71,118,214,0.72)"/><circle cx="'+x2+'" cy="'+y2+'" r="1.4" fill="none" stroke="rgba(71,118,214,0.72)" stroke-width="0.65"/>';
         clickTimer = setTimeout(() => {
           cursor.classList.add("clicking");
           cursor.style.left = x2 + "%";
