@@ -10,6 +10,7 @@ import type {
   PortableRuntimeSource,
   PortableRuntimeStatus,
 } from "@veloom/shared/Types.js";
+import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import {
   buildIsolatedPythonEnv,
   buildPinnedCoreConstraintsText,
@@ -282,6 +283,7 @@ export class PortableRuntimeInstaller {
     candidates: Array<{ url: string; sourceLabel: string; expectedBase?: string }>;
     destPath: string;
     expectedSha256: string;
+    maxBytes: number;
     signal: AbortSignal;
     onChunk: (delta: number, sourceLabel: string) => void;
   }): Promise<string> {
@@ -298,6 +300,11 @@ export class PortableRuntimeInstaller {
           params.signal
         );
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+        const declaredLen = Number(res.headers.get("content-length") ?? "0");
+        if (Number.isFinite(declaredLen) && declaredLen > params.maxBytes) {
+          await res.body.cancel().catch(() => {});
+          throw new Error("uv 安装包体积超过安全上限，已中止下载");
+        }
         const hash = createHash("sha256");
         const out = createWriteStream(partPath);
         let streamErr: Error | null = null;
@@ -313,8 +320,11 @@ export class PortableRuntimeInstaller {
             if (done) break;
             if (!value || value.byteLength === 0) continue;
             const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-            hash.update(buf);
             attemptBytes += buf.byteLength;
+            if (attemptBytes > params.maxBytes) {
+              throw new Error("uv 安装包下载体积超过安全上限，已中止下载");
+            }
+            hash.update(buf);
             if (!out.write(buf)) {
               await new Promise<void>((resDrain, rejDrain) => {
                 const cleanup = () => {
@@ -452,6 +462,7 @@ export class PortableRuntimeInstaller {
           candidates,
           destPath: archivePath,
           expectedSha256: artifact.sha256,
+          maxBytes: Math.max(128 * 1024 * 1024, artifact.approxBytes * 4),
           signal: controller.signal,
           onChunk: (delta, srcLabel) => {
             downloadedBytes += delta;
@@ -482,7 +493,7 @@ export class PortableRuntimeInstaller {
         if (await fileExists(paths.uvBinaryPath)) {
           await moveToSystemTrash(paths.uvBinaryPath).catch(() => {});
         }
-        await rename(extractedBin, paths.uvBinaryPath);
+        await renameWithWinRetry(extractedBin, paths.uvBinaryPath);
         if (this.platform !== "win32") {
           await chmod(paths.uvBinaryPath, 0o755);
         }

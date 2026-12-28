@@ -220,7 +220,7 @@
   position: absolute;
   top: 10px;
   inset-inline-end: 16px;
-  z-index: var(--vl-z-popover);
+  z-index: var(--vl-z-dropdown);
   width: min(368px, calc(100% - 28px));
   display: flex;
   flex-direction: column;

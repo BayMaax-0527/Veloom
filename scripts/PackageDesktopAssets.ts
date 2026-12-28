@@ -40,6 +40,36 @@ export interface MacosBundlePlistInput {
   iconFileName?: string;
 }
 
+export const MACOS_STRIPPED_STOCK_PLIST_KEYS = [
+  "NSAppTransportSecurity",
+  "NSCameraUsageDescription",
+  "NSBluetoothAlwaysUsageDescription",
+  "NSBluetoothPeripheralUsageDescription",
+] as const;
+
+export function macosUrlTypesPlist(bundleId: string): Array<{
+  CFBundleTypeRole: string;
+  CFBundleURLName: string;
+  CFBundleURLSchemes: string[];
+}> {
+  return [
+    {
+      CFBundleTypeRole: "Editor",
+      CFBundleURLName: bundleId,
+      CFBundleURLSchemes: ["veloom"],
+    },
+  ];
+}
+
+export function buildMacosHelperBundleId(mainBundleId: string, helperAppName: string): string {
+  const roleMatch = /\(([^)]+)\)\.app$/i.exec(helperAppName);
+  const roleSlug = roleMatch?.[1]
+    ?.trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+  return roleSlug ? `${mainBundleId}.helper.${roleSlug}` : `${mainBundleId}.helper`;
+}
+
 export function macosBundlePlistProps(input: MacosBundlePlistInput): Record<string, string> {
   const shortVersion = input.version.split("-")[0] || input.version;
   return {

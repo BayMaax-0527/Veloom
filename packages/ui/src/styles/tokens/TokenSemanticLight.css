@@ -100,6 +100,13 @@
   --vl-paper-canvas-bg: var(--vl-palette-white);
   --vl-paper-selection-stroke: var(--vl-palette-gray-950);
   --vl-paper-selection-fill: rgba(15, 17, 21, 0.12);
+  --vl-paper-ink: var(--vl-palette-gray-950);
+  --vl-paper-ink-muted: var(--vl-palette-gray-600);
+  --vl-paper-border: color-mix(in srgb, var(--vl-palette-gray-950) 14%, transparent);
+  --vl-paper-hover: color-mix(in srgb, var(--vl-palette-gray-950) 8%, transparent);
+  --vl-paper-yellow-swatch: var(--vl-palette-amber-500);
+  --vl-paper-yellow-ink: var(--vl-palette-amber-800);
+  --vl-paper-yellow-highlight: color-mix(in srgb, var(--vl-palette-amber-400) 42%, transparent);
   --vl-pdf-hit-bg: rgba(250, 204, 21, 0.34);
   --vl-pdf-hit-border: rgba(180, 130, 0, 0.45);
   --vl-pdf-hit-active-bg: rgba(15, 17, 21, 0.24);

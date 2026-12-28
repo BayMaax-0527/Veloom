@@ -1,3 +1,4 @@
+import { VELOOM_SELF_BUNDLE_IDS } from "@veloom/shared/AsarPath.js";
 import {
   type ComputerUseMonitorSnapshot,
   type ComputerUseStatusSnapshot,
@@ -157,7 +158,7 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
         appName: input.appName,
         rawMessage: input.appId,
         selfPid: process.pid,
-        selfBundleId: "com.veloom.desktop",
+        selfBundleId: VELOOM_SELF_BUNDLE_IDS[0],
         appRules: policy.appRules,
       });
       if (verdict.decision === "hard_block" || verdict.decision === "deny") {

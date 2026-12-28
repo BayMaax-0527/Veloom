@@ -7,7 +7,7 @@ import type {
 } from "@veloom/shared";
 import { AlertTriangle, Check, ClipboardList, Eye, MessageSquarePlus, Play } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { Badge, Button, Card, CardBody, CardHeader } from "../primitives/Index.js";
 import styles from "./ComposerInteractionTakeover.module.css";
@@ -83,8 +83,8 @@ export function PlanReviewComposerCard({
     setError(null);
     try {
       const res = await onResolve(decision);
-      if (res && !res.ok && res.error) {
-        setError(res.error);
+      if (res && !res.ok) {
+        setError(res.error || t("error.actionFailed"));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -235,7 +235,26 @@ export function RecoveryBannerCard({
   onDismiss,
 }: RecoveryBannerCardProps) {
   const { t } = useT();
+  const [trackedSessionId, setTrackedSessionId] = useState<string | null>(record?.sessionId ?? null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const currentSessionId = record?.sessionId ?? null;
+  const sessionIdRef = useRef<string | null>(currentSessionId);
+  sessionIdRef.current = currentSessionId;
+
+  if (trackedSessionId !== currentSessionId) {
+    setTrackedSessionId(currentSessionId);
+    setBusy(false);
+    setError(null);
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   if (!record) return null;
 
@@ -258,6 +277,7 @@ export function RecoveryBannerCard({
             <div className={styles.recoveryTexts}>
               <div className={styles.recoveryTitle}>{t("aw.recovery.title")}</div>
               {subtitle && <div className={styles.recoverySub}>{subtitle}</div>}
+              {error && <div className={styles.errorText}>{error}</div>}
             </div>
           </div>
           <div className={styles.recoveryActions}>
@@ -266,8 +286,23 @@ export function RecoveryBannerCard({
               size="sm"
               disabled={busy}
               onClick={() => {
+                const sid = record.sessionId;
                 setBusy(true);
-                void Promise.resolve(onDismiss(record.sessionId)).finally(() => setBusy(false));
+                setError(null);
+                void Promise.resolve(onDismiss(sid))
+                  .then((res) => {
+                    if (mountedRef.current && sessionIdRef.current === sid && res && !res.ok) {
+                      setError(t("error.actionFailed"));
+                    }
+                  })
+                  .catch((err) => {
+                    if (mountedRef.current && sessionIdRef.current === sid) {
+                      setError(err instanceof Error ? err.message : t("error.actionFailed"));
+                    }
+                  })
+                  .finally(() => {
+                    if (mountedRef.current && sessionIdRef.current === sid) setBusy(false);
+                  });
               }}
             >
               {t("aw.recovery.dismissBtn")}
@@ -277,8 +312,23 @@ export function RecoveryBannerCard({
               size="sm"
               loading={busy}
               onClick={() => {
+                const sid = record.sessionId;
                 setBusy(true);
-                void Promise.resolve(onResume(record.sessionId)).finally(() => setBusy(false));
+                setError(null);
+                void Promise.resolve(onResume(sid))
+                  .then((res) => {
+                    if (mountedRef.current && sessionIdRef.current === sid && res && !res.ok) {
+                      setError(res.error || t("error.actionFailed"));
+                    }
+                  })
+                  .catch((err) => {
+                    if (mountedRef.current && sessionIdRef.current === sid) {
+                      setError(err instanceof Error ? err.message : t("error.actionFailed"));
+                    }
+                  })
+                  .finally(() => {
+                    if (mountedRef.current && sessionIdRef.current === sid) setBusy(false);
+                  });
               }}
             >
               <Play size={12} aria-hidden="true" />

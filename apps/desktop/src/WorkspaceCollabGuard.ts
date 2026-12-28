@@ -1,4 +1,5 @@
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
+import { TEAM_TASK_CREATE_TOOL_NAME, TEAM_TASK_UPDATE_TOOL_NAME } from "./AgentTeamBoardTools.js";
 import { sanitizeApprovalText } from "./ApprovalTextSanitizer.js";
 import { CROSS_SESSION_TOOL_NAMES, SESSION_SEND_MESSAGE_TOOL_NAME } from "./CrossSessionTools.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
@@ -9,7 +10,7 @@ import {
   SUBAGENT_SEND_MESSAGE_TOOL_NAME,
   SUBAGENT_SPAWN_TOOL_NAME,
 } from "./SubagentTools.js";
-import { TEAM_TASK_CREATE_TOOL_NAME, TEAM_TASK_UPDATE_TOOL_NAME } from "./AgentTeamBoardTools.js";
+import { getActiveTaintGuard } from "./TurnTaintGuard.js";
 
 const SEARCH_MCP_QUERY_KEYS = new Set(["query", "q", "search_query", "keywords"]);
 const SEARCH_MCP_SCALAR_META_KEYS = new Set([
@@ -101,24 +102,58 @@ export function isCollabToolAllowedByAccess(
 export function buildCollabApprovalPermission(
   toolName: string,
   args: Record<string, unknown>,
-  projectRoot: string
+  projectRoot: string,
+  isParentTainted?: boolean
 ): ToolPermission | null {
-  if (toolName !== SESSION_SEND_MESSAGE_TOOL_NAME) return null;
-  const targetSessionId =
-    typeof args.sessionId === "string" ? sanitizeApprovalText(args.sessionId.trim()) : "";
-  const rawMessage = typeof args.message === "string" ? sanitizeApprovalText(args.message.trim()) : "";
-  return {
-    kind: "other",
-    title: targetSessionId ? `向其他会话发送指令：${targetSessionId}` : "向其他会话发送指令",
-    summary: [
-      targetSessionId ? `目标会话：${targetSessionId}` : "",
-      rawMessage ? `发送内容：\n${rawMessage}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n"),
-    permKey: JSON.stringify(["cross_session_send", projectRoot, targetSessionId, rawMessage]),
-    isReadOnly: false,
-    onceOnly: true,
-    requireLiveConfirm: true,
-  };
+  if (toolName === SESSION_SEND_MESSAGE_TOOL_NAME) {
+    const targetSessionId =
+      typeof args.sessionId === "string" ? sanitizeApprovalText(args.sessionId.trim()) : "";
+    const rawMessage = typeof args.message === "string" ? sanitizeApprovalText(args.message.trim()) : "";
+    return {
+      kind: "other",
+      title: targetSessionId ? `向其他会话发送指令：${targetSessionId}` : "向其他会话发送指令",
+      summary: [
+        targetSessionId ? `目标会话：${targetSessionId}` : "",
+        rawMessage ? `发送内容：\n${rawMessage}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      permKey: JSON.stringify(["cross_session_send", projectRoot, targetSessionId, rawMessage]),
+      isReadOnly: false,
+      onceOnly: true,
+      requireLiveConfirm: true,
+    };
+  }
+  if (toolName === SUBAGENT_SPAWN_TOOL_NAME || toolName === SUBAGENT_FORK_TOOL_NAME) {
+    const activeGuard = getActiveTaintGuard();
+    const tainted = isParentTainted ?? Boolean(activeGuard?.isTainted());
+    if (!tainted) return null;
+    const role = typeof args.role === "string" ? sanitizeApprovalText(args.role.trim()) : "";
+    const name = typeof args.name === "string" ? sanitizeApprovalText(args.name.trim()) : "";
+    const promptText =
+      typeof args.prompt === "string" ? sanitizeApprovalText(args.prompt.trim()).slice(0, 300) : "";
+    const sources = activeGuard?.getTaintedSources().slice(0, 4).join(", ") ?? "";
+    return {
+      kind: "other",
+      title:
+        toolName === SUBAGENT_FORK_TOOL_NAME
+          ? "派生子代理（受外部输入污点保护）"
+          : "启动子代理（受外部输入污点保护）",
+      summary: [
+        name || role ? `子代理：${[name, role].filter(Boolean).join(" / ")}` : "",
+        promptText ? `任务：\n${promptText}` : "",
+        sources
+          ? `[Taint Gate: this turn read external untrusted input (${sources}); live confirmation required]`
+          : "[Taint Gate: parent turn is tainted by untrusted external input; live confirmation required]",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      permKey: JSON.stringify(["tainted_subagent_launch", projectRoot, toolName, name || role, promptText]),
+      isReadOnly: false,
+      onceOnly: true,
+      allowSessionRemember: false,
+      requireLiveConfirm: true,
+    };
+  }
+  return null;
 }

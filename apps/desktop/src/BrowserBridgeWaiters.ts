@@ -52,8 +52,8 @@ export async function waitForGuestLoadSettle(
       clearTimeout(blankWaitTimer);
       wakeups.delete(done);
       signal?.removeEventListener("abort", done);
-      wc.off("destroyed", done);
       if (!wc.isDestroyed()) {
+        wc.off("destroyed", done);
         wc.off("did-stop-loading", done);
         wc.off("did-fail-load", done);
         wc.off("did-start-loading", onStart);

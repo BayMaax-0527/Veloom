@@ -273,6 +273,7 @@ export function OfficeDocPreview({
         canEdit={data.kind === "pdf" && Boolean(filePath && projectRoot)}
         primaryAction={officeEditFromPdfBtn}
         onReloadFromDisk={onReloadFromDisk}
+        onDirtyChange={handleChildDirtyChange}
         pdfBase64={pdfSource}
         docKindLabel={docKindLabel}
         modeSwitchItem={modeSwitchItem}

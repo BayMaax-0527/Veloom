@@ -1,19 +1,27 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
 import { runApiTurn } from "@veloom/acp-gateway";
+import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { requestDirectPermission } from "./DirectPermission.js";
-import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import { DirectUsageCounter } from "./DirectUsageCounter.js";
-import { electronFetch, markAppWritten, syncNewDraftsFromDisk, type MainRuntime } from "./MainRuntime.js";
+import { electronFetch, type MainRuntime, markAppWritten, syncNewDraftsFromDisk } from "./MainRuntime.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { loadSkillContext } from "./SkillContext.js";
 import type { SubagentDirectRunParams } from "./SubagentService.js";
-import { applyTaintGateToPermission, isUntrustedExternalTool, TurnTaintGuard } from "./TurnTaintGuard.js";
+import { taskAuthorization } from "./TaskAuthorization.js";
+import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
+import {
+  applyTaintGateToPermission,
+  getActiveTaintGuard,
+  isUntrustedExternalTool,
+  runWithActiveTaintGuard,
+  TurnTaintGuard,
+} from "./TurnTaintGuard.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 
 const DEFAULT_PROXY_PROBE_URL = "https://example.com";
@@ -146,11 +154,62 @@ export async function runDesktopDirectSubagent(
       : {}),
   };
 
-  const taintGuard = new TurnTaintGuard();
+  const inheritedTaintedSources = [
+    ...(rt.subagents?.getTaintedSources?.(params.agentId) ?? []),
+    ...(rt.subagents?.getTaintedSources?.(params.parentSessionId) ?? []),
+    ...(rt.subagents?.getTaintedSources?.(params.rootSessionId) ?? []),
+    ...(getActiveTaintGuard()?.getTaintedSources() ?? []),
+    ...((params as { taintedSources?: readonly string[] }).taintedSources ?? []),
+  ];
+  const taintGuard = new TurnTaintGuard(inheritedTaintedSources);
   const toolExecContext = new AsyncLocalStorage<{ toolName: string; isOutsideProject: boolean }>();
   const resolvedProjectRoot = resolve(params.projectRoot);
+  const revision = rt.liveSessionRevision;
+  const localRevision = rt.sessionRevisions?.get(params.rootSessionId);
+  const current = () =>
+    !params.signal.aborted &&
+    rt.liveSessionRevision === revision &&
+    rt.sessionRevisions?.get(params.rootSessionId) === localRevision;
+  const ask = async (
+    permission: import("./ExternalToolPermissions.js").ToolPermission,
+    connectorSignal?: AbortSignal
+  ) => {
+    const cacheKey = taintGuard.isTainted() ? params.agentId : params.rootSessionId;
+    return await requestDirectPermission(rt, params.rootSessionId, permission, connectorSignal, cacheKey, {
+      lifecycleSignal: params.signal,
+    });
+  };
+  const task = taskAuthorization({
+    root: params.projectRoot,
+    access: childAccess,
+    policy: permissionPolicy,
+    current,
+    ask,
+  });
+  const anchorMessageId = (() => {
+    try {
+      const msgs = rt.db?.listMessages?.(params.rootSessionId) ?? [];
+      for (let i = msgs.length - 1; i >= 0; i -= 1) {
+        if (msgs[i]?.role === "user") return msgs[i]!.id;
+      }
+    } catch {
+      // ignore anchor lookup error
+    }
+    return null;
+  })();
+  const checkpointRecorder =
+    rt.dataDir && typeof rt.db?.getRawDatabase === "function"
+      ? createTurnCheckpointRecorder({
+          db: rt.db.getRawDatabase(),
+          dataDir: rt.dataDir,
+          sessionId: params.rootSessionId,
+          turnId: `subagent:${params.agentId}`,
+          anchorMessageId,
+        })
+      : null;
   const rawToolset = await buildApiWorkspaceToolset({
     access: childAccess,
+    current,
     sessionKey: params.agentId,
     mcpFetch: electronFetch,
     projectRoot: params.projectRoot,
@@ -168,26 +227,21 @@ export async function runDesktopDirectSubagent(
         : undefined,
     collab,
     listMcpServers: async () => [],
-    authorize: async (permission, toolSignal) => {
+    authorize: async (permission, toolSignal, reviewed) => {
       const ctx = toolExecContext.getStore();
       const targetPath = permission.file?.path;
       const isOutsideProject =
         ctx?.isOutsideProject ||
         Boolean(targetPath && !isContainedPathForPlatform(resolve(targetPath), resolvedProjectRoot));
       const gated = applyTaintGateToPermission(taintGuard, ctx?.toolName ?? "", permission, isOutsideProject);
-      return await requestDirectPermission(
-        rt,
-        params.rootSessionId,
-        gated,
-        toolSignal,
-        params.rootSessionId,
-        {
-          lifecycleSignal: params.signal,
-        }
-      );
+      return await task.authorize(gated, toolSignal, reviewed);
     },
     onDraft: () => syncNewDraftsFromDisk(rt),
+    onBeforeWrite: async (targetPath) => {
+      if (checkpointRecorder) await checkpointRecorder.captureBeforeWrite(targetPath).catch(() => {});
+    },
     onWrite: (writtenPath) => {
+      task.record(writtenPath);
       markAppWritten(rt, writtenPath);
       rt.loomCore?.workspaceSaved?.(writtenPath);
     },
@@ -201,18 +255,23 @@ export async function runDesktopDirectSubagent(
           ? toolArgs.path
           : typeof toolArgs.outputPath === "string"
             ? toolArgs.outputPath
-            : "";
+            : typeof toolArgs.filePath === "string"
+              ? toolArgs.filePath
+              : "";
       const isOutsideProject = Boolean(
         rawPathArg.trim() &&
           !isContainedPathForPlatform(resolve(resolvedProjectRoot, rawPathArg), resolvedProjectRoot)
       );
-      return await toolExecContext.run({ toolName, isOutsideProject }, async () => {
-        const res = await rawToolset.executeTool(toolName, toolArgs, toolSignal);
-        if (!res.isError && isUntrustedExternalTool(toolName)) {
-          taintGuard.markTainted(toolName);
-        }
-        return res;
-      });
+      return await runWithActiveTaintGuard(taintGuard, () =>
+        toolExecContext.run({ toolName, isOutsideProject }, async () => {
+          const res = await rawToolset.executeTool(toolName, toolArgs, toolSignal);
+          if (!res.isError && isUntrustedExternalTool(toolName)) {
+            taintGuard.markTainted(toolName);
+            rt.subagents?.recordTaintedSource?.(params.agentId, toolName);
+          }
+          return res;
+        })
+      );
     },
   };
 
@@ -282,35 +341,37 @@ export async function runDesktopDirectSubagent(
     ) {
       try {
         const rootSession = rt.db.getSession?.(params.rootSessionId);
-        const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
-        const estUsd =
-          !hasUpstreamCost && totals.inputTokens + totals.outputTokens > 0
-            ? estimateModelCostUsd(params.modelId, {
-                inputTokens: totals.inputTokens,
-                outputTokens: totals.outputTokens,
-                cachedTokens: totals.cachedTokens,
-              })
-            : null;
-        rt.db.recordUsageEvent({
-          sessionId: params.rootSessionId,
-          projectId: rootSession?.projectId ?? null,
-          source: "chat",
-          providerId: params.providerId,
-          modelId: params.modelId,
-          tokensReported: totals.tokensReported,
-          inputTokens: totals.inputTokens,
-          outputTokens: totals.outputTokens,
-          thoughtTokens: totals.thoughtTokens,
-          cachedTokens: totals.cachedTokens,
-          totalTokens: totals.totalTokens,
-          contextUsed: totals.maxContextUsed,
-          contextSize: totals.maxContextSize,
-          costsByCurrency: estUsd && estUsd > 0 ? { USD: estUsd } : totals.costsByCurrency,
-          costEstimated: Boolean(estUsd && estUsd > 0),
-          searchCount: 0,
-          durationMs: Date.now() - startedAt,
-          actorKind: "subagent",
-        });
+        if (rootSession) {
+          const hasUpstreamCost = Object.keys(totals.costsByCurrency).length > 0;
+          const estUsd =
+            !hasUpstreamCost && totals.inputTokens + totals.outputTokens > 0
+              ? estimateModelCostUsd(params.modelId, {
+                  inputTokens: totals.inputTokens,
+                  outputTokens: totals.outputTokens,
+                  cachedTokens: totals.cachedTokens,
+                })
+              : null;
+          rt.db.recordUsageEvent({
+            sessionId: params.rootSessionId,
+            projectId: rootSession.projectId ?? null,
+            source: "chat",
+            providerId: params.providerId,
+            modelId: params.modelId,
+            tokensReported: totals.tokensReported,
+            inputTokens: totals.inputTokens,
+            outputTokens: totals.outputTokens,
+            thoughtTokens: totals.thoughtTokens,
+            cachedTokens: totals.cachedTokens,
+            totalTokens: totals.totalTokens,
+            contextUsed: totals.maxContextUsed,
+            contextSize: totals.maxContextSize,
+            costsByCurrency: estUsd && estUsd > 0 ? { USD: estUsd } : totals.costsByCurrency,
+            costEstimated: Boolean(estUsd && estUsd > 0),
+            searchCount: 0,
+            durationMs: Date.now() - startedAt,
+            actorKind: "subagent",
+          });
+        }
       } catch {
         // ignore usage ledger write failure
       }

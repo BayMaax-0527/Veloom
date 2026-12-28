@@ -9,41 +9,51 @@ import { restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { buildUserSteerMarkerBlocks } from "./DirectTurnSteer.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
-import { sendEvent, type LiveSessionEntry, type MainRuntime } from "./MainRuntime.js";
-import { sendTypedRendererEvent } from "./SecureIpcPush.js";
+import { type LiveSessionEntry, type MainRuntime, sendEvent } from "./MainRuntime.js";
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 export interface ConcurrentPromptTracker {
   register: (promise: Promise<acp.PromptResponse>) => void;
+  isClosed: () => boolean;
   awaitLatest: (initial: Promise<acp.PromptResponse>, signal: AbortSignal) => Promise<acp.PromptResponse>;
 }
 
 export function createConcurrentPromptTracker(): ConcurrentPromptTracker {
   let latest: Promise<acp.PromptResponse> | null = null;
+  let closed = false;
   return {
     register(promise) {
       promise.catch(() => {});
+      if (closed) return;
       latest = promise;
+    },
+    isClosed() {
+      return closed;
     },
     async awaitLatest(initial, signal) {
       let current = initial;
-      for (;;) {
-        try {
-          const res = await current;
-          if (latest && latest !== current) {
-            current = latest;
-            continue;
+      try {
+        for (;;) {
+          try {
+            const res = await current;
+            if (latest && latest !== current) {
+              current = latest;
+              continue;
+            }
+            return res;
+          } catch (error) {
+            if (!signal.aborted && latest && latest !== current) {
+              current = latest;
+              continue;
+            }
+            throw error;
           }
-          return res;
-        } catch (error) {
-          if (!signal.aborted && latest && latest !== current) {
-            current = latest;
-            continue;
-          }
-          throw error;
         }
+      } finally {
+        closed = true;
       }
     },
   };
@@ -79,7 +89,9 @@ export function createAcpActiveSteerHandler(
   let chain: Promise<"handled" | "fallback_interrupt"> = Promise.resolve("handled");
 
   const runSingle = async (item: TurnInboxItem): Promise<"handled" | "fallback_interrupt"> => {
-    if (ctx.isRetry || ctx.signal.aborted || !ctx.entry.inTurn) return "fallback_interrupt";
+    const isSteerWindowClosed = () =>
+      ctx.signal.aborted || !ctx.entry.inTurn || ctx.concurrentTracker.isClosed();
+    if (ctx.isRetry || isSteerWindowClosed()) return "fallback_interrupt";
     const inbox = ctx.rt.turnInboxes?.get(ctx.sessionId);
     if (!inbox?.snapshot().nextStep.some((s) => s.id === item.id)) {
       return "handled";
@@ -173,6 +185,9 @@ export function createAcpActiveSteerHandler(
         blocks: buildUserSteerMarkerBlocks(),
         providerId: ctx.entry.providerId,
       });
+      (
+        ctx.entry.activeCheckpointRecorder as { setAnchorMessageId?: (id: string | null) => void } | undefined
+      )?.setAnchorMessageId?.(savedSteerUser.id);
       ctx.onUserMessageSaved(savedSteerUser.id);
       if (ctx.loomReferenceEnabled) {
         ctx.rt.loomCore?.conversationSaved?.(ctx.sessionId, savedSteerUser.id);
@@ -196,8 +211,10 @@ export function createAcpActiveSteerHandler(
 
     if (strategy === "extension") {
       if (typeof ctx.entry.client.steerExtension !== "function") return "fallback_interrupt";
+      if (isSteerWindowClosed()) return "fallback_interrupt";
       const outcome = await ctx.entry.client.steerExtension(blocks);
       if (outcome === "injected") {
+        if (isSteerWindowClosed()) return "fallback_interrupt";
         commitToTimeline();
         return "handled";
       }
@@ -216,7 +233,9 @@ export function createAcpActiveSteerHandler(
 
     // Tier 2: concurrent_prompt (e.g. antigravity / agy acp)
     if (typeof ctx.entry.client.promptConcurrent !== "function") return "fallback_interrupt";
+    if (isSteerWindowClosed()) return "fallback_interrupt";
     if (!commitToTimeline()) return "handled";
+    if (isSteerWindowClosed()) return "fallback_interrupt";
     const nextPrompt = ctx.entry.client.promptConcurrent(blocks, ctx.signal);
     ctx.concurrentTracker.register(nextPrompt);
     return "handled";
@@ -262,7 +281,9 @@ export async function dispatchLiveAcpSteer(
       veloomLogger.warn("acp-steer", "ACP 实时插话失败，降级为打断重发", { sessionId, error });
     }
   }
-  if (!rt.activeTurns.has(sessionId) || !inbox?.hasUserSteer) return;
+  if (!rt.activeTurns.has(sessionId) || !inbox?.hasUserSteer || !rt.liveSessions.get(sessionId)?.inTurn) {
+    return;
+  }
   rt.steerInterruptSessions?.add(sessionId);
   rt.activeTurns.get(sessionId)?.abort(new Error("steer_interrupt"));
 }

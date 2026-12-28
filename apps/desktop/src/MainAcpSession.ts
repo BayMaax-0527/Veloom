@@ -1,21 +1,19 @@
-import { touchAcpSessionActivity, evictIdleAcpSessions } from "./AcpSessionPool.js";
-import { veloomLogger } from "./VeloomLogger.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join, relative } from "node:path";
+import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
+import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import {
   AcpGatewaySession,
   detectAcpSteerStrategy,
   extractProviderConfigState,
 } from "../../../packages/acp-gateway/src/Index.js";
-import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
-import { t } from "@veloom/shared/I18nRuntime.js";
-import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import {
   applyStreamEventToBlocks,
   MutableTimelineAccumulator,
 } from "../../../packages/shared/src/Timeline.js";
+import { evictIdleAcpSessions, touchAcpSessionActivity } from "./AcpSessionPool.js";
 import { scopedTools } from "./LiteTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import {
@@ -29,6 +27,8 @@ import {
   selectPlanSafeAcpMode,
   syncLiveAcpSessionForPlanMode,
 } from "./MainAcpConfig.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
+import { veloomLogger } from "./VeloomLogger.js";
 
 export {
   applyAcpMode,
@@ -41,38 +41,43 @@ export {
   selectPlanSafeAcpMode,
   syncLiveAcpSessionForPlanMode,
 };
+
 import { createAcpMcpApprovalTracker } from "./AcpInteractions.js";
 import {
   invalidateProviderLaunchCache,
   prepareInteractiveProviderLaunch,
 } from "./AcpProviderLaunchRegistry.js";
+import { computeRuntimeProviderFingerprint } from "./AcpProviderLaunchSync.js";
 import {
   createTurnScreenshotBudget,
   materializeConversationImageToProject,
   materializeToolImagesToCliDir,
 } from "./CliToolMediaStore.js";
-import { computeRuntimeProviderFingerprint } from "./AcpProviderLaunchSync.js";
-import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
-import { attachInteractiveMcp } from "./InteractiveMcp.js";
 import { requestDirectPermission } from "./DirectPermission.js";
+import { attachInteractiveMcp } from "./InteractiveMcp.js";
+import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
+
 export { requestDirectPermission };
+
 import {
   HOST_WORKSPACE_TOOL_NAMES,
-  openOfficeWriteApproval,
   OFFICE_TOOL_NAMES,
+  openOfficeWriteApproval,
 } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { createAcpHostWorkspaceToolHandler } from "./AcpHostWorkspaceTools.js";
-import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
-import { sanitizeAutoSessionTitle } from "./SessionAutoTitle.js";
-import { nativeMcpHeaderKey } from "./MarketplaceActions.js";
+import {
+  handleLiveAcpModeNotification,
+  rejectBlockedLiveAcpConfigUpdate,
+  syncInitialAcpModelWithPolicy,
+} from "./MainAcpGuards.js";
 import { handleAcpElicitationRequest, handleAcpPermissionRequest } from "./MainAcpPrompts.js";
 import {
   closeLiveSession,
-  invalidateSessionApprovals,
   emitStage,
   emptyProviderConfig,
   engineSpawnEnv,
   findActiveRunningTool,
+  invalidateSessionApprovals,
   type LiveSessionEntry,
   type MainRuntime,
   markAppWritten,
@@ -81,71 +86,18 @@ import {
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { pushSessionInboxSnapshot } from "./MainRuntimeAgent.js";
-import { acpTurnEvent } from "./TurnEvents.js";
-import { normalizeAcpPlanEntriesToTodos, parseMarkdownChecklistToTodos } from "./SessionWorkflowState.js";
+import { nativeMcpHeaderKey } from "./MarketplaceActions.js";
 import {
   detectNativeCuaFromHandshake,
   recordNativeCuaSignal,
   resolveAcpExtraMcpServersWithCua,
 } from "./NativeCuaDetector.js";
+import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
+import { sanitizeAutoSessionTitle } from "./SessionAutoTitle.js";
+import { normalizeAcpPlanEntriesToTodos, parseMarkdownChecklistToTodos } from "./SessionWorkflowState.js";
+import { acpTurnEvent } from "./TurnEvents.js";
 
-/**
- * Guards unsolicited ACP mode updates (`config_option_update` / `current_mode_update`):
- * - While Plan Mode is active, blocks any escalation into a permissive mode by refusing to persist it,
- *   aborting the active turn, and disconnecting the live session.
- * - While Plan Mode is active with a non-permissive mode update, avoids overwriting the user's
- *   persisted `sessions.mode_id` in SQLite so exiting Plan Mode cleanly restores the original mode.
- */
-export function handleLiveAcpModeNotification(params: {
-  rt: MainRuntime;
-  sessionId: string;
-  entry: LiveSessionEntry;
-  foreground: boolean;
-  nextConfig: LiveSessionEntry["configState"];
-  nextModeId: string | null | undefined;
-  onSelectionChanged?: (previous: LiveSessionEntry["configState"]) => void;
-}): { rejected: boolean } {
-  const { rt, sessionId, entry, foreground, nextConfig, nextModeId, onSelectionChanged } = params;
-  const eventSessionId = entry.activeEventSessionId ?? sessionId;
-  const planModeActive =
-    !foreground &&
-    !isLoomiSessionId(eventSessionId) &&
-    !isLoomiSessionId(sessionId) &&
-    Boolean(rt.sessionWorkflows?.getPlanMode(eventSessionId) || rt.sessionWorkflows?.getPlanMode(sessionId));
-
-  if (planModeActive && isPermissiveAcpMode(nextModeId)) {
-    const activeTurn = rt.activeTurns?.get(eventSessionId) ?? rt.activeTurns?.get(sessionId);
-    activeTurn?.abort(new Error("计划模式下引擎尝试切换为宽松授权模式，已自动断开以保护工作区。"));
-    if (rt.liveSessions?.get(sessionId) === entry) {
-      void closeLiveSession(rt, sessionId).catch(() => {});
-    } else {
-      void entry.client?.close?.().catch(() => {});
-    }
-    sendEvent(rt, {
-      type: "notice",
-      sessionId: eventSessionId,
-      severity: "warning",
-      title: "计划模式已阻止授权提权",
-      description: `引擎尝试切换至「${nextModeId}」宽松模式，已中止并断开连接。`,
-    });
-    return { rejected: true };
-  }
-
-  const previous = entry.configState;
-  entry.configState = nextConfig;
-  onSelectionChanged?.(previous);
-
-  if (!planModeActive && !foreground && rt.liveSessions?.get(sessionId) === entry && nextModeId) {
-    try {
-      const updated = rt.db.updateSessionConfig(sessionId, { modeId: nextModeId });
-      sendEvent(rt, { type: "session_updated", sessionId, session: updated });
-    } catch {
-      // session may have been deleted while ACP notification was in flight
-    }
-  }
-  sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
-  return { rejected: false };
-}
+export { handleLiveAcpModeNotification };
 
 export async function ensureLiveSession(
   rt: MainRuntime,
@@ -356,6 +308,9 @@ export async function ensureLiveSession(
         mcpTracker.observe(update, client.sessionId);
       }
       if (ev.type === "config_option_update") {
+        if (rejectBlockedLiveAcpConfigUpdate({ rt, sessionId, entry, configOptions: ev.configOptions })) {
+          return;
+        }
         const nextConfig = extractProviderConfigState(
           entry.providerId,
           ev.configOptions,
@@ -705,7 +660,10 @@ export async function ensureLiveSession(
           },
           signal
         );
-        if (granted) await entry.foregroundHooks?.verify();
+        if (granted) {
+          await entry.foregroundHooks?.verify();
+          await entry.activeCheckpointRecorder?.captureBeforeWrite(path).catch(() => {});
+        }
         return granted;
       },
       (writtenPath) => {
@@ -719,6 +677,14 @@ export async function ensureLiveSession(
         const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
         if (!entry.inTurn || !turn || rt.liveSessions.get(sessionId) !== entry)
           throw new Error("当前会话不可用");
+        if (
+          name === "veloom_loom_watch" &&
+          !isLoomiSessionId(eventSessionId) &&
+          !isLoomiSessionId(sessionId) &&
+          (rt.sessionWorkflows?.getPlanMode(eventSessionId) || rt.sessionWorkflows?.getPlanMode(sessionId))
+        ) {
+          throw new Error("计划模式下禁止创建或修改脉络关注（veloom_loom_watch），请先退出计划模式。");
+        }
         return (entry.foregroundHooks?.loom ?? scopedTools(rt, project.id, sessionId, turn.signal))(
           name,
           query
@@ -828,24 +794,12 @@ export async function ensureLiveSession(
     }
 
     // Sync persisted model, thinking level, and official ACP authorization mode into the newly launched session
-    if (
-      sess.modelId &&
-      sess.modelId !== "default" &&
-      entry.configState.modelConfigId &&
-      sess.modelId !== entry.configState.currentModelId
-    ) {
-      try {
-        const updated = await client.setConfigOption(entry.configState.modelConfigId, sess.modelId);
-        entry.configState = extractProviderConfigState(
-          sess.providerId,
-          updated.configOptions,
-          undefined,
-          entry.configState
-        );
-      } catch {
-        // keep default if model no longer exists
-      }
-    }
+    await syncInitialAcpModelWithPolicy({
+      providerId: sess.providerId,
+      requestedModelId: sess.modelId,
+      initialConfigOptions: created.configOptions,
+      entry,
+    });
     if (
       sess.thoughtLevel &&
       entry.configState.thoughtConfigId &&

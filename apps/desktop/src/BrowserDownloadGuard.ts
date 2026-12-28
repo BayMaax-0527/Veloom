@@ -1,6 +1,6 @@
 import { extname } from "node:path";
 import type { DownloadItem } from "electron";
-import { resolveSafeManagedInboxDownload } from "./BrowserBridgePolicy.js";
+import { classifyBrowserHostScope, resolveSafeManagedInboxDownload } from "./BrowserBridgePolicy.js";
 
 export const MAX_MANAGED_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 
@@ -49,42 +49,6 @@ export function validateManagedBrowserDownload(
   return { allowed: true };
 }
 
-function normalizeHost(rawHost: string): string {
-  const lower = rawHost.trim().toLowerCase().replace(/\.+$/, "");
-  if (lower.startsWith("[") && lower.endsWith("]")) {
-    return lower.slice(1, -1);
-  }
-  return lower;
-}
-
-function isCloudMetadataOrLinkLocalHost(host: string): boolean {
-  if (host === "169.254.169.254" || host === "100.100.100.200") return true;
-  if (host.startsWith("169.254.")) return true;
-  if (host === "metadata.google.internal" || host === "metadata.goog") return true;
-  if (host === "fd00:ec2::254" || host.startsWith("fe80:")) return true;
-  if (host.startsWith("::ffff:169.254.") || host === "::ffff:100.100.100.200") return true;
-  return false;
-}
-
-function isLoopbackHost(host: string): boolean {
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (host === "127.0.0.1" || host.startsWith("127.") || host === "0.0.0.0") return true;
-  if (host === "::1" || host === "0:0:0:0:0:0:0:1" || host === "::") return true;
-  if (host.startsWith("::ffff:127.") || host === "::ffff:0.0.0.0") return true;
-  return false;
-}
-
-function isPrivateNetworkHost(host: string): boolean {
-  const clean = host.startsWith("::ffff:") ? host.slice(7) : host;
-  if (/^10\.\d+\.\d+\.\d+$/.test(clean) || /^192\.168\.\d+\.\d+$/.test(clean)) return true;
-  const m172 = /^172\.(\d+)\.\d+\.\d+$/.exec(clean);
-  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
-  const m100 = /^100\.(\d+)\.\d+\.\d+$/.exec(clean);
-  if (m100 && Number(m100[1]) >= 64 && Number(m100[1]) <= 127) return true;
-  if (/^f[cd][0-9a-f]{2}:/i.test(host)) return true;
-  return false;
-}
-
 /**
  * Synchronous SSRF guard for `persist:veloom-browser` subresources and subframes.
  * Always blocks cloud metadata/link-local hosts and unknown schemes; blocks loopback
@@ -113,13 +77,12 @@ export function isBlockedBrowserSubresourceUrl(
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return true;
   }
-  const host = normalizeHost(parsed.hostname);
-  if (!host) return true;
-  if (isCloudMetadataOrLinkLocalHost(host)) {
+  const scope = classifyBrowserHostScope(trimmed);
+  if (!scope.host || scope.scope === "blocked_metadata") {
     return true;
   }
-  if (isLoopbackHost(host) || isPrivateNetworkHost(host)) {
-    if (approvedPrivateHosts?.has(host) || approvedPrivateHosts?.has(parsed.host.toLowerCase())) {
+  if (scope.scope === "loopback" || scope.scope === "private_network") {
+    if (approvedPrivateHosts?.has(scope.host) || approvedPrivateHosts?.has(parsed.host.toLowerCase())) {
       return false;
     }
     return true;
@@ -146,6 +109,15 @@ export function routeManagedBrowserDownload(params: {
   }
   const target = resolveSafeManagedInboxDownload(params.projectRoot, filename, params.reservedPaths);
   if (!target) return { managed: false };
+  const targetGuard = validateManagedBrowserDownload(target.fileName, totalBytes);
+  if (!targetGuard.allowed) {
+    try {
+      params.item.cancel();
+    } catch {
+      // ignore cancel error
+    }
+    return { managed: false, blocked: true, reason: targetGuard.reason };
+  }
   try {
     params.reservedPaths.add(target.absPath);
     params.item.setSavePath(target.absPath);

@@ -155,6 +155,10 @@ export function MarkdownFindReplaceBar({
             aria-label={t("mr.find.replacePlaceholder")}
             value={replaceQuery}
             onChange={(e) => onReplaceQueryChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
+              if (e.key === "Escape") onClose();
+            }}
           />
           <button
             type="button"

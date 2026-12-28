@@ -424,6 +424,7 @@ export function PptLightweightEditor({
   );
 
   const find = usePptFindReplace({
+    currentSnapshot: history.current,
     currentSlides,
     slideIdx,
     setActiveIndex,
@@ -454,6 +455,7 @@ export function PptLightweightEditor({
         setSaveError(t("sf.officeEdit.pptx.imageTooLarge"));
         return;
       }
+      const targetSlideUid = currentSlide.uid;
       const reader = new FileReader();
       reader.onload = () => {
         const result = typeof reader.result === "string" ? reader.result : "";
@@ -461,16 +463,27 @@ export function PptLightweightEditor({
         if (comma < 0) return;
         const dataBase64 = result.slice(comma + 1);
         const mimeType = file.type as "image/png" | "image/jpeg" | "image/webp";
-        updateTextField((sl) => {
+        const coalesceKey = `img:${targetSlideUid}:${blockId}:${Date.now()}`;
+        setHistory((prev) => {
+          const next = clonePptSnapshot(prev.current);
+          const sl = next.slides.find((s) => s.uid === targetSlideUid);
+          if (!sl) return prev;
           const target = sl.blocks.find((b) => b.id === blockId);
-          if (!target || target.kind !== "image") return;
+          if (!target || target.kind !== "image") return prev;
           target.imageDataUrl = result;
           target.pendingImageReplace = { dataBase64, mimeType };
-        }, `img:${currentSlide.uid}:${blockId}:${Date.now()}`);
+          return {
+            current: next,
+            undoStack: [...prev.undoStack.slice(-49), clonePptSnapshot(prev.current)],
+            redoStack: [],
+            lastCoalesceKey: coalesceKey,
+          };
+        });
+        setSaveError("");
       };
       reader.readAsDataURL(file);
     },
-    [currentSlide, t, updateTextField]
+    [currentSlide, t]
   );
 
   const handleTableCellChange = useCallback(
@@ -763,7 +776,10 @@ export function PptLightweightEditor({
           )}
 
           {saveError && (
-            <div className={editStyles.editErrorBanner} role="alert">
+            <div
+              className={`${editStyles.editErrorBanner}${currentSlides.length > 0 ? ` ${editStyles.editErrorBannerAboveDock}` : ""}`}
+              role="alert"
+            >
               <span>{saveError}</span>
               <button
                 type="button"

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight, ChevronRight, FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { PermissionPolicy } from "../../../shared/src/Types.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
@@ -177,23 +177,31 @@ export function SettingsSecuritySection({
 
   async function handleAddTrustedDir() {
     if (!policy) return;
-    const picked = await window.veloom.settings.pickDirectory(t("sc.sec.pickTrustedDir"));
-    if (!picked) return;
-    const current = policy.trustedExternalReadDirs ?? [];
-    if (current.includes(picked)) {
-      onNotice(t("sc.sec.trustedDirExists"));
-      return;
+    try {
+      const picked = await window.veloom.settings.pickDirectory(t("sc.sec.pickTrustedDir"));
+      if (!picked) return;
+      const current = policy.trustedExternalReadDirs ?? [];
+      if (current.includes(picked)) {
+        onNotice(t("sc.sec.trustedDirExists"));
+        return;
+      }
+      await updatePolicy({ trustedExternalReadDirs: [...current, picked] }, t("sc.sec.trustedDirAdded"));
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : String(error));
     }
-    await updatePolicy({ trustedExternalReadDirs: [...current, picked] }, t("sc.sec.trustedDirAdded"));
   }
 
   async function handleClearSessionApprovals() {
-    const res = await window.veloom.settings.clearSessionApprovals();
-    onNotice(
-      res.clearedSessions > 0
-        ? t("sc.sec.clearedSessions", { count: res.clearedSessions })
-        : t("sc.sec.noSessionsToClear")
-    );
+    try {
+      const res = await window.veloom.settings.clearSessionApprovals();
+      onNotice(
+        res.clearedSessions > 0
+          ? t("sc.sec.clearedSessions", { count: res.clearedSessions })
+          : t("sc.sec.noSessionsToClear")
+      );
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : String(error));
+    }
   }
 
   const denyCount = policy?.shellDenyPatterns?.length ?? 0;

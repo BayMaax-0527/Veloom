@@ -1,6 +1,3 @@
-import { t } from "@veloom/shared/I18n.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
 import type {
   AvailableCommandItem,
   CanvasDraftRecord,
@@ -16,6 +13,9 @@ import type {
   TimelineBlock,
   UsageInfo,
 } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
+import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
 import { fetchTranscript, resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
 
@@ -402,10 +402,25 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_released") {
         burstBySession.delete(ev.sessionId);
-        if (ev.outcome === "cancelled" && ev.sessionId in liveTurnsRef.current) {
-          const nextRef = { ...liveTurnsRef.current };
-          delete nextRef[ev.sessionId];
-          liveTurnsRef.current = nextRef;
+        if (ev.outcome === "cancelled") {
+          if (ev.sessionId in liveTurnsRef.current) {
+            const nextRef = { ...liveTurnsRef.current };
+            delete nextRef[ev.sessionId];
+            liveTurnsRef.current = nextRef;
+          }
+          setInlineAiTasksByFile((prev) => {
+            let changed = false;
+            const next: typeof prev = {};
+            for (const [fp, task] of Object.entries(prev)) {
+              if (task.sessionId === ev.sessionId && task.phase === "running") {
+                next[fp] = { ...task, phase: "reply" };
+                changed = true;
+              } else {
+                next[fp] = task;
+              }
+            }
+            return changed ? next : prev;
+          });
         }
         flushLiveTurnsSnapshot();
         return;

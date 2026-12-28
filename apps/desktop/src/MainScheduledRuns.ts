@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { AcpGatewaySession, extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
+import {
+  assertAllowedCliProvider,
+  BLOCKED_CLAUDE_POLICY_REASON,
+  findBlockedConfigModel,
+} from "@veloom/shared/BlockedProviders.js";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import type { ScheduledTaskRecord, UsageInfo } from "@veloom/shared/Types.js";
 import { OFFICE_TOOL_NAMES, openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
@@ -20,6 +25,11 @@ import {
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
+import {
+  classifyProfilePrivacyTier,
+  resolveFailoverCandidates,
+  runWithSamePrivacyFailover,
+} from "./ModelFailoverRouter.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { buildScheduledPrompt } from "./ScheduledContext.js";
@@ -32,19 +42,14 @@ import { loadSkillContext } from "./SkillContext.js";
 import {
   lacksNativeAuthorization,
   nativeAuthorizationMessage,
-  scheduledAcpPermission,
   scheduleBlockReason,
+  scheduledAcpPermission,
 } from "./TaskPermissions.js";
 import { acpTurnEvent, apiTurnEvents } from "./TurnEvents.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import { isRecognizedSearchMcpServer } from "./WebSearchPolicy.js";
 import { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
-import {
-  classifyProfilePrivacyTier,
-  resolveFailoverCandidates,
-  runWithSamePrivacyFailover,
-} from "./ModelFailoverRouter.js";
 
 export async function discardCollectionCheckpoint(rt: MainRuntime, taskId: string): Promise<void> {
   try {
@@ -373,10 +378,18 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   }
 
   if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
+  assertAllowedCliProvider({ providerId: task.providerId });
   const { prompt, additionalDirectories, checkCalendarAccess } = await buildScheduledPrompt(context, rt);
   const provider = (
     await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false, includeAuthStatus: true })
   ).find((item) => item.id === task.providerId);
+  if (provider) {
+    assertAllowedCliProvider({
+      providerId: provider.id,
+      command: provider.launchCommand ?? provider.cliPath,
+      args: provider.launchArgs,
+    });
+  }
   if (!provider?.ready || !provider.launchCommand) {
     if (provider?.authStatus === "needs_login") {
       throw new Error(`引擎「${provider.label}」尚未登录授权，请前往设置完成登录`);
@@ -396,18 +409,30 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     baseEnv,
     projectPath: project.path,
   });
+  signal.throwIfAborted();
+  let blockedModelError: Error | null = null;
+  const blockedModelAbort = new AbortController();
+  const promptSignal = AbortSignal.any([signal, blockedModelAbort.signal]);
+  let abortClose: Promise<void> | undefined;
   const client = new AcpGatewaySession({
     command: provider.launchCommand,
     args: preparedLaunch.args,
     cwd: project.path,
     env: preparedLaunch.env,
     onPermission: async (params) =>
-      signal.aborted
+      promptSignal.aborted
         ? { outcome: { outcome: "cancelled" } }
         : (relayGuard.permission(params) ??
           scheduledAcpPermission(task, project.path, params, permissionPolicy, authorizedReadPaths)),
     onEvent: (event, update) => {
       if (update) relayGuard.observe(update);
+      if (event.type === "config_option_update" && findBlockedConfigModel(event.configOptions)) {
+        if (!blockedModelError) blockedModelError = new Error(BLOCKED_CLAUDE_POLICY_REASON);
+        blockedModelAbort.abort(blockedModelError);
+        if (client.sessionId) void client.cancel().catch(() => {});
+        abortClose = client.close();
+        return;
+      }
       if (event.type === "usage_update") lastUsage = event.usage;
       const timeline = acpTurnEvent(event, run.id);
       if (timeline) emit(timeline);
@@ -415,7 +440,6 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   });
   let loomBridge: Awaited<ReturnType<typeof openOfficeWriteApproval>> | undefined;
   let guardedMcp: Awaited<ReturnType<typeof openScheduledMcp>> | undefined;
-  let abortClose: Promise<void> | undefined;
   const stop = () => {
     abortClose = client.close();
   };
@@ -500,11 +524,21 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     }
     if (guardedMcp) relayGuard.bind(created.sessionId, guardedMcp.definition.name, guardedMcp.toolNames);
     const config = await client.applySessionPreferences(task, created.configOptions);
+    if (blockedModelError) throw blockedModelError;
     resolvedModelId = task.modelId || config.currentModelId || null;
     signal.throwIfAborted();
     await checkCalendarAccess?.();
     acpPromptStarted = true;
-    promptResult = await client.prompt([skillContext.prompt, prompt].filter(Boolean).join("\n\n"));
+    try {
+      promptResult = await client.prompt(
+        [skillContext.prompt, prompt].filter(Boolean).join("\n\n"),
+        promptSignal
+      );
+    } catch (error) {
+      if (blockedModelError) throw blockedModelError;
+      throw error;
+    }
+    if (blockedModelError) throw blockedModelError;
     if (promptResult.stopReason === "cancelled") throw new Error("引擎已停止执行");
   } finally {
     if (acpPromptStarted || promptResult || lastUsage) {

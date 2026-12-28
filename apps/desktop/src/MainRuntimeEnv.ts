@@ -1,10 +1,10 @@
-import { gzip } from "node:zlib";
 import { execFile } from "node:child_process";
 import { dirname, win32 as win32Path } from "node:path";
 import { promisify } from "node:util";
-import { net, session } from "electron";
+import { gzip } from "node:zlib";
 import { expandSearchBinDirs, getProxyTargetUrlForProvider } from "@veloom/acp-gateway";
 import { createPlatformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { isPluginCompatibleWithEngine, type ProviderInfo } from "@veloom/shared/Types.js";
 import {
   findCanonicalPathKey,
@@ -13,13 +13,14 @@ import {
   readEnvPath,
   setSingleEnvPath,
 } from "@veloom/shared/WinFsHelpers.js";
+import { net, session } from "electron";
+import { forgetAcpSessionActivity } from "./AcpSessionPool.js";
+import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { sendEvent } from "./MainRuntimeWorkspace.js";
+import { managedCliBinDirs, managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
-import { managedConnectorSearchDirs, managedCliBinDirs } from "./ManagedConnectorCli.js";
-import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import { platformAdapter } from "./PlatformAdapter.js";
-import { forgetAcpSessionActivity } from "./AcpSessionPool.js";
 import { sanitizeRuntimeEnvVars, validateElectronFetchUrl } from "./SecurityRules.js";
 
 export const execFileAsync = promisify(execFile);
@@ -543,4 +544,7 @@ export async function closeLiveSession(rt: MainRuntime, sessionId: string): Prom
   if (!existing) return;
   rt.liveSessions.delete(sessionId);
   await Promise.all([existing.client.close(), existing.closeSessionBridges?.()]);
+  if (existing.authorizationFile) {
+    await moveToSystemTrash(existing.authorizationFile).catch(() => {});
+  }
 }

@@ -8,8 +8,8 @@ import {
   pathsEqual,
   safeRelativeInsideRoot,
 } from "@veloom/shared/WinFsHelpers.js";
-import { isSearchEngineSerpUrl } from "./WebSearchPolicy.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
+import { isSearchEngineSerpUrl } from "./WebSearchPolicy.js";
 
 type Ask = (p: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
 const extensions = new Set([".txt", ".md", ".csv", ".docx", ".xlsx", ".pptx", ".vmap"]);
@@ -218,16 +218,16 @@ export function taskAuthorization({
           policy.requireConfirmForExternalWrites === false)
       )
         return true;
-      const forceOnce =
-        network ||
-        p.onceOnly ||
-        p.requireLiveConfirm ||
-        (p.kind === "execute" && !p.allowSessionRemember) ||
-        (preset === "ask" && p.kind === "other");
+      const forceOnce = Boolean(
+        network || p.onceOnly || p.requireLiveConfirm || (preset === "ask" && p.kind === "other")
+      );
+      const allowSessionRemember =
+        p.kind === "execute" ? Boolean(p.allowSessionRemember) : p.allowSessionRemember;
       const granted = await ask(
         {
           ...p,
           onceOnly: forceOnce,
+          ...(allowSessionRemember !== undefined ? { allowSessionRemember } : {}),
         },
         signal
       );

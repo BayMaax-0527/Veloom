@@ -6,9 +6,10 @@ import { selectFiles } from "./LoomiFiles.js";
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { BrowserWindow, nativeTheme, screen } from "electron";
+import { app, BrowserWindow, nativeTheme, screen } from "electron";
 import { readComputerUsePolicy } from "./ComputerUseRuntime.js";
 import { attachWindowResilience } from "./CrashGuard.js";
+import { resolveTrustedDevUrl } from "./CrashGuardPolicy.js";
 import { ExternalSelectionEpochGate, readMacExternalSelection } from "./MacExternalSelection.js";
 import { readWinExternalSelection } from "./WinExternalSelection.js";
 import { sendEvent, type MainRuntime } from "./MainRuntime.js";
@@ -367,7 +368,7 @@ function createPopup(rt: MainRuntime) {
   win.webContents.on("render-process-gone", () => {
     resetPopupSpeech();
   });
-  const devUrl = process.env.VELOOM_DEV_URL;
+  const devUrl = resolveTrustedDevUrl(app.isPackaged);
   const load = () => {
     if (win.isDestroyed()) return;
     if (devUrl) void win.loadURL(devUrl.split("#")[0] + "#loomi");

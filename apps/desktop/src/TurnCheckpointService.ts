@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { isContainedPath } from "@veloom/shared/SecurityRules.js";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
 import { capturePreEditSnapshot, restorePreEditSnapshot } from "./FileSnapshotStore.js";
 
 export interface TurnCheckpointRecord {
@@ -41,6 +42,7 @@ export function createTurnCheckpointRecorder(params: {
   anchorMessageId?: string | null;
 }): {
   captureBeforeWrite: (filePath: string) => Promise<void>;
+  setAnchorMessageId: (id: string | null) => void;
   recordEffectReceipt: (receipt: {
     toolCallId?: string | null;
     toolName: string;
@@ -51,15 +53,25 @@ export function createTurnCheckpointRecorder(params: {
 } {
   const capturedPaths = new Set<string>();
   const { db, dataDir, sessionId, turnId } = params;
-  const anchorMessageId = params.anchorMessageId ?? null;
+  let anchorMessageId = params.anchorMessageId ?? null;
 
   return {
+    setAnchorMessageId(id: string | null): void {
+      const next = id ?? null;
+      if (next !== anchorMessageId) {
+        anchorMessageId = next;
+        capturedPaths.clear();
+      }
+    },
     async captureBeforeWrite(filePath: string): Promise<void> {
       const normPath = resolve(filePath);
       if (capturedPaths.has(normPath)) return;
       capturedPaths.add(normPath);
       const snap = await capturePreEditSnapshot(dataDir, normPath);
-      if (snap.skippedReason === "not_regular_file" || snap.skippedReason === "no_data_dir") return;
+      if (snap.skippedReason && snap.skippedReason !== "exceeds_64mib_limit") {
+        capturedPaths.delete(normPath);
+        return;
+      }
       db.prepare(
         `INSERT INTO turn_checkpoints (
            id, session_id, turn_id, anchor_message_id, file_path, pre_blob_sha256, existed_before, created_at
@@ -188,28 +200,34 @@ export async function rollbackTurnCheckpoints(params: {
     : all;
 
   // `all` is ordered newest -> oldest (`rowid DESC`), so keeping the last seen entry
-  // per path produces the earliest pre-edit snapshot within the rolled-back window.
+  // per canonical path produces the earliest pre-edit snapshot within the rolled-back window.
   const earliestByPath = new Map<string, TurnCheckpointRecord>();
   for (const cp of selected) {
-    earliestByPath.set(cp.filePath, cp);
+    earliestByPath.set(normalizePathForCompare(cp.filePath), cp);
   }
 
   const restored: string[] = [];
   const trashed: string[] = [];
   const skipped: Array<{ filePath: string; reason: string }> = [];
 
-  for (const [filePath, cp] of earliestByPath) {
-    if (projectRoot && !isContainedPath(filePath, resolve(projectRoot))) {
-      skipped.push({ filePath, reason: "outside_project_root" });
-      continue;
+  for (const cp of earliestByPath.values()) {
+    const filePath = cp.filePath;
+    let targetPath = filePath;
+    if (projectRoot) {
+      try {
+        targetPath = await resolveProjectPath(projectRoot, filePath, true);
+      } catch {
+        skipped.push({ filePath, reason: "outside_project_root" });
+        continue;
+      }
     }
-    const res = await restorePreEditSnapshot(dataDir, filePath, cp.preBlobSha256, cp.existedBefore);
+    const res = await restorePreEditSnapshot(dataDir, targetPath, cp.preBlobSha256, cp.existedBefore);
     if (!res.ok) {
       skipped.push({ filePath, reason: res.error ?? "restore_failed" });
     } else if (cp.existedBefore) {
-      restored.push(filePath);
+      restored.push(targetPath);
     } else {
-      trashed.push(filePath);
+      trashed.push(targetPath);
     }
   }
   return { restored, trashed, skipped };
@@ -227,7 +245,7 @@ export async function rewindSessionFilesToMessage(params: {
   projectRoot?: string | null;
 }): Promise<RollbackCheckpointsResult> {
   const rows = params.db
-    .prepare("SELECT id FROM messages WHERE session_id = ? ORDER BY rowid ASC")
+    .prepare("SELECT id FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC")
     .all(params.sessionId) as Array<{ id: string }>;
   const idx = rows.findIndex((r) => r.id === params.anchorMessageId);
   if (idx < 0) {

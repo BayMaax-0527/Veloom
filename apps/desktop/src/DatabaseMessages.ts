@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { extractPureUserChatTextForLoom } from "../../../packages/shared/src/ChatUserTextFilter.js";
 import type {
   MessageRecord,
   PromptAttachment,
@@ -8,7 +9,6 @@ import type {
   TimelineBlock,
   ToolCallItem,
 } from "../../../packages/shared/src/Types.js";
-import { extractPureUserChatTextForLoom } from "../../../packages/shared/src/ChatUserTextFilter.js";
 import { splitChatImagePayloads } from "./ChatAttachments.js";
 import { parseHistoryScope, scopedHistory } from "./ConversationHistory.js";
 import { deleteMessageFtsByIds, type FtsState, indexMessageFts, runTransaction } from "./DatabaseSchema.js";
@@ -98,9 +98,10 @@ export {
   buildConversationHandoff,
   CANCELLED_ASSISTANT_NOTICE_TITLE,
   FAILED_USER_TURN_BLOCK_ID,
-  isFailedUserTurnMessage,
   isCancelledAssistantMessage,
+  isFailedUserTurnMessage,
 } from "./ConversationHistory.js";
+
 import { snapshotConversation } from "./ConversationHistory.js";
 
 export function markMessageBlocksRow(db: DatabaseSync, messageId: string, blocks: TimelineBlock[]): void {
@@ -351,6 +352,13 @@ export function replaceTurnFromRows(
         db.prepare(
           "UPDATE sessions SET parent_message_id = ? WHERE parent_session_id = ? AND parent_message_id = ?"
         ).run(insertedUser.id, user.sessionId, replacedUserId);
+        try {
+          db.prepare(
+            "UPDATE turn_checkpoints SET anchor_message_id = ? WHERE session_id = ? AND anchor_message_id = ?"
+          ).run(insertedUser.id, user.sessionId, replacedUserId);
+        } catch (err) {
+          if (!String(err).includes("no such table")) throw err;
+        }
       }
     }
     const intermediate = (params.intermediate ?? []).map((message) =>

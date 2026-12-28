@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
   assertAllowedCliProvider,
   getBlockedClaudePolicyReason,
@@ -37,6 +37,7 @@ import {
   readJson,
 } from "./StoreHelpers.js";
 import { invalidateMcpGrants, readMcpFile } from "./StoreMcp.js";
+import { listManagedPersonalSkillsOp } from "./StorePersonalSkills.js";
 import {
   assertNoSymlinksUnder,
   findPluginJsonFiles,
@@ -44,7 +45,6 @@ import {
   parseSkillFrontmatter,
   scanSkillsDir,
 } from "./StorePluginFs.js";
-import { listManagedPersonalSkillsOp } from "./StorePersonalSkills.js";
 
 export interface StorePluginContext {
   configDir: string;
@@ -91,6 +91,67 @@ async function pluginMcpIds(ctx: StorePluginContext, plugin: PluginManifest): Pr
 
 const BUNDLED_SKIP_DIRS = new Set(["templates"]);
 const LEGACY_DINGTALK_PLUGIN_ID = "veloom.connector.dingtalk";
+
+function collectStringArgs(input: unknown): string[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const out = input
+    .filter((a): a is string => typeof a === "string")
+    .map((a) => a.trim())
+    .filter(Boolean);
+  return out.length > 0 ? out : undefined;
+}
+
+function collectPluginCliArgGroups(params: {
+  versionArgs?: unknown;
+  loginArgs?: unknown;
+  authStatusArgs?: unknown;
+  identityArgs?: unknown;
+  dispatchActions?: unknown;
+  senseSources?: unknown;
+}): string[][] {
+  const groups: string[][] = [];
+  for (const candidate of [
+    params.versionArgs,
+    params.loginArgs,
+    params.authStatusArgs,
+    params.identityArgs,
+  ]) {
+    const cleaned = collectStringArgs(candidate);
+    if (cleaned) groups.push(cleaned);
+  }
+  if (Array.isArray(params.dispatchActions)) {
+    for (const action of params.dispatchActions) {
+      if (action && typeof action === "object") {
+        const cleaned = collectStringArgs((action as { argsTemplate?: unknown }).argsTemplate);
+        if (cleaned) groups.push(cleaned);
+      }
+    }
+  }
+  if (Array.isArray(params.senseSources)) {
+    for (const source of params.senseSources) {
+      if (source && typeof source === "object") {
+        const cleaned = collectStringArgs((source as { argsTemplate?: unknown }).argsTemplate);
+        if (cleaned) groups.push(cleaned);
+      }
+    }
+  }
+  return groups;
+}
+
+async function isBlockedPluginCliTarget(
+  command: string | null | undefined,
+  argGroups: ReadonlyArray<ReadonlyArray<string>>
+): Promise<boolean> {
+  const cmd = command?.trim() || "";
+  const resolvedPath = cmd && isAbsolute(cmd) ? await realpath(cmd).catch(() => cmd) : undefined;
+  if (cmd && isBlockedCliCommand(cmd, undefined, resolvedPath)) return true;
+  for (const group of argGroups) {
+    if (group.length > 0 && isBlockedCliCommand(cmd || undefined, group, resolvedPath)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 async function migrateLegacyEnabledDingtalkIfNeeded(
   ctx: StorePluginContext,
@@ -224,18 +285,34 @@ export async function listPluginsOp(
         : Array.isArray(tpl?.cli?.versionArgs)
           ? tpl.cli.versionArgs.filter((a): a is string => typeof a === "string")
           : undefined;
+      const matchesTemplateCli = Boolean(
+        tpl && raw.cli?.command?.trim() && raw.cli.command.trim() === tpl.cli?.command?.trim()
+      );
+      const rawDispatchForCheck =
+        matchesTemplateCli && tpl?.dispatchActions?.length
+          ? tpl.dispatchActions
+          : (raw.dispatchActions ?? tpl?.dispatchActions);
+      const rawSenseForCheck =
+        matchesTemplateCli && tpl?.senseSources?.length
+          ? tpl.senseSources
+          : (raw.senseSources ?? tpl?.senseSources);
+      const allCliArgGroups = collectPluginCliArgGroups({
+        versionArgs: effectiveVersionArgs,
+        loginArgs: validLoginArgs ?? raw.cli?.loginArgs,
+        authStatusArgs: validAuthProbe?.statusArgs ?? raw.cli?.authProbe?.statusArgs,
+        identityArgs: validIdentityArgs ?? raw.cli?.identityArgs,
+        dispatchActions: rawDispatchForCheck,
+        senseSources: rawSenseForCheck,
+      });
       const rawSettingCliCmd = mergedSettings.cliCommand?.trim() || "";
       const safeSettingCliCmd =
-        rawSettingCliCmd && !isBlockedCliCommand(rawSettingCliCmd, effectiveVersionArgs)
+        rawSettingCliCmd && !(await isBlockedPluginCliTarget(rawSettingCliCmd, allCliArgGroups))
           ? rawSettingCliCmd
           : "";
       if (rawSettingCliCmd && !safeSettingCliCmd) {
         delete mergedSettings.cliCommand;
       }
-      if (
-        raw.cli?.command &&
-        isBlockedCliCommand(raw.cli.command, [...(effectiveVersionArgs ?? []), ...(validLoginArgs ?? [])])
-      ) {
+      if (await isBlockedPluginCliTarget(raw.cli?.command, allCliArgGroups)) {
         return null;
       }
       const cliConfig: PluginCliConfig | undefined = raw.cli?.command
@@ -263,9 +340,6 @@ export async function listPluginsOp(
               authProbe: validAuthProbe,
             }
           : undefined;
-      const matchesTemplateCli = Boolean(
-        tpl && raw.cli?.command?.trim() && raw.cli.command.trim() === tpl.cli?.command?.trim()
-      );
       const templateVersionSync = Boolean(matchesTemplateCli && tpl?.version);
       const baseManifest: PluginManifest = {
         engineScope: raw.engineScope ?? tpl?.engineScope,
@@ -457,9 +531,17 @@ export async function installImportedPlugin(
     if (manifest?.id !== id || typeof manifest.name !== "string" || !manifest.name) {
       throw new Error("插件清单在导入过程中发生变化，请重试");
     }
+    const importedCliArgGroups = collectPluginCliArgGroups({
+      versionArgs: manifest.cli?.versionArgs,
+      loginArgs: manifest.cli?.loginArgs,
+      authStatusArgs: manifest.cli?.authProbe?.statusArgs,
+      identityArgs: manifest.cli?.identityArgs,
+      dispatchActions: manifest.dispatchActions,
+      senseSources: manifest.senseSources,
+    });
     if (
       isBlockedCliProviderId(manifest.id) ||
-      isBlockedCliCommand(manifest.cli?.command, manifest.cli?.versionArgs) ||
+      (await isBlockedPluginCliTarget(manifest.cli?.command, importedCliArgGroups)) ||
       (Array.isArray(manifest.mcpServers) &&
         manifest.mcpServers.some(
           (entry) =>

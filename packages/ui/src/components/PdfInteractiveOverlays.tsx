@@ -43,6 +43,14 @@ export function PdfInteractiveOverlays({
   const [redactDrag, setRedactDrag] = useState<PdfRegionRect | null>(null);
   const redactStartRef = useRef<{ x: number; y: number } | null>(null);
   const redactRectRef = useRef<PdfRegionRect | null>(null);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
 
   const pageTexts = textItems.filter((item) => item.page === pageNumber);
   const pageStamps = stampItems.filter((item) => item.page === pageNumber);
@@ -85,9 +93,11 @@ export function PdfInteractiveOverlays({
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
     return () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
     };
   }, [isDraggingRedact, pageNumber, onAddRedaction]);
 
@@ -96,17 +106,24 @@ export function PdfInteractiveOverlays({
     e.preventDefault();
     const box = canvasBoxRef.current?.getBoundingClientRect();
     if (!box || box.width <= 0 || box.height <= 0) return;
+    activeDragCleanupRef.current?.();
     const startX = e.clientX;
     const startY = e.clientY;
     const handleMove = (ev: MouseEvent) => {
       onMove((ev.clientX - startX) / box.width, (ev.clientY - startY) / box.height);
     };
-    const handleUp = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", handleMove);
-      window.removeEventListener("mouseup", handleUp);
+      window.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("blur", cleanup);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
     };
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener("mousemove", handleMove);
-    window.addEventListener("mouseup", handleUp);
+    window.addEventListener("mouseup", cleanup);
+    window.addEventListener("blur", cleanup);
   }
 
   return (

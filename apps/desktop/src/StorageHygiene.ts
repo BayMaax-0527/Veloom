@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 
 export const DEFAULT_IMAGE_EXTERNALIZE_BYTES = 256 * 1024; // 256 KiB
 export const DEFAULT_WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024; // 64 MiB
@@ -37,8 +38,13 @@ function extForMime(mimeType: string | undefined, rawB64?: string): string {
 function writeAtomicSync(targetPath: string, data: Buffer | string, mode = 0o600): void {
   mkdirSync(dirname(targetPath), { recursive: true });
   const tempPath = `${targetPath}.${randomUUID()}.tmp`;
-  writeFileSync(tempPath, data, { mode });
-  renameSync(tempPath, targetPath);
+  try {
+    writeFileSync(tempPath, data, { mode });
+    renameSyncWithWinRetry(tempPath, targetPath);
+  } catch (err) {
+    void moveToSystemTrash(tempPath).catch(() => {});
+    throw err;
+  }
 }
 
 /**

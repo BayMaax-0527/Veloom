@@ -1,6 +1,6 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { isIP } from "node:net";
+import { pinnedWebSocketOptions, type PublicWebRoute } from "./PublicWebDns.js";
 import { resolveSafePublicHttpTarget, type LookupAddressesFn } from "./WorkspaceToolsExtra.js";
 
 const REMOTE_IMAGE_TIMEOUT_MS = 12_000;
@@ -58,7 +58,7 @@ function sniffImageMime(bytes: Buffer): string | null {
 
 async function pinnedDirectBinaryGet(
   targetUrl: URL,
-  pinnedAddress: string,
+  route: PublicWebRoute,
   headers: Record<string, string>,
   signal: AbortSignal,
   maxBytes: number
@@ -66,26 +66,12 @@ async function pinnedDirectBinaryGet(
   return new Promise((resolve, reject) => {
     const isHttps = targetUrl.protocol === "https:";
     const reqFn = isHttps ? httpsRequest : httpRequest;
-    const family = isIP(pinnedAddress) === 6 ? 6 : 4;
-    const sniHost = targetUrl.hostname.replace(/^\[|\]$/g, "");
     const req = reqFn(
       targetUrl,
       {
         method: "GET",
+        ...pinnedWebSocketOptions(targetUrl, route),
         headers,
-        family,
-        ...(isHttps && !isIP(sniHost) ? { servername: sniHost } : {}),
-        lookup: ((
-          _hostname: string,
-          opts: { all?: boolean } | number | undefined,
-          cb: (...args: unknown[]) => void
-        ) => {
-          if (typeof opts === "object" && opts?.all) {
-            cb(null, [{ address: pinnedAddress, family }]);
-          } else {
-            cb(null, pinnedAddress, family);
-          }
-        }) as NonNullable<Parameters<typeof httpsRequest>[1]["lookup"]>,
         signal,
       },
       (res) => {
@@ -160,6 +146,7 @@ export async function fetchPublicImageDataUrl(params: {
   lookupImpl?: LookupAddressesFn;
   pinResolvedIp?: boolean;
   allowProxyDnsFallback?: boolean;
+  resolveProxyActive?: (targetUrl: string) => Promise<boolean>;
   maxBytes?: number;
   signal?: AbortSignal;
 }): Promise<{ dataUrl: string; size: number; mimeType: string } | null> {
@@ -180,21 +167,34 @@ export async function fetchPublicImageDataUrl(params: {
     : timeoutController.signal;
 
   try {
-    let target = await resolveSafePublicHttpTarget(
-      params.url,
-      params.lookupImpl,
-      Boolean(params.allowProxyDnsFallback)
-    );
-    const usePinnedSocket = Boolean(params.pinResolvedIp && !params.allowProxyDnsFallback);
+    const resolveHopProxy = async (href: string): Promise<boolean> => {
+      if (params.resolveProxyActive) {
+        return Boolean(await params.resolveProxyActive(href).catch(() => false));
+      }
+      return Boolean(params.allowProxyDnsFallback);
+    };
+    const resolveHopTarget = async (href: string) => {
+      const hopProxyActive = await resolveHopProxy(href);
+      const usePinned = Boolean(params.pinResolvedIp && !hopProxyActive);
+      const target = await resolveSafePublicHttpTarget(
+        href,
+        params.lookupImpl,
+        hopProxyActive,
+        usePinned ? combinedSignal : undefined
+      );
+      return { target, hopProxyActive };
+    };
+    let { target, hopProxyActive } = await resolveHopTarget(params.url);
     let status = 0;
     let respHeaders: Headers | null = null;
     let body: Buffer = Buffer.alloc(0);
 
     for (let hop = 0; hop <= REMOTE_IMAGE_MAX_REDIRECTS; hop += 1) {
+      const usePinnedSocket = Boolean(params.pinResolvedIp && !hopProxyActive);
       if (usePinnedSocket && target.pinnedAddress) {
         const pinnedRes = await pinnedDirectBinaryGet(
           target.url,
-          target.pinnedAddress,
+          { pinnedAddress: target.pinnedAddress, localAddress: target.localAddress },
           reqHeaders,
           combinedSignal,
           maxBytes
@@ -204,11 +204,9 @@ export async function fetchPublicImageDataUrl(params: {
         if (status >= 300 && status < 400) {
           const location = respHeaders.get("location");
           if (!location || hop === REMOTE_IMAGE_MAX_REDIRECTS) return null;
-          target = await resolveSafePublicHttpTarget(
-            new URL(location, target.url).href,
-            params.lookupImpl,
-            Boolean(params.allowProxyDnsFallback)
-          );
+          const next = await resolveHopTarget(new URL(location, target.url).href);
+          target = next.target;
+          hopProxyActive = next.hopProxyActive;
           continue;
         }
         body = pinnedRes.body;
@@ -227,11 +225,9 @@ export async function fetchPublicImageDataUrl(params: {
         const location = res.headers.get("location");
         await res.body?.cancel?.().catch(() => {});
         if (!location || hop === REMOTE_IMAGE_MAX_REDIRECTS) return null;
-        target = await resolveSafePublicHttpTarget(
-          new URL(location, target.url).href,
-          params.lookupImpl,
-          Boolean(params.allowProxyDnsFallback)
-        );
+        const next = await resolveHopTarget(new URL(location, target.url).href);
+        target = next.target;
+        hopProxyActive = next.hopProxyActive;
         continue;
       }
       if (res.ok) {

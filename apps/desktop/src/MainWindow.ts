@@ -18,8 +18,10 @@ import {
 } from "./BrowserBridgePolicy.js";
 import { isBlockedBrowserSubresourceUrl } from "./BrowserDownloadGuard.js";
 import { attachWindowResilience } from "./CrashGuard.js";
+import { resolveTrustedDevUrl } from "./CrashGuardPolicy.js";
 import {
   buildLocalHtmlPreviewPartition,
+  extractActiveLocalHtmlPreviewToken,
   extractLocalHtmlPreviewToken,
   LOCAL_HTML_PREVIEW_PARTITION_PREFIX,
 } from "./LocalHtmlPreviewServer.js";
@@ -45,12 +47,13 @@ const GUEST_POPUP_GESTURE_INPUT_TYPES = new Set([
   "rawKeyDown",
 ]);
 const hardenedWebviewPartitions = new Set<string>();
+const localPreviewSessionPartitions = new WeakMap<Electron.Session, string>();
 let hostSessionCspInstalled = false;
 
 export function installHostSessionCsp(): void {
   if (hostSessionCspInstalled) return;
   hostSessionCspInstalled = true;
-  const devUrl = process.env.VELOOM_DEV_URL;
+  const devUrl = resolveTrustedDevUrl(app.isPackaged);
   const cspHeader = buildHostWindowCsp({ devUrl });
   let devOrigin: string | null = null;
   if (devUrl) {
@@ -95,6 +98,7 @@ function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): v
   });
   guestSession.setPermissionCheckHandler(() => false);
   if (isLocalPreviewPartition) {
+    localPreviewSessionPartitions.set(guestSession, partitionName);
     const allowedToken = partitionName.slice(LOCAL_HTML_PREVIEW_PARTITION_PREFIX.length);
     guestSession.on("will-download", (event) => {
       event.preventDefault();
@@ -105,7 +109,7 @@ function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): v
         reqUrl === "about:blank" ||
         reqUrl.startsWith("data:") ||
         reqUrl.startsWith("blob:") ||
-        extractLocalHtmlPreviewToken(reqUrl) === allowedToken
+        extractActiveLocalHtmlPreviewToken(reqUrl) === allowedToken
       ) {
         callback({ cancel: false });
         return;
@@ -550,7 +554,7 @@ export function createWindow(rt: MainRuntime): void {
       return;
     }
     const requestedPartition = typeof params.partition === "string" ? params.partition : "";
-    const previewToken = src ? extractLocalHtmlPreviewToken(src) : null;
+    const previewToken = src ? extractActiveLocalHtmlPreviewToken(src) : null;
     const resolvedPartition = previewToken
       ? buildLocalHtmlPreviewPartition(previewToken)
       : ALLOWED_WEBVIEW_PARTITIONS.has(requestedPartition)
@@ -597,9 +601,12 @@ export function createWindow(rt: MainRuntime): void {
         guestPopupGuard.clearGuest(guestId);
       });
     } else {
-      previewToken = extractLocalHtmlPreviewToken(guest.getURL());
+      const guestSession = guest.session;
+      const partitionName = localPreviewSessionPartitions.get(guestSession);
+      previewToken = extractActiveLocalHtmlPreviewToken(guest.getURL());
       guest.once("destroyed", () => {
-        void guest.session.clearStorageData().catch(() => {});
+        void guestSession.clearStorageData().catch(() => {});
+        if (partitionName) hardenedWebviewPartitions.delete(partitionName);
       });
     }
 
@@ -621,7 +628,7 @@ export function createWindow(rt: MainRuntime): void {
       }
       if (!isBrowserPartition) {
         if (url === "about:blank") return;
-        const nextToken = extractLocalHtmlPreviewToken(url);
+        const nextToken = extractActiveLocalHtmlPreviewToken(url);
         if (!previewToken && nextToken) {
           previewToken = nextToken;
           return;
@@ -629,6 +636,10 @@ export function createWindow(rt: MainRuntime): void {
         if (!nextToken || nextToken !== previewToken) {
           e.preventDefault();
         }
+        return;
+      }
+      if (extractLocalHtmlPreviewToken(url) !== null) {
+        e.preventDefault();
         return;
       }
       if (rt.browserBridge) {
@@ -709,7 +720,7 @@ export function createWindow(rt: MainRuntime): void {
     }
   });
 
-  const devUrl = process.env.VELOOM_DEV_URL;
+  const devUrl = resolveTrustedDevUrl(app.isPackaged);
   const loadMainUi = () => {
     if (!rt.mainWindow || rt.mainWindow.isDestroyed()) return;
     if (devUrl) {

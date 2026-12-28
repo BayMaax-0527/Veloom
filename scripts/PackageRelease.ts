@@ -20,20 +20,47 @@ import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import {
   adapterEntry,
   BINARY_ASSET_RE,
+  buildMacosHelperBundleId,
   checkContent,
   desktopAssets,
   iconFile,
+  MACOS_STRIPPED_STOCK_PLIST_KEYS,
   macosBundlePlistProps,
+  macosUrlTypesPlist,
   RUNTIME_VERIFICATION_MODULES,
   readValidatedElectronRuntimeVersion,
   requireFile,
   verifyRuntimeModuleResolution,
 } from "./PackageDesktopAssets.js";
 import {
+  buildWindowsSignArgs,
+  codesignMacTarget,
+  collectWindowsSignTargets,
+  DEFAULT_WINDOWS_TIMESTAMP_URL,
+  extractGpgSecretFingerprint,
+  locateWindowsSignTool,
+  materializeAppleApiKeyFile,
+  notarizeMacosBundle,
+  resolveWindowsTimestampUrl,
+  signLinuxChecksums,
+  signWindowsStage,
+  withTemporaryMacosKeychain,
+} from "./PackageSigningHelpers.js";
+import {
   detectDefaultReleaseTarget,
   type ReleaseTarget,
   verifyReleaseReadiness,
 } from "./VerifyReleaseEnv.js";
+
+export {
+  buildWindowsSignArgs,
+  collectWindowsSignTargets,
+  DEFAULT_WINDOWS_TIMESTAMP_URL,
+  extractGpgSecretFingerprint,
+  locateWindowsSignTool,
+  materializeAppleApiKeyFile,
+  resolveWindowsTimestampUrl,
+};
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = realpathSync(resolve(dirname(scriptPath), ".."));
@@ -302,7 +329,9 @@ export function readAsarHeaderAndIntegrity(asarPath: string): {
  * Generates minimal least-privilege macOS Hardened Runtime entitlements per Electron Helper app:
  * - Never grants TCC entitlements (`audio-input`, `calendars`) to helper processes.
  * - Never grants `allow-unsigned-executable-memory`.
- * - Isolates `disable-library-validation` strictly to `Helper (Plugin).app`.
+ * - Isolates `disable-library-validation` and `allow-dyld-environment-variables` strictly to
+ *   `Helper (Plugin).app` so third-party native addons (e.g. `sherpa-onnx.node` -> `libonnxruntime.dylib`)
+ *   load cleanly under hardened runtime without relaxing main/renderer helper security.
  */
 export function buildMacosHelperEntitlementsPlist(helperBundleName: string): string {
   const isPluginHelper = /\(Plugin\)\.app$/i.test(helperBundleName);
@@ -317,6 +346,9 @@ export function buildMacosHelperEntitlementsPlist(helperBundleName: string): str
     "  <false/>",
     "  <key>com.apple.security.cs.disable-library-validation</key>",
     isPluginHelper ? "  <true/>" : "  <false/>",
+    ...(isPluginHelper
+      ? ["  <key>com.apple.security.cs.allow-dyld-environment-variables</key>", "  <true/>"]
+      : []),
     "</dict>",
     "</plist>",
     "",
@@ -333,12 +365,16 @@ function customizeMacosBundleMetadata(appBundle: string, version: string, asarIn
   const original = JSON.parse(
     execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", plistPath], { encoding: "utf8" })
   ) as Record<string, unknown>;
+  for (const strippedKey of MACOS_STRIPPED_STOCK_PLIST_KEYS) {
+    delete original[strippedKey];
+  }
   original.ElectronAsarIntegrity = {
     "Resources/app.asar": {
       algorithm: "SHA256",
       hash: asarIntegrityHash,
     },
   };
+  original.CFBundleURLTypes = macosUrlTypesPlist(RELEASE_BUNDLE_ID);
   const props = macosBundlePlistProps({
     bundleName: "Veloom",
     displayName: "Veloom",
@@ -350,6 +386,29 @@ function customizeMacosBundleMetadata(appBundle: string, version: string, asarIn
     input: JSON.stringify({ ...original, ...props }),
   });
   writeFileSync(plistPath, xml);
+
+  const frameworksDir = join(contentsDir, "Frameworks");
+  if (existsSync(frameworksDir)) {
+    for (const entry of readdirSync(frameworksDir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    )) {
+      if (!entry.isDirectory() || !entry.name.endsWith(".app") || !/Helper/i.test(entry.name)) continue;
+      const helperPlistPath = join(frameworksDir, entry.name, "Contents", "Info.plist");
+      if (!existsSync(helperPlistPath)) continue;
+      const helperPlist = JSON.parse(
+        execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", helperPlistPath], {
+          encoding: "utf8",
+        })
+      ) as Record<string, unknown>;
+      helperPlist.CFBundleIdentifier = buildMacosHelperBundleId(RELEASE_BUNDLE_ID, entry.name);
+      helperPlist.CFBundleShortVersionString = props.CFBundleShortVersionString;
+      helperPlist.CFBundleVersion = props.CFBundleVersion;
+      const helperXml = execFileSync("/usr/bin/plutil", ["-convert", "xml1", "-o", "-", "-"], {
+        input: JSON.stringify(helperPlist),
+      });
+      writeFileSync(helperPlistPath, helperXml);
+    }
+  }
 }
 
 function writeAppPayload(appDir: string, version: string, files: string[], target: ReleaseTarget): void {
@@ -409,25 +468,6 @@ function writeAppPayload(appDir: string, version: string, files: string[], targe
   }
 }
 
-function codesignMacTarget(
-  targetPath: string,
-  identity: string,
-  entitlementsPath?: string,
-  hardenedRuntime = false
-): void {
-  const args = ["--force"];
-  if (hardenedRuntime) {
-    args.push("--options", "runtime", "--timestamp");
-  } else {
-    args.push("--timestamp=none");
-  }
-  if (entitlementsPath) {
-    args.push("--entitlements", entitlementsPath);
-  }
-  args.push("--sign", identity, targetPath);
-  execFileSync("/usr/bin/codesign", args, { stdio: "pipe" });
-}
-
 async function signMacosBundleInnerToOuter(
   appBundle: string,
   unpackedDir: string,
@@ -436,219 +476,61 @@ async function signMacosBundleInnerToOuter(
   scratchDir: string
 ): Promise<void> {
   const hardened = identity !== "-";
-  // 1. Sign all native .node / .dylib binaries inside app.asar.unpacked first
-  if (existsSync(unpackedDir)) {
-    for (const file of walkFiles(unpackedDir)) {
-      if (/\.(?:node|dylib)$/i.test(file)) {
-        codesignMacTarget(file, identity, undefined, hardened);
-      }
-    }
-  }
-  // 2. Sign frameworks and helper apps inside Contents/Frameworks from innermost binaries outward
-  const helperPlistDir = join(scratchDir, ".veloom-helper-entitlements");
-  try {
-    const frameworksDir = join(appBundle, "Contents", "Frameworks");
-    if (existsSync(frameworksDir)) {
-      const entries = readdirSync(frameworksDir, { withFileTypes: true }).sort((a, b) =>
-        a.name.localeCompare(b.name)
-      );
-      for (const entry of entries) {
-        const full = join(frameworksDir, entry.name);
-        if (entry.name.endsWith(".framework")) {
-          for (const inner of walkFiles(full)) {
-            if (
-              /\.(?:dylib|so)$/i.test(inner) ||
-              /\/(?:ShipIt|chrome_crashpad_handler|app_shim_loader)$/.test(inner)
-            ) {
-              codesignMacTarget(inner, identity, undefined, hardened);
-            }
-          }
-          codesignMacTarget(full, identity, undefined, hardened);
-        } else if (entry.name.endsWith(".app")) {
-          let helperEntitlementsPath: string | undefined;
-          if (hardened) {
-            mkdirSync(helperPlistDir, { recursive: true });
-            const safeSlug = entry.name.replace(/[^A-Za-z0-9._-]+/g, "_");
-            helperEntitlementsPath = join(helperPlistDir, `${safeSlug}.entitlements.plist`);
-            writeFileSync(helperEntitlementsPath, buildMacosHelperEntitlementsPlist(entry.name), "utf8");
-          }
-          codesignMacTarget(full, identity, helperEntitlementsPath, hardened);
+  const runSigning = async (keychainPath?: string) => {
+    // 1. Sign all native .node / .dylib binaries inside app.asar.unpacked first
+    if (existsSync(unpackedDir)) {
+      for (const file of walkFiles(unpackedDir)) {
+        if (/\.(?:node|dylib)$/i.test(file)) {
+          codesignMacTarget(file, identity, undefined, hardened, keychainPath);
         }
       }
     }
-    // 3. Sign outer app bundle with main Hardened Runtime entitlements and verify
-    codesignMacTarget(appBundle, identity, hardened ? entitlementsPath : undefined, hardened);
-    execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", appBundle], { stdio: "pipe" });
-  } finally {
-    if (existsSync(helperPlistDir)) {
-      await moveToSystemTrash(helperPlistDir).catch(() => {});
+    // 2. Sign frameworks and helper apps inside Contents/Frameworks from innermost binaries outward
+    const helperPlistDir = join(scratchDir, ".veloom-helper-entitlements");
+    try {
+      const frameworksDir = join(appBundle, "Contents", "Frameworks");
+      if (existsSync(frameworksDir)) {
+        const entries = readdirSync(frameworksDir, { withFileTypes: true }).sort((a, b) =>
+          a.name.localeCompare(b.name)
+        );
+        for (const entry of entries) {
+          const full = join(frameworksDir, entry.name);
+          if (entry.name.endsWith(".framework")) {
+            for (const inner of walkFiles(full)) {
+              if (
+                /\.(?:dylib|so)$/i.test(inner) ||
+                /\/(?:ShipIt|chrome_crashpad_handler|app_shim_loader)$/.test(inner)
+              ) {
+                codesignMacTarget(inner, identity, undefined, hardened, keychainPath);
+              }
+            }
+            codesignMacTarget(full, identity, undefined, hardened, keychainPath);
+          } else if (entry.name.endsWith(".app")) {
+            let helperEntitlementsPath: string | undefined;
+            if (hardened) {
+              mkdirSync(helperPlistDir, { recursive: true });
+              const safeSlug = entry.name.replace(/[^A-Za-z0-9._-]+/g, "_");
+              helperEntitlementsPath = join(helperPlistDir, `${safeSlug}.entitlements.plist`);
+              writeFileSync(helperEntitlementsPath, buildMacosHelperEntitlementsPlist(entry.name), "utf8");
+            }
+            codesignMacTarget(full, identity, helperEntitlementsPath, hardened, keychainPath);
+          }
+        }
+      }
+      // 3. Sign outer app bundle with main Hardened Runtime entitlements and verify
+      codesignMacTarget(appBundle, identity, hardened ? entitlementsPath : undefined, hardened, keychainPath);
+      execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", appBundle], { stdio: "pipe" });
+    } finally {
+      if (existsSync(helperPlistDir)) {
+        await moveToSystemTrash(helperPlistDir).catch(() => {});
+      }
     }
+  };
+  if (hardened && process.env.CSC_LINK?.trim()) {
+    await withTemporaryMacosKeychain(scratchDir, runSigning);
+  } else {
+    await runSigning();
   }
-}
-
-async function notarizeMacosBundle(appBundle: string, outDir: string): Promise<boolean> {
-  const hasApiKey = Boolean(
-    process.env.APPLE_API_KEY?.trim() &&
-      process.env.APPLE_API_KEY_ID?.trim() &&
-      process.env.APPLE_API_ISSUER?.trim()
-  );
-  const hasAppleId = Boolean(
-    process.env.APPLE_ID?.trim() &&
-      process.env.APPLE_APP_SPECIFIC_PASSWORD?.trim() &&
-      process.env.APPLE_TEAM_ID?.trim()
-  );
-  if (!hasApiKey && !hasAppleId) return false;
-
-  const zipPath = join(outDir, "Veloom-notarize-upload.zip");
-  if (existsSync(zipPath)) await moveToSystemTrash(zipPath);
-  try {
-    execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", appBundle, zipPath], { stdio: "pipe" });
-    const submitArgs = ["notarytool", "submit", zipPath, "--wait"];
-    if (hasApiKey) {
-      submitArgs.push(
-        "--key",
-        process.env.APPLE_API_KEY!.trim(),
-        "--key-id",
-        process.env.APPLE_API_KEY_ID!.trim(),
-        "--issuer",
-        process.env.APPLE_API_ISSUER!.trim()
-      );
-    } else {
-      submitArgs.push(
-        "--apple-id",
-        process.env.APPLE_ID!.trim(),
-        "--password",
-        process.env.APPLE_APP_SPECIFIC_PASSWORD!.trim(),
-        "--team-id",
-        process.env.APPLE_TEAM_ID!.trim()
-      );
-    }
-    execFileSync("/usr/bin/xcrun", submitArgs, { stdio: "pipe", timeout: 1_200_000 });
-    execFileSync("/usr/bin/xcrun", ["stapler", "staple", appBundle], { stdio: "pipe" });
-    return true;
-  } finally {
-    if (existsSync(zipPath)) await moveToSystemTrash(zipPath).catch(() => {});
-  }
-}
-
-export const DEFAULT_WINDOWS_TIMESTAMP_URL = "https://timestamp.digicert.com";
-
-export function resolveWindowsTimestampUrl(env: NodeJS.ProcessEnv = process.env): string {
-  const raw = env.WIN_TIMESTAMP_URL?.trim() || DEFAULT_WINDOWS_TIMESTAMP_URL;
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error(`Invalid WIN_TIMESTAMP_URL: ${raw}`);
-  }
-  if (parsed.protocol !== "https:") {
-    throw new Error(`Windows timestamp server must use https:// (got ${parsed.protocol})`);
-  }
-  return parsed.href;
-}
-
-export function collectWindowsSignTargets(stageDir: string): string[] {
-  return walkFiles(stageDir).filter((file) => /\.(?:exe|dll|node)$/i.test(file));
-}
-
-export function buildWindowsSignArgs(
-  thumbprint: string,
-  timestampUrl: string,
-  targetFiles: readonly string[]
-): string[] {
-  if (!/^[0-9a-f]{40}$/i.test(thumbprint)) {
-    throw new Error("Invalid Windows certificate SHA-1 thumbprint");
-  }
-  return ["sign", "/fd", "SHA256", "/tr", timestampUrl, "/td", "SHA256", "/sha1", thumbprint, ...targetFiles];
-}
-
-function importTemporaryWindowsCert(pfxPath: string, password: string): string {
-  // Pass PFX path and password strictly via child env vars (never argv) to avoid process-list leakage.
-  const psScript = [
-    "$ErrorActionPreference = 'Stop'",
-    "$sec = ConvertTo-SecureString -String $env:VELOOM_SIGN_PW -AsPlainText -Force",
-    "$cert = Import-PfxCertificate -FilePath $env:VELOOM_SIGN_PFX -CertStoreLocation 'Cert:\\CurrentUser\\My' -Password $sec",
-    "Write-Output $cert.Thumbprint",
-  ].join("; ");
-  const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "-"], {
-    input: `${psScript}\n`,
-    encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, VELOOM_SIGN_PFX: pfxPath, VELOOM_SIGN_PW: password },
-  });
-  const thumbprint = out.trim().split(/\r?\n/).pop()?.trim() ?? "";
-  if (!/^[0-9a-f]{40}$/i.test(thumbprint)) {
-    throw new Error("Failed to import Windows signing certificate into ephemeral user store");
-  }
-  return thumbprint;
-}
-
-function removeTemporaryWindowsCert(thumbprint: string): void {
-  if (!/^[0-9a-f]{40}$/i.test(thumbprint)) return;
-  try {
-    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "-"], {
-      input:
-        "$ErrorActionPreference = 'SilentlyContinue'; Remove-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $env:VELOOM_SIGN_THUMB) -Force\n",
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, VELOOM_SIGN_THUMB: thumbprint },
-    });
-  } catch {
-    // best-effort cleanup of ephemeral cert store entry
-  }
-}
-
-async function signWindowsStage(stageDir: string, strict: boolean): Promise<string> {
-  const exePath = join(stageDir, "electron.exe");
-  const pfxRaw = process.env.WIN_CSC_LINK?.trim() || process.env.CSC_LINK?.trim();
-  const pw = process.env.WIN_CSC_KEY_PASSWORD?.trim() || process.env.CSC_KEY_PASSWORD?.trim();
-  if (!pfxRaw || !pw) {
-    if (strict) {
-      throw new Error("Strict Windows signing requires WIN_CSC_LINK/CSC_LINK and password");
-    }
-    return "unsigned";
-  }
-  if (process.platform !== "win32" || !existsSync(exePath)) {
-    if (strict) throw new Error("Windows Authenticode signing requires running on win32 with electron.exe");
-    return "unsigned";
-  }
-  const timestampUrl = resolveWindowsTimestampUrl(process.env);
-  const signTargets = collectWindowsSignTargets(stageDir);
-  if (signTargets.length === 0) {
-    throw new Error("No Windows binaries (.exe/.dll/.node) found to sign");
-  }
-  let pfxPath = pfxRaw;
-  let tempPfxPath: string | null = null;
-  if (!existsSync(pfxPath)) {
-    tempPfxPath = join(dirname(stageDir), `.veloom-win-sign-${process.pid}.pfx`);
-    writeFileSync(tempPfxPath, Buffer.from(pfxRaw, "base64"), { mode: 0o600 });
-    pfxPath = tempPfxPath;
-  }
-  let thumbprint = "";
-  try {
-    thumbprint = importTemporaryWindowsCert(pfxPath, pw);
-    const batchSize = 32;
-    for (let i = 0; i < signTargets.length; i += batchSize) {
-      const batch = signTargets.slice(i, i + batchSize);
-      execFileSync("signtool.exe", buildWindowsSignArgs(thumbprint, timestampUrl, batch), { stdio: "pipe" });
-    }
-    return "authenticode";
-  } finally {
-    if (thumbprint) removeTemporaryWindowsCert(thumbprint);
-    if (tempPfxPath && existsSync(tempPfxPath)) {
-      await moveToSystemTrash(tempPfxPath).catch(() => {});
-    }
-  }
-}
-
-function signLinuxChecksums(checksumFile: string): string {
-  const gpgKey = process.env.GPG_SIGNING_KEY?.trim();
-  if (!gpgKey) return "unsigned";
-  execFileSync(
-    "gpg",
-    ["--batch", "--yes", "--armor", "--local-user", gpgKey, "--detach-sign", checksumFile],
-    { stdio: "pipe" }
-  );
-  return "gpg-detached";
 }
 
 export async function packageRelease(opts: PackageReleaseOptions) {
@@ -828,7 +710,7 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   const checksumFile = join(checksumDir, `sha256-${opts.target}-${opts.arch}.txt`);
   writeFileSync(checksumFile, `${checksumLines.join("\n")}\n`, "utf8");
   if (opts.target === "linux") {
-    signedMode = signLinuxChecksums(checksumFile);
+    signedMode = await signLinuxChecksums(checksumFile, opts.outDir);
   }
 
   const manifestFile = join(opts.outDir, `manifest-${opts.target}-${opts.arch}.json`);

@@ -19,7 +19,8 @@ import type {
   SearchLocation,
 } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
-import { flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
+import { type AutoSaveScope, flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import {
   CodeFileEditor,
   MarkdownEditor,
@@ -34,7 +35,7 @@ import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import {
   DocumentPreviewFileActions,
   DocumentPreviewHeader,
-  formatPreviewFileSize,
+  formatPreviewMediaMeta,
 } from "./DocumentPreviewHeader.js";
 import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
@@ -147,11 +148,15 @@ function DocumentPreviewFile({
     dirtyChangeRef.current?.(nextDirty);
   }, []);
 
+  const tabAutoSaveScope: AutoSaveScope = `workbench:${entry.path}`;
   const isManualDirtyEditor = isOffice || (isSheet && !csvSourceMode);
   useEffect(() => {
     if (!isManualDirtyEditor) return;
-    return registerAutoSaveFlush(() => Promise.resolve(deletedRef.current || !dirtyRef.current), "workbench");
-  }, [isManualDirtyEditor]);
+    return registerAutoSaveFlush(
+      () => Promise.resolve(deletedRef.current || !dirtyRef.current),
+      tabAutoSaveScope
+    );
+  }, [isManualDirtyEditor, tabAutoSaveScope]);
 
   useEffect(() => {
     return subscribeProjectFileDeleted((detail) => {
@@ -361,7 +366,7 @@ function DocumentPreviewFile({
       setExternalConflict(true);
       return;
     }
-    void loadContent(false, isOffice || (isSheet && csvSourceModeRef.current)).then((ok) => {
+    void loadContent(false, isOffice || isSheet).then((ok) => {
       if (ok) toast.info(t("cm.doc.syncedExternalUpdate"));
     });
   }, [fileChangedSignal, entry.path, isOffice, isSheet, loadContent, toast, t]);
@@ -453,14 +458,15 @@ function DocumentPreviewFile({
       }}
     />
   );
-  const mediaMeta =
-    isImage && imageData
-      ? `${imageData.mimeType.replace(/^image\//, "").toUpperCase()} · ${formatPreviewFileSize(imageData.size)}`
-      : isVideo
-        ? `${entry.ext.replace(/^\./, "").toUpperCase() || "VIDEO"}${entry.size > 0 ? ` · ${formatPreviewFileSize(entry.size)}` : ""}`
-        : isSheet && spreadsheetData?.sheets[0]
-          ? `${spreadsheetData.sheets[0].totalRows} × ${spreadsheetData.sheets[0].totalCols}`
-          : null;
+  const mediaMeta = formatPreviewMediaMeta({
+    entry,
+    isImage,
+    isVideo,
+    isAudio,
+    isSheet,
+    imageData,
+    spreadsheetData,
+  });
 
   const handleSaveText = async (nextContent: string) => {
     if (deletedRef.current) return;
@@ -583,6 +589,7 @@ function DocumentPreviewFile({
           entry={entry}
           isSheet={isSheet}
           isVideo={isVideo}
+          isAudio={isAudio}
           isImage={isImage}
           mediaMeta={mediaMeta}
           fileActions={fileActions}
@@ -633,7 +640,7 @@ function DocumentPreviewFile({
             rawContent={content}
             fileActions={fileActions}
             initialMode={initialMode === "preview" ? "read" : "edit"}
-            autoSaveScope="workbench"
+            autoSaveScope={tabAutoSaveScope}
             compact
             aiDrafts={fileDrafts}
             inlineAiStatus={inlineAiStatus}
@@ -733,12 +740,12 @@ function DocumentPreviewFile({
             ext={entry.ext}
             compact
             initialMode="edit"
-            autoSaveScope="workbench"
+            autoSaveScope={tabAutoSaveScope}
             fileActions={fileActions}
             backLabel={t("cm.doc.backToTable")}
             onBack={() => {
               void (async () => {
-                if (!(await flushAllAutoSaves("workbench"))) return;
+                if (!(await flushAllAutoSaves(tabAutoSaveScope))) return;
                 const ok = await loadContent(false, true);
                 if (ok) setCsvSourceMode(false);
               })();
@@ -779,20 +786,31 @@ function DocumentPreviewFile({
                       display: "pill",
                       priority: 8,
                       onSelect: () => {
-                        const seq = ++loadSequence.current;
-                        void window.veloom.files
-                          .readText(entry.path, projectRoot)
-                          .then((snap) => {
+                        void (async () => {
+                          if (dirtyRef.current) {
+                            const ok = await confirmAction({
+                              title: t("sf.officeEdit.discardConfirmTitle"),
+                              description: t("sf.officeEdit.discardConfirm"),
+                              confirmLabel: t("sf.officeEdit.cancelDiscard"),
+                              cancelLabel: t("sf.officeEdit.keepEditing"),
+                              tone: "danger",
+                            });
+                            if (!ok) return;
+                          }
+                          const seq = ++loadSequence.current;
+                          try {
+                            const snap = await window.veloom.files.readText(entry.path, projectRoot);
                             if (seq !== loadSequence.current) return;
+                            handleDirtyChange(false);
                             setContent(snap.content);
                             revisionRef.current = snap.revision;
                             setRevision(snap.revision);
                             setCsvSourceMode(true);
-                          })
-                          .catch((err) => {
+                          } catch (err) {
                             if (seq !== loadSequence.current) return;
                             toast.error(err instanceof Error ? err.message : String(err));
-                          });
+                          }
+                        })();
                       },
                     },
                   ]
@@ -859,7 +877,7 @@ function DocumentPreviewFile({
             isMarkdown
             compact
             initialMode={initialMode}
-            autoSaveScope="workbench"
+            autoSaveScope={tabAutoSaveScope}
             fileActions={fileActions}
             aiDrafts={fileDrafts}
             inlineAiStatus={inlineAiStatus}
@@ -895,7 +913,7 @@ function DocumentPreviewFile({
             ext={entry.ext}
             compact
             initialMode={initialMode === "edit" || initialMode === "split" ? "edit" : "preview"}
-            autoSaveScope="workbench"
+            autoSaveScope={tabAutoSaveScope}
             initialLine={location?.kind === "line" ? location.line : initialLine}
             lineSeq={lineSeq}
             lineLocation={location?.kind === "line" ? location : undefined}

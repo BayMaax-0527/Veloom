@@ -35,6 +35,7 @@ import type {
   SearchLocation,
 } from "../../../shared/src/Types.js";
 import { flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
@@ -697,16 +698,30 @@ export function SpaceViewEditorStage({
                       display: "pill",
                       priority: 8,
                       onSelect: () => {
-                        void window.veloom.files
-                          .readText(openFile.path, project.path)
-                          .then((snap) => {
+                        void (async () => {
+                          if (editorDirtyRef.current || manualDirtyRef.current) {
+                            const ok = await confirmAction({
+                              title: t("sf.officeEdit.discardConfirmTitle"),
+                              description: t("sf.officeEdit.discardConfirm"),
+                              confirmLabel: t("sf.officeEdit.cancelDiscard"),
+                              cancelLabel: t("sf.officeEdit.keepEditing"),
+                              tone: "danger",
+                            });
+                            if (!ok) return;
+                          }
+                          try {
+                            const snap = await window.veloom.files.readText(openFile.path, project.path);
+                            if (!mountedRef.current) return;
+                            manualDirtyRef.current = false;
+                            reportDirty(false);
                             revisionRef.current = snap.revision;
                             onUpdateSavedContent(snap.content, snap.revision);
                             setCsvSourceMode(true);
-                          })
-                          .catch((err) => {
+                          } catch (err) {
+                            if (!mountedRef.current) return;
                             onStatusMessage(err instanceof Error ? err.message : String(err));
-                          });
+                          }
+                        })();
                       },
                     },
                   ]

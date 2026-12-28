@@ -120,14 +120,14 @@ export async function restoreBackupBufferWithQuiesce(
               }
               await abortAndDrainCompactions(rt, 3000);
             },
-            async () => {
+            async (skipCore) => {
               // Cooperative restore yields between SQLite batches while holding BEGIN IMMEDIATE on
               // a second connection. Disable busy_timeout on rt.db during apply so any concurrent
               // main-thread write fails fast instead of deadlocking the event loop for 5 seconds.
               const rawDb = rt.db.getRawDatabase();
               rawDb.exec("PRAGMA busy_timeout = 0;");
               try {
-                return await apply();
+                return await apply(skipCore);
               } finally {
                 try {
                   rawDb.exec("PRAGMA busy_timeout = 5000;");

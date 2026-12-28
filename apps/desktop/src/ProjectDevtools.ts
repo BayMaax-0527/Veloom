@@ -15,8 +15,10 @@ import type {
 } from "@veloom/shared/Types.js";
 import {
   isContainedPathForPlatform,
+  mergeProcessEnv,
   pathsEqual,
   safeRelativeInsideRoot,
+  setSingleEnvPath,
 } from "@veloom/shared/WinFsHelpers.js";
 import {
   type SearchFile,
@@ -490,23 +492,28 @@ async function searchWithNodeFallback(
 // 2. Git Workspace Status, Diff & File Actions
 // ---------------------------------------------------------------------------
 
-async function runGit(cwd: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
+function buildGitEnv(): NodeJS.ProcessEnv {
   const pathSep = process.platform === "win32" ? ";" : ":";
   const pathDirs = [
     ...(process.env.PATH ?? process.env.Path ?? "").split(pathSep).filter(Boolean),
     ...getLoginShellPathDirs(),
   ];
-  const mergedPath = Array.from(new Set(pathDirs)).join(pathSep);
+  const env = mergeProcessEnv(process.env, {
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_LITERAL_PATHSPECS: "1",
+    LC_ALL: "C",
+  });
+  setSingleEnvPath(env, Array.from(new Set(pathDirs)).join(pathSep));
+  return env;
+}
+
+async function runGit(cwd: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
   return execFileAsync("git", args, {
     cwd,
     maxBuffer: 10 * 1024 * 1024,
-    env: {
-      ...process.env,
-      PATH: mergedPath,
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_LITERAL_PATHSPECS: "1",
-      LC_ALL: "C",
-    },
+    timeout: 30_000,
+    windowsHide: true,
+    env: buildGitEnv(),
   });
 }
 
@@ -850,11 +857,26 @@ export async function applyGitHunk(
   const rawLines = hunkPatch.split("\n");
   const filteredLines: string[] = [];
   let sawTargetPath = false;
+  let sawDiffHeader = false;
   let inHeader = true;
   for (const line of rawLines) {
     const cleanLine = line.replace(/\r$/, "");
-    if (cleanLine.startsWith("@@ ")) inHeader = false;
+    if (cleanLine.startsWith("diff --git ")) {
+      if (sawDiffHeader || sawTargetPath) {
+        return { ok: false, error: "不支持在单个 Hunk 补丁中修改多个文件" };
+      }
+      sawDiffHeader = true;
+      inHeader = true;
+    } else if (cleanLine.startsWith("@@ ")) {
+      inHeader = false;
+    }
     if (inHeader) {
+      if (/^(?:(?:old|new|new file|deleted file)\s+mode)\s+120\d{3}\b/.test(cleanLine)) {
+        return { ok: false, error: "禁止通过补丁修改符号链接模式" };
+      }
+      if (/^(?:rename from|rename to|copy from|copy to)\s+/.test(cleanLine)) {
+        return { ok: false, error: "不支持在 Hunk 补丁中重命名或复制文件" };
+      }
       if (mode === "discard" && (/^old mode /.test(cleanLine) || /^new mode /.test(cleanLine))) {
         continue;
       }
@@ -888,12 +910,6 @@ export async function applyGitHunk(
       : mode === "unstage"
         ? ["apply", "--cached", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"]
         : ["apply", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"];
-  const pathSep = process.platform === "win32" ? ";" : ":";
-  const pathDirs = [
-    ...(process.env.PATH ?? process.env.Path ?? "").split(pathSep).filter(Boolean),
-    ...getLoginShellPathDirs(),
-  ];
-  const mergedPath = Array.from(new Set(pathDirs)).join(pathSep);
   const gitBin = findExecutable("git", [
     "/usr/bin/git",
     "/opt/homebrew/bin/git",
@@ -906,13 +922,7 @@ export async function applyGitHunk(
       cwd: safeRoot,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
-      env: {
-        ...process.env,
-        PATH: mergedPath,
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_LITERAL_PATHSPECS: "1",
-        LC_ALL: "C",
-      },
+      env: buildGitEnv(),
     });
     let stderr = "";
     const timer = setTimeout(() => {

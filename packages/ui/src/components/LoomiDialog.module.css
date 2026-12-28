@@ -1,5 +1,9 @@
 @layer tokens, base, vendor, components, themes, overrides;
 @layer components {
+  :global(html[data-loomi-popup]) {
+    --vl-sidebar-width: 0px;
+    --vl-right-width: 0px;
+  }
   :global(html[data-loomi-popup]),
   :global(html[data-loomi-popup] body),
   :global(html[data-loomi-popup] #root) {

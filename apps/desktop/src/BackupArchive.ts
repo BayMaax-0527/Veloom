@@ -401,6 +401,30 @@ export async function restoreSanitizedBackupBuffer(
 
 export const restoreBackupBuffer = restoreSanitizedBackupBuffer;
 
+function toStringArgArray(raw: unknown): string[] | undefined {
+  return Array.isArray(raw) ? raw.map((v) => String(v ?? "")) : undefined;
+}
+
+function collectLocalPluginManifestIds(configRoot: string, relDir: string, out: Set<string>): void {
+  const dir = resolveUnder(configRoot, relDir, true);
+  for (const entry of readDirectory(dir)) {
+    if (!safeSegment(entry.name) || entry.isSymbolicLink()) continue;
+    const childRel = `${relDir}/${entry.name}`;
+    if (entry.isDirectory()) {
+      collectLocalPluginManifestIds(configRoot, childRel, out);
+    } else if (entry.isFile() && entry.name.toLowerCase() === "plugin.json") {
+      const buf = readOptional(resolveUnder(configRoot, childRel));
+      if (!buf) continue;
+      try {
+        const parsed = JSON.parse(buf.toString("utf8")) as { id?: unknown };
+        if (typeof parsed.id === "string" && parsed.id.trim()) out.add(parsed.id.trim());
+      } catch {
+        // ignore malformed local manifest
+      }
+    }
+  }
+}
+
 function sanitizeRestoredPluginManifest(
   rawData: Buffer,
   localData: Buffer | undefined,
@@ -415,11 +439,46 @@ function sanitizeRestoredPluginManifest(
     parsed.cli && typeof parsed.cli === "object" && !Array.isArray(parsed.cli)
       ? (parsed.cli as Record<string, unknown>)
       : undefined;
+  const cliCommand = typeof cli?.command === "string" ? cli.command : undefined;
+  const authProbe =
+    cli?.authProbe && typeof cli.authProbe === "object" && !Array.isArray(cli.authProbe)
+      ? (cli.authProbe as Record<string, unknown>)
+      : undefined;
+  const cliArgArrays: Array<string[] | undefined> = [
+    toStringArgArray(cli?.versionArgs),
+    toStringArgArray(cli?.loginArgs),
+    toStringArgArray(authProbe?.statusArgs),
+    toStringArgArray(authProbe?.profileListArgs),
+    toStringArgArray(cli?.identityArgs),
+  ];
+  if (Array.isArray(parsed.dispatchActions)) {
+    for (const action of parsed.dispatchActions) {
+      if (action && typeof action === "object" && !Array.isArray(action)) {
+        cliArgArrays.push(toStringArgArray((action as Record<string, unknown>).argsTemplate));
+      }
+    }
+  }
+  if (Array.isArray(parsed.senseSources)) {
+    for (const source of parsed.senseSources) {
+      if (source && typeof source === "object" && !Array.isArray(source)) {
+        const rec = source as Record<string, unknown>;
+        cliArgArrays.push(
+          toStringArgArray(rec.argsTemplate),
+          toStringArgArray(rec.detailArgsTemplate),
+          toStringArgArray(rec.metadataArgsTemplate)
+        );
+      }
+    }
+  }
   if (
     isBlockedCliProviderId(pluginId) ||
-    isBlockedCliCommand(
-      typeof cli?.command === "string" ? cli.command : undefined,
-      Array.isArray(cli?.versionArgs) ? cli.versionArgs.map((v) => String(v ?? "")) : undefined
+    isBlockedCliCommand(cliCommand) ||
+    (typeof cli?.loginCommand === "string" && isBlockedCliCommand(cli.loginCommand)) ||
+    cliArgArrays.some(
+      (args) =>
+        args &&
+        (isBlockedCliCommand(cliCommand, args) ||
+          (args.length > 0 && isBlockedCliCommand(args[0], args.slice(1))))
     )
   ) {
     throw new Error(getBlockedClaudePolicyReason());
@@ -494,7 +553,7 @@ async function restoreLockedBackup(
     : planInboxMerge(roots.data, archive, inbox);
   const forcedDisabledPluginIds = new Set<string>();
   const modifiedPluginDirs = new Set<string>();
-  const pluginDirToId = new Map<string, string>();
+  const pluginDirToIds = new Map<string, Set<string>>();
   const restoredSkillFiles = new Map<string, { contents: Buffer; localBuf?: Buffer }>();
   const localPersonalSkillsBuf = readOptional(resolveUnder(roots.config, PERSONAL_SKILLS_REGISTRY_FILE));
 
@@ -503,6 +562,7 @@ async function restoreLockedBackup(
     const config = name.startsWith("config/");
     const root = config ? roots.config : roots.data;
     const rel = config ? name.slice(7) : name;
+    let targetRel = rel;
     const dest = resolveUnder(root, rel);
     let restored = contents;
     if (config && trustedEncrypted && (backupConfigFiles.has(rel) || ENCRYPTED_EXTRA_CONFIG_FILES.has(rel))) {
@@ -523,19 +583,41 @@ async function restoreLockedBackup(
     } else if (config) {
       const local = readOptional(dest);
       restored = trustedEncrypted ? contents : sanitizeSkill(basename(dest), contents);
-      const skillMatch = /^skills\/([^/]+)\/SKILL\.md$/.exec(rel);
-      if (skillMatch?.[1] && !trustedEncrypted) {
-        restoredSkillFiles.set(skillMatch[1], { contents: restored, localBuf: local });
+      if (rel.startsWith("skills/") && basename(rel).toLowerCase() === "skill.md") {
+        const skillMatch = /^skills\/([^/]+)\/skill\.md$/i.exec(rel);
+        if (!skillMatch?.[1]) {
+          if (!trustedEncrypted) {
+            throw new Error(`备份包含不受支持的嵌套技能文件：${rel}`);
+          }
+        } else {
+          const slug = skillMatch[1];
+          const canonicalRel = `skills/${slug}/SKILL.md`;
+          if (!trustedEncrypted && rel !== canonicalRel) {
+            throw new Error(`备份包含非规范大小写技能文件：${rel}`);
+          }
+          targetRel = canonicalRel;
+          if (!trustedEncrypted) {
+            const canonicalLocal = readOptional(resolveUnder(root, canonicalRel));
+            restoredSkillFiles.set(slug, { contents: restored, localBuf: canonicalLocal });
+          }
+        }
       }
       if (rel.startsWith("plugins/")) {
         const pluginDir = rel.split("/")[1];
-        if (rel === `plugins/${pluginDir}/plugin.json`) {
+        if (basename(rel).toLowerCase() === "plugin.json") {
           const checked = sanitizeRestoredPluginManifest(restored, local, trustedEncrypted);
           restored = checked.contents;
           if (!trustedEncrypted) {
-            if (pluginDir && checked.pluginId) pluginDirToId.set(pluginDir, checked.pluginId);
-            if (checked.forceDisable && checked.pluginId) {
+            if (pluginDir && checked.pluginId) {
+              const ids = pluginDirToIds.get(pluginDir) ?? new Set<string>();
+              ids.add(checked.pluginId);
+              pluginDirToIds.set(pluginDir, ids);
+            }
+            if (checked.pluginId) {
               forcedDisabledPluginIds.add(checked.pluginId);
+            }
+            if (pluginDir && (!local || !sanitizeSkill(basename(dest), local).equals(restored))) {
+              modifiedPluginDirs.add(pluginDir);
             }
           }
         } else if (
@@ -549,7 +631,7 @@ async function restoreLockedBackup(
       if (!trustedEncrypted && local && sanitizeSkill(basename(dest), local).equals(restored))
         restored = local;
     }
-    changes.push({ root, rel, contents: restored, executable: executable.has(name) });
+    changes.push({ root, rel: targetRel, contents: restored, executable: executable.has(name) });
   }
 
   // Quarantine any restored config/skills/<slug>/SKILL.md unless identical bytes were already locally approved,
@@ -650,21 +732,13 @@ async function restoreLockedBackup(
     }
   }
 
-  // If any file inside a plugin directory was added/modified, force-disable that plugin in plugins.state.json
+  // If any file inside a plugin directory was added/modified, force-disable all plugins in that subtree in plugins.state.json
   for (const pluginDir of modifiedPluginDirs) {
-    let pluginId = pluginDirToId.get(pluginDir);
-    if (!pluginId) {
-      const localManifest = readOptional(resolveUnder(roots.config, `plugins/${pluginDir}/plugin.json`));
-      if (localManifest) {
-        try {
-          const parsed = JSON.parse(localManifest.toString("utf8")) as { id?: unknown };
-          if (typeof parsed.id === "string" && parsed.id.trim()) pluginId = parsed.id.trim();
-        } catch {
-          // ignore malformed local manifest
-        }
-      }
+    const discoveredIds = new Set<string>(pluginDirToIds.get(pluginDir) ?? []);
+    collectLocalPluginManifestIds(roots.config, `plugins/${pluginDir}`, discoveredIds);
+    for (const pluginId of discoveredIds) {
+      forcedDisabledPluginIds.add(pluginId);
     }
-    if (pluginId) forcedDisabledPluginIds.add(pluginId);
   }
   if (forcedDisabledPluginIds.size > 0) {
     const existingChangeIdx = changes.findIndex(

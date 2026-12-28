@@ -10,6 +10,7 @@ import {
   type TurnInbox,
   expandSearchBinDirs,
 } from "@veloom/acp-gateway";
+import { toUnpackedAsarPath } from "@veloom/shared/AsarPath.js";
 import { BoundedLruMap, BoundedLruSet } from "@veloom/shared/LlmResilience.js";
 export { BoundedLruMap, BoundedLruSet };
 import { type ConfigStore, DEFAULT_APP_PREFERENCES } from "../../../packages/config-store/src/Store.js";
@@ -111,6 +112,7 @@ export interface LiveSessionEntry {
   configState: ProviderConfigState;
   steerStrategy?: AcpSteerStrategy;
   activeSteerHandler?: (item: TurnInboxItem) => Promise<"handled" | "fallback_interrupt">;
+  activeCheckpointRecorder?: { captureBeforeWrite: (filePath: string) => Promise<void> };
   inTurn: boolean;
   pendingCloseAfterTurn?: boolean;
   loomInjected: boolean;
@@ -253,7 +255,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     draftsDir: join(dataDir, "drafts"),
     legacyDraftsFile: join(dataDir, "pending-drafts.json"),
     workspaceMcpScript: join(appRoot, "dist", "workspace-mcp", "server.js"),
-    bundledPluginsDir: join(appRoot, "plugins"),
+    bundledPluginsDir: toUnpackedAsarPath(join(appRoot, "plugins")),
     selectedExternalPaths: new BoundedLruSet<string>(RUNTIME_LRU_LIMITS.selectedExternalPaths),
     authorizedChatLocalPaths: new BoundedLruSet<string>(RUNTIME_LRU_LIMITS.authorizedChatLocalPaths),
     knownDraftIds: new BoundedLruSet<string>(RUNTIME_LRU_LIMITS.knownDraftIds),

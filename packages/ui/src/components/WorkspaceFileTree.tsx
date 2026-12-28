@@ -8,10 +8,6 @@ import {
   relativeWorkspacePath,
   sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
-import { isImeComposing } from "../app/ImeGuard.js";
-import { movedEntry, useProjectPathChange } from "../app/ProjectPathChanges.js";
-import { useT } from "../app/UseLocale.js";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AtSign,
   ChevronDown,
@@ -35,25 +31,29 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
 import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
-import { confirmAction } from "./ConfirmDialog.js";
+import { isImeComposing } from "../app/ImeGuard.js";
+import { movedEntry, useProjectPathChange } from "../app/ProjectPathChanges.js";
+import { useT } from "../app/UseLocale.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
-import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
+import { confirmAction } from "./ConfirmDialog.js";
+import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { useFloatingToast } from "./FloatingToast.js";
-import {
-  FileTreeCreateBox,
-  FileTreeIcon,
-  FileTreeSearchResults,
-  sortEntries,
-  type FileTreeCreatingState,
-} from "./WorkspaceFileTreeParts.js";
 import {
   matchesDeletedPath,
   publishProjectFileDeleted,
   subscribeProjectFileDeleted,
 } from "./SpaceViewHelpers.js";
+import {
+  FileTreeCreateBox,
+  type FileTreeCreatingState,
+  FileTreeIcon,
+  FileTreeSearchResults,
+  sortEntries,
+} from "./WorkspaceFileTreeParts.js";
 
 interface WorkspaceFileTreeProps {
   projectRoot: string | null;
@@ -87,6 +87,7 @@ export function WorkspaceFileTree({
   const [childrenByDir, setChildrenByDir] = useState<Record<string, FileEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [loadingDirs, setLoadingDirs] = useState<Record<string, boolean>>({});
+  const [dirErrors, setDirErrors] = useState<Record<string, string>>({});
   const [showHidden, setShowHidden] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -125,20 +126,29 @@ export function WorkspaceFileTree({
       const seq = (loadSeqByDirRef.current.get(dirPath) ?? 0) + 1;
       loadSeqByDirRef.current.set(dirPath, seq);
       setLoadingDirs((prev) => ({ ...prev, [dirPath]: true }));
+      setDirErrors((prev) => {
+        if (!(dirPath in prev)) return prev;
+        const next = { ...prev };
+        delete next[dirPath];
+        return next;
+      });
       try {
         const list = await window.veloom.files.list(dirPath, targetRoot, hiddenFlag);
         if (projectRootRef.current !== targetRoot || loadSeqByDirRef.current.get(dirPath) !== seq) return;
         setChildrenByDir((prev) => ({ ...prev, [dirPath]: sortEntries(list) }));
-      } catch {
+      } catch (err) {
         if (projectRootRef.current !== targetRoot || loadSeqByDirRef.current.get(dirPath) !== seq) return;
-        setChildrenByDir((prev) => ({ ...prev, [dirPath]: [] }));
+        setDirErrors((prev) => ({
+          ...prev,
+          [dirPath]: err instanceof Error ? err.message : t("error.actionFailed"),
+        }));
       } finally {
         if (projectRootRef.current === targetRoot && loadSeqByDirRef.current.get(dirPath) === seq) {
           setLoadingDirs((prev) => ({ ...prev, [dirPath]: false }));
         }
       }
     },
-    [projectRoot]
+    [projectRoot, t]
   );
 
   // Reset tree when project switches
@@ -147,6 +157,10 @@ export function WorkspaceFileTree({
     searchListSeqRef.current += 1;
     setChildrenByDir({});
     setExpandedDirs({});
+    setLoadingDirs({});
+    setDirErrors({});
+    setAllFiles([]);
+    setLoadingSearch(false);
     setSearchQuery("");
     setCreatingState(null);
     setRenamingEntry(null);
@@ -379,42 +393,17 @@ export function WorkspaceFileTree({
       return;
     }
 
-    if (kind === "markdown") {
-      const fileName = safe.endsWith(".md") ? safe : `${safe}.md`;
-      const fullPath = joinWorkspacePath(parentDir, fileName);
-      const relPath = relativeWorkspacePath(fullPath, projectRoot) ?? fileName;
-      const title = fileName.replace(/\.md$/i, "");
-      const content = `# ${title}\n\n`;
-      await window.veloom.files.createText(fullPath, projectRoot, content);
-      setSearchRevision((value) => value + 1);
-      setCreatingState(null);
-      setNewItemName("");
-      if (!sameWorkspacePath(parentDir, projectRoot)) {
-        setExpandedDirs((prev) => ({ ...prev, [parentDir]: true }));
-      }
-      await loadDir(parentDir, showHidden);
-      onOpenFile(
-        {
-          name: fileName,
-          path: fullPath,
-          relativePath: relPath,
-          isDirectory: false,
-          size: content.length,
-          ext: ".md",
-        },
-        "edit"
-      );
-      return;
-    }
-
-    const fileName = safe.toLowerCase().endsWith(MINDMAP_DEFAULT_EXT)
+    const isMd = kind === "markdown";
+    const ext = isMd ? ".md" : MINDMAP_DEFAULT_EXT;
+    const fileName = (isMd ? safe.endsWith(".md") : safe.toLowerCase().endsWith(MINDMAP_DEFAULT_EXT))
       ? safe
-      : `${safe}${MINDMAP_DEFAULT_EXT}`;
+      : `${safe}${ext}`;
     const fullPath = joinWorkspacePath(parentDir, fileName);
     const relPath = relativeWorkspacePath(fullPath, projectRoot) ?? fileName;
-    const title = stripMindMapExt(fileName);
-    const rawJson = JSON.stringify(createDefaultMindMap(title), null, 2);
-    await window.veloom.files.createText(fullPath, projectRoot, rawJson);
+    const content = isMd
+      ? `# ${fileName.replace(/\.md$/i, "")}\n\n`
+      : JSON.stringify(createDefaultMindMap(stripMindMapExt(fileName)), null, 2);
+    await window.veloom.files.createText(fullPath, projectRoot, content);
     setSearchRevision((value) => value + 1);
     setCreatingState(null);
     setNewItemName("");
@@ -428,8 +417,8 @@ export function WorkspaceFileTree({
         path: fullPath,
         relativePath: relPath,
         isDirectory: false,
-        size: rawJson.length,
-        ext: MINDMAP_DEFAULT_EXT,
+        size: content.length,
+        ext,
       },
       "edit"
     );
@@ -477,6 +466,10 @@ export function WorkspaceFileTree({
           await loadDir(parentDir, showHidden);
         }
         showToast(t("sf.tree.renamedTo", { name: trimmed }));
+      } else {
+        const msg =
+          "error" in res && typeof res.error === "string" && res.error ? res.error : t("error.actionFailed");
+        showToast(t("sf.tree.renameFailed", { message: msg }));
       }
     } catch (err) {
       showToast(t("sf.tree.renameFailed", { message: err instanceof Error ? err.message : String(err) }));
@@ -507,6 +500,10 @@ export function WorkspaceFileTree({
         await loadDir(parent, showHidden);
         onFileDeleted?.(entry.path, entry.isDirectory);
         showToast(t("sf.tree.movedToTrash", { name: entry.name }));
+      } else {
+        const msg =
+          "error" in res && typeof res.error === "string" && res.error ? res.error : t("error.actionFailed");
+        showToast(t("sf.tree.deleteFailed", { message: msg }));
       }
     } catch (err) {
       showToast(t("sf.tree.deleteFailed", { message: err instanceof Error ? err.message : String(err) }));
@@ -681,6 +678,10 @@ export function WorkspaceFileTree({
             (isLoadingDir && children.length === 0 ? (
               <div className="rft-sub-note" style={{ paddingLeft: 32 + depth * 14 }}>
                 {t("sf.tree.loading")}
+              </div>
+            ) : dirErrors[entry.path] && children.length === 0 ? (
+              <div className="rft-sub-note" role="alert" style={{ paddingLeft: 32 + depth * 14 }}>
+                {dirErrors[entry.path]}
               </div>
             ) : children.length === 0 ? (
               <div className="rft-sub-note" style={{ paddingLeft: 32 + depth * 14 }}>
@@ -902,6 +903,10 @@ export function WorkspaceFileTree({
           />
         ) : loadingDirs[projectRoot] && rootEntries.length === 0 ? (
           <div className="rft-sub-note">{t("sf.tree.loadingDir")}</div>
+        ) : dirErrors[projectRoot] && rootEntries.length === 0 ? (
+          <div className="rft-sub-note" role="alert">
+            {dirErrors[projectRoot]}
+          </div>
         ) : rootEntries.length === 0 ? (
           <div className="rft-sub-note">{t("sf.tree.emptyDir")}</div>
         ) : (

@@ -63,7 +63,7 @@
 .mm-caption-input {
   position: absolute;
   transform: translate(-50%, -50%);
-  z-index: var(--vl-z-dropdown);
+  z-index: var(--vl-z-chrome);
   min-width: 100px;
   max-width: 190px;
   padding: 4px 8px;
@@ -80,7 +80,7 @@
 /* Floating Follow Toolbar for Selected Node(s) — aligned with EverCalc final FollowTools */
 .mm-follow-bar {
   position: absolute;
-  z-index: var(--vl-z-dropdown);
+  z-index: var(--vl-z-chrome);
   display: inline-flex;
   width: max-content;
   max-width: calc(100% - 16px);
@@ -161,7 +161,7 @@
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  z-index: var(--vl-z-popover);
+  z-index: var(--vl-z-dropdown);
 }
 
 .mm-follow-bar[data-menu-above] .mm-follow-pop {
@@ -185,7 +185,7 @@
 
 .mm-anchored-overlay {
   position: absolute;
-  z-index: var(--vl-z-dropdown);
+  z-index: var(--vl-z-chrome);
   pointer-events: auto;
 }
 

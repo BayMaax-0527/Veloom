@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type * as acp from "@agentclientprotocol/sdk";
 import { isBlockedCliProviderId } from "@veloom/shared/BlockedProviders.js";
 import type { ProviderInfo } from "@veloom/shared/Types.js";
+import { resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import {
   cleanSpawnEnv,
   mergeCodexConfigEnv,
@@ -248,11 +249,14 @@ async function listEnabledCodexPluginNames(
 ): Promise<Set<string> | null> {
   try {
     const cwd = (await isExistingDir(codexHome)) ? codexHome : homedir();
-    const { stdout } = await execFileAsync(codexCommand, ["plugin", "list", "--json"], {
+    const spawnEnv = cleanSpawnEnv(env, { CODEX_HOME: codexHome });
+    const launch = resolveSafeSpawnCommand(codexCommand, ["plugin", "list", "--json"], spawnEnv);
+    const { stdout } = await execFileAsync(launch.command, launch.args, {
       timeout: CLI_PLUGIN_LIST_TIMEOUT_MS,
       maxBuffer: 2 * 1024 * 1024,
       cwd,
-      env: cleanSpawnEnv(env, { CODEX_HOME: codexHome }),
+      env: spawnEnv,
+      windowsHide: true,
     });
     const parsed = parseEnabledCodexPluginNamesFromOutput(String(stdout ?? ""));
     if (parsed) return parsed;
@@ -371,10 +375,13 @@ async function listAgyPluginsViaCli(
   env: Record<string, string | undefined>
 ): Promise<RawAgyPluginListEntry[] | null> {
   try {
-    const { stdout } = await execFileAsync(agyCommand, ["plugin", "list", "--json"], {
+    const spawnEnv = cleanSpawnEnv(env);
+    const launch = resolveSafeSpawnCommand(agyCommand, ["plugin", "list", "--json"], spawnEnv);
+    const { stdout } = await execFileAsync(launch.command, launch.args, {
       timeout: CLI_PLUGIN_LIST_TIMEOUT_MS,
       maxBuffer: 2 * 1024 * 1024,
-      env: cleanSpawnEnv(env),
+      env: spawnEnv,
+      windowsHide: true,
     });
     return extractJsonArrayFromCliOutput<RawAgyPluginListEntry>(String(stdout ?? ""));
   } catch {

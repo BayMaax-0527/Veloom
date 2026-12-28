@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import {
+  type ApiChatTurnMessage,
+  type EndpointCircuitBreaker,
   extractApiProfileId,
   isApiProviderId,
   runApiTurn,
-  type ApiChatTurnMessage,
-  type EndpointCircuitBreaker,
 } from "@veloom/acp-gateway";
+import { assertAllowedApiProfile, assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
+import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import type {
   ApiProviderProfile,
   MessageRecord,
@@ -19,8 +20,7 @@ import type {
   UsageEventInput,
   UsageInfo,
 } from "@veloom/shared/Types.js";
-import { assertAllowedApiProfile, assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
-import { scopedHistory, type HistoryScope } from "./ConversationHistory.js";
+import { type HistoryScope, scopedHistory } from "./ConversationHistory.js";
 import { DirectUsageCounter } from "./DirectUsageCounter.js";
 import { verifyHistoryScopeForTarget } from "./HistoryScopeGuard.js";
 import {
@@ -46,6 +46,7 @@ interface InternalSidechatThread {
   parentSnapshot: ApiChatTurnMessage[];
   messages: SidechatMessage[];
   activeAbort: AbortController | null;
+  activeRunPromise?: Promise<void> | null;
 }
 
 export interface SidechatDirectRunnerParams {
@@ -249,10 +250,12 @@ export class SidechatService {
     const executionDone = new Promise<void>((resolve) => {
       releaseExecution = resolve;
     });
+    thread.activeRunPromise = executionDone;
     this.activeExecutions.add(executionDone);
 
     const releaseReservation = () => {
       if (thread.activeAbort === controller) thread.activeAbort = null;
+      if (thread.activeRunPromise === executionDone) thread.activeRunPromise = null;
       this.activeExecutions.delete(executionDone);
       releaseExecution();
     };
@@ -373,6 +376,7 @@ export class SidechatService {
           const totals = usageCounter.totals;
           if (
             this.opts.recordUsageEvent &&
+            this.opts.getSession(thread.parentSessionId) &&
             (totals.tokensReported ||
               totals.inputTokens > 0 ||
               totals.outputTokens > 0 ||
@@ -499,9 +503,27 @@ export class SidechatService {
     return { ok: true, closed: true };
   }
 
-  disposeSession(parentSessionId: string): void {
+  async disposeSession(parentSessionId: string, timeoutMs = 2000): Promise<void> {
+    const pendingRuns: Promise<void>[] = [];
     for (const thread of [...this.threads.values()]) {
-      if (thread.parentSessionId === parentSessionId) this.closeSidechat(thread.id);
+      if (thread.parentSessionId === parentSessionId) {
+        if (thread.activeRunPromise) pendingRuns.push(thread.activeRunPromise);
+        this.closeSidechat(thread.id);
+      }
+    }
+    if (pendingRuns.length > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(pendingRuns),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, Math.max(50, timeoutMs));
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     }
   }
 

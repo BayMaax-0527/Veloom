@@ -53,6 +53,7 @@ import { TaskScheduler } from "./Scheduler.js";
 import { flushCoalescedRendererEvents } from "./SecureIpcPush.js";
 import {
   abortAndDrainCompactions,
+  drainSettingsMaintenanceTick,
   registerSettingsSystemIpc,
   startSettingsMaintenanceLoop,
 } from "./SettingsSystemIpc.js";
@@ -83,7 +84,11 @@ let localCliServer: LocalCliSocketServer | null = null;
 function dispatchDeepLinkAction(action: VeloomDeepLinkAction) {
   if (rt.isQuitting) return;
   if (action.type === "loomi") {
-    sendAppNavigate(rt, { tab: "loom" });
+    if (action.popup && rt.toggleLoomiPopup) {
+      rt.toggleLoomiPopup();
+    } else {
+      sendAppNavigate(rt, { tab: "loom" });
+    }
     return;
   }
   if (action.type === "file") {
@@ -634,6 +639,7 @@ async function shutDown(): Promise<void> {
     const closeSessions = settle(closeAllLiveSessions(rt), "关闭活跃引擎会话");
     const drainTurns = settle(drainAllActiveTurns(rt, 4000), "等待进行中的对话轮次安全退栈", 4500);
     const drainCompactions = settle(abortAndDrainCompactions(rt, 3000), "等待上下文压缩安全停止", 3500);
+    const drainMaintenance = settle(drainSettingsMaintenanceTick(rt, 2500), "等待后台维护任务安全结束", 3000);
     const disposePools = settle(
       Promise.all([
         import("./SessionMcpPool.js").then((m) => m.disposeAllSessionMcpPools()),
@@ -667,6 +673,7 @@ async function shutDown(): Promise<void> {
       closeSessions,
       drainTurns,
       drainCompactions,
+      drainMaintenance,
       disposeJobs,
       disposeSidechats,
       disposeSubagents,

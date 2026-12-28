@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
@@ -8,10 +8,12 @@ import {
   collectPptFindMatches,
   type EditablePptSlide,
   type PptEditHistory,
+  type PptEditSnapshot,
   replaceCaseInsensitiveFirst,
 } from "./PptEditHelpers.js";
 
 export interface UsePptFindReplaceOptions {
+  currentSnapshot: PptEditSnapshot;
   currentSlides: EditablePptSlide[];
   slideIdx: number;
   setActiveIndex: (idx: number) => void;
@@ -21,6 +23,7 @@ export interface UsePptFindReplaceOptions {
 }
 
 export function usePptFindReplace({
+  currentSnapshot,
   currentSlides,
   slideIdx,
   setActiveIndex,
@@ -46,14 +49,17 @@ export function usePptFindReplace({
     setActiveMatchIdx(0);
   }, [findQuery, includeNotesSearch]);
 
+  const slideIdxRef = useRef(slideIdx);
+  slideIdxRef.current = slideIdx;
+
   useEffect(() => {
     if (!findOpen) return;
     const clamped = findMatches.length > 0 ? Math.min(activeMatchIdx, findMatches.length - 1) : 0;
     const hit = findMatches[clamped];
     if (!hit) return;
-    if (hit.slideIdx !== slideIdx) setActiveIndex(hit.slideIdx);
+    if (hit.slideIdx !== slideIdxRef.current) setActiveIndex(hit.slideIdx);
     if (hit.target === "notes") setNotesOpen(true);
-  }, [activeMatchIdx, findMatches, findOpen, setActiveIndex, setNotesOpen, slideIdx]);
+  }, [activeMatchIdx, findMatches, findOpen, setActiveIndex, setNotesOpen]);
 
   const handleReplaceCurrent = useCallback(() => {
     if (!findQuery || findMatches.length === 0) return;
@@ -99,23 +105,17 @@ export function usePptFindReplace({
 
   const handleReplaceAll = useCallback(() => {
     if (!findQuery) return;
-    let replaced = 0;
-    setHistory((prev) => {
-      const res = applyPptReplaceAll(prev.current, findQuery, replaceValue, includeNotesSearch);
-      replaced = res.count;
-      if (replaced === 0) return prev;
-      return {
-        current: res.next,
-        undoStack: [...prev.undoStack.slice(-49), clonePptSnapshot(prev.current)],
-        redoStack: [],
-        lastCoalesceKey: null,
-      };
-    });
-    if (replaced > 0) {
-      toast.success(t("sf.officeEdit.find.replacedCount", { count: replaced }));
-      onClearError();
-    }
-  }, [findQuery, includeNotesSearch, onClearError, replaceValue, setHistory, t, toast]);
+    const res = applyPptReplaceAll(currentSnapshot, findQuery, replaceValue, includeNotesSearch);
+    if (res.count === 0) return;
+    setHistory((prev) => ({
+      current: res.next,
+      undoStack: [...prev.undoStack.slice(-49), clonePptSnapshot(prev.current)],
+      redoStack: [],
+      lastCoalesceKey: null,
+    }));
+    toast.success(t("sf.officeEdit.find.replacedCount", { count: res.count }));
+    onClearError();
+  }, [currentSnapshot, findQuery, includeNotesSearch, onClearError, replaceValue, setHistory, t, toast]);
 
   return {
     findOpen,

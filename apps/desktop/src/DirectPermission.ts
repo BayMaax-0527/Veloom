@@ -3,8 +3,8 @@ import { t } from "@veloom/shared/I18nRuntime.js";
 import type { PermissionRequestPayload } from "@veloom/shared/Types.js";
 import { ApprovalSuggestionTracker } from "./ApprovalRuleSuggestions.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
-import { sendAppNavigate } from "./MainWindow.js";
 import { type MainRuntime, sendEvent, showDesktopNotification } from "./MainRuntime.js";
+import { sendAppNavigate } from "./MainWindow.js";
 import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
 
 // Identical requests in the same turn may share the prompt. Only a deliberate
@@ -111,8 +111,10 @@ export async function requestDirectPermission(
   const approvedSet = rt.apiSessionApprovedPermissions.get(cacheKey) ?? new Set<string>();
   const skipRemember = isMcpCall && !params.isReadOnly && policy.requireConfirmForExternalWrites !== false;
   const rememberKey = params.rememberKey ?? params.permKey;
+  const suppressRemember = params.allowSessionRemember === false;
   const unscopedCommand = params.permKey.startsWith("execute::") && !params.rememberKey;
   const allowRemember =
+    !suppressRemember &&
     !unscopedCommand &&
     !params.onceOnly &&
     !params.requireLiveConfirm &&

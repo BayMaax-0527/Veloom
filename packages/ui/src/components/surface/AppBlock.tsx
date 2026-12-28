@@ -1,13 +1,13 @@
+import { computeInlineHtmlScale, extractHtmlDocumentTitle } from "@veloom/shared/HtmlPreviewCsp.js";
 import { Code2, Download, Image as ImageIcon, PanelRightOpen, Play, Square } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
-import { computeInlineHtmlScale, extractHtmlDocumentTitle } from "@veloom/shared/HtmlPreviewCsp.js";
 import { useT } from "../../app/UseLocale.js";
 import { getVeloomClient, tryGetVeloomClient } from "../../services/VeloomClient.js";
 import { exportHtmlDocument } from "../CodeFileHtmlActions.js";
-import type { SurfaceBridge } from "./SurfaceSession.js";
-import { fingerprint } from "./SurfaceDigest.js";
 import styles from "./AppBlock.module.css";
+import { fingerprint } from "./SurfaceDigest.js";
+import type { SurfaceBridge } from "./SurfaceSession.js";
 
 const SANDBOX_BIDI_CTRL_RE =
   /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
@@ -311,11 +311,15 @@ export default function AppBlock({
   };
 
   const download = () => {
+    const url = URL.createObjectURL(new Blob([code], { type: "text/html" }));
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([code], { type: "text/html" }));
+    a.href = url;
     a.download = chromeName;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    try {
+      a.click();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
   };
 
   const maxLimit = rawMode ? 4 * 1024 * 1024 : 262144;

@@ -10,6 +10,7 @@ export type SuiteGroup =
   | "git_and_files"
   | "agent_collab_ui"
   | "resilience_and_a11y"
+  | "deep_runtime"
   | "chat"
   | "platform"
   | "recovery"

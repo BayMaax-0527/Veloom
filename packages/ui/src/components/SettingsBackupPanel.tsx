@@ -10,7 +10,7 @@ import {
   RotateCcw,
   ShieldAlert,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -65,6 +65,8 @@ export function SettingsBackupPanel({
   const [pendingRestore, setPendingRestore] = useState<BackupInspectResult | null>(null);
   const [restorePass, setRestorePass] = useState("");
   const [restoreTargetDir, setRestoreTargetDir] = useState("");
+  const [inspectingRestore, setInspectingRestore] = useState(false);
+  const inspectingRestoreRef = useRef(false);
   const [restoring, setRestoring] = useState(false);
   const [lastRestoreResult, setLastRestoreResult] = useState<BackupRestoreResult | null>(null);
 
@@ -116,9 +118,13 @@ export function SettingsBackupPanel({
   }
 
   async function handleResetBackupDir() {
-    await onApplyPreferences({ autoBackup: { backupDir: null } });
-    await onRefreshStorage();
-    await refreshBackupList();
+    try {
+      await onApplyPreferences({ autoBackup: { backupDir: null } });
+      await onRefreshStorage();
+      await refreshBackupList();
+    } catch (err) {
+      onNotice?.(formatIpcError(err, t("error.saveFailed")));
+    }
   }
 
   async function handleExport() {
@@ -179,12 +185,16 @@ export function SettingsBackupPanel({
         : await window.veloom.settings.restoreBackup();
       if (res.canceled) return;
       if (res.needsPassphrase && filePath) {
-        setPendingRestore({
+        setPendingRestore((prev) => ({
+          ...(prev && prev.filePath === filePath ? prev : {}),
           ok: true,
           filePath,
           encrypted: true,
-          scope: res.scope ?? "global",
-        });
+          scope: res.scope ?? prev?.scope ?? "global",
+        }));
+        if (res.error || passphrase) {
+          onNotice?.(res.error || t("sc.data.restoreFailed"));
+        }
         return;
       }
       if (res.ok) {
@@ -211,10 +221,13 @@ export function SettingsBackupPanel({
   }
 
   async function handleStartRestore(presetFilePath?: string) {
+    if (restoring || inspectingRestoreRef.current) return;
     if (typeof window.veloom?.settings?.inspectBackup !== "function") {
       await executeRestore(presetFilePath);
       return;
     }
+    inspectingRestoreRef.current = true;
+    setInspectingRestore(true);
     try {
       const inspected = await window.veloom.settings.inspectBackup(presetFilePath);
       if (inspected.canceled) return;
@@ -231,6 +244,9 @@ export function SettingsBackupPanel({
       await executeRestore(inspected.filePath);
     } catch (err) {
       onNotice?.(formatIpcError(err, t("sc.data.restoreRetry")));
+    } finally {
+      inspectingRestoreRef.current = false;
+      setInspectingRestore(false);
     }
   }
 
@@ -332,6 +348,8 @@ export function SettingsBackupPanel({
               className="vl-segmented-tab"
               onClick={() => {
                 setExportEncrypted(false);
+                setExportPass("");
+                setExportPassConfirm("");
                 setExportValidationErr(null);
               }}
             >
@@ -401,10 +419,14 @@ export function SettingsBackupPanel({
           <button
             type="button"
             className="vl-modal-pill-btn"
-            disabled={restoring}
+            disabled={restoring || inspectingRestore}
             onClick={() => void handleStartRestore()}
           >
-            {restoring ? <Loader2 size={13} className="spin" /> : <RotateCcw size={13} />}
+            {restoring || inspectingRestore ? (
+              <Loader2 size={13} className="spin" />
+            ) : (
+              <RotateCcw size={13} />
+            )}
             <span>{t("sc.data.restoreBtn")}</span>
           </button>
         </div>
@@ -578,7 +600,7 @@ export function SettingsBackupPanel({
                     <button
                       type="button"
                       className="vl-modal-pill-btn"
-                      disabled={restoring}
+                      disabled={restoring || inspectingRestore}
                       onClick={() => void handleStartRestore(item.path)}
                     >
                       <RotateCcw size={12} />
@@ -620,7 +642,7 @@ export function SettingsBackupPanel({
                     <button
                       type="button"
                       className="vl-modal-pill-btn"
-                      disabled={restoring}
+                      disabled={restoring || inspectingRestore}
                       onClick={() => void handleStartRestore(item.path)}
                     >
                       <RotateCcw size={12} />

@@ -122,6 +122,6 @@ export interface UseChatActionsParams {
     initialPrompt?: string;
     quoteText?: string;
     sourceMessageId?: string;
-  }) => Promise<void> | void;
+  }) => Promise<{ ok: boolean; error?: string } | void> | void;
   onControlSlashCommand?: (rawText: string) => Promise<boolean>;
 }

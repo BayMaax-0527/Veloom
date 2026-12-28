@@ -1,4 +1,4 @@
-export type LiveEvalRound = 1 | 2 | 3 | 4 | 5;
+export type LiveEvalRound = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type LiveScenarioKind =
   | "single_turn"
@@ -7,7 +7,10 @@ export type LiveScenarioKind =
   | "fork_and_sidechat"
   | "queue_drain"
   | "edit_retry"
-  | "continuation_handoff";
+  | "continuation_handoff"
+  | "plan_then_execute"
+  | "office_write_and_rewind"
+  | "pdf_edit_and_inspect";
 
 export interface OpencodeLiveScenario {
   id: string;
@@ -16,6 +19,10 @@ export interface OpencodeLiveScenario {
   title: string;
   /** Initial user prompt (or Turn 1 prompt for multi-turn / fork). */
   prompt: string;
+  /** Execution prompt sent right after exiting /plan mode (for plan_then_execute). */
+  executePrompt?: string;
+  /** Target relative path verified on disk (and rewound/inspected for Round 6). */
+  targetOutputRelPath?: string;
   /** Additional sequential prompts in the same session (for multi_turn). */
   followUpPrompts?: string[];
   /** Recovery prompt sent immediately after cancelling mid-stream (for cancel_recover). */
@@ -308,5 +315,61 @@ export const OPENCODE_LIVE_SCENARIOS: readonly OpencodeLiveScenario[] = [
     requiredFiles: ["00-从这里开始学习.md"],
     expectPatterns: ["CONT-2027-X9", "260"],
     timeoutMs: 150_000,
+  },
+
+  // ── Round 6: /plan Approve->Execute, Office Write Approval + Rewind, Parallel Multi-Doc Synthesis, PDF Edit + Inspect ──
+  {
+    id: "R6-01-plan-approve-and-execute-deliverable",
+    round: 6,
+    kind: "plan_then_execute",
+    title: "/plan 只读规划后切出批准执行并正式落盘交付物",
+    prompt:
+      "/plan 请规划一份《待整理文件/发布前检查清单.md》的三阶段检查结构（阶段一封版、阶段二灰度、阶段三上线，每阶段 2 条），只做规划，严禁创建或修改任何文件。",
+    executePrompt:
+      "已批准你的规划方案，请立即在「待整理文件/发布前检查清单.md」创建这份三阶段检查清单，完成后回复「清单已落盘」。",
+    targetOutputRelPath: "待整理文件/发布前检查清单.md",
+    requiredFiles: ["00-从这里开始学习.md"],
+    expectPatterns: ["清单已落盘|清单已写入|发布前检查清单|阶段|已创建|已生成"],
+    timeoutMs: 180_000,
+  },
+  {
+    id: "R6-02-office-write-approval-and-rewind-files",
+    round: 6,
+    kind: "office_write_and_rewind",
+    title: "Office 写审批落盘（veloom_generate_docx）与 chat.rewindFiles 一键回滚实测",
+    prompt:
+      "请务必调用工作台工具 veloom_generate_docx（不要用 shell 脚本），在「待整理文件/回滚测试简报.docx」生成一份包含「2026 总营收 4,830 万元」和「发布日 2027-03-15」的简短 Word 简报，完成后简洁确认。",
+    targetOutputRelPath: "待整理文件/回滚测试简报.docx",
+    requiredFiles: ["00-从这里开始学习.md"],
+    expectPatterns: ["回滚测试简报|4,?830|2027-03-15|已生成|已完成"],
+    timeoutMs: 180_000,
+  },
+  {
+    id: "R6-03-parallel-delegation-and-multisource-synthesis",
+    round: 6,
+    kind: "single_turn",
+    title: "多源并行分工调研（Excel + JSON + Word）与统一高层汇总实测",
+    prompt:
+      "请并行读取（可使用子任务或并行工具调用）本项目的三份文件：《表格/云帆2026年度经营与试点数据看板.xlsx》、《数据原件/试点客户配置.json》和《文档/云帆3.0企业版项目验收与复盘报告.docx》，输出一份不超过 8 行的统一高管摘要，必须涵盖：全年总营收（4,830 万）、签约客户数（112 家）、试点总席位（3,200 席）、华晨物流/远景制造/恒安医药三家状态、以及发布日（2027-03-15）。",
+    requiredFiles: [
+      "表格/云帆2026年度经营与试点数据看板.xlsx",
+      "数据原件/试点客户配置.json",
+      "文档/云帆3.0企业版项目验收与复盘报告.docx",
+    ],
+    expectPatterns: ["4,?830", "112", "3,?200", "华晨物流", "远景制造", "恒安医药", "2027-03-15"],
+    minToolCalls: 1,
+    timeoutMs: 210_000,
+  },
+  {
+    id: "R6-04-pdf-edit-watermark-and-inspect-readback",
+    round: 6,
+    kind: "pdf_edit_and_inspect",
+    title: "PDF 写审批编辑（veloom_edit_pdf 加水印）与 inspectPdf 回读核验实测",
+    prompt:
+      "请务必调用工作台工具 veloom_edit_pdf（不要用 Python 脚本）为《PDF/云帆3.0企业版产品白皮书与验收签核表.pdf》添加文字水印「云帆3.0-审阅稿」，并另存输出到「待整理文件/白皮书-审阅水印版.pdf」，完成后简要确认。",
+    targetOutputRelPath: "待整理文件/白皮书-审阅水印版.pdf",
+    requiredFiles: ["PDF/云帆3.0企业版产品白皮书与验收签核表.pdf"],
+    expectPatterns: ["白皮书-审阅水印版|水印|已生成|已完成|保存"],
+    timeoutMs: 180_000,
   },
 ];

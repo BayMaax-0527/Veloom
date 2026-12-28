@@ -32,11 +32,6 @@ function omitSchemas(
   return filtered;
 }
 
-const ACTIVE_CUA_IPC_SCHEMAS = omitSchemas(CUA_IPC_SCHEMAS, [
-  "veloom:cua:setAppRule",
-  "veloom:cua:revokeSessionGrant",
-]);
-
 const ACTIVE_PHASE2_IPC_SCHEMAS = omitSchemas(PHASE2_IPC_SCHEMAS, [
   "veloom:webSearch:grantSession",
   "veloom:webSearch:revokeSession",
@@ -850,7 +845,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     boundedId.optional(),
   ]),
   "veloom:loomi:listProjectFiles": emptyTuple,
-  ...ACTIVE_CUA_IPC_SCHEMAS,
+  ...CUA_IPC_SCHEMAS,
   "veloom:quickInbox:pickFiles": emptyTuple,
   "veloom:sessions:exportDocx": z.tuple([
     z.looseObject({

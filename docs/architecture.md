@@ -156,7 +156,7 @@ Veloom/
     ├── Build.ts / PackageDesktop.ts / PackageRelease.ts / VerifyReleaseEnv.ts # 构建、发布预检与多平台封包脚本
     ├── CheckIronRules.ts / CheckArchRules.ts / CheckVisualRules.ts / CheckRegexBaseline.ts / CheckBiomeWarnings.ts
     ├── CheckDocsSync.ts / CheckBundleBudget.ts / CheckSupplyChain.ts / BenchScalePerf.ts # 文档真源、体积预算、供应链与万级消息压测门禁
-    ├── ElectronE2eSmoke.ts / CaptureVisualBaseline.ts # 深度 IPC/CSP 无头 E2E 与 18 场景 BoundingBox 几何视觉基线
+    ├── ElectronE2eSmoke.ts / CaptureVisualBaseline.ts # 深度 IPC/CSP 无头 E2E 与 22 场景 × 亮/暗双主题 = 44 张截图 BoundingBox 几何视觉基线
     ├── *Regression.test.ts                      # `npm run test:audit` 全量自动化回归套件
     └── loom-eval/                               # `npm run test:loom-eval` 录制回放、30 天历史回放与桌面验收脚本
 ```

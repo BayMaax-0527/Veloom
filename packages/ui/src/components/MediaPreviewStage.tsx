@@ -1,5 +1,7 @@
-import { Music } from "lucide-react";
+import { AlertCircle, Music } from "lucide-react";
+import { useState } from "react";
 import { buildLocalMediaUrl } from "../../../shared/src/MediaPortals.js";
+import { useT } from "../app/UseLocale.js";
 
 export interface MediaPreviewStageProps {
   kind: "video" | "audio";
@@ -18,10 +20,21 @@ export function MediaPreviewStage({
   statusLeft,
   statusRight,
 }: MediaPreviewStageProps) {
+  const { t } = useT();
   const src = buildLocalMediaUrl(projectRoot, filePath);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const mediaError = failedSrc === src;
+
   return (
     <div className="dp-image-view">
-      {kind === "video" ? (
+      {mediaError ? (
+        <div className={kind === "video" ? "dp-video-stage" : "dp-audio-stage"}>
+          <div className="dp-placeholder" role="alert">
+            <AlertCircle size={18} />
+            <span>{t("cm.doc.readFailed", { message: fileName })}</span>
+          </div>
+        </div>
+      ) : kind === "video" ? (
         <div className="dp-video-stage">
           <video
             key={filePath}
@@ -30,6 +43,7 @@ export function MediaPreviewStage({
             controls
             playsInline
             preload="metadata"
+            onError={() => setFailedSrc(src)}
           />
         </div>
       ) : (
@@ -39,7 +53,14 @@ export function MediaPreviewStage({
               <Music size={18} />
               <strong>{fileName}</strong>
             </div>
-            <audio key={filePath} className="dp-audio-player" src={src} controls preload="metadata" />
+            <audio
+              key={filePath}
+              className="dp-audio-player"
+              src={src}
+              controls
+              preload="metadata"
+              onError={() => setFailedSrc(src)}
+            />
           </div>
         </div>
       )}

@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { resolveExecutable } from "../../../packages/acp-gateway/src/Index.js";
 import {
   DEFAULT_SYSTEM_BIN_DIRS,
@@ -333,11 +334,14 @@ async function listCodexMcpEntries(
 ): Promise<{ ok: boolean; entries: CodexMcpListEntry[] }> {
   try {
     const cwd = (await isExistingDir(codexHome)) ? codexHome : homedir();
-    const { stdout } = await execFileAsync(codexPath, ["mcp", "list", "--json"], {
+    const spawnEnv = cleanSpawnEnv(env, { CODEX_HOME: codexHome });
+    const launch = resolveSafeSpawnCommand(codexPath, ["mcp", "list", "--json"], spawnEnv);
+    const { stdout } = await execFileAsync(launch.command, launch.args, {
       timeout: LIST_TIMEOUT_MS,
       maxBuffer: 2 * 1024 * 1024,
       cwd,
-      env: cleanSpawnEnv(env, { CODEX_HOME: codexHome }),
+      env: spawnEnv,
+      windowsHide: true,
     });
     const parsed = extractJsonArrayFromCliOutput<CodexMcpListEntry>(String(stdout ?? ""));
     if (!parsed) return { ok: false, entries: [] };

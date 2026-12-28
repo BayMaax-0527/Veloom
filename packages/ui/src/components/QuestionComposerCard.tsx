@@ -53,8 +53,8 @@ export function QuestionComposerCard({ request, onAnswer, onMinimize }: Question
     setError(null);
     try {
       const result = await onAnswer(payload);
-      if (result && !result.ok && result.error) {
-        setError(result.error);
+      if (result && !result.ok) {
+        setError(result.error || t("error.actionFailed"));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

@@ -204,3 +204,34 @@ export function parsePdfAnchorHash(rawHash: string): { page: number; quote?: str
   }
   return quote ? { page, quote } : { page };
 }
+
+export function resolveBrowserPdfJsAssetOptions(baseHrefOverride?: string): {
+  cMapUrl: string;
+  cMapPacked: true;
+  standardFontDataUrl: string;
+} {
+  const baseHref =
+    baseHrefOverride ??
+    (typeof window !== "undefined" && window.location?.href && window.location.href !== "about:blank"
+      ? window.location.href
+      : "http://localhost/");
+  const resolveDir = (rel: string): string => {
+    try {
+      const href = new URL(rel, baseHref).href;
+      return href.endsWith("/") ? href : `${href}/`;
+    } catch {
+      return rel.endsWith("/") ? rel : `${rel}/`;
+    }
+  };
+  return {
+    cMapUrl: resolveDir("./pdfjs/cmaps/"),
+    cMapPacked: true,
+    standardFontDataUrl: resolveDir("./pdfjs/standard_fonts/"),
+  };
+}
+
+export function isEditablePdfKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}

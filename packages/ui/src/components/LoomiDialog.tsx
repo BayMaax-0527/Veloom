@@ -458,19 +458,29 @@ export function LoomiDialog() {
     reqId: string,
     decision: ElicitationDecisionPayload
   ) {
-    const res = await loomiPopup.respondElicitation?.(reqId, decision, sessionId);
+    if (!loomiPopup.respondElicitation) {
+      throw new Error(translate("error.elicitationSubmitFailed"));
+    }
+    const res = await loomiPopup.respondElicitation(reqId, decision, sessionId);
     if (res && !res.ok) throw new Error(translate("error.elicitationSubmitFailed"));
-    setPendingElicitations((prev) => prev.filter((item) => item.requestId !== reqId));
+    if (mountedRef.current) {
+      setPendingElicitations((prev) => prev.filter((item) => item.requestId !== reqId));
+    }
   }
   return (
     <div
       className={styles.shell}
       data-palette={context?.appearance?.palette ?? "sky"}
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+        e.preventDefault();
+      }}
       onDrop={(e) => {
+        const types = Array.from(e.dataTransfer?.types ?? []);
+        const files = Array.from(e.dataTransfer?.files ?? []);
+        if (!types.includes("Files") && files.length === 0) return;
         e.preventDefault();
         if (agent.pending || speechActiveRef.current) return;
-        const files = Array.from(e.dataTransfer.files);
         const paths = quickInbox.getDroppedFilePaths(files);
         if (!paths.length || paths.length !== files.length)
           return setError(t("loomi.popup.dropUnrecognized"));

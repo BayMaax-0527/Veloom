@@ -18,7 +18,7 @@ import { useT } from "../app/UseLocale.js";
 import railStyles from "./DocumentThumbRail.module.css";
 import extras from "./PdfWorkbenchExtras.module.css";
 
-interface DraftPageItem {
+export interface PdfDraftPageItem {
   origPage: number;
   rotation: number;
 }
@@ -133,6 +133,8 @@ export interface PdfPageThumbRailProps {
   editable?: boolean;
   saving?: boolean;
   reloadNonce?: number;
+  draft?: PdfDraftPageItem[];
+  onDraftChange?: React.Dispatch<React.SetStateAction<PdfDraftPageItem[]>>;
   onDirtyChange?: (hasChanges: boolean) => void;
   onJumpPage: (page: number) => void;
   onApply: (opts: {
@@ -160,6 +162,8 @@ export function PdfPageThumbRail({
   editable = true,
   saving = false,
   reloadNonce = 0,
+  draft: controlledDraft,
+  onDraftChange,
   onDirtyChange,
   onJumpPage,
   onApply,
@@ -169,20 +173,25 @@ export function PdfPageThumbRail({
 }: PdfPageThumbRailProps) {
   const { t } = useT();
   const listRef = useRef<HTMLDivElement | null>(null);
-  const [draft, setDraft] = useState<DraftPageItem[]>(() =>
+  const isControlled = controlledDraft !== undefined && onDraftChange !== undefined;
+  const [internalDraft, setInternalDraft] = useState<PdfDraftPageItem[]>(() =>
     Array.from({ length: numPages }, (_, i) => ({ origPage: i + 1, rotation: 0 }))
   );
+  const draft = isControlled ? controlledDraft : internalDraft;
+  const setDraft = isControlled ? onDraftChange : setInternalDraft;
   const [selectedSet, setSelectedSet] = useState<Set<number>>(new Set());
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<{ index: number; pos: "before" | "after" } | null>(null);
 
   useEffect(() => {
     void reloadNonce;
-    setDraft(Array.from({ length: numPages }, (_, i) => ({ origPage: i + 1, rotation: 0 })));
+    if (!isControlled) {
+      setInternalDraft(Array.from({ length: numPages }, (_, i) => ({ origPage: i + 1, rotation: 0 })));
+    }
     setSelectedSet(new Set());
     setDragFromIdx(null);
     setDropTarget(null);
-  }, [numPages, reloadNonce]);
+  }, [isControlled, numPages, reloadNonce]);
 
   const hasChanges = useMemo(() => {
     if (draft.length !== numPages) return true;
@@ -192,14 +201,14 @@ export function PdfPageThumbRail({
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
   useEffect(() => {
-    onDirtyChangeRef.current?.(editable && hasChanges);
-  }, [editable, hasChanges]);
+    if (!isControlled) onDirtyChangeRef.current?.(editable && hasChanges);
+  }, [isControlled, editable, hasChanges]);
 
   useEffect(() => {
     return () => {
-      onDirtyChangeRef.current?.(false);
+      if (!isControlled) onDirtyChangeRef.current?.(false);
     };
-  }, []);
+  }, [isControlled]);
 
   // Keep the active page thumbnail scrolled into view smoothly
   useEffect(() => {

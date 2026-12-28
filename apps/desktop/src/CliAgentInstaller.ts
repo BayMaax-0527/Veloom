@@ -23,6 +23,7 @@ import {
   isBlockedCliProviderId,
 } from "@veloom/shared/BlockedProviders.js";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
+import { mergeProcessEnv } from "@veloom/shared/WinFsHelpers.js";
 import type {
   CliCatalogItem,
   CliCatalogResponse,
@@ -851,11 +852,7 @@ export class CliAgentInstaller {
         rejectPromise(err);
         return;
       }
-      const childEnv: NodeJS.ProcessEnv = { ...process.env };
-      for (const [k, v] of Object.entries(env)) {
-        if (v === undefined) delete childEnv[k];
-        else childEnv[k] = v;
-      }
+      const childEnv = mergeProcessEnv(process.env, env);
       const winCmdBatch =
         process.platform === "win32" &&
         (/\.(?:cmd|bat)$/i.test(command) || /^(?:npm|npx|pnpm|yarn)$/i.test(command));

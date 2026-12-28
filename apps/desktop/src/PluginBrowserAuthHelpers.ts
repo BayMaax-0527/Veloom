@@ -9,6 +9,7 @@ import {
   type PluginAuthWindowOpenInput,
   type PluginManifest,
 } from "@veloom/shared";
+import { mergeProcessEnv, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
 
@@ -91,6 +92,13 @@ export async function runSpawnedCliBrowserFlow(params: {
   } = params;
   signal.throwIfAborted();
 
+  let launch: { command: string; args: string[] };
+  try {
+    launch = resolveSafeSpawnCommand(cliPath, args, env);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+
   return new Promise((resolve) => {
     let settled = false;
     let combinedOutput = "";
@@ -99,7 +107,7 @@ export async function runSpawnedCliBrowserFlow(params: {
     let lastAuthUrl: string | undefined;
     let lastDeviceCode: string | undefined;
 
-    const child = spawn(cliPath, args, {
+    const child = spawn(launch.command, launch.args, {
       env,
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -231,7 +239,7 @@ export async function executePluginCliBrowserLogin(
     const res = await runSpawnedCliBrowserFlow({
       cliPath: resolved.command,
       args: ["login"],
-      env: { ...process.env, ...resolved.env },
+      env: mergeProcessEnv(process.env, resolved.env),
       signal,
       allowEarlyReadyPoll: !alreadyReady,
       openExternal,
@@ -408,11 +416,13 @@ export async function importLocalGithubCliTokenToMcp(params: {
 
   const env = params.buildSpawnEnv(searchDirs);
   const readGhToken = async (): Promise<string> => {
-    const { stdout } = await execFileAsync(ghProbe.cliPath!, ["auth", "token"], {
+    const launch = resolveSafeSpawnCommand(ghProbe.cliPath!, ["auth", "token"], env);
+    const { stdout } = await execFileAsync(launch.command, launch.args, {
       env,
       timeout: 8000,
       maxBuffer: 64 * 1024,
       signal: params.signal,
+      windowsHide: true,
     });
     return String(stdout ?? "").trim();
   };

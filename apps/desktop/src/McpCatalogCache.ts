@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { McpLazyToolDef, McpServerConfig } from "@veloom/shared/Types.js";
+import { renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 
 const CACHE_FILE_NAME = "mcp-catalog-cache.json";
 const DEFAULT_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -160,12 +162,14 @@ export class McpCatalogCache {
       version: 1,
       servers: Object.fromEntries(this.servers.entries()),
     };
+    let tmp: string | null = null;
     try {
       mkdirSync(dirname(this.cachePath), { recursive: true });
-      const tmp = `${this.cachePath}.${process.pid}.${Date.now()}.tmp`;
+      tmp = `${this.cachePath}.${process.pid}.${Date.now()}.tmp`;
       writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-      renameSync(tmp, this.cachePath);
+      renameSyncWithWinRetry(tmp, this.cachePath);
     } catch {
+      if (tmp) void moveToSystemTrash(tmp).catch(() => {});
       // Best-effort cache write.
     }
   }

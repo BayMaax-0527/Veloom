@@ -323,8 +323,10 @@ export class PluginAuthWindowManager {
     const trusted = browserAuthUrl(url, originResource);
     const signal = flow.signal;
     signal.throwIfAborted();
-    const isMockFetch =
-      this.deps.fetchImpl !== globalThis.fetch && this.deps.fetchImpl.name !== "electronFetch";
+    const isElectronFetch = Boolean(
+      (this.deps.fetchImpl as { __veloomElectronFetch?: boolean } | undefined)?.__veloomElectronFetch
+    );
+    const isMockFetch = this.deps.fetchImpl !== globalThis.fetch && !isElectronFetch;
     await resolveSafeOAuthTarget(trusted.href, {
       resource: originResource,
       signal,

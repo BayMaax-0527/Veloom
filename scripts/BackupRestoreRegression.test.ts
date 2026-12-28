@@ -112,7 +112,9 @@ test("backup reads live WAL, restores project IDs and ordinary schedules, exclud
     try {
       assert.equal(target.getProject(project.id)?.path, project.path);
       assert.equal(target.getScheduledTask(task.id)?.enabled, false);
-      assert.equal(target.getScheduledTask(active.id)?.enabled, true);
+      // Unsigned ZIP restores must quarantine newly imported scheduled tasks as disabled until explicitly enabled by the user.
+      assert.equal(target.getScheduledTask(active.id)?.enabled, false);
+      assert.equal(target.getScheduledTask(active.id)?.name, "已启用");
       await assert.rejects(stat(join(dst, "looms")), { code: "ENOENT" });
       const retained = target.upsertProject("本机其他空间", join(root, "local-project"));
       const session = target.createSession(project.id, "codex", "本地会话");

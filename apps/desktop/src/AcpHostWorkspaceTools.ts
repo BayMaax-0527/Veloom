@@ -154,7 +154,12 @@ export function createAcpHostWorkspaceToolHandler(
             signal,
             approvalCacheKey
           );
-          if (granted) await entry.foregroundHooks?.verify();
+          if (granted) {
+            await entry.foregroundHooks?.verify();
+            if (permission.file?.path) {
+              await entry.activeCheckpointRecorder?.captureBeforeWrite(permission.file.path).catch(() => {});
+            }
+          }
           return granted && entry.inTurn && !signal.aborted;
         },
         denied: () => ({ isError: true, outputText: "操作未获用户授权" }),

@@ -1,6 +1,13 @@
 import { isChatCandidate } from "@veloom/shared/ApiChatModels.js";
-import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  assertAllowedApiProfile,
+  getBlockedClaudePolicyReason,
+  isBlockedApiBaseUrl,
+  isBlockedModelId,
+} from "@veloom/shared/BlockedProviders.js";
+import { apiCredentialIssue } from "@veloom/shared/CoreTypes.js";
+import type { I18nKey } from "@veloom/shared/I18n.js";
+import type { ApiProtocol, ApiProviderProfile, ApiTestResult } from "@veloom/shared/Types.js";
 import {
   Activity,
   ArrowLeft,
@@ -18,25 +25,18 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import {
-  assertAllowedApiProfile,
-  getBlockedClaudePolicyReason,
-  isBlockedApiBaseUrl,
-  isBlockedModelId,
-} from "@veloom/shared/BlockedProviders.js";
-import { apiCredentialIssue } from "@veloom/shared/CoreTypes.js";
-import type { I18nKey } from "@veloom/shared/I18n.js";
-import type { ApiProtocol, ApiProviderProfile, ApiTestResult } from "@veloom/shared/Types.js";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import {
   API_VENDOR_CATALOG,
   API_VENDOR_GROUPS,
+  type ApiVendorPreset,
   detectProtocolFromUrl,
   findVendorPresetByBaseUrl,
   sanitizeDraftBaseUrl,
-  type ApiVendorPreset,
 } from "./ApiProviderCatalog.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 
@@ -245,6 +245,11 @@ export function SettingsApiProfileForm({
     setApiProtocol(preset.protocol);
     setApiBaseUrl(preset.baseUrl);
     setUrlHint(null);
+    setApiKey("");
+    setApiKeyTouched(false);
+    setShowApiKey(false);
+    setApiHeadersText("");
+    setStoredHeaders({});
     setSelectedModels([...preset.models]);
     setDefaultModel(preset.models[0] ?? "");
     setFetchedModels([]);

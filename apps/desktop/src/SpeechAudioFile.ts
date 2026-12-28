@@ -5,6 +5,7 @@ import { access, mkdir, open, readFile, rm, stat, type FileHandle } from "node:f
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
+import { assertAllowedApiRequest } from "@veloom/shared/BlockedProviders.js";
 import { createPlatformAdapter, platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import type { ApiProviderProfile, SpeechLanguage, SpeechTranscriptSegment } from "@veloom/shared/Types.js";
 import {
@@ -40,7 +41,7 @@ export const OPENAI_CLOUD_CHUNK_MAX_SEC = 450;
 export const GEMINI_CLOUD_CHUNK_MAX_SEC = 360;
 
 export interface CloudTranscribeRequest {
-  profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "defaultModel">;
+  profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "defaultModel" | "headers">;
   wavBuffer: Buffer;
   language: SpeechLanguage;
   modelOverride?: string;
@@ -130,9 +131,16 @@ async function transcribeSingleWavWithCloudApi(req: CloudTranscribeRequest): Pro
   if (req.profile.protocol === "openai-compatible") {
     const base = (req.profile.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
     const endpoint = `${base}/audio/transcriptions`;
+    const resolvedModel = req.modelOverride?.trim() || "whisper-1";
+    assertAllowedApiRequest({
+      protocol: req.profile.protocol,
+      baseUrl: endpoint,
+      modelId: resolvedModel,
+      headers: req.profile.headers,
+    });
     const form = new FormData();
     form.append("file", new Blob([new Uint8Array(req.wavBuffer)], { type: "audio/wav" }), "recording.wav");
-    form.append("model", req.modelOverride?.trim() || "whisper-1");
+    form.append("model", resolvedModel);
     if (req.language && req.language !== "auto") {
       form.append("language", req.language === "yue" ? "zh" : req.language);
     }
@@ -160,8 +168,14 @@ async function transcribeSingleWavWithCloudApi(req: CloudTranscribeRequest): Pro
       ""
     );
     const rawModel = req.modelOverride?.trim() || req.profile.defaultModel || "gemini-3.8-flash";
-    const model = rawModel.replace(/^models\//i, "");
-    const endpoint = `${base}/models/${encodeURIComponent(model)}:generateContent`;
+    const resolvedModel = rawModel.replace(/^models\//i, "");
+    const endpoint = `${base}/models/${encodeURIComponent(resolvedModel)}:generateContent`;
+    assertAllowedApiRequest({
+      protocol: req.profile.protocol,
+      baseUrl: endpoint,
+      modelId: resolvedModel,
+      headers: req.profile.headers,
+    });
     const langHint =
       req.language && req.language !== "auto" ? `目标语言偏好：${req.language}。` : "支持中英混合自然识别。";
     const glossaryHint =

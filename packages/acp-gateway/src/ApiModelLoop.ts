@@ -3,25 +3,25 @@ import { t } from "@veloom/shared/I18nRuntime.js";
 import { findModelSpec, resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import {
+  type ApiToolRequest,
   prepareMessagesForModelVision,
   requestCompletion,
-  type ApiToolRequest,
 } from "./ApiClientProviders.js";
 import {
+  type ApiToolDefinition,
+  type ApiToolExecResult,
   normalizeStrictAlternationMessages,
+  type RunApiTurnOptions,
   safeJsonParse,
   truncatePreview,
   usesGpt6Responses,
-  type ApiToolDefinition,
-  type ApiToolExecResult,
-  type RunApiTurnOptions,
 } from "./ApiClientStream.js";
+import { ApiMaterials, type Payload } from "./ApiMaterials.js";
 import {
   buildNativeSearchCapabilityKey,
   isNativeSearchCapabilityIncompatibilityError,
   recordNativeSearchIncompatibility,
 } from "./ApiNativeSearch.js";
-import { ApiMaterials, type Payload } from "./ApiMaterials.js";
 import { chatMessage, toolMessages } from "./ApiWireMessages.js";
 import { isCuaToolName } from "./McpBridge.js";
 import {
@@ -300,41 +300,46 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     await options.onInboxClaimed?.(fresh);
   }
 
-  async function appendResolvedInboxItems(
+  async function prepareResolvedInboxEntry(
     claimed: readonly import("@veloom/shared/Types.js").TurnInboxItem[]
-  ): Promise<boolean> {
+  ): Promise<(() => Wire[]) | null> {
     if (options.resolveInboxItemsForModel) {
       const resolved = await options.resolveInboxItemsForModel(claimed);
       if (resolved) {
         const payload = materials.message(resolved);
-        history.push(() => {
+        return () => {
           const data = payload();
           return data.text.trim() || data.images.length ? [chatMessage(protocol, "user", data)] : [];
-        });
-        unsettledInboxHistoryCount += 1;
-        return true;
+        };
       }
     }
     const formatted = formatTurnInboxItemsForModel(claimed);
-    if (!formatted) return false;
-    history.push(() => [chatMessage(protocol, "user", { text: formatted, images: [] })]);
-    unsettledInboxHistoryCount += 1;
-    return true;
+    if (!formatted) return null;
+    return () => [chatMessage(protocol, "user", { text: formatted, images: [] })];
   }
 
   async function claimAndAppendStepInbox(): Promise<boolean> {
     const claimed = options.inbox?.claimStep() ?? [];
     if (claimed.length === 0) return false;
+    let entryFactory: (() => Wire[]) | null;
+    try {
+      entryFactory = await prepareResolvedInboxEntry(claimed);
+    } catch (error) {
+      options.inbox?.settleClaims(claimed.map((item) => item.id));
+      throw error;
+    }
+    if (!entryFactory) {
+      options.inbox?.settleClaims(claimed.map((item) => item.id));
+      return false;
+    }
     if (claimed.some((item) => item.kind === "steer")) {
       repeatTracker.resetOnUserInput();
       requestedReaderKeys.clear();
     }
     await notifyClaimedInbox(claimed);
-    const appended = await appendResolvedInboxItems(claimed);
-    if (!appended) {
-      options.inbox?.settleClaims(claimed.map((item) => item.id));
-    }
-    return appended;
+    history.push(entryFactory);
+    unsettledInboxHistoryCount += 1;
+    return true;
   }
 
   function finish(stopReason: string) {
@@ -779,25 +784,38 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       const claimed = options.inbox.claimStep();
       if (claimed.length > 0) {
         if (canContinue) {
-          if (claimed.some((item) => item.kind === "steer")) {
-            repeatTracker.resetOnUserInput();
-            requestedReaderKeys.clear();
+          let entryFactory: (() => Wire[]) | null;
+          try {
+            entryFactory = await prepareResolvedInboxEntry(claimed);
+          } catch (error) {
+            options.inbox.settleClaims(claimed.map((item) => item.id));
+            throw error;
           }
-          await notifyClaimedInbox(claimed);
-          const assistantRecord = sanitizeTextOnlyAssistant(protocol, step.assistant);
-          const priorHistoryLen = history.length;
-          if (assistantRecord) {
-            history.push(() => [assistantRecord]);
-          }
-          const appended = await appendResolvedInboxItems(claimed);
-          if (appended) {
+          if (entryFactory) {
+            if (claimed.some((item) => item.kind === "steer")) {
+              repeatTracker.resetOnUserInput();
+              requestedReaderKeys.clear();
+            }
+            await notifyClaimedInbox(claimed);
+            const assistantRecord = sanitizeTextOnlyAssistant(protocol, step.assistant);
+            if (assistantRecord) {
+              history.push(() => [assistantRecord]);
+            }
+            history.push(entryFactory);
+            unsettledInboxHistoryCount += 1;
             round += 1;
             continue;
           }
-          history.length = priorHistoryLen;
           options.inbox.settleClaims(claimed.map((item) => item.id));
         } else {
-          options.inbox.returnClaims(claimed, "nextTurn");
+          const ephemeralIds = claimed
+            .filter((item) => item.source === "todo-reminder")
+            .map((item) => item.id);
+          if (ephemeralIds.length > 0) options.inbox.settleClaims(ephemeralIds);
+          const persistentClaims = claimed.filter((item) => item.source !== "todo-reminder");
+          if (persistentClaims.length > 0) {
+            options.inbox.returnClaims(persistentClaims, "nextTurn");
+          }
         }
       }
     }

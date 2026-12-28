@@ -1,4 +1,3 @@
-import { scopedHistory } from "./ConversationHistory.js";
 import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
 import {
   BLOCKED_CLAUDE_POLICY_REASON,
@@ -18,10 +17,12 @@ import type {
   SessionRecord,
 } from "@veloom/shared/Types.js";
 import type { IpcMainInvokeEvent } from "electron";
+import { scopedHistory } from "./ConversationHistory.js";
 import { ownsLoomFrame } from "./CoreLoomIpc.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { type MainRuntime, markAppWritten, sendEvent } from "./MainRuntime.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
+import { isRuntimeQuiescing, isSessionTearingDown } from "./MainTurnHelpers.js";
 import { rewindSessionFilesToMessage } from "./TurnCheckpointService.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 
@@ -506,28 +507,31 @@ export async function executeModelSwitchRetry(
       };
     }
 
+    if (
+      rt.isQuitting ||
+      isRuntimeQuiescing(rt) ||
+      isSessionTearingDown(rt, req.sessionId) ||
+      rt.activeTurns.has(req.sessionId)
+    ) {
+      return { ok: false, error: "当前会话暂不可执行重试" };
+    }
+    if (hasLibraryNote && !retryExpected) {
+      return { ok: false, error: "历史消息没有保留原文档的接收授权，请在输入框中重新选择脉络资料。" };
+    }
+    const currentSess = rt.db.getSession(req.sessionId);
+    if (!currentSess || currentSess.archived) {
+      return { ok: false, error: "原会话不存在或已归档" };
+    }
+    const currentProj = rt.db
+      .listProjects({ includeHidden: true })
+      .find((p) => p.id === currentSess.projectId);
+    if (!currentProj) {
+      return { ok: false, error: "关联项目不存在" };
+    }
+
     let rewindResult:
       | { restored: string[]; trashed: string[]; skipped: Array<{ filePath: string; reason: string }> }
       | undefined;
-    if (req.rewindWorkspaceFiles && rt.dataDir && typeof rt.db?.getRawDatabase === "function") {
-      const sess = rt.db.getSession(req.sessionId);
-      const proj = sess
-        ? rt.db.listProjects({ includeHidden: true }).find((p) => p.id === sess.projectId)
-        : null;
-      rewindResult = await rewindSessionFilesToMessage({
-        db: rt.db.getRawDatabase(),
-        dataDir: rt.dataDir,
-        sessionId: req.sessionId,
-        anchorMessageId: anchor.userMsg.id,
-        projectRoot: proj?.path ?? null,
-      }).catch(() => undefined);
-      if (rewindResult) {
-        for (const fp of [...rewindResult.restored, ...rewindResult.trashed]) {
-          markAppWritten(rt, fp);
-        }
-      }
-    }
-
     let backupSession: SessionRecord | null = null;
     const turnRes = await executeChatTurn(
       rt,
@@ -538,6 +542,23 @@ export async function executeModelSwitchRetry(
         messages: latestMessages,
         fromIndex: anchor.userIdx,
         targetOverride: normalizedTarget,
+        beforeTurnExecution: req.rewindWorkspaceFiles
+          ? async () => {
+              if (!rt.dataDir || typeof rt.db?.getRawDatabase !== "function") return;
+              rewindResult = await rewindSessionFilesToMessage({
+                db: rt.db.getRawDatabase(),
+                dataDir: rt.dataDir,
+                sessionId: req.sessionId,
+                anchorMessageId: anchor.userMsg.id,
+                projectRoot: currentProj.path ?? null,
+              }).catch(() => undefined);
+              if (rewindResult) {
+                for (const fp of [...rewindResult.restored, ...rewindResult.trashed]) {
+                  markAppWritten(rt, fp);
+                }
+              }
+            }
+          : undefined,
         onBackupSessionCreated: (backup) => {
           backupSession = backup;
           sendEvent(rt, { type: "session_updated", sessionId: backup.id, session: backup });
@@ -594,12 +615,23 @@ export async function rewindSessionWorkspaceFiles(
   if (!rt.dataDir || typeof rt.db?.getRawDatabase !== "function") {
     return { ok: false, error: "当前环境不支持文件快照回退。", restored: [], trashed: [], skipped: [] };
   }
+  const messages = rt.db.listMessages(params.sessionId);
+  const anchor = findAnchorUserMessage(messages, params.messageId);
+  if (!anchor) {
+    return {
+      ok: false,
+      error: "找不到对应的用户提问，无法回退工作区文件。",
+      restored: [],
+      trashed: [],
+      skipped: [],
+    };
+  }
   const proj = rt.db.listProjects({ includeHidden: true }).find((p) => p.id === sess.projectId);
   const res = await rewindSessionFilesToMessage({
     db: rt.db.getRawDatabase(),
     dataDir: rt.dataDir,
     sessionId: params.sessionId,
-    anchorMessageId: params.messageId,
+    anchorMessageId: anchor.userMsg.id,
     projectRoot: proj?.path ?? null,
   });
   for (const fp of [...res.restored, ...res.trashed]) {

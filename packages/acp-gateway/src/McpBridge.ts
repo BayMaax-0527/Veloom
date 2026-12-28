@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -10,19 +11,18 @@ import {
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-import { execFile } from "node:child_process";
 import {
   assertAllowedMcpServer,
-  isBlockedMcpServer,
   getBlockedClaudePolicyReason,
+  isBlockedMcpServer,
 } from "@veloom/shared/BlockedProviders.js";
 import { sanitizeRuntimeEnvVars } from "@veloom/shared/SecurityRules.js";
-import type { McpServerConfig, McpTestResult } from "../../shared/src/Types.js";
 import {
-  VELOOM_CHARTS_PLUGIN_ID,
   distinguishMcpInstances,
   resolvedMcpHttpMode,
+  VELOOM_CHARTS_PLUGIN_ID,
 } from "../../shared/src/PluginMarketplaceTypes.js";
+import type { McpServerConfig, McpTestResult } from "../../shared/src/Types.js";
 import type { ApiToolDefinition, ApiToolExecResult } from "./ApiClient.js";
 
 export const MCP_CREDENTIALS_UNAVAILABLE_ERROR =
@@ -194,6 +194,30 @@ function shouldFallbackToSse(server: McpServerConfig, err: unknown): boolean {
   return /\b(404|405|406|415|501)\b|text\/event-stream|invalid content type|not acceptable/i.test(msg);
 }
 
+async function closeMcpClientAndTransport(
+  client: McpClient | null | undefined,
+  transport: ReturnType<typeof createMcpClientTransport> | null | undefined,
+  isStdio?: boolean
+): Promise<void> {
+  const pid =
+    transport && (isStdio || transport instanceof StdioClientTransport)
+      ? (transport as { pid?: number | null }).pid
+      : null;
+  try {
+    await client?.close();
+  } catch {
+    // ignore close errors
+  }
+  try {
+    await transport?.close();
+  } catch {
+    // ignore transport close errors
+  }
+  if (typeof pid === "number" && pid > 0) {
+    terminateMcpProcessTree(pid);
+  }
+}
+
 async function connectMcpWithFallback(
   client: McpClient,
   server: McpServerConfig,
@@ -205,7 +229,7 @@ async function connectMcpWithFallback(
     await connectMcpWithSignal(client, primary, options);
     return primary;
   } catch (err) {
-    await primary.close().catch(() => {});
+    await closeMcpClientAndTransport(null, primary, server.transport === "stdio");
     if (!shouldFallbackToSse(server, err) || options.signal.aborted) {
       if (primary instanceof StdioClientTransport) throw new Error(startupError(primary, err));
       throw err;
@@ -215,7 +239,7 @@ async function connectMcpWithFallback(
       await connectMcpWithSignal(client, sse, options);
       return sse;
     } catch {
-      await sse.close().catch(() => {});
+      await closeMcpClientAndTransport(null, sse, false);
       throw err;
     }
   }
@@ -266,7 +290,7 @@ async function connectMcpWithSignal(
   let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () => {
-      void transport.close().catch(() => {});
+      void closeMcpClientAndTransport(null, transport);
       reject(
         options.signal.reason instanceof Error ? options.signal.reason : new Error("MCP 连接超时或已取消")
       );
@@ -346,16 +370,7 @@ export async function testMcpConnection(
       error: transport ? startupError(transport, err) : mcpConnectionError(err),
     };
   } finally {
-    try {
-      await client.close();
-    } catch {
-      // ignore close errors
-    }
-    try {
-      await transport?.close();
-    } catch {
-      // ignore transport close errors
-    }
+    await closeMcpClientAndTransport(client, transport, srv.transport === "stdio");
   }
 }
 
@@ -600,8 +615,7 @@ export class ExternalMcpBridge {
           }
           const listed = await listMcpTools(client, options);
           if (this.disposed || options.signal.aborted) {
-            await client.close().catch(() => {});
-            await transport.close().catch(() => {});
+            await closeMcpClientAndTransport(client, transport, srv.transport === "stdio");
             return { srv, error: "连接已取消" };
           }
 
@@ -612,16 +626,7 @@ export class ExternalMcpBridge {
             tools: listed,
           };
         } catch (err) {
-          try {
-            await client.close();
-          } catch {
-            // ignore
-          }
-          try {
-            await transport?.close();
-          } catch {
-            // ignore
-          }
+          await closeMcpClientAndTransport(client, transport, srv.transport === "stdio");
           return {
             srv,
             error: transport ? startupError(transport, err) : mcpConnectionError(err),
@@ -633,8 +638,11 @@ export class ExternalMcpBridge {
     if (this.disposed || signal?.aborted) {
       await Promise.all(
         results.map(async (item) => {
-          if ("client" in item && item.client) await item.client.close().catch(() => {});
-          if ("transport" in item && item.transport) await item.transport.close().catch(() => {});
+          await closeMcpClientAndTransport(
+            "client" in item ? item.client : null,
+            "transport" in item ? item.transport : null,
+            item.srv.transport === "stdio"
+          );
         })
       );
       return { tools: [], warnings: [] };
@@ -763,23 +771,9 @@ export class ExternalMcpBridge {
     this.routes.clear();
     const list = this.connections.splice(0, this.connections.length);
     await Promise.all(
-      list.map(async (conn) => {
-        const transportPid =
-          conn.server.transport === "stdio" ? (conn.transport as { pid?: number | null }).pid : null;
-        try {
-          await conn.client.close();
-        } catch {
-          // ignore
-        }
-        try {
-          await conn.transport.close();
-        } catch {
-          // ignore
-        }
-        if (typeof transportPid === "number" && transportPid > 0) {
-          terminateMcpProcessTree(transportPid);
-        }
-      })
+      list.map((conn) =>
+        closeMcpClientAndTransport(conn.client, conn.transport, conn.server.transport === "stdio")
+      )
     );
   }
 }

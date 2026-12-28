@@ -1,5 +1,17 @@
-import type React from "react";
-import { createElement, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  CHART_CATALOG_SPECS,
+  type ChartDataScheme,
+  type ChartInteractiveHotspot,
+  chartCategoryLabel,
+  chartRichNumberFormat,
+  type FlexibleChartInput,
+  isNumericFieldType,
+  parseStreamingChartPreview,
+  prepareVeloomChartBlock,
+  renderVeloomChartScene,
+  type VeloomChartBlock,
+} from "@veloom/shared/ChartEngine.js";
+import { type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import {
   AlertTriangle,
   BarChart3,
@@ -13,21 +25,10 @@ import {
   Table2,
   X,
 } from "lucide-react";
-import { t as translate, type I18nKey } from "@veloom/shared/I18n.js";
-import {
-  CHART_CATALOG_SPECS,
-  chartCategoryLabel,
-  chartRichNumberFormat,
-  isNumericFieldType,
-  parseStreamingChartPreview,
-  prepareVeloomChartBlock,
-  renderVeloomChartScene,
-  type ChartDataScheme,
-  type ChartInteractiveHotspot,
-  type FlexibleChartInput,
-  type VeloomChartBlock,
-} from "@veloom/shared/ChartEngine.js";
+import type React from "react";
+import { createElement, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useT } from "../../app/UseLocale.js";
+import { pushFloatingToast } from "../FloatingToast.js";
 import styles from "./VeloomChartCard.module.css";
 
 const CHART_TYPE_LABEL_KEYS: Record<string, I18nKey> = {
@@ -204,9 +205,12 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   link.href = url;
   link.download = filename;
   document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 export interface VeloomChartCardProps {
@@ -311,21 +315,37 @@ export function VeloomChartCard({
     const parserMatch = /width="(\d+)"\s+height="(\d+)"/.exec(scene.fullSvg);
     const cardW = parserMatch ? Number(parserMatch[1]) : scene.width + 40;
     const cardH = parserMatch ? Number(parserMatch[2]) : scene.height + 88;
+    const reportExportFailed = () => {
+      pushFloatingToast(t("error.actionFailed"), { tone: "error" });
+    };
     const img = new Image();
+    img.onerror = () => {
+      reportExportFailed();
+    };
     img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = cardW * scale;
-      canvas.height = cardH * scale;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.scale(scale, scale);
-      ctx.drawImage(img, 0, 0, cardW, cardH);
-      canvas.toBlob((blob) => {
-        if (!blob) return;
-        triggerBlobDownload(blob, `${sanitizeDownloadBaseName(block.title)}@2x.png`);
-        setDownloadedKind("png");
-        window.setTimeout(() => setDownloadedKind(null), 1400);
-      }, "image/png");
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = cardW * scale;
+        canvas.height = cardH * scale;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reportExportFailed();
+          return;
+        }
+        ctx.scale(scale, scale);
+        ctx.drawImage(img, 0, 0, cardW, cardH);
+        canvas.toBlob((blob) => {
+          if (!blob) {
+            reportExportFailed();
+            return;
+          }
+          triggerBlobDownload(blob, `${sanitizeDownloadBaseName(block.title)}@2x.png`);
+          setDownloadedKind("png");
+          window.setTimeout(() => setDownloadedKind(null), 1400);
+        }, "image/png");
+      } catch {
+        reportExportFailed();
+      }
     };
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(scene.fullSvg)}`;
   }

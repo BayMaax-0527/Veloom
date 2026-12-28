@@ -121,3 +121,8 @@ jobs:
           scripts/ProviderCatalogRegression.test.ts
           scripts/JourneyRepairsRegression.test.ts
           scripts/ScheduledCalendarRegression.test.ts
+          scripts/Batch4CrossPlatformRegression.test.ts
+          scripts/AcpRelayRegression.test.ts
+          scripts/AcpSecurityAndMediaIsolationRegression.test.ts
+          scripts/BackupRestoreRegression.test.ts
+          scripts/WaveDPortableRuntimeRegression.test.ts

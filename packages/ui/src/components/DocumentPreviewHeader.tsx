@@ -1,4 +1,4 @@
-import type { FileEntry } from "@veloom/shared/Types.js";
+import type { FileEntry, SpreadsheetPreviewData } from "@veloom/shared/Types.js";
 import {
   FileSpreadsheet,
   FileText,
@@ -7,6 +7,7 @@ import {
   FolderTree,
   Image as ImageIcon,
   Maximize2,
+  Music,
   RefreshCw,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -19,6 +20,31 @@ export function formatPreviewFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function formatPreviewMediaMeta(opts: {
+  entry: FileEntry;
+  isImage: boolean;
+  isVideo: boolean;
+  isAudio: boolean;
+  isSheet: boolean;
+  imageData: { size: number; mimeType: string } | null;
+  spreadsheetData: SpreadsheetPreviewData | null;
+}): string | null {
+  const { entry, isImage, isVideo, isAudio, isSheet, imageData, spreadsheetData } = opts;
+  if (isImage && imageData) {
+    return `${imageData.mimeType.replace(/^image\//, "").toUpperCase()} · ${formatPreviewFileSize(imageData.size)}`;
+  }
+  if (isVideo) {
+    return `${entry.ext.replace(/^\./, "").toUpperCase() || "VIDEO"}${entry.size > 0 ? ` · ${formatPreviewFileSize(entry.size)}` : ""}`;
+  }
+  if (isAudio) {
+    return `${entry.ext.replace(/^\./, "").toUpperCase() || "AUDIO"}${entry.size > 0 ? ` · ${formatPreviewFileSize(entry.size)}` : ""}`;
+  }
+  if (isSheet && spreadsheetData?.sheets[0]) {
+    return `${spreadsheetData.sheets[0].totalRows} × ${spreadsheetData.sheets[0].totalCols}`;
+  }
+  return null;
 }
 
 export interface DocumentPreviewFileActionsProps {
@@ -88,6 +114,7 @@ export interface DocumentPreviewHeaderProps {
   entry: FileEntry;
   isSheet: boolean;
   isVideo: boolean;
+  isAudio?: boolean;
   isImage: boolean;
   hasImageData?: boolean;
   loading?: boolean;
@@ -102,6 +129,7 @@ export function DocumentPreviewHeader({
   entry,
   isSheet,
   isVideo,
+  isAudio = false,
   isImage,
   mediaMeta,
   fileActions,
@@ -116,6 +144,8 @@ export function DocumentPreviewHeader({
             <FileSpreadsheet size={14} />
           ) : isVideo ? (
             <Film size={14} />
+          ) : isAudio ? (
+            <Music size={14} />
           ) : isImage ? (
             <ImageIcon size={14} />
           ) : (
@@ -130,6 +160,8 @@ export function DocumentPreviewHeader({
               <FileSpreadsheet size={13} />
             ) : isVideo ? (
               <Film size={13} />
+            ) : isAudio ? (
+              <Music size={13} />
             ) : isImage ? (
               <ImageIcon size={13} />
             ) : (

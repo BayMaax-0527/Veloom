@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ExternalLink, FolderInput } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { QuickInboxDayDetail, QuickInboxDaySummary } from "../../../shared/src/Types.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -20,7 +21,9 @@ export function QuickInboxHistoryCard({
 }: QuickInboxHistoryCardProps) {
   const { t } = useT();
   const activeDay = useRef<HTMLButtonElement>(null);
+  const prevProjectIdRef = useRef<string>(projectId);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [detailLoadFailed, setDetailLoadFailed] = useState(false);
   const [days, setDays] = useState<QuickInboxDaySummary[]>([]);
   const [selectedDate, setSelectedDate] = useState<string | null>(requestedDate ?? null);
   const [detail, setDetail] = useState<QuickInboxDayDetail | null>(null);
@@ -34,6 +37,14 @@ export function QuickInboxHistoryCard({
 
   useEffect(() => {
     let active = true;
+    const projectChanged = prevProjectIdRef.current !== projectId;
+    prevProjectIdRef.current = projectId;
+    if (projectChanged) {
+      setDays([]);
+      setDetail(null);
+      setDetailLoadFailed(false);
+      setSelectedDate(requestedDate ?? null);
+    }
     setLoadFailed(false);
     void window.veloom.quickInbox
       .listDays(projectId)
@@ -61,6 +72,7 @@ export function QuickInboxHistoryCard({
 
   useEffect(() => {
     setDetail(null);
+    setDetailLoadFailed(false);
     if (!selectedDate) return;
     let active = true;
     void window.veloom.quickInbox
@@ -76,12 +88,21 @@ export function QuickInboxHistoryCard({
         );
       })
       .catch(() => {
-        if (active) setDetail(null);
+        if (active) {
+          setDetail(null);
+          setDetailLoadFailed(true);
+        }
       });
     return () => {
       active = false;
     };
   }, [projectId, selectedDate, refreshSignal]);
+
+  function handleRevealLocalPath(filePath: string, date: string) {
+    void Promise.resolve(window.veloom.quickInbox.revealLocalPath(projectId, filePath, date)).catch((err) => {
+      toast.error(formatIpcError(err, t("error.actionFailed")));
+    });
+  }
 
   const target = detail?.preview?.target;
   const entries = detail?.preview?.entries ?? [];
@@ -155,6 +176,12 @@ export function QuickInboxHistoryCard({
           })}
         </div>
 
+        {detailLoadFailed && selectedDate && (
+          <div className="vl-settings-row-empty" role="alert">
+            {t("cc.inbox.loadFailed")}
+          </div>
+        )}
+
         {detail && detail.date === selectedDate && (
           <div className="vl-inbox-day-viewer">
             <div className="vl-inbox-day-viewer-head">
@@ -178,9 +205,7 @@ export function QuickInboxHistoryCard({
                 type="button"
                 className="vl-modal-text-btn"
                 title={t("cc.inbox.revealDayTooltip")}
-                onClick={() =>
-                  void window.veloom.quickInbox.revealLocalPath(projectId, detail.filePath, detail.date)
-                }
+                onClick={() => handleRevealLocalPath(detail.filePath, detail.date)}
               >
                 {t("cc.inbox.viewOriginal")} <ArrowUpRight size={12} />
               </button>
@@ -204,9 +229,7 @@ export function QuickInboxHistoryCard({
                         key={path}
                         className="vl-inbox-ext-link"
                         title={path}
-                        onClick={() =>
-                          void window.veloom.quickInbox.revealLocalPath(projectId, path, detail.date)
-                        }
+                        onClick={() => handleRevealLocalPath(path, detail.date)}
                       >
                         <ExternalLink size={12} />
                         {path.split(/[\\/]/).pop()}

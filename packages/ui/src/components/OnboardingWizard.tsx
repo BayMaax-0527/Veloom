@@ -1,24 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
-import { ArrowRight, Check, CheckCircle2, FolderOpen, Globe, Sparkles, UserCheck } from "lucide-react";
 import {
-  normalizeLoomiAppearance,
   type AppPreferences,
   type AppPreferencesPatch,
   type LoomDomainScope,
+  type LoomiAppearancePatch,
+  normalizeLoomiAppearance,
   type ProjectRecord,
   type ProviderInfo,
   type ThemePreference,
-  type LoomiAppearancePatch,
 } from "@veloom/shared";
-import { resolveLocalePreference, setActiveLocale, type LocalePreference } from "@veloom/shared/I18n.js";
+import { type LocalePreference, resolveLocalePreference, setActiveLocale } from "@veloom/shared/I18n.js";
 import type { CoreOptions } from "@veloom/shared/LoomCoreTypes";
+import { ArrowRight, Check, CheckCircle2, FolderOpen, Globe, Sparkles, UserCheck } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
-import { OnboardingEngineStep } from "./OnboardingEngineStep.js";
-import { TimePickerPopover } from "./TimePickerPopover.js";
 import { LoomiAvatar, LoomiSwatch } from "./LoomiAvatar.js";
 import {
   getLoomiMouthLabel,
@@ -29,6 +27,8 @@ import {
   LOOMI_SPECIES_CATALOG,
 } from "./LoomiCatalog.js";
 import { formatAcceleratorLabel } from "./LoomiShortcut.js";
+import { OnboardingEngineStep } from "./OnboardingEngineStep.js";
+import { TimePickerPopover } from "./TimePickerPopover.js";
 
 const FEATURED_SPECIES_IDS = ["miu", "puff", "koko", "pip"] as const;
 
@@ -121,6 +121,13 @@ export function OnboardingWizard({
   const appearance = preferences ? normalizeLoomiAppearance(preferences.loomiAppearance) : localAppearance;
   const loomiShortcutLabel = formatAcceleratorLabel(preferences?.globalShortcut ?? "Alt+Space");
 
+  function patchPreferences(patch: AppPreferencesPatch) {
+    if (!onUpdatePreferences) return;
+    void Promise.resolve(onUpdatePreferences(patch)).catch((err) => {
+      setError(formatIpcError(err, t("error.saveFailed")));
+    });
+  }
+
   function handleChangeLocale(next: LocalePreference) {
     setLocalLocale(next);
     const resolved = resolveLocalePreference(
@@ -129,7 +136,7 @@ export function OnboardingWizard({
     );
     setActiveLocale(resolved);
     syncDocumentLocale(resolved);
-    void onUpdatePreferences?.({ locale: next });
+    patchPreferences({ locale: next });
   }
 
   useEffect(() => {
@@ -200,7 +207,7 @@ export function OnboardingWizard({
 
   function handlePatchAppearance(patch: LoomiAppearancePatch) {
     setLocalAppearance((prev) => normalizeLoomiAppearance({ ...prev, ...patch }));
-    void onUpdatePreferences?.({ loomiAppearance: patch });
+    patchPreferences({ loomiAppearance: patch });
   }
 
   async function handleFinish(opts?: { skip?: boolean; openLoomiAfter?: boolean }) {
@@ -578,7 +585,7 @@ export function OnboardingWizard({
                         className="vl-onboarding-seg-tab"
                         onClick={() => {
                           setLocalFontSize(sz);
-                          void onUpdatePreferences?.({ contentFontSize: sz });
+                          patchPreferences({ contentFontSize: sz });
                         }}
                       >
                         {sz}px
@@ -609,7 +616,7 @@ export function OnboardingWizard({
                       className="vl-onboarding-seg-tab"
                       onClick={() => {
                         setLocalEnterMode("enter");
-                        void onUpdatePreferences?.({ enterKeyMode: "enter" });
+                        patchPreferences({ enterKeyMode: "enter" });
                       }}
                     >
                       Enter
@@ -620,7 +627,7 @@ export function OnboardingWizard({
                       className="vl-onboarding-seg-tab"
                       onClick={() => {
                         setLocalEnterMode("cmd_enter");
-                        void onUpdatePreferences?.({ enterKeyMode: "cmd_enter" });
+                        patchPreferences({ enterKeyMode: "cmd_enter" });
                       }}
                     >
                       {formatAcceleratorLabel("CommandOrControl+Enter")}

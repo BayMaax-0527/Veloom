@@ -658,7 +658,16 @@ export function sanitizeBrowserDownloadFilename(rawFileName: string): string {
   if (WINDOWS_RESERVED_DEVICE_RE.test(cleaned)) {
     cleaned = `_${cleaned}`;
   }
-  return cleaned.slice(0, 120) || "download";
+  if (cleaned.length > 120) {
+    const ext = extname(cleaned);
+    if (ext && ext.length < 120) {
+      const stem = cleaned.slice(0, -ext.length);
+      cleaned = `${stem.slice(0, Math.max(1, 120 - ext.length))}${ext}`;
+    } else {
+      cleaned = cleaned.slice(0, 120);
+    }
+  }
+  return cleaned || "download";
 }
 
 export function buildInboxDownloadTarget(

@@ -455,7 +455,16 @@ function MindMapInner({
         openMenu={openMenu}
         exporting={exporting}
         fileActions={fileActions}
-        onBack={onBack}
+        onBack={
+          onBack
+            ? () => {
+                void (async () => {
+                  if (!(await saveNow())) return;
+                  onBack();
+                })();
+              }
+            : undefined
+        }
         backLabel={resolvedBackLabel}
         effectiveAiStatus={ai.effectiveAiStatus}
         aiReviewOpen={Boolean(ai.activeAiDraft && ai.aiReviewExpanded)}

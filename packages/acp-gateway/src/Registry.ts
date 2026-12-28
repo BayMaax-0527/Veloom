@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { toUnpackedAsarPath } from "@veloom/shared/AsarPath.js";
 import {
   BLOCKED_CLAUDE_POLICY_REASON,
   isBlockedApiBaseUrl,
@@ -217,18 +218,14 @@ async function checkExecutableRegularFile(targetPath: string): Promise<string | 
       .split(";")
       .map((ext) => ext.trim())
       .filter(Boolean);
-    for (const ext of pathext) {
-      candidates.push(`${targetPath}${ext}`);
-      candidates.push(`${targetPath}${ext.toLowerCase()}`);
-    }
+    for (const ext of pathext) candidates.push(`${targetPath}${ext}`, `${targetPath}${ext.toLowerCase()}`);
   }
-  for (const candidate of candidates) {
+  for (const raw of candidates) {
+    const candidate = toUnpackedAsarPath(raw);
     try {
       const info = await stat(candidate);
       if (!info.isFile()) continue;
-      if (process.platform !== "win32") {
-        await access(candidate, constants.X_OK);
-      }
+      if (process.platform !== "win32") await access(candidate, constants.X_OK);
       return candidate;
     } catch {
       // continue
@@ -289,7 +286,9 @@ export function getProviderDefinitions(
   const seen = new Set<string>();
 
   for (const recipe of CURATED_CLI_RECIPES) {
-    const localAdapter = recipe.adapterBin ? join(root, "node_modules", ".bin", recipe.adapterBin) : null;
+    const bin =
+      recipe.adapterBin && process.platform === "win32" ? `${recipe.adapterBin}.cmd` : recipe.adapterBin;
+    const localAdapter = bin ? toUnpackedAsarPath(join(root, "node_modules", ".bin", bin)) : null;
     defs.push({
       id: recipe.id,
       label: recipe.label,

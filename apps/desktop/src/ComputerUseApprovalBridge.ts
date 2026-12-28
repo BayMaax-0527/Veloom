@@ -4,6 +4,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { VELOOM_SELF_BUNDLE_IDS } from "@veloom/shared/AsarPath.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { ComputerUseKillSwitch } from "./ComputerUseKillSwitch.js";
@@ -222,6 +223,9 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
 
   const server: Server = createServer((socket) => {
     activeSockets.add(socket);
+    socket.on("error", () => {
+      socket.destroy();
+    });
     const decoder = new StringDecoder("utf8");
     let buffer = "";
     const send = (payload: Record<string, unknown>) => {
@@ -298,7 +302,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           appName: msg.target.appName || msg.target.appId || "",
           rawMessage: [msg.target.appId, msg.target.appName, msg.target.windowId].filter(Boolean).join(" "),
           selfPid: process.pid,
-          selfBundleId: "com.veloom.desktop",
+          selfBundleId: VELOOM_SELF_BUNDLE_IDS[0],
           appRules: [],
         });
         if (targetCheck.decision === "hard_block") {
@@ -438,7 +442,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         appName: parsed.appName,
         rawMessage: msg.message,
         selfPid: process.pid,
-        selfBundleId: "com.veloom.desktop",
+        selfBundleId: VELOOM_SELF_BUNDLE_IDS[0],
         appRules: policy.appRules,
       });
 

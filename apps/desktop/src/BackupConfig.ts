@@ -11,6 +11,7 @@ import {
 import { isBlockedRuntimeEnvVarName } from "../../../packages/shared/src/SecurityRules.js";
 import { redactSensitiveLogText } from "../../../packages/shared/src/StructuredLogger.js";
 import {
+  DEFAULT_PERMISSION_POLICY,
   sanitizePermissionPolicy,
   sanitizePreferences,
 } from "../../../packages/config-store/src/StoreHelpers.js";
@@ -317,35 +318,30 @@ export function restoreConfig(
       (p) => !isUnsafeAllowPattern(p)
     );
     const safeIncomingTrustedDirs = (incoming.trustedExternalReadDirs ?? []).filter((d) => !isRootDir(d));
-    if (local && typeof local === "object" && !Array.isArray(local)) {
-      const cur = sanitizePermissionPolicy(fields(local));
-      const localShellAllow = new Set(cur.shellAllowPatterns ?? []);
-      const localTrustedDirs = new Set(cur.trustedExternalReadDirs ?? []);
-      // Never silently weaken stricter local confirmation/deny guardrails or expand allowlists from an unsigned backup ZIP.
-      result = {
-        ...incoming,
-        autoApproveProjectReads: incoming.autoApproveProjectReads && cur.autoApproveProjectReads,
-        autoApproveProjectWrites: incoming.autoApproveProjectWrites && cur.autoApproveProjectWrites,
-        requireConfirmForShell: incoming.requireConfirmForShell || cur.requireConfirmForShell,
-        autoApproveExternalMcpReads: incoming.autoApproveExternalMcpReads && cur.autoApproveExternalMcpReads,
-        requireConfirmForExternalWrites:
-          incoming.requireConfirmForExternalWrites || cur.requireConfirmForExternalWrites,
-        shellAllowPatterns: safeIncomingShellAllow.filter((p) => localShellAllow.has(p)),
-        trustedExternalReadDirs: safeIncomingTrustedDirs.filter((d) => localTrustedDirs.has(d)),
-        shellDenyPatterns: [
-          ...new Set([...(cur.shellDenyPatterns ?? []), ...(incoming.shellDenyPatterns ?? [])]),
-        ],
-        protectedFilePatterns: [
-          ...new Set([...(cur.protectedFilePatterns ?? []), ...(incoming.protectedFilePatterns ?? [])]),
-        ],
-      };
-    } else {
-      result = {
-        ...incoming,
-        shellAllowPatterns: safeIncomingShellAllow,
-        trustedExternalReadDirs: safeIncomingTrustedDirs,
-      };
-    }
+    const cur =
+      local && typeof local === "object" && !Array.isArray(local)
+        ? sanitizePermissionPolicy(fields(local))
+        : DEFAULT_PERMISSION_POLICY;
+    const localShellAllow = new Set(cur.shellAllowPatterns ?? []);
+    const localTrustedDirs = new Set(cur.trustedExternalReadDirs ?? []);
+    // Never silently weaken stricter local/default confirmation/deny guardrails or expand allowlists from an unsigned backup ZIP.
+    result = {
+      ...incoming,
+      autoApproveProjectReads: incoming.autoApproveProjectReads && cur.autoApproveProjectReads,
+      autoApproveProjectWrites: incoming.autoApproveProjectWrites && cur.autoApproveProjectWrites,
+      requireConfirmForShell: incoming.requireConfirmForShell || cur.requireConfirmForShell,
+      autoApproveExternalMcpReads: incoming.autoApproveExternalMcpReads && cur.autoApproveExternalMcpReads,
+      requireConfirmForExternalWrites:
+        incoming.requireConfirmForExternalWrites || cur.requireConfirmForExternalWrites,
+      shellAllowPatterns: safeIncomingShellAllow.filter((p) => localShellAllow.has(p)),
+      trustedExternalReadDirs: safeIncomingTrustedDirs.filter((d) => localTrustedDirs.has(d)),
+      shellDenyPatterns: [
+        ...new Set([...(cur.shellDenyPatterns ?? []), ...(incoming.shellDenyPatterns ?? [])]),
+      ],
+      protectedFilePatterns: [
+        ...new Set([...(cur.protectedFilePatterns ?? []), ...(incoming.protectedFilePatterns ?? [])]),
+      ],
+    };
   } else if (name === "api-providers.json") {
     const incomingProfiles = Array.isArray(fields(safe).profiles)
       ? (fields(safe).profiles as unknown[]).filter((raw) => {

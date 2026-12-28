@@ -8,7 +8,7 @@
     align-items: center;
     gap: var(--vl-capsule-gap, 8px);
     position: relative;
-    z-index: var(--vl-z-sticky);
+    z-index: var(--vl-z-popover);
     flex: 0 0 auto;
     min-width: 0;
     min-height: calc(var(--vl-capsule-height, 36px) + 12px);

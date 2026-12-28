@@ -67,7 +67,7 @@ export function redactSensitiveLogText(input: string): string {
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED_JWT]")
     .replace(/enc:v1:[A-Za-z0-9+/=]{8,}/g, "[REDACTED_ENCRYPTED]")
     .replace(
-      /("(?:apiKey|x-goog-api-key|x-api-key|api-key|password|encryptedPassword|accessToken|refreshToken|idToken|access_token|refresh_token|id_token|oauthAccessToken|oauthRefreshToken|encryptedOauthAccessToken|encryptedOauthRefreshToken|code_verifier|client_secret|token|secret|authorization|cookie)"\s*:\s*)"[^"]*"/gi,
+      /("(?:apiKey|x-goog-api-key|x-api-key|api-key|password|encryptedPassword|accessToken|refreshToken|idToken|access_token|refresh_token|id_token|oauthAccessToken|oauthRefreshToken|encryptedOauthAccessToken|encryptedOauthRefreshToken|code_verifier|client_secret|token|secret|authorization|cookie)"\s*:\s*)"(?:\\.|[^"\\])*"/gi,
       '$1"[REDACTED]"'
     );
 }

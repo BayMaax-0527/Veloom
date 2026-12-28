@@ -11,21 +11,21 @@ import {
   buildGoalRoundPrompt,
   clampGoalMaxRounds,
   DEFAULT_GOAL_MAX_ROUNDS,
+  type GoalSlashParseResult,
   MAX_GOAL_ROUNDS_CAP,
   parseGoalSlashCommand,
   parsePersistedGoal,
   serializeGoalForDb,
   VALID_GOAL_STATUSES,
-  type GoalSlashParseResult,
 } from "./GoalDriverHelpers.js";
 
 export {
   BLOCKED_CHECK_FLOOR,
   buildGoalRoundPrompt,
   DEFAULT_GOAL_MAX_ROUNDS,
+  type GoalSlashParseResult,
   MAX_GOAL_ROUNDS_CAP,
   parseGoalSlashCommand,
-  type GoalSlashParseResult,
 };
 
 export interface GoalDriverOptions {
@@ -79,6 +79,16 @@ export class GoalDriver {
     this.opts = options;
   }
 
+  private armSession(sessionId: string): void {
+    this.armedSessions.add(sessionId);
+    this.armedSince.set(sessionId, Date.now());
+  }
+
+  private disarmSession(sessionId: string): boolean {
+    this.armedSince.delete(sessionId);
+    return this.armedSessions.delete(sessionId);
+  }
+
   getGoal(sessionId: string): SessionGoalState | null {
     const hydrated = this.loadGoal(sessionId);
     return hydrated ? { ...hydrated } : null;
@@ -119,8 +129,7 @@ export class GoalDriver {
       consecutiveBlockedChecks: 0,
       updatedAt: Date.now(),
     };
-    this.armedSessions.add(sessionId);
-    this.armedSince.set(sessionId, Date.now());
+    this.armSession(sessionId);
     this.saveGoal(sessionId, goal);
     return { ok: true, goal: { ...goal } };
   }
@@ -171,8 +180,7 @@ export class GoalDriver {
         } else {
           nextStatus = "blocked";
           nextActivation = "disarmed";
-          this.armedSessions.delete(sessionId);
-          this.armedSince.delete(sessionId);
+          this.disarmSession(sessionId);
           this.cancelPendingRound(sessionId);
         }
       } else if (patch.status === "complete") {
@@ -180,22 +188,19 @@ export class GoalDriver {
         nextActivation = "disarmed";
         nextBlockedChecks = 0;
         nextBlockedReason = undefined;
-        this.armedSessions.delete(sessionId);
-        this.armedSince.delete(sessionId);
+        this.disarmSession(sessionId);
         this.cancelPendingRound(sessionId);
       } else if (patch.status === "paused") {
         nextStatus = "paused";
         nextActivation = "disarmed";
-        this.armedSessions.delete(sessionId);
-        this.armedSince.delete(sessionId);
+        this.disarmSession(sessionId);
         this.cancelPendingRound(sessionId);
       } else if (patch.status === "active") {
         nextStatus = "active";
         nextActivation = "armed";
         nextBlockedChecks = 0;
         nextBlockedReason = undefined;
-        this.armedSessions.add(sessionId);
-        this.armedSince.set(sessionId, Date.now());
+        this.armSession(sessionId);
       }
     } else if (patch.progressSummary?.trim()) {
       nextBlockedChecks = 0;
@@ -253,7 +258,7 @@ export class GoalDriver {
     if (!existing) return { ok: false, error: "No goal exists for this session." };
     this.cancelPendingRound(sessionId);
     const current = this.loadGoal(sessionId) ?? existing;
-    this.armedSessions.delete(sessionId);
+    this.disarmSession(sessionId);
     const updated: SessionGoalState = {
       ...current,
       status: "paused",
@@ -270,7 +275,7 @@ export class GoalDriver {
     if (!existing) return { ok: false, error: "No goal exists for this session." };
     this.cancelPendingRound(sessionId);
     const current = this.loadGoal(sessionId) ?? existing;
-    this.armedSessions.add(sessionId);
+    this.armSession(sessionId);
     const maxRounds =
       current.roundCount >= current.maxRounds
         ? Math.min(MAX_GOAL_ROUNDS_CAP, current.roundCount + DEFAULT_GOAL_MAX_ROUNDS)
@@ -295,7 +300,7 @@ export class GoalDriver {
 
   clearGoal(sessionId: string): { ok: boolean; cleared: boolean } {
     this.cancelPendingRound(sessionId);
-    this.armedSessions.delete(sessionId);
+    this.disarmSession(sessionId);
     const hadGoal = this.loadGoal(sessionId) !== null;
     this.cache.set(sessionId, null);
     this.opts.setPersistedGoal(sessionId, null);
@@ -347,7 +352,7 @@ export class GoalDriver {
   onTurnSettled(sessionId: string, outcome: "completed" | "cancelled" | "error"): boolean {
     if (outcome === "cancelled" || outcome === "error") {
       this.cancelPendingRound(sessionId);
-      if (this.armedSessions.delete(sessionId)) {
+      if (this.disarmSession(sessionId)) {
         const current = this.loadGoal(sessionId);
         if (current) {
           const disarmed: SessionGoalState = { ...current, activation: "disarmed", updatedAt: Date.now() };
@@ -362,7 +367,7 @@ export class GoalDriver {
     const goal = this.loadGoal(sessionId);
     if (!goal || goal.activation !== "armed" || goal.status !== "active") return false;
     if (goal.roundCount >= goal.maxRounds) {
-      this.armedSessions.delete(sessionId);
+      this.disarmSession(sessionId);
       const capped: SessionGoalState = {
         ...goal,
         status: "paused",
@@ -385,8 +390,7 @@ export class GoalDriver {
 
   disposeSession(sessionId: string): void {
     this.cancelPendingRound(sessionId, { replayNotices: false });
-    this.armedSessions.delete(sessionId);
-    this.armedSince.delete(sessionId);
+    this.disarmSession(sessionId);
     this.cache.delete(sessionId);
   }
 
@@ -415,7 +419,7 @@ export class GoalDriver {
       const latest = this.loadGoal(sessionId);
       if (!latest || latest.activation !== "armed" || latest.status !== "active") return;
       if (latest.roundCount >= latest.maxRounds) {
-        this.armedSessions.delete(sessionId);
+        this.disarmSession(sessionId);
         this.saveGoal(sessionId, {
           ...latest,
           status: "paused",
@@ -427,8 +431,7 @@ export class GoalDriver {
       }
       const startedAt = this.armedSince.get(sessionId);
       if (startedAt && Date.now() - startedAt > MAX_GOAL_ARMED_MS) {
-        this.armedSessions.delete(sessionId);
-        this.armedSince.delete(sessionId);
+        this.disarmSession(sessionId);
         this.saveGoal(sessionId, {
           ...latest,
           status: "paused",
@@ -441,7 +444,7 @@ export class GoalDriver {
       }
       const budgetReason = this.opts.checkBudget?.(sessionId) ?? null;
       if (budgetReason) {
-        this.armedSessions.delete(sessionId);
+        this.disarmSession(sessionId);
         this.saveGoal(sessionId, {
           ...latest,
           status: "paused",

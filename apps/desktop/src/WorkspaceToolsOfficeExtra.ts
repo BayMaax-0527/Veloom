@@ -1,13 +1,13 @@
-import { emptyAppendResult, officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
-import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
-import { mkdir } from "node:fs/promises";
-import { dirname, relative } from "node:path";
+import { lstat, mkdir } from "node:fs/promises";
+import { basename, dirname, extname, join, relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
+import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
 import { generateMindMapJson, type MindMapGenerationInput } from "@veloom/shared/MindmapGenerator.js";
+import { emptyAppendResult, officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
 import { editPptxInPlace, type PptxEditOp } from "@veloom/shared/OfficeInPlaceEditor.js";
 import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
-import { editDocxInPlace, editXlsxInPlace, type DocxEditOp, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
+import { type DocxEditOp, editDocxInPlace, editXlsxInPlace, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import type { ExtraWorkspaceToolContext } from "./WorkspaceToolsExtra.js";
 
@@ -289,8 +289,23 @@ export async function executeOfficeExtraWorkspaceTool(
     const buf = Buffer.from(generated.json, "utf8");
     const safeTarget = await resolveProjectPath(ctx.projectRoot, targetPath, true);
     await mkdir(dirname(safeTarget), { recursive: true });
-    await ctx.onBeforeWrite?.(safeTarget);
-    const savedPath = await createUniqueProjectFile(ctx.projectRoot, safeTarget, buf);
+    const ext = extname(safeTarget);
+    const stem = basename(safeTarget, ext);
+    const dir = dirname(safeTarget);
+    let uniqueTarget = safeTarget;
+    for (let sequence = 1; ; sequence += 1) {
+      const candidateName = sequence === 1 ? basename(safeTarget) : `${stem}-${sequence}${ext}`;
+      const candidate = await resolveProjectPath(ctx.projectRoot, join(dir, candidateName), true);
+      const exists = await lstat(candidate)
+        .then(() => true)
+        .catch((err) => (err as NodeJS.ErrnoException)?.code !== "ENOENT");
+      if (!exists) {
+        uniqueTarget = candidate;
+        break;
+      }
+    }
+    await ctx.onBeforeWrite?.(uniqueTarget);
+    const savedPath = await createUniqueProjectFile(ctx.projectRoot, uniqueTarget, buf);
     const savedRel = relative(ctx.projectRoot, savedPath);
     ctx.onWrite(savedPath);
     return {

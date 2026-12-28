@@ -1,5 +1,6 @@
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
 import {
   formatMultiGroupSenseId,
@@ -10,6 +11,8 @@ import {
   type PluginManifest,
   type PluginSenseSourceSpec,
 } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { buildDeclarativeSenseArgv } from "./PluginCliAuth.js";
 import {
@@ -106,6 +109,107 @@ export async function trustedSource(host: ConnectorHost, plugin: PluginManifest)
     "插件程序、版本或账号检查声明未通过核对"
   );
   return trusted;
+}
+
+const TRUSTED_CLI_OVERRIDE_UNIX_DIRS = [
+  "/opt/homebrew/bin",
+  "/opt/homebrew/sbin",
+  "/opt/homebrew/Cellar",
+  "/opt/homebrew/opt",
+  "/opt/homebrew/lib/node_modules",
+  "/usr/local/bin",
+  "/usr/local/sbin",
+  "/usr/local/Cellar",
+  "/usr/local/opt",
+  "/usr/local/lib/node_modules",
+  "/usr/bin",
+  "/bin",
+  "/usr/lib/node_modules",
+  "/snap/bin",
+  "/Applications/LibreOffice.app/Contents/MacOS",
+];
+
+function sameCliCommandBasename(a: string, b: string): boolean {
+  const ba = basename(a);
+  const bb = basename(b);
+  if (ba === bb) return true;
+  if (process.platform === "win32") {
+    const strip = (s: string) => s.replace(/\.(?:exe|cmd|bat)$/i, "").toLowerCase();
+    return strip(ba) === strip(bb);
+  }
+  return false;
+}
+
+function trustedCliOverrideRoots(dataDir: string, managedDirs: readonly string[]): string[] {
+  const home = homedir();
+  const roots: string[] = [...managedDirs];
+  if (dataDir.trim()) roots.push(resolve(dataDir));
+  if (process.platform === "win32") {
+    for (const dir of [
+      ...platformAdapter.extraSystemBinDirs(),
+      process.env.ProgramFiles,
+      process.env["ProgramFiles(x86)"],
+      process.env.LOCALAPPDATA,
+      process.env.APPDATA,
+      join(home, "scoop"),
+      join(home, ".cargo", "bin"),
+      join(home, ".local", "bin"),
+    ]) {
+      if (dir?.trim()) roots.push(dir.trim());
+    }
+  } else {
+    roots.push(
+      ...TRUSTED_CLI_OVERRIDE_UNIX_DIRS,
+      join(home, ".local", "bin"),
+      join(home, ".volta"),
+      join(home, ".nvm"),
+      join(home, ".fnm"),
+      join(home, ".local", "share", "mise"),
+      join(home, ".local", "share", "pnpm"),
+      join(home, ".cargo", "bin"),
+      join(home, ".npm-global"),
+      join(home, ".yarn", "bin"),
+      join(home, ".asdf"),
+      join(home, "go", "bin"),
+      join(home, "bin"),
+      join(home, "Applications")
+    );
+  }
+  return Array.from(new Set(roots.map((r) => resolve(r))));
+}
+
+/**
+ * Validates an optional `settings.cliCommand` override so arbitrary paths outside
+ * Veloom's managed runtime/data directory or standard system/user bin directories
+ * (e.g. `/tmp/evil/dws`) cannot be executed by a plugin connector.
+ */
+export async function resolveTrustedCliCommandOverride(
+  configuredSetting: unknown,
+  defaultCmd: string,
+  dataDir: string,
+  managedDirs: readonly string[]
+): Promise<string> {
+  const raw = typeof configuredSetting === "string" ? configuredSetting.trim() : "";
+  if (!raw || raw === defaultCmd) return defaultCmd;
+  if (!isAbsolute(raw)) {
+    if (!sameCliCommandBasename(raw, defaultCmd)) return defaultCmd;
+    ensure(!/[\\/]/.test(raw), "自定义插件程序仅支持可执行文件名或受信任目录内的绝对路径");
+    return raw;
+  }
+  ensure(sameCliCommandBasename(raw, defaultCmd), "自定义插件程序文件名与内置声明不一致");
+  const resolvedCandidate = resolve(raw);
+  const realCandidate = await realpath(resolvedCandidate).catch(() => null);
+  ensure(realCandidate !== null, "自定义插件程序不存在或无法访问");
+  const roots = trustedCliOverrideRoots(dataDir, managedDirs);
+  const realRoots = await Promise.all(roots.map((r) => realpath(r).catch(() => r)));
+  const allRoots = Array.from(new Set([...roots, ...realRoots]));
+  const inTrustedRoot = (target: string) =>
+    allRoots.some((root) => target !== root && isContainedPath(target, root));
+  ensure(
+    inTrustedRoot(resolvedCandidate) && inTrustedRoot(realCandidate),
+    "自定义插件程序路径不在受信任的系统或托管安装目录中"
+  );
+  return resolvedCandidate;
 }
 
 function connectorSearchDirs(host: ConnectorHost, pluginId: string) {
@@ -267,13 +371,12 @@ export async function prepareCli(
   }
   ensure(specs.length > 0, "没有范围完整且与内置声明一致的只读来源，请核对插件设置");
   const dirs = connectorSearchDirs(host, trusted.id);
-  const configuredCmd =
-    typeof settings.cliCommand === "string" && settings.cliCommand.trim()
-      ? settings.cliCommand.trim()
-      : plugin.cli.command;
-  // Allow user-configured cliCommand override when it resolves to the same expected binary basename
-  const effectiveCmd =
-    basename(configuredCmd) === basename(plugin.cli.command) ? configuredCmd : plugin.cli.command;
+  const effectiveCmd = await resolveTrustedCliCommandOverride(
+    settings.cliCommand,
+    plugin.cli.command,
+    host.dataDir,
+    dirs
+  );
   const customEnv = safeConnectorCustomEnv(
     host.cachedPreferences?.runtimeEnv?.customVars,
     effectiveCmd,

@@ -1,32 +1,45 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import type { ApiMaterialImage, ApiToolExecResult } from "@veloom/acp-gateway";
 import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
+import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import {
   ALLOWED_CONVERT_FORMATS,
   DOCUMENT_CONVERT_TOOL_NAME,
   DOCUMENT_RECALCULATE_TOOL_NAME,
   DOCUMENT_RENDER_TOOL_NAME,
-  RECALCULABLE_EXTS,
-  RENDERABLE_EXTS,
   detectPdfPageCount,
   parseRequestedPages,
+  RECALCULABLE_EXTS,
+  RENDERABLE_EXTS,
   resolveAuthorizedOfficePath,
   scanXlsxCachedFormulaErrors,
 } from "./OfficeDocumentPaths.js";
 import { findSofficeBinary } from "./OfficePreview.js";
 import {
+  type ConvertIsolatedParams,
+  type ConvertIsolatedResult,
   convertIsolated,
   findMacRasterizerBinary,
   findPdftoppmBinary,
   runProcessIsolated,
-  type ConvertIsolatedParams,
-  type ConvertIsolatedResult,
 } from "./OfficeProcessRunner.js";
 import { isContainedPath } from "./SecurityRules.js";
 
@@ -34,9 +47,9 @@ export {
   DOCUMENT_CONVERT_TOOL_NAME,
   DOCUMENT_RECALCULATE_TOOL_NAME,
   DOCUMENT_RENDER_TOOL_NAME,
+  isOfficeDocumentTool,
   OFFICE_DOCUMENT_TOOL_DEFINITIONS,
   OFFICE_DOCUMENT_TOOL_NAMES,
-  isOfficeDocumentTool,
   parseRequestedPages,
   resolveAuthorizedOfficePath,
 } from "./OfficeDocumentPaths.js";
@@ -260,13 +273,20 @@ async function stageAndReplaceWorkspaceFile(params: {
         throw new Error(`Target path changed during Office write: ${params.targetPath}`);
       }
       if (preCommit.existingRegularFile) {
-        await moveToSystemTrash(preCommit.realTargetPath);
+        // Trash a recoverable copy before the single atomic replacement. Moving
+        // the live file first would leave its path empty if rename failed.
+        const previous = join(
+          verified.realTargetDir,
+          `.veloom-previous-${randomUUID()}${extname(preCommit.realTargetPath)}`
+        );
+        await copyFile(
+          preCommit.realTargetPath,
+          previous,
+          constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE
+        );
+        await moveToSystemTrash(previous);
       }
-      const postTrashInfo = await lstat(preCommit.realTargetPath).catch(() => null);
-      if (postTrashInfo) {
-        throw new Error(`Target path reappeared unexpectedly before atomic rename: ${params.targetPath}`);
-      }
-      await rename(stagePath, preCommit.realTargetPath);
+      await renameWithWinRetry(stagePath, preCommit.realTargetPath);
       return preCommit.realTargetPath;
     } catch (stageErr) {
       await moveToSystemTrash(stagePath).catch(() => {});
@@ -619,6 +639,7 @@ export async function executeOfficeDocumentTool(
         outDir: workDir,
         signal: ctx.signal,
       });
+      await ctx.onBeforeWrite?.(dest.path);
       const writtenPath = await stageAndReplaceWorkspaceFile({
         projectRoot: ctx.projectRoot,
         targetPath: dest.path,

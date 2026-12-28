@@ -40,10 +40,10 @@
 
   .editErrorBanner {
     position: absolute;
-    top: 10px;
+    bottom: 14px;
     left: 50%;
     transform: translateX(-50%);
-    z-index: var(--vl-z-popover);
+    z-index: var(--vl-z-dropdown);
     max-width: min(540px, calc(100% - 32px));
     width: max-content;
     display: flex;
@@ -58,6 +58,10 @@
     color: var(--vl-danger-ink);
     font-size: var(--vl-text-xs);
     line-height: 1.45;
+  }
+
+  .editErrorBannerAboveDock {
+    bottom: 56px;
   }
 
   /* ── Shared Markdown-Aligned Strip Popover Menu ── */
@@ -295,7 +299,7 @@
   .wordBlockDirty::before {
     content: "";
     position: absolute;
-    left: -6px;
+    left: -2px;
     top: 6px;
     bottom: 6px;
     width: 2px;
@@ -305,7 +309,7 @@
 
   .wordGripBtn {
     position: absolute;
-    left: -28px;
+    left: -26px;
     top: 5px;
     width: 22px;
     height: 24px;
@@ -339,9 +343,9 @@
 
   .wordGripMenu {
     position: absolute;
-    left: -28px;
+    left: -26px;
     top: 32px;
-    z-index: var(--vl-z-popover);
+    z-index: var(--vl-z-dropdown);
     min-width: 168px;
     padding: 4px;
     border-radius: var(--vl-radius-md);
@@ -733,7 +737,7 @@
     position: absolute;
     top: 14px;
     right: 16px;
-    z-index: var(--vl-z-popover);
+    z-index: var(--vl-z-dropdown);
   }
 
   /* ── Markdown-Style Nearby Chip Action inside FloatingSelectionBar ── */

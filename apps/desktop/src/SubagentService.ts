@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
+  type ApiChatTurnMessage,
   getCuratedCliRecipe,
   isApiProviderId,
   TurnInbox,
-  type ApiChatTurnMessage,
 } from "@veloom/acp-gateway";
 import {
   assertAllowedApiRequest,
@@ -20,7 +20,7 @@ import type {
   SubagentStatus,
   SubagentSummary,
 } from "@veloom/shared/Types.js";
-import { scopedHistory, type HistoryScope } from "./ConversationHistory.js";
+import { type HistoryScope, scopedHistory } from "./ConversationHistory.js";
 import { mergeSubagentConstraints, type SubagentExecutionConstraints } from "./HistoryScopeGuard.js";
 import {
   buildForkPrefixFromSessionMessages,
@@ -28,19 +28,21 @@ import {
   DEFAULT_SUBAGENT_MAX_DEPTH,
   executeSubagentTurn,
   formatSubagentCompletionNotice,
+  type InternalSubagent,
+  type LaunchSubagentInput,
   makeSubagentPreview,
   prepareSubagentContinuationFromInbox,
   resolveDirectSubagentProfile,
-  toSubagentSummary,
-  waitForSubagentEvent,
-  waitForSubagentTreeIdle,
-  type InternalSubagent,
-  type LaunchSubagentInput,
   type SubagentAcpRunParams,
   type SubagentDirectRunParams,
   type SubagentServiceOptions,
+  toSubagentSummary,
   type WaitSubagentResult,
+  waitForSubagentEvent,
+  waitForSubagentTreeIdle,
 } from "./SubagentHelpers.js";
+import { hydrateSubagentSnapshots, resolveHydratedSubagentRuntime } from "./SubagentHydration.js";
+import { getActiveTaintGuard, type TurnTaintGuard } from "./TurnTaintGuard.js";
 
 export {
   DEFAULT_SUBAGENT_MAX_CONCURRENT,
@@ -59,6 +61,8 @@ const DEFAULT_MAX_SESSION_GENERATIONS = 1024;
 export class SubagentService {
   private readonly agents = new Map<string, InternalSubagent>();
   private readonly sessionConstraints = new Map<string, SubagentExecutionConstraints>();
+  private readonly sessionTaintGuards = new Map<string, TurnTaintGuard>();
+  private readonly agentTaintedSources = new Map<string, Set<string>>();
   private readonly settleListeners = new Set<(agent: InternalSubagent) => void>();
   private readonly sessionGenerations = new Map<string, number>();
   private readonly activeExecutions = new Set<Promise<void>>();
@@ -121,6 +125,7 @@ export class SubagentService {
       if (!this.agents.delete(target.id)) return;
       target.inbox.clear();
       target.pendingParentMessageIds.clear();
+      this.agentTaintedSources.delete(target.id);
       if (target.rootSessionId !== rootSessionId) {
         affectedOtherRoots.add(target.rootSessionId);
       }
@@ -165,6 +170,43 @@ export class SubagentService {
         this.sessionConstraints.delete(sessionId);
       }
     };
+  }
+
+  bindTurnTaintGuard(sessionId: string, guard: TurnTaintGuard | null): () => void {
+    if (!guard) {
+      this.sessionTaintGuards.delete(sessionId);
+      return () => {};
+    }
+    this.sessionTaintGuards.set(sessionId, guard);
+    return () => {
+      if (this.sessionTaintGuards.get(sessionId) === guard) {
+        this.sessionTaintGuards.delete(sessionId);
+      }
+    };
+  }
+
+  recordTaintedSource(agentId: string, source: string): void {
+    const clean = source.trim();
+    if (!clean) return;
+    let set = this.agentTaintedSources.get(agentId);
+    if (!set) {
+      set = new Set<string>();
+      this.agentTaintedSources.set(agentId, set);
+    }
+    set.add(clean);
+  }
+
+  getTaintedSources(agentOrSessionId: string): string[] {
+    const out = new Set<string>();
+    const agentSources = this.agentTaintedSources.get(agentOrSessionId);
+    if (agentSources) {
+      for (const s of agentSources) out.add(s);
+    }
+    const guard = this.sessionTaintGuards.get(agentOrSessionId);
+    if (guard) {
+      for (const s of guard.getTaintedSources()) out.add(s);
+    }
+    return Array.from(out);
   }
 
   getMaxConcurrent(): number {
@@ -214,45 +256,7 @@ export class SubagentService {
       updatedAt: number;
     }>
   ): void {
-    const validStatuses = new Set<SubagentStatus>(["completed", "failed", "interrupted", "idle"]);
-    for (const item of summaries) {
-      if (!item.id || !item.parentSessionId || this.agents.has(item.id)) continue;
-      const status: SubagentStatus = validStatuses.has(item.status as SubagentStatus)
-        ? (item.status as SubagentStatus)
-        : "interrupted";
-      const ts = item.updatedAt || Date.now();
-      const restored: InternalSubagent = {
-        id: item.id,
-        name: item.label || item.id,
-        parentSessionId: item.parentSessionId,
-        rootSessionId: item.parentSessionId,
-        providerKind: "spawn",
-        role: item.label || "subagent",
-        projectRoot: "",
-        projectName: "",
-        status,
-        depth: 1,
-        createdAt: ts,
-        updatedAt: ts,
-        lastMessagePreview: item.summary || undefined,
-        prefixMessages: [],
-        transcript: item.summary
-          ? [
-              {
-                id: `sm_hist_${item.id.slice(-8)}`,
-                role: status === "completed" ? "assistant" : "system",
-                text: item.summary,
-                createdAt: ts,
-              },
-            ]
-          : [],
-        inbox: new TurnInbox(),
-        activeAbort: null,
-        activeRunPromise: null,
-        pendingParentMessageIds: new Map(),
-      };
-      this.agents.set(item.id, restored);
-    }
+    hydrateSubagentSnapshots(this.agents, summaries);
   }
 
   async launchSubagent(
@@ -305,58 +309,64 @@ export class SubagentService {
     const rootSessionId = parentAgent ? parentAgent.rootSessionId : input.parentSessionId;
     const rootGen = this.sessionGenerations.get(rootSessionId) ?? 0;
     const globalGen = this.globalDisposeGeneration;
-    const rootSession = this.opts.getSession(rootSessionId);
-    const project = rootSession ? this.opts.getProject(rootSession.projectId) : null;
-    const projectRoot = parentAgent?.projectRoot ?? project?.path ?? process.cwd();
-    const projectName = parentAgent?.projectName ?? project?.name ?? "Workspace";
-
-    const parentConstraints: SubagentExecutionConstraints | undefined = parentAgent
-      ? { access: parentAgent.access, localOnly: parentAgent.localOnly }
-      : this.sessionConstraints.get(rootSessionId);
-    const projectLocalOnly = rootSession?.projectId
-      ? Boolean(await this.opts.isProjectLocalOnly?.(rootSession.projectId))
-      : false;
-    const effectiveConstraints = mergeSubagentConstraints(parentConstraints, {
-      access: input.access,
-      localOnly: Boolean(input.localOnly || projectLocalOnly),
-    });
-    const effectiveAccess = effectiveConstraints?.access;
-    const effectiveLocalOnly = Boolean(effectiveConstraints?.localOnly);
-
-    let historyScope: HistoryScope | null = null;
-    if (providerKind === "fork" && !parentAgent) {
-      try {
-        historyScope = this.opts.getHistoryScope?.(rootSessionId) ?? null;
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : "无法核验父会话历史范围。",
-        };
-      }
-    }
-
-    const prefixMessages: ApiChatTurnMessage[] =
-      providerKind === "fork"
-        ? parentAgent
-          ? [
-              ...parentAgent.prefixMessages,
-              ...parentAgent.transcript
-                .filter((m): m is SubagentMessage & { role: "user" | "assistant" } => m.role !== "system")
-                .map((m) => ({ role: m.role, content: m.text })),
-            ]
-          : buildForkPrefixFromSessionMessages(
-              scopedHistory(this.opts.listMessages(rootSessionId), historyScope)
-            )
-        : [];
-
-    let resolvedProviderId: ProviderId | undefined;
-    let resolvedProfile: ApiProviderProfile | undefined;
-    let resolvedModelId: string | undefined = requestedModel;
-
-    const allowedModels = filterAllowedModelIds(this.opts.getAllowedModels?.());
+    const inheritedTaintedSources = new Set<string>([
+      ...(parentAgent ? this.getTaintedSources(parentAgent.id) : []),
+      ...this.getTaintedSources(rootSessionId),
+      ...(getActiveTaintGuard()?.getTaintedSources() ?? []),
+      ...((input as { taintedSources?: readonly string[] }).taintedSources ?? []),
+    ]);
 
     this.pendingLaunchCount += 1;
     try {
+      const rootSession = this.opts.getSession(rootSessionId);
+      const project = rootSession ? this.opts.getProject(rootSession.projectId) : null;
+      const projectRoot = parentAgent?.projectRoot ?? project?.path ?? process.cwd();
+      const projectName = parentAgent?.projectName ?? project?.name ?? "Workspace";
+
+      const parentConstraints: SubagentExecutionConstraints | undefined = parentAgent
+        ? { access: parentAgent.access, localOnly: parentAgent.localOnly }
+        : this.sessionConstraints.get(rootSessionId);
+      const projectLocalOnly = rootSession?.projectId
+        ? Boolean(await this.opts.isProjectLocalOnly?.(rootSession.projectId))
+        : false;
+      const effectiveConstraints = mergeSubagentConstraints(parentConstraints, {
+        access: input.access,
+        localOnly: Boolean(input.localOnly || projectLocalOnly),
+      });
+      const effectiveAccess = effectiveConstraints?.access;
+      const effectiveLocalOnly = Boolean(effectiveConstraints?.localOnly);
+
+      let historyScope: HistoryScope | null = null;
+      if (providerKind === "fork" && !parentAgent) {
+        try {
+          historyScope = this.opts.getHistoryScope?.(rootSessionId) ?? null;
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "无法核验父会话历史范围。",
+          };
+        }
+      }
+
+      const prefixMessages: ApiChatTurnMessage[] =
+        providerKind === "fork"
+          ? parentAgent
+            ? [
+                ...parentAgent.prefixMessages,
+                ...parentAgent.transcript
+                  .filter((m): m is SubagentMessage & { role: "user" | "assistant" } => m.role !== "system")
+                  .map((m) => ({ role: m.role, content: m.text })),
+              ]
+            : buildForkPrefixFromSessionMessages(
+                scopedHistory(this.opts.listMessages(rootSessionId), historyScope)
+              )
+          : [];
+
+      let resolvedProviderId: ProviderId | undefined;
+      let resolvedProfile: ApiProviderProfile | undefined;
+      let resolvedModelId: string | undefined = requestedModel;
+
+      const allowedModels = filterAllowedModelIds(this.opts.getAllowedModels?.());
       if (providerKind === "acp") {
         if (!this.opts.runAcpSubagent) {
           return { ok: false, error: "ACP subagent runner is not available in this runtime." };
@@ -484,6 +494,9 @@ export class SubagentService {
       };
 
       this.agents.set(id, agent);
+      if (inheritedTaintedSources.size > 0) {
+        this.agentTaintedSources.set(id, inheritedTaintedSources);
+      }
       this.evictSettledAgents(rootSessionId, id);
       this.emitUpdated(rootSessionId);
       this.startBackgroundExecution(agent);
@@ -536,6 +549,48 @@ export class SubagentService {
         error: `Subagent concurrency limit reached (${running}/${maxConcurrent} running); cannot resume "${agent.name}".`,
       };
     }
+
+    const needsHydrationResolve =
+      !agent.projectRoot ||
+      (agent.providerKind !== "acp" && (!agent.profile || !agent.providerId || !agent.modelId));
+    if (needsHydrationResolve) {
+      const rootGen = this.sessionGenerations.get(agent.rootSessionId) ?? 0;
+      const globalGen = this.globalDisposeGeneration;
+      this.pendingLaunchCount += 1;
+      try {
+        const res = await resolveHydratedSubagentRuntime({
+          agent,
+          opts: this.opts,
+          parentConstraints: this.sessionConstraints.get(agent.rootSessionId),
+          isDisposed: () =>
+            globalGen !== this.globalDisposeGeneration ||
+            rootGen !== (this.sessionGenerations.get(agent.rootSessionId) ?? 0) ||
+            this.agents.get(agentId) !== agent,
+        });
+        if (!res.ok) {
+          return { ok: false, agent: toSubagentSummary(agent), error: res.error };
+        }
+      } finally {
+        this.pendingLaunchCount = Math.max(0, this.pendingLaunchCount - 1);
+      }
+      const liveAgent = this.agents.get(agentId);
+      if (!liveAgent || liveAgent !== agent) {
+        return { ok: false, error: "Subagent was disposed while resuming." };
+      }
+      if (liveAgent.status === "running") {
+        return {
+          ok: false,
+          agent: toSubagentSummary(agent),
+          error: `Subagent "${agent.name}" was already resumed concurrently.`,
+        };
+      }
+    }
+
+    const parentTainted = [
+      ...this.getTaintedSources(agent.rootSessionId),
+      ...(getActiveTaintGuard()?.getTaintedSources() ?? []),
+    ];
+    for (const src of parentTainted) this.recordTaintedSource(agent.id, src);
 
     agent.transcript.push(msg);
     agent.status = "running";
@@ -654,18 +709,22 @@ export class SubagentService {
     });
   }
 
-  disposeSession(rootSessionId: string): void {
+  async disposeSession(rootSessionId: string, timeoutMs = 2000): Promise<void> {
     this.sessionConstraints.delete(rootSessionId);
+    this.sessionTaintGuards.delete(rootSessionId);
     this.bumpSessionGeneration(rootSessionId);
     const matching = [...this.agents.values()].filter(
       (a) => a.rootSessionId === rootSessionId || a.parentSessionId === rootSessionId
     );
+    const pendingRuns: Promise<void>[] = [];
     for (const agent of matching) {
+      if (agent.activeRunPromise) pendingRuns.push(agent.activeRunPromise);
       agent.activeAbort?.abort(new Error("Parent session disposed"));
       agent.activeAbort = null;
       agent.inbox.clear();
       agent.inbox = new TurnInbox();
       agent.pendingParentMessageIds.clear();
+      this.agentTaintedSources.delete(agent.id);
       if (agent.status === "running") {
         agent.status = "interrupted";
         for (const listener of [...this.settleListeners]) listener(agent);
@@ -673,13 +732,28 @@ export class SubagentService {
       this.agents.delete(agent.id);
     }
     if (matching.length > 0) this.emitUpdated(rootSessionId);
+    if (pendingRuns.length > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(pendingRuns),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, Math.max(50, timeoutMs));
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
   }
 
   async disposeAll(): Promise<void> {
     this.globalDisposeGeneration += 1;
     this.sessionConstraints.clear();
+    this.sessionTaintGuards.clear();
     const roots = new Set([...this.agents.values()].map((a) => a.rootSessionId));
-    for (const rootId of roots) this.disposeSession(rootId);
+    await Promise.allSettled([...roots].map((rootId) => this.disposeSession(rootId)));
     if (this.activeExecutions.size > 0) {
       await Promise.allSettled([...this.activeExecutions]);
     }

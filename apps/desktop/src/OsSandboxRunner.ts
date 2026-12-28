@@ -261,9 +261,13 @@ function buildSeatbeltProfile(params: {
     '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/dtracehelper") (subpath "/dev/fd"))'
   );
   if (!params.allowNetwork) {
-    // Block IP network while preserving AF_UNIX local sockets needed by Python asyncio/multiprocessing.
+    // Block IP network and mDNSResponder DNS socket while preserving local AF_UNIX sockets for Python IPC.
     lines.push("(deny network-outbound (remote ip))");
     lines.push("(deny network-inbound (local ip))");
+    lines.push(
+      '(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))'
+    );
+    lines.push('(deny network-outbound (remote unix-socket (path-literal "/var/run/mDNSResponder")))');
   }
   return lines.join("\n");
 }
@@ -369,7 +373,7 @@ function sensitiveUserDirs(home: string): string[] {
     join(home, ".gnupg"),
     join(home, ".kube"),
     join(home, "Library", "Keychains"),
-  ].filter((d) => existsSync(d));
+  ];
 }
 
 function canonicalizePaths(paths: string[]): string[] {

@@ -1,5 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { isAbsolute, resolve } from "node:path";
 import type { CalendarFeedConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import {
@@ -16,7 +18,8 @@ import {
 import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
 import { parseCalendar, type CalendarInstance, type CalendarRemoval } from "./CoreCalendarIcs.js";
 import { macCalendar } from "./CoreCalendarMac.js";
-import { resolveSafePublicHttpTarget } from "./WorkspaceToolsExtra.js";
+import { pinnedWebSocketOptions, type PublicWebRoute } from "./PublicWebDns.js";
+import { resolveEffectiveProxyActive, resolveSafePublicHttpTarget } from "./WorkspaceToolsExtra.js";
 
 const maxBytes = 4 * 1024 * 1024;
 const readLimit = "日历过大或读取不完整，未更新此来源";
@@ -96,19 +99,98 @@ async function loadFile(location: string, signal: AbortSignal) {
   }
 }
 
+async function pinnedCalendarGet(
+  targetUrl: URL,
+  route: PublicWebRoute,
+  signal: AbortSignal
+): Promise<{ status: number; headers: Headers; body: Buffer }> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const reqFn = targetUrl.protocol === "https:" ? httpsRequest : httpRequest;
+    const req = reqFn(
+      targetUrl,
+      {
+        method: "GET",
+        ...pinnedWebSocketOptions(targetUrl, route),
+        headers: { Accept: "text/calendar, text/plain;q=0.8" },
+        signal,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (Array.isArray(v)) headers.set(k, v.join(", "));
+          else if (typeof v === "string") headers.set(k, v);
+        }
+        if (status >= 300 && status < 400) {
+          res.resume();
+          resolvePromise({ status, headers, body: Buffer.alloc(0) });
+          return;
+        }
+        if (
+          status !== 200 ||
+          headers.has("content-range") ||
+          Number(headers.get("content-length") || 0) > maxBytes
+        ) {
+          res.resume();
+          rejectPromise(new Error(readLimit));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer | Uint8Array) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.byteLength;
+          if (total > maxBytes) {
+            res.destroy();
+            rejectPromise(new Error(readLimit));
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on("end", () => {
+          resolvePromise({ status, headers, body: Buffer.concat(chunks) });
+        });
+        res.on("error", rejectPromise);
+      }
+    );
+    req.on("error", rejectPromise);
+    req.end();
+  });
+}
+
 async function loadUrl(location: string, signal: AbortSignal) {
   const fetchImpl = process.versions.electron ? (await import("./MainRuntime.js")).electronFetch : fetch;
   let current = subscription(location);
   const isExplicitLoopbackHttp = (url: URL) =>
     url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname);
-  const assertSafeRemoteCalendarTarget = async (url: URL) => {
-    if (isExplicitLoopbackHttp(url)) return;
-    await resolveSafePublicHttpTarget(url.href, undefined, false);
-  };
-  await assertSafeRemoteCalendarTarget(current);
-  let response: Response | undefined;
   for (let hop = 0; hop <= 2; hop += 1) {
-    response = await fetchImpl(current, {
+    if (!isExplicitLoopbackHttp(current)) {
+      const proxyActive = await resolveEffectiveProxyActive({ targetUrl: current.href });
+      const target = await resolveSafePublicHttpTarget(
+        current.href,
+        undefined,
+        proxyActive,
+        !proxyActive ? signal : undefined
+      );
+      if (!proxyActive && target.pinnedAddress) {
+        const pinnedRes = await pinnedCalendarGet(
+          target.url,
+          { pinnedAddress: target.pinnedAddress, localAddress: target.localAddress },
+          signal
+        );
+        if (pinnedRes.status >= 300 && pinnedRes.status < 400) {
+          const nextLoc = pinnedRes.headers.get("location");
+          check(current.protocol === "https:" && hop < 2 && !!nextLoc, readLimit);
+          const resolved = new URL(nextLoc, current);
+          check(resolved.protocol === "https:", readLimit);
+          current = subscription(resolved.href);
+          continue;
+        }
+        check(pinnedRes.status === 200, readLimit);
+        return pinnedRes.body;
+      }
+    }
+    const response = await fetchImpl(current, {
       signal,
       redirect: "manual",
       credentials: "omit",
@@ -123,35 +205,33 @@ async function loadUrl(location: string, signal: AbortSignal) {
       const resolved = new URL(nextLoc, current);
       check(resolved.protocol === "https:", readLimit);
       current = subscription(resolved.href);
-      await assertSafeRemoteCalendarTarget(current);
       continue;
     }
-    break;
-  }
-  check(response, readLimit);
-  const reader = response.body?.getReader();
-  try {
-    check(
-      reader &&
-        response.status === 200 &&
-        !response.headers.has("content-range") &&
-        Number(response.headers.get("content-length") || 0) <= maxBytes,
-      readLimit
-    );
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    while (true) {
-      signal.throwIfAborted();
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      check(total <= maxBytes, readLimit);
-      chunks.push(value);
+    const reader = response.body?.getReader();
+    try {
+      check(
+        reader &&
+          response.status === 200 &&
+          !response.headers.has("content-range") &&
+          Number(response.headers.get("content-length") || 0) <= maxBytes,
+        readLimit
+      );
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        signal.throwIfAborted();
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        check(total <= maxBytes, readLimit);
+        chunks.push(value);
+      }
+      return Buffer.concat(chunks);
+    } finally {
+      await reader?.cancel().catch(() => {});
     }
-    return Buffer.concat(chunks);
-  } finally {
-    await reader?.cancel().catch(() => {});
   }
+  throw new Error(readLimit);
 }
 
 type Timed = Original & {

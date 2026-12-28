@@ -13,7 +13,7 @@ export function useAppKeyboardShortcuts(opts: {
   setNavTab: (tab: AppNavTab) => Promise<boolean> | void;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
   onToggleLoomiRightPane?: () => void;
-  onOpenSidechat?: () => Promise<void> | void;
+  onOpenSidechat?: () => Promise<unknown> | void;
   handleNewSession: () => Promise<void> | void;
   openPaletteWith: (opts?: { mode?: "all" | "content"; query?: string }) => void;
 }) {

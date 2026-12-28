@@ -1,4 +1,5 @@
 import { t } from "@veloom/shared/I18n.js";
+import { joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
@@ -254,9 +255,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         setDirectoryRequest({ relativePath: savedSpace.space.path, seq: ++navigationSequence.current });
       }
       setRequestedSpaceFilePath(
-        savedSpace.space.directory
-          ? null
-          : `${activeProject.path.replace(/\/+$/, "")}/${savedSpace.space.path}`
+        savedSpace.space.directory ? null : joinWorkspacePath(activeProject.path, savedSpace.space.path)
       );
     } else {
       setSpaceCategory("all");
@@ -525,7 +524,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
           replaySpace.current = destination.space;
           setSpaceCategory(destination.category);
           setSpaceLocation(destination.space);
-          setRequestedSpaceFilePath(`${activeProject.path.replace(/\/+$/, "")}/${destination.space.path}`);
+          setRequestedSpaceFilePath(joinWorkspacePath(activeProject.path, destination.space.path));
         }
       }
     } else if (destination.tab === "loom" || destination.tab === "todo") {

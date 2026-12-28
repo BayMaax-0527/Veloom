@@ -1,6 +1,22 @@
-import { useTranscriptWindow } from "./UseTranscriptWindow.js";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
-import type { PreviewArtifact } from "../components/RightWorkbenchTypes.js";
+import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/shared/SelectionQuote.js";
+import {
+  type ElicitationDecisionPayload,
+  type ElicitationRequestPayload,
+  type MessageRecord,
+  type ModelRetryExecuteRequest,
+  type PermissionRequestPayload,
+  type ProjectRecord,
+  type ProviderId,
+  type SearchLocation,
+  type SessionBranchLink,
+  type SessionRecord,
+  type TimelineBlock,
+  type TurnInboxItem,
+  type TurnSteerMode,
+  USER_STEER_MESSAGE_BLOCK_ID,
+  type UsageInfo,
+} from "@veloom/shared/Types.js";
 import {
   AlertTriangle,
   ArrowDown,
@@ -18,31 +34,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComputerUseMonitorSnapshot } from "../../../shared/src/ComputerUseTypes.js";
 import { getRenderableBlocks } from "../../../shared/src/Timeline.js";
 import {
-  USER_STEER_MESSAGE_BLOCK_ID,
-  type ElicitationDecisionPayload,
-  type ElicitationRequestPayload,
-  type MessageRecord,
-  type ModelRetryExecuteRequest,
-  type PermissionRequestPayload,
-  type ProjectRecord,
-  type ProviderId,
-  type SearchLocation,
-  type SessionBranchLink,
-  type SessionRecord,
-  type TimelineBlock,
-  type TurnInboxItem,
-  type TurnSteerMode,
-  type UsageInfo,
-} from "@veloom/shared/Types.js";
-import {
   AttachmentTypeGlyph,
   attachmentCategory,
   attachmentMetaText,
   historyLabels,
 } from "../components/ChatAttachments.js";
 import { ChatInPageSearchBar } from "../components/ChatInPageSearchBar.js";
-import { parseSessionReferenceSegments } from "../components/ComposerHelpers.js";
 import { ChatTurnNavigator, type ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
+import { parseSessionReferenceSegments } from "../components/ComposerHelpers.js";
 import {
   ChatPermissionCard,
   ComputerUseAuthCard,
@@ -54,12 +53,13 @@ import { MarkdownNetworkPolicyContext } from "../components/MarkdownView.js";
 import { MessageTimeline } from "../components/MessageTimeline.js";
 import { BranchOriginBanner, ChildBranchesStrip, ModelRetryMenu } from "../components/ModelRetryMenu.js";
 import { PendingSteerBubbles } from "../components/PendingSteerBubbles.js";
-import { Badge } from "../primitives/Index.js";
-import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/shared/SelectionQuote.js";
+import type { PreviewArtifact } from "../components/RightWorkbenchTypes.js";
 import { SelectionActionPopover } from "../components/SelectionActionPopover.js";
+import { Badge } from "../primitives/Index.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
 import { useT } from "./UseLocale.js";
+import { useTranscriptWindow } from "./UseTranscriptWindow.js";
 
 function parseGoalRoundBanner(
   content: string
@@ -292,14 +292,16 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
   // Cmd/Ctrl+F opens in-conversation search when viewing main chat timeline
   useEffect(() => {
     if (inline) return;
+    const skipSelector =
+      '.right-pane, .vl-modal-backdrop, .vl-pasted-preview-backdrop, .cmdk-backdrop, .mde-root, .cm-editor, [role="dialog"], [aria-modal="true"], .vl-settings-panel, .vl-dialog-content, .vl-onboarding-panel';
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f") return;
       const target = e.target;
+      const activeEl = document.activeElement;
       if (
-        target instanceof Element &&
-        target.closest(
-          ".right-pane, .vl-modal-backdrop, .vl-pasted-preview-backdrop, .cmdk-backdrop, .mde-root, .cm-editor"
-        )
+        (target instanceof Element && target.closest(skipSelector)) ||
+        (activeEl instanceof Element && activeEl.closest(skipSelector))
       ) {
         return;
       }

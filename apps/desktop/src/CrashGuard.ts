@@ -1,9 +1,9 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import * as electron from "electron";
-import { app, dialog, shell, type BrowserWindow } from "electron";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import * as electron from "electron";
+import { app, type BrowserWindow, dialog, shell } from "electron";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import {
   CrashReloadTracker,
@@ -14,7 +14,7 @@ import {
   sanitizeExternalHttpUrl,
 } from "./CrashGuardPolicy.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { stopActiveFileWatcher } from "./MainRuntimeWorkspace.js";
+import { resolvePoolEventSession, stopActiveFileWatcher } from "./MainRuntimeWorkspace.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 export {
@@ -143,6 +143,24 @@ export function attachWindowResilience(
     : null;
   const isMainWindow = () => rt.mainWindow === win || options.label === "MainWindow";
   const isLoomiPopupWindow = () => rt.loomiPopup === win || options.label === "LoomiPopup";
+  let wasLoomiPopup = isLoomiPopupWindow();
+  const settlePopupOwnedPrompts = () => {
+    const isPopupOwned = (rawSessionId: string): boolean => {
+      if (typeof rt.loomCore?.isPopupLoomiSession !== "function") return false;
+      const resolvedId = resolvePoolEventSession(rt, rawSessionId);
+      return rt.loomCore.isPopupLoomiSession(resolvedId) || rt.loomCore.isPopupLoomiSession(rawSessionId);
+    };
+    for (const [reqId, pending] of Array.from(rt.pendingPermissions?.entries() ?? [])) {
+      if (!isPopupOwned(pending.sessionId)) continue;
+      rt.pendingPermissions.delete(reqId);
+      pending.resolve(null);
+    }
+    for (const [reqId, pending] of Array.from(rt.pendingElicitations?.entries() ?? [])) {
+      if (!isPopupOwned(pending.sessionId)) continue;
+      rt.pendingElicitations.delete(reqId);
+      pending.resolve({ action: "cancel" });
+    }
+  };
   wc.on("will-navigate", (event, targetUrl) => {
     if (isAllowedMainWindowUrl(targetUrl, options.devUrl, allowedEntryFileUrl)) return;
     event.preventDefault();
@@ -179,6 +197,7 @@ export function attachWindowResilience(
       void rt.speechService?.cancelActiveSessions?.("external").catch(() => {});
       rt.browserBridge?.cancelControl?.();
     } else if (isLoomiPopupWindow()) {
+      wasLoomiPopup = true;
       rt.loomiPopupRecording = false;
     }
     appendRuntimeDiagnostic(
@@ -186,10 +205,15 @@ export function attachWindowResilience(
       "renderer-crash",
       `[${options.label}] render-process-gone reason=${details.reason} exitCode=${details.exitCode}`
     );
+    const popupWin = !mainWin && (wasLoomiPopup || isLoomiPopupWindow());
     if (rt.isQuitting || details.reason === "clean-exit" || process.env.VELOOM_SMOKE_TEST === "1") {
+      if (popupWin) settlePopupOwnedPrompts();
       return;
     }
-    if (!options.allowAutoReload || win.isDestroyed()) return;
+    if (!options.allowAutoReload || win.isDestroyed()) {
+      if (popupWin) settlePopupOwnedPrompts();
+      return;
+    }
 
     const decision = tracker.recordAndCheckAutoReload();
     if (decision.shouldAutoReload) {
@@ -202,6 +226,7 @@ export function attachWindowResilience(
     }
 
     if (!mainWin) {
+      if (popupWin) settlePopupOwnedPrompts();
       if (!win.isDestroyed()) win.hide();
       return;
     }
@@ -266,7 +291,13 @@ export function attachWindowResilience(
     appendRuntimeDiagnostic("info", "renderer-hang", `[${options.label}] Window recovered responsiveness`);
   });
 
-  win.on("closed", clearUnresponsiveTimer);
+  win.on("closed", () => {
+    clearUnresponsiveTimer();
+    if (wasLoomiPopup || isLoomiPopupWindow()) {
+      rt.loomiPopupRecording = false;
+      settlePopupOwnedPrompts();
+    }
+  });
 
   wc.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;

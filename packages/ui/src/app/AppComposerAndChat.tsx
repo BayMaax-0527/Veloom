@@ -1,6 +1,4 @@
 import { t } from "@veloom/shared/I18n.js";
-import { SurfaceReferenceBar } from "../components/surface/SurfaceReferenceBar.js";
-import { chatScope } from "../components/surface/SurfaceReferences.js";
 import {
   inferDefaultSteerMode,
   isPluginCompatibleWithEngine,
@@ -8,24 +6,28 @@ import {
 } from "@veloom/shared/Types.js";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MIND_MAP_BRANCH_ERROR } from "../../../shared/src/Mindmap.js";
 import { ActionCardTail } from "../components/ActionCardTail.js";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
 import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";
 import { Composer } from "../components/Composer.js";
-import { parseControlSlashCommand, parsePlanPromptSlashCommand } from "../components/ComposerHelpers.js";
 import { ComposerDockStrip } from "../components/ComposerDockStrip.js";
 import { ComposerFollowUpQueue } from "../components/ComposerFollowUpQueue.js";
+import { parseControlSlashCommand, parsePlanPromptSlashCommand } from "../components/ComposerHelpers.js";
 import {
   ComposerInteractionTakeover,
   RecoveryBannerCard,
   resolveComposerTakeoverKind,
 } from "../components/ComposerInteractionTakeover.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
-import { GoalBar } from "../components/GoalBar.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { GoalBar } from "../components/GoalBar.js";
+import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
 import { SessionActivityPanel } from "../components/SessionActivityPanel.js";
-import { SubagentActivitySection } from "../components/SubagentActivitySection.js";
 import { normalizeSettingsTarget } from "../components/SettingsSectionMeta.js";
+import { SubagentActivitySection } from "../components/SubagentActivitySection.js";
+import { SurfaceReferenceBar } from "../components/surface/SurfaceReferenceBar.js";
+import { chatScope } from "../components/surface/SurfaceReferences.js";
 import { TaskMenuContext } from "../components/TaskAccessMenu.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { AppChatTimeline } from "./AppChatTimeline.js";
@@ -191,12 +193,9 @@ function AppChatComposerSeat({
         const targetSessionId = activeSessionId;
         busySubmittingSessionsRef.current.add(targetSessionId);
         void Promise.resolve(app.handleStartSidechat({ initialPrompt: sideMatch[1]?.trim() || undefined }))
-          .then((rawRes: unknown) => {
-            if (rawRes && typeof rawRes === "object" && "ok" in rawRes && !(rawRes as { ok?: boolean }).ok) {
-              const errMsg =
-                "error" in rawRes && typeof (rawRes as { error?: unknown }).error === "string"
-                  ? (rawRes as { error: string }).error
-                  : tr("ah.sendFailed");
+          .then((res) => {
+            if (res && typeof res === "object" && "ok" in res && !res.ok) {
+              const errMsg = typeof res.error === "string" && res.error ? res.error : tr("ah.sendFailed");
               pushFloatingToast(errMsg, { tone: "error" });
               return;
             }
@@ -233,6 +232,21 @@ function AppChatComposerSeat({
           .finally(() => {
             busySubmittingSessionsRef.current.delete(targetSessionId);
           });
+        return;
+      }
+      if (attachments.some((a) => a.fileIdentity === "pending")) {
+        pushFloatingToast(tr("ah.chat.verifyingAttachments"));
+        return;
+      }
+      const missingAttachment = attachments.find((a) => a.fileIdentity === "missing");
+      if (missingAttachment) {
+        pushFloatingToast(tr("ah.chat.attachmentMissing", { name: missingAttachment.name }), {
+          tone: "error",
+        });
+        return;
+      }
+      if (attachments.some(invalidMindMapBranch)) {
+        pushFloatingToast(MIND_MAP_BRANCH_ERROR, { tone: "error" });
         return;
       }
       const hasLoomNoteAttachments = attachments.some((a) => a.kind === "loom_note");

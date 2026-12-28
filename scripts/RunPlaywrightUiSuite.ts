@@ -12,6 +12,7 @@ import { runChatWorkbenchFlows } from "./PlaywrightFlowsChatWorkbench.js";
 import { runCoreShellFlows } from "./PlaywrightFlowsCoreShell.js";
 import { runDeepEditorFlows } from "./PlaywrightFlowsDeepEditors.js";
 import { runDeepInteractionFlows } from "./PlaywrightFlowsDeepInteractions.js";
+import { runDeepRuntimeFlows } from "./PlaywrightFlowsDeepRuntime.js";
 import { runDeepShellFlows } from "./PlaywrightFlowsDeepShell.js";
 import { runGitAndFilesFlows } from "./PlaywrightFlowsGitAndFiles.js";
 import { runOfficeEditorsFlows } from "./PlaywrightFlowsOfficeEditors.js";
@@ -40,6 +41,7 @@ const ALL_SUITES: readonly SuiteGroup[] = [
   "git_and_files",
   "agent_collab_ui",
   "resilience_and_a11y",
+  "deep_runtime",
   "platform",
   "recovery",
   "visual",
@@ -242,6 +244,7 @@ async function main() {
       git_and_files: () => runGitAndFilesFlows(ctx),
       agent_collab_ui: () => runAgentAndSettingsFlows(ctx),
       resilience_and_a11y: () => runResilienceAndA11yFlows(ctx),
+      deep_runtime: () => runDeepRuntimeFlows(ctx),
       chat: () => runChatWorkbenchFlows(ctx),
       platform: () => runPluginsAndSecurityFlows(ctx),
       recovery: () => runBackupRecoveryFlows(ctx),
@@ -273,7 +276,12 @@ async function main() {
   );
 
   const failedFlows = results.filter((r) => !r.passed);
-  const ok = failedFlows.length === 0 && telemetry.pageErrors.length === 0 && telemetry.cspViolations === 0;
+  const ok =
+    failedFlows.length === 0 &&
+    telemetry.pageErrors.length === 0 &&
+    telemetry.cspViolations === 0 &&
+    telemetry.consoleErrors.length === 0 &&
+    telemetry.failedMediaRequests.length === 0;
   console.log(
     JSON.stringify(
       {

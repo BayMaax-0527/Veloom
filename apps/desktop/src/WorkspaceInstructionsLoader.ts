@@ -1,15 +1,12 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { isContainedPathForPlatform, pathsEqual } from "@veloom/shared/WinFsHelpers.js";
 
 export const DEFAULT_WORKSPACE_INSTRUCTIONS_MAX_CHARS = 16_384;
 
 export interface WorkspaceInstructionsResult {
   prompt: string;
   sources: string[];
-}
-
-function isContainedPath(root: string, candidate: string): boolean {
-  return candidate === root || candidate.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
 function toPosixRelative(root: string, absPath: string): string {
@@ -22,7 +19,7 @@ async function readIfContainedRegularFile(
 ): Promise<{ realPath: string; content: string } | null> {
   try {
     const realTarget = await realpath(candidatePath);
-    if (!isContainedPath(realRoot, realTarget)) return null;
+    if (!isContainedPathForPlatform(realTarget, realRoot)) return null;
     const info = await stat(realTarget);
     if (!info.isFile() || info.size === 0 || info.size > 256 * 1024) return null;
     const content = await readFile(realTarget, "utf8");
@@ -62,7 +59,7 @@ export async function loadWorkspaceInstructions(params: {
     } catch {
       continue;
     }
-    if (!isContainedPath(realRoot, realFocus)) continue;
+    if (!isContainedPathForPlatform(realFocus, realRoot)) continue;
     let dir: string;
     try {
       const info = await stat(realFocus);
@@ -71,9 +68,9 @@ export async function loadWorkspaceInstructions(params: {
       continue;
     }
     const chain: string[] = [];
-    while (isContainedPath(realRoot, dir)) {
+    while (isContainedPathForPlatform(dir, realRoot)) {
       chain.push(dir);
-      if (dir === realRoot) break;
+      if (pathsEqual(dir, realRoot)) break;
       const parent = dirname(dir);
       if (parent === dir) break;
       dir = parent;
@@ -124,7 +121,7 @@ export async function loadWorkspaceInstructions(params: {
     const rulesDir = join(dir, ".veloom", "rules");
     try {
       const realRulesDir = await realpath(rulesDir);
-      if (!isContainedPath(realRoot, realRulesDir)) continue;
+      if (!isContainedPathForPlatform(realRulesDir, realRoot)) continue;
       const entries = await readdir(realRulesDir, { withFileTypes: true });
       const mdFiles = entries
         .filter(

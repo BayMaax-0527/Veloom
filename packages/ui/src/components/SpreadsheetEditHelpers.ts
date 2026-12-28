@@ -557,9 +557,10 @@ export function pushXlsxEditOpBatch(
   let data = history.current.data;
   let dirtyCells = [...history.current.dirtyCells];
   for (const op of ops) {
-    const applied = applyLocalXlsxOp(data, op);
+    const prevData = data;
+    const applied = applyLocalXlsxOp(prevData, op);
     data = applied.data;
-    dirtyCells = remapDirtyCellsForXlsxOp(dirtyCells, history.current.data, op, applied.dirtyKey);
+    dirtyCells = remapDirtyCellsForXlsxOp(dirtyCells, prevData, op, applied.dirtyKey);
   }
   return {
     current: {

@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join, relative } from "node:path";
 import { createInterface } from "node:readline";
+import { resolveMacPluginHelperExecutable, toUnpackedAsarPath } from "@veloom/shared/AsarPath.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type {
@@ -119,7 +120,9 @@ export class SpeechService {
     this.host = host;
     this.installer = new SpeechInstaller(host.dataDir, { fetchImpl: host.fetchImpl });
     this.fileWorker = new SpeechFileWorkerClient(
-      () => this.host.workerScriptPath ?? join(this.host.appRoot, "dist", "desktop", "speech-worker.cjs"),
+      () =>
+        this.host.workerScriptPath ??
+        toUnpackedAsarPath(join(this.host.appRoot, "dist", "desktop", "speech-worker.cjs")),
       () => this.host.forceKillTimeoutMs ?? WORKER_FORCE_KILL_MS
     );
     this.supervisor = this.createSupervisor();
@@ -389,12 +392,14 @@ export class SpeechService {
     let spawnedChild: ChildProcess | null = null;
     const initPromise = (async () => {
       const workerScript =
-        this.host.workerScriptPath ?? join(this.host.appRoot, "dist", "desktop", "speech-worker.cjs");
+        this.host.workerScriptPath ??
+        toUnpackedAsarPath(join(this.host.appRoot, "dist", "desktop", "speech-worker.cjs"));
       const env = buildSpeechWorkerEnv(paths.nativePackageDir!);
 
-      const child = spawn(process.execPath, [workerScript], {
+      const child = spawn(resolveMacPluginHelperExecutable(process.execPath), [workerScript], {
         stdio: ["pipe", "pipe", "pipe"],
         env,
+        windowsHide: true,
       });
       spawnedChild = child;
       this.worker = child;

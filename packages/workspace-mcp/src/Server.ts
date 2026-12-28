@@ -1,44 +1,44 @@
-import { emptyAppendResult, officeEditPreview } from "../../shared/src/OfficeEditPreview.js";
-import type { OfficeWrite } from "../../shared/src/OfficeXmlHelpers.js";
-import { readFile } from "node:fs/promises";
-import { basename, extname, relative } from "node:path";
+import { lstat, readFile } from "node:fs/promises";
+import { basename, dirname, extname, join, relative } from "node:path";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
-  guardDocumentEdit,
   documentReadSchema,
   documentToolDescription,
+  guardDocumentEdit,
   readDocumentTool,
 } from "@veloom/shared/DocumentReader.js";
+import { loomTools } from "@veloom/shared/LoomTools";
+import { z } from "zod";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../shared/src/CanvasState.js";
+import { generateMindMapJson, type MindMapGenerationInput } from "../../shared/src/MindmapGenerator.js";
 import {
   generateDocxBuffer,
   generatePptxBuffer,
   generateXlsxBuffer,
   markdownToPptxSlides,
 } from "../../shared/src/OfficeDeliverables.js";
-import { generateMindMapJson, type MindMapGenerationInput } from "../../shared/src/MindmapGenerator.js";
+import { emptyAppendResult, officeEditPreview } from "../../shared/src/OfficeEditPreview.js";
 import {
+  type DocxEditOp,
   editDocxInPlace,
   editPptxInPlace,
   editXlsxInPlace,
-  type DocxEditOp,
   type PptxEditOp,
   type XlsxEditOp,
 } from "../../shared/src/OfficeInPlaceEditor.js";
+import type { OfficeWrite } from "../../shared/src/OfficeXmlHelpers.js";
+import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
 import { isProtectedSensitiveFile } from "../../shared/src/SecurityRules.js";
-import { loomTools } from "@veloom/shared/LoomTools";
+import { resolveGeneratedDeliverableRelPath } from "../../shared/src/SpaceInbox.js";
+import { writeStateJson } from "../../shared/src/StateFiles.js";
+import type { CanvasDraftRecord } from "../../shared/src/Types.js";
+import { parseEnabledHostToolCaps, registerHostWorkspaceTools } from "./HostToolsRegistration.js";
 import {
   notifyOfficeFileWritten,
-  requestOfficeWriteApproval,
   queryDesktopLoom,
+  requestOfficeWriteApproval,
 } from "./OfficeWriteApproval.js";
-import { parseEnabledHostToolCaps, registerHostWorkspaceTools } from "./HostToolsRegistration.js";
-import { writeStateJson } from "../../shared/src/StateFiles.js";
-import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
-import { resolveGeneratedDeliverableRelPath } from "../../shared/src/SpaceInbox.js";
-import type { CanvasDraftRecord } from "../../shared/src/Types.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { z } from "zod";
 
 const stateFile = process.env.VELOOM_MCP_STATE_FILE;
 const draftsDir = process.env.VELOOM_DRAFTS_DIR;
@@ -360,7 +360,22 @@ function canOfferOfficeTools() {
 }
 
 if (projectRoot && canOfferOfficeTools()) {
+  const resolveUniqueOutputPath = async (requestedPath: string): Promise<string> => {
+    const target = await resolveProjectPath(projectRoot, requestedPath, true);
+    const ext = extname(target);
+    const stem = basename(target, ext);
+    const dir = dirname(target);
+    for (let sequence = 1; ; sequence += 1) {
+      const name = sequence === 1 ? basename(target) : `${stem}-${sequence}${ext}`;
+      const candidate = await resolveProjectPath(projectRoot, join(dir, name), true);
+      const exists = await lstat(candidate)
+        .then(() => true)
+        .catch((err) => (err as NodeJS.ErrnoException)?.code !== "ENOENT");
+      if (!exists) return candidate;
+    }
+  };
   const approveEdit = async (path: string, ops: (XlsxEditOp | DocxEditOp | PptxEditOp)[]) => {
+    await assertNoBranchRestriction();
     assertNotProtectedMcpTarget(path);
     const target = await resolveProjectPath(projectRoot, path);
     assertNotProtectedMcpTarget(target);
@@ -408,6 +423,7 @@ if (projectRoot && canOfferOfficeTools()) {
     generate: () => Promise<Buffer>,
     fallbackTitle?: string
   ) => {
+    await assertNoBranchRestriction();
     const normalized = resolveGeneratedDeliverableRelPath(
       relPath,
       fallbackTitle,
@@ -415,7 +431,7 @@ if (projectRoot && canOfferOfficeTools()) {
       ext
     );
     assertNotProtectedMcpTarget(normalized);
-    const absPath = await resolveProjectPath(projectRoot, normalized, true);
+    const absPath = await resolveUniqueOutputPath(normalized);
     assertNotProtectedMcpTarget(absPath);
     if (
       !canOfferOfficeTools() ||

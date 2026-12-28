@@ -12,7 +12,7 @@ export type VeloomDeepLinkAction =
   | { type: "open"; project: string }
   | { type: "chat"; prompt: string; project?: string }
   | { type: "file"; path: string }
-  | { type: "loomi" };
+  | { type: "loomi"; popup?: boolean };
 
 const SENSITIVE_PATH_SEGMENT_RE =
   /(?:^|[\\/])(?:\.env(?:\..+)?|\.ssh|\.aws|\.gnupg|id_rsa|id_ed25519|credentials\.json|\.npmrc|\.pypirc)(?:$|[\\/])/i;
@@ -32,6 +32,9 @@ export function parseVeloomDeepLink(rawUrl: string): VeloomDeepLinkAction | null
   if (parsed.pathname && parsed.pathname !== "/") return null;
 
   if (host === "loomi") {
+    const mode = (parsed.searchParams.get("mode") ?? "").trim().toLowerCase();
+    if (mode === "popup") return { type: "loomi", popup: true };
+    if (mode) return null;
     return { type: "loomi" };
   }
   if (host === "open") {
@@ -145,21 +148,23 @@ export class LocalCliSocketServer {
   }
 
   private handleSocket(socket: Socket): void {
+    socket.on("error", () => socket.destroy());
     let buffer = "";
     let settled = false;
-    const reply = (payload: LocalCliCommandResponse) => {
+    const reply = (payload: LocalCliCommandResponse, destroyAfter = false) => {
       if (settled || socket.destroyed) return;
       settled = true;
       socket.end(`${JSON.stringify(payload)}\n`);
+      if (destroyAfter) socket.destroy();
     };
     socket.setTimeout(3000, () => {
-      reply({ ok: false, error: "timeout" });
+      reply({ ok: false, error: "timeout" }, true);
     });
     socket.on("data", (chunk) => {
       if (settled) return;
       buffer += chunk.toString("utf8");
       if (Buffer.byteLength(buffer, "utf8") > MAX_LOCAL_CLI_FRAME_BYTES) {
-        reply({ ok: false, error: "frame_too_large" });
+        reply({ ok: false, error: "frame_too_large" }, true);
         return;
       }
       const newlineIdx = buffer.indexOf("\n");

@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { extname, join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import {
   isPrivateOrReservedIp,
   pinnedWebSocketOptions,
@@ -391,7 +392,7 @@ export class PluginIconCache {
     const tmpPath = join(this.cacheDir, `.${key}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
     try {
       await writeFile(tmpPath, bytes, { mode: 0o600 });
-      await rename(tmpPath, targetPath);
+      await renameWithWinRetry(tmpPath, targetPath);
     } catch {
       await rm(tmpPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
       return;

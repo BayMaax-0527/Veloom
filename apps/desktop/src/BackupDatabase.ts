@@ -2,6 +2,7 @@ import { parseHistoryScope } from "./ConversationHistory.js";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { isBlockedCliProviderId, isBlockedModelId } from "@veloom/shared/BlockedProviders.js";
 import type { BackupConversationScope } from "@veloom/shared/Types.js";
 import { redactSensitiveText } from "./BackupConfig.js";
 import { type BackupFileTransaction, existingFile, validateDatabaseLocation } from "./BackupFiles.js";
@@ -21,6 +22,7 @@ import {
 } from "./BackupProjectScope.js";
 import { trashFailedDatabase } from "./BackupTrash.js";
 import { migrateDatabase } from "./DatabaseMigrations.js";
+import { normalizeProjectPathForCompare } from "./DatabaseSchema.js";
 import { storedScheduleBlockReason } from "./TaskPermissions.js";
 
 const requiredWorkspaceTables: readonly string[] = REQUIRED_WORKSPACE_TABLES;
@@ -444,6 +446,47 @@ function* matchesMessageIndex(db: DatabaseSync): Generator<void, boolean> {
   return seen.size === expected;
 }
 
+function sanitizeBlockedRowsForRestore(tables: Tables): Tables {
+  const next: Tables = { ...tables };
+  if (Array.isArray(tables.scheduled_tasks)) {
+    next.scheduled_tasks = tables.scheduled_tasks.filter((row) => {
+      const providerId = typeof row.provider_id === "string" ? row.provider_id : undefined;
+      const modelId = typeof row.model_id === "string" ? row.model_id : undefined;
+      return !isBlockedCliProviderId(providerId) && !isBlockedModelId(modelId);
+    });
+    if (next.scheduled_tasks.length !== tables.scheduled_tasks.length) {
+      filterScheduledTaskChildren(next);
+    }
+  }
+  if (Array.isArray(tables.sessions)) {
+    next.sessions = tables.sessions.map((row) => {
+      const providerId = typeof row.provider_id === "string" ? row.provider_id : undefined;
+      const modelId = typeof row.model_id === "string" ? row.model_id : undefined;
+      const blockedProvider = isBlockedCliProviderId(providerId);
+      const blockedModel = isBlockedModelId(modelId);
+      if (!blockedProvider && !blockedModel) return row;
+      const sanitized: Row = { ...row };
+      if (blockedProvider) sanitized.provider_id = "";
+      if (blockedModel && Object.hasOwn(sanitized, "model_id")) sanitized.model_id = null;
+      if (Object.hasOwn(sanitized, "acp_session_id")) sanitized.acp_session_id = null;
+      if (Object.hasOwn(sanitized, "loom_reference_enabled")) sanitized.loom_reference_enabled = 0;
+      if (Object.hasOwn(sanitized, "archived")) sanitized.archived = 1;
+      return sanitized;
+    });
+  }
+  if (Array.isArray(tables.messages)) {
+    next.messages = tables.messages.map((row) => {
+      const providerId = typeof row.provider_id === "string" ? row.provider_id : undefined;
+      return isBlockedCliProviderId(providerId) ? { ...row, provider_id: null } : row;
+    });
+  }
+  return next;
+}
+
+function sameOptionalValue(a: unknown, b: unknown): boolean {
+  return (a ?? null) === (b ?? null);
+}
+
 function* applyTables(
   db: DatabaseSync,
   names: string[],
@@ -458,7 +501,8 @@ function* applyTables(
       : snapshot.tables;
   if (Object.keys(rawTables).some((name) => !names.includes(name)))
     throw new Error("备份包含本版本不支持的数据表");
-  const tables = dataRoot ? isolateDivergedSessionHistories(db, rawTables) : rawTables;
+  const policyTables = dataRoot ? sanitizeBlockedRowsForRestore(rawTables) : rawTables;
+  const tables = dataRoot ? isolateDivergedSessionHistories(db, policyTables) : policyTables;
   const defaultPersonalWorkspacePath = dataRoot ? resolve(join(dataRoot, "personal-workspace")) : null;
   const restoreNowIso = dataRoot ? new Date().toISOString() : null;
   for (const table of names) {
@@ -503,18 +547,34 @@ function* applyTables(
       ) {
         throw new Error(`备份中的 ${table} 记录缺少字段`);
       }
+      let effectiveRow = row;
       if (table === "projects") {
         if (typeof row.path !== "string" || !isAbsolute(row.path)) throw new Error("备份项目路径无效");
         const decodedId = decode(row.id);
-        const local = db.prepare("SELECT path FROM projects WHERE id = ?").get(decodedId);
-        if (local && local.path !== row.path) throw new Error("项目标识已绑定到本机其他目录");
-        const localByPath = db
-          .prepare("SELECT id, path FROM projects WHERE path = ? AND id != ?")
-          .get(row.path, decodedId) as { id?: string; path?: string } | undefined;
+        const incomingPathKey = normalizeProjectPathForCompare(row.path);
+        const local = db.prepare("SELECT path FROM projects WHERE id = ?").get(decodedId) as
+          | { path?: string }
+          | undefined;
+        if (local && normalizeProjectPathForCompare(String(local.path ?? "")) !== incomingPathKey) {
+          throw new Error("项目标识已绑定到本机其他目录");
+        }
+        if (local && typeof local.path === "string" && local.path !== row.path) {
+          effectiveRow = { ...row, path: local.path };
+        }
+        const otherProjects = db
+          .prepare("SELECT id, path FROM projects WHERE id != ?")
+          .all(decodedId) as Array<{
+          id?: string;
+          path?: string;
+        }>;
+        const localByPath = otherProjects.find(
+          (proj) => normalizeProjectPathForCompare(String(proj.path ?? "")) === incomingPathKey
+        );
         if (localByPath?.id) {
           const isEmptyDefaultWorkspace =
             defaultPersonalWorkspacePath !== null &&
-            resolve(String(localByPath.path ?? "")) === defaultPersonalWorkspacePath &&
+            normalizeProjectPathForCompare(String(localByPath.path ?? "")) ===
+              normalizeProjectPathForCompare(defaultPersonalWorkspacePath) &&
             !db.prepare("SELECT 1 FROM sessions WHERE project_id = ? LIMIT 1").get(localByPath.id) &&
             !db.prepare("SELECT 1 FROM scheduled_tasks WHERE project_id = ? LIMIT 1").get(localByPath.id);
           if (isEmptyDefaultWorkspace) {
@@ -524,39 +584,45 @@ function* applyTables(
           }
         }
       }
-      let effectiveRow = row;
       let restoredScope: string | undefined;
       if (table === "sessions") {
-        parseHistoryScope(row.history_scope_json);
+        parseHistoryScope(effectiveRow.history_scope_json);
       }
       if (table === "sessions" && dataRoot) {
         const local = db
           .prepare("SELECT history_scope_json, loom_reference_enabled, archived FROM sessions WHERE id=?")
-          .get(decode(row.id));
-        restoredScope = restoredHistoryScope(local?.history_scope_json, row);
-        effectiveRow = { ...row, acp_session_id: null };
+          .get(decode(effectiveRow.id));
+        restoredScope = restoredHistoryScope(local?.history_scope_json, effectiveRow);
+        effectiveRow = { ...effectiveRow, acp_session_id: null };
         // Only a local action can reopen a closed or archived conversation to Loom.
         if (local?.loom_reference_enabled === 0) effectiveRow.loom_reference_enabled = 0;
         if (local?.archived === 1) effectiveRow.archived = 1;
       }
       if (table === "scheduled_tasks") {
-        const decodedTaskId = decode(row.id);
+        const decodedTaskId = decode(effectiveRow.id);
         const local = (
           dataRoot
-            ? db
-                .prepare("SELECT project_id, enabled, updated_at FROM scheduled_tasks WHERE id = ?")
-                .get(decodedTaskId)
+            ? db.prepare("SELECT * FROM scheduled_tasks WHERE id = ?").get(decodedTaskId)
             : db.prepare("SELECT project_id FROM scheduled_tasks WHERE id = ?").get(decodedTaskId)
-        ) as
-          | {
-              project_id?: string;
-              enabled?: number;
-              updated_at?: string;
-            }
-          | undefined;
-        if (local && local.project_id !== row.project_id) throw new Error("定时规则标识已绑定到其他项目");
+        ) as Record<string, unknown> | undefined;
+        if (local && local.project_id !== effectiveRow.project_id) {
+          throw new Error("定时规则标识已绑定到其他项目");
+        }
         if (restoreNowIso) {
-          effectiveRow = { ...row };
+          effectiveRow = { ...effectiveRow };
+          if (!options?.trustedEncrypted) {
+            const scheduleFieldsChanged =
+              !local ||
+              !sameOptionalValue(local.prompt, effectiveRow.prompt) ||
+              !sameOptionalValue(local.cron, effectiveRow.cron) ||
+              !sameOptionalValue(local.permissions_json, effectiveRow.permissions_json) ||
+              !sameOptionalValue(local.external_paths_json, effectiveRow.external_paths_json) ||
+              !sameOptionalValue(local.provider_id, effectiveRow.provider_id) ||
+              !sameOptionalValue(local.model_id, effectiveRow.model_id);
+            if (scheduleFieldsChanged) {
+              effectiveRow.enabled = 0;
+            }
+          }
           if (local && Number(local.enabled) === 0) {
             effectiveRow.enabled = 0;
             if (

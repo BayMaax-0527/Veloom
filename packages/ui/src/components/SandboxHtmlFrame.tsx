@@ -1,6 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { injectSrcDocCsp, type SurfaceAppOptions } from "../../../shared/src/HtmlPreviewCsp.js";
+import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
+import styles from "./SandboxHtmlFrame.module.css";
+
+const APP_MAX_BYTES = 256 * 1024;
+const RAW_MAX_BYTES = 4 * 1024 * 1024;
+
+function utf8ByteLength(value: string): number {
+  if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(value).length;
+  return value.length;
+}
 
 export interface SandboxHtmlFrameProps {
   html: string;
@@ -19,7 +29,9 @@ export interface SandboxHtmlFrameProps {
  * Renders untrusted/authored HTML inside Veloom's offline `veloom-app://sandbox/` protocol
  * so inline <script> and form interactions work under Electron's strict production host CSP
  * (which forbids 'unsafe-inline' on parent windows and therefore breaks <iframe srcDoc>).
- * Gracefully falls back to `srcDoc={injectSrcDocCsp(html)}` in non-Electron test harnesses.
+ * Falls back to `srcDoc={injectSrcDocCsp(html)}` ONLY when desktop `surface.app` is absent
+ * (e.g. non-Electron test harnesses); when `surface.app` exists and rejects or exceeds size limits,
+ * renders a clean error/size-limit fallback notice instead of bypassing the sandbox protocol.
  */
 export function SandboxHtmlFrame({
   html,
@@ -33,9 +45,11 @@ export function SandboxHtmlFrame({
   onLoad,
   iframeRef,
 }: SandboxHtmlFrameProps) {
+  const { t } = useT();
   const internalRef = useRef<HTMLIFrameElement | null>(null);
   const frameRef = iframeRef ?? internalRef;
   const [sandboxUrl, setSandboxUrl] = useState<string | null>(null);
+  const [sandboxError, setSandboxError] = useState<"oversized" | "failed" | null>(null);
   const [fallbackSrcDoc, setFallbackSrcDoc] = useState(false);
   const onMeasureRef = useRef(onMeasure);
   onMeasureRef.current = onMeasure;
@@ -44,27 +58,48 @@ export function SandboxHtmlFrame({
 
   useEffect(() => {
     let cancelled = false;
-    const surfaceApp = tryGetVeloomClient()?.surface?.app;
-    if (!surfaceApp || !html) {
+    const surface = tryGetVeloomClient()?.surface;
+    const surfaceApp =
+      surface && typeof surface === "object" && "app" in surface && typeof surface.app === "function"
+        ? surface.app
+        : undefined;
+    if (!surfaceApp) {
       setSandboxUrl(null);
+      setSandboxError(null);
       setFallbackSrcDoc(true);
       return;
     }
     setFallbackSrcDoc(false);
+    if (!html) {
+      setSandboxUrl(null);
+      setSandboxError(null);
+      return;
+    }
+    const maxBytes = mode === "raw" ? RAW_MAX_BYTES : APP_MAX_BYTES;
+    const isOversized = utf8ByteLength(html) > maxBytes;
+    if (isOversized) {
+      setSandboxUrl(null);
+      setSandboxError("oversized");
+      return;
+    }
+    setSandboxError(null);
     void surfaceApp(html, { mode, inlineStage })
       .then((prepared) => {
         if (cancelled) return;
         if (typeof prepared === "string" && /^veloom-app:\/\/sandbox\/[a-f0-9-]{36}$/.test(prepared)) {
           setSandboxUrl(prepared);
+          setSandboxError(null);
         } else {
           setSandboxUrl(null);
-          setFallbackSrcDoc(true);
+          setSandboxError("failed");
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelled) return;
         setSandboxUrl(null);
-        setFallbackSrcDoc(true);
+        const msg = err instanceof Error ? err.message : String(err ?? "");
+        const sizeLimitHit = isOversized || /(?:size|limit|oversiz|too large|exceeds)/i.test(msg);
+        setSandboxError(sizeLimitHit ? "oversized" : "failed");
       });
     return () => {
       cancelled = true;
@@ -116,6 +151,26 @@ export function SandboxHtmlFrame({
         hidden={hidden}
         onLoad={handleLoad}
       />
+    );
+  }
+
+  if (sandboxError) {
+    return (
+      <div
+        className={className ? `${className} ${styles.fallbackWrap}` : styles.fallbackWrap}
+        role="alert"
+        hidden={hidden}
+      >
+        <div className={styles.fallbackCard}>
+          <div className={styles.fallbackChrome}>
+            <span className={styles.fallbackTitle}>{title}</span>
+            <span>{t("ms.app.secureSandbox")}</span>
+          </div>
+          <div className={styles.fallbackNotice}>
+            {sandboxError === "oversized" ? t("ms.app.oversizedNotice") : t("ms.app.loadFailed")}
+          </div>
+        </div>
+      </div>
     );
   }
 
