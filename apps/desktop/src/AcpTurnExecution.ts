@@ -183,7 +183,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
         silentSteerInterrupt: isSteerInterrupt,
         commitCancelled: () =>
           handoff.commit({
-            unverified: !isSteerInterrupt,
+            unverified: Boolean(handoff.notice) && !isSteerInterrupt,
             model: sess.modelId || entry?.configState?.currentModelId || null,
           }),
       });
@@ -250,7 +250,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
         silentSteerInterrupt: isSteerInterrupt,
         commitCancelled: () =>
           handoff.commit({
-            unverified: !isSteerInterrupt,
+            unverified: Boolean(handoff.notice) && !isSteerInterrupt,
             model: sess.modelId || entry?.configState?.currentModelId || null,
           }),
       });

@@ -53,6 +53,7 @@ import { DocumentAiStatusCapsule, type DocumentAiStatus } from "./DocumentAiStat
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
 import {
+  createSafeSearchEscapeExtension,
   resolveLanguageExtension,
   veloomEditorTheme,
   veloomHighlightStyle,
@@ -318,17 +319,18 @@ export function CodeFileEditor({
       }
       if (update.selectionSet) {
         const range = update.state.selection.main;
-        if (range.empty) {
-          setSelectionAnchor(null);
-          onSelectionChangeRef.current?.(null);
-        } else {
-          const startLine = update.state.doc.lineAt(range.from).number;
-          const endLine = update.state.doc.lineAt(range.to).number;
-          const text = update.state.sliceDoc(range.from, range.to);
-          const anchor = { startLine, endLine, text };
+        const anchor = range.empty
+          ? null
+          : {
+              startLine: update.state.doc.lineAt(range.from).number,
+              endLine: update.state.doc.lineAt(range.to).number,
+              text: update.state.sliceDoc(range.from, range.to),
+            };
+        queueMicrotask(() => {
+          if (!mountedRef.current) return;
           setSelectionAnchor(anchor);
           onSelectionChangeRef.current?.(anchor);
-        }
+        });
       }
     });
 
@@ -362,6 +364,7 @@ export function CodeFileEditor({
         wrapCompartment.current.of(wordWrap ? EditorView.lineWrapping : []),
         jumpHighlightCompartment.current.of([]),
         keymap.of([...defaultKeymap, ...historyKeymap, ...foldKeymap, ...searchKeymap, indentWithTab]),
+        createSafeSearchEscapeExtension(),
         saveKeymap,
         updateListener,
       ],
@@ -464,16 +467,16 @@ export function CodeFileEditor({
   };
 
   const handleOpenSearch = () => {
-    if (viewKind !== "source") {
-      setViewKind("source");
-      if (timersRef.current.openSearch !== undefined) window.clearTimeout(timersRef.current.openSearch);
-      timersRef.current.openSearch = window.setTimeout(() => {
+    const switching = viewKind !== "source";
+    if (switching) setViewKind("source");
+    if (timersRef.current.openSearch !== undefined) window.clearTimeout(timersRef.current.openSearch);
+    timersRef.current.openSearch = window.setTimeout(
+      () => {
         timersRef.current.openSearch = undefined;
         if (mountedRef.current && viewRef.current) openSearchPanel(viewRef.current);
-      }, 50);
-    } else if (viewRef.current) {
-      openSearchPanel(viewRef.current);
-    }
+      },
+      switching ? 50 : 0
+    );
   };
 
   const notifyHtml = (msg: string, tone?: string) => (tone === "error" ? toast.error(msg) : flashToast(msg));

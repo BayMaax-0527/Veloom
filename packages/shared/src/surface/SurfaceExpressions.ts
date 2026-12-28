@@ -24,33 +24,36 @@ function round(value: number, digits = 0) {
   return numeric(Number(formatter.format(value)));
 }
 function compute([op, ...args]: unknown[]) {
-  const [a, b, c] = args.map(numeric);
-  if (op === "abs" && args.length === 1) return Math.abs(a);
-  if (op === "round" && (args.length === 1 || args.length === 2)) return round(a, b);
+  if (args.length < 1 || args.length > 16) invalid();
+  const nums = args.map(numeric);
+  const [a, b, c] = nums;
+  if (op === "abs" && nums.length === 1) return Math.abs(a);
+  if (op === "ceil" && nums.length === 1) return numeric(Math.ceil(a));
+  if (op === "floor" && nums.length === 1) return numeric(Math.floor(a));
+  if (op === "negate" && nums.length === 1) return numeric(-a);
+  if (op === "round" && (nums.length === 1 || nums.length === 2)) return round(a, b);
   if (op === "powMul" || op === "compoundGain" || op === "compoundSeries") {
-    if (args.length !== 3 || !Number.isInteger(c) || c < 0 || c > 100 || b < -100) invalid();
+    if (nums.length !== 3 || !Number.isInteger(c) || c < 0 || c > 100 || b < -100) invalid();
     const amount = (year: number) => numeric(a * (1 + b / 100) ** year);
     if (op === "compoundGain") return numeric(amount(c) - a);
     return op === "powMul"
       ? amount(c)
       : Array.from({ length: c + 1 }, (_, year) => ({ year: String(year), amount: amount(year) }));
   }
-  if (args.length !== 2) invalid();
+  if (nums.length >= 2) {
+    if (op === "add") return numeric(nums.reduce((acc, n) => acc + n, 0));
+    if (op === "multiply") return numeric(nums.reduce((acc, n) => acc * n, 1));
+    if (op === "min") return numeric(Math.min(...nums));
+    if (op === "max") return numeric(Math.max(...nums));
+  }
+  if (nums.length !== 2) invalid();
   switch (op) {
-    case "add":
-      return numeric(a + b);
     case "subtract":
       return numeric(a - b);
-    case "multiply":
-      return numeric(a * b);
     case "divide":
       return numeric(a / b);
     case "pow":
       return numeric(a ** b);
-    case "min":
-      return Math.min(a, b);
-    case "max":
-      return Math.max(a, b);
     default:
       return invalid();
   }
@@ -95,11 +98,27 @@ export function resolveSurfaceProps(props: Record<string, unknown>, state: Surfa
       const values = next(raw);
       return Array.isArray(values) ? values.length : invalid();
     }
+    if (op === "$not") {
+      const target = Array.isArray(raw) ? (raw.length === 1 ? next(raw[0]) : invalid()) : next(raw);
+      return typeof target === "boolean" ? !target : invalid();
+    }
     if (!Array.isArray(raw)) invalid();
     if (op === "$if") {
       const test = next(raw[0]);
       if (typeof test !== "boolean" || raw.length !== 3) invalid();
       return next(test ? raw[1] : raw[2]);
+    }
+    if (op === "$and" || op === "$or") {
+      if (raw.length < 1 || raw.length > 16) invalid();
+      let result = op === "$and";
+      for (const expr of raw) {
+        const val = next(expr);
+        if (typeof val !== "boolean") invalid();
+        if (op === "$and" && !val) return false;
+        if (op === "$or" && val) return true;
+        result = val;
+      }
+      return result;
     }
     if (op === "$map") {
       const source = next(raw[0]);
@@ -108,6 +127,26 @@ export function resolveSurfaceProps(props: Record<string, unknown>, state: Surfa
     }
     const args = raw.map(next);
     switch (op) {
+      case "$gt":
+      case "$gte":
+      case "$lt":
+      case "$lte": {
+        if (args.length !== 2) invalid();
+        const left = numeric(args[0]);
+        const right = numeric(args[1]);
+        if (op === "$gt") return left > right;
+        if (op === "$gte") return left >= right;
+        if (op === "$lt") return left < right;
+        return left <= right;
+      }
+      case "$eq":
+      case "$ne": {
+        if (args.length !== 2) invalid();
+        const isScalar = (v: unknown) =>
+          typeof v === "number" || typeof v === "string" || typeof v === "boolean";
+        if (!isScalar(args[0]) || !isScalar(args[1])) invalid();
+        return op === "$eq" ? args[0] === args[1] : args[0] !== args[1];
+      }
       case "$math": {
         const result = compute(args);
         if (Array.isArray(result)) charge(result.length * 3);

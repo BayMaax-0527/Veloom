@@ -278,3 +278,87 @@ test("Button setState standalone action bindings allow only declared values, per
   assert.equal(formatSurfaceUnit(3.5, "%"), "3.5%");
   assert.equal(formatSurfaceUnit(15, "年"), "15 年");
 });
+
+test("Surface expressions support comparisons, boolean logic, n-ary math, and LLM tone/field aliases safely", () => {
+  const plan = parseSurfaceSpec(
+    JSON.stringify({
+      version: 1,
+      root: "panel",
+      state: { pct: 20 },
+      elements: {
+        panel: { type: "Card", props: { title: "预算试算" }, children: ["metrics", "note"] },
+        metrics: {
+          type: "MetricRow",
+          props: {
+            items: [
+              {
+                label: "机动项",
+                value: { $format: ["number", { $math: ["multiply", 260, { $state: "/pct" }, 0.01] }] },
+                unit: "万元",
+                sublabel: "按总预算计提",
+                tone: "info",
+              },
+              {
+                label: "剩余可用",
+                value: {
+                  $format: [
+                    "number",
+                    { $math: ["subtract", 46, { $math: ["multiply", 260, { $state: "/pct" }, 0.01] }] },
+                  ],
+                },
+                unit: "万元",
+                tone: {
+                  $if: [
+                    {
+                      $lt: [
+                        { $math: ["subtract", 46, { $math: ["multiply", 260, { $state: "/pct" }, 0.01] }] },
+                        0,
+                      ],
+                    },
+                    "error",
+                    "ok",
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        note: {
+          type: "Callout",
+          props: {
+            title: "边界提醒",
+            content: {
+              $if: [
+                { $and: [{ $gte: [{ $state: "/pct" }, 18] }, { $not: [{ $eq: [{ $state: "/pct" }, 10] }] }] },
+                "超支预警",
+                "预算安全",
+              ],
+            },
+            tone: "warning",
+          },
+        },
+      },
+    })
+  );
+  const metrics20 = resolveWidget(plan.source.elements.metrics!, { pct: 20 });
+  assert.ok(metrics20?.type === "MetricRow");
+  assert.equal(metrics20.props.items[0]?.value, "52 万元");
+  assert.equal(metrics20.props.items[0]?.delta, "按总预算计提");
+  assert.equal(metrics20.props.items[0]?.tone, "accent");
+  assert.equal(metrics20.props.items[1]?.value, "-6 万元");
+  assert.equal(metrics20.props.items[1]?.tone, "danger");
+
+  const metrics15 = resolveWidget(plan.source.elements.metrics!, { pct: 15 });
+  assert.ok(metrics15?.type === "MetricRow");
+  assert.equal(metrics15.props.items[1]?.value, "7 万元");
+  assert.equal(metrics15.props.items[1]?.tone, "success");
+
+  const note20 = resolveWidget(plan.source.elements.note!, { pct: 20 });
+  assert.ok(note20?.type === "Callout");
+  assert.equal(note20.props.body, "超支预警");
+  assert.equal(note20.props.tone, "warn");
+
+  const note15 = resolveWidget(plan.source.elements.note!, { pct: 15 });
+  assert.ok(note15?.type === "Callout");
+  assert.equal(note15.props.body, "预算安全");
+});

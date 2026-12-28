@@ -1,5 +1,6 @@
-import type { Extension } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { type Extension, Prec } from "@codemirror/state";
+import { closeSearchPanel } from "@codemirror/search";
+import { EditorView, keymap } from "@codemirror/view";
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
 import { json } from "@codemirror/lang-json";
@@ -58,9 +59,21 @@ export const veloomEditorTheme = EditorView.theme({
     borderLeftColor: "var(--vl-accent)",
   },
   ".cm-panels": {
-    backgroundColor: "var(--vl-side)",
+    backgroundColor: "var(--vl-menu-fill)",
     color: "var(--vl-ink)",
-    borderBottom: "0.5px solid var(--vl-border)",
+  },
+  ".cm-panels.cm-panels-top": {
+    position: "absolute",
+    top: "10px",
+    right: "16px",
+    left: "auto",
+    width: "min(420px, calc(100% - 28px))",
+    borderRadius: "var(--vl-radius-lg)",
+    border: "var(--vl-border-width) solid var(--vl-float-stroke)",
+    boxShadow: "var(--vl-float-card-shadow)",
+    backdropFilter: "blur(28px) saturate(140%)",
+    zIndex: "var(--vl-z-popover)",
+    overflow: "hidden",
   },
   ".cm-searchMatch": {
     backgroundColor: "color-mix(in srgb, var(--vl-warn) 28%, transparent)",
@@ -103,4 +116,25 @@ export function resolveLanguageExtension(ext: string, fileName: string): { label
     return { label: "Shell", ext: [] };
   if (e === ".toml" || e === ".ini" || e === ".env" || e === ".conf") return { label: "Config", ext: [] };
   return { label: e ? e.slice(1).toUpperCase() : "Text", ext: [] };
+}
+
+/**
+ * Blur active search input before CodeMirror detaches `.cm-search` on Escape,
+ * preventing Chromium's synchronous blur->change event from re-entering `EditorView.update()`.
+ */
+export function createSafeSearchEscapeExtension(): Extension {
+  return Prec.highest(
+    keymap.of([
+      {
+        key: "Escape",
+        scope: "search-panel",
+        run: (view) => {
+          if (document.activeElement instanceof HTMLElement && view.dom.contains(document.activeElement)) {
+            document.activeElement.blur();
+          }
+          return closeSearchPanel(view);
+        },
+      },
+    ])
+  );
 }

@@ -83,6 +83,7 @@ export const EN_AGENT_COLLAB = {
   "ac.goal.pausedToast": "Continuous goal paused",
   "ac.goal.resumedToast": "Continuous goal resumed",
   "ac.goal.clearedToast": "Continuous goal cleared",
+  "ac.goal.autoRoundTitle": "Continuous Goal Auto-Round · {round}/{max}",
 
   "ac.settings.subagentMaxConcurrentLabel": "Max Concurrent Subagents",
   "ac.settings.subagentMaxConcurrentDesc": "Maximum subagents running concurrently (default 4)",
