@@ -407,6 +407,7 @@ export function SpaceView({
     () =>
       filterAndSortSpaceEntries({
         isInboxTab: isInboxTab && !isInsideInboxSubdir,
+        showHidden,
         inboxEntries,
         dirEntries,
         allProjectFiles,
@@ -418,6 +419,7 @@ export function SpaceView({
     [
       isInboxTab,
       isInsideInboxSubdir,
+      showHidden,
       inboxEntries,
       dirEntries,
       allProjectFiles,

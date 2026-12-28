@@ -1,4 +1,5 @@
 import { formatLocaleDateTime, t } from "@veloom/shared/I18n.js";
+import { isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
 import {
   isPathEqualOrWithinRoot,
   joinWorkspacePath,
@@ -338,6 +339,7 @@ export function collectProjectDirs(
 
 export function filterAndSortSpaceEntries(params: {
   isInboxTab: boolean;
+  showHidden?: boolean;
   inboxEntries: readonly FileEntry[];
   dirEntries: readonly FileEntry[];
   allProjectFiles: readonly FileEntry[];
@@ -348,6 +350,7 @@ export function filterAndSortSpaceEntries(params: {
 }): FileEntry[] {
   const {
     isInboxTab,
+    showHidden = false,
     inboxEntries,
     dirEntries,
     allProjectFiles,
@@ -364,7 +367,9 @@ export function filterAndSortSpaceEntries(params: {
         )
       : inboxEntries
     : !q
-      ? dirEntries
+      ? showHidden
+        ? dirEntries
+        : dirEntries.filter((entry) => !isSpaceInboxRootDir(entry))
       : allProjectFiles.filter(
           (f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q)
         );

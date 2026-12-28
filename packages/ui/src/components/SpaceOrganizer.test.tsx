@@ -152,11 +152,32 @@ describe("Space folder inbox & floating organizer panel", () => {
     expect(tabs.map((el) => el.textContent?.replace(/\d+$/, "").trim())).toEqual(["项目文件", "待整理文件"]);
     expect(tabs[1].textContent).toContain("2");
 
-    // Clicking 待整理文件 folder in 项目文件 switches smoothly to 待整理文件 tab
-    fireEvent.click(screen.getByRole("button", { name: SPACE_INBOX_DIR_NAME }));
+    // 待整理文件 folder is hidden by default inside 项目文件 to avoid accidental tab bounce
+    const initialRowNames = Array.from(document.querySelectorAll(".space-row-name")).map(
+      (n) => n.textContent
+    );
+    expect(initialRowNames).toContain("办公文档");
+    expect(initialRowNames).toContain("原有文档.md");
+    expect(initialRowNames).not.toContain(SPACE_INBOX_DIR_NAME);
+
+    // Switching via the top 待整理文件 tab shows inbox items sorted by mtime desc
+    fireEvent.click(tabs[1]);
     await screen.findByText("最新生成.md");
     const rows = Array.from(document.querySelectorAll(".space-row-name")).map((n) => n.textContent);
     expect(rows).toEqual(["最新生成.md", "较早生成.md"]);
+
+    // Turning on 显示隐藏文件 inside 项目文件 reveals 待整理文件 folder again
+    fireEvent.click(tabs[0]);
+    await screen.findByText("原有文档.md");
+    fireEvent.click(screen.getByRole("button", { name: "目录更多操作" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "显示隐藏文件" }));
+    await waitFor(() => {
+      const names = Array.from(document.querySelectorAll(".space-row-name")).map((n) => n.textContent);
+      expect(names).toContain(SPACE_INBOX_DIR_NAME);
+    });
+    // Clicking the revealed 待整理文件 folder still switches smoothly to 待整理文件 tab
+    fireEvent.click(screen.getByRole("button", { name: SPACE_INBOX_DIR_NAME }));
+    await screen.findByText("最新生成.md");
 
     // Creating a folder from 待整理文件 toolbar targets Project Root, NOT 待整理文件/
     fireEvent.click(screen.getByRole("button", { name: "创建" }));
