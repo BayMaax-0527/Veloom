@@ -86,7 +86,7 @@ export async function runPluginsAndSecurityFlows(ctx: UiFlowContext): Promise<Fl
         await ctx.captureScreenshot("24-plugins-marketplace");
 
         // Test Marketplace live search: cached local items must NEVER flash to 0 during remote fetch!
-        const searchBox = page.locator("main input[placeholder*='搜索']").first();
+        const searchBox = page.locator("main input[placeholder*='搜索']:visible").first();
         await searchBox.waitFor({ state: "visible", timeout: 5_000 });
         await searchBox.fill("GitHub");
         // Check BOTH immediately after 350ms debounce (mid-fetch!) AND after settling
@@ -126,7 +126,7 @@ export async function runPluginsAndSecurityFlows(ctx: UiFlowContext): Promise<Fl
         const initialText = await page.locator("main").innerText();
         assert.ok(initialText.length > 100, "Skills directory must render bundled skills list");
 
-        const searchInput = page.locator("main input[placeholder*='搜索']").first();
+        const searchInput = page.locator("main input[placeholder*='搜索']:visible").first();
         if (await searchInput.isVisible({ timeout: 2000 }).catch(() => false)) {
           await searchInput.fill("pdf");
           await page.waitForTimeout(300);

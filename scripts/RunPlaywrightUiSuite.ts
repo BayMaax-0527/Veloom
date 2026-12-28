@@ -9,9 +9,11 @@ import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { generateBoundaryFixtures, generateShowcaseProject } from "./BuildShowcaseSuite.js";
 import { runChatWorkbenchFlows } from "./PlaywrightFlowsChatWorkbench.js";
 import { runCoreShellFlows } from "./PlaywrightFlowsCoreShell.js";
+import { runDeepInteractionFlows } from "./PlaywrightFlowsDeepInteractions.js";
 import { runOfficeEditorsFlows } from "./PlaywrightFlowsOfficeEditors.js";
 import { runBackupRecoveryFlows, runPluginsAndSecurityFlows } from "./PlaywrightFlowsPluginsAndRecovery.js";
 import { runSpaceFilesFlows } from "./PlaywrightFlowsSpaceFiles.js";
+import { runVisualConsistencyFlows } from "./PlaywrightFlowsVisualConsistency.js";
 import {
   closeElectronCleanly,
   type FlowCheckResult,
@@ -22,7 +24,16 @@ import {
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, "..");
 
-const ALL_SUITES: readonly SuiteGroup[] = ["core", "space", "editors", "chat", "platform", "recovery"];
+const ALL_SUITES: readonly SuiteGroup[] = [
+  "core",
+  "space",
+  "editors",
+  "chat",
+  "deep",
+  "platform",
+  "recovery",
+  "visual",
+];
 
 interface TelemetryBuckets {
   consoleErrors: string[];
@@ -209,9 +220,11 @@ async function main() {
       core: () => runCoreShellFlows(ctx),
       space: () => runSpaceFilesFlows(ctx),
       editors: () => runOfficeEditorsFlows(ctx),
+      deep: () => runDeepInteractionFlows(ctx),
       chat: () => runChatWorkbenchFlows(ctx),
       platform: () => runPluginsAndSecurityFlows(ctx),
       recovery: () => runBackupRecoveryFlows(ctx),
+      visual: () => runVisualConsistencyFlows(ctx),
     };
 
     for (const suite of suites) {

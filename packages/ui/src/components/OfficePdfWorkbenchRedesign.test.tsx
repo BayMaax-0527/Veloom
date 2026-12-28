@@ -12,6 +12,8 @@ import { PdfAnnotationLayer, PdfWatermarkOverlay, PdfWatermarkPanel } from "./Pd
 import { PdfPageThumbRail } from "./PdfPageThumbRail.js";
 import { PdfTopEditTools } from "./PdfPreviewBars.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";
+import { PptSlideCanvas } from "./PptSlideCanvas.js";
+import { RightWorkbenchTabStrip } from "./RightWorkbenchTabStrip.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 import { WordDocPreview } from "./WordDocPreview.js";
 
@@ -585,5 +587,78 @@ describe("Office & PDF Workbench Redesign", () => {
         delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
       }
     }
+  });
+
+  it("PptSlideCanvas editable mode preserves rich multi-paragraph typography when blurred and switches cleanly on focus", () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <PptSlideCanvas
+        editable
+        displayWidth={800}
+        onBlockTextChange={onChange}
+        slide={{
+          slideNumber: 1,
+          title: "本次汇报议程",
+          notes: "",
+          slideWidthPx: 1280,
+          slideHeightPx: 720,
+          blocks: [
+            {
+              id: "hero-title",
+              kind: "title",
+              text: "本次汇报议程\n复盘 2026 关键成绩，锁定 2027 增长节奏",
+              box: { x: 0.06, y: 0.05, w: 0.88, h: 0.14 },
+              paragraphs: [
+                { runs: [{ text: "本次汇报议程", fontSizePt: 26, bold: true }] },
+                { runs: [{ text: "复盘 2026 关键成绩，锁定 2027 增长节奏", fontSizePt: 14, bold: false }] },
+              ],
+            },
+          ],
+        }}
+      />
+    );
+
+    // Rich preview renders both paragraphs at their exact respective font sizes while unfocused
+    const spans = Array.from(container.querySelectorAll<HTMLSpanElement>("[aria-hidden='true'] p span"));
+    expect(spans).toHaveLength(2);
+    expect(spans[0]!.style.fontSize).toBe("34.7px");
+    expect(spans[1]!.style.fontSize).toBe("18.7px");
+
+    // Textarea is immediately mounted for 1-click editing & screen readers
+    const ta = screen.getByRole("textbox") as HTMLTextAreaElement;
+    expect(ta.value).toContain("复盘 2026 关键成绩");
+    fireEvent.focus(ta);
+    expect(container.querySelectorAll("[aria-hidden='true'] p span")).toHaveLength(0);
+    // Mixed-size edit font scales smoothly down below raw 34.7px so multi-line text stays visible while typing
+    expect(Number.parseFloat(ta.style.fontSize)).toBeLessThan(34.7);
+
+    fireEvent.blur(ta);
+    expect(container.querySelectorAll("[aria-hidden='true'] p span")).toHaveLength(2);
+  });
+
+  it("RightWorkbenchTabStrip localizes default Sidechat tab title and tooltip in zh-CN", () => {
+    render(
+      <RightWorkbenchTabStrip
+        visible
+        fullscreen={false}
+        tabs={[
+          {
+            id: "side-1",
+            kind: "sidechat",
+            sidechatId: "sc-1",
+            title: "Sidechat",
+          },
+        ]}
+        activeTabId="side-1"
+        onSelectTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        onToggleFullscreen={vi.fn()}
+        onCollapse={vi.fn()}
+      />
+    );
+    const tab = screen.getByRole("tab");
+    expect(tab.textContent).toContain("侧边聊天");
+    expect(tab.textContent).not.toContain("Sidechat");
+    expect(tab.getAttribute("title")).toBe("侧边聊天");
   });
 });

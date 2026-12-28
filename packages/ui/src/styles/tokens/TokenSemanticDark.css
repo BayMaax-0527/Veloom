@@ -241,6 +241,7 @@
   /* ── Component Tokens: Unified Document & Canvas Stage (Dark) ── */
   --vl-doc-stage-bg: var(--vl-bg);
   --vl-doc-paper-bg: var(--vl-layer-1);
+  --vl-pdf-paper-ink: var(--vl-palette-gray-700);
   --vl-doc-paper-border: rgba(255, 255, 255, 0.085);
   --vl-doc-paper-shadow: 0 2px 12px rgba(0, 0, 0, 0.36);
   --vl-canvas-stage-bg: var(--vl-bg);

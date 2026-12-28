@@ -329,7 +329,9 @@ export function PdfFormFieldsPanel({
                         checked={Boolean(values[f.name])}
                         onChange={(e) => setValues((prev) => ({ ...prev, [f.name]: e.target.checked }))}
                       />
-                      <span className="vl-pdf-form-check-val">{values[f.name] ? "✓" : "—"}</span>
+                      <span className="vl-pdf-form-check-val">
+                        {values[f.name] ? t("sf.pdf.checkedState") : t("sf.pdf.uncheckedState")}
+                      </span>
                     </span>
                   ) : f.type === "optionList" && f.options && f.options.length > 0 ? (
                     <select

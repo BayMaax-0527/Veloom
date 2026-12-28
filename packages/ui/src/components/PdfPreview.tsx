@@ -246,6 +246,13 @@ export function PdfPreview({
     let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     try {
       const bytes = base64ToUint8Array(pdfBase64);
+      if (bytes.byteLength === 0) {
+        setPdfDoc(null);
+        setNumPages(0);
+        setError(translate("sf.pdf.emptyFileError"));
+        setLoading(false);
+        return;
+      }
       loadingTask = pdfjsLib.getDocument({
         data: bytes,
         ...resolveBrowserPdfJsAssetOptions(),
@@ -648,6 +655,7 @@ export function PdfPreview({
                 <button
                   type="button"
                   className={`vl-capsule-pill ${workbench.editMode ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
+                  disabled={!workbench.editMode && (Boolean(error) || loading || numPages === 0)}
                   title={workbench.editMode ? t("sf.pdf.doneEditBtnTitle") : t("sf.pdf.editBtnTitle")}
                   onClick={() => void handleToggleEditMode()}
                 >

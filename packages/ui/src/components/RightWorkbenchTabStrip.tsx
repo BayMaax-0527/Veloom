@@ -173,22 +173,27 @@ export function RightWorkbenchTabStrip({
           const isSoleGuide = tabs.length === 1 && tab.kind === "guide";
           const canClose = !isSoleGuide;
           const displayTitle =
-            tab.kind === "guide" ? (loomiMode ? t("dr.matters") : t("dr.newTab")) : tab.title;
+            tab.kind === "guide"
+              ? loomiMode
+                ? t("dr.matters")
+                : t("dr.newTab")
+              : tab.kind === "sidechat" && tab.title === "Sidechat"
+                ? t("dr.guide.sidechat")
+                : tab.title;
           const tabTitle =
-            tab.kind === "agent" ||
-            tab.kind === "plan_preview" ||
-            tab.kind === "sidechat" ||
-            tab.kind === "subagent"
-              ? tab.title
-              : tab.kind === "browser"
-                ? tab.currentUrl || t("dr.builtinBrowser")
-                : tab.kind === "preview"
-                  ? tab.entry.relativePath
-                  : tab.kind === "files"
-                    ? t("dr.strip.filesTitle")
-                    : loomiMode
-                      ? t("dr.strip.loomiGuideTitle")
-                      : t("dr.strip.startTitle");
+            tab.kind === "sidechat"
+              ? displayTitle
+              : tab.kind === "agent" || tab.kind === "plan_preview" || tab.kind === "subagent"
+                ? tab.title
+                : tab.kind === "browser"
+                  ? tab.currentUrl || t("dr.builtinBrowser")
+                  : tab.kind === "preview"
+                    ? tab.entry.relativePath
+                    : tab.kind === "files"
+                      ? t("dr.strip.filesTitle")
+                      : loomiMode
+                        ? t("dr.strip.loomiGuideTitle")
+                        : t("dr.strip.startTitle");
           return (
             <div
               key={tab.id}

@@ -316,7 +316,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px 12px 12px;
+  padding: 12px 12px 20px;
   border-top: var(--vl-border-width) solid var(--vl-modal-hair);
   flex-shrink: 0;
 }
@@ -449,7 +449,7 @@
 .vl-pdf-checkbox {
   width: 14px;
   height: 14px;
-  accent-color: var(--vl-ink);
+  accent-color: var(--vl-accent);
   cursor: pointer;
 }
 
@@ -478,7 +478,7 @@
 .vl-pdf-wm-header {
   text-align: center;
   font-size: var(--vl-text-xs);
-  color: color-mix(in srgb, var(--vl-ink) 45%, transparent);
+  color: color-mix(in srgb, var(--vl-pdf-paper-ink) 62%, transparent);
   letter-spacing: 0.02em;
 }
 
@@ -490,7 +490,7 @@
   font-size: var(--vl-text-2xl);
   font-weight: 600;
   letter-spacing: 0.14em;
-  color: color-mix(in srgb, var(--vl-ink) 12%, transparent);
+  color: color-mix(in srgb, var(--vl-pdf-paper-ink) 42%, transparent);
   white-space: nowrap;
   user-select: none;
 }
@@ -501,7 +501,7 @@
   justify-content: space-between;
   gap: 12px;
   font-size: var(--vl-text-2xs);
-  color: color-mix(in srgb, var(--vl-ink) 45%, transparent);
+  color: color-mix(in srgb, var(--vl-pdf-paper-ink) 62%, transparent);
 }
 
 /* Selection Bar Inline Note Input */

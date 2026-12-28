@@ -9,7 +9,7 @@
 }
 
 /* Keep the collapsed launcher off confirmation controls. Preserve any open conversation. */
-body:has(.lc-delivery-submit) .vl-quick-chat:not([data-pinned], [data-expanded]),
+body:has(.lc-delivery-submit, .vl-pdf-inspector-footer) .vl-quick-chat:not([data-pinned], [data-expanded]),
 body:has(
     .vl-settings-mask,
     .vl-dialog-overlay,
