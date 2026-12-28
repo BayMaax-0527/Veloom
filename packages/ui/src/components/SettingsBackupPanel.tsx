@@ -253,9 +253,9 @@ export function SettingsBackupPanel({
           <div className="vl-setting-label">{t("sc.data.backupDirLabel")}</div>
           <p className="vl-settings-mono">{resolvedBackupDir || t("sc.data.dataDirFallback")}</p>
           {isBackupInAppData ? (
-            <p className={styles.errorText}>{t("sc.data.backupDirInAppWarn")}</p>
+            <span className={styles.statusWarn}>{t("sc.data.backupDirInAppWarn")}</span>
           ) : (
-            <p className={styles.safeNote}>{t("sc.data.backupDirExternalSafe")}</p>
+            <span className={styles.statusSafe}>{t("sc.data.backupDirExternalSafe")}</span>
           )}
         </div>
         <div className="vl-settings-inline-actions">
@@ -290,54 +290,42 @@ export function SettingsBackupPanel({
       </div>
 
       <div className="vl-settings-row">
-        <div className={styles.rowStack}>
-          <div className="vl-setting-label">{t("sc.data.manualBackupLabel")}</div>
-          <p>{t("sc.data.manualBackupDesc")}</p>
+        <div>
+          <div className="vl-setting-label">{t("sc.data.exportScopeLabel")}</div>
+          <p>
+            {effectiveScope === "project"
+              ? t("sc.data.exportProjectHint")
+              : t("sc.data.exportScopeGlobalDesc")}
+          </p>
         </div>
-        <div className="vl-settings-inline-actions">
+        <div className="vl-segmented" role="group" aria-label={t("sc.data.exportScopeLabel")}>
           <button
             type="button"
-            className="vl-modal-pill-btn"
-            disabled={exporting}
-            onClick={() => void handleExport()}
+            aria-pressed={effectiveScope === "global"}
+            className="vl-segmented-tab"
+            onClick={() => setExportScope("global")}
           >
-            {exporting ? <Loader2 size={13} className="spin" /> : <Archive size={13} />}
-            <span>{t("sc.data.exportBtn")}</span>
+            <span>{t("sc.data.exportScopeGlobal")}</span>
           </button>
           <button
             type="button"
-            className="vl-modal-pill-btn"
-            disabled={restoring}
-            onClick={() => void handleStartRestore()}
+            disabled={!project}
+            aria-pressed={effectiveScope === "project"}
+            className="vl-segmented-tab"
+            onClick={() => setExportScope("project")}
           >
-            {restoring ? <Loader2 size={13} className="spin" /> : <RotateCcw size={13} />}
-            <span>{t("sc.data.restoreBtn")}</span>
+            <span>{t("sc.data.exportScopeProject")}</span>
           </button>
         </div>
       </div>
 
-      <div className={styles.subCard}>
-        <div className={styles.rowBetween}>
-          <div className="vl-segmented" role="group" aria-label={t("sc.data.manualBackupLabel")}>
-            <button
-              type="button"
-              aria-pressed={effectiveScope === "global"}
-              className="vl-segmented-tab"
-              onClick={() => setExportScope("global")}
-            >
-              <span>{t("sc.data.exportScopeGlobal")}</span>
-            </button>
-            <button
-              type="button"
-              disabled={!project}
-              aria-pressed={effectiveScope === "project"}
-              className="vl-segmented-tab"
-              onClick={() => setExportScope("project")}
-            >
-              <span>{t("sc.data.exportScopeProject")}</span>
-            </button>
+      <div className={`vl-settings-row vl-settings-row-col ${styles.stackedRow}`}>
+        <div className={styles.rowHeader}>
+          <div className={styles.rowHeaderText}>
+            <div className="vl-setting-label">{t("sc.data.exportModeLabel")}</div>
+            <p>{exportEncrypted ? t("sc.data.exportEncryptedHint") : t("sc.data.exportModeStandardDesc")}</p>
           </div>
-          <div className="vl-segmented" role="group" aria-label={t("sc.data.exportModeEncrypted")}>
+          <div className="vl-segmented" role="group" aria-label={t("sc.data.exportModeLabel")}>
             <button
               type="button"
               aria-pressed={!exportEncrypted}
@@ -364,11 +352,8 @@ export function SettingsBackupPanel({
           </div>
         </div>
 
-        {effectiveScope === "project" && <p className={styles.hintText}>{t("sc.data.exportProjectHint")}</p>}
-
         {exportEncrypted && (
           <div className={styles.rowStack}>
-            <p className={styles.hintText}>{t("sc.data.exportEncryptedHint")}</p>
             <div className={styles.inputRow}>
               <input
                 type="password"
@@ -393,13 +378,40 @@ export function SettingsBackupPanel({
                 }}
               />
             </div>
-            {exportValidationErr && <p className={styles.errorText}>{exportValidationErr}</p>}
+            {exportValidationErr && <span className={styles.errorText}>{exportValidationErr}</span>}
           </div>
         )}
       </div>
 
+      <div className="vl-settings-row">
+        <div>
+          <div className="vl-setting-label">{t("sc.data.manualBackupLabel")}</div>
+          <p>{t("sc.data.manualBackupDesc")}</p>
+        </div>
+        <div className="vl-settings-inline-actions">
+          <button
+            type="button"
+            className="vl-modal-pill-btn"
+            disabled={exporting}
+            onClick={() => void handleExport()}
+          >
+            {exporting ? <Loader2 size={13} className="spin" /> : <Archive size={13} />}
+            <span>{t("sc.data.exportBtn")}</span>
+          </button>
+          <button
+            type="button"
+            className="vl-modal-pill-btn"
+            disabled={restoring}
+            onClick={() => void handleStartRestore()}
+          >
+            {restoring ? <Loader2 size={13} className="spin" /> : <RotateCcw size={13} />}
+            <span>{t("sc.data.restoreBtn")}</span>
+          </button>
+        </div>
+      </div>
+
       {pendingRestore && (
-        <div className={styles.subCard}>
+        <div className={`vl-settings-row vl-settings-row-col ${styles.stackedRow}`}>
           {pendingRestore.encrypted && (
             <div className={styles.rowStack}>
               <div className="vl-setting-label">{t("sc.data.restorePassphrasePrompt")}</div>
@@ -466,67 +478,69 @@ export function SettingsBackupPanel({
       )}
 
       {(missingRestoredProjects.length > 0 || missingCredentials.length > 0) && (
-        <div className={styles.warnBanner}>
-          <div className={styles.rowStack}>
-            {missingRestoredProjects.length > 0 && (
-              <>
-                <div className={styles.snapshotNameRow}>
-                  <ShieldAlert size={14} />
-                  <strong>{t("sc.data.restoreMissingProjectsTitle")}</strong>
-                </div>
-                <ul className={styles.resultList}>
-                  {missingRestoredProjects.map((proj) => (
-                    <li key={proj.id} className={styles.resultItem}>
-                      <span>
-                        {proj.name} · <span className="vl-settings-mono">{proj.path}</span>
-                      </span>
-                      {onRebindProject && (
-                        <button
-                          type="button"
-                          className="vl-modal-pill-btn"
-                          onClick={() => {
-                            void onRebindProject(proj.id).then((updated) => {
-                              if (!updated) return;
-                              setLastRestoreResult((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      restoredProjects: prev.restoredProjects?.map((item) =>
-                                        item.id === proj.id
-                                          ? { ...item, path: updated.path, pathMissing: false }
-                                          : item
-                                      ),
-                                    }
-                                  : prev
-                              );
-                            });
-                          }}
-                        >
-                          <FolderSync size={12} />
-                          <span>{t("sc.data.projectRebindBtn")}</span>
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-            {missingCredentials.length > 0 && (
-              <>
-                <strong>{t("sc.data.restoreCredentialsTitle")}</strong>
-                <ul className={styles.resultList}>
-                  {missingCredentials.map((hint) => (
-                    <li key={hint}>{hint}</li>
-                  ))}
-                </ul>
-              </>
-            )}
+        <div className={styles.bannerRow}>
+          <div className={styles.warnBanner}>
+            <div className={styles.rowStack}>
+              {missingRestoredProjects.length > 0 && (
+                <>
+                  <div className={styles.snapshotNameRow}>
+                    <ShieldAlert size={14} />
+                    <strong>{t("sc.data.restoreMissingProjectsTitle")}</strong>
+                  </div>
+                  <ul className={styles.resultList}>
+                    {missingRestoredProjects.map((proj) => (
+                      <li key={proj.id} className={styles.resultItem}>
+                        <span>
+                          {proj.name} · <span className="vl-settings-mono">{proj.path}</span>
+                        </span>
+                        {onRebindProject && (
+                          <button
+                            type="button"
+                            className="vl-modal-pill-btn"
+                            onClick={() => {
+                              void onRebindProject(proj.id).then((updated) => {
+                                if (!updated) return;
+                                setLastRestoreResult((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        restoredProjects: prev.restoredProjects?.map((item) =>
+                                          item.id === proj.id
+                                            ? { ...item, path: updated.path, pathMissing: false }
+                                            : item
+                                        ),
+                                      }
+                                    : prev
+                                );
+                              });
+                            }}
+                          >
+                            <FolderSync size={12} />
+                            <span>{t("sc.data.projectRebindBtn")}</span>
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {missingCredentials.length > 0 && (
+                <>
+                  <strong>{t("sc.data.restoreCredentialsTitle")}</strong>
+                  <ul className={styles.resultList}>
+                    {missingCredentials.map((hint) => (
+                      <li key={hint}>{hint}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
 
       {(backupItems.length > 0 || projectBackupItems.length > 0) && (
-        <div className={styles.subCard}>
+        <div className={`vl-settings-row vl-settings-row-col ${styles.stackedRow}`}>
           {backupItems.length > 0 && (
             <div className={styles.rowStack}>
               <div className="vl-setting-label">{t("sc.data.recentBackupsTitle")}</div>
