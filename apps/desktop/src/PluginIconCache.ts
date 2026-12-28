@@ -14,12 +14,14 @@ import {
 } from "./PublicWebDns.js";
 
 const DEFAULT_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
-const DEFAULT_NEGATIVE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const DEFAULT_NEGATIVE_TTL_MS = 60 * 1000; // 1 minute
 const DEFAULT_MAX_MEMORY_ENTRIES = 256;
 const DEFAULT_MAX_MEMORY_BYTES = 8 * 1024 * 1024; // 8 MiB
 const DEFAULT_MAX_DISK_ENTRIES = 500;
 const DEFAULT_MAX_DISK_BYTES = 25 * 1024 * 1024; // 25 MiB
-const DEFAULT_FETCH_TIMEOUT_MS = 4500;
+const DEFAULT_FETCH_TIMEOUT_MS = 8000;
+const DEFAULT_ROUTE_CACHE_TTL_MS = 60 * 1000; // 60 seconds
+const MAX_ROUTE_CACHE_ENTRIES = 256;
 const DEFAULT_MAX_ICON_BYTES = 512 * 1024; // 512 KiB
 const MAX_CANDIDATES_PER_REQUEST = 4;
 
@@ -311,6 +313,8 @@ export class PluginIconCache {
   private memoryBytes = 0;
   private readonly negative = new Map<string, number>();
   private readonly inFlight = new Map<string, Promise<CachedIconResult | null>>();
+  private readonly routeCache = new Map<string, { route: PublicWebRoute; cachedAt: number }>();
+  private readonly routeInFlight = new Map<string, Promise<PublicWebRoute | null>>();
   private readonly backgroundRefreshing = new Set<string>();
   private dirEnsured = false;
   private pruning = false;
@@ -338,6 +342,7 @@ export class PluginIconCache {
 
   clearNegativeCache(): void {
     this.negative.clear();
+    this.routeCache.clear();
   }
 
   private putMemory(key: string, entry: MemoryCacheEntry): void {
@@ -444,6 +449,16 @@ export class PluginIconCache {
     }
   }
 
+  private putCachedRoute(origin: string, route: PublicWebRoute): void {
+    this.routeCache.delete(origin);
+    this.routeCache.set(origin, { route, cachedAt: this.now() });
+    while (this.routeCache.size > MAX_ROUTE_CACHE_ENTRIES) {
+      const oldest = this.routeCache.keys().next().value;
+      if (!oldest || oldest === origin) break;
+      this.routeCache.delete(oldest);
+    }
+  }
+
   private async resolvePinnedIconRoute(safe: URL, signal: AbortSignal): Promise<PublicWebRoute | null> {
     const cleanHost = safe.hostname
       .replace(/^\[|\]$/g, "")
@@ -452,13 +467,43 @@ export class PluginIconCache {
     if (isIP(cleanHost) !== 0) {
       return isPrivateOrReservedIp(cleanHost) ? null : { pinnedAddress: cleanHost };
     }
-    try {
-      const resolved = await this.lookupImpl(cleanHost);
-      if (!resolved.length) return null;
-      return await pinPublicWebRoute(safe, resolved, this.isDefaultLookup ? signal : undefined);
-    } catch {
-      return null;
+    if (!this.isDefaultLookup) {
+      try {
+        const resolved = await this.lookupImpl(cleanHost);
+        if (!resolved.length) return null;
+        return await pinPublicWebRoute(safe, resolved);
+      } catch {
+        return null;
+      }
     }
+    const origin = safe.origin;
+    const now = this.now();
+    const cached = this.routeCache.get(origin);
+    if (cached && now - cached.cachedAt < DEFAULT_ROUTE_CACHE_TTL_MS) {
+      this.routeCache.delete(origin);
+      this.routeCache.set(origin, cached);
+      return cached.route;
+    }
+    const inflight = this.routeInFlight.get(origin);
+    if (inflight) return inflight;
+
+    const routeSignal = AbortSignal.timeout(Math.min(this.fetchTimeoutMs, 6000));
+    const pending = (async (): Promise<PublicWebRoute | null> => {
+      try {
+        const resolved = await this.lookupImpl(cleanHost);
+        if (!resolved.length) return null;
+        const pinned = await pinPublicWebRoute(safe, resolved, routeSignal);
+        this.putCachedRoute(origin, pinned);
+        return pinned;
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      if (this.routeInFlight.get(origin) === pending) this.routeInFlight.delete(origin);
+    });
+    this.routeInFlight.set(origin, pending);
+    if (signal.aborted) return null;
+    return pending;
   }
 
   private async fetchSafeCandidate(
@@ -472,9 +517,10 @@ export class PluginIconCache {
     for (let hop = 0; hop <= 4; hop += 1) {
       const safe = isSafeRemoteIconUrl(currentUrl);
       if (!safe) return null;
-      const signal = AbortSignal.timeout(this.fetchTimeoutMs);
-      const route = await this.resolvePinnedIconRoute(safe, signal);
+      const routeSignal = AbortSignal.timeout(Math.min(this.fetchTimeoutMs, 6000));
+      const route = await this.resolvePinnedIconRoute(safe, routeSignal);
       if (!route) return null;
+      const signal = AbortSignal.timeout(this.fetchTimeoutMs);
       const usePinnedSocket = this.pinResolvedIp && !(await hasActiveElectronSystemProxy(safe.href));
       if (usePinnedSocket) {
         const pinned = await pinnedDirectHttpsGet(safe, route, headers, signal, this.maxIconBytes);

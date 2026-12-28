@@ -2,6 +2,7 @@ import { t } from "@veloom/shared/I18n.js";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
+  BUILTIN_SURFACE_PLUGIN_ID,
   type MarketplaceCatalogResponse,
   type MarketplacePluginItem,
   type McpServerConfig,
@@ -101,6 +102,31 @@ const BUILTIN_PLUGIN_BRANDING: Record<string, { brandColor: string; logoUrl: str
         `<path d="M6 11.5L24 25.5L42 11.5H6Z" fill="#FFFFFF" fill-opacity="0.18"/>` +
         `<path d="M6.5 36.5L18 25.5M41.5 36.5L30 25.5" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="2.2" stroke-linecap="round"/>` +
         `<path d="M6.5 12.5L22.2 25.1C23.25 25.95 24.75 25.95 25.8 25.1L41.5 12.5" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `</svg>`
+    ),
+  },
+  [BUILTIN_SURFACE_PLUGIN_ID]: {
+    brandColor: "#4F46E5",
+    logoUrl: inlineSvgDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">` +
+        `<defs>` +
+        `<linearGradient id="sfCardBg" x1="4" y1="6" x2="44" y2="42" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#EEF2FF"/></linearGradient>` +
+        `<linearGradient id="sfHeroTile" x1="7.5" y1="9.5" x2="25.5" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#6366F1"/><stop offset="1" stop-color="#3B82F6"/></linearGradient>` +
+        `<linearGradient id="sfSliderFill" x1="11" y1="32.75" x2="27.5" y2="32.75" gradientUnits="userSpaceOnUse"><stop stop-color="#6366F1"/><stop offset="1" stop-color="#0EA5E9"/></linearGradient>` +
+        `</defs>` +
+        `<rect x="3.5" y="5.5" width="41" height="37" rx="9.5" fill="url(#sfCardBg)" stroke="#CBD5E1" stroke-width="1.5"/>` +
+        `<rect x="7.5" y="9.5" width="18" height="14.5" rx="4" fill="url(#sfHeroTile)"/>` +
+        `<path d="M10.5 20L14.3 16.4L17.6 18.2L22.2 13.4" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `<circle cx="22.2" cy="13.4" r="1.8" fill="#FFFFFF"/>` +
+        `<rect x="28" y="9.8" width="12.5" height="7" rx="3.5" fill="#10B981"/>` +
+        `<circle cx="37" cy="13.3" r="2.4" fill="#FFFFFF"/>` +
+        `<rect x="28" y="19.2" width="12.5" height="4.8" rx="2.4" fill="#E0E7FF"/>` +
+        `<circle cx="30.6" cy="21.6" r="1.3" fill="#6366F1"/>` +
+        `<rect x="33.2" y="20.9" width="5.4" height="1.4" rx="0.7" fill="#818CF8"/>` +
+        `<rect x="7.5" y="27" width="33" height="11.5" rx="4.2" fill="#EEF2FF"/>` +
+        `<rect x="11" y="31.25" width="26" height="3" rx="1.5" fill="#C7D2FE"/>` +
+        `<rect x="11" y="31.25" width="16.5" height="3" rx="1.5" fill="url(#sfSliderFill)"/>` +
+        `<circle cx="27.5" cy="32.75" r="3.8" fill="#FFFFFF" stroke="#4F46E5" stroke-width="2"/>` +
         `</svg>`
     ),
   },
