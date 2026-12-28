@@ -129,7 +129,7 @@ async function readWorkbook(source: string | Buffer, view?: SheetWindow): Promis
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
   const entries = Object.values(zip.files);
   const worksheet = /^xl\/worksheets\/sheet\d+\.xml$/i;
-  const compact =
+  let compact =
     view &&
     rawBuf.length >= 128 * 1024 &&
     rawBuf.length < LARGE_XLSX_OOXML_FASTPATH_BYTES &&
@@ -156,21 +156,27 @@ async function readWorkbook(source: string | Buffer, view?: SheetWindow): Promis
   }
   // For large workbooks, parse directly from the already-opened zip without double-inflating via ExcelJS.
   if (rawBuf.byteLength >= LARGE_XLSX_OOXML_FASTPATH_BYTES) {
+    compact = undefined;
     const sheets = await parseXlsxOoxmlFallback(zip, { includeImages: false });
     return { kind: "ooxml", sheets };
   }
   // Release JSZip structure before handing rawBuf to ExcelJS to avoid holding both full archives simultaneously.
   zip = null;
   if (changed && compact) {
+    let subset: Buffer | undefined;
     try {
-      const subset = await compact.generateAsync({ type: "nodebuffer", compression: "STORE" });
+      subset = await compact.generateAsync({ type: "nodebuffer", compression: "STORE" });
+      compact = undefined;
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(subset as unknown as ExcelJS.Buffer);
       if (workbook.worksheets.length) return { kind: "exceljs", workbook, compact: true };
     } catch {
       // Retry unmodified bytes for linked or unusual workbook structures.
+    } finally {
+      subset = undefined;
     }
   }
+  compact = undefined;
   try {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(rawBuf as unknown as ExcelJS.Buffer);

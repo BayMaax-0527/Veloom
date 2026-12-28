@@ -1,5 +1,5 @@
 import type React from "react";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Position, useReactFlow, type Edge, type Node } from "@xyflow/react";
 import {
   dirnameWorkspacePath,
@@ -292,7 +292,16 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
   );
 
   // A viewport unmount must not discard a user-initiated image load.
-  const remoteImages = useMemo<CanvasApi["remoteImages"]>(() => new Map(), [filePath]);
+  const [remoteImageCaches] = useState(() => new Map<string, CanvasApi["remoteImages"]>());
+  const remoteImages = useMemo<CanvasApi["remoteImages"]>(() => {
+    let cache = remoteImageCaches.get(filePath);
+    if (!cache) {
+      cache = new Map();
+      remoteImageCaches.clear();
+      remoteImageCaches.set(filePath, cache);
+    }
+    return cache;
+  }, [filePath, remoteImageCaches]);
   useEffect(() => {
     for (const [id, image] of remoteImages) {
       if (doc.nodes[id]?.image !== image.raw) remoteImages.delete(id);

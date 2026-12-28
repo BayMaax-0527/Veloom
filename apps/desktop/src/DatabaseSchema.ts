@@ -182,7 +182,7 @@ export function initFtsIndex(db: DatabaseSync): FtsState {
         SELECT m.id, m.session_id, s.project_id, m.content
         FROM messages m
         JOIN sessions s ON s.id = m.session_id
-        WHERE length(trim(m.content)) > 0;
+        WHERE length(trim(COALESCE(m.content, ''), ' ' || char(9, 10, 13))) > 0;
       `);
     }
   } catch {

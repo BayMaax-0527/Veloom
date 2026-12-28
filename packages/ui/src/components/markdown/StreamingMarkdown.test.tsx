@@ -2,7 +2,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { parseRichMarkdownAst } from "./RichFormatting.js";
 import { parseStreamingMarkdown, type MarkdownSnapshot } from "./StreamingMarkdown.js";
-import { DocumentMarkdown } from "./DocumentMarkdown.js";
+import { DocumentMarkdown, splitDocumentSections } from "./DocumentMarkdown.js";
 
 afterEach(() => {
   cleanup();
@@ -59,4 +59,66 @@ it("does not split a long fenced example into headings", () => {
   const view = render(<DocumentMarkdown content={source} />);
   expect(view.container.querySelectorAll("h2")).toHaveLength(1);
   expect(view.container.querySelector("h2")?.textContent).toBe("End");
+});
+
+it("keeps incremental streaming active with inline links, citations, checkboxes, code brackets and CRLF", () => {
+  const chunks = [
+    "# Report\r\n\r\nSee [Summary](Report.md) and citation [1] where a < b.\r\n\r\n",
+    "- [x] First item with arr[0]\r\n- [ ] Second item with <https://example.test>\r\n\r\n",
+    "```ts\r\nconst xs: Array<number> = [1, 2];\r\n```\r\n\r\n",
+    "Final paragraph with `x[i] < n`.",
+  ];
+  let result: MarkdownSnapshot | undefined;
+  let source = "";
+  let firstBlockRef: unknown;
+  for (const chunk of chunks) {
+    source += chunk;
+    result = parseStreamingMarkdown(source, result);
+    expect(result.blocks).toEqual(parseRichMarkdownAst(source).children);
+    if (!firstBlockRef) firstBlockRef = result.blocks[0];
+    else expect(result.blocks[0]).toBe(firstBlockRef);
+  }
+});
+
+it("splits large docs containing inline links, timestamps, fenced code blocks and CRLF while preserving section DOM identity", () => {
+  const mkSection = (i: number) =>
+    `## Section ${i}\r\n\r\nSee [Doc ${i}](doc-${i}.md) at [00:${String(i % 60).padStart(2, "0")}].\r\n\r\n` +
+    "```md\r\n## Fake Heading Inside Fence\r\n\r\nconst a = [1, 2];\r\n```\r\n\r\n" +
+    `Body ${i} `.repeat(150) +
+    "\r\n\r\n";
+  const content = Array.from({ length: 45 }, (_, i) => mkSection(i)).join("");
+  const offsets = splitDocumentSections(content);
+  expect(offsets.length).toBeGreaterThan(2);
+
+  const view = render(
+    <DocumentMarkdown
+      content={content}
+      className="custom-doc"
+      trailingCursor
+      trackSourcePositions
+      documentFilePath="/large.md"
+    />
+  );
+  const root = view.container.querySelector(".vl-markdown.custom-doc")!;
+  expect(root).not.toBeNull();
+  expect(root.querySelector(".stream-caret")).not.toBeNull();
+
+  // Editing 1 char near the top must NOT unmount/remount trailing sections (key={i})
+  act(() => {
+    root.parentElement?.dispatchEvent(new Event("markdown:reveal"));
+  });
+  const lastHeadingBefore = Array.from(root.querySelectorAll("h2")).at(-1)!;
+  expect(lastHeadingBefore.textContent).toBe("Section 44");
+
+  view.rerender(
+    <DocumentMarkdown
+      content={"!" + content}
+      className="custom-doc"
+      trailingCursor
+      trackSourcePositions
+      documentFilePath="/large.md"
+    />
+  );
+  const lastHeadingAfter = Array.from(root.querySelectorAll("h2")).at(-1)!;
+  expect(lastHeadingAfter).toBe(lastHeadingBefore);
 });

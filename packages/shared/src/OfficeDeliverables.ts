@@ -437,8 +437,9 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
     }
 
     // ExcelJS caches style IDs by object identity. Reuse the final style
-    // within a column (same number format), stripe and value alignment.
-    const bodyStyles: Partial<ExcelJS.Style>[] = [];
+    // within a column, stripe, value alignment and effective number format
+    // so auto-formatted Date cells and formula/text cells never clobber numFmt.
+    const bodyStyles = new Map<string, Partial<ExcelJS.Style>>();
     spec.rows.forEach((rawRow, rIdx) => {
       const normalized = rawRow.map((val) => {
         if (val && typeof val === "object" && "formula" in val) {
@@ -464,13 +465,14 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
       row.height = 21;
       row.eachCell((cell, colNumber) => {
         const numeric = typeof cell.value === "number";
-        const variant = colNumber * 4 + (rIdx % 2) * 2 + Number(numeric);
-        const style = bodyStyles[variant];
+        const colSpec = spec.columns?.[colNumber - 1];
+        const effectiveFmt = colSpec?.numFmt ?? (typeof cell.numFmt === "string" ? cell.numFmt : "");
+        const styleKey = `${colNumber}:${rIdx % 2}:${numeric ? 1 : 0}:${cell.type}:${effectiveFmt}`;
+        const style = bodyStyles.get(styleKey);
         if (style) {
           cell.style = style;
           return;
         }
-        const colSpec = spec.columns?.[colNumber - 1];
         if (colSpec?.numFmt) cell.numFmt = colSpec.numFmt;
         cell.font = { color: { argb: "FF1E293B" }, size: 10.5 };
         cell.alignment = {
@@ -487,7 +489,7 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
           left: { style: "thin", color: { argb: "FFE2E8F0" } },
           right: { style: "thin", color: { argb: "FFE2E8F0" } },
         };
-        bodyStyles[variant] = cell.style;
+        bodyStyles.set(styleKey, cell.style);
       });
       if (writer) row.commit();
     });

@@ -377,7 +377,7 @@ function DocumentPreviewFile({
   );
 
   const handleMindMapAnchor = useCallback(
-    (anchor: { nodeId: string; nodePath: string[]; summary: string } | null) => {
+    (anchor: { nodeId?: string; nodePath: string[]; summary: string } | null) => {
       if (!active) return;
       mapSelection.current = anchor?.summary ?? "";
       void window.veloom.files

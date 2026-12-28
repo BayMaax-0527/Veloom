@@ -12,6 +12,8 @@ import { flushAllAutoSaves } from "../AutoSaveRegistry.js";
 import { MindMapCanvas } from "../MindMapCanvas.js";
 import { MindMapBranchLabel, useLiveMindMap } from "./MindMapBranchSelection.js";
 import { FollowToolbarOverlay } from "./MindMapOverlays.js";
+import { TopicNode } from "./MindMapNodesAndEdges.js";
+import { CanvasApiContext, type CanvasApi } from "./MindMapTypes.js";
 import { layoutMindMap } from "./Layout.js";
 import { useMindMapDocument } from "./UseMindMapDocument.js";
 
@@ -223,5 +225,90 @@ it("measures the mounted toolbar at the right edge and flips it below the upper 
   } finally {
     width.mockRestore();
     height.mockRestore();
+  }
+});
+
+it("renders cached remote node images on frame 1 after viewport cull remount without flicker", async () => {
+  const pngDataUrl =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const fetchRemoteImageDataUrl = vi.fn(async () => ({
+    dataUrl: pngDataUrl,
+    size: 68,
+    mimeType: "image/png",
+  }));
+  const { restore } = installMockVeloomClient({ files: { fetchRemoteImageDataUrl } });
+  try {
+    const doc = createDefaultMindMap("图集");
+    const targetNode = doc.nodes["n-1"]!;
+    targetNode.image = "https://cdn.example.test/chart.png";
+    const geometry = layoutMindMap(doc);
+    const box = geometry.boxes.get("n-1")!;
+    const remoteImages: CanvasApi["remoteImages"] = new Map();
+    const api = {
+      remoteImages,
+      editing: false,
+      doc,
+      selected: [],
+      typing: null,
+      noteId: null,
+      relation: null,
+      mode: null,
+      recordRange: vi.fn(),
+      setTypingText: vi.fn(),
+      finishTyping: vi.fn(),
+      cancelTyping: vi.fn(),
+      startRename: vi.fn(),
+      toggleFold: vi.fn(),
+      openNote: vi.fn(),
+      closeNote: vi.fn(),
+      changeNote: vi.fn(),
+      saveNow: vi.fn(),
+      openFileRef: vi.fn(),
+      openUrl: vi.fn(),
+      resolveImageSrc: () => "",
+      selectRelation: vi.fn(),
+    } as unknown as CanvasApi;
+
+    const renderNode = () =>
+      render(
+        <ReactFlowProvider>
+          <CanvasApiContext.Provider value={api}>
+            <TopicNode
+              id="n-1"
+              type="topic"
+              data={{ box }}
+              selected={false}
+              isConnectable={false}
+              zIndex={0}
+              positionAbsoluteX={box.x}
+              positionAbsoluteY={box.y}
+              dragging={false}
+              draggable={false}
+              selectable={false}
+              deletable={false}
+            />
+          </CanvasApiContext.Provider>
+        </ReactFlowProvider>
+      );
+
+    const first = renderNode();
+    expect(first.container.querySelector('[data-remote-image-blocked="true"]')).not.toBeNull();
+    fireEvent.click(first.container.querySelector("button.mm-topic-badge")!);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(first.container.querySelector("img.mm-topic-image")?.getAttribute("src")).toBe(pngDataUrl);
+    expect(remoteImages.get("n-1")?.dataUrl).toBe(pngDataUrl);
+    first.unmount();
+
+    // Remounting after viewport culling must render the cached image immediately on frame 1
+    const second = renderNode();
+    expect(second.container.querySelector('[data-remote-image-blocked="true"]')).toBeNull();
+    expect(second.container.querySelector("img.mm-topic-image")?.getAttribute("src")).toBe(pngDataUrl);
+    expect(fetchRemoteImageDataUrl).toHaveBeenCalledTimes(1);
+    second.unmount();
+  } finally {
+    restore();
   }
 });

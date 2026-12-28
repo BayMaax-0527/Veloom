@@ -535,17 +535,24 @@ export function serializeMindMapToPlaybook(
   return `${lines.join("\n")}\n`;
 }
 
+function clampUtf16(value: string, maxLen: number): string {
+  if (value.length <= maxLen) return value;
+  if (maxLen <= 1) return value.slice(0, maxLen).replace(/[\uD800-\uDBFF]$/, "");
+  return value.slice(0, maxLen - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
+}
+
 // Only the background canvas preview has a size limit. Saving, exporting,
 // and explicitly sending a branch still use the complete document.
 export function mindMapCanvasAnchor(doc: MindMapDocument, nodeId: string, selected: string[]) {
-  const path = getNodePathLabels(doc, nodeId);
+  const path = getNodePathLabels(doc, nodeId).map((label) => clampUtf16(label, 256));
   const nodePath =
     path.length <= CANVAS_NODE_PATH_LIMIT ? path : [path[0], "…", ...path.slice(2 - CANVAS_NODE_PATH_LIMIT)];
+  const safeNodeId = nodeId.length <= 256 ? nodeId : undefined;
   const full = serializeMindMapToPlaybook(doc, selected);
-  if (full.length <= CANVAS_SELECTION_LIMIT) return { nodeId, nodePath, summary: full };
+  if (full.length <= CANVAS_SELECTION_LIMIT) return { nodeId: safeNodeId, nodePath, summary: full };
   const limit = CANVAS_SELECTION_LIMIT - 2;
   const lastLine = full.lastIndexOf("\n", limit);
   const end = lastLine > limit / 2 ? lastLine : limit;
   const prefix = full.slice(0, end).replace(/[\uD800-\uDBFF]$/, "");
-  return { nodeId, nodePath, summary: prefix + "\n…" };
+  return { nodeId: safeNodeId, nodePath, summary: prefix + "\n…" };
 }

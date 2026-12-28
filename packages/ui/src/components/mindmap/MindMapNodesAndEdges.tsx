@@ -66,8 +66,22 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
   const isSelected = Boolean(api?.selected.includes(n.id));
   const isEditing = api?.typing?.id === n.id;
   const isNoteOpen = api?.noteId === n.id;
-  const [loadedRemoteImage, setLoadedRemoteImage] = useState<{ raw: string; dataUrl: string } | null>(null);
-  const [loadingRemoteImage, setLoadingRemoteImage] = useState(false);
+  const pending = api?.remoteImages.get(n.id);
+  const [loadedRemoteImage, setLoadedRemoteImage] = useState<{ raw: string; dataUrl: string } | null>(() =>
+    pending && pending.raw === n.image && pending.dataUrl
+      ? { raw: pending.raw, dataUrl: pending.dataUrl }
+      : null
+  );
+  const [loadingRemoteImage, setLoadingRemoteImage] = useState(() =>
+    Boolean(pending && pending.raw === n.image && !pending.dataUrl)
+  );
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (isEditing && inputRef.current) {
@@ -76,9 +90,16 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
     }
   }, [isEditing]);
 
-  const pending = api?.remoteImages.get(n.id);
   useEffect(() => {
-    if (!pending || pending.raw !== n.image) return;
+    if (!pending || pending.raw !== n.image) {
+      setLoadingRemoteImage(false);
+      return;
+    }
+    if (pending.dataUrl) {
+      setLoadedRemoteImage({ raw: pending.raw, dataUrl: pending.dataUrl });
+      setLoadingRemoteImage(false);
+      return;
+    }
     let current = true;
     setLoadingRemoteImage(true);
     void pending.result.then((dataUrl) => {
@@ -98,8 +119,10 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
   const directImageSrc = n.image ? api.resolveImageSrc(n.image) : "";
   const remoteImageUrl = n.image && !directImageSrc ? isRemoteDocumentImage(n.image) : null;
   const safeHttpsRemoteImage = remoteImageUrl ? isSafeRemoteHttpsImage(remoteImageUrl) : null;
+  const cachedSyncSrc = pending && pending.raw === n.image && pending.dataUrl ? pending.dataUrl : "";
   const effectiveImageSrc =
     directImageSrc ||
+    cachedSyncSrc ||
     (loadedRemoteImage && loadedRemoteImage.raw === n.image ? loadedRemoteImage.dataUrl : "");
 
   async function handleLoadRemoteMindMapImage() {
@@ -108,14 +131,35 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
     if (typeof fetchFn !== "function") return;
     const raw = n.image;
     const cache = api!.remoteImages;
+    const existing = cache.get(n.id);
+    if (existing && existing.raw === raw) {
+      if (existing.dataUrl) {
+        setLoadedRemoteImage({ raw, dataUrl: existing.dataUrl });
+        return;
+      }
+      return;
+    }
+    const entry: { raw: string; result: Promise<string>; dataUrl?: string } = {
+      raw,
+      result: Promise.resolve(""),
+    };
     const result = fetchFn(safeHttpsRemoteImage)
       .then((res) => (res?.dataUrl ? isSafeDocumentImage(res.dataUrl) || "" : ""))
-      .catch(() => "");
-    cache.set(n.id, { raw, result });
+      .catch(() => "")
+      .then((dataUrl) => {
+        if (dataUrl) {
+          entry.dataUrl = dataUrl;
+        } else if (cache.get(n.id) === entry) {
+          cache.delete(n.id);
+        }
+        return dataUrl;
+      });
+    entry.result = result;
+    cache.set(n.id, entry);
     setLoadingRemoteImage(true);
     const dataUrl = await result;
+    if (!mountedRef.current || cache.get(n.id) !== entry) return;
     if (dataUrl) setLoadedRemoteImage({ raw, dataUrl });
-    else if (cache.get(n.id)?.result === result) cache.delete(n.id);
     setLoadingRemoteImage(false);
   }
 

@@ -383,10 +383,13 @@ function restoredHistoryScope(local: unknown, row: Row) {
 // Validate all indexed fields against the final merged rows. Even when no
 // messages were inserted, a session may have moved or the index may be stale.
 function* matchesMessageIndex(db: DatabaseSync): Generator<void, boolean> {
+  const nonBlank = "length(trim(COALESCE(m.content, ''), ' ' || char(9, 10, 13))) > 0";
+  const expected = Number(db.prepare(`SELECT count(*) AS n FROM messages m WHERE ${nonBlank}`).get()?.n ?? 0);
+  if (expected === 0) return !db.prepare("SELECT 1 FROM messages_fts LIMIT 1").get();
   if (!db.prepare("SELECT 1 FROM messages_fts LIMIT 1").get()) return false;
   const seen = new Set<string>();
   const scan = db.prepare(`SELECT f.message_id,
-    m.id IS NOT NULL AND m.content != '' AND f.content IS m.content
+    m.id IS NOT NULL AND ${nonBlank} AND f.content IS m.content
     AND f.session_id IS m.session_id AND f.project_id IS COALESCE(s.project_id,'') AS matches
     FROM messages_fts f LEFT JOIN messages m ON m.id=f.message_id
     LEFT JOIN sessions s ON s.id=m.session_id`);
@@ -395,7 +398,7 @@ function* matchesMessageIndex(db: DatabaseSync): Generator<void, boolean> {
     seen.add(row.message_id);
     if (seen.size % 256 === 0) yield;
   }
-  return seen.size === db.prepare("SELECT count(*) AS n FROM messages WHERE content != ''").get()?.n;
+  return seen.size === expected;
 }
 
 function* applyTables(
@@ -591,7 +594,7 @@ function* applyTables(
       );
       const insert = db.prepare(`INSERT INTO messages_fts(message_id,session_id,project_id,content)
         SELECT m.id,m.session_id,COALESCE(s.project_id,''),m.content FROM messages m
-        LEFT JOIN sessions s ON s.id=m.session_id WHERE m.rowid>? AND m.rowid<=? AND m.content IS NOT NULL AND m.content!=''`);
+        LEFT JOIN sessions s ON s.id=m.session_id WHERE m.rowid>? AND m.rowid<=? AND length(trim(COALESCE(m.content,''), ' ' || char(9, 10, 13)))>0`);
       let start = Number.MIN_SAFE_INTEGER;
       while (true) {
         const end = next.get(start)?.last;

@@ -6,11 +6,17 @@ export interface MarkdownSnapshot {
   blocks: Root["children"];
 }
 
+// Reference/footnote definitions and blank-line-crossing HTML/rich-tag blocks can
+// retroactively change earlier AST nodes, so documents containing them fall back
+// to a full single-pass parse while ordinary inline links, citations, checkboxes,
+// code brackets, comparisons, and autolinks keep incremental streaming fast.
+const RETROACTIVE_MARKDOWN_RE =
+  /^[ ]{0,3}(?:\[[^\]]+\]:|<(?:\/?(?:div|pre|script|style|textarea|span|u|sub|sup|mark)\b|!--|\?|!))/im;
+
 // Reparse the still-open tail with the same GFM parser. Only reuse a prefix
-// closed by a blank line and a new, unindented block. Definitions and rich
-// HTML can affect earlier text, so those documents always use the full parse.
+// closed by a blank line and a new, unindented block.
 export function parseStreamingMarkdown(source: string, prior?: MarkdownSnapshot): MarkdownSnapshot {
-  if (prior && source.startsWith(prior.source) && !/[\[<\r]/.test(source)) {
+  if (prior && source.startsWith(prior.source) && !RETROACTIVE_MARKDOWN_RE.test(source)) {
     const { blocks } = prior;
     for (let i = blocks.length - 1; i >= 1; i--) {
       const before = blocks[i - 1];
@@ -22,10 +28,11 @@ export function parseStreamingMarkdown(source: string, prior?: MarkdownSnapshot)
         (next.type !== "paragraph" && next.type !== "list" && next.type !== "heading") ||
         point?.column !== 1 ||
         point.offset === undefined ||
-        end === undefined ||
-        source.slice(end, point.offset) !== "\n\n"
+        end === undefined
       )
         continue;
+      const gap = source.slice(end, point.offset);
+      if (gap !== "\n\n" && gap !== "\r\n\r\n") continue;
       const tail = parseRichMarkdownAst(source.slice(point.offset)).children;
       // Offset only fresh nodes. Reused positions still refer to the same source.
       const offset = point.offset;

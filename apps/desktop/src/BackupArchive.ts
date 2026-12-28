@@ -195,32 +195,60 @@ async function exportLockedBackup(params: Locations) {
 
 // Feed one entry at a time. zlib runs off the main thread and backpressure
 // bounds the number of simultaneous compressors even for large skill trees.
+// Iterate with an async loop instead of direct callback recursion because
+// compress-commons completes 0-byte STORED entries synchronously.
 function compressArchive(archive: Archive, executable: Set<string>, manifest: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const zip = new ZipStream({ zlib: { level: 6 } });
     const chunks: Buffer[] = [];
+    let settled = false;
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      zip.removeAllListeners("data");
+      zip.removeAllListeners("end");
+      zip.removeAllListeners("error");
+      zip.on("error", () => {});
+      zip.destroy();
+      reject(err);
+    };
     zip.on("data", (chunk: Buffer) => chunks.push(chunk));
-    zip.once("error", reject);
-    zip.once("end", () => resolve(Buffer.concat(chunks)));
-    const entries = archive.entries();
-    function append() {
-      const next = entries.next();
-      const [name, bytes] = next.done ? (["manifest.json", manifest] as const) : next.value;
-      const mode = executable.has(name) ? 0o100700 : 0o100600;
+    zip.once("error", fail);
+    zip.once("end", () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+
+    const appendEntry = (name: string, bytes: Buffer, mode: number) =>
+      new Promise<void>((res, rej) => {
+        try {
+          zip.entry(bytes, { name, mode }, (error, entry) => {
+            if (error || entry?.getName() !== name) {
+              rej(error ?? new Error("备份路径已改变 " + name));
+              return;
+            }
+            res();
+          });
+        } catch (error) {
+          rej(error);
+        }
+      });
+
+    void (async () => {
       try {
-        zip.entry(bytes, { name, mode }, (error, entry) => {
-          if (error || entry?.getName() !== name) {
-            reject(error ?? new Error("备份路径已改变 " + name));
-            return;
-          }
-          if (next.done) zip.finish();
-          else append();
-        });
+        for (const [name, bytes] of archive) {
+          if (settled) return;
+          await appendEntry(name, bytes, executable.has(name) ? 0o100700 : 0o100600);
+        }
+        if (settled) return;
+        await appendEntry("manifest.json", manifest, 0o100600);
+        if (settled) return;
+        zip.finish();
       } catch (error) {
-        reject(error);
+        fail(error);
       }
-    }
-    append();
+    })();
   });
 }
 

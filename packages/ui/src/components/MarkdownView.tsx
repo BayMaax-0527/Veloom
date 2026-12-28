@@ -867,7 +867,7 @@ const PlainBlock = React.memo(function PlainBlock({ node, idx }: { node: Nodes; 
 function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext): React.ReactNode {
   const reuse = keyPrefix === "md" && !ctx.trackSourcePositions && !ctx.enableTimestampLinks;
   return nodes.map((node, idx) =>
-    reuse && plainMarkdown(node) ? (
+    reuse && (!ctx.isStreaming || idx < nodes.length - 1) && plainMarkdown(node) ? (
       <PlainBlock key={`md-${idx}`} node={node} idx={idx} />
     ) : (
       renderBlockNode(node, idx, nodes.length, keyPrefix, ctx)

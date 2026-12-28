@@ -14,6 +14,7 @@ import JSZip from "jszip";
 import { isolatedRoot } from "./fixtures/CoreSamples.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { readSpreadsheetCells, readSpreadsheetPreview } from "../apps/desktop/src/Spreadsheet.js";
+import { windowWorksheet } from "../apps/desktop/src/SpreadsheetWindow.js";
 import {
   exportSanitizedBackupBuffer,
   restoreSanitizedBackupBuffer,
@@ -182,4 +183,106 @@ test("Generated workbooks retain per-column number formats, mixed alignment and 
   assert.equal(sheet.getCell("C10001").value, "Reference");
   assert.deepEqual(sheet.getCell("A10001").fill, sheet.getCell("A3").fill);
   assert.notDeepEqual(sheet.getCell("A10001").fill, sheet.getCell("A2").fill);
+});
+
+test("Audit hardening: 2000 empty files compress without stack overflow, Date/formula numFmt stay isolated, whitespace FTS matches, long nodePath clamps, and no-op window skips", async (t) => {
+  // 1. P1-1: 2,000 0-byte skill files must not overflow V8 call stack in compressArchive
+  const root = isolatedRoot(t);
+  const dataDir = join(root, "Data");
+  const configDir = join(dataDir, "config");
+  const skillDir = join(configDir, "skills", "empty-many");
+  await mkdir(skillDir, { recursive: true });
+  for (let i = 0; i < 2000; i++) {
+    await writeFile(join(skillDir, `e${String(i).padStart(4, "0")}.txt`), "");
+  }
+  const source = new VeloomDatabase(join(dataDir, "veloom.sqlite"));
+  const sid = source.createSession(source.upsertProject("EmptyFiles", root).id, "api:fixture", "Chat").id;
+  source.addMessage({ sessionId: sid, providerId: "api:fixture", role: "user", content: "searchable token" });
+  source.addMessage({ sessionId: sid, providerId: "api:fixture", role: "user", content: "   \n\t  " });
+  source.close();
+
+  const { buffer } = await exportSanitizedBackupBuffer({ dataDir, configDir, conversationScope: "all" });
+  const zip = await JSZip.loadAsync(buffer, { checkCRC32: true });
+  assert.equal(await zip.file("config/skills/empty-many/e0000.txt")!.async("string"), "");
+  assert.equal(await zip.file("config/skills/empty-many/e1999.txt")!.async("string"), "");
+
+  // 2. P2-3: repeat restore with whitespace-only messages keeps FTS indexed strictly for non-blank rows
+  const target = join(root, "Target");
+  await mkdir(target, { recursive: true });
+  for (const pass of [1, 2]) {
+    const restore = await restoreSanitizedBackupBuffer({ dataDir: target, zipBuffer: buffer });
+    assert.equal(restore.ok, true, `pass ${pass}: ${restore.error}`);
+    const db = new VeloomDatabase(join(target, "veloom.sqlite"));
+    try {
+      const count = db.getRawDatabase().prepare("SELECT count(*) AS n FROM messages_fts").get() as {
+        n: number;
+      };
+      assert.equal(count.n, 1, `pass ${pass} should keep only non-blank FTS rows`);
+    } finally {
+      db.close();
+    }
+  }
+
+  // 3. P1-2: generateXlsxBuffer style cache preserves Date numFmt and never leaks it onto formula cells
+  const mixedBytes = await generateXlsxBuffer({
+    sheets: [
+      {
+        name: "Mixed",
+        columns: [{ header: "Val" }],
+        rows: [
+          [new Date("2026-01-15T00:00:00Z") as unknown as string],
+          ["plain string"],
+          [{ formula: "100+200", result: 300 }],
+          [new Date("2026-01-16T00:00:00Z") as unknown as string],
+        ],
+      },
+    ],
+  });
+  const mixedBook = new ExcelJS.Workbook();
+  await mixedBook.xlsx.load(Uint8Array.from(mixedBytes).buffer);
+  const mixedSheet = mixedBook.getWorksheet("Mixed")!;
+  assert.ok(mixedSheet.getCell("A2").value instanceof Date);
+  assert.equal(mixedSheet.getCell("A3").value, "plain string");
+  const formulaCell = mixedSheet.getCell("A4").value as { formula?: string; result?: unknown };
+  assert.equal(formulaCell.result, 300);
+  assert.notEqual(mixedSheet.getCell("A4").numFmt, "mm-dd-yy");
+  assert.ok(mixedSheet.getCell("A5").value instanceof Date);
+
+  // 4. P2-4: mindMapCanvasAnchor clamps >256-char labels and >256-char nodeIds to pass activeCanvasSchema
+  const longDoc = createDefaultMindMap("Root");
+  const longId = "n-" + "x".repeat(300);
+  longDoc.nodes[longId] = {
+    id: longId,
+    parentId: longDoc.rootId,
+    label: "标题".repeat(200),
+    children: [],
+  };
+  longDoc.nodes[longDoc.rootId].children.push(longId);
+  const anchored = mindMapCanvasAnchor(longDoc, longId, [longId]);
+  const schema = DEFAULT_IPC_ARGS_SCHEMAS["veloom:files:setActiveCanvas"];
+  assert.equal(
+    schema.safeParse([
+      "/project",
+      {
+        filePath: "/project/long.vmap",
+        kind: "mindmap",
+        title: "Root",
+        mindmapNodeId: anchored.nodeId,
+        mindmapNodePath: anchored.nodePath,
+        selectedText: anchored.summary,
+      },
+    ]).success,
+    true
+  );
+  assert.equal(anchored.nodeId, undefined);
+  assert.ok((anchored.nodePath.at(-1)?.length ?? 0) <= 256);
+
+  // 5. P2-5: windowWorksheet returns undefined when every row already falls inside kept windows
+  const pad = "x".repeat(1400);
+  const noopRows = Array.from(
+    { length: 205 },
+    (_, idx) => `<row r="${idx + 1}"><c r="A${idx + 1}" t="s"><v>${pad}${idx}</v></c></row>`
+  ).join("");
+  const noopXml = `<worksheet><sheetData>${noopRows}</sheetData></worksheet>`;
+  assert.equal(windowWorksheet(noopXml, { rows: 200, target: 201 }), undefined);
 });

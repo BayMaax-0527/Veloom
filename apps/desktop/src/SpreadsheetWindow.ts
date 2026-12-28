@@ -65,12 +65,16 @@ export function windowWorksheet(xml: string, view: SheetWindow): string | undefi
       ? Math.min(total - view.rows, target - Math.ceil(view.rows / 2))
       : 0;
   const parts = [xml.slice(0, rows[0].at)];
+  let kept = 0;
   for (const [i, row] of rows.entries()) {
     const r = row.number;
     // Preserve the true bounds, including a widest row outside both windows.
-    if (r <= view.rows || r === widestAt || r === total || (r > offset && r <= offset + view.rows))
+    if (r <= view.rows || r === widestAt || r === total || (r > offset && r <= offset + view.rows)) {
       parts.push(xml.slice(row.at, rows[i + 1]?.at ?? end));
+      kept++;
+    }
   }
+  if (kept === rows.length) return;
   parts.push(xml.slice(end));
   return parts.join("");
 }

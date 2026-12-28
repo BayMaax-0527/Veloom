@@ -242,20 +242,63 @@ function MindMapInner({
   // A keyboard insert can land beyond the viewport. Bring its input into
   // view once, without chasing the pointer while the user pans or types.
   const editId = typing?.id;
+  const boxesRef = useRef(graph.geometry.boxes);
+  boxesRef.current = graph.geometry.boxes;
   useEffect(() => {
-    const box = editId && graph.geometry.boxes.get(editId);
+    const box = editId && boxesRef.current.get(editId);
     const canvas = canvasRef.current;
     if (!box || !canvas || !largeMap) return;
     const { x, y, zoom } = graph.flow.getViewport();
-    if (
-      box.x * zoom + x < 0 ||
-      box.x * zoom + x > canvas.clientWidth ||
-      box.y * zoom + y < 0 ||
-      box.y * zoom + y > canvas.clientHeight
-    ) {
+    const left = (box.x - box.w / 2) * zoom + x;
+    const right = (box.x + box.w / 2) * zoom + x;
+    const top = (box.y - box.h / 2) * zoom + y;
+    const bottom = (box.y + box.h / 2) * zoom + y;
+    if (left < 0 || right > canvas.clientWidth || top < 0 || bottom > canvas.clientHeight) {
       void graph.flow.setCenter(box.x, box.y, { zoom });
     }
-  }, [editId, graph.flow, graph.geometry.boxes, largeMap]);
+  }, [editId, graph.flow, largeMap]);
+
+  // Under viewport culling (>200 nodes), panning an edited node or open note
+  // off-screen unmounts its input without firing DOM blur. Commit/close it
+  // before the node disappears so typing state is never stranded.
+  const flushCulledInlineEditors = useCallback(
+    (viewport: { x: number; y: number; zoom: number }) => {
+      if (!largeMap || (!typing && !noteId)) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const isOffscreen = (id: string) => {
+        const box = boxesRef.current.get(id);
+        if (!box) return true;
+        const left = (box.x - box.w / 2) * viewport.zoom + viewport.x;
+        const right = (box.x + box.w / 2) * viewport.zoom + viewport.x;
+        const top = (box.y - box.h / 2) * viewport.zoom + viewport.y;
+        const bottom = (box.y + box.h / 2) * viewport.zoom + viewport.y;
+        return right < 0 || left > canvas.clientWidth || bottom < 0 || top > canvas.clientHeight;
+      };
+      if (typing && isOffscreen(typing.id)) {
+        finishTyping();
+      }
+      if (noteId && isOffscreen(noteId)) {
+        setNoteId(null);
+      }
+    },
+    [finishTyping, largeMap, noteId, setNoteId, typing]
+  );
+
+  const handleCanvasMove = useCallback(
+    (event: unknown, viewport: { x: number; y: number; zoom: number }) => {
+      if (!event) return;
+      flushCulledInlineEditors(viewport);
+    },
+    [flushCulledInlineEditors]
+  );
+
+  const handleCanvasMoveEnd = useCallback(
+    (_event: unknown, viewport: { x: number; y: number; zoom: number }) => {
+      flushCulledInlineEditors(viewport);
+    },
+    [flushCulledInlineEditors]
+  );
 
   const focusedNode = useRef<typeof searchLocation>(undefined);
   useEffect(() => {
@@ -550,6 +593,8 @@ function MindMapInner({
             onNodeClick={graph.handleNodeClick}
             onEdgeClick={(e, edge) => graph.handleEdgeClick(e, edge as Edge<WireEdgeData>, false)}
             onEdgeDoubleClick={(e, edge) => graph.handleEdgeClick(e, edge as Edge<WireEdgeData>, true)}
+            onMove={handleCanvasMove}
+            onMoveEnd={handleCanvasMoveEnd}
             onSelectionEnd={(e) => {
               const start = boxStartRef.current;
               boxStartRef.current = null;
