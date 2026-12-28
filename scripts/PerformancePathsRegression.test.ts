@@ -103,6 +103,8 @@ test("The concurrency limit includes open SSE bodies through cancel, EOF, read e
       },
     })
   );
+  await wait(0);
+  assert.equal(limiter.stats(url).active, 0, "buffered final bytes must not hold the connection open");
   assert.equal(await completed.text(), "done");
   assert.equal(limiter.stats(url).active, 0);
   const broken = await open(

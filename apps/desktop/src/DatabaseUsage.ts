@@ -299,9 +299,56 @@ export function getUsageStats(
   let totalDurationMs = 0;
   const compensation: Record<string, number> = Object.create(null);
 
-  const summaryRows = db
-    .prepare(
-      `SELECT
+  const providerMap = new Map<ProviderId, UsageProviderBreakdown>();
+  const durations = new Map<ProviderId, number>();
+  const modelMap = new Map<string, UsageModelBreakdown>();
+  const dailyMap = new Map<string, UsageDailyPoint>();
+  if (daysSpan > 0) {
+    for (let i = daysSpan - 1; i >= 0; i -= 1) {
+      const key = formatLocalDate(localDayStart(i));
+      dailyMap.set(key, {
+        date: key,
+        turns: 0,
+        scheduleRuns: 0,
+        totalTokens: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        ...emptyUsageRollup(),
+      });
+    }
+  }
+
+  const applyGroupedCost = (
+    providerId: ProviderId,
+    modelId: string,
+    dayKey: string,
+    currency: string,
+    amount: number
+  ) => {
+    addUsageReceipt(totals, false, amount, currency, compensation);
+    if (!providerId.startsWith("api:")) {
+      addUsageReceipt(cliOnlyTotals, false, amount, currency);
+    }
+    const pItem = providerMap.get(providerId);
+    if (pItem) addUsageReceipt(pItem, false, amount, currency);
+    const mItem = modelMap.get(JSON.stringify([providerId, modelId]));
+    if (mItem) addUsageReceipt(mItem, false, amount, currency);
+    const dItem = dailyMap.get(dayKey);
+    if (dItem) addUsageReceipt(dItem, false, amount, currency);
+  };
+
+  // Roll up once at the finest reporting granularity. Keep integer and
+  // residual costs separate so fractional charges are never rounded per turn.
+  const groups = db
+    .prepare(`SELECT
+         u.provider_id,
+         ${modelExpr} AS model_id,
+         ${dayExpr} AS day_key,
+         UPPER(u.cost_currency) AS currency,
+         SUM(CASE WHEN ABS(u.cost_amount) < 10000 THEN CAST(ROUND(u.cost_amount * 1000000000) AS INTEGER) ELSE 0 END) AS scaled_int,
+         SUM(CASE WHEN ABS(u.cost_amount) < 10000 THEN (u.cost_amount - CAST(ROUND(u.cost_amount * 1000000000) AS INTEGER) / 1000000000.0) ELSE u.cost_amount END) AS residual,
+         COUNT(u.cost_amount) AS charges,
+         MAX(u.created_at) AS last_used_at,
          CASE WHEN u.provider_id LIKE 'api:%' THEN 1 ELSE 0 END AS is_api,
          COUNT(*) AS turns,
          SUM(CASE WHEN u.source = 'schedule' THEN 1 ELSE 0 END) AS schedule_runs,
@@ -320,11 +367,9 @@ export function getUsageStats(
          COALESCE(SUM(CASE WHEN ${reportedSql} THEN 1 ELSE 0 END), 0) AS reported_token_turns
        FROM usage_events u
        ${whereClause}
-       GROUP BY is_api`
-    )
-    .all(...params) as Array<Record<string, unknown>>;
-
-  for (const r of summaryRows) {
+       GROUP BY u.provider_id, ${modelExpr}, day_key, UPPER(u.cost_currency)`)
+    .iterate(...params);
+  for (const r of groups) {
     const isApi = Number(r.is_api ?? 0) === 1;
     const turns = Number(r.turns ?? 0);
     const totalTokens = Number(r.total_tokens ?? 0);
@@ -348,6 +393,81 @@ export function getUsageStats(
       cliOnlyTotals.totalTokens += totalTokens;
       cliOnlyTotals.reportedTokenTurns += reportedTokenTurns;
     }
+
+    const providerId = String(r.provider_id) as ProviderId;
+    const modelId = String(r.model_id);
+    const key = JSON.stringify([providerId, modelId]);
+    const lastUsedAt = r.last_used_at ? String(r.last_used_at) : null;
+    const common = {
+      providerId,
+      turns: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      ...emptyUsageRollup(),
+      lastUsedAt,
+    };
+    let provider = providerMap.get(providerId);
+    if (!provider) {
+      provider = {
+        ...common,
+        kind: providerId.startsWith("api:") ? "api" : "acp",
+        scheduleRuns: 0,
+        thoughtTokens: 0,
+        cachedTokens: 0,
+        maxContextUsed: 0,
+        maxContextSize: 0,
+        avgDurationMs: 0,
+      };
+      providerMap.set(providerId, provider);
+    }
+    let model = modelMap.get(key);
+    if (!model) {
+      model = { ...common, ...emptyUsageRollup(), modelId };
+      modelMap.set(key, model);
+    }
+    provider.scheduleRuns += Number(r.schedule_runs ?? 0);
+    provider.thoughtTokens += Number(r.thought_tokens ?? 0);
+    provider.cachedTokens += Number(r.cached_tokens ?? 0);
+    durations.set(providerId, (durations.get(providerId) ?? 0) + Number(r.duration_ms ?? 0));
+    for (const item of [provider, model]) {
+      item.turns += turns;
+      item.inputTokens += Number(r.input_tokens ?? 0);
+      item.outputTokens += Number(r.output_tokens ?? 0);
+      item.totalTokens += totalTokens;
+      item.reportedTokenTurns += reportedTokenTurns;
+      if (lastUsedAt && (!item.lastUsedAt || lastUsedAt > item.lastUsedAt)) item.lastUsedAt = lastUsedAt;
+    }
+    const dayKey = String(r.day_key);
+    const existing = dailyMap.get(dayKey) ?? {
+      date: dayKey,
+      turns: 0,
+      scheduleRuns: 0,
+      totalTokens: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      ...emptyUsageRollup(),
+    };
+    existing.turns += Number(r.turns ?? 0);
+    existing.scheduleRuns += Number(r.schedule_runs ?? 0);
+    existing.totalTokens += Number(r.total_tokens ?? 0);
+    existing.inputTokens += Number(r.input_tokens ?? 0);
+    existing.outputTokens += Number(r.output_tokens ?? 0);
+    existing.reportedTokenTurns += Number(r.reported_token_turns ?? 0);
+    dailyMap.set(dayKey, existing);
+
+    if (!r.charges || !r.currency) continue;
+    const currency = String(r.currency).toUpperCase();
+    const scaledInt = Number(r.scaled_int ?? 0);
+    const residual = Number(r.residual ?? 0);
+    const amount = scaledInt / 1_000_000_000 + residual;
+    if (Number.isFinite(amount)) {
+      applyGroupedCost(providerId, modelId, dayKey, currency, amount);
+    }
+  }
+
+  for (const item of providerMap.values()) {
+    item.avgDurationMs = Math.round((durations.get(item.providerId) ?? 0) / item.turns);
   }
   totals.avgDurationMs = totals.turns > 0 ? Math.round(totalDurationMs / totals.turns) : 0;
   totals.cacheHitRate =
@@ -369,50 +489,6 @@ export function getUsageStats(
     totals.maxContextSize = Number(maxCtxRow.context_size ?? 0);
   }
 
-  const providerMap = new Map<ProviderId, UsageProviderBreakdown>();
-  const providerRows = db
-    .prepare(
-      `SELECT
-         u.provider_id,
-         COUNT(*) AS turns,
-         SUM(CASE WHEN u.source = 'schedule' THEN 1 ELSE 0 END) AS schedule_runs,
-         COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
-         COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
-         COALESCE(SUM(u.thought_tokens), 0) AS thought_tokens,
-         COALESCE(SUM(u.cached_tokens), 0) AS cached_tokens,
-         COALESCE(SUM(u.total_tokens), 0) AS total_tokens,
-         COALESCE(SUM(u.duration_ms), 0) AS duration_ms,
-         COALESCE(SUM(CASE WHEN ${reportedSql} THEN 1 ELSE 0 END), 0) AS reported_token_turns,
-         MAX(u.created_at) AS last_used_at
-       FROM usage_events u
-       ${whereClause}
-       GROUP BY u.provider_id`
-    )
-    .all(...params) as Array<Record<string, unknown>>;
-
-  for (const r of providerRows) {
-    const providerId = String(r.provider_id) as ProviderId;
-    const turns = Number(r.turns ?? 0);
-    const durationSum = Number(r.duration_ms ?? 0);
-    providerMap.set(providerId, {
-      providerId,
-      kind: providerId.startsWith("api:") ? "api" : "acp",
-      turns,
-      scheduleRuns: Number(r.schedule_runs ?? 0),
-      inputTokens: Number(r.input_tokens ?? 0),
-      outputTokens: Number(r.output_tokens ?? 0),
-      thoughtTokens: Number(r.thought_tokens ?? 0),
-      cachedTokens: Number(r.cached_tokens ?? 0),
-      totalTokens: Number(r.total_tokens ?? 0),
-      maxContextUsed: 0,
-      maxContextSize: 0,
-      ...emptyUsageRollup(),
-      reportedTokenTurns: Number(r.reported_token_turns ?? 0),
-      avgDurationMs: turns > 0 ? Math.round(durationSum / turns) : 0,
-      lastUsedAt: r.last_used_at ? String(r.last_used_at) : null,
-    });
-  }
-
   const providerCtxRows = db
     .prepare(
       `WITH ranked_ctx AS (
@@ -429,141 +505,6 @@ export function getUsageStats(
     if (item) {
       item.maxContextUsed = Number(r.context_used ?? 0);
       item.maxContextSize = Number(r.context_size ?? 0);
-    }
-  }
-
-  const modelMap = new Map<string, UsageModelBreakdown>();
-  const modelRows = db
-    .prepare(
-      `SELECT
-         u.provider_id,
-         ${modelExpr} AS model_id,
-         COUNT(*) AS turns,
-         COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
-         COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
-         COALESCE(SUM(u.total_tokens), 0) AS total_tokens,
-         COALESCE(SUM(CASE WHEN ${reportedSql} THEN 1 ELSE 0 END), 0) AS reported_token_turns,
-         MAX(u.created_at) AS last_used_at
-       FROM usage_events u
-       ${whereClause}
-       GROUP BY u.provider_id, ${modelExpr}`
-    )
-    .all(...params) as Array<Record<string, unknown>>;
-
-  for (const r of modelRows) {
-    const providerId = String(r.provider_id) as ProviderId;
-    const modelId = String(r.model_id);
-    modelMap.set(`${providerId}::${modelId}`, {
-      providerId,
-      modelId,
-      turns: Number(r.turns ?? 0),
-      inputTokens: Number(r.input_tokens ?? 0),
-      outputTokens: Number(r.output_tokens ?? 0),
-      totalTokens: Number(r.total_tokens ?? 0),
-      ...emptyUsageRollup(),
-      reportedTokenTurns: Number(r.reported_token_turns ?? 0),
-      lastUsedAt: r.last_used_at ? String(r.last_used_at) : null,
-    });
-  }
-
-  const dailyMap = new Map<string, UsageDailyPoint>();
-  if (daysSpan > 0) {
-    for (let i = daysSpan - 1; i >= 0; i -= 1) {
-      const key = formatLocalDate(localDayStart(i));
-      dailyMap.set(key, {
-        date: key,
-        turns: 0,
-        scheduleRuns: 0,
-        totalTokens: 0,
-        inputTokens: 0,
-        outputTokens: 0,
-        ...emptyUsageRollup(),
-      });
-    }
-  }
-
-  const dailyRows = db
-    .prepare(
-      `SELECT
-         ${dayExpr} AS day_key,
-         COUNT(*) AS turns,
-         SUM(CASE WHEN u.source = 'schedule' THEN 1 ELSE 0 END) AS schedule_runs,
-         COALESCE(SUM(u.total_tokens), 0) AS total_tokens,
-         COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
-         COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
-         COALESCE(SUM(CASE WHEN ${reportedSql} THEN 1 ELSE 0 END), 0) AS reported_token_turns
-       FROM usage_events u
-       ${whereClause}
-       GROUP BY day_key`
-    )
-    .all(...params) as Array<Record<string, unknown>>;
-
-  for (const r of dailyRows) {
-    const dayKey = String(r.day_key);
-    const existing = dailyMap.get(dayKey) ?? {
-      date: dayKey,
-      turns: 0,
-      scheduleRuns: 0,
-      totalTokens: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      ...emptyUsageRollup(),
-    };
-    existing.turns += Number(r.turns ?? 0);
-    existing.scheduleRuns += Number(r.schedule_runs ?? 0);
-    existing.totalTokens += Number(r.total_tokens ?? 0);
-    existing.inputTokens += Number(r.input_tokens ?? 0);
-    existing.outputTokens += Number(r.output_tokens ?? 0);
-    existing.reportedTokenTurns += Number(r.reported_token_turns ?? 0);
-    dailyMap.set(dayKey, existing);
-  }
-
-  const applyGroupedCost = (
-    providerId: ProviderId,
-    modelId: string,
-    dayKey: string,
-    currency: string,
-    amount: number
-  ) => {
-    addUsageReceipt(totals, false, amount, currency, compensation);
-    if (!providerId.startsWith("api:")) {
-      addUsageReceipt(cliOnlyTotals, false, amount, currency);
-    }
-    const pItem = providerMap.get(providerId);
-    if (pItem) addUsageReceipt(pItem, false, amount, currency);
-    const mItem = modelMap.get(`${providerId}::${modelId}`);
-    if (mItem) addUsageReceipt(mItem, false, amount, currency);
-    const dItem = dailyMap.get(dayKey);
-    if (dItem) addUsageReceipt(dItem, false, amount, currency);
-  };
-
-  // Exact fixed-point nanodollar aggregation in SQL avoids IEEE-754 drift across thousands of sub-cent charges
-  // while preserving sub-nanodollar and large-amount residuals without pulling raw rows into JS.
-  const singleCurrencyCostRows = db
-    .prepare(
-      `SELECT
-         u.provider_id,
-         ${modelExpr} AS model_id,
-         ${dayExpr} AS day_key,
-         UPPER(u.cost_currency) AS currency,
-         SUM(CASE WHEN ABS(u.cost_amount) < 10000 THEN CAST(ROUND(u.cost_amount * 1000000000) AS INTEGER) ELSE 0 END) AS scaled_int,
-         SUM(CASE WHEN ABS(u.cost_amount) < 10000 THEN (u.cost_amount - CAST(ROUND(u.cost_amount * 1000000000) AS INTEGER) / 1000000000.0) ELSE u.cost_amount END) AS residual
-       FROM usage_events u
-       ${whereAnd("u.cost_amount IS NOT NULL AND u.cost_currency IS NOT NULL AND u.cost_currency != ''")}
-       GROUP BY u.provider_id, ${modelExpr}, day_key, UPPER(u.cost_currency)`
-    )
-    .all(...params) as Array<Record<string, unknown>>;
-
-  for (const r of singleCurrencyCostRows) {
-    const providerId = String(r.provider_id) as ProviderId;
-    const modelId = String(r.model_id);
-    const dayKey = String(r.day_key);
-    const currency = String(r.currency).toUpperCase();
-    const scaledInt = Number(r.scaled_int ?? 0);
-    const residual = Number(r.residual ?? 0);
-    const amount = scaledInt / 1_000_000_000 + residual;
-    if (Number.isFinite(amount)) {
-      applyGroupedCost(providerId, modelId, dayKey, currency, amount);
     }
   }
 

@@ -1,3 +1,4 @@
+import { CANVAS_NODE_PATH_LIMIT, CANVAS_SELECTION_LIMIT } from "@veloom/shared/WorkspaceTypes.js";
 import { retryAccessSchema, taskAccessSchema } from "@veloom/shared/TaskAccess.js";
 import { surfaceRequest, surfacePromotion } from "@veloom/shared/surface/SurfaceStorage.js";
 import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/LoomConversation";
@@ -406,10 +407,10 @@ const activeCanvasSchema = z
     targetId: z.string().max(256).optional(),
     title: z.string().max(512),
     kind: z.enum(["markdown", "text", "mindmap", "spreadsheet", "pdf", "word", "ppt", "office", "other"]),
-    selectedText: z.string().max(100_000).optional(),
+    selectedText: z.string().max(CANVAS_SELECTION_LIMIT).optional(),
     lineRange: z.tuple([finiteNum, finiteNum]).optional(),
     mindmapNodeId: z.string().max(256).optional(),
-    mindmapNodePath: z.array(z.string().max(256)).max(64).optional(),
+    mindmapNodePath: z.array(z.string().max(256)).max(CANVAS_NODE_PATH_LIMIT).optional(),
     sheetRange: z.string().max(128).optional(),
     pageNumber: z.number().int().positive().optional(),
     paragraphIndex: z.number().int().nonnegative().optional(),

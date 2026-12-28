@@ -479,6 +479,9 @@ async function fetchAttempt(
       headers: res.headers,
     });
     signal?.addEventListener("abort", abort, { once: true });
+    // The last upstream chunk may already be buffered by the wrapper.
+    // Release at upstream EOF/error even if the client pauses before its next read.
+    void reader.closed.then(finish, finish);
     if (signal?.aborted) abort();
     streaming = true;
     return response;

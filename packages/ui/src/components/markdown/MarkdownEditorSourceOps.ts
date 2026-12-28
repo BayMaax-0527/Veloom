@@ -235,6 +235,7 @@ export function useMarkdownSourceOps({
     if (mode === "preview") {
       const root = previewRef.current;
       if (!root) return;
+      root.dispatchEvent(new Event("markdown:reveal"));
       const nodes = Array.from(root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"));
       const target =
         nodes[index] && nodes[index].textContent?.trim() === item.text

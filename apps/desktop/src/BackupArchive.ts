@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename } from "node:path";
+import ZipStream from "zip-stream";
 import JSZip from "jszip";
 import {
   PERSONAL_SKILLS_REGISTRY_FILE,
@@ -174,12 +175,7 @@ async function exportLockedBackup(params: Locations) {
       "state/workspace.json",
       Buffer.from(workspace.buffer, workspace.byteOffset, workspace.byteLength)
     );
-  const zip = new JSZip();
-  for (const [name, contents] of archive) {
-    zip.file(name, contents, { unixPermissions: executable.has(name) ? 0o100700 : 0o100600 });
-  }
-  zip.file(
-    "manifest.json",
+  const manifest = Buffer.from(
     JSON.stringify(
       {
         schema: "veloom-backup-v2",
@@ -193,8 +189,39 @@ async function exportLockedBackup(params: Locations) {
       2
     )
   );
-  const buffer = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", platform: "UNIX" });
+  const buffer = await compressArchive(archive, executable, manifest);
   return { buffer, fileCount: archive.size, omittedCount: omitted.length, ...(notice ? { notice } : {}) };
+}
+
+// Feed one entry at a time. zlib runs off the main thread and backpressure
+// bounds the number of simultaneous compressors even for large skill trees.
+function compressArchive(archive: Archive, executable: Set<string>, manifest: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const zip = new ZipStream({ zlib: { level: 6 } });
+    const chunks: Buffer[] = [];
+    zip.on("data", (chunk: Buffer) => chunks.push(chunk));
+    zip.once("error", reject);
+    zip.once("end", () => resolve(Buffer.concat(chunks)));
+    const entries = archive.entries();
+    function append() {
+      const next = entries.next();
+      const [name, bytes] = next.done ? (["manifest.json", manifest] as const) : next.value;
+      const mode = executable.has(name) ? 0o100700 : 0o100600;
+      try {
+        zip.entry(bytes, { name, mode }, (error, entry) => {
+          if (error || entry?.getName() !== name) {
+            reject(error ?? new Error("备份路径已改变 " + name));
+            return;
+          }
+          if (next.done) zip.finish();
+          else append();
+        });
+      } catch (error) {
+        reject(error);
+      }
+    }
+    append();
+  });
 }
 
 const MAX_BACKUP_ARCHIVE_BYTES = 256 * 1024 * 1024;

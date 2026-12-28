@@ -1,6 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo } from "react";
-import { useReactFlow, type Edge, type Node } from "@xyflow/react";
+import { Position, useReactFlow, type Edge, type Node } from "@xyflow/react";
 import {
   dirnameWorkspacePath,
   isWindowsDrivePath,
@@ -148,7 +148,9 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void flow.fitView({ padding: 0.2, minZoom: 0.2, maxZoom: 1.15, duration: 160 });
+      // Smooth auto-fit zooms out past minZoom on long moves (for example,
+      // timeline to tree), mounting thousands of off-screen nodes mid-flight.
+      void flow.fitView({ padding: 0.2, minZoom: 0.2, maxZoom: 1.15, duration: 160, interpolate: "linear" });
     }, 30);
     return () => window.clearTimeout(timer);
   }, [doc.layout, filePath, flow]);
@@ -162,6 +164,13 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
       height: box.h,
       initialWidth: box.w,
       initialHeight: box.h,
+      measured: { width: box.w, height: box.h },
+      // The layout already knows both ports. Without handles React Flow
+      // mounts every node for DOM measurement, even with viewport culling.
+      handles: [
+        { type: "target", position: Position.Left, x: 0, y: box.h / 2 },
+        { type: "source", position: Position.Right, x: box.w, y: box.h / 2 },
+      ],
       selected: false,
       draggable: false,
       selectable: false,
@@ -282,9 +291,18 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
     [mode, finishTyping, doc.frames, geometry.boxes, editing, setOpenMenu, setRelation, setSelected]
   );
 
+  // A viewport unmount must not discard a user-initiated image load.
+  const remoteImages = useMemo<CanvasApi["remoteImages"]>(() => new Map(), [filePath]);
+  useEffect(() => {
+    for (const [id, image] of remoteImages) {
+      if (doc.nodes[id]?.image !== image.raw) remoteImages.delete(id);
+    }
+  }, [doc, remoteImages]);
+
   const canvasApi = useMemo<CanvasApi>(
     () => ({
       doc,
+      remoteImages,
       editing,
       selected,
       typing,
@@ -355,6 +373,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
     }),
     [
       doc,
+      remoteImages,
       editing,
       filePath,
       projectRoot,

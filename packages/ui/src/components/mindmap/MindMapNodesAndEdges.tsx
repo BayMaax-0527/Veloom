@@ -76,6 +76,21 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
     }
   }, [isEditing]);
 
+  const pending = api?.remoteImages.get(n.id);
+  useEffect(() => {
+    if (!pending || pending.raw !== n.image) return;
+    let current = true;
+    setLoadingRemoteImage(true);
+    void pending.result.then((dataUrl) => {
+      if (!current) return;
+      setLoadingRemoteImage(false);
+      if (dataUrl) setLoadedRemoteImage({ raw: pending.raw, dataUrl });
+    });
+    return () => {
+      current = false;
+    };
+  }, [pending, n.image]);
+
   if (!api) return null;
 
   const foldDir = box.direction === "catalog" ? "down" : box.direction;
@@ -91,16 +106,17 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
     if (!n.image || !safeHttpsRemoteImage || loadingRemoteImage) return;
     const fetchFn = typeof window !== "undefined" ? window.veloom?.files?.fetchRemoteImageDataUrl : undefined;
     if (typeof fetchFn !== "function") return;
+    const raw = n.image;
+    const cache = api!.remoteImages;
+    const result = fetchFn(safeHttpsRemoteImage)
+      .then((res) => (res?.dataUrl ? isSafeDocumentImage(res.dataUrl) || "" : ""))
+      .catch(() => "");
+    cache.set(n.id, { raw, result });
     setLoadingRemoteImage(true);
-    try {
-      const res = await fetchFn(safeHttpsRemoteImage);
-      const safeDataUrl = res?.dataUrl ? isSafeDocumentImage(res.dataUrl) : null;
-      if (safeDataUrl) {
-        setLoadedRemoteImage({ raw: n.image, dataUrl: safeDataUrl });
-      }
-    } finally {
-      setLoadingRemoteImage(false);
-    }
+    const dataUrl = await result;
+    if (dataUrl) setLoadedRemoteImage({ raw, dataUrl });
+    else if (cache.get(n.id)?.result === result) cache.delete(n.id);
+    setLoadingRemoteImage(false);
   }
 
   return (

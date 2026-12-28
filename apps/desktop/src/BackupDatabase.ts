@@ -380,6 +380,24 @@ function restoredHistoryScope(local: unknown, row: Row) {
   });
 }
 
+// Validate all indexed fields against the final merged rows. Even when no
+// messages were inserted, a session may have moved or the index may be stale.
+function* matchesMessageIndex(db: DatabaseSync): Generator<void, boolean> {
+  if (!db.prepare("SELECT 1 FROM messages_fts LIMIT 1").get()) return false;
+  const seen = new Set<string>();
+  const scan = db.prepare(`SELECT f.message_id,
+    m.id IS NOT NULL AND m.content != '' AND f.content IS m.content
+    AND f.session_id IS m.session_id AND f.project_id IS COALESCE(s.project_id,'') AS matches
+    FROM messages_fts f LEFT JOIN messages m ON m.id=f.message_id
+    LEFT JOIN sessions s ON s.id=m.session_id`);
+  for (const row of scan.iterate()) {
+    if (!row.matches || typeof row.message_id !== "string" || seen.has(row.message_id)) return false;
+    seen.add(row.message_id);
+    if (seen.size % 256 === 0) yield;
+  }
+  return seen.size === db.prepare("SELECT count(*) AS n FROM messages WHERE content != ''").get()?.n;
+}
+
 function* applyTables(
   db: DatabaseSync,
   names: string[],
@@ -561,6 +579,7 @@ function* applyTables(
   // in bounded rowid ranges inside the same restore transaction.
   if (dataRoot && hasMessagesFts && tables.messages?.length) {
     try {
+      if (yield* matchesMessageIndex(db)) return;
       // Clearing a populated FTS table on a repeat restore can itself block
       // the main thread for longer than an entire insert batch.
       const clear = db.prepare(

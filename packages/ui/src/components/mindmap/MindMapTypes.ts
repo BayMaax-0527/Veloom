@@ -81,6 +81,7 @@ export type ModalDialog =
 export type FollowSubmenuKind = "color" | "highlight" | "more" | null;
 
 export interface CanvasApi {
+  remoteImages: Map<string, { raw: string; result: Promise<string> }>;
   editing: boolean;
   doc: MindMapDocument;
   selected: string[];

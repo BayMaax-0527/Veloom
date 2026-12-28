@@ -70,8 +70,7 @@ export function isRichIndexableFile(name: string, ext: string): boolean {
 }
 
 async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
-  if (isSpreadsheetExt(file.ext))
-    return (await readSpreadsheetCells(file.path)).slice(0, MAX_BLOCKS_PER_FILE);
+  if (isSpreadsheetExt(file.ext)) return readSpreadsheetCells(file.path, MAX_BLOCKS_PER_FILE);
   const blocks: SearchBlock[] = [];
   if (file.ext === ".pdf") {
     let pageCount = 0;

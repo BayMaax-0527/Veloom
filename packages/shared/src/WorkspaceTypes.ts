@@ -37,6 +37,9 @@ export interface PdfRegionRect {
   h: number;
 }
 
+export const CANVAS_SELECTION_LIMIT = 100_000;
+export const CANVAS_NODE_PATH_LIMIT = 64;
+
 export interface ActiveCanvasState {
   filePath: string;
   targetId?: string;
