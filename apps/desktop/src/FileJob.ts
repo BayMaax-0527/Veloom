@@ -10,12 +10,14 @@ import type { readBackupDatabases } from "./BackupDatabase.js";
 export type FileJob =
   | { type: "export"; root: string; conversationScope?: BackupConversationScope }
   | { type: "validate"; bytes: Uint8Array }
+  | { type: "cells"; ext: string; bytes: Uint8Array; limit: number }
   | { type: "sheet"; ext: string; bytes: Uint8Array; target?: SpreadsheetSearchLocation }
   | { type: "generate"; input: XlsxGenerationInput };
 
 interface Results {
   export: Uint8Array | undefined;
   validate: ReturnType<typeof readBackupDatabases>;
+  cells: { text: string; location: SpreadsheetSearchLocation }[];
   sheet: SpreadsheetPreviewData;
   generate: Uint8Array;
 }
@@ -44,7 +46,10 @@ export function runFileJob<J extends FileJob>(
 ): Promise<Results[J["type"]]> {
   return new Promise((resolve, reject) => {
     const source = import.meta.url.endsWith(".ts");
-    const entry = job.type === "generate" || job.type === "sheet" ? "SheetWorker" : "BackupWorker";
+    const entry =
+      job.type === "generate" || job.type === "sheet" || job.type === "cells"
+        ? "SheetWorker"
+        : "BackupWorker";
     const worker = new Worker(
       new URL(source ? "./WorkerSource.mjs" : "./" + entry + ".js", import.meta.url),
       {

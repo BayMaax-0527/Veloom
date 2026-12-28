@@ -36,7 +36,8 @@ import { usePdfWorkbench } from "./UsePdfWorkbench.js";
 import { createSpaceFileMutations } from "./UseSpaceFileMutations.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
 
-vi.mock("@xyflow/react", () => ({
+vi.mock("@xyflow/react", async (original) => ({
+  ...(await original<typeof import("@xyflow/react")>()),
   useReactFlow: () => ({ fitView: vi.fn(async () => true) }),
 }));
 

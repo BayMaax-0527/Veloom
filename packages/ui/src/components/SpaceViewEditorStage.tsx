@@ -176,6 +176,15 @@ export function SpaceViewEditorStage({
   const isManualDirtyEditor = kind === "office" || (kind === "spreadsheet" && !csvSourceActive);
   const editorDirtyRef = React.useRef(false);
   const manualDirtyRef = React.useRef(false);
+  const recordMindMapAnchor = React.useCallback<React.ComponentProps<typeof MindMapCanvas>["onAnchorChange"]>(
+    (anchor) =>
+      onRecordAnchor({
+        mindmapNodeId: anchor?.nodeId,
+        mindmapNodePath: anchor?.nodePath,
+        selectedText: anchor?.summary,
+      }),
+    [onRecordAnchor]
+  );
   const reportDirty = React.useCallback(
     (dirty: boolean) => {
       editorDirtyRef.current = dirty;
@@ -566,13 +575,7 @@ export function SpaceViewEditorStage({
             }}
             onSave={saveText}
             onDirtyChange={reportDirty}
-            onAnchorChange={(anchor) =>
-              onRecordAnchor({
-                mindmapNodeId: anchor?.nodeId,
-                mindmapNodePath: anchor?.nodePath,
-                selectedText: anchor?.summary,
-              })
-            }
+            onAnchorChange={recordMindMapAnchor}
             onAskAiForBranch={(prompt) => {
               if (onInlineAiRewrite) {
                 void onInlineAiRewrite({

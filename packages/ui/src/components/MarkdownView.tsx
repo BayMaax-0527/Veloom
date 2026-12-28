@@ -61,6 +61,7 @@ import {
 } from "./markdown/RichFormatting.js";
 // Keep SurfaceEntry and CompactTables after RichFormatting so Rolldown shares the editor chunk.
 import { SurfaceEntry } from "./surface/SurfaceEntry.js";
+import { plainMarkdown, parseStreamingMarkdown } from "./markdown/StreamingMarkdown.js";
 import { separateCompactTables } from "@veloom/shared/CompactTables.js";
 import { parseCitationAnchor } from "@veloom/shared/CitationAnchor.js";
 
@@ -73,6 +74,7 @@ interface MarkdownViewProps extends RenderContext {
 export const MarkdownNetworkPolicyContext = createContext<{ noNetwork?: boolean }>({});
 
 interface RenderContext {
+  sourceOffset?: number;
   surface?: SurfaceBridge & { owner?: SurfaceOwner; allowApp?: boolean };
   sourceLines?: string[];
   /** Optional class wrapping consecutive prose blocks while leaving Surface/Chart cards standalone. */
@@ -481,7 +483,11 @@ function renderInlineNodes(
         const rendered = renderTextWithTimestamps(node.value);
         if (ctx.trackSourcePositions && node.position) {
           return (
-            <span key={key} data-md-start={node.position.start.offset} data-md-end={node.position.end.offset}>
+            <span
+              key={key}
+              data-md-start={(node.position.start.offset ?? 0) + (ctx.sourceOffset ?? 0)}
+              data-md-end={(node.position.end.offset ?? 0) + (ctx.sourceOffset ?? 0)}
+            >
               {rendered}
             </span>
           );
@@ -854,8 +860,19 @@ function renderBlockNode(
   }
 }
 
+const PlainBlock = React.memo(function PlainBlock({ node, idx }: { node: Nodes; idx: number }) {
+  return renderBlockNode(node, idx, idx + 1, "md", {});
+});
+
 function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext): React.ReactNode {
-  return nodes.map((node, idx) => renderBlockNode(node, idx, nodes.length, keyPrefix, ctx));
+  const reuse = keyPrefix === "md" && !ctx.trackSourcePositions && !ctx.enableTimestampLinks;
+  return nodes.map((node, idx) =>
+    reuse && plainMarkdown(node) ? (
+      <PlainBlock key={`md-${idx}`} node={node} idx={idx} />
+    ) : (
+      renderBlockNode(node, idx, nodes.length, keyPrefix, ctx)
+    )
+  );
 }
 
 function renderTopLevelBlocks(nodes: Nodes[], ctx: RenderContext): React.ReactNode {
@@ -891,28 +908,31 @@ export { separateCompactTables };
 export function MarkdownBlocks({ content, ...ctx }: RenderContext & { content: string }) {
   useT();
   const hasSurface = !!ctx.surface;
+  const previous = React.useRef<ReturnType<typeof parseStreamingMarkdown> | undefined>(undefined);
+  const incremental = ctx.isStreaming && !ctx.trackSourcePositions;
   const nodes = useMemo(() => {
     try {
       const raw = stripDocAudioComments(content || "");
       const prepared = ctx.trackSourcePositions ? raw : separateCompactTables(raw);
+      const snapshot = incremental ? parseStreamingMarkdown(prepared, previous.current) : undefined;
       return {
-        blocks: parseRichMarkdownAst(prepared).children as Nodes[],
+        snapshot,
+        blocks: snapshot?.blocks ?? parseRichMarkdownAst(prepared).children,
         sourceLines: hasSurface ? prepared.split(/\r?\n/) : undefined,
       };
     } catch {
       return { blocks: [], sourceLines: undefined };
     }
-  }, [content, ctx.trackSourcePositions, hasSurface]);
-  return (
-    <>
-      {nodes.blocks.length ? (
-        renderTopLevelBlocks(nodes.blocks, { ...ctx, sourceLines: nodes.sourceLines })
-      ) : ctx.proseGroupClassName && content ? (
-        <div className={ctx.proseGroupClassName}>{content}</div>
-      ) : (
-        content
-      )}
-    </>
+  }, [content, ctx.trackSourcePositions, hasSurface, incremental]);
+  useEffect(() => {
+    previous.current = nodes.snapshot;
+  }, [nodes.snapshot]);
+  return nodes.blocks.length ? (
+    renderTopLevelBlocks(nodes.blocks, { ...ctx, sourceLines: nodes.sourceLines })
+  ) : ctx.proseGroupClassName && content ? (
+    <div className={ctx.proseGroupClassName}>{content}</div>
+  ) : (
+    content
   );
 }
 

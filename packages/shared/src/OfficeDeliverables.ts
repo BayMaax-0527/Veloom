@@ -436,6 +436,9 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
       if (writer) headerRow.commit();
     }
 
+    // ExcelJS caches style IDs by object identity. Reuse the final style
+    // within a column (same number format), stripe and value alignment.
+    const bodyStyles: Partial<ExcelJS.Style>[] = [];
     spec.rows.forEach((rawRow, rIdx) => {
       const normalized = rawRow.map((val) => {
         if (val && typeof val === "object" && "formula" in val) {
@@ -460,12 +463,19 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
       const row = ws.addRow(normalized);
       row.height = 21;
       row.eachCell((cell, colNumber) => {
+        const numeric = typeof cell.value === "number";
+        const variant = colNumber * 4 + (rIdx % 2) * 2 + Number(numeric);
+        const style = bodyStyles[variant];
+        if (style) {
+          cell.style = style;
+          return;
+        }
         const colSpec = spec.columns?.[colNumber - 1];
         if (colSpec?.numFmt) cell.numFmt = colSpec.numFmt;
         cell.font = { color: { argb: "FF1E293B" }, size: 10.5 };
         cell.alignment = {
           vertical: "middle",
-          horizontal: typeof cell.value === "number" ? "right" : "left",
+          horizontal: numeric ? "right" : "left",
           wrapText: true,
         };
         if (rIdx % 2 === 1) {
@@ -477,6 +487,7 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
           left: { style: "thin", color: { argb: "FFE2E8F0" } },
           right: { style: "thin", color: { argb: "FFE2E8F0" } },
         };
+        bodyStyles[variant] = cell.style;
       });
       if (writer) row.commit();
     });

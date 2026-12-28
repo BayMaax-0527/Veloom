@@ -1,3 +1,5 @@
+import { CANVAS_NODE_PATH_LIMIT, CANVAS_SELECTION_LIMIT } from "./WorkspaceTypes.js";
+
 export interface MindMapRef {
   kind: "file" | "loom_note" | "url";
   label: string;
@@ -531,4 +533,19 @@ export function serializeMindMapToPlaybook(
   }
 
   return `${lines.join("\n")}\n`;
+}
+
+// Only the background canvas preview has a size limit. Saving, exporting,
+// and explicitly sending a branch still use the complete document.
+export function mindMapCanvasAnchor(doc: MindMapDocument, nodeId: string, selected: string[]) {
+  const path = getNodePathLabels(doc, nodeId);
+  const nodePath =
+    path.length <= CANVAS_NODE_PATH_LIMIT ? path : [path[0], "…", ...path.slice(2 - CANVAS_NODE_PATH_LIMIT)];
+  const full = serializeMindMapToPlaybook(doc, selected);
+  if (full.length <= CANVAS_SELECTION_LIMIT) return { nodeId, nodePath, summary: full };
+  const limit = CANVAS_SELECTION_LIMIT - 2;
+  const lastLine = full.lastIndexOf("\n", limit);
+  const end = lastLine > limit / 2 ? lastLine : limit;
+  const prefix = full.slice(0, end).replace(/[\uD800-\uDBFF]$/, "");
+  return { nodeId, nodePath, summary: prefix + "\n…" };
 }

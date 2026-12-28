@@ -1,0 +1,78 @@
+import type { Nodes, Root } from "mdast";
+import { parseRichMarkdownAst } from "./RichFormatting.js";
+
+export interface MarkdownSnapshot {
+  source: string;
+  blocks: Root["children"];
+}
+
+// Reparse the still-open tail with the same GFM parser. Only reuse a prefix
+// closed by a blank line and a new, unindented block. Definitions and rich
+// HTML can affect earlier text, so those documents always use the full parse.
+export function parseStreamingMarkdown(source: string, prior?: MarkdownSnapshot): MarkdownSnapshot {
+  if (prior && source.startsWith(prior.source) && !/[\[<\r]/.test(source)) {
+    const { blocks } = prior;
+    for (let i = blocks.length - 1; i >= 1; i--) {
+      const before = blocks[i - 1];
+      const next = blocks[i];
+      const point = next.position?.start;
+      const end = before.position?.end.offset;
+      if (
+        (before.type !== "paragraph" && before.type !== "heading") ||
+        (next.type !== "paragraph" && next.type !== "list" && next.type !== "heading") ||
+        point?.column !== 1 ||
+        point.offset === undefined ||
+        end === undefined ||
+        source.slice(end, point.offset) !== "\n\n"
+      )
+        continue;
+      const tail = parseRichMarkdownAst(source.slice(point.offset)).children;
+      // Offset only fresh nodes. Reused positions still refer to the same source.
+      const offset = point.offset;
+      const seen = new Set<object>();
+      const shift = (node: Nodes) => {
+        if (node.position) {
+          for (const p of [node.position.start, node.position.end]) {
+            if (seen.has(p)) continue;
+            seen.add(p);
+            p.line += point.line - 1;
+            if (p.offset !== undefined) p.offset += offset;
+          }
+        }
+        if ("children" in node) node.children.forEach(shift);
+      };
+      tail.forEach(shift);
+      return { source, blocks: blocks.slice(0, i).concat(tail) };
+    }
+  }
+  return { source, blocks: parseRichMarkdownAst(source).children };
+}
+
+const plainTypes = new Set([
+  "paragraph",
+  "heading",
+  "list",
+  "listItem",
+  "blockquote",
+  "thematicBreak",
+  "text",
+  "break",
+  "strong",
+  "emphasis",
+  "delete",
+  "inlineCode",
+]);
+const plain = new WeakMap<Nodes, boolean>();
+
+// Only reuse inert markup. Links, attachments and interactive surfaces must
+// always see the current session, permissions, locale and callbacks.
+export function plainMarkdown(node: Nodes): boolean {
+  const cached = plain.get(node);
+  if (cached !== undefined) return cached;
+  const ok =
+    plainTypes.has(node.type) &&
+    !("checked" in node && typeof node.checked === "boolean") &&
+    (!("children" in node) || node.children.every(plainMarkdown));
+  plain.set(node, ok);
+  return ok;
+}

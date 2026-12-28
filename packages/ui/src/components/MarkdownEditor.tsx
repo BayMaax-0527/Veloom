@@ -4,7 +4,7 @@ import { pathToFileUrl } from "@veloom/shared/WorkspacePath.js";
 import { splitLeadingDocMetaPrefix } from "../../../shared/src/DocDictationHelpers.js";
 import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
 import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
-import { MarkdownView } from "./MarkdownView.js";
+import { DocumentMarkdown } from "./markdown/DocumentMarkdown.js";
 import { RichMarkdownSurface, type RichMarkdownSurfaceHandle } from "./markdown/RichMarkdownSurface.js";
 import {
   MarkdownDocAudioOverlay,
@@ -850,7 +850,7 @@ function MarkdownEditorDocument({
             {managed ? (
               managed.preview(body)
             ) : isMarkdown ? (
-              <MarkdownView
+              <DocumentMarkdown
                 trackSourcePositions={Boolean(onAskAiForSelection)}
                 enableTimestampLinks={linkedAudioPaths.length > 0 && dictation.phase === "idle"}
                 content={body || t("cc.mdEditor.emptyDoc")}

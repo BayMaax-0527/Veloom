@@ -67,6 +67,7 @@ export const RUNTIME_VERIFICATION_MODULES = [
   "exceljs",
   "jszip",
   "mammoth",
+  "zip-stream",
   "@napi-rs/canvas",
   "pdf-lib",
   "@pdf-lib/fontkit",

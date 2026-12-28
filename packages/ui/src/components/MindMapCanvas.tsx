@@ -3,6 +3,7 @@ import { Background, MiniMap, ReactFlow, ReactFlowProvider, type Edge } from "@x
 import "../styles/vendor/VendorXyFlow.css";
 import {
   getNodePathLabels,
+  mindMapCanvasAnchor,
   MIND_MAP_READ_ERROR,
   type MindMapDocument,
   parseMindMapJson,
@@ -194,6 +195,9 @@ function MindMapInner({
     onResolveAiDraft,
   });
 
+  // Changing the culling mode on collapse would briefly remount the entire
+  // previous graph while React Flow updates its internal node store.
+  const largeMap = useMemo(() => Object.keys(doc.nodes).length > 200, [doc.nodes]);
   const graph = useMindMapGraph({
     doc,
     filePath,
@@ -235,6 +239,24 @@ function MindMapInner({
     onOpenWebUrl,
   });
 
+  // A keyboard insert can land beyond the viewport. Bring its input into
+  // view once, without chasing the pointer while the user pans or types.
+  const editId = typing?.id;
+  useEffect(() => {
+    const box = editId && graph.geometry.boxes.get(editId);
+    const canvas = canvasRef.current;
+    if (!box || !canvas || !largeMap) return;
+    const { x, y, zoom } = graph.flow.getViewport();
+    if (
+      box.x * zoom + x < 0 ||
+      box.x * zoom + x > canvas.clientWidth ||
+      box.y * zoom + y < 0 ||
+      box.y * zoom + y > canvas.clientHeight
+    ) {
+      void graph.flow.setCenter(box.x, box.y, { zoom });
+    }
+  }, [editId, graph.flow, graph.geometry.boxes, largeMap]);
+
   const focusedNode = useRef<typeof searchLocation>(undefined);
   useEffect(() => {
     if (!searchLocation || focusedNode.current === searchLocation || !doc.nodes[searchLocation.nodeId])
@@ -260,7 +282,12 @@ function MindMapInner({
       return;
     const timer = window.setTimeout(() => {
       revealedNode.current = searchLocation;
-      void graph.flow.fitView({ nodes: [{ id: searchLocation.nodeId }], maxZoom: 1.15, duration: 160 });
+      void graph.flow.fitView({
+        nodes: [{ id: searchLocation.nodeId }],
+        maxZoom: 1.15,
+        duration: 160,
+        interpolate: "linear",
+      });
     }, 50);
     return () => window.clearTimeout(timer);
   }, [graph.flow, graph.geometry, searchLocation]);
@@ -280,15 +307,13 @@ function MindMapInner({
     return () => window.removeEventListener("mousedown", close);
   }, [openMenu]);
 
+  const anchor = useMemo(
+    () => (selected.length && primaryNode ? mindMapCanvasAnchor(doc, primaryNode.id, selected) : null),
+    [doc, primaryNode, selected]
+  );
   useEffect(() => {
-    if (selected.length === 0 || !primaryNode) {
-      onAnchorChange(null);
-      return;
-    }
-    const path = getNodePathLabels(doc, primaryNode.id);
-    const summary = serializeMindMapToPlaybook(doc, selected);
-    onAnchorChange({ nodeId: primaryNode.id, nodePath: path, summary });
-  }, [doc, primaryNode, selected, onAnchorChange]);
+    onAnchorChange(anchor);
+  }, [anchor, onAnchorChange]);
 
   const handleEscapeCanvas = useCallback(() => {
     setRelation(null);
@@ -509,6 +534,7 @@ function MindMapInner({
             edges={graph.flowEdges}
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
+            onlyRenderVisibleElements={largeMap}
             fitView
             fitViewOptions={{ padding: 0.2, minZoom: 0.2, maxZoom: 1.15 }}
             minZoom={0.15}

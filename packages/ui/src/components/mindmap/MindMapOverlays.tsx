@@ -430,7 +430,15 @@ export function ZoomPanel({
         className="vl-capsule-view-btn"
         title={t("ms.mm.fitCanvas")}
         aria-label={t("ms.mm.fitCanvas")}
-        onClick={() => void flow.fitView({ padding: 0.2, minZoom: 0.2, maxZoom: 1.15, duration: 180 })}
+        onClick={() =>
+          void flow.fitView({
+            padding: 0.2,
+            minZoom: 0.2,
+            maxZoom: 1.15,
+            duration: 180,
+            interpolate: "linear",
+          })
+        }
       >
         <Scan size={13} />
       </button>

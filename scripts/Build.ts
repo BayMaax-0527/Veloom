@@ -62,6 +62,7 @@ await Promise.all([
       "docx",
       "exceljs",
       "mammoth",
+      "zip-stream",
       "jszip",
       "pdfjs-dist",
       "pdf-lib",
