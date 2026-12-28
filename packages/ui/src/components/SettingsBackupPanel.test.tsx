@@ -135,7 +135,7 @@ describe("SettingsDataStorageSection lossless backup & sovereignty UI", () => {
 
     await screen.findByText("仅当前项目");
     fireEvent.click(screen.getByRole("button", { name: "仅当前项目" }));
-    fireEvent.click(screen.getByRole("button", { name: /口令加密完整包/ }));
+    fireEvent.click(screen.getByRole("button", { name: /加密/ }));
 
     // Short passphrase rejected inline
     fireEvent.change(screen.getByPlaceholderText("输入备份口令（至少 8 位）"), {

@@ -259,25 +259,27 @@ export function SettingsDataStorageSection({
           </div>
 
           {project && (project.inAppData || project.pathMissing) && onRebindProject && (
-            <div className={backupStyles.warnBanner}>
-              <span>
-                {project.inAppData ? t("sc.data.legacyProjectWarn") : t("sc.data.projectMissingWarn")}
-              </span>
-              <button
-                type="button"
-                className="vl-modal-pill-btn"
-                onClick={() =>
-                  void onRebindProject(
-                    project.id,
-                    project.inAppData ? { migrateLegacyFiles: true } : undefined
-                  )
-                }
-              >
-                <FolderSync size={13} />
+            <div className={backupStyles.bannerRow}>
+              <div className={backupStyles.warnBanner}>
                 <span>
-                  {project.inAppData ? t("sc.data.legacyProjectMigrateBtn") : t("sc.data.projectRebindBtn")}
+                  {project.inAppData ? t("sc.data.legacyProjectWarn") : t("sc.data.projectMissingWarn")}
                 </span>
-              </button>
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn"
+                  onClick={() =>
+                    void onRebindProject(
+                      project.id,
+                      project.inAppData ? { migrateLegacyFiles: true } : undefined
+                    )
+                  }
+                >
+                  <FolderSync size={13} />
+                  <span>
+                    {project.inAppData ? t("sc.data.legacyProjectMigrateBtn") : t("sc.data.projectRebindBtn")}
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 
