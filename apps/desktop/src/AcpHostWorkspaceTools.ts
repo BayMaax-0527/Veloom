@@ -7,6 +7,7 @@ import { requestDirectPermission } from "./DirectPermission.js";
 import { executeGoalTool, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import { markAppWritten, type LiveSessionEntry, type MainRuntime } from "./MainRuntime.js";
+import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
 import { executePdfDocumentTool, PDF_EDIT_TOOL_NAME, PDF_READ_TOOL_NAME } from "./PdfDocumentTools.js";
 import { normalizeMountTable } from "./ProjectMountTable.js";
 import { loadSkillContext, readSkillInstructions } from "./SkillContext.js";
@@ -99,20 +100,35 @@ export function createAcpHostWorkspaceToolHandler(
 
       if (name === PDF_READ_TOOL_NAME) {
         const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+        let preResolved: { path: string; relativePath: string; insideProject: boolean };
+        try {
+          preResolved = await resolveAuthorizedOfficePath({
+            projectRoot: project.path,
+            rawPath,
+            mode: "read",
+            authorizedLocalPaths: entry.activeAuthorizedPaths,
+            readOnlyMountDirs,
+            protectedFilePatterns: permissionPolicy.protectedFilePatterns,
+          });
+        } catch (err) {
+          return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
+        }
         const approved = await requestDirectPermission(
           rt,
           eventSessionId,
           {
             kind: "read",
             title: "读取 PDF 文档",
-            summary: rawPath ? `读取 PDF：${rawPath}` : "读取工作区 PDF 文档",
-            permKey: JSON.stringify(["read", project.path, rawPath || project.path, PDF_READ_TOOL_NAME]),
+            summary: `读取 PDF：${preResolved.relativePath}`,
+            permKey: JSON.stringify(["read", project.path, preResolved.path, PDF_READ_TOOL_NAME]),
             isReadOnly: true,
+            ...(preResolved.insideProject ? {} : { onceOnly: true }),
           },
           signal,
           approvalCacheKey
         );
         if (!approved) return { isError: true, outputText: "读取 PDF 未获用户授权" };
+        await entry.foregroundHooks?.verify();
         signal.throwIfAborted();
       }
 

@@ -25,6 +25,7 @@ import { isPathInsideTrustedExternalDirs, isProtectedSensitiveFile } from "./Sec
 const PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS = new Set<string>([
   ...HOST_WORKSPACE_READ_TOOL_NAMES,
   "veloom_read_document",
+  "veloom_get_canvas_selection",
 ]);
 
 export function pickAllowOption(options: acp.PermissionOption[]): acp.PermissionOption | undefined {

@@ -167,7 +167,7 @@ export interface MainRuntime {
   readonly goalDriver: GoalDriver;
   readonly crossSessionGuard: CrossSessionDispatchGuard;
   readonly mcpLoadedTools: Map<string, Map<string, Set<string>>>;
-  readonly activatedBuiltinToolSuites?: Map<string, Set<BuiltinToolSuiteId>>;
+  readonly activatedBuiltinToolSuites?: BoundedLruMap<string, Set<BuiltinToolSuiteId>>;
   wakeIdleSessionFromJob?: (sessionId: string) => void;
   dispatchIdleSessionTurn?: (sessionId: string) => void;
   runSidechatAcpPrompt?: (
@@ -272,7 +272,9 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     goalDriver: undefined as unknown as GoalDriver,
     crossSessionGuard: undefined as unknown as CrossSessionDispatchGuard,
     mcpLoadedTools: new Map<string, Map<string, Set<string>>>(),
-    activatedBuiltinToolSuites: new Map<string, Set<BuiltinToolSuiteId>>(),
+    activatedBuiltinToolSuites: new BoundedLruMap<string, Set<BuiltinToolSuiteId>>(
+      RUNTIME_LRU_LIMITS.sessionRevisions
+    ),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     webSearchGrants: new WebSearchSessionGrantRegistry(),
     mailOAuth: undefined as unknown as MailOAuthCredentialManager,

@@ -97,7 +97,9 @@ export async function openOfficeWriteApproval(
     }
     if (req.url === "/host-tool" && req.method === "POST" && hostTool) {
       const disconnected = new AbortController();
-      res.once("close", () => disconnected.abort());
+      res.once("close", () => {
+        if (!res.writableEnded) disconnected.abort();
+      });
       const signal = AbortSignal.any([lifecycle.signal, disconnected.signal]);
       try {
         const parts: Buffer[] = [];

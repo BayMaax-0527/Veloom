@@ -379,6 +379,21 @@ test("workspace-mcp exposes veloom_read_skill, veloom_read_pdf, veloom_edit_pdf,
   assert.ok(pdfReadData.revision.length >= 32);
   assert.ok(pdfReadData.pages[0]!.text.includes("Clause 42"));
 
+  // 2b. veloom_read_pdf rejects traversal path BEFORE requesting user permission
+  let traversalPrompted = false;
+  const prevSet = rt.pendingPermissions.set;
+  rt.pendingPermissions.set = (reqId, item) => {
+    traversalPrompted = true;
+    return prevSet(reqId, item);
+  };
+  const pdfTraversalRes = await client.callTool({
+    name: "veloom_read_pdf",
+    arguments: { path: "../../etc/passwd" },
+  });
+  rt.pendingPermissions.set = prevSet;
+  assert.equal(Boolean(pdfTraversalRes.isError), true);
+  assert.equal(traversalPrompted, false, "unauthorized traversal path must fail before prompting user");
+
   // 3. veloom_edit_pdf creates watermarked sibling PDF and records turnWrittenFiles
   const pdfEditRes = await client.callTool({
     name: "veloom_edit_pdf",
