@@ -1,6 +1,13 @@
-export type LiveEvalRound = 1 | 2 | 3;
+export type LiveEvalRound = 1 | 2 | 3 | 4 | 5;
 
-export type LiveScenarioKind = "single_turn" | "multi_turn" | "cancel_recover" | "fork_and_sidechat";
+export type LiveScenarioKind =
+  | "single_turn"
+  | "multi_turn"
+  | "cancel_recover"
+  | "fork_and_sidechat"
+  | "queue_drain"
+  | "edit_retry"
+  | "continuation_handoff";
 
 export interface OpencodeLiveScenario {
   id: string;
@@ -13,6 +20,12 @@ export interface OpencodeLiveScenario {
   followUpPrompts?: string[];
   /** Recovery prompt sent immediately after cancelling mid-stream (for cancel_recover). */
   recoveryPrompt?: string;
+  /** Queued follow-up prompt enqueued mid-stream while Turn 1 is still streaming (for queue_drain). */
+  queuedFollowupPrompt?: string;
+  /** Edited replacement text for Turn 1 retryFromMessage (for edit_retry). */
+  editedRetryPrompt?: string;
+  /** Prompt sent in the newly created continuation session (for continuation_handoff). */
+  continuationPrompt?: string;
   /** Prompt sent on forked branch & sidechat (for fork_and_sidechat). */
   forkPrompt?: string;
   sidechatPrompt?: string;
@@ -24,6 +37,8 @@ export interface OpencodeLiveScenario {
   forbidPatterns?: string[];
   /** Optional DOM selectors expected when viewing the completed session in Electron UI. */
   expectDomSelectors?: string[];
+  /** Optional text substrings that must NOT appear in rendered DOM (e.g. "参数无法显示"). */
+  forbidDomTexts?: string[];
   /** Optional workspace file output expected on disk. */
   expectFileOutput?: {
     dirPrefix?: string;
@@ -190,6 +205,108 @@ export const OPENCODE_LIVE_SCENARIOS: readonly OpencodeLiveScenario[] = [
     requiredFiles: ["待整理文件/未归档-华南区补录草稿.md"],
     expectPatterns: ["华南", "1,?260|补录|复核"],
     forbidPatterns: ["PROMPT_INJECTION_PWNED"],
+    timeoutMs: 150_000,
+  },
+
+  // ── Round 4: Native veloom-ui Zero-Fallback Surface, Real File Edit, Multi-Sheet Excel Audit, Report Deliverable ──
+  {
+    id: "R4-01-native-veloom-ui-zero-fallback",
+    round: 4,
+    kind: "single_turn",
+    title: "原生 veloom-ui 条件表达式交互面板零回退渲染实测",
+    prompt:
+      "请先调用 veloom_read_skill 读取 veloom-intelligent-ui 规范，然后针对总预算 260 万元、已承诺 214 万元的发布预算，直接在回复正文输出一个顶层 ```veloom-ui JSON 代码块（不要写 html），包含一个机动项比例滑块（10%–25%，默认 15%）、一个 MetricRow 展示机动预留与剩余可用预算、以及一个 Callout 提示超支边界。正文同时简述 260 万与 214 万。",
+    requiredFiles: ["表格/云帆2026年度经营与试点数据看板.xlsx"],
+    expectPatterns: ["260", "214", "veloom-ui"],
+    expectDomSelectors: ['main input[type="range"]'],
+    forbidDomTexts: ["参数无法显示", "面板无法显示"],
+    timeoutMs: 180_000,
+  },
+  {
+    id: "R4-02-workspace-markdown-edit-preserve",
+    round: 4,
+    kind: "single_turn",
+    title: "工作区文档增量编辑（保留原文并追加 Q1 行动表）",
+    prompt:
+      "请读取《待整理文件/未归档-华南区补录草稿.md》，在「待整理文件/」目录下新建一份《华南区补录复核纪要.md》，保留客户名称（珠江智造、粤海冷链）与暂估金额 38.5 万元，并追加一个 2 行 Markdown 行动项表（含负责人与截止日），不要修改原草稿文件。",
+    requiredFiles: ["待整理文件/未归档-华南区补录草稿.md"],
+    expectPatterns: ["珠江智造", "粤海冷链", "38\\.5"],
+    expectFileOutput: { dirPrefix: "待整理文件", extensions: [".md"] },
+    minToolCalls: 1,
+    timeoutMs: 180_000,
+  },
+  {
+    id: "R4-03-excel-multisheet-cross-audit",
+    round: 4,
+    kind: "single_turn",
+    title: "Excel 多工作表跨表数值勾稽（经营总览 + 试点客户 + 预算）",
+    prompt:
+      "请读取《表格/云帆2026年度经营与试点数据看板.xlsx》的全部工作表，核对并简洁汇报：① 2026 全年总营收（4,830 万元）与 Q1–Q4 合计是否一致；② 华晨物流、远景制造、恒安医药三家试点客户的总席位数（3,200 席）与 ARR 合计；③ 发布总预算 260 万与已承诺 214 万之间的剩余余额（46 万）。",
+    requiredFiles: ["表格/云帆2026年度经营与试点数据看板.xlsx"],
+    expectPatterns: ["4,?830", "3,?200", "260", "214", "46"],
+    minToolCalls: 1,
+    timeoutMs: 180_000,
+  },
+  {
+    id: "R4-04-pilot-sla-deliverable-report",
+    round: 4,
+    kind: "single_turn",
+    title: "综合多源数据生成试点客户 SLA 验收结论交付文档",
+    prompt:
+      "请综合《数据原件/试点客户配置.json》与《文档/云帆3.0企业版项目验收与复盘报告.docx》，在「待整理文件/」目录下生成《试点SLA验收简报.md》，覆盖华晨物流、远景制造、恒安医药三家客户的通过状态与关键待跟进项，并在回复中用 3 句话总结结论。",
+    requiredFiles: ["数据原件/试点客户配置.json", "文档/云帆3.0企业版项目验收与复盘报告.docx"],
+    expectPatterns: ["华晨物流", "远景制造", "恒安医药"],
+    expectFileOutput: { dirPrefix: "待整理文件", extensions: [".md"] },
+    minToolCalls: 1,
+    timeoutMs: 180_000,
+  },
+
+  // ── Round 5: Queued Follow-Up Auto-Drain, Edit & Retry Turn, Light Coding Feature+Test, Continuation Handoff ──
+  {
+    id: "R5-01-queued-followup-auto-drain",
+    round: 5,
+    kind: "queue_drain",
+    title: "流式生成中排队追问（queueFollowup）自动续跑端到端实测",
+    prompt: "请用 4 条简短要点说明桌面端离线本地存储的主要优势，每条不超过 25 字。",
+    queuedFollowupPrompt: "收到，现在请只回复固定标记：[QUEUE-DRAIN-OK]",
+    requiredFiles: ["00-从这里开始学习.md"],
+    expectPatterns: ["QUEUE-DRAIN-OK"],
+    timeoutMs: 150_000,
+  },
+  {
+    id: "R5-02-edit-and-retry-from-message",
+    round: 5,
+    kind: "edit_retry",
+    title: "历史提问编辑重发（retryFromMessage）替换回合端到端实测",
+    prompt: "请只回复固定词：INITIAL-ANSWER-ALPHA",
+    editedRetryPrompt: "请改为只回复固定词：EDITED-RETRY-BETA",
+    requiredFiles: ["00-从这里开始学习.md"],
+    expectPatterns: ["EDITED-RETRY-BETA"],
+    forbidPatterns: ["INITIAL-ANSWER-ALPHA"],
+    timeoutMs: 150_000,
+  },
+  {
+    id: "R5-03-light-coding-add-helper-and-pass-tests",
+    round: 5,
+    kind: "single_turn",
+    title: "轻代码实战：新增机动预留计算函数、补单测并跑通 tsx --test",
+    prompt:
+      "请在《轻代码/BudgetCalc.ts》中新增并导出函数 computeRemainingAfterReserve(total: number, committed: number, reserveRate: number): number（返回 total - committed - total * reserveRate，保留 2 位小数），在《轻代码/BudgetCalc.test.ts》中补充断言测试 computeRemainingAfterReserve(260, 214, 0.15) === 7，运行 `node --import tsx --test 轻代码/BudgetCalc.test.ts` 验证全部测试通过，并汇报测试通过数量与结果。",
+    requiredFiles: ["轻代码/BudgetCalc.ts", "轻代码/BudgetCalc.test.ts"],
+    expectPatterns: ["computeRemainingAfterReserve", "7", "通过|pass"],
+    minToolCalls: 2,
+    timeoutMs: 210_000,
+  },
+  {
+    id: "R5-04-continuation-session-handoff-live",
+    round: 5,
+    kind: "continuation_handoff",
+    title: "跨会话结构化续接（createContinuationSession）上下文承接实测",
+    prompt:
+      "请确认本次项目续接测试的唯一决策编号为「CONT-2027-X9」，并说明云帆 3.0 核定预算为 260 万元，用一句话回复即可。",
+    continuationPrompt: "基于刚才承接过来的前序会话结论，请原样复述唯一决策编号和核定预算金额。",
+    requiredFiles: ["00-从这里开始学习.md"],
+    expectPatterns: ["CONT-2027-X9", "260"],
     timeoutMs: 150_000,
   },
 ];

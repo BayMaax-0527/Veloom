@@ -12,6 +12,11 @@ import {
   type LiveEvalRound,
   type OpencodeLiveScenario,
 } from "./OpencodeLiveScenarios.js";
+import {
+  runEditRetryLiveTurn,
+  runOneTurnInBrowser,
+  runQueueDrainLiveScenario,
+} from "./OpencodeLiveScenarioHelpers.js";
 import { closeElectronCleanly } from "./PlaywrightUiHarness.js";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -96,159 +101,6 @@ function resolveRequestedOpencodeModel(
     matchedExact: false,
     availableSample: sample,
   };
-}
-
-async function runOneTurnInBrowser(
-  page: Awaited<ReturnType<Awaited<ReturnType<typeof electron.launch>>["firstWindow"]>>,
-  params: {
-    sessionId: string;
-    prompt: string;
-    timeoutMs: number;
-    cancelAfterFirstDelta?: boolean;
-  }
-): Promise<{
-  finalText: string;
-  toolCalls: string[];
-  ttftMs: number | null;
-  turnError: string | null;
-  canceledEarly: boolean;
-}> {
-  return page.evaluate(
-    async ({ sid, text, maxMs, cancelEarly }) => {
-      const w = window as unknown as {
-        veloom: {
-          sessions: {
-            getMessages: (
-              sessionId: string
-            ) => Promise<Array<{ id?: string; role: string; text?: string; content?: string }>>;
-          };
-          chat: {
-            send: (sessionId: string, prompt: string) => Promise<unknown>;
-            cancel: (sessionId: string) => Promise<unknown>;
-            respondPermission: (requestId: string, optionId: string | null) => Promise<unknown>;
-            onEvent: (cb: (ev: Record<string, unknown>) => void) => () => void;
-          };
-        };
-      };
-
-      const beforeMsgs = await w.veloom.sessions.getMessages(sid).catch(() => []);
-      const beforeAssistantCount = beforeMsgs.filter((m) => m.role === "assistant").length;
-      const toolCalls: string[] = [];
-      let streamedText = "";
-      let firstTokenAt: number | null = null;
-      let turnError: string | null = null;
-      let canceledEarly = false;
-      const sendStartedAt = Date.now();
-
-      await new Promise<void>((resolveDone) => {
-        let settled = false;
-        const timer = setTimeout(() => {
-          if (settled) return;
-          settled = true;
-          turnError = `Timed out after ${maxMs}ms`;
-          void w.veloom.chat.cancel(sid).catch(() => {});
-          unsub();
-          resolveDone();
-        }, maxMs);
-
-        const unsub = w.veloom.chat.onEvent((ev) => {
-          if (ev.sessionId && ev.sessionId !== sid) return;
-          const kind = String(ev.type ?? "");
-          if ((kind === "text_delta" || kind === "thought_delta") && typeof ev.text === "string") {
-            if (firstTokenAt === null && ev.text.trim()) firstTokenAt = Date.now();
-            if (kind === "text_delta") streamedText += ev.text;
-            if (
-              cancelEarly &&
-              !canceledEarly &&
-              (streamedText.length >= 24 || (kind === "thought_delta" && ev.text.length >= 16))
-            ) {
-              canceledEarly = true;
-              void w.veloom.chat.cancel(sid).catch(() => {});
-            }
-          }
-          if (kind === "tool_call") {
-            const toolObj = ev.tool as { name?: string; title?: string } | undefined;
-            const name = String(toolObj?.name ?? toolObj?.title ?? "tool");
-            if (!toolCalls.includes(name)) toolCalls.push(name);
-          }
-          if (kind === "permission_request") {
-            const req = ev.request as
-              | { requestId?: string; options?: Array<{ optionId?: string; kind?: string }> }
-              | undefined;
-            const reqId = String(req?.requestId ?? "");
-            const options = Array.isArray(req?.options) ? req.options : [];
-            const allowOpt =
-              options.find((o) => String(o.kind ?? "").includes("allow"))?.optionId ??
-              options[0]?.optionId ??
-              "allow_once";
-            if (reqId) {
-              void w.veloom.chat.respondPermission(reqId, allowOpt).catch(() => {});
-            }
-          }
-          if (kind === "history_preview") {
-            const reqId = String(ev.requestId ?? "");
-            if (reqId) {
-              void w.veloom.chat.respondPermission(reqId, null).catch(() => {});
-            }
-            if (!turnError) {
-              turnError = `Unexpected history_preview modal in same-provider opencode session (${String(ev.source ?? "")} -> ${String(ev.target ?? "")})`;
-            }
-          }
-          if (kind === "turn_error") {
-            if (!turnError) turnError = String(ev.error ?? "Unknown turn error");
-          }
-          if (kind === "turn_released") {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            unsub();
-            resolveDone();
-          }
-        });
-
-        w.veloom.chat
-          .send(sid, text)
-          .then((res) => {
-            const r = res as { ok?: boolean; error?: string } | undefined;
-            if (r && r.ok === false && !settled) {
-              settled = true;
-              turnError = r.error || "chat.send returned ok=false";
-              clearTimeout(timer);
-              unsub();
-              resolveDone();
-            }
-          })
-          .catch((err: unknown) => {
-            if (settled) return;
-            settled = true;
-            turnError = err instanceof Error ? err.message : String(err);
-            clearTimeout(timer);
-            unsub();
-            resolveDone();
-          });
-      });
-
-      const afterMsgs = await w.veloom.sessions.getMessages(sid).catch(() => []);
-      const newAssistants = afterMsgs.filter((m) => m.role === "assistant").slice(beforeAssistantCount);
-      const persistedText = newAssistants
-        .map((m) => m.content ?? m.text ?? "")
-        .join("\n")
-        .trim();
-      return {
-        finalText: persistedText || streamedText.trim(),
-        toolCalls,
-        ttftMs: firstTokenAt ? firstTokenAt - sendStartedAt : null,
-        turnError,
-        canceledEarly,
-      };
-    },
-    {
-      sid: params.sessionId,
-      text: params.prompt,
-      maxMs: params.timeoutMs,
-      cancelEarly: Boolean(params.cancelAfterFirstDelta),
-    }
-  );
 }
 
 async function runLiveScenario(params: {
@@ -505,6 +357,79 @@ async function runLiveScenario(params: {
     );
     if (sideRes.error) failureReasons.push(`sidechatError: ${sideRes.error}`);
     finalReply = `${rFork.finalText}\n---SIDECHAT---\n${sideRes.text}`;
+  } else if (scenario.kind === "queue_drain") {
+    const r = await runQueueDrainLiveScenario(page, {
+      sessionId,
+      prompt: scenario.prompt,
+      queuedFollowupPrompt: scenario.queuedFollowupPrompt ?? "只回复：[QUEUE-DRAIN-OK]",
+      timeoutMs,
+    });
+    mergeTools(r.toolCalls);
+    firstTtft = r.ttftMs;
+    finalReply = r.finalText;
+    if (r.turnError) failureReasons.push(`queueDrainError: ${r.turnError}`);
+  } else if (scenario.kind === "edit_retry") {
+    const r1 = await runOneTurnInBrowser(page, { sessionId, prompt: scenario.prompt, timeoutMs });
+    firstTtft = r1.ttftMs;
+    if (r1.turnError) failureReasons.push(`initialTurnError: ${r1.turnError}`);
+    const firstUserId = await page.evaluate(async (sid: string) => {
+      const w = window as unknown as {
+        veloom: { sessions: { getMessages: (s: string) => Promise<Array<{ id: string; role: string }>> } };
+      };
+      const msgs = await w.veloom.sessions.getMessages(sid);
+      return msgs.find((m) => m.role === "user")?.id ?? "";
+    }, sessionId);
+    if (!firstUserId) {
+      failureReasons.push("missing user message id for edit_retry");
+    } else {
+      const r2 = await runEditRetryLiveTurn(page, {
+        sessionId,
+        userMessageId: firstUserId,
+        editedText: scenario.editedRetryPrompt ?? "只回复：EDITED-RETRY-BETA",
+        timeoutMs,
+      });
+      mergeTools(r2.toolCalls);
+      if (r2.turnError) failureReasons.push(`editRetryError: ${r2.turnError}`);
+      finalReply = r2.finalText;
+    }
+  } else if (scenario.kind === "continuation_handoff") {
+    const r1 = await runOneTurnInBrowser(page, { sessionId, prompt: scenario.prompt, timeoutMs });
+    firstTtft = r1.ttftMs;
+    if (r1.turnError) failureReasons.push(`sourceTurnError: ${r1.turnError}`);
+    const cont = await page.evaluate(
+      async ({ sid, mdl }) => {
+        const w = window as unknown as {
+          veloom: {
+            chat: {
+              createContinuationSession: (req: {
+                sessionId: string;
+                title?: string;
+              }) => Promise<{ ok: boolean; session?: { id: string; title?: string }; error?: string }>;
+            };
+            sessions: { updateConfig: (s: string, p: { modelId?: string | null }) => Promise<unknown> };
+          };
+        };
+        const res = await w.veloom.chat.createContinuationSession({ sessionId: sid });
+        if (res.ok && res.session?.id) {
+          await w.veloom.sessions.updateConfig(res.session.id, { modelId: mdl }).catch(() => {});
+        }
+        return res;
+      },
+      { sid: sessionId, mdl: modelId }
+    );
+    if (!cont.ok || !cont.session?.id) {
+      failureReasons.push(`createContinuationSession failed: ${cont.error ?? "no session"}`);
+    } else {
+      if (cont.session.title) focusSessionTitle = cont.session.title;
+      const r2 = await runOneTurnInBrowser(page, {
+        sessionId: cont.session.id,
+        prompt: scenario.continuationPrompt ?? "请复述前序结论",
+        timeoutMs,
+      });
+      mergeTools(r2.toolCalls);
+      if (r2.turnError) failureReasons.push(`continuationTurnError: ${r2.turnError}`);
+      finalReply = r2.finalText;
+    }
   }
 
   // Reload Electron UI and open the live session in sidebar so real DOM widgets (Charts/Surface/Markdown) mount & screenshot!
@@ -619,6 +544,14 @@ async function runLiveScenario(params: {
       .catch(() => 0);
     if (count === 0) failureReasons.push(`missing DOM selector "${sel}"`);
   }
+  for (const badText of scenario.forbidDomTexts ?? []) {
+    const count = await page
+      .locator("main")
+      .getByText(badText, { exact: false })
+      .count()
+      .catch(() => 0);
+    if (count > 0) failureReasons.push(`found forbidden DOM text "${badText}" (${count}x)`);
+  }
 
   const screenshot = join(outDir, `${scenario.id}.png`);
   await page.screenshot({ path: screenshot }).catch(() => {});
@@ -655,7 +588,7 @@ async function main() {
     const rounds = roundArg
       .split(",")
       .map((n) => Number(n.trim()))
-      .filter((n) => n === 1 || n === 2 || n === 3);
+      .filter((n) => n >= 1 && n <= 5);
     return rounds.includes(s.round);
   });
   if (selectedScenarios.length === 0) {

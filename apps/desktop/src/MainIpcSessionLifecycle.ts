@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { extractProviderConfigState } from "@veloom/acp-gateway";
+import { assertAllowedSessionTarget } from "@veloom/shared/BlockedProviders.js";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import type { ProviderConfigState, ProviderId } from "@veloom/shared/Types.js";
 import { cleanupSessionCliScreenshots } from "./CliToolMediaStore.js";
@@ -178,6 +179,7 @@ export function updateSessionConfigWithPlanGuard(
   patch: SessionConfigUpdatePatch
 ) {
   return runSessionConfigUpdate(rt, sessionId, async () => {
+    assertAllowedSessionTarget({ providerId: patch.providerId, modelId: patch.modelId });
     const current = rt.db.getSession(sessionId);
     if (!current) throw new Error("会话不存在");
     const isPlanModeActive = () =>

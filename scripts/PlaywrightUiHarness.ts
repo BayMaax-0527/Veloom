@@ -7,6 +7,9 @@ export type SuiteGroup =
   | "deep"
   | "deep_editors"
   | "deep_shell"
+  | "git_and_files"
+  | "agent_collab_ui"
+  | "resilience_and_a11y"
   | "chat"
   | "platform"
   | "recovery"
@@ -31,6 +34,8 @@ export interface UiFlowContext {
   originalShowcaseDir: string;
   /** Writable isolated copy of 外置边界测试夹 (second project, external backup dir, corrupt/edge samples). */
   boundaryDir: string;
+  /** Isolated Electron userData directory for this test run. */
+  userDataDir: string;
   outDir: string;
   electronBin: string;
   repoRoot: string;
