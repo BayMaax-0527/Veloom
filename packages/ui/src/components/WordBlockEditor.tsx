@@ -1,4 +1,4 @@
-import { Check, GripVertical, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, GripVertical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
@@ -7,27 +7,29 @@ import { isWordBlockDirty, type WordDraftBlock, type WordHeadingLevel } from "./
 export interface WordBlockEditorProps {
   blocks: WordDraftBlock[];
   focusedBlockUid: string | null;
+  activeSearchBlockUid?: string | null;
   onFocusBlock: (uid: string) => void;
   onUpdateText: (uid: string, text: string) => void;
   onChangeLevel: (uid: string, level: WordHeadingLevel) => void;
   onUpdateTableCell: (uid: string, rowIdx: number, colIdx: number, value: string) => void;
+  onInsertTableRow?: (uid: string, afterRowIdx?: number) => void;
+  onDeleteTableRow?: (uid: string, rowIdx: number) => void;
+  onMoveParagraph?: (uid: string, direction: "up" | "down") => void;
   onInsertAfter: (afterIdx: number | null, level?: WordHeadingLevel) => void;
   onDeleteBlock: (uid: string) => void;
 }
 
-/**
- * Seamless 780px Word inline block editor aligned 1:1 with Veloom's Markdown WYSIWYG stream:
- * - Zero card frames or permanent per-paragraph toolbars
- * - Left-margin `⋮⋮` block handle (BlockActionsOverlay pattern) for turn-into / insert / delete
- * - Subtle 2px left accent bar on dirty blocks
- */
 export function WordBlockEditor({
   blocks,
   focusedBlockUid,
+  activeSearchBlockUid = null,
   onFocusBlock,
   onUpdateText,
   onChangeLevel,
   onUpdateTableCell,
+  onInsertTableRow,
+  onDeleteTableRow,
+  onMoveParagraph,
   onInsertAfter,
   onDeleteBlock,
 }: WordBlockEditorProps) {
@@ -72,7 +74,9 @@ export function WordBlockEditor({
       {blocks.map((block, bIdx) => {
         const dirty = isWordBlockDirty(block);
         const focused = focusedBlockUid === block.uid;
+        const isSearchHit = activeSearchBlockUid === block.uid;
         const menuOpen = openMenuUid === block.uid;
+        const canMove = block.type !== "table" && block.type !== "list" && Boolean(onMoveParagraph);
         const levelClass =
           block.level === 1
             ? ` ${editStyles.wordSeamlessH1}`
@@ -88,7 +92,7 @@ export function WordBlockEditor({
             data-word-draft-uid={block.uid}
             className={`${editStyles.wordBlockRow}${focused ? ` ${editStyles.wordBlockRowFocused}` : ""}${
               dirty ? ` ${editStyles.wordBlockDirty}` : ""
-            }`}
+            }${isSearchHit ? ` ${editStyles.wordBlockSearchHit}` : ""}`}
           >
             <button
               type="button"
@@ -136,6 +140,50 @@ export function WordBlockEditor({
                     ))}
                     <div className={editStyles.stripMenuDivider} role="separator" />
                   </>
+                )}
+                {canMove && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={bIdx === 0}
+                      className={editStyles.stripMenuItem}
+                      onClick={() => {
+                        onMoveParagraph?.(block.uid, "up");
+                        setOpenMenuUid(null);
+                      }}
+                    >
+                      <span>{t("sf.officeEdit.docx.moveUp")}</span>
+                      <ArrowUp size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={bIdx >= blocks.length - 1}
+                      className={editStyles.stripMenuItem}
+                      onClick={() => {
+                        onMoveParagraph?.(block.uid, "down");
+                        setOpenMenuUid(null);
+                      }}
+                    >
+                      <span>{t("sf.officeEdit.docx.moveDown")}</span>
+                      <ArrowDown size={12} />
+                    </button>
+                  </>
+                )}
+                {block.type === "table" && onInsertTableRow && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={editStyles.stripMenuItem}
+                    onClick={() => {
+                      onInsertTableRow(block.uid);
+                      setOpenMenuUid(null);
+                    }}
+                  >
+                    <span>{t("sf.officeEdit.docx.appendTableRow")}</span>
+                    <Plus size={12} />
+                  </button>
                 )}
                 <button
                   type="button"
@@ -186,6 +234,37 @@ export function WordBlockEditor({
                             </CellTag>
                           );
                         })}
+                        {(onInsertTableRow || onDeleteTableRow) && (
+                          <td className={editStyles.wordTableRowOpsCell}>
+                            <div className={editStyles.wordTableRowOps}>
+                              {onInsertTableRow && (
+                                <button
+                                  type="button"
+                                  className={editStyles.wordTableRowOpBtn}
+                                  title={t("sf.officeEdit.docx.insertTableRowBelow")}
+                                  aria-label={t("sf.officeEdit.docx.insertTableRowBelow")}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => onInsertTableRow(block.uid, ri)}
+                                >
+                                  <Plus size={11} />
+                                </button>
+                              )}
+                              {onDeleteTableRow && (
+                                <button
+                                  type="button"
+                                  className={`${editStyles.wordTableRowOpBtn} ${editStyles.wordTableRowOpBtnDanger}`}
+                                  disabled={(block.rows?.length ?? 0) <= 1}
+                                  title={t("sf.officeEdit.docx.deleteTableRow")}
+                                  aria-label={t("sf.officeEdit.docx.deleteTableRow")}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => onDeleteTableRow(block.uid, ri)}
+                                >
+                                  <Trash2 size={11} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>

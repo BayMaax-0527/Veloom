@@ -44,7 +44,7 @@ function normalizeText(raw: string): string {
   return raw.replace(/\r\n?/g, "\n").replace(/\s+/g, " ").trim();
 }
 
-function parseWordXml(xml: string, allowLenient = false): Document {
+export function parseWordXml(xml: string, allowLenient = false): Document {
   if (/<!(?:DOCTYPE|ENTITY)/i.test(xml)) {
     throw new Error("无法读取 Word XML：含不安全的 DOCTYPE/ENTITY 声明");
   }
@@ -58,11 +58,11 @@ function parseWordXml(xml: string, allowLenient = false): Document {
   }).parseFromString(xml, "application/xml");
 }
 
-function isElementNode(node: Node | null | undefined): node is Element {
+export function isElementNode(node: Node | null | undefined): node is Element {
   return Boolean(node && node.nodeType === 1);
 }
 
-function directChildren(parent: Element, localName?: string): Element[] {
+export function directChildren(parent: Element, localName?: string): Element[] {
   const out: Element[] = [];
   for (let node = parent.firstChild; node; node = node.nextSibling) {
     if (isElementNode(node) && (!localName || node.localName === localName)) {
@@ -72,14 +72,14 @@ function directChildren(parent: Element, localName?: string): Element[] {
   return out;
 }
 
-function firstDirectChild(parent: Element, localName: string): Element | null {
+export function firstDirectChild(parent: Element, localName: string): Element | null {
   for (let node = parent.firstChild; node; node = node.nextSibling) {
     if (isElementNode(node) && node.localName === localName) return node;
   }
   return null;
 }
 
-function getWordAttr(el: Element, localName: string): string | null {
+export function getWordAttr(el: Element, localName: string): string | null {
   const prefixed = el.getAttribute(`w:${localName}`);
   if (prefixed !== null && prefixed !== "") return prefixed;
   const nsVal = el.getAttributeNS(WORD_NS, localName);
@@ -91,7 +91,7 @@ function getWordAttr(el: Element, localName: string): string | null {
   return null;
 }
 
-function createWordElement(doc: Document, wNs: string | null, localName: string): Element {
+export function createWordElement(doc: Document, wNs: string | null, localName: string): Element {
   return wNs ? doc.createElementNS(wNs, `w:${localName}`) : doc.createElement(`w:${localName}`);
 }
 
@@ -103,7 +103,7 @@ function setWordAttr(el: Element, wNs: string | null, localName: string, value: 
   }
 }
 
-function findBodyElement(doc: Document): { body: Element; wNs: string | null } {
+export function findBodyElement(doc: Document): { body: Element; wNs: string | null } {
   const root = doc.documentElement;
   if (!root) throw new Error("word/document.xml 缺少根节点");
   const body = firstDirectChild(root, "body");
@@ -126,7 +126,7 @@ function collectBodyParagraphsOutsideTables(container: Element, out: Element[]):
   }
 }
 
-function collectTopLevelTables(container: Element, out: Element[]): void {
+export function collectTopLevelTables(container: Element, out: Element[]): void {
   for (let node = container.firstChild; node; node = node.nextSibling) {
     if (!isElementNode(node)) continue;
     if (node.localName === "tbl") {
@@ -182,7 +182,7 @@ export function extractWordParagraphText(paraXml: string): string {
   }
 }
 
-function createTextRuns(
+export function createTextRuns(
   doc: Document,
   wNs: string | null,
   text: string,
@@ -209,7 +209,7 @@ function createTextRuns(
   });
 }
 
-function extractDirectRunRPr(container: Element): Element | null {
+export function extractDirectRunRPr(container: Element): Element | null {
   const directRuns = directChildren(container, "r");
   const preferredRun =
     directRuns.find((run) => directChildren(run).some((c) => RUN_TEXT_CHILD_TAGS.has(c.localName))) ??
@@ -490,7 +490,11 @@ export function buildDocxParagraphXml(text: string, headingLevel?: 1 | 2 | 3): s
   return `<w:p>${pPr}${runs}</w:p>`;
 }
 
-function findMatchingParagraphElement(body: Element, matchText: string, occurrence = 0): Element | null {
+export function findMatchingParagraphElement(
+  body: Element,
+  matchText: string,
+  occurrence = 0
+): Element | null {
   const needle = normalizeText(matchText);
   if (!needle) return null;
   const targetOcc = Math.max(0, Math.floor(occurrence));
@@ -684,7 +688,7 @@ function readCellGridSpan(tcEl: Element): number {
   return Number.isInteger(val) && val > 1 ? val : 1;
 }
 
-function isCellVMergeContinuation(tcEl: Element): boolean {
+export function isCellVMergeContinuation(tcEl: Element): boolean {
   const tcPr = firstDirectChild(tcEl, "tcPr");
   if (!tcPr) return false;
   const vm = firstDirectChild(tcPr, "vMerge");

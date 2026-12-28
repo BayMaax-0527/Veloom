@@ -19,7 +19,13 @@ import type {
 } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 import { flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
-import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
+import {
+  CodeFileEditor,
+  MarkdownEditor,
+  MindMapCanvas,
+  OfficeDocPreview,
+  SpreadsheetPreview,
+} from "./LazyDocumentEditors.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
@@ -37,7 +43,6 @@ import {
   pauseMediaElementsIn,
   subscribeProjectFileDeleted,
 } from "./SpaceViewHelpers.js";
-import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 interface DocumentPreviewTabProps {
   projectRoot: string;

@@ -27,7 +27,7 @@ export const OFFICE_EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
         ops: {
           type: "array",
           description:
-            "Ordered operations: replace_text, update_slide, add_slide, delete_slide, update_shape_text, update_notes, move_slide, duplicate_slide",
+            "Ordered operations: replace_text, update_slide, add_slide, delete_slide, update_shape_text, update_notes, move_slide, duplicate_slide, update_table_cell, replace_image",
           items: {
             type: "object",
             properties: {
@@ -42,6 +42,8 @@ export const OFFICE_EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
                   "update_notes",
                   "move_slide",
                   "duplicate_slide",
+                  "update_table_cell",
+                  "replace_image",
                 ],
               },
               find: { type: "string" },
@@ -75,6 +77,17 @@ export const OFFICE_EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
               toSlide: {
                 type: "number",
                 description: "1-based destination slide number (for move_slide)",
+              },
+              tableIndex: { type: "integer", description: "0-based table index (for update_table_cell)" },
+              rowIndex: { type: "integer", description: "0-based row index (for update_table_cell)" },
+              colIndex: { type: "integer", description: "0-based column index (for update_table_cell)" },
+              text: { type: "string", description: "New cell text (for update_table_cell)" },
+              imageIndex: { type: "integer", description: "0-based image index (for replace_image)" },
+              dataBase64: { type: "string", description: "Base64 encoded image data (for replace_image)" },
+              mimeType: {
+                type: "string",
+                enum: ["image/png", "image/jpeg", "image/webp"],
+                description: "Image MIME type (for replace_image)",
               },
             },
             required: ["op"],

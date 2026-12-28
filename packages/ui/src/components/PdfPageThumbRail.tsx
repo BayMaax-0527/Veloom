@@ -16,6 +16,7 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import railStyles from "./DocumentThumbRail.module.css";
+import extras from "./PdfWorkbenchExtras.module.css";
 
 interface DraftPageItem {
   origPage: number;
@@ -220,10 +221,28 @@ export function PdfPageThumbRail({
     });
   }
 
-  function rotatePage(idx: number) {
+  function rotatePage(idx: number, delta = 90) {
     setDraft((prev) =>
-      prev.map((item, i) => (i === idx ? { ...item, rotation: (item.rotation + 90) % 360 } : item))
+      prev.map((item, i) => (i === idx ? { ...item, rotation: (item.rotation + delta + 360) % 360 } : item))
     );
+  }
+
+  function batchRotateSelected(delta: number) {
+    if (selectedSet.size === 0) return;
+    setDraft((prev) =>
+      prev.map((item) =>
+        selectedSet.has(item.origPage) ? { ...item, rotation: (item.rotation + delta + 360) % 360 } : item
+      )
+    );
+  }
+
+  function batchDeleteSelected() {
+    if (selectedSet.size === 0 || draft.length <= 1) return;
+    setDraft((prev) => {
+      const kept = prev.filter((item) => !selectedSet.has(item.origPage));
+      return kept.length >= 1 ? kept : [prev[0]!];
+    });
+    setSelectedSet(new Set());
   }
 
   function removePage(origPage: number) {
@@ -415,12 +434,26 @@ export function PdfPageThumbRail({
                     type="button"
                     className={railStyles.thumbOpBtn}
                     disabled={saving}
+                    title={t("sf.pdf.orgRotateCcw")}
+                    aria-label={t("sf.pdf.orgRotateCcw")}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      rotatePage(idx, 270);
+                    }}
+                  >
+                    <RotateCcw size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className={railStyles.thumbOpBtn}
+                    disabled={saving}
                     title={t("sf.pdf.orgRotateCw")}
                     aria-label={t("sf.pdf.orgRotateCw")}
                     onMouseDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      rotatePage(idx);
+                      rotatePage(idx, 90);
                     }}
                   >
                     <RotateCw size={11} />
@@ -501,6 +534,43 @@ export function PdfPageThumbRail({
 
       {editable && (
         <div className={railStyles.railFooter}>
+          {selectedOrigPages.length > 0 && (
+            <div className={extras.batchBar}>
+              <span>{t("sf.pdf.orgBatchSelected", { count: selectedOrigPages.length })}</span>
+              <span style={{ display: "inline-flex", gap: 4 }}>
+                <button
+                  type="button"
+                  className={railStyles.thumbOpBtn}
+                  disabled={saving}
+                  title={t("sf.pdf.orgRotateCcw")}
+                  aria-label={t("sf.pdf.orgRotateCcw")}
+                  onClick={() => batchRotateSelected(270)}
+                >
+                  <RotateCcw size={11} />
+                </button>
+                <button
+                  type="button"
+                  className={railStyles.thumbOpBtn}
+                  disabled={saving}
+                  title={t("sf.pdf.orgRotateCw")}
+                  aria-label={t("sf.pdf.orgRotateCw")}
+                  onClick={() => batchRotateSelected(90)}
+                >
+                  <RotateCw size={11} />
+                </button>
+                <button
+                  type="button"
+                  className={`${railStyles.thumbOpBtn} ${railStyles.thumbOpBtnDanger}`}
+                  disabled={saving || selectedOrigPages.length >= draft.length}
+                  title={t("sf.pdf.orgBatchDelete")}
+                  aria-label={t("sf.pdf.orgBatchDelete")}
+                  onClick={batchDeleteSelected}
+                >
+                  <Trash2 size={11} />
+                </button>
+              </span>
+            </div>
+          )}
           <div className={railStyles.railFooterRow}>
             <button
               type="button"

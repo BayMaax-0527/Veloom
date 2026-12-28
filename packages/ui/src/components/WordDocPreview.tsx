@@ -1,16 +1,13 @@
 import {
   ArrowLeft,
   Check,
-  ChevronDown,
+  CopyPlus,
   Edit3,
   FileText,
-  Heading,
   Layers,
   Loader2,
-  Plus,
-  Redo2,
+  Search,
   Sparkles,
-  Undo2,
   X,
 } from "lucide-react";
 import type React from "react";
@@ -19,12 +16,14 @@ import type { WordBlockPreview } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
-import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import {
   type FloatingSelectionAnchor,
   FloatingSelectionBar,
   getWindowSelectionAnchor,
 } from "./FloatingSelectionBar.js";
+import { useFloatingToast } from "./FloatingToast.js";
+import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { WordBlockEditor } from "./WordBlockEditor.js";
@@ -32,6 +31,9 @@ import {
   buildInitialWordDraft,
   cloneWordDraftState,
   compileWordDraftOps,
+  deleteWordTableRowInDraft,
+  insertWordTableRowInDraft,
+  moveWordParagraphInDraft,
   nextWordDraftUid,
   pushWordDraftState,
   redoWordDraft,
@@ -40,8 +42,8 @@ import {
   type WordDraftHistory,
   type WordHeadingLevel,
 } from "./WordEditHelpers.js";
-
-const WORD_TOOL_PRIORITY = ["undo", "redo", "style", "add-para", "add-heading"] as const;
+import { WordEditToolbar } from "./WordEditToolbar.js";
+import { useWordFindReplace } from "./UseWordFindReplace.js";
 
 export interface WordDocAnchorPayload {
   kind: "word";
@@ -99,12 +101,11 @@ export function WordDocPreview({
   onAskHere,
 }: WordDocPreviewProps) {
   const { t } = useT();
+  const toast = useFloatingToast();
   const canEditDocx = Boolean(filePath && projectRoot && filePath.toLowerCase().endsWith(".docx"));
   const [editMode, setEditMode] = useState(false);
   const [draftHistory, setDraftHistory] = useState<WordDraftHistory>(() => buildInitialWordDraft(blocks));
   const [focusedBlockUid, setFocusedBlockUid] = useState<string | null>(null);
-  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
-  const styleMenuRef = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
@@ -339,6 +340,45 @@ export function WordDocPreview({
     [mutateDraft]
   );
 
+  const handleInsertTableRow = useCallback((uid: string, afterRowIdx?: number) => {
+    setDraftHistory((prev) =>
+      pushWordDraftState(prev, insertWordTableRowInDraft(prev.current, uid, afterRowIdx), true, null)
+    );
+    setSavedNotice(false);
+    setSaveError("");
+  }, []);
+
+  const handleDeleteTableRow = useCallback((uid: string, rowIdx: number) => {
+    setDraftHistory((prev) =>
+      pushWordDraftState(prev, deleteWordTableRowInDraft(prev.current, uid, rowIdx), true, null)
+    );
+    setSavedNotice(false);
+    setSaveError("");
+  }, []);
+
+  const handleMoveParagraph = useCallback((uid: string, direction: "up" | "down") => {
+    setDraftHistory((prev) =>
+      pushWordDraftState(prev, moveWordParagraphInDraft(prev.current, uid, direction), true, null)
+    );
+    setSavedNotice(false);
+    setSaveError("");
+  }, []);
+
+  const clearSaveFlags = useCallback(() => {
+    setSavedNotice(false);
+    setSaveError("");
+  }, []);
+
+  const wordFind = useWordFindReplace({
+    editMode,
+    blocks,
+    draftHistory,
+    scrollContainerRef: wordScrollRef,
+    mutateDraft,
+    setDraftHistory,
+    onAfterMutate: clearSaveFlags,
+  });
+
   const handleUndo = useCallback(() => {
     setDraftHistory((prev) => undoWordDraft(prev));
     setSaveError("");
@@ -349,55 +389,63 @@ export function WordDocPreview({
     setSaveError("");
   }, []);
 
-  const handleSave = useCallback(async () => {
-    if (!canEditDocx || !filePath || !projectRoot || saving) return;
-    const ops = compileWordDraftOps(draftHistory.current);
-    if (ops.length === 0) return;
-    setSaving(true);
-    setSaveError("");
-    try {
-      const res = await window.veloom.files.editOffice({
-        kind: "docx",
-        filePath,
-        projectRoot,
-        ops,
-        ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
-      });
-      const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
-      const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
-      const detail = warnings.join("; ") || res?.error?.trim() || "";
-      if (appliedOps === 0) {
-        const base = t("sf.officeEdit.saveNoneApplied");
-        setSaveError(detail ? `${base}: ${detail}` : base);
-        return;
-      }
-      if (appliedOps !== undefined && appliedOps < ops.length) {
-        const base = t("sf.officeEdit.savePartialWarning", {
-          applied: appliedOps,
-          total: ops.length,
+  const handleSave = useCallback(
+    async (saveAsCopy = false) => {
+      if (!canEditDocx || !filePath || !projectRoot || saving) return;
+      const ops = compileWordDraftOps(draftHistory.current);
+      if (ops.length === 0) return;
+      setSaving(true);
+      setSaveError("");
+      try {
+        const res = await window.veloom.files.editOffice({
+          kind: "docx",
+          filePath,
+          projectRoot,
+          ops,
+          ...(saveAsCopy ? { saveAsCopy: true } : {}),
+          ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
         });
-        setSaveError(detail ? `${base}: ${detail}` : base);
-        return;
+        const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
+        const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
+        const detail = warnings.join("; ") || res?.error?.trim() || "";
+        if (appliedOps === 0) {
+          const base = t("sf.officeEdit.saveNoneApplied");
+          setSaveError(detail ? `${base}: ${detail}` : base);
+          return;
+        }
+        if (appliedOps !== undefined && appliedOps < ops.length) {
+          const base = t("sf.officeEdit.savePartialWarning", {
+            applied: appliedOps,
+            total: ops.length,
+          });
+          setSaveError(detail ? `${base}: ${detail}` : base);
+          return;
+        }
+        if (warnings.length > 0) {
+          const base = t("sf.officeEdit.saveCompletedWithWarnings");
+          setSaveError(`${base}: ${warnings.join("; ")}`);
+          return;
+        }
+        if (!res?.ok) {
+          throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
+        }
+        if (saveAsCopy) {
+          toast.success(t("sf.officeEdit.savedCopy", { path: res.relativePath || res.path || "" }));
+          return;
+        }
+        await onReloadFromDisk?.();
+        setSavedNotice(true);
+        if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = window.setTimeout(() => setSavedNotice(false), 3000);
+        setEditMode(false);
+      } catch (err) {
+        setSaveError(formatIpcError(err, t("sf.officeEdit.saveFailed")));
+      } finally {
+        setSaving(false);
       }
-      if (warnings.length > 0) {
-        const base = t("sf.officeEdit.saveCompletedWithWarnings");
-        setSaveError(`${base}: ${warnings.join("; ")}`);
-        return;
-      }
-      if (!res?.ok) {
-        throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
-      }
-      await onReloadFromDisk?.();
-      setSavedNotice(true);
-      if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = window.setTimeout(() => setSavedNotice(false), 3000);
-      setEditMode(false);
-    } catch (err) {
-      setSaveError(formatIpcError(err, t("sf.officeEdit.saveFailed")));
-    } finally {
-      setSaving(false);
-    }
-  }, [canEditDocx, draftHistory.current, filePath, onReloadFromDisk, projectRoot, saving, t]);
+    },
+    [canEditDocx, draftHistory.current, filePath, onReloadFromDisk, projectRoot, saving, t, toast]
+  );
 
   const syncWordSelection = useEffectEvent(() => {
     if (editMode) return;
@@ -462,6 +510,19 @@ export function WordDocPreview({
     : "";
 
   const wordItems: ToolbarActionItem[] = [
+    ...(!editMode
+      ? [
+          {
+            id: "word-find",
+            label: t("sf.officeEdit.find.toggleLabel"),
+            title: t("sf.officeEdit.find.toggleTitle"),
+            icon: <Search size={14} />,
+            priority: 18,
+            active: wordFind.findOpen,
+            onSelect: wordFind.toggleFind,
+          },
+        ]
+      : []),
     ...(!editMode && hasPdfLayer
       ? [
           {
@@ -510,6 +571,16 @@ export function WordDocPreview({
     ...(editMode
       ? [
           {
+            id: "word-save-copy",
+            label: t("sf.officeEdit.saveAsCopy"),
+            icon: <CopyPlus size={14} />,
+            menuOnly: true,
+            disabled: saving || unsavedCount === 0,
+            onSelect: () => {
+              void handleSave(true);
+            },
+          },
+          {
             id: "word-exit-edit",
             label: unsavedCount > 0 ? t("sf.officeEdit.cancelDiscard") : t("sf.officeEdit.cancel"),
             icon: <X size={14} />,
@@ -549,55 +620,28 @@ export function WordDocPreview({
     )
   ) : undefined;
 
-  const levelChoices: Array<{ level: WordHeadingLevel; label: string }> = [
-    { level: 0, label: t("sf.officeEdit.docx.levelBody") },
-    { level: 1, label: t("sf.officeEdit.docx.levelH1") },
-    { level: 2, label: t("sf.officeEdit.docx.levelH2") },
-    { level: 3, label: t("sf.officeEdit.docx.levelH3") },
-  ];
-
-  useEffect(() => {
-    if (!styleMenuOpen) return;
-    const close = (e: PointerEvent) => {
-      if (styleMenuRef.current && e.target instanceof Node && styleMenuRef.current.contains(e.target)) return;
-      setStyleMenuOpen(false);
-    };
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setStyleMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", onEsc);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", onEsc);
-    };
-  }, [styleMenuOpen]);
-
   const focusedIdx = draftHistory.current.blocks.findIndex((b) => b.uid === focusedBlockUid);
-  const focusedBlock = focusedIdx >= 0 ? draftHistory.current.blocks[focusedIdx] : null;
-  const canStyleFocused = Boolean(
-    focusedBlock && focusedBlock.type !== "table" && focusedBlock.type !== "list"
-  );
-  const activeStyleLabel =
-    focusedBlock?.type === "table"
-      ? t("sf.officeEdit.docx.tableBadge")
-      : focusedBlock?.type === "list"
-        ? t("sf.officeEdit.docx.listBadge")
-        : (levelChoices.find((opt) => opt.level === (focusedBlock?.level ?? 0))?.label ??
-          t("sf.officeEdit.docx.levelBody"));
+  const focusedBlock = focusedIdx >= 0 ? (draftHistory.current.blocks[focusedIdx] ?? null) : null;
 
   return (
     <div
       className={`office-wrap${compact ? " compact" : ""}`}
+      tabIndex={-1}
       onKeyDown={(e) => {
-        if (!editMode) return;
         const mod = e.metaKey || e.ctrlKey;
-        if (mod && e.key.toLowerCase() === "s") {
+        const lower = e.key.toLowerCase();
+        if (mod && (lower === "f" || (editMode && lower === "h"))) {
           e.preventDefault();
-          void handleSave();
+          wordFind.openFind();
+          return;
+        }
+        if (!editMode) return;
+        if (mod && lower === "s") {
+          e.preventDefault();
+          void handleSave(false);
         } else if (
           mod &&
-          e.key.toLowerCase() === "z" &&
+          lower === "z" &&
           document.activeElement?.tagName !== "TEXTAREA" &&
           document.activeElement?.tagName !== "INPUT"
         ) {
@@ -650,111 +694,19 @@ export function WordDocPreview({
         </div>
 
         {editMode && (
-          <EditorToolStrip
-            label={t("sf.officeEdit.docx.toolbarAria")}
-            priority={WORD_TOOL_PRIORITY}
-            labeledThreshold={420}
-          >
-            <button
-              type="button"
-              data-tool-id="undo"
-              className="mde-fmt-btn"
-              disabled={draftHistory.undoStack.length === 0 || saving}
-              title={t("sf.officeEdit.undo")}
-              aria-label={t("sf.officeEdit.undo")}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={handleUndo}
-            >
-              <Undo2 size={13} />
-            </button>
-            <button
-              type="button"
-              data-tool-id="redo"
-              className="mde-fmt-btn"
-              disabled={draftHistory.redoStack.length === 0 || saving}
-              title={t("sf.officeEdit.redo")}
-              aria-label={t("sf.officeEdit.redo")}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={handleRedo}
-            >
-              <Redo2 size={13} />
-            </button>
-
-            <span className="mde-fmt-sep" />
-
-            <div
-              ref={styleMenuRef}
-              data-tool-id="style"
-              className={`vl-rich-menu-wrap ${editStyles.stripMenuWrap}`}
-            >
-              <button
-                type="button"
-                className={`mde-fmt-btn vl-fmt-pill${styleMenuOpen ? " active" : ""}`}
-                disabled={!canStyleFocused || saving}
-                title={t("sf.officeEdit.docx.paragraphStyle")}
-                aria-label={t("sf.officeEdit.docx.paragraphStyle")}
-                aria-haspopup="menu"
-                aria-expanded={styleMenuOpen}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setStyleMenuOpen((v) => !v)}
-              >
-                <Heading size={12} />
-                <span>{activeStyleLabel}</span>
-                <ChevronDown size={11} />
-              </button>
-              {styleMenuOpen && focusedBlock && (
-                <div className={`vl-rich-popover ${editStyles.stripPopover}`} role="menu">
-                  {levelChoices.map((opt) => (
-                    <button
-                      key={opt.level}
-                      type="button"
-                      role="menuitem"
-                      className={`vl-rich-menu-item ${editStyles.stripMenuItem}${
-                        focusedBlock.level === opt.level ? ` ${editStyles.stripMenuItemActive}` : ""
-                      }`}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        handleChangeLevel(focusedBlock.uid, opt.level);
-                        setStyleMenuOpen(false);
-                      }}
-                    >
-                      <span>{opt.label}</span>
-                      {focusedBlock.level === opt.level && <Check size={12} />}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <span className="mde-fmt-sep" />
-
-            <button
-              type="button"
-              data-tool-id="add-para"
-              className="mde-fmt-btn vl-fmt-pill"
-              disabled={saving}
-              title={t("sf.officeEdit.docx.addPara")}
-              aria-label={t("sf.officeEdit.docx.addPara")}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => handleInsertAfter(null, 0)}
-            >
-              <Plus size={13} />
-              <span>{t("sf.officeEdit.docx.addPara")}</span>
-            </button>
-            <button
-              type="button"
-              data-tool-id="add-heading"
-              className="mde-fmt-btn vl-fmt-pill"
-              disabled={saving}
-              title={t("sf.officeEdit.docx.addHeading")}
-              aria-label={t("sf.officeEdit.docx.addHeading")}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => handleInsertAfter(null, 2)}
-            >
-              <Heading size={13} />
-              <span>{t("sf.officeEdit.docx.addHeading")}</span>
-            </button>
-          </EditorToolStrip>
+          <WordEditToolbar
+            canUndo={draftHistory.undoStack.length > 0}
+            canRedo={draftHistory.redoStack.length > 0}
+            saving={saving}
+            focusedBlock={focusedBlock}
+            findOpen={wordFind.findOpen}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onToggleFind={wordFind.toggleFind}
+            onChangeLevel={handleChangeLevel}
+            onInsertPara={() => handleInsertAfter(null, 0)}
+            onInsertHeading={() => handleInsertAfter(null, 2)}
+          />
         )}
 
         <div className="editor-header-actions">
@@ -766,6 +718,29 @@ export function WordDocPreview({
           />
         </div>
       </header>
+
+      {wordFind.findOpen && (
+        <OfficeFindReplaceBar
+          compact={compact}
+          query={wordFind.findQuery}
+          onQueryChange={wordFind.setFindQuery}
+          matchCount={wordFind.matchCount}
+          activeMatchIdx={wordFind.activeMatchIdx}
+          onPrev={wordFind.goPrev}
+          onNext={wordFind.goNext}
+          onClose={() => wordFind.setFindOpen(false)}
+          showReplace={editMode}
+          replaceValue={wordFind.replaceValue}
+          onReplaceValueChange={wordFind.setReplaceValue}
+          onReplaceCurrent={wordFind.handleReplaceCurrent}
+          onReplaceAll={wordFind.handleReplaceAll}
+          optionLabel={t("sf.officeEdit.find.includeHeadersFooters")}
+          optionChecked={wordFind.includeHeadersFooters}
+          onOptionChange={wordFind.setIncludeHeadersFooters}
+          busy={saving}
+          focusNonce={wordFind.findFocusNonce}
+        />
+      )}
 
       {saveError && (
         <div className={editStyles.editErrorBanner} role="alert">
@@ -794,10 +769,14 @@ export function WordDocPreview({
             <WordBlockEditor
               blocks={draftHistory.current.blocks}
               focusedBlockUid={focusedBlockUid}
+              activeSearchBlockUid={wordFind.findOpen ? (wordFind.activeSearchEntry?.blockId ?? null) : null}
               onFocusBlock={setFocusedBlockUid}
               onUpdateText={handleUpdateText}
               onChangeLevel={handleChangeLevel}
               onUpdateTableCell={handleUpdateTableCell}
+              onInsertTableRow={handleInsertTableRow}
+              onDeleteTableRow={handleDeleteTableRow}
+              onMoveParagraph={handleMoveParagraph}
               onInsertAfter={handleInsertAfter}
               onDeleteBlock={handleDeleteBlock}
             />
@@ -806,13 +785,15 @@ export function WordDocPreview({
           ) : (
             blocks.map((block) => {
               const isLocated = locatedBlockId === block.id;
+              const isSearchHit = wordFind.findOpen && wordFind.activeSearchEntry?.blockId === block.id;
               return (
                 <div
                   key={block.id}
                   ref={isLocated ? locatedElRef : undefined}
+                  data-word-block-id={block.id}
                   data-word-block-index={block.index}
                   data-word-block-type={block.type}
-                  className={`word-block${isLocated ? " is-located" : ""}`}
+                  className={`word-block${isLocated ? " is-located" : ""}${isSearchHit ? ` ${editStyles.wordBlockSearchHit}` : ""}`}
                 >
                   <div className="word-block-content">
                     {block.type === "heading" ? (

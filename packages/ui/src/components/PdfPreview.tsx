@@ -12,8 +12,7 @@ import { confirmAction } from "./ConfirmDialog.js";
 import railStyles from "./DocumentThumbRail.module.css";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
-import { PdfAnnotationsPanel } from "./PdfAnnotationsPanel.js";
-import { PdfFormFieldsPanel, type PdfWatermarkLivePreview, PdfWatermarkPanel } from "./PdfEditOverlays.js";
+import type { PdfWatermarkLivePreview } from "./PdfEditOverlays.js";
 import { type PdfFitMode, PdfPageCanvasItem, type PdfSelectMode } from "./PdfPageCanvasItem.js";
 import { PdfPageThumbRail } from "./PdfPageThumbRail.js";
 import {
@@ -30,6 +29,8 @@ import {
   findQuoteMatchRects,
   type PdfAnchor,
 } from "./PdfPreviewHelpers.js";
+import { PdfRightInspectorHost } from "./PdfRightInspectorHost.js";
+import { usePdfDraftOverlays } from "./UsePdfDraftOverlays.js";
 import { usePdfSearch } from "./UsePdfSearch.js";
 import { type PdfEditPanel, usePdfWorkbench } from "./UsePdfWorkbench.js";
 
@@ -182,13 +183,23 @@ export function PdfPreview({
   });
   const resetSearchHitsEvent = useEffectEvent(() => search.resetSearchHits());
 
+  const drafts = usePdfDraftOverlays({
+    pdfDoc,
+    currentPage: pageNumber,
+    workbench,
+    onError: (msg) => toast.error(t("sf.pdf.editFailed", { error: msg })),
+  });
+
   const isNarrowOrMedium = compact || (wrapWidth > 0 && wrapWidth < 960);
   const hasRightInspector =
     isEditable &&
     workbench.editMode &&
     (workbench.activePanel === "annotations" ||
       workbench.activePanel === "forms" ||
-      workbench.activePanel === "watermark");
+      workbench.activePanel === "watermark" ||
+      workbench.activePanel === "text" ||
+      workbench.activePanel === "stamp" ||
+      workbench.activePanel === "redact");
 
   const notifyPageChange = useEffectEvent((p: number) => {
     onPageChange?.(p);
@@ -207,6 +218,7 @@ export function PdfPreview({
     }
     if (!workbench.editMode) {
       setPagesDirty(false);
+      drafts.clearAllDrafts();
     }
   }, [workbench.editMode, workbench.activePanel]);
 
@@ -445,7 +457,7 @@ export function PdfPreview({
   }, [isNarrowOrMedium, hasRightInspector, workbench]);
 
   const handleToggleInspector = useCallback(
-    (panel: Extract<PdfEditPanel, "annotations" | "forms" | "watermark">) => {
+    (panel: Extract<PdfEditPanel, "annotations" | "forms" | "watermark" | "text" | "stamp" | "redact">) => {
       const willOpen = workbench.activePanel !== panel;
       workbench.togglePanel(panel);
       if (willOpen && isNarrowOrMedium) {
@@ -456,7 +468,7 @@ export function PdfPreview({
   );
 
   const handleToggleEditMode = useCallback(async () => {
-    if (workbench.editMode && pagesDirty) {
+    if (workbench.editMode && (pagesDirty || drafts.hasDraftOverlays)) {
       const ok = await confirmAction({
         title: t("sf.pdf.unsavedPagesTitle"),
         description: t("sf.pdf.unsavedPagesConfirm"),
@@ -466,9 +478,10 @@ export function PdfPreview({
       });
       if (!ok) return;
       setPagesDirty(false);
+      drafts.clearAllDrafts();
     }
     workbench.toggleEditMode();
-  }, [workbench, pagesDirty, t]);
+  }, [workbench, pagesDirty, drafts, t]);
 
   const handleJumpSelectAnnotation = useCallback(
     (item: PdfAnnotationItem) => {
@@ -602,11 +615,14 @@ export function PdfPreview({
           formFieldCount={workbench.formFields.length}
           annotationCount={workbench.annotations.length}
           editMode={isEditable && workbench.editMode}
+          canUndo={workbench.canUndo}
+          saving={workbench.saving}
           selectMode={selectMode}
           onSelectModeChange={(mode) => {
             setSelectMode(mode);
             clearAnchor();
           }}
+          onUndo={() => void workbench.undoLastEdit()}
           onTogglePagesRail={handleToggleRail}
           onSelectAnnotate={() => {}}
           onTogglePanel={handleToggleInspector}
@@ -750,6 +766,17 @@ export function PdfPreview({
                   onSelectAnnotation={workbench.setSelectedAnnotationId}
                   onUpdateAnnotation={workbench.updateAnnotation}
                   onDeleteAnnotation={(item) => void workbench.deleteAnnotation(item)}
+                  activePanel={workbench.activePanel}
+                  draftTextItems={drafts.textItems}
+                  draftStampItems={drafts.stampItems}
+                  draftRedactions={drafts.redactions}
+                  onPlaceText={drafts.placeText}
+                  onMoveText={drafts.moveText}
+                  onRemoveText={drafts.removeText}
+                  onMoveStamp={drafts.moveStamp}
+                  onRemoveStamp={drafts.removeStamp}
+                  onAddRedaction={drafts.addRedaction}
+                  onRemoveRedaction={drafts.removeRedaction}
                   watermarkPreview={
                     isEditable && workbench.editMode && workbench.activePanel === "watermark"
                       ? wmLivePreview
@@ -812,38 +839,14 @@ export function PdfPreview({
           )}
         </div>
 
-        {isEditable && workbench.editMode && workbench.activePanel === "annotations" && (
-          <PdfAnnotationsPanel
+        {isEditable && workbench.editMode && hasRightInspector && (
+          <PdfRightInspectorHost
             compact={compact}
             overlay={isNarrowOrMedium}
-            annotations={workbench.annotations}
-            selectedId={workbench.selectedAnnotationId}
-            saving={workbench.saving}
-            onJumpSelect={handleJumpSelectAnnotation}
-            onDelete={(item) => void workbench.deleteAnnotation(item)}
-            onClose={() => workbench.setActivePanel("none")}
-          />
-        )}
-
-        {isEditable && workbench.editMode && workbench.activePanel === "forms" && (
-          <PdfFormFieldsPanel
-            compact={compact}
-            overlay={isNarrowOrMedium}
-            fields={workbench.formFields}
-            saving={workbench.saving}
-            onSave={workbench.saveForm}
-            onClose={() => workbench.setActivePanel("none")}
-          />
-        )}
-
-        {isEditable && workbench.editMode && workbench.activePanel === "watermark" && (
-          <PdfWatermarkPanel
-            compact={compact}
-            overlay={isNarrowOrMedium}
-            saving={workbench.saving}
-            onPreviewChange={setWmLivePreview}
-            onApply={workbench.applyWatermark}
-            onClose={() => workbench.setActivePanel("none")}
+            workbench={workbench}
+            drafts={drafts}
+            onJumpSelectAnnotation={handleJumpSelectAnnotation}
+            onWatermarkPreviewChange={setWmLivePreview}
           />
         )}
       </div>
@@ -873,6 +876,7 @@ export function PdfPreview({
           onHighlight={(rect, note) =>
             workbench.addAnnotation({ page: anchor.pageNumber, kind: "highlight", rect, note })
           }
+          onAddMarkup={(opts) => workbench.addAnnotation({ page: anchor.pageNumber, ...opts })}
           onAddNote={(rect, note) =>
             workbench.addAnnotation({ page: anchor.pageNumber, kind: "note", rect, note })
           }

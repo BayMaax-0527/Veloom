@@ -270,6 +270,41 @@ export function applyLocalXlsxOp(
     return { data: next };
   }
 
+  if (op.op === "insert_cols") {
+    const target = next.sheets.find((s) => s.name === op.sheet);
+    if (!target) return { data: next };
+    const count = Math.max(1, Math.min(100, Math.floor(op.count ?? 1)));
+    const localIdx = Math.max(0, op.beforeCol - 1 - (target.columnOffset ?? 0));
+    const blanks = new Array<string>(count).fill("");
+    for (const r of target.rows) {
+      while (r.length < localIdx) r.push("");
+      r.splice(localIdx, 0, ...blanks);
+    }
+    target.totalCols += count;
+    return { data: next };
+  }
+
+  if (op.op === "delete_cols") {
+    const target = next.sheets.find((s) => s.name === op.sheet);
+    if (!target) return { data: next };
+    const count = Math.max(1, Math.min(100, Math.floor(op.count ?? 1)));
+    const localIdx = Math.max(0, op.startCol - 1 - (target.columnOffset ?? 0));
+    for (const r of target.rows) {
+      if (localIdx < r.length) r.splice(localIdx, count);
+    }
+    target.totalCols = Math.max(0, target.totalCols - count);
+    return { data: next };
+  }
+
+  if (op.op === "delete_sheet") {
+    const name = (op.sheet ?? op.name ?? "").trim();
+    if (next.sheets.length > 1 && name) {
+      const idx = next.sheets.findIndex((s) => s.name === name);
+      if (idx >= 0) next.sheets.splice(idx, 1);
+    }
+    return { data: next };
+  }
+
   if (op.op === "add_sheet") {
     const rawName = op.name ?? op.sheet ?? "";
     const validation = validateExcelSheetName(
@@ -399,7 +434,142 @@ export function remapDirtyCellsForXlsxOp(
     return Array.from(new Set(remapped));
   }
 
+  if (op.op === "delete_sheet") {
+    const name = (op.sheet ?? op.name ?? "").trim();
+    if (!name) return [...prevDirtyCells];
+    return prevDirtyCells.filter((key) => {
+      const sep = key.lastIndexOf("!");
+      return !(sep > 0 && key.slice(0, sep) === name);
+    });
+  }
+
+  if (op.op === "insert_cols") {
+    const target = prevData.sheets.find((s) => s.name === op.sheet);
+    if (!target) return [...prevDirtyCells];
+    const count = Math.max(1, Math.min(100, Math.floor(op.count ?? 1)));
+    return Array.from(
+      new Set(
+        prevDirtyCells.map((key) => {
+          const parsed = parseDirtyCellKey(key);
+          if (!parsed || parsed.sheet !== target.name) return key;
+          const col1 = parsed.col + 1;
+          if (col1 >= op.beforeCol) {
+            return `${parsed.sheet}!${colIndexToLetter(parsed.col + count)}${parsed.row + 1}`;
+          }
+          return key;
+        })
+      )
+    );
+  }
+
+  if (op.op === "delete_cols") {
+    const target = prevData.sheets.find((s) => s.name === op.sheet);
+    if (!target) return [...prevDirtyCells];
+    const count = Math.max(1, Math.min(100, Math.floor(op.count ?? 1)));
+    const remapped: string[] = [];
+    for (const key of prevDirtyCells) {
+      const parsed = parseDirtyCellKey(key);
+      if (!parsed || parsed.sheet !== target.name) {
+        remapped.push(key);
+        continue;
+      }
+      const col1 = parsed.col + 1;
+      if (col1 >= op.startCol && col1 < op.startCol + count) continue;
+      if (col1 >= op.startCol + count) {
+        remapped.push(`${parsed.sheet}!${colIndexToLetter(parsed.col - count)}${parsed.row + 1}`);
+      } else {
+        remapped.push(key);
+      }
+    }
+    return Array.from(new Set(remapped));
+  }
+
   return [...prevDirtyCells];
+}
+
+/** Parses pasted TSV text (respecting quoted cells) into a matrix bounded by maxCells. */
+export function parseClipboardTsvMatrix(
+  rawText: string,
+  maxCells = 500
+): { matrix: string[][]; truncated: boolean } {
+  const normalized = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const trimmed = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
+  if (!trimmed) return { matrix: [], truncated: false };
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let inQuotes = false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    const next = trimmed[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        cell += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+    if (ch === '"' && cell.length === 0) {
+      inQuotes = true;
+    } else if (ch === "\t") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell);
+  rows.push(row);
+
+  let cellCount = 0;
+  let truncated = false;
+  const bounded: string[][] = [];
+  for (const r of rows) {
+    const outRow: string[] = [];
+    for (const v of r) {
+      if (cellCount >= maxCells) {
+        truncated = true;
+        break;
+      }
+      outRow.push(v);
+      cellCount += 1;
+    }
+    if (outRow.length > 0) bounded.push(outRow);
+    if (truncated) break;
+  }
+  return { matrix: bounded, truncated };
+}
+
+export function pushXlsxEditOpBatch(
+  history: SpreadsheetEditHistory,
+  ops: readonly XlsxEditOp[]
+): SpreadsheetEditHistory {
+  if (ops.length === 0) return history;
+  let data = history.current.data;
+  let dirtyCells = [...history.current.dirtyCells];
+  for (const op of ops) {
+    const applied = applyLocalXlsxOp(data, op);
+    data = applied.data;
+    dirtyCells = remapDirtyCellsForXlsxOp(dirtyCells, history.current.data, op, applied.dirtyKey);
+  }
+  return {
+    current: {
+      data,
+      ops: [...history.current.ops, ...ops],
+      dirtyCells,
+    },
+    undoStack: [...history.undoStack.slice(-49), history.current],
+    redoStack: [],
+  };
 }
 
 export function pushXlsxEditOp(history: SpreadsheetEditHistory, op: XlsxEditOp): SpreadsheetEditHistory {

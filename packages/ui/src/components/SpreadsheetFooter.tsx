@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SpreadsheetPreviewData } from "../../../shared/src/Types.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { FloatingSelectionBar } from "./FloatingSelectionBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import { type ExcelSheetNameError, validateExcelSheetName } from "./SpreadsheetEditHelpers.js";
@@ -127,12 +128,14 @@ export interface SpreadsheetFooterProps {
   matchedBodyRows: number;
   totalBodyRows: number;
   editMode: boolean;
+  supportsSheets?: boolean;
   saving?: boolean;
   pagingBusy: boolean;
   pagingError: string;
   onSelectSheet: (idx: number) => void;
   onAddSheet?: (name: string) => void;
   onRenameSheet?: (newName: string) => void;
+  onDeleteSheet?: (name: string) => void;
   onLoadWindow?: (sheetName: string, centerRow: number, centerColumn: number) => void;
 }
 
@@ -146,12 +149,14 @@ export function SpreadsheetFooter({
   matchedBodyRows,
   totalBodyRows,
   editMode,
+  supportsSheets = true,
   saving = false,
   pagingBusy,
   pagingError,
   onSelectSheet,
   onAddSheet,
   onRenameSheet,
+  onDeleteSheet,
   onLoadWindow,
 }: SpreadsheetFooterProps) {
   const { t } = useT();
@@ -233,7 +238,7 @@ export function SpreadsheetFooter({
     setSheetError("");
   }
 
-  const showTabBar = sheets.length > 1 || editMode;
+  const showTabBar = supportsSheets && (sheets.length > 1 || editMode);
 
   return (
     <footer className="sheet-footer">
@@ -295,7 +300,45 @@ export function SpreadsheetFooter({
                 }}
                 onDoubleClick={() => openRenameSheet(idx)}
               >
-                {s.name}
+                <span>{s.name}</span>
+                {editMode && supportsSheets && sheets.length > 1 && onDeleteSheet && (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    className={editStyles.sheetTabDeleteBtn}
+                    title={t("sf.officeEdit.xlsx.deleteSheet")}
+                    aria-label={t("sf.officeEdit.xlsx.deleteSheetNamed", { name: s.name })}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void confirmAction({
+                        title: t("sf.officeEdit.xlsx.deleteSheetTitle"),
+                        description: t("sf.officeEdit.xlsx.deleteSheetConfirm", { name: s.name }),
+                        confirmLabel: t("sf.officeEdit.xlsx.deleteSheet"),
+                        cancelLabel: t("sf.officeEdit.keepEditing"),
+                        tone: "danger",
+                      }).then((ok) => {
+                        if (ok) onDeleteSheet(s.name);
+                      });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void confirmAction({
+                          title: t("sf.officeEdit.xlsx.deleteSheetTitle"),
+                          description: t("sf.officeEdit.xlsx.deleteSheetConfirm", { name: s.name }),
+                          confirmLabel: t("sf.officeEdit.xlsx.deleteSheet"),
+                          cancelLabel: t("sf.officeEdit.keepEditing"),
+                          tone: "danger",
+                        }).then((ok) => {
+                          if (ok) onDeleteSheet(s.name);
+                        });
+                      }
+                    }}
+                  >
+                    <X size={10} />
+                  </span>
+                )}
               </button>
             );
           })}

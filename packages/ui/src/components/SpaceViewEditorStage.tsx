@@ -34,7 +34,13 @@ import { canReviewDraftFile } from "./EditorDrafts.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import type { FileMenuItem } from "./FileActionMenu.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
-import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
+import {
+  CodeFileEditor,
+  MarkdownEditor,
+  MindMapCanvas,
+  OfficeDocPreview,
+  SpreadsheetPreview,
+} from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import {
@@ -47,7 +53,6 @@ import {
   subscribeProjectFileDeleted,
   type CanvasAnchor,
 } from "./SpaceViewHelpers.js";
-import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 import { useT } from "../app/UseLocale.js";
 
 export type SpaceAskAiHandler = (

@@ -1,4 +1,9 @@
-import { rewriteFormulaReferences, type StructureChange } from "./OfficeFormulaReferences.js";
+import {
+  colLettersToIndex,
+  rewriteFormulaReferences,
+  type StructureChange,
+} from "./OfficeFormulaReferences.js";
+import { adjustRangeListCols } from "./OfficeWorksheetColOps.js";
 import {
   children,
   elements,
@@ -371,7 +376,19 @@ function adjustPrintRanges(definition: Element, target: string, change: Structur
       output.push("'" + change.newName.replaceAll("'", "''") + "'!" + coordinates);
       continue;
     }
+    if ("deleteSheet" in change) {
+      continue;
+    }
     const prefix = range[0].slice(0, bang);
+    if ("insertBeforeCol" in change || "startCol" in change) {
+      if (/^\$?\d+$/.test(range[3])) {
+        output.push(range[0]);
+      } else {
+        const moved = adjustRangeListCols(coordinates, change, "insertBeforeCol" in change);
+        if (moved) output.push(prefix + moved);
+      }
+      continue;
+    }
     if (/^\$?[A-Z]+$/i.test(range[3])) {
       output.push(range[0]);
     } else if (/^\$?\d+$/.test(range[3])) {
@@ -419,6 +436,7 @@ export async function updateStructuralFormulas(
     throw new Error(`工作簿含引用「${target.name}」的命名区域「${name || "未命名"}」，无法安全调整结构引用`);
   }
   for (const sheet of book.sheets) {
+    if ("deleteSheet" in change && sheet === target) continue;
     const doc = await book.xml(sheet.path);
     for (const formula of elements(doc, "f")) {
       const cell = formula.parentNode as Element;
@@ -427,11 +445,20 @@ export async function updateStructuralFormulas(
       const row = addr
         ? Number(addr.match(/\d+$/)?.[0])
         : Number((cell.parentNode as Element | null)?.getAttribute?.("r") ?? 0);
+      const colMatch = addr ? /^([A-Z]+)/i.exec(addr) : null;
+      const col = colMatch ? colLettersToIndex(colMatch[1]!) : 0;
       if (
         "startRow" in change &&
         sheet === target &&
         row >= change.startRow &&
         row < change.startRow + change.count
+      )
+        continue;
+      if (
+        "startCol" in change &&
+        sheet === target &&
+        col >= change.startCol &&
+        col < change.startCol + change.count
       )
         continue;
       try {

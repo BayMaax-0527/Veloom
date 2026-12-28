@@ -1,16 +1,4 @@
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowUp,
-  ArrowUpDown,
-  Check,
-  Edit3,
-  FileSpreadsheet,
-  Loader2,
-  Search,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { ArrowLeft, Check, Copy, Edit3, FileSpreadsheet, Loader2, Search, Sparkles, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../../shared/src/Types.js";
@@ -18,11 +6,14 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import { colIndexToLetter, computeSpreadsheetSelection } from "./SpreadsheetEditHelpers.js";
 import { SpreadsheetFormulaStrip, SpreadsheetTopTools } from "./SpreadsheetEditorBar.js";
 import { SpreadsheetFloatingSelection, SpreadsheetFooter } from "./SpreadsheetFooter.js";
+import { SpreadsheetGridTable } from "./SpreadsheetGridTable.js";
 import { useSpreadsheetEdit, useSpreadsheetFormulaSession } from "./UseSpreadsheetEdit.js";
+import { useSpreadsheetKeyboard } from "./UseSpreadsheetKeyboard.js";
 
 interface Props {
   relativePath: string;
@@ -200,6 +191,12 @@ function SpreadsheetGrid({
     setEndCell({ r, c });
   }, []);
 
+  const handleSelectRange = useCallback((start: { r: number; c: number }, end: { r: number; c: number }) => {
+    setSelMode("cells");
+    setStartCell(start);
+    setEndCell(end);
+  }, []);
+
   const edit = useSpreadsheetEdit({
     data,
     filePath,
@@ -349,6 +346,41 @@ function SpreadsheetGrid({
     onBack,
   });
 
+  const handleOpenReadFilter = useCallback(() => {
+    setFilterExpanded(true);
+    window.requestAnimationFrame(() => filterInputRef.current?.focus());
+  }, []);
+
+  const kb = useSpreadsheetKeyboard({
+    editMode: edit.editMode,
+    sheet,
+    displayedRows,
+    colCount,
+    selection,
+    startCell,
+    endCell,
+    editingCell: edit.editingCell,
+    activeCellValue,
+    rowOffset,
+    columnOffset,
+    gridRef: grid,
+    onSelectRange: handleSelectRange,
+    onSelectCell: handleSelectCell,
+    onStartInlineEdit: edit.startInlineEdit,
+    onPushOpsBatch: edit.pushOpsBatch,
+    onCommitPending: formula.commitPendingEditsBeforeNavigation,
+    onUndo: () => {
+      formula.clearPendingFormulaTarget();
+      edit.handleUndo();
+    },
+    onRedo: () => {
+      formula.clearPendingFormulaTarget();
+      edit.handleRedo();
+    },
+    onSave: () => formula.handleSave(false),
+    onOpenReadFilter: handleOpenReadFilter,
+  });
+
   function beginCellSelection(dispRow: number, c: number, shiftKey: boolean) {
     if (shiftKey && startCell) {
       setSelMode("cells");
@@ -462,6 +494,14 @@ function SpreadsheetGrid({
     ...(edit.editMode
       ? [
           {
+            id: "xlsx-save-copy",
+            label: t("sf.officeEdit.saveAsCopy"),
+            icon: <Copy size={14} />,
+            menuOnly: true,
+            disabled: edit.saving || formula.totalUnsavedCount === 0,
+            onSelect: () => formula.handleSave(true),
+          },
+          {
             id: "xlsx-exit-edit",
             label:
               formula.totalUnsavedCount > 0 ? t("sf.officeEdit.cancelDiscard") : t("sf.officeEdit.cancel"),
@@ -482,7 +522,7 @@ function SpreadsheetGrid({
         className="vl-capsule-pill vl-capsule-primary"
         disabled={edit.saving || formula.totalUnsavedCount === 0}
         title={t("sf.officeEdit.saveTitle")}
-        onClick={formula.handleSave}
+        onClick={() => formula.handleSave(false)}
       >
         {edit.saving ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
         <span>{edit.saving ? t("sf.officeEdit.saving") : t("sf.officeEdit.save")}</span>
@@ -504,31 +544,8 @@ function SpreadsheetGrid({
     <div
       className={`sheet-wrap${compact ? " compact" : ""}`}
       tabIndex={edit.editMode ? -1 : undefined}
-      onKeyDown={(e) => {
-        if (!edit.editMode || isImeComposing(e)) return;
-        const mod = e.metaKey || e.ctrlKey;
-        const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        const targetEl = e.target instanceof HTMLElement ? e.target : null;
-        const isEditableField = (el: HTMLElement | null) =>
-          Boolean(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable));
-        const inTextField = isEditableField(activeEl) || isEditableField(targetEl);
-        if (mod && e.key.toLowerCase() === "s") {
-          e.preventDefault();
-          formula.handleSave();
-          return;
-        }
-        if (mod && e.key.toLowerCase() === "z" && !edit.editingCell && !inTextField) {
-          e.preventDefault();
-          formula.clearPendingFormulaTarget();
-          if (e.shiftKey) edit.handleRedo();
-          else edit.handleUndo();
-          return;
-        }
-        if (!edit.editingCell && selection && (e.key === "Enter" || e.key === "F2") && !inTextField) {
-          e.preventDefault();
-          edit.startInlineEdit(selection.r1, selection.c1, activeCellValue);
-        }
-      }}
+      onKeyDown={kb.handleKeyDown}
+      onPaste={kb.handlePaste}
     >
       <header className="editor-header office-single-header" aria-label={t("cm.sheet.toolbarAria")}>
         <div className="editor-header-start">
@@ -575,6 +592,8 @@ function SpreadsheetGrid({
             canUndo={edit.canUndo}
             canRedo={edit.canRedo}
             canDeleteRow={Boolean(selection && sheet.totalRows > 1)}
+            canDeleteCol={Boolean(selection && sheet.totalCols > 1)}
+            findOpen={kb.editFindOpen}
             saving={edit.saving}
             onUndo={() => {
               formula.clearPendingFormulaTarget();
@@ -584,6 +603,7 @@ function SpreadsheetGrid({
               formula.clearPendingFormulaTarget();
               edit.handleRedo();
             }}
+            onToggleFind={kb.toggleEditFind}
             onInsertRow={() => {
               formula.commitPendingEditsBeforeNavigation();
               edit.insertRow(sheet, displayedRows, selection);
@@ -591,6 +611,14 @@ function SpreadsheetGrid({
             onDeleteRow={() => {
               formula.commitPendingEditsBeforeNavigation();
               edit.deleteSelectedRows(sheet, displayedRows, selection);
+            }}
+            onInsertCol={() => {
+              formula.commitPendingEditsBeforeNavigation();
+              edit.insertCol(sheet, selection);
+            }}
+            onDeleteCol={() => {
+              formula.commitPendingEditsBeforeNavigation();
+              edit.deleteSelectedCols(sheet, selection);
             }}
           />
         )}
@@ -675,193 +703,53 @@ function SpreadsheetGrid({
         />
       )}
 
+      {edit.editMode && kb.editFindOpen && (
+        <OfficeFindReplaceBar
+          compact={compact}
+          query={kb.editFindQuery}
+          onQueryChange={kb.setEditFindQuery}
+          matchCount={kb.editFindCount}
+          activeMatchIdx={kb.editFindIdx}
+          onPrev={kb.prevEditFindHit}
+          onNext={kb.nextEditFindHit}
+          onClose={() => kb.setEditFindOpen(false)}
+          showReplace={false}
+          focusNonce={kb.editFindFocusNonce}
+        />
+      )}
+
       <div className="sheet-scroll" ref={sheetScrollRef}>
-        <table className={`sheet-table${dragMode ? " is-dragging" : ""}`} ref={grid}>
-          <thead>
-            <tr>
-              <th
-                className={`sheet-corner${selMode === "all" && selection ? " is-in-selection" : ""}`}
-                onMouseDown={(e) => {
-                  if (e.button !== 0) return;
-                  e.preventDefault();
-                  formula.commitPendingEditsBeforeNavigation();
-                  selectAllDisplayed();
-                }}
-              />
-              {Array.from({ length: colCount }).map((_, c) => {
-                const colSelected = Boolean(selection && c >= selection.c1 && c <= selection.c2);
-                return (
-                  <th
-                    key={c}
-                    data-col-head={c}
-                    className={`sheet-col-head${sortCol === c ? " is-sorted" : ""}${colSelected ? " is-in-selection" : ""}`}
-                    onMouseDown={(e) => {
-                      if (e.button !== 0) return;
-                      e.preventDefault();
-                      formula.commitPendingEditsBeforeNavigation();
-                      beginColSelection(c, e.shiftKey);
-                    }}
-                    onMouseEnter={() => extendDragSelection(Math.max(0, displayedRows.length - 1), c)}
-                  >
-                    <span className="sheet-col-head-inner">
-                      <span>{colIndexToLetter(c + columnOffset)}</span>
-                      <button
-                        type="button"
-                        className={`sheet-col-sort-btn${sortCol === c ? " is-active" : ""}`}
-                        title={t("cm.sheet.sortByCol")}
-                        aria-label={t("cm.sheet.sortByCol")}
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleColumnSort(c);
-                        }}
-                      >
-                        {sortCol === c ? (
-                          sortDir === "asc" ? (
-                            <ArrowUp size={10} />
-                          ) : (
-                            <ArrowDown size={10} />
-                          )
-                        ) : (
-                          <ArrowUpDown size={10} />
-                        )}
-                      </button>
-                    </span>
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {displayedRows.map(({ origRow, cells }, dispRow) => {
-              const rowSelected = Boolean(selection && dispRow >= selection.r1 && dispRow <= selection.r2);
-              return (
-                <tr key={origRow}>
-                  <td
-                    data-row-head={dispRow}
-                    className={`sheet-rownum${rowSelected ? " is-in-selection" : ""}`}
-                    onMouseDown={(e) => {
-                      if (e.button !== 0) return;
-                      e.preventDefault();
-                      formula.commitPendingEditsBeforeNavigation();
-                      beginRowSelection(dispRow, e.shiftKey);
-                    }}
-                    onMouseEnter={() => extendDragSelection(dispRow, Math.max(0, colCount - 1))}
-                  >
-                    {origRow + rowOffset + 1}
-                  </td>
-                  {Array.from({ length: colCount }).map((_, c) => {
-                    const cell = cells[c] ?? "";
-                    const isEditingThis =
-                      edit.editMode && edit.editingCell?.r === dispRow && edit.editingCell?.c === c;
-                    const cellRefKey = `${sheet.name}!${colIndexToLetter(c + columnOffset)}${origRow + rowOffset + 1}`;
-                    const isDirty = edit.editMode && edit.dirtySet.has(cellRefKey);
-                    const isSelected = Boolean(
-                      selection &&
-                        dispRow >= selection.r1 &&
-                        dispRow <= selection.r2 &&
-                        c >= selection.c1 &&
-                        c <= selection.c2
-                    );
-                    const cellClasses = [
-                      "sheet-cell",
-                      isSelected ? "selected" : "",
-                      isSelected && !isEditingThis && dispRow === selection!.r1 ? "sel-top" : "",
-                      isSelected && !isEditingThis && dispRow === selection!.r2 ? "sel-bottom" : "",
-                      isSelected && !isEditingThis && c === selection!.c1 ? "sel-left" : "",
-                      isSelected && !isEditingThis && c === selection!.c2 ? "sel-right" : "",
-                      isDirty ? editStyles.cellDirty : "",
-                      isEditingThis ? editStyles.cellEditing : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ");
-                    return (
-                      <td
-                        key={c}
-                        data-row={origRow}
-                        data-disp-row={dispRow}
-                        data-col={c}
-                        data-editing={isEditingThis ? "true" : undefined}
-                        data-dirty={isDirty ? "true" : undefined}
-                        className={cellClasses}
-                        onMouseDown={(e) => {
-                          if (isEditingThis) return;
-                          if (e.button !== 0) return;
-                          e.preventDefault();
-                          formula.commitPendingEditsBeforeNavigation();
-                          beginCellSelection(dispRow, c, e.shiftKey);
-                        }}
-                        onDoubleClick={() => {
-                          if (!edit.editMode) return;
-                          formula.commitPendingEditsBeforeNavigation();
-                          edit.startInlineEdit(dispRow, c, cell);
-                        }}
-                        onMouseEnter={() => extendDragSelection(dispRow, c)}
-                        title={cell}
-                      >
-                        {isEditingThis ? (
-                          <input
-                            ref={inlineInputRef}
-                            type="text"
-                            className={editStyles.inlineCellEditor}
-                            value={edit.cellDraft}
-                            onChange={(e) => {
-                              edit.setCellDraft(e.target.value);
-                              formula.syncFormulaDraft(e.target.value);
-                            }}
-                            onBlur={() =>
-                              edit.commitCellEdit(
-                                sheet,
-                                displayedRows,
-                                dispRow,
-                                c,
-                                edit.cellDraft,
-                                "none",
-                                colCount
-                              )
-                            }
-                            onKeyDown={(e) => {
-                              if (isImeComposing(e)) return;
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                edit.commitCellEdit(
-                                  sheet,
-                                  displayedRows,
-                                  dispRow,
-                                  c,
-                                  edit.cellDraft,
-                                  "down",
-                                  colCount
-                                );
-                              } else if (e.key === "Tab") {
-                                e.preventDefault();
-                                edit.commitCellEdit(
-                                  sheet,
-                                  displayedRows,
-                                  dispRow,
-                                  c,
-                                  edit.cellDraft,
-                                  "right",
-                                  colCount
-                                );
-                              } else if (e.key === "Escape") {
-                                e.preventDefault();
-                                edit.cancelInlineEdit();
-                                formula.syncFormulaDraft(cell);
-                              }
-                            }}
-                          />
-                        ) : (
-                          cell
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <SpreadsheetGridTable
+          gridRef={grid}
+          inlineInputRef={inlineInputRef}
+          sheet={sheet}
+          displayedRows={displayedRows}
+          colCount={colCount}
+          rowOffset={rowOffset}
+          columnOffset={columnOffset}
+          selMode={selMode}
+          selection={selection}
+          dragMode={dragMode}
+          sortCol={sortCol}
+          sortDir={sortDir}
+          editMode={edit.editMode}
+          editingCell={edit.editingCell}
+          cellDraft={edit.cellDraft}
+          dirtySet={edit.dirtySet}
+          activeSearchHitKey={kb.activeSearchHitKey}
+          onCellDraftChange={edit.setCellDraft}
+          onSyncFormulaDraft={formula.syncFormulaDraft}
+          onCommitPending={formula.commitPendingEditsBeforeNavigation}
+          onSelectAll={selectAllDisplayed}
+          onBeginColSelection={beginColSelection}
+          onBeginRowSelection={beginRowSelection}
+          onBeginCellSelection={beginCellSelection}
+          onExtendDragSelection={extendDragSelection}
+          onToggleColumnSort={toggleColumnSort}
+          onStartInlineEdit={edit.startInlineEdit}
+          onCancelInlineEdit={edit.cancelInlineEdit}
+          onCommitCellEdit={edit.commitCellEdit}
+        />
       </div>
 
       {selection && !dragMode && !edit.editingCell && (
@@ -905,6 +793,7 @@ function SpreadsheetGrid({
         matchedBodyRows={matchedBodyRows}
         totalBodyRows={totalBodyRows}
         editMode={edit.editMode}
+        supportsSheets={edit.supportsSheets}
         saving={edit.saving}
         pagingBusy={pagingBusy}
         pagingError={pagingError}
@@ -923,6 +812,10 @@ function SpreadsheetGrid({
         onRenameSheet={(nextName) => {
           formula.commitPendingEditsBeforeNavigation();
           edit.renameSheet(sheet.name, nextName);
+        }}
+        onDeleteSheet={(name) => {
+          formula.commitPendingEditsBeforeNavigation();
+          edit.deleteSheet(name);
         }}
         onLoadWindow={onLoadWindow}
       />

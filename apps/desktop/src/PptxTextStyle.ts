@@ -368,7 +368,9 @@ export function parseTable(
     const plainRow: string[] = [];
     const styledRow: PptTableCellPreview[] = [];
 
-    for (const tc of directChildren(tr, "tc")) {
+    const tcList = directChildren(tr, "tc");
+    for (let tcIdx = 0; tcIdx < tcList.length; tcIdx += 1) {
+      const tc = tcList[tcIdx]!;
       const hMerge = boolAttr(tc, "hMerge");
       const vMerge = boolAttr(tc, "vMerge");
       const txBody = directChild(tc, "txBody");
@@ -390,6 +392,7 @@ export function parseTable(
       const align = parsed.firstAlign === "justify" ? "left" : parsed.firstAlign;
       styledRow.push({
         text: parsed.plainText,
+        colIndex: tcIdx,
         colSpan: gridSpan && gridSpan > 1 ? gridSpan : undefined,
         rowSpan: rowSpan && rowSpan > 1 ? rowSpan : undefined,
         fill,

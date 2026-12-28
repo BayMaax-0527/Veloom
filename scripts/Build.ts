@@ -64,6 +64,7 @@ await Promise.all([
       "mammoth",
       "zip-stream",
       "jszip",
+      "@xmldom/xmldom",
       "pdfjs-dist",
       "pdf-lib",
       "@pdf-lib/fontkit",

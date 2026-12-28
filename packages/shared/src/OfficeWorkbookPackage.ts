@@ -244,7 +244,66 @@ export class OfficeWorkbookPackage {
     this.changed(this.path);
   }
 
-  private async updateSheetTitles(name: string, oldName?: string): Promise<void> {
+  async deleteSheet(sheet: SheetPart): Promise<void> {
+    if (this.sheets.length <= 1) {
+      throw new Error("工作簿至少需保留 1 个工作表，无法删除最后一个工作表");
+    }
+    const rels = await this.xml(relPath(this.path));
+    const sheetRel = this.relationship(sheet.entry, rels);
+    const sheetXmlPath = sheet.path;
+    const sheetRelsPath = relPath(sheetXmlPath);
+    if (this.zip.file(sheetRelsPath)) {
+      const sRels = await this.xml(sheetRelsPath);
+      const otherRelTexts = await Promise.all(
+        this.sheets
+          .filter((s) => s !== sheet && this.zip.file(relPath(s.path)))
+          .map(async (s) => serializer.serializeToString(await this.xml(relPath(s.path))))
+      );
+      for (const rel of children(sRels, "Relationship")) {
+        if (rel.getAttribute("TargetMode") === "External") continue;
+        const target = rel.getAttribute("Target");
+        if (!target) continue;
+        const fullPart = targetPath(sheetXmlPath, rel);
+        const relType = rel.getAttribute("Type") ?? "";
+        const isOwned =
+          relType.endsWith("/table") ||
+          relType.endsWith("/comments") ||
+          relType.endsWith("/vmlDrawing") ||
+          relType.endsWith("/printerSettings");
+        if (!isOwned) continue;
+        const base = posix.basename(fullPart);
+        if (otherRelTexts.some((txt) => txt.includes(base))) continue;
+        this.zip.remove(fullPart);
+        if (this.zip.file(relPath(fullPart))) this.zip.remove(relPath(fullPart));
+        this.dirty.delete(fullPart);
+        this.documents.delete(fullPart);
+        const types = await this.xml("[Content_Types].xml");
+        const override = children(types, "Override").find(
+          (item) => item.getAttribute("PartName") === "/" + fullPart
+        );
+        if (override) {
+          remove(override);
+          this.changed("[Content_Types].xml");
+        }
+      }
+    }
+    await this.updateSheetTitles("", sheet.name, true);
+    remove(sheet.entry);
+    this.changed(this.path);
+    await this.removePart(this.path, sheetRel);
+    const idx = this.sheets.indexOf(sheet);
+    if (idx >= 0) this.sheets.splice(idx, 1);
+    const wb = await this.xml(this.path);
+    for (const view of elements(wb, "workbookView")) {
+      const activeTab = Number(view.getAttribute("activeTab") ?? 0);
+      if (Number.isFinite(activeTab) && activeTab >= this.sheets.length) {
+        view.setAttribute("activeTab", String(Math.max(0, this.sheets.length - 1)));
+        this.changed(this.path);
+      }
+    }
+  }
+
+  private async updateSheetTitles(name: string, oldName?: string, removeTitle = false): Promise<void> {
     if (!this.propertiesPath || !this.zip.file(this.propertiesPath)) return;
     const root = await this.xml(this.propertiesPath);
     const headings = elements(root, "HeadingPairs")[0];
@@ -267,7 +326,13 @@ export class OfficeWorkbookPackage {
           group.length > 0 &&
           group.every((label, n) => label.textContent === this.sheets[n].name));
       if (isWorksheets) {
-        if (oldName) {
+        if (removeTitle && oldName) {
+          const label = group.find((item) => item.textContent === oldName);
+          if (!label) return;
+          remove(label);
+          countNode.textContent = String(Math.max(0, count - 1));
+          vector.setAttribute("size", String(Math.max(0, labels.length - 1)));
+        } else if (oldName) {
           const label = group.find((item) => item.textContent === oldName);
           if (!label) return;
           label.textContent = name;

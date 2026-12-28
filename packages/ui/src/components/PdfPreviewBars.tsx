@@ -1,4 +1,4 @@
-import type { PdfRegionRect } from "@veloom/shared";
+import type { PdfAnnotationColor, PdfMarkupKind, PdfRegionRect } from "@veloom/shared";
 import {
   BoxSelect,
   Check,
@@ -11,10 +11,16 @@ import {
   Layers,
   Loader2,
   MessageSquarePlus,
+  PenTool,
   Search,
+  ShieldOff,
   Sparkles,
   Stamp,
+  Strikethrough,
   TextCursorInput,
+  Type,
+  Underline,
+  Undo2,
   X,
 } from "lucide-react";
 import type React from "react";
@@ -24,15 +30,27 @@ import { useT } from "../app/UseLocale.js";
 import { EditorToolStrip, type ToolbarActionItem } from "./EditorTools.js";
 import { type FloatingSelectionAnchor, FloatingSelectionBar } from "./FloatingSelectionBar.js";
 import type { PdfSelectMode } from "./PdfPageCanvasItem.js";
+import extras from "./PdfWorkbenchExtras.module.css";
 import type { PdfEditPanel } from "./UsePdfWorkbench.js";
 
 const PDF_EDIT_TOOL_PRIORITY = [
+  "undo",
   "select-text",
   "select-region",
   "pages",
   "annotate",
+  "text",
+  "stamp",
+  "redact",
   "forms",
   "watermark",
+] as const;
+
+const MARKUP_COLORS = [
+  { id: "yellow", cls: extras.swatchYellow!, labelKey: "sf.pdf.markup.yellow" },
+  { id: "green", cls: extras.swatchGreen!, labelKey: "sf.pdf.markup.green" },
+  { id: "red", cls: extras.swatchRed!, labelKey: "sf.pdf.markup.red" },
+  { id: "blue", cls: extras.swatchBlue!, labelKey: "sf.pdf.markup.blue" },
 ] as const;
 
 export interface PdfSearchHitItem {
@@ -43,6 +61,7 @@ export interface PdfSearchHitItem {
 export interface PdfAnchorBarItem {
   pageNumber: number;
   regionRect?: PdfRegionRect;
+  regionRects?: PdfRegionRect[];
   extractedText?: string;
 }
 
@@ -56,11 +75,14 @@ export interface PdfTopEditToolsProps {
   formFieldCount: number;
   annotationCount?: number;
   editMode?: boolean;
+  canUndo?: boolean;
+  saving?: boolean;
   selectMode?: PdfSelectMode;
   onSelectModeChange?: (mode: PdfSelectMode) => void;
+  onUndo?: () => void;
   onTogglePagesRail: () => void;
   onSelectAnnotate: () => void;
-  onTogglePanel: (panel: "annotations" | "forms" | "watermark") => void;
+  onTogglePanel: (panel: "annotations" | "forms" | "watermark" | "text" | "stamp" | "redact") => void;
 }
 
 /**
@@ -73,8 +95,11 @@ export function PdfTopEditTools({
   formFieldCount,
   annotationCount = 0,
   editMode = true,
+  canUndo = false,
+  saving = false,
   selectMode,
   onSelectModeChange,
+  onUndo,
   onTogglePagesRail,
   onSelectAnnotate,
   onTogglePanel,
@@ -128,6 +153,20 @@ export function PdfTopEditTools({
       )}
       {editMode && (
         <>
+          {onUndo && (
+            <button
+              type="button"
+              data-tool-id="undo"
+              className="mde-fmt-btn"
+              disabled={!canUndo || saving}
+              title={t("sf.officeEdit.undo")}
+              aria-label={t("sf.officeEdit.undo")}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onUndo}
+            >
+              <Undo2 size={13} />
+            </button>
+          )}
           <button
             type="button"
             data-tool-id="pages"
@@ -156,6 +195,45 @@ export function PdfTopEditTools({
           >
             <Highlighter size={13} />
             <span>{annotateLabel}</span>
+          </button>
+          <button
+            type="button"
+            data-tool-id="text"
+            className={`mde-fmt-btn vl-fmt-pill${activePanel === "text" ? " active" : ""}`}
+            aria-pressed={activePanel === "text"}
+            title={t("sf.pdf.text.title")}
+            aria-label={t("sf.pdf.text.btn")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onTogglePanel("text")}
+          >
+            <Type size={13} />
+            <span>{t("sf.pdf.text.btn")}</span>
+          </button>
+          <button
+            type="button"
+            data-tool-id="stamp"
+            className={`mde-fmt-btn vl-fmt-pill${activePanel === "stamp" ? " active" : ""}`}
+            aria-pressed={activePanel === "stamp"}
+            title={t("sf.pdf.stamp.title")}
+            aria-label={t("sf.pdf.stamp.btn")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onTogglePanel("stamp")}
+          >
+            <PenTool size={13} />
+            <span>{t("sf.pdf.stamp.btn")}</span>
+          </button>
+          <button
+            type="button"
+            data-tool-id="redact"
+            className={`mde-fmt-btn vl-fmt-pill${activePanel === "redact" ? " active" : ""}`}
+            aria-pressed={activePanel === "redact"}
+            title={t("sf.pdf.redact.title")}
+            aria-label={t("sf.pdf.redact.btn")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onTogglePanel("redact")}
+          >
+            <ShieldOff size={13} />
+            <span>{t("sf.pdf.redact.btn")}</span>
           </button>
           <button
             type="button"
@@ -316,6 +394,13 @@ export interface PdfAnchorSelectionBarProps {
   editMode?: boolean;
   saving?: boolean;
   onHighlight?: (rect: PdfRegionRect, note?: string) => Promise<boolean>;
+  onAddMarkup?: (opts: {
+    kind: PdfMarkupKind;
+    color: PdfAnnotationColor;
+    rect: PdfRegionRect;
+    rects?: PdfRegionRect[];
+    note?: string;
+  }) => Promise<boolean>;
   onAddNote?: (rect: PdfRegionRect, note: string) => Promise<boolean>;
   onCopyText?: (text: string) => void;
   onAskAi: (promptText: string) => void;
@@ -383,6 +468,7 @@ export function PdfAnchorSelectionBar({
   editMode = false,
   saving = false,
   onHighlight,
+  onAddMarkup,
   onAddNote,
   onCopyText,
   onAskAi,
@@ -391,6 +477,7 @@ export function PdfAnchorSelectionBar({
   const { t } = useT();
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
+  const [markupColor, setMarkupColor] = useState<PdfAnnotationColor>("yellow");
   const regionRect = anchor.regionRect;
   const anchorKey = `${anchor.pageNumber}:${regionRect ? `${regionRect.x.toFixed(4)},${regionRect.y.toFixed(4)},${regionRect.w.toFixed(4)},${regionRect.h.toFixed(4)}` : "full"}`;
 
@@ -474,21 +561,88 @@ export function PdfAnchorSelectionBar({
           </span>
           <span className="vl-doc-selection-float-sep" aria-hidden="true" />
           <div className="vl-doc-selection-float-actions">
-            {editMode && regionRect && onHighlight && (
-              <button
-                type="button"
-                className="vl-pdf-chip-btn"
-                disabled={saving}
-                title={t("sf.pdf.highlightTitle")}
-                onClick={() => {
-                  void onHighlight(regionRect, anchor.extractedText?.slice(0, 300)).then((ok) => {
-                    if (ok) onClear();
-                  });
-                }}
-              >
-                <Highlighter size={12} />
-                <span>{t("sf.pdf.highlightBtn")}</span>
-              </button>
+            {editMode && regionRect && (onAddMarkup || onHighlight) && (
+              <>
+                <div className={extras.colorRow} role="group" aria-label={t("sf.pdf.markup.colorAria")}>
+                  {MARKUP_COLORS.map((swatch) => (
+                    <button
+                      key={swatch.id}
+                      type="button"
+                      className={`${extras.colorDot} ${swatch.cls}${markupColor === swatch.id ? ` ${extras.colorDotActive}` : ""}`}
+                      aria-label={t(swatch.labelKey)}
+                      aria-pressed={markupColor === swatch.id}
+                      onClick={() => setMarkupColor(swatch.id)}
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="vl-pdf-chip-btn"
+                  disabled={saving}
+                  title={t("sf.pdf.highlightTitle")}
+                  onClick={() => {
+                    const p = onAddMarkup
+                      ? onAddMarkup({
+                          kind: "highlight",
+                          color: markupColor,
+                          rect: regionRect,
+                          rects: anchor.regionRects,
+                          note: anchor.extractedText?.slice(0, 300),
+                        })
+                      : onHighlight!(regionRect, anchor.extractedText?.slice(0, 300));
+                    void p.then((ok) => {
+                      if (ok) onClear();
+                    });
+                  }}
+                >
+                  <Highlighter size={12} />
+                  <span>{t("sf.pdf.highlightBtn")}</span>
+                </button>
+                {onAddMarkup && (
+                  <>
+                    <button
+                      type="button"
+                      className="vl-pdf-chip-btn"
+                      disabled={saving}
+                      title={t("sf.pdf.markup.underlineTitle")}
+                      aria-label={t("sf.pdf.markup.underline")}
+                      onClick={() => {
+                        void onAddMarkup({
+                          kind: "underline",
+                          color: markupColor,
+                          rect: regionRect,
+                          rects: anchor.regionRects,
+                          note: anchor.extractedText?.slice(0, 300),
+                        }).then((ok) => {
+                          if (ok) onClear();
+                        });
+                      }}
+                    >
+                      <Underline size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="vl-pdf-chip-btn"
+                      disabled={saving}
+                      title={t("sf.pdf.markup.strikeTitle")}
+                      aria-label={t("sf.pdf.markup.strike")}
+                      onClick={() => {
+                        void onAddMarkup({
+                          kind: "strikeout",
+                          color: markupColor,
+                          rect: regionRect,
+                          rects: anchor.regionRects,
+                          note: anchor.extractedText?.slice(0, 300),
+                        }).then((ok) => {
+                          if (ok) onClear();
+                        });
+                      }}
+                    >
+                      <Strikethrough size={12} />
+                    </button>
+                  </>
+                )}
+              </>
             )}
             {editMode && regionRect && onAddNote && (
               <button

@@ -1,7 +1,12 @@
 import type {
+  PdfAnnotationColor,
   PdfAnnotationItem,
   PdfFormFieldItem,
+  PdfFreeTextDraftItem,
+  PdfMarkupKind,
+  PdfRedactedPagePayload,
   PdfRegionRect,
+  PdfStampDraftItem,
   PdfWorkbenchEditInput,
 } from "@veloom/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,7 +14,8 @@ import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
-export type PdfEditPanel = "none" | "pages" | "annotate" | "annotations" | "forms" | "watermark";
+export type PdfEditPanel =
+  "none" | "pages" | "annotate" | "annotations" | "forms" | "watermark" | "text" | "stamp" | "redact";
 
 export interface UsePdfWorkbenchOptions {
   filePath?: string;
@@ -27,6 +33,7 @@ export interface PdfWorkbenchController {
   setActivePanel: (panel: PdfEditPanel) => void;
   togglePanel: (panel: Exclude<PdfEditPanel, "none">) => void;
   saving: boolean;
+  canUndo: boolean;
   docRevision: number;
   annotations: PdfAnnotationItem[];
   formFields: PdfFormFieldItem[];
@@ -34,10 +41,16 @@ export interface PdfWorkbenchController {
   setSelectedAnnotationId: (id: string | null) => void;
   addAnnotation: (opts: {
     page: number;
-    kind: "highlight" | "note";
+    kind: PdfMarkupKind;
+    color?: PdfAnnotationColor;
     rect: PdfRegionRect;
+    rects?: PdfRegionRect[];
     note?: string;
   }) => Promise<boolean>;
+  undoLastEdit: () => Promise<boolean>;
+  applyTextItems: (items: PdfFreeTextDraftItem[], saveAsCopy: boolean) => Promise<boolean>;
+  applyStampItems: (items: PdfStampDraftItem[], saveAsCopy: boolean) => Promise<boolean>;
+  applyRedactions: (pages: PdfRedactedPagePayload[], saveAsCopy: boolean) => Promise<boolean>;
   updateAnnotation: (item: PdfAnnotationItem, nextNote: string) => Promise<boolean>;
   deleteAnnotation: (item: PdfAnnotationItem) => Promise<boolean>;
   saveForm: (
@@ -74,6 +87,7 @@ export function usePdfWorkbench({
   const [editMode, setEditModeRaw] = useState(false);
   const [activePanel, setActivePanel] = useState<PdfEditPanel>("none");
   const [saving, setSaving] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
   const [docRevision, setDocRevision] = useState(0);
   const [annotations, setAnnotations] = useState<PdfAnnotationItem[]>([]);
   const [formFields, setFormFields] = useState<PdfFormFieldItem[]>([]);
@@ -99,6 +113,7 @@ export function usePdfWorkbench({
     setDocRevision(0);
     setAnnotations([]);
     setFormFields([]);
+    setCanUndo(false);
     revisionRef.current = null;
   }, [filePath]);
 
@@ -116,6 +131,7 @@ export function usePdfWorkbench({
         if (res.revision) revisionRef.current = res.revision;
         setAnnotations(res.annotations);
         setFormFields(res.formFields);
+        setCanUndo(Boolean(res.canUndo));
       }
     } catch {
       // Non-fatal: PDF preview still renders normally
@@ -162,6 +178,7 @@ export function usePdfWorkbench({
           return false;
         }
         if (res.revision && !payload.saveAsCopy) revisionRef.current = res.revision;
+        if (typeof res.canUndo === "boolean") setCanUndo(res.canUndo);
         toast.success(successMessage(res));
         if (reloadInPlace && !payload.saveAsCopy) {
           setDocRevision((prev) => prev + 1);
@@ -180,18 +197,71 @@ export function usePdfWorkbench({
   );
 
   const addAnnotation = useCallback(
-    async (opts: { page: number; kind: "highlight" | "note"; rect: PdfRegionRect; note?: string }) =>
+    async (opts: {
+      page: number;
+      kind: PdfMarkupKind;
+      color?: PdfAnnotationColor;
+      rect: PdfRegionRect;
+      rects?: PdfRegionRect[];
+      note?: string;
+    }) =>
       runEdit(
         {
           action: "annotate",
           annotation: {
             page: opts.page,
             kind: opts.kind,
+            ...(opts.color ? { color: opts.color } : {}),
             rect: opts.rect,
+            ...(opts.rects?.length ? { rects: opts.rects } : {}),
             note: opts.note,
           },
         },
         () => (opts.kind === "note" ? t("sf.pdf.savedNote") : t("sf.pdf.savedHighlight"))
+      ),
+    [runEdit, t]
+  );
+
+  const undoLastEdit = useCallback(
+    async () => runEdit({ action: "undo_last" }, () => t("sf.pdf.undoneToast")),
+    [runEdit, t]
+  );
+
+  const applyTextItems = useCallback(
+    async (textItems: PdfFreeTextDraftItem[], saveAsCopy: boolean) =>
+      runEdit(
+        { action: "add_text", textItems, saveAsCopy },
+        (res) =>
+          saveAsCopy && res.relativePath
+            ? t("sf.pdf.savedFormCopy", { path: res.relativePath })
+            : t("sf.pdf.text.savedToast"),
+        !saveAsCopy
+      ),
+    [runEdit, t]
+  );
+
+  const applyStampItems = useCallback(
+    async (stampItems: PdfStampDraftItem[], saveAsCopy: boolean) =>
+      runEdit(
+        { action: "add_stamp", stampItems, saveAsCopy },
+        (res) =>
+          saveAsCopy && res.relativePath
+            ? t("sf.pdf.savedFormCopy", { path: res.relativePath })
+            : t("sf.pdf.stamp.savedToast"),
+        !saveAsCopy
+      ),
+    [runEdit, t]
+  );
+
+  const applyRedactions = useCallback(
+    async (redactedPages: PdfRedactedPagePayload[], saveAsCopy: boolean) =>
+      runEdit(
+        { action: "redact", redactedPages, saveAsCopy },
+        (res) =>
+          saveAsCopy && res.relativePath
+            ? t("sf.pdf.redact.savedCopyToast", { path: res.relativePath })
+            : t("sf.pdf.redact.savedToast"),
+        !saveAsCopy
       ),
     [runEdit, t]
   );
@@ -334,12 +404,17 @@ export function usePdfWorkbench({
     setActivePanel,
     togglePanel,
     saving,
+    canUndo,
     docRevision,
     annotations,
     formFields,
     selectedAnnotationId,
     setSelectedAnnotationId,
     addAnnotation,
+    undoLastEdit,
+    applyTextItems,
+    applyStampItems,
+    applyRedactions,
     updateAnnotation,
     deleteAnnotation,
     saveForm,

@@ -4,6 +4,7 @@ import type { PdfRegionRect } from "../../../shared/src/Types.js";
 export interface PdfAnchor {
   pageNumber: number;
   regionRect?: PdfRegionRect;
+  regionRects?: PdfRegionRect[];
   extractedText: string;
 }
 

@@ -206,6 +206,25 @@
     line-height: 1.3;
   }
 
+  .tableCellInput {
+    width: 100%;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+    outline: none;
+    box-sizing: border-box;
+  }
+
+  .tableCellInput:focus {
+    outline: var(--vl-border-width) solid var(--vl-focus-ring);
+    outline-offset: 2px;
+    border-radius: var(--vl-radius-xs);
+  }
+
   .emptySlide {
     position: absolute;
     inset: 0;

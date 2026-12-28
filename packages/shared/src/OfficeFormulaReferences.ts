@@ -1,7 +1,13 @@
 export type StructureChange =
-  { newName: string } | { startRow: number; count: number } | { insertBeforeRow: number; count: number };
+  | { newName: string }
+  | { startRow: number; count: number }
+  | { insertBeforeRow: number; count: number }
+  | { startCol: number; count: number }
+  | { insertBeforeCol: number; count: number }
+  | { deleteSheet: true };
 
 const MAX_EXCEL_ROW = 1_048_576;
+const MAX_EXCEL_COL = 16_384;
 
 // Only rewrite tokens whose A1 references can be resolved without evaluating Excel.
 // A range's unqualified second endpoint belongs to the same sheet as the first.
@@ -15,9 +21,33 @@ const literal = /"(?:[^"]|"")*"|(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?|TRUE\b|FAL
 const functionCall = /[A-Z_][A-Z0-9_.]*(?=\s*\()/iy;
 const OPAQUE_REFERENCE_FUNCTIONS = new Set(["INDIRECT", "OFFSET", "ADDRESS", "HYPERLINK", "EVALUATE"]);
 
+export function colLettersToIndex(raw: string): number {
+  const letters = raw.replaceAll("$", "").toUpperCase();
+  let col = 0;
+  for (let i = 0; i < letters.length; i += 1) {
+    const code = letters.charCodeAt(i);
+    if (code < 65 || code > 90) return -1;
+    col = col * 26 + (code - 64);
+  }
+  return col;
+}
+
+export function indexToColLetters(index: number): string {
+  if (!Number.isSafeInteger(index) || index < 1 || index > MAX_EXCEL_COL) {
+    throw new Error(`列号超出 Excel 范围（最大 XFD）：${index}`);
+  }
+  let n = index;
+  let result = "";
+  while (n > 0) {
+    result = String.fromCharCode(65 + ((n - 1) % 26)) + result;
+    n = Math.floor((n - 1) / 26);
+  }
+  return result;
+}
+
 function assertColumnAddress(column: string): void {
-  const letters = column.replaceAll("$", "").toUpperCase();
-  if (letters.length === 0 || letters.length > 3 || (letters.length === 3 && letters > "XFD")) {
+  const col = colLettersToIndex(column);
+  if (col < 1 || col > MAX_EXCEL_COL) {
     throw new Error("引用超出 Excel 单元格范围");
   }
 }
@@ -35,7 +65,6 @@ function assertCellAddress(column: string, row: string): void {
 }
 
 function adjustSingleRow(row: string, change: StructureChange): string {
-  if ("newName" in change) return row;
   if ("insertBeforeRow" in change) {
     const num = Number(row);
     if (num >= change.insertBeforeRow) {
@@ -47,13 +76,16 @@ function adjustSingleRow(row: string, change: StructureChange): string {
     }
     return row;
   }
-  if (Number(row) < change.startRow) return row;
-  if (Number(row) < change.startRow + change.count) throw new Error("引用的单元格将被删除");
-  return String(Number(row) - change.count);
+  if ("startRow" in change) {
+    if (Number(row) < change.startRow) return row;
+    if (Number(row) < change.startRow + change.count) throw new Error("引用的单元格将被删除");
+    return String(Number(row) - change.count);
+  }
+  return row;
 }
 
 function adjustRangeRows(startStr: string, endStr: string, change: StructureChange): [string, string] {
-  if ("newName" in change) return [startStr, endStr];
+  if (!("insertBeforeRow" in change) && !("startRow" in change)) return [startStr, endStr];
   const a = Number(startStr);
   const b = Number(endStr);
   const reversed = a > b;
@@ -76,6 +108,62 @@ function adjustRangeRows(startStr: string, endStr: string, change: StructureChan
   const newBottom =
     bottom < firstDeleted ? bottom : bottom < afterDeleted ? firstDeleted - 1 : bottom - change.count;
   return reversed ? [String(newBottom), String(newTop)] : [String(newTop), String(newBottom)];
+}
+
+function splitColToken(colToken: string): { prefix: string; letters: string; suffix: string } {
+  const m = /^(\$?)([A-Z]+)(\$?)$/i.exec(colToken);
+  if (!m) throw new Error("引用超出 Excel 单元格范围");
+  return { prefix: m[1]!, letters: m[2]!, suffix: m[3]! };
+}
+
+function adjustSingleCol(colToken: string, change: StructureChange): string {
+  if (!("insertBeforeCol" in change) && !("startCol" in change)) return colToken;
+  const { prefix, letters, suffix } = splitColToken(colToken);
+  const num = colLettersToIndex(letters);
+  if ("insertBeforeCol" in change) {
+    if (num >= change.insertBeforeCol) {
+      const next = num + change.count;
+      if (next > MAX_EXCEL_COL) {
+        throw new Error("插入列会导致公式引用超出 Excel 列上限（XFD）");
+      }
+      return prefix + indexToColLetters(next) + suffix;
+    }
+    return colToken;
+  }
+  if (num < change.startCol) return colToken;
+  if (num < change.startCol + change.count) throw new Error("引用的单元格将被删除");
+  return prefix + indexToColLetters(num - change.count) + suffix;
+}
+
+function adjustRangeCols(startToken: string, endToken: string, change: StructureChange): [string, string] {
+  if (!("insertBeforeCol" in change) && !("startCol" in change)) return [startToken, endToken];
+  const s = splitColToken(startToken);
+  const e = splitColToken(endToken);
+  const a = colLettersToIndex(s.letters);
+  const b = colLettersToIndex(e.letters);
+  const reversed = a > b;
+  const left = reversed ? b : a;
+  const right = reversed ? a : b;
+  let newLeft = left;
+  let newRight = right;
+  if ("insertBeforeCol" in change) {
+    newLeft = left >= change.insertBeforeCol ? left + change.count : left;
+    newRight = right >= change.insertBeforeCol ? right + change.count : right;
+    if (newLeft > MAX_EXCEL_COL || newRight > MAX_EXCEL_COL) {
+      throw new Error("插入列会导致公式引用超出 Excel 列上限（XFD）");
+    }
+  } else {
+    const firstDeleted = change.startCol;
+    const afterDeleted = firstDeleted + change.count;
+    if (left >= firstDeleted && right < afterDeleted) {
+      throw new Error("引用的单元格将被删除");
+    }
+    newLeft = left < firstDeleted ? left : Math.max(left - change.count, firstDeleted);
+    newRight = right < firstDeleted ? right : right < afterDeleted ? firstDeleted - 1 : right - change.count;
+  }
+  const outStart = s.prefix + indexToColLetters(reversed ? newRight : newLeft) + s.suffix;
+  const outEnd = e.prefix + indexToColLetters(reversed ? newLeft : newRight) + e.suffix;
+  return [outStart, outEnd];
 }
 
 function sheetQualifier(name: string): string {
@@ -108,12 +196,16 @@ export function rewriteFormulaReferences(
       const sheetName = ref[1]?.replaceAll("''", "'") ?? ref[2];
       if (sheetName && /[:[\]]/.test(sheetName)) throw new Error("跨工作簿或多表区间引用需要在 Excel 中调整");
       if ((sheetName ?? owner).toLowerCase() === sheet.toLowerCase()) {
+        if ("deleteSheet" in change && owner.toLowerCase() !== sheet.toLowerCase()) {
+          throw new Error("引用的工作表将被删除");
+        }
         const prefix = resolveRefPrefix(ref[0], sheetName, change);
         if (ref[5]) {
-          const [nextStart, nextEnd] = adjustRangeRows(ref[4], ref[6], change);
-          result += prefix + ref[3] + nextStart + ":" + ref[5] + nextEnd;
+          const [nextStartRow, nextEndRow] = adjustRangeRows(ref[4], ref[6], change);
+          const [nextStartCol, nextEndCol] = adjustRangeCols(ref[3], ref[5], change);
+          result += prefix + nextStartCol + nextStartRow + ":" + nextEndCol + nextEndRow;
         } else {
-          result += prefix + ref[3] + adjustSingleRow(ref[4], change);
+          result += prefix + adjustSingleCol(ref[3], change) + adjustSingleRow(ref[4], change);
         }
       } else result += ref[0];
       i += ref[0].length;
@@ -128,8 +220,12 @@ export function rewriteFormulaReferences(
       const sheetName = colRef[1]?.replaceAll("''", "'") ?? colRef[2];
       if (sheetName && /[:[\]]/.test(sheetName)) throw new Error("跨工作簿或多表区间引用需要在 Excel 中调整");
       if ((sheetName ?? owner).toLowerCase() === sheet.toLowerCase()) {
+        if ("deleteSheet" in change && owner.toLowerCase() !== sheet.toLowerCase()) {
+          throw new Error("引用的工作表将被删除");
+        }
         const prefix = resolveRefPrefix(colRef[0], sheetName, change);
-        result += prefix + colRef[3] + ":" + colRef[4];
+        const [nextStartCol, nextEndCol] = adjustRangeCols(colRef[3], colRef[4], change);
+        result += prefix + nextStartCol + ":" + nextEndCol;
       } else result += colRef[0];
       i += colRef[0].length;
       continue;
@@ -143,6 +239,9 @@ export function rewriteFormulaReferences(
       const sheetName = rowRef[1]?.replaceAll("''", "'") ?? rowRef[2];
       if (sheetName && /[:[\]]/.test(sheetName)) throw new Error("跨工作簿或多表区间引用需要在 Excel 中调整");
       if ((sheetName ?? owner).toLowerCase() === sheet.toLowerCase()) {
+        if ("deleteSheet" in change && owner.toLowerCase() !== sheet.toLowerCase()) {
+          throw new Error("引用的工作表将被删除");
+        }
         const prefix = resolveRefPrefix(rowRef[0], sheetName, change);
         const [nextStart, nextEnd] = adjustRangeRows(rowRef[4], rowRef[6], change);
         result += prefix + rowRef[3] + nextStart + ":" + rowRef[5] + nextEnd;

@@ -4,6 +4,7 @@ import { degrees, PDFDocument, PDFHexString, PDFName } from "pdf-lib";
 import type { PdfInspectResult, PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "@veloom/shared";
 import { computeBufferSha256, computeFileRevisionSha256 } from "./FileSnapshotStore.js";
 import { parsePdfPageSelection } from "./PdfDocumentToolDefs.js";
+import { applyPdfFreeTextItems, applyPdfRedactedPages, applyPdfStampItems } from "./PdfOverlayDrawHelpers.js";
 import {
   appendStandardPdfAnnotation,
   applyPdfFormFields,
@@ -118,6 +119,14 @@ function getActionCopyDefaults(action: PdfWorkbenchEditInput["action"]): {
       return { suffix: "merged", forceCopy: false };
     case "watermark_header_footer":
       return { suffix: "watermarked", forceCopy: false };
+    case "add_text":
+      return { suffix: "text", forceCopy: false };
+    case "add_stamp":
+      return { suffix: "signed", forceCopy: false };
+    case "redact":
+      return { suffix: "redacted", forceCopy: false };
+    case "undo_last":
+      return { suffix: "restored", forceCopy: false };
   }
 }
 
@@ -182,9 +191,15 @@ export async function editPdfFromUi(
           }
           const page = pages[ann.page - 1]!;
           const pdfRect = normalizedRectToPdfRect(page, ann.rect);
+          const quadRects =
+            ann.rects && ann.rects.length > 0
+              ? ann.rects.map((r) => normalizedRectToPdfRect(page, r))
+              : undefined;
           appendStandardPdfAnnotation(doc, page, {
             kind: ann.kind,
+            color: ann.color,
             rect: pdfRect,
+            quadRects,
             contents: (ann.note ?? "").trim(),
             author: (ann.author ?? "").trim() || "User",
           });
@@ -355,6 +370,62 @@ export async function editPdfFromUi(
             pageCount: merged.getPageCount(),
             revision: computeBufferSha256(outBytes),
           };
+        }
+
+        if (input.action === "add_text") {
+          const items = input.textItems ?? [];
+          if (items.length === 0) return { ok: false, error: "请至少添加一处文本内容" };
+          const doc = await loadEditablePdfDocument(srcBytes, basename(ctx.safeSourcePath));
+          const count = await applyPdfFreeTextItems(doc, items);
+          if (count === 0) return { ok: false, error: "未写入任何有效文本" };
+          const outBytes = await doc.save();
+          await writePdfBytesAtomicallyWithTrash(targetPath, outBytes, writeOptions);
+          ctx.onSaved?.(targetPath);
+          return {
+            ok: true,
+            savedPath: targetPath,
+            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            pageCount: doc.getPageCount(),
+            revision: computeBufferSha256(outBytes),
+          };
+        }
+
+        if (input.action === "add_stamp") {
+          const items = input.stampItems ?? [];
+          if (items.length === 0) return { ok: false, error: "请至少放置一处签名或印章" };
+          const doc = await loadEditablePdfDocument(srcBytes, basename(ctx.safeSourcePath));
+          const count = await applyPdfStampItems(doc, items);
+          if (count === 0) return { ok: false, error: "未写入任何有效签名或印章" };
+          const outBytes = await doc.save();
+          await writePdfBytesAtomicallyWithTrash(targetPath, outBytes, writeOptions);
+          ctx.onSaved?.(targetPath);
+          return {
+            ok: true,
+            savedPath: targetPath,
+            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            pageCount: doc.getPageCount(),
+            revision: computeBufferSha256(outBytes),
+          };
+        }
+
+        if (input.action === "redact") {
+          const redactedPages = input.redactedPages ?? [];
+          const loaded = await loadEditablePdfDocument(srcBytes, basename(ctx.safeSourcePath));
+          const nextDoc = await applyPdfRedactedPages(loaded, redactedPages);
+          const outBytes = await nextDoc.save();
+          await writePdfBytesAtomicallyWithTrash(targetPath, outBytes, writeOptions);
+          ctx.onSaved?.(targetPath);
+          return {
+            ok: true,
+            savedPath: targetPath,
+            relativePath: relative(ctx.safeProjectRoot, targetPath),
+            pageCount: nextDoc.getPageCount(),
+            revision: computeBufferSha256(outBytes),
+          };
+        }
+
+        if (input.action === "undo_last") {
+          return { ok: false, error: "Undo must be invoked through PdfWorkbenchIpc." };
         }
 
         // action === "watermark_header_footer"

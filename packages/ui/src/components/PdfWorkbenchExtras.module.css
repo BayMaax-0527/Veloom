@@ -1,0 +1,396 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  /* ── 4-Color Markup Swatch Dots (Used in Selection Bar & Overlays) ── */
+  .colorRow {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 4px;
+  }
+
+  .colorDot {
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border-radius: 50%;
+    corner-shape: round;
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 100ms ease;
+  }
+
+  .colorDot:hover {
+    transform: scale(1.12);
+  }
+
+  .colorDotActive {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .swatchYellow {
+    background: var(--vl-search-hit-bg);
+  }
+
+  .swatchGreen {
+    background: var(--vl-success);
+  }
+
+  .swatchRed {
+    background: var(--vl-danger);
+  }
+
+  .swatchBlue {
+    background: var(--vl-loomi-blue-ink);
+  }
+
+  /* ── Semantic Ink Swatches for FreeText ── */
+  .inkBlack {
+    background: var(--vl-ink);
+  }
+
+  .inkBlue {
+    background: var(--vl-loomi-blue-ink);
+  }
+
+  .inkRed {
+    background: var(--vl-danger);
+  }
+
+  /* ── Annotation Multi-Rect Overlays (Highlight / Underline / Strikeout) ── */
+  .annotHitBox {
+    position: absolute;
+    z-index: var(--vl-z-above);
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: pointer;
+    border-radius: var(--vl-radius-xs);
+  }
+
+  .annotHitBoxSelected {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .highlightYellow {
+    background: color-mix(in srgb, var(--vl-search-hit-bg) 42%, transparent);
+  }
+
+  .highlightGreen {
+    background: color-mix(in srgb, var(--vl-success) 32%, transparent);
+  }
+
+  .highlightRed {
+    background: color-mix(in srgb, var(--vl-danger) 28%, transparent);
+  }
+
+  .highlightBlue {
+    background: color-mix(in srgb, var(--vl-loomi-blue-ink) 28%, transparent);
+  }
+
+  .underlineYellow {
+    border-bottom: 2px solid var(--vl-search-hit-ink);
+  }
+
+  .underlineGreen {
+    border-bottom: 2px solid var(--vl-success-ink);
+  }
+
+  .underlineRed {
+    border-bottom: 2px solid var(--vl-danger);
+  }
+
+  .underlineBlue {
+    border-bottom: 2px solid var(--vl-loomi-blue-ink);
+  }
+
+  .strikeYellow::after,
+  .strikeGreen::after,
+  .strikeRed::after,
+  .strikeBlue::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 2px;
+    pointer-events: none;
+  }
+
+  .strikeYellow::after {
+    background: var(--vl-search-hit-ink);
+  }
+
+  .strikeGreen::after {
+    background: var(--vl-success-ink);
+  }
+
+  .strikeRed::after {
+    background: var(--vl-danger);
+  }
+
+  .strikeBlue::after {
+    background: var(--vl-loomi-blue-ink);
+  }
+
+  /* ── Inspector Shared Controls (Matches .vl-pdf-inspector) ── */
+  .optionGroup {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .sizeChip {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-surface);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .sizeChipActive {
+    background: var(--vl-selected);
+    border-color: var(--vl-focus-ring);
+    color: var(--vl-ink);
+  }
+
+  .inkChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-surface);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    cursor: pointer;
+  }
+
+  .inkChipActive {
+    border-color: var(--vl-focus-ring);
+    background: var(--vl-selected);
+    color: var(--vl-ink);
+    font-weight: 500;
+  }
+
+  .inkDot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    corner-shape: round;
+    flex-shrink: 0;
+  }
+
+  .sigCanvasWrap {
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-paper-canvas-bg);
+    overflow: hidden;
+  }
+
+  .sigCanvas {
+    width: 100%;
+    height: 120px;
+    display: block;
+    cursor: crosshair;
+    touch-action: none;
+  }
+
+  .sigSlotList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .sigSlotCard {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-paper-canvas-bg);
+  }
+
+  .sigSlotPreviewBtn {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+  }
+
+  .sigSlotImg {
+    max-width: 100%;
+    max-height: 36px;
+    object-fit: contain;
+    display: block;
+  }
+
+  .draftList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .draftItem {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-subtle);
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink);
+  }
+
+  .draftItemText {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .redactNotice {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-danger-border);
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger-ink);
+    font-size: var(--vl-text-xs);
+    line-height: 1.5;
+  }
+
+  /* ── Interactive Draft Overlays on PDF Canvas ── */
+  .freeTextPin {
+    position: absolute;
+    z-index: var(--vl-z-popover);
+    padding: 2px 6px;
+    border-radius: var(--vl-radius-xs);
+    border: var(--vl-border-width) dashed var(--vl-focus-ring);
+    background: color-mix(in srgb, var(--vl-paper-canvas-bg) 88%, transparent);
+    cursor: move;
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 4px;
+    white-space: pre-wrap;
+    line-height: 1.25;
+  }
+
+  .freeTextBlack {
+    color: var(--vl-paper-selection-stroke);
+  }
+
+  .freeTextBlue {
+    color: var(--vl-loomi-blue-ink);
+  }
+
+  .freeTextRed {
+    color: var(--vl-danger);
+  }
+
+  .freeTextSm {
+    font-size: var(--vl-text-xs);
+  }
+
+  .freeTextMd {
+    font-size: var(--vl-text-sm);
+  }
+
+  .freeTextLg {
+    font-size: var(--vl-text-lg);
+  }
+
+  .stampBox {
+    position: absolute;
+    z-index: var(--vl-z-popover);
+    border: var(--vl-border-width) dashed var(--vl-focus-ring);
+    background: transparent;
+    cursor: move;
+    box-sizing: border-box;
+  }
+
+  .stampImg {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+    pointer-events: none;
+  }
+
+  .overlayDeleteBtn {
+    position: absolute;
+    top: -10px;
+    right: -10px;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--vl-surface);
+    color: var(--vl-danger-ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .resizeGrip {
+    position: absolute;
+    right: -6px;
+    bottom: -6px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    corner-shape: round;
+    border: var(--vl-border-width) solid var(--vl-surface);
+    background: var(--vl-accent);
+    cursor: nwse-resize;
+  }
+
+  .redactDraftBox {
+    position: absolute;
+    z-index: var(--vl-z-popover);
+    background: var(--vl-media-stage-bg);
+    border: var(--vl-border-width) solid var(--vl-danger);
+    box-sizing: border-box;
+  }
+
+  .interactiveCaptureLayer {
+    position: absolute;
+    inset: 0;
+    z-index: var(--vl-z-above);
+    cursor: crosshair;
+  }
+
+  .batchBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-selected);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-ink);
+  }
+}

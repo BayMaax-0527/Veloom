@@ -1,43 +1,57 @@
-import { Plus, Redo2, Trash2, Undo2, X } from "lucide-react";
+import { Columns2, Plus, Redo2, Search, Trash2, Undo2, X } from "lucide-react";
 import type React from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { EditorToolStrip } from "./EditorTools.js";
 import styles from "./OfficeLightweightEditor.module.css";
 
-const EXCEL_TOOL_PRIORITY = ["undo", "redo", "insert-row", "delete-row"] as const;
+const EXCEL_TOOL_PRIORITY = [
+  "undo",
+  "redo",
+  "find",
+  "insert-row",
+  "delete-row",
+  "insert-col",
+  "delete-col",
+] as const;
 
 export interface SpreadsheetTopToolsProps {
   canUndo: boolean;
   canRedo: boolean;
   canDeleteRow: boolean;
+  canDeleteCol?: boolean;
+  findOpen?: boolean;
   saving: boolean;
   onUndo: () => void;
   onRedo: () => void;
+  onToggleFind?: () => void;
   onInsertRow: () => void;
   onDeleteRow: () => void;
+  onInsertCol?: () => void;
+  onDeleteCol?: () => void;
 }
 
-/**
- * Centered header capsule tools for Excel editing, matching Veloom's unified
- * Markdown EditorToolStrip pattern and auto-folding on compact right-pane viewports.
- */
 export function SpreadsheetTopTools({
   canUndo,
   canRedo,
   canDeleteRow,
+  canDeleteCol = false,
+  findOpen = false,
   saving,
   onUndo,
   onRedo,
+  onToggleFind,
   onInsertRow,
   onDeleteRow,
+  onInsertCol,
+  onDeleteCol,
 }: SpreadsheetTopToolsProps) {
   const { t } = useT();
   return (
     <EditorToolStrip
       label={t("sf.officeEdit.xlsx.formulaBarAria")}
       priority={EXCEL_TOOL_PRIORITY}
-      labeledThreshold={360}
+      labeledThreshold={480}
     >
       <button
         type="button"
@@ -63,6 +77,20 @@ export function SpreadsheetTopTools({
       >
         <Redo2 size={13} />
       </button>
+      {onToggleFind && (
+        <button
+          type="button"
+          data-tool-id="find"
+          className={`mde-fmt-btn${findOpen ? " active" : ""}`}
+          aria-pressed={findOpen}
+          title={t("sf.officeEdit.find.toggleTitle")}
+          aria-label={t("sf.officeEdit.find.toggleTitle")}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onToggleFind}
+        >
+          <Search size={13} />
+        </button>
+      )}
       <button
         type="button"
         data-tool-id="insert-row"
@@ -89,6 +117,36 @@ export function SpreadsheetTopTools({
         <Trash2 size={12} />
         <span>{t("sf.officeEdit.xlsx.deleteRow")}</span>
       </button>
+      {onInsertCol && (
+        <button
+          type="button"
+          data-tool-id="insert-col"
+          className="mde-fmt-btn vl-fmt-pill"
+          disabled={saving}
+          title={t("sf.officeEdit.xlsx.insertColTitle")}
+          aria-label={t("sf.officeEdit.xlsx.insertCol")}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onInsertCol}
+        >
+          <Columns2 size={12} />
+          <span>{t("sf.officeEdit.xlsx.insertCol")}</span>
+        </button>
+      )}
+      {onDeleteCol && (
+        <button
+          type="button"
+          data-tool-id="delete-col"
+          className="mde-fmt-btn vl-fmt-pill vl-fmt-danger"
+          disabled={!canDeleteCol || saving}
+          title={t("sf.officeEdit.xlsx.deleteColTitle")}
+          aria-label={t("sf.officeEdit.xlsx.deleteCol")}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onDeleteCol}
+        >
+          <Trash2 size={12} />
+          <span>{t("sf.officeEdit.xlsx.deleteCol")}</span>
+        </button>
+      )}
     </EditorToolStrip>
   );
 }
@@ -107,10 +165,6 @@ export interface SpreadsheetFormulaStripProps {
   onClearError: () => void;
 }
 
-/**
- * Pure 34px Excel formula strip directly beneath the unified header:
- * contains only [CellRef] fx <input> — zero tool buttons.
- */
 export function SpreadsheetFormulaStrip({
   compact = false,
   formulaInputRef,

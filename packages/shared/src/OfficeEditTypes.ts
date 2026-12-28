@@ -40,6 +40,23 @@ export type XlsxEditOp =
       sheet?: string;
       startRow: number;
       count?: number;
+    }
+  | {
+      op: "delete_sheet";
+      sheet?: string;
+      name?: string;
+    }
+  | {
+      op: "insert_cols";
+      sheet?: string;
+      beforeCol: number;
+      count?: number;
+    }
+  | {
+      op: "delete_cols";
+      sheet?: string;
+      startCol: number;
+      count?: number;
     };
 
 export type DocxEditOp =
@@ -83,6 +100,24 @@ export type DocxEditOp =
       rowIndex: number;
       colIndex: number;
       text: string;
+    }
+  | {
+      op: "insert_table_row";
+      tableIndex: number;
+      afterRowIndex?: number;
+      beforeRowIndex?: number;
+      cells?: string[];
+    }
+  | {
+      op: "delete_table_row";
+      tableIndex: number;
+      rowIndex: number;
+    }
+  | {
+      op: "move_paragraph";
+      matchText: string;
+      occurrence?: number;
+      direction: "up" | "down";
     };
 
 export type PptxEditOp =
@@ -135,6 +170,21 @@ export type PptxEditOp =
   | {
       op: "duplicate_slide";
       slideNumber: number;
+    }
+  | {
+      op: "update_table_cell";
+      slideNumber: number;
+      tableIndex: number;
+      rowIndex: number;
+      colIndex: number;
+      text: string;
+    }
+  | {
+      op: "replace_image";
+      slideNumber: number;
+      imageIndex: number;
+      dataBase64: string;
+      mimeType: "image/png" | "image/jpeg" | "image/webp";
     };
 
 export type OfficeWorkbenchEditInput =
@@ -143,6 +193,15 @@ export type OfficeWorkbenchEditInput =
       filePath: string;
       projectRoot: string;
       expectedRevision?: string;
+      saveAsCopy?: boolean;
+      ops: XlsxEditOp[];
+    }
+  | {
+      kind: "delimited";
+      filePath: string;
+      projectRoot: string;
+      expectedRevision?: string;
+      saveAsCopy?: boolean;
       ops: XlsxEditOp[];
     }
   | {
@@ -150,6 +209,7 @@ export type OfficeWorkbenchEditInput =
       filePath: string;
       projectRoot: string;
       expectedRevision?: string;
+      saveAsCopy?: boolean;
       ops: DocxEditOp[];
     }
   | {
@@ -157,12 +217,14 @@ export type OfficeWorkbenchEditInput =
       filePath: string;
       projectRoot: string;
       expectedRevision?: string;
+      saveAsCopy?: boolean;
       ops: PptxEditOp[];
     };
 
 export interface OfficeWorkbenchEditResult {
   ok: boolean;
   path?: string;
+  relativePath?: string;
   appliedOps?: number;
   summary?: string;
   warnings?: string[];

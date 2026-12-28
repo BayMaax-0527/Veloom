@@ -6,20 +6,24 @@ import {
   Layers,
   Play,
   Presentation,
+  Search,
   Sparkles,
   StickyNote,
   X,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PptBlockPreview, PptSlidePreview } from "../../../shared/src/Types.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { CanvasPageDock } from "./CanvasPageDock.js";
 import zoomStyles from "./CanvasZoomBar.module.css";
 import railStyles from "./DocumentThumbRail.module.css";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { FloatingSelectionBar, rectToFloatingAnchor } from "./FloatingSelectionBar.js";
+import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
+import { collectPptFindMatches } from "./PptEditHelpers.js";
 import { PptSlideCanvas } from "./PptSlideCanvas.js";
 import { PptSlideThumbRail } from "./PptSlideThumbRail.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
@@ -97,6 +101,10 @@ export function PptPreviewStage({
   const [railOpen, setRailOpen] = useState(!compact);
   const [notesOpen, setNotesOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findFocusNonce, setFindFocusNonce] = useState(0);
+  const [findQuery, setFindQuery] = useState("");
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [pptZoom, setPptZoom] = useState(1);
   const [pptFitMode, setPptFitMode] = useState(true);
   const [stageDims, setStageDims] = useState({ w: 0, h: 0 });
@@ -163,7 +171,40 @@ export function PptPreviewStage({
     return () => el.removeEventListener("wheel", handleWheelZoom);
   }, [handleWheelZoom]);
 
+  const findMatches = useMemo(
+    () => (findOpen ? collectPptFindMatches(slides, findQuery, true, false) : []),
+    [findOpen, findQuery, slides]
+  );
+
+  useEffect(() => {
+    setActiveMatchIdx(0);
+  }, [findQuery]);
+
+  useEffect(() => {
+    if (!findOpen) return;
+    const clamped = findMatches.length > 0 ? Math.min(activeMatchIdx, findMatches.length - 1) : 0;
+    const hit = findMatches[clamped];
+    if (!hit) return;
+    if (hit.slideIdx !== slideIdx) onGoSlide(hit.slideIdx);
+    if (hit.target === "notes") setNotesOpen(true);
+  }, [activeMatchIdx, findMatches, findOpen, onGoSlide, slideIdx]);
+
   const pptItems: ToolbarActionItem[] = [
+    ...(slides.length > 0
+      ? [
+          {
+            id: "ppt-find",
+            label: t("sf.officeEdit.find.toggleLabel"),
+            icon: <Search size={14} />,
+            display: "icon" as const,
+            priority: 12,
+            onSelect: () => {
+              setFindOpen((v) => !v);
+              setFindFocusNonce((n) => n + 1);
+            },
+          },
+        ]
+      : []),
     ...(onAskHere
       ? [
           {
@@ -238,6 +279,14 @@ export function PptPreviewStage({
       className={`office-wrap${compact ? " compact" : ""}`}
       tabIndex={-1}
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
+        const mod = e.metaKey || e.ctrlKey;
+        if (mod && e.key.toLowerCase() === "f" && !focusMode) {
+          e.preventDefault();
+          setFindOpen(true);
+          setFindFocusNonce((n) => n + 1);
+          return;
+        }
         if (e.key === "Escape" && focusMode) {
           e.preventDefault();
           setFocusMode(false);
@@ -305,6 +354,27 @@ export function PptPreviewStage({
             />
           </div>
         </header>
+      )}
+
+      {!focusMode && findOpen && (
+        <OfficeFindReplaceBar
+          compact={compact}
+          query={findQuery}
+          onQueryChange={setFindQuery}
+          matchCount={findMatches.length}
+          activeMatchIdx={Math.min(activeMatchIdx, Math.max(0, findMatches.length - 1))}
+          onPrev={() =>
+            setActiveMatchIdx((i) =>
+              findMatches.length === 0 ? 0 : (i - 1 + findMatches.length) % findMatches.length
+            )
+          }
+          onNext={() =>
+            setActiveMatchIdx((i) => (findMatches.length === 0 ? 0 : (i + 1) % findMatches.length))
+          }
+          onClose={() => setFindOpen(false)}
+          showReplace={false}
+          focusNonce={findFocusNonce}
+        />
       )}
 
       {!focusMode && warnings && warnings.length > 0 && (
