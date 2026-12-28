@@ -423,6 +423,18 @@ export function assertAllowedApiProfile(profile: {
   }
 }
 
+export function assertAllowedSessionTarget(input: {
+  providerId?: string | null;
+  modelId?: string | null;
+}): void {
+  if (input.providerId) {
+    assertAllowedCliProvider({ providerId: input.providerId });
+  }
+  if (input.modelId && isBlockedModelId(input.modelId)) {
+    throw new Error(getBlockedClaudePolicyReason());
+  }
+}
+
 export function isBlockedMarketplaceSource(input: {
   id?: string | null;
   kind?: string | null;

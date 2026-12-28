@@ -7,13 +7,16 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { generateBoundaryFixtures, generateShowcaseProject } from "./BuildShowcaseSuite.js";
+import { runAgentAndSettingsFlows } from "./PlaywrightFlowsAgentAndSettings.js";
 import { runChatWorkbenchFlows } from "./PlaywrightFlowsChatWorkbench.js";
 import { runCoreShellFlows } from "./PlaywrightFlowsCoreShell.js";
 import { runDeepEditorFlows } from "./PlaywrightFlowsDeepEditors.js";
 import { runDeepInteractionFlows } from "./PlaywrightFlowsDeepInteractions.js";
 import { runDeepShellFlows } from "./PlaywrightFlowsDeepShell.js";
+import { runGitAndFilesFlows } from "./PlaywrightFlowsGitAndFiles.js";
 import { runOfficeEditorsFlows } from "./PlaywrightFlowsOfficeEditors.js";
 import { runBackupRecoveryFlows, runPluginsAndSecurityFlows } from "./PlaywrightFlowsPluginsAndRecovery.js";
+import { runResilienceAndA11yFlows } from "./PlaywrightFlowsResilienceAndA11y.js";
 import { runSpaceFilesFlows } from "./PlaywrightFlowsSpaceFiles.js";
 import { runVisualConsistencyFlows } from "./PlaywrightFlowsVisualConsistency.js";
 import {
@@ -34,6 +37,9 @@ const ALL_SUITES: readonly SuiteGroup[] = [
   "deep",
   "deep_editors",
   "deep_shell",
+  "git_and_files",
+  "agent_collab_ui",
+  "resilience_and_a11y",
   "platform",
   "recovery",
   "visual",
@@ -212,6 +218,7 @@ async function main() {
       showcaseDir,
       originalShowcaseDir,
       boundaryDir,
+      userDataDir,
       outDir,
       electronBin,
       repoRoot,
@@ -232,6 +239,9 @@ async function main() {
       deep: () => runDeepInteractionFlows(ctx),
       deep_editors: () => runDeepEditorFlows(ctx),
       deep_shell: () => runDeepShellFlows(ctx),
+      git_and_files: () => runGitAndFilesFlows(ctx),
+      agent_collab_ui: () => runAgentAndSettingsFlows(ctx),
+      resilience_and_a11y: () => runResilienceAndA11yFlows(ctx),
       chat: () => runChatWorkbenchFlows(ctx),
       platform: () => runPluginsAndSecurityFlows(ctx),
       recovery: () => runBackupRecoveryFlows(ctx),

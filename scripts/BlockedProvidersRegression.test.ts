@@ -687,3 +687,22 @@ test("ConfigStore, local rule/skill scanners, launch registry, marketplace, IPC 
     false
   );
 });
+
+test("assertAllowedSessionTarget and desktop session IPC handlers block Claude/Anthropic providerId and modelId", async () => {
+  const { assertAllowedSessionTarget } = await import("../packages/shared/src/BlockedProviders.js");
+  assert.throws(() => assertAllowedSessionTarget({ providerId: "claude-code" }), /已禁用/);
+  assert.throws(() => assertAllowedSessionTarget({ providerId: "anthropic" }), /已禁用/);
+  assert.throws(() => assertAllowedSessionTarget({ modelId: "claude-3-7-sonnet" }), /已禁用/);
+  assert.throws(() => assertAllowedSessionTarget({ modelId: "anthropic/claude-sonnet-4" }), /已禁用/);
+  assert.doesNotThrow(() =>
+    assertAllowedSessionTarget({ providerId: "opencode", modelId: "opencode/deepseek-v4.1-flash-free" })
+  );
+
+  // Verify both desktop session entry points enforce assertAllowedSessionTarget
+  const [ipcCoreSrc, lifecycleSrc] = await Promise.all([
+    readFile(resolve("apps/desktop/src/MainIpcCore.ts"), "utf8"),
+    readFile(resolve("apps/desktop/src/MainIpcSessionLifecycle.ts"), "utf8"),
+  ]);
+  assert.match(ipcCoreSrc, /veloom:sessions:create[\s\S]{0,240}assertAllowedSessionTarget/);
+  assert.match(lifecycleSrc, /updateSessionConfigWithPlanGuard[\s\S]{0,300}assertAllowedSessionTarget/);
+});

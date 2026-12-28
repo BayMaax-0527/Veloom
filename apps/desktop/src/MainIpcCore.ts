@@ -5,6 +5,7 @@ import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { dialog } from "electron";
+import { assertAllowedSessionTarget } from "@veloom/shared/BlockedProviders.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { z } from "zod";
@@ -218,6 +219,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
   handle(
     "veloom:sessions:create",
     (_e, projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") => {
+      assertAllowedSessionTarget({ providerId });
       const normalizedTitle = title?.trim();
       if (mode === "fresh") return rt.db.createSession(projectId, providerId, normalizedTitle || "新对话");
       if (!normalizedTitle || normalizedTitle === "新对话") {
