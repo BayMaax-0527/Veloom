@@ -11,7 +11,7 @@
 
 .vl-toast-viewport.is-app {
   position: fixed;
-  top: calc(var(--vl-titlebar-height) + var(--vl-space-2));
+  bottom: var(--vl-space-8);
   left: calc(50vw + (var(--vl-sidebar-width, 240px) - var(--vl-right-width, 0px)) / 2);
   transform: translateX(-50%);
   z-index: var(--vl-z-toast);
@@ -115,7 +115,7 @@
 @keyframes vl-toast-in {
   from {
     opacity: 0;
-    transform: translateY(-8px) scale(0.98);
+    transform: translateY(8px) scale(0.98);
   }
   to {
     opacity: 1;

@@ -270,6 +270,9 @@ export const EN_SPACE = {
   // PdfPreview & PdfPreviewBars
   "sf.pdf.decodeFailed": "Failed to decode PDF data",
   "sf.pdf.loadFailed": "Failed to load PDF",
+  "sf.pdf.emptyFileError": "This PDF file is empty (0 bytes) or corrupted and cannot be previewed or edited.",
+  "sf.pdf.checkedState": "Checked",
+  "sf.pdf.uncheckedState": "Unchecked",
   "sf.pdf.renderPageFailed": "Failed to render page",
   "sf.pdf.toolbarAria": "PDF toolbar",
   "sf.pdf.pagingAria": "PDF page navigation",

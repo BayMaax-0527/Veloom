@@ -267,6 +267,9 @@ export const ZH_SPACE = {
   // PdfPreview & PdfPreviewBars
   "sf.pdf.decodeFailed": "PDF 数据解码失败",
   "sf.pdf.loadFailed": "PDF 加载失败",
+  "sf.pdf.emptyFileError": "该 PDF 文件为空（0 字节）或已损坏，无法预览或编辑。",
+  "sf.pdf.checkedState": "已勾选",
+  "sf.pdf.uncheckedState": "未勾选",
   "sf.pdf.renderPageFailed": "渲染页面失败",
   "sf.pdf.toolbarAria": "PDF 工具栏",
   "sf.pdf.pagingAria": "PDF 翻页",

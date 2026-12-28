@@ -101,10 +101,27 @@ interface PptSlideCanvasProps {
   onSelectBlock?: (block: PptBlockPreview) => void;
 }
 
-function resolvePrimaryTextStyle(block: PptBlockPreview): React.CSSProperties {
+function resolvePrimaryTextStyle(block: PptBlockPreview, boxHeightPx?: number): React.CSSProperties {
   const firstPara = block.paragraphs?.[0];
   const firstRun = firstPara?.runs?.[0];
-  const fontSizePx = ptToPx(firstRun?.fontSizePt, block.kind === "title" ? 32 : 18);
+  const allSizes = (block.paragraphs ?? [])
+    .flatMap((p) => p.runs.map((r) => r.fontSizePt))
+    .filter((pt): pt is number => typeof pt === "number" && Number.isFinite(pt) && pt > 0);
+  const hasMixedSizes = allSizes.length > 1 && Math.max(...allSizes) - Math.min(...allSizes) >= 4;
+  let fontSizePx = ptToPx(firstRun?.fontSizePt, block.kind === "title" ? 32 : 18);
+  // Prevent mixed title+subtitle blocks from blowing past the shape box while actively editing in a plain textarea
+  if (hasMixedSizes) {
+    const minPx = ptToPx(Math.min(...allSizes), 14);
+    fontSizePx = Math.round(((fontSizePx + minPx) / 2) * 10) / 10;
+  }
+  const lineCount = Math.max(1, block.text.split("\n").length);
+  const lineHeight = firstPara?.lineHeight ?? 1.32;
+  if (boxHeightPx && boxHeightPx > 24 && lineCount > 1) {
+    const maxFittingPx = (boxHeightPx * 0.9) / (lineCount * lineHeight);
+    if (fontSizePx > maxFittingPx) {
+      fontSizePx = Math.max(13, Math.round(maxFittingPx * 10) / 10);
+    }
+  }
   return {
     fontSize: `${fontSizePx}px`,
     fontWeight:
@@ -113,7 +130,7 @@ function resolvePrimaryTextStyle(block: PptBlockPreview): React.CSSProperties {
     fontFamily: firstRun?.fontFamily,
     color: firstRun?.color,
     textAlign: firstPara?.align ?? block.textAlign,
-    lineHeight: firstPara?.lineHeight ?? 1.32,
+    lineHeight,
   };
 }
 
@@ -142,6 +159,11 @@ export function PptSlideCanvas({
       : Math.round(baseW / (aspectRatio > 0 ? aspectRatio : 16 / 9));
 
   const [measuredWidth, setMeasuredWidth] = useState(0);
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEditingBlockId(null);
+  }, [slide.slideNumber, editable]);
 
   useEffect(() => {
     const el = frameRef.current;
@@ -299,14 +321,87 @@ export function PptSlideCanvas({
                     }}
                   />
                 ) : isTextEditable ? (
-                  <textarea
-                    className={styles.editableTextarea}
-                    style={resolvePrimaryTextStyle(block)}
-                    value={block.text}
-                    placeholder={textPlaceholder}
-                    aria-label={block.kind === "title" ? slide.title || "Title" : textPlaceholder || "Text"}
-                    onChange={(e) => onBlockTextChange?.(block.id, e.target.value)}
-                  />
+                  (() => {
+                    const hasRichPreview =
+                      Boolean(block.paragraphs && block.paragraphs.length > 0) &&
+                      block.text.trim().length > 0 &&
+                      editingBlockId !== block.id;
+                    const boxHeightPx = box.h * baseH;
+                    return (
+                      <>
+                        {hasRichPreview && block.paragraphs && (
+                          <div className={styles.textFlow} aria-hidden="true">
+                            {block.paragraphs.map((para, pi) => {
+                              const pStyle: React.CSSProperties = {
+                                textAlign: para.align ?? block.textAlign,
+                                paddingLeft: para.level ? `${para.level * 24}px` : undefined,
+                                marginTop: para.spaceBeforePt
+                                  ? `${ptToPx(para.spaceBeforePt, 0)}px`
+                                  : undefined,
+                                marginBottom: para.spaceAfterPt
+                                  ? `${ptToPx(para.spaceAfterPt, 0)}px`
+                                  : undefined,
+                                lineHeight: para.lineHeight,
+                              };
+                              const bulletColor = para.runs.find((run) => Boolean(run.color))?.color;
+                              return (
+                                <p key={pi} className={styles.paragraph} style={pStyle}>
+                                  {para.bullet && (
+                                    <span
+                                      className={styles.bullet}
+                                      style={bulletColor ? { color: bulletColor } : undefined}
+                                    >
+                                      {para.bullet}
+                                    </span>
+                                  )}
+                                  {para.runs.map((run, ri) => {
+                                    const runPx = ptToPx(run.fontSizePt, block.kind === "title" ? 32 : 16);
+                                    const deco = [
+                                      run.underline ? "underline" : "",
+                                      run.strike ? "line-through" : "",
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" ");
+                                    const runStyle: React.CSSProperties = {
+                                      color: run.color,
+                                      fontWeight: run.bold ? 700 : 400,
+                                      fontStyle: run.italic ? "italic" : undefined,
+                                      textDecoration: deco || undefined,
+                                      fontFamily: run.fontFamily,
+                                      fontSize: `${runPx}px`,
+                                    };
+                                    return (
+                                      <span key={ri} style={runStyle}>
+                                        {run.text}
+                                      </span>
+                                    );
+                                  })}
+                                </p>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <textarea
+                          className={`${styles.editableTextarea}${hasRichPreview ? ` ${styles.editableTextareaOverlay}` : ""}`}
+                          style={resolvePrimaryTextStyle(block, boxHeightPx)}
+                          value={block.text}
+                          placeholder={textPlaceholder}
+                          aria-label={
+                            block.kind === "title" ? slide.title || "Title" : textPlaceholder || "Text"
+                          }
+                          onFocus={() => setEditingBlockId(block.id)}
+                          onBlur={() => setEditingBlockId((cur) => (cur === block.id ? null : cur))}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              e.stopPropagation();
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          onChange={(e) => onBlockTextChange?.(block.id, e.target.value)}
+                        />
+                      </>
+                    );
+                  })()
                 ) : block.kind === "image" && block.imageDataUrl ? (
                   editable && !thumbnail && typeof block.imageIndex === "number" && onReplaceImage ? (
                     <div className={editStyles.pptImageEditWrap} style={{ width: "100%", height: "100%" }}>

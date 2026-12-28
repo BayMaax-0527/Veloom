@@ -267,6 +267,7 @@
   /* ── Component Tokens: Unified Document & Canvas Stage (consolidated from ThemeUnifiedDocStage) ── */
   --vl-doc-stage-bg: #f6f7f9;
   --vl-doc-paper-bg: var(--vl-palette-white);
+  --vl-pdf-paper-ink: var(--vl-palette-gray-700);
   --vl-doc-paper-border: rgba(15, 17, 21, 0.075);
   --vl-doc-paper-shadow: 0 1px 3px rgba(15, 17, 21, 0.04), 0 6px 20px -10px rgba(15, 17, 21, 0.06);
   --vl-canvas-stage-bg: #f7f8fa;
