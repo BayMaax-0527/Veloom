@@ -369,9 +369,22 @@
     line-height: 1.4;
   }
 
+  .wordTableWrap {
+    margin: 0;
+  }
+
+  .wordEditTable {
+    width: 100%;
+  }
+
+  .wordEditTable th,
+  .wordEditTable td {
+    padding: 8px 10px;
+  }
+
   .wordTableInput {
     width: 100%;
-    min-width: 64px;
+    min-width: 44px;
     padding: 2px 4px;
     border: var(--vl-border-width) solid transparent;
     border-radius: var(--vl-radius-xs);

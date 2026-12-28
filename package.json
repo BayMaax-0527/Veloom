@@ -44,7 +44,7 @@
     "apps/*"
   ],
   "scripts": {
-    "check:rules": "node --import tsx scripts/CheckIronRules.ts && node --import tsx scripts/CheckVisualRules.ts && node --import tsx scripts/CheckArchRules.ts && node --import tsx scripts/CheckRegexBaseline.ts && node --import tsx scripts/CheckI18nCoverage.ts && node --import tsx scripts/CheckBiomeWarnings.ts && node --import tsx scripts/CheckDocsSync.ts",
+    "check:rules": "node --import tsx scripts/CheckIronRules.ts && node --import tsx scripts/CheckVisualRules.ts && node --import tsx scripts/CheckArchRules.ts && node --import tsx scripts/CheckRegexBaseline.ts && node --import tsx scripts/CheckI18nCoverage.ts && node --import tsx scripts/CheckBiomeWarnings.ts && node --import tsx scripts/CheckDocsSync.ts && node --import tsx scripts/CheckContractParity.ts",
     "check:regex": "node --import tsx scripts/CheckRegexBaseline.ts --report",
     "check:i18n": "node --import tsx scripts/CheckI18nCoverage.ts --report",
     "lint": "biome lint --diagnostic-level=error",
@@ -55,6 +55,9 @@
     "test:ui": "vitest run --config packages/ui/VitestConfig.ts",
     "test:surface": "node --import tsx scripts/SurfaceDesktop.ts",
     "test:e2e": "node --import tsx scripts/ElectronE2eSmoke.ts",
+    "test:ui-flow": "node --import tsx scripts/RunPlaywrightUiSuite.ts",
+    "test:dual-eval": "node --import tsx scripts/RunDualEngineEval.ts",
+    "showcase:build": "node --import tsx scripts/BuildShowcaseSuite.ts",
     "test:loom-eval": "node --import tsx --test scripts/loom-eval/*.test.ts",
     "test:audit": "node --import tsx --import ./scripts/NodeCssStub.ts --test scripts/*Regression.test.ts",
     "visual:baseline": "node --import tsx scripts/CaptureVisualBaseline.ts",
@@ -150,6 +153,7 @@
     "electron": "^44.11.1",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.4",
+    "playwright-core": "^1.66.1",
     "tsx": "^4.23.15",
     "typescript": "^5.8.3",
     "vite": "^8.4.0",

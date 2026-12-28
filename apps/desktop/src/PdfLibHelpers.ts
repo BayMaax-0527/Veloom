@@ -80,13 +80,16 @@ function buildDefaultCjkFontCandidates(): string[] {
   const winFontsDir = join(process.env.WINDIR || "C:\\Windows", "Fonts");
   if (process.platform === "darwin") {
     return [
+      // Prefer PingFang / single-face Arial Unicode TTF / Hiragino Sans GB before STHeiti,
+      // because STHeiti TTC's AAT morx table maps horizontal CJK punctuation (，、：（）) to
+      // rotated vertical glyphs when subsetted by @pdf-lib/fontkit.
       "/System/Library/Fonts/PingFang.ttc",
-      "/System/Library/Fonts/STHeiti Light.ttc",
-      "/System/Library/Fonts/STHeiti Medium.ttc",
-      "/System/Library/Fonts/Supplemental/Songti.ttc",
-      "/System/Library/Fonts/Hiragino Sans GB.ttc",
       "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
       "/Library/Fonts/Arial Unicode.ttf",
+      "/System/Library/Fonts/Hiragino Sans GB.ttc",
+      "/System/Library/Fonts/Supplemental/Songti.ttc",
+      "/System/Library/Fonts/STHeiti Light.ttc",
+      "/System/Library/Fonts/STHeiti Medium.ttc",
     ];
   }
   if (process.platform === "win32") {

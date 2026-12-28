@@ -13,6 +13,7 @@ import { PdfPageThumbRail } from "./PdfPageThumbRail.js";
 import { PdfTopEditTools } from "./PdfPreviewBars.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
+import { WordDocPreview } from "./WordDocPreview.js";
 
 function installMockEditOffice(
   impl?: (input: unknown) => Promise<OfficeWorkbenchEditResult>
@@ -523,5 +524,66 @@ describe("Office & PDF Workbench Redesign", () => {
     expect(screen.getByRole("button", { name: /退出聚焦|Exit Focus/i })).toBeTruthy();
     fireEvent.keyDown(prevContainer.firstElementChild!, { key: "Escape" });
     expect(screen.queryByRole("button", { name: /退出聚焦|Exit Focus/i })).toBeNull();
+  });
+
+  it("auto-sizes Word block textareas via scrollHeight and sets size=1 on Word table inputs", () => {
+    const scrollHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get() {
+        return this.tagName === "TEXTAREA" ? 96 : 0;
+      },
+    });
+    try {
+      const { container } = render(
+        <WordDocPreview
+          relativePath="docs/long.docx"
+          displayName="long.docx"
+          filePath="/proj/docs/long.docx"
+          projectRoot="/proj"
+          blocks={[
+            {
+              id: "p1",
+              index: 1,
+              type: "paragraph",
+              text: "这是一段会自动换行的长段落，测试 Word 轻量编辑模式下 textarea 不会因为没有手动换行符而被截断为单行高度。",
+            },
+            {
+              id: "t1",
+              index: 2,
+              type: "table",
+              text: "",
+              rows: [
+                ["季度", "营收", "毛利率", "客户数", "实施均耗"],
+                ["2026 Q4", "1,680", "73.4%", "112", "9.5"],
+              ],
+            },
+          ]}
+          hasPdfLayer={false}
+          locatedBlockId={null}
+          backLabel="返回"
+          onSwitchToPdf={vi.fn()}
+          onAnchorChange={vi.fn()}
+          onAskAi={vi.fn()}
+        />
+      );
+      fireEvent.click(screen.getByRole("button", { name: /^编辑$|^Edit$/i }));
+      const ta = container.querySelector("textarea") as HTMLTextAreaElement | null;
+      expect(ta).toBeTruthy();
+      expect(ta?.style.height).toBe("96px");
+      const tableInputs = Array.from(
+        container.querySelectorAll<HTMLInputElement>("table input[type='text']")
+      );
+      expect(tableInputs.length).toBe(10);
+      for (const inp of tableInputs) {
+        expect(inp.getAttribute("size")).toBe("1");
+      }
+    } finally {
+      if (scrollHeightDesc) {
+        Object.defineProperty(HTMLElement.prototype, "scrollHeight", scrollHeightDesc);
+      } else {
+        delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+      }
+    }
   });
 });

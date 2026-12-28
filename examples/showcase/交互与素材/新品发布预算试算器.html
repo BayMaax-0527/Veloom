@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>云帆 3.0 发布预算与 ARR 交互试算器</title>
+  <style>
+    :root { --bg:#f8fafc; --card:#ffffff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --accent:#2563eb; --ok:#059669; }
+    * { box-sizing: border-box; }
+    body { margin:0; padding:24px; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; background:var(--bg); color:var(--ink); }
+    .wrap { max-width:760px; margin:0 auto; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:24px; }
+    h1 { margin:0 0 6px; font-size:20px; }
+    .sub { margin:0 0 20px; color:var(--muted); font-size:13px; }
+    .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-bottom:20px; }
+    .kpi { border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:#f8fafc; }
+    .kpi span { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; }
+    .kpi strong { font-size:20px; color:var(--ink); }
+    .kpi strong.ok { color:var(--ok); }
+    .ctrl { margin-bottom:14px; }
+    .ctrl label { display:flex; justify-content:space-between; font-size:13px; font-weight:500; margin-bottom:6px; }
+    input[type=range] { width:100%; accent-color:var(--accent); }
+    .bar { height:12px; border-radius:999px; background:#e2e8f0; overflow:hidden; margin-top:16px; }
+    .bar > i { display:block; height:100%; background:linear-gradient(90deg,#2563eb,#10b981); transition:width 150ms ease; }
+    .note { margin-top:10px; font-size:12px; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <h1>云帆 3.0 发布预算与 2027 ARR 试算器</h1>
+    <p class="sub">纯本地离线交互页面 · 拖动滑块即可模拟 2027 预期 ARR 与发布投入产出比（ROI）</p>
+    <section class="grid">
+      <div class="kpi"><span>2027 预测总 ARR</span><strong id="arrOut">7,808 万元</strong></div>
+      <div class="kpi"><span>发布会总投入</span><strong id="budgetOut">260 万元</strong></div>
+      <div class="kpi"><span>新增营收 / 发布预算 ROI</span><strong id="roiOut" class="ok">11.5x</strong></div>
+    </section>
+    <div class="ctrl">
+      <label><span>2027 计划新签企业客户数</span><strong id="newCustVal">78 家</strong></label>
+      <input id="newCust" type="range" min="30" max="150" step="2" value="78" />
+    </div>
+    <div class="ctrl">
+      <label><span>新签平均客单价（ACV）</span><strong id="acvVal">42 万元</strong></label>
+      <input id="acv" type="range" min="25" max="80" step="1" value="42" />
+    </div>
+    <div class="ctrl">
+      <label><span>老客净金额留存率（NDR）</span><strong id="ndrVal">116%</strong></label>
+      <input id="ndr" type="range" min="95" max="135" step="1" value="116" />
+    </div>
+    <div class="ctrl">
+      <label><span>云帆 3.0 发布会预算</span><strong id="budgetVal">260 万元</strong></label>
+      <input id="budget" type="range" min="180" max="360" step="10" value="260" />
+    </div>
+    <div class="bar"><i id="progressBar" style="width:100%"></i></div>
+    <p class="note" id="goalNote">已达到 2027 年度 7,800 万元营收目标（+8 万元安全垫）。</p>
+  </main>
+  <script>
+    const baseArr = 4830;
+    const targetArr = 7800;
+    const ids = ["newCust", "acv", "ndr", "budget"];
+    function update() {
+      const newCust = Number(document.getElementById("newCust").value);
+      const acv = Number(document.getElementById("acv").value);
+      const ndr = Number(document.getElementById("ndr").value);
+      const budget = Number(document.getElementById("budget").value);
+      const retained = baseArr * (ndr / 100);
+      const added = newCust * acv * 0.68;
+      const total = Math.round(retained + added);
+      const incremental = Math.max(0, total - baseArr);
+      const roi = (incremental / budget).toFixed(1);
+      document.getElementById("newCustVal").textContent = newCust + " 家";
+      document.getElementById("acvVal").textContent = acv + " 万元";
+      document.getElementById("ndrVal").textContent = ndr + "%";
+      document.getElementById("budgetVal").textContent = budget + " 万元";
+      document.getElementById("arrOut").textContent = total.toLocaleString("zh-CN") + " 万元";
+      document.getElementById("budgetOut").textContent = budget + " 万元";
+      document.getElementById("roiOut").textContent = roi + "x";
+      const pct = Math.min(100, Math.round((total / targetArr) * 100));
+      document.getElementById("progressBar").style.width = pct + "%";
+      const diff = total - targetArr;
+      document.getElementById("goalNote").textContent =
+        diff >= 0
+          ? "已达到 2027 年度 7,800 万元营收目标（+" + diff + " 万元安全垫）。"
+          : "距离 2027 年度 7,800 万元目标还差 " + Math.abs(diff) + " 万元，可提高新签或 NDR。";
+    }
+    for (const id of ids) document.getElementById(id).addEventListener("input", update);
+    update();
+  </script>
+</body>
+</html>
