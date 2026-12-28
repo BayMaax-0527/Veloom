@@ -78,6 +78,10 @@ interface SettingsModalProps {
   engineCommands?: ReadonlyArray<Pick<AvailableCommandItem, "name">>;
   onRefreshProviders: () => Promise<void>;
   onPickProject?: () => Promise<void>;
+  onRebindProject?: (
+    projectId: string,
+    options?: { folderPath?: string; migrateLegacyFiles?: boolean }
+  ) => Promise<ProjectRecord | null | void>;
   onOpenPlugins?: () => void;
   onReopenOnboarding?: () => void;
 }
@@ -158,6 +162,7 @@ export function SettingsModal({
   engineCommands,
   onRefreshProviders,
   onPickProject,
+  onRebindProject,
   onOpenPlugins,
   onReopenOnboarding,
 }: SettingsModalProps) {
@@ -423,6 +428,7 @@ export function SettingsModal({
                 engineCommands={engineCommands}
                 onRefreshProviders={onRefreshProviders}
                 onPickProject={onPickProject}
+                onRebindProject={onRebindProject}
                 onReopenOnboarding={
                   onReopenOnboarding
                     ? () => {

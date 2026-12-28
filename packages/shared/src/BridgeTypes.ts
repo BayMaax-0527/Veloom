@@ -119,8 +119,19 @@ export interface VeloomApi {
   projects: {
     list: () => Promise<ProjectRecord[]>;
     pickAndOpen: () => Promise<ProjectRecord | null>;
-    ensureDefault: () => Promise<ProjectRecord>;
+    ensureDefault: () => Promise<ProjectRecord | null>;
     remove: (projectId: string) => Promise<{ ok: boolean }>;
+    rebindPath?: (
+      projectId: string,
+      options?: { folderPath?: string; migrateLegacyFiles?: boolean }
+    ) => Promise<{
+      ok: boolean;
+      project?: ProjectRecord;
+      copiedFiles?: number;
+      skippedConflicts?: number;
+      canceled?: boolean;
+      error?: string;
+    }>;
   };
   files: {
     list: (dirPath: string, projectRoot: string, includeHidden?: boolean) => Promise<FileEntry[]>;
@@ -544,22 +555,37 @@ export interface VeloomApi {
     pickDirectory: (title?: string) => Promise<string | null>;
     setThemeSource: (theme: ThemePreference) => Promise<{ ok: boolean; resolvedTheme: "light" | "dark" }>;
     openDataDir: () => Promise<{ ok: boolean; path: string }>;
-    exportBackup: () => Promise<{
+    openBackupDir?: () => Promise<{ ok: boolean; path?: string; error?: string }>;
+    pickBackupDir?: (options?: { projectId?: string }) => Promise<{
+      ok: boolean;
+      dir?: string;
+      insideProject?: boolean;
+      projectName?: string;
+      canceled?: boolean;
+      error?: string;
+    }>;
+    listBackups?: (options?: { projectId?: string | null }) => Promise<{
+      dir: string;
+      isCustom: boolean;
+      insideAppData: boolean;
+      items: import("./CoreTypes.js").BackupArchiveListItem[];
+      projectItems: import("./CoreTypes.js").BackupArchiveListItem[];
+    }>;
+    inspectBackup?: (filePath?: string) => Promise<import("./CoreTypes.js").BackupInspectResult>;
+    exportBackup: (options?: import("./CoreTypes.js").BackupExportOptions) => Promise<{
       ok: boolean;
       savedPath?: string;
       fileCount?: number;
       omittedCount?: number;
+      encrypted?: boolean;
+      scope?: import("./CoreTypes.js").BackupScope;
       notice?: string;
       canceled?: boolean;
       error?: string;
     }>;
-    restoreBackup: () => Promise<{
-      ok: boolean;
-      restoredFiles?: number;
-      notice?: string;
-      canceled?: boolean;
-      error?: string;
-    }>;
+    restoreBackup: (
+      options?: import("./CoreTypes.js").BackupRestoreOptions
+    ) => Promise<import("./CoreTypes.js").BackupRestoreResult>;
     exportDiagnostics: () => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
     getRuntimeEnvCheck: () => Promise<import("./CoreTypes.js").RuntimeEnvProbeResult>;
     getStorageBreakdown: () => Promise<

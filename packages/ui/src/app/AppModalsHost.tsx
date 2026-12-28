@@ -472,6 +472,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         engineCommands={activeEngineCommands}
         onRefreshProviders={actions.refreshProviders}
         onPickProject={actions.handlePickProject}
+        onRebindProject={actions.handleRebindProject}
         onOpenPlugins={nav.openPluginHome}
         onReopenOnboarding={() => {
           setResumeOnboardingAfterSettings(false);

@@ -368,14 +368,9 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       {
         list: async () => [],
         pickAndOpen: async () => null,
-        ensureDefault: async () => ({
-          id: "mock-default-project",
-          name: "Mock Workspace",
-          path: "/tmp/veloom-mock-project",
-          createdAt: new Date().toISOString(),
-          lastOpenedAt: new Date().toISOString(),
-        }),
+        ensureDefault: async () => null,
         remove: async () => ({ ok: true }),
+        rebindPath: async () => ({ ok: false, canceled: true }),
       },
       overrides.projects
     ),
@@ -638,6 +633,16 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         cleanupStorage: async () => ({ ok: true, freedBytes: 0, prunedRuns: 0 }),
         runAutoBackupNow: async () => ({ ok: true, fileCount: 0, totalCopies: 0 }),
         openDataDir: async () => ({ ok: true, path: DEFAULT_STORAGE_BREAKDOWN.dataDir }),
+        openBackupDir: async () => ({ ok: true, path: `${DEFAULT_STORAGE_BREAKDOWN.dataDir}/auto-backups` }),
+        pickBackupDir: async () => ({ ok: false, canceled: true }),
+        listBackups: async () => ({
+          dir: `${DEFAULT_STORAGE_BREAKDOWN.dataDir}/auto-backups`,
+          isCustom: false,
+          insideAppData: true,
+          items: [],
+          projectItems: [],
+        }),
+        inspectBackup: async () => ({ ok: false, canceled: true }),
         setThemeSource: async (theme) => ({
           ok: true,
           resolvedTheme: theme === "dark" ? "dark" : "light",

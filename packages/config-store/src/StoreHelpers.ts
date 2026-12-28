@@ -256,7 +256,8 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
     intervalDays: 7,
     maxCopies: 5,
     lastBackupAt: null,
-    conversationScope: "loom_only",
+    conversationScope: "all",
+    backupDir: null,
   },
   budget: {
     dailyLimitUsd: null,
@@ -690,9 +691,15 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
           ? raw.autoBackup.lastBackupAt.trim()
           : null,
       conversationScope:
-        raw?.autoBackup?.conversationScope === "all" || raw?.autoBackup?.conversationScope === "none"
+        raw?.autoBackup?.conversationScope === "loom_only" ||
+        raw?.autoBackup?.conversationScope === "all" ||
+        raw?.autoBackup?.conversationScope === "none"
           ? raw.autoBackup.conversationScope
-          : "loom_only",
+          : "all",
+      backupDir:
+        typeof raw?.autoBackup?.backupDir === "string" && raw.autoBackup.backupDir.trim()
+          ? raw.autoBackup.backupDir.trim()
+          : null,
     },
     budget: {
       dailyLimitUsd: (() => {

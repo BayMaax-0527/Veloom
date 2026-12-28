@@ -293,7 +293,7 @@ it("changes the Loomi shortcut, background, new-chat reference, and outbound loc
 it("opens a specific record in storage and allows switching dates", async () => {
   const { readDay } = setup("data", "2026-12-09");
   await screen.findByText("内容 2026-12-09");
-  expect(screen.getByText("定时自动备份与脱敏导出")).toBeTruthy();
+  expect(screen.getByText("数据备份与无损还原")).toBeTruthy();
   expect(readDay).toHaveBeenCalledWith(GLOBAL_LOOM_ID, "2026-12-09");
   fireEvent.click(screen.getByText("2026-12-10"));
   await screen.findByText("内容 2026-12-10");

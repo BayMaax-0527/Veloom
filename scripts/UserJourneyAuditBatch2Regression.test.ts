@@ -144,7 +144,7 @@ test("Batch 2 (P0-9 + P1-23): Backup export respects conversationScope and resto
     });
 
     // P1-23: Verify explicit conversationScope filtering ("none" vs "loom_only" vs "all")
-    assert.equal(DEFAULT_APP_PREFERENCES.autoBackup?.conversationScope, "loom_only");
+    assert.equal(DEFAULT_APP_PREFERENCES.autoBackup?.conversationScope, "all");
     const noneSnap = exportDatabase(dir, { conversationScope: "none" });
     assert.equal(noneSnap?.tables.sessions.length, 0);
     assert.equal(noneSnap?.tables.messages.length, 0);

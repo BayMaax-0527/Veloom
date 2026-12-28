@@ -84,6 +84,8 @@ const api: VeloomApi = {
     pickAndOpen: () => ipcRenderer.invoke("veloom:projects:pick"),
     ensureDefault: () => ipcRenderer.invoke("veloom:projects:ensureDefault"),
     remove: (projectId: string) => ipcRenderer.invoke("veloom:projects:remove", projectId),
+    rebindPath: (projectId: string, options?: { folderPath?: string; migrateLegacyFiles?: boolean }) =>
+      ipcRenderer.invoke("veloom:projects:rebindPath", projectId, options),
   },
   files: {
     list: (dirPath: string, projectRoot: string, includeHidden?: boolean) =>
@@ -526,8 +528,16 @@ const api: VeloomApi = {
     pickDirectory: (title?: string) => ipcRenderer.invoke("veloom:settings:pickDirectory", title),
     setThemeSource: (theme: ThemePreference) => ipcRenderer.invoke("veloom:settings:setThemeSource", theme),
     openDataDir: () => ipcRenderer.invoke("veloom:settings:openDataDir"),
-    exportBackup: () => ipcRenderer.invoke("veloom:settings:exportBackup"),
-    restoreBackup: () => ipcRenderer.invoke("veloom:settings:restoreBackup"),
+    openBackupDir: () => ipcRenderer.invoke("veloom:settings:openBackupDir"),
+    pickBackupDir: (options?: { projectId?: string }) =>
+      ipcRenderer.invoke("veloom:settings:pickBackupDir", options),
+    listBackups: (options?: { projectId?: string | null }) =>
+      ipcRenderer.invoke("veloom:settings:listBackups", options),
+    inspectBackup: (filePath?: string) => ipcRenderer.invoke("veloom:settings:inspectBackup", filePath),
+    exportBackup: (options?: import("@veloom/shared/Types.js").BackupExportOptions) =>
+      ipcRenderer.invoke("veloom:settings:exportBackup", options),
+    restoreBackup: (options?: import("@veloom/shared/Types.js").BackupRestoreOptions) =>
+      ipcRenderer.invoke("veloom:settings:restoreBackup", options),
     exportDiagnostics: () => ipcRenderer.invoke("veloom:settings:exportDiagnostics"),
     getRuntimeEnvCheck: () => ipcRenderer.invoke("veloom:settings:getRuntimeEnvCheck"),
     getStorageBreakdown: () => ipcRenderer.invoke("veloom:settings:getStorageBreakdown"),

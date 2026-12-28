@@ -24,7 +24,7 @@ import { maxOfficeBytes, officeStamp, officeTypes, officeWarning, readOfficeText
 export { captureBinding, readCaptures } from "./CoreCaptures.js";
 
 const blocked =
-  /^(?:\.|node_modules$|looms?$|loom2$|loom-core$|VeloomLoom$|veloom-data$|backups?$|auto-backups$|secrets?(?:\.|$)|credentials?(?:\.|$)|veloom-backup-|脉络备份)/i;
+  /^(?:\.|node_modules$|looms?$|loom2$|loom-core$|VeloomLoom$|veloom-data$|backups?$|auto-backups$|secrets?(?:\.|$)|credentials?(?:\.|$)|veloom-backup-|veloom-project-backup-|veloom-auto-|脉络备份)/i;
 const supported = /\.(?:md|mdx|txt|csv|tsv|rst|json|vmap)$/i;
 const unsupportedDocument = /\.(?:docx?|xlsx?|pptx?|pdf|eml)$/i;
 const maxCandidates = 5000;

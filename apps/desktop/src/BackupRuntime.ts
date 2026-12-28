@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { mkdir, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import type { SecretCodec } from "../../../packages/config-store/src/StoreHelpers.js";
+import type { BackupScope } from "../../../packages/shared/src/CoreTypes.js";
 import type { SnapshotPort } from "../../../packages/context-loom/src/core/SnapshotSchema.js";
 import { exportSanitizedBackupBuffer, type SavedArchive } from "./BackupArchive.js";
+import { resolveAutoBackupDir } from "./BackupDir.js";
 import { BackupFileTransaction, backupRoots, existingFile, resolveUnder } from "./BackupFiles.js";
 import { trashBackupPath } from "./BackupTrash.js";
 
@@ -12,11 +15,22 @@ interface Runtime {
   cachedPreferences?: {
     autoBackup?: {
       conversationScope?: import("../../../packages/shared/src/Types.js").BackupConversationScope;
+      backupDir?: string | null;
     };
   };
-  configStore: { withBackupLock<T>(fn: () => Promise<T>): Promise<T> };
+  configStore: {
+    withBackupLock<T>(fn: () => Promise<T>): Promise<T>;
+    getSecretCodec?: () => SecretCodec | undefined;
+  };
   db: { listProjects(): Array<{ id: string; path: string }> };
   loomCore: SnapshotPort & { refresh(): Promise<void>; cancel(): Promise<void> };
+}
+
+export interface RuntimeArchiveOptions {
+  scope?: BackupScope;
+  projectId?: string;
+  encrypted?: boolean;
+  passphrase?: string;
 }
 
 // Never acquire a second ConfigStore lock via access()/refresh() while holding withBackupLock.
@@ -34,29 +48,41 @@ function bindingStamp(rt: Runtime) {
   return JSON.stringify({ projects, stamps });
 }
 
-export async function runtimeArchive(rt: Runtime) {
+export async function runtimeArchive(rt: Runtime, options: RuntimeArchiveOptions = {}) {
+  const isProject = options.scope === "project";
   let confirmed = "";
-  try {
-    const before = bindingStamp(rt);
-    await rt.loomCore.refresh();
-    if (bindingStamp(rt) === before) confirmed = before;
-  } catch {
-    /* Isolate a storage fault from the rest of the application's backup. */
+  if (!isProject) {
+    try {
+      const before = bindingStamp(rt);
+      await rt.loomCore.refresh();
+      if (bindingStamp(rt) === before) confirmed = before;
+    } catch {
+      /* Isolate a storage fault from the rest of the application's backup. */
+    }
   }
   return rt.configStore.withBackupLock(() =>
     exportSanitizedBackupBuffer({
       dataDir: rt.dataDir,
-      conversationScope: rt.cachedPreferences?.autoBackup?.conversationScope,
-      core: {
-        async snapshot() {
-          if (!confirmed || bindingStamp(rt) !== confirmed) throw new Error("脉络来源未能核实");
-          // Direct worker snapshot, which never reads the host's configuration.
-          const value = await rt.loomCore.snapshot();
-          if (bindingStamp(rt) !== confirmed) throw new Error("备份期间脉络授权已改变");
-          return value;
-        },
-        restore: (value) => rt.loomCore.restore(value),
-      },
+      conversationScope: isProject ? "all" : (rt.cachedPreferences?.autoBackup?.conversationScope ?? "all"),
+      scope: options.scope ?? "global",
+      projectId: options.projectId,
+      encrypted: options.encrypted,
+      passphrase: options.passphrase,
+      secretCodec: options.encrypted ? rt.configStore.getSecretCodec?.() : undefined,
+      ...(isProject
+        ? {}
+        : {
+            core: {
+              async snapshot() {
+                if (!confirmed || bindingStamp(rt) !== confirmed) throw new Error("脉络来源未能核实");
+                // Direct worker snapshot, which never reads the host's configuration.
+                const value = await rt.loomCore.snapshot();
+                if (bindingStamp(rt) !== confirmed) throw new Error("备份期间脉络授权已改变");
+                return value;
+              },
+              restore: (value) => rt.loomCore.restore(value),
+            },
+          }),
     })
   );
 }
@@ -99,7 +125,11 @@ export async function saveUserArchive(path: string, archive: SavedArchive) {
   let notice = archive.notice;
   // Never silently replace a complete archive with a partial one, even in the manual save dialog.
   if (exists && notice) {
-    rel = rel.replace(/\.zip$/i, "") + "-partial-" + randomUUID().slice(0, 6) + ".zip";
+    rel =
+      rel.replace(/\.(?:zip|vbackup)$/i, "") +
+      "-partial-" +
+      randomUUID().slice(0, 6) +
+      (rel.toLowerCase().endsWith(".vbackup") ? ".vbackup" : ".zip");
     notice += "。已另存为 " + rel;
   }
   const staging = await publishArchive(root, rel, archive.buffer, exists && !notice);
@@ -117,14 +147,19 @@ async function managedArchives(dir: string) {
     .reverse();
 }
 
-export async function backupSummary(dataDir: string) {
-  const dir = resolveUnder(backupRoots(dataDir).data, "auto-backups", true);
+export async function backupSummary(dataDir: string, configuredBackupDir?: string | null) {
+  const { dir } = resolveAutoBackupDir(dataDir, configuredBackupDir);
   const files = await managedArchives(dir);
   return { count: files.length, partial: !!files.length && partial(files[0]) };
 }
 
-export async function saveAutoArchive(dataDir: string, archive: SavedArchive, maxCopies: number) {
-  const dir = resolveUnder(backupRoots(dataDir).data, "auto-backups", true);
+export async function saveAutoArchive(
+  dataDir: string,
+  archive: SavedArchive,
+  maxCopies: number,
+  configuredBackupDir?: string | null
+) {
+  const { dir } = resolveAutoBackupDir(dataDir, configuredBackupDir);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const filename =

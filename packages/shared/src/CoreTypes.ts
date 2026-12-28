@@ -120,6 +120,10 @@ export interface ProjectRecord {
   path: string;
   createdAt: string;
   lastOpenedAt: string;
+  /** True when the recorded project directory does not currently exist on disk. */
+  pathMissing?: boolean;
+  /** True when a legacy project folder still resides inside the application userData directory. */
+  inAppData?: boolean;
 }
 
 export const DEFAULT_NEW_SESSION_TITLE = "新对话";
@@ -439,6 +443,7 @@ export interface RuntimeEnvConfig {
 }
 
 export type BackupConversationScope = "loom_only" | "all" | "none";
+export type BackupScope = "global" | "project";
 
 export interface AutoBackupConfig {
   enabled: boolean;
@@ -446,6 +451,68 @@ export interface AutoBackupConfig {
   maxCopies: number;
   lastBackupAt?: string | null;
   conversationScope?: BackupConversationScope;
+  /** Custom user-chosen directory for automatic backups (external folder or project `.veloom-backups`). */
+  backupDir?: string | null;
+}
+
+export interface BackupExportOptions {
+  scope?: BackupScope;
+  projectId?: string;
+  encrypted?: boolean;
+  passphrase?: string;
+  saveToDir?: string;
+}
+
+export interface BackupInspectResult {
+  ok: boolean;
+  canceled?: boolean;
+  filePath?: string;
+  encrypted?: boolean;
+  scope?: BackupScope;
+  schema?: string;
+  projectId?: string;
+  projectName?: string;
+  projectPath?: string;
+  createdAt?: string;
+  sizeBytes?: number;
+  error?: string;
+}
+
+export interface BackupRestoreOptions {
+  filePath?: string;
+  passphrase?: string;
+  targetProjectPath?: string;
+}
+
+export interface RestoredProjectSummary {
+  id: string;
+  name: string;
+  path: string;
+  pathMissing: boolean;
+}
+
+export interface BackupRestoreResult {
+  ok: boolean;
+  restoredFiles?: number;
+  notice?: string;
+  canceled?: boolean;
+  error?: string;
+  needsPassphrase?: boolean;
+  scope?: BackupScope;
+  encrypted?: boolean;
+  restoredProjects?: RestoredProjectSummary[];
+  missingCredentialHints?: string[];
+}
+
+export interface BackupArchiveListItem {
+  name: string;
+  path: string;
+  sizeBytes: number;
+  mtimeMs: number;
+  encrypted: boolean;
+  partial: boolean;
+  scope: "auto" | "project" | "manual";
+  sourceLabel?: string;
 }
 
 export interface UsageBudgetConfig {
@@ -487,6 +554,8 @@ export interface StorageBreakdownResult {
   scheduledRunCount: number;
   autoBackupCount: number;
   lastAutoBackupAt: string | null;
+  autoBackupDir?: string;
+  autoBackupInAppData?: boolean;
 }
 
 export interface BudgetStatusSnapshot {

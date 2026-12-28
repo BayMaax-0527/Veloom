@@ -21,6 +21,7 @@ import type {
 import { app, dialog, shell } from "electron";
 import { z } from "zod";
 import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
+import { resolveAutoBackupDir } from "./BackupDir.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { effectiveHistory, historyText, scopedHistory } from "./ConversationHistory.js";
 import {
@@ -188,7 +189,8 @@ export async function runLocalAutoBackup(rt: MainRuntime): Promise<AutoBackupRes
       const { savedPath, filename, notice, totalCopies } = await saveAutoArchive(
         rt.dataDir,
         archive,
-        rt.cachedPreferences.autoBackup?.maxCopies ?? 5
+        rt.cachedPreferences.autoBackup?.maxCopies ?? 5,
+        rt.cachedPreferences.autoBackup?.backupDir
       );
       const nowIso = new Date().toISOString();
       rt.cachedPreferences = await rt.configStore.setAppPreferences({
@@ -258,7 +260,8 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
   handle(
     "veloom:settings:getStorageBreakdown",
     async (): Promise<StorageBreakdownResult & { lastBackupPartial: boolean }> => {
-      const backupDir = join(rt.dataDir, "auto-backups");
+      const resolvedBackup = resolveAutoBackupDir(rt.dataDir, rt.cachedPreferences.autoBackup?.backupDir);
+      const backupDir = resolvedBackup.dir;
       const [
         dbMain,
         dbWal,
@@ -280,7 +283,10 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
         dirSizeBytes(join(rt.dataDir, "canvas-runs")),
         dirSizeBytes(join(rt.dataDir, "preview-cache")),
         dirSizeBytes(backupDir),
-        backupSummary(rt.dataDir).catch(() => ({ count: 0, partial: false })),
+        backupSummary(rt.dataDir, rt.cachedPreferences.autoBackup?.backupDir).catch(() => ({
+          count: 0,
+          partial: false,
+        })),
       ]);
       const databaseBytes = dbMain + dbWal + dbShm;
       const loomBytes = loomsBytes + inboxBytes;
@@ -305,6 +311,8 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
         autoBackupCount: autoBackupFiles.count,
         lastBackupPartial: autoBackupFiles.partial,
         lastAutoBackupAt: rt.cachedPreferences.autoBackup?.lastBackupAt ?? null,
+        autoBackupDir: resolvedBackup.dir,
+        autoBackupInAppData: resolvedBackup.insideAppData,
       };
     }
   );

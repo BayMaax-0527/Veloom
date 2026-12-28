@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { basename } from "node:path";
-import ZipStream from "zip-stream";
-import JSZip from "jszip";
+import type { SecretCodec } from "../../../packages/config-store/src/StoreHelpers.js";
 import {
   PERSONAL_SKILLS_REGISTRY_FILE,
   sanitizePersonalSkillSlug,
@@ -16,6 +15,7 @@ import {
   isBlockedCliProviderId,
   isBlockedMcpServer,
 } from "../../../packages/shared/src/BlockedProviders.js";
+import type { BackupScope, RestoredProjectSummary } from "../../../packages/shared/src/CoreTypes.js";
 import { isBlockedRuntimeEnvVarName } from "../../../packages/shared/src/SecurityRules.js";
 import {
   backupConfigFiles,
@@ -24,6 +24,18 @@ import {
   sanitizeConfig,
   sanitizeSkill,
 } from "./BackupConfig.js";
+import {
+  decryptBackupBuffer,
+  encryptBackupBuffer,
+  inspectEncryptedBackupHeader,
+  isEncryptedBackupBuffer,
+} from "./BackupCrypto.js";
+import {
+  ENCRYPTED_EXTRA_CONFIG_FILES,
+  collectMissingCredentialHints,
+  exportEncryptedConfig,
+  restoreEncryptedConfig,
+} from "./BackupEncryptedConfig.js";
 import { runFileJob } from "./FileJob.js";
 import { BackupDatabaseTransaction, exportDatabase, readBackupDatabases } from "./BackupDatabase.js";
 import {
@@ -34,6 +46,15 @@ import {
   resolveUnder,
   safeSegment,
 } from "./BackupFiles.js";
+import {
+  PROJECT_STATE_ENTRY_NAME,
+  SNAPSHOT_ENTRY_NAME,
+  type BackupArchiveMap,
+  allowedBackupEntryName,
+  compressBackupArchive,
+  missingInboxFiles,
+  readBackupArchiveZip,
+} from "./BackupZipIo.js";
 
 import { collectInboxForBackup, planInboxMerge, readInboxArchive } from "./QuickInboxMigration.js";
 import { inboxArchiveName, withInboxLock } from "./QuickInboxStorage.js";
@@ -44,41 +65,31 @@ import {
   type SnapshotPort,
 } from "../../../packages/context-loom/src/core/SnapshotSchema.js";
 
+export { inspectBackupBuffer } from "./BackupInspect.js";
+
 interface Locations {
   dataDir: string;
   configDir?: string;
   core?: SnapshotPort;
   conversationScope?: import("../../../packages/shared/src/Types.js").BackupConversationScope;
+  encrypted?: boolean;
+  passphrase?: string;
+  secretCodec?: SecretCodec;
+  scope?: BackupScope;
+  projectId?: string;
+  targetProjectPath?: string;
 }
-const snapshotName = "state/matters.json";
-const obsolete = (name: string) =>
-  /^(?:looms|loom2)\//.test(name) ||
-  name === "config/looms.json" ||
-  /^inbox\/[a-zA-Z0-9._-]+\/pending\.json$/.test(name);
-type Archive = Map<string, Buffer>;
-
-function allowedName(name: string, legacy: boolean): boolean {
-  const parts = name.split("/");
-  if (!parts.every(safeSegment)) return false;
-  // A recognized, safe legacy path is counted and skipped before reading its contents.
-  if (obsolete(name)) return true;
-  if (parts[0] === "config") {
-    if (parts.length === 2) return backupConfigFiles.has(parts[1]);
-    return (
-      (parts[1] === "skills" || parts[1] === "plugins") &&
-      parts.length >= 4 &&
-      !parts.slice(2).some(excludedBackupPart)
-    );
-  }
-  return !legacy && (inboxArchiveName(name) || name === "state/workspace.json" || name === snapshotName);
-}
+const snapshotName = SNAPSHOT_ENTRY_NAME;
+const projectStateName = PROJECT_STATE_ENTRY_NAME;
+type Archive = BackupArchiveMap;
 
 function collectSkills(
   archive: Archive,
   root: string,
   rel: string,
   omitted: string[],
-  executable: Set<string>
+  executable: Set<string>,
+  rawForEncrypted = false
 ): void {
   const dir = resolveUnder(root, rel, true);
   for (const entry of readDirectory(dir)) {
@@ -87,13 +98,13 @@ function collectSkills(
     if (!safeSegment(entry.name) || entry.isSymbolicLink() || excludedBackupPart(entry.name)) {
       omitted.push(name);
     } else if (entry.isDirectory()) {
-      collectSkills(archive, root, path, omitted, executable);
-    } else if (entry.isFile() && allowedName(name, false)) {
+      collectSkills(archive, root, path, omitted, executable, rawForEncrypted);
+    } else if (entry.isFile() && allowedBackupEntryName(name, false, rawForEncrypted, false)) {
       const source = resolveUnder(root, path);
       const data = readOptional(source);
       if (!data) throw new Error("备份期间文件已变更 " + name);
       if (lstatSync(source).mode & 0o111) executable.add(name);
-      archive.set(name, sanitizeSkill(name, data));
+      archive.set(name, rawForEncrypted ? data : sanitizeSkill(name, data));
     }
   }
 }
@@ -109,11 +120,6 @@ function omissions(core: CoreBackup | undefined, missing: boolean) {
   return notes.length ? "本次未包含" + notes.join("、") + "。这些内容无法从本次备份恢复，请保留原备份" : "";
 }
 
-function missingInboxFiles(names: unknown): Set<string> {
-  if (!Array.isArray(names)) return new Set();
-  return new Set(names.filter((name) => typeof name === "string" && inboxArchiveName(name)));
-}
-
 const inboxNotice = "备份未包含全部收集箱原件，请保留此前的完整备份";
 
 export interface SavedArchive {
@@ -121,32 +127,103 @@ export interface SavedArchive {
   fileCount: number;
   omittedCount: number;
   notice?: string;
+  encrypted?: boolean;
+  scope?: BackupScope;
+  projectName?: string;
 }
 
 export async function exportSanitizedBackupBuffer(params: Locations): Promise<SavedArchive> {
   return withInboxLock(params.dataDir, () => exportLockedBackup(params));
 }
 
+export const exportBackupBuffer = exportSanitizedBackupBuffer;
+
 function serializeMetadata(root: string) {
   const snapshot = exportDatabase(root, { conversationScope: "none" });
   return snapshot && Buffer.from(JSON.stringify(snapshot));
 }
 
-async function exportLockedBackup(params: Locations) {
+async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
   const roots = backupRoots(params.dataDir, params.configDir);
+  const encrypted = Boolean(params.encrypted);
+  if (encrypted && !params.passphrase) {
+    throw new Error("导出加密备份必须提供口令");
+  }
   const archive: Archive = new Map();
   const omitted: string[] = [];
   const executable = new Set<string>();
-  for (const name of backupConfigFiles) {
-    const data = readOptional(resolveUnder(roots.config, name));
-    if (data)
-      archive.set(
-        `config/${name}`,
-        Buffer.from(JSON.stringify(sanitizeConfig(name, JSON.parse(data.toString("utf8"))), null, 2))
-      );
+  const createdAt = new Date().toISOString();
+
+  if (params.scope === "project") {
+    const projectId = params.projectId?.trim();
+    if (!projectId) throw new Error("单项目备份缺少项目标识");
+    const projectBytes = await runFileJob({
+      type: "export",
+      root: roots.data,
+      conversationScope: params.conversationScope ?? "all",
+      unredacted: encrypted,
+      projectId,
+    });
+    if (!projectBytes) throw new Error("未找到工作区数据库，无法导出项目备份");
+    const buf = Buffer.from(projectBytes.buffer, projectBytes.byteOffset, projectBytes.byteLength);
+    const meta = JSON.parse(buf.toString("utf8")) as {
+      projectId?: string;
+      projectName?: string;
+      projectPath?: string;
+    };
+    archive.set(projectStateName, buf);
+    const manifest = Buffer.from(
+      JSON.stringify(
+        {
+          schema: "veloom-project-backup-v1",
+          scope: "project",
+          createdAt,
+          sanitized: !encrypted,
+          projectId: meta.projectId ?? projectId,
+          projectName: meta.projectName,
+          projectPath: meta.projectPath,
+          files: [...archive.keys()],
+          fileCount: archive.size,
+          omitted,
+        },
+        null,
+        2
+      )
+    );
+    let buffer = await compressBackupArchive(archive, executable, manifest);
+    if (encrypted) {
+      buffer = await encryptBackupBuffer(buffer, params.passphrase!, {
+        scope: "project",
+        projectId: meta.projectId ?? projectId,
+        projectName: meta.projectName,
+        projectPath: meta.projectPath,
+        createdAt,
+      });
+    }
+    return {
+      buffer,
+      fileCount: archive.size,
+      omittedCount: 0,
+      encrypted,
+      scope: "project",
+      projectName: meta.projectName,
+    };
   }
-  collectSkills(archive, roots.config, "skills", omitted, executable);
-  collectSkills(archive, roots.config, "plugins", omitted, executable);
+
+  const configNames = encrypted
+    ? [...backupConfigFiles, ...ENCRYPTED_EXTRA_CONFIG_FILES]
+    : [...backupConfigFiles];
+  for (const name of configNames) {
+    const data = readOptional(resolveUnder(roots.config, name));
+    if (!data) continue;
+    const parsed: unknown = JSON.parse(data.toString("utf8"));
+    const serialized = encrypted
+      ? exportEncryptedConfig(name, parsed, params.secretCodec)
+      : sanitizeConfig(name, parsed);
+    archive.set(`config/${name}`, Buffer.from(JSON.stringify(serialized, null, 2)));
+  }
+  collectSkills(archive, roots.config, "skills", omitted, executable, encrypted);
+  collectSkills(archive, roots.config, "plugins", omitted, executable, encrypted);
   let core: CoreBackup | undefined;
   if (params.core) {
     try {
@@ -169,7 +246,12 @@ async function exportLockedBackup(params: Locations) {
   const workspace =
     scope === "none"
       ? serializeMetadata(roots.data)
-      : await runFileJob({ type: "export", root: roots.data, conversationScope: scope });
+      : await runFileJob({
+          type: "export",
+          root: roots.data,
+          conversationScope: scope ?? (encrypted ? "all" : undefined),
+          unredacted: encrypted,
+        });
   if (workspace)
     archive.set(
       "state/workspace.json",
@@ -178,9 +260,10 @@ async function exportLockedBackup(params: Locations) {
   const manifest = Buffer.from(
     JSON.stringify(
       {
-        schema: "veloom-backup-v2",
-        createdAt: new Date().toISOString(),
-        sanitized: true,
+        schema: "veloom-backup-v3",
+        scope: "global",
+        createdAt,
+        sanitized: !encrypted,
         files: [...archive.keys()],
         fileCount: archive.size,
         omitted,
@@ -189,173 +272,21 @@ async function exportLockedBackup(params: Locations) {
       2
     )
   );
-  const buffer = await compressArchive(archive, executable, manifest);
-  return { buffer, fileCount: archive.size, omittedCount: omitted.length, ...(notice ? { notice } : {}) };
-}
-
-// Feed one entry at a time. zlib runs off the main thread and backpressure
-// bounds the number of simultaneous compressors even for large skill trees.
-// Iterate with an async loop instead of direct callback recursion because
-// compress-commons completes 0-byte STORED entries synchronously.
-function compressArchive(archive: Archive, executable: Set<string>, manifest: Buffer): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const zip = new ZipStream({ zlib: { level: 6 } });
-    const chunks: Buffer[] = [];
-    let settled = false;
-    const fail = (err: unknown) => {
-      if (settled) return;
-      settled = true;
-      zip.removeAllListeners("data");
-      zip.removeAllListeners("end");
-      zip.removeAllListeners("error");
-      zip.on("error", () => {});
-      zip.destroy();
-      reject(err);
-    };
-    zip.on("data", (chunk: Buffer) => chunks.push(chunk));
-    zip.once("error", fail);
-    zip.once("end", () => {
-      if (settled) return;
-      settled = true;
-      resolve(Buffer.concat(chunks));
+  let buffer = await compressBackupArchive(archive, executable, manifest);
+  if (encrypted) {
+    buffer = await encryptBackupBuffer(buffer, params.passphrase!, {
+      scope: "global",
+      createdAt,
     });
-
-    const appendEntry = (name: string, bytes: Buffer, mode: number) =>
-      new Promise<void>((res, rej) => {
-        try {
-          zip.entry(bytes, { name, mode }, (error, entry) => {
-            if (error || entry?.getName() !== name) {
-              rej(error ?? new Error("备份路径已改变 " + name));
-              return;
-            }
-            res();
-          });
-        } catch (error) {
-          rej(error);
-        }
-      });
-
-    void (async () => {
-      try {
-        for (const [name, bytes] of archive) {
-          if (settled) return;
-          await appendEntry(name, bytes, executable.has(name) ? 0o100700 : 0o100600);
-        }
-        if (settled) return;
-        await appendEntry("manifest.json", manifest, 0o100600);
-        if (settled) return;
-        zip.finish();
-      } catch (error) {
-        fail(error);
-      }
-    })();
-  });
-}
-
-const MAX_BACKUP_ARCHIVE_BYTES = 256 * 1024 * 1024;
-const MAX_BACKUP_ENTRIES = 10_000;
-const MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
-const MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
-
-async function readBoundedZipEntryBuffer(
-  item: JSZip.JSZipObject,
-  maxEntryBytes: number,
-  remainingTotalBytes: number
-): Promise<Buffer> {
-  const cap = Math.min(maxEntryBytes, remainingTotalBytes);
-  const declared = Number(
-    (item as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize
-  );
-  if (Number.isFinite(declared) && declared > cap) {
-    throw new Error(`备份条目体积超过安全上限：${item.name}`);
   }
-  const chunks: Buffer[] = [];
-  let total = 0;
-  await new Promise<void>((resolveRead, rejectRead) => {
-    const stream = item.nodeStream("nodebuffer");
-    stream.on("data", (chunk: Buffer) => {
-      total += chunk.byteLength;
-      if (total > cap) {
-        stream.pause();
-        rejectRead(new Error(`备份解压体积超过安全上限：${item.name}`));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    stream.on("end", () => resolveRead());
-    stream.on("error", rejectRead);
-  });
-  return Buffer.concat(chunks);
-}
-
-async function readArchive(buffer: Buffer) {
-  if (buffer.byteLength > MAX_BACKUP_ARCHIVE_BYTES) {
-    throw new Error("备份 ZIP 文件体积超过 256 MB 安全上限");
-  }
-  let zip: JSZip;
-  try {
-    zip = await JSZip.loadAsync(buffer, { checkCRC32: true });
-  } catch (cause) {
-    throw new Error("备份 ZIP 已损坏或不完整，请重新选择文件", { cause });
-  }
-  const allEntries = Object.keys(zip.files);
-  if (allEntries.length > MAX_BACKUP_ENTRIES) {
-    throw new Error("备份 ZIP 包含的文件条目数超过安全上限");
-  }
-  const manifestEntry = zip.file("manifest.json");
-  if (!manifestEntry || manifestEntry.unsafeOriginalName !== "manifest.json")
-    throw new Error("缺少有效的 manifest.json");
-  const manifestBuf = await readBoundedZipEntryBuffer(manifestEntry, 8 * 1024 * 1024, 8 * 1024 * 1024);
-  const manifest = JSON.parse(manifestBuf.toString("utf8"));
-  const legacy = manifest?.schema === "veloom-backup-v1";
-  if (!legacy && manifest?.schema !== "veloom-backup-v2") throw new Error("不支持的备份格式版本");
-  const names: unknown = legacy
-    ? Object.values(zip.files)
-        .filter((item) => !item.dir && item.name === item.unsafeOriginalName && allowedName(item.name, true))
-        .map((item) => item.name)
-    : manifest.files;
-  if (!Array.isArray(names) || (!legacy && manifest.fileCount !== names.length))
-    throw new Error("备份文件清单不完整");
-  if (names.length > MAX_BACKUP_ENTRIES) {
-    throw new Error("备份文件清单条目数超过安全上限");
-  }
-  const archive: Archive = new Map();
-  let skipped = 0;
-  let totalUncompressed = manifestBuf.byteLength;
-  const normalized = new Set<string>();
-  const executable = new Set<string>();
-  for (const name of names) {
-    if (typeof name !== "string" || !allowedName(name, legacy)) throw new Error("清单包含不可恢复的目标");
-    const identity = name.normalize("NFC").toLowerCase();
-    if (normalized.has(identity)) throw new Error("清单包含重名文件");
-    normalized.add(identity);
-    const item = zip.file(name);
-    if (!item || item.unsafeOriginalName !== name) throw new Error(`清单中的文件缺失或路径无效：${name}`);
-    if (typeof item.unixPermissions === "number" && (item.unixPermissions & 0o170000) === 0o120000) {
-      throw new Error(`备份文件包含符号链接：${name}`);
-    }
-    if (
-      name.startsWith("config/skills/") &&
-      typeof item.unixPermissions === "number" &&
-      item.unixPermissions & 0o111
-    )
-      executable.add(name);
-    if (obsolete(name)) {
-      skipped++;
-      continue;
-    }
-    const remaining = MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES - totalUncompressed;
-    const entryBuf = await readBoundedZipEntryBuffer(item, MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES, remaining);
-    totalUncompressed += entryBuf.byteLength;
-    archive.set(name, entryBuf);
-  }
-  const coreMissing =
-    !archive.has(snapshotName) && Array.isArray(manifest.omitted) && manifest.omitted.includes(snapshotName);
-  const inboxMissing = missingInboxFiles(manifest.omitted);
-  for (const name of inboxMissing) {
-    if (zip.file(name)) throw new Error("收集箱原件同时列为已备份和未备份");
-  }
-  return { archive, executable, skipped, coreMissing, inboxMissing };
+  return {
+    buffer,
+    fileCount: archive.size,
+    omittedCount: omitted.length,
+    encrypted,
+    scope: "global",
+    ...(notice ? { notice } : {}),
+  };
 }
 
 interface RestoreResult {
@@ -363,6 +294,11 @@ interface RestoreResult {
   restoredFiles: number;
   error?: string;
   notice?: string;
+  needsPassphrase?: boolean;
+  scope?: BackupScope;
+  encrypted?: boolean;
+  restoredProjects?: RestoredProjectSummary[];
+  missingCredentialHints?: string[];
 }
 type ApplyRestore = (skipCore?: boolean) => Promise<RestoreResult>;
 
@@ -371,43 +307,87 @@ export async function restoreSanitizedBackupBuffer(
   withRuntimePaused: (apply: ApplyRestore) => Promise<RestoreResult> = (apply) => apply()
 ): Promise<RestoreResult> {
   try {
-    const { archive, executable, skipped, coreMissing, inboxMissing } = await readArchive(params.zipBuffer);
-    const core = archive.has(snapshotName)
-      ? parseSnapshot(JSON.parse(archive.get(snapshotName)!.toString("utf8")))
-      : undefined;
+    let rawZipBuffer = params.zipBuffer;
+    let trustedEncrypted = false;
+    if (isEncryptedBackupBuffer(params.zipBuffer)) {
+      const { header } = inspectEncryptedBackupHeader(params.zipBuffer);
+      if (!params.passphrase) {
+        return {
+          ok: false,
+          needsPassphrase: true,
+          encrypted: true,
+          scope: header.scope,
+          restoredFiles: 0,
+          error: "此备份已加密，请输入备份口令",
+        };
+      }
+      const decrypted = await decryptBackupBuffer(params.zipBuffer, params.passphrase);
+      rawZipBuffer = decrypted.zipBuffer;
+      trustedEncrypted = true;
+    }
+    const { archive, executable, skipped, coreMissing, inboxMissing, isProjectArchive } =
+      await readBackupArchiveZip(rawZipBuffer, trustedEncrypted);
+    const core =
+      !isProjectArchive && archive.has(snapshotName)
+        ? parseSnapshot(JSON.parse(archive.get(snapshotName)!.toString("utf8")))
+        : undefined;
     archive.delete(snapshotName);
     const notices: string[] = [];
     const omitted = coreMissing ? "所选备份未包含脉络" : omissions(core, false);
     if (omitted) notices.push(omitted);
-    const bytes = archive.get("state/workspace.json");
+    const dbEntryName = isProjectArchive ? projectStateName : "state/workspace.json";
+    const bytes = archive.get(dbEntryName);
     const snapshots =
       bytes && bytes.byteLength > 256 * 1024
-        ? await runFileJob({ type: "validate", bytes })
+        ? await runFileJob({ type: "validate", bytes, entryName: dbEntryName })
         : readBackupDatabases(archive);
-    const inbox = readInboxArchive(archive, inboxMissing);
+    const inbox = isProjectArchive
+      ? readInboxArchive(new Map(), new Set())
+      : readInboxArchive(archive, inboxMissing);
     if (inboxMissing.size) notices.push(inboxNotice);
     if (skipped || snapshots.skipped)
       notices.push(`已跳过旧版脉络的 ${skipped} 个文件和 ${snapshots.skipped} 个任务`);
-    for (const [name, contents] of archive) {
-      if (name.startsWith("config/") && backupConfigFiles.has(name.slice(7))) {
-        restoreConfig(name.slice(7), contents);
+    if (!isProjectArchive) {
+      for (const [name, contents] of archive) {
+        if (!name.startsWith("config/")) continue;
+        const rel = name.slice(7);
+        if (trustedEncrypted && (backupConfigFiles.has(rel) || ENCRYPTED_EXTRA_CONFIG_FILES.has(rel))) {
+          restoreEncryptedConfig(rel, contents, params.secretCodec);
+        } else if (backupConfigFiles.has(rel)) {
+          restoreConfig(rel, contents);
+        }
       }
     }
     return await withRuntimePaused((skipCore = false) =>
       withInboxLock(params.dataDir, async () => {
-        const result = await restoreLockedBackup(params, archive, executable, snapshots, inbox);
+        const result = await restoreLockedBackup(
+          params,
+          archive,
+          executable,
+          snapshots,
+          inbox,
+          trustedEncrypted,
+          isProjectArchive
+        );
         if (result.notice) notices.push(result.notice);
-        if (skipCore) notices.push("脉络服务未能暂停，未恢复脉络");
-        else if (core && params.core) {
-          try {
-            const notice = await params.core.restore(core);
-            if (notice) notices.push(notice);
-            if (!notice.includes("未覆盖")) result.restoredFiles++;
-          } catch {
-            notices.push("其他数据已恢复，脉络暂不可用，未覆盖本机数据");
-          }
-        } else if (core) notices.push("未连接脉络写入服务，未恢复脉络");
-        return { ...result, ...(notices.length ? { notice: notices.join("。") } : {}) };
+        if (!isProjectArchive) {
+          if (skipCore) notices.push("脉络服务未能暂停，未恢复脉络");
+          else if (core && params.core) {
+            try {
+              const notice = await params.core.restore(core);
+              if (notice) notices.push(notice);
+              if (!notice.includes("未覆盖")) result.restoredFiles++;
+            } catch {
+              notices.push("其他数据已恢复，脉络暂不可用，未覆盖本机数据");
+            }
+          } else if (core) notices.push("未连接脉络写入服务，未恢复脉络");
+        }
+        return {
+          ...result,
+          encrypted: trustedEncrypted,
+          scope: isProjectArchive ? "project" : "global",
+          ...(notices.length ? { notice: notices.join("。") } : {}),
+        };
       })
     );
   } catch (error) {
@@ -419,9 +399,12 @@ export async function restoreSanitizedBackupBuffer(
   }
 }
 
+export const restoreBackupBuffer = restoreSanitizedBackupBuffer;
+
 function sanitizeRestoredPluginManifest(
   rawData: Buffer,
-  localData: Buffer | undefined
+  localData: Buffer | undefined,
+  preserveDefaultEnabled = false
 ): { contents: Buffer; pluginId?: string; forceDisable: boolean } {
   const parsed = JSON.parse(rawData.toString("utf8")) as Record<string, unknown>;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -483,7 +466,7 @@ function sanitizeRestoredPluginManifest(
       sameExecutableSpec = false;
     }
   }
-  const forceDisable = !sameExecutableSpec;
+  const forceDisable = !preserveDefaultEnabled && !sameExecutableSpec;
   const nextManifest: Record<string, unknown> = {
     ...parsed,
     ...(Array.isArray(parsed.mcpServers) ? { mcpServers: cleanedMcpServers } : {}),
@@ -501,10 +484,14 @@ async function restoreLockedBackup(
   archive: Archive,
   executable: Set<string>,
   snapshots: ReturnType<typeof readBackupDatabases>,
-  inbox: ReturnType<typeof readInboxArchive>
-) {
+  inbox: ReturnType<typeof readInboxArchive>,
+  trustedEncrypted: boolean,
+  isProjectArchive: boolean
+): Promise<RestoreResult> {
   const roots = backupRoots(params.dataDir, params.configDir);
-  const { changes } = planInboxMerge(roots.data, archive, inbox);
+  const { changes } = isProjectArchive
+    ? { changes: [] as ReturnType<typeof planInboxMerge>["changes"] }
+    : planInboxMerge(roots.data, archive, inbox);
   const forcedDisabledPluginIds = new Set<string>();
   const modifiedPluginDirs = new Set<string>();
   const pluginDirToId = new Map<string, string>();
@@ -512,13 +499,15 @@ async function restoreLockedBackup(
   const localPersonalSkillsBuf = readOptional(resolveUnder(roots.config, PERSONAL_SKILLS_REGISTRY_FILE));
 
   for (const [name, contents] of archive) {
-    if (name === "state/workspace.json" || inboxArchiveName(name)) continue;
+    if (name === "state/workspace.json" || name === projectStateName || inboxArchiveName(name)) continue;
     const config = name.startsWith("config/");
     const root = config ? roots.config : roots.data;
     const rel = config ? name.slice(7) : name;
     const dest = resolveUnder(root, rel);
     let restored = contents;
-    if (config && backupConfigFiles.has(rel)) {
+    if (config && trustedEncrypted && (backupConfigFiles.has(rel) || ENCRYPTED_EXTRA_CONFIG_FILES.has(rel))) {
+      restored = restoreEncryptedConfig(rel, contents, params.secretCodec).contents;
+    } else if (config && backupConfigFiles.has(rel)) {
       const vault = rel === "mcp.json" ? readOptional(resolveUnder(root, "mcp-tokens.json")) : undefined;
       const configFile = restoreConfig(rel, contents, readOptional(dest), vault);
       restored = configFile.contents;
@@ -533,25 +522,32 @@ async function restoreLockedBackup(
       }
     } else if (config) {
       const local = readOptional(dest);
-      restored = sanitizeSkill(basename(dest), contents);
+      restored = trustedEncrypted ? contents : sanitizeSkill(basename(dest), contents);
       const skillMatch = /^skills\/([^/]+)\/SKILL\.md$/.exec(rel);
-      if (skillMatch?.[1]) {
+      if (skillMatch?.[1] && !trustedEncrypted) {
         restoredSkillFiles.set(skillMatch[1], { contents: restored, localBuf: local });
       }
       if (rel.startsWith("plugins/")) {
         const pluginDir = rel.split("/")[1];
         if (rel === `plugins/${pluginDir}/plugin.json`) {
-          const checked = sanitizeRestoredPluginManifest(restored, local);
+          const checked = sanitizeRestoredPluginManifest(restored, local, trustedEncrypted);
           restored = checked.contents;
-          if (pluginDir && checked.pluginId) pluginDirToId.set(pluginDir, checked.pluginId);
-          if (checked.forceDisable && checked.pluginId) {
-            forcedDisabledPluginIds.add(checked.pluginId);
+          if (!trustedEncrypted) {
+            if (pluginDir && checked.pluginId) pluginDirToId.set(pluginDir, checked.pluginId);
+            if (checked.forceDisable && checked.pluginId) {
+              forcedDisabledPluginIds.add(checked.pluginId);
+            }
           }
-        } else if (pluginDir && (!local || !sanitizeSkill(basename(dest), local).equals(restored))) {
+        } else if (
+          !trustedEncrypted &&
+          pluginDir &&
+          (!local || !sanitizeSkill(basename(dest), local).equals(restored))
+        ) {
           modifiedPluginDirs.add(pluginDir);
         }
       }
-      if (local && sanitizeSkill(basename(dest), local).equals(restored)) restored = local;
+      if (!trustedEncrypted && local && sanitizeSkill(basename(dest), local).equals(restored))
+        restored = local;
     }
     changes.push({ root, rel, contents: restored, executable: executable.has(name) });
   }
@@ -561,7 +557,7 @@ async function restoreLockedBackup(
   const existingPsIdx = changes.findIndex(
     (c) => c.root === roots.config && c.rel === PERSONAL_SKILLS_REGISTRY_FILE
   );
-  if (restoredSkillFiles.size > 0 || existingPsIdx >= 0) {
+  if (!trustedEncrypted && (restoredSkillFiles.size > 0 || existingPsIdx >= 0)) {
     const parseRegistry = (buf?: Buffer): PersistedPersonalSkillRecord[] => {
       if (!buf) return [];
       try {
@@ -713,7 +709,10 @@ async function restoreLockedBackup(
   let clean = true;
   try {
     files.stage(changes);
-    await databases.prepareCooperatively(roots.data, snapshots);
+    await databases.prepareCooperatively(roots.data, snapshots, {
+      targetProjectPath: params.targetProjectPath,
+      trustedEncrypted,
+    });
     files.publish();
     databases.commit();
     committed = true;
@@ -727,9 +726,25 @@ async function restoreLockedBackup(
       if (committed || rolledBack) clean = await files.cleanup(!committed);
     }
   }
+  const restoredProjects: RestoredProjectSummary[] = (snapshots.snapshot?.tables.projects ?? []).map((p) => {
+    const effectivePath =
+      isProjectArchive && params.targetProjectPath?.trim()
+        ? params.targetProjectPath.trim()
+        : String(p.path ?? "");
+    return {
+      id: String(p.id ?? ""),
+      name: String(p.name ?? ""),
+      path: effectivePath,
+      pathMissing: !effectivePath || !existsSync(effectivePath),
+    };
+  });
+  const missingCredentialHints =
+    !isProjectArchive && !trustedEncrypted ? collectMissingCredentialHints(roots.config) : [];
   return {
     ok: true,
     restoredFiles: archive.size,
+    restoredProjects,
+    ...(missingCredentialHints.length > 0 ? { missingCredentialHints } : {}),
     notice: clean ? undefined : "恢复已提交，部分暂存区未能移入废纸篓",
   };
 }

@@ -67,6 +67,10 @@ interface Props {
   engineCommands?: ReadonlyArray<Pick<AvailableCommandItem, "name">>;
   onRefreshProviders: () => Promise<void>;
   onPickProject?: () => Promise<void>;
+  onRebindProject?: (
+    projectId: string,
+    options?: { folderPath?: string; migrateLegacyFiles?: boolean }
+  ) => Promise<ProjectRecord | null | void>;
   onReopenOnboarding?: () => void;
 }
 
@@ -92,6 +96,7 @@ export function SettingsView({
   engineCommands,
   onRefreshProviders,
   onPickProject,
+  onRebindProject,
   onReopenOnboarding,
 }: Props) {
   const { t } = useT();
@@ -266,6 +271,7 @@ export function SettingsView({
             onUpdatePreferences={onUpdatePreferences}
             project={project}
             onPickProject={onPickProject}
+            onRebindProject={onRebindProject}
             onNotice={handleNotice}
           />
         )}

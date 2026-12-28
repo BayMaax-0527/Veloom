@@ -67,6 +67,7 @@ export interface AppUnifiedSidebarProps {
   onSearchQueryChange: (q: string) => void;
   onSelectProject: (id: string) => void;
   onPickProject: () => void;
+  onRebindProject?: (projectId: string, options?: { migrateLegacyFiles?: boolean }) => void;
   onRemoveProject: (id: string) => void;
   onNewSession: () => void;
   unsentDraftTitle?: string | null;
@@ -107,6 +108,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
     onSearchQueryChange,
     onSelectProject,
     onPickProject,
+    onRebindProject,
     onRemoveProject,
     onNewSession,
     unsentDraftTitle,
@@ -159,6 +161,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onSearchQueryChange={onSearchQueryChange}
       onSelectProject={onSelectProject}
       onPickProject={onPickProject}
+      onRebindProject={onRebindProject}
       onRemoveProject={onRemoveProject}
       onNewSession={onNewSession}
       unsentDraftTitle={unsentDraftTitle}
