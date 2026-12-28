@@ -700,7 +700,7 @@ function SpreadsheetGrid({
           formulaValue={formula.formulaDraft}
           canCommitCell={Boolean(selection)}
           saving={edit.saving}
-          saveError={edit.saveError}
+          saveError=""
           onChangeFormula={formula.handleFormulaChange}
           onCommitFormula={formula.handleFormulaCommit}
           onRevertFormula={formula.handleFormulaRevert}
@@ -708,53 +708,69 @@ function SpreadsheetGrid({
         />
       )}
 
-      {edit.editMode && kb.editFindOpen && (
-        <OfficeFindReplaceBar
-          compact={compact}
-          query={kb.editFindQuery}
-          onQueryChange={kb.setEditFindQuery}
-          matchCount={kb.editFindCount}
-          activeMatchIdx={kb.editFindIdx}
-          onPrev={kb.prevEditFindHit}
-          onNext={kb.nextEditFindHit}
-          onClose={() => kb.setEditFindOpen(false)}
-          showReplace={false}
-          focusNonce={kb.editFindFocusNonce}
-        />
-      )}
+      <div className={editStyles.editorStageHost}>
+        {edit.editMode && kb.editFindOpen && (
+          <OfficeFindReplaceBar
+            compact={compact}
+            query={kb.editFindQuery}
+            onQueryChange={kb.setEditFindQuery}
+            matchCount={kb.editFindCount}
+            activeMatchIdx={kb.editFindIdx}
+            onPrev={kb.prevEditFindHit}
+            onNext={kb.nextEditFindHit}
+            onClose={() => kb.setEditFindOpen(false)}
+            showReplace={false}
+            focusNonce={kb.editFindFocusNonce}
+          />
+        )}
 
-      <div className="sheet-scroll" ref={sheetScrollRef}>
-        <SpreadsheetGridTable
-          gridRef={grid}
-          inlineInputRef={inlineInputRef}
-          sheet={sheet}
-          displayedRows={displayedRows}
-          colCount={colCount}
-          rowOffset={rowOffset}
-          columnOffset={columnOffset}
-          selMode={selMode}
-          selection={selection}
-          dragMode={dragMode}
-          sortCol={sortCol}
-          sortDir={sortDir}
-          editMode={edit.editMode}
-          editingCell={edit.editingCell}
-          cellDraft={edit.cellDraft}
-          dirtySet={edit.dirtySet}
-          activeSearchHitKey={kb.activeSearchHitKey}
-          onCellDraftChange={edit.setCellDraft}
-          onSyncFormulaDraft={formula.syncFormulaDraft}
-          onCommitPending={formula.commitPendingEditsBeforeNavigation}
-          onSelectAll={selectAllDisplayed}
-          onBeginColSelection={beginColSelection}
-          onBeginRowSelection={beginRowSelection}
-          onBeginCellSelection={beginCellSelection}
-          onExtendDragSelection={extendDragSelection}
-          onToggleColumnSort={toggleColumnSort}
-          onStartInlineEdit={edit.startInlineEdit}
-          onCancelInlineEdit={edit.cancelInlineEdit}
-          onCommitCellEdit={edit.commitCellEdit}
-        />
+        {edit.editMode && edit.saveError && (
+          <div className={editStyles.editErrorBanner} role="alert">
+            <span>{edit.saveError}</span>
+            <button
+              type="button"
+              className="icon-btn-sm"
+              aria-label={t("sf.officeEdit.cancel")}
+              onClick={() => edit.setSaveError("")}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
+        <div className="sheet-scroll" ref={sheetScrollRef}>
+          <SpreadsheetGridTable
+            gridRef={grid}
+            inlineInputRef={inlineInputRef}
+            sheet={sheet}
+            displayedRows={displayedRows}
+            colCount={colCount}
+            rowOffset={rowOffset}
+            columnOffset={columnOffset}
+            selMode={selMode}
+            selection={selection}
+            dragMode={dragMode}
+            sortCol={sortCol}
+            sortDir={sortDir}
+            editMode={edit.editMode}
+            editingCell={edit.editingCell}
+            cellDraft={edit.cellDraft}
+            dirtySet={edit.dirtySet}
+            activeSearchHitKey={kb.activeSearchHitKey}
+            onCellDraftChange={edit.setCellDraft}
+            onSyncFormulaDraft={formula.syncFormulaDraft}
+            onCommitPending={formula.commitPendingEditsBeforeNavigation}
+            onSelectAll={selectAllDisplayed}
+            onBeginColSelection={beginColSelection}
+            onBeginRowSelection={beginRowSelection}
+            onBeginCellSelection={beginCellSelection}
+            onExtendDragSelection={extendDragSelection}
+            onToggleColumnSort={toggleColumnSort}
+            onStartInlineEdit={edit.startInlineEdit}
+            onCancelInlineEdit={edit.cancelInlineEdit}
+            onCommitCellEdit={edit.commitCellEdit}
+          />
+        </div>
       </div>
 
       {selection && !dragMode && !edit.editingCell && !suppressInitialEditFloat && (

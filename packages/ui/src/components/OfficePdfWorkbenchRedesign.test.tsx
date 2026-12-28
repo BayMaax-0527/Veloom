@@ -7,10 +7,13 @@ import type {
 } from "../../../shared/src/Types.js";
 import { CanvasPageDock } from "./CanvasPageDock.js";
 import { OfficeDocPreview } from "./OfficeDocPreview.js";
+import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
 import { PdfAnnotationsPanel } from "./PdfAnnotationsPanel.js";
 import { PdfAnnotationLayer, PdfWatermarkOverlay, PdfWatermarkPanel } from "./PdfEditOverlays.js";
 import { PdfPageThumbRail } from "./PdfPageThumbRail.js";
 import { PdfTopEditTools } from "./PdfPreviewBars.js";
+import { PdfRedactPanel } from "./PdfRedactPanel.js";
+import { PdfTextInspector } from "./PdfTextInspector.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";
 import { PptSlideCanvas } from "./PptSlideCanvas.js";
 import { RightWorkbenchTabStrip } from "./RightWorkbenchTabStrip.js";
@@ -660,5 +663,82 @@ describe("Office & PDF Workbench Redesign", () => {
     expect(tab.textContent).toContain("侧边聊天");
     expect(tab.textContent).not.toContain("Sidechat");
     expect(tab.getAttribute("title")).toBe("侧边聊天");
+  });
+
+  it("OfficeFindReplaceBar collapses replace row by default and expands on toggle or shortcut", () => {
+    const { rerender } = render(
+      <OfficeFindReplaceBar
+        query="营收"
+        onQueryChange={vi.fn()}
+        matchCount={3}
+        activeMatchIdx={0}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onClose={vi.fn()}
+        showReplace
+        replaceValue=""
+        onReplaceValueChange={vi.fn()}
+        onReplaceCurrent={vi.fn()}
+        onReplaceAll={vi.fn()}
+      />
+    );
+    expect(screen.queryByPlaceholderText(/替换为|Replace with/i)).toBeNull();
+    const toggleBtn = screen.getByRole("button", { name: /替换为|Replace with/i });
+    fireEvent.click(toggleBtn);
+    expect(screen.getByPlaceholderText(/替换为|Replace with/i)).toBeTruthy();
+
+    rerender(
+      <OfficeFindReplaceBar
+        query="营收"
+        onQueryChange={vi.fn()}
+        matchCount={3}
+        activeMatchIdx={0}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onClose={vi.fn()}
+        showReplace
+        defaultExpandReplace
+        replaceValue=""
+        onReplaceValueChange={vi.fn()}
+        onReplaceCurrent={vi.fn()}
+        onReplaceAll={vi.fn()}
+      />
+    );
+    expect(screen.getByPlaceholderText(/替换为|Replace with/i)).toBeTruthy();
+  });
+
+  it("PdfTextInspector and PdfRedactPanel render compact floating bars instead of docked right sidebars", () => {
+    const textView = render(
+      <PdfTextInspector
+        saving={false}
+        draftText="批复"
+        fontSizePt={14}
+        color="black"
+        items={[]}
+        onDraftTextChange={vi.fn()}
+        onFontSizeChange={vi.fn()}
+        onColorChange={vi.fn()}
+        onRemoveItem={vi.fn()}
+        onClearItems={vi.fn()}
+        onApply={vi.fn(async () => true)}
+        onClose={vi.fn()}
+      />
+    );
+    expect(textView.container.querySelector(".vl-pdf-floating-bar")).toBeTruthy();
+    expect(textView.container.querySelector("aside.vl-pdf-inspector")).toBeNull();
+    textView.unmount();
+
+    const redactView = render(
+      <PdfRedactPanel
+        saving={false}
+        items={[]}
+        onRemoveItem={vi.fn()}
+        onClearItems={vi.fn()}
+        onApply={vi.fn(async () => true)}
+        onClose={vi.fn()}
+      />
+    );
+    expect(redactView.container.querySelector(".vl-pdf-floating-bar")).toBeTruthy();
+    expect(redactView.container.querySelector("aside.vl-pdf-inspector")).toBeNull();
   });
 });

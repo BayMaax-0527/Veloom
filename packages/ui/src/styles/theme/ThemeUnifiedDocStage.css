@@ -10,7 +10,7 @@
 
 /* ── 0.5px Top Bar Seam ONLY When Header Transitions Into a Stage, Grid, Split, Outline, or Code Gutter ── */
 .office-wrap:has(.ppt-stage-scroll) > .editor-header,
-.mde-root:has(.mde-body.mode-split, .mde-outline, .mde-find-bar) > .editor-header,
+.mde-root:has(.mde-body.mode-split, .mde-outline) > .editor-header,
 .pdf-wrap > .editor-header,
 .vl-code-editor-root > .editor-header,
 .sheet-wrap > .editor-header,
@@ -99,7 +99,6 @@
 }
 
 /* Unified Sub-Bar & Banner Rails (20px Full-Page / 12px Compact) */
-.mde-find-bar,
 .vl-rev-banner,
 .vl-draft-recovery-banner,
 .mm-mode-banner,
@@ -108,15 +107,17 @@
   border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
-.right-pane
-  :is(.mde-find-bar, .vl-rev-banner, .vl-draft-recovery-banner, .mm-mode-banner, .disk-conflict-banner),
-.mde-root.compact :is(.mde-find-bar, .vl-rev-banner, .vl-draft-recovery-banner, .disk-conflict-banner),
+.right-pane :is(.vl-rev-banner, .vl-draft-recovery-banner, .mm-mode-banner, .disk-conflict-banner),
+.mde-root.compact :is(.vl-rev-banner, .vl-draft-recovery-banner, .disk-conflict-banner),
 .mm-wrap.compact .mm-mode-banner {
   padding-inline: 12px;
 }
 
-.mde-find-bar {
-  background: var(--vl-bg);
+.mde-root.compact .mde-find-bar {
+  top: 8px;
+  inset-inline-end: 10px;
+  width: min(336px, calc(100% - 20px));
+  padding: 6px 8px;
 }
 
 .vl-paint-pill {
@@ -325,14 +326,11 @@
   background: color-mix(in srgb, var(--vl-accent) 12%, transparent);
 }
 
-.pdf-search-bar {
-  padding: 8px 20px;
-  background: var(--vl-bg);
-  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
-}
-
 .pdf-wrap.compact .pdf-search-bar {
-  padding: 6px 12px;
+  top: 8px;
+  inset-inline-end: 10px;
+  width: min(336px, calc(100% - 20px));
+  padding: 6px 8px;
 }
 
 /* Media Stage Unified Neutral Backdrop + Scrollable Zoom Fix */

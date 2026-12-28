@@ -748,27 +748,27 @@ function MarkdownEditorDocument({
         />
       )}
 
-      {showFind && !isRichMode && (
-        <MarkdownFindReplaceBar
-          findQuery={sourceOps.findQuery}
-          replaceQuery={sourceOps.replaceQuery}
-          matchCount={sourceOps.matchOffsets.length}
-          activeMatchIdx={sourceOps.activeMatchIdx}
-          onFindQueryChange={sourceOps.setFindQuery}
-          onReplaceQueryChange={sourceOps.setReplaceQuery}
-          onJumpMatch={sourceOps.jumpMatch}
-          onReplaceCurrent={sourceOps.handleReplaceCurrent}
-          onReplaceAll={sourceOps.handleReplaceAll}
-          onClose={() => setShowFind(false)}
-        />
-      )}
-
       <div
         ref={bodyHostRef}
         className={`mde-body mode-${mode} ${showOutline ? "with-outline" : ""} ${revisionActive ? "in-revision" : ""}`}
         onClick={handleTimestampClick}
         onBlurCapture={handleBodyBlurCapture}
       >
+        {showFind && !isRichMode && (
+          <MarkdownFindReplaceBar
+            findQuery={sourceOps.findQuery}
+            replaceQuery={sourceOps.replaceQuery}
+            matchCount={sourceOps.matchOffsets.length}
+            activeMatchIdx={sourceOps.activeMatchIdx}
+            onFindQueryChange={sourceOps.setFindQuery}
+            onReplaceQueryChange={sourceOps.setReplaceQuery}
+            onJumpMatch={sourceOps.jumpMatch}
+            onReplaceCurrent={sourceOps.handleReplaceCurrent}
+            onReplaceAll={sourceOps.handleReplaceAll}
+            onClose={() => setShowFind(false)}
+          />
+        )}
+
         {showOutline && (
           <MarkdownOutlineSidebar
             headings={headings}

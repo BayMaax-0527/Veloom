@@ -203,9 +203,10 @@ describe("Word & PowerPoint enhanced editing UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^编辑$|^Edit$/i }));
 
-    // Open Find & Replace via toolbar toggle and replace all
+    // Open Find & Replace via toolbar toggle, expand Replace inside floating card, and replace all
     fireEvent.click(screen.getByRole("button", { name: /查找与替换|Find & Replace/i }));
     fireEvent.change(screen.getByPlaceholderText(/查找内容|Find…/i), { target: { value: "Alpha" } });
+    fireEvent.click(screen.getByRole("button", { name: /替换为|Replace with/i }));
     fireEvent.change(screen.getByPlaceholderText(/替换为|Replace with/i), { target: { value: "Beta" } });
     fireEvent.click(screen.getByRole("button", { name: /全部替换|Replace All/i }));
     expect(screen.getByDisplayValue("Beta intro")).toBeTruthy();
@@ -294,9 +295,10 @@ describe("Word & PowerPoint enhanced editing UI", () => {
     const cellInput = screen.getByDisplayValue("C1");
     fireEvent.change(cellInput, { target: { value: "C1-Updated" } });
 
-    // Replace all including notes across slides
+    // Replace all including notes across slides inside compact floating card
     fireEvent.click(screen.getByRole("button", { name: /查找与替换|Find & Replace/i }));
     fireEvent.change(screen.getByPlaceholderText(/查找内容|Find…/i), { target: { value: "NoteToken" } });
+    fireEvent.click(screen.getByRole("button", { name: /替换为|Replace with/i }));
     fireEvent.change(screen.getByPlaceholderText(/替换为|Replace with/i), {
       target: { value: "NoteUpdated" },
     });

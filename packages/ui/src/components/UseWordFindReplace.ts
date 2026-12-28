@@ -37,18 +37,21 @@ export function useWordFindReplace({
   const { t } = useT();
   const toast = useFloatingToast();
   const [findOpen, setFindOpen] = useState(false);
+  const [replaceOpenByShortcut, setReplaceOpenByShortcut] = useState(false);
   const [findFocusNonce, setFindFocusNonce] = useState(0);
   const [findQuery, setFindQuery] = useState("");
   const [replaceValue, setReplaceValue] = useState("");
   const [includeHeadersFooters, setIncludeHeadersFooters] = useState(true);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
 
-  const openFind = useCallback(() => {
+  const openFind = useCallback((expandReplace = false) => {
+    setReplaceOpenByShortcut(expandReplace);
     setFindOpen(true);
     setFindFocusNonce((n) => n + 1);
   }, []);
 
   const toggleFind = useCallback(() => {
+    setReplaceOpenByShortcut(false);
     setFindOpen((v) => !v);
     setFindFocusNonce((n) => n + 1);
   }, []);
@@ -148,6 +151,7 @@ export function useWordFindReplace({
   return {
     findOpen,
     setFindOpen,
+    replaceOpenByShortcut,
     findFocusNonce,
     findQuery,
     setFindQuery,

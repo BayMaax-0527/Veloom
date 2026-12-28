@@ -159,7 +159,7 @@ export async function runVisualConsistencyFlows(ctx: UiFlowContext): Promise<Flo
         try {
           await setThemeExplicitly(page, "light");
 
-          // 1. Word edit mode in Light theme
+          // 1. Word edit mode in Light theme + HARD GUARD: Find/Replace must be a compact floating card, NEVER full-width top bar!
           await openSpaceFile(page, "文档", "云帆3.0企业版项目验收与复盘报告.docx");
           await page
             .locator("main")
@@ -169,6 +169,37 @@ export async function runVisualConsistencyFlows(ctx: UiFlowContext): Promise<Flo
           await page.waitForTimeout(450);
           await auditCurrentScreenVisuals(page, "light:word-edit");
           await ctx.captureScreenshot("48-light-word");
+
+          const wordFindBtn = page
+            .locator("main")
+            .locator('button[aria-label*="查找"], button[title*="查找"], button[aria-label*="Search" i]')
+            .first();
+          await wordFindBtn.click();
+          await page.waitForTimeout(250);
+          const findMetrics = await page.evaluate(() => {
+            const bar = document.querySelector<HTMLElement>('main [role="search"]');
+            const mainEl = document.querySelector<HTMLElement>("main");
+            if (!bar || !mainEl) return null;
+            const cs = window.getComputedStyle(bar);
+            return {
+              position: cs.position,
+              width: bar.getBoundingClientRect().width,
+              mainWidth: mainEl.getBoundingClientRect().width,
+            };
+          });
+          assert.ok(findMetrics, "Word floating Find/Replace card must mount on Find click");
+          assert.equal(
+            findMetrics.position,
+            "absolute",
+            `Word Find/Replace must float (position: absolute), got ${findMetrics.position}`
+          );
+          assert.ok(
+            findMetrics.width <= 420 && findMetrics.width < findMetrics.mainWidth * 0.55,
+            `Word Find/Replace must stay compact floating card, NOT full-width top bar (width=${Math.round(findMetrics.width)}px vs main=${Math.round(findMetrics.mainWidth)}px)`
+          );
+          await ctx.captureScreenshot("48-light-word-find");
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(150);
           await exitSpaceFileEditor(page);
 
           // 2. Excel edit mode in Light theme
@@ -195,7 +226,7 @@ export async function runVisualConsistencyFlows(ctx: UiFlowContext): Promise<Flo
           await ctx.captureScreenshot("48-light-ppt");
           await exitSpaceFileEditor(page);
 
-          // 4. PDF edit mode + Watermark panel in Light theme + footer inside viewport check
+          // 4. PDF edit mode in Light theme + HARD GUARD: ZERO docked right sidebar (floating popovers & compact tool bars only!)
           await openSpaceFile(page, "PDF", "云帆3.0企业版产品白皮书与验收签核表.pdf");
           await page
             .locator("main")
@@ -203,6 +234,12 @@ export async function runVisualConsistencyFlows(ctx: UiFlowContext): Promise<Flo
             .first()
             .click();
           await page.waitForTimeout(450);
+          const stageWidthBefore = await page.evaluate(() => {
+            const stage = document.querySelector<HTMLElement>(".pdf-stage");
+            return stage ? stage.getBoundingClientRect().width : 0;
+          });
+
+          // 4a. Watermark popover card: floats cleanly without shrinking .pdf-stage or stretching full-height
           await page.locator("main").getByRole("button", { name: /水印/ }).first().click();
           await page.waitForTimeout(300);
           const wmInput = page.locator('input[placeholder*="水印"], input[placeholder*="机密"]').first();
@@ -210,21 +247,68 @@ export async function runVisualConsistencyFlows(ctx: UiFlowContext): Promise<Flo
             await wmInput.fill("云帆内部评审");
             await page.waitForTimeout(250);
           }
-          const footerFits = await page.evaluate(() => {
+          const pdfPopoverMetrics = await page.evaluate(() => {
+            const panel = document.querySelector<HTMLElement>(".vl-pdf-inspector");
+            const stage = document.querySelector<HTMLElement>(".pdf-stage");
             const footer = document.querySelector<HTMLElement>(".vl-pdf-inspector-footer");
-            if (!footer) return true;
-            const r = footer.getBoundingClientRect();
-            return r.bottom <= window.innerHeight + 2;
+            if (!panel || !stage) return null;
+            const cs = window.getComputedStyle(panel);
+            const pr = panel.getBoundingClientRect();
+            const sr = stage.getBoundingClientRect();
+            return {
+              position: cs.position,
+              stageWidthAfter: sr.width,
+              panelHeight: pr.height,
+              stageHeight: sr.height,
+              footerFits: footer ? footer.getBoundingClientRect().bottom <= window.innerHeight + 2 : true,
+            };
           });
-          assert.equal(footerFits, true, "PDF inspector footer must stay completely inside viewport height");
+          assert.ok(pdfPopoverMetrics, "PDF floating Watermark popover card must mount");
+          assert.equal(
+            pdfPopoverMetrics.position,
+            "absolute",
+            `PDF tool panel must float (position: absolute), NEVER a docked right column (got ${pdfPopoverMetrics.position})`
+          );
+          assert.ok(
+            Math.abs(pdfPopoverMetrics.stageWidthAfter - stageWidthBefore) <= 2,
+            `PDF tool popover must NOT squeeze .pdf-stage width (before=${Math.round(stageWidthBefore)}, after=${Math.round(pdfPopoverMetrics.stageWidthAfter)})`
+          );
+          assert.ok(
+            pdfPopoverMetrics.panelHeight < pdfPopoverMetrics.stageHeight * 0.9,
+            `PDF floating popover must shrink-wrap, NOT stretch full-height right sidebar (${Math.round(pdfPopoverMetrics.panelHeight)}px vs stage ${Math.round(pdfPopoverMetrics.stageHeight)}px)`
+          );
+          assert.equal(
+            pdfPopoverMetrics.footerFits,
+            true,
+            "PDF popover footer must stay completely inside viewport height"
+          );
           await auditCurrentScreenVisuals(page, "light:pdf-edit");
           await ctx.captureScreenshot("48-light-pdf");
+
+          // 4b. FreeText ("文字") & Redact ("涂黑") compact floating top-center tool bar guard
+          await page.locator("main").getByRole("button", { name: /文字/ }).first().click();
+          await page.waitForTimeout(260);
+          const textBarMetrics = await page.evaluate(() => {
+            const bar = document.querySelector<HTMLElement>(".vl-pdf-floating-bar");
+            if (!bar) return null;
+            const cs = window.getComputedStyle(bar);
+            return { position: cs.position, height: bar.getBoundingClientRect().height };
+          });
+          assert.ok(textBarMetrics, "PDF 文字 tool must mount compact floating bar (.vl-pdf-floating-bar)");
+          assert.equal(textBarMetrics.position, "absolute");
+          assert.ok(
+            textBarMetrics.height <= 110,
+            `PDF floating text bar must stay compact (${Math.round(textBarMetrics.height)}px)`
+          );
+          await ctx.captureScreenshot("48-light-pdf-textbar");
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(150);
           await exitSpaceFileEditor(page);
         } finally {
           await exitSpaceFileEditor(page);
           await setThemeExplicitly(page, initialTheme);
         }
-        return `Audited Word/Excel/PPT/PDF edit modes in Light theme: 0 overflow, 0 clipped buttons, PDF footer inside viewport`;
+        return `Audited Word/Excel/PPT/PDF edit modes in Light theme: compact floating Find card, 0 PDF right sidebar, 0 overflow`;
       }
     )
   );

@@ -297,7 +297,7 @@ export function PdfFormFieldsPanel({
   const editableFields = fields.filter((f) => f.type !== "other");
 
   return (
-    <aside
+    <section
       className={`vl-pdf-inspector${compact || overlay ? " is-compact" : ""}`}
       aria-label={t("sf.pdf.formTitle")}
     >
@@ -423,7 +423,7 @@ export function PdfFormFieldsPanel({
           </div>
         </>
       )}
-    </aside>
+    </section>
   );
 }
 
@@ -488,7 +488,7 @@ export function PdfWatermarkPanel({
   }, [onPreviewChange]);
 
   return (
-    <aside
+    <section
       className={`vl-pdf-inspector${compact || overlay ? " is-compact" : ""}`}
       aria-label={t("sf.pdf.wmTitle")}
     >
@@ -587,7 +587,7 @@ export function PdfWatermarkPanel({
           <span>{t("sf.pdf.wmApplyBtn")}</span>
         </button>
       </div>
-    </aside>
+    </section>
   );
 }
 

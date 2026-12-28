@@ -87,11 +87,12 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
     });
   }, [search.currentRange]);
 
+  const [replaceExpanded, setReplaceExpanded] = useState(false);
   const synced = search.search === escaped;
   const total = synced ? search.total : 0;
 
   return (
-    <div className="mde-find-bar">
+    <div className="mde-find-bar" role="search">
       <div className="mde-find-row">
         <input
           className="text-input mm-input"
@@ -129,42 +130,55 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
         >
           <ChevronDown size={13} />
         </button>
+        <button
+          type="button"
+          className={`icon-btn-sm${replaceExpanded ? " active" : ""}`}
+          aria-expanded={replaceExpanded}
+          aria-pressed={replaceExpanded}
+          onClick={() => setReplaceExpanded((v) => !v)}
+          title={t("mr.find.replacePlaceholder")}
+          aria-label={t("mr.find.replacePlaceholder")}
+        >
+          <Replace size={13} />
+        </button>
         <button type="button" className="icon-btn-sm" onClick={onClose} title={t("mr.find.closeFind")}>
           <X size={13} />
         </button>
       </div>
-      <div className="mde-find-row">
-        <input
-          className="text-input mm-input"
-          style={{ flex: 1 }}
-          placeholder={t("mr.find.replacePlaceholder")}
-          value={replacement}
-          onChange={(e) => setReplacement(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && synced && total > 0) {
-              e.preventDefault();
-              search.replace(replacement);
-            }
-          }}
-        />
-        <button
-          type="button"
-          className="btn-ghost mm-tool-btn"
-          disabled={!query || !synced || total === 0}
-          onClick={() => search.replace(replacement)}
-        >
-          <Replace size={11} />
-          <span>{t("mr.common.replace")}</span>
-        </button>
-        <button
-          type="button"
-          className="btn-ghost mm-tool-btn"
-          disabled={!query || !synced || total === 0}
-          onClick={() => search.replaceAll(replacement)}
-        >
-          <span>{t("mr.common.all")}</span>
-        </button>
-      </div>
+      {replaceExpanded && (
+        <div className="mde-find-row">
+          <input
+            className="text-input mm-input"
+            style={{ flex: 1 }}
+            placeholder={t("mr.find.replacePlaceholder")}
+            value={replacement}
+            onChange={(e) => setReplacement(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && synced && total > 0) {
+                e.preventDefault();
+                search.replace(replacement);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            disabled={!query || !synced || total === 0}
+            onClick={() => search.replace(replacement)}
+          >
+            <Replace size={11} />
+            <span>{t("mr.common.replace")}</span>
+          </button>
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            disabled={!query || !synced || total === 0}
+            onClick={() => search.replaceAll(replacement)}
+          >
+            <span>{t("mr.common.all")}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

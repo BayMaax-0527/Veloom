@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, Replace, Search, X } from "lucide-react";
 import type React from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import styles from "./OfficeFindReplaceBar.module.css";
@@ -15,6 +15,7 @@ export interface OfficeFindReplaceBarProps {
   onNext: () => void;
   onClose: () => void;
   showReplace?: boolean;
+  defaultExpandReplace?: boolean;
   replaceValue?: string;
   onReplaceValueChange?: (value: string) => void;
   onReplaceCurrent?: () => void;
@@ -36,6 +37,7 @@ export function OfficeFindReplaceBar({
   onNext,
   onClose,
   showReplace = false,
+  defaultExpandReplace = false,
   replaceValue = "",
   onReplaceValueChange,
   onReplaceCurrent,
@@ -48,6 +50,11 @@ export function OfficeFindReplaceBar({
 }: OfficeFindReplaceBarProps) {
   const { t } = useT();
   const findInputRef = useRef<HTMLInputElement | null>(null);
+  const [replaceExpanded, setReplaceExpanded] = useState(defaultExpandReplace);
+
+  useEffect(() => {
+    if (defaultExpandReplace) setReplaceExpanded(true);
+  }, [defaultExpandReplace, focusNonce]);
 
   useEffect(() => {
     void focusNonce;
@@ -127,6 +134,19 @@ export function OfficeFindReplaceBar({
         >
           <ChevronDown size={13} />
         </button>
+        {showReplace && (
+          <button
+            type="button"
+            className={`icon-btn-sm${replaceExpanded ? ` ${styles.toggleActive}` : ""}`}
+            aria-expanded={replaceExpanded}
+            aria-pressed={replaceExpanded}
+            title={t("sf.officeEdit.find.replacePlaceholder")}
+            aria-label={t("sf.officeEdit.find.replacePlaceholder")}
+            onClick={() => setReplaceExpanded((v) => !v)}
+          >
+            <Replace size={13} />
+          </button>
+        )}
         <button
           type="button"
           className="icon-btn-sm"
@@ -138,49 +158,53 @@ export function OfficeFindReplaceBar({
         </button>
       </div>
 
-      {showReplace && (
-        <div className={styles.row}>
-          <label className={styles.inputWrap}>
-            <Replace size={12} className={styles.ico} aria-hidden="true" />
-            <input
-              type="text"
-              className={styles.input}
-              placeholder={t("sf.officeEdit.find.replacePlaceholder")}
-              aria-label={t("sf.officeEdit.find.replacePlaceholder")}
-              value={replaceValue}
-              disabled={busy}
-              onChange={(e) => onReplaceValueChange?.(e.target.value)}
-              onKeyDown={handleReplaceKeyDown}
-            />
-          </label>
-          {optionLabel && onOptionChange && (
-            <label className={styles.checkLabel}>
+      {showReplace && replaceExpanded && (
+        <>
+          <div className={styles.row}>
+            <label className={styles.inputWrap}>
+              <Replace size={12} className={styles.ico} aria-hidden="true" />
               <input
-                type="checkbox"
-                className={styles.checkbox}
-                checked={optionChecked}
-                onChange={(e) => onOptionChange(e.target.checked)}
+                type="text"
+                className={styles.input}
+                placeholder={t("sf.officeEdit.find.replacePlaceholder")}
+                aria-label={t("sf.officeEdit.find.replacePlaceholder")}
+                value={replaceValue}
+                disabled={busy}
+                onChange={(e) => onReplaceValueChange?.(e.target.value)}
+                onKeyDown={handleReplaceKeyDown}
               />
-              <span>{optionLabel}</span>
             </label>
+            <button
+              type="button"
+              className={styles.actionBtn}
+              disabled={busy || !query || matchCount === 0}
+              onClick={onReplaceCurrent}
+            >
+              {t("sf.officeEdit.find.replaceOne")}
+            </button>
+            <button
+              type="button"
+              className={`${styles.actionBtn} ${styles.actionPrimary}`}
+              disabled={busy || !query || matchCount === 0}
+              onClick={onReplaceAll}
+            >
+              {t("sf.officeEdit.find.replaceAll")}
+            </button>
+          </div>
+          {optionLabel && onOptionChange && (
+            <div className={styles.optionRow}>
+              <label className={styles.checkLabel}>
+                <input
+                  type="checkbox"
+                  className={styles.checkbox}
+                  checked={optionChecked}
+                  onChange={(e) => onOptionChange(e.target.checked)}
+                />
+                <span>{optionLabel}</span>
+              </label>
+            </div>
           )}
-          <button
-            type="button"
-            className={styles.actionBtn}
-            disabled={busy || !query || matchCount === 0}
-            onClick={onReplaceCurrent}
-          >
-            {t("sf.officeEdit.find.replaceOne")}
-          </button>
-          <button
-            type="button"
-            className={`${styles.actionBtn} ${styles.actionPrimary}`}
-            disabled={busy || !query || matchCount === 0}
-            onClick={onReplaceAll}
-          >
-            {t("sf.officeEdit.find.replaceAll")}
-          </button>
-        </div>
+        </>
       )}
     </div>
   );

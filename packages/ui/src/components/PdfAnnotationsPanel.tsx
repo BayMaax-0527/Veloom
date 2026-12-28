@@ -32,7 +32,7 @@ export function PdfAnnotationsPanel({
   const useOverlay = compact || overlay;
 
   return (
-    <aside
+    <section
       className={`vl-pdf-inspector${useOverlay ? " is-compact" : ""}`}
       aria-label={t("sf.pdf.annotationsListTitle")}
     >
@@ -91,6 +91,6 @@ export function PdfAnnotationsPanel({
           })}
         </div>
       )}
-    </aside>
+    </section>
   );
 }

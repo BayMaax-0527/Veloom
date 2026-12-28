@@ -55,96 +55,56 @@ export function PdfTextInspector({
   const { t } = useT();
 
   return (
-    <aside
-      className={`vl-pdf-inspector${compact || overlay ? " is-compact" : ""}`}
+    <section
+      className={`vl-pdf-floating-bar${compact || overlay ? " is-compact" : ""}`}
       aria-label={t("sf.pdf.text.title")}
     >
-      <div className="vl-pdf-inspector-head">
-        <strong className="vl-pdf-inspector-title">{t("sf.pdf.text.title")}</strong>
-        <button type="button" className="icon-btn-sm" aria-label={t("sf.pdf.cancelBtn")} onClick={onClose}>
-          <X size={13} />
-        </button>
-      </div>
+      <div className="vl-pdf-floating-bar-row">
+        <input
+          type="text"
+          className="vl-pdf-floating-bar-input"
+          value={draftText}
+          placeholder={t("sf.pdf.text.placeholder")}
+          aria-label={t("sf.pdf.text.contentLabel")}
+          title={t("sf.pdf.text.hint")}
+          onChange={(e) => onDraftTextChange(e.target.value)}
+        />
 
-      <div className="vl-pdf-inspector-body">
-        <p className="vl-pdf-inspector-hint">{t("sf.pdf.text.hint")}</p>
-
-        <label className="vl-pdf-form-field">
-          <span className="vl-pdf-form-label">{t("sf.pdf.text.contentLabel")}</span>
-          <textarea
-            className="vl-pdf-annot-edit-area"
-            rows={2}
-            value={draftText}
-            placeholder={t("sf.pdf.text.placeholder")}
-            onChange={(e) => onDraftTextChange(e.target.value)}
-          />
-        </label>
-
-        <div className="vl-pdf-form-field">
-          <span className="vl-pdf-form-label">{t("sf.pdf.text.sizeLabel")}</span>
-          <div className={extras.optionGroup}>
-            {FONT_SIZES.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className={`${extras.sizeChip}${fontSizePt === opt.value ? ` ${extras.sizeChipActive}` : ""}`}
-                onClick={() => onFontSizeChange(opt.value)}
-              >
-                {t(opt.labelKey)}
-              </button>
-            ))}
-          </div>
+        <div className={extras.optionGroup} role="group" aria-label={t("sf.pdf.text.sizeLabel")}>
+          {FONT_SIZES.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className={`${extras.sizeChip}${fontSizePt === opt.value ? ` ${extras.sizeChipActive}` : ""}`}
+              onClick={() => onFontSizeChange(opt.value)}
+            >
+              {t(opt.labelKey)}
+            </button>
+          ))}
         </div>
 
-        <div className="vl-pdf-form-field">
-          <span className="vl-pdf-form-label">{t("sf.pdf.text.colorLabel")}</span>
-          <div className={extras.optionGroup}>
-            {INK_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className={`${extras.inkChip}${color === opt.value ? ` ${extras.inkChipActive}` : ""}`}
-                onClick={() => onColorChange(opt.value)}
-              >
-                <span className={`${extras.inkDot} ${opt.dotClass}`} aria-hidden="true" />
-                <span>{t(opt.labelKey)}</span>
-              </button>
-            ))}
-          </div>
+        <div className={extras.colorRow} role="group" aria-label={t("sf.pdf.text.colorLabel")}>
+          {INK_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className={`${extras.colorDot} ${opt.dotClass}${color === opt.value ? ` ${extras.colorDotActive}` : ""}`}
+              aria-label={t(opt.labelKey)}
+              aria-pressed={color === opt.value}
+              title={t(opt.labelKey)}
+              onClick={() => onColorChange(opt.value)}
+            />
+          ))}
         </div>
+
+        <span className="vl-pdf-floating-bar-sep" aria-hidden="true" />
 
         {items.length > 0 && (
-          <div className="vl-pdf-form-field">
-            <span className="vl-pdf-form-label">{t("sf.pdf.text.draftCount", { count: items.length })}</span>
-            <div className={extras.draftList}>
-              {items.map((item) => (
-                <div key={item.id} className={extras.draftItem}>
-                  <span className={extras.draftItemText}>
-                    P{item.page} · {item.text}
-                  </span>
-                  <button
-                    type="button"
-                    className="icon-btn-sm"
-                    aria-label={t("sf.pdf.deleteAnnotBtn")}
-                    onClick={() => onRemoveItem(item.id)}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
+          <button type="button" className="vl-pdf-chip-btn" disabled={saving} onClick={onClearItems}>
+            <span>{t("sf.pdf.text.clearDrafts")}</span>
+          </button>
         )}
-      </div>
 
-      <div className="vl-pdf-inspector-footer">
-        <div className="vl-pdf-inspector-toggles">
-          {items.length > 0 && (
-            <button type="button" className="vl-pdf-chip-btn" disabled={saving} onClick={onClearItems}>
-              <span>{t("sf.pdf.text.clearDrafts")}</span>
-            </button>
-          )}
-        </div>
         <button
           type="button"
           className="vl-pdf-primary-btn"
@@ -154,7 +114,34 @@ export function PdfTextInspector({
           {saving ? <Loader2 size={12} className="spin" /> : <Check size={12} />}
           <span>{t("sf.pdf.text.applyBtn")}</span>
         </button>
+
+        <button type="button" className="icon-btn-sm" aria-label={t("sf.pdf.cancelBtn")} onClick={onClose}>
+          <X size={13} />
+        </button>
       </div>
-    </aside>
+
+      {items.length > 0 && (
+        <div
+          className="vl-pdf-floating-bar-drafts"
+          aria-label={t("sf.pdf.text.draftCount", { count: items.length })}
+        >
+          {items.map((item) => (
+            <span key={item.id} className="vl-pdf-floating-draft-chip">
+              <span>
+                P{item.page} · {item.text}
+              </span>
+              <button
+                type="button"
+                className="icon-btn-sm"
+                aria-label={t("sf.pdf.deleteAnnotBtn")}
+                onClick={() => onRemoveItem(item.id)}
+              >
+                <Trash2 size={11} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
