@@ -253,24 +253,138 @@
   border-color: var(--vl-danger);
 }
 
-/* Right-Side PDF Inspector Drawer (AcroForm / Watermark) */
+/* Floating PDF Tool Popover Card (Annotations / Forms / Watermark / Signature — zero right sidebar!) */
 .vl-pdf-inspector {
-  width: 272px;
-  flex-shrink: 0;
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 14px;
+  z-index: var(--vl-z-popover);
+  width: min(312px, calc(100% - 28px));
+  max-height: min(460px, calc(100% - 92px));
   display: flex;
   flex-direction: column;
-  background: var(--vl-side);
-  border-inline-start: var(--vl-border-width) solid var(--vl-modal-hair);
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
+  background: var(--vl-menu-fill);
+  backdrop-filter: blur(28px) saturate(140%);
+  box-shadow: var(--vl-float-card-shadow);
   overflow: hidden;
 }
 
 .vl-pdf-inspector.is-compact {
+  top: 8px;
+  inset-inline-end: 10px;
+  width: min(304px, calc(100% - 20px));
+  max-height: min(420px, calc(100% - 84px));
+}
+
+/* Compact Top-Center Floating Tool Bar for Canvas-Direct Tools (FreeText / Redaction) */
+.vl-pdf-floating-bar {
   position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: var(--vl-z-popover);
-  width: min(272px, 86%);
+  max-width: min(740px, calc(100% - 24px));
+  width: max-content;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
+  background: var(--vl-menu-fill);
+  backdrop-filter: blur(28px) saturate(140%);
   box-shadow: var(--vl-float-card-shadow);
+}
+
+.vl-pdf-floating-bar.is-compact {
+  top: 8px;
+  max-width: calc(100% - 16px);
+  padding: 6px 8px;
+}
+
+.vl-pdf-floating-bar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vl-pdf-floating-bar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--vl-modal-hair);
+  flex-shrink: 0;
+}
+
+.vl-pdf-floating-bar-input {
+  width: 168px;
+  min-width: 112px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--vl-radius-sm);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-input-major);
+  color: var(--vl-ink);
+  font-family: inherit;
+  font-size: var(--vl-text-xs);
+  outline: none;
+  box-sizing: border-box;
+}
+
+.vl-pdf-floating-bar-input:focus {
+  border-color: var(--vl-focus-ring);
+}
+
+.vl-pdf-floating-bar-meta {
+  font-size: var(--vl-text-xs);
+  color: var(--vl-ink-2);
+  white-space: nowrap;
+}
+
+.vl-pdf-floating-bar-warn {
+  font-size: var(--vl-text-xs);
+  color: var(--vl-danger-ink);
+  white-space: nowrap;
+}
+
+.vl-pdf-floating-bar-drafts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
+  max-height: 76px;
+  overflow-y: auto;
+}
+
+.vl-pdf-floating-draft-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 180px;
+  height: 24px;
+  padding: 0 6px 0 8px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-subtle);
+  color: var(--vl-ink);
+  font-size: var(--vl-text-2xs);
+}
+
+.vl-pdf-floating-draft-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-pdf-floating-bar .vl-pdf-primary-btn {
+  width: auto;
+  height: 28px;
+  padding: 0 12px;
 }
 
 .vl-pdf-inspector-head {
@@ -316,7 +430,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px 12px 20px;
+  padding: 10px 12px 12px;
   border-top: var(--vl-border-width) solid var(--vl-modal-hair);
   flex-shrink: 0;
 }

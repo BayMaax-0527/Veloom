@@ -700,43 +700,6 @@ export function PptLightweightEditor({
         onChange={handleImageFilePicked}
       />
 
-      {find.findOpen && (
-        <OfficeFindReplaceBar
-          compact={compact}
-          query={find.findQuery}
-          onQueryChange={find.setFindQuery}
-          matchCount={find.matchCount}
-          activeMatchIdx={find.activeMatchIdx}
-          onPrev={find.prevMatch}
-          onNext={find.nextMatch}
-          onClose={() => find.setFindOpen(false)}
-          showReplace
-          replaceValue={find.replaceValue}
-          onReplaceValueChange={find.setReplaceValue}
-          onReplaceCurrent={find.handleReplaceCurrent}
-          onReplaceAll={find.handleReplaceAll}
-          optionLabel={t("sf.officeEdit.pptx.includeNotesSearch")}
-          optionChecked={find.includeNotesSearch}
-          onOptionChange={find.setIncludeNotesSearch}
-          busy={saving}
-          focusNonce={find.findFocusNonce}
-        />
-      )}
-
-      {saveError && (
-        <div className={editStyles.editErrorBanner} role="alert">
-          <span>{saveError}</span>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            aria-label={t("sf.officeEdit.cancel")}
-            onClick={() => setSaveError("")}
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
-
       <div className={railStyles.workspaceSplit}>
         {isNarrowOrMedium && railOpen && currentSlides.length > 0 && (
           <button
@@ -776,6 +739,43 @@ export function PptLightweightEditor({
         )}
 
         <div className={railStyles.stageColumn}>
+          {find.findOpen && (
+            <OfficeFindReplaceBar
+              compact={compact}
+              query={find.findQuery}
+              onQueryChange={find.setFindQuery}
+              matchCount={find.matchCount}
+              activeMatchIdx={find.activeMatchIdx}
+              onPrev={find.prevMatch}
+              onNext={find.nextMatch}
+              onClose={() => find.setFindOpen(false)}
+              showReplace
+              replaceValue={find.replaceValue}
+              onReplaceValueChange={find.setReplaceValue}
+              onReplaceCurrent={find.handleReplaceCurrent}
+              onReplaceAll={find.handleReplaceAll}
+              optionLabel={t("sf.officeEdit.pptx.includeNotesSearch")}
+              optionChecked={find.includeNotesSearch}
+              onOptionChange={find.setIncludeNotesSearch}
+              busy={saving}
+              focusNonce={find.findFocusNonce}
+            />
+          )}
+
+          {saveError && (
+            <div className={editStyles.editErrorBanner} role="alert">
+              <span>{saveError}</span>
+              <button
+                type="button"
+                className="icon-btn-sm"
+                aria-label={t("sf.officeEdit.cancel")}
+                onClick={() => setSaveError("")}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
+
           <div className="ppt-stage-scroll" ref={stageRef}>
             {!currentSlide || !currentSlidePreview ? (
               <div className="space-empty">{t("sf.office.pptEmpty")}</div>

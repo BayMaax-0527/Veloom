@@ -632,7 +632,7 @@ export function WordDocPreview({
         const lower = e.key.toLowerCase();
         if (mod && (lower === "f" || (editMode && lower === "h"))) {
           e.preventDefault();
-          wordFind.openFind();
+          wordFind.openFind(lower === "h");
           return;
         }
         if (!editMode) return;
@@ -719,107 +719,112 @@ export function WordDocPreview({
         </div>
       </header>
 
-      {wordFind.findOpen && (
-        <OfficeFindReplaceBar
-          compact={compact}
-          query={wordFind.findQuery}
-          onQueryChange={wordFind.setFindQuery}
-          matchCount={wordFind.matchCount}
-          activeMatchIdx={wordFind.activeMatchIdx}
-          onPrev={wordFind.goPrev}
-          onNext={wordFind.goNext}
-          onClose={() => wordFind.setFindOpen(false)}
-          showReplace={editMode}
-          replaceValue={wordFind.replaceValue}
-          onReplaceValueChange={wordFind.setReplaceValue}
-          onReplaceCurrent={wordFind.handleReplaceCurrent}
-          onReplaceAll={wordFind.handleReplaceAll}
-          optionLabel={t("sf.officeEdit.find.includeHeadersFooters")}
-          optionChecked={wordFind.includeHeadersFooters}
-          onOptionChange={wordFind.setIncludeHeadersFooters}
-          busy={saving}
-          focusNonce={wordFind.findFocusNonce}
-        />
-      )}
+      <div className={editStyles.editorStageHost}>
+        {wordFind.findOpen && (
+          <OfficeFindReplaceBar
+            compact={compact}
+            query={wordFind.findQuery}
+            onQueryChange={wordFind.setFindQuery}
+            matchCount={wordFind.matchCount}
+            activeMatchIdx={wordFind.activeMatchIdx}
+            onPrev={wordFind.goPrev}
+            onNext={wordFind.goNext}
+            onClose={() => wordFind.setFindOpen(false)}
+            showReplace={editMode}
+            defaultExpandReplace={wordFind.replaceOpenByShortcut}
+            replaceValue={wordFind.replaceValue}
+            onReplaceValueChange={wordFind.setReplaceValue}
+            onReplaceCurrent={wordFind.handleReplaceCurrent}
+            onReplaceAll={wordFind.handleReplaceAll}
+            optionLabel={t("sf.officeEdit.find.includeHeadersFooters")}
+            optionChecked={wordFind.includeHeadersFooters}
+            onOptionChange={wordFind.setIncludeHeadersFooters}
+            busy={saving}
+            focusNonce={wordFind.findFocusNonce}
+          />
+        )}
 
-      {saveError && (
-        <div className={editStyles.editErrorBanner} role="alert">
-          <span>{saveError}</span>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            aria-label={t("sf.officeEdit.cancel")}
-            onClick={() => setSaveError("")}
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
+        {saveError && (
+          <div className={editStyles.editErrorBanner} role="alert">
+            <span>{saveError}</span>
+            <button
+              type="button"
+              className="icon-btn-sm"
+              aria-label={t("sf.officeEdit.cancel")}
+              onClick={() => setSaveError("")}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
 
-      {warnings && warnings.length > 0 && <div className="draft-feedback">{warnings.join(" ")}</div>}
+        {warnings && warnings.length > 0 && <div className="draft-feedback">{warnings.join(" ")}</div>}
 
-      <div
-        className="word-scroll"
-        ref={wordScrollRef}
-        onMouseUp={syncWordSelection}
-        onKeyUp={syncWordSelection}
-      >
-        <div className={`word-sheet ${compact ? "compact" : ""}`}>
-          {editMode ? (
-            <WordBlockEditor
-              blocks={draftHistory.current.blocks}
-              focusedBlockUid={focusedBlockUid}
-              activeSearchBlockUid={wordFind.findOpen ? (wordFind.activeSearchEntry?.blockId ?? null) : null}
-              onFocusBlock={setFocusedBlockUid}
-              onUpdateText={handleUpdateText}
-              onChangeLevel={handleChangeLevel}
-              onUpdateTableCell={handleUpdateTableCell}
-              onInsertTableRow={handleInsertTableRow}
-              onDeleteTableRow={handleDeleteTableRow}
-              onMoveParagraph={handleMoveParagraph}
-              onInsertAfter={handleInsertAfter}
-              onDeleteBlock={handleDeleteBlock}
-            />
-          ) : blocks.length === 0 ? (
-            <div className="space-empty">{t("sf.office.wordEmpty")}</div>
-          ) : (
-            blocks.map((block) => {
-              const isLocated = locatedBlockId === block.id;
-              const isSearchHit = wordFind.findOpen && wordFind.activeSearchEntry?.blockId === block.id;
-              return (
-                <div
-                  key={block.id}
-                  ref={isLocated ? locatedElRef : undefined}
-                  data-word-block-id={block.id}
-                  data-word-block-index={block.index}
-                  data-word-block-type={block.type}
-                  className={`word-block${isLocated ? " is-located" : ""}${isSearchHit ? ` ${editStyles.wordBlockSearchHit}` : ""}`}
-                >
-                  <div className="word-block-content">
-                    {block.type === "heading" ? (
-                      <div className={`word-heading level-${block.level ?? 1}`}>{block.text}</div>
-                    ) : block.type === "table" && block.rows ? (
-                      <div className="md-table-wrap" style={{ margin: 0 }}>
-                        <table className="md-table">
-                          <tbody>
-                            {block.rows.map((row, ri) => (
-                              <tr key={ri}>
-                                {row.map((cell, ci) =>
-                                  ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
-                                )}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : (
-                      <div className="word-para">{block.text}</div>
-                    )}
+        <div
+          className="word-scroll"
+          ref={wordScrollRef}
+          onMouseUp={syncWordSelection}
+          onKeyUp={syncWordSelection}
+        >
+          <div className={`word-sheet ${compact ? "compact" : ""}`}>
+            {editMode ? (
+              <WordBlockEditor
+                blocks={draftHistory.current.blocks}
+                focusedBlockUid={focusedBlockUid}
+                activeSearchBlockUid={
+                  wordFind.findOpen ? (wordFind.activeSearchEntry?.blockId ?? null) : null
+                }
+                onFocusBlock={setFocusedBlockUid}
+                onUpdateText={handleUpdateText}
+                onChangeLevel={handleChangeLevel}
+                onUpdateTableCell={handleUpdateTableCell}
+                onInsertTableRow={handleInsertTableRow}
+                onDeleteTableRow={handleDeleteTableRow}
+                onMoveParagraph={handleMoveParagraph}
+                onInsertAfter={handleInsertAfter}
+                onDeleteBlock={handleDeleteBlock}
+              />
+            ) : blocks.length === 0 ? (
+              <div className="space-empty">{t("sf.office.wordEmpty")}</div>
+            ) : (
+              blocks.map((block) => {
+                const isLocated = locatedBlockId === block.id;
+                const isSearchHit = wordFind.findOpen && wordFind.activeSearchEntry?.blockId === block.id;
+                return (
+                  <div
+                    key={block.id}
+                    ref={isLocated ? locatedElRef : undefined}
+                    data-word-block-id={block.id}
+                    data-word-block-index={block.index}
+                    data-word-block-type={block.type}
+                    className={`word-block${isLocated ? " is-located" : ""}${isSearchHit ? ` ${editStyles.wordBlockSearchHit}` : ""}`}
+                  >
+                    <div className="word-block-content">
+                      {block.type === "heading" ? (
+                        <div className={`word-heading level-${block.level ?? 1}`}>{block.text}</div>
+                      ) : block.type === "table" && block.rows ? (
+                        <div className="md-table-wrap" style={{ margin: 0 }}>
+                          <table className="md-table">
+                            <tbody>
+                              {block.rows.map((row, ri) => (
+                                <tr key={ri}>
+                                  {row.map((cell, ci) =>
+                                    ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
+                                  )}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="word-para">{block.text}</div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })
-          )}
+                );
+              })
+            )}
+          </div>
         </div>
       </div>
 

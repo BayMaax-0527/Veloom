@@ -98,7 +98,7 @@ export function PdfSignaturePanel({
   }
 
   return (
-    <aside
+    <section
       className={`vl-pdf-inspector${compact || overlay ? " is-compact" : ""}`}
       aria-label={t("sf.pdf.stamp.title")}
     >
@@ -266,6 +266,6 @@ export function PdfSignaturePanel({
           <span>{t("sf.pdf.stamp.applyBtn")}</span>
         </button>
       </div>
-    </aside>
+    </section>
   );
 }

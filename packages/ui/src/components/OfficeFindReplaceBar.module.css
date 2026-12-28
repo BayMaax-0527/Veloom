@@ -2,30 +2,50 @@
 
 @layer components {
   .bar {
+    position: absolute;
+    top: 10px;
+    inset-inline-end: 16px;
+    z-index: var(--vl-z-popover);
+    width: min(368px, calc(100% - 28px));
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px 16px;
-    background: var(--vl-surface);
-    border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
-    flex-shrink: 0;
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-lg);
+    border: var(--vl-border-width) solid var(--vl-float-stroke);
+    background: var(--vl-menu-fill);
+    backdrop-filter: blur(28px) saturate(140%);
+    box-shadow: var(--vl-float-card-shadow);
   }
 
   .barCompact {
-    padding: 6px 10px;
+    top: 8px;
+    inset-inline-end: 10px;
+    width: min(336px, calc(100% - 20px));
+    padding: 6px 8px;
   }
 
   .row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     min-width: 0;
-    flex-wrap: wrap;
+  }
+
+  .optionRow {
+    display: flex;
+    align-items: center;
+    padding-top: 2px;
+  }
+
+  .toggleActive {
+    background: var(--vl-selected);
+    color: var(--vl-ink);
   }
 
   .inputWrap {
-    flex: 1 1 160px;
-    min-width: 120px;
+    flex: 1 1 120px;
+    min-width: 96px;
     height: 28px;
     display: flex;
     align-items: center;

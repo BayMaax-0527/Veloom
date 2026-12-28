@@ -467,11 +467,14 @@ export function PdfPreview({
     (panel: Extract<PdfEditPanel, "annotations" | "forms" | "watermark" | "text" | "stamp" | "redact">) => {
       const willOpen = workbench.activePanel !== panel;
       workbench.togglePanel(panel);
-      if (willOpen && isNarrowOrMedium) {
-        setRailOpen(false);
+      if (willOpen) {
+        search.setSearchOpen(false);
+        if (isNarrowOrMedium) {
+          setRailOpen(false);
+        }
       }
     },
-    [workbench, isNarrowOrMedium]
+    [workbench, search, isNarrowOrMedium]
   );
 
   const handleToggleEditMode = useCallback(async () => {
@@ -552,8 +555,8 @@ export function PdfPreview({
   }, [pdfDoc, numPages, readFlow, pageNumber]);
 
   activeAnchorBoxRef.current = anchor ? (canvasBoxesRef.current.get(anchor.pageNumber) ?? null) : null;
-  const showOverlayBackdrop = isNarrowOrMedium && (railOpen || hasRightInspector);
-  const mergeDockZoom = compact || (railOpen && hasRightInspector);
+  const showOverlayBackdrop = isNarrowOrMedium && railOpen;
+  const mergeDockZoom = compact;
 
   return (
     <div
@@ -563,7 +566,13 @@ export function PdfPreview({
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
           e.preventDefault();
+          if (workbench.activePanel !== "none") workbench.setActivePanel("none");
           search.openSearchBar();
+          return;
+        }
+        if (e.key === "Escape" && workbench.activePanel !== "none") {
+          e.preventDefault();
+          workbench.setActivePanel("none");
           return;
         }
         if (isEditableKeyboardTarget(e.target) || numPages <= 0) return;
@@ -643,8 +652,12 @@ export function PdfPreview({
               editMode: isEditable && workbench.editMode,
               modeSwitchItem,
               onToggleSearch: () => {
-                if (search.searchOpen) search.setSearchOpen(false);
-                else search.openSearchBar();
+                if (search.searchOpen) {
+                  search.setSearchOpen(false);
+                } else {
+                  if (workbench.activePanel !== "none") workbench.setActivePanel("none");
+                  search.openSearchBar();
+                }
               },
               onAskHere,
               onAnchorFullPage: () => void handleAnchorFullPage(),
@@ -677,22 +690,6 @@ export function PdfPreview({
         </div>
       </header>
 
-      {search.searchOpen && (
-        <PdfSearchBar
-          relativePath={relativePath}
-          searchInputRef={search.searchInputRef}
-          searchQuery={search.searchQuery}
-          searching={search.searching}
-          searchHitsCount={search.searchHits.length}
-          activeHitIdx={search.activeHitIdx}
-          activeHit={search.activeHit}
-          onChangeQuery={search.setSearchQuery}
-          onJumpHit={search.jumpToSearchHit}
-          onClose={() => search.setSearchOpen(false)}
-          onAskAi={onAskAi}
-        />
-      )}
-
       {quoteAnchor && (
         <PdfQuoteAnchorBar
           pageNumber={quoteAnchor.page}
@@ -710,10 +707,7 @@ export function PdfPreview({
             type="button"
             className={railStyles.drawerBackdrop}
             aria-label={t("sf.pdf.cancelBtn")}
-            onClick={() => {
-              setRailOpen(false);
-              workbench.setActivePanel("none");
-            }}
+            onClick={() => setRailOpen(false)}
           />
         )}
 
@@ -741,6 +735,33 @@ export function PdfPreview({
         )}
 
         <div className={railStyles.stageColumn}>
+          {search.searchOpen && (
+            <PdfSearchBar
+              relativePath={relativePath}
+              searchInputRef={search.searchInputRef}
+              searchQuery={search.searchQuery}
+              searching={search.searching}
+              searchHitsCount={search.searchHits.length}
+              activeHitIdx={search.activeHitIdx}
+              activeHit={search.activeHit}
+              onChangeQuery={search.setSearchQuery}
+              onJumpHit={search.jumpToSearchHit}
+              onClose={() => search.setSearchOpen(false)}
+              onAskAi={onAskAi}
+            />
+          )}
+
+          {isEditable && workbench.editMode && hasRightInspector && (
+            <PdfRightInspectorHost
+              compact={compact}
+              overlay={isNarrowOrMedium}
+              workbench={workbench}
+              drafts={drafts}
+              onJumpSelectAnnotation={handleJumpSelectAnnotation}
+              onWatermarkPreviewChange={setWmLivePreview}
+            />
+          )}
+
           <div className="pdf-stage" ref={stageRef} onScroll={handleStageScroll}>
             {loading ? (
               <div className="tl-waiting" style={{ margin: "32px auto" }}>
@@ -846,17 +867,6 @@ export function PdfPreview({
             />
           )}
         </div>
-
-        {isEditable && workbench.editMode && hasRightInspector && (
-          <PdfRightInspectorHost
-            compact={compact}
-            overlay={isNarrowOrMedium}
-            workbench={workbench}
-            drafts={drafts}
-            onJumpSelectAnnotation={handleJumpSelectAnnotation}
-            onWatermarkPreviewChange={setWmLivePreview}
-          />
-        )}
       </div>
 
       {anchor && (

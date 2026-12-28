@@ -356,27 +356,6 @@ export function PptPreviewStage({
         </header>
       )}
 
-      {!focusMode && findOpen && (
-        <OfficeFindReplaceBar
-          compact={compact}
-          query={findQuery}
-          onQueryChange={setFindQuery}
-          matchCount={findMatches.length}
-          activeMatchIdx={Math.min(activeMatchIdx, Math.max(0, findMatches.length - 1))}
-          onPrev={() =>
-            setActiveMatchIdx((i) =>
-              findMatches.length === 0 ? 0 : (i - 1 + findMatches.length) % findMatches.length
-            )
-          }
-          onNext={() =>
-            setActiveMatchIdx((i) => (findMatches.length === 0 ? 0 : (i + 1) % findMatches.length))
-          }
-          onClose={() => setFindOpen(false)}
-          showReplace={false}
-          focusNonce={findFocusNonce}
-        />
-      )}
-
       {!focusMode && warnings && warnings.length > 0 && (
         <div className="draft-feedback">{warnings.join(" ")}</div>
       )}
@@ -414,6 +393,26 @@ export function PptPreviewStage({
         )}
 
         <div className={railStyles.stageColumn}>
+          {!focusMode && findOpen && (
+            <OfficeFindReplaceBar
+              compact={compact}
+              query={findQuery}
+              onQueryChange={setFindQuery}
+              matchCount={findMatches.length}
+              activeMatchIdx={Math.min(activeMatchIdx, Math.max(0, findMatches.length - 1))}
+              onPrev={() =>
+                setActiveMatchIdx((i) =>
+                  findMatches.length === 0 ? 0 : (i - 1 + findMatches.length) % findMatches.length
+                )
+              }
+              onNext={() =>
+                setActiveMatchIdx((i) => (findMatches.length === 0 ? 0 : (i + 1) % findMatches.length))
+              }
+              onClose={() => setFindOpen(false)}
+              showReplace={false}
+              focusNonce={findFocusNonce}
+            />
+          )}
           {focusMode && (
             <button
               type="button"

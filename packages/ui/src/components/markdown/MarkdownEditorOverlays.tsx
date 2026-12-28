@@ -1,4 +1,5 @@
 import type React from "react";
+import { useState } from "react";
 import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import {
   ChevronDown,
@@ -83,8 +84,9 @@ export function MarkdownFindReplaceBar({
   onClose,
 }: MarkdownFindReplaceBarProps) {
   const { t } = useT();
+  const [replaceExpanded, setReplaceExpanded] = useState(false);
   return (
-    <div className="mde-find-bar">
+    <div className="mde-find-bar" role="search">
       <div className="mde-find-row">
         <input
           className="text-input mm-input"
@@ -125,6 +127,17 @@ export function MarkdownFindReplaceBar({
         </button>
         <button
           type="button"
+          className={`icon-btn-sm${replaceExpanded ? " active" : ""}`}
+          aria-expanded={replaceExpanded}
+          aria-pressed={replaceExpanded}
+          onClick={() => setReplaceExpanded((v) => !v)}
+          title={t("mr.find.replacePlaceholder")}
+          aria-label={t("mr.find.replacePlaceholder")}
+        >
+          <Replace size={13} />
+        </button>
+        <button
+          type="button"
           className="icon-btn-sm"
           onClick={onClose}
           title={t("mr.common.close")}
@@ -133,33 +146,35 @@ export function MarkdownFindReplaceBar({
           <X size={13} />
         </button>
       </div>
-      <div className="mde-find-row">
-        <input
-          className="text-input mm-input"
-          style={{ flex: 1 }}
-          placeholder={t("mr.find.replacePlaceholder")}
-          aria-label={t("mr.find.replacePlaceholder")}
-          value={replaceQuery}
-          onChange={(e) => onReplaceQueryChange(e.target.value)}
-        />
-        <button
-          type="button"
-          className="btn-ghost mm-tool-btn"
-          disabled={!findQuery || matchCount === 0}
-          onClick={onReplaceCurrent}
-        >
-          <Replace size={11} />
-          <span>{t("mr.common.replace")}</span>
-        </button>
-        <button
-          type="button"
-          className="btn-ghost mm-tool-btn"
-          disabled={!findQuery || matchCount === 0}
-          onClick={onReplaceAll}
-        >
-          <span>{t("mr.common.all")}</span>
-        </button>
-      </div>
+      {replaceExpanded && (
+        <div className="mde-find-row">
+          <input
+            className="text-input mm-input"
+            style={{ flex: 1 }}
+            placeholder={t("mr.find.replacePlaceholder")}
+            aria-label={t("mr.find.replacePlaceholder")}
+            value={replaceQuery}
+            onChange={(e) => onReplaceQueryChange(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            disabled={!findQuery || matchCount === 0}
+            onClick={onReplaceCurrent}
+          >
+            <Replace size={11} />
+            <span>{t("mr.common.replace")}</span>
+          </button>
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            disabled={!findQuery || matchCount === 0}
+            onClick={onReplaceAll}
+          >
+            <span>{t("mr.common.all")}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
