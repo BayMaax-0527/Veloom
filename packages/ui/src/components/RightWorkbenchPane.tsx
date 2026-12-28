@@ -12,7 +12,7 @@ import {
   isOfficeDocExt,
   isSpreadsheetExt,
 } from "../../../shared/src/AttachmentTypes.js";
-import { isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
+import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   CanvasDraftRecord,
   EnterKeyMode,
@@ -812,6 +812,7 @@ export function RightWorkbenchPane({
           !isSpreadsheetExt(activePreviewEntry.ext) &&
           !isImageMediaExt(activePreviewEntry.ext) &&
           !isVideoMediaExt(activePreviewEntry.ext) &&
+          !isAudioMediaExt(activePreviewEntry.ext) &&
           canReviewDraftFile(activePreviewEntry.ext)))
   );
   const activeTabHasOwnDrafts = Boolean(

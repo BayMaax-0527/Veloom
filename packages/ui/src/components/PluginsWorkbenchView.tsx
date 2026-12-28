@@ -38,6 +38,7 @@ interface PluginsWorkbenchViewProps {
   activeView: PluginsNavView;
   onSelectView: (view: PluginsNavView) => void;
   catalog: MarketplaceCatalogResponse | null;
+  fallbackCatalog?: MarketplaceCatalogResponse | null;
   loadingCatalog: boolean;
   resolvedCatalogQuery?: string;
   catalogError?: string | null;
@@ -74,6 +75,7 @@ export function PluginsWorkbenchView({
   activeView,
   onSelectView,
   catalog,
+  fallbackCatalog = null,
   loadingCatalog,
   resolvedCatalogQuery,
   catalogError,
@@ -568,15 +570,18 @@ export function PluginsWorkbenchView({
     }
   }
 
+  const effectiveCatalog =
+    catalog ?? (loadingCatalog && marketSearch.trim() ? (fallbackCatalog ?? null) : null);
+
   const availableSources = useMemo(
-    () => (catalog?.sources ?? []).filter((s) => s.available && s.enabled),
-    [catalog]
+    () => (effectiveCatalog?.sources ?? []).filter((s) => s.available && s.enabled),
+    [effectiveCatalog]
   );
   const expandedCategory = activeView.kind === "marketplace" ? (activeView.category ?? null) : null;
 
   const baseMarketItems = useMemo(() => {
     const items = computeBaseMarketItems(
-      catalog,
+      effectiveCatalog,
       selectedSourceId,
       engineFilterOnlyCurrent,
       activeProviderId
@@ -586,7 +591,7 @@ export function PluginsWorkbenchView({
     return items.map((item) =>
       item.installSpec.kind === "speech_runtime" ? { ...item, installed: ready } : item
     );
-  }, [catalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId, speechStatus]);
+  }, [effectiveCatalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId, speechStatus]);
 
   const speechInstalling =
     speechStatus?.state === "downloading" ||

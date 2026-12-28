@@ -1,16 +1,28 @@
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { existsSync, realpathSync } from "node:fs";
+import { cp, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
-import { generateShowcaseProject } from "./BuildShowcaseSuite.js";
-import { runAllUiFlowChecks, type FlowCheckResult } from "./PlaywrightUiFlowChecks.js";
+import { generateBoundaryFixtures, generateShowcaseProject } from "./BuildShowcaseSuite.js";
+import { runChatWorkbenchFlows } from "./PlaywrightFlowsChatWorkbench.js";
+import { runCoreShellFlows } from "./PlaywrightFlowsCoreShell.js";
+import { runOfficeEditorsFlows } from "./PlaywrightFlowsOfficeEditors.js";
+import { runBackupRecoveryFlows, runPluginsAndSecurityFlows } from "./PlaywrightFlowsPluginsAndRecovery.js";
+import { runSpaceFilesFlows } from "./PlaywrightFlowsSpaceFiles.js";
+import {
+  closeElectronCleanly,
+  type FlowCheckResult,
+  type SuiteGroup,
+  type UiFlowContext,
+} from "./PlaywrightUiHarness.js";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, "..");
+
+const ALL_SUITES: readonly SuiteGroup[] = ["core", "space", "editors", "chat", "platform", "recovery"];
 
 interface TelemetryBuckets {
   consoleErrors: string[];
@@ -19,9 +31,29 @@ interface TelemetryBuckets {
   cspViolations: number;
 }
 
+function parseRequestedSuites(raw: string | undefined): SuiteGroup[] {
+  if (!raw || raw.trim() === "" || raw.trim().toLowerCase() === "all") {
+    return [...ALL_SUITES];
+  }
+  const tokens = raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const out: SuiteGroup[] = [];
+  for (const tok of tokens) {
+    if ((ALL_SUITES as readonly string[]).includes(tok)) {
+      if (!out.includes(tok as SuiteGroup)) out.push(tok as SuiteGroup);
+    } else {
+      throw new Error(`Unknown --suite value "${tok}". Expected one of: all, ${ALL_SUITES.join(", ")}`);
+    }
+  }
+  return out;
+}
+
 function buildMarkdownReport(params: {
   startedAt: string;
   durationMs: number;
+  suites: SuiteGroup[];
   results: FlowCheckResult[];
   telemetry: TelemetryBuckets;
   outDir: string;
@@ -29,139 +61,40 @@ function buildMarkdownReport(params: {
   const passed = params.results.filter((r) => r.passed).length;
   const failed = params.results.length - passed;
   const lines = [
-    "# Veloom L2 Playwright 全链路 UI 自动化验收报告",
+    "# Veloom L2 Playwright 真实用户全场景自动化验收报告",
     "",
     `- 执行时间：${params.startedAt}`,
+    `- 执行分组：${params.suites.map((s) => `\`${s}\``).join(" · ")}`,
     `- 总耗时：${(params.durationMs / 1000).toFixed(1)}s`,
     `- 流程通过率：**${passed}/${params.results.length}**（失败 ${failed}）`,
     `- 全局遥测：Console Error ${params.telemetry.consoleErrors.length} 条 · Page Error ${params.telemetry.pageErrors.length} 条 · 资源 4xx/5xx ${params.telemetry.failedMediaRequests.length} 条 · CSP 违规 ${params.telemetry.cspViolations} 条`,
     `- 证据目录：\`${params.outDir}\``,
     "",
-    "| 编号 | 流程 | 状态 | 耗时 | 详情 |",
-    "| --- | --- | --- | --- | --- |",
+    "| 分组 | 编号 | 流程 | 状态 | 耗时 | 详情 |",
+    "| --- | --- | --- | --- | --- | --- |",
     ...params.results.map(
       (r) =>
-        `| \`${r.id}\` | ${r.title} | ${r.passed ? "PASS" : "FAIL"} | ${r.durationMs}ms | ${r.detail.replace(/\|/g, "\\|").slice(0, 140)} |`
+        `| \`${r.suite}\` | \`${r.id}\` | ${r.title} | ${r.passed ? "PASS" : "FAIL"} | ${r.durationMs}ms | ${r.detail.replace(/\|/g, "\\|").slice(0, 140)} |`
     ),
   ];
   if (params.telemetry.consoleErrors.length > 0) {
-    lines.push("", "## Console Errors", ...params.telemetry.consoleErrors.slice(0, 15).map((e) => `- ${e}`));
+    lines.push("", "## Console Errors", ...params.telemetry.consoleErrors.slice(0, 20).map((e) => `- ${e}`));
   }
   if (params.telemetry.pageErrors.length > 0) {
     lines.push(
       "",
       "## Uncaught Page Errors",
-      ...params.telemetry.pageErrors.slice(0, 15).map((e) => `- ${e}`)
+      ...params.telemetry.pageErrors.slice(0, 20).map((e) => `- ${e}`)
     );
   }
   if (params.telemetry.failedMediaRequests.length > 0) {
     lines.push(
       "",
       "## Failed Media/Protocol Responses",
-      ...params.telemetry.failedMediaRequests.slice(0, 15).map((r) => `- [${r.status}] ${r.url}`)
+      ...params.telemetry.failedMediaRequests.slice(0, 20).map((r) => `- [${r.status}] ${r.url}`)
     );
   }
-  return lines.join("\n") + "\n";
-}
-
-async function closeElectronCleanly(app: Awaited<ReturnType<typeof electron.launch>> | null): Promise<void> {
-  if (!app) return;
-  try {
-    await app.evaluate(({ app: eApp }) => {
-      eApp.exit(0);
-    });
-  } catch {
-    // ignore if already exited
-  }
-  await Promise.race([
-    app.close().catch(() => {}),
-    new Promise<void>((resolveTimer) => setTimeout(resolveTimer, 2000)),
-  ]);
-  try {
-    app.process().kill("SIGTERM");
-  } catch {
-    // ignore
-  }
-}
-
-async function verifyCleanRoomEncryptedRestore(
-  electronBin: string,
-  backupFilePath: string
-): Promise<FlowCheckResult> {
-  const started = Date.now();
-  const restoreUserData = await mkdtemp(join(tmpdir(), "veloom-l2-restore-"));
-  let app: Awaited<ReturnType<typeof electron.launch>> | null = null;
-  try {
-    app = await electron.launch({
-      executablePath: electronBin,
-      args: ["--use-mock-keychain", "--password-store=basic", repoRoot, `--user-data-dir=${restoreUserData}`],
-      cwd: repoRoot,
-      env: {
-        ...process.env,
-        VELOOM_HEADLESS: "1",
-        ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
-      },
-      timeout: 30_000,
-    });
-    const page = await app.firstWindow({ timeout: 30_000 });
-    await page.locator("#root > *").first().waitFor({ state: "visible", timeout: 20_000 });
-
-    const outcome = await page.evaluate(async (archivePath: string) => {
-      const w = window as unknown as {
-        veloom: {
-          settings: {
-            restoreBackup: (opts: {
-              filePath?: string;
-              passphrase?: string;
-            }) => Promise<{ ok: boolean; error?: string }>;
-          };
-          projects: { list: () => Promise<Array<{ id: string; name: string }>> };
-          sessions: { list: (projectId: string) => Promise<Array<{ id: string; title: string }>> };
-        };
-      };
-      const badPass = await w.veloom.settings.restoreBackup({
-        filePath: archivePath,
-        passphrase: "Wrong-Passphrase-999!",
-      });
-      const goodPass = await w.veloom.settings.restoreBackup({
-        filePath: archivePath,
-        passphrase: "Veloom-E2E-Passphrase-2026!",
-      });
-      const projects = await w.veloom.projects.list();
-      const sessions = projects[0] ? await w.veloom.sessions.list(projects[0].id) : [];
-      return { badPass, goodPass, projects, sessions };
-    }, backupFilePath);
-
-    if (outcome.badPass.ok) {
-      throw new Error("Wrong passphrase unexpectedly succeeded during clean-room restore");
-    }
-    if (!outcome.goodPass.ok) {
-      throw new Error(`Clean-room encrypted restore failed: ${outcome.goodPass.error}`);
-    }
-    if (outcome.projects.length === 0 || outcome.sessions.length < 2) {
-      throw new Error(
-        `Restored state incomplete: projects=${outcome.projects.length}, sessions=${outcome.sessions.length}`
-      );
-    }
-    return {
-      id: "10-clean-room-restore",
-      title: "全新空仓冷启动口令还原与数据无损核验",
-      passed: true,
-      durationMs: Date.now() - started,
-      detail: `Rejected wrong passphrase; restored ${outcome.projects.length} project(s) & ${outcome.sessions.length} session(s) cleanly`,
-    };
-  } catch (err) {
-    return {
-      id: "10-clean-room-restore",
-      title: "全新空仓冷启动口令还原与数据无损核验",
-      passed: false,
-      durationMs: Date.now() - started,
-      detail: err instanceof Error ? err.message : String(err),
-    };
-  } finally {
-    await closeElectronCleanly(app);
-    await moveToSystemTrash(restoreUserData).catch(() => {});
-  }
+  return `${lines.join("\n")}\n`;
 }
 
 async function main() {
@@ -181,13 +114,22 @@ async function main() {
     const idx = args.indexOf(flag);
     return idx >= 0 ? args[idx + 1] : undefined;
   };
+  const suites = parseRequestedSuites(getArg("--suite"));
   const outDir = resolve(getArg("--out") ?? (await mkdtemp(join(tmpdir(), "veloom-l2-report-"))));
   await mkdir(outDir, { recursive: true });
 
-  const showcaseDir = resolve(getArg("--showcase") ?? join(repoRoot, "examples", "showcase"));
-  if (!existsSync(join(showcaseDir, "00-从这里开始学习.md"))) {
-    await generateShowcaseProject(showcaseDir);
+  const originalShowcaseDir = resolve(getArg("--showcase") ?? join(repoRoot, "examples", "showcase"));
+  if (!existsSync(join(originalShowcaseDir, "00-从这里开始学习.md"))) {
+    await generateShowcaseProject(originalShowcaseDir);
   }
+
+  // Create writable isolated temp copies of BOTH showcase and boundary fixtures so real CRUD & Office saves
+  // never pollute the repository or ~/Documents/Veloom!
+  const scratchRoot = realpathSync(await mkdtemp(join(tmpdir(), "veloom-l2-workspaces-")));
+  const showcaseDir = join(scratchRoot, "云帆科技-2026年度复盘与新品发布");
+  const boundaryDir = join(scratchRoot, "外置边界测试夹");
+  await cp(originalShowcaseDir, showcaseDir, { recursive: true });
+  await generateBoundaryFixtures(boundaryDir);
 
   const userDataDir = await mkdtemp(join(tmpdir(), "veloom-l2-userdata-"));
   const electronBin = createRequire(import.meta.url)("electron") as string;
@@ -201,7 +143,7 @@ async function main() {
   };
 
   let app: Awaited<ReturnType<typeof electron.launch>> | null = null;
-  let results: FlowCheckResult[] = [];
+  const results: FlowCheckResult[] = [];
   try {
     app = await electron.launch({
       executablePath: electronBin,
@@ -215,6 +157,7 @@ async function main() {
       timeout: 30_000,
     });
     const page = await app.firstWindow({ timeout: 30_000 });
+    page.setDefaultTimeout(12_000);
     await page.setViewportSize({ width: 1360, height: 860 });
 
     page.on("console", (msg) => {
@@ -243,39 +186,65 @@ async function main() {
       return target;
     };
 
-    results = await runAllUiFlowChecks({ app, page, showcaseDir, outDir, captureScreenshot });
+    const ctx: UiFlowContext = {
+      app,
+      page,
+      showcaseDir,
+      originalShowcaseDir,
+      boundaryDir,
+      outDir,
+      electronBin,
+      repoRoot,
+      state: {
+        projectId: "",
+        secondProjectId: "",
+        zipBackupPath: "",
+        vbackupPath: "",
+        projectBackupPath: "",
+      },
+      captureScreenshot,
+    };
+
+    const runners: Record<SuiteGroup, () => Promise<FlowCheckResult[]>> = {
+      core: () => runCoreShellFlows(ctx),
+      space: () => runSpaceFilesFlows(ctx),
+      editors: () => runOfficeEditorsFlows(ctx),
+      chat: () => runChatWorkbenchFlows(ctx),
+      platform: () => runPluginsAndSecurityFlows(ctx),
+      recovery: () => runBackupRecoveryFlows(ctx),
+    };
+
+    for (const suite of suites) {
+      const suiteResults = await runners[suite]();
+      results.push(...suiteResults);
+    }
+
     telemetry.cspViolations = await page
       .evaluate(() => (window as unknown as { __vlCspCount?: number }).__vlCspCount ?? 0)
       .catch(() => 0);
   } finally {
     await closeElectronCleanly(app);
     await moveToSystemTrash(userDataDir).catch(() => {});
-  }
-
-  // Flow 10: Clean-room restore in a fresh Electron instance using the encrypted backup from Flow 9
-  const backupFilePath = join(outDir, "showcase-e2e-test.vbackup");
-  if (existsSync(backupFilePath)) {
-    results.push(await verifyCleanRoomEncryptedRestore(electronBin, backupFilePath));
+    await moveToSystemTrash(scratchRoot).catch(() => {});
   }
 
   const durationMs = Date.now() - t0;
-  const reportMd = buildMarkdownReport({ startedAt, durationMs, results, telemetry, outDir });
+  const reportMd = buildMarkdownReport({ startedAt, durationMs, suites, results, telemetry, outDir });
   const reportPath = join(outDir, "L2Report.md");
   await writeFile(reportPath, reportMd, "utf8");
   await writeFile(
     join(outDir, "L2Report.json"),
-    JSON.stringify({ startedAt, durationMs, results, telemetry }, null, 2),
+    JSON.stringify({ startedAt, durationMs, suites, results, telemetry }, null, 2),
     "utf8"
   );
 
   const failedFlows = results.filter((r) => !r.passed);
+  const ok = failedFlows.length === 0 && telemetry.pageErrors.length === 0 && telemetry.cspViolations === 0;
   console.log(
     JSON.stringify(
       {
-        status:
-          failedFlows.length === 0 && telemetry.pageErrors.length === 0 && telemetry.cspViolations === 0
-            ? "ok"
-            : "failed",
+        status: ok ? "ok" : "failed",
+        suites,
         passed: results.length - failedFlows.length,
         total: results.length,
         durationMs,
@@ -286,13 +255,18 @@ async function main() {
           failedMediaRequests: telemetry.failedMediaRequests.length,
           cspViolations: telemetry.cspViolations,
         },
-        failedFlows: failedFlows.map((f) => ({ id: f.id, detail: f.detail, screenshot: f.screenshot })),
+        failedFlows: failedFlows.map((f) => ({
+          id: f.id,
+          suite: f.suite,
+          detail: f.detail,
+          screenshot: f.screenshot,
+        })),
       },
       null,
       2
     )
   );
-  if (failedFlows.length > 0 || telemetry.pageErrors.length > 0 || telemetry.cspViolations > 0) {
+  if (!ok) {
     process.exit(1);
   }
 }

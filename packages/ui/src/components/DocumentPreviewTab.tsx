@@ -9,7 +9,8 @@ import {
   isSpreadsheetExt,
 } from "../../../shared/src/AttachmentTypes.js";
 import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
-import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
+import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
+import { MediaPreviewStage } from "./MediaPreviewStage.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
@@ -133,6 +134,7 @@ function DocumentPreviewFile({
   const isSvg = entry.ext.toLowerCase() === ".svg";
   const isImage = !isSvg && isImageMediaExt(entry.ext);
   const isVideo = isVideoMediaExt(entry.ext);
+  const isAudio = isAudioMediaExt(entry.ext);
   const isTextEditable =
     !isMap && !isChart && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
   const isMarkdownDoc = isTextEditable && isMarkdownExt(entry.ext);
@@ -238,7 +240,7 @@ function DocumentPreviewFile({
           setImageData(data);
           setSpreadsheetData(null);
           setOfficeData(null);
-        } else if (isVideo) {
+        } else if (isVideo || isAudio) {
           setSpreadsheetData(null);
           setOfficeData(null);
           setImageData(null);
@@ -835,23 +837,15 @@ function DocumentPreviewFile({
               </span>
             </footer>
           </div>
-        ) : isVideo ? (
-          <div className="dp-image-view">
-            <div className="dp-video-stage">
-              <video
-                key={entry.path}
-                className="dp-video-player"
-                src={buildLocalMediaUrl(projectRoot, entry.path)}
-                controls
-                playsInline
-                preload="metadata"
-              />
-            </div>
-            <footer className="vl-viewer-statusbar">
-              <span className="vl-viewer-statusbar-left">{mediaMeta || t("cm.doc.videoLabel")}</span>
-              <span className="vl-viewer-statusbar-right">{t("cm.doc.readOnlyPreview")}</span>
-            </footer>
-          </div>
+        ) : isVideo || isAudio ? (
+          <MediaPreviewStage
+            kind={isVideo ? "video" : "audio"}
+            projectRoot={projectRoot}
+            filePath={entry.path}
+            fileName={entry.name}
+            statusLeft={mediaMeta || t(isVideo ? "cm.doc.videoLabel" : "sf.picker.kind.audio")}
+            statusRight={t("cm.doc.readOnlyPreview")}
+          />
         ) : isMarkdownDoc ? (
           <MarkdownEditor
             initialLine={location?.kind === "line" ? location.line : initialLine}

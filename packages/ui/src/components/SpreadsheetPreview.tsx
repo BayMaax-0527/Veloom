@@ -177,12 +177,14 @@ function SpreadsheetGrid({
   const [filterExpanded, setFilterExpanded] = useState(false);
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [suppressInitialEditFloat, setSuppressInitialEditFloat] = useState(false);
   const inlineInputRef = useRef<HTMLInputElement>(null);
 
   const handlePrepareEnterEdit = useCallback(() => {
     setFilterText("");
     setFilterExpanded(false);
     setSortCol(null);
+    setSuppressInitialEditFloat(true);
   }, []);
 
   const handleSelectCell = useCallback((r: number, c: number) => {
@@ -382,6 +384,7 @@ function SpreadsheetGrid({
   });
 
   function beginCellSelection(dispRow: number, c: number, shiftKey: boolean) {
+    setSuppressInitialEditFloat(false);
     if (shiftKey && startCell) {
       setSelMode("cells");
       setEndCell({ r: dispRow, c });
@@ -395,6 +398,7 @@ function SpreadsheetGrid({
   }
 
   function beginRowSelection(dispRow: number, shiftKey: boolean) {
+    setSuppressInitialEditFloat(false);
     const maxC = Math.max(0, colCount - 1);
     if (shiftKey && startCell) {
       setSelMode("rows");
@@ -410,6 +414,7 @@ function SpreadsheetGrid({
   }
 
   function beginColSelection(c: number, shiftKey: boolean) {
+    setSuppressInitialEditFloat(false);
     const maxR = Math.max(0, displayedRows.length - 1);
     if (shiftKey && startCell) {
       setSelMode("cols");
@@ -752,7 +757,7 @@ function SpreadsheetGrid({
         />
       </div>
 
-      {selection && !dragMode && !edit.editingCell && (
+      {selection && !dragMode && !edit.editingCell && !suppressInitialEditFloat && (
         <SpreadsheetFloatingSelection
           sheetScrollRef={sheetScrollRef}
           gridRef={grid}
