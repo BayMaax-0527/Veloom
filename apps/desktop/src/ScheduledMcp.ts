@@ -11,6 +11,7 @@ import { ExternalMcpBridge } from "../../../packages/acp-gateway/src/Index.js";
 import type { McpServerConfig } from "../../../packages/shared/src/Types.js";
 import { bindChartWorkspace, type ChartWorkspace } from "./ChartWorkspace.js";
 import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
+import { disposeSessionMcpPool, SessionMcpBridgeAdapter } from "./SessionMcpPool.js";
 
 const RELAY_AUTH_PREFIX = "VELOOM_MCP_AUTH ";
 const MAX_RELAY_AUTH_LINE_BYTES = 256;
@@ -45,9 +46,20 @@ export async function openDesktopMcp(
     | { scheduled: true; authorize: Authorization }
     | { scheduled: false; currentTurn: () => InteractiveTurn | undefined; startup?: AbortSignal },
   mcpFetch?: typeof fetch,
-  workspace?: ChartWorkspace
+  workspace?: ChartWorkspace,
+  options?: { sessionKey?: string; dataDir?: string | null }
 ) {
-  const upstream = new ExternalMcpBridge(mcpFetch);
+  const relaySessionKey = !policy.scheduled
+    ? options?.sessionKey?.trim() || `acp-relay:${randomUUID()}`
+    : undefined;
+  const upstream = policy.scheduled
+    ? new ExternalMcpBridge(mcpFetch)
+    : new SessionMcpBridgeAdapter({
+        sessionKey: relaySessionKey,
+        fetchImpl: mcpFetch,
+        scheduled: false,
+        dataDir: workspace?.dataDir ?? options?.dataDir ?? null,
+      });
   const server = new Server({ name: "veloom-connectors", version: "1" }, { capabilities: { tools: {} } });
   const disconnected = new AbortController();
   const relayToken = randomBytes(32).toString("hex");
@@ -142,6 +154,7 @@ export async function openDesktopMcp(
       await server.close();
     } finally {
       await upstream.dispose();
+      if (relaySessionKey) await disposeSessionMcpPool(relaySessionKey);
       if (directory) await rm(directory, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
     }
   }
@@ -154,12 +167,19 @@ export async function openDesktopMcp(
     );
     start.throwIfAborted();
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: { ...tool.inputSchema, type: "object" as const },
-        annotations: { readOnlyHint: Boolean(upstream.describeTool(tool.name)?.readTrustKey) },
-      })),
+      tools: tools.map((tool) => {
+        const desc = upstream.describeTool(tool.name);
+        return {
+          name: tool.name,
+          description: tool.description,
+          inputSchema: { ...tool.inputSchema, type: "object" as const },
+          annotations: {
+            readOnlyHint: Boolean(
+              desc?.readTrustKey || (desc?.readOnlyHint === true && desc?.destructiveHint !== true)
+            ),
+          },
+        };
+      }),
     }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       // Resolve on every request. Loomi reuses a session across distinct foreground turns.

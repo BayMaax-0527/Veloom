@@ -20,12 +20,14 @@ import type {
   ElicitationDecisionPayload,
   ProviderConfigState,
   ProviderId,
+  SkillInfo,
   TimelineBlock,
   ToolCallItem,
   TurnInboxItem,
   TurnStage,
   UsageInfo,
 } from "../../../packages/shared/src/Types.js";
+import type { BuiltinToolSuiteId } from "./BuiltinToolCatalog.js";
 import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
 import { CliAgentAuthManager } from "./CliAgentAuth.js";
 import { CliAgentInstaller } from "./CliAgentInstaller.js";
@@ -90,6 +92,8 @@ export const RUNTIME_LRU_LIMITS = {
 
 export interface LiveSessionEntry {
   authorizationFile?: string;
+  activeAuthorizedPaths?: ReadonlySet<string>;
+  activeTurnSkills?: readonly SkillInfo[];
   activeDocumentScopes?: ReadonlyMap<string, DocumentScope>;
   activeEventSessionId?: string;
   foregroundHooks?: {
@@ -114,6 +118,7 @@ export interface LiveSessionEntry {
   requestedForegroundMode?: string | null;
   customInstructionsInjected: boolean;
   workspaceInstructionsHash?: string;
+  workbenchGuideHash?: string;
   approvedPermissionKeys: Set<string>;
   nativeCommands: Set<string>;
   connectorTurn?: AbortController;
@@ -162,6 +167,7 @@ export interface MainRuntime {
   readonly goalDriver: GoalDriver;
   readonly crossSessionGuard: CrossSessionDispatchGuard;
   readonly mcpLoadedTools: Map<string, Map<string, Set<string>>>;
+  readonly activatedBuiltinToolSuites?: BoundedLruMap<string, Set<BuiltinToolSuiteId>>;
   wakeIdleSessionFromJob?: (sessionId: string) => void;
   dispatchIdleSessionTurn?: (sessionId: string) => void;
   runSidechatAcpPrompt?: (
@@ -266,6 +272,9 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     goalDriver: undefined as unknown as GoalDriver,
     crossSessionGuard: undefined as unknown as CrossSessionDispatchGuard,
     mcpLoadedTools: new Map<string, Map<string, Set<string>>>(),
+    activatedBuiltinToolSuites: new BoundedLruMap<string, Set<BuiltinToolSuiteId>>(
+      RUNTIME_LRU_LIMITS.sessionRevisions
+    ),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     webSearchGrants: new WebSearchSessionGrantRegistry(),
     mailOAuth: undefined as unknown as MailOAuthCredentialManager,

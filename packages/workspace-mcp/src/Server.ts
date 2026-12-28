@@ -31,6 +31,7 @@ import {
   requestOfficeWriteApproval,
   queryDesktopLoom,
 } from "./OfficeWriteApproval.js";
+import { parseEnabledHostToolCaps, registerHostWorkspaceTools } from "./HostToolsRegistration.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
 import { resolveGeneratedDeliverableRelPath } from "../../shared/src/SpaceInbox.js";
@@ -343,6 +344,15 @@ if (approvalEndpoint && projectRoot && !rawPhase && (loomMode === "read" || loom
       }
     );
   }
+}
+const hostToolCaps = parseEnabledHostToolCaps(process.env.VELOOM_HOST_TOOLS);
+if (approvalEndpoint && projectRoot && !rawPhase && hostToolCaps.size > 0) {
+  registerHostWorkspaceTools({
+    server,
+    approvalEndpoint,
+    enabledCaps: hostToolCaps,
+    assertNoBranchRestriction,
+  });
 }
 function canOfferOfficeTools() {
   if (rawPhase && rawPhase !== "chat_read") return false;

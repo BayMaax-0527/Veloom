@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { dirname, join, relative } from "node:path";
 import type { McpServerConfig } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
@@ -86,6 +87,10 @@ export async function attachInteractiveMcp(
         const rel = relative(entry.projectPath, writtenPath);
         if (rel && !rel.startsWith("..")) entry.turnWrittenFiles.add(rel);
       },
+    },
+    {
+      sessionKey: `acp-relay:${sessionId}:${randomUUID().slice(0, 8)}`,
+      dataDir: rt.dataDir,
     }
   );
 

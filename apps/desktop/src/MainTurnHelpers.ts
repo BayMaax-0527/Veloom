@@ -501,6 +501,7 @@ export async function clearSessionTurnState(rt: MainRuntime, sessionId: string):
   rt.goalDriver?.disposeSession(sessionId);
   rt.crossSessionGuard?.disposeSession(sessionId);
   rt.mcpLoadedTools?.delete(sessionId);
+  rt.activatedBuiltinToolSuites?.delete(sessionId);
   await Promise.allSettled([
     Promise.resolve(rt.jobRegistry?.disposeSession(sessionId)),
     Promise.resolve(rt.sidechatService?.disposeSession(sessionId)),

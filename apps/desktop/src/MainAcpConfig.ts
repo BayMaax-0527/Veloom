@@ -31,6 +31,7 @@ export async function buildMcpServersForSession(
     extraMcpServers?: acp.McpServer[];
     authorizationFile?: string;
     loomToolsEnabled?: boolean;
+    hostTools?: string;
   }
 ): Promise<acp.McpServer[]> {
   const taskNativeAllowed = Boolean(task?.permissions.nativeAgent && !scheduleBlockReason(task));
@@ -39,6 +40,14 @@ export async function buildMcpServersForSession(
     vendorLaunch?.loomToolsEnabled !== undefined
       ? Boolean(vendorLaunch.loomToolsEnabled && officeApprovalEndpoint)
       : Boolean(officeApprovalEndpoint);
+  const isLoomiProject = Boolean(project.id?.startsWith("loomi:"));
+  const defaultHostTools =
+    !task && officeApprovalEndpoint
+      ? isLoomiProject
+        ? "skill,pdf_read"
+        : "skill,pdf_read,pdf_edit,present_files,goal"
+      : "";
+  const effectiveHostTools = task ? "" : (vendorLaunch?.hostTools ?? defaultHostTools);
   const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
   const workspaceEnv = [
     { name: "ELECTRON_RUN_AS_NODE", value: "1" },
@@ -50,16 +59,14 @@ export async function buildMcpServersForSession(
     },
     { name: "VELOOM_OFFICE_APPROVAL_SOCKET", value: officeApprovalEndpoint ?? "" },
     { name: "VELOOM_LOOM_TOOLS", value: loomToolsEnabled ? (task ? "read" : "chat") : "" },
+    { name: "VELOOM_HOST_TOOLS", value: effectiveHostTools },
     {
       name: "VELOOM_CANVAS_STATE_FILE",
-      value:
-        task || Boolean(project.id?.startsWith("loomi:"))
-          ? ""
-          : projectCanvasFile(rt.canvasRuntimeDir, project.path),
+      value: task || isLoomiProject ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path),
     },
     {
       name: "VELOOM_DRAFTS_DIR",
-      value: task || Boolean(project.id?.startsWith("loomi:")) ? "" : rt.draftsDir,
+      value: task || isLoomiProject ? "" : rt.draftsDir,
     },
     { name: "VELOOM_MCP_STATE_FILE", value: "" },
     { name: "VELOOM_DATA_DIR", value: rt.dataDir },

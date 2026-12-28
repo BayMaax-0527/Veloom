@@ -296,6 +296,18 @@ export function createAcpMcpApprovalTracker() {
       title = "提交思维导图修订建议";
     } else if (isBuiltinWorkspace && tool === "veloom_propose_edit") {
       title = "提交修订草稿";
+    } else if (isBuiltinWorkspace && tool === "veloom_read_skill") {
+      title = "读取已启用技能规则";
+    } else if (isBuiltinWorkspace && tool === "veloom_read_pdf") {
+      title = "读取 PDF 文档";
+    } else if (isBuiltinWorkspace && tool === "veloom_edit_pdf") {
+      title = "编辑 PDF 文档";
+    } else if (isBuiltinWorkspace && tool === "veloom_present_files") {
+      title = "展示成果交付卡";
+    } else if (isBuiltinWorkspace && tool === "veloom_get_goal") {
+      title = "查看持续目标状态";
+    } else if (isBuiltinWorkspace && tool === "veloom_update_goal") {
+      title = "更新持续目标进度";
     } else if (server && tool) {
       title = `MCP 工具：${server} / ${tool}`;
     } else if (server) {

@@ -46,11 +46,42 @@ export const OFFICE_TOOL_NAMES = [
   "veloom_edit_pptx",
 ];
 
+export const HOST_WORKSPACE_READ_TOOL_NAMES = [
+  "veloom_read_skill",
+  "veloom_read_pdf",
+  "veloom_get_goal",
+] as const;
+export const HOST_WORKSPACE_WRITE_TOOL_NAMES = [
+  "veloom_edit_pdf",
+  "veloom_present_files",
+  "veloom_update_goal",
+] as const;
+export const HOST_WORKSPACE_TOOL_NAMES = [
+  ...HOST_WORKSPACE_READ_TOOL_NAMES,
+  ...HOST_WORKSPACE_WRITE_TOOL_NAMES,
+] as const;
+
+const HOST_WORKSPACE_TOOL_SET = new Set<string>(HOST_WORKSPACE_TOOL_NAMES);
+const MAX_HOST_TOOL_REQUEST_BYTES = 512 * 1024;
+const MAX_HOST_TOOL_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+export interface HostWorkspaceToolResult {
+  outputText: string;
+  isError?: boolean;
+}
+
+export type HostWorkspaceToolHandler = (
+  name: string,
+  args: Record<string, unknown>,
+  signal: AbortSignal
+) => Promise<HostWorkspaceToolResult>;
+
 /** Interactive workspace subprocesses ask the owning desktop session about the resolved output. */
 export async function openOfficeWriteApproval(
   approve: (path: string, signal: AbortSignal, summary?: string) => Promise<boolean>,
   onWritten?: (path: string) => void,
-  loom?: LoomToolCall
+  loom?: LoomToolCall,
+  hostTool?: HostWorkspaceToolHandler
 ) {
   const token = randomBytes(32).toString("hex");
   const privateDir = process.platform === "win32" ? null : await mkdtemp(join(tmpdir(), "vl-office-"));
@@ -62,6 +93,65 @@ export async function openOfficeWriteApproval(
   const server = createServer(async (req, res) => {
     if (!tokenMatches(token, extractBearerToken(req.headers.authorization))) {
       res.writeHead(401).end();
+      return;
+    }
+    if (req.url === "/host-tool" && req.method === "POST" && hostTool) {
+      const disconnected = new AbortController();
+      res.once("close", () => {
+        if (!res.writableEnded) disconnected.abort();
+      });
+      const signal = AbortSignal.any([lifecycle.signal, disconnected.signal]);
+      try {
+        const parts: Buffer[] = [];
+        let totalBytes = 0;
+        for await (const chunk of req) {
+          if (signal.aborted) {
+            res.writeHead(403).end();
+            return;
+          }
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.byteLength;
+          if (totalBytes > MAX_HOST_TOOL_REQUEST_BYTES) {
+            res.writeHead(413).end();
+            return;
+          }
+          parts.push(buf);
+        }
+        const parsed = JSON.parse(Buffer.concat(parts).toString("utf8")) as {
+          name?: unknown;
+          args?: unknown;
+        };
+        if (
+          signal.aborted ||
+          typeof parsed.name !== "string" ||
+          !HOST_WORKSPACE_TOOL_SET.has(parsed.name) ||
+          !parsed.args ||
+          typeof parsed.args !== "object" ||
+          Array.isArray(parsed.args)
+        ) {
+          res.writeHead(403).end();
+          return;
+        }
+        const result = await hostTool(parsed.name, parsed.args as Record<string, unknown>, signal);
+        if (signal.aborted) {
+          res.writeHead(403).end();
+          return;
+        }
+        res
+          .writeHead(200, { "content-type": "application/json;charset=utf-8" })
+          .end(JSON.stringify({ outputText: result.outputText, isError: Boolean(result.isError) }));
+      } catch (err) {
+        if (signal.aborted) {
+          if (!res.headersSent) res.writeHead(403).end();
+          return;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        if (!res.headersSent) {
+          res
+            .writeHead(200, { "content-type": "application/json;charset=utf-8" })
+            .end(JSON.stringify({ outputText: message || "宿主工具执行失败", isError: true }));
+        }
+      }
       return;
     }
     if (req.url === "/loom" && req.method === "POST" && loom) {
@@ -266,5 +356,92 @@ export function notifyOfficeFileWritten(
     );
     req.once("error", () => resolve());
     req.end();
+  });
+}
+
+export function invokeDesktopWorkspaceTool(
+  endpoint: string,
+  name: string,
+  args: Record<string, unknown>,
+  options?: { explicitToken?: string; signal?: AbortSignal }
+): Promise<HostWorkspaceToolResult> {
+  return new Promise((resolve) => {
+    const fail = (message: string) => resolve({ outputText: message, isError: true });
+    if (options?.signal?.aborted) {
+      fail("操作已取消");
+      return;
+    }
+    const { socketPath, token } = parseAuthenticatedOfficeEndpoint(endpoint, options?.explicitToken);
+    if (!socketPath || !token || !HOST_WORKSPACE_TOOL_SET.has(name)) {
+      fail("当前会话未启用该工作台工具");
+      return;
+    }
+    const body = Buffer.from(JSON.stringify({ name, args }), "utf8");
+    if (body.byteLength > MAX_HOST_TOOL_REQUEST_BYTES) {
+      fail("请求参数体积超出限制");
+      return;
+    }
+    let settled = false;
+    const finish = (result: HostWorkspaceToolResult) => {
+      if (settled) return;
+      settled = true;
+      options?.signal?.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
+    const req = request(
+      {
+        socketPath,
+        path: "/host-tool",
+        method: "POST",
+        agent: false,
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json;charset=utf-8",
+          "content-length": String(body.byteLength),
+        },
+      },
+      (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          finish({ outputText: "当前会话未获准调用此工作台工具", isError: true });
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (part) => {
+          const buf = Buffer.isBuffer(part) ? part : Buffer.from(part);
+          total += buf.byteLength;
+          if (total > MAX_HOST_TOOL_RESPONSE_BYTES) {
+            res.destroy();
+            finish({ outputText: "工具返回结果体积超出限制", isError: true });
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.once("error", () => finish({ outputText: "读取宿主工具响应失败", isError: true }));
+        res.once("aborted", () => finish({ outputText: "宿主工具调用已中断", isError: true }));
+        res.once("end", () => {
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+              outputText?: unknown;
+              isError?: unknown;
+            };
+            finish({
+              outputText: typeof parsed.outputText === "string" ? parsed.outputText : "",
+              isError: Boolean(parsed.isError),
+            });
+          } catch {
+            finish({ outputText: "解析宿主工具响应失败", isError: true });
+          }
+        });
+      }
+    );
+    const onAbort = () => {
+      req.destroy();
+      finish({ outputText: "操作已取消", isError: true });
+    };
+    options?.signal?.addEventListener("abort", onAbort, { once: true });
+    req.once("error", () => finish({ outputText: "无法连接 Veloom 工作台宿主", isError: true }));
+    req.end(body);
   });
 }
