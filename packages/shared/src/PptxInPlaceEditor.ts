@@ -21,6 +21,14 @@ import {
   readBoundedZipText,
   type ZipByteTracker,
 } from "./SafeOfficeZip.js";
+import {
+  buildStandaloneSlideXml,
+  readXmlAttr,
+  replacePptxSlideImage,
+  rewriteTxBody,
+  updatePptxTableCell,
+  updateSlideXmlTitleAndBullets,
+} from "./PptxTableAndMediaOps.js";
 
 export type { PptxEditOp };
 
@@ -33,12 +41,6 @@ export interface PptxInPlaceEditResult {
   slideCount: number;
   changedSlides: number[];
   warnings: string[];
-}
-
-function readXmlAttr(tagText: string, attrName: string): string | null {
-  const escaped = attrName.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
-  const m = new RegExp(`(?:^|\\s)${escaped}=(?:"([^"]*)"|'([^']*)')`, "i").exec(tagText);
-  return m ? decodeXmlEntities(m[1] ?? m[2] ?? "") : null;
 }
 
 export function replaceTextInDrawingXml(
@@ -113,131 +115,6 @@ export function replaceTextInDrawingXml(
 
   const nextXml = xml.replace(/<a:p(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/a:p>/g, (para) => replaceParagraph(para));
   return { xml: nextXml, count: totalCount };
-}
-
-function buildDrawingParagraphXml(
-  text: string,
-  opts?: { size?: number; bold?: boolean; bullet?: boolean; color?: string }
-): string {
-  const sz = opts?.size ?? 1850;
-  const b = opts?.bold ? ' b="1"' : "";
-  const clr = opts?.color ?? "1E293B";
-  const bullet = Boolean(opts?.bullet);
-  const bulletXml = bullet ? '<a:buChar char="\u2022"/>' : "<a:buNone/>";
-  return (
-    '<a:p><a:pPr algn="l" marL="' +
-    (bullet ? "228600" : "0") +
-    '" indent="' +
-    (bullet ? "-171450" : "0") +
-    '"><a:spcAft><a:spcPts val="1000"/></a:spcAft>' +
-    bulletXml +
-    '</a:pPr><a:r><a:rPr lang="zh-CN" sz="' +
-    sz +
-    '"' +
-    b +
-    ' dirty="0"><a:solidFill><a:srgbClr val="' +
-    clr +
-    '"/></a:solidFill><a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>' +
-    encodeXmlText(text) +
-    "</a:t></a:r></a:p>"
-  );
-}
-
-function buildStandaloneSlideXml(params: { title: string; subtitle?: string; bullets?: string[] }): string {
-  const titleParas = [
-    buildDrawingParagraphXml(params.title, { size: 2800, bold: true, color: "0F172A" }),
-    ...(params.subtitle ? [buildDrawingParagraphXml(params.subtitle, { size: 1500, color: "64748B" })] : []),
-  ].join("");
-  const bodyBullets = (params.bullets && params.bullets.length > 0 ? params.bullets : [""]).filter(
-    (x) => x.length > 0
-  );
-  const bodyParas =
-    bodyBullets.length > 0
-      ? bodyBullets
-          .map((b) => buildDrawingParagraphXml(b, { size: 1850, bullet: true, color: "1E293B" }))
-          .join("")
-      : '<a:p><a:endParaRPr lang="zh-CN"/></a:p>';
-  return (
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-    '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
-    '<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>' +
-    '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>' +
-    '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>' +
-    '<p:sp><p:nvSpPr><p:cNvPr id="2" name="SlideTitle"/><p:cNvSpPr txBox="1"/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>' +
-    '<p:spPr><a:xfrm><a:off x="640000" y="360000"/><a:ext cx="10900000" cy="860000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>' +
-    '<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>' +
-    titleParas +
-    "</p:txBody></p:sp>" +
-    '<p:sp><p:nvSpPr><p:cNvPr id="3" name="BodyBullets"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>' +
-    '<p:spPr><a:xfrm><a:off x="640000" y="1500000"/><a:ext cx="10900000" cy="4700000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>' +
-    '<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>' +
-    bodyParas +
-    "</p:txBody></p:sp>" +
-    "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
-  );
-}
-
-const TX_BODY_RE = /<p:txBody\b[^>]*>([\s\S]*?)<\/p:txBody>/;
-
-function rewriteTxBody(spXml: string, nextParas: string): string {
-  return spXml.replace(TX_BODY_RE, (full, inner: string) => {
-    const openTag = /^<p:txBody\b[^>]*>/.exec(full)?.[0] ?? "<p:txBody>";
-    const bodyPr = /<a:bodyPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:bodyPr>)/.exec(inner)?.[0] ?? "<a:bodyPr/>";
-    const lstStyle = /<a:lstStyle\b[^>]*?(?:\/>|>[\s\S]*?<\/a:lstStyle>)/.exec(inner)?.[0] ?? "<a:lstStyle/>";
-    return `${openTag}${bodyPr}${lstStyle}${nextParas}</p:txBody>`;
-  });
-}
-
-function updateSlideXmlTitleAndBullets(slideXml: string, nextTitle?: string, nextBullets?: string[]): string {
-  const shapes: Array<{ start: number; end: number; xml: string; isTitle: boolean }> = [];
-  const spRe = /<p:sp\b[^>]*>[\s\S]*?<\/p:sp>/g;
-  let m: RegExpExecArray | null;
-  while ((m = spRe.exec(slideXml)) !== null) {
-    const spXml = m[0];
-    if (!TX_BODY_RE.test(spXml) || /name=["']Footer["']/i.test(spXml)) continue;
-    const isTitle =
-      /<p:ph\b[^>]*type=["'](?:title|ctrTitle)["']/i.test(spXml) ||
-      /name=["'](?:SlideTitle|CoverTitle|Title[^"']*)["']/i.test(spXml);
-    shapes.push({ start: m.index, end: m.index + spXml.length, xml: spXml, isTitle });
-  }
-  if (!shapes.length) return slideXml;
-
-  let titleIndex = -1;
-  if (nextTitle !== undefined) {
-    titleIndex = shapes.findIndex((s) => s.isTitle);
-    if (titleIndex < 0) titleIndex = 0;
-  }
-  let bodyIndex = -1;
-  if (nextBullets !== undefined) {
-    bodyIndex = shapes.findIndex((s, idx) => idx !== titleIndex && !s.isTitle);
-    if (bodyIndex < 0) bodyIndex = shapes.findIndex((_, idx) => idx !== titleIndex);
-  }
-
-  let out = "";
-  let pos = 0;
-  for (let i = 0; i < shapes.length; i++) {
-    const shape = shapes[i]!;
-    out += slideXml.slice(pos, shape.start);
-    if (i === titleIndex && nextTitle !== undefined) {
-      out += rewriteTxBody(
-        shape.xml,
-        buildDrawingParagraphXml(nextTitle, { size: 2800, bold: true, color: "0F172A" })
-      );
-    } else if (i === bodyIndex && nextBullets !== undefined) {
-      const paras =
-        nextBullets.length > 0
-          ? nextBullets
-              .map((b) => buildDrawingParagraphXml(b, { size: 1850, bullet: true, color: "1E293B" }))
-              .join("")
-          : '<a:p><a:endParaRPr lang="zh-CN"/></a:p>';
-      out += rewriteTxBody(shape.xml, paras);
-    } else {
-      out += shape.xml;
-    }
-    pos = shape.end;
-  }
-  out += slideXml.slice(pos);
-  return out;
 }
 
 export async function editPptxInPlace(
@@ -903,6 +780,63 @@ export async function editPptxBuffer(
       presXml = replaceSldIdLst(presXml, rebuiltLst);
       changedSlides.add(slideNo + 1);
       appliedOps += 1;
+      continue;
+    }
+
+    if (rawOp.op === "update_table_cell") {
+      const slideNo = Math.floor(Number(rawOp.slideNumber));
+      const target = Number.isInteger(slideNo) ? orderedSlides[slideNo - 1] : undefined;
+      if (!target) throw new Error("幻灯片页码超出范围：第 " + rawOp.slideNumber + " 页");
+      const xml = await readZipXml(target.slidePath);
+      if (!xml) throw new Error("无法读取第 " + slideNo + " 页幻灯片 XML");
+      const res = updatePptxTableCell(
+        xml,
+        Number(rawOp.tableIndex),
+        Number(rawOp.rowIndex),
+        Number(rawOp.colIndex),
+        String(rawOp.text ?? "")
+      );
+      if (res.changed) {
+        writeZipXml(target.slidePath, res.xml);
+        changedSlides.add(slideNo);
+        replacements += 1;
+        appliedOps += 1;
+      } else {
+        warnings.push(res.warning ?? `未能更新第 ${slideNo} 页表格单元格`);
+      }
+      continue;
+    }
+
+    if (rawOp.op === "replace_image") {
+      const slideNo = Math.floor(Number(rawOp.slideNumber));
+      const target = Number.isInteger(slideNo) ? orderedSlides[slideNo - 1] : undefined;
+      if (!target) throw new Error("幻灯片页码超出范围：第 " + rawOp.slideNumber + " 页");
+      const xml = await readZipXml(target.slidePath);
+      if (!xml) throw new Error("无法读取第 " + slideNo + " 页幻灯片 XML");
+      const relsPath = "ppt/slides/_rels/" + basename(target.slidePath) + ".rels";
+      const relsXml =
+        (await readZipXml(relsPath)) ??
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+      const res = await replacePptxSlideImage({
+        zip,
+        slidePath: target.slidePath,
+        slideXml: xml,
+        slideRelsXml: relsXml,
+        contentTypesXml,
+        imageIndex: Number(rawOp.imageIndex),
+        dataBase64: String(rawOp.dataBase64 ?? ""),
+        mimeType: rawOp.mimeType,
+        readZipXml,
+      });
+      if (res.changed) {
+        writeZipXml(target.slidePath, res.slideXml);
+        writeZipXml(relsPath, res.slideRelsXml);
+        contentTypesXml = res.contentTypesXml;
+        changedSlides.add(slideNo);
+        appliedOps += 1;
+      } else {
+        warnings.push(res.warning ?? `未能替换第 ${slideNo} 页图片`);
+      }
       continue;
     }
 

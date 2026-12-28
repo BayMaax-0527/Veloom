@@ -731,7 +731,8 @@ async function editPdfTool(
             if (!raw || typeof raw !== "object") continue;
             const item = raw as {
               page?: number;
-              kind?: "highlight" | "note";
+              kind?: "highlight" | "underline" | "strikeout" | "note";
+              color?: "yellow" | "green" | "red" | "blue";
               quote?: string;
               note?: string;
               rect?: number[];
@@ -741,7 +742,10 @@ async function editPdfTool(
             if (pageNum < 1 || pageNum > pages.length) continue;
             const page = pages[pageNum - 1]!;
             const { width, height } = page.getSize();
-            const kind = item.kind === "note" ? "note" : "highlight";
+            const kind =
+              item.kind === "note" || item.kind === "underline" || item.kind === "strikeout"
+                ? item.kind
+                : "highlight";
             let rect: [number, number, number, number] | null = null;
             const trimmedQuote = typeof item.quote === "string" ? item.quote.trim() : "";
             if (
@@ -752,7 +756,7 @@ async function editPdfTool(
               rect = [item.rect[0]!, item.rect[1]!, item.rect[2]!, item.rect[3]!];
             } else if (quoteJsDoc && trimmedQuote) {
               rect = await locateQuoteRectOnLoadedDoc(quoteJsDoc, pageNum, trimmedQuote);
-              if (!rect && kind === "highlight") {
+              if (!rect && kind !== "note") {
                 skippedQuotes.push({ page: pageNum, quote: trimmedQuote });
                 continue;
               }
@@ -768,7 +772,7 @@ async function editPdfTool(
             const author =
               typeof item.author === "string" && item.author.trim() ? item.author.trim() : "Veloom";
 
-            appendStandardPdfAnnotation(doc, page, { kind, rect, contents, author });
+            appendStandardPdfAnnotation(doc, page, { kind, color: item.color, rect, contents, author });
             addedCount += 1;
           }
         } finally {

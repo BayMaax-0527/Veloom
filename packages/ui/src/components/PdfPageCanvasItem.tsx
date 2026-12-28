@@ -4,7 +4,12 @@ import * as pdfjsLib from "pdfjs-dist";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PdfAnnotationLayer, type PdfWatermarkLivePreview, PdfWatermarkOverlay } from "./PdfEditOverlays.js";
+import { PdfInteractiveOverlays } from "./PdfInteractiveOverlays.js";
 import { clamp01, type PdfAnchor } from "./PdfPreviewHelpers.js";
+import type { PdfRedactionUiItem } from "./PdfRedactPanel.js";
+import type { PdfStampUiItem } from "./PdfSignaturePanel.js";
+import type { PdfFreeTextUiItem } from "./PdfTextInspector.js";
+import type { PdfEditPanel } from "./UsePdfWorkbench.js";
 
 export type PdfSelectMode = "text" | "region";
 export type PdfFitMode = "width" | "page";
@@ -39,6 +44,17 @@ export interface PdfPageCanvasItemProps {
   onSelectAnnotation: (id: string | null) => void;
   onUpdateAnnotation?: (item: PdfAnnotationItem, nextContents: string) => Promise<boolean>;
   onDeleteAnnotation: (item: PdfAnnotationItem) => void;
+  activePanel?: PdfEditPanel;
+  draftTextItems?: PdfFreeTextUiItem[];
+  draftStampItems?: PdfStampUiItem[];
+  draftRedactions?: PdfRedactionUiItem[];
+  onPlaceText?: (page: number, x: number, y: number) => void;
+  onMoveText?: (id: string, x: number, y: number) => void;
+  onRemoveText?: (id: string) => void;
+  onMoveStamp?: (id: string, rect: PdfRegionRect) => void;
+  onRemoveStamp?: (id: string) => void;
+  onAddRedaction?: (page: number, rect: PdfRegionRect) => void;
+  onRemoveRedaction?: (id: string) => void;
   watermarkPreview: PdfWatermarkLivePreview | null;
   quoteRects: PdfRegionRect[];
   firstQuoteRectRef?: React.RefObject<HTMLDivElement | null>;
@@ -71,6 +87,17 @@ export function PdfPageCanvasItem({
   onSelectAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
+  activePanel = "none",
+  draftTextItems = [],
+  draftStampItems = [],
+  draftRedactions = [],
+  onPlaceText,
+  onMoveText,
+  onRemoveText,
+  onMoveStamp,
+  onRemoveStamp,
+  onAddRedaction,
+  onRemoveRedaction,
   watermarkPreview,
   quoteRects,
   firstQuoteRectRef,
@@ -361,9 +388,29 @@ export function PdfPageCanvasItem({
     const y = clamp01((r.top - box.top) / box.height);
     const w = Math.max(0.015, Math.min(1 - x, r.width / box.width));
     const h = Math.max(0.014, Math.min(1 - y, r.height / box.height));
+    const clientRects = typeof range.getClientRects === "function" ? Array.from(range.getClientRects()) : [];
+    const mergedRects: PdfRegionRect[] = [];
+    for (const cr of clientRects) {
+      if (cr.width <= 1 || cr.height <= 1) continue;
+      const nx = clamp01((cr.left - box.left) / box.width);
+      const ny = clamp01((cr.top - box.top) / box.height);
+      const nw = Math.max(0.01, Math.min(1 - nx, cr.width / box.width));
+      const nh = Math.max(0.01, Math.min(1 - ny, cr.height / box.height));
+      const prev = mergedRects[mergedRects.length - 1];
+      if (prev && Math.abs(prev.y - ny) < 0.008 && Math.abs(prev.h - nh) < 0.012) {
+        const right = Math.max(prev.x + prev.w, nx + nw);
+        const left = Math.min(prev.x, nx);
+        prev.x = left;
+        prev.w = Math.min(1 - left, right - left);
+        prev.h = Math.max(prev.h, nh);
+      } else {
+        mergedRects.push({ x: nx, y: ny, w: nw, h: nh });
+      }
+    }
     onAnchorSelected({
       pageNumber,
       regionRect: { x, y, w, h },
+      regionRects: mergedRects.length > 0 ? mergedRects : undefined,
       extractedText: text.slice(0, 1200),
     });
   }
@@ -464,6 +511,24 @@ export function PdfPageCanvasItem({
               width: `${displayRect.w * 100}%`,
               height: `${displayRect.h * 100}%`,
             }}
+          />
+        )}
+
+        {editMode && (
+          <PdfInteractiveOverlays
+            pageNumber={pageNumber}
+            activePanel={activePanel}
+            canvasBoxRef={canvasBoxRef}
+            textItems={draftTextItems}
+            stampItems={draftStampItems}
+            redactions={draftRedactions}
+            onPlaceText={onPlaceText}
+            onMoveText={onMoveText}
+            onRemoveText={onRemoveText}
+            onMoveStamp={onMoveStamp}
+            onRemoveStamp={onRemoveStamp}
+            onAddRedaction={onAddRedaction}
+            onRemoveRedaction={onRemoveRedaction}
           />
         )}
       </div>

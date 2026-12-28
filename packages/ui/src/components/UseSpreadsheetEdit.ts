@@ -3,11 +3,13 @@ import type { SpreadsheetPreviewData, XlsxEditOp } from "../../../shared/src/Typ
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import {
   colIndexToLetter,
   createSpreadsheetEditHistory,
   parseExcelInputToOp,
   pushXlsxEditOp,
+  pushXlsxEditOpBatch,
   redoXlsxEdit,
   type SpreadsheetEditHistory,
   undoXlsxEdit,
@@ -46,7 +48,11 @@ export function useSpreadsheetEdit({
   onSelectSheetIndex,
 }: UseSpreadsheetEditOptions) {
   const { t } = useT();
-  const canEditXlsx = filePath.toLowerCase().endsWith(".xlsx") && Boolean(projectRoot);
+  const toast = useFloatingToast();
+  const isXlsx = filePath.toLowerCase().endsWith(".xlsx");
+  const isDelimited = /\.(?:csv|tsv)$/i.test(filePath);
+  const canEditXlsx = (isXlsx || isDelimited) && Boolean(projectRoot);
+  const supportsSheets = isXlsx;
   const [editMode, setEditMode] = useState(false);
   const [history, setHistory] = useState<SpreadsheetEditHistory>(() => createSpreadsheetEditHistory(data));
   const [editingCell, setEditingCell] = useState<{ r: number; c: number } | null>(null);
@@ -68,7 +74,6 @@ export function useSpreadsheetEdit({
     };
   }, []);
 
-  // Reset history only when leaving edit mode or receiving fresh disk data with no pending undo/redo history
   useEffect(() => {
     const dataChanged = prevDataRef.current !== data;
     prevDataRef.current = data;
@@ -102,6 +107,13 @@ export function useSpreadsheetEdit({
 
   const pushOp = useCallback((op: XlsxEditOp) => {
     setHistory((prev) => pushXlsxEditOp(prev, op));
+    setSavedNotice(false);
+    setSaveError("");
+  }, []);
+
+  const pushOpsBatch = useCallback((ops: readonly XlsxEditOp[]) => {
+    if (ops.length === 0) return;
+    setHistory((prev) => pushXlsxEditOpBatch(prev, ops));
     setSavedNotice(false);
     setSaveError("");
   }, []);
@@ -236,8 +248,38 @@ export function useSpreadsheetEdit({
     [pushOp]
   );
 
+  const insertCol = useCallback(
+    (
+      sheet: SpreadsheetPreviewData["sheets"][number] | undefined,
+      selection: SpreadsheetSelectionBounds | null
+    ) => {
+      if (!sheet) return;
+      setEditingCell(null);
+      const colOffset = sheet.columnOffset ?? 0;
+      const beforeCol = selection ? selection.c1 + colOffset + 1 : sheet.totalCols + 1;
+      pushOp({ op: "insert_cols", sheet: sheet.name, beforeCol, count: 1 });
+    },
+    [pushOp]
+  );
+
+  const deleteSelectedCols = useCallback(
+    (
+      sheet: SpreadsheetPreviewData["sheets"][number] | undefined,
+      selection: SpreadsheetSelectionBounds | null
+    ) => {
+      if (!sheet || !selection || sheet.totalCols <= 1) return;
+      setEditingCell(null);
+      const colOffset = sheet.columnOffset ?? 0;
+      const startCol = selection.c1 + colOffset + 1;
+      const count = Math.min(sheet.totalCols - 1, Math.max(1, selection.c2 - selection.c1 + 1));
+      pushOp({ op: "delete_cols", sheet: sheet.name, startCol, count });
+    },
+    [pushOp]
+  );
+
   const addSheet = useCallback(
     (name: string) => {
+      if (!supportsSheets) return;
       const existingNames = history.current.data.sheets.map((s) => s.name);
       const validation = validateExcelSheetName(name, existingNames);
       if (!validation.ok) return;
@@ -247,19 +289,32 @@ export function useSpreadsheetEdit({
       onSelectSheetIndex(nextIdx);
       onSelectCell(0, 0);
     },
-    [history.current.data.sheets, onSelectCell, onSelectSheetIndex, pushOp]
+    [history.current.data.sheets, onSelectCell, onSelectSheetIndex, pushOp, supportsSheets]
   );
 
   const renameSheet = useCallback(
     (oldName: string, newName: string) => {
-      if (!oldName || !newName || oldName === newName) return;
+      if (!supportsSheets || !oldName || !newName || oldName === newName) return;
       const existingNames = history.current.data.sheets.map((s) => s.name);
       const validation = validateExcelSheetName(newName, existingNames, oldName);
       if (!validation.ok || validation.cleaned === oldName) return;
       setEditingCell(null);
       pushOp({ op: "rename_sheet", from: oldName, to: validation.cleaned });
     },
-    [history.current.data.sheets, pushOp]
+    [history.current.data.sheets, pushOp, supportsSheets]
+  );
+
+  const deleteSheet = useCallback(
+    (name: string) => {
+      if (!supportsSheets || history.current.data.sheets.length <= 1) return;
+      const idx = history.current.data.sheets.findIndex((s) => s.name === name);
+      if (idx < 0) return;
+      setEditingCell(null);
+      pushOp({ op: "delete_sheet", sheet: name });
+      onSelectSheetIndex(Math.max(0, idx - 1));
+      onSelectCell(0, 0);
+    },
+    [history.current.data.sheets, onSelectCell, onSelectSheetIndex, pushOp, supportsSheets]
   );
 
   const saveChanges = useCallback(
@@ -267,7 +322,8 @@ export function useSpreadsheetEdit({
       sheet: SpreadsheetPreviewData["sheets"][number] | undefined,
       displayedRows: DisplayedRowItem[],
       selection: SpreadsheetSelectionBounds | null,
-      formulaDraftValue: string
+      formulaDraftValue: string,
+      saveAsCopy = false
     ) => {
       if (!canEditXlsx || saving) return;
       let opsToSend = history.current.ops;
@@ -288,14 +344,19 @@ export function useSpreadsheetEdit({
       setSaveError("");
       try {
         const res = await window.veloom.files.editOffice({
-          kind: "xlsx",
+          kind: isDelimited ? "delimited" : "xlsx",
           filePath,
           projectRoot,
           ops: opsToSend,
+          ...(saveAsCopy ? { saveAsCopy: true } : {}),
           ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
         });
         if (!res?.ok) {
           throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
+        }
+        if (saveAsCopy) {
+          toast.success(t("sf.officeEdit.savedCopy", { path: res.relativePath || res.path || "" }));
+          return;
         }
         if (res.revision) revisionRef.current = res.revision;
         setHistory((prev) => ({
@@ -320,15 +381,19 @@ export function useSpreadsheetEdit({
       editingCell,
       filePath,
       history.current.ops,
+      isDelimited,
       onReloadFromDisk,
       projectRoot,
       saving,
       t,
+      toast,
     ]
   );
 
   return {
     canEditXlsx,
+    supportsSheets,
+    isDelimited,
     editMode,
     activeData,
     dirtySet,
@@ -347,12 +412,16 @@ export function useSpreadsheetEdit({
     startInlineEdit,
     cancelInlineEdit,
     commitCellEdit,
+    pushOpsBatch,
     handleUndo,
     handleRedo,
     insertRow,
     deleteSelectedRows,
+    insertCol,
+    deleteSelectedCols,
     addSheet,
     renameSheet,
+    deleteSheet,
     saveChanges,
   };
 }
@@ -544,10 +613,13 @@ export function useSpreadsheetFormulaSession({
     edit.cancelInlineEdit();
   }, [activeCellValue, clearPendingFormulaTarget, edit, syncFormulaDraft]);
 
-  const handleSave = useCallback(() => {
-    clearPendingFormulaTarget();
-    void edit.saveChanges(sheet, displayedRows, selection, formulaDraftRef.current);
-  }, [clearPendingFormulaTarget, displayedRows, edit, selection, sheet]);
+  const handleSave = useCallback(
+    (saveAsCopy = false) => {
+      clearPendingFormulaTarget();
+      void edit.saveChanges(sheet, displayedRows, selection, formulaDraftRef.current, saveAsCopy);
+    },
+    [clearPendingFormulaTarget, displayedRows, edit, selection, sheet]
+  );
 
   const handleRequestExitEdit = useCallback(() => {
     void edit.exitEditMode(hasPendingDraft).then((exited) => {

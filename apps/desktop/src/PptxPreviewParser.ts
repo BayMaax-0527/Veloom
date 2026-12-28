@@ -94,7 +94,7 @@ async function extractSpTreeBlocks(opts: {
   decorativeMode?: boolean;
   group?: GroupTransform;
   depth?: number;
-  seq: { n: number };
+  seq: { n: number; tableSeq?: number; imageSeq?: number };
   out: PptBlockPreview[];
   onTitle?: (title: string) => void;
 }): Promise<void> {
@@ -125,10 +125,13 @@ async function extractSpTreeBlocks(opts: {
       const { borderColor, borderWidthPt } = parseLineStyle(spPr, null, theme, colorMap);
       const descr = attrLocal(cNvPr, "descr") || attrLocal(cNvPr, "name") || "";
       opts.seq.n += 1;
+      const picIndex = !opts.decorativeMode ? (opts.seq.imageSeq ?? 0) : undefined;
+      if (!opts.decorativeMode) opts.seq.imageSeq = (opts.seq.imageSeq ?? 0) + 1;
       opts.out.push({
         id: `${idPrefix}-b${opts.seq.n}`,
         kind: "image",
         text: opts.decorativeMode ? "" : descr,
+        ...(picIndex !== undefined ? { imageIndex: picIndex } : {}),
         box,
         rotation,
         imageDataUrl,
@@ -248,10 +251,13 @@ async function extractSpTreeBlocks(opts: {
         const { rows, styledRows, colWidths } = parseTable(tbl, theme, colorMap, defaultInk);
         if (rows.length > 0) {
           opts.seq.n += 1;
+          const tblIdx = opts.seq.tableSeq ?? 0;
+          opts.seq.tableSeq = tblIdx + 1;
           opts.out.push({
             id: `${idPrefix}-b${opts.seq.n}`,
             kind: "table",
             text: rows.map((r) => r.join(" | ")).join("\n"),
+            tableIndex: tblIdx,
             rows,
             styledRows,
             colWidths,

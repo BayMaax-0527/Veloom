@@ -90,6 +90,7 @@ export interface PptParagraphPreview {
 
 export interface PptTableCellPreview {
   text: string;
+  colIndex?: number;
   colSpan?: number;
   rowSpan?: number;
   fill?: string;
@@ -104,6 +105,8 @@ export interface PptBlockPreview {
   kind: "title" | "text" | "table" | "image" | "shape";
   text: string;
   rows?: string[][];
+  tableIndex?: number;
+  imageIndex?: number;
   box?: PdfRegionRect;
   decorative?: boolean;
   rotation?: number;

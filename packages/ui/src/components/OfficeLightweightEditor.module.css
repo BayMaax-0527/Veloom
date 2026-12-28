@@ -391,6 +391,121 @@
     border-color: var(--vl-focus-ring);
   }
 
+  .wordBlockSearchHit {
+    background: color-mix(in srgb, var(--vl-search-hit-bg) 38%, transparent);
+    outline: var(--vl-border-width) solid var(--vl-warn-border);
+  }
+
+  .wordTableRowOpsCell {
+    width: 52px;
+    padding: 0 2px;
+    white-space: nowrap;
+    vertical-align: middle;
+    border-left: 0;
+    background: transparent;
+  }
+
+  .wordTableRowOps {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+
+  tr:hover .wordTableRowOps,
+  tr:focus-within .wordTableRowOps {
+    opacity: 1;
+  }
+
+  .wordTableRowOpBtn {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--vl-radius-xs);
+    background: transparent;
+    color: var(--vl-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .wordTableRowOpBtn:hover:not(:disabled) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .wordTableRowOpBtnDanger:hover:not(:disabled) {
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger-ink);
+  }
+
+  .wordTableRowOpBtn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .pptReplaceImgBtn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: var(--vl-z-above);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    background: var(--vl-capsule-bg);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+    font-weight: 500;
+    box-shadow: var(--vl-capsule-shadow);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+
+  .pptImageEditWrap {
+    position: relative;
+    display: inline-flex;
+    max-width: 100%;
+  }
+
+  .pptImageEditWrap:hover .pptReplaceImgBtn,
+  .pptImageEditWrap:focus-within .pptReplaceImgBtn {
+    opacity: 1;
+  }
+
+  .sheetSearchHit {
+    background: color-mix(in srgb, var(--vl-search-hit-bg) 42%, transparent);
+    color: var(--vl-search-hit-ink);
+  }
+
+  .sheetTabDeleteBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    margin-left: 4px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--vl-muted);
+    cursor: pointer;
+  }
+
+  .sheetTabDeleteBtn:hover:not(:disabled) {
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger-ink);
+  }
+
   /* ── 3. PPT True 16:9 Live In-Canvas Slide Editor & Collapsible Notes ── */
   .pptCanvasPaper {
     width: 100%;

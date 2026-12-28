@@ -136,6 +136,15 @@ export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEdi
         }
         line = rawSheet + " · 从第 " + op.startRow + " 行删除 " + (op.count ?? 1) + " 行";
         break;
+      case "delete_sheet":
+        line = "删除工作表 " + clip(op.sheet ?? op.name);
+        break;
+      case "insert_cols":
+        line = rawSheet + " · 第 " + op.beforeCol + " 列前插入 " + (op.count ?? 1) + " 列";
+        break;
+      case "delete_cols":
+        line = rawSheet + " · 从第 " + op.startCol + " 列删除 " + (op.count ?? 1) + " 列";
+        break;
       case "add_sheet":
         line = "新建工作表 " + clip(op.sheet ?? op.name);
         break;
@@ -204,7 +213,29 @@ export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEdi
         break;
       }
       case "update_table_cell":
-        line = `修改表格 #${Number(op.tableIndex) + 1}（第 ${Number(op.rowIndex) + 1} 行第 ${Number(op.colIndex) + 1} 列） → ${JSON.stringify(clip(op.text))}`;
+        line =
+          "slideNumber" in op
+            ? `修改第 ${op.slideNumber} 页表格 #${Number(op.tableIndex) + 1}（第 ${Number(op.rowIndex) + 1} 行第 ${Number(op.colIndex) + 1} 列） → ${JSON.stringify(clip(op.text))}`
+            : `修改表格 #${Number(op.tableIndex) + 1}（第 ${Number(op.rowIndex) + 1} 行第 ${Number(op.colIndex) + 1} 列） → ${JSON.stringify(clip(op.text))}`;
+        break;
+      case "insert_table_row": {
+        const pos =
+          typeof op.beforeRowIndex === "number"
+            ? `第 ${op.beforeRowIndex + 1} 行前`
+            : typeof op.afterRowIndex === "number"
+              ? `第 ${op.afterRowIndex + 1} 行后`
+              : "末尾";
+        line = `表格 #${Number(op.tableIndex) + 1} 插入行（${pos}）`;
+        break;
+      }
+      case "delete_table_row":
+        line = `删除表格 #${Number(op.tableIndex) + 1} 第 ${Number(op.rowIndex) + 1} 行`;
+        break;
+      case "move_paragraph":
+        line = `${op.direction === "up" ? "上移" : "下移"}段落　${JSON.stringify(clip(op.matchText))}`;
+        break;
+      case "replace_image":
+        line = `替换第 ${op.slideNumber} 页图片 #${Number(op.imageIndex) + 1}（${op.mimeType}）`;
         break;
       case "update_slide": {
         const parts: string[] = [];

@@ -23,7 +23,17 @@ import {
 } from "pdf-lib";
 import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
-import type { PdfAnnotationItem, PdfFormFieldItem, PdfRegionRect } from "@veloom/shared";
+import type { PdfAnnotationColor, PdfAnnotationItem, PdfFormFieldItem, PdfMarkupKind } from "@veloom/shared";
+import {
+  inferAnnotationColor,
+  normalizedAngle,
+  normalizedRectToPdfRect,
+  parseQuadPointsToNormalizedRects,
+  pdfRectToNormalizedRect,
+  resolveAnnotationRgb,
+  screenNormalizedToPdfPoint,
+} from "./PdfGeometryHelpers.js";
+export { normalizedAngle, normalizedRectToPdfRect, pdfRectToNormalizedRect, screenNormalizedToPdfPoint };
 import { pathsEqual, renameWithWinRetry, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
 import { isContainedPath } from "./SecurityRules.js";
 
@@ -282,90 +292,6 @@ export function sanitizeAsciiFallback(text: string, isStandardFont: boolean): st
   return text;
 }
 
-function clamp01(n: number): number {
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(1, n));
-}
-
-function normalizedAngle(page: PDFPage): 0 | 90 | 180 | 270 {
-  const raw = ((page.getRotation().angle % 360) + 360) % 360;
-  if (raw === 90 || raw === 180 || raw === 270) return raw;
-  return 0;
-}
-
-function pdfPointToScreenNormalized(
-  px: number,
-  py: number,
-  box: { x: number; y: number; width: number; height: number },
-  rot: 0 | 90 | 180 | 270
-): { sx: number; sy: number } {
-  const u = box.width > 0 ? (px - box.x) / box.width : 0;
-  const v = box.height > 0 ? (py - box.y) / box.height : 0;
-  if (rot === 90) return { sx: v, sy: u };
-  if (rot === 180) return { sx: 1 - u, sy: v };
-  if (rot === 270) return { sx: 1 - v, sy: 1 - u };
-  return { sx: u, sy: 1 - v };
-}
-
-function screenNormalizedToPdfPoint(
-  sx: number,
-  sy: number,
-  box: { x: number; y: number; width: number; height: number },
-  rot: 0 | 90 | 180 | 270
-): { px: number; py: number } {
-  let u = sx;
-  let v = 1 - sy;
-  if (rot === 90) {
-    u = sy;
-    v = sx;
-  } else if (rot === 180) {
-    u = 1 - sx;
-    v = sy;
-  } else if (rot === 270) {
-    u = 1 - sy;
-    v = 1 - sx;
-  }
-  return {
-    px: box.x + u * box.width,
-    py: box.y + v * box.height,
-  };
-}
-
-export function pdfRectToNormalizedRect(
-  page: PDFPage,
-  rect: [number, number, number, number]
-): PdfRegionRect {
-  const box = page.getCropBox();
-  const rot = normalizedAngle(page);
-  const p1 = pdfPointToScreenNormalized(rect[0], rect[1], box, rot);
-  const p2 = pdfPointToScreenNormalized(rect[2], rect[3], box, rot);
-  const x1 = clamp01(Math.min(p1.sx, p2.sx));
-  const y1 = clamp01(Math.min(p1.sy, p2.sy));
-  const x2 = clamp01(Math.max(p1.sx, p2.sx));
-  const y2 = clamp01(Math.max(p1.sy, p2.sy));
-  return {
-    x: Number(x1.toFixed(5)),
-    y: Number(y1.toFixed(5)),
-    w: Number(Math.max(0.012, x2 - x1).toFixed(5)),
-    h: Number(Math.max(0.012, y2 - y1).toFixed(5)),
-  };
-}
-
-export function normalizedRectToPdfRect(
-  page: PDFPage,
-  rect: PdfRegionRect
-): [number, number, number, number] {
-  const box = page.getCropBox();
-  const rot = normalizedAngle(page);
-  const sx1 = clamp01(rect.x);
-  const sy1 = clamp01(rect.y);
-  const sx2 = clamp01(rect.x + Math.max(0.008, rect.w));
-  const sy2 = clamp01(rect.y + Math.max(0.008, rect.h));
-  const p1 = screenNormalizedToPdfPoint(sx1, sy1, box, rot);
-  const p2 = screenNormalizedToPdfPoint(sx2, sy2, box, rot);
-  return [Math.min(p1.px, p2.px), Math.min(p1.py, p2.py), Math.max(p1.px, p2.px), Math.max(p1.py, p2.py)];
-}
-
 function decodePdfTextValue(dict: PDFDict, key: string): string {
   const val = dict.lookup(PDFName.of(key));
   if (val instanceof PDFHexString || val instanceof PDFString) {
@@ -431,17 +357,23 @@ export function extractPdfAnnotations(doc: PDFDocument): PdfAnnotationItem[] {
       // Skip form widgets and hyperlinks — only surface markup/review annotations
       if (subtype === "Widget" || subtype === "Link" || subtype === "Popup") continue;
       const kind: PdfAnnotationItem["kind"] =
-        subtype === "Highlight" ||
-        subtype === "Underline" ||
-        subtype === "Squiggly" ||
-        subtype === "StrikeOut"
+        subtype === "Highlight"
           ? "highlight"
-          : subtype === "Text" || subtype === "FreeText"
-            ? "note"
-            : "other";
+          : subtype === "Underline" || subtype === "Squiggly"
+            ? "underline"
+            : subtype === "StrikeOut"
+              ? "strikeout"
+              : subtype === "Text" || subtype === "FreeText"
+                ? "note"
+                : "other";
       const rawRect = readPdfRectArray(entry);
       if (!rawRect) continue;
       const rect = pdfRectToNormalizedRect(page, rawRect);
+      const color = inferAnnotationColor(entry);
+      const rects =
+        kind === "highlight" || kind === "underline" || kind === "strikeout"
+          ? parseQuadPointsToNormalizedRects(page, entry)
+          : undefined;
       const contents = decodePdfTextValue(entry, "Contents");
       const author = decodePdfTextValue(entry, "T");
       items.push({
@@ -449,9 +381,11 @@ export function extractPdfAnnotations(doc: PDFDocument): PdfAnnotationItem[] {
         page: pageNumber,
         indexOnPage: idx,
         kind,
+        ...(color ? { color } : {}),
         contents,
         author,
         rect,
+        ...(rects ? { rects } : {}),
       });
     }
   });
@@ -507,24 +441,38 @@ export function appendStandardPdfAnnotation(
   doc: PDFDocument,
   page: PDFPage,
   opts: {
-    kind: "highlight" | "note";
+    kind: PdfMarkupKind;
+    color?: PdfAnnotationColor;
     rect: [number, number, number, number];
+    quadRects?: Array<[number, number, number, number]>;
     contents: string;
     author: string;
   }
 ): void {
-  const [x1, y1, x2, y2] = opts.rect;
+  const subtypeName =
+    opts.kind === "note"
+      ? "Text"
+      : opts.kind === "underline"
+        ? "Underline"
+        : opts.kind === "strikeout"
+          ? "StrikeOut"
+          : "Highlight";
+  const allRects = opts.quadRects && opts.quadRects.length > 0 ? opts.quadRects : [opts.rect];
+  const minX = Math.min(...allRects.map((r) => r[0]));
+  const minY = Math.min(...allRects.map((r) => r[1]));
+  const maxX = Math.max(...allRects.map((r) => r[2]));
+  const maxY = Math.max(...allRects.map((r) => r[3]));
+  const quadPoints = allRects.flatMap(([rx1, ry1, rx2, ry2]) => [rx1, ry2, rx2, ry2, rx1, ry1, rx2, ry1]);
+  const rgbColor = resolveAnnotationRgb(opts.kind, opts.color);
   const annotDict = doc.context.obj({
     Type: PDFName.of("Annot"),
-    Subtype: PDFName.of(opts.kind === "note" ? "Text" : "Highlight"),
-    Rect: [x1, y1, x2, y2],
+    Subtype: PDFName.of(subtypeName),
+    Rect: [minX, minY, maxX, maxY],
     Contents: PDFHexString.fromText(opts.contents),
     T: PDFHexString.fromText(opts.author),
-    C: opts.kind === "note" ? [1, 0.85, 0.3] : [1, 0.92, 0.35],
+    C: rgbColor,
     F: PDFNumber.of(4),
-    ...(opts.kind === "highlight"
-      ? { QuadPoints: [x1, y2, x2, y2, x1, y1, x2, y1] }
-      : { Name: PDFName.of("Comment") }),
+    ...(opts.kind === "note" ? { Name: PDFName.of("Comment") } : { QuadPoints: quadPoints }),
   });
   const annotRef = doc.context.register(annotDict);
   let annots = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);

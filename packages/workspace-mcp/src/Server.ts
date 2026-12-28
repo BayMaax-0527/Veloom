@@ -564,7 +564,8 @@ if (projectRoot && canOfferOfficeTools()) {
         "Use JSON numbers for quantities, booleans for flags, strings for text and IDs with leading zeroes, and null for blank cells. " +
         "Supported op types: set_cell { op:'set_cell', sheet?, cell, value }, append_rows { op:'append_rows', sheet?, rows }, " +
         "insert_rows { op:'insert_rows', sheet?, beforeRow, rows or count for blanks }, delete_rows { op:'delete_rows', sheet?, startRow, count }, " +
-        "rename_sheet { op:'rename_sheet', from, to }, add_sheet { op:'add_sheet', name, rows? }.",
+        "insert_cols { op:'insert_cols', sheet?, beforeCol, count? }, delete_cols { op:'delete_cols', sheet?, startCol, count? }, " +
+        "rename_sheet { op:'rename_sheet', from, to }, delete_sheet { op:'delete_sheet', sheet }, add_sheet { op:'add_sheet', name, rows? }.",
       inputSchema: {
         path: z.string().describe("Relative path to an existing .xlsx file inside the project"),
         ops: z
@@ -576,7 +577,10 @@ if (projectRoot && canOfferOfficeTools()) {
                   "append_rows",
                   "insert_rows",
                   "delete_rows",
+                  "insert_cols",
+                  "delete_cols",
                   "rename_sheet",
+                  "delete_sheet",
                   "add_sheet",
                 ]),
               })
@@ -612,14 +616,23 @@ if (projectRoot && canOfferOfficeTools()) {
       description:
         "Edit an existing .docx document in place while preserving templates, styles, headers, and images. " +
         "Supported op types: replace_text { op:'replace_text', find, replace, replaceAll? }, " +
-        "append_paragraph { op:'append_paragraph', text, heading? }.",
+        "append_paragraph { op:'append_paragraph', text, heading? }, " +
+        "insert_table_row { op:'insert_table_row', tableIndex, afterRowIndex?, beforeRowIndex?, cells? }, " +
+        "delete_table_row { op:'delete_table_row', tableIndex, rowIndex }, " +
+        "move_paragraph { op:'move_paragraph', matchText, occurrence?, direction }.",
       inputSchema: {
         path: z.string().describe("Relative path to an existing .docx file inside the project"),
         ops: z
           .array(
             z
               .object({
-                op: z.enum(["replace_text", "append_paragraph"]),
+                op: z.enum([
+                  "replace_text",
+                  "append_paragraph",
+                  "insert_table_row",
+                  "delete_table_row",
+                  "move_paragraph",
+                ]),
               })
               .passthrough()
           )
@@ -653,14 +666,23 @@ if (projectRoot && canOfferOfficeTools()) {
         "Supported op types: replace_text { op:'replace_text', find, replace, slideNumbers?, includeNotes? }, " +
         "update_slide { op:'update_slide', slideNumber, title?, bullets?, notes? }, " +
         "add_slide { op:'add_slide', title, bullets?, notes?, afterSlideNumber? }, " +
-        "delete_slide { op:'delete_slide', slideNumber }.",
+        "delete_slide { op:'delete_slide', slideNumber }, " +
+        "update_table_cell { op:'update_table_cell', slideNumber, tableIndex, rowIndex, colIndex, text }, " +
+        "replace_image { op:'replace_image', slideNumber, imageIndex, dataBase64, mimeType }.",
       inputSchema: {
         path: z.string().describe("Relative path to an existing .pptx file inside the project"),
         ops: z
           .array(
             z
               .object({
-                op: z.enum(["replace_text", "update_slide", "add_slide", "delete_slide"]),
+                op: z.enum([
+                  "replace_text",
+                  "update_slide",
+                  "add_slide",
+                  "delete_slide",
+                  "update_table_cell",
+                  "replace_image",
+                ]),
               })
               .passthrough()
           )

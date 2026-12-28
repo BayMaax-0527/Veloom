@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Select.js";
+import extras from "./PdfWorkbenchExtras.module.css";
 
 export { PdfPageThumbRail as PdfPageOrganizerPanel } from "./PdfPageThumbRail.js";
 
@@ -84,16 +85,42 @@ export function PdfAnnotationLayer({
           );
         }
 
-        return (
+        const rectsToDraw = item.rects && item.rects.length > 0 ? item.rects : [item.rect];
+        const color = item.color ?? "yellow";
+        const kindClass =
+          item.kind === "underline"
+            ? color === "green"
+              ? extras.underlineGreen
+              : color === "red"
+                ? extras.underlineRed
+                : color === "blue"
+                  ? extras.underlineBlue
+                  : extras.underlineYellow
+            : item.kind === "strikeout"
+              ? color === "green"
+                ? extras.strikeGreen
+                : color === "red"
+                  ? extras.strikeRed
+                  : color === "blue"
+                    ? extras.strikeBlue
+                    : extras.strikeYellow
+              : color === "green"
+                ? extras.highlightGreen
+                : color === "red"
+                  ? extras.highlightRed
+                  : color === "blue"
+                    ? extras.highlightBlue
+                    : extras.highlightYellow;
+        return rectsToDraw.map((r, rIdx) => (
           <button
-            key={item.id}
+            key={`${item.id}-${rIdx}`}
             type="button"
-            className={`vl-pdf-annot-highlight${isSelected ? " is-selected" : ""}`}
+            className={`${extras.annotHitBox} ${kindClass}${isSelected ? ` ${extras.annotHitBoxSelected}` : ""}`}
             style={{
-              left: `${item.rect.x * 100}%`,
-              top: `${item.rect.y * 100}%`,
-              width: `${item.rect.w * 100}%`,
-              height: `${item.rect.h * 100}%`,
+              left: `${r.x * 100}%`,
+              top: `${r.y * 100}%`,
+              width: `${r.w * 100}%`,
+              height: `${r.h * 100}%`,
             }}
             title={item.contents || t("sf.pdf.annotHighlightLabel")}
             aria-label={t("sf.pdf.annotHighlightLabel")}
@@ -103,7 +130,7 @@ export function PdfAnnotationLayer({
               onSelect(isSelected ? null : item.id);
             }}
           />
-        );
+        ));
       })}
 
       {selected && (

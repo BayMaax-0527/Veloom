@@ -9,6 +9,14 @@ import {
   replaceDocxBlockText,
   updateDocxTableCell,
 } from "./DocxBlockOps.js";
+import { deleteDocxTableRow, insertDocxTableRow, moveDocxParagraph } from "./DocxTableAndMoveOps.js";
+import { deleteCols, insertCols } from "./OfficeWorksheetColOps.js";
+export {
+  editDelimitedBuffer,
+  editDelimitedInPlace,
+  serializeDelimitedRows,
+  type DelimitedInPlaceEditResult,
+} from "./DelimitedInPlaceEditor.js";
 import type { DocxEditOp, XlsxCellScalar, XlsxEditOp } from "./OfficeEditTypes.js";
 import { elements, OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
 import {
@@ -210,7 +218,9 @@ export async function editXlsxBuffer(
     const requestedSheetName =
       op.op === "rename_sheet"
         ? (op.sheet ?? op.from ?? workbook.sheets[0]?.name ?? "")
-        : (op.sheet ?? workbook.sheets[0]?.name ?? "");
+        : op.op === "delete_sheet"
+          ? (op.sheet ?? op.name ?? workbook.sheets[0]?.name ?? "")
+          : (op.sheet ?? workbook.sheets[0]?.name ?? "");
     const sheet = workbook.sheets.find((s) => s.name === requestedSheetName);
     if (!sheet)
       throw new Error(
@@ -279,6 +289,33 @@ export async function editXlsxBuffer(
       await deleteRows(workbook, sheet, { startRow, count });
       sheets.delete(sheet);
       summaryParts.push(`${sheet.name} 删除第 ${startRow} 行起共 ${count} 行`);
+    } else if (op.op === "delete_sheet") {
+      await updateStructuralFormulas(workbook, sheet, { deleteSheet: true });
+      await workbook.deleteSheet(sheet);
+      sheets.delete(sheet);
+      summaryParts.push(`删除工作表「${sheet.name}」`);
+      changedSheets.add(sheet.name);
+      continue;
+    } else if (op.op === "insert_cols") {
+      const beforeCol = Math.floor(Number(op.beforeCol));
+      const count = Math.floor(Number(op.count ?? 1));
+      if (!Number.isSafeInteger(beforeCol) || beforeCol < 1 || !Number.isSafeInteger(count) || count < 1) {
+        throw new Error("insert_cols 需要有效的 1-based beforeCol 和 count");
+      }
+      await updateStructuralFormulas(workbook, sheet, { insertBeforeCol: beforeCol, count });
+      await insertCols(workbook, sheet, { insertBeforeCol: beforeCol, count });
+      sheets.delete(sheet);
+      summaryParts.push(`${sheet.name} 在第 ${beforeCol} 列前插入 ${count} 列`);
+    } else if (op.op === "delete_cols") {
+      const startCol = Math.floor(Number(op.startCol));
+      const count = Math.floor(Number(op.count ?? 1));
+      if (!Number.isSafeInteger(startCol) || startCol < 1 || !Number.isSafeInteger(count) || count < 1) {
+        throw new Error("delete_cols 需要有效的 1-based startCol 和 count");
+      }
+      await updateStructuralFormulas(workbook, sheet, { startCol, count });
+      await deleteCols(workbook, sheet, { startCol, count });
+      sheets.delete(sheet);
+      summaryParts.push(`${sheet.name} 删除第 ${startCol} 列起共 ${count} 列`);
     } else {
       throw new Error(`不支持的 Excel 修改操作类型：${String((op as { op?: unknown }).op ?? "unknown")}`);
     }
@@ -661,6 +698,51 @@ export async function editDocxBuffer(
           res.warning ??
             `未定位到目标单元格：表格 #${op.tableIndex + 1} (${op.rowIndex + 1}, ${op.colIndex + 1})`
         );
+      }
+      continue;
+    }
+
+    if (op.op === "insert_table_row") {
+      const docXml = xmlCache.get("word/document.xml")!;
+      const res = insertDocxTableRow(docXml, Math.max(0, Math.floor(Number(op.tableIndex))), {
+        afterRowIndex: op.afterRowIndex,
+        beforeRowIndex: op.beforeRowIndex,
+        cells: Array.isArray(op.cells) ? op.cells.map(String) : undefined,
+      });
+      if (res.changed) {
+        xmlCache.set("word/document.xml", res.xml);
+        appliedOps += 1;
+      } else {
+        warnings.push(res.warning ?? `无法在表格 #${op.tableIndex + 1} 中插入行`);
+      }
+      continue;
+    }
+
+    if (op.op === "delete_table_row") {
+      const docXml = xmlCache.get("word/document.xml")!;
+      const res = deleteDocxTableRow(
+        docXml,
+        Math.max(0, Math.floor(Number(op.tableIndex))),
+        Math.max(0, Math.floor(Number(op.rowIndex)))
+      );
+      if (res.changed) {
+        xmlCache.set("word/document.xml", res.xml);
+        appliedOps += 1;
+      } else {
+        warnings.push(res.warning ?? `无法删除表格 #${op.tableIndex + 1} 第 ${op.rowIndex + 1} 行`);
+      }
+      continue;
+    }
+
+    if (op.op === "move_paragraph") {
+      const docXml = xmlCache.get("word/document.xml")!;
+      const dir = op.direction === "up" ? "up" : "down";
+      const res = moveDocxParagraph(docXml, String(op.matchText ?? ""), dir, op.occurrence ?? 0);
+      if (res.changed) {
+        xmlCache.set("word/document.xml", res.xml);
+        appliedOps += 1;
+      } else {
+        warnings.push(res.warning ?? `未能移动段落：「${String(op.matchText ?? "").slice(0, 48)}」`);
       }
       continue;
     }

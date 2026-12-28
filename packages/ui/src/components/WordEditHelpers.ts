@@ -88,6 +88,7 @@ export interface WordDraftBlock {
 export interface WordDraftState {
   blocks: WordDraftBlock[];
   deletedOrigins: Array<{ origText: string; origOccurrence: number; orderIndex: number }>;
+  committedOps: DocxEditOp[];
 }
 
 export interface WordDraftHistory {
@@ -122,8 +123,17 @@ export function cloneWordDraftState(state: WordDraftState): WordDraftState {
     blocks: state.blocks.map((b) => ({
       ...b,
       rows: b.rows ? b.rows.map((r) => [...r]) : undefined,
+      origin:
+        b.origin.kind === "table"
+          ? { ...b.origin, origRows: b.origin.origRows.map((r) => [...r]) }
+          : b.origin.kind === "list"
+            ? { ...b.origin, items: b.origin.items.map((it) => ({ ...it })) }
+            : { ...b.origin },
     })),
     deletedOrigins: state.deletedOrigins.map((d) => ({ ...d })),
+    committedOps: state.committedOps.map((op) =>
+      op.op === "insert_table_row" && op.cells ? { ...op, cells: [...op.cells] } : { ...op }
+    ),
   };
 }
 
@@ -200,7 +210,7 @@ export function buildInitialWordDraft(blocks: WordBlockPreview[]): WordDraftHist
   });
 
   return {
-    current: { blocks: draftBlocks, deletedOrigins: [] },
+    current: { blocks: draftBlocks, deletedOrigins: [], committedOps: [] },
     undoStack: [],
     redoStack: [],
     lastCoalesceKey: null,
@@ -552,7 +562,177 @@ export function compileWordDraftDetailedOps(state: WordDraftState): CompiledWord
     compiled.push(...item.ops);
   }
   compiled.push(...trailingAppends, ...tableOps);
-  return compiled;
+  return [...state.committedOps, ...compiled];
+}
+
+/** Rebuilds occurrences after structural mutations and freezes prior edits into committedOps. */
+function rebasingDraftOrigins(state: WordDraftState): WordDraftState {
+  const seenCounts = new Map<string, number>();
+  let orderIndex = 0;
+  let tableIndex = 0;
+  const takeOcc = (raw: string) => {
+    const key = normalizeMatchText(raw);
+    const occ = seenCounts.get(key) ?? 0;
+    seenCounts.set(key, occ + 1);
+    const curOrder = orderIndex;
+    orderIndex += 1;
+    return { occ, order: curOrder };
+  };
+  const blocks: WordDraftBlock[] = state.blocks.map((b) => {
+    if (b.type === "table") {
+      const rows = (b.rows ?? []).map((r) => [...r]);
+      const idx = tableIndex;
+      tableIndex += 1;
+      const tblOrder = orderIndex;
+      orderIndex += 1;
+      return {
+        ...b,
+        rows,
+        text: rows.map((r) => r.join(" | ")).join("\n"),
+        origin: { kind: "table", tableIndex: idx, orderIndex: tblOrder, origRows: rows.map((r) => [...r]) },
+      };
+    }
+    if (b.type === "list") {
+      const lines = b.text
+        .replace(/\r\n?/g, "\n")
+        .split("\n")
+        .map((line) => stripListBulletPrefix(line))
+        .filter(Boolean);
+      const items: WordListOriginItem[] = lines.map((clean) => {
+        const { occ, order } = takeOcc(clean);
+        return { origCleanText: clean, origOccurrence: occ, orderIndex: order };
+      });
+      return { ...b, text: lines.join("\n"), origin: { kind: "list", items } };
+    }
+    const { occ, order } = takeOcc(b.text);
+    return {
+      ...b,
+      origin: { kind: "para", origText: b.text, origLevel: b.level, origOccurrence: occ, orderIndex: order },
+    };
+  });
+  return { blocks, deletedOrigins: [], committedOps: state.committedOps };
+}
+
+export function flushWordDraftToCommittedOps(state: WordDraftState): WordDraftState {
+  const allOps = compileWordDraftOps(state);
+  return rebasingDraftOrigins({ ...cloneWordDraftState(state), committedOps: allOps, deletedOrigins: [] });
+}
+
+export function applyWordReplaceAll(
+  state: WordDraftState,
+  find: string,
+  replace: string,
+  includeHeadersFooters = true
+): { state: WordDraftState; count: number } {
+  if (!find) return { state, count: 0 };
+  let count = 0;
+  const flushed = flushWordDraftToCommittedOps(state);
+  const replaceStr = (s: string) => {
+    const parts = s.split(find);
+    if (parts.length > 1) {
+      count += parts.length - 1;
+      return parts.join(replace);
+    }
+    return s;
+  };
+  const nextBlocks = flushed.blocks.map((b) => {
+    if (b.type === "table" && b.rows) {
+      const rows = b.rows.map((r) => r.map(replaceStr));
+      return { ...b, rows, text: rows.map((r) => r.join(" | ")).join("\n") };
+    }
+    return { ...b, text: replaceStr(b.text) };
+  });
+  const nextOp: DocxEditOp = {
+    op: "replace_text",
+    find,
+    replace,
+    replaceAll: true,
+    includeHeadersFooters,
+  };
+  return {
+    state: rebasingDraftOrigins({
+      blocks: nextBlocks,
+      deletedOrigins: [],
+      committedOps: [...flushed.committedOps, nextOp],
+    }),
+    count,
+  };
+}
+
+export function insertWordTableRowInDraft(
+  state: WordDraftState,
+  blockUid: string,
+  afterRowIdx?: number
+): WordDraftState {
+  const flushed = flushWordDraftToCommittedOps(state);
+  const target = flushed.blocks.find((b) => b.uid === blockUid && b.type === "table");
+  if (!target || target.origin.kind !== "table" || !target.rows) return state;
+  const colCount = target.rows.reduce((max, r) => Math.max(max, r.length), 1);
+  const insertAt =
+    typeof afterRowIdx === "number"
+      ? Math.min(target.rows.length, Math.max(0, afterRowIdx + 1))
+      : target.rows.length;
+  const blankRow = new Array<string>(colCount).fill("");
+  target.rows.splice(insertAt, 0, blankRow);
+  const op: DocxEditOp =
+    typeof afterRowIdx === "number"
+      ? { op: "insert_table_row", tableIndex: target.origin.tableIndex, afterRowIndex: afterRowIdx }
+      : { op: "insert_table_row", tableIndex: target.origin.tableIndex };
+  return rebasingDraftOrigins({
+    blocks: flushed.blocks,
+    deletedOrigins: [],
+    committedOps: [...flushed.committedOps, op],
+  });
+}
+
+export function deleteWordTableRowInDraft(
+  state: WordDraftState,
+  blockUid: string,
+  rowIdx: number
+): WordDraftState {
+  const flushed = flushWordDraftToCommittedOps(state);
+  const target = flushed.blocks.find((b) => b.uid === blockUid && b.type === "table");
+  if (!target || target.origin.kind !== "table" || !target.rows || target.rows.length <= 1) return state;
+  if (rowIdx < 0 || rowIdx >= target.rows.length) return state;
+  target.rows.splice(rowIdx, 1);
+  return rebasingDraftOrigins({
+    blocks: flushed.blocks,
+    deletedOrigins: [],
+    committedOps: [
+      ...flushed.committedOps,
+      { op: "delete_table_row", tableIndex: target.origin.tableIndex, rowIndex: rowIdx },
+    ],
+  });
+}
+
+export function moveWordParagraphInDraft(
+  state: WordDraftState,
+  blockUid: string,
+  direction: "up" | "down"
+): WordDraftState {
+  const flushed = flushWordDraftToCommittedOps(state);
+  const idx = flushed.blocks.findIndex((b) => b.uid === blockUid);
+  if (idx < 0) return state;
+  const target = flushed.blocks[idx]!;
+  if (target.origin.kind !== "para" || !normalizeMatchText(target.origin.origText)) return state;
+  const swapIdx = direction === "up" ? idx - 1 : idx + 1;
+  if (swapIdx < 0 || swapIdx >= flushed.blocks.length) return state;
+  const nextBlocks = [...flushed.blocks];
+  const [moved] = nextBlocks.splice(idx, 1);
+  nextBlocks.splice(swapIdx, 0, moved!);
+  return rebasingDraftOrigins({
+    blocks: nextBlocks,
+    deletedOrigins: [],
+    committedOps: [
+      ...flushed.committedOps,
+      {
+        op: "move_paragraph",
+        matchText: target.origin.origText,
+        occurrence: target.origin.origOccurrence,
+        direction,
+      },
+    ],
+  });
 }
 
 /**

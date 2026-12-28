@@ -46,6 +46,23 @@ const xlsxEditOpSchema = z.discriminatedUnion("op", [
     newName: z.string().max(128).optional(),
     to: z.string().max(128).optional(),
   }),
+  z.strictObject({
+    op: z.literal("delete_sheet"),
+    sheet: z.string().max(128).optional(),
+    name: z.string().max(128).optional(),
+  }),
+  z.strictObject({
+    op: z.literal("insert_cols"),
+    sheet: z.string().max(128).optional(),
+    beforeCol: z.number().int().min(1).max(16_384),
+    count: z.number().int().min(1).max(500).optional(),
+  }),
+  z.strictObject({
+    op: z.literal("delete_cols"),
+    sheet: z.string().max(128).optional(),
+    startCol: z.number().int().min(1).max(16_384),
+    count: z.number().int().min(1).max(500).optional(),
+  }),
 ]);
 
 const docxEditOpSchema = z.discriminatedUnion("op", [
@@ -88,6 +105,24 @@ const docxEditOpSchema = z.discriminatedUnion("op", [
     rowIndex: z.number().int().min(0).max(50_000),
     colIndex: z.number().int().min(0).max(1000),
     text: z.string().max(100_000),
+  }),
+  z.strictObject({
+    op: z.literal("insert_table_row"),
+    tableIndex: z.number().int().min(0).max(10_000),
+    afterRowIndex: z.number().int().min(0).max(50_000).optional(),
+    beforeRowIndex: z.number().int().min(0).max(50_000).optional(),
+    cells: z.array(z.string().max(100_000)).max(256).optional(),
+  }),
+  z.strictObject({
+    op: z.literal("delete_table_row"),
+    tableIndex: z.number().int().min(0).max(10_000),
+    rowIndex: z.number().int().min(0).max(50_000),
+  }),
+  z.strictObject({
+    op: z.literal("move_paragraph"),
+    matchText: nonEmptyStr.max(100_000),
+    occurrence: z.number().int().min(0).max(50_000).optional(),
+    direction: z.enum(["up", "down"]),
   }),
 ]);
 
@@ -142,6 +177,21 @@ const pptxEditOpSchema = z.discriminatedUnion("op", [
     op: z.literal("duplicate_slide"),
     slideNumber: z.number().int().min(1).max(10_000),
   }),
+  z.strictObject({
+    op: z.literal("update_table_cell"),
+    slideNumber: z.number().int().min(1).max(10_000),
+    tableIndex: z.number().int().min(0).max(1000),
+    rowIndex: z.number().int().min(0).max(5000),
+    colIndex: z.number().int().min(0).max(1000),
+    text: z.string().max(100_000),
+  }),
+  z.strictObject({
+    op: z.literal("replace_image"),
+    slideNumber: z.number().int().min(1).max(10_000),
+    imageIndex: z.number().int().min(0).max(1000),
+    dataBase64: nonEmptyStr.max(12_000_000),
+    mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
+  }),
 ]);
 
 export const editOfficeArgsSchema = z.tuple([
@@ -151,6 +201,15 @@ export const editOfficeArgsSchema = z.tuple([
       filePath: nonEmptyStr.max(4096),
       projectRoot: nonEmptyStr.max(4096),
       expectedRevision: z.string().max(128).optional(),
+      saveAsCopy: z.boolean().optional(),
+      ops: z.array(xlsxEditOpSchema).min(1).max(1000),
+    }),
+    z.strictObject({
+      kind: z.literal("delimited"),
+      filePath: nonEmptyStr.max(4096),
+      projectRoot: nonEmptyStr.max(4096),
+      expectedRevision: z.string().max(128).optional(),
+      saveAsCopy: z.boolean().optional(),
       ops: z.array(xlsxEditOpSchema).min(1).max(1000),
     }),
     z.strictObject({
@@ -158,6 +217,7 @@ export const editOfficeArgsSchema = z.tuple([
       filePath: nonEmptyStr.max(4096),
       projectRoot: nonEmptyStr.max(4096),
       expectedRevision: z.string().max(128).optional(),
+      saveAsCopy: z.boolean().optional(),
       ops: z.array(docxEditOpSchema).min(1).max(1000),
     }),
     z.strictObject({
@@ -165,6 +225,7 @@ export const editOfficeArgsSchema = z.tuple([
       filePath: nonEmptyStr.max(4096),
       projectRoot: nonEmptyStr.max(4096),
       expectedRevision: z.string().max(128).optional(),
+      saveAsCopy: z.boolean().optional(),
       ops: z.array(pptxEditOpSchema).min(1).max(1000),
     }),
   ]),

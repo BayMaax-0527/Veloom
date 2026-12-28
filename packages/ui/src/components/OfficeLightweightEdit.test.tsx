@@ -131,18 +131,21 @@ describe("Excel (.xlsx) lightweight editing UI", () => {
     expect(onReloadFromDisk).toHaveBeenCalledTimes(1);
   });
 
-  it("hides xlsx edit mode button for .csv files", () => {
+  it("enables edit mode for .csv while keeping .xls read-only", () => {
     installMockVeloomEditOffice();
+    const base = {
+      data: sampleSheet,
+      projectRoot: "/proj",
+      onRangeSelected: vi.fn(),
+      onAskAiForRange: vi.fn(),
+    };
     render(
-      <SpreadsheetPreview
-        relativePath="data.csv"
-        fileName="data.csv"
-        data={sampleSheet}
-        filePath="/proj/data.csv"
-        projectRoot="/proj"
-        onRangeSelected={vi.fn()}
-        onAskAiForRange={vi.fn()}
-      />
+      <SpreadsheetPreview relativePath="data.csv" fileName="data.csv" filePath="/proj/data.csv" {...base} />
+    );
+    expect(screen.getByRole("button", { name: /^编辑$|^Edit$/i })).toBeTruthy();
+    cleanup();
+    render(
+      <SpreadsheetPreview relativePath="old.xls" fileName="old.xls" filePath="/proj/old.xls" {...base} />
     );
     expect(screen.queryByRole("button", { name: /^编辑$|^Edit$/i })).toBeNull();
   });

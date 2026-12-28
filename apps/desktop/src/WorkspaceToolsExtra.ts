@@ -140,13 +140,23 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
         ops: {
           type: "array",
           description:
-            "Ordered edit operations: set_cell, append_rows, insert_rows, add_sheet, rename_sheet, delete_rows",
+            "Ordered edit operations: set_cell, append_rows, insert_rows, add_sheet, rename_sheet, delete_rows, delete_sheet, insert_cols, delete_cols",
           items: {
             type: "object",
             properties: {
               op: {
                 type: "string",
-                enum: ["set_cell", "append_rows", "insert_rows", "add_sheet", "rename_sheet", "delete_rows"],
+                enum: [
+                  "set_cell",
+                  "append_rows",
+                  "insert_rows",
+                  "add_sheet",
+                  "rename_sheet",
+                  "delete_rows",
+                  "delete_sheet",
+                  "insert_cols",
+                  "delete_cols",
+                ],
               },
               sheet: {
                 type: "string",
@@ -169,10 +179,15 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
                 description: "1-based row before which rows are inserted (for insert_rows)",
               },
               startRow: { type: "number", description: "1-based start row (for delete_rows or insert_rows)" },
+              beforeCol: {
+                type: "number",
+                description: "1-based column before which columns are inserted (for insert_cols)",
+              },
+              startCol: { type: "number", description: "1-based start column (for delete_cols)" },
               count: {
                 type: "number",
                 description:
-                  "Number of blank rows to insert when rows is omitted, or rows to delete (default 1)",
+                  "Number of blank rows/cols to insert when rows is omitted, or rows/cols to delete (default 1)",
               },
             },
             required: ["op"],
@@ -186,7 +201,7 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
     name: "veloom_edit_docx",
     kind: "edit",
     description:
-      "Edit an existing Word (.docx) document in place inside the current project while preserving original layout, styles, tables, headers, and footers (supports replace_text, append_paragraph, replace_block_text, insert_paragraph_after, delete_paragraph, update_table_cell).",
+      "Edit an existing Word (.docx) document in place inside the current project while preserving original layout, styles, tables, headers, and footers (supports replace_text, append_paragraph, replace_block_text, insert_paragraph_after, delete_paragraph, update_table_cell, insert_table_row, delete_table_row, move_paragraph).",
     inputSchema: {
       type: "object",
       properties: {
@@ -197,7 +212,7 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
         ops: {
           type: "array",
           description:
-            "Ordered edit operations: replace_text, append_paragraph, replace_block_text, insert_paragraph_after, delete_paragraph, update_table_cell",
+            "Ordered edit operations: replace_text, append_paragraph, replace_block_text, insert_paragraph_after, delete_paragraph, update_table_cell, insert_table_row, delete_table_row, move_paragraph",
           items: {
             type: "object",
             properties: {
@@ -210,6 +225,9 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
                   "insert_paragraph_after",
                   "delete_paragraph",
                   "update_table_cell",
+                  "insert_table_row",
+                  "delete_table_row",
+                  "move_paragraph",
                 ],
               },
               find: {

@@ -140,7 +140,16 @@ export const PDF_DOCUMENT_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
             type: "object",
             properties: {
               page: { type: "integer", description: "1-based page number." },
-              kind: { type: "string", enum: ["highlight", "note"], description: "Annotation subtype." },
+              kind: {
+                type: "string",
+                enum: ["highlight", "underline", "strikeout", "note"],
+                description: "Annotation subtype.",
+              },
+              color: {
+                type: "string",
+                enum: ["yellow", "green", "red", "blue"],
+                description: "Optional semantic markup color (default yellow).",
+              },
               quote: {
                 type: "string",
                 description: "Text quote on that page to locate and highlight automatically.",

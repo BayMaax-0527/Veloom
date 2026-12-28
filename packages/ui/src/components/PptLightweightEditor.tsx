@@ -3,29 +3,27 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  CopyPlus,
-  LayoutGrid,
-  List,
+  Copy,
   Loader2,
-  Plus,
   Presentation,
-  Redo2,
   StickyNote,
-  Trash2,
-  Undo2,
   X,
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PptSlidePreview } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { CanvasPageDock } from "./CanvasPageDock.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import railStyles from "./DocumentThumbRail.module.css";
-import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { useFloatingToast } from "./FloatingToast.js";
+import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import {
+  applyPptTableCellChange,
   clonePptSnapshot,
   compilePptSnapshotOps,
   createInitialPptHistory,
@@ -37,19 +35,14 @@ import {
   type PptEditSnapshot,
   renumberPptSlides,
 } from "./PptEditHelpers.js";
+import { PptEditToolbar } from "./PptEditToolbar.js";
 import { PptOutlineEditCard } from "./PptOutlineEditCard.js";
 import { PptSlideCanvas } from "./PptSlideCanvas.js";
 import { PptSlideThumbRail } from "./PptSlideThumbRail.js";
+import { usePptFindReplace } from "./UsePptFindReplace.js";
 
-const PPT_TOOL_PRIORITY = [
-  "undo",
-  "redo",
-  "add-slide",
-  "dup-slide",
-  "del-slide",
-  "surface",
-  "notes",
-] as const;
+const MAX_PPT_IMAGE_BYTES = 8 * 1024 * 1024;
+const ALLOWED_PPT_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -93,6 +86,7 @@ export function PptLightweightEditor({
   onSaved,
 }: PptLightweightEditorProps) {
   const { t } = useT();
+  const toast = useFloatingToast();
   const [history, setHistory] = useState<PptEditHistory>(() =>
     createInitialPptHistory(slides, initialSlideIndex)
   );
@@ -107,6 +101,8 @@ export function PptLightweightEditor({
   const [saveError, setSaveError] = useState("");
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingImageBlockIdRef = useRef<string | null>(null);
   const revisionRef = useRef<string | null>(revision ?? null);
   // Only a freshly loaded draft may adopt a new base revision. A conflict or
   // partially applied batch must not authorize replaying this draft on top.
@@ -383,43 +379,121 @@ export function PptLightweightEditor({
     onBack();
   }, [confirmDiscardEdit, onBack, t, unsavedCount]);
 
-  const handleSave = useCallback(async () => {
-    if (saving || allOps.length === 0) return;
-    setSaving(true);
-    setSaveError("");
-    try {
-      const res = await window.veloom.files.editOffice({
-        kind: "pptx",
-        filePath,
-        projectRoot,
-        ops: allOps,
-        ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
-      });
-      const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
-      const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
-      const detail = warnings.join("; ") || res?.error?.trim() || "";
-      if (appliedOps === 0) {
-        const base = t("sf.officeEdit.saveNoneApplied");
-        return setSaveError(detail ? `${base}: ${detail}` : base);
+  const handleSave = useCallback(
+    async (saveAsCopy = false) => {
+      if (saving || allOps.length === 0) return;
+      setSaving(true);
+      setSaveError("");
+      try {
+        const res = await window.veloom.files.editOffice({
+          kind: "pptx",
+          filePath,
+          projectRoot,
+          ops: allOps,
+          ...(saveAsCopy ? { saveAsCopy: true } : {}),
+          ...(revisionRef.current ? { expectedRevision: revisionRef.current } : {}),
+        });
+        const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
+        const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
+        const detail = warnings.join("; ") || res?.error?.trim() || "";
+        if (appliedOps === 0) {
+          const base = t("sf.officeEdit.saveNoneApplied");
+          return setSaveError(detail ? `${base}: ${detail}` : base);
+        }
+        if (appliedOps !== undefined && appliedOps < allOps.length) {
+          const base = t("sf.officeEdit.savePartialWarning", { applied: appliedOps, total: allOps.length });
+          return setSaveError(detail ? `${base}: ${detail}` : base);
+        }
+        if (warnings.length > 0) {
+          return setSaveError(`${t("sf.officeEdit.saveCompletedWithWarnings")}: ${warnings.join("; ")}`);
+        }
+        if (!res?.ok) throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
+        if (saveAsCopy) {
+          toast.success(t("sf.officeEdit.savedCopy", { path: res.relativePath || res.path || "" }));
+          return;
+        }
+        onDirtyChangeRef.current?.(false);
+        await onSaved(slideIdx);
+      } catch (err) {
+        setSaveError(formatIpcError(err, t("sf.officeEdit.saveFailed")));
+      } finally {
+        setSaving(false);
       }
-      if (appliedOps !== undefined && appliedOps < allOps.length) {
-        const base = t("sf.officeEdit.savePartialWarning", { applied: appliedOps, total: allOps.length });
-        return setSaveError(detail ? `${base}: ${detail}` : base);
-      }
-      if (warnings.length > 0) {
-        return setSaveError(`${t("sf.officeEdit.saveCompletedWithWarnings")}: ${warnings.join("; ")}`);
-      }
-      if (!res?.ok) throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
-      onDirtyChangeRef.current?.(false);
-      await onSaved(slideIdx);
-    } catch (err) {
-      setSaveError(formatIpcError(err, t("sf.officeEdit.saveFailed")));
-    } finally {
-      setSaving(false);
+    },
+    [allOps, filePath, onSaved, projectRoot, saving, slideIdx, t, toast]
+  );
+
+  const find = usePptFindReplace({
+    currentSlides,
+    slideIdx,
+    setActiveIndex,
+    setNotesOpen,
+    setHistory,
+    onClearError: () => setSaveError(""),
+  });
+
+  const handleRequestReplaceImage = useCallback((blockId: string) => {
+    pendingImageBlockIdRef.current = blockId;
+    if (imageInputRef.current) {
+      imageInputRef.current.value = "";
+      imageInputRef.current.click();
     }
-  }, [allOps, filePath, onSaved, projectRoot, saving, slideIdx, t]);
+  }, []);
+
+  const handleImageFilePicked = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      const blockId = pendingImageBlockIdRef.current;
+      pendingImageBlockIdRef.current = null;
+      if (!file || !blockId || !currentSlide) return;
+      if (!ALLOWED_PPT_IMAGE_MIMES.has(file.type)) {
+        setSaveError(t("sf.officeEdit.pptx.invalidImageType"));
+        return;
+      }
+      if (file.size > MAX_PPT_IMAGE_BYTES) {
+        setSaveError(t("sf.officeEdit.pptx.imageTooLarge"));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const comma = result.indexOf(",");
+        if (comma < 0) return;
+        const dataBase64 = result.slice(comma + 1);
+        const mimeType = file.type as "image/png" | "image/jpeg" | "image/webp";
+        updateTextField((sl) => {
+          const target = sl.blocks.find((b) => b.id === blockId);
+          if (!target || target.kind !== "image") return;
+          target.imageDataUrl = result;
+          target.pendingImageReplace = { dataBase64, mimeType };
+        }, `img:${currentSlide.uid}:${blockId}:${Date.now()}`);
+      };
+      reader.readAsDataURL(file);
+    },
+    [currentSlide, t, updateTextField]
+  );
+
+  const handleTableCellChange = useCallback(
+    (blockId: string, rowIndex: number, colIndex: number, nextVal: string) => {
+      if (!currentSlide) return;
+      updateTextField((sl) => {
+        applyPptTableCellChange(sl, blockId, rowIndex, colIndex, nextVal);
+      }, `tbl:${currentSlide.uid}:${blockId}:${rowIndex}:${colIndex}`);
+    },
+    [currentSlide, updateTextField]
+  );
 
   const toolbarItems: ToolbarActionItem[] = [
+    {
+      id: "ppt-save-copy",
+      label: t("sf.officeEdit.saveAsCopy"),
+      icon: <Copy size={14} />,
+      menuOnly: true,
+      disabled: saving || unsavedCount === 0,
+      onSelect: () => {
+        void handleSave(true);
+      },
+    },
     {
       id: "ppt-exit-edit",
       label: unsavedCount > 0 ? t("sf.officeEdit.cancelDiscard") : t("sf.officeEdit.cancel"),
@@ -438,7 +512,6 @@ export function PptLightweightEditor({
         (b) => !b.decorative && (b.editable || b.kind === "table" || b.kind === "image")
       )
     : [];
-  const hasTableOnSlide = visibleBlocks.some((b) => b.kind === "table");
   const editableBlockIds = useMemo(() => {
     const ids = new Set<string>();
     if (!currentSlide) return ids;
@@ -502,15 +575,22 @@ export function PptLightweightEditor({
       className={`office-wrap${compact ? " compact" : ""}`}
       tabIndex={-1}
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
         const mod = e.metaKey || e.ctrlKey;
-        if (mod && e.key.toLowerCase() === "s") {
+        const lower = e.key.toLowerCase();
+        if (mod && (lower === "f" || lower === "h")) {
           e.preventDefault();
-          void handleSave();
+          find.openFind();
+          return;
+        }
+        if (mod && lower === "s") {
+          e.preventDefault();
+          void handleSave(false);
           return;
         }
         if (
           mod &&
-          e.key.toLowerCase() === "z" &&
+          lower === "z" &&
           document.activeElement?.tagName !== "TEXTAREA" &&
           document.activeElement?.tagName !== "INPUT"
         ) {
@@ -571,105 +651,24 @@ export function PptLightweightEditor({
           </span>
         </div>
 
-        <EditorToolStrip
-          label={t("sf.officeEdit.pptx.slideActionsAria")}
-          priority={PPT_TOOL_PRIORITY}
-          labeledThreshold={400}
-        >
-          <button
-            type="button"
-            data-tool-id="undo"
-            className="mde-fmt-btn"
-            disabled={history.undoStack.length === 0 || saving}
-            title={t("sf.officeEdit.undo")}
-            aria-label={t("sf.officeEdit.undo")}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleUndo}
-          >
-            <Undo2 size={13} />
-          </button>
-          <button
-            type="button"
-            data-tool-id="redo"
-            className="mde-fmt-btn"
-            disabled={history.redoStack.length === 0 || saving}
-            title={t("sf.officeEdit.redo")}
-            aria-label={t("sf.officeEdit.redo")}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleRedo}
-          >
-            <Redo2 size={13} />
-          </button>
-          <button
-            type="button"
-            data-tool-id="add-slide"
-            className="mde-fmt-btn vl-fmt-pill"
-            disabled={saving}
-            title={t("sf.officeEdit.pptx.addSlide")}
-            aria-label={t("sf.officeEdit.pptx.addSlide")}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleAddSlide}
-          >
-            <Plus size={12} />
-            <span>{t("sf.officeEdit.pptx.addSlide")}</span>
-          </button>
-          <button
-            type="button"
-            data-tool-id="dup-slide"
-            className="mde-fmt-btn vl-fmt-pill"
-            disabled={!currentSlide || saving}
-            title={t("sf.officeEdit.pptx.duplicateSlide")}
-            aria-label={t("sf.officeEdit.pptx.duplicateSlide")}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleDuplicateSlide}
-          >
-            <CopyPlus size={12} />
-            <span>{t("sf.officeEdit.pptx.duplicateSlide")}</span>
-          </button>
-          <button
-            type="button"
-            data-tool-id="del-slide"
-            className="mde-fmt-btn vl-fmt-pill vl-fmt-danger"
-            disabled={currentSlides.length <= 1 || saving}
-            title={t("sf.officeEdit.pptx.deleteSlide")}
-            aria-label={t("sf.officeEdit.pptx.deleteSlide")}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleDeleteSlide}
-          >
-            <Trash2 size={12} />
-            <span>{t("sf.officeEdit.pptx.deleteSlide")}</span>
-          </button>
-          <button
-            type="button"
-            data-tool-id="surface"
-            className={`mde-fmt-btn vl-fmt-pill${editSurface === "outline" ? " active" : ""}`}
-            aria-pressed={editSurface === "outline"}
-            title={t("sf.officeEdit.pptx.surfaceToggleTitle")}
-            aria-label={t("sf.officeEdit.pptx.surfaceToggleTitle")}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setEditSurface((s) => (s === "canvas" ? "outline" : "canvas"))}
-          >
-            {editSurface === "outline" ? <LayoutGrid size={12} /> : <List size={12} />}
-            <span>
-              {editSurface === "outline"
-                ? t("sf.officeEdit.pptx.surfaceCanvas")
-                : t("sf.officeEdit.pptx.surfaceOutline")}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-tool-id="notes"
-            className={`mde-fmt-btn vl-fmt-pill${notesOpen ? " active" : ""}`}
-            aria-pressed={notesOpen}
-            title={t("sf.officeEdit.pptx.notesToggle")}
-            aria-label={t("sf.officeEdit.pptx.notesToggle")}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setNotesOpen((v) => !v)}
-          >
-            <StickyNote size={12} />
-            <span>{t("sf.officeEdit.pptx.notesToggle")}</span>
-          </button>
-        </EditorToolStrip>
+        <PptEditToolbar
+          canUndo={history.undoStack.length > 0}
+          canRedo={history.redoStack.length > 0}
+          hasCurrentSlide={Boolean(currentSlide)}
+          canDeleteSlide={currentSlides.length > 1}
+          saving={saving}
+          findOpen={find.findOpen}
+          editSurface={editSurface}
+          notesOpen={notesOpen}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onToggleFind={find.toggleFind}
+          onAddSlide={handleAddSlide}
+          onDuplicateSlide={handleDuplicateSlide}
+          onDeleteSlide={handleDeleteSlide}
+          onToggleSurface={() => setEditSurface((s) => (s === "canvas" ? "outline" : "canvas"))}
+          onToggleNotes={() => setNotesOpen((v) => !v)}
+        />
 
         <div className="editor-header-actions">
           <ResponsiveToolbarActions
@@ -680,7 +679,7 @@ export function PptLightweightEditor({
                 className="vl-capsule-pill vl-capsule-primary"
                 disabled={saving || unsavedCount === 0}
                 title={t("sf.officeEdit.saveTitle")}
-                onClick={() => void handleSave()}
+                onClick={() => void handleSave(false)}
               >
                 {saving ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
                 <span>{saving ? t("sf.officeEdit.saving") : t("sf.officeEdit.save")}</span>
@@ -691,6 +690,38 @@ export function PptLightweightEditor({
           />
         </div>
       </header>
+
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        hidden
+        aria-hidden="true"
+        onChange={handleImageFilePicked}
+      />
+
+      {find.findOpen && (
+        <OfficeFindReplaceBar
+          compact={compact}
+          query={find.findQuery}
+          onQueryChange={find.setFindQuery}
+          matchCount={find.matchCount}
+          activeMatchIdx={find.activeMatchIdx}
+          onPrev={find.prevMatch}
+          onNext={find.nextMatch}
+          onClose={() => find.setFindOpen(false)}
+          showReplace
+          replaceValue={find.replaceValue}
+          onReplaceValueChange={find.setReplaceValue}
+          onReplaceCurrent={find.handleReplaceCurrent}
+          onReplaceAll={find.handleReplaceAll}
+          optionLabel={t("sf.officeEdit.pptx.includeNotesSearch")}
+          optionChecked={find.includeNotesSearch}
+          onOptionChange={find.setIncludeNotesSearch}
+          busy={saving}
+          focusNonce={find.findFocusNonce}
+        />
+      )}
 
       {saveError && (
         <div className={editStyles.editErrorBanner} role="alert">
@@ -749,31 +780,27 @@ export function PptLightweightEditor({
             {!currentSlide || !currentSlidePreview ? (
               <div className="space-empty">{t("sf.office.pptEmpty")}</div>
             ) : editSurface === "canvas" ? (
-              <>
-                <PptSlideCanvas
-                  slide={currentSlidePreview}
-                  aspectRatio={aspectRatio}
-                  displayWidth={canvasDisplayWidth}
-                  editable
-                  editableBlockIds={editableBlockIds}
-                  textPlaceholder={t("sf.officeEdit.pptx.textPlaceholder")}
-                  onBlockTextChange={handleCanvasBlockTextChange}
-                />
-                {hasTableOnSlide && (
-                  <div className={editStyles.pptReadOnlyHint}>
-                    {t("sf.officeEdit.pptx.tableReadOnlyHint")}
-                  </div>
-                )}
-              </>
+              <PptSlideCanvas
+                slide={currentSlidePreview}
+                aspectRatio={aspectRatio}
+                displayWidth={canvasDisplayWidth}
+                editable
+                editableBlockIds={editableBlockIds}
+                textPlaceholder={t("sf.officeEdit.pptx.textPlaceholder")}
+                onBlockTextChange={handleCanvasBlockTextChange}
+                onTableCellChange={handleTableCellChange}
+                onReplaceImage={handleRequestReplaceImage}
+              />
             ) : (
               <PptOutlineEditCard
                 slide={currentSlide}
                 totalSlides={currentSlides.length}
                 visibleBlocks={visibleBlocks}
-                hasTableOnSlide={hasTableOnSlide}
                 compact={compact}
                 zoom={activeZoom}
                 onBlockTextChange={handleCanvasBlockTextChange}
+                onTableCellChange={handleTableCellChange}
+                onReplaceImage={handleRequestReplaceImage}
               />
             )}
           </div>

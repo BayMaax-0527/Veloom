@@ -12,10 +12,17 @@ export interface EditablePptBlock {
   kind: PptBlockPreview["kind"];
   text: string;
   baselineText: string;
+  tableIndex?: number;
+  imageIndex?: number;
   rows?: string[][];
+  baselineRows?: string[][];
   styledRows?: PptTableCellPreview[][];
   colWidths?: number[];
   imageDataUrl?: string;
+  pendingImageReplace?: {
+    dataBase64: string;
+    mimeType: "image/png" | "image/jpeg" | "image/webp";
+  };
   objectFit?: "contain" | "cover";
   box?: PdfRegionRect;
   fill?: string;
@@ -87,7 +94,9 @@ export function clonePptSnapshot(snap: PptEditSnapshot): PptEditSnapshot {
         paddingPt: b.paddingPt ? ([...b.paddingPt] as [number, number, number, number]) : undefined,
         colWidths: b.colWidths ? [...b.colWidths] : undefined,
         rows: b.rows ? b.rows.map((r) => [...r]) : undefined,
+        baselineRows: b.baselineRows ? b.baselineRows.map((r) => [...r]) : undefined,
         styledRows: b.styledRows ? b.styledRows.map((r) => r.map((c) => ({ ...c }))) : undefined,
+        pendingImageReplace: b.pendingImageReplace ? { ...b.pendingImageReplace } : undefined,
         paragraphs: b.paragraphs
           ? b.paragraphs.map((p) => ({ ...p, runs: p.runs.map((run) => ({ ...run })) }))
           : undefined,
@@ -112,7 +121,10 @@ export function createInitialPptHistory(slides: PptSlidePreview[], initialIndex:
       kind: b.kind,
       text: b.text,
       baselineText: b.text,
+      tableIndex: b.tableIndex,
+      imageIndex: b.imageIndex,
       rows: b.rows ? b.rows.map((r) => [...r]) : undefined,
+      baselineRows: b.rows ? b.rows.map((r) => [...r]) : undefined,
       styledRows: b.styledRows ? b.styledRows.map((r) => r.map((c) => ({ ...c }))) : undefined,
       colWidths: b.colWidths ? [...b.colWidths] : undefined,
       imageDataUrl: b.imageDataUrl,
@@ -196,6 +208,8 @@ export function editableSlideToPreview(slide: EditablePptSlide): PptSlidePreview
         id: b.id,
         kind: b.kind,
         text: b.text,
+        tableIndex: b.tableIndex,
+        imageIndex: b.imageIndex,
         rows: b.rows,
         styledRows: b.styledRows,
         colWidths: b.colWidths,
@@ -272,6 +286,51 @@ function collectPendingTextAndNotesEntries(
         entries.push({
           block,
           op: { op: "update_shape_text", slideNumber, matchText: base, occurrence: occ, newText: block.text },
+        });
+      }
+    }
+    for (const block of slide.blocks) {
+      if (block.decorative) continue;
+      if (
+        block.kind === "table" &&
+        typeof block.tableIndex === "number" &&
+        block.rows &&
+        block.baselineRows
+      ) {
+        const mergedColLookup = block.styledRows
+          ? block.styledRows.map((row) => new Set(row.map((cell, ci) => cell.colIndex ?? ci)))
+          : null;
+        for (let ri = 0; ri < block.rows.length; ri += 1) {
+          const row = block.rows[ri]!;
+          const baseRow = block.baselineRows[ri] ?? [];
+          for (let ci = 0; ci < row.length; ci += 1) {
+            if (mergedColLookup && !mergedColLookup[ri]?.has(ci)) continue;
+            const nextText = row[ci] ?? "";
+            const baseText = baseRow[ci] ?? "";
+            if (nextText !== baseText) {
+              entries.push({
+                op: {
+                  op: "update_table_cell",
+                  slideNumber,
+                  tableIndex: block.tableIndex,
+                  rowIndex: ri,
+                  colIndex: ci,
+                  text: nextText,
+                },
+              });
+            }
+          }
+        }
+      }
+      if (block.kind === "image" && typeof block.imageIndex === "number" && block.pendingImageReplace) {
+        entries.push({
+          op: {
+            op: "replace_image",
+            slideNumber,
+            imageIndex: block.imageIndex,
+            dataBase64: block.pendingImageReplace.dataBase64,
+            mimeType: block.pendingImageReplace.mimeType,
+          },
         });
       }
     }
@@ -361,6 +420,8 @@ export function flushPptTextEditsIntoSnapshot(
       s.baselineNotes = s.notes;
       for (const b of s.blocks) {
         b.baselineText = b.text;
+        if (b.rows) b.baselineRows = b.rows.map((r) => [...r]);
+        b.pendingImageReplace = undefined;
         if (freezeSlideUid === s.uid) b.emittedEmptyOpIndex = undefined;
       }
     }
@@ -372,4 +433,157 @@ export function renumberPptSlides(slides: EditablePptSlide[]): void {
   slides.forEach((s, idx) => {
     s.slideNumber = idx + 1;
   });
+}
+
+export function applyPptTableCellChange(
+  slide: EditablePptSlide,
+  blockId: string,
+  rowIndex: number,
+  colIndex: number,
+  nextText: string
+): void {
+  const block = slide.blocks.find((b) => b.id === blockId);
+  if (!block || block.kind !== "table" || !block.rows || !block.rows[rowIndex]) return;
+  block.rows[rowIndex]![colIndex] = nextText;
+  if (block.styledRows?.[rowIndex]) {
+    const targetCell = block.styledRows[rowIndex]!.find((cell, ci) => (cell.colIndex ?? ci) === colIndex);
+    if (targetCell) targetCell.text = nextText;
+  }
+  block.text = block.rows.map((r) => r.join(" | ")).join("\n");
+}
+
+export interface PptFindMatch {
+  slideIdx: number;
+  blockId?: string;
+  target: "block" | "table" | "notes";
+  rowIndex?: number;
+  colIndex?: number;
+}
+
+export function collectPptFindMatches(
+  slides: ReadonlyArray<{
+    notes?: string;
+    blocks: ReadonlyArray<{
+      id: string;
+      kind: PptBlockPreview["kind"];
+      text: string;
+      decorative?: boolean;
+      editable?: boolean;
+      rows?: string[][];
+      styledRows?: PptTableCellPreview[][];
+    }>;
+  }>,
+  rawQuery: string,
+  includeNotes: boolean,
+  editOnly: boolean
+): PptFindMatch[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return [];
+  const matches: PptFindMatch[] = [];
+  slides.forEach((slide, slideIdx) => {
+    for (const block of slide.blocks) {
+      if (block.decorative) continue;
+      if (block.kind === "table" && block.rows) {
+        const mergedLookup = block.styledRows
+          ? block.styledRows.map((row) => new Set(row.map((cell, ci) => cell.colIndex ?? ci)))
+          : null;
+        block.rows.forEach((row, ri) => {
+          row.forEach((cell, ci) => {
+            if (editOnly && mergedLookup && !mergedLookup[ri]?.has(ci)) return;
+            if (cell.toLowerCase().includes(q)) {
+              matches.push({ slideIdx, blockId: block.id, target: "table", rowIndex: ri, colIndex: ci });
+            }
+          });
+        });
+      } else if (isEditablePptTextKind(block.kind)) {
+        if (editOnly && block.editable === false) continue;
+        if (block.text.toLowerCase().includes(q)) {
+          matches.push({ slideIdx, blockId: block.id, target: "block" });
+        }
+      }
+    }
+    if (includeNotes && (slide.notes ?? "").toLowerCase().includes(q)) {
+      matches.push({ slideIdx, target: "notes" });
+    }
+  });
+  return matches;
+}
+
+export function replaceCaseInsensitiveFirst(text: string, find: string, replace: string): string {
+  const idx = text.toLowerCase().indexOf(find.toLowerCase());
+  if (idx < 0) return text;
+  return text.slice(0, idx) + replace + text.slice(idx + find.length);
+}
+
+export function replaceCaseInsensitiveAll(
+  text: string,
+  find: string,
+  replace: string
+): { next: string; count: number } {
+  const q = find.toLowerCase();
+  if (!q) return { next: text, count: 0 };
+  const lower = text.toLowerCase();
+  let cursor = 0;
+  let count = 0;
+  let out = "";
+  while (cursor <= text.length) {
+    const idx = lower.indexOf(q, cursor);
+    if (idx < 0) {
+      out += text.slice(cursor);
+      break;
+    }
+    out += text.slice(cursor, idx) + replace;
+    cursor = idx + q.length;
+    count += 1;
+  }
+  return { next: out, count };
+}
+
+export function applyPptReplaceAll(
+  snap: PptEditSnapshot,
+  find: string,
+  replace: string,
+  includeNotes: boolean
+): { next: PptEditSnapshot; count: number } {
+  if (!find) return { next: snap, count: 0 };
+  const next = clonePptSnapshot(snap);
+  let total = 0;
+  for (const slide of next.slides) {
+    for (const block of slide.blocks) {
+      if (block.decorative) continue;
+      if (block.kind === "table" && typeof block.tableIndex === "number" && block.rows) {
+        const mergedLookup = block.styledRows
+          ? block.styledRows.map((row) => new Set(row.map((cell, ci) => cell.colIndex ?? ci)))
+          : null;
+        for (let ri = 0; ri < block.rows.length; ri += 1) {
+          const row = block.rows[ri]!;
+          for (let ci = 0; ci < row.length; ci += 1) {
+            if (mergedLookup && !mergedLookup[ri]?.has(ci)) continue;
+            const res = replaceCaseInsensitiveAll(row[ci] ?? "", find, replace);
+            if (res.count > 0) {
+              applyPptTableCellChange(slide, block.id, ri, ci, res.next);
+              total += res.count;
+            }
+          }
+        }
+      } else if (block.editable) {
+        const res = replaceCaseInsensitiveAll(block.text, find, replace);
+        if (res.count > 0) {
+          block.text = res.next;
+          if (block.kind === "title") {
+            slide.title = res.next.split("\n")[0]?.trim() || slide.title;
+          }
+          total += res.count;
+        }
+      }
+    }
+    if (includeNotes && slide.notes) {
+      const res = replaceCaseInsensitiveAll(slide.notes, find, replace);
+      if (res.count > 0) {
+        slide.notes = res.next;
+        total += res.count;
+      }
+    }
+  }
+  return { next, count: total };
 }

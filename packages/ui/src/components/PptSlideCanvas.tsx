@@ -1,7 +1,9 @@
+import { ImagePlus } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { PptBlockPreview, PptSlidePreview } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
+import editStyles from "./OfficeLightweightEditor.module.css";
 import styles from "./PptSlideCanvas.module.css";
 
 const PT_TO_PX = 96 / 72;
@@ -94,6 +96,8 @@ interface PptSlideCanvasProps {
   editableBlockIds?: ReadonlySet<string>;
   textPlaceholder?: string;
   onBlockTextChange?: (blockId: string, nextText: string) => void;
+  onTableCellChange?: (blockId: string, rowIndex: number, colIndex: number, nextText: string) => void;
+  onReplaceImage?: (blockId: string) => void;
   onSelectBlock?: (block: PptBlockPreview) => void;
 }
 
@@ -125,6 +129,8 @@ export function PptSlideCanvas({
   editableBlockIds,
   textPlaceholder,
   onBlockTextChange,
+  onTableCellChange,
+  onReplaceImage,
   onSelectBlock,
 }: PptSlideCanvasProps) {
   const { t } = useT();
@@ -302,13 +308,37 @@ export function PptSlideCanvas({
                     onChange={(e) => onBlockTextChange?.(block.id, e.target.value)}
                   />
                 ) : block.kind === "image" && block.imageDataUrl ? (
-                  <img
-                    src={block.imageDataUrl}
-                    alt={thumbnail ? "" : block.text || ""}
-                    className={styles.blockImage}
-                    style={{ objectFit: block.objectFit ?? "contain" }}
-                    draggable={false}
-                  />
+                  editable && !thumbnail && typeof block.imageIndex === "number" && onReplaceImage ? (
+                    <div className={editStyles.pptImageEditWrap} style={{ width: "100%", height: "100%" }}>
+                      <img
+                        src={block.imageDataUrl}
+                        alt={block.text || ""}
+                        className={styles.blockImage}
+                        style={{ objectFit: block.objectFit ?? "contain" }}
+                        draggable={false}
+                      />
+                      <button
+                        type="button"
+                        className={editStyles.pptReplaceImgBtn}
+                        aria-label={t("sf.officeEdit.pptx.replaceImage")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onReplaceImage(block.id);
+                        }}
+                      >
+                        <ImagePlus size={12} />
+                        <span>{t("sf.officeEdit.pptx.replaceImage")}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <img
+                      src={block.imageDataUrl}
+                      alt={thumbnail ? "" : block.text || ""}
+                      className={styles.blockImage}
+                      style={{ objectFit: block.objectFit ?? "contain" }}
+                      draggable={false}
+                    />
+                  )
                 ) : block.kind === "table" && (block.styledRows?.length || block.rows?.length) ? (
                   <div className={styles.tableWrap}>
                     <table className={styles.table}>
@@ -343,6 +373,12 @@ export function PptSlideCanvas({
                                     textAlign: cell.align,
                                   };
                                   cellStyle.fontSize = `${cellFontPx}px`;
+                                  const trueCol = cell.colIndex ?? ci;
+                                  const canEditCell =
+                                    editable &&
+                                    !thumbnail &&
+                                    Boolean(onTableCellChange) &&
+                                    typeof block.tableIndex === "number";
                                   return (
                                     <td
                                       key={ci}
@@ -353,6 +389,19 @@ export function PptSlideCanvas({
                                     >
                                       {thumbnail ? (
                                         <span className={styles.thumbText} data-thumb-text={cell.text} />
+                                      ) : canEditCell ? (
+                                        <input
+                                          type="text"
+                                          className={styles.tableCellInput}
+                                          value={cell.text}
+                                          aria-label={t("sf.officeEdit.pptx.tableCellAria", {
+                                            row: ri + 1,
+                                            col: trueCol + 1,
+                                          })}
+                                          onChange={(e) =>
+                                            onTableCellChange?.(block.id, ri, trueCol, e.target.value)
+                                          }
+                                        />
                                       ) : (
                                         cell.text
                                       )}
@@ -363,15 +412,35 @@ export function PptSlideCanvas({
                             ))
                           : block.rows?.map((row, ri) => (
                               <tr key={ri}>
-                                {row.map((cell, ci) => (
-                                  <td key={ci} className={styles.tableCell}>
-                                    {thumbnail ? (
-                                      <span className={styles.thumbText} data-thumb-text={cell} />
-                                    ) : (
-                                      cell
-                                    )}
-                                  </td>
-                                ))}
+                                {row.map((cell, ci) => {
+                                  const canEditCell =
+                                    editable &&
+                                    !thumbnail &&
+                                    Boolean(onTableCellChange) &&
+                                    typeof block.tableIndex === "number";
+                                  return (
+                                    <td key={ci} className={styles.tableCell}>
+                                      {thumbnail ? (
+                                        <span className={styles.thumbText} data-thumb-text={cell} />
+                                      ) : canEditCell ? (
+                                        <input
+                                          type="text"
+                                          className={styles.tableCellInput}
+                                          value={cell}
+                                          aria-label={t("sf.officeEdit.pptx.tableCellAria", {
+                                            row: ri + 1,
+                                            col: ci + 1,
+                                          })}
+                                          onChange={(e) =>
+                                            onTableCellChange?.(block.id, ri, ci, e.target.value)
+                                          }
+                                        />
+                                      ) : (
+                                        cell
+                                      )}
+                                    </td>
+                                  );
+                                })}
                               </tr>
                             ))}
                       </tbody>

@@ -4,6 +4,9 @@ import { useT } from "../app/UseLocale.js";
 export { MarkdownEditor } from "./LazyMarkdownEditor.js";
 const MindMap = lazy(async () => ({ default: (await import("./MindMapCanvas.js")).MindMapCanvas }));
 const Office = lazy(async () => ({ default: (await import("./OfficeDocPreview.js")).OfficeDocPreview }));
+const Spreadsheet = lazy(async () => ({
+  default: (await import("./SpreadsheetPreview.js")).SpreadsheetPreview,
+}));
 const CodeEditor = lazy(async () => ({ default: (await import("./CodeFileEditor.js")).CodeFileEditor }));
 const TerminalTab = lazy(async () => ({ default: (await import("./RightTerminalTab.js")).RightTerminalTab }));
 
@@ -28,6 +31,14 @@ export function OfficeDocPreview(props: ComponentProps<typeof Office>) {
   return (
     <Suspense fallback={<LoadingDocument />}>
       <Office {...props} />
+    </Suspense>
+  );
+}
+
+export function SpreadsheetPreview(props: ComponentProps<typeof Spreadsheet>) {
+  return (
+    <Suspense fallback={<LoadingDocument />}>
+      <Spreadsheet {...props} />
     </Suspense>
   );
 }
