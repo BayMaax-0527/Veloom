@@ -825,7 +825,7 @@ async function executeReservedChatTurn(
           providerId: sess.providerId,
           rawBlocks: currentBlocks,
           handoffNotice: handoffNoticePending,
-          commitCancelled: () => commitDirectScope({ unverified: true }),
+          commitCancelled: () => commitDirectScope({ unverified: Boolean(handoff.notice) }),
         });
         return { ok: true, outcome: "cancelled" };
       }
@@ -879,7 +879,7 @@ async function executeReservedChatTurn(
           providerId: sess.providerId,
           rawBlocks: blockAccumulator.getBlocks(),
           handoffNotice: handoffNoticePending,
-          commitCancelled: () => commitDirectScope({ unverified: true }),
+          commitCancelled: () => commitDirectScope({ unverified: Boolean(handoff.notice) }),
         });
         return { ok: true, outcome: "cancelled" };
       }
@@ -892,7 +892,7 @@ async function executeReservedChatTurn(
           providerId: sess.providerId,
           rawBlocks: buildInterruptedErrorBlocks(partialBlocks, message),
           handoffNotice: handoffNoticePending,
-          commitCancelled: () => commitDirectScope({ unverified: true }),
+          commitCancelled: () => commitDirectScope({ unverified: Boolean(handoff.notice) }),
         });
       } else markSavedUserTurnFailed(message);
       emitTurnErrorIfSessionPresent(rt, sessionId, message);

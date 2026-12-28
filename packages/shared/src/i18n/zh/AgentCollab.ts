@@ -81,6 +81,7 @@ export const ZH_AGENT_COLLAB = {
   "ac.goal.pausedToast": "已暂停持续目标",
   "ac.goal.resumedToast": "已恢复持续目标",
   "ac.goal.clearedToast": "已清除持续目标",
+  "ac.goal.autoRoundTitle": "持续目标自动推进 · 第 {round}/{max} 轮",
 
   "ac.settings.subagentMaxConcurrentLabel": "子代理最大并发数",
   "ac.settings.subagentMaxConcurrentDesc": "同时运行的子代理任务上限（默认 4）",

@@ -67,6 +67,35 @@ test("M-1: same-provider/same-recipient model switch skips history_preview, whil
   assert.deepEqual(await executeChatTurn(h.runtime as never, h.session.id, "third", []), { ok: true });
   assert.equal(prompts, 1);
 
+  // Mid-stream cancel on SAME provider/recipient must NOT downgrade scope to "unverified" or trigger bogus handoff modal on recovery
+  const { saveCancelledAssistant } = await import("../apps/desktop/src/ChatTurnPersistence.js");
+  const { prepareHandoff } = await import("../apps/desktop/src/ChatHandoff.js");
+  const sessNow = h.db.getSession(h.session.id)!;
+  const sameTurnHandoff = await prepareHandoff(
+    h.runtime as never,
+    sessNow,
+    h.profile,
+    h.db.listMessages(h.session.id),
+    [],
+    "will-cancel",
+    new AbortController().signal,
+    false
+  );
+  assert.equal(sameTurnHandoff.notice, undefined);
+  saveCancelledAssistant({
+    rt: h.runtime as never,
+    sessionId: h.session.id,
+    providerId: sessNow.providerId,
+    rawBlocks: [{ id: "partial", type: "text", text: "partial..." }],
+    handoffNotice: sameTurnHandoff.notice,
+    commitCancelled: () => sameTurnHandoff.commit({ unverified: Boolean(sameTurnHandoff.notice) }),
+  });
+  assert.notEqual(h.db.historyScope(h.session.id)?.recipient, "unverified");
+  assert.deepEqual(await executeChatTurn(h.runtime as never, h.session.id, "recover-after-cancel", []), {
+    ok: true,
+  });
+  assert.equal(prompts, 1);
+
   // Structured continuation handoff preserves goals, assistant conclusions, and file references
   const { buildStructuredContinuationHandoff } = await import("../apps/desktop/src/ChatHandoff.js");
   const handoffText = buildStructuredContinuationHandoff([

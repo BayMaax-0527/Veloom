@@ -1,6 +1,16 @@
 import type { ElectronApplication, Page } from "playwright-core";
 
-export type SuiteGroup = "core" | "space" | "editors" | "deep" | "chat" | "platform" | "recovery" | "visual";
+export type SuiteGroup =
+  | "core"
+  | "space"
+  | "editors"
+  | "deep"
+  | "deep_editors"
+  | "deep_shell"
+  | "chat"
+  | "platform"
+  | "recovery"
+  | "visual";
 
 export interface FlowCheckResult {
   id: string;

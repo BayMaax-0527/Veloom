@@ -179,6 +179,8 @@ function SpreadsheetGrid({
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [suppressInitialEditFloat, setSuppressInitialEditFloat] = useState(false);
   const inlineInputRef = useRef<HTMLInputElement>(null);
+  const sheetWrapRef = useRef<HTMLDivElement>(null);
+  const wasInlineEditingRef = useRef(false);
 
   const handlePrepareEnterEdit = useCallback(() => {
     setFilterText("");
@@ -475,6 +477,17 @@ function SpreadsheetGrid({
   const displayName = fileName || relativePath.split(/[\\/]/).pop() || relativePath;
   const showCollapsedFilter = compact && !filterExpanded && !filterText.trim();
 
+  useEffect(() => {
+    const isEditing = Boolean(edit.editingCell);
+    if (wasInlineEditingRef.current && !isEditing && edit.editMode) {
+      const active = document.activeElement;
+      if (!active || active === document.body || !sheetWrapRef.current?.contains(active)) {
+        sheetWrapRef.current?.focus({ preventScroll: true });
+      }
+    }
+    wasInlineEditingRef.current = isEditing;
+  }, [edit.editingCell, edit.editMode]);
+
   if (!sheet) {
     return <div className="sheet-empty">{t("cm.sheet.emptyFile")}</div>;
   }
@@ -547,8 +560,9 @@ function SpreadsheetGrid({
 
   return (
     <div
+      ref={sheetWrapRef}
       className={`sheet-wrap${compact ? " compact" : ""}`}
-      tabIndex={edit.editMode ? -1 : undefined}
+      tabIndex={-1}
       onKeyDown={kb.handleKeyDown}
       onPaste={kb.handlePaste}
     >

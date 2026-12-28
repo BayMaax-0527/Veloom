@@ -11,6 +11,7 @@ import {
   Pencil,
   RotateCcw,
   ShieldAlert,
+  Target,
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -59,6 +60,31 @@ import { SelectionActionPopover } from "../components/SelectionActionPopover.js"
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
 import { useT } from "./UseLocale.js";
+
+function parseGoalRoundBanner(
+  content: string
+): { round: string; maxRounds: string; objective: string } | null {
+  const trimmed = content.trim();
+  if (!trimmed.startsWith("<goal_round ") || !trimmed.endsWith("</goal_round>")) return null;
+  const openEnd = trimmed.indexOf(">");
+  if (openEnd < 0) return null;
+  const header = trimmed.slice(0, openEnd + 1);
+  const roundMatch = /\bround="(\d+)"/.exec(header);
+  const maxMatch = /\bmax_rounds="(\d+)"/.exec(header);
+  if (!roundMatch || !maxMatch) return null;
+  const body = trimmed.slice(openEnd + 1, -"</goal_round>".length).trim();
+  const objLine =
+    body
+      .split(/\r?\n/)
+      .find((line) => line.startsWith("Objective:"))
+      ?.slice("Objective:".length)
+      .trim() ?? "";
+  return {
+    round: roundMatch[1]!,
+    maxRounds: maxMatch[1]!,
+    objective: objLine.length > 160 ? `${objLine.slice(0, 157)}…` : objLine,
+  };
+}
 
 export interface AppChatTimelineProps {
   inline?: boolean;
@@ -519,35 +545,61 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                           })}
                         </div>
                       )}
-                      {m.content && (
-                        <div className="msg-bubble-user">
-                          {parseSessionReferenceSegments(m.content).map((seg, segIdx) =>
-                            seg.type === "text" ? (
-                              <span key={segIdx}>{seg.text}</span>
-                            ) : onJumpToSessionMessage ? (
-                              <button
-                                key={`${seg.sessionId}:${segIdx}`}
-                                type="button"
-                                className="vl-user-session-ref-pill is-clickable"
-                                title={`@${seg.title}`}
-                                onClick={() => void onJumpToSessionMessage(seg.sessionId, null)}
+                      {m.content &&
+                        (() => {
+                          const goalRound = parseGoalRoundBanner(m.content);
+                          if (goalRound) {
+                            return (
+                              <div
+                                className="tl-notice"
+                                data-severity="info"
+                                data-goal-round={goalRound.round}
                               >
-                                <MessageSquare size={12} aria-hidden="true" />
-                                <span>@{seg.title}</span>
-                              </button>
-                            ) : (
-                              <span
-                                key={`${seg.sessionId}:${segIdx}`}
-                                className="vl-user-session-ref-pill"
-                                title={`@${seg.title}`}
-                              >
-                                <MessageSquare size={12} aria-hidden="true" />
-                                <span>@{seg.title}</span>
-                              </span>
-                            )
-                          )}
-                        </div>
-                      )}
+                                <Target size={14} aria-hidden="true" />
+                                <div className="tl-notice-body">
+                                  <div className="tl-notice-title">
+                                    {t("ac.goal.autoRoundTitle", {
+                                      round: goalRound.round,
+                                      max: goalRound.maxRounds,
+                                    })}
+                                  </div>
+                                  {goalRound.objective && (
+                                    <div className="tl-notice-desc">{goalRound.objective}</div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="msg-bubble-user">
+                              {parseSessionReferenceSegments(m.content).map((seg, segIdx) =>
+                                seg.type === "text" ? (
+                                  <span key={segIdx}>{seg.text}</span>
+                                ) : onJumpToSessionMessage ? (
+                                  <button
+                                    key={`${seg.sessionId}:${segIdx}`}
+                                    type="button"
+                                    className="vl-user-session-ref-pill is-clickable"
+                                    title={`@${seg.title}`}
+                                    onClick={() => void onJumpToSessionMessage(seg.sessionId, null)}
+                                  >
+                                    <MessageSquare size={12} aria-hidden="true" />
+                                    <span>@{seg.title}</span>
+                                  </button>
+                                ) : (
+                                  <span
+                                    key={`${seg.sessionId}:${segIdx}`}
+                                    className="vl-user-session-ref-pill"
+                                    title={`@${seg.title}`}
+                                  >
+                                    <MessageSquare size={12} aria-hidden="true" />
+                                    <span>@{seg.title}</span>
+                                  </span>
+                                )
+                              )}
+                            </div>
+                          );
+                        })()}
                       {m.blocks?.some((b) => b.type === "notice" && b.id === "turn-failed") && (
                         <div
                           className="tl-notice"

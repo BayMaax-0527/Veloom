@@ -360,7 +360,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
     }
 
     return (
-      <div ref={containerRef} className="vl-mdx-host" onKeyDownCapture={handleKeyDownCapture}>
+      <div ref={containerRef} tabIndex={-1} className="vl-mdx-host" onKeyDownCapture={handleKeyDownCapture}>
         <SurfaceBridgeContext.Provider value={bridgeValue}>
           <MDXEditor
             ref={editorRef}

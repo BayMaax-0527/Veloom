@@ -14,7 +14,39 @@ export type StateValue = z.infer<typeof stateValue>;
 export type SurfaceState = Record<string, StateValue>;
 const text = z.string().max(4096);
 const label = z.string().trim().min(1).max(160);
-const tone = z.enum(["neutral", "accent", "success", "warn", "danger"]).optional();
+const TONE_ALIASES: Record<string, "neutral" | "accent" | "success" | "warn" | "danger"> = {
+  neutral: "neutral",
+  default: "neutral",
+  muted: "neutral",
+  secondary: "neutral",
+  gray: "neutral",
+  accent: "accent",
+  info: "accent",
+  primary: "accent",
+  blue: "accent",
+  success: "success",
+  ok: "success",
+  positive: "success",
+  green: "success",
+  warn: "warn",
+  warning: "warn",
+  caution: "warn",
+  amber: "warn",
+  yellow: "warn",
+  danger: "danger",
+  error: "danger",
+  critical: "danger",
+  negative: "danger",
+  red: "danger",
+};
+const tone = z.preprocess((raw) => {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (typeof raw === "string") {
+    const normalized = TONE_ALIASES[raw.trim().toLowerCase()];
+    if (normalized) return normalized;
+  }
+  return raw;
+}, z.enum(["neutral", "accent", "success", "warn", "danger"]).optional());
 const gap = z.enum(["xs", "sm", "md", "lg"]).optional();
 const scalar = z.union([text, z.number(), z.boolean()]);
 const bind = z.string().refine((s) => s.startsWith("/") && isSafeName(s.slice(1)));
@@ -87,7 +119,36 @@ export const catalog = {
   }),
   MetricRow: z.strictObject({
     items: z
-      .array(z.strictObject({ label, value: scalar, delta: scalar.optional(), tone }))
+      .array(
+        z.preprocess(
+          (raw) => {
+            if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+            const obj = raw as Record<string, unknown>;
+            const next: Record<string, unknown> = { ...obj };
+            if (next.delta === null || next.delta === "") delete next.delta;
+            if (next.delta === undefined) {
+              const alias = next.sublabel ?? next.subtitle ?? next.note ?? next.hint;
+              if (alias !== undefined && alias !== null && alias !== "") next.delta = alias;
+            }
+            delete next.sublabel;
+            delete next.subtitle;
+            delete next.note;
+            delete next.hint;
+            if (typeof next.unit === "string" && next.unit.trim()) {
+              const u = next.unit.trim();
+              if (typeof next.value === "number" || typeof next.value === "string") {
+                const vStr = String(next.value);
+                if (!vStr.endsWith(u)) {
+                  next.value = /^[%‰°′″]/.test(u) ? `${vStr}${u}` : `${vStr} ${u}`;
+                }
+              }
+            }
+            delete next.unit;
+            return next;
+          },
+          z.strictObject({ label, value: scalar, delta: scalar.optional(), tone })
+        )
+      )
       .min(1)
       .max(12),
   }),
@@ -132,7 +193,22 @@ export const catalog = {
     variant: z.enum(["primary", "soft", "ghost", "danger"]).optional(),
     onClick: action,
   }),
-  Callout: z.strictObject({ title: label.optional(), body: text, tone }),
+  Callout: z.preprocess(
+    (raw) => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+      const obj = raw as Record<string, unknown>;
+      const next: Record<string, unknown> = { ...obj };
+      if (next.body === undefined && next.content !== undefined) {
+        next.body = next.content;
+      }
+      delete next.content;
+      if (typeof next.body === "number" || typeof next.body === "boolean") {
+        next.body = String(next.body);
+      }
+      return next;
+    },
+    z.strictObject({ title: label.optional(), body: text, tone })
+  ),
   VeloomChart: z.union([
     chart,
     z.strictObject({ block: chart }),

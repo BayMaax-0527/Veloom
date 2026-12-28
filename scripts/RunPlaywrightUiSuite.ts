@@ -9,7 +9,9 @@ import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { generateBoundaryFixtures, generateShowcaseProject } from "./BuildShowcaseSuite.js";
 import { runChatWorkbenchFlows } from "./PlaywrightFlowsChatWorkbench.js";
 import { runCoreShellFlows } from "./PlaywrightFlowsCoreShell.js";
+import { runDeepEditorFlows } from "./PlaywrightFlowsDeepEditors.js";
 import { runDeepInteractionFlows } from "./PlaywrightFlowsDeepInteractions.js";
+import { runDeepShellFlows } from "./PlaywrightFlowsDeepShell.js";
 import { runOfficeEditorsFlows } from "./PlaywrightFlowsOfficeEditors.js";
 import { runBackupRecoveryFlows, runPluginsAndSecurityFlows } from "./PlaywrightFlowsPluginsAndRecovery.js";
 import { runSpaceFilesFlows } from "./PlaywrightFlowsSpaceFiles.js";
@@ -30,6 +32,8 @@ const ALL_SUITES: readonly SuiteGroup[] = [
   "editors",
   "chat",
   "deep",
+  "deep_editors",
+  "deep_shell",
   "platform",
   "recovery",
   "visual",
@@ -177,7 +181,12 @@ async function main() {
       }
     });
     page.on("pageerror", (err) => {
-      telemetry.pageErrors.push(err.message.slice(0, 320));
+      const summary = `${err.message} | ${(err.stack ?? "").split("\n").slice(0, 4).join(" <- ")}`.slice(
+        0,
+        400
+      );
+      telemetry.pageErrors.push(summary);
+      console.error("[L2 PAGEERROR]", summary);
     });
     page.on("response", (res) => {
       if (res.status() >= 400) {
@@ -221,6 +230,8 @@ async function main() {
       space: () => runSpaceFilesFlows(ctx),
       editors: () => runOfficeEditorsFlows(ctx),
       deep: () => runDeepInteractionFlows(ctx),
+      deep_editors: () => runDeepEditorFlows(ctx),
+      deep_shell: () => runDeepShellFlows(ctx),
       chat: () => runChatWorkbenchFlows(ctx),
       platform: () => runPluginsAndSecurityFlows(ctx),
       recovery: () => runBackupRecoveryFlows(ctx),

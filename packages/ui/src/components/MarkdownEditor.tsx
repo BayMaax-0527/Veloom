@@ -574,18 +574,20 @@ function MarkdownEditorDocument({
   return (
     <div
       ref={editorRootRef}
+      tabIndex={-1}
       className={`mde-root ${compact ? "compact" : ""}`}
-      onKeyDownCapture={(event) => {
-        if (
-          !event.nativeEvent.isComposing &&
-          event.keyCode !== 229 &&
-          event.currentTarget.getClientRects().length &&
-          (event.metaKey || event.ctrlKey) &&
-          event.key.toLowerCase() === "s"
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
+      onKeyDownCapture={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229 || !(e.metaKey || e.ctrlKey)) return;
+        if (!e.currentTarget.getClientRects().length) return;
+        const k = e.key.toLowerCase();
+        if (k === "s") {
+          e.preventDefault();
+          e.stopPropagation();
           void handleSave();
+        } else if (k === "f" && mode !== "preview") {
+          e.preventDefault();
+          e.stopPropagation();
+          setShowFind(true);
         }
       }}
     >
