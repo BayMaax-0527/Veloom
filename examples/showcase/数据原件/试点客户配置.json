@@ -1,0 +1,32 @@
+{
+  "release": "Yunfan 3.0 Enterprise",
+  "plannedLaunchDate": "2027-03-15",
+  "totalBudgetWan": 260,
+  "committedBudgetWan": 214,
+  "pilots": [
+    {
+      "id": "pilot-huachen",
+      "name": "华晨物流",
+      "seats": 1200,
+      "arrWan": 156,
+      "slaP95Ms": 172,
+      "passed": true
+    },
+    {
+      "id": "pilot-yuanjing",
+      "name": "远景制造",
+      "seats": 1150,
+      "arrWan": 142.5,
+      "slaP95Ms": 184,
+      "passed": true
+    },
+    {
+      "id": "pilot-hengan",
+      "name": "恒安医药",
+      "seats": 850,
+      "arrWan": 118,
+      "slaP95Ms": 168,
+      "passed": true
+    }
+  ]
+}

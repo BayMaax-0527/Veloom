@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "title": "云帆 2027 年度战略与 3.0 发布规划",
+  "rootId": "root",
+  "layout": "mind",
+  "edgeStyle": "curve",
+  "rainbow": true,
+  "nodes": {
+    "root": {
+      "id": "root",
+      "label": "云帆 2027 年度战略与 3.0 发布规划",
+      "parentId": null,
+      "children": [
+        "n-1",
+        "n-6",
+        "n-11",
+        "n-16"
+      ],
+      "note": "年度总目标：营收 7,800 万（+61.5%）、企业客户 190 家、毛利率 ≥ 74%、3.0 于 2027-03-15 正式发布。"
+    },
+    "n-1": {
+      "id": "n-1",
+      "label": "Q1 · 云帆 3.0 正式发布",
+      "parentId": "root",
+      "children": [
+        "n-2",
+        "n-3",
+        "n-4",
+        "n-5"
+      ],
+      "note": "预算 260 万（已承诺 214 万 / 剩余 46 万）"
+    },
+    "n-2": {
+      "id": "n-2",
+      "label": "1 月 25 日关闭弱网断点续传遗留项",
+      "parentId": "n-1",
+      "children": [],
+      "note": "对应远景制造车间终端复测"
+    },
+    "n-3": {
+      "id": "n-3",
+      "label": "2 月 15 日冻结镜像与标杆白皮书",
+      "parentId": "n-1",
+      "children": [],
+      "note": "华晨物流 / 远景制造 / 恒安医药联名案例"
+    },
+    "n-4": {
+      "id": "n-4",
+      "label": "2 月 20 日 Go/No-Go 放行评审",
+      "parentId": "n-1",
+      "children": []
+    },
+    "n-5": {
+      "id": "n-5",
+      "label": "3 月 15 日春季新品发布会",
+      "parentId": "n-1",
+      "children": []
+    },
+    "n-6": {
+      "id": "n-6",
+      "label": "Q2 · 行业化复制与合规取证",
+      "parentId": "root",
+      "children": [
+        "n-7",
+        "n-8",
+        "n-9",
+        "n-10"
+      ],
+      "note": "攻克冷链物流、装备制造、医药合规三大垂直行业"
+    },
+    "n-7": {
+      "id": "n-7",
+      "label": "完成等保三级与 ISO 27001 取证",
+      "parentId": "n-6",
+      "children": []
+    },
+    "n-8": {
+      "id": "n-8",
+      "label": "推出 3 套行业样板间 Demo",
+      "parentId": "n-6",
+      "children": [],
+      "note": "提升商机到演示转化率至 50%+"
+    },
+    "n-9": {
+      "id": "n-9",
+      "label": "华北区售前与渠道能力补强",
+      "parentId": "n-6",
+      "children": [],
+      "note": "弥补 2026 年华北 -40 万小幅偏差"
+    },
+    "n-10": {
+      "id": "n-10",
+      "label": "标准模块交付率 ≥ 85%",
+      "parentId": "n-6",
+      "children": [],
+      "note": "实施均耗压降至 8 人天以内"
+    },
+    "n-11": {
+      "id": "n-11",
+      "label": "Q3 · 生态协同与大客增购",
+      "parentId": "root",
+      "children": [
+        "n-12",
+        "n-13",
+        "n-14",
+        "n-15"
+      ],
+      "note": "目标净金额留存率 NDR 保持 ≥ 118%"
+    },
+    "n-12": {
+      "id": "n-12",
+      "label": "上线自动化工作流与插件市场 2.0",
+      "parentId": "n-11",
+      "children": []
+    },
+    "n-13": {
+      "id": "n-13",
+      "label": "老客增购专项行动（Top 30 客户）",
+      "parentId": "n-11",
+      "children": []
+    },
+    "n-14": {
+      "id": "n-14",
+      "label": "渠道伙伴分层返点与联合交付认证",
+      "parentId": "n-11",
+      "children": []
+    },
+    "n-15": {
+      "id": "n-15",
+      "label": "发布离线语音与跨文档智能审阅套件",
+      "parentId": "n-11",
+      "children": []
+    },
+    "n-16": {
+      "id": "n-16",
+      "label": "Q4 · 海外拓展与年度冲刺",
+      "parentId": "root",
+      "children": [
+        "n-17",
+        "n-18",
+        "n-19",
+        "n-20"
+      ],
+      "note": "海外区全年营收目标从 600 万提升至 1,200 万"
+    },
+    "n-17": {
+      "id": "n-17",
+      "label": "新加坡合规节点正式商用",
+      "parentId": "n-16",
+      "children": []
+    },
+    "n-18": {
+      "id": "n-18",
+      "label": "英文版与多币种结算体系上线",
+      "parentId": "n-16",
+      "children": []
+    },
+    "n-19": {
+      "id": "n-19",
+      "label": "客户峰会与 2028 年度路线图共创",
+      "parentId": "n-16",
+      "children": []
+    },
+    "n-20": {
+      "id": "n-20",
+      "label": "年度经营审计与无损归档复盘",
+      "parentId": "n-16",
+      "children": []
+    }
+  },
+  "links": [],
+  "frames": [],
+  "updatedAt": "2026-12-28T12:32:06.047Z"
+}

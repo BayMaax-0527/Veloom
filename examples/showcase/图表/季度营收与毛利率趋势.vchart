@@ -1,0 +1,74 @@
+{
+  "id": "chart-quarterly-revenue-margin",
+  "kind": "chart",
+  "title": "2026 季度营收规模与毛利率趋势",
+  "subtitle": "左轴：营收（万元） · 右轴：综合毛利率（%）",
+  "description": "全年营收 4,830 万元，Q4 单季达 1,680 万元；伴随企业版私有化组件复用，毛利率稳步提升至 73.4%。",
+  "sourceNote": "数据来源：表格/云帆2026年度经营与试点数据看板.xlsx · 经营总览",
+  "definition": {
+    "type": "combo",
+    "xField": "quarter",
+    "yFields": [
+      {
+        "field": "revenue",
+        "label": "季度营收（万元）",
+        "mark": "column",
+        "axis": "left"
+      },
+      {
+        "field": "marginPct",
+        "label": "综合毛利率（%）",
+        "mark": "line",
+        "axis": "right"
+      }
+    ],
+    "colorMeaning": "category",
+    "xLabel": "季度",
+    "yLabel": "万元 / %"
+  },
+  "data": {
+    "fields": [
+      {
+        "id": "quarter",
+        "name": "quarter",
+        "type": "text"
+      },
+      {
+        "id": "revenue",
+        "name": "revenue",
+        "type": "number"
+      },
+      {
+        "id": "marginPct",
+        "name": "marginPct",
+        "type": "number"
+      }
+    ],
+    "rows": [
+      {
+        "quarter": "2026 Q1",
+        "revenue": 820,
+        "marginPct": 68.2
+      },
+      {
+        "quarter": "2026 Q2",
+        "revenue": 1040,
+        "marginPct": 70.5
+      },
+      {
+        "quarter": "2026 Q3",
+        "revenue": 1290,
+        "marginPct": 71.8
+      },
+      {
+        "quarter": "2026 Q4",
+        "revenue": 1680,
+        "marginPct": 73.4
+      }
+    ]
+  },
+  "categoryColors": {
+    "季度营收（万元）": "#8B97A4",
+    "综合毛利率（%）": "#29ACCA"
+  }
+}

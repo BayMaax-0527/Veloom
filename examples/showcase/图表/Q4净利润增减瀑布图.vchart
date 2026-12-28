@@ -1,0 +1,71 @@
+{
+  "id": "chart-q4-profit-waterfall",
+  "kind": "chart",
+  "title": "2026 Q4 经营净利润增减桥（万元）",
+  "subtitle": "从 Q3 经营净利基数 310 万拆解至 Q4 经营净利 408 万",
+  "description": "新增 ARR (+142万) 与老客增购 (+48万) 覆盖云算力、渠道返点与 3.0 研发投入，净增 +98 万元。",
+  "sourceNote": "数据来源：表格/云帆2026年度经营与试点数据看板.xlsx · 发布预算追踪",
+  "definition": {
+    "type": "waterfall",
+    "xField": "item",
+    "yFields": [
+      {
+        "field": "delta",
+        "label": "金额（万元）"
+      }
+    ],
+    "totalRows": [
+      0,
+      6
+    ],
+    "colorMeaning": "category",
+    "unit": "万元"
+  },
+  "data": {
+    "fields": [
+      {
+        "id": "item",
+        "name": "item",
+        "type": "text"
+      },
+      {
+        "id": "delta",
+        "name": "delta",
+        "type": "number"
+      }
+    ],
+    "rows": [
+      {
+        "item": "Q3 净利基数",
+        "delta": 310
+      },
+      {
+        "item": "新增企业ARR",
+        "delta": 142
+      },
+      {
+        "item": "老客增购续约",
+        "delta": 48
+      },
+      {
+        "item": "云算力与带宽",
+        "delta": -36
+      },
+      {
+        "item": "渠道伙伴返点",
+        "delta": -22
+      },
+      {
+        "item": "3.0 研发加投",
+        "delta": -34
+      },
+      {
+        "item": "Q4 经营净利",
+        "delta": 408
+      }
+    ]
+  },
+  "categoryColors": {
+    "金额（万元）": "#518DDC"
+  }
+}

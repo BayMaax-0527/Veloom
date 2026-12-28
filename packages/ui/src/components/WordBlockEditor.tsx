@@ -1,8 +1,57 @@
 import { ArrowDown, ArrowUp, Check, GripVertical, Plus, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import { isWordBlockDirty, type WordDraftBlock, type WordHeadingLevel } from "./WordEditHelpers.js";
+
+function AutoHeightWordTextarea({
+  className,
+  value,
+  placeholder,
+  onFocus,
+  onChange,
+}: {
+  className: string;
+  value: string;
+  placeholder: string;
+  onFocus: () => void;
+  onChange: (next: string) => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  const syncHeight = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) {
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  };
+
+  useLayoutEffect(() => {
+    syncHeight();
+  }, [value, className]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => syncHeight());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <textarea
+      ref={ref}
+      className={className}
+      rows={1}
+      value={value}
+      placeholder={placeholder}
+      onFocus={onFocus}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
 
 export interface WordBlockEditorProps {
   blocks: WordDraftBlock[];
@@ -215,8 +264,8 @@ export function WordBlockEditor({
             )}
 
             {block.type === "table" && block.rows ? (
-              <div className="md-table-wrap" style={{ margin: 0 }}>
-                <table className="md-table">
+              <div className={`md-table-wrap ${editStyles.wordTableWrap}`}>
+                <table className={`md-table ${editStyles.wordEditTable}`}>
                   <tbody>
                     {block.rows.map((row, ri) => (
                       <tr key={ri}>
@@ -226,6 +275,7 @@ export function WordBlockEditor({
                             <CellTag key={ci}>
                               <input
                                 type="text"
+                                size={1}
                                 className={editStyles.wordTableInput}
                                 value={cell}
                                 onFocus={() => onFocusBlock(block.uid)}
@@ -271,12 +321,8 @@ export function WordBlockEditor({
                 </table>
               </div>
             ) : (
-              <textarea
+              <AutoHeightWordTextarea
                 className={`${editStyles.wordSeamlessTextarea}${levelClass}`}
-                rows={Math.max(
-                  1,
-                  Math.min(12, block.text.split("\n").length + (block.type === "list" ? 1 : 0))
-                )}
                 value={block.text}
                 placeholder={
                   block.type === "list"
@@ -284,7 +330,7 @@ export function WordBlockEditor({
                     : t("sf.officeEdit.docx.paraPlaceholder")
                 }
                 onFocus={() => onFocusBlock(block.uid)}
-                onChange={(e) => onUpdateText(block.uid, e.target.value)}
+                onChange={(next) => onUpdateText(block.uid, next)}
               />
             )}
           </div>

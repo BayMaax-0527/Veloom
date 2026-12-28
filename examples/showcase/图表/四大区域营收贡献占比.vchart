@@ -1,0 +1,58 @@
+{
+  "id": "chart-region-donut",
+  "kind": "chart",
+  "title": "2026 全年四大区域营收贡献占比",
+  "subtitle": "总营收 4,830 万元 · 华东与华南合计占 65.2%",
+  "description": "华东以 1,890 万元位列第一，海外试点区全年实现 600 万元突破。",
+  "sourceNote": "数据来源：表格/云帆2026年度经营与试点数据看板.xlsx · 区域业绩明细",
+  "definition": {
+    "type": "donut",
+    "xField": "region",
+    "yFields": [
+      {
+        "field": "revenue",
+        "label": "营收（万元）"
+      }
+    ],
+    "colorMeaning": "category",
+    "unit": "万元"
+  },
+  "data": {
+    "fields": [
+      {
+        "id": "region",
+        "name": "region",
+        "type": "text"
+      },
+      {
+        "id": "revenue",
+        "name": "revenue",
+        "type": "number"
+      }
+    ],
+    "rows": [
+      {
+        "region": "华东区",
+        "revenue": 1890
+      },
+      {
+        "region": "华南区",
+        "revenue": 1260
+      },
+      {
+        "region": "华北区",
+        "revenue": 1080
+      },
+      {
+        "region": "海外试点区",
+        "revenue": 600
+      }
+    ]
+  },
+  "categoryColors": {
+    "华东区": "#6F87D6",
+    "华北区": "#DC9D47",
+    "华南区": "#32B090",
+    "海外试点区": "#B780C7"
+  }
+}

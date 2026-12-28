@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" fill="none">
+  <rect width="800" height="420" rx="20" fill="#F8FAFC"/>
+  <text x="40" y="54" font-family="PingFang SC,system-ui,sans-serif" font-size="22" font-weight="700" fill="#0F172A">云帆 3.0 企业版 · 本地优先与安全治理架构</text>
+  <text x="40" y="80" font-family="PingFang SC,system-ui,sans-serif" font-size="13" fill="#64748B">全链路权限隔离 · 私有化部署 · 加密快照容灾</text>
+  <rect x="40" y="110" width="210" height="120" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="62" y="148" font-family="PingFang SC,system-ui,sans-serif" font-size="16" font-weight="600" fill="#1D4ED8">接入与身份层</text>
+  <text x="62" y="176" font-family="PingFang SC,system-ui,sans-serif" font-size="13" fill="#334155">• OIDC / SAML 2.0 SSO</text>
+  <text x="62" y="200" font-family="PingFang SC,system-ui,sans-serif" font-size="13" fill="#334155">• 30 秒离职会话吊销</text>
+  <rect x="295" y="110" width="210" height="120" rx="14" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="317" y="148" font-family="PingFang SC,system-ui,sans-serif" font-size="16" font-weight="600" fill="#047857">RBAC + ABAC 引擎</text>
+  <text x="317" y="176" font-family="PingFang SC,system-ui,sans-serif" font-size="13" fill="#334155">• 组织/空间/字段三级授权</text>
+  <text x="317" y="200" font-family="PingFang SC,system-ui,sans-serif" font-size="13" fill="#334155">• 63 类敏感操作全审计</text>
+  <rect x="550" y="110" width="210" height="120" rx="14" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.5"/>
+  <text x="572" y="148" font-family="PingFang SC,system-ui,sans-serif" font-size="16" font-weight="600" fill="#4338CA">本地主权存储与容灾</text>
+  <text x="572" y="176" font-family="PingFang SC,system-ui,sans-serif" font-size="13" fill="#334155">• SQLite WAL + 外部项目夹</text>
+  <text x="572" y="200" font-family="PingFang SC,system-ui,sans-serif" font-size="13" fill="#334155">• AES-256-GCM 加密备份</text>
+  <path d="M250 170H295M505 170H550" stroke="#64748B" stroke-width="2" stroke-linecap="round"/>
+  <rect x="40" y="268" width="720" height="110" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="64" y="304" font-family="PingFang SC,system-ui,sans-serif" font-size="15" font-weight="600" fill="#0F172A">2026 Q4 标杆客户实测基线</text>
+  <text x="64" y="334" font-family="PingFang SC,system-ui,sans-serif" font-size="13" fill="#475569">华晨物流 (1,200 席位 · 172ms)   |   远景制造 (1,150 席位 · 184ms)   |   恒安医药 (850 席位 · 168ms)</text>
+  <text x="64" y="358" font-family="PingFang SC,system-ui,sans-serif" font-size="13" fill="#059669">全量 48 项渗透用例 100% 拦截 · 异步导出成功率 99.94% · 净金额留存率 NDR 116%</text>
+</svg>

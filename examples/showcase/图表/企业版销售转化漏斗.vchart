@@ -1,0 +1,63 @@
+{
+  "id": "chart-enterprise-funnel",
+  "kind": "chart",
+  "title": "云帆 3.0 企业版销售转化漏斗",
+  "subtitle": "2026 全年线索至正式签约各阶段留存（家）",
+  "description": "全年累计线索 4,200 家，最终签约 112 家（整体转化率 2.67%）；POC 到签约转化率达 51.4%。",
+  "sourceNote": "数据来源：数据原件/2026区域月度营收.csv & CRM 统计口径",
+  "definition": {
+    "type": "funnel",
+    "xField": "stage",
+    "yFields": [
+      {
+        "field": "accounts",
+        "label": "客户数（家）"
+      }
+    ],
+    "colorMeaning": "category",
+    "unit": "家"
+  },
+  "data": {
+    "fields": [
+      {
+        "id": "stage",
+        "name": "stage",
+        "type": "text"
+      },
+      {
+        "id": "accounts",
+        "name": "accounts",
+        "type": "number"
+      }
+    ],
+    "rows": [
+      {
+        "stage": "市场线索",
+        "accounts": 4200
+      },
+      {
+        "stage": "有效商机",
+        "accounts": 1260
+      },
+      {
+        "stage": "方案演示",
+        "accounts": 520
+      },
+      {
+        "stage": "POC 试点",
+        "accounts": 218
+      },
+      {
+        "stage": "正式签约",
+        "accounts": 112
+      }
+    ]
+  },
+  "categoryColors": {
+    "POC 试点": "#60AC6D",
+    "市场线索": "#CF77A9",
+    "方案演示": "#469FD1",
+    "有效商机": "#DC9D47",
+    "正式签约": "#917FD6"
+  }
+}
