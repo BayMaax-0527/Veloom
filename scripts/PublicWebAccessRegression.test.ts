@@ -61,6 +61,61 @@ test("TUN: verify only the domain with the system primary resolver, never accept
     verifyPublicWebAddresses(url, virtual, signal, { ...dns, servers: () => ["127.0.0.1", "223.5.5.5"] }),
     /拒绝/
   );
+  await assert.rejects(
+    verifyPublicWebAddresses(url, virtual, signal, { ...dns, servers: () => ["192.168.1.1", "223.5.5.5"] }),
+    /拒绝/
+  );
+  await assert.rejects(
+    verifyPublicWebAddresses(url, virtual, signal, { ...dns, servers: () => ["198.18.0.2", "223.5.5.5"] }),
+    /拒绝/
+  );
+  await assert.rejects(
+    verifyPublicWebAddresses(url, virtual, signal, {
+      ...dns,
+      servers: () => ["114.114.114.114", "127.0.0.1", "223.5.5.5"],
+    }),
+    /拒绝/
+  );
+  // Leading public non-DoH resolvers (e.g. 114.114.114.114) may advance to a configured public DoH resolver
+  let multiPublicQueries = 0;
+  const multiPublicDns = {
+    servers: () => ["114.114.114.114", "223.5.5.5", "1.1.1.1"],
+    query: async (endpoint: URL) => {
+      multiPublicQueries++;
+      assert.equal(endpoint.href, "https://223.5.5.5/resolve?name=www.example.com&type=A");
+      return response;
+    },
+  };
+  assert.deepEqual(await verifyPublicWebAddresses(url, virtual, signal, multiPublicDns), [
+    { address: answer.data },
+  ]);
+  assert.equal(multiPublicQueries, 1);
+  // Never switch to another configured resolver after a DoH query failure
+  let failedQueries = 0;
+  await assert.rejects(
+    verifyPublicWebAddresses(url, virtual, signal, {
+      servers: () => ["114.114.114.114", "223.5.5.5", "1.1.1.1"],
+      query: async () => {
+        failedQueries++;
+        throw new Error("boom");
+      },
+    }),
+    /拒绝/
+  );
+  assert.equal(failedQueries, 1);
+  // DNSPod public DoH IP endpoints are supported as configured public resolvers
+  let dnspodEndpoint = "";
+  assert.deepEqual(
+    await verifyPublicWebAddresses(url, virtual, signal, {
+      servers: () => ["119.29.29.29", "1.12.12.12"],
+      query: async (endpoint: URL) => {
+        dnspodEndpoint = endpoint.href;
+        return response;
+      },
+    }),
+    [{ address: answer.data }]
+  );
+  assert.equal(dnspodEndpoint, "https://1.12.12.12/resolve?name=www.example.com&type=A");
   await assert.rejects(verifyPublicWebAddresses(url, virtual, AbortSignal.abort(), dns), /abort/i);
   assert.equal(calls, 1);
   for (const { address } of virtual) {

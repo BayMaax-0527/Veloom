@@ -113,16 +113,33 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
   return true;
 }
 
-// Use only the actual primary resolver configured on this machine, over its
-// certificate-checked HTTPS endpoint. Never choose a new resolver on failure.
+// Use only a configured public resolver on this machine, over its
+// certificate-checked HTTPS endpoint. Never skip a private/local resolver
+// (split-horizon safety) and never choose a new resolver on failure.
 const resolverPaths = new Map([
   ["223.5.5.5", "/resolve"],
   ["223.6.6.6", "/resolve"],
+  ["1.12.12.12", "/resolve"],
+  ["120.53.53.53", "/resolve"],
   ["8.8.8.8", "/resolve"],
   ["8.8.4.4", "/resolve"],
   ["1.1.1.1", "/dns-query"],
   ["1.0.0.1", "/dns-query"],
 ]);
+
+function selectConfiguredPublicDohResolver(
+  servers: readonly string[]
+): { server: string; path: string } | null {
+  for (const raw of servers) {
+    const server = raw.trim().replace(/^\[|\]$/g, "");
+    if (!server || isIP(server) === 0 || isPrivateOrReservedIp(server)) {
+      return null;
+    }
+    const path = resolverPaths.get(server);
+    if (path) return { server, path };
+  }
+  return null;
+}
 const localSuffixes = new Set([
   "internal",
   "local",
@@ -270,10 +287,9 @@ export async function verifyPublicWebAddresses(
   )
     return resolved;
   try {
-    const server = dns.servers()[0];
-    const path = resolverPaths.get(server);
-    if (!path) throw new Error("未配置支持复核的 DNS");
-    const endpoint = new URL(`https://${server}${path}`);
+    const selected = selectConfiguredPublicDohResolver(dns.servers());
+    if (!selected) throw new Error("未配置支持复核的 DNS");
+    const endpoint = new URL(`https://${selected.server}${selected.path}`);
     endpoint.searchParams.set("name", host);
     endpoint.searchParams.set("type", "A");
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(4000)]);

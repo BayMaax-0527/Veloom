@@ -13,6 +13,8 @@ import { BudgetNotice } from "./BudgetNotice.js";
 import { confirmAction, ConfirmDialogHost } from "./ConfirmDialog.js";
 import { ErrorBoundary } from "./ErrorBoundary.js";
 import { OnboardingWizard } from "./OnboardingWizard.js";
+import { BUILTIN_SURFACE_PLUGIN_ID } from "@veloom/shared";
+import { buildInstalledPluginEntries } from "./PluginPresentation.js";
 import { PluginsHttpMcpAuthFields } from "./PluginsMcpAuthFields.js";
 import { PluginAvatar } from "./PluginsSidebar.js";
 import { useChatSessionMemory, useChatText } from "../app/UseChatSessionMemory.js";
@@ -321,6 +323,44 @@ describe("Veloom production UI components (Wave 5)", () => {
     } finally {
       restore();
     }
+  });
+
+  it("buildInstalledPluginEntries provides a dedicated inline SVG icon for built-in Veloom 交互面板", () => {
+    const entries = buildInstalledPluginEntries({
+      plugins: [
+        {
+          id: BUILTIN_SURFACE_PLUGIN_ID,
+          name: "Veloom 交互面板",
+          version: "1.0.0",
+          description: "在回复中生成可调整的图表、试算工具、方案比较和交互清单。",
+          bundled: true,
+          enabled: true,
+          category: "workspace",
+          path: "/bundled/intelligent-ui/plugin.json",
+          skillsCount: 1,
+          mcpServersCount: 0,
+        },
+      ],
+      mcpServers: [],
+      catalog: null,
+      authProbes: {},
+    });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.brandColor).toBe("#4F46E5");
+    expect(entries[0]?.logoUrl?.startsWith("data:image/svg+xml;base64,")).toBe(true);
+    const decodedSvg = atob((entries[0]?.logoUrl ?? "").replace(/^data:image\/svg\+xml;base64,/, ""));
+    expect(decodedSvg).toContain("<svg");
+    const { container } = render(
+      <PluginAvatar
+        name={entries[0]!.displayName}
+        brandColor={entries[0]?.brandColor}
+        logoUrl={entries[0]?.logoUrl}
+        size={38}
+      />
+    );
+    const img = container.querySelector("img");
+    expect(img?.getAttribute("src")).toBe(entries[0]?.logoUrl);
+    expect(img?.className).toContain("loaded");
   });
 
   it("PluginsHttpMcpAuthFields keeps advanced disclosure open while typing inside its fields", () => {
