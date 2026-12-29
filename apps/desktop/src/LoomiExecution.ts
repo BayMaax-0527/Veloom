@@ -112,6 +112,59 @@ const status: Record<string, string> = {
   veloom_read_pdf: "正在读取 PDF",
 };
 
+export function computeLoomiExecutionScopes(params: {
+  providerId: string;
+  modelId: string | null | undefined;
+  thoughtLevel: string | null | undefined;
+  modeId?: string | null;
+  credentialFingerprint: string | null;
+  projectScope: [string, string] | null;
+  domain: LiteView["turns"][number]["domain"];
+  ownerName: string;
+  bindings: Access["auth"]["bindings"];
+  paused?: readonly string[];
+}): { poolSessionKey: string; historyGrantScope: string; legacyScope: string } {
+  const poolScope = hash(
+    "conversation-pool-scope",
+    params.providerId,
+    params.modelId ?? null,
+    params.thoughtLevel ?? null,
+    params.modeId ?? null,
+    params.credentialFingerprint,
+    params.projectScope,
+    params.domain,
+    params.ownerName,
+    params.bindings,
+    params.paused
+  );
+  const historyGrantScope = hash(
+    "conversation-grant-scope",
+    params.providerId,
+    params.credentialFingerprint,
+    params.projectScope,
+    params.domain,
+    params.ownerName,
+    params.bindings
+  );
+  const legacyScope = hash(
+    "conversation-scope",
+    params.providerId,
+    params.modelId ?? null,
+    params.thoughtLevel ?? null,
+    params.credentialFingerprint,
+    params.projectScope,
+    params.domain,
+    params.ownerName,
+    params.bindings,
+    params.paused
+  );
+  return {
+    poolSessionKey: loomiScopeSessionKey(poolScope),
+    historyGrantScope,
+    legacyScope,
+  };
+}
+
 export async function executeLoomi(
   rt: MainRuntime,
   store: LoomLiteDb,
@@ -159,21 +212,30 @@ export async function executeLoomi(
     check(allowedLocalOnly, "该项目已设为仅本机，已取消发送至云端模型");
   }
   const expected = selectedProfile ? hash(selectedProfile) : undefined;
-  const scope = hash(
-    "conversation-scope",
-    model.providerId,
-    model.modelId ?? null,
-    model.thoughtLevel ?? null,
-    selectedProfile ? hash(selectedProfile.baseUrl, selectedProfile.apiKey, selectedProfile.headers) : null,
-    managed ? null : [project.id, project.path],
-    ctx.domain,
-    access.auth.selection.name,
-    access.auth.bindings,
-    access.auth.selection.paused
+  const credentialFingerprint = selectedProfile
+    ? hash(selectedProfile.baseUrl, selectedProfile.apiKey, selectedProfile.headers)
+    : null;
+  const { poolSessionKey, historyGrantScope, legacyScope } = computeLoomiExecutionScopes({
+    providerId: model.providerId,
+    modelId: model.modelId,
+    thoughtLevel: model.thoughtLevel,
+    modeId: model.modeId ?? null,
+    credentialFingerprint,
+    projectScope: managed ? null : [project.id, project.path],
+    domain: ctx.domain,
+    ownerName: access.auth.selection.name,
+    bindings: access.auth.bindings,
+    paused: access.auth.selection.paused,
+  });
+  run.bind(historyGrantScope, project.id);
+  const context = conversationContext(
+    store,
+    io,
+    r,
+    input,
+    { historyGrantScope, legacyScope, isCloudModel },
+    managedWorkspace
   );
-  const loomSessionKey = loomiScopeSessionKey(scope);
-  run.bind(scope, project.id);
-  const context = conversationContext(store, io, r, input, scope, managedWorkspace);
   const verifyCardArtifacts = async (cardFacets?: LiteFacets) => {
     for (const p of cardFacets?.artifacts ?? []) {
       if (!p.filePath || !p.digest) continue;
@@ -490,14 +552,14 @@ export async function executeLoomi(
       } finally {
         await toolset.dispose().catch(() => {});
         rt.apiSessionApprovedPermissions?.delete(sessionId);
-        touchLoomiApiScope(rt, loomSessionKey);
+        touchLoomiApiScope(rt, poolSessionKey);
       }
     } else {
-      await runInLoomiScopePool(rt, loomSessionKey, signal, async () => {
-        const unbind = run.bindSession(loomSessionKey);
+      await runInLoomiScopePool(rt, poolSessionKey, signal, async () => {
+        const unbind = run.bindSession(poolSessionKey);
         let entry: Awaited<ReturnType<typeof ensureLiveSession>> | undefined;
         try {
-          entry = await ensureLiveSession(rt, loomSessionKey, true, true, signal, {
+          entry = await ensureLiveSession(rt, poolSessionKey, true, true, signal, {
             model,
             project,
             loom,
@@ -508,7 +570,7 @@ export async function executeLoomi(
           const result = await executeNative({
             ...common,
             sessionId,
-            liveSessionKey: loomSessionKey,
+            liveSessionKey: poolSessionKey,
             entry,
             safeAttachments,
             prior: [],
@@ -540,7 +602,7 @@ export async function executeLoomi(
           check(result.stopReason !== "cancelled", "已停止");
         } catch (err) {
           if (signal.aborted || !entry?.client.isConnected) {
-            await closeLiveSession(rt, loomSessionKey).catch(() => {});
+            await closeLiveSession(rt, poolSessionKey).catch(() => {});
           }
           throw err;
         } finally {
@@ -548,8 +610,8 @@ export async function executeLoomi(
             entry.activeEventSessionId = undefined;
             entry.approvedPermissionKeys.clear();
           }
-          rt.apiSessionApprovedPermissions.delete(loomSessionKey);
-          rt.onComputerUseTurnEnded?.(loomSessionKey);
+          rt.apiSessionApprovedPermissions.delete(poolSessionKey);
+          rt.onComputerUseTurnEnded?.(poolSessionKey);
           unbind();
         }
       });
@@ -619,8 +681,21 @@ export async function executeLoomi(
       output.facets.execution = {
         ...(managedWorkspace ? { workspace: managedWorkspace } : { projectId: project.id }),
         previousCardId: output.previous?.card_id,
-        scope,
+        scope: historyGrantScope,
       };
+    }
+    if (
+      ctx.os[0]?.original_id &&
+      (raw.workOps.length > 0 ||
+        raw.memoryOps.length > 0 ||
+        artifacts.length > 0 ||
+        Boolean(output.facets?.filePlans?.length))
+    ) {
+      store.db
+        .prepare(
+          "UPDATE originals SET metadata_json=json_remove(metadata_json,'$.question') WHERE original_id=?"
+        )
+        .run(ctx.os[0].original_id);
     }
     output.references.push(...context.sources);
     await verify();

@@ -1,14 +1,14 @@
-import { nextAlarm, nextWake } from "@veloom/context-loom/lite/LoomSchedule";
-import type { CoreSelection, CoreState, LoomCoreBridge, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
-import type { LiteRequest } from "@veloom/shared/LoomLite.js";
-import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
-import { dialog } from "electron";
 import { check, emptySelection, hash, requireItem } from "@veloom/context-loom/core/Contracts.js";
 import { pairedTargets } from "@veloom/context-loom/core/ReadPlan.js";
 import type { CoreBackup, SnapshotPort } from "@veloom/context-loom/core/SnapshotSchema.js";
 import type { TaskOperation } from "@veloom/context-loom/core/TaskContract.js";
+import { nextAlarm, nextWake } from "@veloom/context-loom/lite/LoomSchedule";
+import type { CoreSelection, CoreState, LoomCoreBridge, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type { DeliveryBatch, DeliveryIssue, DeliverySelection } from "@veloom/shared/LoomDelivery.js";
+import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import { GLOBAL_LOOM_ID, type LoomActionItem } from "@veloom/shared/LoomTypes.js";
+import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
+import { dialog } from "electron";
 import { ActionDelivery } from "./ActionDelivery.js";
 import { captureConnectorVersions } from "./ConnectorCapture.js";
 import { type Access, findAccess, invalidateCoreAcpProviderCache, ReadSession } from "./CoreAccess.js";
@@ -25,6 +25,7 @@ import {
   resolveDesktopLoomAccess,
 } from "./DesktopLoomScopeOps.js";
 import { LiteAssistant } from "./LiteAssistant.js";
+import { recordDeliveryFeedback } from "./LiteDeliveryFeedback.js";
 import { LiteStateHost } from "./LiteStateHost.js";
 import { interruptTemporaryMail, nextTemporaryWake } from "./LiteTemporaryScope.js";
 import { loomQuery } from "./LiteTools.js";
@@ -226,6 +227,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         () => this.access(),
         (applied) => {
           if (this.closing) return;
+          if (applied && this.assistant) recordDeliveryFeedback(this.assistant.store, applied);
           void this.runs.track(this.changed("delivery"));
           if (applied && this.assistant)
             void this.runs.track(this.assistant.preference(applied)).catch(() => {});

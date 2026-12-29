@@ -14,10 +14,10 @@ import {
 import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { readDirectory, readOptional, resolveUnder } from "./BackupFiles.js";
+import { CaptureAttachments, type CaptureOptions, captureBody } from "./CoreCaptureAttachments.js";
 import { resolveQuickInboxDir } from "./QuickInbox.js";
 import { pendingInboxDays } from "./QuickInboxMigration.js";
-import { dayEntries } from "./QuickInboxStorage.js";
-import { captureBody, CaptureAttachments, type CaptureOptions } from "./CoreCaptureAttachments.js";
+import { type CaptureRole, dayEntries } from "./QuickInboxStorage.js";
 
 export function captureBinding(domain: Binding["domain"], mode?: CaptureOptions["mode"]): Binding {
   return {
@@ -30,7 +30,7 @@ export function captureBinding(domain: Binding["domain"], mode?: CaptureOptions[
   };
 }
 
-interface Entry {
+export interface CaptureEntry {
   object: string;
   domain: Binding["domain"];
   when: string;
@@ -38,7 +38,9 @@ interface Entry {
   version: string;
   gap: string;
   attached: boolean;
+  captureRole?: CaptureRole;
 }
+type Entry = CaptureEntry;
 type Day<T> = { stamp: string; entries: T[] };
 // No paths, bodies, attachment names or titles survive the read session.
 export type CaptureIndex = Map<string, Day<Entry>>;
@@ -80,6 +82,7 @@ function decode(day: string, bytes: Buffer) {
             ? "没有可读正文"
             : "";
     const text = content.length > 256000 ? "" : content;
+    const captureRole = entry.captureRole;
     return {
       object: entry.id,
       domain,
@@ -89,7 +92,12 @@ function decode(day: string, bytes: Buffer) {
       text,
       assets,
       attached: !!assets.length,
-      version: text ? hash(text, when) : "",
+      ...(captureRole ? { captureRole } : {}),
+      version: text
+        ? captureRole === "external_clip"
+          ? hash(text, when, "external_clip")
+          : hash(text, when)
+        : "",
     };
   });
 }
@@ -213,7 +221,7 @@ export async function* readCaptures(
             continue;
           }
           check("text" in e && typeof e.text === "string", "速记正文待核");
-          items.push({
+          const item: Original & { captureRole?: CaptureRole } = {
             object: e.object,
             version: e.version,
             origin: key(binding.source, e.object),
@@ -222,7 +230,9 @@ export async function* readCaptures(
             when: e.when,
             text: e.text,
             title: day + " 速记",
-          });
+            ...(e.captureRole ? { captureRole: e.captureRole } : {}),
+          };
+          items.push(item);
         }
       } catch {
         hints.delete(day);

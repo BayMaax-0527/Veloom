@@ -494,8 +494,11 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       return;
     }
     if (item.kind === "loom_note") {
+      const wasLoomTab = navTab === "loom";
       if (!(await setNavTab("loom"))) return;
       if (item.id.startsWith("loom2:")) {
+        const isFactHit = item.targetId.startsWith("fact:");
+        const factId = isFactHit ? item.targetId.slice("fact:".length) : "";
         const turnId =
           item.turnId || (item.targetId.startsWith("turn:") ? item.targetId.slice("turn:".length) : "");
         if (turnId && params.focusLoomTurn) {
@@ -510,20 +513,45 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
             flashSessionToast(t("ah.chat.recordUnavailable"));
             return;
           }
-          if (item.cardId || item.productId || item.workId) {
+          if (isFactHit && item.cardId) {
+            params.focusLoomSelection?.({
+              cardId: item.cardId,
+              workId: item.workId,
+              basis: true,
+            });
+          }
+          if (isFactHit || item.cardId || item.productId || item.workId) {
             if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
             else setShowRightPane(true);
           }
           return;
         }
-        if (item.targetId.startsWith("card:")) {
+        if (item.targetId.startsWith("card:") || item.cardId) {
+          const targetCardId = item.targetId.startsWith("card:")
+            ? item.targetId.slice("card:".length)
+            : item.cardId!;
           params.focusLoomSelection?.({
-            cardId: item.targetId.slice("card:".length),
+            cardId: targetCardId,
+            workId: item.workId,
             productId: item.productId,
+            ...(isFactHit ? { basis: true } : {}),
           });
+          if (wasLoomTab && targetCardId.startsWith("fact-inspect:") && typeof window !== "undefined") {
+            window.dispatchEvent(new Event("focus"));
+          }
           if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
           else setShowRightPane(true);
-        } else if (!item.targetId.startsWith("fact:") && !item.targetId.startsWith("turn:")) {
+        } else if (isFactHit && factId) {
+          params.focusLoomSelection?.({
+            cardId: `fact-inspect:${factId}`,
+            basis: true,
+          });
+          if (wasLoomTab && typeof window !== "undefined") {
+            window.dispatchEvent(new Event("focus"));
+          }
+          if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
+          else setShowRightPane(true);
+        } else if (!item.targetId.startsWith("turn:")) {
           focusTodoAction(item.targetId);
           if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
           else setShowRightPane(true);

@@ -1,14 +1,14 @@
+import { type Binding, check, hash, key, type RunOptions } from "@veloom/context-loom/core/Contracts.js";
 import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "@veloom/shared";
 import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
-import { check, hash, key, type Binding, type RunOptions } from "@veloom/context-loom/core/Contracts.js";
+import { coreApiTarget } from "./CoreEngineEndpoint.js";
 import {
+  type CoreRoute,
   coreProvider,
   coreRoute,
   sameCoreCredentials,
   sameCorePlanCredentials,
-  type CoreRoute,
 } from "./CoreProvider.js";
-import { coreApiTarget } from "./CoreEngineEndpoint.js";
 
 export function planReaders(
   prefs: AppPreferences,
@@ -84,7 +84,7 @@ export function selectedReader(plan: ReadRoutes, source?: string) {
 
 /** Match the credentials as sent. A display header or a URL spelling change must not
  * open a second lane on an account already busy with another source. */
-function laneIdentity(route: CoreRoute) {
+export function laneIdentity(route: CoreRoute): string {
   if (route.kind === "acp") return "acp:" + route.provider;
   if (!route.profile || route.unavailable) return route.provider;
   const { url, headers } = coreApiTarget(route.profile, route.model);
@@ -119,6 +119,58 @@ function routeLaneLimit(route: CoreRoute): number {
   } catch {
     return 1;
   }
+}
+
+export function sameRouteLane(left: CoreRoute, right: CoreRoute): boolean {
+  if (left.unavailable || right.unavailable) return false;
+  return laneIdentity(left) === laneIdentity(right);
+}
+
+/**
+ * Pairs same-account `mail:<fp>` + `sent:<fp>` bindings ONLY when their effective reader
+ * routes share identical `laneIdentity` (preventing cross-endpoint leakage under P1-7).
+ */
+export function pairedReaderSources(routes: ReadRoutes, bindings: readonly Binding[]): Map<string, string[]> {
+  const groups = new Map<string, Binding[]>();
+  for (const b of bindings) {
+    if (b.localOnly || (b.category !== "mail" && b.category !== "sent")) continue;
+    const accountKey = key(b.domain, b.fingerprint, b.account);
+    const list = groups.get(accountKey) ?? [];
+    list.push(b);
+    groups.set(accountKey, list);
+  }
+  const paired = new Map<string, string[]>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (const b of group) {
+      const route = selectedReader(routes, b.source);
+      const siblings = group
+        .filter(
+          (other) => other.source !== b.source && sameRouteLane(route, selectedReader(routes, other.source))
+        )
+        .map((other) => other.source);
+      if (siblings.length > 0) paired.set(b.source, siblings);
+    }
+  }
+  return paired;
+}
+
+/**
+ * Identifies explicit per-source `readerSources` that share the exact same `laneIdentity`
+ * (endpoint origin + credential) as the primary `S2` reasoning route.
+ */
+export function primaryLaneReaderSources(routes: ReadRoutes, bindings?: readonly Binding[]): Set<string> {
+  const primaryRoute = coreRoute(routes.primary, "S2");
+  if (primaryRoute.unavailable) return new Set();
+  const localOnlySources = bindings
+    ? new Set(bindings.filter((b) => b.localOnly).map((b) => b.source))
+    : undefined;
+  const matched = new Set<string>();
+  for (const [source, readerRoute] of routes.approved) {
+    if (localOnlySources?.has(source)) continue;
+    if (sameRouteLane(readerRoute, primaryRoute)) matched.add(source);
+  }
+  return matched;
 }
 
 export function routeReceipt(routes: ReadRoutes, bindings: Binding[]): RunOptions {

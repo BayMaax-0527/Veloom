@@ -1,9 +1,9 @@
-import { veloomLogger } from "./VeloomLogger.js";
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { sanitizeProjectDirName } from "@veloom/shared/ProjectFiles.js";
-import { BackupFileTransaction, safeSegment, type FileChange } from "./BackupFiles.js";
+import { BackupFileTransaction, type FileChange, safeSegment } from "./BackupFiles.js";
+import { veloomLogger } from "./VeloomLogger.js";
 
 export const inboxDate = /^\d{4}-\d{2}-\d{2}$/;
 const assetPattern =
@@ -70,9 +70,22 @@ export function managedAsset(date: string, bytes: Buffer, extension: string): st
   return rel;
 }
 
+export type CaptureRole = "owner_note" | "external_clip";
+
+export function formatCaptureHeading(params: {
+  hm: string;
+  label: "工作" | "个人";
+  entryId: string;
+  at: string;
+  captureRole?: CaptureRole;
+}): string {
+  const roleSuffix = params.captureRole === "external_clip" ? " <!-- role=external_clip -->" : "";
+  return `### ${params.hm} · ${params.label} <!-- ${params.entryId} --> <!-- at=${params.at} -->${roleSuffix}`;
+}
+
 // The first format has minute precision only. Keep matching it for backups and merged day files.
 const entryHeading =
-  /^### (\d{2}:\d{2})(?: · (工作|个人))? <!-- (cap_[a-f0-9]{12}) -->(?: <!-- at=([^\r\n]*?) -->)?[ \t]*\r?$/gm;
+  /^### (\d{2}:\d{2})(?: · (工作|个人))? <!-- (cap_[a-f0-9]{12}) -->(?: <!-- at=((?:(?!-->)[^\r\n])*) -->)?(?: <!-- role=(owner_note|external_clip) -->)?[ \t]*\r?$/gm;
 
 // A damaged closing comment is still a record boundary. Never append the following
 // personal text to a preceding work entry. Escape pasted examples of either form.
@@ -87,7 +100,14 @@ export function escapeCaptureHeadings(text: string) {
 export function dayEntries(
   markdown: string,
   strict = false
-): Array<{ id: string; at?: string; body: string; time: string; domain: "personal" | "work" }> {
+): Array<{
+  id: string;
+  at?: string;
+  body: string;
+  time: string;
+  domain: "personal" | "work";
+  captureRole?: CaptureRole;
+}> {
   const heads = [...markdown.matchAll(entryHeading)];
   if (strict && [...markdown.matchAll(candidateHeading)].length !== heads.length) {
     throw new Error("收集记录分隔不完整，暂不合并或归纳当日内容");
@@ -97,6 +117,7 @@ export function dayEntries(
     at: head[4],
     time: head[1],
     domain: head[2] === "个人" ? "personal" : "work",
+    ...(head[5] ? { captureRole: head[5] as CaptureRole } : {}),
     body: markdown.slice(head.index!, heads[index + 1]?.index ?? markdown.length),
   }));
 }

@@ -104,6 +104,48 @@ export function LoomiTimelineSearchBar({
   const handleOpenHit = useCallback(
     async (hit: LiteSearchHit) => {
       setRevokedNotice("");
+      if (hit.kind === "fact" || hit.targetId.startsWith("fact:")) {
+        const factId = hit.targetId.startsWith("fact:")
+          ? hit.targetId.slice("fact:".length)
+          : hit.id.startsWith("loom2:fact:")
+            ? hit.id.slice("loom2:fact:".length)
+            : hit.targetId;
+        const linkedCard =
+          (hit.cardId ? agent.view?.cards.find((c) => c.id === hit.cardId) : undefined) ??
+          agent.view?.cards.find(
+            (c) =>
+              c.id !== `fact-inspect:${factId}` &&
+              (c.facts.some((f) => f.id === factId) ||
+                c.facets.memoryInspect?.includes(factId) ||
+                c.citations.some((r) => r.factId === factId))
+          ) ??
+          agent.view?.cards.find((c) => c.id === `fact-inspect:${factId}`);
+        const targetCardId = hit.cardId ?? linkedCard?.id ?? `fact-inspect:${factId}`;
+        const targetWorkId = hit.workId ?? linkedCard?.workId;
+        const targetTurnId = hit.turnId ?? linkedCard?.turnId;
+        if (targetTurnId) {
+          const current = request.current;
+          const jump = await agent.jumpToTurn({
+            turnId: targetTurnId,
+            cardId: targetCardId,
+            workId: targetWorkId,
+            query: query.trim() || undefined,
+          });
+          if (current !== request.current) return;
+          if (!jump.found) {
+            setActiveIndex(0);
+            setHits((prev) => prev.filter((item) => item.id !== hit.id));
+            setRevokedNotice(t("loom.search.revoked"));
+            return;
+          }
+        } else if (!agent.view?.cards.some((c) => c.id === targetCardId)) {
+          await agent.refresh();
+        }
+        agent.focus({ cardId: targetCardId, workId: targetWorkId, basis: true });
+        onOpenRightPane?.();
+        setListCollapsed(true);
+        return;
+      }
       if (hit.turnId) {
         const current = request.current;
         const jump = await agent.jumpToTurn({

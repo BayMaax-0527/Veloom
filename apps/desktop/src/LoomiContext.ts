@@ -1,39 +1,52 @@
-import { key, check } from "@veloom/context-loom/core/Contracts";
-import { searchLoomDetailed, type LiteSearchDetailedResult } from "@veloom/context-loom/lite/LoomSearch";
-import { LoomTurnSearchCache } from "@veloom/context-loom/lite/LoomSearchQuery";
-import {
-  inputWork,
-  original,
-  permitted,
-  inputOriginal,
-  parse,
-  refsOf,
-  type LiteIO,
-  type Card,
-  type Fact,
-} from "@veloom/context-loom/lite/LoomWork";
+import { check, key } from "@veloom/context-loom/core/Contracts";
 import {
   type Preparation,
-  verifyFocus,
-  presentation,
   type Presentation,
+  presentation,
+  verifyFocus,
 } from "@veloom/context-loom/lite/ConversationProducts";
-import { settingsInstruction } from "@veloom/context-loom/lite/LoomSettings";
 import {
   buildFocusTableOrder,
   buildSourceCoverageSummary,
   serializeBudgetedFacts,
 } from "@veloom/context-loom/lite/LoomContextSelection";
-import { LoomEvidenceScope } from "@veloom/context-loom/lite/LoomEvidenceScope";
 import {
   collectRefs,
   shownFactByRef,
   shownOriginalByRef,
   shownWorkByRef,
 } from "@veloom/context-loom/lite/LoomDecisions";
+import { LoomEvidenceScope } from "@veloom/context-loom/lite/LoomEvidenceScope";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
-import type { LiteFacets, LiteCitation } from "@veloom/shared/LoomLite.js";
+import { type LiteSearchDetailedResult, searchLoomDetailed } from "@veloom/context-loom/lite/LoomSearch";
+import { LoomTurnSearchCache } from "@veloom/context-loom/lite/LoomSearchQuery";
+import { settingsInstruction } from "@veloom/context-loom/lite/LoomSettings";
+import {
+  type Card,
+  type Fact,
+  inputOriginal,
+  inputWork,
+  type LiteIO,
+  original,
+  parse,
+  permitted,
+  refsOf,
+} from "@veloom/context-loom/lite/LoomWork";
+import type { LiteCitation, LiteFacets } from "@veloom/shared/LoomLite.js";
 import type { ChatInput } from "./LoomiRuns.js";
+
+const citationItemSchema = {
+  type: "object",
+  properties: {
+    originalId: { type: "string" },
+    quote: { type: "string" },
+  },
+  required: ["originalId"],
+} as const;
+
+const scalarCellSchema = {
+  anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }, { type: "null" }],
+} as const;
 
 export const presentTool = {
   name: "veloom_present",
@@ -43,12 +56,285 @@ export const presentTool = {
     type: "object",
     properties: {
       title: { type: "string" },
-      facets: { type: "object" },
-      citations: { type: "array", items: { type: "object" } },
+      answer: { type: "string" },
+      facets: {
+        type: "object",
+        properties: {
+          tables: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                title: { type: "string" },
+                columns: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      key: { type: "string" },
+                      label: { type: "string" },
+                      align: { type: "string", enum: ["left", "right"] },
+                    },
+                    required: ["key", "label"],
+                  },
+                },
+                rows: { type: "array", items: { type: "object" } },
+                summary: { type: "string" },
+              },
+              required: ["title", "columns", "rows"],
+            },
+          },
+          artifacts: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                title: { type: "string" },
+                kind: { type: "string", enum: ["document", "mindmap", "html"] },
+                summary: { type: "string" },
+                content: { type: "string" },
+              },
+              required: ["title", "content"],
+            },
+          },
+          replyDrafts: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                subject: { type: "string" },
+                bodyText: { type: "string" },
+                recipient: { type: "string" },
+                cc: { type: "array", items: { type: "string" } },
+                sourceRef: { type: "string" },
+                attachmentRefs: { type: "array", items: { type: "string" } },
+              },
+              required: ["bodyText"],
+            },
+          },
+          events: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                title: { type: "string" },
+                startAt: { type: "string" },
+                endAt: { type: "string" },
+                allDay: { type: "boolean" },
+                timezone: { type: "string" },
+                location: { type: "string" },
+                notes: { type: "string" },
+                attendees: { type: "array", items: { type: "string" } },
+              },
+              required: ["title", "startAt", "endAt"],
+            },
+          },
+          advice: {
+            type: "object",
+            properties: {
+              summary: { type: "string" },
+              steps: { type: "array", items: { type: "string" } },
+              unknowns: { type: "array", items: { type: "string" } },
+              options: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    id: { type: "string" },
+                    title: { type: "string" },
+                    pros: { type: "string" },
+                    risk: { type: "string" },
+                    recommended: { type: "boolean" },
+                  },
+                  required: ["id", "title"],
+                },
+              },
+            },
+          },
+          filePlans: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                title: { type: "string" },
+                fileRef: { type: "string" },
+                optionId: { type: "string" },
+                intent: {
+                  type: "object",
+                  properties: {
+                    op: {
+                      type: "string",
+                      enum: [
+                        "replace_text",
+                        "replace_hunks",
+                        "move_detail",
+                        "update_cells",
+                        "append_detail_row",
+                      ],
+                    },
+                    before: { type: "string" },
+                    after: { type: "string" },
+                    hunks: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          before: { type: "string" },
+                          after: { type: "string" },
+                        },
+                        required: ["before", "after"],
+                      },
+                    },
+                    rowRef: { type: "string" },
+                    destinationSheet: { type: "string" },
+                    sheet: { type: "string" },
+                    edits: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          columnHeader: { type: "string" },
+                          beforeValue: scalarCellSchema,
+                          afterValue: scalarCellSchema,
+                        },
+                        required: ["columnHeader"],
+                      },
+                    },
+                    values: {
+                      type: "array",
+                      items: scalarCellSchema,
+                    },
+                  },
+                  required: ["op"],
+                },
+              },
+              required: ["title", "fileRef", "intent"],
+            },
+          },
+          sensitive: { type: "string" },
+        },
+      },
+      citations: { type: "array", items: citationItemSchema },
       factRefs: { type: "array", items: { type: "string" } },
-      memoryOps: { type: "array", items: { type: "object" } },
-      workOps: { type: "array", items: { type: "object" } },
-      workDecisions: { type: "array", items: { type: "object" } },
+      memoryOps: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            op: { type: "string", enum: ["add", "update", "correct", "withdraw"] },
+            factKind: {
+              type: "string",
+              enum: ["constraint", "decision", "event", "preference", "hypothesis"],
+            },
+            basisKind: { type: "string", enum: ["owner", "evidence", "inferred"] },
+            topicKey: { type: "string" },
+            narrative: { type: "string" },
+            tagsText: { type: "string" },
+            scopeTarget: { type: "string" },
+            supersessionKey: { type: "string" },
+            previousFactId: { type: "string" },
+            verifyAt: { type: "string" },
+            outcome: {
+              type: "string",
+              enum: ["supported", "mistake", "changed", "prevented", "unknown", "missed"],
+            },
+            changeNotice: { type: "string" },
+            validFrom: { type: "string" },
+            invalidAt: { type: "string" },
+            citations: { type: "array", items: citationItemSchema },
+          },
+          required: ["factKind", "topicKey", "narrative", "citations"],
+        },
+      },
+      workOps: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            op: { type: "string", enum: ["upsert", "update", "add"] },
+            existingWorkId: { type: "string" },
+            itemKind: { type: "string", enum: ["owner_todo", "awaiting_other", "standing_watch"] },
+            progressState: {
+              type: "string",
+              enum: ["open", "acknowledged", "in_progress", "done", "cancelled"],
+            },
+            attribution: {
+              type: "string",
+              enum: [
+                "direct_request",
+                "owner_commitment",
+                "role_or_project_mandate",
+                "deadline_or_impact_risk",
+                "info_only",
+              ],
+            },
+            topicKey: { type: "string" },
+            counterpartyRef: { type: "string" },
+            fileRef: { type: "string" },
+            title: { type: "string" },
+            progressNote: { type: "string" },
+            dueAt: { type: "string" },
+            dueText: { type: "string" },
+            timeZone: { type: "string" },
+            citations: { type: "array", items: citationItemSchema },
+            factRefs: { type: "array", items: { type: "string" } },
+            checkAt: { type: "string" },
+            endAt: { type: "string" },
+            watch: {
+              type: "object",
+              properties: {
+                originalId: { type: "string" },
+                by: { type: "string", enum: ["object", "thread", "source"] },
+                until: { type: "string" },
+              },
+              required: ["originalId", "by", "until"],
+            },
+            condition: { type: "string" },
+            waitingOnWorkId: { anyOf: [{ type: "string" }, { type: "null" }] },
+            waitingCondition: { type: "string" },
+            sensitive: { type: "string" },
+          },
+          required: ["itemKind", "progressState", "title", "citations"],
+        },
+      },
+      workDecisions: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            workIndex: { type: "number" },
+            notify: {
+              type: "object",
+              properties: {
+                when: { type: "string", enum: ["now", "next_digest", "later", "never"] },
+                at: { type: "string" },
+                quietOverride: { type: "boolean" },
+                urgency: { type: "string", enum: ["normal", "urgent"] },
+                reason: { type: "string" },
+              },
+              required: ["when"],
+            },
+            prepare: {
+              type: "object",
+              properties: {
+                when: { type: "string", enum: ["now", "later", "never"] },
+                at: { type: "string" },
+                neededFacets: {
+                  type: "array",
+                  items: { type: "string", enum: ["advice", "filePlans", "replyDrafts"] },
+                },
+              },
+              required: ["when"],
+            },
+          },
+          required: ["workIndex", "notify", "prepare"],
+        },
+      },
       setting: { type: "object" },
     },
   },
@@ -87,31 +373,61 @@ function productContext(f: LiteFacets) {
   };
 }
 
+export interface ConversationScopeGrant {
+  historyGrantScope: string;
+  legacyScope?: string;
+  isCloudModel?: boolean;
+}
+
 export function conversationContext(
   store: LoomLiteDb,
   io: LiteIO,
   r: ChatInput,
   input: Preparation,
-  scope: string,
+  scopeInput: string | ConversationScopeGrant,
   managedWorkspace?: string
 ) {
+  const historyGrantScope = typeof scopeInput === "string" ? scopeInput : scopeInput.historyGrantScope;
+  const legacyScope =
+    typeof scopeInput === "string" ? scopeInput : (scopeInput.legacyScope ?? scopeInput.historyGrantScope);
+  const isCloudModel = typeof scopeInput === "string" ? true : (scopeInput.isCloudModel ?? true);
+  const matchesGrantScope = (storedScope: string | null | undefined): boolean =>
+    Boolean(storedScope && (storedScope === historyGrantScope || storedScope === legacyScope));
+
   const { ctx, links, standalone, selected, history, work } = input;
   const { domain } = ctx,
     db = store.db;
   const previous = selected.length === 1 ? selected[0] : undefined;
   const focus = verifyFocus(previous, r);
   check(
-    !focus?.execution?.scope || focus.execution.scope === scope,
+    !focus?.execution?.scope || matchesGrantScope(focus.execution.scope),
     "当前模型账户、项目或来源授权已变化，无法自动带入旧成果"
   );
   const allowedTurns = new Set<string>();
   for (const row of db
     .prepare(
-      "SELECT turn_id,json_extract(execution_json,'$.replyId') AS reply FROM agent_turns WHERE domain=? AND json_extract(execution_json,'$.scope')=? AND json_extract(execution_json,'$.status') IN ('completed','partial') ORDER BY created_at DESC,rowid DESC LIMIT 10"
+      "SELECT turn_id,json_extract(execution_json,'$.replyId') AS reply FROM agent_turns WHERE domain=? AND json_extract(execution_json,'$.scope') IN (?,?) AND json_extract(execution_json,'$.status') IN ('completed','partial') ORDER BY created_at DESC,rowid DESC LIMIT 10"
     )
-    .all(domain, scope)) {
+    .all(domain, historyGrantScope, legacyScope)) {
     allowedTurns.add(String(row.turn_id));
-    allowedTurns.add(String(row.reply));
+    if (row.reply) allowedTurns.add(String(row.reply));
+  }
+  for (const row of db
+    .prepare(
+      `SELECT t.turn_id, t.domain, t.citations_json
+       FROM agent_turns t
+       WHERE t.domain=? AND t.execution_json IS NULL AND t.citations_json<>'[]'
+         AND NOT EXISTS (
+           SELECT 1 FROM agent_turns u
+           WHERE u.domain=t.domain AND u.execution_json IS NOT NULL
+             AND json_extract(u.execution_json,'$.replyId')=t.turn_id
+         )
+       ORDER BY t.created_at DESC, t.rowid DESC LIMIT 12`
+    )
+    .all(domain) as Array<{ turn_id: string; domain: typeof domain; citations_json: string }>) {
+    if (permitted(db, row, isCloudModel)) {
+      allowedTurns.add(String(row.turn_id));
+    }
   }
   const sources: LiteCitation[] = [];
   const cards = new Map<string, Card>();
@@ -123,9 +439,9 @@ export function conversationContext(
       )
       .iterate(domain, term)) {
       const card = item as unknown as Card;
-      if (!permitted(db, card)) continue;
+      if (!permitted(db, card, isCloudModel)) continue;
       const facets = parse<LiteFacets>(card.facets_json);
-      if (facets.execution?.scope !== scope) continue;
+      if (!matchesGrantScope(facets.execution?.scope)) continue;
       const ref = key(card.card_id, card.updated_at);
       cards.set(ref, card);
       result.push({ card: ref, title: card.title, at: new Date(card.updated_at).toISOString() });
@@ -164,8 +480,78 @@ export function conversationContext(
   const relevant = cachedSearch(r.text, 12).hits;
   const related = new Set(relevant.map((h) => h.id));
   const priorityCount = ctx.priorityRuleCount ?? 0;
+  const citedFactIds = new Set<string>();
+  const selectedWorkIds = new Set<string>([
+    ...(r.workId ? [r.workId] : []),
+    ...selected.flatMap((c) => (c.work_id ? [c.work_id] : [])),
+  ]);
+  for (const card of selected) {
+    for (const ref of refsOf(card)) {
+      if (ref.factId) citedFactIds.add(ref.factId);
+    }
+    const cardFacets = parse<LiteFacets>(card.facets_json);
+    for (const factId of cardFacets.memoryInspect ?? []) {
+      if (factId) citedFactIds.add(factId);
+    }
+  }
+  const activeWorkTopics = new Set<string>();
+  for (const w of ctx.works) {
+    const isFocusedWork = selectedWorkIds.has(w.work_id);
+    const isActiveWork = !["done", "cancelled"].includes(w.progress_state);
+    if (isFocusedWork) {
+      for (const ref of refsOf(w)) {
+        if (ref.factId) citedFactIds.add(ref.factId);
+      }
+    }
+    if ((isActiveWork || isFocusedWork) && w.topic_key?.trim()) {
+      activeWorkTopics.add(w.topic_key.trim().toLowerCase());
+    }
+  }
+  const existingFactIds = new Set(ctx.facts.map((f) => f.fact_id));
+  const isFactCurrentlyActive = (f: Fact) =>
+    f.recorded_until == null && f.valid_from <= io.now && (f.invalid_at == null || f.invalid_at > io.now);
+  if (citedFactIds.size > 0) {
+    const loadFact = db.prepare("SELECT * FROM narrative_facts WHERE fact_id=? AND domain=?");
+    for (const factId of citedFactIds) {
+      if (existingFactIds.has(factId)) continue;
+      const row = loadFact.get(factId, domain) as unknown as Fact | undefined;
+      if (row && isFactCurrentlyActive(row) && permitted(db, row, isCloudModel)) {
+        ctx.facts.push(row);
+        existingFactIds.add(row.fact_id);
+      }
+    }
+  }
+  if (activeWorkTopics.size > 0) {
+    const topicFacts = db
+      .prepare(
+        `SELECT * FROM narrative_facts
+         WHERE domain=? AND recorded_until IS NULL AND valid_from<=?
+           AND (invalid_at IS NULL OR invalid_at>?)
+           AND fact_kind IN ('constraint','decision')
+           AND lower(trim(topic_key)) IN (SELECT value FROM json_each(?))
+         ORDER BY created_at DESC, rowid DESC LIMIT 24`
+      )
+      .all(domain, io.now, io.now, JSON.stringify([...activeWorkTopics])) as unknown as Fact[];
+    for (const row of topicFacts) {
+      if (existingFactIds.has(row.fact_id)) continue;
+      if (permitted(db, row, isCloudModel)) {
+        ctx.facts.push(row);
+        existingFactIds.add(row.fact_id);
+      }
+    }
+  }
+  const matchesActiveWorkConstraintOrDecision = (f: Fact) =>
+    (f.fact_kind === "constraint" || f.fact_kind === "decision") &&
+    isFactCurrentlyActive(f) &&
+    Boolean(f.topic_key?.trim()) &&
+    activeWorkTopics.has(f.topic_key.trim().toLowerCase());
   const candidateFactEntries = ctx.facts.flatMap((f, idx) =>
-    idx < priorityCount || related.has(f.fact_id) ? [{ idx, fact: f }] : []
+    idx < priorityCount ||
+    related.has(f.fact_id) ||
+    citedFactIds.has(f.fact_id) ||
+    matchesActiveWorkConstraintOrDecision(f)
+      ? [{ idx, fact: f }]
+      : []
   );
   const budgeted = serializeBudgetedFacts(
     candidateFactEntries.map((entry) => entry.fact),

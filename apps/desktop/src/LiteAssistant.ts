@@ -1,13 +1,15 @@
-import { activeGrants, revokeGrant } from "./LiteGrants.js";
-import { collectWatched, watchTargets } from "./LiteWatch.js";
-import { LoomiRuns } from "./LoomiRuns.js";
-import { foregroundModel, foregroundModels, executeLoomi } from "./LoomiExecution.js";
-import { handleProduct } from "./LoomiFiles.js";
-import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { combineHistory } from "@veloom/context-loom/lite/LoomRetention";
-import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
-import { runLoom, type LiteIO } from "@veloom/context-loom/lite/LoomUnderstand";
+import { join } from "node:path";
+import {
+  check,
+  hash,
+  iso,
+  type ModelResponse,
+  matchesReportedModel,
+  requireItem,
+} from "@veloom/context-loom/core/Contracts";
+import { type CoreBackup, type Personal, parseSnapshot } from "@veloom/context-loom/core/SnapshotSchema";
+import { base, command, type TaskOperation } from "@veloom/context-loom/core/TaskContract";
 import {
   actOnCard,
   chat,
@@ -17,45 +19,42 @@ import {
   stopPreference,
   updateWork,
 } from "@veloom/context-loom/lite/LoomConversation";
+import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { nextResearchCheck } from "@veloom/context-loom/lite/LoomResearch";
+import { combineHistory } from "@veloom/context-loom/lite/LoomRetention";
 import {
   nextWake,
+  publishAlarms,
   publishDigest,
   reserveBanner,
-  publishAlarms,
 } from "@veloom/context-loom/lite/LoomSchedule";
+import { type LiteTurnSearchQuery, viewLoomAroundTurn } from "@veloom/context-loom/lite/LoomTurnSearch";
+import { type LiteIO, runLoom } from "@veloom/context-loom/lite/LoomUnderstand";
 import { viewLoom, visibleWork } from "@veloom/context-loom/lite/LoomView";
-import {
-  searchLoomHistory,
-  viewLoomAroundTurn,
-  type LiteTurnSearchQuery,
-} from "@veloom/context-loom/lite/LoomTurnSearch";
-import { getWork, steps, saveSteps, permitted, type Work } from "@veloom/context-loom/lite/LoomWork";
-import { base, command, type TaskOperation } from "@veloom/context-loom/core/TaskContract";
-import {
-  check,
-  hash,
-  iso,
-  matchesReportedModel,
-  requireItem,
-  type ModelResponse,
-} from "@veloom/context-loom/core/Contracts";
-import { nextResearchCheck } from "@veloom/context-loom/lite/LoomResearch";
-import { createPublicResearch } from "./LiteResearch.js";
-import { handleTemporaryScope, nextTemporaryWake, runTemporaryScopes } from "./LiteTemporaryScope.js";
-import { purgeLegacyTemporaryBuffers, releaseTemporaryBuffers } from "./LiteTemporaryBuffer.js";
-import { notifyLoomReply } from "./LoomNotification.js";
+import { getWork, permitted, saveSteps, steps, type Work } from "@veloom/context-loom/lite/LoomWork";
 import type { CoreProgress, CoreState, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import type { LoomActionItem } from "@veloom/shared/LoomTypes.js";
-import { parseSnapshot, type CoreBackup, type Personal } from "@veloom/context-loom/core/SnapshotSchema";
-import type { CoreWorkerClient } from "./CoreWorkerClient.js";
+import type { AppliedProduct } from "./ActionDelivery.js";
 import { isWithinQuietHours } from "./BackupDiagnostics.js";
-import type { MainRuntime } from "./MainRuntime.js";
-
-import { sendTypedRendererEvent } from "./SecureIpcPush.js";
-import { ReadSession, type Access } from "./CoreAccess.js";
-import { selectedReader } from "./CoreRoutes.js";
+import { type Access, ReadSession } from "./CoreAccess.js";
 import { coreRoute } from "./CoreProvider.js";
+import { pairedReaderSources, primaryLaneReaderSources, selectedReader } from "./CoreRoutes.js";
+import type { CoreWorkerClient } from "./CoreWorkerClient.js";
+import {
+  appendReadOnlyFactInspectCards,
+  enrichFactSearchHits,
+  findStaleUrgentSources,
+  resolveFactMutationFocusSource,
+  type SleepConsolidationHook,
+  searchTurnsWithFactInspect,
+  shouldRunIdleConsolidation,
+  syncPreUrgentStaleSources,
+} from "./LiteDeliveryFeedback.js";
+import { readLiteFile, verifyLitePlan } from "./LiteFile.js";
+import { activeGrants, revokeGrant } from "./LiteGrants.js";
+import { projectLiteDocuments, searchLiteRecords } from "./LiteProjection.js";
+import { createPublicResearch } from "./LiteResearch.js";
 import {
   collectLiteSources,
   importLiteClear,
@@ -63,11 +62,17 @@ import {
   readingsLite,
   syncLiteSources,
 } from "./LiteSources.js";
-import { readLiteFile, verifyLitePlan } from "./LiteFile.js";
+import { purgeLegacyTemporaryBuffers, releaseTemporaryBuffers } from "./LiteTemporaryBuffer.js";
+import { handleTemporaryScope, nextTemporaryWake, runTemporaryScopes } from "./LiteTemporaryScope.js";
+import { collectWatched, watchTargets } from "./LiteWatch.js";
 import { extractLiteGlossaryTerms } from "./LoomGlossaryTerms.js";
-import { projectLiteDocuments, searchLiteRecords } from "./LiteProjection.js";
+import { executeLoomi, foregroundModel, foregroundModels } from "./LoomiExecution.js";
+import { handleProduct } from "./LoomiFiles.js";
+import { LoomiRuns } from "./LoomiRuns.js";
 import { LoomiSettings } from "./LoomiSettings.js";
-import type { AppliedProduct } from "./ActionDelivery.js";
+import { notifyLoomReply } from "./LoomNotification.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 
 function action(w: Work): LoomActionItem {
   const v = base(w.work_id, w.title, w.domain, iso(w.created_at), iso(w.updated_at));
@@ -90,7 +95,10 @@ function action(w: Work): LoomActionItem {
 export class LiteAssistant {
   readonly store: LoomLiteDb;
   delivery?: import("./ActionDelivery.js").ActionDelivery;
+  sleepConsolidationHook?: SleepConsolidationHook;
   private readonly runs: LoomiRuns;
+  private readonly inspectedFactIds = new Set<string>();
+  private lastConsolidationAt = 0;
   private models: ReturnType<typeof foregroundModels> = [];
   state(popup = false) {
     const prompts = popup ? this.runs.pendingPrompts(true) : undefined;
@@ -230,26 +238,22 @@ export class LiteAssistant {
     };
   }
   searchLite(query: string, enabled: boolean) {
-    return searchLiteRecords(this.store.db, enabled, query);
+    return enrichFactSearchHits(
+      this.store.db,
+      searchLiteRecords(this.store.db, enabled, query),
+      this.inspectedFactIds
+    );
   }
   searchTurns(options: LiteTurnSearchQuery, enabled: boolean) {
-    if (!enabled || !this.store.db.isOpen) {
-      return {
-        hits: [],
-        indexing: {
-          complete: true,
-          indexedTurns: 0,
-          totalTurns: 0,
-          indexedCards: 0,
-          totalCards: 0,
-          pendingDirty: 0,
-        },
-      };
-    }
-    return searchLoomHistory(this.store.db, options);
+    return searchTurnsWithFactInspect(this.store.db, options, enabled, this.inspectedFactIds);
   }
   viewAroundTurn(turnId: string, enabled: boolean, options?: { before?: number; after?: number }) {
-    return viewLoomAroundTurn(this.store.db, enabled, turnId, options);
+    return appendReadOnlyFactInspectCards(
+      this.store.db,
+      viewLoomAroundTurn(this.store.db, enabled, turnId, options),
+      enabled,
+      this.inspectedFactIds
+    );
   }
   legacy(raw: TaskOperation, enabled: boolean) {
     const r = command.parse(raw);
@@ -311,7 +315,10 @@ export class LiteAssistant {
     const send = () => {
       if (progress) sendTypedRendererEvent(this.rt.mainWindow, "veloom:core:progress", progress);
     };
-    const ctx: LiteIO = {
+    const ctx: LiteIO & {
+      pairedReaderSources?: Map<string, string[]>;
+      primaryLaneReaderSources?: Set<string>;
+    } = {
       now: Date.now(),
       refreshNow() {
         ctx.now = Date.now();
@@ -328,6 +335,8 @@ export class LiteAssistant {
       authRevision: access.auth.revision,
       crossDomain: sel.automation?.crossDomain === true,
       readerSources: new Set(access.routes.approved.keys()),
+      pairedReaderSources: pairedReaderSources(access.routes, access.auth.bindings),
+      primaryLaneReaderSources: primaryLaneReaderSources(access.routes, access.auth.bindings),
       hasLightModel: Boolean(access.routes.primary.light),
       onChange: () => this.notify("progress"),
       remainingCalls: () => session.remainingCalls,
@@ -404,7 +413,12 @@ export class LiteAssistant {
     const view = (limit?: number, around?: { turnId: string; before?: number; after?: number }) => ({
       ...(around
         ? this.viewAroundTurn(around.turnId, access.enabled, { before: around.before, after: around.after })
-        : viewLoom(store.db, access.enabled, limit)),
+        : appendReadOnlyFactInspectCards(
+            store.db,
+            viewLoom(store.db, access.enabled, limit),
+            access.enabled,
+            this.inspectedFactIds
+          )),
       ...(access.enabled && !popup
         ? { grants: activeGrants(store, access.auth, this.delivery?.delegations) }
         : {}),
@@ -421,7 +435,7 @@ export class LiteAssistant {
           limit: r.limit,
           cursor: r.cursor,
           includeOrphanCards: true,
-          includeFacts: false,
+          includeFacts: !r.deliverablesOnly,
           maskSensitive: true,
         },
         access.enabled
@@ -462,11 +476,7 @@ export class LiteAssistant {
         if (!changed) store.undoCorrection(r.factId);
         this.notify("correction");
         if (!access.options.unavailable) {
-          const source = store.db
-            .prepare(
-              "SELECT o.source_id FROM narrative_facts f JOIN originals o ON o.original_id=json_extract(f.citations_json,'$[0].originalId') JOIN sources_cursor s ON s.source_id=o.source_id WHERE f.fact_id=? AND s.access_tier='full'"
-            )
-            .get(changed ?? r.factId)?.source_id;
+          const source = resolveFactMutationFocusSource(store.db, r.op, changed ?? r.factId);
           if (source) {
             const session = new ReadSession(this.rt, access);
             this.foreground.add(session);
@@ -636,7 +646,12 @@ export class LiteAssistant {
     const direct = this.directDue(now);
     if (!direct && nextWake(this.store.db, digestTime, true) > now) return;
     // Failures defer individual originals or checks in their durable records.
-    return [...watchTargets(this.store, now, digestTime).keys()];
+    return [
+      ...new Set([
+        ...watchTargets(this.store, now, digestTime).keys(),
+        ...findStaleUrgentSources(this.store.db, now),
+      ]),
+    ];
   }
   async run(
     session: ReadSession,
@@ -679,12 +694,19 @@ export class LiteAssistant {
           : clock && focus
             ? await collectWatched(this.store, session, focus, priority)
             : await collectLiteSources(this.store, session, focus, priority);
+      const preUrgent = await syncPreUrgentStaleSources({
+        rt: this.rt,
+        store: this.store,
+        session,
+        alreadySynced: result.sources,
+      });
+      const syncedSources = [...new Set([...result.sources, ...preUrgent.syncedSources])];
       const watch = "watch" in result ? (result.watch as LiteIO["watch"]) : undefined;
-      progress.issues.push(...result.gaps);
-      progress.calls.push(...result.calls);
+      progress.issues.push(...result.gaps, ...preUrgent.gaps);
+      progress.calls.push(...result.calls, ...preUrgent.calls);
       const coverage = readingsLite(this.store, access);
       progress.sources = coverage
-        .filter((c) => result.sources.includes(c.source))
+        .filter((c) => syncedSources.includes(c.source))
         .map((c) => ({
           source: c.source,
           enqueuedAt: progress.startedAt,
@@ -694,6 +716,15 @@ export class LiteAssistant {
         }));
       const io = this.io(session, progress);
       const batched = !clock && ["chat", "event", "capture"].includes(trigger);
+      const idleConsolidationDue =
+        trigger !== "periodic" &&
+        trigger !== "manual" &&
+        shouldRunIdleConsolidation({
+          db: this.store.db,
+          now: io.now,
+          lastConsolidationAt: this.lastConsolidationAt,
+          hasActiveForeground: this.runs.list().length > 0 || this.foreground.size > 0,
+        });
       const working: LiteIO = {
         ...io,
         eventQuota: eventQuota
@@ -725,7 +756,7 @@ export class LiteAssistant {
         focus: clock ? undefined : focus,
         clock,
         batched,
-        review: trigger === "periodic" || trigger === "manual",
+        review: trigger === "periodic" || trigger === "manual" || idleConsolidationDue,
       };
       const temporary = await runTemporaryScopes(
         this.store,
@@ -736,6 +767,12 @@ export class LiteAssistant {
         this.access
       );
       const response = await runLoom(this.store, working);
+      if (idleConsolidationDue) {
+        this.lastConsolidationAt = Date.now();
+        if (this.sleepConsolidationHook) {
+          await this.sleepConsolidationHook(this.store, working);
+        }
+      }
       response.published += temporary.published;
       progress.issues.push(...temporary.issues, ...response.issues);
       if (this.delivery)
