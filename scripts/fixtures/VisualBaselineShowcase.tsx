@@ -31,6 +31,7 @@ import {
 } from "../../packages/ui/src/primitives/Index.js";
 import { VeloomClientProvider } from "../../packages/ui/src/services/VeloomClient.js";
 import { auditRenderedScene } from "./VisualBaselineAudit.js";
+import { SceneDetachedWorkbench } from "./VisualBaselineWorkbenchScenes.js";
 
 import {
   noop,
@@ -780,11 +781,15 @@ type SceneId =
   | "settings_general_en"
   | "settings_data"
   | "settings_data_en"
+  | "settings_backup"
+  | "settings_backup_en"
   | "settings_security_en"
   | "settings_chat_en"
   | "settings_loomi_en"
   | "settings_usage"
   | "settings_usage_en"
+  | "detached_workbench"
+  | "detached_workbench_en"
   | "loom_plugins"
   | "loom_plugins_en"
   | "primitives_showcase"
@@ -805,6 +810,7 @@ function SceneOnboarding({ locale }: { locale?: "zh-CN" | "en-US" }) {
       preferences={locale ? { ...samplePrefs, locale } : samplePrefs}
       onOpenSettingsProviders={noop}
       onPickProject={async () => {}}
+      onCreateShowcase={async () => {}}
       onComplete={async () => {}}
       onClose={noop}
     />
@@ -825,11 +831,15 @@ const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   settings_general_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_data: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_data_en: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_backup: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_backup_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_security_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_chat_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_loomi_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_usage: [".vl-settings-panel"],
   settings_usage_en: [".vl-settings-panel"],
+  detached_workbench: ['[data-testid="detached-workbench-window"]'],
+  detached_workbench_en: ['[data-testid="detached-workbench-window"]'],
   loom_plugins: [".lc-proposal", ".cmdk-dialog"],
   loom_plugins_en: [".lc-proposal", ".cmdk-dialog"],
   primitives_showcase: ['[data-testid="primitives-showcase"]'],
@@ -869,8 +879,13 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
       <SceneTimelineAndRightPane />
     ) : scene === "settings_general" || scene === "settings_general_en" ? (
       <SceneSettingsModal key={scene} section="general" locale={activeLocale} />
-    ) : scene === "settings_data" || scene === "settings_data_en" ? (
+    ) : scene === "settings_data" ||
+      scene === "settings_data_en" ||
+      scene === "settings_backup" ||
+      scene === "settings_backup_en" ? (
       <SceneSettingsModal key={scene} section="data" locale={activeLocale} />
+    ) : scene === "detached_workbench" || scene === "detached_workbench_en" ? (
+      <SceneDetachedWorkbench key={scene} />
     ) : scene === "settings_security_en" ? (
       <SceneSettingsModal key={scene} section="security" locale={activeLocale} />
     ) : scene === "settings_chat_en" ? (

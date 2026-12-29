@@ -27,6 +27,14 @@
     width: 100%;
   }
 
+  .actionStrip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+
   .bannerRow {
     padding: 12px 18px;
     border-bottom: var(--vl-border-width) solid var(--vl-border-l2);

@@ -268,8 +268,8 @@ export function SettingsBackupPanel({
 
   return (
     <>
-      <div className="vl-settings-row">
-        <div>
+      <div className={`vl-settings-row vl-settings-row-col ${styles.stackedRow}`}>
+        <div className={styles.rowHeaderText}>
           <div className="vl-setting-label">{t("sc.data.backupDirLabel")}</div>
           <p className="vl-settings-mono">{resolvedBackupDir || t("sc.data.dataDirFallback")}</p>
           {isBackupInAppData ? (
@@ -278,7 +278,7 @@ export function SettingsBackupPanel({
             <span className={styles.statusSafe}>{t("sc.data.backupDirExternalSafe")}</span>
           )}
         </div>
-        <div className="vl-settings-inline-actions">
+        <div className={styles.actionStrip}>
           <button type="button" className="vl-modal-pill-btn" onClick={() => void handlePickBackupDir(false)}>
             <FolderOpen size={13} />
             <span>{t("sc.data.backupDirChoose")}</span>

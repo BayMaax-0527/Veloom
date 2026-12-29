@@ -42,6 +42,8 @@ const STRICT_OVERFLOW_SELECTORS = [
   ".vl-onboarding-step-pill",
   ".vl-onboarding-seg-tab",
   ".vl-onboarding-topbar",
+  ".vl-onboarding-row-btn",
+  ".vl-project-empty-btn",
 ];
 
 const SQUISH_CHECK_SELECTORS = [

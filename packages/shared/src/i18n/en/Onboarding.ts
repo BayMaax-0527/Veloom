@@ -15,7 +15,7 @@ export const EN_ONBOARDING = {
   "onboarding.step2Desc":
     "Pick a local project folder and choose your theme, font size, and send shortcut—everything stays local.",
   "onboarding.pickWorkspaceTitle": "Choose a local workspace folder",
-  "onboarding.pickWorkspaceDesc": "Docs, mind maps, and deliverables stay local—never uploaded",
+  "onboarding.pickWorkspaceDesc": "Docs, mind maps, and files stay strictly local",
   "onboarding.changeFolder": "Change",
   "onboarding.pickFolder": "Choose Folder…",
   "onboarding.tryShowcase": "Try Showcase",
