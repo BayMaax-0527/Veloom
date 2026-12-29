@@ -270,7 +270,8 @@ export function executeWorkbenchDragStart(
     canCreateNewWindow: host.detached.size < host.maxDetachedWindows,
     maxWindows: host.maxDetachedWindows,
     willMoveExistingWindow: movingWholeDetached,
-    dockToSpaceHint: host.willDockToSpace?.(request.sourceWindowId, request.tabIds) ?? false,
+    dockToSpaceHint:
+      movingWholeDetached && Boolean(host.willDockToSpace?.(request.sourceWindowId, request.tabIds)),
     showGhost: !host.isHeadless(),
   });
 
@@ -353,6 +354,9 @@ export function executeWorkbenchDragMove(
       { allowCrossDisplay: true, referencePoint: cursor }
     );
   }
+  const movingWholeDetached =
+    active.mode === "window" ||
+    isWholeDetachedWindowTabSet(host.detached, active.sourceWindowId, active.tabIds);
   const { dropTarget, changed } = host.dragCoordinator.updateDrag({
     sourceWindowId: request.sourceWindowId,
     cursor,
@@ -363,10 +367,9 @@ export function executeWorkbenchDragMove(
     dark: host.isDarkTheme(),
     canCreateNewWindow: host.detached.size < host.maxDetachedWindows,
     maxWindows: host.maxDetachedWindows,
-    willMoveExistingWindow:
-      active.mode === "window" ||
-      isWholeDetachedWindowTabSet(host.detached, active.sourceWindowId, active.tabIds),
-    dockToSpaceHint: host.willDockToSpace?.(active.sourceWindowId, active.tabIds) ?? false,
+    willMoveExistingWindow: movingWholeDetached,
+    dockToSpaceHint:
+      movingWholeDetached && Boolean(host.willDockToSpace?.(active.sourceWindowId, active.tabIds)),
     showGhost: !host.isHeadless(),
   });
   syncDraggedWindowVisualOpacity(host.detached, active, dropTarget);

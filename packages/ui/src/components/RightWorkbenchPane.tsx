@@ -316,6 +316,7 @@ export function RightWorkbenchPane({
 
   const onRemoteGroupAppliedRef = useRef(onRemoteGroupApplied);
   onRemoteGroupAppliedRef.current = onRemoteGroupApplied;
+  const activeTabBySessionRef = useRef<Map<string, string>>(new Map());
   const handleApplyRemoteGroup = useCallback((payload: WorkbenchStateUpdatePayload) => {
     const nextTabs = payload.group.tabs.map((tab) =>
       tab.kind === "browser" ? { ...tab, initialUrl: tab.currentUrl } : tab
@@ -324,6 +325,9 @@ export function RightWorkbenchPane({
       nextTabs.find((tab) => tab.id === payload.group.activeTabId)?.id ?? nextTabs[0]?.id ?? "";
     tabsRef.current = nextTabs;
     activeTabIdRef.current = nextActive;
+    if (typeof payload.dockTargetSessionId === "string" && nextActive) {
+      activeTabBySessionRef.current.set(payload.dockTargetSessionId, nextActive);
+    }
     setTabs(nextTabs);
     setActiveTabId(nextActive);
     onRemoteGroupAppliedRef.current?.(payload);
@@ -430,7 +434,6 @@ export function RightWorkbenchPane({
     []
   );
 
-  const activeTabBySessionRef = useRef<Map<string, string>>(new Map());
   const prevSessionIdRef = useRef<string | null | undefined>(activeSessionId);
   useEffect(() => {
     if (activeSessionId === undefined) return;

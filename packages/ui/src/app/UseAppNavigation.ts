@@ -443,8 +443,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       pendingSpaceVisit.current = { page: currentPage, history: visits };
       replaySpace.current = { path: ref.relativePath, directory: false };
       if (navTab === "space") recordVisit();
-      setRequestedSpaceFilePath(filePath);
     }
+    setRequestedSpaceFilePath(filePath);
   }
 
   async function openSpaceFileInProject(

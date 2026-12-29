@@ -96,6 +96,7 @@ export function useAppState() {
   });
 
   const pendingJumpSessionIdRef = useRef<string | null>(null);
+  const pendingNewChatProjectIdRef = useRef<string | null>(null);
   const pendingJumpScheduleTaskIdRef = useRef<string | null>(null);
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
@@ -303,6 +304,7 @@ export function useAppState() {
     activeSessionId,
     activeSessionRef,
     pendingJumpSessionIdRef,
+    pendingNewChatProjectIdRef,
     stickToBottomRef: scroll.stickToBottomRef,
     providers,
     currentProviderId,
@@ -544,6 +546,7 @@ export function useAppState() {
     activeProjectId,
     setActiveProjectId,
     pendingJumpSessionIdRef,
+    pendingNewChatProjectIdRef,
     pendingJumpScheduleTaskIdRef,
     sessions,
     setSessions,
