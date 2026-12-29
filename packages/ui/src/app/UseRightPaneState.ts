@@ -291,8 +291,9 @@ export function useRightPaneState({
     void restoreLayout(persisted).catch(() => {});
   }, []);
 
-  // Persist active detached workbench windows whenever Hub state updates in the main window
+  // Persist active detached workbench windows & updated bounds whenever Hub summaries change in main window
   const persistSeqRef = useRef(0);
+  const lastPersistedSummaryKeyRef = useRef<string>("");
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (document.documentElement.dataset.workbenchWindow === "true") return;
@@ -300,8 +301,23 @@ export function useRightPaneState({
     if (!api?.onStateUpdated || !api?.getState) return;
 
     const persistSummaries = async (windows: WorkbenchWindowSummary[]) => {
-      const seq = ++persistSeqRef.current;
       const detachedSummaries = windows.filter((w) => isDetachedWorkbenchWindowId(w.windowId));
+      const summaryKey = JSON.stringify(
+        detachedSummaries.map((w) => [
+          w.windowId,
+          w.projectId,
+          w.tabCount,
+          w.activeTabId,
+          w.bounds?.x ?? null,
+          w.bounds?.y ?? null,
+          w.bounds?.width ?? null,
+          w.bounds?.height ?? null,
+        ])
+      );
+      if (summaryKey === lastPersistedSummaryKeyRef.current) return;
+      lastPersistedSummaryKeyRef.current = summaryKey;
+
+      const seq = ++persistSeqRef.current;
       if (detachedSummaries.length === 0) {
         savePersistedDetachedWorkbenches(null);
         return;
@@ -343,7 +359,6 @@ export function useRightPaneState({
     };
 
     return api.onStateUpdated((payload) => {
-      if (payload.windowId !== "main" && payload.reason === "sync") return;
       if (Array.isArray(payload.windows)) {
         void persistSummaries(payload.windows);
       }

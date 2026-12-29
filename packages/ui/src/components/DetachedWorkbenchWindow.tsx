@@ -21,7 +21,11 @@ import { FloatingToastViewport, ToastScopeProvider } from "./FloatingToast.js";
 import { RightWorkbenchPane, type WorkbenchDockSyncApi } from "./RightWorkbenchPane.js";
 import type { SidechatTabRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
 import { useDetachedWindowDragHandle } from "./UseTabStripTearOff.js";
-import { forwardWorkbenchActionToMainChat } from "./UseWorkbenchDockSync.js";
+import {
+  forwardWorkbenchActionToMainChat,
+  markTerminalMigrating,
+  rollbackMigratingTerminals,
+} from "./UseWorkbenchDockSync.js";
 
 export interface DetachedWorkbenchWindowProps {
   windowId: DetachedWorkbenchWindowId;
@@ -418,16 +422,31 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
     }
   }, []);
 
-  // Unified Pointer-driven custom header drag handle via UseTabStripTearOff (avoids macOS app-region drag)
+  // Unified Pointer-driven custom header drag handle via UseTabStripTearOff (avoids macOS app-region drag).
+  // Plain window repositioning on desktop must NEVER trigger destructive dirty/BrowserBridge prompts;
+  // snapshots are captured on drop (pointerup) before dragEnd so docking preserves live PTY & tab state.
   const { dragging: draggingWindow, handlePointerDown: handleDragPointerDown } = useDetachedWindowDragHandle({
     windowId,
     tabIds: currentTabIds,
     label: groupCtx.projectName || t("dr.wb.windowTitle"),
-    onRequestDockStart: async () => {
+    getTransferSnapshots: async (ids) => {
       const sync = dockSyncRef.current;
-      const ids = tabsStateRef.current.tabs.map((tab) => tab.id);
-      if (!sync || ids.length === 0) return true;
-      return sync.requestTearOffStart("pane", ids);
+      if (!sync || ids.length === 0) return undefined;
+      const terminalIds = tabsStateRef.current.tabs
+        .filter((tab) => tab.kind === "terminal" && ids.includes(tab.id))
+        .map((tab) => tab.id);
+      const snapshots = await sync.captureSnapshotsForTabs(ids);
+      if (terminalIds.length > 0) {
+        for (const id of terminalIds) markTerminalMigrating(id);
+        window.setTimeout(() => {
+          if (!mountedRef.current) return;
+          const stillMounted = terminalIds.filter((id) =>
+            tabsStateRef.current.tabs.some((tab) => tab.id === id)
+          );
+          rollbackMigratingTerminals(stillMounted);
+        }, 400);
+      }
+      return snapshots;
     },
   });
 

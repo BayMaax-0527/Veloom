@@ -28,6 +28,21 @@ interface RightTerminalTabProps {
   onSendTerminalOutputToChat?: (prompt: string) => void;
 }
 
+/**
+ * Removes any prefix of live chunks queued during `terminal.attach()` that is already present at
+ * the tail of `bufferedOutput` so reattach never duplicates in-flight terminal output.
+ */
+export function dedupeTerminalReplayOverlap(bufferedOutput: string, queuedText: string): string {
+  if (!bufferedOutput || !queuedText) return queuedText;
+  const maxOverlap = Math.min(bufferedOutput.length, queuedText.length, 4096);
+  for (let len = maxOverlap; len > 0; len -= 1) {
+    if (bufferedOutput.endsWith(queuedText.slice(0, len))) {
+      return queuedText.slice(len);
+    }
+  }
+  return queuedText;
+}
+
 function readTerminalTheme() {
   const isDark = document.documentElement.getAttribute("data-theme") === "dark";
   const style = getComputedStyle(document.documentElement);
@@ -226,13 +241,22 @@ export function RightTerminalTab({
               sessionIdRef.current = attachedId;
               if (tabId) recordTerminalPtySession(tabId, attachedId);
               onPtySessionIdChangeRef.current?.(attachedId);
-              if (attached.bufferedOutput) {
-                term.write(attached.bufferedOutput);
+              const buffered = attached.bufferedOutput || "";
+              if (buffered) {
+                term.write(buffered);
               }
               const queued = earlyEvents.get(attachedId);
               earlyEvents.clear();
               if (queued) {
-                for (const item of queued) applyTerminalEvent(item);
+                const queuedText = queued
+                  .filter((item): item is { type: "data"; data: string } => item.type === "data")
+                  .map((item) => item.data)
+                  .join("");
+                const remainder = dedupeTerminalReplayOverlap(buffered, queuedText);
+                if (remainder) term.write(remainder);
+                for (const item of queued) {
+                  if (item.type === "exit") applyTerminalEvent(item);
+                }
               }
               if (attached.shell) {
                 setShellName(attached.shell);

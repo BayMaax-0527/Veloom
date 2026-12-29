@@ -3,7 +3,7 @@ import { t } from "@veloom/shared/I18n.js";
 import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type { WorkbenchForwardToChatPayload } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { PanelRightOpen } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { confirmAction } from "../components/ConfirmDialog.js";
 import detachedStyles from "../components/DetachedWorkbenchWindow.module.css";
 import { pushFloatingToast } from "../components/FloatingToast.js";
@@ -79,14 +79,23 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
     });
   }, []);
 
+  // Explicitly clear main's rightEdgeDockRect in useLayoutEffect BEFORE child tab strip useEffect reports tabStripRect
+  useLayoutEffect(() => {
+    const reportDropZones = window.veloom?.workbench?.reportDropZones;
+    if (typeof reportDropZones !== "function" || !nav.rightbarVisible) return;
+    setEdgeDockActive(false);
+    void reportDropZones({
+      windowId: "main",
+      tabStripRect: null,
+      tabRects: [],
+      rightEdgeDockRect: null,
+    }).catch(() => {});
+  }, [nav.rightbarVisible]);
+
   // Report 56px right-edge dock zone when main right pane is collapsed
   useEffect(() => {
     const reportDropZones = window.veloom?.workbench?.reportDropZones;
-    if (typeof reportDropZones !== "function") return;
-    if (nav.rightbarVisible) {
-      setEdgeDockActive(false);
-      return;
-    }
+    if (typeof reportDropZones !== "function" || nav.rightbarVisible) return;
     const reportEdge = () => {
       const width = window.innerWidth;
       const height = window.innerHeight;

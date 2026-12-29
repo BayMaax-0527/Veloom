@@ -20,6 +20,11 @@ import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
+  consumeTabTransferSnapshot,
+  registerBrowserTabWebContentsId,
+  registerTabTransferCollector,
+} from "./UseWorkbenchDockSync.js";
+import {
   type BrowserHistoryItem,
   buildUntrustedWebExcerptPrompt,
   extractLocalHtmlPreviewToken,
@@ -51,6 +56,7 @@ export {
 };
 
 interface RightBrowserTabProps {
+  tabId?: string;
   initialUrl?: string;
   active: boolean;
   onTitleChange?: (title: string) => void;
@@ -70,6 +76,7 @@ interface BrowserDownloadState {
 }
 
 export function RightBrowserTab({
+  tabId,
   initialUrl = "",
   active,
   onTitleChange,
@@ -87,6 +94,10 @@ export function RightBrowserTab({
   const [webContentsId, setWebContentsId] = useState<number | null>(null);
   const [latestDownload, setLatestDownload] = useState<BrowserDownloadState | null>(null);
   const [bridgeState, setBridgeState] = useState<BrowserBridgeControlState | null>(null);
+  const committedUrlRef = useRef(committedUrl);
+  committedUrlRef.current = committedUrl;
+  const addressInputRef = useRef(addressInput);
+  addressInputRef.current = addressInput;
   const mountedRef = useRef(true);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -96,6 +107,40 @@ export function RightBrowserTab({
       mountedRef.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!tabId) return;
+    return registerBrowserTabWebContentsId(tabId, webContentsId);
+  }, [tabId, webContentsId]);
+  useEffect(() => {
+    if (!tabId) return;
+    return registerTabTransferCollector(tabId, () => {
+      let currentUrl = committedUrlRef.current || addressInputRef.current;
+      try {
+        const liveUrl = webviewRef.current?.getURL?.();
+        if (liveUrl && liveUrl !== "about:blank") currentUrl = liveUrl;
+      } catch {
+        // webview not mounted or guest unavailable
+      }
+      return {
+        kind: "browser",
+        currentUrl,
+      };
+    });
+  }, [tabId]);
+  useEffect(() => {
+    if (!tabId) return;
+    let cancelled = false;
+    void consumeTabTransferSnapshot(tabId).then((snapshot) => {
+      if (cancelled || !snapshot || snapshot.kind !== "browser" || !snapshot.currentUrl) return;
+      const safe = sanitizeSafeHttpUrl(snapshot.currentUrl);
+      if (!safe) return;
+      setCommittedUrl((prev) => prev || safe);
+      setAddressInput((prev) => prev || safe);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tabId]);
   useEffect(() => {
     const onDl = (ev: Event) => {
       const detail = (ev as CustomEvent<BrowserDownloadState>).detail;

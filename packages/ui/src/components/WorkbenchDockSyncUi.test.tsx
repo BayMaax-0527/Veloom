@@ -18,8 +18,10 @@ import { registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { DetachedWorkbenchWindow } from "./DetachedWorkbenchWindow.js";
 import { captureSelectedTextAsTodo, captureSelectedTextToLoom } from "./markdown/MarkdownEditorHelpers.js";
+import { dedupeTerminalReplayOverlap } from "./RightTerminalTab.js";
 import { RightWorkbenchPane } from "./RightWorkbenchPane.js";
 import { getDetachableTabIds, reorderWorkbenchTabs } from "./RightWorkbenchTabActions.js";
+import { RightWorkbenchTabStrip } from "./RightWorkbenchTabStrip.js";
 import type { RightTabItem } from "./RightWorkbenchTypes.js";
 import {
   clearAllMigratingTerminals,
@@ -27,6 +29,7 @@ import {
   isTerminalMigrating,
   markTerminalMigrating,
   prepareTabsForMigration,
+  registerBrowserTabWebContentsId,
 } from "./UseWorkbenchDockSync.js";
 
 const mockXtermInstances: Array<{
@@ -616,5 +619,218 @@ describe("WorkbenchDockSync, DetachedWorkbenchWindow, and RightTerminalTab migra
         value: prev,
       });
     }
+  });
+
+  it("P0 #2 & P1 #6: detached window syncs local tab changes without echo and ignores main sync broadcasts", async () => {
+    let stateListener: ((payload: WorkbenchStateUpdatePayload) => void) | null = null;
+    const syncSpy = vi.fn(async (snapshot) => ({
+      windowId: "det-sync" as const,
+      group: { windowId: "det-sync" as const, ...snapshot, revision: 2 },
+      windows: [],
+      dropTarget: null,
+      maxDetachedWindows: 4,
+      reason: "sync" as const,
+    }));
+
+    const initialPayload: WorkbenchStateUpdatePayload = {
+      windowId: "det-sync",
+      group: {
+        windowId: "det-sync",
+        projectId: "proj-1",
+        projectRoot: "/proj/alpha",
+        projectName: "Alpha",
+        activeSessionId: "sess-1",
+        tabs: [{ id: "files", kind: "files", title: "Files" }],
+        activeTabId: "files",
+        revision: 1,
+      },
+      windows: [],
+      dropTarget: null,
+      maxDetachedWindows: 4,
+      reason: "init",
+    };
+
+    ({ restore: restoreClient } = installMockVeloomClient({
+      workbench: {
+        getState: async () => initialPayload,
+        syncMainGroup: syncSpy,
+        onStateUpdated: (cb) => {
+          stateListener = cb;
+          return () => {
+            stateListener = null;
+          };
+        },
+      },
+    }));
+
+    render(<DetachedWorkbenchWindow windowId="det-sync" />);
+    await waitFor(() => expect(screen.getByTestId("detached-project-badge").textContent).toContain("Alpha"));
+    // Zero redundant echo sync right after applying initial remote group
+    expect(syncSpy).not.toHaveBeenCalled();
+
+    // Open a new guide tab locally inside the detached window -> must sync back to Hub
+    fireEvent.click(screen.getByRole("button", { name: /New Tab/i }));
+    await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
+    expect(syncSpy.mock.calls[0]?.[0].tabs).toHaveLength(2);
+
+    // A stale "sync" broadcast from Hub (e.g. triggered by main window) must NOT wipe local detached tabs
+    act(() => {
+      stateListener?.({
+        ...initialPayload,
+        group: { ...initialPayload.group, revision: 3 },
+        reason: "sync",
+      });
+    });
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+  });
+
+  it("P1 #5, #7 & P2 #9, #10: window drag skips destructive prompts, BrowserBridge scopes by webContentsId, terminal dedupes replay, self-strip hides drop bar", async () => {
+    const cancelSpy = vi.fn(async () => ({
+      phase: "idle" as const,
+      sessionId: null,
+      tabWebContentsId: null,
+      url: "",
+      title: "",
+      activeAction: null,
+      reason: null,
+      lastDownloadRelativePath: null,
+      updatedAt: 0,
+    }));
+    const dragStartSpy = vi.fn(async (_req: { label?: string }) => ({
+      ok: true,
+      dragId: "w-1",
+      dropTarget: null,
+    }));
+    const dragEndSpy = vi.fn(async (_req: unknown) => ({ ok: true, action: "moved" as const }));
+    const longProjectName = "P".repeat(310);
+
+    ({ restore: restoreClient } = installMockVeloomClient({
+      browserBridge: {
+        getState: async () => ({
+          phase: "controlling",
+          sessionId: "sess-1",
+          tabWebContentsId: 42,
+          url: "https://example.com",
+          title: "Controlled",
+          activeAction: "click",
+          reason: null,
+          lastDownloadRelativePath: null,
+          updatedAt: 1,
+        }),
+        cancel: cancelSpy,
+      },
+      workbench: {
+        getState: async () => ({
+          windowId: "det-move",
+          group: {
+            windowId: "det-move",
+            projectId: "proj-1",
+            projectRoot: "/proj/alpha",
+            projectName: longProjectName,
+            activeSessionId: "sess-1",
+            tabs: [
+              {
+                id: "browser:b-other",
+                kind: "browser",
+                title: "Other",
+                initialUrl: "https://other.test",
+                currentUrl: "https://other.test",
+              },
+            ],
+            activeTabId: "browser:b-other",
+            revision: 1,
+          },
+          windows: [],
+          dropTarget: null,
+          maxDetachedWindows: 4,
+          reason: "init",
+        }),
+        dragStart: dragStartSpy,
+        dragEnd: dragEndSpy,
+      },
+    }));
+
+    // 1. BrowserBridge active guard ignores unrelated browser tab with different webContentsId (99 !== 42)
+    const unregOther = registerBrowserTabWebContentsId("browser:b-other", 99);
+    const otherTab: RightTabItem = {
+      id: "browser:b-other",
+      kind: "browser",
+      title: "Other",
+      initialUrl: "https://other.test",
+      currentUrl: "https://other.test",
+    };
+    try {
+      const prep = await prepareTabsForMigration([otherTab], [otherTab.id]);
+      expect(prep.ok).toBe(true);
+      expect(cancelSpy).not.toHaveBeenCalled();
+    } finally {
+      unregOther();
+    }
+
+    // 2. Plain detached window drag does NOT open BrowserBridge modal, slices label <= 256, and passes transferSnapshots to dragEnd
+    render(<DetachedWorkbenchWindow windowId="det-move" />);
+    await waitFor(() => expect(screen.getByTestId("detached-window-drag-handle")).toBeTruthy());
+    const handle = screen.getByTestId("detached-window-drag-handle");
+    fireEvent.pointerDown(handle, {
+      pointerId: 7,
+      button: 0,
+      isPrimary: true,
+      clientX: 10,
+      clientY: 10,
+      screenX: 100,
+      screenY: 100,
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 7,
+      clientX: 40,
+      clientY: 20,
+      screenX: 130,
+      screenY: 110,
+    });
+    await waitFor(() => expect(dragStartSpy).toHaveBeenCalled());
+    const startedCall = dragStartSpy.mock.calls[0]?.[0] as { label?: string } | undefined;
+    expect(startedCall?.label).toBeTruthy();
+    expect((startedCall?.label ?? "").length).toBeLessThanOrEqual(256);
+    expect(cancelSpy).not.toHaveBeenCalled();
+
+    fireEvent.pointerUp(window, { pointerId: 7, clientX: 40, clientY: 20, screenX: 130, screenY: 110 });
+    await waitFor(() => expect(dragEndSpy).toHaveBeenCalled());
+    expect(dragEndSpy.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({
+        sourceWindowId: "det-move",
+        cancelled: false,
+        transferSnapshots: expect.objectContaining({
+          "browser:b-other": expect.objectContaining({ kind: "browser", currentUrl: "https://other.test/" }),
+        }),
+      })
+    );
+
+    // 3. Terminal replay dedupe trims overlapping tail without losing new output
+    expect(dedupeTerminalReplayOverlap("line1\r\nhello world", "hello world\r\nline2")).toBe("\r\nline2");
+    expect(dedupeTerminalReplayOverlap("abc", "def")).toBe("def");
+
+    // 4. Self-strip remote drop target must not render a misleading drop indicator
+    cleanup();
+    render(
+      <RightWorkbenchTabStrip
+        windowId="main"
+        tabs={[{ id: "files", kind: "files", title: "Files" }]}
+        activeTabId="files"
+        visible
+        fullscreen={false}
+        dropTarget={{
+          targetWindowId: "main",
+          sourceWindowId: "main",
+          mode: "tabstrip",
+          insertIndex: 0,
+          active: true,
+        }}
+        onSelectTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        onToggleFullscreen={vi.fn()}
+        onCollapse={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId("workbench-drop-indicator")).toBeNull();
   });
 });

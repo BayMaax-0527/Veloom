@@ -214,6 +214,7 @@ export function RightWorkbenchTabBody({
           return (
             <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title={t("dr.body.browserError")}>
               <RightBrowserTab
+                tabId={tab.id}
                 initialUrl={tab.initialUrl}
                 active={isTabActive}
                 onTitleChange={(nextTitle) => onUpdateTabTitle(tab.id, nextTitle.slice(0, 28))}

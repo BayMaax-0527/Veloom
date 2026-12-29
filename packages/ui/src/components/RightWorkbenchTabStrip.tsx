@@ -1,5 +1,9 @@
 import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
-import type { WorkbenchDropTargetState, WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
+import type {
+  WorkbenchDropTargetState,
+  WorkbenchTransferSnapshotMap,
+  WorkbenchWindowId,
+} from "@veloom/shared/WorkbenchWindowTypes.js";
 import {
   ArrowLeftToLine,
   BarChart3,
@@ -60,6 +64,9 @@ export interface RightWorkbenchTabStripProps {
   onDockToMain?: () => void;
   onReorderTab?: (fromIndex: number, toIndex: number) => void;
   onRequestTearOffStart?: (mode: "tab" | "pane", tabIds: string[]) => Promise<boolean>;
+  onGetTransferSnapshots?: (
+    tabIds: string[]
+  ) => Promise<WorkbenchTransferSnapshotMap | undefined> | WorkbenchTransferSnapshotMap | undefined;
 }
 
 interface TabContextMenuState {
@@ -363,6 +370,7 @@ export function RightWorkbenchTabStrip({
   onDockToMain,
   onReorderTab,
   onRequestTearOffStart,
+  onGetTransferSnapshots,
 }: RightWorkbenchTabStripProps) {
   const { t } = useT();
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -412,6 +420,7 @@ export function RightWorkbenchTabStrip({
       getPaneLabel: (count) => t("dr.wb.dragPaneLabel", { count }),
       onReorderTab,
       onRequestTearOffStart,
+      getTransferSnapshots: onGetTransferSnapshots,
       onDragActiveChange: handleDragActiveChange,
     });
 
@@ -485,7 +494,10 @@ export function RightWorkbenchTabStrip({
   }, [activeTabId, tabs.length, visible, syncTabOverflow]);
 
   const isRemoteTabStripDrop = Boolean(
-    dropTarget?.active && dropTarget.mode === "tabstrip" && dropTarget.targetWindowId === effectiveWindowId
+    dropTarget?.active &&
+      dropTarget.mode === "tabstrip" &&
+      dropTarget.targetWindowId === effectiveWindowId &&
+      dropTarget.sourceWindowId !== effectiveWindowId
   );
   const activeInsertIndex =
     localInsertIndex !== null

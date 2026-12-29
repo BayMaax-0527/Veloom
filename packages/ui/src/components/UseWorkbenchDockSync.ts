@@ -10,11 +10,13 @@ import {
   type WorkbenchWindowId,
   type WorkbenchWindowSummary,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isMindMapFileName, isOfficeDocExt, isSpreadsheetExt } from "../../../shared/src/AttachmentTypes.js";
+import type { FileEntry } from "../../../shared/src/Types.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { pushFloatingToast } from "./FloatingToast.js";
+import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { getDetachableTabIds } from "./RightWorkbenchTabActions.js";
 import type { RightTabItem } from "./RightWorkbenchTypes.js";
 
@@ -107,6 +109,74 @@ export async function consumeTabTransferSnapshot(tabId: string): Promise<Workben
   } catch {
     return null;
   }
+}
+
+function findScrollableHost(root: HTMLElement | null): HTMLElement | null {
+  if (!root) return null;
+  return (
+    root.querySelector<HTMLElement>(
+      ".cm-scroller, .mde-body, .office-body, .pdf-body, .dp-body, .file-preview-body"
+    ) ?? root
+  );
+}
+
+export function usePreviewTransferSync(
+  entry: FileEntry,
+  rootRef: RefObject<HTMLElement | null>,
+  mode?: MarkdownEditorMode,
+  onRestoreMode?: (mode: MarkdownEditorMode) => void
+): void {
+  const tabId = `preview:${entry.path}`;
+  const filePath = entry.path;
+  const kind: "mindmap" | "office" | "text" = isMindMapFileName(entry.name)
+    ? "mindmap"
+    : isOfficeDocExt(entry.ext) || isSpreadsheetExt(entry.ext)
+      ? "office"
+      : "text";
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const onRestoreModeRef = useRef(onRestoreMode);
+  onRestoreModeRef.current = onRestoreMode;
+
+  useEffect(() => {
+    return registerTabTransferCollector(tabId, () => {
+      const scroller = findScrollableHost(rootRef.current);
+      const scrollTop = scroller ? Math.max(0, Math.round(scroller.scrollTop)) : 0;
+      if (kind === "mindmap") {
+        return { kind: "mindmap", filePath };
+      }
+      if (kind === "office") {
+        return { kind: "office", filePath, scrollTop };
+      }
+      return { kind: "text", filePath, scrollTop, mode: modeRef.current };
+    });
+  }, [tabId, filePath, kind, rootRef]);
+
+  useEffect(() => {
+    let active = true;
+    void consumeTabTransferSnapshot(tabId).then((snapshot) => {
+      if (!active || !snapshot) return;
+      if (snapshot.kind === "text" && snapshot.mode) {
+        onRestoreModeRef.current?.(snapshot.mode);
+      }
+      const targetScrollTop =
+        (snapshot.kind === "text" || snapshot.kind === "office") &&
+        typeof snapshot.scrollTop === "number" &&
+        snapshot.scrollTop > 0
+          ? snapshot.scrollTop
+          : 0;
+      if (targetScrollTop > 0) {
+        requestAnimationFrame(() => {
+          if (!active) return;
+          const scroller = findScrollableHost(rootRef.current);
+          if (scroller) scroller.scrollTop = targetScrollTop;
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [tabId, rootRef]);
 }
 
 export async function captureTransferSnapshotsForTabs(
@@ -297,6 +367,7 @@ export interface RightWorkbenchTabStripDockProps {
   onDockToMain?: () => void;
   onReorderTab: (fromIndex: number, toIndex: number) => void;
   onRequestTearOffStart: (mode: "tab" | "pane", tabIds: string[]) => Promise<boolean>;
+  onGetTransferSnapshots: (tabIds: readonly string[]) => Promise<WorkbenchTransferSnapshotMap>;
 }
 
 export interface WorkbenchDockSyncApi {
@@ -399,7 +470,7 @@ export function useWorkbenchDockSync({
   const onReorderTabRef = useRef(onReorderTab);
   onReorderTabRef.current = onReorderTab;
 
-  const applyingRemoteRef = useRef(false);
+  const hydratedRef = useRef(!detached);
   const lastRemoteRevisionRef = useRef<number>(-1);
   const lastSyncedFingerprintRef = useRef<string>("");
 
@@ -431,19 +502,31 @@ export function useWorkbenchDockSync({
         lastRemoteRevisionRef.current = rev;
       }
 
-      // Main window preserves its local React tabs on initial getState / echo sync;
-      // apply remote group only on hub mutations (detach, merge, dock, close, restore) or in detached windows.
-      const shouldApplyGroup =
-        detached || (!isInitialFetch && payload.reason !== "sync" && payload.reason !== "focus");
+      // Detached windows hydrate from initial getState, then only apply structural Hub mutations
+      // (detach/merge/dock/close/restore/init) — never overwrite live tabs on "sync" or "focus" broadcasts.
+      const shouldApplyGroup = isInitialFetch
+        ? detached
+        : payload.reason !== "sync" && payload.reason !== "focus";
       if (shouldApplyGroup) {
-        applyingRemoteRef.current = true;
-        try {
-          onApplyRemoteGroupRef.current(payload);
-        } finally {
-          queueMicrotask(() => {
-            applyingRemoteRef.current = false;
-          });
-        }
+        hydratedRef.current = true;
+        const appliedTabs = enrichTerminalTabsForSync(
+          payload.group.tabs.map((tab) =>
+            tab.kind === "browser" ? { ...tab, initialUrl: tab.currentUrl } : tab
+          ) as RightTabItem[]
+        );
+        const appliedActiveId =
+          appliedTabs.find((tab) => tab.id === payload.group.activeTabId)?.id ?? appliedTabs[0]?.id ?? "";
+        lastSyncedFingerprintRef.current = buildMainSyncFingerprint({
+          projectId: payload.group.projectId,
+          projectRoot: payload.group.projectRoot,
+          projectName: payload.group.projectName,
+          activeSessionId: payload.group.activeSessionId,
+          tabs: appliedTabs,
+          activeTabId: appliedActiveId,
+        });
+        onApplyRemoteGroupRef.current(payload);
+      } else if (isInitialFetch) {
+        hydratedRef.current = true;
       }
       if (!detached && payload.expandMainPane) {
         onExpandMainPaneRef.current?.();
@@ -454,7 +537,11 @@ export function useWorkbenchDockSync({
       void api
         .getState(windowId)
         .then((initial) => handlePayload(initial, true))
-        .catch(() => {});
+        .catch(() => {
+          if (active) hydratedRef.current = true;
+        });
+    } else {
+      hydratedRef.current = true;
     }
 
     const unsubState =
@@ -476,12 +563,11 @@ export function useWorkbenchDockSync({
     };
   }, [enabled, windowId, detached]);
 
-  // Keep main group synchronized with Hub without feedback loops
+  // Keep both main and detached window groups synchronized with Hub (echo-free via fingerprint match)
   useEffect(() => {
-    if (!enabled || detached || windowId !== "main" || typeof window === "undefined") return;
-    if (applyingRemoteRef.current) return;
-    const syncMainGroup = window.veloom?.workbench?.syncMainGroup;
-    if (typeof syncMainGroup !== "function") return;
+    if (!enabled || !hydratedRef.current || typeof window === "undefined") return;
+    const syncGroup = window.veloom?.workbench?.syncMainGroup;
+    if (typeof syncGroup !== "function") return;
     const serializedTabs = enrichTerminalTabsForSync(tabs);
     const payload = {
       projectId,
@@ -494,12 +580,12 @@ export function useWorkbenchDockSync({
     const fingerprint = buildMainSyncFingerprint(payload);
     if (fingerprint === lastSyncedFingerprintRef.current) return;
     lastSyncedFingerprintRef.current = fingerprint;
-    void syncMainGroup(payload)
+    void syncGroup(payload)
       .then((res) => {
         if (res && Array.isArray(res.windows)) setWindows(res.windows);
       })
       .catch(() => {});
-  }, [enabled, detached, windowId, projectId, projectRoot, projectName, activeSessionId, tabs, activeTabId]);
+  }, [enabled, projectId, projectRoot, projectName, activeSessionId, tabs, activeTabId]);
 
   const detachTabIds = useCallback(
     async (tabIds: string[]): Promise<boolean> => {
@@ -716,6 +802,7 @@ export function useWorkbenchDockSync({
         : undefined,
       onReorderTab: (from, to) => onReorderTabRef.current(from, to),
       onRequestTearOffStart: requestTearOffStart,
+      onGetTransferSnapshots: captureSnapshotsForTabs,
     }),
     [
       windowId,
@@ -727,6 +814,7 @@ export function useWorkbenchDockSync({
       moveTabToWindow,
       dockToMain,
       requestTearOffStart,
+      captureSnapshotsForTabs,
     ]
   );
 

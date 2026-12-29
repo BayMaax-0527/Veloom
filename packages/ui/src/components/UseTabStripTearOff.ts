@@ -68,6 +68,9 @@ export interface UseDetachedWindowDragHandleOptions {
   tabIds: string[];
   label: string;
   onRequestDockStart?: () => Promise<boolean>;
+  getTransferSnapshots?: (
+    tabIds: string[]
+  ) => Promise<WorkbenchTransferSnapshotMap | undefined> | WorkbenchTransferSnapshotMap | undefined;
 }
 
 interface ActiveStripDragSession {
@@ -453,10 +456,11 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
         setDragPhase(nextPhase);
         if (mode === "tab" && session.tabId) setDraggingTabId(session.tabId);
 
-        const label =
+        const rawLabel =
           mode === "pane"
             ? (opts.getPaneLabel?.(session.tabIds.length) ?? session.tabLabel)
             : session.tabLabel;
+        const label = rawLabel.slice(0, 256);
 
         session.dragStartPromise = wb
           .dragStart({
@@ -730,7 +734,13 @@ export function useDetachedWindowDragHandle(options: UseDetachedWindowDragHandle
     }
     setDragging(false);
     if (session.ipcDragStarted) {
-      dispatchIpcDragEnd(optionsRef.current.windowId, cancelled, session.dragStartPromise);
+      const opts = optionsRef.current;
+      dispatchIpcDragEnd(
+        opts.windowId,
+        cancelled,
+        session.dragStartPromise,
+        opts.getTransferSnapshots ? async () => opts.getTransferSnapshots?.(opts.tabIds) : undefined
+      );
     }
   }, []);
 
@@ -815,7 +825,7 @@ export function useDetachedWindowDragHandle(options: UseDetachedWindowDragHandle
                 sourceWindowId: opts.windowId,
                 mode: "window",
                 tabIds: opts.tabIds,
-                label: opts.label,
+                label: opts.label.slice(0, 256),
                 windowOffset: { x: Math.round(session.startClientX), y: Math.round(session.startClientY) },
               })
               .catch(() => {
