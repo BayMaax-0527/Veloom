@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { access, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
@@ -19,7 +19,7 @@ import {
 } from "@veloom/shared/SafeOfficeZip.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { OfficePreviewData, PptSlidePreview, WordBlockPreview } from "@veloom/shared/Types.js";
-import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
+import { renameWithWinRetry, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { computeFileRevisionSha256 } from "./FileSnapshotStore.js";
 import { HARDENED_PDFJS_OPTIONS, sofficeSemaphore } from "./LocalMediaLimiter.js";
 import { parseStyledPptxSlides } from "./PptxPreviewParser.js";
@@ -28,6 +28,13 @@ export { decodeXmlEntities };
 export const normalizePptxTargetPath = normalizeOfficePartPath;
 
 const execFileAsync = promisify(execFile);
+const SOFFICE_HEADLESS_FLAGS = [
+  "--headless",
+  "--nologo",
+  "--nodefault",
+  "--nolockcheck",
+  "--norestore",
+] as const;
 const MAX_PDF_BYTES = 40 * 1024 * 1024;
 const MAX_PREVIEW_CACHE_BYTES = 200 * 1024 * 1024;
 const MAX_PREVIEW_CACHE_FILES = 60;
@@ -87,8 +94,9 @@ async function runSofficeIsolatedProcess(
   args: readonly string[],
   options: { timeoutMs: number; env?: NodeJS.ProcessEnv }
 ): Promise<void> {
+  const launch = resolveSafeSpawnCommand(soffice, args, options.env ?? process.env);
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(soffice, [...args], {
+    const child = spawn(launch.command, launch.args, {
       env: options.env ?? process.env,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
@@ -410,6 +418,7 @@ export async function tryConvertOfficeToPdfBase64(
         const workDir = join(cacheDir, `tmp-${key}-${randomUUID().slice(0, 8)}`);
         const profileDir = join(workDir, "lo-profile");
         await mkdir(profileDir, { recursive: true });
+        const realProfile = await realpath(profileDir).catch(() => profileDir);
         try {
           const timeoutMs = options?.timeoutMs ?? 30_000;
           const env = await officeFontEnvironment(workDir);
@@ -422,12 +431,8 @@ export async function tryConvertOfficeToPdfBase64(
               runSofficeIsolatedProcess(
                 soffice,
                 [
-                  "--headless",
-                  "--nologo",
-                  "--nodefault",
-                  "--nolockcheck",
-                  "--norestore",
-                  `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+                  ...SOFFICE_HEADLESS_FLAGS,
+                  `-env:UserInstallation=${pathToFileURL(realProfile).href}`,
                   "--convert-to",
                   "pdf",
                   "--outdir",
@@ -714,18 +719,14 @@ export async function extractLegacyDocBlocksViaSoffice(
 ): Promise<{ blocks: WordBlockPreview[]; warnings: string[] } | null> {
   const soffice = sofficeOverride ?? (await findSofficeBinary());
   if (!soffice) return null;
-  const workDir = join(tmpdir(), `veloom-doc-blocks-${randomUUID().slice(0, 8)}`);
+  const workDir = join(
+    await realpath(tmpdir()).catch(() => tmpdir()),
+    `veloom-doc-blocks-${randomUUID().slice(0, 8)}`
+  );
   const profileDir = join(workDir, "lo-profile");
   await mkdir(profileDir, { recursive: true });
   const stem = basename(filePath, extname(filePath));
-  const commonArgs = [
-    "--headless",
-    "--nologo",
-    "--nodefault",
-    "--nolockcheck",
-    "--norestore",
-    `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
-  ];
+  const commonArgs = [...SOFFICE_HEADLESS_FLAGS, `-env:UserInstallation=${pathToFileURL(profileDir).href}`];
   try {
     const env = await officeFontEnvironment(workDir);
     // Prefer converting to .docx so headings, lists, and tables are preserved cleanly.

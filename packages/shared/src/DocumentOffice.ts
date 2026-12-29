@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { access, mkdir, readFile, rm } from "node:fs/promises";
+import { access, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, extname, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,9 +10,8 @@ import { DOMParser } from "@xmldom/xmldom";
 import type JSZip from "jszip";
 import { selectPages, type DocumentContent, type DocumentReadOptions } from "./DocumentReadContract.js";
 import { createPlatformAdapter, platformAdapter } from "./PlatformAdapter.js";
-import { resolveSafeSpawnCommand } from "./WinFsHelpers.js";
 import { loadBoundedOfficeZip, readBoundedZipBuffer, readBoundedZipText } from "./SafeOfficeZip.js";
-import { readEnvPath } from "./WinFsHelpers.js";
+import { readEnvPath, resolveSafeSpawnCommand } from "./WinFsHelpers.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -334,7 +333,8 @@ export async function extractLegacyDocTextViaSoffice(
   sofficePath: string,
   signal?: AbortSignal
 ): Promise<string> {
-  const workDir = join(tmpdir(), `veloom-doc-txt-${randomUUID().slice(0, 8)}`);
+  const tmpRoot = await realpath(tmpdir()).catch(() => tmpdir());
+  const workDir = join(tmpRoot, `veloom-doc-txt-${randomUUID().slice(0, 8)}`);
   const profileDir = join(workDir, "lo-profile");
   await mkdir(profileDir, { recursive: true });
   const stem = basename(filePath, extname(filePath));

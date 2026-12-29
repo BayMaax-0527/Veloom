@@ -1,5 +1,5 @@
 import { t } from "@veloom/shared/I18n.js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   SpeechInstallProgress,
   SpeechRuntimeStatus,
@@ -894,7 +894,7 @@ export function useSpeechRecorder({
   }, [active, cancel]);
 
   // Allow Esc to cancel active recording reliably even if focus moved off the textarea
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (phase !== "recording") return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.key !== "Escape" || e.defaultPrevented || !activeRef.current) return;

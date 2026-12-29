@@ -1,6 +1,6 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { access, mkdir, rm } from "node:fs/promises";
+import { access, mkdir, realpath, rm } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -195,6 +195,8 @@ export async function convertIsolated(params: ConvertIsolatedParams): Promise<Co
     const profileDir = join(profileParent, "user");
     await mkdir(profileDir, { recursive: true });
 
+    const canonicalProfileDir = await realpath(profileDir).catch(() => profileDir);
+
     try {
       const fontEnv = await officeFontEnvironment(profileParent);
       const res = await runProcessIsolated(
@@ -205,7 +207,7 @@ export async function convertIsolated(params: ConvertIsolatedParams): Promise<Co
           "--nodefault",
           "--nolockcheck",
           "--norestore",
-          `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+          `-env:UserInstallation=${pathToFileURL(canonicalProfileDir).href}`,
           "--convert-to",
           convertTo,
           "--outdir",

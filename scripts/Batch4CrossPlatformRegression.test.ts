@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdtempSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync } from "node:fs";
 import { mkdir, readFile, realpath, symlink, utimes, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
@@ -277,7 +277,7 @@ test("R4-P1-05: canonical match allows OS aliases (Win 8.3/case, macOS /tmp), re
 
   // Real filesystem tests under /tmp (macOS system symlink) + real user symlinks
   const baseTmp = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "vl-b4-r4p105-"));
-  const baseReal = realpathSync(baseTmp);
+  const baseReal = await realpath(baseTmp);
   makeTrashCleanup(t, baseReal);
 
   const sampleFile = join(baseTmp, "note.md");
@@ -285,10 +285,10 @@ test("R4-P1-05: canonical match allows OS aliases (Win 8.3/case, macOS /tmp), re
 
   // ProjectFiles.resolveProjectPath works with macOS /tmp alias
   const resolvedNote = await resolveProjectPath(baseTmp, "note.md");
-  assert.equal(realpathSync(resolvedNote), join(baseReal, "note.md"));
+  assert.equal(await realpath(resolvedNote), join(baseReal, "note.md"));
   // And accepts canonical absolute target under non-canonical /tmp root
   const resolvedCrossAlias = await resolveProjectPath(baseTmp, join(baseReal, "note.md"));
-  assert.equal(realpathSync(resolvedCrossAlias), join(baseReal, "note.md"));
+  assert.equal(await realpath(resolvedCrossAlias), join(baseReal, "note.md"));
 
   // User symlink root and interior symlink are still strictly rejected
   const outsideReal = await realpath(mkdtempSync(join(tmpdir(), "vl-b4-r4p105-out-")));
