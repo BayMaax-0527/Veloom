@@ -1,27 +1,28 @@
 import {
+  type Binding,
   check,
   date,
   hash,
   iso,
   key,
+  type LookbackTarget,
   liteOriginalId,
   lookupLimit,
-  validTarget,
-  type Binding,
   type Original,
   type ReadIndex,
   type ReadPage,
+  validTarget,
 } from "@veloom/context-loom/core/Contracts";
-import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging";
 import { pairedTargets, readResource, runLanes } from "@veloom/context-loom/core/ReadPlan";
-import { validLiteOriginalId } from "@veloom/context-loom/lite/LoomOriginalVersions";
+import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging";
 import type { LiteOriginal, LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { validLiteOriginalId } from "@veloom/context-loom/lite/LoomOriginalVersions";
 import type { CoreCall } from "@veloom/shared/LoomCoreTypes.js";
 import type { ReadSession } from "./CoreAccess.js";
 import type { HostQuery } from "./CoreWire.js";
-import { skippedAfterClear, sourceCursor, syncLiteSources, type SourceCursor } from "./LiteSourcesScope.js";
+import { type SourceCursor, skippedAfterClear, sourceCursor, syncLiteSources } from "./LiteSourcesScope.js";
 
-export { syncLiteSources, importLiteClear, readingsLite } from "./LiteSourcesScope.js";
+export { importLiteClear, readingsLite, syncLiteSources } from "./LiteSourcesScope.js";
 
 export function toLiteOriginal(
   binding: Binding,
@@ -29,13 +30,27 @@ export function toLiteOriginal(
   now = Date.now()
 ): LiteOriginal & { original_id: string } {
   const { source, category, domain, account } = binding;
-  const { object, version, actor, mail, audience, stamp, calendar, taskState, dispatch, origin } = item;
+  const {
+    object,
+    version,
+    actor,
+    mail,
+    audience,
+    captureRole,
+    stamp,
+    calendar,
+    taskState,
+    dispatch,
+    origin,
+  } = item;
+  const isExternalClip = captureRole === "external_clip";
   const owner =
-    !!mail?.sentBySelf ||
-    !!audience?.sentBySelf ||
-    category === "chat" ||
-    (category === "capture" && !object.startsWith("asset:"));
-  const direct = !!mail?.direct || !!audience?.direct;
+    !isExternalClip &&
+    (!!mail?.sentBySelf ||
+      !!audience?.sentBySelf ||
+      category === "chat" ||
+      (category === "capture" && !object.startsWith("asset:")));
+  const direct = !isExternalClip && (!!mail?.direct || !!audience?.direct);
   const channel = dispatch?.params?.chatId ?? audience?.thread;
   const thread = mail ? mail.threadRoot || mail.replyTo || mail.message : channel;
   return {
@@ -44,7 +59,7 @@ export function toLiteOriginal(
     domain,
     external_object: object,
     version_stamp: version,
-    origin_class: owner ? "owner" : direct ? "direct" : "group_or_cc",
+    origin_class: isExternalClip ? "group_or_cc" : owner ? "owner" : direct ? "direct" : "group_or_cc",
     channel_kind: mail?.autoSubmitted || calendar || taskState ? "system_notice" : "human",
     actor_id: audience?.actorId ?? actor,
     actor_name: actor,
@@ -66,6 +81,8 @@ export function toLiteOriginal(
       taskState,
       mail: mail && { ...mail, account },
       dispatch,
+      ...(audience ? { audience } : {}),
+      ...(captureRole ? { captureRole } : {}),
     }),
     occurred_at: date(item.when),
     observed_at: now,
@@ -346,11 +363,22 @@ export async function lookupLiteOriginals(
         output.push({ originalId, text });
         continue;
       }
-      const meta = JSON.parse(String(row.metadata_json)) as { stamp?: string; compacted?: boolean };
-      const { stamp, compacted } = meta;
+      const meta = JSON.parse(String(row.metadata_json)) as {
+        stamp?: string;
+        compacted?: boolean;
+        fullDigest?: string;
+        fullLength?: number;
+      };
+      const { stamp, compacted, fullDigest, fullLength } = meta;
       const detailId = String(row.locator).slice((binding.label + " · ").length);
       const quote = text.slice(0, 420);
-      const target = {
+      const hasFullDigest =
+        Boolean(compacted) && typeof fullDigest === "string" && /^[0-9a-f]{64}$/.test(fullDigest);
+      const allowOffice =
+        binding.category === "workspace"
+          ? Boolean(auth.selection.officeProjectIds?.includes(binding.account))
+          : false;
+      const target: LookbackTarget = {
         source: binding.source,
         object,
         version,
@@ -359,14 +387,22 @@ export async function lookupLiteOriginals(
         stamp,
         ...(binding.category === "cli" || binding.category === "mcp" ? { detailId } : {}),
         start: 0,
-        end: quote.length,
+        end: hasFullDigest
+          ? Math.min(256000, Math.max(quote.length, Number(fullLength) || 256000))
+          : quote.length,
         digest: hash(quote),
+        ...(hasFullDigest ? { fullDigest } : {}),
       };
-      check(validTarget(binding, target), "不支持按原件核对");
+      check(validTarget(binding, target, { allowOffice }), "不支持按原件核对");
       const response = await request(session, { kind: "lookback", binding, target, until });
       session.controller.signal.throwIfAborted();
       check(
-        response && "quote" in response && response.origin === target.origin && response.quote === quote,
+        response &&
+          "quote" in response &&
+          response.origin === target.origin &&
+          (hasFullDigest
+            ? response.quote.startsWith(quote) && hash(response.quote) === fullDigest
+            : response.quote === quote),
         "原件版本已变化"
       );
       sourceCursor(store, binding);
@@ -376,7 +412,9 @@ export async function lookupLiteOriginals(
       );
       output.push(
         compacted
-          ? { originalId, text: response.quote, gap: "该历史原件已精简，仅保留前 420 字摘要" }
+          ? hasFullDigest
+            ? { originalId, text: response.quote }
+            : { originalId, text: response.quote, gap: "该历史原件已精简，仅保留前 420 字摘要" }
           : { originalId, text }
       );
     } catch {

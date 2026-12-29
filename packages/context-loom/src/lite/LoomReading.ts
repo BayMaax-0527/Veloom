@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { check } from "../core/Contracts.js";
+import { check, hash } from "../core/Contracts.js";
 import { byRef, type Context, type Outcome } from "./LoomDecisions.js";
 import { inputOriginal, type LiteIO, type Original } from "./LoomWork.js";
 
@@ -264,7 +264,25 @@ export class EvidenceReader {
     for (const { o, id: requestedId, offset, verify } of pages) {
       const item = this.reads.get(o.original_id);
       const text = item?.text ?? o.raw_text;
-      const gap = item?.gap ?? (text !== o.raw_text ? "无法核实此版本的原件" : undefined);
+      const verifiedCompactedFull = (() => {
+        if (text === o.raw_text) return true;
+        try {
+          const meta = JSON.parse(o.metadata_json || "{}") as {
+            compacted?: boolean;
+            fullDigest?: string;
+          };
+          return (
+            Boolean(meta.compacted) &&
+            typeof meta.fullDigest === "string" &&
+            /^[0-9a-f]{64}$/.test(meta.fullDigest) &&
+            text.startsWith(o.raw_text) &&
+            hash(text) === meta.fullDigest
+          );
+        } catch {
+          return false;
+        }
+      })();
+      const gap = item?.gap ?? (!verifiedCompactedFull ? "无法核实此版本的原件" : undefined);
       if (gap) {
         if (![...this.fragments, ...fresh].some((f) => f.id === requestedId && f.gap))
           fresh.push({ id: requestedId, offset, text: "", gap });

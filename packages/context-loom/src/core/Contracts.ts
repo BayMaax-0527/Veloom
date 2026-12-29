@@ -1,17 +1,17 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
 import { isBlockedModelId } from "@veloom/shared/BlockedProviders.js";
 import { connectorReadGrantSchema } from "@veloom/shared/ConnectorReadTypes.js";
-import { eventBatchLimits } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   CoreProgress,
   CoreRevision,
   CoreSelection,
   CoreStage,
   LoomDomain,
-  SourceKind,
   SourceCoverage,
+  SourceKind,
 } from "@veloom/shared/LoomCoreTypes.js";
+import { eventBatchLimits } from "@veloom/shared/LoomCoreTypes.js";
+import { z } from "zod";
 
 const id = z.string().trim().min(1).max(256);
 const text = z.string().trim().min(1).max(200);
@@ -112,7 +112,8 @@ export interface Original {
   taskState?: { updated?: string; deadline?: string; assignee?: string };
   calendar?: { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
   /** Read-only hints from the selected listing. They never authorize a reply. */
-  audience?: { thread?: string; direct?: boolean; sentBySelf?: boolean; actorId?: string };
+  audience?: { thread?: string; direct?: boolean; sentBySelf?: boolean; actorId?: string; email?: string };
+  captureRole?: "owner_note" | "external_clip";
   mail?: {
     message: string;
     replyTo: string;
@@ -440,18 +441,23 @@ export const lookbackTarget = z
     start: z.number().int().nonnegative(),
     end: z.number().int().positive().max(256000),
     digest: lookbackDigest,
+    fullDigest: lookbackDigest.optional(),
   })
-  .refine((p) => p.end > p.start && p.end - p.start <= 420);
+  .refine((p) => p.end > p.start && (p.fullDigest !== undefined || p.end - p.start <= 420));
 
 export type LookbackTarget = z.infer<typeof lookbackTarget>;
 export type LookbackReply = { origin: string; quote: string } | null;
 
-export function validTarget(b: Binding, t: LookbackTarget) {
+const WORKSPACE_TEXT_LOOKBACK_RE = /\.(?:md|mdx|txt|csv|tsv|rst|json|vmap)$/i;
+const WORKSPACE_OFFICE_LOOKBACK_RE = /\.(?:docx|xlsx|pptx|pdf)$/i;
+
+export function validTarget(b: Binding, t: LookbackTarget, options?: { allowOffice?: boolean }) {
   return (
     t.source === b.source &&
     t.origin === key(b.source, b.fingerprint, t.object, t.version) &&
     (b.category === "workspace"
-      ? /\.(?:md|mdx|txt|csv|tsv|rst)$/i.test(t.object)
+      ? WORKSPACE_TEXT_LOOKBACK_RE.test(t.object) ||
+        (options?.allowOffice !== false && WORKSPACE_OFFICE_LOOKBACK_RE.test(t.object))
       : b.category === "mail" || b.category === "sent"
         ? !!t.stamp && /^(?:[a-f0-9]{32}\/)?\d+\/\d+$/.test(t.object)
         : !!t.detailId &&

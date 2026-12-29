@@ -1,0 +1,416 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
+import { z } from "zod";
+import { check, key } from "../core/Contracts.js";
+import { watching } from "./LoomCoordination.js";
+import { invalidateRelatedWork } from "./LoomFactMutations.js";
+import { reviewable } from "./LoomFactReview.js";
+import type { LoomLiteDb } from "./LoomLiteDb.js";
+import { ask, type Fact, type LiteIO, refsOf } from "./LoomWork.js";
+
+/**
+ * Stage folding is strictly restricted to immutable communication/record sources.
+ * Mutable `workspace` documents, `calendar`, `temporary`, and `local_only` sources MUST NEVER be folded,
+ * preventing a single character edit in a live workspace document from retiring 5+ folded email/IM memories.
+ */
+export const IMMUTABLE_CONSOLIDATION_CATEGORIES = new Set(["mail", "sent", "cli", "mcp", "capture"]);
+
+const DEFAULT_MIN_REVIEW_PENDING = 16;
+const DEFAULT_MIN_INTERVAL_MS = 12 * 3600000;
+
+export interface ConsolidationCluster {
+  topicKey: string;
+  foldableEvents: Fact[];
+  reconcilableDecisions: Fact[];
+  backlogScore: number;
+}
+
+export interface ConsolidationOptions {
+  domains?: readonly LiteDomain[];
+  maxClusters?: number;
+  minReviewPending?: number;
+  minIntervalMs?: number;
+  force?: boolean;
+}
+
+export interface DomainConsolidationResult {
+  domain: LiteDomain;
+  clustersProcessed: number;
+  foldedEventCount: number;
+  summaryFactIds: string[];
+  reconciledDecisionCount: number;
+}
+
+const consolidationSchema = z.object({
+  foldedSummary: z
+    .object({
+      narrative: z.string().trim().min(1).max(2400),
+      tagsText: z.string().max(400).nullish(),
+    })
+    .nullish(),
+  reconciledDecisions: z
+    .array(
+      z.object({
+        keepFactId: z.string().regex(/^D[1-9]\d*$/),
+        retireFactIds: z
+          .array(z.string().regex(/^D[1-9]\d*$/))
+          .min(1)
+          .max(24),
+        supersessionKey: z.string().trim().min(1).max(200).nullish(),
+      })
+    )
+    .max(12)
+    .default([]),
+});
+
+const CONSOLIDATION_INSTRUCTION = [
+  "执行睡眠期主题记忆整合。只根据本次提供的不可变沟通事件 events 与同主题决策 decisions 汇总，严禁编造未出现的事实、数字、承诺或时间。",
+  "1) 若提供 events（超过 5 条的同主题沟通流水），在 foldedSummary 返回 {narrative:'按时间脉络浓缩的阶段性事实摘要（保留关键节点、结论与数字，不含内部编号）',tagsText?}。",
+  "2) 若提供 decisions（同主题多条非本人纠偏的生效决策），识别重复表述或已被新拍板替代的旧决策，在 reconciledDecisions 返回 [{keepFactId:'D2',retireFactIds:['D1'],supersessionKey?:'统一维度键'}]；若各决策属于独立共存的不同维度则留空数组。",
+  "只输出 JSON {foldedSummary?:{narrative,tagsText?},reconciledDecisions?:[{keepFactId,retireFactIds,supersessionKey?}]}。",
+].join("\n");
+
+function isImmutableFoldableEvent(db: DatabaseSync, fact: Fact, now: number): boolean {
+  if (fact.fact_kind !== "event" || fact.basis_kind === "owner") return false;
+  if (fact.recorded_until !== null || fact.valid_from > now) return false;
+  if (fact.invalid_at !== null && fact.invalid_at <= now) return false;
+  if (fact.supersession_key && fact.supersession_key.startsWith("consolidated:")) return false;
+  if (!reviewable(db, fact)) return false;
+
+  const cites = refsOf(fact);
+  if (!cites.length) return false;
+  const origStmt = db.prepare(
+    `SELECT o.active, s.category, s.access_tier, s.collection_state
+     FROM originals o JOIN sources_cursor s USING(source_id)
+     WHERE o.original_id=? AND o.domain=? AND o.domain=s.domain`
+  );
+  for (const c of cites) {
+    if (!c.originalId) return false;
+    const row = origStmt.get(c.originalId, fact.domain) as
+      | { active: number; category: string; access_tier: string; collection_state: string }
+      | undefined;
+    if (!row || row.active !== 1 || row.access_tier !== "full" || row.collection_state !== "active") {
+      return false;
+    }
+    if (!IMMUTABLE_CONSOLIDATION_CATEGORIES.has(row.category)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isReconcilableDecision(db: DatabaseSync, fact: Fact, now: number): boolean {
+  if (fact.fact_kind !== "decision" || fact.basis_kind === "owner" || fact.correction_note) return false;
+  if (fact.recorded_until !== null || fact.valid_from > now) return false;
+  if (fact.invalid_at !== null && fact.invalid_at <= now) return false;
+  return reviewable(db, fact);
+}
+
+export function selectConsolidationClusters(
+  db: DatabaseSync,
+  domain: LiteDomain,
+  now: number,
+  maxClusters = 2
+): ConsolidationCluster[] {
+  const activeFacts = db
+    .prepare(
+      `SELECT * FROM narrative_facts
+       WHERE domain=? AND recorded_until IS NULL AND topic_key<>''
+         AND created_at<=? AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?)
+         AND fact_kind IN ('event','decision')
+       ORDER BY valid_from ASC, created_at ASC`
+    )
+    .all(domain, now, now, now) as unknown as Fact[];
+
+  const byTopic = new Map<string, { events: Fact[]; decisions: Fact[]; reviewFlagged: number }>();
+
+  for (const f of activeFacts) {
+    const topic = f.topic_key.trim();
+    if (!topic) continue;
+    let group = byTopic.get(topic);
+    if (!group) {
+      group = { events: [], decisions: [], reviewFlagged: 0 };
+      byTopic.set(topic, group);
+    }
+    if (f.review_at != null && f.review_at <= now) group.reviewFlagged += 1;
+    if (isImmutableFoldableEvent(db, f, now)) {
+      group.events.push(f);
+    } else if (isReconcilableDecision(db, f, now)) {
+      group.decisions.push(f);
+    }
+  }
+
+  const clusters: ConsolidationCluster[] = [];
+  for (const [topicKey, group] of byTopic.entries()) {
+    const foldableEvents = group.events.length > 5 ? group.events.slice(0, 24) : [];
+    const reconcilableDecisions = group.decisions.length >= 2 ? group.decisions.slice(0, 16) : [];
+    if (!foldableEvents.length && !reconcilableDecisions.length) continue;
+    const backlogScore =
+      foldableEvents.length * 2 + reconcilableDecisions.length * 3 + group.reviewFlagged * 5;
+    clusters.push({
+      topicKey,
+      foldableEvents,
+      reconcilableDecisions,
+      backlogScore,
+    });
+  }
+
+  clusters.sort((a, b) => b.backlogScore - a.backlogScore || a.topicKey.localeCompare(b.topicKey));
+  return clusters.slice(0, Math.max(1, maxClusters));
+}
+
+export function shouldRunSleepConsolidation(
+  store: LoomLiteDb,
+  io: LiteIO,
+  domain: LiteDomain,
+  options?: ConsolidationOptions
+): boolean {
+  if (io.focus?.length) return false;
+  if (watching(store, io, domain).length > 0) return false;
+  const { db } = store;
+
+  if (!options?.force) {
+    const cursorId = `consolidate:${domain}`;
+    const lastAt = Number(
+      (
+        db.prepare("SELECT last_synced_at FROM sources_cursor WHERE source_id=?").get(cursorId) as
+          | { last_synced_at?: number }
+          | undefined
+      )?.last_synced_at ?? 0
+    );
+    const minInterval = options?.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
+    if (lastAt > 0 && io.now - lastAt < minInterval) return false;
+
+    const hasPending = Boolean(
+      db
+        .prepare("SELECT 1 FROM originals WHERE domain=? AND active=1 AND ingest_status='pending' LIMIT 1")
+        .get(domain)
+    );
+    if (hasPending) return false;
+
+    const reviewPendingCount = Number(
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM originals o JOIN sources_cursor s USING(source_id)
+             WHERE o.domain=? AND o.domain=s.domain AND o.active=1 AND o.ingest_status='processed'
+               AND s.access_tier='full' AND s.collection_state='active'
+               AND json_extract(o.metadata_json,'$.reviewPending') IS NOT NULL`
+          )
+          .get(domain) as { n?: number } | undefined
+      )?.n ?? 0
+    );
+    const minPending = options?.minReviewPending ?? DEFAULT_MIN_REVIEW_PENDING;
+    if (reviewPendingCount < minPending) return false;
+  }
+
+  return selectConsolidationClusters(db, domain, io.now, options?.maxClusters ?? 2).length > 0;
+}
+
+function mergeUniqueCitations(facts: readonly Fact[]): LiteCitation[] {
+  const map = new Map<string, LiteCitation>();
+  for (const f of facts) {
+    for (const c of refsOf(f)) {
+      if (!c.originalId) continue;
+      const k = key(c.originalId, c.factId);
+      const prev = map.get(k);
+      if (!prev || (!prev.quote && c.quote))
+        map.set(k, { originalId: c.originalId, ...(c.quote ? { quote: c.quote } : {}) });
+    }
+  }
+  return [...map.values()];
+}
+
+export async function consolidateDomainMemory(
+  store: LoomLiteDb,
+  io: LiteIO,
+  domain: LiteDomain,
+  options?: ConsolidationOptions
+): Promise<DomainConsolidationResult> {
+  const { db } = store;
+  const clusters = selectConsolidationClusters(db, domain, io.now, options?.maxClusters ?? 2);
+  const result: DomainConsolidationResult = {
+    domain,
+    clustersProcessed: 0,
+    foldedEventCount: 0,
+    summaryFactIds: [],
+    reconciledDecisionCount: 0,
+  };
+  if (!clusters.length) return result;
+
+  for (const cluster of clusters) {
+    if ((io.remainingCalls?.() ?? Infinity) <= 0) break;
+    const raw = await ask(io, "S2", CONSOLIDATION_INSTRUCTION, {
+      domain,
+      topicKey: cluster.topicKey,
+      events: cluster.foldableEvents.map((e, i) => ({
+        id: `E${i + 1}`,
+        from: new Date(e.valid_from).toISOString(),
+        text: e.narrative,
+      })),
+      decisions: cluster.reconcilableDecisions.map((d, i) => ({
+        id: `D${i + 1}`,
+        from: new Date(d.valid_from).toISOString(),
+        target: d.scope_target,
+        dimension: d.supersession_key,
+        text: d.narrative,
+      })),
+    });
+    const parsed = consolidationSchema.safeParse(raw);
+    if (!parsed.success) continue;
+    const out = parsed.data;
+
+    store.tx(() => {
+      // 1. Fold >5 immutable communication/record events into 1 stage summary fact with superseded_by chain
+      if (cluster.foldableEvents.length > 5 && out.foldedSummary?.narrative.trim()) {
+        const liveEvents = cluster.foldableEvents.filter((e) => {
+          const cur = db
+            .prepare("SELECT * FROM narrative_facts WHERE fact_id=? AND recorded_until IS NULL")
+            .get(e.fact_id) as unknown as Fact | undefined;
+          return Boolean(cur && isImmutableFoldableEvent(db, cur, io.now));
+        });
+        if (liveEvents.length > 5) {
+          const mergedCitations = mergeUniqueCitations(liveEvents);
+          check(mergedCitations.length > 0, "阶段折叠缺少可核实引文");
+          const minValidFrom = Math.min(...liveEvents.map((e) => e.valid_from));
+          const allHaveInvalidAt = liveEvents.every((e) => e.invalid_at != null);
+          const maxInvalidAt = allHaveInvalidAt
+            ? Math.max(...liveEvents.map((e) => Number(e.invalid_at)))
+            : null;
+          const targets = new Set(liveEvents.map((e) => e.scope_target));
+          const scopeTarget = targets.size === 1 ? [...targets][0]! : "*";
+          const consolidatedKey = `consolidated:${key(
+            domain,
+            cluster.topicKey,
+            liveEvents.map((e) => e.fact_id)
+          )}`;
+          const summaryFactId = key(
+            "stage-summary",
+            domain,
+            cluster.topicKey,
+            consolidatedKey,
+            out.foldedSummary.narrative,
+            minValidFrom
+          );
+          const mergedTags = [
+            out.foldedSummary.tagsText?.trim(),
+            ...new Set(
+              liveEvents
+                .flatMap((e) => e.tags_text.split(/\s+/))
+                .map((s) => s.trim())
+                .filter(Boolean)
+            ),
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .slice(0, 500);
+
+          const savedId = store.fact(
+            {
+              fact_id: summaryFactId,
+              domain,
+              fact_kind: "event",
+              basis_kind: "evidence",
+              topic_key: cluster.topicKey,
+              scope_target: scopeTarget,
+              supersession_key: consolidatedKey,
+              narrative: out.foldedSummary.narrative.trim(),
+              tags_text: mergedTags,
+              valid_from: minValidFrom,
+              invalid_at: maxInvalidAt && maxInvalidAt > minValidFrom ? maxInvalidAt : null,
+              citations_json: JSON.stringify(mergedCitations),
+            },
+            io.now,
+            { invalidate: false }
+          );
+
+          const foldStmt = db.prepare(
+            "UPDATE narrative_facts SET recorded_until=max(created_at,?), review_at=NULL, superseded_by=? WHERE fact_id=? AND recorded_until IS NULL"
+          );
+          for (const ev of liveEvents) {
+            if (ev.fact_id === savedId) continue;
+            foldStmt.run(io.now, savedId, ev.fact_id);
+            result.foldedEventCount += 1;
+          }
+          result.summaryFactIds.push(savedId);
+
+          // Clear reviewPending on folded originals
+          const foldedOrigIds = mergedCitations.map((c) => c.originalId).filter(Boolean);
+          if (foldedOrigIds.length > 0) {
+            db.prepare(
+              "UPDATE originals SET metadata_json=json_remove(metadata_json,'$.reviewPending') WHERE original_id IN (SELECT value FROM json_each(?))"
+            ).run(JSON.stringify(foldedOrigIds));
+          }
+        }
+      }
+
+      // 2. Reconcile duplicate/conflicting non-owner decisions
+      for (const rec of out.reconciledDecisions) {
+        const keepIdx = Number(rec.keepFactId.slice(1)) - 1;
+        const keepCandidate = cluster.reconcilableDecisions[keepIdx];
+        if (!keepCandidate) continue;
+        const liveKeep = db
+          .prepare("SELECT * FROM narrative_facts WHERE fact_id=? AND recorded_until IS NULL")
+          .get(keepCandidate.fact_id) as unknown as Fact | undefined;
+        if (!liveKeep || !isReconcilableDecision(db, liveKeep, io.now)) continue;
+
+        const retiredIds: string[] = [];
+        const retiredOrigs: string[] = [];
+        for (const rRef of rec.retireFactIds) {
+          if (rRef === rec.keepFactId) continue;
+          const rIdx = Number(rRef.slice(1)) - 1;
+          const retireCandidate = cluster.reconcilableDecisions[rIdx];
+          if (!retireCandidate || retireCandidate.fact_id === liveKeep.fact_id) continue;
+          const liveRetire = db
+            .prepare("SELECT * FROM narrative_facts WHERE fact_id=? AND recorded_until IS NULL")
+            .get(retireCandidate.fact_id) as unknown as Fact | undefined;
+          if (!liveRetire || !isReconcilableDecision(db, liveRetire, io.now)) continue;
+          if (liveRetire.scope_target !== liveKeep.scope_target) continue;
+
+          db.prepare(
+            "UPDATE narrative_facts SET recorded_until=max(created_at,?), review_at=NULL, superseded_by=? WHERE fact_id=? AND recorded_until IS NULL"
+          ).run(io.now, liveKeep.fact_id, liveRetire.fact_id);
+          retiredIds.push(liveRetire.fact_id);
+          for (const c of refsOf(liveRetire)) {
+            if (c.originalId) retiredOrigs.push(c.originalId);
+          }
+          result.reconciledDecisionCount += 1;
+        }
+
+        if (retiredIds.length > 0) {
+          const nextSupKey = rec.supersessionKey?.trim() || liveKeep.supersession_key || null;
+          db.prepare(
+            "UPDATE narrative_facts SET supersession_key=coalesce(?,supersession_key), review_at=NULL WHERE fact_id=? AND recorded_until IS NULL"
+          ).run(nextSupKey, liveKeep.fact_id);
+          invalidateRelatedWork(db, retiredIds, retiredOrigs, io.now);
+        }
+      }
+    });
+
+    result.clustersProcessed += 1;
+  }
+
+  store.source({
+    source_id: `consolidate:${domain}`,
+    domain,
+    category: "agent_decision",
+    collection_state: "paused",
+    last_synced_at: io.now,
+  });
+
+  return result;
+}
+
+export async function runSleepConsolidation(
+  store: LoomLiteDb,
+  io: LiteIO,
+  options?: ConsolidationOptions
+): Promise<DomainConsolidationResult[]> {
+  const domains = options?.domains ?? (["work", "personal"] as const);
+  const out: DomainConsolidationResult[] = [];
+  for (const domain of domains) {
+    if (!shouldRunSleepConsolidation(store, io, domain, options)) continue;
+    out.push(await consolidateDomainMemory(store, io, domain, options));
+  }
+  return out;
+}

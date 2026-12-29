@@ -8,8 +8,8 @@ import type {
   LiteWorkView,
 } from "@veloom/shared/LoomLite.js";
 import { check, hash, key, type Request } from "../core/Contracts.js";
+import type { LiteCard, LiteFact, LiteOriginal } from "./LoomLiteDb.js";
 import { isVisible } from "./LoomSearch.js";
-import type { LiteCard, LiteOriginal, LiteFact } from "./LoomLiteDb.js";
 
 export interface LiteIO {
   now: number;
@@ -47,6 +47,10 @@ export interface LiteIO {
   };
   /** Sources with explicit per-source S1 reader overrides from SettingsLoomiReaders. */
   readerSources?: ReadonlySet<string>;
+  /** Optional paired sources allowed within a dedicated reader's boundary (e.g. same-account sent mail). */
+  pairedReaderSources?: ReadonlyMap<string, string[]>;
+  /** Dedicated reader sources that share laneIdentity with the primary S2 model. */
+  primaryLaneReaderSources?: ReadonlySet<string>;
   /** True when a dedicated global S1 screening model is configured separately from S2. */
   hasLightModel?: boolean;
   gaps?: (domain: LiteDomain, source?: string) => string[];
@@ -102,6 +106,7 @@ export interface Steps {
   ownerDue?: boolean;
   ownerNote?: boolean;
   watch?: { source: string; object?: string; thread?: string; until: number };
+  settling?: { source: string; thread?: string; until: number };
   facets?: string[];
   reason?: string;
   requested?: string;
@@ -320,8 +325,19 @@ export function handEdits(facets: LiteFacets): LiteFacets | undefined {
       verified: undefined,
       error: "依据已变化，请重新核验手改方案",
     }));
-  if (!replyDrafts?.length && !filePlans?.length) return;
-  return { replyDrafts, filePlans, sensitive: facets.sensitive };
+  const artifacts = facets.artifacts
+    ?.filter((a) => a.edited)
+    .map((a) => ({
+      ...a,
+      revision: (a.revision ?? 1) + 1,
+    }));
+  if (!replyDrafts?.length && !filePlans?.length && !artifacts?.length) return;
+  return {
+    replyDrafts,
+    filePlans,
+    ...(artifacts?.length ? { artifacts } : {}),
+    sensitive: facets.sensitive,
+  };
 }
 
 export function sensitivityNotes(...notes: Array<string | undefined | null>) {
@@ -329,7 +345,11 @@ export function sensitivityNotes(...notes: Array<string | undefined | null>) {
 }
 
 export function productSnapshot(facets: LiteFacets) {
-  return { filePlans: facets.filePlans, replyDrafts: facets.replyDrafts };
+  return {
+    filePlans: facets.filePlans,
+    replyDrafts: facets.replyDrafts,
+    ...(facets.artifacts ? { artifacts: facets.artifacts } : {}),
+  };
 }
 export async function ask(
   io: LiteIO,
