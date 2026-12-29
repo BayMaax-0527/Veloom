@@ -364,6 +364,7 @@ export interface WorkbenchDragStartRequest {
   iconKind?: WorkbenchTabKind | string;
   cursorScreenPoint?: WorkbenchScreenPoint;
   windowOffset?: WorkbenchScreenPoint;
+  previewRect?: WorkbenchTabStripRect;
 }
 
 export interface WorkbenchDragStartResult {

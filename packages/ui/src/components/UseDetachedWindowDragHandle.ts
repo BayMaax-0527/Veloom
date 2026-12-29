@@ -26,6 +26,7 @@ export interface UseDetachedWindowDragHandleOptions {
   windowId: DetachedWorkbenchWindowId;
   tabIds: string[];
   label: string;
+  iconKind?: string;
   onRequestDockStart?: () => Promise<boolean>;
   onPrepareDockDrop?: (
     tabIds: string[],
@@ -181,6 +182,7 @@ export function useDetachedWindowDragHandle(options: UseDetachedWindowDragHandle
               mode: "window",
               tabIds: opts.tabIds,
               label: opts.label.slice(0, 256),
+              ...(opts.iconKind ? { iconKind: opts.iconKind } : {}),
               windowOffset: { x: Math.round(session.startClientX), y: Math.round(session.startClientY) },
             })
             .then((res) => {

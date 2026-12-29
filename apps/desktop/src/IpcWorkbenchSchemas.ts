@@ -375,6 +375,7 @@ export const workbenchDragStartRequestSchema = z.strictObject({
   iconKind: z.string().max(64).optional(),
   cursorScreenPoint: workbenchScreenPointSchema.optional(),
   windowOffset: workbenchScreenPointSchema.optional(),
+  previewRect: workbenchTabStripRectSchema.optional(),
 });
 
 export const workbenchDragMoveRequestSchema = z.strictObject({

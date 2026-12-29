@@ -22,10 +22,13 @@ import {
   type WorkbenchRestoreLayoutResult,
   type WorkbenchScreenPoint,
   type WorkbenchStateUpdateReason,
+  type WorkbenchTabStripRect,
   type WorkbenchWindowId,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
+import type { BrowserWindow } from "electron";
 import type { MainRuntime } from "./MainRuntime.js";
 import {
+  type ActiveWorkbenchDragSession,
   clampBoundsToWorkArea,
   clampDraggedWindowBounds,
   type DisplayWorkAreaResolver,
@@ -83,7 +86,10 @@ export interface WorkbenchHubDragLayoutHost {
   }) => DetachedWindowRecord;
 }
 
-const DRAGGED_MERGE_OPACITY = 0.72;
+export const DRAGGED_HIDDEN_OPACITY = 0.01;
+const THUMBNAIL_CAPTURE_MAX_WIDTH = 464;
+const THUMBNAIL_JPEG_QUALITY = 82;
+const THUMBNAIL_HIDE_FALLBACK_MS = 120;
 
 export function safeSetDetachedWindowOpacity(
   record: DetachedWindowRecord | undefined,
@@ -98,21 +104,89 @@ export function safeSetDetachedWindowOpacity(
   }
 }
 
+function resolveCaptureRect(
+  win: BrowserWindow,
+  previewRect: WorkbenchTabStripRect | undefined,
+  fallbackBounds: WorkbenchBounds
+): WorkbenchTabStripRect | null {
+  const contentBounds = safeGetContentBounds(win, fallbackBounds);
+  const contentW = Math.max(0, Math.round(contentBounds.width));
+  const contentH = Math.max(0, Math.round(contentBounds.height));
+  if (contentW < 40 || contentH < 40) return null;
+
+  if (previewRect && previewRect.width >= 40 && previewRect.height >= 40) {
+    const x = Math.max(0, Math.min(Math.round(previewRect.x), contentW - 1));
+    const y = Math.max(0, Math.min(Math.round(previewRect.y), contentH - 1));
+    const width = Math.max(1, Math.min(Math.round(previewRect.width), contentW - x));
+    const height = Math.max(1, Math.min(Math.round(previewRect.height), contentH - y));
+    if (width >= 40 && height >= 40) {
+      return { x, y, width, height };
+    }
+  }
+  const topInset = Math.min(40, Math.max(0, contentH - 40));
+  return {
+    x: 0,
+    y: topInset,
+    width: contentW,
+    height: Math.max(1, contentH - topInset),
+  };
+}
+
+async function captureSourceTabThumbnail(
+  win: BrowserWindow | null | undefined,
+  previewRect: WorkbenchTabStripRect | undefined,
+  fallbackBounds: WorkbenchBounds
+): Promise<string | null> {
+  if (!win || win.isDestroyed?.()) return null;
+  const wc = win.webContents;
+  if (!wc || wc.isDestroyed?.() || typeof wc.capturePage !== "function") return null;
+  const captureRect = resolveCaptureRect(win, previewRect, fallbackBounds);
+  if (!captureRect) return null;
+  try {
+    const image = await wc.capturePage(captureRect);
+    if (!image || typeof image.isEmpty !== "function" || image.isEmpty()) return null;
+    const size = typeof image.getSize === "function" ? image.getSize() : { width: 0, height: 0 };
+    const resized =
+      size.width > THUMBNAIL_CAPTURE_MAX_WIDTH && typeof image.resize === "function"
+        ? image.resize({ width: THUMBNAIL_CAPTURE_MAX_WIDTH, quality: "good" })
+        : image;
+    if (typeof resized.toJPEG !== "function") return null;
+    const buf = resized.toJPEG(THUMBNAIL_JPEG_QUALITY);
+    if (!buf || buf.length === 0) return null;
+    return `data:image/jpeg;base64,${buf.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
 export function syncDraggedWindowVisualOpacity(
   detached: ReadonlyMap<DetachedWorkbenchWindowId, DetachedWindowRecord>,
-  sourceWindowId: WorkbenchWindowId,
-  mode: string,
+  session: Pick<
+    ActiveWorkbenchDragSession,
+    "sourceWindowId" | "mode" | "excludeSourceFromHitTest" | "awaitingThumbnailHide"
+  >,
   dropTarget: WorkbenchDropTargetState | null
 ): void {
-  if (mode !== "window" || !isDetachedWorkbenchWindowId(sourceWindowId)) return;
-  const record = detached.get(sourceWindowId);
+  if (!isDetachedWorkbenchWindowId(session.sourceWindowId)) return;
+  const record = detached.get(session.sourceWindowId);
   if (!record) return;
-  const hoveringMergeTarget = Boolean(
-    dropTarget?.active &&
-      (dropTarget.mode === "tabstrip" || dropTarget.mode === "edge") &&
-      dropTarget.targetWindowId !== sourceWindowId
-  );
-  safeSetDetachedWindowOpacity(record, hoveringMergeTarget ? DRAGGED_MERGE_OPACITY : 1);
+
+  if (session.mode === "window") {
+    const hoveringTargetStrip = Boolean(
+      dropTarget &&
+        (dropTarget.blockedReason === "cross_project" ||
+          (dropTarget.active &&
+            (dropTarget.mode === "tabstrip" || dropTarget.mode === "edge") &&
+            dropTarget.targetWindowId !== session.sourceWindowId))
+    );
+    safeSetDetachedWindowOpacity(record, hoveringTargetStrip ? DRAGGED_HIDDEN_OPACITY : 1);
+    return;
+  }
+
+  if (session.mode === "tab" && session.excludeSourceFromHitTest) {
+    if (session.awaitingThumbnailHide) return;
+    safeSetDetachedWindowOpacity(record, DRAGGED_HIDDEN_OPACITY);
+  }
 }
 
 export function executeWorkbenchDragStart(
@@ -127,33 +201,47 @@ export function executeWorkbenchDragStart(
     safeSetDetachedWindowOpacity(host.detached.get(prevActive.sourceWindowId), 1);
   }
   const cursor = host.readCursorScreenPoint(request.cursorScreenPoint);
+  const sourceDetachedRecord = isDetachedWorkbenchWindowId(request.sourceWindowId)
+    ? host.detached.get(request.sourceWindowId)
+    : undefined;
+  const movingWholeDetached =
+    request.mode === "window" ||
+    isWholeDetachedWindowTabSet(host.detached, request.sourceWindowId, request.tabIds);
+  const isSoleDetachedTabDrag = Boolean(
+    request.mode === "tab" &&
+      sourceDetachedRecord &&
+      sourceDetachedRecord.group.tabs.length <= 1 &&
+      movingWholeDetached
+  );
+
   let initialBounds: WorkbenchBounds | undefined;
   let grabOffset: WorkbenchScreenPoint | undefined;
-  if (request.mode === "window" && isDetachedWorkbenchWindowId(request.sourceWindowId)) {
-    const record = host.detached.get(request.sourceWindowId);
-    if (record) {
-      initialBounds = safeGetWindowBounds(record.win, record.bounds);
-      const contentBounds = safeGetContentBounds(record.win, initialBounds);
-      record.bounds = { ...initialBounds };
-      const frameOffsetX = contentBounds.x - initialBounds.x;
-      const frameOffsetY = contentBounds.y - initialBounds.y;
-      if (
-        request.windowOffset &&
-        Number.isFinite(request.windowOffset.x) &&
-        Number.isFinite(request.windowOffset.y)
-      ) {
-        grabOffset = {
-          x: Math.min(Math.max(0, Math.round(request.windowOffset.x + frameOffsetX)), initialBounds.width),
-          y: Math.min(Math.max(0, Math.round(request.windowOffset.y + frameOffsetY)), initialBounds.height),
-        };
-      } else {
-        grabOffset = {
-          x: Math.min(Math.max(0, Math.round(cursor.x - initialBounds.x)), initialBounds.width),
-          y: Math.min(Math.max(0, Math.round(cursor.y - initialBounds.y)), initialBounds.height),
-        };
-      }
+  if (request.mode === "window" && sourceDetachedRecord) {
+    initialBounds = safeGetWindowBounds(sourceDetachedRecord.win, sourceDetachedRecord.bounds);
+    const contentBounds = safeGetContentBounds(sourceDetachedRecord.win, initialBounds);
+    sourceDetachedRecord.bounds = { ...initialBounds };
+    const frameOffsetX = contentBounds.x - initialBounds.x;
+    const frameOffsetY = contentBounds.y - initialBounds.y;
+    if (
+      request.windowOffset &&
+      Number.isFinite(request.windowOffset.x) &&
+      Number.isFinite(request.windowOffset.y)
+    ) {
+      grabOffset = {
+        x: Math.min(Math.max(0, Math.round(request.windowOffset.x + frameOffsetX)), initialBounds.width),
+        y: Math.min(Math.max(0, Math.round(request.windowOffset.y + frameOffsetY)), initialBounds.height),
+      };
+    } else {
+      grabOffset = {
+        x: Math.min(Math.max(0, Math.round(cursor.x - initialBounds.x)), initialBounds.width),
+        y: Math.min(Math.max(0, Math.round(cursor.y - initialBounds.y)), initialBounds.height),
+      };
     }
+  } else if (isSoleDetachedTabDrag && sourceDetachedRecord) {
+    initialBounds = safeGetWindowBounds(sourceDetachedRecord.win, sourceDetachedRecord.bounds);
+    sourceDetachedRecord.bounds = { ...initialBounds };
   }
+
   const { session, dropTarget } = host.dragCoordinator.startDrag({
     sourceWindowId: request.sourceWindowId,
     mode: request.mode,
@@ -163,6 +251,7 @@ export function executeWorkbenchDragStart(
     windowOffset: request.windowOffset,
     initialBounds,
     grabOffset,
+    excludeSourceFromHitTest: isSoleDetachedTabDrag,
     cursor,
     candidatesFrontToBack: host.getCandidatesFrontToBack({
       sourceWindowId: request.sourceWindowId,
@@ -171,12 +260,48 @@ export function executeWorkbenchDragStart(
     dark: host.isDarkTheme(),
     canCreateNewWindow: host.detached.size < host.maxDetachedWindows,
     maxWindows: host.maxDetachedWindows,
-    willMoveExistingWindow:
-      request.mode === "window" ||
-      isWholeDetachedWindowTabSet(host.detached, request.sourceWindowId, request.tabIds),
+    willMoveExistingWindow: movingWholeDetached,
     showGhost: !host.isHeadless(),
   });
-  syncDraggedWindowVisualOpacity(host.detached, request.sourceWindowId, request.mode, dropTarget);
+
+  const sourceWin =
+    request.sourceWindowId === "main" ? host.rt.mainWindow : (sourceDetachedRecord?.win ?? null);
+  const canCaptureThumbnail = Boolean(
+    !host.isHeadless() &&
+      request.mode === "tab" &&
+      sourceWin &&
+      !sourceWin.isDestroyed?.() &&
+      typeof sourceWin.webContents?.capturePage === "function"
+  );
+
+  if (canCaptureThumbnail && sourceWin) {
+    const fallbackBounds = sourceDetachedRecord?.bounds ?? { x: 0, y: 0, width: 1360, height: 860 };
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    const finishHideAfterCapture = () => {
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      if (!isSoleDetachedTabDrag) return;
+      const current = host.dragCoordinator.getActiveDrag();
+      if (!current || current.dragId !== session.dragId) return;
+      if (!current.awaitingThumbnailHide) return;
+      current.awaitingThumbnailHide = false;
+      syncDraggedWindowVisualOpacity(host.detached, current, host.dragCoordinator.getLastDropTarget());
+    };
+    if (isSoleDetachedTabDrag) {
+      session.awaitingThumbnailHide = true;
+      hideTimer = setTimeout(finishHideAfterCapture, THUMBNAIL_HIDE_FALLBACK_MS);
+      hideTimer.unref?.();
+    }
+    void captureSourceTabThumbnail(sourceWin, request.previewRect, fallbackBounds)
+      .then((dataUrl) => {
+        if (dataUrl) host.dragCoordinator.setActiveThumbnail(session.dragId, dataUrl);
+      })
+      .finally(finishHideAfterCapture);
+  }
+
+  syncDraggedWindowVisualOpacity(host.detached, session, dropTarget);
   host.broadcastDropTarget(dropTarget);
   return { ok: true, dragId: session.dragId, dropTarget };
 }
@@ -233,7 +358,7 @@ export function executeWorkbenchDragMove(
       isWholeDetachedWindowTabSet(host.detached, active.sourceWindowId, active.tabIds),
     showGhost: !host.isHeadless(),
   });
-  syncDraggedWindowVisualOpacity(host.detached, active.sourceWindowId, active.mode, dropTarget);
+  syncDraggedWindowVisualOpacity(host.detached, active, dropTarget);
   if (dropTarget && changed) host.broadcastDropTarget(dropTarget);
   return { ok: true, dropTarget };
 }
@@ -307,74 +432,78 @@ export function executeWorkbenchDragEnd(
       tabIds: active.tabIds,
     }),
   });
-  restoreSourceOpacity();
   clearTarget();
-  if (!session || !dropTarget) return { ok: false, action: "noop", errorCode: "no_active_drag" };
+  try {
+    if (!session || !dropTarget) return { ok: false, action: "noop", errorCode: "no_active_drag" };
 
-  const plan = resolveWorkbenchDragEndPlan({
-    session,
-    dropTarget,
-    movingWholeDetached:
-      session.mode === "window" ||
-      isWholeDetachedWindowTabSet(host.detached, session.sourceWindowId, session.tabIds),
-    isSourceDetached: isDetachedWorkbenchWindowId(session.sourceWindowId),
-  });
+    const plan = resolveWorkbenchDragEndPlan({
+      session,
+      dropTarget,
+      movingWholeDetached:
+        session.mode === "window" ||
+        isWholeDetachedWindowTabSet(host.detached, session.sourceWindowId, session.tabIds),
+      isSourceDetached: isDetachedWorkbenchWindowId(session.sourceWindowId),
+    });
 
-  if (plan.kind === "noop") return { ok: true, action: "noop", targetWindowId: plan.targetWindowId };
-  if (plan.kind === "dock_main") {
-    const res = host.dockWindowToMain(plan.sourceWindowId, {
-      insertIndex: plan.insertIndex,
-      transferSnapshots: request.transferSnapshots,
-    });
-    return res.ok
-      ? { ok: true, action: "docked", targetWindowId: "main" }
-      : { ok: false, action: "noop", error: res.error };
-  }
-  if (plan.kind === "merge") {
-    const res = host.mergeTabs({
-      sourceWindowId: plan.sourceWindowId,
-      targetWindowId: plan.targetWindowId,
-      tabIds: plan.tabIds,
-      insertIndex: plan.insertIndex,
-      transferSnapshots: request.transferSnapshots,
-    });
-    return res.ok
-      ? { ok: true, action: "merged", targetWindowId: plan.targetWindowId }
-      : { ok: false, action: "noop", error: res.error };
-  }
-  if (plan.kind === "move_existing") {
-    const record = isDetachedWorkbenchWindowId(plan.sourceWindowId)
-      ? host.detached.get(plan.sourceWindowId)
-      : undefined;
-    if (plan.repositionToCursor && record) {
-      const nextBounds = resolveSafeWindowBounds({
-        requestedBounds: { width: record.bounds.width, height: record.bounds.height },
-        cursorScreenPoint: cursor,
-        displayResolver: host.getDisplayResolver(),
+    if (plan.kind === "noop") return { ok: true, action: "noop", targetWindowId: plan.targetWindowId };
+    if (plan.kind === "dock_main") {
+      const res = host.dockWindowToMain(plan.sourceWindowId, {
+        insertIndex: plan.insertIndex,
+        transferSnapshots: request.transferSnapshots,
       });
-      host.moveWindow({ windowId: plan.sourceWindowId, ...nextBounds });
+      return res.ok
+        ? { ok: true, action: "docked", targetWindowId: "main" }
+        : { ok: false, action: "noop", error: res.error };
     }
-    if (isDetachedWorkbenchWindowId(plan.sourceWindowId) && host.detached.has(plan.sourceWindowId)) {
-      host.clearBoundsBroadcastTimer(plan.sourceWindowId);
-      host.broadcastStateUpdate("sync", { excludeWindowId: plan.sourceWindowId });
+    if (plan.kind === "merge") {
+      const res = host.mergeTabs({
+        sourceWindowId: plan.sourceWindowId,
+        targetWindowId: plan.targetWindowId,
+        tabIds: plan.tabIds,
+        insertIndex: plan.insertIndex,
+        transferSnapshots: request.transferSnapshots,
+      });
+      return res.ok
+        ? { ok: true, action: "merged", targetWindowId: plan.targetWindowId }
+        : { ok: false, action: "noop", error: res.error };
     }
-    return { ok: true, action: "moved", targetWindowId: plan.sourceWindowId };
-  }
+    if (plan.kind === "move_existing") {
+      const record = isDetachedWorkbenchWindowId(plan.sourceWindowId)
+        ? host.detached.get(plan.sourceWindowId)
+        : undefined;
+      if (plan.repositionToCursor && record) {
+        const nextBounds = resolveSafeWindowBounds({
+          requestedBounds: { width: record.bounds.width, height: record.bounds.height },
+          cursorScreenPoint: cursor,
+          displayResolver: host.getDisplayResolver(),
+        });
+        host.moveWindow({ windowId: plan.sourceWindowId, ...nextBounds });
+      }
+      if (isDetachedWorkbenchWindowId(plan.sourceWindowId) && host.detached.has(plan.sourceWindowId)) {
+        host.clearBoundsBroadcastTimer(plan.sourceWindowId);
+        host.broadcastStateUpdate("sync", { excludeWindowId: plan.sourceWindowId });
+      }
+      return { ok: true, action: "moved", targetWindowId: plan.sourceWindowId };
+    }
 
-  const detachRes = host.detachTabs({
-    sourceWindowId: plan.sourceWindowId,
-    tabIds: plan.tabIds,
-    cursorScreenPoint: cursor,
-    transferSnapshots: request.transferSnapshots,
-  });
-  return detachRes.ok
-    ? { ok: true, action: "detached", targetWindowId: detachRes.windowId }
-    : {
-        ok: false,
-        action: "noop",
-        errorCode: detachRes.errorCode === "max_windows_reached" ? "max_windows_reached" : "invalid_request",
-        error: detachRes.error,
-      };
+    const detachRes = host.detachTabs({
+      sourceWindowId: plan.sourceWindowId,
+      tabIds: plan.tabIds,
+      cursorScreenPoint: cursor,
+      transferSnapshots: request.transferSnapshots,
+    });
+    return detachRes.ok
+      ? { ok: true, action: "detached", targetWindowId: detachRes.windowId }
+      : {
+          ok: false,
+          action: "noop",
+          errorCode:
+            detachRes.errorCode === "max_windows_reached" ? "max_windows_reached" : "invalid_request",
+          error: detachRes.error,
+        };
+  } finally {
+    restoreSourceOpacity();
+  }
 }
 
 export function executeWorkbenchMoveWindow(

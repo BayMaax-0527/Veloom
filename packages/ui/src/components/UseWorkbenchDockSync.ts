@@ -766,16 +766,25 @@ export function useWorkbenchDockSync({
       tabIds: string[],
       dropTarget: WorkbenchDropTargetState | null
     ): Promise<PrepareMigrationResult> => {
-      // Dropping onto source window's own strip or a cross-project blocked target is a guaranteed noop
+      // Dropping onto source window's own strip or a cross-project blocked target is a guaranteed noop;
+      // similarly, dropping ALL detachable tabs of a detached window onto empty desktop merely repositions
+      // the existing window in place (lossless move_existing), so skip destructive migration prompts.
+      const detachableIds = getDetachableTabIds(tabsRef.current);
+      const isWholeDetachedDesktopMove =
+        detached &&
+        detachableIds.length > 0 &&
+        detachableIds.every((id) => tabIds.includes(id)) &&
+        (!dropTarget || !dropTarget.active || dropTarget.mode === "desktop");
       if (
         dropTarget?.blockedReason === "cross_project" ||
-        (dropTarget?.mode === "tabstrip" && dropTarget.targetWindowId === windowId)
+        (dropTarget?.mode === "tabstrip" && dropTarget.targetWindowId === windowId) ||
+        isWholeDetachedDesktopMove
       ) {
         return { ok: true, transferSnapshots: {}, migratedTerminalTabIds: [] };
       }
       return prepareTabsForMigration(tabsRef.current, tabIds);
     },
-    [windowId]
+    [windowId, detached]
   );
 
   const captureSnapshotsForTabs = useCallback(

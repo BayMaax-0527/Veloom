@@ -35,7 +35,11 @@ import { createPortal } from "react-dom";
 import { useT } from "../app/UseLocale.js";
 import styles from "./RightWorkbenchTabStrip.module.css";
 import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
-import { isCloseButtonTarget } from "./TabStripTearOffHelpers.js";
+import {
+  isCloseButtonTarget,
+  measurePreviewBodyRect,
+  resolveTabDragIconKind,
+} from "./TabStripTearOffHelpers.js";
 import { type DragDropPreparationResult, isTabDetachable, useTabStripTearOff } from "./UseTabStripTearOff.js";
 
 export type StripTab = RightTabItem | { kind: "agent"; id: "agent"; title: string };
@@ -439,6 +443,11 @@ export function RightWorkbenchTabStrip({
     if (active) setContextMenu(null);
   }, []);
 
+  const soleDetachableDetached = Boolean(
+    detached && tabs.length === 1 && tabs[0] && isTabDetachable(tabs[0])
+  );
+  const getPreviewRect = useCallback(() => measurePreviewBodyRect(stripRef.current), []);
+
   const {
     draggingTabId,
     draggingFromIndex,
@@ -454,7 +463,10 @@ export function RightWorkbenchTabStrip({
     tabs,
     stripRef,
     enabled: visible,
+    instantTearOffSingleTab: soleDetachableDetached,
     getTabLabel: resolveDisplayTitle,
+    getTabIconKind: resolveTabDragIconKind,
+    getPreviewRect,
     getPaneLabel: (count) => t("dr.wb.dragPaneLabel", { count }),
     onReorderTab,
     onRequestTearOffStart,
@@ -546,7 +558,9 @@ export function RightWorkbenchTabStrip({
         : null;
 
   const hasDetachableTabs = useMemo(() => tabs.some(isTabDetachable), [tabs]);
-  const isSingleTabDetached = Boolean(detached && tabs.length === 1 && onSoleTabWindowDragPointerDown);
+  const isSingleGuideDetached = Boolean(
+    detached && tabs.length === 1 && !soleDetachableDetached && onSoleTabWindowDragPointerDown
+  );
   const contextMenuTab = contextMenu ? (tabs.find((item) => item.id === contextMenu.tabId) ?? null) : null;
 
   const renderDropIndicator = (insertIndex: number) => (
@@ -642,7 +656,7 @@ export function RightWorkbenchTabStrip({
                         ? t("dr.strip.loomiGuideTitle")
                         : t("dr.strip.startTitle");
           const rawTabPointerProps = getTabPointerProps(tab, idx);
-          const tabPointerProps: React.HTMLAttributes<HTMLDivElement> = isSingleTabDetached
+          const tabPointerProps: React.HTMLAttributes<HTMLDivElement> = isSingleGuideDetached
             ? {
                 onPointerDown: (e) => {
                   if (

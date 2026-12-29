@@ -23,6 +23,7 @@ import {
   type WorkbenchPaneTabActions,
 } from "./RightWorkbenchPane.js";
 import type { SidechatTabRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
+import { resolveTabDragIconKind } from "./TabStripTearOffHelpers.js";
 import { useDetachedWindowDragHandle } from "./UseTabStripTearOff.js";
 import {
   forwardWorkbenchActionToMainChat,
@@ -71,7 +72,11 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
   const [requestedSidechat, setRequestedSidechat] = useState<SidechatTabRequest | null>(null);
   const [sidechats, setSidechats] = useState<SidechatThread[]>([]);
   const [subagents, setSubagents] = useState<SubagentSummary[]>([]);
-  const [currentTabIds, setCurrentTabIds] = useState<string[]>([]);
+  const [dragMeta, setDragMeta] = useState<{
+    tabIds: string[];
+    activeTitle: string | null;
+    activeIconKind?: string;
+  }>({ tabIds: [], activeTitle: null });
 
   const fileChangeSeqRef = useRef(0);
   const webUrlSeqRef = useRef(0);
@@ -298,9 +303,22 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
 
   const handleTabsChange = useCallback((next: WorkbenchTabs) => {
     tabsStateRef.current = next;
-    const nextIds = next.tabs.map((tab) => tab.id);
-    setCurrentTabIds((prev) =>
-      prev.length === nextIds.length && prev.every((id, idx) => id === nextIds[idx]) ? prev : nextIds
+    const detachableIds = next.tabs.filter((tab) => tab.kind !== "guide").map((tab) => tab.id);
+    const nextIds = detachableIds.length > 0 ? detachableIds : next.tabs.map((tab) => tab.id);
+    const activeTab =
+      next.tabs.find((tab) => tab.id === next.activeTabId) ??
+      next.tabs.find((tab) => tab.kind !== "guide") ??
+      next.tabs[0];
+    const activeTitle = activeTab && activeTab.kind !== "guide" ? activeTab.title : null;
+    const activeIconKind =
+      activeTab && activeTab.kind !== "guide" ? resolveTabDragIconKind(activeTab) : undefined;
+    setDragMeta((prev) =>
+      prev.tabIds.length === nextIds.length &&
+      prev.tabIds.every((id, idx) => id === nextIds[idx]) &&
+      prev.activeTitle === activeTitle &&
+      prev.activeIconKind === activeIconKind
+        ? prev
+        : { tabIds: nextIds, activeTitle, activeIconKind }
     );
   }, []);
 
@@ -511,8 +529,9 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
     handleDoubleClick: handleDragDoubleClick,
   } = useDetachedWindowDragHandle({
     windowId,
-    tabIds: currentTabIds,
-    label: groupCtx.projectName || t("dr.wb.windowTitle"),
+    tabIds: dragMeta.tabIds,
+    label: dragMeta.activeTitle || groupCtx.projectName || t("dr.wb.windowTitle"),
+    iconKind: dragMeta.activeIconKind,
     onPrepareDockDrop: async (ids, dropTarget) => {
       const sync = dockSyncRef.current;
       if (!sync || ids.length === 0) return { ok: true };
