@@ -1,4 +1,11 @@
 import * as Switch from "@radix-ui/react-switch";
+import type {
+  ProjectRecord,
+  ProviderId,
+  ProviderInfo,
+  ScheduledTaskRecord,
+  ScheduledTaskRunRecord,
+} from "@veloom/shared";
 import type { I18nKey } from "@veloom/shared/I18n.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
@@ -20,14 +27,8 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  ProjectRecord,
-  ProviderId,
-  ProviderInfo,
-  ScheduledTaskRecord,
-  ScheduledTaskRunRecord,
-} from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
@@ -177,9 +178,10 @@ function ScheduleWorkspace({
   const refresh = useCallback(async () => {
     const version = ++requestVersion.current;
     try {
+      const schedulesApi = getVeloomClient().schedules;
       const [taskList, historyList] = await Promise.all([
-        window.veloom.schedules.list(project.id),
-        window.veloom.schedules.listProjectRuns(project.id),
+        schedulesApi.list(project.id),
+        schedulesApi.listProjectRuns(project.id),
       ]);
       if (!alive.current || requestVersion.current !== version) return;
       tasksRef.current = taskList;
@@ -196,7 +198,9 @@ function ScheduleWorkspace({
         setLoadError(reason instanceof Error ? reason.message : String(reason));
     }
   }, [project.id, onTasksChange]);
+  const lastRunEventRef = useRef(currentEvent);
   useEffect(() => {
+    lastRunEventRef.current = currentEvent;
     void refresh();
   }, [refresh, currentEvent]);
 
@@ -328,22 +332,23 @@ function ScheduleWorkspace({
     setBusyIds(new Set(activeActions.current));
     setFeedback(null);
     try {
+      const schedulesApi = getVeloomClient().schedules;
       switch (action) {
         case "run": {
-          const res = await window.veloom.schedules.runNow(task.id);
+          const res = await schedulesApi.runNow(task.id);
           if (!res.ok) throw new Error(res.error || t("sk.triggerFailed"));
           if (alive.current)
             setPanel((current) => (current === panel ? { kind: "task", id: task.id, tab: "runs" } : current));
           break;
         }
         case "stop":
-          await window.veloom.schedules.cancelRun(task.id);
+          await schedulesApi.cancelRun(task.id);
           break;
         case "toggle":
-          await window.veloom.schedules.toggle(task.id, !task.enabled);
+          await schedulesApi.toggle(task.id, !task.enabled);
           break;
         case "delete":
-          await window.veloom.schedules.delete(task.id);
+          await schedulesApi.delete(task.id);
           break;
       }
       if (alive.current) await refresh();
@@ -363,11 +368,12 @@ function ScheduleWorkspace({
     const dir = joinWorkspacePath(project.path, outputDirName);
     const path = joinWorkspacePath(dir, `${safeName}-${stamp}.md`);
     try {
-      await window.veloom.files.createDir(dir, project.path).catch((reason) => {
+      const filesApi = getVeloomClient().files;
+      await filesApi.createDir(dir, project.path).catch((reason) => {
         // i18n-allow-cjk: matches backend MainIpcWorkspace/ProjectFiles existing-target error message
         if (!String(reason).includes("目标名称已存在")) throw reason;
       });
-      await window.veloom.files.createText(
+      await filesApi.createText(
         path,
         project.path,
         `# ${name}\n\n> ${t("sk.outputMeta", { time: formatScheduleTime(run.startedAt), engine: run.providerId })}\n\n${run.output}\n`

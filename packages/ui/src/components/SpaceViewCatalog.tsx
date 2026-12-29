@@ -1,6 +1,5 @@
+import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "@veloom/shared";
 import { isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
-import type React from "react";
-import { useCallback, useState } from "react";
 import {
   AppWindow,
   ArrowDownUp,
@@ -32,9 +31,11 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "@veloom/shared";
+import type React from "react";
+import { useCallback, useState } from "react";
 import { useT } from "../app/UseLocale.js";
-import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
+import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { SpaceCatalogEntries } from "./SpaceCatalogEntries.js";
 import { SpaceDialogs } from "./SpaceDialogs.js";
 import {
@@ -46,7 +47,7 @@ import {
 import organizerStyles from "./SpaceOrganizerPanel.module.css";
 import { SelectionPreview, type SpaceSelection } from "./SpaceSelection.js";
 import { SPACE_SORT_LABELS, SPACE_TOP_TABS, type SpaceTopTab } from "./SpaceViewHelpers.js";
-import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
+import { type ViewFilterItem, ViewFilterStrip } from "./ViewFilterStrip.js";
 
 interface SpaceViewCatalogProps {
   project: ProjectRecord;
@@ -326,7 +327,7 @@ export function SpaceViewCatalog({
     {
       label: t("sf.catalog.revealCurrentDir"),
       icon: <ExternalLink size={14} />,
-      run: () => void window.veloom.files.revealInFinder(currentDir ?? catalogRoot, catalogRoot),
+      run: () => void getVeloomClient().files.revealInFinder(currentDir ?? catalogRoot, catalogRoot),
     },
   ];
 
@@ -387,7 +388,7 @@ export function SpaceViewCatalog({
       {
         label: t("sf.common.showInFinder"),
         icon: <ExternalLink size={14} />,
-        run: () => void window.veloom.files.revealInFinder(entry.path, catalogRoot),
+        run: () => void getVeloomClient().files.revealInFinder(entry.path, catalogRoot),
       },
       ...(!isInboxRoot
         ? [

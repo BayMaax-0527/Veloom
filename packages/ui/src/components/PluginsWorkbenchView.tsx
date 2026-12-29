@@ -1,7 +1,3 @@
-import { Compass, Sparkles } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useT } from "../app/UseLocale.js";
-import { useFloatingToast } from "./FloatingToast.js";
 import type {
   MarketplaceCatalogResponse,
   MarketplacePluginItem,
@@ -11,28 +7,31 @@ import type {
   ProviderId,
   ProviderInfo,
   SkillInfo,
-  SpeechInstallProgress,
-  SpeechRuntimeStatus,
 } from "@veloom/shared";
-import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
-export { buildInstalledPluginEntries } from "./PluginPresentation.js";
+import { Compass, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import { buildInstalledPluginGroups, getInstalledGroupLabel } from "./PluginPresentation.js";
+import { PluginsInstalledGroupView } from "./PluginsInstalledGroupView.js";
+import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
+import { collectDirectorySkills, PluginsSkillsDirectory } from "./PluginsSkillsDirectory.js";
+import { PluginsWorkbenchCatalog } from "./PluginsWorkbenchCatalog.js";
+import { PluginsWorkbenchDetail } from "./PluginsWorkbenchDetail.js";
+import { PluginsWorkbenchDialogs } from "./PluginsWorkbenchDialogs.js";
 import {
+  type ActivePluginDetail,
   computeActiveFlatItems,
   computeBaseMarketItems,
   computeMarketSections,
   errorMessage,
-  manualReason,
   matchesMarketQuery,
-  probeInstalledPluginAuth,
-  type ActivePluginDetail,
 } from "./PluginsWorkbenchHelpers.js";
-import { PluginsInstalledGroupView } from "./PluginsInstalledGroupView.js";
-import { PluginsSkillsDirectory, collectDirectorySkills } from "./PluginsSkillsDirectory.js";
-import { PluginsWorkbenchCatalog } from "./PluginsWorkbenchCatalog.js";
-import { PluginsWorkbenchDetail } from "./PluginsWorkbenchDetail.js";
-import { PluginsWorkbenchDialogs } from "./PluginsWorkbenchDialogs.js";
-import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
+import { usePluginsSpeechRuntime } from "./UsePluginsSpeechRuntime.js";
+import { usePluginsWorkbenchActions } from "./UsePluginsWorkbenchActions.js";
+import { type ViewFilterItem, ViewFilterStrip } from "./ViewFilterStrip.js";
+
+export { buildInstalledPluginEntries } from "./PluginPresentation.js";
 
 interface PluginsWorkbenchViewProps {
   activeView: PluginsNavView;
@@ -81,7 +80,7 @@ export function PluginsWorkbenchView({
   catalogError,
   onRefreshCatalog,
   onLoadMoreCatalog,
-  plugins,
+  plugins: _plugins,
   skills,
   installedEntries,
   authProbes,
@@ -103,15 +102,6 @@ export function PluginsWorkbenchView({
   const [skillSearch, setSkillSearch] = useState("");
   const [agyInstallTarget, setAgyInstallTarget] = useState("");
   const [installingAgyTarget, setInstallingAgyTarget] = useState(false);
-  const authRequests = useRef(new Map<string, symbol>());
-  const currentAuthProbes = useRef(authProbes);
-  currentAuthProbes.current = authProbes;
-  const [checkingAuth, setCheckingAuth] = useState<ReadonlyMap<string, PluginAuthProbeResult | null>>(
-    new Map()
-  );
-  const [repeatProbes, setRepeatProbes] = useState<readonly string[]>([]);
-  const pendingLogins = useRef(new Set<string>());
-  const [loggingInKeys, setLoggingInKeys] = useState<ReadonlySet<string>>(() => new Set());
   const toast = useFloatingToast();
 
   const workbenchRef = useRef<HTMLDivElement | null>(null);
@@ -151,65 +141,12 @@ export function PluginsWorkbenchView({
   const [dialogNotice, setDialogNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const anyDialogOpenRef = useRef(false);
   anyDialogOpenRef.current = sourceManagerOpen || mcpModalOpen || cliModalOpen;
-  const [speechStatus, setSpeechStatus] = useState<SpeechRuntimeStatus | null>(null);
-  const [speechProgress, setSpeechProgress] = useState<SpeechInstallProgress | null>(null);
-
-  const refreshSpeechStatus = useCallback(async () => {
-    if (typeof window.veloom?.speech?.getStatus !== "function") return;
-    try {
-      const next = await window.veloom.speech.getStatus();
-      if (!mounted.current) return;
-      setSpeechStatus(next);
-      if (
-        next.progress &&
-        (next.state === "downloading" || next.state === "extracting" || next.state === "verifying")
-      ) {
-        setSpeechProgress(next.progress);
-      } else {
-        setSpeechProgress(null);
-      }
-    } catch {
-      // Ignore if speech IPC is unavailable in isolated test hosts.
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshSpeechStatus();
-    const onFocus = () => void refreshSpeechStatus();
-    window.addEventListener("focus", onFocus);
-    const unsub =
-      typeof window.veloom?.speech?.onInstallProgress === "function"
-        ? window.veloom.speech.onInstallProgress((evt) => {
-            if (!mounted.current) return;
-            setSpeechProgress(evt);
-            if (evt.state === "ready" || evt.state === "error" || evt.state === "not_installed") {
-              void refreshSpeechStatus();
-            } else {
-              setSpeechStatus((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      state: evt.state,
-                      progress: evt,
-                    }
-                  : prev
-              );
-            }
-          })
-        : undefined;
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      unsub?.();
-    };
-  }, [refreshSpeechStatus]);
-
   const searchTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      authRequests.current.clear();
       if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
     };
   }, []);
@@ -223,53 +160,36 @@ export function PluginsWorkbenchView({
     [toast]
   );
 
-  async function runAction(key: string, action: () => Promise<void>) {
-    if (pendingActions.current.has(key)) return;
-    pendingActions.current.add(key);
-    setBusyKeys(new Set(pendingActions.current));
-    try {
-      await action();
-    } catch (err) {
-      if (mounted.current) showNotice(errorMessage(err), "error");
-    } finally {
-      pendingActions.current.delete(key);
-      if (mounted.current) setBusyKeys(new Set(pendingActions.current));
-    }
-  }
+  const runAction = useCallback(
+    async (key: string, action: () => Promise<void>) => {
+      if (pendingActions.current.has(key)) return;
+      pendingActions.current.add(key);
+      setBusyKeys(new Set(pendingActions.current));
+      try {
+        await action();
+      } catch (err) {
+        if (mounted.current) showNotice(errorMessage(err), "error");
+      } finally {
+        pendingActions.current.delete(key);
+        if (mounted.current) setBusyKeys(new Set(pendingActions.current));
+      }
+    },
+    [showNotice]
+  );
 
-  function invalidateAuth(key: string) {
-    authRequests.current.delete(key);
-    if (!mounted.current) return;
-    setCheckingAuth((prev) => {
-      if (!prev.has(key)) return prev;
-      const next = new Map(prev);
-      next.delete(key);
-      return next;
-    });
-  }
-
-  function startAuthRequest(key: string, checking = false, ignoreIntermediateProbes = false) {
-    const ticket = Symbol(key);
-    const expected = currentAuthProbes.current[key] ?? null;
-    const target = getAuthProbeTarget?.(key);
-    if (checking) setCheckingAuth((prev) => new Map(prev).set(key, expected));
-    else invalidateAuth(key);
-    authRequests.current.set(key, ticket);
-    const ownsRequest = () => mounted.current && authRequests.current.get(key) === ticket;
-    const current = () =>
-      ownsRequest() &&
-      getAuthProbeTarget?.(key) === target &&
-      (ignoreIntermediateProbes || (currentAuthProbes.current[key] ?? null) === expected);
-    return {
-      current,
-      publish(result: PluginAuthProbeResult) {
-        if (current()) onUpdateAuthProbe(result, ignoreIntermediateProbes ? undefined : expected);
-      },
-      finish() {
-        if (ownsRequest()) invalidateAuth(key);
-      },
-    };
-  }
+  const {
+    speechStatus,
+    speechProgress,
+    speechInstalling,
+    handleInstallSpeech,
+    handleCancelSpeechInstall,
+    handleUninstallSpeech,
+    handleOpenSpeechSettings,
+  } = usePluginsSpeechRuntime({
+    mountedRef: mounted,
+    runAction,
+    showNotice,
+  });
 
   const detailKey = activeView.kind === "detail" ? activeView.itemKey : null;
   useEffect(() => {
@@ -300,265 +220,6 @@ export function PluginsWorkbenchView({
     }
     return null;
   }, [activeView, installedEntries, catalog, openedMarketItem]);
-
-  useEffect(() => {
-    if (!repeatProbes.length) return;
-    setRepeatProbes([]);
-    for (const entry of installedEntries) {
-      if (repeatProbes.includes(entry.key)) void runAuthProbe(entry);
-    }
-  }, [repeatProbes, installedEntries]);
-
-  function recheckWithSavedConfig(key: string) {
-    if (mounted.current) {
-      setRepeatProbes((pending) => (pending.includes(key) ? pending : [...pending, key]));
-    }
-  }
-
-  useEffect(() => {
-    if (!activeDetail || activeDetail.kind !== "installed") return;
-    const entry = activeDetail.entry;
-    if (!entry.enabled) return;
-    if (currentAuthProbes.current[entry.key] || authRequests.current.has(entry.key)) return;
-    if (
-      entry.mcpServer ||
-      entry.manifest?.cli ||
-      (entry.sourceKind === "codex" && entry.authState === "needs_login")
-    ) {
-      void runAuthProbe(entry);
-    }
-  }, [activeDetail?.entry?.key, activeDetail?.entry?.enabled]);
-
-  async function runAuthProbe(entry: InstalledPluginEntry) {
-    if (!mounted.current || !entry.enabled) return;
-    const request = startAuthRequest(entry.key, true);
-    try {
-      request.publish(await probeInstalledPluginAuth(entry));
-    } catch (err) {
-      request.publish({
-        pluginKey: entry.key,
-        state: "error",
-        detail: errorMessage(err),
-      });
-    } finally {
-      request.finish();
-    }
-  }
-
-  async function handleInstallMarketItem(item: MarketplacePluginItem, openDetailAfter = false) {
-    if (manualReason(item.installSpec)) return;
-    if (item.installSpec.kind === "speech_runtime") {
-      if (openDetailAfter && latestView.current.kind === "marketplace") {
-        openDetail(item.id, item);
-      }
-      await runAction("install:" + item.id, async () => {
-        const res = await window.veloom.speech.install();
-        await refreshSpeechStatus();
-        if (res.ok) {
-          showNotice(t("pc.workbench.speechInstalled"));
-        } else if (
-          !res.canceled &&
-          res.error &&
-          !/cancel/i.test(res.error) &&
-          // i18n-allow-cjk: match backend Chinese cancellation error string
-          !res.error.includes("取消")
-        ) {
-          showNotice(t("pc.workbench.speechInstallFailed", { error: res.error }), "error");
-        }
-      });
-      return;
-    }
-    const from = latestView.current;
-    await runAction("install:" + item.id, async () => {
-      const res = await window.veloom.extensions.installMarketplaceItem(item);
-      if (!res.ok) {
-        showNotice(
-          t("pc.workbench.installFailed", {
-            name: item.displayName,
-            error: res.error || t("pc.common.unknownError"),
-          }),
-          "error"
-        );
-        return;
-      }
-      const nextKey = res.installedMcpId
-        ? `mcp:${res.installedMcpId}`
-        : res.installedPluginId
-          ? `veloom:${res.installedPluginId}`
-          : item.sourceKind === "codex" || item.sourceKind === "antigravity"
-            ? `ext:${item.id}`
-            : item.id;
-
-      // Publish the installer's authoritative authProbe BEFORE reloading extensions so
-      // mounting the installed detail view doesn't race and overwrite cliInstallError details.
-      if (res.authProbe && mounted.current) {
-        onUpdateAuthProbe({ ...res.authProbe, pluginKey: nextKey }, null);
-      }
-      await onReloadExtensions();
-      await onRefreshCatalog(item.sourceKind === "codex" || item.sourceKind === "antigravity");
-      if (
-        mounted.current &&
-        latestView.current === from &&
-        (openDetailAfter || activeView.kind === "detail")
-      ) {
-        if (from.kind === "marketplace") {
-          returnView.current = from;
-          returnFocus.current = item.id;
-          positions.current.set(pageKey, workbenchRef.current?.scrollTop ?? 0);
-        }
-        if (res.authProbe?.state === "needs_config") desiredConfigKey.current = nextKey;
-        onSelectView({ kind: "detail", itemKey: nextKey });
-      }
-      const nextHint =
-        res.authProbe?.state === "needs_login"
-          ? t("pc.workbench.installedNeedsLogin", { name: item.displayName })
-          : res.authProbe?.state === "needs_config"
-            ? t("pc.workbench.installedNeedsConfig", { name: item.displayName })
-            : t("pc.workbench.installedReady", { name: item.displayName });
-      showNotice(nextHint);
-    });
-  }
-
-  async function handleOpenLogin(entry: InstalledPluginEntry, openExternal = true) {
-    if (pendingLogins.current.has(entry.key)) return;
-    const request = startAuthRequest(entry.key, false, true);
-    pendingLogins.current.add(entry.key);
-    setLoggingInKeys(new Set(pendingLogins.current));
-    const origin = latestView.current;
-    try {
-      const targetKind = entry.mcpServer
-        ? "mcp_oauth"
-        : entry.manifest?.cli
-          ? "cli"
-          : entry.sourceKind === "codex"
-            ? "codex_plugin"
-            : entry.sourceKind === "antigravity"
-              ? "agy_plugin"
-              : "web_url";
-
-      const profileKey = entry.manifest?.cli?.authProbe?.profileSettingKey;
-      const cliProfile =
-        authProbes[entry.key]?.activeProfile ??
-        (profileKey ? entry.manifest?.settings?.[profileKey] : undefined);
-
-      const res = await window.veloom.extensions.openPluginAuthWindow({
-        pluginKey: entry.key,
-        title: entry.displayName,
-        targetKind,
-        mcpServerId: entry.mcpServer?.id,
-        mcpUrl: entry.mcpServer?.url,
-        authUrl:
-          authProbes[entry.key]?.authUrl || entry.manifest?.cli?.authProbe?.loginUrl || entry.homepageUrl,
-        cliCommand: entry.manifest?.cli?.command,
-        cliProfile: cliProfile || undefined,
-        openExternal,
-      });
-      if (!request.current()) return;
-      if (!res.ok) {
-        showNotice(res.error || t("pc.workbench.loginOpenFailed"), "error");
-        if (latestView.current === origin && entry.mcpServer) setConfigOpen(true);
-      } else if (res.result) {
-        request.publish(res.result);
-        if (res.result.state === "ready") {
-          await onReloadExtensions();
-          showNotice(t("pc.workbench.loginReady", { name: entry.displayName }));
-        } else {
-          showNotice(t("pc.workbench.loginStarted", { name: entry.displayName }));
-        }
-      }
-    } catch (err) {
-      if (request.current()) showNotice(errorMessage(err), "error");
-    } finally {
-      request.finish();
-      pendingLogins.current.delete(entry.key);
-      if (mounted.current) setLoggingInKeys(new Set(pendingLogins.current));
-    }
-  }
-
-  async function handleUninstall(entry: InstalledPluginEntry) {
-    const origin = latestView.current;
-    if (entry.manifest?.bundled) {
-      showNotice(t("pc.workbench.bundledNoUninstall"), "error");
-      return;
-    }
-    invalidateAuth(entry.key);
-    if (entry.mcpServer) {
-      await window.veloom.extensions.deleteMcpServer(entry.mcpServer.id);
-    } else if (entry.manifest) {
-      const res = await window.veloom.extensions.deletePlugin(entry.manifest.id);
-      if (!res.ok) {
-        showNotice(res.error || t("pc.workbench.uninstallFailed"), "error");
-        return;
-      }
-    } else if (entry.marketplaceItem) {
-      const pluginId =
-        entry.marketplaceItem.installSpec.kind === "codex_plugin"
-          ? entry.marketplaceItem.installSpec.pluginId
-          : entry.marketplaceItem.name;
-      const res = await window.veloom.extensions.uninstallExternalPlugin({
-        sourceKind: entry.marketplaceItem.sourceKind,
-        pluginId,
-      });
-      if (!res.ok) {
-        showNotice(res.error || t("pc.workbench.uninstallFailed"), "error");
-        return;
-      }
-    }
-    await onReloadExtensions();
-    await onRefreshCatalog(false);
-    if (mounted.current && latestView.current === origin) onSelectView(returnView.current);
-    showNotice(t("pc.workbench.uninstalled", { name: entry.displayName }));
-  }
-
-  async function handleToggleEnabled(entry: InstalledPluginEntry, nextEnabled: boolean) {
-    if (
-      entry.manifest?.id === "veloom.connector.mail" &&
-      !nextEnabled &&
-      confirmDisableLoom &&
-      !(await confirmDisableLoom())
-    ) {
-      return;
-    }
-    invalidateAuth(entry.key);
-    if (entry.manifest) {
-      await window.veloom.extensions.togglePlugin(entry.manifest.id, nextEnabled);
-    } else if (entry.mcpServer) {
-      await window.veloom.extensions.toggleMcpServer(entry.mcpServer.id, nextEnabled);
-    } else if (entry.sourceKind === "antigravity" && entry.marketplaceItem) {
-      const res = await window.veloom.extensions.toggleExternalPlugin({
-        sourceKind: "antigravity",
-        pluginId: entry.marketplaceItem.name,
-        enabled: nextEnabled,
-      });
-      if (!res.ok) {
-        showNotice(res.error || t("pc.workbench.toggleFailed"), "error");
-        return;
-      }
-    }
-    await onReloadExtensions();
-    await onRefreshCatalog(false);
-    showNotice(
-      nextEnabled
-        ? t("pc.workbench.enabled", { name: entry.displayName })
-        : t("pc.workbench.disabled", { name: entry.displayName })
-    );
-  }
-
-  async function handleImportLocalPlugin() {
-    await runAction("import-local-plugin", async () => {
-      const res = await window.veloom.extensions.importSmartPluginFolder();
-      if (!res.ok) {
-        if (res.error) showNotice(res.error, "error");
-        return;
-      }
-      await onReloadExtensions();
-      showNotice(
-        res.kind === "skill-pack"
-          ? t("pc.workbench.importedSkillPack")
-          : t("pc.workbench.importedLocalPlugin")
-      );
-    });
-  }
 
   function handleMarketSearchChange(value: string) {
     setMarketSearch(value);
@@ -592,36 +253,6 @@ export function PluginsWorkbenchView({
       item.installSpec.kind === "speech_runtime" ? { ...item, installed: ready } : item
     );
   }, [effectiveCatalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId, speechStatus]);
-
-  const speechInstalling =
-    speechStatus?.state === "downloading" ||
-    speechStatus?.state === "extracting" ||
-    speechStatus?.state === "verifying";
-
-  async function handleCancelSpeechInstall() {
-    if (typeof window.veloom?.speech?.cancelInstall !== "function") return;
-    await runAction("cancel-speech", async () => {
-      await window.veloom.speech.cancelInstall();
-      await refreshSpeechStatus();
-      showNotice(t("pc.workbench.speechInstallCanceled"));
-    });
-  }
-
-  async function handleUninstallSpeech() {
-    if (typeof window.veloom?.speech?.uninstall !== "function") return;
-    await runAction("install:runtime:speech", async () => {
-      const res = await window.veloom.speech.uninstall();
-      await refreshSpeechStatus();
-      if (res.ok) showNotice(t("pc.workbench.speechUninstalled"));
-      else showNotice(res.error || t("pc.workbench.speechUninstallFailed"), "error");
-    });
-  }
-
-  function handleOpenSpeechSettings() {
-    if (typeof window.veloom?.speech?.openSettings === "function") {
-      void window.veloom.speech.openSettings();
-    }
-  }
 
   const allMarketSections = useMemo(() => {
     void locale;
@@ -667,6 +298,43 @@ export function PluginsWorkbenchView({
     onSelectView({ kind: "detail", itemKey: entry.key });
   }
 
+  const {
+    checkingAuth,
+    loggingInKeys,
+    invalidateAuth,
+    runAuthProbe,
+    recheckWithSavedConfig,
+    handleInstallMarketItem,
+    handleOpenLogin,
+    handleUninstall,
+    handleToggleEnabled,
+    handleImportLocalPlugin,
+  } = usePluginsWorkbenchActions({
+    activeView,
+    activeDetail,
+    installedEntries,
+    authProbes,
+    getAuthProbeTarget,
+    onUpdateAuthProbe,
+    onReloadExtensions,
+    onRefreshCatalog,
+    onSelectView,
+    confirmDisableLoom,
+    mountedRef: mounted,
+    latestViewRef: latestView,
+    returnViewRef: returnView,
+    returnFocusRef: returnFocus,
+    positionsRef: positions,
+    workbenchRef,
+    desiredConfigKeyRef: desiredConfigKey,
+    pageKey,
+    setConfigOpen,
+    openDetail,
+    handleInstallSpeech,
+    runAction,
+    showNotice,
+  });
+
   useEffect(() => {
     if (activeView.kind === "detail") {
       workbenchRef.current?.scrollTo({ top: 0 });
@@ -692,7 +360,7 @@ export function PluginsWorkbenchView({
       });
       returnFocus.current = null;
     }
-  }, [activeView.kind, pageKey]);
+  }, [activeView.kind, pageKey, expandedCategory]);
 
   useEffect(() => {
     if (

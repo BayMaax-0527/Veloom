@@ -1,16 +1,17 @@
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
-  COMPUTER_USE_PLUGIN_ID,
-  normalizeOAuthCallbackPort,
   type CliProbeResult,
+  COMPUTER_USE_PLUGIN_ID,
   type McpTestResult,
+  normalizeOAuthCallbackPort,
   type PluginAuthProbeResult,
 } from "@veloom/shared";
 import { Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { ComputerUsePanel } from "./ComputerUsePanel.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
@@ -113,7 +114,10 @@ export function PluginsWorkbenchDetailConfig({
 
   const structuredEnvSignature = structuredEnvKeys.join("|");
 
+  const prevEntryKeyRef = useRef(entry.key);
   useEffect(() => {
+    if (prevEntryKeyRef.current === entry.key) return;
+    prevEntryKeyRef.current = entry.key;
     setMcpTestResult(null);
     setCliProbe(null);
     setBearerTokenDraft("");
@@ -126,8 +130,10 @@ export function PluginsWorkbenchDetailConfig({
   const mcpOAuthCallbackPort = entry.mcpServer?.oauthCallbackPort
     ? String(entry.mcpServer.oauthCallbackPort)
     : "";
+  const lastHydrateMetaRef = useRef({ settingsSignature, syncNonce });
 
   useEffect(() => {
+    lastHydrateMetaRef.current = { settingsSignature, syncNonce };
     const entryChanged = hydratedEntryKeyRef.current !== entry.key;
     if (entryChanged) {
       hydratedEntryKeyRef.current = entry.key;
@@ -251,7 +257,7 @@ export function PluginsWorkbenchDetailConfig({
     }
 
     invalidateAuth(entry.key);
-    await window.veloom.extensions.upsertMcpServer({
+    await getVeloomClient().extensions.upsertMcpServer({
       id: srv.id,
       name: srv.name,
       transport: srv.transport,
@@ -301,7 +307,7 @@ export function PluginsWorkbenchDetailConfig({
     setImportingGhCli(true);
     try {
       invalidateAuth(entry.key);
-      const res = await window.veloom.extensions.importLocalCliTokenToMcp(entry.mcpServer.id);
+      const res = await getVeloomClient().extensions.importLocalCliTokenToMcp(entry.mcpServer.id);
       if (!res.ok) {
         showNotice(res.error || t("pc.detailConfig.ghCliImportFailed"), "error");
         return;
@@ -323,7 +329,7 @@ export function PluginsWorkbenchDetailConfig({
     setTestingMcpId(mcpId);
     setMcpTestResult(null);
     try {
-      const res = await window.veloom.extensions.testMcpServer(mcpId);
+      const res = await getVeloomClient().extensions.testMcpServer(mcpId);
       if (latestViewRef.current === from) setMcpTestResult(res);
     } catch (err) {
       if (latestViewRef.current === from) showNotice(errorMessage(err), "error");
@@ -350,7 +356,7 @@ export function PluginsWorkbenchDetailConfig({
         return;
       }
       invalidateAuth(entry.key);
-      await window.veloom.extensions.updatePluginSetting(entry.manifest!.id, fieldKey, value.trim());
+      await getVeloomClient().extensions.updatePluginSetting(entry.manifest!.id, fieldKey, value.trim());
       if (settingDraftsRef.current[fieldKey] === value) {
         dirtyFieldsRef.current.delete(`setting:${fieldKey}`);
       }
@@ -428,7 +434,7 @@ export function PluginsWorkbenchDetailConfig({
                 onOpenLogin ? () => void runAction(entry.key, () => onOpenLogin(true)) : undefined
               }
               onImportGithubCliToken={() => void runAction(entry.key, handleImportGithubCliToken)}
-              onOpenExternalUrl={(url) => void window.veloom.files.openExternalUrl(url)}
+              onOpenExternalUrl={(url) => void getVeloomClient().files.openExternalUrl(url)}
               onCopyCallbackUri={(uri) => {
                 void navigator.clipboard
                   .writeText(uri)
@@ -461,7 +467,7 @@ export function PluginsWorkbenchDetailConfig({
                 markDirty("extraMcpEnv");
                 setExtraMcpEnv(val);
               }}
-              onOpenExternalUrl={(url) => void window.veloom.files.openExternalUrl(url)}
+              onOpenExternalUrl={(url) => void getVeloomClient().files.openExternalUrl(url)}
             />
           )}
           <div className="vl-detail-config-actions">
@@ -586,7 +592,7 @@ export function PluginsWorkbenchDetailConfig({
                 onClick={() =>
                   void runAction(entry.key, async () => {
                     invalidateAuth(entry.key);
-                    const res = await window.veloom.extensions.createCliPlugin({
+                    const res = await getVeloomClient().extensions.createCliPlugin({
                       id: entry.manifest!.id,
                       name: entry.manifest!.name,
                       command: cliEditCommand.trim(),
@@ -615,7 +621,7 @@ export function PluginsWorkbenchDetailConfig({
                 onClick={() =>
                   void runAction("probe-cli", async () => {
                     const started = latestViewRef.current;
-                    const res = await window.veloom.extensions.probeCli(
+                    const res = await getVeloomClient().extensions.probeCli(
                       cliEditCommand.trim(),
                       readArgs(cliEditVersionArgs)
                     );
@@ -814,7 +820,7 @@ export function PluginsWorkbenchDetailConfig({
                         void runAction(entry.key, async () => {
                           if (senseSources.length && !(await preserveLoomEdits())) return;
                           invalidateAuth(entry.key);
-                          await window.veloom.extensions.updatePluginSetting(
+                          await getVeloomClient().extensions.updatePluginSetting(
                             entry.manifest!.id,
                             "cliCommand",
                             cliEditCommand.trim() || entry.manifest!.cli!.command
@@ -857,7 +863,7 @@ export function PluginsWorkbenchDetailConfig({
                         onClick={() =>
                           void runAction("reinstall-cli", async () => {
                             showNotice(t("pc.detailConfig.autoInstallStart", { name: entry.displayName }));
-                            const res = await window.veloom.extensions.installMarketplaceItem(
+                            const res = await getVeloomClient().extensions.installMarketplaceItem(
                               entry.marketplaceItem!
                             );
                             if (!res.ok) {
@@ -896,7 +902,7 @@ export function PluginsWorkbenchDetailConfig({
                     onClick={() =>
                       void runAction("probe-cli", async () => {
                         const started = latestViewRef.current;
-                        const res = await window.veloom.extensions.probeCli(
+                        const res = await getVeloomClient().extensions.probeCli(
                           cliEditCommand.trim() || entry.manifest!.cli!.command,
                           entry.manifest!.cli!.versionArgs ?? ["--version"]
                         );

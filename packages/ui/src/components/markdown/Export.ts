@@ -10,6 +10,7 @@ import type {
   Image as MdastImage,
 } from "mdast";
 import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx-jsx";
+import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 import {
   isRelativeDocumentImage,
   isSafeDocumentImage,
@@ -20,7 +21,7 @@ import {
   parseRichMarkdownAst,
   resolveDocumentImagePreviewUrl,
   sanitizeInlineTextStyle,
-} from "./RichFormatting.js";
+} from "./RichFormattingPure.js";
 
 export type MarkdownExportFormat = "html" | "docx" | "pdf" | "png" | "markdown" | "print";
 
@@ -431,7 +432,7 @@ export async function inlineLocalImagesForExport(
   const fetchRemote =
     options?.fetchRemoteImage ??
     (async (remoteUrl: string) => {
-      const fn = typeof window !== "undefined" ? window.veloom?.files?.fetchRemoteImageDataUrl : undefined;
+      const fn = tryGetVeloomClient()?.files?.fetchRemoteImageDataUrl;
       if (typeof fn !== "function") return null;
       const res = await fn(remoteUrl).catch(() => null);
       return res?.dataUrl ?? null;
@@ -593,7 +594,7 @@ export async function exportMarkdownToFile(
     return printStandaloneHtml(html);
   }
 
-  const veloom = window.veloom;
+  const veloom = tryGetVeloomClient();
   if (!veloom?.files) {
     return { ok: false, error: t("mr.export.serviceUnavailable") };
   }

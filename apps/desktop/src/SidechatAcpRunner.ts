@@ -229,8 +229,8 @@ export async function runDesktopAcpSidechatPrompt(
     if (
       isPermissiveAcpMode(appliedConfig.currentModeId) ||
       isPermissiveAcpMode(effectiveMode) ||
-      Boolean(safeMode && appliedConfig.currentModeId !== safeMode) ||
-      Boolean(safeMode && observedModeId && observedModeId !== safeMode)
+      (safeMode && appliedConfig.currentModeId !== safeMode) ||
+      (safeMode && observedModeId && observedModeId !== safeMode)
     ) {
       throw new Error(
         `ACP provider "${params.providerId}" did not confirm read-only safe mode "${safeMode ?? "(none)"}" (actual: "${effectiveMode ?? "unknown"}"); refusing read-only Sidechat turn.`

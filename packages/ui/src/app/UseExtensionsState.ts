@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { McpServerConfig, PluginAuthProbeResult, PluginManifest, SkillInfo } from "@veloom/shared";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildInstalledPluginEntries } from "../components/PluginPresentation.js";
 import { MarketplaceCatalog } from "../MarketplaceCatalog.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
 
 export function useExtensionsState(params: {
@@ -11,7 +12,7 @@ export function useExtensionsState(params: {
 }) {
   const { activeProjectPath, activeProjectPathRef, navTab } = params;
 
-  const [catalog] = useState(() => new MarketplaceCatalog(window.veloom.extensions));
+  const [catalog] = useState(() => new MarketplaceCatalog(getVeloomClient().extensions));
   const marketplace = React.useSyncExternalStore(catalog.subscribe, catalog.getSnapshot);
   const [plugins, setPlugins] = useState<PluginManifest[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
@@ -24,65 +25,73 @@ export function useExtensionsState(params: {
 
   const skills = skillList.root === activeProjectPath ? skillList.entries : [];
 
-  const reloadExtensions = useCallback(async () => {
-    const root = activeProjectPathRef.current;
-    const request = ++extensionRequest.current;
-    try {
-      const [nextPlugins, servers, entries] = await Promise.all([
-        window.veloom.extensions.listPlugins(),
-        window.veloom.extensions.listMcpServers(),
-        window.veloom.extensions.listSkills(root),
-      ]);
-      if (request !== extensionRequest.current || root !== activeProjectPathRef.current) return;
-      const previous = probeTargets.current;
-      const targets = new Map<string, string>();
-      for (const server of servers) {
-        targets.set(
-          `mcp:${server.id}`,
-          JSON.stringify([
-            server.enabled,
-            server.url,
-            server.command,
-            server.args,
-            server.env,
-            server.headers,
-          ])
-        );
+  const loadExtensions = useCallback(
+    async (root: string | undefined) => {
+      const request = ++extensionRequest.current;
+      try {
+        const extensions = getVeloomClient().extensions;
+        const [nextPlugins, servers, entries] = await Promise.all([
+          extensions.listPlugins(),
+          extensions.listMcpServers(),
+          extensions.listSkills(root),
+        ]);
+        if (request !== extensionRequest.current || root !== activeProjectPathRef.current) return;
+        const previous = probeTargets.current;
+        const targets = new Map<string, string>();
+        for (const server of servers) {
+          targets.set(
+            `mcp:${server.id}`,
+            JSON.stringify([
+              server.enabled,
+              server.url,
+              server.command,
+              server.args,
+              server.env,
+              server.headers,
+            ])
+          );
+        }
+        for (const plugin of nextPlugins) {
+          targets.set(
+            `veloom:${plugin.id}`,
+            JSON.stringify([plugin.enabled, plugin.path, plugin.cli, plugin.settings?.cliCommand])
+          );
+        }
+        probeTargets.current = targets;
+        setPluginAuthProbes((probes) => {
+          const obsolete = Object.keys(probes).filter(
+            (key) => previous.has(key) && previous.get(key) !== targets.get(key)
+          );
+          if (!obsolete.length) return probes;
+          const next = { ...probes };
+          for (const key of obsolete) delete next[key];
+          return next;
+        });
+        setPlugins(nextPlugins);
+        setMcpServers(servers);
+        setSkillList({ root, entries });
+        setExtensionError(null);
+      } catch (error) {
+        if (request === extensionRequest.current && root === activeProjectPathRef.current) {
+          setExtensionError(error instanceof Error ? error.message : String(error));
+        }
+        throw error;
       }
-      for (const plugin of nextPlugins) {
-        targets.set(
-          `veloom:${plugin.id}`,
-          JSON.stringify([plugin.enabled, plugin.path, plugin.cli, plugin.settings?.cliCommand])
-        );
-      }
-      probeTargets.current = targets;
-      setPluginAuthProbes((probes) => {
-        const obsolete = Object.keys(probes).filter(
-          (key) => previous.has(key) && previous.get(key) !== targets.get(key)
-        );
-        if (!obsolete.length) return probes;
-        const next = { ...probes };
-        for (const key of obsolete) delete next[key];
-        return next;
-      });
-      setPlugins(nextPlugins);
-      setMcpServers(servers);
-      setSkillList({ root, entries });
-      setExtensionError(null);
-    } catch (error) {
-      if (request === extensionRequest.current && root === activeProjectPathRef.current) {
-        setExtensionError(error instanceof Error ? error.message : String(error));
-      }
-      throw error;
-    }
-  }, [activeProjectPathRef]);
+    },
+    [activeProjectPathRef]
+  );
+
+  const reloadExtensions = useCallback(
+    () => loadExtensions(activeProjectPathRef.current),
+    [activeProjectPathRef, loadExtensions]
+  );
 
   useEffect(() => {
-    void reloadExtensions().catch(() => {});
+    void loadExtensions(activeProjectPath).catch(() => {});
     return () => {
       extensionRequest.current += 1;
     };
-  }, [activeProjectPath, reloadExtensions]);
+  }, [activeProjectPath, loadExtensions]);
 
   useEffect(() => {
     if (navTab === "plugins") {

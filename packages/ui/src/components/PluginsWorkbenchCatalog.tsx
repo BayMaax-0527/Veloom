@@ -1,4 +1,10 @@
-import type React from "react";
+import {
+  type MarketplaceCatalogResponse,
+  type MarketplacePluginItem,
+  type MarketplaceSourceStatus,
+  type ProviderId,
+  RECOMMENDED_MARKETPLACE_CATEGORY_ID,
+} from "@veloom/shared";
 import {
   AlertCircle,
   ArrowLeft,
@@ -18,29 +24,24 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import {
-  RECOMMENDED_MARKETPLACE_CATEGORY_ID,
-  type MarketplaceCatalogResponse,
-  type MarketplacePluginItem,
-  type MarketplaceSourceStatus,
-  type ProviderId,
-} from "@veloom/shared";
+import type React from "react";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { MarketplaceResults } from "./MarketplaceResults.js";
 import { normalizeUnifiedCategory } from "./PluginPresentation.js";
 import {
   engineScopeLabel,
+  type InstalledPluginEntry,
   matchesEngineScope,
   PluginAvatar,
-  type InstalledPluginEntry,
   type PluginsNavView,
 } from "./PluginsSidebar.js";
 import {
   ActionMenu,
-  HOME_SECTION_TOP_LIMIT,
   errorMessage,
-  manualReason,
+  HOME_SECTION_TOP_LIMIT,
   type MarketCategorySection,
+  manualReason,
 } from "./PluginsWorkbenchHelpers.js";
 
 export interface PluginsWorkbenchCatalogProps {
@@ -502,7 +503,7 @@ export function PluginsWorkbenchCatalog({
                     if (!target || installingAgyTarget) return;
                     onSetInstallingAgyTarget(true);
                     try {
-                      const res = await window.veloom.extensions.installAntigravityPlugin(target);
+                      const res = await getVeloomClient().extensions.installAntigravityPlugin(target);
                       if (!res.ok) {
                         showNotice(
                           t("pc.catalog.agyInstallFailed", {

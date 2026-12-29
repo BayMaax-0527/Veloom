@@ -1,27 +1,10 @@
 import type { ProviderInfo } from "@veloom/shared/CoreTypes.js";
+import {
+  matchProviderBrandByKeywords,
+  type SharedProviderBrandId,
+} from "@veloom/shared/DisplayKeywordMatchers.js";
 
-export type ProviderBrandId =
-  | "antigravity"
-  | "gemini"
-  | "openai"
-  | "deepseek"
-  | "qwen"
-  | "kimi"
-  | "copilot"
-  | "opencode"
-  | "openrouter"
-  | "ollama"
-  | "zhipu"
-  | "minimax"
-  | "xai"
-  | "mistral"
-  | "doubao"
-  | "cursor"
-  | "siliconcloud"
-  | "hunyuan"
-  | "spark"
-  | "stepfun"
-  | "baichuan";
+export type ProviderBrandId = SharedProviderBrandId;
 
 export interface ProviderBrandInput {
   id?: string | null;
@@ -144,32 +127,7 @@ function matchBrandByUrl(rawUrl?: string | null): ProviderBrandId | null {
 }
 
 function matchBrandByText(text?: string | null): ProviderBrandId | null {
-  if (!text) return null;
-  const s = text.trim().toLowerCase();
-  if (!s) return null;
-
-  if (/\bantigravity\b/.test(s)) return "antigravity";
-  if (/\bdeepseek\b|深度求索/.test(s)) return "deepseek";
-  if (/\bopenrouter\b/.test(s)) return "openrouter";
-  if (/\bollama\b/.test(s)) return "ollama";
-  if (/\bcopilot\b/.test(s)) return "copilot";
-  if (/\bopencode\b/.test(s)) return "opencode";
-  if (/\bcursor\b/.test(s)) return "cursor";
-  if (/\bgemini\b/.test(s)) return "gemini";
-  if (/\bopenai\b|\bcodex\b|\bchatgpt\b/.test(s)) return "openai";
-  if (/\bqwen\b|\bdashscope\b|通义千问|千问/.test(s)) return "qwen";
-  if (/\bkimi\b|\bmoonshot\b|月之暗面/.test(s)) return "kimi";
-  if (/\bzhipu\b|\bchatglm\b|\bglm\b|智谱/.test(s)) return "zhipu";
-  if (/\bminimax\b/.test(s)) return "minimax";
-  if (/\bgrok\b|\bxai\b/.test(s)) return "xai";
-  if (/\bmistral\b/.test(s)) return "mistral";
-  if (/\bdoubao\b|\bvolcengine\b|\bark\b|豆包|火山方舟/.test(s)) return "doubao";
-  if (/\bsiliconflow\b|\bsiliconcloud\b|硅基流动/.test(s)) return "siliconcloud";
-  if (/\bhunyuan\b|混元/.test(s)) return "hunyuan";
-  if (/\bspark\b|讯飞星火|星火/.test(s)) return "spark";
-  if (/\bstepfun\b|阶跃星辰/.test(s)) return "stepfun";
-  if (/\bbaichuan\b|百川/.test(s)) return "baichuan";
-  return null;
+  return matchProviderBrandByKeywords(text);
 }
 
 export function matchBrandByModelId(modelId?: string | null): ProviderBrandId | null {

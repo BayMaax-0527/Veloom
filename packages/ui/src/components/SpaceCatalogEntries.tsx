@@ -271,7 +271,7 @@ export function SpaceCatalogEntries({
 
   return (
     <div className="space-table">
-      <div className="space-table-columns" role="row">
+      <div className="space-table-columns">
         <span>{t("sf.catalog.colName")}</span>
         <span className="space-col-type">{t("sf.catalog.colType")}</span>
         <span className="space-col-time">{t("sf.catalog.colUpdated")}</span>

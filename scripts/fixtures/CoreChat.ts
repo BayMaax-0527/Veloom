@@ -162,7 +162,11 @@ async function mount(t: TestContext) {
     restart,
     targets,
     access,
-    emit: (ev: StreamEvent) => handlers.forEach((fn) => fn(ev)),
+    emit: (ev: StreamEvent) => {
+      for (const fn of handlers) {
+        fn(ev);
+      }
+    },
   };
 }
 

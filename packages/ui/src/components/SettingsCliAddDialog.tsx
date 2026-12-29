@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import type { CliCatalogItem, CliCatalogResponse, CliInstallEvent, ProviderInfo } from "@veloom/shared";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -14,11 +14,12 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import type { CliCatalogItem, CliCatalogResponse, CliInstallEvent, ProviderInfo } from "@veloom/shared";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
-import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
+import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
 
 type CatalogTab = "curated" | "acp_registry" | "hidden";
 
@@ -57,6 +58,9 @@ export function SettingsCliAddDialog({
   const installingItemIdRef = useRef<string | null>(null);
   const catalogSeqRef = useRef(0);
 
+  const loadCatalogRef = useRef(loadCatalog);
+  loadCatalogRef.current = loadCatalog;
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -64,7 +68,9 @@ export function SettingsCliAddDialog({
       const activeId = installingItemIdRef.current;
       if (activeId) {
         installingItemIdRef.current = null;
-        void window.veloom.providers.cancelCliInstall(activeId).catch(() => {});
+        void getVeloomClient()
+          .providers.cancelCliInstall(activeId)
+          .catch(() => {});
       }
     };
   }, []);
@@ -75,7 +81,9 @@ export function SettingsCliAddDialog({
       if (activeId) {
         installingItemIdRef.current = null;
         setInstalling(false);
-        void window.veloom.providers.cancelCliInstall(activeId).catch(() => {});
+        void getVeloomClient()
+          .providers.cancelCliInstall(activeId)
+          .catch(() => {});
       }
       return;
     }
@@ -85,18 +93,18 @@ export function SettingsCliAddDialog({
     setInstallError(null);
     setInstallLogs("");
     setInstallPhaseText(null);
-    void loadCatalog(false);
+    void loadCatalogRef.current(false);
   }, [open, initialTab]);
 
   useEffect(() => {
-    if (logRef.current) {
+    if (installLogs && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
   }, [installLogs]);
 
   useEffect(() => {
     if (!open) return;
-    return window.veloom.providers.onCliInstallEvent((ev: CliInstallEvent) => {
+    return getVeloomClient().providers.onCliInstallEvent((ev: CliInstallEvent) => {
       if (!mountedRef.current || !selectedItem || ev.providerId !== selectedItem.id) return;
       if (ev.message) setInstallPhaseText(ev.message);
       if (ev.logChunk) {
@@ -123,7 +131,7 @@ export function SettingsCliAddDialog({
     const seq = ++catalogSeqRef.current;
     setLoading(true);
     try {
-      const res = await window.veloom.providers.getCliCatalog(forceRefresh);
+      const res = await getVeloomClient().providers.getCliCatalog(forceRefresh);
       if (!mountedRef.current || seq !== catalogSeqRef.current) return;
       setCatalog(res);
       setCustomDir((prev) => prev || res.currentInstallDir || res.defaultCustomInstallDir);
@@ -177,7 +185,7 @@ export function SettingsCliAddDialog({
     setInstallLogs("");
     setInstallPhaseText(t("sp.cliAdd.preparingInstall", { label: selectedItem.label }));
     try {
-      const res = await window.veloom.providers.installCli({
+      const res = await getVeloomClient().providers.installCli({
         providerId: itemId,
         installOptionId: selectedOptionId || undefined,
         scope: installScope,
@@ -211,7 +219,7 @@ export function SettingsCliAddDialog({
     setInstallLogs("");
     setInstallPhaseText(t("sp.cliAdd.installingAdapter", { label: item.label }));
     try {
-      const res = await window.veloom.providers.installCliAdapter(item.id);
+      const res = await getVeloomClient().providers.installCliAdapter(item.id);
       if (!mountedRef.current) return;
       if (!res.ok) {
         setInstallError(res.error || t("sp.cliAdd.adapterInstallFailed"));
@@ -232,7 +240,7 @@ export function SettingsCliAddDialog({
     if (restoringIds.has(item.id)) return;
     setRestoringIds((prev) => new Set(prev).add(item.id));
     try {
-      await window.veloom.providers.setCliHidden(item.id, false);
+      await getVeloomClient().providers.setCliHidden(item.id, false);
       await onProvidersChanged();
       await loadCatalog(false);
       if (mountedRef.current) onNotice(t("sp.cliAdd.restoredNotice", { label: item.label }));
@@ -318,7 +326,9 @@ export function SettingsCliAddDialog({
           const activeId = installingItemIdRef.current;
           installingItemIdRef.current = null;
           setInstalling(false);
-          void window.veloom.providers.cancelCliInstall(activeId).catch(() => {});
+          void getVeloomClient()
+            .providers.cancelCliInstall(activeId)
+            .catch(() => {});
         }
         onOpenChange(next);
       }}
@@ -537,7 +547,7 @@ export function SettingsCliAddDialog({
                     <button
                       type="button"
                       className="vl-modal-text-btn"
-                      onClick={() => void window.veloom.files.openExternalUrl(selectedItem.website!)}
+                      onClick={() => void getVeloomClient().files.openExternalUrl(selectedItem.website!)}
                     >
                       <ExternalLink size={12} />
                       <span>{t("sp.cliAdd.officialWebsite")}</span>
@@ -634,7 +644,7 @@ export function SettingsCliAddDialog({
                               className="vl-modal-pill-btn is-concentric"
                               disabled={installing}
                               onClick={async () => {
-                                const picked = await window.veloom.providers.pickCliInstallDir();
+                                const picked = await getVeloomClient().providers.pickCliInstallDir();
                                 if (picked) setCustomDir(picked);
                               }}
                             >
@@ -678,7 +688,7 @@ export function SettingsCliAddDialog({
                         <button
                           type="button"
                           className="vl-modal-pill-btn is-concentric"
-                          onClick={() => void window.veloom.providers.cancelCliInstall(selectedItem.id)}
+                          onClick={() => void getVeloomClient().providers.cancelCliInstall(selectedItem.id)}
                         >
                           <X size={13} />
                           <span>{t("sp.cliAdd.cancelInstall")}</span>

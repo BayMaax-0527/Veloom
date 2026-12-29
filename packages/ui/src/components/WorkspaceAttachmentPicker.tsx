@@ -1,15 +1,13 @@
-import { getActiveLocale, type I18nKey } from "@veloom/shared/I18n.js";
-import { useEffect, useMemo, useState } from "react";
-import { isImeComposing } from "../app/ImeGuard.js";
-import { useT } from "../app/UseLocale.js";
+import type { FileEntry } from "@veloom/shared";
 import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../primitives/Dialog.js";
+  ATTACHMENT_PICKER_CATEGORIES,
+  type AttachmentPickerCategory,
+  classifyAttachmentKind,
+  classifyAttachmentPickerCategory,
+  formatAttachmentKindLabel,
+} from "@veloom/shared/AttachmentTypes.js";
+import { getActiveLocale, type I18nKey } from "@veloom/shared/I18n.js";
+import { isImageMediaExt } from "@veloom/shared/MediaPortals.js";
 import {
   BarChart3,
   Check,
@@ -28,16 +26,19 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
+import { useEffect, useMemo, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
+import { useT } from "../app/UseLocale.js";
 import {
-  ATTACHMENT_PICKER_CATEGORIES,
-  classifyAttachmentKind,
-  classifyAttachmentPickerCategory,
-  formatAttachmentKindLabel,
-  type AttachmentPickerCategory,
-} from "@veloom/shared/AttachmentTypes.js";
-import { isImageMediaExt } from "@veloom/shared/MediaPortals.js";
-import type { FileEntry } from "@veloom/shared";
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../primitives/Dialog.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
 
 export interface PickedAttachmentItem {
   kind: "file" | "loom_note";
@@ -190,15 +191,15 @@ export function WorkspaceAttachmentPicker({
     setQuery("");
     setDraftSelection([]);
     setErrorText("");
-    if (!projectRoot || typeof window.veloom?.files?.listProjectFiles !== "function") {
+    const listProjectFiles = tryGetVeloomClient()?.files?.listProjectFiles;
+    if (!projectRoot || typeof listProjectFiles !== "function") {
       setFiles([]);
       setLoading(false);
       return;
     }
     let alive = true;
     setLoading(true);
-    void window.veloom.files
-      .listProjectFiles(projectRoot)
+    void listProjectFiles(projectRoot)
       .then((list) => {
         if (!alive) return;
         const filtered = list
@@ -281,11 +282,12 @@ export function WorkspaceAttachmentPicker({
   }
 
   async function handlePickExternalFiles() {
-    if (typeof window.veloom?.files?.pickLocalAttachments !== "function") return;
+    const pickLocalAttachments = tryGetVeloomClient()?.files?.pickLocalAttachments;
+    if (typeof pickLocalAttachments !== "function") return;
     setPickingExternal(true);
     setErrorText("");
     try {
-      const res = await window.veloom.files.pickLocalAttachments(projectRoot ?? null);
+      const res = await pickLocalAttachments(projectRoot ?? null);
       if (!res.attachments.length) return;
       const picked: PickedAttachmentItem[] = res.attachments
         .filter((a) => Boolean(a.path || a.relativePath))
@@ -323,7 +325,7 @@ export function WorkspaceAttachmentPicker({
     onClose();
   }
 
-  const canPickExternal = typeof window.veloom?.files?.pickLocalAttachments === "function";
+  const canPickExternal = typeof tryGetVeloomClient()?.files?.pickLocalAttachments === "function";
 
   return (
     <Dialog

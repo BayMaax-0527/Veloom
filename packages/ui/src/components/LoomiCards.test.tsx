@@ -4,9 +4,9 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
+import { collectLoomiMatters, LoomiMattersPanel } from "./LoomiMattersPanel.js";
 import { ProactiveAgentView } from "./ProactiveAgentView.js";
 import { RightAgentWorkTab } from "./RightAgentWorkTab.js";
-import { collectLoomiMatters, LoomiMattersPanel } from "./LoomiMattersPanel.js";
 
 const snapshot = createEmptyCoreState();
 snapshot.options.enabled = true;
@@ -39,6 +39,18 @@ function TestHost({ onOpenFile }: { onOpenFile?: (path: string) => void }) {
         />
       )}
     </>
+  );
+}
+
+function MattersHost({ onOpenGlobalSearch }: { onOpenGlobalSearch: () => void }) {
+  const agent = useProactiveAgent(true, 0);
+  return (
+    <LoomiMattersPanel
+      agent={agent}
+      refreshSignal={0}
+      onOpenFiles={() => {}}
+      onOpenGlobalSearch={onOpenGlobalSearch}
+    />
   );
 }
 
@@ -664,19 +676,8 @@ describe("Loomi 统一对话卡片体系与右侧栏审查器", () => {
 
     const onOpenGlobalSearch = vi.fn();
     const mock = installMockVeloomClient({ loom2: { core: { lite: vi.fn(async () => view) } } });
-    function MattersHost() {
-      const agent = useProactiveAgent(true, 0);
-      return (
-        <LoomiMattersPanel
-          agent={agent}
-          refreshSignal={0}
-          onOpenFiles={() => {}}
-          onOpenGlobalSearch={onOpenGlobalSearch}
-        />
-      );
-    }
     try {
-      render(<MattersHost />);
+      render(<MattersHost onOpenGlobalSearch={onOpenGlobalSearch} />);
       expect(await screen.findByText("进行中")).toBeTruthy();
       expect(screen.getByText("日程冲突")).toBeTruthy();
       expect(screen.getByRole("button", { name: /zhou@example.org/ })).toBeTruthy();

@@ -15,7 +15,7 @@ import {
 } from "@mdxeditor/editor";
 import { Check, Copy, ExternalLink, Pencil, Unlink } from "lucide-react";
 import { useT } from "../../app/UseLocale.js";
-import { isSafeDocumentUrl } from "./RichFormatting.js";
+import { isSafeDocumentUrl } from "./RichFormattingPure.js";
 
 export interface LinkActionsCallbacks {
   onOpenWebUrl?: (url: string) => void;
@@ -207,65 +207,67 @@ function LinkPreviewStrip({
   );
 }
 
-export function createVeloomLinkDialog(callbacks?: LinkActionsCallbacks) {
-  return function VeloomLinkDialog() {
-    const { t } = useT();
-    const [link, editor] = useCellValues(linkDialogState$, activeEditor$);
-    const cancel = usePublisher(cancelLinkEdit$);
-    const setLink = usePublisher(linkDialogState$);
-    const layoutChanged = usePublisher(onWindowChange$);
-    const mode = link.type;
+function VeloomLinkDialogView({ callbacks }: { callbacks?: LinkActionsCallbacks }) {
+  const { t } = useT();
+  const [link, editor] = useCellValues(linkDialogState$, activeEditor$);
+  const cancel = usePublisher(cancelLinkEdit$);
+  const setLink = usePublisher(linkDialogState$);
+  const layoutChanged = usePublisher(onWindowChange$);
+  const mode = link.type;
 
-    const dismiss = useCallback(() => {
-      if (mode === "edit") cancel();
-      else setLink({ type: "inactive" });
-    }, [mode, cancel, setLink]);
+  const dismiss = useCallback(() => {
+    if (mode === "edit") cancel();
+    else setLink({ type: "inactive" });
+  }, [mode, cancel, setLink]);
 
-    useEffect(() => {
-      if (mode === "inactive") return;
-      const doc = editor?.getRootElement()?.ownerDocument;
-      const update = () => layoutChanged(true);
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === "Escape") dismiss();
-      };
-      const onDown = (e: MouseEvent) => {
-        const el = e.target as HTMLElement | null;
-        if (el?.closest(".vl-link-popover")) return;
-        if (mode === "preview") dismiss();
-      };
-      doc?.addEventListener("scroll", update, true);
-      doc?.defaultView?.addEventListener("resize", update);
-      document.addEventListener("keydown", onKey);
-      document.addEventListener("mousedown", onDown);
-      return () => {
-        doc?.removeEventListener("scroll", update, true);
-        doc?.defaultView?.removeEventListener("resize", update);
-        document.removeEventListener("keydown", onKey);
-        document.removeEventListener("mousedown", onDown);
-      };
-    }, [editor, mode, layoutChanged, dismiss]);
+  useEffect(() => {
+    if (mode === "inactive") return;
+    const doc = editor?.getRootElement()?.ownerDocument;
+    const update = () => layoutChanged(true);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") dismiss();
+    };
+    const onDown = (e: MouseEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el?.closest(".vl-link-popover")) return;
+      if (mode === "preview") dismiss();
+    };
+    doc?.addEventListener("scroll", update, true);
+    doc?.defaultView?.addEventListener("resize", update);
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      doc?.removeEventListener("scroll", update, true);
+      doc?.defaultView?.removeEventListener("resize", update);
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [editor, mode, layoutChanged, dismiss]);
 
-    if (link.type === "inactive") return <></>;
+  if (link.type === "inactive") return null;
 
-    const rect = link.rectangle;
-    const width = link.type === "edit" ? 316 : 340;
-    const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left));
-    const top = Math.min(window.innerHeight - (link.type === "edit" ? 190 : 54), rect.top + rect.height + 6);
+  const rect = link.rectangle;
+  const width = link.type === "edit" ? 316 : 340;
+  const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left));
+  const top = Math.min(window.innerHeight - (link.type === "edit" ? 190 : 54), rect.top + rect.height + 6);
 
-    return createPortal(
-      <div
-        className={`vl-link-popover ${link.type === "edit" ? "is-edit" : "is-preview"}`}
-        style={{ position: "fixed", left, top, zIndex: 1240 }}
-        role="dialog"
-        aria-label={link.type === "edit" ? t("mr.link.edit") : t("mr.link.actionsAria")}
-      >
-        {link.type === "edit" ? (
-          <LinkEditForm link={link} onClose={dismiss} />
-        ) : (
-          <LinkPreviewStrip link={link} callbacks={callbacks} onClose={dismiss} />
-        )}
-      </div>,
-      document.body
-    );
-  };
+  return createPortal(
+    <div
+      className={`vl-link-popover ${link.type === "edit" ? "is-edit" : "is-preview"}`}
+      style={{ position: "fixed", left, top, zIndex: 1240 }}
+      role="dialog"
+      aria-label={link.type === "edit" ? t("mr.link.edit") : t("mr.link.actionsAria")}
+    >
+      {link.type === "edit" ? (
+        <LinkEditForm link={link} onClose={dismiss} />
+      ) : (
+        <LinkPreviewStrip link={link} callbacks={callbacks} onClose={dismiss} />
+      )}
+    </div>,
+    document.body
+  );
+}
+
+export function createVeloomLinkDialog(callbacks?: LinkActionsCallbacks): () => React.ReactElement {
+  return () => React.createElement(VeloomLinkDialogView, { callbacks });
 }

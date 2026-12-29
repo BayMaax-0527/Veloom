@@ -7,7 +7,7 @@ function changes(base: Section[], body: string) {
   const reserved = new Set<string>();
   // Reserve direct matches before assigning moved or repeated paragraphs to remaining anchors.
   const result = values.map((text, i) => {
-    if (base[i]?.text !== text) return;
+    if (base[i]?.text !== text) return undefined;
     reserved.add(base[i].id);
     return base[i];
   });

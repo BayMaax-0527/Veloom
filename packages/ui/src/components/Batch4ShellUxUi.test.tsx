@@ -201,27 +201,7 @@ describe("R4-P2-17: Cross-platform shortcut labels & accelerator recorder", () =
 
     const updates: AppPreferencesPatch[] = [];
     const onNotice = vi.fn();
-    function ShortcutHost() {
-      const [prefs, setPrefs] = useState<AppPreferences>({
-        ...MOCK_DEFAULT_PREFERENCES,
-        globalShortcut: "Alt+Space",
-      });
-      return (
-        <LoomiShortcut
-          preferences={prefs}
-          onNotice={onNotice}
-          onUpdatePreferences={async (patch) => {
-            updates.push(patch);
-            setPrefs((prev) => ({
-              ...prev,
-              ...(patch.globalShortcut !== undefined ? { globalShortcut: patch.globalShortcut } : {}),
-            }));
-          }}
-        />
-      );
-    }
-
-    render(<ShortcutHost />);
+    render(<ShortcutHost onNotice={onNotice} updates={updates} />);
     expect(screen.getByRole("tab", { name: "Alt+Space" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Ctrl+Shift+Space" })).toBeTruthy();
 
@@ -472,38 +452,7 @@ describe("R4-P2-21 & R5-P2-05: Prompt templates confirm delete, engineCommands f
       updatedAt: "2026-06-01T00:00:00.000Z",
     };
 
-    function TemplatesHost() {
-      const [prefs, setPrefs] = useState<AppPreferences>({
-        ...MOCK_DEFAULT_PREFERENCES,
-        promptTemplates: [...cloneDefaultPromptTemplates(), customTemplate],
-      });
-      return (
-        <>
-          <SettingsView
-            section="templates"
-            themePreference="light"
-            onChangeThemePreference={vi.fn()}
-            preferences={prefs}
-            onUpdatePreferences={async (patch) => {
-              setPrefs((prev) => ({
-                ...prev,
-                ...(patch.promptTemplates !== undefined ? { promptTemplates: patch.promptTemplates } : {}),
-                ...(patch.promptTemplatesCustomized !== undefined
-                  ? { promptTemplatesCustomized: patch.promptTemplatesCustomized }
-                  : {}),
-              }));
-            }}
-            project={null}
-            providers={[]}
-            engineCommands={[{ name: "deploy" }]}
-            onRefreshProviders={vi.fn(noopAsync)}
-          />
-          <ConfirmDialogHost />
-        </>
-      );
-    }
-
-    render(<TemplatesHost />);
+    render(<TemplatesHost customTemplate={customTemplate} />);
     expect(screen.getByText(/Name conflict · Engine command/)).toBeTruthy();
 
     await verifyDangerConfirm({
@@ -727,56 +676,7 @@ describe("R5-P2-07: Destructive delete confirmations & AppUnifiedSidebar latest-
     restoreClient = installMockVeloomClient({ sessions: { delete: deleteSpy } }).restore;
     const project = makeProject("p1", "项目A");
 
-    function SidebarHost() {
-      const [sessions, setSessions] = useState<SessionRecord[]>([sessionA, sessionB, sessionC]);
-      const [activeSessionId, setActiveSessionId] = useState<string | null>("s1");
-      const [organization, setOrganization] = useState<ConversationOrganization>({
-        grouped: false,
-        order: "updated",
-        archive: "hide",
-        groups: [],
-      });
-      const sidebarProps = {
-        ...makeFns(
-          "onSelectNavTab",
-          "onSearchQueryChange",
-          "onSelectProject",
-          "onPickProject",
-          "onRemoveProject",
-          "onNewSession",
-          "onToggleTheme",
-          "onOpenUsage",
-          "onOpenSettings",
-          "refreshSessions"
-        ),
-        navTab: "chat" as const,
-        pendingTodoCount: 0,
-        loomRunningCycle: false,
-        theme: "light" as const,
-        settingsOpen: false,
-        projects: [project],
-        activeProject: project,
-        activeProjectId: project.id,
-        sessions,
-        activeSessionId,
-        streamingSessionId: null,
-        organization,
-        searchQuery: "",
-        onSelectSession: setActiveSessionId,
-        setSessions,
-        setActiveSessionId,
-        setOrganization,
-      };
-      return (
-        <>
-          <div data-testid="active-session">{activeSessionId ?? "none"}</div>
-          <AppUnifiedSidebar {...(sidebarProps as React.ComponentProps<typeof AppUnifiedSidebar>)} />
-          <ConfirmDialogHost />
-        </>
-      );
-    }
-
-    render(<SidebarHost />);
+    render(<SidebarDeleteHost project={project} initialSessions={[sessionA, sessionB, sessionC]} />);
     fireEvent.click(screen.getAllByRole("button", { name: "更多操作" })[0]!);
     fireEvent.click(screen.getByRole("menuitem", { name: "删除对话" }));
     await screen.findByText(/删除对话「第一条对话」/);
@@ -797,6 +697,150 @@ describe("R5-P2-07: Destructive delete confirmations & AppUnifiedSidebar latest-
   });
 });
 
+function ShortcutHost({
+  onNotice,
+  updates,
+}: {
+  onNotice: (msg: string | null) => void;
+  updates: AppPreferencesPatch[];
+}) {
+  const [prefs, setPrefs] = useState<AppPreferences>({
+    ...MOCK_DEFAULT_PREFERENCES,
+    globalShortcut: "Alt+Space",
+  });
+  return (
+    <LoomiShortcut
+      preferences={prefs}
+      onNotice={onNotice}
+      onUpdatePreferences={async (patch) => {
+        updates.push(patch);
+        setPrefs((prev) => ({
+          ...prev,
+          ...(patch.globalShortcut !== undefined ? { globalShortcut: patch.globalShortcut } : {}),
+        }));
+      }}
+    />
+  );
+}
+
+function TemplatesHost({ customTemplate }: { customTemplate: PromptTemplateItem }) {
+  const [prefs, setPrefs] = useState<AppPreferences>({
+    ...MOCK_DEFAULT_PREFERENCES,
+    promptTemplates: [...cloneDefaultPromptTemplates(), customTemplate],
+  });
+  return (
+    <>
+      <SettingsView
+        section="templates"
+        themePreference="light"
+        onChangeThemePreference={vi.fn()}
+        preferences={prefs}
+        onUpdatePreferences={async (patch) => {
+          setPrefs((prev) => ({
+            ...prev,
+            ...(patch.promptTemplates !== undefined ? { promptTemplates: patch.promptTemplates } : {}),
+            ...(patch.promptTemplatesCustomized !== undefined
+              ? { promptTemplatesCustomized: patch.promptTemplatesCustomized }
+              : {}),
+          }));
+        }}
+        project={null}
+        providers={[]}
+        engineCommands={[{ name: "deploy" }]}
+        onRefreshProviders={vi.fn(noopAsync)}
+      />
+      <ConfirmDialogHost />
+    </>
+  );
+}
+
+function SidebarDeleteHost({
+  project,
+  initialSessions,
+}: {
+  project: ProjectRecord;
+  initialSessions: SessionRecord[];
+}) {
+  const [sessions, setSessions] = useState<SessionRecord[]>(initialSessions);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>("s1");
+  const [organization, setOrganization] = useState<ConversationOrganization>({
+    grouped: false,
+    order: "updated",
+    archive: "hide",
+    groups: [],
+  });
+  const sidebarProps = {
+    ...makeFns(
+      "onSelectNavTab",
+      "onSearchQueryChange",
+      "onSelectProject",
+      "onPickProject",
+      "onRemoveProject",
+      "onNewSession",
+      "onToggleTheme",
+      "onOpenUsage",
+      "onOpenSettings",
+      "refreshSessions"
+    ),
+    navTab: "chat" as const,
+    pendingTodoCount: 0,
+    loomRunningCycle: false,
+    theme: "light" as const,
+    settingsOpen: false,
+    projects: [project],
+    activeProject: project,
+    activeProjectId: project.id,
+    sessions,
+    activeSessionId,
+    streamingSessionId: null,
+    organization,
+    searchQuery: "",
+    onSelectSession: setActiveSessionId,
+    setSessions,
+    setActiveSessionId,
+    setOrganization,
+  };
+  return (
+    <>
+      <div data-testid="active-session">{activeSessionId ?? "none"}</div>
+      <AppUnifiedSidebar {...(sidebarProps as React.ComponentProps<typeof AppUnifiedSidebar>)} />
+      <ConfirmDialogHost />
+    </>
+  );
+}
+
+function PaletteFocusHost() {
+  const [open, setOpen] = useState(false);
+  const actions: PaletteAction[] = [
+    {
+      id: "focus-target",
+      label: "Jump to target editor",
+      subtitle: "Focuses target input",
+      keywords: "target",
+      icon: "settings",
+      group: "Actions",
+      onRun: () => document.getElementById("palette-target-input")?.focus(),
+    },
+  ];
+  return (
+    <div>
+      <button id="palette-trigger" type="button" onClick={() => setOpen(true)}>
+        Open Palette
+      </button>
+      <input id="palette-target-input" aria-label="Target editor" />
+      <CommandPalette
+        open={open}
+        onClose={() => setOpen(false)}
+        projectId={null}
+        projectRoot={null}
+        theme="light"
+        actions={actions}
+        onOpenSearchItem={vi.fn()}
+      />
+    </div>
+  );
+}
+
 describe("R5-P2-08: CommandPalette focus retention & Loomi right pane expansion on recent Todo", () => {
   it("restores focus on Escape cancel but does not steal focus back after runEntry", () => {
     restoreClient = installMockVeloomClient({ search: { global: async () => [] } }).restore;
@@ -808,38 +852,6 @@ describe("R5-P2-08: CommandPalette focus retention & Loomi right pane expansion 
     const flushRaf = () => {
       while (rafs.length > 0) rafs.shift()?.(16);
     };
-
-    function PaletteFocusHost() {
-      const [open, setOpen] = useState(false);
-      const actions: PaletteAction[] = [
-        {
-          id: "focus-target",
-          label: "Jump to target editor",
-          subtitle: "Focuses target input",
-          keywords: "target",
-          icon: "settings",
-          group: "Actions",
-          onRun: () => document.getElementById("palette-target-input")?.focus(),
-        },
-      ];
-      return (
-        <div>
-          <button id="palette-trigger" type="button" onClick={() => setOpen(true)}>
-            Open Palette
-          </button>
-          <input id="palette-target-input" aria-label="Target editor" />
-          <CommandPalette
-            open={open}
-            onClose={() => setOpen(false)}
-            projectId={null}
-            projectRoot={null}
-            theme="light"
-            actions={actions}
-            onOpenSearchItem={vi.fn()}
-          />
-        </div>
-      );
-    }
 
     render(<PaletteFocusHost />);
     const trigger = document.getElementById("palette-trigger") as HTMLButtonElement;
@@ -922,7 +934,7 @@ describe("R5-P2-09: Composer speech banner deep-links to Settings 'speech' inste
     }).restore;
 
     const openSettings = vi.fn();
-    render(<>{renderAppComposer(makeMockApp({ openSettings }), false, false)}</>);
+    render(renderAppComposer(makeMockApp({ openSettings }), false, false));
     fireEvent.click(await screen.findByRole("button", { name: /语音输入/ }));
     fireEvent.click(await screen.findByRole("button", { name: /前往语音设置/ }));
 

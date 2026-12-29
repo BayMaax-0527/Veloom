@@ -1,5 +1,15 @@
+import type {
+  AppPreferences,
+  AppPreferencesPatch,
+  SpeechDownloadSource,
+  SpeechEngineMode,
+  SpeechInstallProgress,
+  SpeechLanguage,
+  SpeechMicrophonePermission,
+  SpeechModelTier,
+  SpeechRuntimeStatus,
+} from "@veloom/shared";
 import type { I18nKey } from "@veloom/shared/I18n.js";
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -15,21 +25,12 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import type {
-  AppPreferences,
-  AppPreferencesPatch,
-  SpeechDownloadSource,
-  SpeechEngineMode,
-  SpeechInstallProgress,
-  SpeechLanguage,
-  SpeechMicrophonePermission,
-  SpeechModelTier,
-  SpeechRuntimeStatus,
-} from "@veloom/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Index.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { formatSpeechBytes } from "./SpeechVoiceBar.js";
 
 interface SettingsSpeechSectionProps {
@@ -101,10 +102,11 @@ export function SettingsSpeechSection({
   }, [speechPref.cloudModel]);
 
   const loadStatus = useCallback(async () => {
-    if (typeof window.veloom?.speech?.getStatus !== "function") return;
+    const getStatus = tryGetVeloomClient()?.speech?.getStatus;
+    if (typeof getStatus !== "function") return;
     const seq = ++statusSeqRef.current;
     try {
-      const next = await window.veloom.speech.getStatus();
+      const next = await getStatus();
       if (!mountedRef.current || seq !== statusSeqRef.current) return;
       setStatus(next);
       if (
@@ -122,8 +124,9 @@ export function SettingsSpeechSection({
 
   const loadMicInfo = useCallback(async (requestPermission = false) => {
     try {
-      if (typeof window.veloom?.speech?.checkMicPermission === "function") {
-        const perm = await window.veloom.speech.checkMicPermission(requestPermission);
+      const checkMicPermission = tryGetVeloomClient()?.speech?.checkMicPermission;
+      if (typeof checkMicPermission === "function") {
+        const perm = await checkMicPermission(requestPermission);
         if (mountedRef.current) setMicPermission(perm.status);
       }
       if (navigator.mediaDevices?.enumerateDevices) {
@@ -138,8 +141,9 @@ export function SettingsSpeechSection({
   useEffect(() => {
     void loadStatus();
     void loadMicInfo(false);
-    if (typeof window.veloom?.speech?.onInstallProgress !== "function") return;
-    return window.veloom.speech.onInstallProgress((evt) => {
+    const onInstallProgress = tryGetVeloomClient()?.speech?.onInstallProgress;
+    if (typeof onInstallProgress !== "function") return;
+    return onInstallProgress((evt) => {
       if (!mountedRef.current) return;
       statusSeqRef.current += 1;
       setProgress(evt);
@@ -197,8 +201,9 @@ export function SettingsSpeechSection({
     let openedStream: MediaStream | null = null;
     let createdCtx: AudioContext | null = null;
     try {
-      if (typeof window.veloom?.speech?.checkMicPermission === "function") {
-        const perm = await window.veloom.speech.checkMicPermission(true);
+      const checkMicPermission = tryGetVeloomClient()?.speech?.checkMicPermission;
+      if (typeof checkMicPermission === "function") {
+        const perm = await checkMicPermission(true);
         if (isStale()) return;
         setMicPermission(perm.status);
         if (!perm.granted) {
@@ -312,7 +317,7 @@ export function SettingsSpeechSection({
     setBusyAction("install");
     statusSeqRef.current += 1;
     try {
-      const res = await window.veloom.speech.install(speechPref.downloadSource, activeTier);
+      const res = await getVeloomClient().speech.install(speechPref.downloadSource, activeTier);
       if (!mountedRef.current) return;
       statusSeqRef.current += 1;
       if (res.status) setStatus(res.status);
@@ -339,7 +344,7 @@ export function SettingsSpeechSection({
     setBusyAction("uninstall");
     statusSeqRef.current += 1;
     try {
-      const res = await window.veloom.speech.uninstall();
+      const res = await getVeloomClient().speech.uninstall();
       if (!mountedRef.current) return;
       statusSeqRef.current += 1;
       if (res.status) setStatus(res.status);
@@ -502,7 +507,7 @@ export function SettingsSpeechSection({
                   <button
                     type="button"
                     className="vl-modal-pill-btn"
-                    onClick={() => void window.veloom.speech.cancelInstall()}
+                    onClick={() => void getVeloomClient().speech.cancelInstall()}
                   >
                     <X size={13} />
                     <span>{t("sp.common.cancelDownload")}</span>
@@ -588,7 +593,11 @@ export function SettingsSpeechSection({
                   </div>
                 </div>
                 {speechSources.length > 0 && (
-                  <div className="vl-speech-manifest-list" aria-label={t("sp.speech.manifestListAria")}>
+                  <div
+                    className="vl-speech-manifest-list"
+                    role="region"
+                    aria-label={t("sp.speech.manifestListAria")}
+                  >
                     {speechSources.map((src) => (
                       <div className="vl-speech-manifest-item" key={src.id}>
                         <div className="vl-speech-manifest-info">
@@ -704,7 +713,7 @@ export function SettingsSpeechSection({
                   : t("sp.speech.micPermStatus", { status: permLabel }))}
             </p>
             {testingMic && (
-              <div className="vl-speech-mic-meter-wrap" aria-label={t("sp.speech.micLevelAria")}>
+              <div className="vl-speech-mic-meter-wrap" role="img" aria-label={t("sp.speech.micLevelAria")}>
                 <Volume2 size={13} className="vl-settings-muted-icon" />
                 <div className="vl-speech-mic-meter-track">
                   <div ref={meterFillRef} className="vl-speech-mic-meter-fill" />

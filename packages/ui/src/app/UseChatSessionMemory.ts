@@ -1,5 +1,11 @@
-import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
+import type { PromptAttachment, SessionRecord } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
+import { hasBrief, type MatterTurnTarget, matterAttachmentHandle } from "@veloom/shared/MatterAttachment.js";
+import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { QueuedFollowUpItem } from "../components/ComposerFollowUpQueue.js";
+import { hasChatPayload } from "../components/ComposerHelpers.js";
+import { pushFloatingToast } from "../components/FloatingToast.js";
 import {
   chatScope,
   references,
@@ -7,13 +13,8 @@ import {
   restoreReferences,
   withReferences,
 } from "../components/surface/SurfaceReferences.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { movedAttachment, movedPrompt, useProjectPathChange } from "./ProjectPathChanges.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { PromptAttachment, SessionRecord } from "@veloom/shared";
-import { hasBrief, matterAttachmentHandle, type MatterTurnTarget } from "@veloom/shared/MatterAttachment.js";
-import type { QueuedFollowUpItem } from "../components/ComposerFollowUpQueue.js";
-import { hasChatPayload } from "../components/ComposerHelpers.js";
-import { pushFloatingToast } from "../components/FloatingToast.js";
 import type { MatterAccess, SetChatAttachments } from "./UseMatterDrafts.js";
 import { loadSessionDraft, saveSessionDraft } from "./WorkspaceSessionStorage.js";
 
@@ -137,18 +138,12 @@ function queuedAccess(saved: TaskAccess, live?: TaskAccess): TaskAccess {
 }
 
 function sendQueued(sessionId: string, item: FollowUp) {
+  const chat = getVeloomClient().chat;
   if (item.task)
-    return window.veloom.chat.send(
-      sessionId,
-      item.text.trim(),
-      item.attachments,
-      item.expected,
-      undefined,
-      item.task
-    );
+    return chat.send(sessionId, item.text.trim(), item.attachments, item.expected, undefined, item.task);
   return item.expected
-    ? window.veloom.chat.send(sessionId, item.text.trim(), item.attachments, item.expected)
-    : window.veloom.chat.send(sessionId, item.text.trim(), item.attachments);
+    ? chat.send(sessionId, item.text.trim(), item.attachments, item.expected)
+    : chat.send(sessionId, item.text.trim(), item.attachments);
 }
 function pause(item: FollowUp): FollowUp {
   return {
@@ -346,7 +341,7 @@ export function useChatSessionMemory({
       }
     }
 
-    const unsubscribe = window.veloom.chat.onEvent((event) => {
+    const unsubscribe = getVeloomClient().chat.onEvent((event) => {
       if (event.type === "approvals_cleared" || event.type === "app_state_restored") {
         const provider = event.type === "approvals_cleared" ? event.providerId : undefined;
         for (const [id, items] of Object.entries(queuedRef.current))

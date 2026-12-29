@@ -1,12 +1,12 @@
-import { useEffect, useId, useState } from "react";
-import { Cpu, KeyRound } from "lucide-react";
 import type { ProviderInfo } from "@veloom/shared/CoreTypes.js";
 import { buildCachedPluginIconUrl, PLUGIN_ICON_PROXY_ORIGIN } from "@veloom/shared/PluginMarketplaceTypes.js";
+import { Cpu, KeyRound } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import {
-  resolveProviderBrand,
   type ProviderBrandId,
   type ProviderBrandInput,
+  resolveProviderBrand,
 } from "./ProviderBrandResolver.js";
 import { PROVIDER_BRAND_SVGS } from "./ProviderBrandSvgData.js";
 
@@ -67,7 +67,11 @@ function useRemoteIconLoaded(url: string | null): boolean {
       rememberRemoteIconStatus(url, state);
       const pending = remoteIconWaiters.get(url);
       remoteIconWaiters.delete(url);
-      pending?.forEach((fn) => fn());
+      if (pending) {
+        for (const fn of pending) {
+          fn();
+        }
+      }
     };
     img.onload = () => finish("ok");
     img.onerror = () => finish("error");

@@ -1,7 +1,6 @@
+import type { GlobalSearchItem, ProjectContentSearchResult, SearchLocation } from "@veloom/shared";
 import { getLoomiDisplayName, type LoomiAppearanceConfig } from "@veloom/shared";
 import { formatSessionTitle, t as translate, type VeloomLocale } from "@veloom/shared/I18n.js";
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useT } from "../app/UseLocale.js";
 import {
   BarChart3,
   Blocks,
@@ -23,9 +22,11 @@ import {
   Sparkles,
   Sun,
 } from "lucide-react";
-import { LoomiNavIcon } from "./LoomiNavIcon.js";
-import type { GlobalSearchItem, ProjectContentSearchResult, SearchLocation } from "@veloom/shared";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import type { RecentPaletteRecord } from "../app/WorkspaceSessionStorage.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
+import { LoomiNavIcon } from "./LoomiNavIcon.js";
 
 export type PaletteActionIcon =
   | "new-chat"
@@ -203,7 +204,6 @@ function RecentIcon({
       return <LoomiNavIcon appearance={loomiAppearance} size={16} />;
     case "schedule":
       return <Clock size={16} />;
-    case "session":
     default:
       return <History size={16} />;
   }
@@ -235,6 +235,7 @@ export function CommandPalette({
     projectId: string | null;
     loomRefreshSignal?: number;
     query: string;
+    attempt: number;
     items: GlobalSearchItem[] | null;
     error: string | null;
   } | null>(null);
@@ -243,11 +244,15 @@ export function CommandPalette({
     query: string;
     caseSensitive: boolean;
     regex: boolean;
+    attempt: number;
     data: ProjectContentSearchResult | null;
     error: string | null;
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [selectionState, setSelectionState] = useState<{ key: string; index: number }>({
+    key: "",
+    index: 0,
+  });
   const inputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -257,7 +262,8 @@ export function CommandPalette({
   const globalResolved =
     globalResult?.query === query &&
     globalResult.projectId === projectId &&
-    globalResult.loomRefreshSignal === loomRefreshSignal;
+    globalResult.loomRefreshSignal === loomRefreshSignal &&
+    globalResult.attempt === attempt;
   const globalFailed = globalResolved && globalResult.items === null;
   const globalLoading = !globalResolved;
 
@@ -267,7 +273,8 @@ export function CommandPalette({
     (contentState?.projectRoot === projectRoot &&
       contentState.query === trimmedQuery &&
       contentState.caseSensitive === caseSensitive &&
-      contentState.regex === regex);
+      contentState.regex === regex &&
+      contentState.attempt === attempt);
   const contentFailed = !contentIdle && contentResolved && contentState?.data === null;
   const contentLoading = !contentResolved;
 
@@ -302,7 +309,7 @@ export function CommandPalette({
     setQuery(initialQuery);
     setGlobalResult(null);
     setContentState(null);
-    setActiveIndex(0);
+    setSelectionState({ key: "", index: 0 });
     requestAnimationFrame(() => {
       inputRef.current?.focus();
       if (initialQuery) inputRef.current?.select();
@@ -324,11 +331,19 @@ export function CommandPalette({
       setContentState(null);
       if (!projectRoot || !trimmed) return;
       const timer = window.setTimeout(() => {
-        void window.veloom.files
-          .searchContent(projectRoot, trimmed, { caseSensitive, regex, maxMatches: 180 })
+        void getVeloomClient()
+          .files.searchContent(projectRoot, trimmed, { caseSensitive, regex, maxMatches: 180 })
           .then((res) => {
             if (!cancelled) {
-              setContentState({ projectRoot, query: trimmed, caseSensitive, regex, data: res, error: null });
+              setContentState({
+                projectRoot,
+                query: trimmed,
+                caseSensitive,
+                regex,
+                attempt,
+                data: res,
+                error: null,
+              });
             }
           })
           .catch((err) => {
@@ -338,6 +353,7 @@ export function CommandPalette({
                 query: trimmed,
                 caseSensitive,
                 regex,
+                attempt,
                 data: null,
                 error: err instanceof Error ? err.message : String(err),
               });
@@ -355,11 +371,11 @@ export function CommandPalette({
     const timer = window.setTimeout(
       () => {
         pending = true;
-        void window.veloom.search
-          .global(projectId, query)
+        void getVeloomClient()
+          .search.global(projectId, query)
           .then((items) => {
             if (!cancelled) {
-              setGlobalResult({ projectId, loomRefreshSignal, query, items, error: null });
+              setGlobalResult({ projectId, loomRefreshSignal, query, attempt, items, error: null });
             }
           })
           .catch((err) => {
@@ -368,6 +384,7 @@ export function CommandPalette({
                 projectId,
                 loomRefreshSignal,
                 query,
+                attempt,
                 items: null,
                 error: err instanceof Error ? err.message : String(err),
               });
@@ -383,7 +400,10 @@ export function CommandPalette({
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
-      if (pending) void window.veloom.search.cancelGlobal?.().catch(() => {});
+      if (pending)
+        void tryGetVeloomClient()
+          ?.search?.cancelGlobal?.()
+          .catch(() => {});
     };
   }, [open, mode, projectId, projectRoot, loomRefreshSignal, query, caseSensitive, regex, attempt]);
 
@@ -494,12 +514,20 @@ export function CommandPalette({
     t,
   ]);
 
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [query, mode, entries.length]);
+  const selectionKey = `${mode}:${query}:${entries.length}`;
+  const activeIndex = selectionState.key === selectionKey ? selectionState.index : 0;
+  const setActiveIndex = (next: number | ((prev: number) => number)) => {
+    setSelectionState((prev) => {
+      const base = prev.key === selectionKey ? prev.index : 0;
+      const index = typeof next === "function" ? next(base) : next;
+      return { key: selectionKey, index };
+    });
+  };
 
   useEffect(() => {
-    if (open) document.getElementById("palette-result-" + activeIndex)?.scrollIntoView({ block: "nearest" });
+    if (open && entries.length > 0) {
+      document.getElementById("palette-result-" + activeIndex)?.scrollIntoView({ block: "nearest" });
+    }
   }, [open, activeIndex, entries.length]);
 
   if (!open) return null;

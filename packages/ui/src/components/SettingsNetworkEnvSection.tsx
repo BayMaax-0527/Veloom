@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { AppPreferences, AppPreferencesPatch, RuntimeEnvProbeResult } from "@veloom/shared";
 import {
   CheckCircle2,
   ChevronRight,
@@ -10,9 +10,10 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import type { AppPreferences, AppPreferencesPatch, RuntimeEnvProbeResult } from "@veloom/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { SettingsPortableRuntimeCard } from "./SettingsPortableRuntimeCard.js";
 
 const MASKED_SECRET = "••••••••";
@@ -110,7 +111,7 @@ export function SettingsNetworkEnvSection({
   const runEnvProbe = useCallback(async () => {
     setProbingEnv(true);
     try {
-      const res = await window.veloom.settings.getRuntimeEnvCheck();
+      const res = await getVeloomClient().settings.getRuntimeEnvCheck();
       if (mountedRef.current) setEnvProbe(res);
     } catch {
       // ignore probe errors
@@ -173,7 +174,7 @@ export function SettingsNetworkEnvSection({
     pickingDirRef.current = true;
     let picked: string | null = null;
     try {
-      picked = await window.veloom.settings.pickDirectory(t("sc.net.pickPathTitle"));
+      picked = await getVeloomClient().settings.pickDirectory(t("sc.net.pickPathTitle"));
     } catch (err) {
       if (mountedRef.current) onNotice?.(err instanceof Error ? err.message : String(err));
       return;

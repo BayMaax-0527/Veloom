@@ -25,7 +25,7 @@ export function isImeComposing(event: KeyboardLikeEvent | null | undefined): boo
   if (!event) return false;
   const native = "nativeEvent" in event ? event.nativeEvent : undefined;
   if (native?.isComposing) return true;
-  if ("isComposing" in event && Boolean(event.isComposing)) return true;
+  if ("isComposing" in event && event.isComposing) return true;
   if (native?.keyCode === 229 || native?.which === 229) return true;
   if (event.keyCode === 229 || event.which === 229) return true;
   if (native?.key === "Process" || event.key === "Process") return true;

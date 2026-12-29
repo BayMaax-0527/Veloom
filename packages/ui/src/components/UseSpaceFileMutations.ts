@@ -1,8 +1,9 @@
-import { t } from "@veloom/shared/I18n.js";
-import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "@veloom/shared/AttachmentTypes.js";
-import { createDefaultMindMap } from "@veloom/shared/Mindmap.js";
 import type { FileEntry } from "@veloom/shared";
+import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "@veloom/shared/AttachmentTypes.js";
+import { t } from "@veloom/shared/I18n.js";
+import { createDefaultMindMap } from "@veloom/shared/Mindmap.js";
 import { publishProjectPathChange } from "../app/ProjectPathChanges.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { clearEditorDraft } from "./EditorDrafts.js";
@@ -83,11 +84,13 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
 
   async function ensureDirExists(dirPath: string) {
     if (!projectRoot) return;
-    await window.veloom.files.createDir(dirPath, projectRoot).catch((error) => {
-      const msg = error instanceof Error ? error.message : String(error);
-      // i18n-allow-cjk: matches backend MainIpcWorkspace existing-target error message
-      if (!msg.includes("目标名称已存在") && !msg.includes("EEXIST")) throw error;
-    });
+    await getVeloomClient()
+      .files.createDir(dirPath, projectRoot)
+      .catch((error) => {
+        const msg = error instanceof Error ? error.message : String(error);
+        // i18n-allow-cjk: matches backend MainIpcWorkspace existing-target error message
+        if (!msg.includes("目标名称已存在") && !msg.includes("EEXIST")) throw error;
+      });
   }
 
   async function handleCreateSubmit() {
@@ -106,7 +109,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
             ? currentDir
             : projectRoot;
         const target = `${baseDir.replace(/[\\/]+$/, "")}/${safe}`;
-        await window.veloom.files.createDir(target, projectRoot);
+        await getVeloomClient().files.createDir(target, projectRoot);
         setCreateModal(null);
         setCreateName("");
         onTreeMutated?.();
@@ -129,7 +132,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         const fullPath = `${baseDir.replace(/[\\/]+$/, "")}/${fileName}`;
         const title = fileName.replace(/\.md$/i, "");
         const starter = `# ${title}\n\n`;
-        await window.veloom.files.createText(fullPath, projectRoot, starter);
+        await getVeloomClient().files.createText(fullPath, projectRoot, starter);
         setCreateModal(null);
         setCreateName("");
         onTreeMutated?.();
@@ -157,7 +160,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         const title = stripMindMapExt(fileName);
         const doc = createDefaultMindMap(title);
         const rawJson = JSON.stringify(doc, null, 2);
-        await window.veloom.files.createText(fullPath, projectRoot, rawJson);
+        await getVeloomClient().files.createText(fullPath, projectRoot, rawJson);
         setCreateModal(null);
         setCreateName("");
         onTreeMutated?.();
@@ -210,7 +213,11 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     inFlightRenameByProject.add(projectRoot);
     try {
       await flushWorkspaceAutoSaves();
-      const result = await window.veloom.files.renameItem(renameTarget.path, renameValue.trim(), projectRoot);
+      const result = await getVeloomClient().files.renameItem(
+        renameTarget.path,
+        renameValue.trim(),
+        projectRoot
+      );
       if (!result.ok) throw new Error(t("cm.spaceMut.checkOriginalLocation"));
       publishProjectPathChange({
         root: projectRoot,
@@ -234,7 +241,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
   async function handleDelete(entry: FileEntry) {
     if (!projectRoot) return;
     try {
-      await window.veloom.files.deleteItem(entry.path, projectRoot);
+      await getVeloomClient().files.deleteItem(entry.path, projectRoot);
       notifyDeleted(entry.path, entry.isDirectory);
       clearSelected(new Set([entry.path]));
       setStatusMessage(t("cm.spaceMut.trashedItem", { name: entry.name }));
@@ -250,7 +257,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
   async function handleDuplicate(entry: FileEntry) {
     if (!projectRoot) return;
     try {
-      const res = await window.veloom.files.duplicateItem(entry.path, projectRoot);
+      const res = await getVeloomClient().files.duplicateItem(entry.path, projectRoot);
       if (res.ok) {
         setStatusMessage(t("cm.spaceMut.duplicatedItem", { name: res.newPath.split("/").pop() ?? "" }));
         onTreeMutated?.();
@@ -274,7 +281,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     setMoving(true);
     try {
       await flushWorkspaceAutoSaves();
-      const res = await window.veloom.files.moveItems(moveTargets, moveDestination, projectRoot);
+      const res = await getVeloomClient().files.moveItems(moveTargets, moveDestination, projectRoot);
       // Remove completed sources before broadcasting the new paths to selection listeners.
       clearSelected(new Set(res.moved.map((item) => item.from)));
       const entryByPath = new Map((knownEntries ?? []).map((entry) => [entry.path, entry]));
@@ -332,7 +339,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
       }
       for (const [origParent, items] of byOriginalParent) {
         const dirByCurrentPath = new Map(items.map((item) => [item.to, item.directory]));
-        const res = await window.veloom.files.moveItems(
+        const res = await getVeloomClient().files.moveItems(
           items.map((item) => item.to),
           origParent,
           projectRoot
@@ -364,7 +371,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     setMoving(true);
     try {
       await flushWorkspaceAutoSaves();
-      const res = await window.veloom.files.moveItems(sourcePaths, targetDir, projectRoot);
+      const res = await getVeloomClient().files.moveItems(sourcePaths, targetDir, projectRoot);
       const entryByPath = new Map((knownEntries ?? []).map((entry) => [entry.path, entry]));
       const movedMeta: Array<{ from: string; to: string; directory: boolean }> = [];
       clearSelected(new Set(res.moved.map((item) => item.from)));
@@ -452,7 +459,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     const entryByPath = new Map((knownEntries ?? []).map((entry) => [entry.path, entry]));
     try {
       for (const target of selectedPaths) {
-        await window.veloom.files.deleteItem(target, projectRoot);
+        await getVeloomClient().files.deleteItem(target, projectRoot);
         deleted.add(target);
         const entry = entryByPath.get(target);
         notifyDeleted(target, entry ? entry.isDirectory : true);
@@ -488,7 +495,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
       if (isInboxTab && inboxDirPath) {
         await ensureDirExists(inboxDirPath);
       }
-      const res = await window.veloom.files.importFiles(baseDir, projectRoot);
+      const res = await getVeloomClient().files.importFiles(baseDir, projectRoot);
       if (res.imported.length > 0) {
         setStatusMessage(t("cm.spaceMut.importedCount", { count: res.imported.length }));
         onTreeMutated?.();

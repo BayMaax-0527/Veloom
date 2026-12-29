@@ -4,7 +4,8 @@ import * as electron from "electron";
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import type { z } from "zod";
 import type { IpcInvokeArgs, IpcInvokeResult, VeloomTypedInvokeChannel } from "@veloom/shared/IpcContract.js";
-import type { WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
+import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
+import { isDetachedWorkbenchWindowId, type WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { isAllowedIpcSenderUrl, resolveTrustedDevUrl } from "./CrashGuardPolicy.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "./IpcSchemas.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -113,6 +114,47 @@ export function resolveIpcSenderWindowId(
 ): WorkbenchWindowId | null {
   if (isWindowMainFrame(rt, rt.mainWindow, event)) return "main";
   return rt.workbenchHub?.resolveWindowIdForEvent(event) ?? null;
+}
+
+/**
+ * Enforces that a detached workbench window (`det-*`) can ONLY access project paths
+ * belonging to its server-pinned `projectRoot` (fail-closed when unbound).
+ */
+export function assertDetachedWindowProjectRoot(
+  rt: MainRuntime,
+  event: IpcMainInvokeEvent,
+  targetProjectRoot: string
+): void {
+  const senderWindowId = resolveIpcSenderWindowId(rt, event);
+  if (!senderWindowId || !isDetachedWorkbenchWindowId(senderWindowId)) return;
+  const senderRoot = rt.workbenchHub?.getState(senderWindowId).group.projectRoot;
+  if (!senderRoot) {
+    throw new Error("当前独立工作台窗口未绑定项目，无权访问项目文件");
+  }
+  if (!canonicalPathsEqualSync(senderRoot, targetProjectRoot)) {
+    throw new Error("独立工作台窗口无权跨项目访问其他项目资源");
+  }
+}
+
+/**
+ * Enforces that a detached workbench window (`det-*`) can ONLY access sessions,
+ * sidechats, subagents, or surfaces belonging to its server-pinned `projectId`.
+ */
+export function assertDetachedWindowSessionScope(
+  rt: MainRuntime,
+  event: IpcMainInvokeEvent,
+  sessionId: string | null | undefined
+): void {
+  const senderWindowId = resolveIpcSenderWindowId(rt, event);
+  if (!senderWindowId || !isDetachedWorkbenchWindowId(senderWindowId)) return;
+  const senderProjectId = rt.workbenchHub?.getState(senderWindowId).group.projectId;
+  if (!senderProjectId || !sessionId) {
+    throw new Error("当前独立工作台窗口未绑定项目，无权访问会话资源");
+  }
+  const sess = rt.db?.getSession?.(sessionId);
+  if (!sess || sess.projectId !== senderProjectId) {
+    throw new Error("独立工作台窗口无权跨项目访问其他项目的会话或子代理");
+  }
 }
 
 /**

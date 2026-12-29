@@ -232,7 +232,7 @@ test("OpenRouter SSE coalesces streaming reasoning_details deltas, OpenCode filt
   ]);
 
   // OpenCode model filter still applies after /v1 404 retry
-  let seenUrls: string[] = [];
+  const seenUrls: string[] = [];
   const listed = await fetchApiModels(
     { protocol: "openai-compatible", baseUrl: "https://opencode.ai/inference/openai", apiKey: "k" },
     async (url) => {

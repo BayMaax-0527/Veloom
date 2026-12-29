@@ -223,7 +223,7 @@ export default function SidebarUsagePopoverPanel({
             </div>
 
             {engineSlices.length > 0 && (
-              <div className={styles.enginesBlock} aria-label={t("cc.usagePop.enginesAria")}>
+              <div className={styles.enginesBlock} role="region" aria-label={t("cc.usagePop.enginesAria")}>
                 <div className={styles.shareBar} aria-hidden="true">
                   {engineSlices.map((slice) => (
                     <span

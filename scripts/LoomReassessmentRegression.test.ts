@@ -52,8 +52,37 @@ const fact = (amount: number, id = "O1") => ({
   supersessionKey: "cap",
   citations: cites(id),
 });
+interface SeenMaterialItem {
+  text?: string;
+  active?: boolean;
+  object?: string;
+  channel?: string;
+  change?: string;
+  offset?: number;
+}
+
+interface SeenExtraArrayItem {
+  text?: string;
+  gap?: string;
+}
+
+interface SeenLoomContext {
+  newCount?: number;
+  materials: SeenMaterialItem[];
+  versionChanges?: Array<{ before: { excerpt: string }; after: { excerpt: string } }>;
+  facts: Array<{ text?: string }>;
+  works: Array<{ evidenceChanged?: boolean }>;
+  directory: Array<{ title?: string }>;
+  gaps?: string[];
+  readingNote?: string;
+  coordination?: Array<{ support?: string }>;
+  extra: SeenExtraArrayItem[] & { independentAssessment?: string };
+  conversation: { changes: Array<{ text: string }> };
+  [key: string]: unknown;
+}
+
 function model(now: number, ...outputs: unknown[]) {
-  const seen: Array<Record<string, any>> = [];
+  const seen: SeenLoomContext[] = [];
   const io: LiteIO = {
     now,
     role: "采购",
@@ -117,7 +146,7 @@ test("普通增量从首条算五分钟，长文也不按 token 提前触发，�
   await runLoom(s, { ...batch.io, batched: true, now: t0 + 5 * minute });
   assert.equal(batch.seen[0].newCount, 2);
   assert.deepEqual(
-    batch.seen[0].materials.map((o: { channel: string }) => o.channel),
+    batch.seen[0].materials.map((o) => o.channel),
     ["营销群发标记", "普通消息"]
   );
   assert.doesNotMatch(JSON.stringify(batch.seen[0]), /bulk_marketing/);
@@ -128,7 +157,9 @@ test("普通增量从首条算五分钟，长文也不按 token 提前触发，�
 test("合并保留 A→B→A 和版本顺序，重启续处理，过期版不能写工作", async (t) => {
   const path = join(isolatedRoot(t), "events.sqlite");
   const s = seed(t, path);
-  ["A", "B", "A"].forEach((value, i) => add(s, "record" + i, t0 + i * minute, value, "payee"));
+  ["A", "B", "A"].forEach((value, i) => {
+    add(s, "record" + i, t0 + i * minute, value, "payee");
+  });
   assert.equal(nextWake(s.db), t0 + 5 * minute);
   const first = model(t0 + 5 * minute, work({ citations: cites("O2") }));
   const bad = await runLoom(s, { ...first.io, batched: true });
@@ -138,16 +169,16 @@ test("合并保留 A→B→A 和版本顺序，重启续处理，过期版不能
   const reopened = seed(t, path);
   const retry = model(t0 + 6 * minute, { alert: "账号曾经变更，请核实", citations: cites("O2") });
   assert.deepEqual(await runLoom(reopened, retry.io), { issues: [], published: 1 });
-  const materials = retry.seen[0].materials;
+  const materials = retry.seen[0].materials ?? [];
   assert.deepEqual(
-    materials.map((o: any) => [o.text, o.active]),
+    materials.map((o) => [o.text, o.active]),
     [
       ["A", false],
       ["B", false],
       ["A", true],
     ]
   );
-  assert.equal(new Set(materials.map((o: any) => o.object)).size, 1);
+  assert.equal(new Set(materials.map((o) => o.object)).size, 1);
   assert.equal(nextWake(reopened.db), Infinity);
   assert.equal(
     reopened.db.prepare("SELECT original_id FROM originals WHERE active=1").get()?.original_id,
@@ -224,7 +255,7 @@ test("跨批回顾能同时看到四天均未成记忆的原件，失败后再�
   const ok = model(review.now + 1, { memoryOps: [] });
   await runLoom(s, { ...ok.io, review: true });
   assert.deepEqual(
-    ok.seen[0].materials.map((o: any) => o.text),
+    (ok.seen[0].materials ?? []).map((o) => o.text),
     ["预算收紧", "面试暂缓", "主管调岗", "仍要求扩招"]
   );
   await runLoom(s, { ...ok.io, now: review.now + 2, review: true });
@@ -573,12 +604,14 @@ test("大文件版本保留尾部差异，可定向读取中间版本，过期�
   const s = seed(t);
   const prefix = "报价材料".repeat(16000);
   const versions = ["A", "B", "A"];
-  versions.forEach((v, i) => add(s, "large" + i, t0 + i, prefix + v + "日", "bank"));
+  versions.forEach((v, i) => {
+    add(s, "large" + i, t0 + i, prefix + v + "日", "bank");
+  });
   const h = model(t0 + 5 * minute, { readMore: [{ id: "O2", offset: prefix.length }] }, { memoryOps: [] });
   await runLoom(s, { ...h.io, batched: true });
   assert.equal(h.seen[0].newCount, 3);
   assert.deepEqual(
-    h.seen[0].versionChanges.map((v: any) => [v.before.excerpt, v.after.excerpt]),
+    (h.seen[0].versionChanges ?? []).map((v) => [v.before.excerpt, v.after.excerpt]),
     [
       ["A", "B"],
       ["B", "A"],
@@ -652,7 +685,7 @@ test("长文空判断后保留未读区间，落盘重开只读余段且不重�
   add(s, "large", t0, "头".repeat(48000) + tail);
   const first = model(t0, {});
   await runLoom(s, { ...first.io, review: true });
-  assert.equal(first.seen[0].materials[0].text.length, 48000);
+  assert.equal(first.seen[0].materials[0].text?.length, 48000);
   assert.equal(readState(s).status, "pending");
   assert.deepEqual(readState(s).readingProgress, { next: 48000, ranges: [[0, 48000]], stopped: false });
   const wake = nextWake(s.db);

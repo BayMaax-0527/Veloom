@@ -1,10 +1,6 @@
-import { registerQuoteSource } from "./SelectionQuoteUtils.js";
-import type { SurfaceBridge } from "./surface/SurfaceSession.js";
-import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
+import type { SearchLocation, TimelineBlock, TurnStage, UsageInfo } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
 import { computeQuoteVersionDigest } from "@veloom/shared/SelectionQuote.js";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useT } from "../app/UseLocale.js";
 import {
   AlertTriangle,
   Brain,
@@ -23,26 +19,32 @@ import {
   Square,
   Workflow,
 } from "lucide-react";
-import type { SearchLocation, TimelineBlock, TurnStage, UsageInfo } from "@veloom/shared";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
+import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import { ConversationImageCard } from "./SafeMediaPreview.js";
+import { registerQuoteSource } from "./SelectionQuoteUtils.js";
+import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import { WebCitationsView } from "./WebCitationsView.js";
 
 const LazyAppBlock = lazy(() => import("./surface/AppBlock.js"));
+
 import {
   CompactionBlockView,
   DeliverableIcon,
-  LoomRecallBlockView,
-  PlanBlockView,
-  ThoughtBlockView,
-  ToolBlockView,
   extractDeliverables,
   extractThoughtPreview,
   formatMessageCompactTimestamp,
   formatTokenCount,
   formatToolActionLabel,
   formatToolDisplayTitle,
+  LoomRecallBlockView,
+  PlanBlockView,
+  ThoughtBlockView,
+  ToolBlockView,
 } from "./MessageTimelineItems.js";
 
 interface MessageTimelineProps {
@@ -224,13 +226,14 @@ export function MessageTimeline({
       setInlineHtmlCard(null);
       return;
     }
-    if (!projectRoot || !window.veloom?.files?.readText) {
+    const readText = tryGetVeloomClient()?.files?.readText;
+    if (!projectRoot || !readText) {
       setInlineHtmlCard({ path: item.path, name: item.name, html: null, error: tr("ms.app.loadFileFailed") });
       return;
     }
     setInlineHtmlCard({ path: item.path, name: item.name, html: null });
     try {
-      const res = await window.veloom.files.readText(item.path, projectRoot);
+      const res = await readText(item.path, projectRoot);
       if (seq !== htmlLoadSeqRef.current) return;
       setInlineHtmlCard({ path: item.path, name: item.name, html: res.content });
     } catch {

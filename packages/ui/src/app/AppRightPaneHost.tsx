@@ -78,7 +78,7 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
 
   // Track right-edge dock target state when dragging detached tabs/windows over collapsed main right edge
   useEffect(() => {
-    const onDropTargetUpdated = window.veloom?.workbench?.onDropTargetUpdated;
+    const onDropTargetUpdated = tryGetVeloomClient()?.workbench?.onDropTargetUpdated;
     if (typeof onDropTargetUpdated !== "function") return;
     return onDropTargetUpdated((state) => {
       const isMainEdge = Boolean(state?.active && state.mode === "edge" && state.targetWindowId === "main");
@@ -88,7 +88,7 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
 
   // Explicitly clear main's rightEdgeDockRect in useLayoutEffect BEFORE child tab strip useEffect reports tabStripRect
   useLayoutEffect(() => {
-    const reportDropZones = window.veloom?.workbench?.reportDropZones;
+    const reportDropZones = tryGetVeloomClient()?.workbench?.reportDropZones;
     if (typeof reportDropZones !== "function" || !nav.rightbarVisible) return;
     setEdgeDockState(null);
     void reportDropZones({
@@ -102,7 +102,7 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
   // Decision 3A: Report top-right titlebar dock zone (aligned with expanded tab strip) when right pane is collapsed.
   // Avoids full-height right-edge blind swallowing when positioning windows side-by-side.
   useEffect(() => {
-    const reportDropZones = window.veloom?.workbench?.reportDropZones;
+    const reportDropZones = tryGetVeloomClient()?.workbench?.reportDropZones;
     if (typeof reportDropZones !== "function" || nav.rightbarVisible) return;
     const reportHeaderDock = () => {
       const width = window.innerWidth;
@@ -262,7 +262,7 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
 
   // Receive forwarded actions from detached workbench windows with strict cross-project confirmation
   useEffect(() => {
-    const onForwarded = window.veloom?.workbench?.onForwardedToMainChat;
+    const onForwarded = tryGetVeloomClient()?.workbench?.onForwardedToMainChat;
     if (typeof onForwarded !== "function") return;
     return onForwarded((payload) => {
       void (async () => {

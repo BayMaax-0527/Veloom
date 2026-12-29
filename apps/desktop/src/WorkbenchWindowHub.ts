@@ -883,6 +883,41 @@ export class WorkbenchWindowHub {
     focusBrowserWindowSafe(this.detached.get(windowId)?.win);
   }
 
+  cancelDrag(windowId?: WorkbenchWindowId): void {
+    const cancelled = this.dragCoordinator.cancelDrag(windowId);
+    if (!cancelled) return;
+    this.broadcastDropTarget({
+      targetWindowId: null,
+      mode: "desktop",
+      active: false,
+      dragId: cancelled.dragId,
+      sourceWindowId: cancelled.sourceWindowId,
+    });
+  }
+
+  closeAllDetachedWindows(): number {
+    this.dragCoordinator.cancelDrag();
+    const ids = Array.from(this.detached.keys());
+    for (const windowId of ids) {
+      this.destroyDetachedWindow(windowId);
+    }
+    this.focusOrder = ["main"];
+    return ids.length;
+  }
+
+  closeWindowsForProject(projectId: string): number {
+    const cleanProjectId = projectId.trim();
+    if (!cleanProjectId) return 0;
+    let closed = 0;
+    for (const [windowId, record] of Array.from(this.detached.entries())) {
+      if (record.group.projectId === cleanProjectId) {
+        this.destroyDetachedWindow(windowId);
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
   disposeAll(): void {
     this.disposed = true;
     for (const timer of this.boundsBroadcastTimers.values()) clearTimeout(timer);

@@ -1,5 +1,5 @@
 import { formatLocaleDateTime, type VeloomLocale } from "@veloom/shared/I18n.js";
-import { useState } from "react";
+import { type CSSProperties, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import {
   AlertTriangle,
@@ -22,6 +22,11 @@ import {
   refreshOfficialClis,
   useOfficialCliUsage,
 } from "./UsageData.js";
+
+const USAGE_TABLE_STYLE: CSSProperties = { borderCollapse: "collapse", borderSpacing: 0 };
+const USAGE_TH_STYLE: CSSProperties = { fontWeight: "inherit", textAlign: "left", padding: 0 };
+const USAGE_TH_NUM_STYLE: CSSProperties = { fontWeight: "inherit", padding: 0 };
+const USAGE_TD_STYLE: CSSProperties = { padding: 0 };
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "—";
@@ -223,71 +228,78 @@ export function UsageLedgerDetails({
           {stats.byProvider.length === 0 ? (
             <div className="vl-usage-empty-inline">{t("sp.usage.byEngineEmpty")}</div>
           ) : (
-            <div
+            <table
               className="vl-usage-table"
-              role="table"
+              style={USAGE_TABLE_STYLE}
               aria-label={t("sp.usage.byEngineTitle")}
-              tabIndex={0}
             >
-              <div role="row" className="vl-usage-thead">
-                <span role="columnheader">{t("sp.usage.colEngine")}</span>
-                <span role="columnheader">{t("sp.usage.colChannel")}</span>
-                <span role="columnheader" className="num">
-                  {t("sp.usage.colTurns")}
-                </span>
-                <span role="columnheader" className="num">
-                  {t("sp.usage.colIo")}
-                </span>
-                <span role="columnheader" className="num">
-                  {t("sp.usage.colTotalTokens")}
-                </span>
-                <span role="columnheader" className="num">
-                  {t("sp.usage.colAvgDuration")}
-                </span>
-              </div>
-              {stats.byProvider.map((row) => {
-                const ratio = Math.min(100, Math.round((row.totalTokens / maxProviderTokens) * 100));
-                return (
-                  <div role="row" className="vl-usage-trow" key={row.providerId}>
-                    <div role="cell" className="vl-usage-engine-cell">
-                      <span className="vl-usage-engine-name">
-                        {providerLabelMap[row.providerId] || row.providerId}
-                      </span>
-                      <div className="vl-usage-share-bar">
-                        <div className="vl-usage-share-fill" style={{ width: `${ratio}%` }} />
-                      </div>
-                    </div>
-                    <div role="cell">
-                      <span className="pill-tag">
-                        {row.kind === "acp" ? t("sp.common.officialCli") : t("sp.common.directApi")}
-                      </span>
-                    </div>
-                    <span role="cell" className="num">
-                      {row.turns}
-                      {row.scheduleRuns > 0 ? t("sp.usage.scheduleParen", { count: row.scheduleRuns }) : ""}
-                    </span>
-                    <span role="cell" className="num muted">
-                      {row.reportedTokenTurns > 0
-                        ? `${formatTokens(row.inputTokens)} / ${formatTokens(row.outputTokens)}`
-                        : t("sp.common.unreported")}
-                    </span>
-                    <span
-                      role="cell"
-                      className="num strong"
-                      title={t("sp.usage.reportedTurns", {
-                        reported: row.reportedTokenTurns,
-                        turns: row.turns,
-                      })}
-                    >
-                      {formatReportedTokens(row.totalTokens, row)}
-                    </span>
-                    <span role="cell" className="num muted">
-                      {formatDuration(row.avgDurationMs)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+              <thead>
+                <tr className="vl-usage-thead">
+                  <th scope="col" style={USAGE_TH_STYLE}>
+                    {t("sp.usage.colEngine")}
+                  </th>
+                  <th scope="col" style={USAGE_TH_STYLE}>
+                    {t("sp.usage.colChannel")}
+                  </th>
+                  <th scope="col" className="num" style={USAGE_TH_NUM_STYLE}>
+                    {t("sp.usage.colTurns")}
+                  </th>
+                  <th scope="col" className="num" style={USAGE_TH_NUM_STYLE}>
+                    {t("sp.usage.colIo")}
+                  </th>
+                  <th scope="col" className="num" style={USAGE_TH_NUM_STYLE}>
+                    {t("sp.usage.colTotalTokens")}
+                  </th>
+                  <th scope="col" className="num" style={USAGE_TH_NUM_STYLE}>
+                    {t("sp.usage.colAvgDuration")}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.byProvider.map((row) => {
+                  const ratio = Math.min(100, Math.round((row.totalTokens / maxProviderTokens) * 100));
+                  return (
+                    <tr className="vl-usage-trow" key={row.providerId}>
+                      <td className="vl-usage-engine-cell" style={USAGE_TD_STYLE}>
+                        <span className="vl-usage-engine-name">
+                          {providerLabelMap[row.providerId] || row.providerId}
+                        </span>
+                        <div className="vl-usage-share-bar">
+                          <div className="vl-usage-share-fill" style={{ width: `${ratio}%` }} />
+                        </div>
+                      </td>
+                      <td style={USAGE_TD_STYLE}>
+                        <span className="pill-tag">
+                          {row.kind === "acp" ? t("sp.common.officialCli") : t("sp.common.directApi")}
+                        </span>
+                      </td>
+                      <td className="num" style={USAGE_TD_STYLE}>
+                        {row.turns}
+                        {row.scheduleRuns > 0 ? t("sp.usage.scheduleParen", { count: row.scheduleRuns }) : ""}
+                      </td>
+                      <td className="num muted" style={USAGE_TD_STYLE}>
+                        {row.reportedTokenTurns > 0
+                          ? `${formatTokens(row.inputTokens)} / ${formatTokens(row.outputTokens)}`
+                          : t("sp.common.unreported")}
+                      </td>
+                      <td
+                        className="num strong"
+                        style={USAGE_TD_STYLE}
+                        title={t("sp.usage.reportedTurns", {
+                          reported: row.reportedTokenTurns,
+                          turns: row.turns,
+                        })}
+                      >
+                        {formatReportedTokens(row.totalTokens, row)}
+                      </td>
+                      <td className="num muted" style={USAGE_TD_STYLE}>
+                        {formatDuration(row.avgDurationMs)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           )}
         </section>
       )}
@@ -304,52 +316,59 @@ export function UsageLedgerDetails({
             {stats.byModel.length === 0 ? (
               <div className="vl-usage-empty-inline">{t("sp.usage.byModelEmpty")}</div>
             ) : (
-              <div
+              <table
                 className="vl-usage-table is-model"
-                role="table"
+                style={USAGE_TABLE_STYLE}
                 aria-label={t("sp.usage.byModelTitle")}
-                tabIndex={0}
               >
-                <div role="row" className="vl-usage-thead">
-                  <span role="columnheader">{t("sp.usage.colModelId")}</span>
-                  <span role="columnheader">{t("sp.usage.colProvider")}</span>
-                  <span role="columnheader" className="num">
-                    {t("sp.usage.colTurns")}
-                  </span>
-                  <span role="columnheader" className="num">
-                    {t("sp.usage.colTotalTokens")}
-                  </span>
-                  <span role="columnheader" className="num">
-                    {t("sp.usage.colLastUsed")}
-                  </span>
-                </div>
-                {stats.byModel.map((m) => (
-                  <div role="row" className="vl-usage-trow" key={`${m.providerId}:${m.modelId}`}>
-                    <span role="cell" className="mono">
-                      {m.modelId}
-                    </span>
-                    <span role="cell" className="muted">
-                      {providerLabelMap[m.providerId] || m.providerId}
-                    </span>
-                    <span role="cell" className="num">
-                      {m.turns}
-                    </span>
-                    <span
-                      role="cell"
-                      className="num strong"
-                      title={t("sp.usage.reportedTurns", {
-                        reported: m.reportedTokenTurns,
-                        turns: m.turns,
-                      })}
-                    >
-                      {formatReportedTokens(m.totalTokens, m)}
-                    </span>
-                    <span role="cell" className="num muted">
-                      {formatDateTime(m.lastUsedAt, locale)}
-                    </span>
-                  </div>
-                ))}
-              </div>
+                <thead>
+                  <tr className="vl-usage-thead">
+                    <th scope="col" style={USAGE_TH_STYLE}>
+                      {t("sp.usage.colModelId")}
+                    </th>
+                    <th scope="col" style={USAGE_TH_STYLE}>
+                      {t("sp.usage.colProvider")}
+                    </th>
+                    <th scope="col" className="num" style={USAGE_TH_NUM_STYLE}>
+                      {t("sp.usage.colTurns")}
+                    </th>
+                    <th scope="col" className="num" style={USAGE_TH_NUM_STYLE}>
+                      {t("sp.usage.colTotalTokens")}
+                    </th>
+                    <th scope="col" className="num" style={USAGE_TH_NUM_STYLE}>
+                      {t("sp.usage.colLastUsed")}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stats.byModel.map((m) => (
+                    <tr className="vl-usage-trow" key={`${m.providerId}:${m.modelId}`}>
+                      <td className="mono" style={USAGE_TD_STYLE}>
+                        {m.modelId}
+                      </td>
+                      <td className="muted" style={USAGE_TD_STYLE}>
+                        {providerLabelMap[m.providerId] || m.providerId}
+                      </td>
+                      <td className="num" style={USAGE_TD_STYLE}>
+                        {m.turns}
+                      </td>
+                      <td
+                        className="num strong"
+                        style={USAGE_TD_STYLE}
+                        title={t("sp.usage.reportedTurns", {
+                          reported: m.reportedTokenTurns,
+                          turns: m.turns,
+                        })}
+                      >
+                        {formatReportedTokens(m.totalTokens, m)}
+                      </td>
+                      <td className="num muted" style={USAGE_TD_STYLE}>
+                        {formatDateTime(m.lastUsedAt, locale)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </section>
 
@@ -363,60 +382,69 @@ export function UsageLedgerDetails({
             {stats.recentEvents.length === 0 ? (
               <div className="vl-usage-empty-inline">{t("sp.usage.recentLedgerEmpty")}</div>
             ) : (
-              <div
+              <table
                 className="vl-usage-table is-events"
-                role="table"
+                style={USAGE_TABLE_STYLE}
                 aria-label={t("sp.usage.recentLedgerAria")}
-                tabIndex={0}
               >
-                <div role="row" className="vl-usage-thead">
-                  <span role="columnheader">{t("sp.usage.colTime")}</span>
-                  <span role="columnheader">{t("sp.usage.colSource")}</span>
-                  <span role="columnheader">{t("sp.usage.colEngineModel")}</span>
-                  <span role="columnheader" className="num">
-                    Tokens
-                  </span>
-                  <span role="columnheader" className="num">
-                    {t("sp.usage.colContext")}
-                  </span>
-                  <span role="columnheader" className="num">
-                    {t("sp.usage.colDuration")}
-                  </span>
-                </div>
-                {stats.recentEvents.map((ev) => (
-                  <div role="row" className="vl-usage-trow" key={ev.id}>
-                    <span role="cell" className="num muted">
-                      {formatDateTime(ev.createdAt, locale)}
-                    </span>
-                    <div role="cell">
-                      <span className="pill-tag">
-                        {
+                <thead>
+                  <tr className="vl-usage-thead">
+                    <th scope="col" style={USAGE_TH_STYLE}>
+                      {t("sp.usage.colTime")}
+                    </th>
+                    <th scope="col" style={USAGE_TH_STYLE}>
+                      {t("sp.usage.colSource")}
+                    </th>
+                    <th scope="col" style={USAGE_TH_STYLE}>
+                      {t("sp.usage.colEngineModel")}
+                    </th>
+                    <th scope="col" className="num" style={USAGE_TH_NUM_STYLE}>
+                      Tokens
+                    </th>
+                    <th scope="col" className="num" style={USAGE_TH_NUM_STYLE}>
+                      {t("sp.usage.colContext")}
+                    </th>
+                    <th scope="col" className="num" style={USAGE_TH_NUM_STYLE}>
+                      {t("sp.usage.colDuration")}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stats.recentEvents.map((ev) => (
+                    <tr className="vl-usage-trow" key={ev.id}>
+                      <td className="num muted" style={USAGE_TD_STYLE}>
+                        {formatDateTime(ev.createdAt, locale)}
+                      </td>
+                      <td style={USAGE_TD_STYLE}>
+                        <span className="pill-tag">
                           {
-                            chat: t("sp.usage.srcChat"),
-                            schedule: t("sp.usage.srcSchedule"),
-                            loom_manual: t("sp.usage.srcLoomManual"),
-                            loom_auto: t("sp.usage.srcLoomAuto"),
-                            loom_post_chat: t("sp.usage.srcLoomPostChat"),
-                          }[ev.source]
-                        }
-                      </span>
-                    </div>
-                    <div role="cell" className="vl-usage-event-engine">
-                      <span>{providerLabelMap[ev.providerId] || ev.providerId}</span>
-                      {ev.modelId && <span className="mono muted">{ev.modelId}</span>}
-                    </div>
-                    <span role="cell" className="num strong">
-                      {ev.tokensReported ? formatTokens(ev.totalTokens) : t("sp.common.unreported")}
-                    </span>
-                    <span role="cell" className="num muted">
-                      {ev.contextUsed > 0 ? formatTokens(ev.contextUsed) : "—"}
-                    </span>
-                    <span role="cell" className="num muted">
-                      {formatDuration(ev.durationMs)}
-                    </span>
-                  </div>
-                ))}
-              </div>
+                            {
+                              chat: t("sp.usage.srcChat"),
+                              schedule: t("sp.usage.srcSchedule"),
+                              loom_manual: t("sp.usage.srcLoomManual"),
+                              loom_auto: t("sp.usage.srcLoomAuto"),
+                              loom_post_chat: t("sp.usage.srcLoomPostChat"),
+                            }[ev.source]
+                          }
+                        </span>
+                      </td>
+                      <td className="vl-usage-event-engine" style={USAGE_TD_STYLE}>
+                        <span>{providerLabelMap[ev.providerId] || ev.providerId}</span>
+                        {ev.modelId && <span className="mono muted">{ev.modelId}</span>}
+                      </td>
+                      <td className="num strong" style={USAGE_TD_STYLE}>
+                        {ev.tokensReported ? formatTokens(ev.totalTokens) : t("sp.common.unreported")}
+                      </td>
+                      <td className="num muted" style={USAGE_TD_STYLE}>
+                        {ev.contextUsed > 0 ? formatTokens(ev.contextUsed) : "—"}
+                      </td>
+                      <td className="num muted" style={USAGE_TD_STYLE}>
+                        {formatDuration(ev.durationMs)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </section>
         </>

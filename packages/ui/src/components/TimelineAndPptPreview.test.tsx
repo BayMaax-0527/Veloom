@@ -1,12 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { MessageRecord, OfficePreviewData, TimelineBlock } from "../../../shared/src/Types.js";
 import { formatFileLinkCategoryBadge } from "@veloom/shared/AttachmentTypes.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MessageRecord, OfficePreviewData, TimelineBlock } from "../../../shared/src/Types.js";
 import { useChatScroll } from "../app/UseChatScroll.js";
-import { MarkdownView } from "./MarkdownView.js";
 import { mailAccountStatus } from "./MailConnectorSettings.js";
+import { MarkdownView } from "./MarkdownView.js";
 import { MessageTimeline } from "./MessageTimeline.js";
-import { ThoughtBlockView, formatMessageCompactTimestamp } from "./MessageTimelineItems.js";
+import { formatMessageCompactTimestamp, ThoughtBlockView } from "./MessageTimelineItems.js";
 import { OfficeDocPreview } from "./OfficeDocPreview.js";
 
 afterEach(() => cleanup());
@@ -318,51 +318,56 @@ describe("OfficeDocPreview built-in styled PPTX canvas", () => {
   });
 });
 
+function ScrollHarness({
+  navTab,
+  sessionId,
+  messages,
+  getScrollHeight,
+  onScrollIntoView,
+}: {
+  navTab: "chat" | "loom";
+  sessionId: string | null;
+  messages: MessageRecord[];
+  getScrollHeight: () => number;
+  onScrollIntoView: () => void;
+}) {
+  const scroll = useChatScroll({
+    navTab,
+    activeSessionId: sessionId,
+    messages,
+    activeLiveTurn: null,
+    pendingPermission: null,
+    pendingElicitation: null,
+    isStreaming: false,
+    messageTarget: null,
+    setMessageTarget: vi.fn(),
+  });
+  return (
+    <div
+      data-testid="chat-scroller"
+      ref={(node) => {
+        if (node) {
+          Object.defineProperty(node, "scrollHeight", { configurable: true, get: getScrollHeight });
+          Object.defineProperty(node, "clientHeight", { configurable: true, get: () => 400 });
+        }
+        scroll.chatScrollRef.current = node;
+      }}
+    >
+      <div
+        ref={(node) => {
+          if (node) node.scrollIntoView = onScrollIntoView;
+          scroll.chatEndRef.current = node;
+        }}
+      />
+    </div>
+  );
+}
+
 describe("useChatScroll initial session entry", () => {
   it("snaps directly to the bottom before paint without smooth-scrolling from top when entering a conversation", () => {
     const smoothScrollSpy = vi.fn();
     let setScrollHeight = 1600;
-
-    function ScrollHarness({
-      navTab,
-      sessionId,
-      messages,
-    }: {
-      navTab: "chat" | "loom";
-      sessionId: string | null;
-      messages: MessageRecord[];
-    }) {
-      const scroll = useChatScroll({
-        navTab,
-        activeSessionId: sessionId,
-        messages,
-        activeLiveTurn: null,
-        pendingPermission: null,
-        pendingElicitation: null,
-        isStreaming: false,
-        messageTarget: null,
-        setMessageTarget: vi.fn(),
-      });
-      return (
-        <div
-          data-testid="chat-scroller"
-          ref={(node) => {
-            if (node) {
-              Object.defineProperty(node, "scrollHeight", { configurable: true, get: () => setScrollHeight });
-              Object.defineProperty(node, "clientHeight", { configurable: true, get: () => 400 });
-            }
-            scroll.chatScrollRef.current = node;
-          }}
-        >
-          <div
-            ref={(node) => {
-              if (node) node.scrollIntoView = smoothScrollSpy;
-              scroll.chatEndRef.current = node;
-            }}
-          />
-        </div>
-      );
-    }
+    const getScrollHeight = () => setScrollHeight;
 
     const msg1: MessageRecord = {
       id: "m1",
@@ -376,23 +381,63 @@ describe("useChatScroll initial session entry", () => {
     };
 
     // Initial mount with session loading (messages empty), then messages arrive asynchronously
-    const { rerender } = render(<ScrollHarness navTab="chat" sessionId="s-1" messages={[]} />);
-    rerender(<ScrollHarness navTab="chat" sessionId="s-1" messages={[msg1]} />);
+    const { rerender } = render(
+      <ScrollHarness
+        navTab="chat"
+        sessionId="s-1"
+        messages={[]}
+        getScrollHeight={getScrollHeight}
+        onScrollIntoView={smoothScrollSpy}
+      />
+    );
+    rerender(
+      <ScrollHarness
+        navTab="chat"
+        sessionId="s-1"
+        messages={[msg1]}
+        getScrollHeight={getScrollHeight}
+        onScrollIntoView={smoothScrollSpy}
+      />
+    );
     const scroller = screen.getByTestId("chat-scroller");
     expect(scroller.scrollTop).toBe(1600);
     expect(smoothScrollSpy).not.toHaveBeenCalled();
 
     // Appending a new message inside the already-open conversation smoothly scrolls
     const msg2: MessageRecord = { ...msg1, id: "m2", content: "最新追问" };
-    rerender(<ScrollHarness navTab="chat" sessionId="s-1" messages={[msg1, msg2]} />);
+    rerender(
+      <ScrollHarness
+        navTab="chat"
+        sessionId="s-1"
+        messages={[msg1, msg2]}
+        getScrollHeight={getScrollHeight}
+        onScrollIntoView={smoothScrollSpy}
+      />
+    );
     expect(smoothScrollSpy).toHaveBeenCalledWith({ behavior: "smooth" });
 
     // Switching to another tab and returning back to chat snaps instantaneously (no smooth scroll from top!)
     smoothScrollSpy.mockClear();
     scroller.scrollTop = 0;
     setScrollHeight = 2400;
-    rerender(<ScrollHarness navTab="loom" sessionId="s-1" messages={[msg1, msg2]} />);
-    rerender(<ScrollHarness navTab="chat" sessionId="s-1" messages={[msg1, msg2]} />);
+    rerender(
+      <ScrollHarness
+        navTab="loom"
+        sessionId="s-1"
+        messages={[msg1, msg2]}
+        getScrollHeight={getScrollHeight}
+        onScrollIntoView={smoothScrollSpy}
+      />
+    );
+    rerender(
+      <ScrollHarness
+        navTab="chat"
+        sessionId="s-1"
+        messages={[msg1, msg2]}
+        getScrollHeight={getScrollHeight}
+        onScrollIntoView={smoothScrollSpy}
+      />
+    );
     expect(scroller.scrollTop).toBe(2400);
     expect(smoothScrollSpy).not.toHaveBeenCalled();
   });

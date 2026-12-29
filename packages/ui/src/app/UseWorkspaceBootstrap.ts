@@ -1,5 +1,3 @@
-import type React from "react";
-import { useEffect, useRef } from "react";
 import type {
   AppPreferences,
   CanvasDraftRecord,
@@ -12,6 +10,9 @@ import type {
   ScheduledTaskRecord,
   SessionRecord,
 } from "@veloom/shared";
+import type React from "react";
+import { useEffect, useRef } from "react";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { DEFAULT_ORG, DEFAULT_PREFERENCES } from "./AppTypes.js";
 import { partitionPrunableEmptySessions } from "./EmptySessionGuard.js";
 import { loadPersistedWorkspace, loadSessionDraft } from "./WorkspaceSessionStorage.js";
@@ -39,7 +40,7 @@ const histories = new WeakMap<
   { id: string; token: string; messages: MessageRecord[] }
 >();
 export async function fetchTranscript(id: string, ref: React.MutableRefObject<number>) {
-  const sessions = window.veloom.sessions;
+  const sessions = getVeloomClient().sessions;
   if (!("getMessagesSince" in sessions) || !sessions.getMessagesSince) return sessions.getMessages(id);
   const seq = ref.current;
   const prev = histories.get(ref);
@@ -111,72 +112,50 @@ export interface UseWorkspaceBootstrapParams {
 
 export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void {
   const {
-    setOnboardingOpen,
     activeProjectId,
     activeProjectPath,
     searchQuery,
     activeSessionId,
     activeSessionRef,
-    pendingJumpSessionIdRef,
-    pendingNewChatProjectIdRef,
-    stickToBottomRef,
     providers,
     currentProviderId,
-    refreshDrafts,
-    setPreferences,
-    setProviders,
-    setDraftProviderId,
-    setDraftModelId,
-    setDraftThoughtLevel,
-    setProjects,
-    setActiveProjectId,
-    setScheduleTasks,
-    setSelectedScheduleTaskId,
-    setDrafts,
-    setErrorText,
-    setProviderConfigs,
-    setLoadingConfig,
-    setSessions,
-    setOrganization,
-    setActiveSessionId,
-    setMessages,
-    setShowJumpBottom,
-    streamingSessionIds,
-    protectedSessionIds,
-    sendingKey,
     messagesFetchSeqRef: explicitMessagesFetchSeqRef,
-    hasDraftAttachments,
   } = params;
 
   const messagesFetchSeqRef = resolveSharedMessagesFetchSeqRef(activeSessionRef, explicitMessagesFetchSeqRef);
+  const latestRef = useRef({ params, messagesFetchSeqRef });
+  latestRef.current = { params, messagesFetchSeqRef };
 
   // Initial app data bootstrap
   useEffect(() => {
     let active = true;
     void (async () => {
-      const providers = window.veloom.providers.list().catch((err) => {
-        if (active) setErrorText(String(err));
+      const client = getVeloomClient();
+      const providersPromise = client.providers.list().catch((err) => {
+        if (active) latestRef.current.params.setErrorText(String(err));
         return null;
       });
       const [projs, persistedPrefs] = await Promise.all([
-        window.veloom.projects.list(),
-        window.veloom.settings.getPreferences().catch((error) => {
-          if (active) setErrorText(String(error));
+        client.projects.list(),
+        client.settings.getPreferences().catch((error) => {
+          if (active) latestRef.current.params.setErrorText(String(error));
           return null;
         }),
       ]);
       if (!active) return;
+      const cur = latestRef.current.params;
       const savedPrefs = persistedPrefs ?? DEFAULT_PREFERENCES;
-      setPreferences(savedPrefs);
-      setProjects(projs);
+      cur.setPreferences(savedPrefs);
+      cur.setProjects(projs);
       if (projs.length > 0) {
         const savedProjectId = loadPersistedWorkspace().lastProjectId;
         const matched = savedProjectId ? projs.find((p) => p.id === savedProjectId) : null;
-        setActiveProjectId(matched?.id ?? projs[0].id);
+        cur.setActiveProjectId(matched?.id ?? projs[0].id);
       }
-      const provs = await providers;
+      const provs = await providersPromise;
       if (!active || !provs) return;
-      setProviders(provs);
+      const live = latestRef.current.params;
+      live.setProviders(provs);
       const visibleProvs = provs.filter((p) => !p.hidden);
       const preferredReady =
         savedPrefs.defaultProviderId &&
@@ -187,23 +166,23 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
           : null;
       const firstReady =
         preferredReady ?? visibleProvs.find((p) => p.ready)?.id ?? visibleProvs[0]?.id ?? "antigravity";
-      setDraftProviderId(firstReady);
+      live.setDraftProviderId(firstReady);
       if (preferredReady) {
-        setDraftModelId(savedPrefs.defaultModelId);
-        setDraftThoughtLevel(savedPrefs.defaultThoughtLevel);
+        live.setDraftModelId(savedPrefs.defaultModelId);
+        live.setDraftThoughtLevel(savedPrefs.defaultThoughtLevel);
       } else {
-        setDraftModelId(null);
-        setDraftThoughtLevel(null);
+        live.setDraftModelId(null);
+        live.setDraftThoughtLevel(null);
       }
       if (
         persistedPrefs &&
         !persistedPrefs.onboardingCompleted &&
         (!projs.length || !provs.some((p) => p.ready))
       ) {
-        setOnboardingOpen(true);
+        live.setOnboardingOpen(true);
       }
     })().catch((err) => {
-      if (active) setErrorText(String(err));
+      if (active) latestRef.current.params.setErrorText(String(err));
     });
     return () => {
       active = false;
@@ -213,15 +192,15 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
   // Schedules for active project
   useEffect(() => {
     if (!activeProjectId) {
-      setScheduleTasks([]);
-      setSelectedScheduleTaskId(null);
+      latestRef.current.params.setScheduleTasks([]);
+      latestRef.current.params.setSelectedScheduleTaskId(null);
       return;
     }
     let cancelled = false;
-    void window.veloom.schedules
-      .list(activeProjectId)
+    void getVeloomClient()
+      .schedules.list(activeProjectId)
       .then((list) => {
-        if (!cancelled) setScheduleTasks(list);
+        if (!cancelled) latestRef.current.params.setScheduleTasks(list);
       })
       .catch(() => {});
     return () => {
@@ -231,8 +210,11 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
 
   // Pending canvas drafts for active project
   useEffect(() => {
-    setDrafts([]);
-    if (activeProjectPath) void refreshDrafts().catch((error) => setErrorText(String(error)));
+    const cur = latestRef.current.params;
+    cur.setDrafts([]);
+    if (activeProjectPath) {
+      void cur.refreshDrafts().catch((error) => latestRef.current.params.setErrorText(String(error)));
+    }
   }, [activeProjectPath]);
 
   // Active provider config (models + thought levels)
@@ -243,32 +225,33 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       prevConfigProjectRef.current !== undefined && prevConfigProjectRef.current !== activeProjectId;
     prevConfigProjectRef.current = activeProjectId;
     if (!prov?.ready || projectChanged) {
-      setProviderConfigs((prev) => {
+      latestRef.current.params.setProviderConfigs((prev) => {
         const { [currentProviderId]: previous, ...otherProviders } = prev;
         return previous ? otherProviders : prev;
       });
     }
     if (!prov?.ready) {
-      setLoadingConfig(false);
+      latestRef.current.params.setLoadingConfig(false);
       return;
     }
     let cancelled = false;
-    setLoadingConfig(true);
-    window.veloom.providers
-      .getConfig(currentProviderId, activeSessionId, activeProjectId)
+    latestRef.current.params.setLoadingConfig(true);
+    getVeloomClient()
+      .providers.getConfig(currentProviderId, activeSessionId, activeProjectId)
       .then((cfg) => {
         if (cancelled) return;
-        setProviderConfigs((prev) => ({ ...prev, [currentProviderId]: cfg }));
+        const live = latestRef.current.params;
+        live.setProviderConfigs((prev) => ({ ...prev, [currentProviderId]: cfg }));
         if (!activeSessionId) {
-          setDraftModelId((m) => m ?? cfg.currentModelId);
-          setDraftThoughtLevel((t) => t ?? cfg.currentThoughtLevel);
+          live.setDraftModelId((m) => m ?? cfg.currentModelId);
+          live.setDraftThoughtLevel((t) => t ?? cfg.currentThoughtLevel);
         }
       })
       .catch((error) => {
-        if (!cancelled) setErrorText(String(error));
+        if (!cancelled) latestRef.current.params.setErrorText(String(error));
       })
       .finally(() => {
-        if (!cancelled) setLoadingConfig(false);
+        if (!cancelled) latestRef.current.params.setLoadingConfig(false);
       });
     return () => {
       cancelled = true;
@@ -277,58 +260,49 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
 
   // Sessions & conversation organization for active project
   const prevSessionsProjectRef = useRef<string | null>(null);
-  const emptySessionGuardsRef = useRef({
-    streamingSessionIds,
-    protectedSessionIds,
-    sendingKey,
-    hasDraftAttachments,
-  });
-  emptySessionGuardsRef.current = {
-    streamingSessionIds,
-    protectedSessionIds,
-    sendingKey,
-    hasDraftAttachments,
-  };
   useEffect(() => {
+    const { params: cur, messagesFetchSeqRef: fetchSeqRef } = latestRef.current;
     if (!activeProjectId) {
       prevSessionsProjectRef.current = null;
-      messagesFetchSeqRef.current += 1;
-      setSessions([]);
-      setOrganization(DEFAULT_ORG);
-      setActiveSessionId(null);
-      setMessages([]);
+      fetchSeqRef.current += 1;
+      cur.setSessions([]);
+      cur.setOrganization(DEFAULT_ORG);
+      cur.setActiveSessionId(null);
+      cur.setMessages([]);
       return;
     }
     const projectChanged = prevSessionsProjectRef.current !== activeProjectId;
     prevSessionsProjectRef.current = activeProjectId;
     if (projectChanged) {
-      setSessions((prev) => prev.filter((s) => s.projectId === activeProjectId));
+      cur.setSessions((prev) => prev.filter((s) => s.projectId === activeProjectId));
     }
     const filteringByQuery = Boolean(searchQuery.trim());
     let cancelled = false;
     void (async () => {
       try {
+        const sessionsApi = getVeloomClient().sessions;
         const [rawList, org] = await Promise.all([
-          window.veloom.sessions.list(activeProjectId, searchQuery),
-          window.veloom.sessions.getOrganization(activeProjectId),
+          sessionsApi.list(activeProjectId, searchQuery),
+          sessionsApi.getOrganization(activeProjectId),
         ]);
         if (cancelled) return;
+        const live = latestRef.current.params;
         let list = rawList;
         if (!filteringByQuery) {
-          const effectiveProtectedIds = new Set<string>(
-            emptySessionGuardsRef.current.streamingSessionIds ?? []
-          );
-          if (emptySessionGuardsRef.current.protectedSessionIds) {
-            for (const sid of emptySessionGuardsRef.current.protectedSessionIds) {
+          const effectiveProtectedIds = new Set<string>(live.streamingSessionIds ?? []);
+          if (live.protectedSessionIds) {
+            for (const sid of live.protectedSessionIds) {
               effectiveProtectedIds.add(sid);
             }
           }
-          const liveSendingKey = emptySessionGuardsRef.current.sendingKey;
+          const liveSendingKey = live.sendingKey;
           if (liveSendingKey && !liveSendingKey.startsWith("new:")) {
             effectiveProtectedIds.add(liveSendingKey);
           }
-          if (activeSessionRef.current) effectiveProtectedIds.add(activeSessionRef.current);
-          if (pendingJumpSessionIdRef.current) effectiveProtectedIds.add(pendingJumpSessionIdRef.current);
+          if (live.activeSessionRef.current) effectiveProtectedIds.add(live.activeSessionRef.current);
+          if (live.pendingJumpSessionIdRef.current) {
+            effectiveProtectedIds.add(live.pendingJumpSessionIdRef.current);
+          }
           for (const sid of activeSendingSessionCounts.keys()) {
             effectiveProtectedIds.add(sid);
           }
@@ -342,33 +316,33 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
                 return "";
               }
             },
-            hasDraftAttachments: emptySessionGuardsRef.current.hasDraftAttachments,
+            hasDraftAttachments: live.hasDraftAttachments,
           });
           list = kept;
           for (const empty of prunable) {
-            void window.veloom.sessions.delete(empty.id).catch(() => {});
+            void sessionsApi.delete(empty.id).catch(() => {});
           }
         }
-        setSessions(list);
-        setOrganization(org);
-        const jumpTarget = pendingJumpSessionIdRef.current;
+        live.setSessions(list);
+        live.setOrganization(org);
+        const jumpTarget = live.pendingJumpSessionIdRef.current;
         const forceNewChat = Boolean(
-          pendingNewChatProjectIdRef && pendingNewChatProjectIdRef.current === activeProjectId
+          live.pendingNewChatProjectIdRef && live.pendingNewChatProjectIdRef.current === activeProjectId
         );
-        if (forceNewChat && pendingNewChatProjectIdRef) {
-          pendingNewChatProjectIdRef.current = null;
+        if (forceNewChat && live.pendingNewChatProjectIdRef) {
+          live.pendingNewChatProjectIdRef.current = null;
         }
         if (jumpTarget && list.some((s) => s.id === jumpTarget)) {
-          pendingJumpSessionIdRef.current = null;
-          setActiveSessionId(jumpTarget);
+          live.pendingJumpSessionIdRef.current = null;
+          live.setActiveSessionId(jumpTarget);
         } else if (forceNewChat) {
-          setActiveSessionId((cur) => (cur && list.some((s) => s.id === cur) ? cur : null));
+          live.setActiveSessionId((c) => (c && list.some((s) => s.id === c) ? c : null));
         } else {
           const persistedSessionId = loadPersistedWorkspace().lastSessionByProject?.[activeProjectId];
-          setActiveSessionId((cur) => {
-            if (cur && list.some((s) => s.id === cur)) return cur;
+          live.setActiveSessionId((c) => {
+            if (c && list.some((s) => s.id === c)) return c;
             // Do not kick the user out of an open chat session just because sidebar search filtered the list
-            if (!projectChanged && filteringByQuery && cur) return cur;
+            if (!projectChanged && filteringByQuery && c) return c;
             if (persistedSessionId && list.some((s) => s.id === persistedSessionId))
               return persistedSessionId;
             return list[0]?.id ?? null;
@@ -376,18 +350,19 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
         }
       } catch (err) {
         if (cancelled) return;
-        if (pendingNewChatProjectIdRef?.current === activeProjectId) {
-          pendingNewChatProjectIdRef.current = null;
+        const live = latestRef.current.params;
+        if (live.pendingNewChatProjectIdRef?.current === activeProjectId) {
+          live.pendingNewChatProjectIdRef.current = null;
         }
         if (projectChanged) {
-          messagesFetchSeqRef.current += 1;
-          setSessions([]);
-          setOrganization(DEFAULT_ORG);
-          activeSessionRef.current = null;
-          setActiveSessionId(null);
-          setMessages([]);
+          fetchSeqRef.current += 1;
+          live.setSessions([]);
+          live.setOrganization(DEFAULT_ORG);
+          live.activeSessionRef.current = null;
+          live.setActiveSessionId(null);
+          live.setMessages([]);
         }
-        setErrorText(err instanceof Error ? err.message : String(err));
+        live.setErrorText(err instanceof Error ? err.message : String(err));
       }
     })();
     return () => {
@@ -397,23 +372,23 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
 
   // Messages for active session
   useEffect(() => {
-    const seq = ++messagesFetchSeqRef.current;
+    const { params: cur, messagesFetchSeqRef: fetchSeqRef } = latestRef.current;
+    const seq = ++fetchSeqRef.current;
     if (!activeSessionId) {
-      histories.delete(messagesFetchSeqRef);
-      setMessages([]);
+      histories.delete(fetchSeqRef);
+      cur.setMessages([]);
       return;
     }
-    stickToBottomRef.current = true;
-    setShowJumpBottom(false);
-    let live = true;
-    setMessages((previous) => previous.filter((m) => m.sessionId === activeSessionId));
-    void fetchTranscript(activeSessionId, messagesFetchSeqRef)
+    cur.stickToBottomRef.current = true;
+    cur.setShowJumpBottom(false);
+    let liveFlag = true;
+    cur.setMessages((previous) => previous.filter((m) => m.sessionId === activeSessionId));
+    void fetchTranscript(activeSessionId, fetchSeqRef)
       .then((result) => {
-        if (live && seq === messagesFetchSeqRef.current && activeSessionRef.current === activeSessionId) {
-          const hydrated = params.hydrateEphemeralGrounding
-            ? params.hydrateEphemeralGrounding(result)
-            : result;
-          setMessages((prev) =>
+        const live = latestRef.current.params;
+        if (liveFlag && seq === fetchSeqRef.current && live.activeSessionRef.current === activeSessionId) {
+          const hydrated = live.hydrateEphemeralGrounding ? live.hydrateEphemeralGrounding(result) : result;
+          live.setMessages((prev) =>
             hydrated.length || !prev.some((m) => m.id.startsWith("local-") && m.sessionId === activeSessionId)
               ? hydrated
               : prev
@@ -421,9 +396,9 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
         }
       })
       .catch(() => {});
-    setErrorText(null);
+    cur.setErrorText(null);
     return () => {
-      live = false;
+      liveFlag = false;
     };
   }, [activeSessionId]);
 }

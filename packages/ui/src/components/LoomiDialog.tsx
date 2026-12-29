@@ -9,12 +9,12 @@ import type {
   VeloomApi,
 } from "@veloom/shared/Types";
 import { ArrowUpRight, Pin, PinOff, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { useLoomiDrafts } from "../app/UseLoomiDrafts.js";
-import { useVeloomClient } from "../services/VeloomClient.js";
+import { tryGetVeloomClient, useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
 import { ExternalSelectionCard } from "./ExternalSelectionCard.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
@@ -130,10 +130,10 @@ export function LoomiDialog() {
     }
   }
 
-  function dropExternalSelection() {
+  const dropExternalSelection = useCallback(() => {
     dismissedMainEpochRef.current = lastMainEpochRef.current;
     setPendingSelection(null);
-  }
+  }, []);
 
   useLayoutEffect(() => {
     // A selection can arrive before the initial context. Only a resolved context establishes a project.
@@ -142,7 +142,7 @@ export function LoomiDialog() {
     const switched = lastProjectIdRef.current !== undefined && lastProjectIdRef.current !== nextProjectId;
     lastProjectIdRef.current = nextProjectId;
     if (switched || (pendingSelection && !context.importExternalSelection)) dropExternalSelection();
-  }, [context, pendingSelection]);
+  }, [context, pendingSelection, dropExternalSelection]);
 
   useEffect(() => {
     let active = true;
@@ -532,7 +532,7 @@ export function LoomiDialog() {
         {(reply || agent.pending || error || activePerm || activeElicit) && (
           <div ref={answer} className={styles.reply} role="status">
             {question && (
-              <div className={common.user} aria-label={t("loomi.popup.yourMessage")}>
+              <div className={common.user} role="group" aria-label={t("loomi.popup.yourMessage")}>
                 <div className={common.bubble}>{question}</div>
               </div>
             )}
@@ -565,7 +565,7 @@ export function LoomiDialog() {
                 onOpenExternalUrl={async (url) => {
                   openingExternalUrlRef.current = true;
                   try {
-                    const res = await window.veloom?.files?.openExternalUrl?.(url);
+                    const res = await tryGetVeloomClient()?.files?.openExternalUrl?.(url);
                     if (!res?.ok) openingExternalUrlRef.current = false;
                     return Boolean(res?.ok);
                   } catch {
@@ -598,7 +598,11 @@ export function LoomiDialog() {
                     )
                 );
                 return (
-                  <div className={common.turn} aria-label={t("loomi.popup.replyAria", { loomiName })}>
+                  <div
+                    className={common.turn}
+                    role="group"
+                    aria-label={t("loomi.popup.replyAria", { loomiName })}
+                  >
                     <div className={splitRichCards ? common.turnContent : common.bubble}>
                       <MarkdownView
                         passive

@@ -12,7 +12,7 @@ export const SNAPSHOT_ENTRY_NAME = "state/matters.json";
 export const PROJECT_STATE_ENTRY_NAME = "state/project.json";
 
 const MAX_BACKUP_ARCHIVE_BYTES = 256 * 1024 * 1024;
-const MAX_BACKUP_ENTRIES = 10_000;
+export const MAX_BACKUP_ENTRIES = 10_000;
 const MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 const MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
 
@@ -175,7 +175,7 @@ function haltJsZipWorkerChain(worker?: JsZipWorkerLike): void {
   });
 }
 
-async function readBoundedZipEntryBuffer(
+export async function readBoundedZipEntryBuffer(
   item: JSZip.JSZipObject,
   maxEntryBytes: number,
   remainingTotalBytes: number

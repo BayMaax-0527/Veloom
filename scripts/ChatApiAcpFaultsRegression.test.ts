@@ -287,7 +287,7 @@ test("Follow-up queue & FIFO permission queue structural contracts stay intact",
     "a released session must dispatch its own follow-ups"
   );
   assert.ok(
-    memSrc.includes("window.veloom.chat.send(sessionId, item.text"),
+    /(?:(?:window\.veloom|getVeloomClient\(\))\s*\.)?chat\.send\(sessionId, item\.text/.test(memSrc),
     "dispatch must address the queue owner"
   );
   assert.ok(

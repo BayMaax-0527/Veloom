@@ -1,3 +1,12 @@
+import type {
+  CanvasDraftRecord,
+  EnterKeyMode,
+  FileEntry,
+  PromptAttachment,
+  ProviderId,
+  SearchLocation,
+  SidechatThread,
+} from "@veloom/shared";
 import { t as translate } from "@veloom/shared/I18n.js";
 import type {
   WorkbenchDockSpaceFileTarget,
@@ -12,18 +21,10 @@ import {
 } from "@veloom/shared/WorkspacePath.js";
 import { FileDiff } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  CanvasDraftRecord,
-  EnterKeyMode,
-  FileEntry,
-  PromptAttachment,
-  ProviderId,
-  SearchLocation,
-  SidechatThread,
-} from "@veloom/shared";
 import { publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
@@ -442,19 +443,19 @@ export function RightWorkbenchPane({
     const { nextActiveId, needsGuide } = resolveActiveTabForSession(
       tabsRef.current,
       activeSessionId,
-      activeTabIdRef.current,
+      activeTabId,
       activeTabBySessionRef.current,
       sessionChanged
     );
     if (nextActiveId !== null) {
-      if (nextActiveId !== activeTabIdRef.current) setActiveTabId(nextActiveId);
+      if (nextActiveId !== activeTabId) setActiveTabId(nextActiveId);
       return;
     }
     if (needsGuide && visible && !detached) {
       const g = createGuideTab();
       setTabs((prev) => (prev.some((tab) => tab.kind === "guide") ? prev : [...prev, g]));
       setActiveTabId(g.id);
-    } else if (activeTabIdRef.current !== "") {
+    } else if (activeTabId !== "") {
       setActiveTabId("");
     }
   }, [activeSessionId, activeTabId, visible, detached]);
@@ -506,8 +507,11 @@ export function RightWorkbenchPane({
     onConsumeRequestedWebUrl?.(targetSeq);
   }, [requestedWebUrl, openBrowserTab, onConsumeRequestedWebUrl]);
 
-  const matchesCurrentSession = (sid?: string | null) =>
-    !sid || activeSessionIdRef.current === undefined || sid === activeSessionIdRef.current;
+  const matchesCurrentSession = useCallback(
+    (sid?: string | null) =>
+      !sid || activeSessionIdRef.current === undefined || sid === activeSessionIdRef.current,
+    []
+  );
 
   useEffect(() => {
     if (!requestedPlanReview) return;
@@ -516,7 +520,7 @@ export function RightWorkbenchPane({
       setActiveTabId(`plan_preview:${requestedPlanReview.reviewId}`);
     }
     onConsumeRequestedPlanReview?.();
-  }, [requestedPlanReview, onConsumeRequestedPlanReview]);
+  }, [requestedPlanReview, onConsumeRequestedPlanReview, matchesCurrentSession]);
 
   useEffect(() => {
     if (!requestedSidechat) return;
@@ -525,7 +529,7 @@ export function RightWorkbenchPane({
       setActiveTabId(`sidechat:${requestedSidechat.sidechatId}`);
     }
     onConsumeRequestedSidechat?.();
-  }, [requestedSidechat, onConsumeRequestedSidechat]);
+  }, [requestedSidechat, onConsumeRequestedSidechat, matchesCurrentSession]);
 
   useEffect(() => {
     const req = subagentCollab?.requestedSubagent;
@@ -533,7 +537,7 @@ export function RightWorkbenchPane({
     setTabs((prev) => upsertSubagentTab(prev, req, activeSessionIdRef.current).tabs);
     if (matchesCurrentSession(req.sessionId)) setActiveTabId(`subagent:${req.subagentId}`);
     subagentCollab?.onConsumeRequestedSubagent?.();
-  }, [subagentCollab?.requestedSubagent, subagentCollab?.onConsumeRequestedSubagent]);
+  }, [subagentCollab?.requestedSubagent, subagentCollab?.onConsumeRequestedSubagent, matchesCurrentSession]);
 
   useEffect(() => {
     if (!resolvedPlanReview) return;
@@ -674,7 +678,7 @@ export function RightWorkbenchPane({
 
   async function handleApplyDraft(draft: CanvasDraftRecord) {
     if (!projectRoot) return;
-    const res = await window.veloom.files.applyDraft(draft.draftId, projectRoot);
+    const res = await getVeloomClient().files.applyDraft(draft.draftId, projectRoot);
     if (!res.ok) {
       pushFloatingToast(res.error || tr("dr.pane.applyDraftFailed"), { scope: "right", tone: "error" });
       return;
@@ -691,7 +695,7 @@ export function RightWorkbenchPane({
 
   async function handleRejectDraft(draftId: string) {
     if (!projectRoot) return;
-    const res = await window.veloom.files.rejectDraft(draftId, projectRoot);
+    const res = await getVeloomClient().files.rejectDraft(draftId, projectRoot);
     if (!res.ok) {
       pushFloatingToast(res.error, { scope: "right", tone: "error" });
       return;
@@ -735,7 +739,7 @@ export function RightWorkbenchPane({
         const list = visibleTabsRef.current;
         if (list.length <= 1) return;
         const idx = list.findIndex((item) => item.id === activeTabIdRef.current);
-        const start = idx >= 0 ? idx : 0;
+        const start = Math.max(idx, 0);
         const next = list[(start + delta + list.length) % list.length];
         if (next) setActiveTabId(next.id);
       },

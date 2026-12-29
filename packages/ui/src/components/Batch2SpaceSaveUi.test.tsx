@@ -101,59 +101,81 @@ afterEach(() => {
   setActiveLocale("zh-CN");
 });
 
-describe("R2-P1-17: saveBeforeProjectChange flushes space autosaves", () => {
-  function useNavHarness(initialTab: UseAppNavigationParams["navTab"] = "chat") {
-    const [navTab, selectTab] = useState<UseAppNavigationParams["navTab"]>(initialTab);
-    const [activeProjectId, setActiveProjectId] = useState<string | null>(projectA.id);
-    const activeProject = activeProjectId === projectA.id ? projectA : projectB;
-    const nav = useAppNavigation({
-      navTab,
-      selectTab,
-      projects: [projectA, projectB],
-      activeProject,
-      activeProjectId,
-      setActiveProjectId,
-      setSearchQuery: noop,
-      activeSessionId: "s-1",
-      setActiveSessionId: noop,
-      setMessages: noop,
-      setErrorText: noop,
-      setSessionToast: noop,
-      setMessageTarget: noop,
-      confirmDiscardLoomDirty: async () => true,
-      scheduleView: "all",
-      setScheduleView: noop,
-      selectedScheduleTaskId: null,
-      setSelectedScheduleTaskId: noop,
-      pendingJumpScheduleTaskIdRef: { current: null },
-      catalog: { refresh: async () => {} } as unknown as UseAppNavigationParams["catalog"],
-      marketplaceQuery: "",
-      showRightPane: false,
-      setShowRightPane: noop,
-      setRequestedFilePath: noop,
-      clearRequestedWebUrls: noop,
-      input: "",
-      setInput: noop,
-      attachments: [],
-      setAttachments: noop,
-      quickInput: "",
-      setQuickInput: noop,
-      quickAttachments: [],
-      setQuickAttachments: noop,
-      quickSources: [],
-      setQuickSources: noop,
-      quickOpen: false,
-      setQuickOpen: noop,
-      quickShowTranscript: false,
-      setQuickShowTranscript: noop,
-      quickPinned: false,
-      setQuickPinned: noop,
-      setInlineAiTasksByFile: noop,
-      flashSessionToast: noop,
-    });
-    return { nav, activeProjectId };
-  }
+function useNavHarness(initialTab: UseAppNavigationParams["navTab"] = "chat") {
+  const [navTab, selectTab] = useState<UseAppNavigationParams["navTab"]>(initialTab);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(projectA.id);
+  const activeProject = activeProjectId === projectA.id ? projectA : projectB;
+  const nav = useAppNavigation({
+    navTab,
+    selectTab,
+    projects: [projectA, projectB],
+    activeProject,
+    activeProjectId,
+    setActiveProjectId,
+    setSearchQuery: noop,
+    activeSessionId: "s-1",
+    setActiveSessionId: noop,
+    setMessages: noop,
+    setErrorText: noop,
+    setSessionToast: noop,
+    setMessageTarget: noop,
+    confirmDiscardLoomDirty: async () => true,
+    scheduleView: "all",
+    setScheduleView: noop,
+    selectedScheduleTaskId: null,
+    setSelectedScheduleTaskId: noop,
+    pendingJumpScheduleTaskIdRef: { current: null },
+    catalog: { refresh: async () => {} } as unknown as UseAppNavigationParams["catalog"],
+    marketplaceQuery: "",
+    showRightPane: false,
+    setShowRightPane: noop,
+    setRequestedFilePath: noop,
+    clearRequestedWebUrls: noop,
+    input: "",
+    setInput: noop,
+    attachments: [],
+    setAttachments: noop,
+    quickInput: "",
+    setQuickInput: noop,
+    quickAttachments: [],
+    setQuickAttachments: noop,
+    quickSources: [],
+    setQuickSources: noop,
+    quickOpen: false,
+    setQuickOpen: noop,
+    quickShowTranscript: false,
+    setQuickShowTranscript: noop,
+    quickPinned: false,
+    setQuickPinned: noop,
+    setInlineAiTasksByFile: noop,
+    flashSessionToast: noop,
+  });
+  return { nav, activeProjectId };
+}
 
+function useRefSaveHarness(firstSavePromise: Promise<void>, savedValues: string[]) {
+  const savedRef = useRef("v0");
+  const draftRef = useRef("v1");
+  const [enabled, setEnabled] = useState(true);
+  const save = useDebouncedAutoSave({
+    dirty: draftRef.current !== savedRef.current,
+    changeKey: draftRef.current,
+    isDirty: () => draftRef.current !== savedRef.current,
+    getChangeKey: () => draftRef.current,
+    enabled,
+    autoEnabled: false,
+    scope: "space",
+    onSave: async () => {
+      const target = draftRef.current;
+      savedValues.push(target);
+      if (target === "v1") await firstSavePromise;
+      savedRef.current = target;
+    },
+  });
+  return { save, draftRef, savedRef, setEnabled };
+}
+
+describe("R2-P1-17: saveBeforeProjectChange flushes space autosaves", () => {
   it("flushes space scope before switching or removing active project and blocks on failure", async () => {
     render(<FloatingToastViewport scope="app" />);
     let spaceShouldSucceed = false;
@@ -214,29 +236,7 @@ describe("R2-P1-18: AutoSaveRegistry & CodeFileEditor preserve trailing edits an
     const firstSave = createDeferred<void>();
     const savedValues: string[] = [];
 
-    function useRefSaveHarness() {
-      const savedRef = useRef("v0");
-      const draftRef = useRef("v1");
-      const [enabled, setEnabled] = useState(true);
-      const save = useDebouncedAutoSave({
-        dirty: draftRef.current !== savedRef.current,
-        changeKey: draftRef.current,
-        isDirty: () => draftRef.current !== savedRef.current,
-        getChangeKey: () => draftRef.current,
-        enabled,
-        autoEnabled: false,
-        scope: "space",
-        onSave: async () => {
-          const target = draftRef.current;
-          savedValues.push(target);
-          if (target === "v1") await firstSave.promise;
-          savedRef.current = target;
-        },
-      });
-      return { save, draftRef, savedRef, setEnabled };
-    }
-
-    const { result } = renderHook(() => useRefSaveHarness());
+    const { result } = renderHook(() => useRefSaveHarness(firstSave.promise, savedValues));
     let flushPromise!: Promise<boolean>;
     act(() => {
       flushPromise = result.current.save.flushNow();

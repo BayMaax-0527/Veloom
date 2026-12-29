@@ -135,18 +135,22 @@ test("Leaving Todo only creates a chat or changes project after the latest save 
 
 test("DocumentPreviewTab syncs revisionRef/lastSelfSaveAtRef on AI draft accept and guards reload from disk", () => {
   const src = readSource("packages/ui/src/components/DocumentPreviewTab.tsx");
+  const stageSrc = readSource("packages/ui/src/components/DocumentPreviewStage.tsx");
   assert.match(src, /reloadingRef\.current\s*=\s*true/);
   assert.match(src, /clearEditorDraft\(entry\.path,\s*isMap\s*\?\s*"map"\s*:\s*"md"\)/);
   assert.match(src, /if \(retiredOrReloading\(\)\) throw new DOMException\(/);
   assert.match(src, /lineSeq=\{lineSeq\}/);
+  assert.match(stageSrc, /lineSeq=\{lineSeq\}/);
   // Ensure load, MindMap resolve, shared handleSaveText, and shared handleAcceptAiDraft all update revisionRef
   const revisionRefMatches = src.match(/revisionRef\.current\s*=\s*(?:res|saved|snap)\.revision/g) ?? [];
   assert.ok(
     revisionRefMatches.length >= 4,
     `Expected >= 4 revisionRef.current updates (load + MindMap resolve + handleSaveText + handleAcceptAiDraft), got ${revisionRefMatches.length}`
   );
-  assert.ok((src.match(/onSave=\{handleSaveText\}/g) ?? []).length >= 4);
-  assert.ok((src.match(/onAcceptAiDraft=\{handleAcceptAiDraft\}/g) ?? []).length >= 3);
+  assert.match(src, /onSaveText=\{handleSaveText\}/);
+  assert.match(src, /onAcceptAiDraft=\{handleAcceptAiDraft\}/);
+  assert.ok((stageSrc.match(/onSave=\{onSaveText\}/g) ?? []).length >= 4);
+  assert.ok((stageSrc.match(/onAcceptAiDraft=\{onAcceptAiDraft\}/g) ?? []).length >= 3);
   // Ensure "从磁盘重新读取" clears draft via loadContent(true)
   assert.match(src, /await loadContent\(true\)/);
 });
@@ -217,13 +221,19 @@ test("SpaceView notifies onNavigationCancelled on open failure/cancel and RightW
 
 test("UseWorkspaceBootstrap, RightBrowserTab, PdfPreview, RightTerminalTab, AppModalsHost & UseAppNavigation guards", () => {
   const bootstrap = readSource("packages/ui/src/app/UseWorkspaceBootstrap.ts");
-  assert.match(bootstrap, /let cancelled\s*=\s*false;[\s\S]*window\.veloom\.schedules/);
-  assert.match(bootstrap, /if\s*\(\s*!projectChanged\s*&&\s*filteringByQuery\s*&&\s*cur\s*\)\s*return\s+cur/);
+  assert.match(
+    bootstrap,
+    /let cancelled\s*=\s*false;[\s\S]*(?:window\.veloom|getVeloomClient\(\))\s*\.schedules/
+  );
+  assert.match(
+    bootstrap,
+    /if\s*\(\s*!projectChanged\s*&&\s*filteringByQuery\s*&&\s*(?:cur|c)\s*\)\s*return\s+(?:cur|c)/
+  );
 
   const browser = readSource("packages/ui/src/components/RightBrowserTab.tsx");
   assert.match(browser, /onTitleChangeRef\.current\?\.\(/);
   assert.match(browser, /onUrlChangeRef\.current\?\.\(/);
-  assert.match(browser, /\},\s*\[committedUrl\]\);/);
+  assert.match(browser, /\},\s*\[committedUrl(?:,\s*recordHistoryVisit)?\]\);/);
 
   const pdf = readSource("packages/ui/src/components/PdfPreview.tsx");
   assert.match(pdf, /try\s*\{\s*const bytes\s*=\s*base64ToUint8Array\(pdfBase64\)/);

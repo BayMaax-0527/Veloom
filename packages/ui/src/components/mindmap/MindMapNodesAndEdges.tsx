@@ -16,12 +16,13 @@ import {
   type MindMapNode,
 } from "@veloom/shared/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
+import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 import {
   getRemoteImageDisplayHost,
   isRemoteDocumentImage,
   isSafeDocumentImage,
   isSafeRemoteHttpsImage,
-} from "../markdown/RichFormatting.js";
+} from "../markdown/RichFormattingPure.js";
 import { branchColor, pathMidpoint } from "./Layout.js";
 import { CanvasApiContext, getNodeFileRefs, type TopicNodeData, type WireEdgeData } from "./MindMapTypes.js";
 
@@ -127,7 +128,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
 
   async function handleLoadRemoteMindMapImage() {
     if (!n.image || !safeHttpsRemoteImage || loadingRemoteImage) return;
-    const fetchFn = typeof window !== "undefined" ? window.veloom?.files?.fetchRemoteImageDataUrl : undefined;
+    const fetchFn = tryGetVeloomClient()?.files?.fetchRemoteImageDataUrl;
     if (typeof fetchFn !== "function") return;
     const raw = n.image;
     const cache = api!.remoteImages;
@@ -205,6 +206,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
           }}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
         >
           <span>
             {safeHttpsRemoteImage
@@ -212,8 +214,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
               : t("chat.remoteImage.blockedPlaintext", { host: getRemoteImageDisplayHost(remoteImageUrl) })}
           </span>
           {safeHttpsRemoteImage &&
-            typeof window !== "undefined" &&
-            typeof window.veloom?.files?.fetchRemoteImageDataUrl === "function" && (
+            typeof tryGetVeloomClient()?.files?.fetchRemoteImageDataUrl === "function" && (
               <button
                 type="button"
                 className="mm-topic-badge nodrag nopan"
@@ -339,6 +340,12 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              api.closeNote();
+            }
+          }}
         >
           <div className="mm-note-pop-head">
             <span>{t("ms.mm.nodeNoteTitle")}</span>

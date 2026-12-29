@@ -1,6 +1,7 @@
 import { t } from "@veloom/shared/I18n.js";
-import type { UseChatActionsParams } from "./UseChatActions.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type { QuickSourceItem } from "./AppTypes.js";
+import type { UseChatActionsParams } from "./UseChatActions.js";
 
 /** A brief is an independent review, including when launched from Quick Chat.
  * Preserve the model shown by the composer. No previous transcript, linked task,
@@ -17,7 +18,7 @@ export async function createSendingSession(
   const modeId = brief ? p.currentModeId : p.draftModeId;
   const loomReferenceEnabled = !brief && (p.draftLoomRef || !!todo);
   const linkedActionId = (!brief && todo?.actionId) || null;
-  const create = window.veloom.sessions.create;
+  const create = getVeloomClient().sessions.create;
   const created = brief
     ? await create(projectId, providerId, undefined, "fresh")
     : await create(projectId, providerId, todo?.label.slice(0, 36));
@@ -34,7 +35,7 @@ export async function createSendingSession(
     !linkedActionId
   )
     return created;
-  const { session } = await window.veloom.sessions.updateConfig(created.id, {
+  const { session } = await getVeloomClient().sessions.updateConfig(created.id, {
     providerId,
     modelId,
     thoughtLevel,

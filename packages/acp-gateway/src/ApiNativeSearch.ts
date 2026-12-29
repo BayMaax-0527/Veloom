@@ -472,9 +472,7 @@ function parseGeminiSuggestionChips(renderedHtml: string): WebSearchSuggestionCh
       if (seen.has(parsed.href)) continue;
       seen.add(parsed.href);
       chips.push({ label: label.slice(0, 120), url: parsed.href });
-    } catch {
-      continue;
-    }
+    } catch {}
   }
   return chips;
 }

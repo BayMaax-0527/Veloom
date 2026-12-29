@@ -23,9 +23,7 @@ export interface WinExternalSelectionProbeResult {
   truncated?: boolean;
 }
 
-export interface WinExternalSelectionRunner {
-  (script: string, timeoutMs: number): Promise<string>;
-}
+export type WinExternalSelectionRunner = (script: string, timeoutMs: number) => Promise<string>;
 
 const PASSWORD_MANAGER_PROCESS_RE = /^(?:1password|bitwarden|keepass|keepassxc|enpass|dashlane)(?:\.exe)?$/i;
 

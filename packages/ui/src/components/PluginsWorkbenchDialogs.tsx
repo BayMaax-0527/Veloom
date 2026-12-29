@@ -1,10 +1,11 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
+import type { CliProbeResult, MarketplaceCatalogResponse, MarketplaceSourceConfig } from "@veloom/shared";
 import { Loader2, Plus, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CliProbeResult, MarketplaceCatalogResponse, MarketplaceSourceConfig } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { readArgs } from "./PluginPresentation.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import { parseKeyValueLines } from "./PluginsWorkbenchHelpers.js";
@@ -97,13 +98,16 @@ export function PluginsWorkbenchDialogs({
     setNewCliProbe(null);
   }, []);
 
+  const runActionRef = useRef(runAction);
+  runActionRef.current = runAction;
+
   useEffect(() => {
     if (!sourceManagerOpen) {
       resetSourceForm();
       return;
     }
-    void runAction("sources", async () => {
-      setSourcesList(await window.veloom.extensions.listMarketplaceSources());
+    void runActionRef.current("sources", async () => {
+      setSourcesList(await getVeloomClient().extensions.listMarketplaceSources());
     });
   }, [sourceManagerOpen, resetSourceForm]);
 
@@ -126,7 +130,7 @@ export function PluginsWorkbenchDialogs({
     if (!newSourceUrl.trim()) return;
     setAddingSource(true);
     try {
-      const res = await window.veloom.extensions.addMarketplaceSource({
+      const res = await getVeloomClient().extensions.addMarketplaceSource({
         name: newSourceName.trim() || undefined,
         url: newSourceUrl.trim(),
       });
@@ -150,7 +154,7 @@ export function PluginsWorkbenchDialogs({
     if (!cleanName) return;
     try {
       const id = crypto.randomUUID();
-      await window.veloom.extensions.upsertMcpServer({
+      await getVeloomClient().extensions.upsertMcpServer({
         id,
         name: cleanName,
         transport: newMcpTransport,
@@ -179,7 +183,7 @@ export function PluginsWorkbenchDialogs({
     e.preventDefault();
     if (!newCliName.trim() || !newCliCommand.trim()) return;
     try {
-      const res = await window.veloom.extensions.createCliPlugin({
+      const res = await getVeloomClient().extensions.createCliPlugin({
         name: newCliName.trim(),
         command: newCliCommand.trim(),
         versionArgs: readArgs(newCliVersionArgs),
@@ -317,7 +321,7 @@ export function PluginsWorkbenchDialogs({
                         checked={src.enabled}
                         onCheckedChange={(checked) =>
                           void runAction("sources", async () => {
-                            const next = await window.veloom.extensions.toggleMarketplaceSource(
+                            const next = await getVeloomClient().extensions.toggleMarketplaceSource(
                               src.id,
                               checked
                             );
@@ -336,7 +340,7 @@ export function PluginsWorkbenchDialogs({
                           disabled={busyKeys.has("sources") || addingSource}
                           onClick={() =>
                             void runAction("sources", async () => {
-                              const next = await window.veloom.extensions.removeMarketplaceSource(src.id);
+                              const next = await getVeloomClient().extensions.removeMarketplaceSource(src.id);
                               setSourcesList(next);
                               await onRefreshCatalog(false);
                             })
@@ -600,7 +604,7 @@ export function PluginsWorkbenchDialogs({
                         void runAction("probe-new-cli", async () => {
                           if (!newCliCommand.trim()) return;
                           const generation = newCliGeneration.current;
-                          const res = await window.veloom.extensions.probeCli(
+                          const res = await getVeloomClient().extensions.probeCli(
                             newCliCommand.trim(),
                             readArgs(newCliVersionArgs)
                           );

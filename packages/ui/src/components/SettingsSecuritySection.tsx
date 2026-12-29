@@ -1,9 +1,10 @@
 import * as Switch from "@radix-ui/react-switch";
+import type { PermissionPolicy } from "@veloom/shared";
 import { ArrowUpRight, ChevronRight, FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { PermissionPolicy } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { ComputerUsePanel } from "./ComputerUsePanel.js";
 
 const DEFAULT_SHELL_ALLOW = [
@@ -148,8 +149,8 @@ export function SettingsSecuritySection({
 
   useEffect(() => {
     let active = true;
-    void window.veloom.settings
-      .getPermissionPolicy()
+    void getVeloomClient()
+      .settings.getPermissionPolicy()
       .then((res) => {
         if (active) setPolicy(res);
       })
@@ -165,7 +166,7 @@ export function SettingsSecuritySection({
     if (!policy || saving) return;
     setSaving(true);
     try {
-      const updated = await window.veloom.settings.setPermissionPolicy({ ...policy, ...patch });
+      const updated = await getVeloomClient().settings.setPermissionPolicy({ ...policy, ...patch });
       setPolicy(updated);
       if (noticeText) onNotice(noticeText);
     } catch (error) {
@@ -178,7 +179,7 @@ export function SettingsSecuritySection({
   async function handleAddTrustedDir() {
     if (!policy) return;
     try {
-      const picked = await window.veloom.settings.pickDirectory(t("sc.sec.pickTrustedDir"));
+      const picked = await getVeloomClient().settings.pickDirectory(t("sc.sec.pickTrustedDir"));
       if (!picked) return;
       const current = policy.trustedExternalReadDirs ?? [];
       if (current.includes(picked)) {
@@ -193,7 +194,7 @@ export function SettingsSecuritySection({
 
   async function handleClearSessionApprovals() {
     try {
-      const res = await window.veloom.settings.clearSessionApprovals();
+      const res = await getVeloomClient().settings.clearSessionApprovals();
       onNotice(
         res.clearedSessions > 0
           ? t("sc.sec.clearedSessions", { count: res.clearedSessions })

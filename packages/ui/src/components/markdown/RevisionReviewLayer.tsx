@@ -5,7 +5,7 @@ import { Check, CheckCheck, FileDiff, RotateCcw, Send, Sparkles, X } from "lucid
 import type { CanvasDraftRecord } from "@veloom/shared";
 import { useT } from "../../app/UseLocale.js";
 import { MarkdownView } from "../MarkdownView.js";
-import { parseRichMarkdownAst } from "./RichFormatting.js";
+import { parseRichMarkdownAst } from "./RichFormattingPure.js";
 import {
   computeInlineWordDiff,
   isFormatOnlyRevision,

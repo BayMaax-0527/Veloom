@@ -549,7 +549,7 @@ test("P1-25: SupplyChain SPDX expression parser and CheckIronRules catch rmdirSy
       'import { execFileSync } from "node:child_process";',
       "export function bad(dir: string) {",
       "  rmdirSync(dir);",
-      '  execFileSync("sh", ["-c", `rm -rf ${dir}`]);',
+      '  execFileSync("sh", ["-c", `rm -rf $' + "{dir}`]);",
       "}",
     ].join("\n"),
     "utf8"

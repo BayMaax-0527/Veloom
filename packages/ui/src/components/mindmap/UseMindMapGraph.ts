@@ -14,7 +14,8 @@ import {
   type MindMapRef,
 } from "@veloom/shared/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
-import { isSafeDocumentImage } from "../markdown/RichFormatting.js";
+import { getVeloomClient, tryGetVeloomClient } from "../../services/VeloomClient.js";
+import { isSafeDocumentImage } from "../markdown/RichFormattingPure.js";
 import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";
 import { resolveMindMapImageAbsPath } from "./Export.js";
 import { branchColor, branchPath, crossPath, frameBounds, layoutMindMap, pathMidpoint } from "./Layout.js";
@@ -364,7 +365,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
           return;
         }
         if (onOpenWebUrl) onOpenWebUrl(safeUrl);
-        else void window.veloom.files.openExternalUrl(safeUrl);
+        else void getVeloomClient().files.openExternalUrl(safeUrl);
       },
       openFileRef: (n) => {
         const refs = getNodeFileRefs(n);
@@ -465,7 +466,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
           return;
         }
         if (onOpenWebUrl) onOpenWebUrl(safeUrl);
-        else void window.veloom.files.openExternalUrl(safeUrl);
+        else void getVeloomClient().files.openExternalUrl(safeUrl);
         return;
       }
       if (ref.kind === "file") {
@@ -475,8 +476,9 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
           onOpenLocalFile(safeAbsPath);
           return;
         }
-        if (safeAbsPath && projectRoot && typeof window.veloom?.files?.revealInFinder === "function") {
-          void window.veloom.files.revealInFinder(safeAbsPath, projectRoot).catch(() => {
+        const revealInFinder = tryGetVeloomClient()?.files?.revealInFinder;
+        if (safeAbsPath && projectRoot && typeof revealInFinder === "function") {
+          void revealInFinder(safeAbsPath, projectRoot).catch(() => {
             void navigator.clipboard?.writeText(ref.target);
             setNotice(t("ms.mm.copiedFilePath"));
           });

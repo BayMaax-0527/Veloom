@@ -1,9 +1,10 @@
-import { t as translate } from "@veloom/shared/I18n.js";
-import { useCallback } from "react";
-import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
-import { buildBatchOfficePrompt } from "@veloom/shared/OfficeBatchPrompts.js";
 import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "@veloom/shared";
+import { t as translate } from "@veloom/shared/I18n.js";
+import { buildBatchOfficePrompt } from "@veloom/shared/OfficeBatchPrompts.js";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
+import { useCallback } from "react";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 
 function stemOf(name: string): string {
   return name.replace(/\.[^.]+$/, "") || translate("cc.common.document");
@@ -14,10 +15,11 @@ export async function convertMarkdownFileToOffice(
   entry: FileEntry,
   format: "docx" | "pptx"
 ): Promise<{ path: string; relativePath: string }> {
-  const { content } = await window.veloom.files.readText(entry.path, project.path);
+  const filesApi = getVeloomClient().files;
+  const { content } = await filesApi.readText(entry.path, project.path);
   const title = stemOf(entry.name);
   const targetRel = `${SPACE_INBOX_DIR_NAME}/${title}.${format}`;
-  const res = await window.veloom.files.generateOffice({
+  const res = await filesApi.generateOffice({
     projectRoot: project.path,
     format,
     relativePath: targetRel,

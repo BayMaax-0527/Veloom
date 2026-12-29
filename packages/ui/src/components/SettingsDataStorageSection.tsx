@@ -1,8 +1,12 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
-import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import { formatIpcError } from "../app/ErrorMessages.js";
-import { useT } from "../app/UseLocale.js";
+import type {
+  AppPreferences,
+  AppPreferencesPatch,
+  ProjectRecord,
+  StorageBreakdownResult,
+} from "@veloom/shared";
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import {
   ChevronRight,
   ExternalLink,
@@ -14,13 +18,10 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import type {
-  AppPreferences,
-  AppPreferencesPatch,
-  ProjectRecord,
-  StorageBreakdownResult,
-} from "@veloom/shared";
-import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { QuickInboxHistoryCard } from "./QuickInboxHistoryCard.js";
 import { SettingsBackupPanel } from "./SettingsBackupPanel.js";
 import backupStyles from "./SettingsBackupPanel.module.css";
@@ -87,7 +88,7 @@ export function SettingsDataStorageSection({
   const refreshStorage = useCallback(async () => {
     setLoadingStorage(true);
     try {
-      const res = await window.veloom.settings.getStorageBreakdown();
+      const res = await getVeloomClient().settings.getStorageBreakdown();
       if (mountedRef.current) setStorage(res);
     } catch {
       // ignore
@@ -112,7 +113,7 @@ export function SettingsDataStorageSection({
     if (cleaning) return;
     setCleaning(true);
     try {
-      const res = await window.veloom.settings.cleanupStorage();
+      const res = await getVeloomClient().settings.cleanupStorage();
       if (!mountedRef.current) return;
       if (res.ok) {
         onNotice?.(t("sc.data.cleanupDone", { bytes: formatBytes(res.freedBytes), runs: res.prunedRuns }));
@@ -131,7 +132,7 @@ export function SettingsDataStorageSection({
     if (backingUp) return;
     setBackingUp(true);
     try {
-      const res = await window.veloom.settings.runAutoBackupNow();
+      const res = await getVeloomClient().settings.runAutoBackupNow();
       if (!mountedRef.current) return;
       if (res.ok) {
         onNotice?.(
@@ -292,8 +293,8 @@ export function SettingsDataStorageSection({
               type="button"
               className="vl-modal-pill-btn"
               onClick={() =>
-                void window.veloom.settings
-                  .openDataDir()
+                void getVeloomClient()
+                  .settings.openDataDir()
                   .catch((err) => onNotice?.(formatIpcError(err, t("error.actionFailed"))))
               }
             >
@@ -469,8 +470,8 @@ export function SettingsDataStorageSection({
               type="button"
               className="vl-modal-pill-btn"
               onClick={() => {
-                void window.veloom.settings
-                  .exportDiagnostics()
+                void getVeloomClient()
+                  .settings.exportDiagnostics()
                   .then((res) => {
                     if (res.canceled) return;
                     onNotice?.(res.ok ? t("sc.data.diagDone") : res.error || t("sc.data.exportFailed"));

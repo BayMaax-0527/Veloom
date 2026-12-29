@@ -29,7 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { useT } from "../../app/UseLocale.js";
-import { MD_FONT_SIZES, MD_HIGHLIGHT_COLORS, MD_TEXT_COLORS } from "./RichFormatting.js";
+import { MD_FONT_SIZES, MD_HIGHLIGHT_COLORS, MD_TEXT_COLORS } from "./RichFormattingPure.js";
 import {
   ALIGN_OPTIONS,
   PARAGRAPH_OPTIONS,

@@ -235,7 +235,7 @@ function click(name: string, parent: ParentNode = document) {
   button.click();
 }
 const val = () => document.querySelector(".vl-light-kpi dd")?.textContent;
-const visible = (text: string) => document.body.innerText.includes(text);
+const visible = (text: string) => (document.body.textContent ?? "").includes(text);
 
 async function verifyUsageSettings() {
   settings(projectA);
@@ -287,7 +287,9 @@ async function verifyUsageSettings() {
     "untruncated detailed ledger"
   );
   check(
-    document.querySelector('[role="table"][aria-label="按模型分布"] [role="columnheader"]'),
+    document.querySelector(
+      'table[aria-label="按模型分布"] th, [role="table"][aria-label="按模型分布"] [role="columnheader"]'
+    ),
     "model table has no accessible headers"
   );
   const container = document.querySelector<HTMLElement>(".vl-settings-options")!;
@@ -345,7 +347,7 @@ async function verifyUsageSettings() {
   settings(projectB);
   await until(() => Boolean(val()), "settings remounted");
   const details = Array.from(document.querySelectorAll("summary")).find((el) =>
-    el.innerText.includes("本机官方 CLI 状态")
+    (el.textContent ?? "").includes("本机官方 CLI 状态")
   );
   check(details, "keyboard trigger missing");
   details.focus();

@@ -5,13 +5,15 @@ import {
 import React, { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/Theme.css";
-import { App } from "./App.js";
 import { useT } from "./app/UseLocale.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { GlobalCapsuleGlide } from "./components/GlobalCapsuleGlide.js";
 import { GlobalOpticalTooltip } from "./components/GlobalOpticalTooltip.js";
-import { VeloomClientProvider } from "./services/VeloomClient.js";
+import { tryGetVeloomClient, VeloomClientProvider } from "./services/VeloomClient.js";
 
+const App = lazy(async () => ({
+  default: (await import("./App.js")).App,
+}));
 const LoomiDialog = lazy(async () => ({
   default: (await import("./components/LoomiDialog.js")).LoomiDialog,
 }));
@@ -22,8 +24,8 @@ const DetachedWorkbenchWindow = lazy(async () => ({
 window.addEventListener("error", (event) => {
   const err = event.error instanceof Error ? event.error : null;
   const message = err?.message || event.message || "Uncaught renderer error";
-  void window.veloom?.diagnostics
-    ?.reportRendererError?.({
+  void tryGetVeloomClient()
+    ?.diagnostics?.reportRendererError?.({
       source: "window-error",
       message: message.slice(0, 1800),
       stack: err?.stack?.slice(0, 3800),
@@ -34,8 +36,8 @@ window.addEventListener("error", (event) => {
 window.addEventListener("unhandledrejection", (event) => {
   const reason = event.reason;
   const message = reason instanceof Error ? reason.message : String(reason ?? "Unhandled rejection");
-  void window.veloom?.diagnostics
-    ?.reportRendererError?.({
+  void tryGetVeloomClient()
+    ?.diagnostics?.reportRendererError?.({
       source: "unhandled-rejection",
       message: message.slice(0, 1800),
       stack: reason instanceof Error ? reason.stack?.slice(0, 3800) : undefined,
@@ -75,7 +77,9 @@ function RootEntry() {
           <DetachedWorkbenchWindow windowId={workbenchWindowId} />
         </Suspense>
       ) : (
-        <App />
+        <Suspense fallback={null}>
+          <App />
+        </Suspense>
       )}
       <GlobalCapsuleGlide />
       <GlobalOpticalTooltip />

@@ -1,9 +1,10 @@
+import type { ToolCallImagePreview } from "@veloom/shared";
 import { Check, Download, ImageOff, Loader2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import type { ToolCallImagePreview } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 
 const SAFE_RASTER_MIME_RE = /^image\/(?:png|jpeg|jpg|webp|gif)$/i;
@@ -46,7 +47,8 @@ function useLazyMediaDataUrl(
       setFailed(false);
       return;
     }
-    if (!img.localPath || typeof window.veloom?.files?.readImageDataUrl !== "function") {
+    const readImageDataUrl = tryGetVeloomClient()?.files?.readImageDataUrl;
+    if (!img.localPath || typeof readImageDataUrl !== "function") {
       setLoadedSrc(null);
       setLoading(false);
       setFailed(true);
@@ -55,8 +57,7 @@ function useLazyMediaDataUrl(
     let cancelled = false;
     setLoading(true);
     setFailed(false);
-    void window.veloom.files
-      .readImageDataUrl(img.localPath, projectRoot ?? null)
+    void readImageDataUrl(img.localPath, projectRoot ?? null)
       .then((res) => {
         if (cancelled) return;
         const safe = res?.dataUrl && SAFE_DATA_RASTER_URL_RE.test(res.dataUrl) ? res.dataUrl : null;
@@ -112,7 +113,7 @@ function ToolImageItem({
     Boolean(projectRoot) &&
     Boolean(img.localPath) &&
     img.storageScope !== "project" &&
-    typeof window.veloom?.files?.promoteToolScreenshotToProject === "function";
+    typeof tryGetVeloomClient()?.files?.promoteToolScreenshotToProject === "function";
 
   const handlePromote = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -121,7 +122,7 @@ function ToolImageItem({
     setSaving(true);
     setSaveError(null);
     try {
-      const res = await window.veloom.files.promoteToolScreenshotToProject({
+      const res = await getVeloomClient().files.promoteToolScreenshotToProject({
         sourcePath: img.localPath,
         projectRoot,
       });
@@ -276,8 +277,9 @@ export function ConversationImageCard({
     setSaving(true);
     setSaveError(null);
     try {
-      if (block.localPath && typeof window.veloom?.files?.promoteToolScreenshotToProject === "function") {
-        const res = await window.veloom.files.promoteToolScreenshotToProject({
+      const promoteShot = tryGetVeloomClient()?.files?.promoteToolScreenshotToProject;
+      if (block.localPath && typeof promoteShot === "function") {
+        const res = await promoteShot({
           sourcePath: block.localPath,
           projectRoot,
         });
@@ -291,7 +293,7 @@ export function ConversationImageCard({
           : block.mimeType?.includes("webp")
             ? "webp"
             : "png";
-        const res = await window.veloom.files.saveImageAsset({
+        const res = await getVeloomClient().files.saveImageAsset({
           projectRoot,
           fileName: `chat-image-${Date.now()}.${ext}`,
           mimeType: block.mimeType || "image/png",

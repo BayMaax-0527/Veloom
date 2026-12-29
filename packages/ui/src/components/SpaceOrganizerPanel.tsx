@@ -1,12 +1,13 @@
+import type { FileEntry, ProjectRecord } from "@veloom/shared";
 import { isPathInsideDir, isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
+import { ChevronRight, Folder, FolderOpen, FolderPlus, Plus, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronRight, Folder, FolderOpen, FolderPlus, Plus, X } from "lucide-react";
-import type { FileEntry, ProjectRecord } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
-import { naturalCollator } from "./SpaceViewHelpers.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import styles from "./SpaceOrganizerPanel.module.css";
+import { naturalCollator } from "./SpaceViewHelpers.js";
 
 export const SPACE_DRAG_MIME = "application/x-veloom-space-paths";
 const SPRING_EXPAND_DELAY_MS = 600;
@@ -135,7 +136,9 @@ export function SpaceOrganizerPanel({
 
   const listSubfolders = useCallback(
     async (dirPath: string): Promise<FileEntry[]> => {
-      const raw = await window.veloom.files.list(dirPath, project.path, showHidden).catch(() => []);
+      const raw = await getVeloomClient()
+        .files.list(dirPath, project.path, showHidden)
+        .catch(() => []);
       const isRoot = dirPath === project.path;
       return raw
         .filter((entry) => entry.isDirectory && !(isRoot && isSpaceInboxRootDir(entry)))
@@ -230,7 +233,7 @@ export function SpaceOrganizerPanel({
     setSubmittingFolder(true);
     setCreateError(null);
     try {
-      await window.veloom.files.createDir(targetPath, project.path);
+      await getVeloomClient().files.createDir(targetPath, project.path);
       const parent = creatingParent;
       setCreatingParent(null);
       setNewFolderName("");

@@ -1,3 +1,5 @@
+import type { FileEntry } from "@veloom/shared";
+import { isMindMapFileName, isOfficeDocExt, isSpreadsheetExt } from "@veloom/shared/AttachmentTypes.js";
 import { t as translate } from "@veloom/shared/I18n.js";
 import {
   MAX_DETACHED_WORKBENCH_WINDOWS,
@@ -15,8 +17,7 @@ import {
   type WorkbenchWindowSummary,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isMindMapFileName, isOfficeDocExt, isSpreadsheetExt } from "@veloom/shared/AttachmentTypes.js";
-import type { FileEntry } from "@veloom/shared";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { pushFloatingToast } from "./FloatingToast.js";
@@ -123,8 +124,8 @@ export function registerTabTransferCollector(
 }
 
 export async function consumeTabTransferSnapshot(tabId: string): Promise<WorkbenchTransferSnapshot | null> {
-  if (!tabId || typeof window === "undefined") return null;
-  const consume = window.veloom?.workbench?.consumeTransfer;
+  if (!tabId) return null;
+  const consume = tryGetVeloomClient()?.workbench?.consumeTransfer;
   if (typeof consume !== "function") return null;
   try {
     const res = await consume(tabId);
@@ -296,8 +297,8 @@ export async function prepareTabsForMigration(
 
   // 2. Guard active BrowserBridge CDP automation before destroying/re-mounting <webview>
   const migratingBrowsers = migratingTabs.filter((tab) => tab.kind === "browser");
-  if (migratingBrowsers.length > 0 && typeof window !== "undefined") {
-    const bridge = window.veloom?.browserBridge;
+  if (migratingBrowsers.length > 0) {
+    const bridge = tryGetVeloomClient()?.browserBridge;
     if (typeof bridge?.getState === "function") {
       const bridgeState = await bridge.getState().catch(() => null);
       if (bridgeState && bridgeState.phase !== "idle") {
@@ -482,8 +483,8 @@ export function useWorkbenchDockSync({
 
   // Subscribe to Hub state & drop-target updates + initial hydration
   useEffect(() => {
-    if (!enabled || typeof window === "undefined") return;
-    const api = window.veloom?.workbench;
+    if (!enabled) return;
+    const api = tryGetVeloomClient()?.workbench;
     if (!api) return;
     let active = true;
 
@@ -614,9 +615,9 @@ export function useWorkbenchDockSync({
   // When main enters Loomi mode (syncOutbound === false), keep mainNavTab/activeSessionTitle synced
   // without overwriting Chat workbench tabs.
   useEffect(() => {
-    if (!enabled || !hydratedRef.current || typeof window === "undefined") return;
+    if (!enabled || !hydratedRef.current) return;
     if (detached && !syncOutbound) return;
-    const syncGroup = window.veloom?.workbench?.syncMainGroup;
+    const syncGroup = tryGetVeloomClient()?.workbench?.syncMainGroup;
     if (typeof syncGroup !== "function") return;
     const serializedTabs = syncOutbound
       ? enrichTerminalTabsForSync(tabs)
@@ -662,7 +663,7 @@ export function useWorkbenchDockSync({
 
   const detachTabIds = useCallback(
     async (tabIds: string[]): Promise<boolean> => {
-      const api = typeof window !== "undefined" ? window.veloom?.workbench : undefined;
+      const api = tryGetVeloomClient()?.workbench;
       if (!api?.detachTabs) return false;
       const detachable = tabIds.filter((id) => {
         const tab = tabsRef.current.find((t) => t.id === id);
@@ -731,7 +732,7 @@ export function useWorkbenchDockSync({
   const moveTabToWindow = useCallback(
     async (tabId: string, targetWindowId: WorkbenchWindowId, insertIndex?: number): Promise<boolean> => {
       if (targetWindowId === windowId) return false;
-      const api = typeof window !== "undefined" ? window.veloom?.workbench : undefined;
+      const api = tryGetVeloomClient()?.workbench;
       if (!api?.mergeTabs) return false;
       const prep = await prepareTabsForMigration(tabsRef.current, [tabId]);
       if (!prep.ok) return false;
@@ -768,7 +769,7 @@ export function useWorkbenchDockSync({
   const dockToMain = useCallback(
     async (options?: WorkbenchDockActionOptions): Promise<boolean> => {
       if (!detached || windowId === "main") return false;
-      const api = typeof window !== "undefined" ? window.veloom?.workbench : undefined;
+      const api = tryGetVeloomClient()?.workbench;
       if (!api?.dockWindow) return false;
       const targetTabIds = resolveDockTargetTabIds(tabsRef.current, activeTabIdRef.current, options);
       const prep =

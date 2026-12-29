@@ -534,7 +534,9 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
       };
       const pending = f.loom.run();
       await f.wait(() => f.calls.length === 3);
-      f.calls.forEach((e) => e.reply());
+      for (const e of f.calls) {
+        e.reply();
+      }
       const run = await pending;
       assert.equal(run.status, "partial", run.issues.join());
       assert.match(run.issues.join(), /预算/);

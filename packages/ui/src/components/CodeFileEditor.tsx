@@ -1,44 +1,4 @@
-import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowLeft,
-  Check,
-  Code2,
-  Copy,
-  Download,
-  Edit3,
-  Eye,
-  FileCode2,
-  Globe,
-  Image as ImageIcon,
-  ListTree,
-  RefreshCw,
-  Search,
-  Sparkles,
-  WrapText,
-  X,
-} from "lucide-react";
-import { Compartment, EditorState } from "@codemirror/state";
-import { isImeComposing } from "../app/ImeGuard.js";
-import { exportHtmlDocument, openLocalHtmlInBrowser } from "./CodeFileHtmlActions.js";
-import { HtmlPreviewStage } from "./HtmlPreviewStage.js";
-import { ImageZoomStage } from "./ImageZoomStage.js";
-import {
-  Decoration,
-  type DecorationSet,
-  EditorView,
-  drawSelection,
-  highlightActiveLine,
-  highlightActiveLineGutter,
-  keymap,
-  lineNumbers,
-} from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { useDebouncedAutoSave, type AutoSaveScope } from "./AutoSaveRegistry.js";
-import { clearEditorDraft, useEditorDraft } from "./EditorDrafts.js";
-import { useFloatingToast } from "./FloatingToast.js";
-import { FloatingSelectionBar, rectToFloatingAnchor } from "./FloatingSelectionBar.js";
-import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import {
   bracketMatching,
   foldGutter,
@@ -47,26 +7,51 @@ import {
   syntaxHighlighting,
 } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
-import { applyTextReplacement } from "@veloom/shared/TextDrafts.js";
+import { Compartment, EditorState } from "@codemirror/state";
+import {
+  Decoration,
+  type DecorationSet,
+  drawSelection,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+} from "@codemirror/view";
 import type { CanvasDraftRecord, SearchLocation } from "@veloom/shared";
-import { DocumentAiStatusCapsule, type DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
+import { applyTextReplacement } from "@veloom/shared/TextDrafts.js";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
+import { type AutoSaveScope, useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import { assessCodeFilePerformance } from "./CodeFileEditorGuards.js";
+import { CodeFileEditorJsonTree } from "./CodeFileEditorJsonTree.js";
 import {
   createSafeSearchEscapeExtension,
   resolveLanguageExtension,
   veloomEditorTheme,
   veloomHighlightStyle,
 } from "./CodeFileEditorLanguages.js";
-import { CodeFileEditorJsonTree } from "./CodeFileEditorJsonTree.js";
-import { assessCodeFilePerformance } from "./CodeFileEditorGuards.js";
-import { useT } from "../app/UseLocale.js";
+import { CodeFileEditorToolbar, CodeFileStatusBar, type CodeFileViewKind } from "./CodeFileEditorToolbar.js";
+import {
+  CodeFileDraftRecoveryBanner,
+  CodeFileSelectionBar,
+  type CodeSelectionAnchor,
+} from "./CodeFileSelectionBar.js";
+import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
+import { clearEditorDraft, useEditorDraft } from "./EditorDrafts.js";
+import { useFloatingToast } from "./FloatingToast.js";
+import { HtmlPreviewStage } from "./HtmlPreviewStage.js";
+import { ImageZoomStage } from "./ImageZoomStage.js";
+import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
+
+export type { CodeSelectionAnchor };
 
 const SENSITIVE_DRAFT_EXT_RE =
   /^\.(?:env|conf|ini|pem|key|p12|pfx|jks|keystore|crt|cer|kdbx|netrc|npmrc|pypirc|pgpass|htpasswd|secret|secrets)$/i;
 const SENSITIVE_DRAFT_SEG_RE = /^\.(?:ssh|aws|gnupg|kube)$/i;
 const SENSITIVE_DRAFT_NAME_RE =
-  /^(?:\.env(?:\.|$)|\.(?:npmrc|pypirc|netrc|pgpass|htpasswd|git-credentials|dockercfg)$|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?$)|(?:^|[._-])(?:secret|secrets|credential|credentials|token|tokens|password|passwd|private[_-]?key)(?:[._-]|$)|\.(?:env|conf|ini|pem|key|p12|pfx|jks|keystore|kdbx|secret|secrets)$/i;
+  /^(?:\.env(?:\.|$)|\.(?:npmrc|pypirc|netrc|pgpass|htpasswd|git-credentials|dockercfg)$|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?$)|(?:^|[._-])(?:secret|secrets|credential|credentials|token|tokens|password|passwd|private[_-]?key)(?:[._-]|$)|\.(?:env|conf|ini|pem|key|p12|pfx|jks|keystore|crt|cer|kdbx|secret|secrets)$/i;
 
 /** Returns true for files whose plaintext contents must never be persisted to browser storage. */
 export function isSensitiveCodeDraftTarget(fileName: string, relativePath?: string, ext?: string): boolean {
@@ -74,12 +59,6 @@ export function isSensitiveCodeDraftTarget(fileName: string, relativePath?: stri
   const segments = (relativePath || fileName || "").replaceAll("\\", "/").split("/").filter(Boolean);
   const base = (segments[segments.length - 1] || fileName || "").trim();
   return SENSITIVE_DRAFT_NAME_RE.test(base) || segments.some((seg) => SENSITIVE_DRAFT_SEG_RE.test(seg));
-}
-
-export interface CodeSelectionAnchor {
-  startLine: number;
-  endLine: number;
-  text: string;
 }
 
 interface CodeFileEditorProps {
@@ -110,10 +89,6 @@ interface CodeFileEditorProps {
   onRejectAiDraft?: (draftId: string) => Promise<void>;
   onRefineAiDraft?: (draft: CanvasDraftRecord, instruction: string) => void;
 }
-
-// ---------------------------------------------------------------------------
-// Main CodeFileEditor Component
-// ---------------------------------------------------------------------------
 
 export function CodeFileEditor({
   value,
@@ -154,7 +129,7 @@ export function CodeFileEditor({
 
   const [draft, setDraft] = useState(value);
   const [editing, setEditing] = useState(initialMode === "edit");
-  const [viewKind, setViewKind] = useState<"source" | "preview" | "tree">(() =>
+  const [viewKind, setViewKind] = useState<CodeFileViewKind>(() =>
     initialMode === "edit"
       ? "source"
       : supportsVisualPreview
@@ -280,7 +255,7 @@ export function CodeFileEditor({
   });
 
   const finishEditing = useCallback(
-    async (nextViewKind?: "source" | "preview" | "tree") => {
+    async (nextViewKind?: CodeFileViewKind) => {
       while (readLatestDraft() !== lastExternalValue.current) {
         const target = readLatestDraft();
         const saved = await handleSave();
@@ -295,6 +270,14 @@ export function CodeFileEditor({
 
   const saveRef = useRef(handleSave);
   saveRef.current = handleSave;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const wordWrapRef = useRef(wordWrap);
+  wordWrapRef.current = wordWrap;
+  const disableHeavyHighlightingRef = useRef(perf.disableHeavyHighlighting);
+  disableHeavyHighlightingRef.current = perf.disableHeavyHighlighting;
+  const recoveryRef = useRef(recovery);
+  recoveryRef.current = recovery;
 
   // Mount CodeMirror 6 when viewing source
   useEffect(() => {
@@ -311,9 +294,9 @@ export function CodeFileEditor({
         const nextText = update.state.doc.toString();
         draftRef.current = nextText;
         if (nextText !== lastExternalValue.current) {
-          recovery.record(nextText, "edit");
+          recoveryRef.current.record(nextText, "edit");
         } else {
-          recovery.forget(nextText);
+          recoveryRef.current.forget(nextText);
         }
         setDraft(nextText);
       }
@@ -344,6 +327,9 @@ export function CodeFileEditor({
       },
     ]);
 
+    const disableHeavy = disableHeavyHighlightingRef.current;
+    const isEditable = editingRef.current;
+    const isWrapped = wordWrapRef.current;
     const state = EditorState.create({
       doc: draftRef.current,
       extensions: [
@@ -351,17 +337,20 @@ export function CodeFileEditor({
         highlightActiveLineGutter(),
         highlightActiveLine(),
         history(),
-        ...(perf.disableHeavyHighlighting
+        ...(disableHeavy
           ? []
           : [foldGutter(), indentOnInput(), bracketMatching(), highlightSelectionMatches()]),
         drawSelection(),
         search({ top: true }),
-        ...(perf.disableHeavyHighlighting
+        ...(disableHeavy
           ? []
           : [syntaxHighlighting(veloomHighlightStyle, { fallback: true }), ...langInfo.ext]),
         veloomEditorTheme,
-        editableCompartment.current.of([EditorView.editable.of(editing), EditorState.readOnly.of(!editing)]),
-        wrapCompartment.current.of(wordWrap ? EditorView.lineWrapping : []),
+        editableCompartment.current.of([
+          EditorView.editable.of(isEditable),
+          EditorState.readOnly.of(!isEditable),
+        ]),
+        wrapCompartment.current.of(isWrapped ? EditorView.lineWrapping : []),
         jumpHighlightCompartment.current.of([]),
         keymap.of([...defaultKeymap, ...historyKeymap, ...foldKeymap, ...searchKeymap, indentWithTab]),
         createSafeSearchEscapeExtension(),
@@ -403,6 +392,7 @@ export function CodeFileEditor({
 
   // Jump to initialLine (e.g. from Full-Text Search, Git Diff, or chat file:line link)
   useEffect(() => {
+    void lineSeq;
     if (!initialLine || initialLine < 1) return;
     setViewKind("source");
     const timer = window.setTimeout(() => {
@@ -481,180 +471,6 @@ export function CodeFileEditor({
 
   const notifyHtml = (msg: string, tone?: string) => (tone === "error" ? toast.error(msg) : flashToast(msg));
 
-  const buildModeItem = (
-    id: string,
-    altKind: "preview" | "tree",
-    altLabel: string,
-    altTabLabel: string,
-    altIcon: React.ReactNode,
-    ariaLabel: string,
-    groupKey: string
-  ): ToolbarActionItem => ({
-    id,
-    label: viewKind === altKind ? t("sf.code.viewSource") : altLabel,
-    icon: viewKind === altKind ? <Code2 size={14} /> : altIcon,
-    priority: 5,
-    onSelect: () => {
-      if (viewKind === "source") void finishEditing(altKind);
-      else setViewKind("source");
-    },
-    control: (
-      <ViewFilterStrip
-        ariaLabel={ariaLabel}
-        groupKey={groupKey}
-        items={[
-          {
-            id: altKind,
-            label: altTabLabel,
-            active: viewKind === altKind,
-            onSelect: () => void finishEditing(altKind),
-          },
-          {
-            id: "source",
-            label: t("sf.code.sourceTab"),
-            active: viewKind === "source",
-            onSelect: () => setViewKind("source"),
-          },
-        ]}
-      />
-    ),
-  });
-
-  const headerItems: ToolbarActionItem[] = [
-    ...(supportsVisualPreview
-      ? [
-          buildModeItem(
-            "visual-mode",
-            "preview",
-            t("sf.code.livePreview"),
-            t("sf.code.previewTab"),
-            <Eye size={14} />,
-            t("sf.code.previewOrSourceAria"),
-            `code-preview:${relativePath}`
-          ),
-        ]
-      : []),
-    ...(isJson
-      ? [
-          buildModeItem(
-            "json-mode",
-            "tree",
-            t("sf.code.treeView"),
-            t("sf.code.treeTab"),
-            <ListTree size={14} />,
-            t("sf.code.treeOrSourceAria"),
-            `json-mode:${relativePath}`
-          ),
-        ]
-      : []),
-    ...(isHtml && viewKind === "preview"
-      ? [
-          {
-            id: "reload-preview",
-            label: t("sf.code.reloadPreview"),
-            icon: <RefreshCw size={13} />,
-            priority: 22,
-            onSelect: () => setPreviewKey((k) => k + 1),
-          },
-        ]
-      : []),
-    ...(onAskHere
-      ? [
-          {
-            id: "ask-here",
-            label: t("sf.common.askHere"),
-            icon: <Sparkles size={14} />,
-            display: "pill" as const,
-            priority: 10,
-            onSelect: onAskHere,
-          },
-        ]
-      : []),
-    ...(viewKind === "source"
-      ? [
-          {
-            id: "search",
-            label: t("sf.code.findReplace"),
-            title: t("sf.code.findReplaceTitle"),
-            icon: <Search size={13} />,
-            priority: 20,
-            onSelect: handleOpenSearch,
-          },
-          {
-            id: "wrap",
-            label: wordWrap ? t("sf.code.disableWordWrap") : t("sf.code.enableWordWrap"),
-            icon: <WrapText size={13} />,
-            menuOnly: true,
-            active: wordWrap,
-            onSelect: () => setWordWrap((w) => !w),
-          },
-        ]
-      : []),
-    ...(isHtml
-      ? [
-          {
-            id: "export-html-pdf",
-            label: t("ms.app.exportPdf"),
-            icon: <Download size={14} />,
-            menuOnly: true,
-            dividerBefore: true,
-            onSelect: () => void exportHtmlDocument(draftRef.current, fileName, "pdf", notifyHtml),
-          },
-          {
-            id: "export-html-png",
-            label: t("ms.app.exportPng"),
-            icon: <ImageIcon size={14} />,
-            menuOnly: true,
-            onSelect: () => void exportHtmlDocument(draftRef.current, fileName, "png", notifyHtml),
-          },
-          ...(filePath && projectRoot
-            ? [
-                {
-                  id: "open-html-browser",
-                  label: t("ms.app.openInBrowser"),
-                  icon: <Globe size={14} />,
-                  menuOnly: true,
-                  onSelect: () => void openLocalHtmlInBrowser(filePath, projectRoot, undefined, notifyHtml),
-                },
-              ]
-            : []),
-        ]
-      : []),
-    {
-      id: "copy-all",
-      label: copiedAll ? t("sf.code.copiedSource") : t("sf.code.copySource"),
-      icon: copiedAll ? <Check size={14} /> : <Copy size={14} />,
-      menuOnly: true,
-      dividerBefore: true,
-      onSelect: handleCopyAll,
-    },
-  ];
-
-  const primaryButton = editing ? (
-    <button
-      type="button"
-      className="vl-capsule-pill vl-capsule-neutral"
-      title={t("sf.code.finishEditTitle")}
-      onClick={() => void finishEditing()}
-    >
-      <Check size={14} />
-      <span>{autoSaving ? t("sf.common.saving") : t("sf.common.done")}</span>
-    </button>
-  ) : (
-    <button
-      type="button"
-      className={`vl-capsule-pill ${effectiveAiStatus?.phase === "ready" ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
-      title={t("sf.code.editSourceTitle")}
-      onClick={() => {
-        setViewKind("source");
-        setEditing(true);
-      }}
-    >
-      <Edit3 size={14} />
-      <span>{t("sf.common.edit")}</span>
-    </button>
-  );
-
   const submitSelectionPrompt = () => {
     if (!selectionAnchor || !onAskAiForSelection) return;
     const rangeLabel =
@@ -678,95 +494,60 @@ export function CodeFileEditor({
 
   return (
     <div className={`mde-root vl-code-editor-root${compact ? " compact" : ""}`}>
-      <header className="editor-header" role="toolbar" aria-label={t("sf.code.toolbarAria")}>
-        <div className="editor-header-start">
-          {editing ? (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={t("sf.code.exitEdit")}
-              aria-label={t("sf.code.exitEdit")}
-              onClick={() => void finishEditing()}
-            >
-              <ArrowLeft size={15} />
-            </button>
-          ) : onBack ? (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={resolvedBackLabel}
-              aria-label={resolvedBackLabel}
-              onClick={onBack}
-            >
-              <ArrowLeft size={15} />
-            </button>
-          ) : null}
-          <span
-            className="vl-capsule-pill vl-capsule-identity editor-identity"
-            title={filePath || relativePath}
-          >
-            <FileCode2 size={14} />
-            <strong>{fileName}</strong>
-          </span>
-          <span className="vl-right-header-meta">
-            <FileCode2 size={13} />
-            <span>{langInfo.label}</span>
-          </span>
-        </div>
-
-        <div className="editor-header-actions">
-          {effectiveAiStatus && (
-            <DocumentAiStatusCapsule
-              status={effectiveAiStatus}
-              inToolbar
-              onBrowseChanges={() => setBrowseAiSignal((n) => n + 1)}
-              onOpenReply={onOpenInlineAiReply}
-            />
-          )}
-          <ResponsiveToolbarActions
-            items={headerItems}
-            primary={primaryButton}
-            menuLabel={t("sf.code.moreActions")}
-            extraMenuChildren={fileActions}
-          />
-        </div>
-      </header>
+      <CodeFileEditorToolbar
+        fileName={fileName}
+        relativePath={relativePath}
+        filePath={filePath}
+        projectRoot={projectRoot}
+        langLabel={langInfo.label}
+        viewKind={viewKind}
+        editing={editing}
+        autoSaving={autoSaving}
+        supportsVisualPreview={supportsVisualPreview}
+        isHtml={isHtml}
+        isJson={isJson}
+        wordWrap={wordWrap}
+        copiedAll={copiedAll}
+        resolvedBackLabel={resolvedBackLabel}
+        fileActions={fileActions}
+        effectiveAiStatus={effectiveAiStatus}
+        onBack={onBack}
+        onFinishEditing={finishEditing}
+        onStartEditing={() => {
+          setViewKind("source");
+          setEditing(true);
+        }}
+        onSwitchToSource={() => setViewKind("source")}
+        onReloadPreview={() => setPreviewKey((k) => k + 1)}
+        onAskHere={onAskHere}
+        onOpenSearch={handleOpenSearch}
+        onToggleWordWrap={() => setWordWrap((w) => !w)}
+        onCopyAll={handleCopyAll}
+        onBrowseChanges={() => setBrowseAiSignal((n) => n + 1)}
+        onOpenInlineAiReply={onOpenInlineAiReply}
+        getLatestDraft={() => draftRef.current}
+        notifyHtml={notifyHtml}
+      />
 
       {recoverableDraft && (
-        <div className="disk-conflict-banner">
-          <span>
-            {t("sf.code.recoverableDraft", { time: new Date(recoverableDraft.savedAt).toLocaleTimeString() })}
-          </span>
-          <div className="disk-conflict-actions">
-            <button
-              type="button"
-              className="btn-primary mm-tool-btn"
-              onClick={() => {
-                draftRef.current = recoverableDraft.content;
-                recovery.record(recoverableDraft.content);
-                setDraft(recoverableDraft.content);
-                setEditing(true);
-                setViewKind("source");
-                const view = viewRef.current;
-                if (view && view.state.doc.toString() !== recoverableDraft.content) {
-                  view.dispatch({
-                    changes: { from: 0, to: view.state.doc.length, insert: recoverableDraft.content },
-                  });
-                }
-                flashToast(t("sf.code.draftRestored"));
-              }}
-            >
-              {t("sf.code.restoreDraft")}
-            </button>
-            <button
-              type="button"
-              className="btn-ghost mm-tool-btn"
-              onClick={() => recovery.forget(recoverableDraft.content)}
-            >
-              {t("sf.common.ignore")}
-            </button>
-          </div>
-        </div>
+        <CodeFileDraftRecoveryBanner
+          savedAt={recoverableDraft.savedAt}
+          onRestore={() => {
+            draftRef.current = recoverableDraft.content;
+            recovery.record(recoverableDraft.content);
+            setDraft(recoverableDraft.content);
+            setEditing(true);
+            setViewKind("source");
+            const view = viewRef.current;
+            if (view && view.state.doc.toString() !== recoverableDraft.content) {
+              view.dispatch({
+                changes: { from: 0, to: view.state.doc.length, insert: recoverableDraft.content },
+              });
+            }
+            flashToast(t("sf.code.draftRestored"));
+          }}
+          onIgnore={() => recovery.forget(recoverableDraft.content)}
+        />
       )}
 
       {aiDrafts.length > 0 && (
@@ -858,92 +639,29 @@ export function CodeFileEditor({
         )}
       </div>
 
-      {/* Line-range local revision floating selection capsule */}
       {viewKind === "source" && selectionAnchor && onAskAiForSelection && (
-        <FloatingSelectionBar
-          className="is-input-open"
-          ariaLabel={t("cm.quote.toolbarAria")}
-          boundaryRef={hostRef}
-          repositionKey={`${selectionAnchor.startLine}-${selectionAnchor.endLine}`}
-          getAnchor={() => {
-            const view = viewRef.current;
-            const sel = view?.state.selection.main;
-            const a = view && sel ? view.coordsAtPos(sel.from) : null;
-            const b = view && sel ? view.coordsAtPos(sel.to) : null;
-            if (a && b) {
-              return {
-                top: Math.min(a.top, b.top),
-                bottom: Math.max(a.bottom, b.bottom),
-                left: Math.min(a.left, b.left),
-                right: Math.max(a.right, b.right),
-              };
-            }
-            return rectToFloatingAnchor(hostRef.current?.getBoundingClientRect());
-          }}
-        >
-          <span className="vl-doc-selection-float-label">
-            {selectionAnchor.endLine > selectionAnchor.startLine
-              ? t("sf.code.selectedLineRange", {
-                  start: selectionAnchor.startLine,
-                  end: selectionAnchor.endLine,
-                  count: selectionAnchor.endLine - selectionAnchor.startLine + 1,
-                })
-              : t("sf.code.selectedSingleLine", { start: selectionAnchor.startLine, count: 1 })}
-          </span>
-          <input
-            type="text"
-            className="vl-doc-selection-float-input"
-            value={selectionInstruction}
-            onChange={(e) => setSelectionInstruction(e.target.value)}
-            placeholder={t("sf.code.selectionInputPlaceholder")}
-            aria-label={t("sf.code.selectionInputAria")}
-            onKeyDown={(e) => {
-              if (isImeComposing(e)) return;
-              if (e.key === "Enter") {
-                e.preventDefault();
-                submitSelectionPrompt();
-              } else if (e.key === "Escape") {
-                setSelectionAnchor(null);
-              }
-            }}
-          />
-          <button type="button" className="btn-primary mm-tool-btn" onClick={submitSelectionPrompt}>
-            <Sparkles size={12} />
-            <span>{t("sf.common.askAiTargetedEdit")}</span>
-          </button>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            onClick={() => setSelectionAnchor(null)}
-            title={t("sf.common.clearAnchor")}
-            aria-label={t("sf.common.clearAnchor")}
-          >
-            <X size={13} />
-          </button>
-        </FloatingSelectionBar>
+        <CodeFileSelectionBar
+          selectionAnchor={selectionAnchor}
+          selectionInstruction={selectionInstruction}
+          onInstructionChange={setSelectionInstruction}
+          onSubmit={submitSelectionPrompt}
+          onClear={() => setSelectionAnchor(null)}
+          hostRef={hostRef}
+          viewRef={viewRef}
+        />
       )}
 
-      <div className="mde-statusbar">
-        <span>
-          {viewKind === "preview" && isSvg
-            ? t("sf.code.statusSummaryZoom", {
-                lang: langInfo.label,
-                lines: lineCount,
-                chars: draft.length,
-                zoom: Math.round(svgZoom * 100),
-              })
-            : t("sf.code.statusSummary", { lang: langInfo.label, lines: lineCount, chars: draft.length })}
-        </span>
-        <span>
-          {autoSaving
-            ? t("sf.common.saving")
-            : dirty
-              ? t("sf.code.pendingAutoSave")
-              : editing
-                ? t("sf.code.autoSaved")
-                : t("sf.common.readOnlyPreview")}
-        </span>
-      </div>
+      <CodeFileStatusBar
+        viewKind={viewKind}
+        isSvg={isSvg}
+        langLabel={langInfo.label}
+        lineCount={lineCount}
+        charCount={draft.length}
+        svgZoom={svgZoom}
+        autoSaving={autoSaving}
+        dirty={dirty}
+        editing={editing}
+      />
     </div>
   );
 }

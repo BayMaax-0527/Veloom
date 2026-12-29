@@ -76,7 +76,7 @@ export function usePdfSearch({ pdfDoc, pageTextCacheRef, pageNumberRef, onJumpTo
           setSearchHits(hits);
           if (hits.length > 0) {
             const firstFromHere = hits.findIndex((h) => h.pageNumber >= pageNumberRef.current);
-            const nextIdx = firstFromHere >= 0 ? firstFromHere : 0;
+            const nextIdx = Math.max(firstFromHere, 0);
             setActiveHitIdx(nextIdx);
             onJumpRef.current(hits[nextIdx]!.pageNumber);
           } else {

@@ -37,7 +37,7 @@ export function CoreRedaction({ body, disabled, onApply }: Props) {
       </div>
       {expanded && (
         <div>
-          <div className="lc-diff" aria-label={t("lt.redaction.localPreviewAria")}>
+          <div className="lc-diff" role="region" aria-label={t("lt.redaction.localPreviewAria")}>
             {masked}
           </div>
           <div className="lc-bar lc-redaction-line">

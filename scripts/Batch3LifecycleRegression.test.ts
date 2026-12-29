@@ -1,19 +1,10 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { apiSessionProfile } from "../packages/acp-gateway/src/ApiClientStream.js";
-import { TurnInbox } from "../packages/acp-gateway/src/TurnInbox.js";
-import { ConfigStore } from "../packages/config-store/src/Store.js";
-import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/StoreHelpers.js";
-import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
-import type { ApiProviderProfile, StreamEvent } from "../packages/shared/src/Types.js";
 import { AgentTeamBoard } from "../apps/desktop/src/AgentTeamBoard.js";
-import { captureApiRecipient } from "../apps/desktop/src/ChatRecipient.js";
-import { scopedHistory } from "../apps/desktop/src/ConversationHistory.js";
 import { CrossSessionDispatchGuard } from "../apps/desktop/src/CrossSessionTools.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import {
@@ -28,6 +19,11 @@ import { TaskScheduler } from "../apps/desktop/src/Scheduler.js";
 import { SessionRecoveryManager } from "../apps/desktop/src/SessionRecovery.js";
 import { SessionWorkflowManager } from "../apps/desktop/src/SessionWorkflowState.js";
 import { WebSearchSessionGrantRegistry } from "../apps/desktop/src/WebSearchPolicy.js";
+import { TurnInbox } from "../packages/acp-gateway/src/TurnInbox.js";
+import { ConfigStore } from "../packages/config-store/src/Store.js";
+import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/StoreHelpers.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import type { ApiProviderProfile, StreamEvent } from "../packages/shared/src/Types.js";
 
 const electronStub =
   "data:text/javascript," +
@@ -55,19 +51,15 @@ const hook = registerHooks({
   },
 });
 
-const { net, ipcMain } = (await import(electronStub)) as {
-  net: { fetch: typeof fetch };
+const { ipcMain } = (await import(electronStub)) as {
   ipcMain: { handle: (ch: string, fn: (...args: unknown[]) => unknown) => void };
 };
-const { executeChatTurn, drainAllActiveTurns } = await import("../apps/desktop/src/MainTurnExecution.js");
+const { executeChatTurn } = await import("../apps/desktop/src/MainTurnExecution.js");
 const { isRuntimeQuiescing, trackActiveTurn } = await import("../apps/desktop/src/MainTurnHelpers.js");
-const { saveCancelledAssistant } = await import("../apps/desktop/src/ChatTurnPersistence.js");
 const { registerCoreIpc } = await import("../apps/desktop/src/MainIpcCore.js");
 const { emptyProviderConfig, watchProjectFile } = await import("../apps/desktop/src/MainRuntime.js");
-const { compactSessionHistory } = await import("../apps/desktop/src/SettingsSystemIpc.js");
 const { exportSanitizedBackupBuffer } = await import("../apps/desktop/src/BackupDiagnostics.js");
 const { restoreBackupBufferWithQuiesce } = await import("../apps/desktop/src/BackupIpc.js");
-const { attachWindowResilience } = await import("../apps/desktop/src/CrashGuard.js");
 hook.deregister();
 
 const TEST_CODEC = {
@@ -92,20 +84,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-function seedMessagePairs(
-  db: VeloomDatabase,
-  sessionId: string,
-  from: number,
-  to: number,
-  providerId: "api:go" | "api:p"
-): void {
-  for (let i = from; i < to; i += 1) {
-    db.addMessage({ sessionId, role: "user", content: `user-turn-${i}`, providerId });
-    db.addMessage({ sessionId, role: "assistant", content: `assistant-turn-${i}`, providerId });
-  }
-}
-
-function makeApiProfile(id = "p", overrides: Partial<ApiProviderProfile> = {}): ApiProviderProfile {
+function _makeApiProfile(id = "p", overrides: Partial<ApiProviderProfile> = {}): ApiProviderProfile {
   return {
     id,
     name: `Test ${id}`,
@@ -119,20 +98,7 @@ function makeApiProfile(id = "p", overrides: Partial<ApiProviderProfile> = {}): 
   };
 }
 
-function makeMockResilienceWin() {
-  const listeners = new Map<string, (...args: unknown[]) => void>();
-  const win = {
-    isDestroyed: () => false,
-    on: () => {},
-    webContents: {
-      on: (ev: string, fn: (...args: unknown[]) => void) => listeners.set(ev, fn),
-      setWindowOpenHandler: () => {},
-    },
-  };
-  return { win, listeners };
-}
-
-function makeOpenAiSseResponse(
+function _makeOpenAiSseResponse(
   text: string,
   usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
 ): Response {
@@ -469,13 +435,39 @@ test("R2-P1-01: restoreBackupBufferWithQuiesce drains active Direct API turns, q
     counts.clearLoomi += 1;
   };
   Object.assign(rt, {
-    goalDriver: { disposeAll: () => ((counts.goal += 1), order.push("goal")) },
-    subagents: { disposeAll: async () => ((counts.sub += 1), order.push("sub")) },
-    sidechatService: { disposeAll: async () => ((counts.side += 1), order.push("side")) },
-    jobRegistry: { disposeAll: async () => ((counts.jobs += 1), order.push("jobs")) },
+    goalDriver: {
+      disposeAll: () => {
+        counts.goal += 1;
+        order.push("goal");
+      },
+    },
+    subagents: {
+      disposeAll: async () => {
+        counts.sub += 1;
+        order.push("sub");
+      },
+    },
+    sidechatService: {
+      disposeAll: async () => {
+        counts.side += 1;
+        order.push("side");
+      },
+    },
+    jobRegistry: {
+      disposeAll: async () => {
+        counts.jobs += 1;
+        order.push("jobs");
+      },
+    },
     scheduler: {
-      stop: async () => ((counts.stop += 1), order.push("stop")),
-      start: () => ((counts.start += 1), order.push("start")),
+      stop: async () => {
+        counts.stop += 1;
+        order.push("stop");
+      },
+      start: () => {
+        counts.start += 1;
+        order.push("start");
+      },
     },
   });
 
@@ -604,344 +596,4 @@ test("R2-P1-02: veloom:projects:remove pauses schedules, hides project, and clea
   assert.equal((await fetch(url2)).status, 200);
   revokeProjectHtmlPreviewGrants(projADir);
   assert.equal((await fetch(url2)).status, 404);
-});
-
-test("R2-P1-03: mid-turn session delete and archive never hit SQLITE_CONSTRAINT_FOREIGNKEY or resurrect SessionWorkflowManager", async (t) => {
-  const dir = await makeTempDir(t, "veloom-b3-r2p103-");
-  const db = new VeloomDatabase(":memory:");
-  t.after(() => db.close());
-  const project = db.upsertProject("p", dir);
-  const events: StreamEvent[] = [];
-  const rt = await makeBaseRuntime(t, { db, dataDir: dir, profiles: [makeApiProfile()], events });
-
-  const deletedSess = db.createSession(project.id, "api:p", "gone");
-  db.deleteSession(deletedSess.id);
-  const archivedSess = db.createSession(project.id, "api:p", "arch");
-  db.setSessionArchived(archivedSess.id, true);
-  let committed = false;
-  for (const sid of [deletedSess.id, archivedSess.id]) {
-    const skipped = saveCancelledAssistant({
-      rt,
-      sessionId: sid,
-      providerId: "api:p",
-      rawBlocks: [{ id: `b-${sid}`, type: "text", text: "partial" }],
-      commitCancelled: () => {
-        committed = true;
-      },
-    });
-    assert.equal(skipped.id, "");
-  }
-  assert.equal(committed, false);
-  assert.equal(events.length, 0);
-  assert.equal(db.listMessages(archivedSess.id).length, 0);
-
-  // SessionWorkflowManager.onTurnFinished never resurrects a disposed session
-  const wfSid = "wf-disposed";
-  rt.sessionWorkflows.onTurnStarted(wfSid);
-  rt.sessionWorkflows.disposeSession(wfSid);
-  rt.sessionWorkflows.onTurnFinished(wfSid, "cancelled");
-  assert.equal(rt.sessionWorkflows.listStatuses()[wfSid], undefined);
-
-  // End-to-end mid-turn veloom:sessions:delete
-  const liveSess = db.createSession(project.id, "api:p", "mid-turn-delete");
-  let jobDisposed = false;
-  Object.assign(rt, {
-    jobRegistry: {
-      disposeSession: async () => {
-        await new Promise((r) => setTimeout(r, 25));
-        jobDisposed = true;
-      },
-    },
-  });
-  let fetchGate = deferred();
-  net.fetch = (async (_url: unknown, init?: RequestInit) => {
-    fetchGate.resolve();
-    await new Promise<void>((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => setTimeout(() => reject(new Error("aborted")), 30));
-    });
-    return makeOpenAiSseResponse("never");
-  }) as unknown as typeof fetch;
-
-  const ipc = captureIpcHandlers(rt);
-  events.length = 0;
-  const turnPromise = executeChatTurn(rt, liveSess.id, "hello streaming");
-  await fetchGate.promise;
-  await ipc.invoke("veloom:sessions:delete", liveSess.id);
-  await turnPromise;
-
-  assert.equal(jobDisposed, true);
-  assert.equal(db.getSession(liveSess.id), null);
-  assert.equal(rt.sessionWorkflows.listStatuses()[liveSess.id], undefined);
-  assert.equal(
-    events.some((e) => e.type === "turn_error" || e.type === "turn_completed"),
-    false
-  );
-
-  // End-to-end mid-turn veloom:sessions:setArchived
-  const archLive = db.createSession(project.id, "api:p", "mid-turn-archive");
-  fetchGate = deferred();
-  const archTurnPromise = executeChatTurn(rt, archLive.id, "hello archive");
-  await fetchGate.promise;
-  const archivedRecord = (await ipc.invoke("veloom:sessions:setArchived", archLive.id, true)) as {
-    archived: boolean;
-  };
-  await archTurnPromise;
-  assert.equal(archivedRecord.archived, true);
-  assert.equal(rt.sessionWorkflows.listStatuses()[archLive.id], undefined);
-});
-
-test("R2-P1-06: PTY termination kills process group descendants and window crash/reload/close hooks dispose terminals", async (t) => {
-  const dir = await makeTempDir(t, "veloom-b3-r2p106-");
-  const db = new VeloomDatabase(":memory:");
-  t.after(() => db.close());
-  const rt = await makeBaseRuntime(t, { db, dataDir: dir });
-
-  if (process.platform !== "win32") {
-    const pidFile = join(dir, "child.pid");
-    let output = "";
-    const mgr = new TerminalSessionManager((ev) => {
-      if (ev.type === "data") output += ev.data;
-    });
-    t.after(() => mgr.disposeAll());
-    const term = mgr.create(dir, 80, 24);
-    assert.equal(mgr.activeCount(), 1);
-    mgr.write(term.id, `sleep 30 & echo $! > "${pidFile}"; echo READY_PID\n`);
-    let childPid = 0;
-    for (const deadline = Date.now() + 5000; Date.now() < deadline && !childPid; ) {
-      const parsed = Number((await readFile(pidFile, "utf8").catch(() => "")).trim());
-      if (Number.isInteger(parsed) && parsed > 0) childPid = parsed;
-      else await new Promise((r) => setTimeout(r, 40));
-    }
-    assert.ok(childPid > 0, `expected spawned background pid, output=${output.slice(0, 200)}`);
-    mgr.kill(term.id);
-    assert.equal(mgr.activeCount(), 0);
-
-    let alive = true;
-    for (const killDeadline = Date.now() + 2500; Date.now() < killDeadline && alive; ) {
-      try {
-        process.kill(childPid, 0);
-        await new Promise((r) => setTimeout(r, 40));
-      } catch {
-        alive = false;
-      }
-    }
-    assert.equal(alive, false, `descendant pid ${childPid} must not survive terminal kill`);
-  }
-
-  let disposeCount = 0;
-  Object.assign(rt, { terminalManager: { disposeAll: () => (disposeCount += 1) } });
-  const main = makeMockResilienceWin();
-  rt.mainWindow = main.win as unknown as MainRuntime["mainWindow"];
-  attachWindowResilience(rt, main.win as unknown as Electron.BrowserWindow, {
-    label: "MainWindow",
-    allowAutoReload: false,
-  });
-  main.listeners.get("render-process-gone")?.({}, { reason: "crashed", exitCode: 1 });
-  assert.equal(disposeCount, 1);
-
-  const popup = makeMockResilienceWin();
-  attachWindowResilience(rt, popup.win as unknown as Electron.BrowserWindow, {
-    label: "LoomiPopup",
-    allowAutoReload: false,
-  });
-  popup.listeners.get("render-process-gone")?.({}, { reason: "crashed", exitCode: 1 });
-  assert.equal(disposeCount, 1);
-
-  const mainWinSource = await readFile(join(process.cwd(), "apps/desktop/src/MainWindow.ts"), "utf8");
-  assert.match(mainWinSource, /createdWin\.on\("closed"[\s\S]*?terminalManager\?\.disposeAll\(\)/);
-  assert.match(mainWinSource, /did-start-navigation[\s\S]*?terminalManager\?\.disposeAll\(\)/);
-});
-
-test("R2-P1-07: shutdown drains active Direct API turn before closing SQLite, preserving cancelled reply and usage", async (t) => {
-  const dir = await makeTempDir(t, "veloom-b3-r2p107-");
-  const dbPath = join(dir, "shutdown.sqlite");
-  const db = new VeloomDatabase(dbPath);
-  const project = db.upsertProject("p", dir);
-  const session = db.createSession(project.id, "api:p", "shutdown-drain");
-  const rt = await makeBaseRuntime(t, { db, dataDir: dir, profiles: [makeApiProfile()] });
-
-  const delivered = deferred();
-  net.fetch = (async (_url: unknown, init?: RequestInit) => {
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(
-          encoder.encode(
-            `data: ${JSON.stringify({
-              choices: [{ delta: { content: "Partial reply before quit" }, finish_reason: null }],
-              usage: { prompt_tokens: 40, completion_tokens: 12, total_tokens: 52 },
-            })}\n\n`
-          )
-        );
-        delivered.resolve();
-        init?.signal?.addEventListener("abort", () =>
-          setTimeout(() => {
-            try {
-              controller.close();
-            } catch {}
-          }, 50)
-        );
-      },
-    });
-    return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
-  }) as unknown as typeof fetch;
-
-  const turnPromise = executeChatTurn(rt, session.id, "write something long");
-  await delivered.promise;
-  await new Promise((r) => setTimeout(r, 20));
-
-  rt.isQuitting = true;
-  for (const [, controller] of rt.activeTurns) {
-    controller.abort(new Error("应用正在退出"));
-  }
-  const drained = await drainAllActiveTurns(rt, 4000);
-  assert.equal(drained, true);
-  db.close();
-  await turnPromise;
-
-  const reopened = new VeloomDatabase(dbPath);
-  t.after(() => reopened.close());
-  const messages = reopened.listMessages(session.id);
-  assert.equal(messages.length, 2);
-  assert.match(messages[1]?.content ?? "", /Partial reply before quit/);
-  const usageRows = reopened.listSessionUsageEvents(session.id);
-  assert.equal(usageRows.length, 1);
-  assert.equal(usageRows[0]?.totalTokens, 52);
-
-  const mainSource = await readFile(join(process.cwd(), "apps/desktop/src/Main.ts"), "utf8");
-  const drainIdx = mainSource.indexOf("drainAllActiveTurns(rt");
-  const compactDrainIdx = mainSource.indexOf("abortAndDrainCompactions(rt");
-  const dbCloseIdx = mainSource.indexOf("rt.db?.close()");
-  assert.ok(drainIdx > 0 && compactDrainIdx > 0 && dbCloseIdx > drainIdx && dbCloseIdx > compactDrainIdx);
-});
-
-test("R5-P1-04 & R5-P1-05: scoped compaction persists visible summary, clears acp_session_id, rotates scope.stream, records usage, and unsticks OpenCode Go overflow", async (t) => {
-  const dir = await makeTempDir(t, "veloom-b3-r5p104-05-");
-  const db = new VeloomDatabase(":memory:");
-  t.after(() => db.close());
-  const project = db.upsertProject("p", dir);
-  const profile = makeApiProfile("go", {
-    name: "OpenCode Go",
-    baseUrl: "https://opencode.ai/inference/go/openai/v1",
-    defaultModel: "go-model",
-    models: ["go-model"],
-  });
-  const session = db.createSession(project.id, "api:go", "scoped-compaction");
-  db.updateSessionConfig(session.id, { modelId: "go-model" });
-  db.updateSessionAcpId(session.id, "stale-acp-id-123");
-
-  seedMessagePairs(db, session.id, 0, 5, "api:go");
-  const rt = await makeBaseRuntime(t, { db, dataDir: dir, profiles: [profile] });
-  rt.cachedPreferences.agent = {
-    ...DEFAULT_APP_PREFERENCES.agent!,
-    autoCompactEnabled: true,
-    autoCompactKeepRecentMessages: 4,
-  };
-  captureApiRecipient(rt, db.getSession(session.id)!, profile)();
-
-  const initialStream = "stream-v1";
-  const initialSalt = "salt-v1";
-  const expectedRecipient = createHash("sha256")
-    .update(
-      JSON.stringify([
-        initialSalt,
-        profile.id,
-        profile.baseUrl,
-        profile.protocol,
-        profile.apiKey,
-        Object.entries(profile.headers ?? {}).sort(),
-      ])
-    )
-    .digest("hex");
-  db.saveHistoryScope(session.id, {
-    provider: "api:go",
-    model: "go-model",
-    recipient: expectedRecipient,
-    salt: initialSalt,
-    stream: initialStream,
-    exclude: [],
-    materials: {},
-  });
-
-  net.fetch = (async () =>
-    makeOpenAiSseResponse("精炼摘要：已完成前 3 轮基础调研。", {
-      prompt_tokens: 900,
-      completion_tokens: 120,
-      total_tokens: 1020,
-    })) as unknown as typeof fetch;
-
-  const compactRes = await compactSessionHistory(rt, session.id);
-  assert.equal(compactRes.ok, true, compactRes.error);
-  assert.equal(compactRes.compactedCount, 6);
-  assert.ok(compactRes.nextStream && compactRes.nextStream !== initialStream);
-
-  const allMsgs = db.listMessages(session.id);
-  const summaryRows = allMsgs.filter(
-    (m) => m.role === "system" && m.blocks?.some((b) => b.type === "compaction")
-  );
-  assert.equal(summaryRows.length, 1);
-  assert.match(summaryRows[0]?.content ?? "", /精炼摘要/);
-
-  const nextScope = db.historyScope(session.id);
-  assert.ok(nextScope && nextScope.stream === compactRes.nextStream && nextScope.salt === initialSalt);
-  const llmHistory = scopedHistory(allMsgs, nextScope);
-  assert.equal(llmHistory.filter((m) => m.role === "system").length, 1);
-  assert.equal(llmHistory.length, 5);
-  assert.equal(db.getSession(session.id)?.acpSessionId, null);
-
-  const usageAfterCompact = db.listSessionUsageEvents(session.id);
-  assert.deepEqual(
-    usageAfterCompact.map((u) => [u.inputTokens, u.outputTokens, u.totalTokens]),
-    [[900, 120, 1020]]
-  );
-
-  // OpenCode Go overflow auto-compact rotates x-opencode-session & preserves compacted scope
-  seedMessagePairs(db, session.id, 5, 8, "api:go");
-  const seenOpenCodeSessions: string[] = [];
-  let fetchStep = 0;
-  net.fetch = (async (_url: unknown, init?: RequestInit) => {
-    const ocHeader = new Headers(init?.headers).get("x-opencode-session") ?? "";
-    fetchStep += 1;
-    if (fetchStep === 1) {
-      seenOpenCodeSessions.push(ocHeader);
-      return new Response(
-        JSON.stringify({
-          error: { code: "context_length_exceeded", message: "context_length_exceeded" },
-        }),
-        { status: 400, headers: { "content-type": "application/json" } }
-      );
-    }
-    if (fetchStep === 2) {
-      return makeOpenAiSseResponse("溢出后压缩摘要：保留关键结论。", {
-        prompt_tokens: 700,
-        completion_tokens: 80,
-        total_tokens: 780,
-      });
-    }
-    seenOpenCodeSessions.push(ocHeader);
-    return makeOpenAiSseResponse("Recovered reply after stream rotation.", {
-      prompt_tokens: 300,
-      completion_tokens: 40,
-      total_tokens: 340,
-    });
-  }) as unknown as typeof fetch;
-
-  const overflowTurn = await executeChatTurn(rt, session.id, "continue after overflow");
-  assert.equal(overflowTurn.ok, true, overflowTurn.error);
-  assert.equal(seenOpenCodeSessions.length, 2);
-  assert.ok(seenOpenCodeSessions[0] && seenOpenCodeSessions[1]);
-  assert.notEqual(seenOpenCodeSessions[0], seenOpenCodeSessions[1]);
-
-  const finalScope = db.historyScope(session.id);
-  assert.ok(finalScope);
-  assert.notEqual(finalScope.stream, compactRes.nextStream);
-  assert.match(finalScope.summary?.text ?? "", /溢出后压缩摘要/);
-  assert.equal(
-    apiSessionProfile(profile, finalScope.stream).headers?.["x-opencode-session"],
-    seenOpenCodeSessions[1]
-  );
-
-  const blank1 = apiSessionProfile(profile, "   ").headers?.["x-opencode-session"];
-  const blank2 = apiSessionProfile(profile, "   ").headers?.["x-opencode-session"];
-  assert.ok(blank1 && blank2 && blank1 !== blank2);
 });

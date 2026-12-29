@@ -14,6 +14,7 @@ import type {
 import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import {
   type AppNavTab,
   buildInlineAiStatusMap,
@@ -148,7 +149,9 @@ export function useWorkspaceSessionSync(
 
   useEffect(() => {
     if (activeProjectId) patchPersistedWorkspace({ lastProjectId: activeProjectId });
-    void window.veloom.quickInbox?.setActiveProject(activeProjectId).catch(() => {});
+    void tryGetVeloomClient()
+      ?.quickInbox?.setActiveProject(activeProjectId)
+      .catch(() => {});
   }, [activeProjectId]);
 
   const lastActiveSessionRef = useRef<SessionRecord | null>(null);
@@ -184,7 +187,7 @@ export function useProjectDraftState(
   const refreshDrafts = useCallback(async () => {
     const root = activeProjectPathRef.current;
     if (!root) return;
-    const list = await window.veloom.files.listDrafts(root);
+    const list = await getVeloomClient().files.listDrafts(root);
     if (activeProjectPathRef.current === root) setDrafts(list);
   }, [activeProjectPathRef]);
 
@@ -292,7 +295,9 @@ export function useEmptySessionGuard(params: {
         cleaner(prev.sessionId);
       }
     }
-    void window.veloom.sessions.delete(prev.sessionId).catch(() => {});
+    void getVeloomClient()
+      .sessions.delete(prev.sessionId)
+      .catch(() => {});
   }, [
     activeProjectId,
     activeSessionId,
@@ -409,9 +414,10 @@ export interface AppStateRestoreSyncInput {
 
 export async function syncAppStateAfterRestore(input: AppStateRestoreSyncInput): Promise<void> {
   try {
+    const client = getVeloomClient();
     const [freshPrefs, freshProjects] = await Promise.all([
-      window.veloom.settings.getPreferences(),
-      window.veloom.projects.list(),
+      client.settings.getPreferences(),
+      client.projects.list(),
     ]);
     input.setPreferences(freshPrefs);
     input.setProjects(freshProjects);
@@ -425,9 +431,9 @@ export async function syncAppStateAfterRestore(input: AppStateRestoreSyncInput):
     }
     if (targetProjectId) {
       const [freshSessions, freshOrg, freshSchedules] = await Promise.all([
-        window.veloom.sessions.list(targetProjectId, input.searchQueryRef.current),
-        window.veloom.sessions.getOrganization(targetProjectId),
-        window.veloom.schedules.list(targetProjectId),
+        client.sessions.list(targetProjectId, input.searchQueryRef.current),
+        client.sessions.getOrganization(targetProjectId),
+        client.schedules.list(targetProjectId),
       ]);
       input.setSessions(freshSessions);
       input.setOrganization(freshOrg);
@@ -441,7 +447,7 @@ export async function syncAppStateAfterRestore(input: AppStateRestoreSyncInput):
         input.setActiveSessionId(targetSessionId);
       }
       if (targetSessionId) {
-        const freshMsgs = await window.veloom.sessions.getMessages(targetSessionId);
+        const freshMsgs = await client.sessions.getMessages(targetSessionId);
         if (input.activeSessionRef.current === targetSessionId) input.setMessages(freshMsgs);
       } else {
         input.setMessages([]);

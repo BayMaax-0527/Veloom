@@ -61,7 +61,7 @@ async function auditCurrentScreenVisuals(
         clippedDetails.push(`${desc} (right=${Math.round(rect.right)} > vw=${vw})`);
       }
     }
-    const visibleText = document.body.innerText ?? "";
+    const visibleText = document.body.textContent ?? "";
     const badTokens = ["TypeError:", "ReferenceError:", "[object Object]", "The PDF file is empty"];
     const rawErrors = badTokens.filter((tok) => visibleText.includes(tok));
     return {

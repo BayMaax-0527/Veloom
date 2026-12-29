@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import type { BackupScope } from "@veloom/shared/CoreTypes.js";
 import { inspectEncryptedBackupHeader, isEncryptedBackupBuffer } from "./BackupCrypto.js";
+import { MAX_BACKUP_ENTRIES, readBoundedZipEntryBuffer } from "./BackupZipIo.js";
 
 const MAX_INSPECT_ARCHIVE_BYTES = 256 * 1024 * 1024;
 const MAX_INSPECT_MANIFEST_BYTES = 8 * 1024 * 1024;
@@ -37,27 +38,19 @@ export async function inspectBackupBuffer(buf: Buffer): Promise<InspectedBackupM
   } catch (cause) {
     throw new Error("无法识别的备份文件格式，请选择 Veloom 备份包 (.zip / .vbackup)", { cause });
   }
+  if (Object.keys(zip.files).length > MAX_BACKUP_ENTRIES) {
+    throw new Error("备份包内文件条目数超过安全上限");
+  }
   const manifestEntry = zip.file("manifest.json");
-  if (!manifestEntry || manifestEntry.unsafeOriginalName !== "manifest.json") {
+  if (!manifestEntry || manifestEntry.dir || manifestEntry.unsafeOriginalName !== "manifest.json") {
     throw new Error("备份包缺少有效的 manifest.json");
   }
-  const chunks: Buffer[] = [];
-  let total = 0;
-  await new Promise<void>((resolve, reject) => {
-    const stream = manifestEntry.nodeStream("nodebuffer");
-    stream.on("data", (chunk: Buffer) => {
-      total += chunk.byteLength;
-      if (total > MAX_INSPECT_MANIFEST_BYTES) {
-        stream.pause();
-        reject(new Error("备份清单体积超过安全上限"));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    stream.on("end", () => resolve());
-    stream.on("error", reject);
-  });
-  const manifest = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+  const manifestBuf = await readBoundedZipEntryBuffer(
+    manifestEntry,
+    MAX_INSPECT_MANIFEST_BYTES,
+    MAX_INSPECT_MANIFEST_BYTES
+  );
+  const manifest = JSON.parse(manifestBuf.toString("utf8")) as Record<string, unknown>;
   const schema = typeof manifest.schema === "string" ? manifest.schema : "";
   if (
     schema !== "veloom-backup-v1" &&

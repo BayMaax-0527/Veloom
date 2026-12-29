@@ -34,7 +34,9 @@ function inspect(run: Receipt, input: Archive) {
   return (n: number) => data[n - 1];
 }
 function reseal(input: ReturnType<typeof corpus>) {
-  input.slices.forEach((s, i) => (input.plan.days[i].digest = hash(s)));
+  for (const [i, s] of input.slices.entries()) {
+    input.plan.days[i].digest = hash(s);
+  }
 }
 
 test("F 30 contiguous cuts use real SQLite, not pre-filled judgments. Later evidence never leaks into early calls", async (t) => {

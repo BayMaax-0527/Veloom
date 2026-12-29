@@ -1,7 +1,4 @@
-import { useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import type { I18nKey } from "@veloom/shared/I18n.js";
-import { ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react";
 import type {
   ApiProviderProfile,
   AppPreferences,
@@ -11,9 +8,13 @@ import type {
   ProviderInfo,
 } from "@veloom/shared";
 import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
+import type { I18nKey } from "@veloom/shared/I18n.js";
+import { ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Index.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import type { ProvidersSubTab } from "./SettingsProvidersSection.js";
 
@@ -97,8 +98,12 @@ export function SettingsChatAgentSection({
     }
   }, [agent.customInstructions]);
 
+  const lastProvidersRef = useRef(providers);
+
   useEffect(() => {
-    if (!targetProviderId || typeof window.veloom?.providers?.getConfig !== "function") {
+    lastProvidersRef.current = providers;
+    const getConfig = tryGetVeloomClient()?.providers?.getConfig;
+    if (!targetProviderId || typeof getConfig !== "function") {
       setDefaultProviderCfg(null);
       setLoadingDefaultCfg(false);
       return;
@@ -106,8 +111,7 @@ export function SettingsChatAgentSection({
     let cancelled = false;
     setDefaultProviderCfg(null);
     setLoadingDefaultCfg(true);
-    void window.veloom.providers
-      .getConfig(targetProviderId, null)
+    void getConfig(targetProviderId, null)
       .then((cfg) => {
         if (!cancelled) setDefaultProviderCfg(cfg);
       })
@@ -123,10 +127,11 @@ export function SettingsChatAgentSection({
   }, [targetProviderId, providers]);
 
   useEffect(() => {
-    if (typeof window.veloom?.providers?.listApiProfiles !== "function") return;
+    lastProvidersRef.current = providers;
+    const listApiProfiles = tryGetVeloomClient()?.providers?.listApiProfiles;
+    if (typeof listApiProfiles !== "function") return;
     let active = true;
-    void window.veloom.providers
-      .listApiProfiles()
+    void listApiProfiles()
       .then((list) => {
         if (active) setApiProfiles(list);
       })

@@ -33,9 +33,7 @@ export interface MacExternalSelectionProbeResult {
   truncated?: boolean;
 }
 
-export interface MacExternalSelectionRunner {
-  (script: string, timeoutMs: number): Promise<string>;
-}
+export type MacExternalSelectionRunner = (script: string, timeoutMs: number) => Promise<string>;
 
 const SECURE_ROLE_PATTERN = /(?:secure|password)/i;
 

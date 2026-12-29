@@ -40,14 +40,15 @@ export function Icon({
 }: IconProps) {
   const px = SIZE_PX[size];
   const classes = [styles.icon, TONE_CLASS[tone], className ?? ""].filter(Boolean).join(" ");
+  if (label) {
+    return (
+      <span className={classes} role="img" aria-label={label} {...rest}>
+        <Glyph size={px} strokeWidth={strokeWidth} aria-hidden="true" />
+      </span>
+    );
+  }
   return (
-    <span
-      className={classes}
-      role={label ? "img" : undefined}
-      aria-label={label}
-      aria-hidden={label ? undefined : true}
-      {...rest}
-    >
+    <span className={classes} aria-hidden="true" {...rest}>
       <Glyph size={px} strokeWidth={strokeWidth} aria-hidden="true" />
     </span>
   );

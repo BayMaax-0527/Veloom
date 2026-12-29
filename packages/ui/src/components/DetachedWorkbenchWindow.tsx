@@ -15,6 +15,7 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applySidechatStreamEvent } from "../app/UseAgentPowerTools.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import styles from "./DetachedWorkbenchWindow.module.css";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
@@ -137,7 +138,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
   // Hydrate preferences (theme, typography scale, locale, enterKeyMode) + subscribe to locale changes
   useEffect(() => {
     let active = true;
-    const settings = window.veloom?.settings;
+    const settings = tryGetVeloomClient()?.settings;
     if (typeof settings?.getPreferences === "function") {
       void settings
         .getPreferences()
@@ -192,12 +193,13 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
 
   const refreshDrafts = useCallback(async () => {
     const root = groupCtx.projectRoot;
-    if (!root || typeof window.veloom?.files?.listDrafts !== "function") {
+    const listDrafts = tryGetVeloomClient()?.files?.listDrafts;
+    if (!root || typeof listDrafts !== "function") {
       setDrafts([]);
       return;
     }
     try {
-      const list = await window.veloom.files.listDrafts(root);
+      const list = await listDrafts(root);
       if (mountedRef.current && groupCtxRef.current.projectRoot === root) {
         setDrafts(Array.isArray(list) ? list : []);
       }
@@ -212,7 +214,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
 
   // Subscribe to workbench-relevant broadcast events on chat.onEvent + local veloom:open-web-url
   useEffect(() => {
-    const unsubChat = window.veloom?.chat?.onEvent?.((ev) => {
+    const unsubChat = tryGetVeloomClient()?.chat?.onEvent?.((ev) => {
       if (!mountedRef.current || !ev) return;
       if (ev.type === "theme_changed") {
         document.documentElement.setAttribute("data-theme", ev.resolvedTheme);
@@ -268,7 +270,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
   // Hydrate & live-sync sidechats and subagents for the detached window's activeSessionId
   useEffect(() => {
     const sid = groupCtx.activeSessionId;
-    const agent = window.veloom?.agent;
+    const agent = tryGetVeloomClient()?.agent;
     if (!sid || !agent) {
       setSidechats([]);
       setSubagents([]);
@@ -459,7 +461,9 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
   );
 
   const handleCloseEmptyDetachedWindow = useCallback(() => {
-    void window.veloom?.workbench?.closeEmptyWindow?.({ windowId }).catch(() => {});
+    void tryGetVeloomClient()
+      ?.workbench?.closeEmptyWindow?.({ windowId })
+      .catch(() => {});
   }, [windowId]);
 
   // Forward Send-to-AI / Attach / Insert Sidechat Reply actions to main window
@@ -577,7 +581,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
 
   const handleOpenSidechat = useCallback(async (replaceGuideId?: string) => {
     const sid = groupCtxRef.current.activeSessionId;
-    const createSidechat = window.veloom?.agent?.createSidechat;
+    const createSidechat = tryGetVeloomClient()?.agent?.createSidechat;
     if (!sid || typeof createSidechat !== "function") return;
     try {
       const res = await createSidechat({ parentSessionId: sid });
@@ -603,7 +607,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
   // Ctrl+Tab / Ctrl+Shift+Tab & Cmd/Ctrl+1..9 cycle/select tabs.
   useEffect(() => {
     const isMac = detectPlatform() === "darwin";
-    const unsubCommand = window.veloom?.workbench?.onWindowCommand?.((payload) => {
+    const unsubCommand = tryGetVeloomClient()?.workbench?.onWindowCommand?.((payload) => {
       if (!mountedRef.current || payload?.windowId !== windowId) return;
       if (document.querySelector('[role="alertdialog"]')) return;
       if (payload.command === "close_active_tab") {
@@ -611,7 +615,9 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
       } else if (payload.command === "new_tab") {
         tabActionsRef.current?.openNewTab();
       } else if (payload.command === "close_window") {
-        void window.veloom?.workbench?.requestCloseWindow?.({ windowId }).catch(() => {});
+        void tryGetVeloomClient()
+          ?.workbench?.requestCloseWindow?.({ windowId })
+          .catch(() => {});
       }
     });
 
@@ -647,7 +653,9 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
       if (lower === "w") {
         ev.preventDefault();
         if (ev.shiftKey) {
-          void window.veloom?.workbench?.requestCloseWindow?.({ windowId }).catch(() => {});
+          void tryGetVeloomClient()
+            ?.workbench?.requestCloseWindow?.({ windowId })
+            .catch(() => {});
         } else {
           tabActionsRef.current?.closeActiveTab();
         }
@@ -748,16 +756,17 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
             onOpenSidechat={(replaceGuideId) => void handleOpenSidechat(replaceGuideId)}
             sidechats={sidechats}
             onSendSidechatMessage={async (sidechatId, text) =>
-              window.veloom?.agent?.sendSidechatMessage?.(sidechatId, text)
+              tryGetVeloomClient()?.agent?.sendSidechatMessage?.(sidechatId, text)
             }
-            onStopSidechat={async (sidechatId) => window.veloom?.agent?.stopSidechat?.(sidechatId)}
+            onStopSidechat={async (sidechatId) => tryGetVeloomClient()?.agent?.stopSidechat?.(sidechatId)}
             onInsertSidechatReply={handleInsertSidechatReply}
             enterKeyMode={enterKeyMode}
             subagentCollab={{
               subagents,
-              onInterruptSubagent: async (agentId) => window.veloom?.agent?.interruptSubagent?.(agentId),
+              onInterruptSubagent: async (agentId) =>
+                tryGetVeloomClient()?.agent?.interruptSubagent?.(agentId),
               onSendSubagentMessage: async (agentId, text) =>
-                window.veloom?.agent?.sendSubagentMessage?.(agentId, text),
+                tryGetVeloomClient()?.agent?.sendSubagentMessage?.(agentId, text),
             }}
             fileChangedSignal={fileChangedSignal}
             fullscreen={false}

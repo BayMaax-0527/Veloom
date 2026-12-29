@@ -1,15 +1,16 @@
-import { t } from "@veloom/shared/I18n.js";
-import React, { useEffect, useRef, useState } from "react";
 import {
-  RECOMMENDED_MARKETPLACE_CATEGORY_ID,
   type MarketplaceCatalogResponse,
   type MarketplacePluginItem,
   type MarketplaceSourceStatus,
   type PluginAuthProbeResult,
   type ProviderId,
+  RECOMMENDED_MARKETPLACE_CATEGORY_ID,
 } from "@veloom/shared";
-import { matchesEngineScope, type InstalledPluginEntry, type PluginsNavView } from "./PluginsSidebar.js";
+import { t } from "@veloom/shared/I18n.js";
+import React, { useEffect, useRef, useState } from "react";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { categorySortIndex, normalizeUnifiedCategory } from "./PluginPresentation.js";
+import { type InstalledPluginEntry, matchesEngineScope, type PluginsNavView } from "./PluginsSidebar.js";
 
 export const HOME_SECTION_TOP_LIMIT = 6;
 
@@ -210,11 +211,12 @@ export function computeActiveFlatItems(
 }
 
 export async function probeInstalledPluginAuth(entry: InstalledPluginEntry): Promise<PluginAuthProbeResult> {
+  const extensionsApi = getVeloomClient().extensions;
   if (entry.mcpServer) {
     const authOptional =
       entry.marketplaceItem?.installSpec.kind === "mcp_http" &&
       entry.marketplaceItem.installSpec.authRequired === false;
-    return window.veloom.extensions.probePluginAuth({
+    return extensionsApi.probePluginAuth({
       pluginKey: entry.key,
       targetKind: "mcp_oauth",
       mcpServerId: entry.mcpServer.id,
@@ -223,20 +225,20 @@ export async function probeInstalledPluginAuth(entry: InstalledPluginEntry): Pro
     });
   }
   if (entry.sourceKind === "codex") {
-    return window.veloom.extensions.probePluginAuth({
+    return extensionsApi.probePluginAuth({
       pluginKey: entry.key,
       targetKind: "codex_plugin",
     });
   }
   if (entry.sourceKind === "antigravity") {
-    return window.veloom.extensions.probePluginAuth({
+    return extensionsApi.probePluginAuth({
       pluginKey: entry.key,
       targetKind: "agy_plugin",
     });
   }
   if (entry.manifest?.cli) {
     const profileKey = entry.manifest.cli.authProbe?.profileSettingKey;
-    return window.veloom.extensions.probePluginAuth({
+    return extensionsApi.probePluginAuth({
       pluginKey: entry.key,
       targetKind: "cli",
       cliCommand: entry.manifest.cli.command,

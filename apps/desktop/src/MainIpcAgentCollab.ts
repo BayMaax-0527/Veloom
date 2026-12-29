@@ -2,7 +2,7 @@ import type { SessionGoalUpdatePatch } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
-import { registerTypedIpc } from "./SecureIpc.js";
+import { assertDetachedWindowSessionScope, registerTypedIpc } from "./SecureIpc.js";
 import { listSessionCandidates } from "./SessionReferenceService.js";
 import { runDesktopAcpSubagent } from "./SubagentAcpRunner.js";
 import { runDesktopDirectSubagent } from "./SubagentDesktopRunner.js";
@@ -18,7 +18,8 @@ export function registerAgentCollabIpc(rt: MainRuntime): void {
   registerTypedIpc(
     rt,
     "veloom:agent:listSubagents",
-    (_event, parentSessionId: string) => {
+    (event, parentSessionId: string) => {
+      assertDetachedWindowSessionScope(rt, event, parentSessionId);
       return rt.subagents.listSubagents(parentSessionId);
     },
     { scope: "main-or-workbench" }
@@ -27,7 +28,10 @@ export function registerAgentCollabIpc(rt: MainRuntime): void {
   registerTypedIpc(
     rt,
     "veloom:agent:interruptSubagent",
-    (_event, agentId: string) => {
+    (event, agentId: string) => {
+      const rootSid =
+        rt.subagents.getRootSessionId(agentId) ?? rt.subagents.getAgent(agentId)?.parentSessionId;
+      assertDetachedWindowSessionScope(rt, event, rootSid);
       return rt.subagents.interruptSubagent(agentId);
     },
     { scope: "main-or-workbench" }
@@ -36,7 +40,10 @@ export function registerAgentCollabIpc(rt: MainRuntime): void {
   registerTypedIpc(
     rt,
     "veloom:agent:sendSubagentMessage",
-    async (_event, agentId: string, text: string) => {
+    async (event, agentId: string, text: string) => {
+      const rootSid =
+        rt.subagents.getRootSessionId(agentId) ?? rt.subagents.getAgent(agentId)?.parentSessionId;
+      assertDetachedWindowSessionScope(rt, event, rootSid);
       return await rt.subagents.sendSubagentMessage(agentId, text);
     },
     { scope: "main-or-workbench" }

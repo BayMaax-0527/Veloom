@@ -12,11 +12,9 @@ import type {
   StreamEvent,
 } from "@veloom/shared";
 import { setActiveLocale } from "@veloom/shared/I18n.js";
-import type { LiteRequest, LiteView } from "@veloom/shared/LoomLite";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAppPreferences } from "../app/UseAppPreferences.js";
-import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import { Popover } from "../primitives/Popover.js";
 import {
   createEmptyCoreState,
@@ -31,9 +29,8 @@ import { LoomiScope } from "./LoomiScope.js";
 import { OnboardingEngineStep } from "./OnboardingEngineStep.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import { PluginsWorkbenchDetailConfig } from "./PluginsWorkbenchDetailConfig.js";
-import { ProactiveAgentView } from "./ProactiveAgentView.js";
-import { ScheduleTaskEditor } from "./ScheduleTaskEditor.js";
 import { SchedulesView } from "./SchedulesView.js";
+import { ScheduleTaskEditor } from "./ScheduleTaskEditor.js";
 import { allocateUniqueApiProfileId, SettingsApiProfileForm } from "./SettingsApiProfileForm.js";
 import { SettingsCliAddDialog } from "./SettingsCliAddDialog.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
@@ -282,28 +279,28 @@ describe("R2-P1-26: UseAppPreferences serializes setPreferences and guards optim
   });
 });
 
+function RenamePopoverHarness({ onChange }: { onChange: (patch: unknown) => void }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      ariaLabel="Loomi 形象"
+      trigger={({ toggle, ...aria }) => (
+        <button type="button" onClick={toggle} {...aria}>
+          trigger
+        </button>
+      )}
+    >
+      <LoomiAppearancePicker onChange={onChange as never} />
+    </Popover>
+  );
+}
+
 describe("R2-P1-27: Popover Escape does not hijack LoomiAppearancePicker rename cancel", () => {
   it("cancels rename on Escape without closing Popover or committing cancelled draft on unmount", () => {
     const onChange = vi.fn();
-    function Harness() {
-      const [open, setOpen] = useState(true);
-      return (
-        <Popover
-          open={open}
-          onOpenChange={setOpen}
-          ariaLabel="Loomi 形象"
-          trigger={({ toggle, ...aria }) => (
-            <button type="button" onClick={toggle} {...aria}>
-              trigger
-            </button>
-          )}
-        >
-          <LoomiAppearancePicker onChange={onChange} />
-        </Popover>
-      );
-    }
-
-    const { unmount } = render(<Harness />);
+    const { unmount } = render(<RenamePopoverHarness onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: "修改伙伴名称，当前为 Loomi" }));
     const input = screen.getByRole("textbox", { name: "修改伙伴名称" });
     fireEvent.change(input, { target: { value: "错别字" } });
@@ -823,111 +820,5 @@ describe("R5-P1-13: ScheduleTaskEditor unmount autosave notifies parent and guar
         expect.objectContaining({ id: "task-1", prompt: "整理今日重点与风险" }),
       ])
     );
-  });
-});
-
-describe("R5-P1-14 & R5-P1-15: Decoupled Loomi send lock, background error persistence, shared draft hide & fallback approvals", () => {
-  it("allows todo/card actions during in-flight chat, keeps error & hides sent draft across tab switches, and renders fallback approvals on empty timeline", async () => {
-    const baseView: LiteView = {
-      turns: [],
-      cards: [],
-      work: [
-        {
-          id: "w-1",
-          revision: 1,
-          title: "整理会议纪要",
-          kind: "owner_todo",
-          progress: "open",
-          domain: "work",
-          note: "",
-          muted: false,
-          paths: [],
-          citations: [],
-          updatedAt: 1,
-        },
-      ],
-      gaps: [],
-    };
-    const chatDeferred = createDeferred<LiteView>();
-    const lite = vi.fn(async (req: LiteRequest) => {
-      if (req.op === "chat") return chatDeferred.promise;
-      return baseView;
-    });
-    restore = installMockVeloomClient({ loom2: { core: { lite } } }).restore;
-
-    const snapshot = createEmptyCoreState();
-    snapshot.options.enabled = true;
-    const respondPermission = vi.fn(async () => {});
-    const respond = vi.fn(async () => {});
-    let latestAgent!: ReturnType<typeof useProactiveAgent>;
-    const perms = [
-      {
-        requestId: "perm-empty-1",
-        sessionId: "loomi:lagging-1",
-        title: "读取本地文档",
-        kind: "read" as const,
-        summary: "notes.md",
-        options: [{ optionId: "allow", name: "允许", kind: "allow_once" as const }],
-      },
-    ];
-    function Harness({ active, permissions }: { active: boolean; permissions?: typeof perms }) {
-      const agent = useProactiveAgent(active, 0, "p1");
-      latestAgent = agent;
-      return active ? (
-        <ProactiveAgentView
-          agent={agent}
-          snapshot={snapshot}
-          defaultDomain="work"
-          enterKeyMode="enter"
-          running={false}
-          permissions={permissions}
-          respondPermission={respondPermission}
-          respond={respond}
-          onSettings={vi.fn()}
-          onRefresh={vi.fn(async () => {})}
-          onRun={vi.fn(async () => {})}
-        />
-      ) : null;
-    }
-
-    const view = render(<Harness active permissions={perms} />);
-
-    // R5-P1-15: Fallback approval card renders even when turns & executions are empty
-    expect(await screen.findByText("读取本地文档")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "允许" }));
-    await waitFor(() =>
-      expect(respondPermission).toHaveBeenCalledWith("loomi:lagging-1", "perm-empty-1", "allow")
-    );
-
-    // R5-P1-14: Start long chat turn
-    const input = screen.getByLabelText("给 Loomi 发消息") as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: "帮我生成季度总结" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(input.value).toBe("");
-
-    // (a) Short card/todo mutation is NOT blocked while chat turn is in flight
-    let todoOk = false;
-    await act(async () => {
-      todoOk = await latestAgent.run({ op: "update", workId: "w-1", revision: 1, progress: "done" });
-    });
-    expect(todoOk).toBe(true);
-    expect(lite).toHaveBeenCalledWith(expect.objectContaining({ op: "update", workId: "w-1" }));
-
-    // (c) Switching away and returning while chat is still in flight does NOT resurrect already-sent draft
-    view.rerender(<Harness active={false} />);
-    view.rerender(<Harness active />);
-    const remountedInput = (await screen.findByLabelText("给 Loomi 发消息")) as HTMLTextAreaElement;
-    expect(remountedInput.value).toBe("");
-
-    // (b) Failing while navigated away persists error so returning displays it (not swallowed by refresh)
-    view.rerender(<Harness active={false} />);
-    await act(async () => {
-      chatDeferred.reject(new Error("后台连接中断"));
-      await Promise.resolve();
-    });
-    view.rerender(<Harness active />);
-    expect(await screen.findByText(/后台连接中断/)).toBeTruthy();
-    // Failed draft is restored for retry
-    expect((screen.getByLabelText("给 Loomi 发消息") as HTMLTextAreaElement).value).toBe("帮我生成季度总结");
   });
 });

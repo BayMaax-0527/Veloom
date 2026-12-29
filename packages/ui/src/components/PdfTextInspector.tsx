@@ -123,6 +123,7 @@ export function PdfTextInspector({
       {items.length > 0 && (
         <div
           className="vl-pdf-floating-bar-drafts"
+          role="group"
           aria-label={t("sf.pdf.text.draftCount", { count: items.length })}
         >
           {items.map((item) => (

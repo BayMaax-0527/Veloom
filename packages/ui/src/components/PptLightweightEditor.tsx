@@ -1,3 +1,4 @@
+import type { PptSlidePreview } from "@veloom/shared";
 import {
   ArrowLeft,
   Check,
@@ -11,10 +12,10 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PptSlidePreview } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { CanvasPageDock } from "./CanvasPageDock.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import railStyles from "./DocumentThumbRail.module.css";
@@ -127,12 +128,18 @@ export function PptLightweightEditor({
     if (stageEl) ro.observe(stageEl);
     if (wrapEl) ro.observe(wrapEl);
     return () => ro.disconnect();
-  }, [notesOpen, editSurface]);
+  }, []);
 
+  const initSeedRef = useRef({ slides, initialSlideIndex, revision });
+  initSeedRef.current = { slides, initialSlideIndex, revision };
+  const prevFilePathRef = useRef(filePath);
   useEffect(() => {
-    setHistory(createInitialPptHistory(slides, initialSlideIndex));
+    if (prevFilePathRef.current === filePath) return;
+    prevFilePathRef.current = filePath;
+    const seed = initSeedRef.current;
+    setHistory(createInitialPptHistory(seed.slides, seed.initialSlideIndex));
     setSaveError("");
-    revisionRef.current = revision ?? null;
+    revisionRef.current = seed.revision ?? null;
   }, [filePath]);
 
   const currentSlides = history.current.slides;
@@ -385,7 +392,7 @@ export function PptLightweightEditor({
       setSaving(true);
       setSaveError("");
       try {
-        const res = await window.veloom.files.editOffice({
+        const res = await getVeloomClient().files.editOffice({
           kind: "pptx",
           filePath,
           projectRoot,
@@ -709,7 +716,6 @@ export function PptLightweightEditor({
         type="file"
         accept="image/png,image/jpeg,image/webp"
         hidden
-        aria-hidden="true"
         onChange={handleImageFilePicked}
       />
 

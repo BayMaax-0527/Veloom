@@ -272,14 +272,23 @@ export function attachWindowResilience(
     );
     const popupWin = !mainWin && (wasLoomiPopup || isLoomiPopupWindow());
     const workbenchWin = !mainWin && !popupWin && workbenchWindowId !== null;
+    if (workbenchWin) {
+      rt.workbenchHub?.cancelDrag?.();
+    }
     if (rt.isQuitting || details.reason === "clean-exit" || process.env.VELOOM_SMOKE_TEST === "1") {
       if (popupWin) settlePopupOwnedPrompts();
-      if (workbenchWin) runWorkbenchCleanup("render-process-gone");
+      if (workbenchWin) {
+        runWorkbenchCleanup("render-process-gone");
+        if (!win.isDestroyed()) win.destroy();
+      }
       return;
     }
     if (!options.allowAutoReload || win.isDestroyed()) {
       if (popupWin) settlePopupOwnedPrompts();
-      if (workbenchWin) runWorkbenchCleanup("render-process-gone");
+      if (workbenchWin) {
+        runWorkbenchCleanup("render-process-gone");
+        if (!win.isDestroyed()) win.destroy();
+      }
       return;
     }
 
@@ -295,7 +304,11 @@ export function attachWindowResilience(
 
     if (!mainWin) {
       if (popupWin) settlePopupOwnedPrompts();
-      if (workbenchWin) runWorkbenchCleanup("render-process-gone");
+      if (workbenchWin) {
+        runWorkbenchCleanup("render-process-gone");
+        if (!win.isDestroyed()) win.destroy();
+        return;
+      }
       if (!win.isDestroyed()) win.hide();
       return;
     }

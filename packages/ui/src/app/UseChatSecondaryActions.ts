@@ -1,4 +1,5 @@
 import { formatSessionTitle, t } from "@veloom/shared/I18n.js";
+import { isImageMediaExt } from "@veloom/shared/MediaPortals.js";
 import { retryAccess } from "@veloom/shared/TaskAccess.js";
 import type {
   FileEntry,
@@ -12,7 +13,6 @@ import type {
 } from "@veloom/shared/Types.js";
 import { isPathWithinRoot } from "@veloom/shared/WorkspacePath.js";
 import type React from "react";
-import { isImageMediaExt } from "@veloom/shared/MediaPortals.js";
 import { confirmAction } from "../components/ConfirmDialog.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
@@ -143,7 +143,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
 
   function resend(id: string, message: string, text?: string) {
     const access = retryAccess(params.taskMenu?.value);
-    return window.veloom.chat.retryFromMessage(id, message, text, undefined, access);
+    return getVeloomClient().chat.retryFromMessage(id, message, text, undefined, access);
   }
 
   async function handleRegenerate(messageId: string) {
@@ -212,14 +212,15 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     setCompactingSession(true);
     setErrorText(null);
     try {
-      const res = await window.veloom.sessions.compact(targetSessionId);
+      const sessionsApi = getVeloomClient().sessions;
+      const res = await sessionsApi.compact(targetSessionId);
       if (activeSessionRef.current !== targetSessionId) return;
       if (!res.ok) {
         setErrorText(res.error || t("ah.chat.compactFailed"));
         return;
       }
       const seq = ++messagesFetchSeqRef.current;
-      const nextMsgs = await window.veloom.sessions.getMessages(targetSessionId);
+      const nextMsgs = await sessionsApi.getMessages(targetSessionId);
       if (seq !== messagesFetchSeqRef.current || activeSessionRef.current !== targetSessionId) return;
       setMessages(nextMsgs);
       flashSessionToast(
@@ -238,7 +239,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
 
   async function handleExportConversation(messageId?: string) {
     if (!activeSessionId) return;
-    const res = await window.veloom.sessions.exportMarkdown({
+    const res = await getVeloomClient().sessions.exportMarkdown({
       sessionId: activeSessionId,
       messageId,
       saveToSpace: Boolean(activeProject),
@@ -262,7 +263,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
 
   async function handleExportConversationDocx(messageId?: string) {
     if (!activeSessionId) return;
-    const res = await window.veloom.sessions.exportDocx({
+    const res = await getVeloomClient().sessions.exportDocx({
       sessionId: activeSessionId,
       messageId,
       saveToSpace: Boolean(activeProject),
@@ -289,9 +290,10 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     const owns = () =>
       displayedProjectId.current === activeProjectId && activeSessionRef.current === activeSessionId;
     try {
-      const forked = await window.veloom.sessions.forkFromMessage(activeSessionId, messageId);
+      const sessionsApi = getVeloomClient().sessions;
+      const forked = await sessionsApi.forkFromMessage(activeSessionId, messageId);
       if (!owns() || forked.projectId !== activeProjectId) return;
-      const nextSessions = await window.veloom.sessions.list(activeProjectId, searchQuery);
+      const nextSessions = await sessionsApi.list(activeProjectId, searchQuery);
       if (!owns()) return;
       setSessions(nextSessions.some((s) => s.id === forked.id) ? nextSessions : [forked, ...nextSessions]);
       activeSessionRef.current = forked.id;
@@ -541,7 +543,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     if (sendingRef.current.has(lockKey)) return;
     sendingRef.current.add(lockKey);
     try {
-      const res = await window.veloom.chat.respondPermission(requestId, optionId);
+      const res = await getVeloomClient().chat.respondPermission(requestId, optionId);
       if (res && typeof res === "object" && "ok" in res && !res.ok) {
         setErrorText(t("ah.chat.permissionDecisionFailed"));
         return;
@@ -566,7 +568,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     const modelSupportedImageExts = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
     if (activeProject && isImageMediaExt(entry.ext) && modelSupportedImageExts.has(entry.ext.toLowerCase())) {
       try {
-        const img = await window.veloom.files.readImageDataUrl(entry.path, activeProject.path);
+        const img = await getVeloomClient().files.readImageDataUrl(entry.path, activeProject.path);
         if (activeProjectPathRef.current !== activeProject.path) return;
         const commaIdx = img.dataUrl.indexOf(",");
         const dataBase64 = commaIdx >= 0 ? img.dataUrl.slice(commaIdx + 1) : "";

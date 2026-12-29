@@ -147,7 +147,9 @@ export function pruneEditorDrafts(now = Date.now()): void {
       kept
         .sort((a, b) => a.savedAt - b.savedAt)
         .slice(0, kept.length - MAX_EDITOR_DRAFTS)
-        .forEach((item) => staleKeys.push(item.key));
+        .forEach((item) => {
+          staleKeys.push(item.key);
+        });
     }
     for (const k of staleKeys) {
       inFlight.delete(k);
@@ -172,7 +174,9 @@ export function pruneEditorDrafts(now = Date.now()): void {
                 kept
                   .sort((a, b) => a.savedAt - b.savedAt)
                   .slice(0, kept.length - MAX_EDITOR_DRAFTS)
-                  .forEach((item) => store.delete(item.key));
+                  .forEach((item) => {
+                    store.delete(item.key);
+                  });
               }
               return;
             }

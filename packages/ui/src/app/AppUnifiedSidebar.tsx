@@ -1,6 +1,3 @@
-import { type I18nKey, t as translate } from "@veloom/shared/I18n.js";
-import type React from "react";
-import { useCallback, useRef } from "react";
 import type {
   ConversationOrganization,
   LoomiAppearanceConfig,
@@ -9,8 +6,12 @@ import type {
   SessionRecord,
   SessionStatusInfo,
 } from "@veloom/shared";
+import { type I18nKey, t as translate } from "@veloom/shared/I18n.js";
+import type React from "react";
+import { useCallback, useRef } from "react";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { type SidebarSessionStatus, UnifiedSidebar } from "../components/UnifiedSidebar.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
 import { useAgentSessionStatuses } from "./UseAgentWorkflow.js";
 import { useT } from "./UseLocale.js";
@@ -174,7 +175,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onOpenSettings={onOpenSettings}
       onRenameSession={async (id, title) => {
         try {
-          const updated = await window.veloom.sessions.rename(id, title);
+          const updated = await getVeloomClient().sessions.rename(id, title);
           setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         } catch (error) {
           reportSidebarError(t("ah.sidebar.actRenameChat"), error);
@@ -182,7 +183,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       }}
       onTogglePin={async (id, pinned) => {
         try {
-          const updated = await window.veloom.sessions.setPinned(id, pinned);
+          const updated = await getVeloomClient().sessions.setPinned(id, pinned);
           setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         } catch (error) {
           reportSidebarError(t(pinned ? "ah.sidebar.actPinChat" : "ah.sidebar.actUnpinChat"), error);
@@ -190,7 +191,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       }}
       onToggleArchive={async (id, archived) => {
         try {
-          const updated = await window.veloom.sessions.setArchived(id, archived);
+          const updated = await getVeloomClient().sessions.setArchived(id, archived);
           setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         } catch (error) {
           reportSidebarError(
@@ -201,7 +202,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       }}
       onMoveToGroup={async (id, groupId) => {
         try {
-          const updated = await window.veloom.sessions.moveToGroup(id, groupId);
+          const updated = await getVeloomClient().sessions.moveToGroup(id, groupId);
           setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         } catch (error) {
           reportSidebarError(t("ah.sidebar.actMoveGroup"), error);
@@ -209,7 +210,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       }}
       onDeleteSession={async (id) => {
         try {
-          await window.veloom.sessions.delete(id);
+          await getVeloomClient().sessions.delete(id);
           onClearSessionRightPane?.(id);
           const remaining = sessionsRef.current.filter((s) => s.id !== id);
           sessionsRef.current = remaining;
@@ -227,7 +228,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onReorderSession={async (sourceId, targetId) => {
         if (!activeProjectId) return;
         try {
-          const list = await window.veloom.sessions.reorder(activeProjectId, sourceId, targetId);
+          const list = await getVeloomClient().sessions.reorder(activeProjectId, sourceId, targetId);
           setSessions(list);
         } catch (error) {
           reportSidebarError(t("ah.sidebar.actReorderChat"), error);
@@ -236,7 +237,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onUpdateOrganization={async (patch) => {
         if (!activeProjectId) return;
         try {
-          const next = await window.veloom.sessions.updateOrganization(activeProjectId, patch);
+          const next = await getVeloomClient().sessions.updateOrganization(activeProjectId, patch);
           setOrganization(next);
         } catch (error) {
           reportSidebarError(t("ah.sidebar.actUpdateOrg"), error);
@@ -245,7 +246,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onCreateGroup={async (name) => {
         if (!activeProjectId) return;
         try {
-          const next = await window.veloom.sessions.createGroup(activeProjectId, name);
+          const next = await getVeloomClient().sessions.createGroup(activeProjectId, name);
           setOrganization(next);
         } catch (error) {
           reportSidebarError(t("ah.sidebar.actCreateGroup"), error);
@@ -254,7 +255,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onRenameGroup={async (groupId, name) => {
         if (!activeProjectId) return;
         try {
-          const next = await window.veloom.sessions.renameGroup(activeProjectId, groupId, name);
+          const next = await getVeloomClient().sessions.renameGroup(activeProjectId, groupId, name);
           setOrganization(next);
         } catch (error) {
           reportSidebarError(t("ah.sidebar.actRenameGroup"), error);
@@ -263,7 +264,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onRemoveGroup={async (groupId) => {
         if (!activeProjectId) return;
         try {
-          const next = await window.veloom.sessions.removeGroup(activeProjectId, groupId);
+          const next = await getVeloomClient().sessions.removeGroup(activeProjectId, groupId);
           setOrganization(next);
           await refreshSessions();
         } catch (error) {

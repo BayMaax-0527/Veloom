@@ -82,7 +82,7 @@ export async function buildMcpServersForSession(
       : []),
   ];
   const baseServers: acp.McpServer[] =
-    !task || taskNativeAllowed || !!officeApprovalEndpoint
+    !task || taskNativeAllowed || officeApprovalEndpoint
       ? [
           {
             name: task ? `veloom-ws-${randomUUID().slice(0, 12)}` : "veloom-workspace",

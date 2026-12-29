@@ -1,3 +1,4 @@
+import { matchPluginCategoryKey } from "@veloom/shared/DisplayKeywordMatchers.js";
 import { t } from "@veloom/shared/I18n.js";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
@@ -164,22 +165,7 @@ export function normalizeUnifiedCategory(rawCat: string): string {
     (key) => cat === t(key) || cat === t(key, undefined, "zh-CN") || cat === t(key, undefined, "en-US")
   );
   if (matchedKey) return t(matchedKey);
-  const low = cat.toLowerCase();
-  if (/cloud|infra|devops|security|monitor|运维|安全|云服务/.test(low)) return t("pc.cat.cloud");
-  if (/design|creativ|media|image|video|audio|visual|设计|影音|媒体|创意/.test(low))
-    return t("pc.cat.design");
-  if (/doc|wiki|knowledge|note|research|education|writing|文档|知识|笔记|研究/.test(low))
-    return t("pc.cat.knowledge");
-  if (/dev|code|coding|engineer|git|terminal|build|test|开发|代码|编程/.test(low)) return t("pc.cat.dev");
-  if (
-    /productiv|comm|collab|office|mail|calendar|crm|sales|support|business|market|办公|工作效率|协作/.test(
-      low
-    )
-  )
-    return t("pc.cat.collab");
-  if (/data|analytic|sql|finance|payment|数据|分析|金融/.test(low)) return t("pc.cat.data");
-  if (/search|web|news|travel|map|搜索|联网|地理/.test(low)) return t("pc.cat.search");
-  return t("pc.cat.other");
+  return t(matchPluginCategoryKey(cat));
 }
 
 export function buildInstalledPluginEntries(params: {

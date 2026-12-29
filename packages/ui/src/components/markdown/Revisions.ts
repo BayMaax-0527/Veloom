@@ -1,6 +1,6 @@
 import { diffChars, diffLines, diffWords, type Change } from "diff";
 import { toString as mdastToString } from "mdast-util-to-string";
-import { parseRichMarkdownAst } from "./RichFormatting.js";
+import { parseRichMarkdownAst } from "./RichFormattingPure.js";
 
 export interface ManualRevision {
   id: number;

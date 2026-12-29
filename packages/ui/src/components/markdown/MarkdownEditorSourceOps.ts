@@ -2,13 +2,14 @@ import type React from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing } from "../../app/ImeGuard.js";
 import { useT } from "../../app/UseLocale.js";
-import type { RichMarkdownSurfaceHandle } from "./RichMarkdownSurface.js";
+import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 import {
   applyTextareaChange,
-  readingPositions,
   type HeadingItem,
   type MarkdownEditorMode,
+  readingPositions,
 } from "./MarkdownEditorHelpers.js";
+import type { RichMarkdownSurfaceHandle } from "./RichMarkdownSurface.js";
 
 export function usePreviewReadingPosition(
   previewRef: React.RefObject<HTMLDivElement | null>,
@@ -17,8 +18,9 @@ export function usePreviewReadingPosition(
   mode: MarkdownEditorMode
 ) {
   useLayoutEffect(() => {
+    if ((mode !== "preview" && mode !== "split") || !documentFilePath) return;
     const pane = previewRef.current;
-    if (!pane || !documentFilePath) return;
+    if (!pane) return;
     const key = (compact ? "side:" : "page:") + documentFilePath;
     const position = readingPositions.get(key) ?? 0;
     let restored = position === 0;
@@ -202,15 +204,15 @@ export function useMarkdownSourceOps({
         .replace(/[\r\n[\]()\\]+/g, " ")
         .replace(/\s+/g, " ")
         .trim();
-      if (projectRoot && window.veloom?.files?.saveImageAsset) {
-        void window.veloom.files
-          .saveImageAsset({
-            projectRoot,
-            fileName: file.name || "image.png",
-            mimeType: file.type || "image/png",
-            dataBase64: dataUrl,
-            documentPath: startDocPath ?? null,
-          })
+      const saveImageAsset = tryGetVeloomClient()?.files?.saveImageAsset;
+      if (projectRoot && saveImageAsset) {
+        void saveImageAsset({
+          projectRoot,
+          fileName: file.name || "image.png",
+          mimeType: file.type || "image/png",
+          dataBase64: dataUrl,
+          documentPath: startDocPath ?? null,
+        })
           .then((saved) => {
             if (!isStillActive()) return;
             insertSnippet(`![${alt}](${saved.markdownPath})\n`);

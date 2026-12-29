@@ -171,34 +171,54 @@ function enforceCascadeLayerOrderPlugin(): Plugin {
   };
 }
 
-function resolveManualChunk(id: string): string | undefined {
-  const normalized = id.replaceAll("\\", "/");
-  if (normalized.endsWith("/components/ProviderBrandIcon.tsx")) return "provider-brand-icons";
-  if (!normalized.includes("/node_modules/")) return undefined;
-  if (normalized.includes("/node_modules/pdfjs-dist/")) return "vendor-pdf";
-  if (normalized.includes("/node_modules/@xterm/")) return "vendor-terminal";
-  if (normalized.includes("/node_modules/@xyflow/")) {
-    return "vendor-flow";
-  }
-  if (normalized.includes("/node_modules/lucide-react/")) return "vendor-icons";
-  if (normalized.includes("/node_modules/zod/")) return "vendor-validation";
-  if (normalized.includes("/node_modules/@radix-ui/")) return "vendor-radix";
-  if (
-    normalized.includes("/node_modules/diff/") ||
-    normalized.includes("/node_modules/mdast-util-") ||
-    normalized.includes("/node_modules/micromark-")
-  ) {
-    return "vendor-markdown";
-  }
-  if (
-    normalized.includes("/node_modules/react/") ||
-    normalized.includes("/node_modules/react-dom/") ||
-    normalized.includes("/node_modules/scheduler/")
-  ) {
-    return "vendor-react";
-  }
-  return undefined;
-}
+const CODE_SPLITTING_GROUPS = [
+  {
+    name: "vendor-react",
+    priority: 40,
+    test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+  },
+  {
+    name: "vendor-radix",
+    priority: 30,
+    test: /[\\/]node_modules[\\/]@radix-ui[\\/]/,
+  },
+  {
+    name: "vendor-icons",
+    priority: 25,
+    test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+  },
+  {
+    name: "vendor-validation",
+    priority: 25,
+    test: /[\\/]node_modules[\\/]zod[\\/]/,
+  },
+  {
+    name: "vendor-markdown",
+    priority: 25,
+    test: /[\\/]node_modules[\\/](?:diff|mdast-util-|micromark-)/,
+  },
+  {
+    name: "vendor-pdf",
+    priority: 20,
+    test: /[\\/]node_modules[\\/]pdfjs-dist[\\/]/,
+  },
+  {
+    name: "vendor-terminal",
+    priority: 20,
+    test: /[\\/]node_modules[\\/]@xterm[\\/]/,
+  },
+  {
+    name: "vendor-flow",
+    priority: 20,
+    test: /[\\/]node_modules[\\/]@xyflow[\\/]/,
+  },
+  {
+    name: "provider-brand-icons",
+    priority: 15,
+    test: /[\\/]components[\\/]ProviderBrand(?:Icon|SvgData)\./,
+    includeDependenciesRecursively: false,
+  },
+];
 
 const sharedSrcRoot = resolve(uiRoot, "../shared/src");
 
@@ -235,9 +255,12 @@ export default defineConfig({
             !dep.includes("vendor-flow") && !dep.includes("vendor-pdf") && !dep.includes("vendor-terminal")
         ),
     },
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: resolveManualChunk,
+        strictExecutionOrder: true,
+        codeSplitting: {
+          groups: CODE_SPLITTING_GROUPS,
+        },
       },
     },
   },

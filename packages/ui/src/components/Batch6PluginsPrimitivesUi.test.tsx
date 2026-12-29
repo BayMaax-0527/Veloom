@@ -1,14 +1,14 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   BUILTIN_MAIL_PLUGIN_ID,
-  resolveEnvKeyGuide,
-  resolveRemoteMcpTokenGuide,
   type MarketplacePluginItem,
   type McpServerConfig,
   type PluginAuthProbeResult,
+  resolveEnvKeyGuide,
+  resolveRemoteMcpTokenGuide,
 } from "@veloom/shared";
 import { setActiveLocale } from "@veloom/shared/I18n.js";
 import type { CalendarFeedConfig, MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarketplaceCatalog } from "../MarketplaceCatalog.js";
@@ -20,7 +20,7 @@ import { CalendarConnectorSettings } from "./CalendarConnectorSettings.js";
 import { dismissFloatingToast, FloatingToastViewport, pushFloatingToast } from "./FloatingToast.js";
 import { MailConnectorSettings } from "./MailConnectorSettings.js";
 import { PluginsHttpMcpAuthFields } from "./PluginsMcpAuthFields.js";
-import { PluginAvatar, type InstalledPluginEntry, type PluginsNavView } from "./PluginsSidebar.js";
+import { type InstalledPluginEntry, PluginAvatar, type PluginsNavView } from "./PluginsSidebar.js";
 import { PluginsSkillsDirectory } from "./PluginsSkillsDirectory.js";
 import { PluginsWorkbenchDetail } from "./PluginsWorkbenchDetail.js";
 import { PluginsWorkbenchDialogs } from "./PluginsWorkbenchDialogs.js";
@@ -53,6 +53,49 @@ function makeMarketItem(id: string, overrides: Partial<MarketplacePluginItem> = 
     installSpec: { kind: "mcp_http", url: `https://mcp.${id}.test/mcp`, authRequired: true },
     ...overrides,
   };
+}
+
+function ConcurrentPluginLoginHarness({
+  entryA,
+  entryB,
+}: {
+  entryA: InstalledPluginEntry;
+  entryB: InstalledPluginEntry;
+}) {
+  const [view, setView] = useState<PluginsNavView>({ kind: "detail", itemKey: entryA.key });
+  return (
+    <div>
+      <button type="button" onClick={() => setView({ kind: "detail", itemKey: entryA.key })}>
+        open-a
+      </button>
+      <button type="button" onClick={() => setView({ kind: "detail", itemKey: entryB.key })}>
+        open-b
+      </button>
+      <PluginsWorkbenchView
+        activeView={view}
+        onSelectView={setView}
+        catalog={{ sources: [], items: [], discoveredInstalled: [], fetchedAt: "now" }}
+        loadingCatalog={false}
+        onRefreshCatalog={async () => {}}
+        plugins={[]}
+        skills={[]}
+        installedEntries={[entryA, entryB]}
+        authProbes={{
+          [entryA.key]: { pluginKey: entryA.key, state: "needs_login", canOpenLoginWindow: true },
+          [entryB.key]: { pluginKey: entryB.key, state: "needs_login", canOpenLoginWindow: true },
+        }}
+        onUpdateAuthProbe={() => {}}
+        onReloadExtensions={async () => {}}
+        project={null}
+        providers={[]}
+        activeProviderId="codex"
+        activeEngineLabel="Codex"
+        engineFilterOnlyCurrent={false}
+        onToggleEngineFilter={() => {}}
+        onRunPromptInChat={() => {}}
+      />
+    </div>
+  );
 }
 
 function makeInstalledMcpEntry(id: string, displayName: string): InstalledPluginEntry {
@@ -741,45 +784,8 @@ describe("Batch 6 Plugins, Connectors, Popover, Toast, Brand Icons & Primitives"
       },
     });
 
-    function Harness() {
-      const [view, setView] = useState<PluginsNavView>({ kind: "detail", itemKey: entryA.key });
-      return (
-        <div>
-          <button type="button" onClick={() => setView({ kind: "detail", itemKey: entryA.key })}>
-            open-a
-          </button>
-          <button type="button" onClick={() => setView({ kind: "detail", itemKey: entryB.key })}>
-            open-b
-          </button>
-          <PluginsWorkbenchView
-            activeView={view}
-            onSelectView={setView}
-            catalog={{ sources: [], items: [], discoveredInstalled: [], fetchedAt: "now" }}
-            loadingCatalog={false}
-            onRefreshCatalog={async () => {}}
-            plugins={[]}
-            skills={[]}
-            installedEntries={[entryA, entryB]}
-            authProbes={{
-              [entryA.key]: { pluginKey: entryA.key, state: "needs_login", canOpenLoginWindow: true },
-              [entryB.key]: { pluginKey: entryB.key, state: "needs_login", canOpenLoginWindow: true },
-            }}
-            onUpdateAuthProbe={() => {}}
-            onReloadExtensions={async () => {}}
-            project={null}
-            providers={[]}
-            activeProviderId="codex"
-            activeEngineLabel="Codex"
-            engineFilterOnlyCurrent={false}
-            onToggleEngineFilter={() => {}}
-            onRunPromptInChat={() => {}}
-          />
-        </div>
-      );
-    }
-
     try {
-      render(<Harness />);
+      render(<ConcurrentPluginLoginHarness entryA={entryA} entryB={entryB} />);
       // Start login for Alpha
       fireEvent.click(screen.getByRole("button", { name: "浏览器登录" }));
       expect(screen.getByRole("button", { name: "等待浏览器授权…" }).hasAttribute("disabled")).toBe(true);

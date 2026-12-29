@@ -5,6 +5,7 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AppState } from "../app/UseAppState.js";
 import { useLocale, useT } from "../app/UseLocale.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { AuthAlertPill } from "./AuthAlertPill.js";
 import type { WelcomeProjectRun } from "./ChatWelcomeLaunchpadModel.js";
 import {
@@ -58,15 +59,17 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
 
   // Refresh recent scheduled runs quietly without frame-0 flash
   const latestRunId = stream?.latestScheduleRun?.run?.id ?? null;
+  const lastFetchedRunIdRef = useRef<string | null>(latestRunId);
   useEffect(() => {
+    lastFetchedRunIdRef.current = latestRunId;
     const cached = projectRunsCache.get(projectKey);
     if (cached) setRecentRuns(cached);
     else setRecentRuns([]);
 
-    if (!activeProjectId || typeof window.veloom?.schedules?.listProjectRuns !== "function") return;
+    const listProjectRuns = tryGetVeloomClient()?.schedules?.listProjectRuns;
+    if (!activeProjectId || typeof listProjectRuns !== "function") return;
     let cancelled = false;
-    void window.veloom.schedules
-      .listProjectRuns(activeProjectId)
+    void listProjectRuns(activeProjectId)
       .catch(() => [])
       .then((runs) => {
         if (cancelled) return;

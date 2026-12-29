@@ -132,7 +132,7 @@ export function asRevision(v: Manifest, parts: Paragraph[]): CoreRevision {
   return { id, title, author, revision, createdAt, note, body: paragraphText(parts) };
 }
 export function libraryHistory(db: CoreDatabase, id: string) {
-  const h = requireItem(readableHeads(db, id)[0], "文档已撤回或无权读取");
+  requireItem(readableHeads(db, id)[0], "文档已撤回或无权读取");
   return db
     .items<Manifest>("SELECT data FROM library_versions WHERE document=? ORDER BY revision", id)
     .map((v) => asRevision(v, loadParts(db, v)));

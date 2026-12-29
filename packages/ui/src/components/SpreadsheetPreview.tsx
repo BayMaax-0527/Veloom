@@ -1,10 +1,11 @@
+import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "@veloom/shared";
 import { ArrowLeft, Check, Copy, Edit3, FileSpreadsheet, Loader2, Search, Sparkles, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
@@ -70,7 +71,7 @@ export function SpreadsheetPreview(props: Props) {
     if (!target || !needsWindow) return;
     let cancelled = false;
     void (
-      readWindow ? readWindow(target) : window.veloom.files.readSpreadsheet(filePath, projectRoot, target)
+      readWindow ? readWindow(target) : getVeloomClient().files.readSpreadsheet(filePath, projectRoot, target)
     ).then(
       (next) => {
         if (!cancelled) setWindowResult({ source: data, target, data: next });
@@ -103,7 +104,7 @@ export function SpreadsheetPreview(props: Props) {
       };
       const next = await (readWindow
         ? readWindow(location)
-        : window.veloom.files.readSpreadsheet(filePath, projectRoot, location));
+        : getVeloomClient().files.readSpreadsheet(filePath, projectRoot, location));
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setManualWindow({ source: data, data: next });
     } catch (err) {
@@ -566,7 +567,11 @@ function SpreadsheetGrid({
       onKeyDown={kb.handleKeyDown}
       onPaste={kb.handlePaste}
     >
-      <header className="editor-header office-single-header" aria-label={t("cm.sheet.toolbarAria")}>
+      <header
+        className="editor-header office-single-header"
+        role="toolbar"
+        aria-label={t("cm.sheet.toolbarAria")}
+      >
         <div className="editor-header-start">
           {onBack && (
             <button

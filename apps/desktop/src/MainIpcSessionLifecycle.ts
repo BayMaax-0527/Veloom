@@ -110,6 +110,7 @@ export async function removeProjectWithTeardown(rt: MainRuntime, projectId: stri
     rt.terminalManager?.disposeProject(project.path);
     unwatchProjectFilesUnderRoot(rt, project.path);
   }
+  rt.workbenchHub?.closeWindowsForProject?.(projectId);
   if (rt.activeProjectId === projectId) {
     rt.activeProjectId = null;
     rt.clearLoomiExternalSelection?.();

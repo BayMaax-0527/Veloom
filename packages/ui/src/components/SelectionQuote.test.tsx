@@ -1,14 +1,14 @@
-import { inspectDomSelection, registerQuoteSource } from "./SelectionQuoteUtils.js";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   computeQuoteVersionDigest,
   type SelectionQuotePayload,
   type SelectionQuoteSaveTarget,
 } from "@veloom/shared/SelectionQuote.js";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SelectionActionPopover } from "./SelectionActionPopover.js";
 import { SelectionQuoteBar, type StagedQuoteItem } from "./SelectionQuoteBar.js";
+import { inspectDomSelection, registerQuoteSource } from "./SelectionQuoteUtils.js";
 
 function selectNodes(startNode: Node, startOffset: number, endNode: Node, endOffset: number) {
   const range = document.createRange();
@@ -17,6 +17,33 @@ function selectNodes(startNode: Node, startOffset: number, endNode: Node, endOff
   const sel = window.getSelection();
   sel?.removeAllRanges();
   sel?.addRange(range);
+}
+
+function SurfaceIsolationHarness({ onQuote }: { onQuote: (quotes: SelectionQuotePayload[]) => void }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  return (
+    <div>
+      <div ref={containerRef} data-testid="surface-timeline">
+        <div
+          data-quotable-source="chat_message"
+          data-quote-id="msg-surface"
+          data-quote-session="s1"
+          data-quote-title="AI 助手"
+          data-quote-version={computeQuoteVersionDigest("前言结论\n\n结尾说明")}
+        >
+          <p data-testid="before-surface">前言结论</p>
+          <section data-veloom-surface="ui">
+            <span data-testid="surface-secret">PRIVATE_VOLATILE_TEXT</span>
+          </section>
+          <div data-surface-preview="">
+            <span data-testid="surface-preview-text">流式预览组件</span>
+          </div>
+          <p data-testid="after-surface">结尾说明</p>
+        </div>
+      </div>
+      <SelectionActionPopover containerRef={containerRef} onQuoteFollowUp={onQuote} />
+    </div>
+  );
 }
 
 function QuoteHarness({
@@ -244,34 +271,7 @@ describe("B3-02 SelectionActionPopover & SelectionQuoteBar", () => {
 
   it("ignores selections inside Veloom Surface panels and omits surface text when spanning across them", async () => {
     const onQuote = vi.fn();
-    function SurfaceIsolationHarness() {
-      const containerRef = useRef<HTMLDivElement>(null);
-      return (
-        <div>
-          <div ref={containerRef} data-testid="surface-timeline">
-            <div
-              data-quotable-source="chat_message"
-              data-quote-id="msg-surface"
-              data-quote-session="s1"
-              data-quote-title="AI 助手"
-              data-quote-version={computeQuoteVersionDigest("前言结论\n\n结尾说明")}
-            >
-              <p data-testid="before-surface">前言结论</p>
-              <section data-veloom-surface="ui">
-                <span data-testid="surface-secret">PRIVATE_VOLATILE_TEXT</span>
-              </section>
-              <div data-surface-preview="">
-                <span data-testid="surface-preview-text">流式预览组件</span>
-              </div>
-              <p data-testid="after-surface">结尾说明</p>
-            </div>
-          </div>
-          <SelectionActionPopover containerRef={containerRef} onQuoteFollowUp={onQuote} />
-        </div>
-      );
-    }
-
-    render(<SurfaceIsolationHarness />);
+    render(<SurfaceIsolationHarness onQuote={onQuote} />);
     const timeline = screen.getByTestId("surface-timeline");
 
     // 1. Selecting inside [data-veloom-surface] must NOT open SelectionActionPopover

@@ -1,34 +1,31 @@
-import { resolve } from "node:path";
-import type { DownloadItem, WebContents } from "electron";
 import type {
   BrowserBridgeActionResult,
   BrowserBridgeControlState,
   BrowserSnapshotElement,
   BrowserSnapshotResult,
 } from "@veloom/shared/BrowserBridgeTypes.js";
+import type { DownloadItem, WebContents } from "electron";
+import {
+  type BrowserBridgeActionContext,
+  runBrowserAct,
+  runBrowserExtract,
+  runBrowserNavigate,
+  runBrowserScreenshot,
+  runBrowserScrollOrWait,
+  runBrowserSnapshot,
+} from "./BrowserBridgeActions.js";
 import {
   type ActLiveVerificationExpectation,
-  captureAxSnapshotOnGuest,
-  dispatchGuestDomAction,
-  extractGuestContent,
   inspectLiveDomElement,
   type ManagedGuestRecord,
   safeWcMeta,
-  verifyLiveElementBeforeAct,
 } from "./BrowserBridgeDomOps.js";
-import {
-  ALLOWED_BROWSER_BRIDGE_PARTITION,
-  assertSafeBrowserNavigationUrl,
-  classifyBrowserHostScope,
-} from "./BrowserBridgePolicy.js";
+import { ALLOWED_BROWSER_BRIDGE_PARTITION, classifyBrowserHostScope } from "./BrowserBridgePolicy.js";
 import {
   type PendingHumanHandoff,
   type PendingOpenRequest,
   rejectPendingOpensForSession,
   resolveMatchingPendingOpen,
-  sleepAbortable,
-  waitForGuestLoadSettle,
-  waitForPendingTabOpen,
 } from "./BrowserBridgeWaiters.js";
 import { routeManagedBrowserDownload } from "./BrowserDownloadGuard.js";
 
@@ -76,9 +73,29 @@ export class BrowserBridge {
   private pendingHuman: PendingHumanHandoff | null = null;
   private pauseResumeWaiters: Array<(decision: "resumed" | "cancelled") => void> = [];
   private readonly settleWakeups = new Set<() => void>();
+  private readonly actionCtx: BrowserBridgeActionContext;
 
   constructor(host: BrowserBridgeHost) {
     this.host = host;
+    this.actionCtx = {
+      getState: () => this.state,
+      updateState: (patch) => this.updateState(patch),
+      resetToIdle: (decision) => this.resetToIdle(decision),
+      assertSessionOwnership: (sessionId) => this.assertSessionOwnership(sessionId),
+      assertSessionUrlAllowed: (sessionId, rawUrl) => this.assertSessionUrlAllowed(sessionId, rawUrl),
+      waitIfPaused: (sessionId, signal) => this.waitIfPaused(sessionId, signal),
+      checkPostAwait: (sessionId, rec, signal) => this.checkPostAwait(sessionId, rec, signal),
+      setSessionProjectRoot: (sessionId, projectRoot) => {
+        this.sessionProjectRoots.set(sessionId, projectRoot);
+      },
+      getSessionTabId: (sessionId) => this.sessionTabs.get(sessionId),
+      getGuest: (tabId) => this.guests.get(tabId),
+      bindSessionTab: (sessionId, tabId) => this.bindSessionTab(sessionId, tabId),
+      resolveActiveGuest: (sessionId) => this.resolveActiveGuest(sessionId),
+      openBrowserTab: (url) => this.host.openBrowserTab(url),
+      pendingOpens: this.pendingOpens,
+      settleWakeups: this.settleWakeups,
+    };
   }
 
   private clearGraceForSession(sessionId: string): void {
@@ -474,165 +491,21 @@ export class BrowserBridge {
     return candidates[candidates.length - 1] ?? null;
   }
 
-  async navigate(
+  navigate(
     sessionId: string,
     projectRoot: string,
     rawUrl: string,
     opts?: { newTab?: boolean; signal?: AbortSignal }
   ): Promise<BrowserBridgeActionResult> {
-    const ownerErr = this.assertSessionOwnership(sessionId);
-    if (ownerErr) return { ok: false, paused: true, error: ownerErr };
-
-    const safeUrl = assertSafeBrowserNavigationUrl(rawUrl);
-    const urlGuardErr = this.assertSessionUrlAllowed(sessionId, safeUrl);
-    if (urlGuardErr) return { ok: false, error: urlGuardErr };
-    this.sessionProjectRoots.set(sessionId, resolve(projectRoot));
-    if (!(await this.waitIfPaused(sessionId, opts?.signal))) {
-      return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
-    }
-    const postEntryOwner = this.assertSessionOwnership(sessionId);
-    if (postEntryOwner) return { ok: false, paused: true, error: postEntryOwner };
-
-    const existingId = this.sessionTabs.get(sessionId);
-    const existing = existingId !== undefined ? this.guests.get(existingId) : undefined;
-    const shouldOpenNew = Boolean(opts?.newTab) || !existing || existing.webContents.isDestroyed();
-
-    let rec: ManagedGuestRecord;
-    try {
-      if (shouldOpenNew) {
-        this.updateState({
-          phase: "controlling",
-          sessionId,
-          tabWebContentsId: null,
-          url: safeUrl,
-          activeAction: "正在打开页面",
-          reason: null,
-        });
-        const openedId = await waitForPendingTabOpen({
-          pendingOpens: this.pendingOpens,
-          sessionId,
-          url: safeUrl,
-          openBrowserTab: (url) => this.host.openBrowserTab(url),
-          signal: opts?.signal,
-        });
-        const found = this.guests.get(openedId);
-        if (!found || found.webContents.isDestroyed()) {
-          return { ok: false, error: "新建浏览器标签页未注册成功或已关闭。" };
-        }
-        rec = found;
-        const postOpenErr = await this.checkPostAwait(sessionId, rec, opts?.signal);
-        if (postOpenErr) return postOpenErr;
-        this.bindSessionTab(sessionId, openedId);
-      } else {
-        rec = existing!;
-        rec.refMap.clear();
-        rec.snapshotUrl = "";
-        this.updateState({
-          phase: "controlling",
-          sessionId,
-          tabWebContentsId: rec.webContents.id,
-          url: safeUrl,
-          activeAction: "正在打开页面",
-          reason: null,
-        });
-        try {
-          await rec.webContents.loadURL(safeUrl);
-        } catch (err) {
-          const code = (err as { errno?: number })?.errno;
-          if (code !== -3 && !String(err).includes("ERR_ABORTED")) throw err;
-        }
-        const postLoadErr = await this.checkPostAwait(sessionId, rec, opts?.signal);
-        if (postLoadErr) return postLoadErr;
-      }
-
-      this.updateState({
-        phase: "controlling",
-        sessionId,
-        tabWebContentsId: rec.webContents.id,
-        url: safeUrl,
-        activeAction: "等待页面加载",
-        reason: null,
-      });
-      await waitForGuestLoadSettle(rec.webContents, this.settleWakeups, 15_000, opts?.signal);
-      const postSettleErr = await this.checkPostAwait(sessionId, rec, opts?.signal);
-      if (postSettleErr) return postSettleErr;
-
-      const { url, title } = safeWcMeta(rec.webContents);
-      const landedErr = this.assertSessionUrlAllowed(sessionId, url);
-      if (landedErr) {
-        if (this.state.sessionId === sessionId) this.updateState({ activeAction: null });
-        return { ok: false, error: landedErr };
-      }
-      if (this.state.sessionId === sessionId) this.updateState({ url, title, activeAction: null });
-      return {
-        ok: true,
-        tabId: rec.webContents.id,
-        url,
-        title,
-        recentDownloads: [...rec.recentDownloads],
-      };
-    } catch (err) {
-      if (this.state.sessionId === sessionId) {
-        if (this.state.tabWebContentsId === null) this.resetToIdle("cancelled");
-        else this.updateState({ activeAction: null });
-      }
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
+    return runBrowserNavigate(this.actionCtx, sessionId, projectRoot, rawUrl, opts);
   }
 
-  async snapshot(
+  snapshot(
     sessionId: string,
     projectRoot: string,
     opts?: { maxElements?: number; signal?: AbortSignal }
   ): Promise<BrowserSnapshotResult> {
-    const ownerErr = this.assertSessionOwnership(sessionId);
-    if (ownerErr) return { ok: false, error: ownerErr };
-
-    this.sessionProjectRoots.set(sessionId, resolve(projectRoot));
-    if (!(await this.waitIfPaused(sessionId, opts?.signal))) {
-      return { ok: false, error: "浏览器操控已由用户取消或暂停。" };
-    }
-    const rec = this.resolveActiveGuest(sessionId);
-    if (!rec) {
-      return {
-        ok: false,
-        error: "当前没有已打开的右栏浏览器标签页，请先调用 veloom_browser_navigate 打开网址。",
-      };
-    }
-    this.bindSessionTab(sessionId, rec.webContents.id);
-    const metaStart = safeWcMeta(rec.webContents);
-    const snapUrlErr = this.assertSessionUrlAllowed(sessionId, metaStart.url);
-    if (snapUrlErr) return { ok: false, error: snapUrlErr };
-    this.updateState({
-      phase: "controlling",
-      sessionId,
-      tabWebContentsId: rec.webContents.id,
-      url: metaStart.url,
-      title: metaStart.title,
-      activeAction: "读取页面交互结构",
-    });
-
-    try {
-      const { elements, summaryText, metrics } = await captureAxSnapshotOnGuest(rec, opts);
-      const { url, title } = safeWcMeta(rec.webContents);
-      rec.snapshotUrl = url;
-      this.updateState({ url, title, activeAction: null });
-      return {
-        ok: true,
-        tabId: rec.webContents.id,
-        url,
-        title,
-        scrollY: metrics.scrollY,
-        scrollHeight: metrics.scrollHeight,
-        viewportHeight: metrics.viewportHeight,
-        elements,
-        summaryText,
-        recentDownloads: [...rec.recentDownloads],
-      };
-    } catch (err) {
-      this.updateState({ activeAction: null });
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
+    return runBrowserSnapshot(this.actionCtx, sessionId, projectRoot, opts);
   }
 
   getCachedElement(sessionId: string, ref: string): { url: string; element: BrowserSnapshotElement } | null {
@@ -651,7 +524,7 @@ export class BrowserBridge {
     return inspectLiveDomElement(rec, ref, el);
   }
 
-  async act(
+  act(
     sessionId: string,
     projectRoot: string,
     params: {
@@ -662,63 +535,10 @@ export class BrowserBridge {
       verification?: ActLiveVerificationExpectation;
     }
   ): Promise<BrowserBridgeActionResult> {
-    const ownerErr = this.assertSessionOwnership(sessionId);
-    if (ownerErr) return { ok: false, paused: true, error: ownerErr };
-
-    this.sessionProjectRoots.set(sessionId, resolve(projectRoot));
-    if (!(await this.waitIfPaused(sessionId, params.signal))) {
-      return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
-    }
-    const rec = this.resolveActiveGuest(sessionId);
-    if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
-    this.bindSessionTab(sessionId, rec.webContents.id);
-    const el = rec.refMap.get(params.ref.trim());
-    if (!el) {
-      return {
-        ok: false,
-        error: `未找到元素引用 ${params.ref}，请先调用 veloom_browser_snapshot 刷新页面编号。`,
-      };
-    }
-
-    const verified = await verifyLiveElementBeforeAct(rec, el, params);
-    if (!verified.ok) return { ok: false, error: verified.error };
-    const postVerifyErr = await this.checkPostAwait(sessionId, rec, params.signal);
-    if (postVerifyErr) return postVerifyErr;
-    const liveUrlErr = this.assertSessionUrlAllowed(sessionId, verified.url);
-    if (liveUrlErr) return { ok: false, error: liveUrlErr };
-
-    this.updateState({
-      phase: "controlling",
-      sessionId,
-      tabWebContentsId: rec.webContents.id,
-      activeAction:
-        params.action === "click"
-          ? `点击 ${el.name || el.ref}`
-          : params.action === "fill"
-            ? `输入 ${el.name || el.ref}`
-            : `选择 ${el.name || el.ref}`,
-    });
-
-    try {
-      await dispatchGuestDomAction(rec, el, params);
-      const { url, title } = safeWcMeta(rec.webContents);
-      this.updateState({ url, title, activeAction: null });
-      return {
-        ok: true,
-        tabId: rec.webContents.id,
-        url,
-        title,
-        recentDownloads: [...rec.recentDownloads],
-      };
-    } catch (err) {
-      rec.dispatchingCdpInput = false;
-      const { url, title } = safeWcMeta(rec.webContents);
-      this.updateState({ url, title, activeAction: null });
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
+    return runBrowserAct(this.actionCtx, sessionId, projectRoot, params);
   }
 
-  async scrollOrWait(
+  scrollOrWait(
     sessionId: string,
     projectRoot: string,
     params: {
@@ -729,133 +549,22 @@ export class BrowserBridge {
       signal?: AbortSignal;
     }
   ): Promise<BrowserBridgeActionResult> {
-    const ownerErr = this.assertSessionOwnership(sessionId);
-    if (ownerErr) return { ok: false, paused: true, error: ownerErr };
-
-    this.sessionProjectRoots.set(sessionId, resolve(projectRoot));
-    if (!(await this.waitIfPaused(sessionId, params.signal))) {
-      return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
-    }
-    const rec = this.resolveActiveGuest(sessionId);
-    if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
-    const scrollUrlErr = this.assertSessionUrlAllowed(sessionId, safeWcMeta(rec.webContents).url);
-    if (scrollUrlErr) return { ok: false, error: scrollUrlErr };
-    this.bindSessionTab(sessionId, rec.webContents.id);
-
-    if (params.direction) {
-      const delta = Math.max(120, Math.min(2400, Math.round(params.amount ?? 600)));
-      const signed = params.direction === "up" ? -delta : delta;
-      await rec.webContents.executeJavaScript(`window.scrollBy(0, ${signed})`).catch(() => {});
-    }
-
-    if (params.waitForText?.trim()) {
-      const needle = params.waitForText.trim();
-      const timeoutMs = Math.min(15_000, Math.max(1000, params.waitMs ?? 8000));
-      let matched = false;
-      let elapsedMs = 0;
-      while (elapsedMs < timeoutMs) {
-        const prePollErr = await this.checkPostAwait(sessionId, rec, params.signal);
-        if (prePollErr) return prePollErr;
-        const stepStart = Date.now();
-        const found = await rec.webContents
-          .executeJavaScript(`(document.body?.innerText || "").includes(${JSON.stringify(needle)})`)
-          .catch(() => false);
-        if (found) {
-          matched = true;
-          break;
-        }
-        const postPollErr = await this.checkPostAwait(sessionId, rec, params.signal);
-        if (postPollErr) return postPollErr;
-        const remain = timeoutMs - (elapsedMs + (Date.now() - stepStart));
-        if (remain <= 0) break;
-        await sleepAbortable(Math.min(300, remain), this.settleWakeups, params.signal);
-        elapsedMs += Date.now() - stepStart;
-      }
-      if (!matched) {
-        const finalErr = await this.checkPostAwait(sessionId, rec, params.signal);
-        if (finalErr) return finalErr;
-        const { url, title } = safeWcMeta(rec.webContents);
-        return {
-          ok: false,
-          tabId: rec.webContents.id,
-          url,
-          title,
-          error: `等待页面出现文本「${needle.slice(0, 60)}」超时（${Math.round(timeoutMs / 1000)}s）。`,
-        };
-      }
-    } else if (params.waitMs && params.waitMs > 0) {
-      await sleepAbortable(Math.min(10_000, params.waitMs), this.settleWakeups, params.signal);
-      const postWaitErr = await this.checkPostAwait(sessionId, rec, params.signal);
-      if (postWaitErr) return postWaitErr;
-    }
-
-    const { url, title } = safeWcMeta(rec.webContents);
-    return { ok: true, tabId: rec.webContents.id, url, title, recentDownloads: [...rec.recentDownloads] };
+    return runBrowserScrollOrWait(this.actionCtx, sessionId, projectRoot, params);
   }
 
-  async extract(
+  extract(
     sessionId: string,
     mode: "text" | "tables" | "console",
     signal?: AbortSignal
   ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
-    const ownerErr = this.assertSessionOwnership(sessionId);
-    if (ownerErr) return { ok: false, error: ownerErr };
-    if (!(await this.waitIfPaused(sessionId, signal))) {
-      return { ok: false, error: "浏览器操控已由用户暂停或取消，已阻止读取页面内容。" };
-    }
-    const rec = this.resolveActiveGuest(sessionId);
-    if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
-    const { url, title } = safeWcMeta(rec.webContents);
-    const extractUrlErr = this.assertSessionUrlAllowed(sessionId, url);
-    if (extractUrlErr) return { ok: false, error: extractUrlErr };
-    this.bindSessionTab(sessionId, rec.webContents.id);
-    if (mode === "console") {
-      return {
-        ok: true,
-        data: {
-          url,
-          title,
-          errors: [...rec.consoleErrors],
-          recentDownloads: [...rec.recentDownloads],
-        },
-      };
-    }
-    try {
-      const data = await extractGuestContent(rec, mode);
-      return {
-        ok: true,
-        data: {
-          ...(typeof data === "object" && data ? data : { value: data }),
-          recentDownloads: [...rec.recentDownloads],
-        },
-      };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
+    return runBrowserExtract(this.actionCtx, sessionId, mode, signal);
   }
 
-  async screenshot(
+  screenshot(
     sessionId: string,
     signal?: AbortSignal
   ): Promise<{ ok: boolean; dataBase64?: string; url?: string; title?: string; error?: string }> {
-    const ownerErr = this.assertSessionOwnership(sessionId);
-    if (ownerErr) return { ok: false, error: ownerErr };
-    if (!(await this.waitIfPaused(sessionId, signal))) {
-      return { ok: false, error: "浏览器操控已由用户暂停或取消，已阻止截取页面画面。" };
-    }
-    const rec = this.resolveActiveGuest(sessionId);
-    if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
-    const shotUrlErr = this.assertSessionUrlAllowed(sessionId, safeWcMeta(rec.webContents).url);
-    if (shotUrlErr) return { ok: false, error: shotUrlErr };
-    this.bindSessionTab(sessionId, rec.webContents.id);
-    try {
-      const image = await rec.webContents.capturePage();
-      const png = image.toPNG();
-      const { url, title } = safeWcMeta(rec.webContents);
-      return { ok: true, dataBase64: png.toString("base64"), url, title };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
+    return runBrowserScreenshot(this.actionCtx, sessionId, signal);
   }
 
   async requestHuman(

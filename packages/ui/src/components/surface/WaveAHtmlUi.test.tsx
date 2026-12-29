@@ -68,49 +68,42 @@ describe("Wave A: Standard HTML inline interactive stage & snippet preview", () 
 
   it("adds an inline expand button on .html file deliverable cards in MessageTimeline", async () => {
     const appMock = vi.fn(async () => SANDBOX_URL);
-    setVeloomClient(createMockVeloomClient({ surface: { app: appMock } }));
-    const prevVeloom = window.veloom;
-    Object.defineProperty(window, "veloom", {
-      configurable: true,
-      value: {
-        ...(prevVeloom ?? {}),
+    setVeloomClient(
+      createMockVeloomClient({
+        surface: { app: appMock },
         files: {
-          ...(prevVeloom?.files ?? {}),
           readText: vi.fn(async () => ({
             content: "<!doctype html><html><head><title>互动报表</title></head><body>OK</body></html>",
+            size: 79,
             revision: "1",
           })),
         },
-      },
-    });
-    try {
-      render(
-        <MessageTimeline
-          providerLabel="DeepSeek"
-          projectRoot="/workspace"
-          onOpenLocalFile={vi.fn()}
-          blocks={[
-            {
-              id: "b1",
-              type: "tool",
-              tool: {
-                toolCallId: "t1",
-                name: "veloom_present_files",
-                title: "present_files",
-                kind: "edit",
-                status: "completed",
-                locations: [{ path: "/workspace/report.html" }],
-              },
+      })
+    );
+    render(
+      <MessageTimeline
+        providerLabel="DeepSeek"
+        projectRoot="/workspace"
+        onOpenLocalFile={vi.fn()}
+        blocks={[
+          {
+            id: "b1",
+            type: "tool",
+            tool: {
+              toolCallId: "t1",
+              name: "veloom_present_files",
+              title: "present_files",
+              kind: "edit",
+              status: "completed",
+              locations: [{ path: "/workspace/report.html" }],
             },
-          ]}
-        />
-      );
+          },
+        ]}
+      />
+    );
 
-      const expandInline = screen.getByRole("button", { name: /原地展开|Expand inline/ });
-      fireEvent.click(expandInline);
-      expect(await screen.findByText("互动报表")).toBeTruthy();
-    } finally {
-      Object.defineProperty(window, "veloom", { configurable: true, value: prevVeloom });
-    }
+    const expandInline = screen.getByRole("button", { name: /原地展开|Expand inline/ });
+    fireEvent.click(expandInline);
+    expect(await screen.findByText("互动报表")).toBeTruthy();
   });
 });

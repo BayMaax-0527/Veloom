@@ -1,5 +1,5 @@
+import type { BrowserBridgeControlState, PromptAttachment } from "@veloom/shared";
 import { t as translate } from "@veloom/shared/I18n.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -13,17 +13,13 @@ import {
   RotateCw,
   X,
 } from "lucide-react";
-import type { BrowserBridgeControlState, PromptAttachment } from "@veloom/shared";
-import type { ElectronWebviewElement } from "../Global.d.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import type { ElectronWebviewElement } from "../Global.d.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
-import {
-  consumeTabTransferSnapshot,
-  registerBrowserTabWebContentsId,
-  registerTabTransferCollector,
-} from "./UseWorkbenchDockSync.js";
 import {
   type BrowserHistoryItem,
   buildUntrustedWebExcerptPrompt,
@@ -43,6 +39,11 @@ import {
   saveHistory,
   shouldPersistBrowserHistoryUrl,
 } from "./RightBrowserHelpers.js";
+import {
+  consumeTabTransferSnapshot,
+  registerBrowserTabWebContentsId,
+  registerTabTransferCollector,
+} from "./UseWorkbenchDockSync.js";
 
 export {
   buildUntrustedWebExcerptPrompt,
@@ -154,17 +155,18 @@ export function RightBrowserTab({
     return () => window.removeEventListener("veloom:browser-download", onDl);
   }, []);
   useEffect(() => {
-    if (typeof window.veloom?.browserBridge?.getState !== "function") return;
+    const bridge = tryGetVeloomClient()?.browserBridge;
+    if (typeof bridge?.getState !== "function") return;
     let cancelled = false;
-    void window.veloom.browserBridge
+    void bridge
       .getState()
       .then((next) => {
         if (!cancelled) setBridgeState(next);
       })
       .catch(() => {});
     const unsub =
-      typeof window.veloom?.browserBridge?.onStateChange === "function"
-        ? window.veloom.browserBridge.onStateChange((next) => {
+      typeof bridge.onStateChange === "function"
+        ? bridge.onStateChange((next) => {
             if (!cancelled) setBridgeState(next);
           })
         : undefined;
@@ -200,11 +202,14 @@ export function RightBrowserTab({
     };
   }, []);
 
-  function flashToast(msg: string) {
-    toast.show(msg);
-  }
+  const flashToast = useCallback(
+    (msg: string) => {
+      toast.show(msg);
+    },
+    [toast]
+  );
 
-  function recordHistoryVisit(url: string, title?: string) {
+  const recordHistoryVisit = useCallback((url: string, title?: string) => {
     const safeUrl = sanitizeBrowserHistoryUrl(url);
     if (!safeUrl) return;
     const latest = loadHistory();
@@ -218,7 +223,7 @@ export function RightBrowserTab({
     saveHistory(next);
     setHistory(next);
     window.dispatchEvent(new Event("veloom:browser-history-updated"));
-  }
+  }, []);
 
   // Close history popover on outside click, Escape, or focus moving into webview / outside window
   useEffect(() => {
@@ -363,7 +368,7 @@ export function RightBrowserTab({
       wv.removeEventListener("did-fail-load", handleFailLoad);
       wv.removeEventListener("render-process-gone", handleRendererGone);
     };
-  }, [committedUrl]);
+  }, [committedUrl, recordHistoryVisit]);
 
   function clearHistory() {
     setHistory([]);
@@ -438,7 +443,7 @@ export function RightBrowserTab({
       }
       return sent;
     },
-    [onSendPageToChat, committedUrl, addressInput, pageTitle, t]
+    [onSendPageToChat, committedUrl, addressInput, pageTitle, t, flashToast]
   );
 
   useEffect(() => {
@@ -522,7 +527,7 @@ export function RightBrowserTab({
             priority: 30,
             onSelect: () => {
               const safe = sanitizeSafeHttpUrl(addressInput || committedUrl);
-              if (safe) void window.veloom.files.openExternalUrl(safe);
+              if (safe) void getVeloomClient().files.openExternalUrl(safe);
             },
           },
         ]
@@ -687,7 +692,7 @@ export function RightBrowserTab({
                 <button
                   type="button"
                   className="vl-capsule-pill vl-capsule-neutral"
-                  onClick={() => void window.veloom?.browserBridge?.pause?.()}
+                  onClick={() => void tryGetVeloomClient()?.browserBridge?.pause?.()}
                 >
                   <Hand size={12} />
                   <span>{t("dr.browser.bridgeTakeover")}</span>
@@ -697,7 +702,7 @@ export function RightBrowserTab({
                   <button
                     type="button"
                     className="vl-capsule-pill vl-capsule-primary"
-                    onClick={() => void window.veloom?.browserBridge?.resume?.()}
+                    onClick={() => void tryGetVeloomClient()?.browserBridge?.resume?.()}
                   >
                     <Play size={11} />
                     <span>
@@ -709,7 +714,7 @@ export function RightBrowserTab({
                   <button
                     type="button"
                     className="vl-capsule-pill vl-capsule-neutral"
-                    onClick={() => void window.veloom?.browserBridge?.cancel?.()}
+                    onClick={() => void tryGetVeloomClient()?.browserBridge?.cancel?.()}
                   >
                     <X size={12} />
                     <span>{t("common.stop")}</span>

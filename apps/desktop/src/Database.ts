@@ -1,12 +1,8 @@
-import { deriveInheritedHistoryScope, parseHistoryScope } from "./ConversationHistory.js";
-import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
-import { surfaceRecord } from "./SurfaceStorage.js";
-import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import type {
-  ConversationGroup,
   ConversationOrganization,
   MessageRecord,
   ModelRetryTarget,
@@ -24,19 +20,33 @@ import type {
   ToolCallItem,
   UsageEventInput,
 } from "@veloom/shared/Types.js";
+import type { HistoryScope } from "./ConversationHistory.js";
 import {
-  deleteSessionAuxiliaryRows,
-  deleteSessionFts,
-  indexMessageFts,
-  normalizeProjectPathForCompare,
-  pruneOldScheduledTaskRuns,
-  runTransaction,
-  verifyDatabaseIntegrity,
-  type FtsState,
-} from "./DatabaseSchema.js";
+  addMessageRow,
+  getMessageAttachmentsForPromptRow,
+  listMatterChatOptionsRows,
+  listMatterChatRows,
+  listMessagesRows,
+  type MessageInput,
+  type MessageSearchHit,
+  markMessageBlocksRow,
+  replaceSessionMessagesWithCompactionRows,
+  replaceTurnFromRows,
+  type SearchMessagesOptions,
+  searchMessagesRows,
+} from "./DatabaseMessages.js";
 import { migrateDatabase } from "./DatabaseMigrations.js";
-import { veloomLogger } from "./VeloomLogger.js";
-import { sanitizeFallbackSessionTitle } from "./SessionAutoTitle.js";
+import {
+  createGroupRow,
+  getOrganizationRow,
+  getProjectRow,
+  hideProjectRow,
+  listProjectsRows,
+  removeGroupRow,
+  renameGroupRow,
+  updateOrganizationRow,
+  upsertProjectRow,
+} from "./DatabaseProjectsOrg.js";
 import {
   createTaskRun as createTaskRunRow,
   deleteScheduledTask as deleteScheduledTaskRow,
@@ -54,44 +64,54 @@ import {
   toggleScheduledTask as toggleScheduledTaskRow,
   upsertScheduledTask as upsertScheduledTaskRow,
 } from "./DatabaseScheduledTasks.js";
-import {
-  queryUsage,
-  listSessionUsageRows,
-  recordUsageEvent as insertUsageEvent,
-  type SessionUsageEventRow,
-} from "./DatabaseUsage.js";
+import { type FtsState, pruneOldScheduledTaskRuns, verifyDatabaseIntegrity } from "./DatabaseSchema.js";
 import { forkSessionForModelRetryRow, listChildBranchesRows } from "./DatabaseSessionBranches.js";
 import {
   clearSessionRunningStateRow,
   getSessionActiveGoalRow,
   getSessionPlanModeRow,
   getSessionRunningStateRow,
+  type InterruptedSessionRow,
   listInterruptedSessionRows,
   setSessionActiveGoalRow,
   setSessionPlanModeRow,
   setSessionRunningStateRow,
   updateMessageToolStateRow,
-  type InterruptedSessionRow,
 } from "./DatabaseSessionRuntime.js";
 import {
-  addMessageRow,
-  escapeLikePattern,
-  getMessageAttachmentsForPromptRow,
-  listMatterChatOptionsRows,
-  listMatterChatRows,
-  listMessagesRows,
-  markMessageBlocksRow,
-  type MessageInput,
-  type MessageSearchHit,
-  type SearchMessagesOptions,
-  replaceSessionMessagesWithCompactionRows,
-  replaceTurnFromRows,
-  searchMessagesRows,
-} from "./DatabaseMessages.js";
+  applyScopedCompactionRow,
+  cloneSessionSnapshotRow,
+  createOrReuseEmptySessionRow,
+  createSessionRow,
+  deleteSessionRow,
+  forkSessionFromMessageRow,
+  getHistoryScopeRow,
+  getSessionRow,
+  inheritHistoryScopeRow,
+  listSessionsRows,
+  moveSessionToGroupRow,
+  pruneDuplicateEmptySessionsRows,
+  renameSessionRow,
+  reorderSessionsRows,
+  saveHistoryScopeRow,
+  setSessionArchivedRow,
+  setSessionPinnedRow,
+  updateSessionAcpIdRow,
+  updateSessionConfigRow,
+  updateSessionTitleIfDefaultRow,
+} from "./DatabaseSessions.js";
+import {
+  recordUsageEvent as insertUsageEvent,
+  listSessionUsageRows,
+  queryUsage,
+  type SessionUsageEventRow,
+} from "./DatabaseUsage.js";
+import { surfaceRecord } from "./SurfaceStorage.js";
+import { veloomLogger } from "./VeloomLogger.js";
 
 export type { MessageInput, MessageSearchHit, SearchMessagesOptions } from "./DatabaseMessages.js";
-export type { InterruptedSessionRow } from "./DatabaseSessionRuntime.js";
 export { quarantineCorruptedDatabase, verifyDatabaseIntegrity } from "./DatabaseSchema.js";
+export type { InterruptedSessionRow } from "./DatabaseSessionRuntime.js";
 
 export class VeloomDatabase {
   private readonly db: DatabaseSync;
@@ -129,184 +149,36 @@ export class VeloomDatabase {
     }
   }
 
-  private static readonly SESSION_COLUMNS =
-    `id, project_id, provider_id, model_id, thought_level, mode_id, acp_session_id, title,
-                  group_id, pinned, archived, loom_reference_enabled, linked_action_id,
-                  parent_session_id, parent_message_id, branch_origin_message_id, branch_model_label,
-                  plan_mode, sort_order, created_at, updated_at`;
-
-  private static readonly SESSION_COLUMNS_S =
-    `s.id, s.project_id, s.provider_id, s.model_id, s.thought_level, s.mode_id, s.acp_session_id, s.title,
-                  s.group_id, s.pinned, s.archived, s.loom_reference_enabled, s.linked_action_id,
-                  s.parent_session_id, s.parent_message_id, s.branch_origin_message_id, s.branch_model_label,
-                  s.plan_mode, s.sort_order, s.created_at, s.updated_at`;
-
-  private mapSession(r: Record<string, unknown>): SessionRecord {
-    return {
-      id: String(r.id),
-      projectId: String(r.project_id),
-      providerId: String(r.provider_id) as ProviderId,
-      modelId: r.model_id ? String(r.model_id) : null,
-      thoughtLevel: r.thought_level ? String(r.thought_level) : null,
-      modeId: r.mode_id ? String(r.mode_id) : null,
-      acpSessionId: r.acp_session_id ? String(r.acp_session_id) : null,
-      title: String(r.title),
-      groupId: r.group_id ? String(r.group_id) : null,
-      pinned: Boolean(Number(r.pinned ?? 0)),
-      archived: Boolean(Number(r.archived ?? 0)),
-      loomReferenceEnabled: Boolean(Number(r.loom_reference_enabled ?? 0)),
-      linkedActionId: r.linked_action_id ? String(r.linked_action_id) : null,
-      parentSessionId: r.parent_session_id ? String(r.parent_session_id) : null,
-      parentMessageId: r.parent_message_id ? String(r.parent_message_id) : null,
-      branchOriginMessageId: r.branch_origin_message_id ? String(r.branch_origin_message_id) : null,
-      branchModelLabel: r.branch_model_label ? String(r.branch_model_label) : null,
-      planMode: Boolean(Number(r.plan_mode ?? 0)),
-      sortOrder: Number(r.sort_order ?? 0),
-      ...(r.message_count !== undefined ? { messageCount: Number(r.message_count ?? 0) } : {}),
-      createdAt: String(r.created_at),
-      updatedAt: String(r.updated_at),
-    };
-  }
-
-  private mapProject(r: Record<string, string>): ProjectRecord {
-    return {
-      id: r.id,
-      name: r.name,
-      path: r.path,
-      createdAt: r.created_at,
-      lastOpenedAt: r.last_opened_at,
-    };
-  }
-
   listProjects(options: { includeHidden?: boolean } = {}): ProjectRecord[] {
-    const filter = options.includeHidden ? "" : "WHERE hidden = 0";
-    const rows = this.db
-      .prepare(`SELECT id, name, path, created_at, last_opened_at FROM projects
-      ${filter} ORDER BY last_opened_at DESC`)
-      .all() as Array<Record<string, string>>;
-    return rows.map((r) => this.mapProject(r));
+    return listProjectsRows(this.db, options);
   }
 
   upsertProject(name: string, folderPath: string): ProjectRecord {
-    const now = new Date().toISOString();
-    const targetKey = normalizeProjectPathForCompare(folderPath);
-    return runTransaction(this.db, () => {
-      const existing = this.db
-        .prepare("SELECT id, name, path, created_at, last_opened_at FROM projects")
-        .all() as Array<Record<string, string>>;
-      const matched = existing.find((row) => normalizeProjectPathForCompare(row.path) === targetKey);
-      if (matched) {
-        this.db
-          .prepare("UPDATE projects SET last_opened_at = ?, hidden = 0 WHERE id = ?")
-          .run(now, matched.id);
-        return this.mapProject({ ...matched, last_opened_at: now });
-      }
-      const r = this.db
-        .prepare(`
-        INSERT INTO projects (id, name, path, created_at, last_opened_at) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(path) DO UPDATE SET last_opened_at = excluded.last_opened_at, hidden = 0
-        RETURNING id, name, path, created_at, last_opened_at
-      `)
-        .get(randomUUID(), name, folderPath, now, now) as Record<string, string>;
-      return this.mapProject(r);
-    });
+    return upsertProjectRow(this.db, name, folderPath);
   }
 
   getProject(projectId: string, options: { includeHidden?: boolean } = {}): ProjectRecord | null {
-    const filter = options.includeHidden ? "" : " AND hidden = 0";
-    const r = this.db
-      .prepare(`SELECT id, name, path, created_at, last_opened_at FROM projects WHERE id = ?${filter}`)
-      .get(projectId) as Record<string, string> | undefined;
-    return r ? this.mapProject(r) : null;
+    return getProjectRow(this.db, projectId, options);
   }
 
   hideProject(projectId: string): void {
-    this.db.prepare("UPDATE projects SET hidden = 1 WHERE id = ?").run(projectId);
+    hideProjectRow(this.db, projectId);
   }
 
   listSessions(projectId: string, query?: string): SessionRecord[] {
-    const trimmed = (query ?? "").trim();
-    if (!trimmed) {
-      const rows = this.db
-        .prepare(
-          `SELECT ${VeloomDatabase.SESSION_COLUMNS_S},
-                  (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
-           FROM sessions s WHERE s.project_id = ? ORDER BY s.sort_order ASC, s.updated_at DESC`
-        )
-        .all(projectId) as Array<Record<string, unknown>>;
-      return rows.map((r) => this.mapSession(r));
-    }
-
-    const pattern = `%${escapeLikePattern(trimmed)}%`;
-    const rows = this.db
-      .prepare(
-        `SELECT ${VeloomDatabase.SESSION_COLUMNS_S},
-                (SELECT COUNT(*) FROM messages m2 WHERE m2.session_id = s.id) AS message_count
-         FROM sessions s
-         WHERE s.project_id = ?
-           AND (s.title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.content LIKE ? ESCAPE '\\'))
-         ORDER BY s.sort_order ASC, s.updated_at DESC`
-      )
-      .all(projectId, pattern, pattern) as Array<Record<string, unknown>>;
-    return rows.map((r) => this.mapSession(r));
+    return listSessionsRows(this.db, projectId, query);
   }
 
   getSession(sessionId: string): SessionRecord | null {
-    const r = this.db
-      .prepare(
-        `SELECT ${VeloomDatabase.SESSION_COLUMNS_S},
-                (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
-         FROM sessions s WHERE s.id = ?`
-      )
-      .get(sessionId) as Record<string, unknown> | undefined;
-    if (!r) return null;
-    return this.mapSession(r);
+    return getSessionRow(this.db, sessionId);
   }
 
   createSession(projectId: string, providerId: ProviderId, title = "新对话"): SessionRecord {
-    const id = randomUUID();
-    const now = new Date().toISOString();
-    const minRow = this.db
-      .prepare("SELECT COALESCE(MIN(sort_order), 0) AS min_order FROM sessions WHERE project_id = ?")
-      .get(projectId) as { min_order: number };
-    const nextOrder = Number(minRow?.min_order ?? 0) - 1;
-    this.db
-      .prepare(
-        `INSERT INTO sessions (id, project_id, provider_id, model_id, thought_level, acp_session_id, title,
-                               group_id, pinned, archived, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, NULL, NULL, NULL, ?, NULL, 0, 0, ?, ?, ?)`
-      )
-      .run(id, projectId, providerId, title, nextOrder, now, now);
-    return this.getSession(id)!;
-  }
-
-  private listEmptyDefaultSessions(projectId: string): SessionRecord[] {
-    const rows = this.db
-      .prepare(
-        `SELECT ${VeloomDatabase.SESSION_COLUMNS_S}
-         FROM sessions s
-         WHERE s.project_id = ?
-           AND s.archived = 0
-           AND s.linked_action_id IS NULL
-           AND s.parent_session_id IS NULL
-           AND s.title = '新对话'
-           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
-         ORDER BY s.pinned DESC, s.sort_order ASC, s.updated_at DESC`
-      )
-      .all(projectId) as Array<Record<string, unknown>>;
-    return rows.map((r) => this.mapSession(r));
+    return createSessionRow(this.db, projectId, providerId, title);
   }
 
   pruneDuplicateEmptySessions(projectId: string, excludeIds?: ReadonlySet<string>): number {
-    const candidates = this.listEmptyDefaultSessions(projectId).filter((s) => !excludeIds?.has(s.id));
-    if (candidates.length <= 1) return 0;
-    const removable = candidates.slice(1).filter((s) => !s.pinned && !s.groupId);
-    if (removable.length === 0) return 0;
-    runTransaction(this.db, () => {
-      const del = this.db.prepare("DELETE FROM sessions WHERE id = ?");
-      for (const extra of removable) del.run(extra.id);
-    });
-    return removable.length;
+    return pruneDuplicateEmptySessionsRows(this.db, projectId, excludeIds);
   }
 
   createOrReuseEmptySession(
@@ -314,171 +186,50 @@ export class VeloomDatabase {
     providerId: ProviderId,
     excludeIds?: ReadonlySet<string>
   ): SessionRecord {
-    return runTransaction(this.db, () => {
-      const candidates = this.listEmptyDefaultSessions(projectId).filter((s) => !excludeIds?.has(s.id));
-      if (candidates.length === 0) {
-        return this.createSession(projectId, providerId, "新对话");
-      }
-      const [reused, ...extras] = candidates;
-      const removable = extras.filter((s) => !s.pinned && !s.groupId);
-      if (removable.length > 0) {
-        const del = this.db.prepare("DELETE FROM sessions WHERE id = ?");
-        for (const extra of removable) del.run(extra.id);
-      }
-      const now = new Date().toISOString();
-      const minRow = this.db
-        .prepare("SELECT COALESCE(MIN(sort_order), 0) AS min_order FROM sessions WHERE project_id = ?")
-        .get(projectId) as { min_order: number };
-      const minOrder = Number(minRow?.min_order ?? 0);
-      const nextOrder = reused.sortOrder <= minOrder ? reused.sortOrder : minOrder - 1;
-      this.db
-        .prepare(
-          `UPDATE sessions
-           SET provider_id = ?, model_id = NULL, thought_level = NULL, mode_id = NULL, acp_session_id = NULL,
-               plan_mode = 0, active_goal_json = NULL, loom_reference_enabled = 0, history_scope_json = NULL,
-               sort_order = ?, updated_at = ?
-           WHERE id = ?`
-        )
-        .run(providerId, nextOrder, now, reused.id);
-      return this.getSession(reused.id)!;
-    });
+    return createOrReuseEmptySessionRow(this.db, projectId, providerId, excludeIds);
   }
 
   renameSession(sessionId: string, title: string): SessionRecord {
-    const trimmed = title.trim();
-    if (!trimmed) throw new Error("对话名称不能为空");
-    const now = new Date().toISOString();
-    this.db
-      .prepare("UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?")
-      .run(trimmed, now, sessionId);
-    const updated = this.getSession(sessionId);
-    if (!updated) throw new Error("会话不存在");
-    return updated;
+    return renameSessionRow(this.db, sessionId, title);
   }
 
   setSessionPinned(sessionId: string, pinned: boolean): SessionRecord {
-    this.db.prepare("UPDATE sessions SET pinned = ? WHERE id = ?").run(pinned ? 1 : 0, sessionId);
-    const updated = this.getSession(sessionId);
-    if (!updated) throw new Error("会话不存在");
-    return updated;
+    return setSessionPinnedRow(this.db, sessionId, pinned);
   }
 
   setSessionArchived(sessionId: string, archived: boolean): SessionRecord {
-    this.db
-      .prepare(
-        "UPDATE sessions SET archived = ?, pinned = CASE WHEN ? = 1 THEN 0 ELSE pinned END WHERE id = ?"
-      )
-      .run(archived ? 1 : 0, archived ? 1 : 0, sessionId);
-    const updated = this.getSession(sessionId);
-    if (!updated) throw new Error("会话不存在");
-    return updated;
+    return setSessionArchivedRow(this.db, sessionId, archived);
   }
 
   moveSessionToGroup(sessionId: string, groupId: string | null): SessionRecord {
-    this.db.prepare("UPDATE sessions SET group_id = ? WHERE id = ?").run(groupId, sessionId);
-    const updated = this.getSession(sessionId);
-    if (!updated) throw new Error("会话不存在");
-    return updated;
+    return moveSessionToGroupRow(this.db, sessionId, groupId);
   }
 
   reorderSessions(projectId: string, sourceSessionId: string, targetSessionId: string): SessionRecord[] {
-    return runTransaction(this.db, () => {
-      const list = this.listSessions(projectId);
-      const fromIdx = list.findIndex((s) => s.id === sourceSessionId);
-      const toIdx = list.findIndex((s) => s.id === targetSessionId);
-      if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return list;
-      const [moved] = list.splice(fromIdx, 1);
-      list.splice(toIdx, 0, moved);
-      const stmt = this.db.prepare("UPDATE sessions SET sort_order = ? WHERE id = ?");
-      for (const [idx, s] of list.entries()) {
-        stmt.run(idx, s.id);
-      }
-      return this.listSessions(projectId);
-    });
+    return reorderSessionsRows(this.db, projectId, sourceSessionId, targetSessionId);
   }
 
   getOrganization(projectId: string): ConversationOrganization {
-    const pref = this.db
-      .prepare("SELECT grouped, sort_mode, archive_filter FROM project_org_prefs WHERE project_id = ?")
-      .get(projectId) as { grouped: number; sort_mode: string; archive_filter: string } | undefined;
-    const groupRows = this.db
-      .prepare(
-        "SELECT id, project_id, name, sort_order FROM conversation_groups WHERE project_id = ? ORDER BY sort_order ASC, created_at ASC"
-      )
-      .all(projectId) as Array<Record<string, unknown>>;
-    const groups: ConversationGroup[] = groupRows.map((g) => ({
-      id: String(g.id),
-      projectId: String(g.project_id),
-      name: String(g.name),
-      sortOrder: Number(g.sort_order ?? 0),
-    }));
-    return {
-      grouped: pref ? Boolean(pref.grouped) : true,
-      order: pref?.sort_mode === "manual" ? "manual" : "updated",
-      archive:
-        pref?.archive_filter === "show" || pref?.archive_filter === "only" ? pref.archive_filter : "hide",
-      groups,
-    };
+    return getOrganizationRow(this.db, projectId);
   }
 
   updateOrganization(
     projectId: string,
     patch: Partial<Pick<ConversationOrganization, "grouped" | "order" | "archive">>
   ): ConversationOrganization {
-    const cur = this.getOrganization(projectId);
-    const grouped = patch.grouped ?? cur.grouped;
-    const order = patch.order ?? cur.order;
-    const archive = patch.archive ?? cur.archive;
-    this.db
-      .prepare(
-        `INSERT INTO project_org_prefs (project_id, grouped, sort_mode, archive_filter)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(project_id) DO UPDATE SET
-           grouped = excluded.grouped,
-           sort_mode = excluded.sort_mode,
-           archive_filter = excluded.archive_filter`
-      )
-      .run(projectId, grouped ? 1 : 0, order, archive);
-    return this.getOrganization(projectId);
+    return updateOrganizationRow(this.db, projectId, patch);
   }
 
   createGroup(projectId: string, name: string): ConversationOrganization {
-    const trimmed = name.trim();
-    if (!trimmed) throw new Error("分组名称不能为空");
-    const id = randomUUID();
-    const now = new Date().toISOString();
-    const maxRow = this.db
-      .prepare(
-        "SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM conversation_groups WHERE project_id = ?"
-      )
-      .get(projectId) as { max_order: number };
-    this.db
-      .prepare(
-        "INSERT INTO conversation_groups (id, project_id, name, sort_order, created_at) VALUES (?, ?, ?, ?, ?)"
-      )
-      .run(id, projectId, trimmed, Number(maxRow?.max_order ?? -1) + 1, now);
-    return this.getOrganization(projectId);
+    return createGroupRow(this.db, projectId, name);
   }
 
   renameGroup(projectId: string, groupId: string, name: string): ConversationOrganization {
-    const trimmed = name.trim();
-    if (!trimmed) throw new Error("分组名称不能为空");
-    this.db
-      .prepare("UPDATE conversation_groups SET name = ? WHERE id = ? AND project_id = ?")
-      .run(trimmed, groupId, projectId);
-    return this.getOrganization(projectId);
+    return renameGroupRow(this.db, projectId, groupId, name);
   }
 
   removeGroup(projectId: string, groupId: string): ConversationOrganization {
-    return runTransaction(this.db, () => {
-      this.db
-        .prepare("UPDATE sessions SET group_id = NULL WHERE project_id = ? AND group_id = ?")
-        .run(projectId, groupId);
-      this.db
-        .prepare("DELETE FROM conversation_groups WHERE id = ? AND project_id = ?")
-        .run(groupId, projectId);
-      return this.getOrganization(projectId);
-    });
+    return removeGroupRow(this.db, projectId, groupId);
   }
 
   surface(request: SurfaceRequest) {
@@ -497,98 +248,23 @@ export class VeloomDatabase {
       resetAcp?: boolean;
     }
   ): SessionRecord {
-    const current = this.getSession(sessionId);
-    if (!current) throw new Error("会话不存在");
-    const now = new Date().toISOString();
-    const nextProvider = patch.providerId ?? current.providerId;
-    const providerChanged = patch.providerId !== undefined && patch.providerId !== current.providerId;
-    const nextModel = patch.modelId !== undefined ? patch.modelId : providerChanged ? null : current.modelId;
-    const nextThought =
-      patch.thoughtLevel !== undefined ? patch.thoughtLevel : providerChanged ? null : current.thoughtLevel;
-    const nextMode =
-      patch.modeId !== undefined ? patch.modeId : providerChanged ? null : (current.modeId ?? null);
-    const nextLoomRef =
-      patch.loomReferenceEnabled !== undefined
-        ? patch.loomReferenceEnabled
-        : Boolean(current.loomReferenceEnabled);
-    const nextLinkedActionId =
-      patch.linkedActionId !== undefined ? patch.linkedActionId : (current.linkedActionId ?? null);
-    const nextAcpId = providerChanged || patch.resetAcp ? null : current.acpSessionId;
-
-    this.db
-      .prepare(
-        "UPDATE sessions SET provider_id = ?, model_id = ?, thought_level = ?, mode_id = ?, loom_reference_enabled = ?, linked_action_id = ?, acp_session_id = ?, updated_at = ? WHERE id = ?"
-      )
-      .run(
-        nextProvider,
-        nextModel,
-        nextThought,
-        nextMode,
-        nextLoomRef ? 1 : 0,
-        nextLinkedActionId,
-        nextAcpId,
-        now,
-        sessionId
-      );
-    return this.getSession(sessionId)!;
+    return updateSessionConfigRow(this.db, sessionId, patch);
   }
 
   updateSessionAcpId(sessionId: string, acpSessionId: string): void {
-    const now = new Date().toISOString();
-    this.db
-      .prepare("UPDATE sessions SET acp_session_id = ?, updated_at = ? WHERE id = ?")
-      .run(acpSessionId, now, sessionId);
+    updateSessionAcpIdRow(this.db, sessionId, acpSessionId);
   }
 
   updateSessionTitleIfDefault(sessionId: string, text: string): SessionRecord | null {
-    const session = this.getSession(sessionId);
-    if (!session || session.title !== "新对话") return null;
-    const title = sanitizeFallbackSessionTitle(text);
-    if (title === "新对话") return null;
-    const now = new Date().toISOString();
-    this.db.prepare("UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?").run(title, now, sessionId);
-    return this.getSession(sessionId);
+    return updateSessionTitleIfDefaultRow(this.db, sessionId, text);
   }
 
   deleteSession(sessionId: string): void {
-    runTransaction(this.db, () => {
-      deleteSessionFts(this.db, this.fts, sessionId);
-      deleteSessionAuxiliaryRows(this.db, sessionId);
-      this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
-    });
+    deleteSessionRow(this.db, this.fts, sessionId);
   }
 
   forkSessionFromMessage(sessionId: string, messageId: string): SessionRecord {
-    const source = this.getSession(sessionId);
-    if (!source) throw new Error("原会话不存在");
-    const messages = this.listMessages(sessionId);
-    const idx = messages.findIndex((m) => m.id === messageId);
-    if (idx < 0) throw new Error("找不到目标历史消息");
-    const prefix = messages.slice(0, idx + 1);
-    const baseTitle = source.title.replace(/（分支\d*）$/, "").trim() || "对话";
-    const forkTitle = `${baseTitle.slice(0, 26)}（分支）`;
-
-    return runTransaction(this.db, () => {
-      const forked = this.createSession(source.projectId, source.providerId, forkTitle);
-      this.updateSessionConfig(forked.id, {
-        modelId: source.modelId,
-        thoughtLevel: source.thoughtLevel,
-        modeId: source.modeId ?? null,
-        loomReferenceEnabled: false,
-      });
-      const insertStmt = this.db.prepare(
-        `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, origin_message_id)
-         SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, COALESCE(origin_message_id, id)
-         FROM messages WHERE id = ?`
-      );
-      for (const msg of prefix) {
-        const newMsgId = randomUUID();
-        insertStmt.run(newMsgId, forked.id, msg.id);
-        indexMessageFts(this.db, this.fts, newMsgId, forked.id, msg.content);
-      }
-      this.inheritScope(source.id, forked.id, prefix);
-      return this.getSession(forked.id)!;
-    });
+    return forkSessionFromMessageRow(this.db, this.fts, sessionId, messageId);
   }
 
   listChildBranches(parentSessionId: string): SessionBranchLink[] {
@@ -613,7 +289,7 @@ export class VeloomDatabase {
         getSession: (id) => this.getSession(id),
         listMessages: (id) => this.listMessages(id),
         inheritScope: (sourceId, childId, prefix, source) =>
-          this.inheritScope(sourceId, childId, prefix, source),
+          inheritHistoryScopeRow(this.db, sourceId, childId, prefix, source),
       },
       params
     );
@@ -671,108 +347,34 @@ export class VeloomDatabase {
     return listMatterChatRows(this.db, sessionId, after, until, skip);
   }
 
-  historyScope(id: string): import("./ConversationHistory.js").HistoryScope | null {
-    const row = this.db.prepare("SELECT history_scope_json FROM sessions WHERE id=?").get(id);
-    return parseHistoryScope(row?.history_scope_json);
+  historyScope(id: string): HistoryScope | null {
+    return getHistoryScopeRow(this.db, id);
   }
 
-  saveHistoryScope(id: string, scope: import("./ConversationHistory.js").HistoryScope) {
-    this.db.prepare("UPDATE sessions SET history_scope_json=? WHERE id=?").run(JSON.stringify(scope), id);
+  saveHistoryScope(id: string, scope: HistoryScope) {
+    saveHistoryScopeRow(this.db, id, scope);
   }
 
   applyScopedCompaction(
     sessionId: string,
-    nextScope: import("./ConversationHistory.js").HistoryScope,
+    nextScope: HistoryScope,
     summaryContent: string,
     afterCreatedAt?: string | null,
     beforeCreatedAt?: string | null
   ): { summaryMessage: MessageRecord } {
-    return runTransaction(this.db, () => {
-      const afterMs = afterCreatedAt ? Date.parse(afterCreatedAt) : Number.NaN;
-      const beforeMs = beforeCreatedAt ? Date.parse(beforeCreatedAt) : Number.NaN;
-      const summaryTs =
-        Number.isFinite(afterMs) && Number.isFinite(beforeMs) && afterMs + 1 < beforeMs
-          ? new Date(afterMs + 1).toISOString()
-          : Number.isFinite(beforeMs)
-            ? new Date(beforeMs).toISOString()
-            : new Date().toISOString();
-      const id = randomUUID();
-      const compactionId = `compact-${Date.now().toString(36)}`;
-      const blocks: TimelineBlock[] = [
-        {
-          id: `blk-${compactionId}`,
-          type: "compaction",
-          compactionId,
-          status: "completed",
-          summary: summaryContent,
-        },
-      ];
-      this.db
-        .prepare(
-          "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at) VALUES (?, ?, 'system', ?, '', '[]', ?, '[]', NULL, ?)"
-        )
-        .run(id, sessionId, summaryContent, JSON.stringify(blocks), summaryTs);
-      indexMessageFts(this.db, this.fts, id, sessionId, summaryContent);
-      const persistedScope = { ...nextScope, exclude: [...new Set([...nextScope.exclude, id])] };
-      this.db
-        .prepare(
-          "UPDATE sessions SET history_scope_json = ?, acp_session_id = NULL, updated_at = ? WHERE id = ?"
-        )
-        .run(JSON.stringify(persistedScope), new Date().toISOString(), sessionId);
-      return {
-        summaryMessage: {
-          id,
-          sessionId,
-          role: "system",
-          content: summaryContent,
-          thought: "",
-          toolCalls: [],
-          blocks,
-          providerId: null,
-          createdAt: summaryTs,
-        },
-      };
-    });
-  }
-
-  private inheritScope(id: string, child: string, prefix?: MessageRecord[], source?: SessionRecord) {
-    const next = deriveInheritedHistoryScope({
-      scope: this.historyScope(id),
-      prefix,
-      source,
-      nextStream: randomUUID(),
-    });
-    if (next) this.saveHistoryScope(child, next);
+    return applyScopedCompactionRow(
+      this.db,
+      this.fts,
+      sessionId,
+      nextScope,
+      summaryContent,
+      afterCreatedAt,
+      beforeCreatedAt
+    );
   }
 
   listMessages(sessionId: string): MessageRecord[] {
     return listMessagesRows(this.db, sessionId);
-  }
-
-  private cloneSessionSnapshot(
-    source: SessionRecord,
-    title: string,
-    messages: MessageRecord[]
-  ): SessionRecord {
-    const cloned = this.createSession(source.projectId, source.providerId, title);
-    this.updateSessionConfig(cloned.id, {
-      modelId: source.modelId,
-      thoughtLevel: source.thoughtLevel,
-      modeId: source.modeId ?? null,
-      loomReferenceEnabled: false,
-    });
-    const insertStmt = this.db.prepare(
-      `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, origin_message_id)
-       SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, COALESCE(origin_message_id, id)
-       FROM messages WHERE id = ?`
-    );
-    for (const msg of messages) {
-      const newMsgId = randomUUID();
-      insertStmt.run(newMsgId, cloned.id, msg.id);
-      indexMessageFts(this.db, this.fts, newMsgId, cloned.id, msg.content);
-    }
-    this.inheritScope(source.id, cloned.id);
-    return this.getSession(cloned.id)!;
   }
 
   replaceTurnFrom(params: {
@@ -800,7 +402,8 @@ export class VeloomDatabase {
         getSession: (id) => this.getSession(id),
         updateSessionAcpId: (id, acpId) => this.updateSessionAcpId(id, acpId),
         updateSessionConfig: (id, patch) => this.updateSessionConfig(id, patch),
-        cloneBackupSession: (source, title, messages) => this.cloneSessionSnapshot(source, title, messages),
+        cloneBackupSession: (source, title, messages) =>
+          cloneSessionSnapshotRow(this.db, this.fts, source, title, messages),
       },
       { ...params, dataDir: this.dataDir }
     );

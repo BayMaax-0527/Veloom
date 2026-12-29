@@ -343,30 +343,30 @@ describe("R4-P1-08 & R1-P1-23: Shared isImeComposing guard across workspace and 
   });
 });
 
+function TabStripA11yHarness() {
+  const [activeTabId, setActiveTabId] = useState("files");
+  const tabs = [
+    { kind: "files" as const, id: "files" as const, title: "Files" },
+    { kind: "changes" as const, id: "changes" as const, title: "Changes" },
+    { kind: "terminal" as const, id: "terminal" as const, title: "Terminal" },
+  ];
+  return (
+    <RightWorkbenchTabStrip
+      tabs={tabs}
+      activeTabId={activeTabId}
+      visible
+      fullscreen={false}
+      onSelectTab={setActiveTabId}
+      onCloseTab={vi.fn()}
+      onToggleFullscreen={vi.fn()}
+      onCollapse={vi.fn()}
+    />
+  );
+}
+
 describe("R4-P1-10: RightWorkbenchTabStrip WAI-ARIA keyboard roving tabIndex and separated close buttons", () => {
   it("supports ArrowRight/ArrowLeft/Home/End focus & selection and keeps close buttons outside role=tab", () => {
-    function Harness() {
-      const [activeTabId, setActiveTabId] = useState("files");
-      const tabs = [
-        { kind: "files" as const, id: "files" as const, title: "Files" },
-        { kind: "changes" as const, id: "changes" as const, title: "Changes" },
-        { kind: "terminal" as const, id: "terminal" as const, title: "Terminal" },
-      ];
-      return (
-        <RightWorkbenchTabStrip
-          tabs={tabs}
-          activeTabId={activeTabId}
-          visible
-          fullscreen={false}
-          onSelectTab={setActiveTabId}
-          onCloseTab={vi.fn()}
-          onToggleFullscreen={vi.fn()}
-          onCollapse={vi.fn()}
-        />
-      );
-    }
-
-    render(<Harness />);
+    render(<TabStripA11yHarness />);
     const tabs = screen.getAllByRole("tab");
     expect(tabs).toHaveLength(3);
     expect(tabs[0]?.getAttribute("tabindex")).toBe("0");
@@ -460,6 +460,16 @@ describe("R4-P2-11: SpreadsheetPreview Cmd+Z does not hijack native input undo",
   });
 });
 
+function ImageZoomHarness() {
+  const [zoom, setZoom] = useState(1);
+  return (
+    <div>
+      <span data-testid="parent-zoom">{Math.round(zoom * 100)}%</span>
+      <ImageZoomStage src="data:image/png;base64,AAA" alt="Big" zoom={zoom} onZoomChange={setZoom} />
+    </div>
+  );
+}
+
 describe("R4-P2-12: Single CanvasZoomBar source of truth & ImageZoomStage fitScale sync", () => {
   it("omits redundant top-bar zoom controls in DocumentPreviewHeader and buildPdfToolbarItems", () => {
     const entry: FileEntry = {
@@ -499,17 +509,7 @@ describe("R4-P2-12: Single CanvasZoomBar source of truth & ImageZoomStage fitSca
   });
 
   it("syncs fitScale to parent onZoomChange on image load and handleFit, and zooms out from fitScale", () => {
-    function ImageHarness() {
-      const [zoom, setZoom] = useState(1);
-      return (
-        <div>
-          <span data-testid="parent-zoom">{Math.round(zoom * 100)}%</span>
-          <ImageZoomStage src="data:image/png;base64,AAA" alt="Big" zoom={zoom} onZoomChange={setZoom} />
-        </div>
-      );
-    }
-
-    const { container } = render(<ImageHarness />);
+    const { container } = render(<ImageZoomHarness />);
     const img = screen.getByAltText("Big") as HTMLImageElement;
     const stage = img.parentElement as HTMLDivElement;
 
@@ -535,24 +535,24 @@ describe("R4-P2-12: Single CanvasZoomBar source of truth & ImageZoomStage fitSca
   });
 });
 
+function NarrowSelectionHost() {
+  const ref = useRef<HTMLDivElement | null>(null);
+  return (
+    <div ref={ref} data-testid="narrow-pane">
+      <FloatingSelectionBar
+        className="is-input-open"
+        ariaLabel="Selection actions"
+        boundaryRef={ref}
+        anchor={{ top: 180, bottom: 200, left: 950, right: 1120 }}
+      >
+        <span>L1</span>
+      </FloatingSelectionBar>
+    </div>
+  );
+}
+
 describe("R4-P2-13: FloatingSelectionBar clamps maxWidth and enters compact narrow layout inside narrow panes", () => {
   it("clamps maxWidth to boundary width - 16 and applies is-narrow when boundary < 476px", () => {
-    function NarrowHost() {
-      const ref = useRef<HTMLDivElement | null>(null);
-      return (
-        <div ref={ref} data-testid="narrow-pane">
-          <FloatingSelectionBar
-            className="is-input-open"
-            ariaLabel="Selection actions"
-            boundaryRef={ref}
-            anchor={{ top: 180, bottom: 200, left: 950, right: 1120 }}
-          >
-            <span>L1</span>
-          </FloatingSelectionBar>
-        </div>
-      );
-    }
-
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
     const originalGetRect = Element.prototype.getBoundingClientRect;
@@ -569,7 +569,7 @@ describe("R4-P2-13: FloatingSelectionBar clamps maxWidth and enters compact narr
       return originalGetRect.call(this);
     });
 
-    render(<NarrowHost />);
+    render(<NarrowSelectionHost />);
     const toolbar = screen.getByRole("toolbar", { name: "Selection actions" });
     expect(toolbar.style.maxWidth).toBe("324px");
     expect(toolbar.classList.contains("is-narrow")).toBe(true);

@@ -1,4 +1,4 @@
-import { alignPathToRoot, isAbsoluteWorkspacePath, joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import type { PlanReviewRequest, ProjectRecord, ScheduledTaskRecord, SearchLocation } from "@veloom/shared";
 import {
   isDetachedWorkbenchWindowId,
   type WorkbenchForwardToChatPayload,
@@ -7,9 +7,9 @@ import {
   type WorkbenchStateUpdatePayload,
   type WorkbenchWindowSummary,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
+import { alignPathToRoot, isAbsoluteWorkspacePath, joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PlanReviewRequest, ProjectRecord, ScheduledTaskRecord, SearchLocation } from "@veloom/shared";
 import type {
   ArtifactPreviewRequest,
   PlanPreviewRequest,
@@ -21,6 +21,7 @@ import { getDetachableTabIds, reorderWorkbenchTabs } from "../components/RightWo
 import type { RightTabItem } from "../components/RightWorkbenchTypes.js";
 import type { ScheduleSidebarView } from "../components/SchedulesView.js";
 import { mergeIncomingWorkbenchTabs } from "../components/WorkbenchDockRoutingHelpers.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
 import {
   loadPersistedDetachedWorkbenches,
@@ -324,7 +325,7 @@ export function useRightPaneState({
     if (typeof document !== "undefined" && document.documentElement?.dataset?.workbenchWindow === "true") {
       return;
     }
-    const restoreLayout = window.veloom?.workbench?.restoreLayout;
+    const restoreLayout = tryGetVeloomClient()?.workbench?.restoreLayout;
     if (typeof restoreLayout !== "function") return;
     restoredDetachedRef.current = true;
     const persisted = loadPersistedDetachedWorkbenches();
@@ -340,7 +341,7 @@ export function useRightPaneState({
     if (typeof document !== "undefined" && document.documentElement?.dataset?.workbenchWindow === "true") {
       return;
     }
-    const api = window.veloom?.workbench;
+    const api = tryGetVeloomClient()?.workbench;
     if (!api?.onStateUpdated || !api?.getState) return;
 
     const persistSummaries = async (windows: WorkbenchWindowSummary[]) => {

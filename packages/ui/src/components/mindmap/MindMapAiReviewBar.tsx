@@ -122,13 +122,7 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
                   ? item.parentId
                   : null;
             return (
-              <label
-                key={item.id}
-                className={`mm-ai-diff-item ${checked ? "checked" : ""}`}
-                onClick={() => {
-                  if (focusId) onFocusNode(focusId);
-                }}
-              >
+              <label key={item.id} className={`mm-ai-diff-item ${checked ? "checked" : ""}`}>
                 <input
                   type="checkbox"
                   checked={checked}
@@ -137,6 +131,7 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
                     if (e.target.checked) next.add(item.id);
                     else next.delete(item.id);
                     onSelectDiffIds(next);
+                    if (focusId) onFocusNode(focusId);
                   }}
                 />
                 <span className={`mm-ai-diff-badge kind-${item.kind}`}>{kindLabel}</span>

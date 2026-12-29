@@ -1,5 +1,5 @@
 import type { Nodes, Root } from "mdast";
-import { parseRichMarkdownAst } from "./RichFormatting.js";
+import { parseRichMarkdownAst } from "./RichFormattingPure.js";
 
 export interface MarkdownSnapshot {
   source: string;

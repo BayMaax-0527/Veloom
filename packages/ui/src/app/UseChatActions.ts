@@ -1,5 +1,5 @@
+import type { MessageRecord, ProjectRecord, ProviderId } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
-import { useCallback, useRef, useState } from "react";
 import {
   briefTurnIssue,
   hasBrief,
@@ -7,7 +7,7 @@ import {
   matterAttachmentHandle,
 } from "@veloom/shared/MatterAttachment.js";
 import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
-import type { MessageRecord, ProjectRecord, ProviderId } from "@veloom/shared";
+import { useCallback, useRef, useState } from "react";
 import { hasChatPayload, parseControlSlashCommand } from "../components/ComposerHelpers.js";
 import { clearProjectEditorDrafts } from "../components/EditorDrafts.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
@@ -18,6 +18,7 @@ import {
   removeReferences,
   withReferences,
 } from "../components/surface/SurfaceReferences.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { addReference } from "./AppTypes.js";
 import { createSendingSession } from "./ChatSendSession.js";
 import { formatIpcError } from "./ErrorMessages.js";
@@ -55,7 +56,6 @@ export function useChatActions(params: UseChatActionsParams) {
     currentProviderId,
     currentModelId,
     currentThoughtLevel,
-    currentModeId,
     draftProviderId,
     setDraftProviderId,
     draftModelId,
@@ -84,7 +84,6 @@ export function useChatActions(params: UseChatActionsParams) {
     quickPrompt,
     setQuickOpen,
     setQuickShowTranscript,
-    setQuickPinned,
     inlineAiTasksByFile,
     setInlineAiTasksByFile,
     setDrafts,
@@ -120,20 +119,20 @@ export function useChatActions(params: UseChatActionsParams) {
 
   const refreshSessions = useCallback(async () => {
     if (!activeProjectId) return;
-    const list = await window.veloom.sessions.list(activeProjectId, searchQuery);
+    const list = await getVeloomClient().sessions.list(activeProjectId, searchQuery);
     if (displayedProjectId.current === activeProjectId) setSessions(list);
   }, [activeProjectId, displayedProjectId, searchQuery, setSessions]);
 
   const refreshDrafts = useCallback(async () => {
     const root = activeProjectPathRef.current;
     if (!root) return;
-    const list = await window.veloom.files.listDrafts(root);
+    const list = await getVeloomClient().files.listDrafts(root);
     if (activeProjectPathRef.current === root) setDrafts(list);
   }, [activeProjectPathRef, setDrafts]);
 
   const { defaultChoice, previousChoice } = useSyncDraftProvider(params);
   const refreshProviders = useCallback(async () => {
-    const provs = await window.veloom.providers.list();
+    const provs = await getVeloomClient().providers.list();
     setProviders(provs);
     let targetId = currentProviderId;
     const activeProv = provs.find((p) => p.id === currentProviderId);
@@ -155,7 +154,7 @@ export function useChatActions(params: UseChatActionsParams) {
     }
     const resolvedProv = provs.find((p) => p.id === targetId);
     if (resolvedProv?.ready) {
-      const cfg = await window.veloom.providers.getConfig(targetId, activeSessionId, activeProjectId);
+      const cfg = await getVeloomClient().providers.getConfig(targetId, activeSessionId, activeProjectId);
       setProviderConfigs((prev) => ({ ...prev, [targetId]: cfg }));
     }
   }, [
@@ -192,7 +191,7 @@ export function useChatActions(params: UseChatActionsParams) {
       prev.map((s) => (s.id === targetSessionId ? { ...s, loomReferenceEnabled: next } : s))
     );
     try {
-      const res = await window.veloom.sessions.updateConfig(targetSessionId, {
+      const res = await getVeloomClient().sessions.updateConfig(targetSessionId, {
         loomReferenceEnabled: next,
       });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
@@ -225,15 +224,16 @@ export function useChatActions(params: UseChatActionsParams) {
 
   async function handlePickProject() {
     if (!(await saveBeforeProjectChange())) return;
+    const projectsApi = getVeloomClient().projects;
     let proj: ProjectRecord | null = null;
     try {
-      proj = await window.veloom.projects.pickAndOpen();
+      proj = await projectsApi.pickAndOpen();
     } catch (err) {
       flashSessionToast(formatIpcError(err, t("error.actionFailed")));
       return;
     }
     if (!proj) return;
-    const list = await window.veloom.projects.list();
+    const list = await projectsApi.list();
     if (!(await setNavTab("chat", proj.id))) return;
     setProjects(list);
     setActiveProjectId(proj.id);
@@ -246,13 +246,14 @@ export function useChatActions(params: UseChatActionsParams) {
   ) {
     if (!(await saveBeforeProjectChange(projectId))) return null;
     try {
-      const res = await window.veloom.projects.rebindPath?.(projectId, options);
+      const projectsApi = getVeloomClient().projects;
+      const res = await projectsApi.rebindPath?.(projectId, options);
       if (!res || res.canceled) return null;
       if (!res.ok || !res.project) {
         flashSessionToast(res.error || t("error.actionFailed"));
         return null;
       }
-      const list = await window.veloom.projects.list();
+      const list = await projectsApi.list();
       setProjects(list);
       flashSessionToast(
         options?.migrateLegacyFiles
@@ -268,19 +269,20 @@ export function useChatActions(params: UseChatActionsParams) {
 
   async function handleRemoveProject(projectId: string) {
     if (!(await saveBeforeProjectChange(projectId))) return;
+    const client = getVeloomClient();
     let removedProjectPath = activeProject?.id === projectId ? activeProject.path : undefined;
     if (!removedProjectPath) {
-      const existingProjects = await window.veloom.projects.list().catch(() => []);
+      const existingProjects = await client.projects.list().catch(() => []);
       removedProjectPath = existingProjects.find((p) => p.id === projectId)?.path;
     }
     const knownSessionIds = new Set<string>(
       sessions.filter((s) => s.projectId === projectId).map((s) => s.id)
     );
-    const listedSessions = await window.veloom.sessions.list(projectId).catch(() => []);
+    const listedSessions = await client.sessions.list(projectId).catch(() => []);
     for (const s of listedSessions) knownSessionIds.add(s.id);
     const removedSessionIds = [...knownSessionIds];
 
-    await window.veloom.projects.remove(projectId);
+    await client.projects.remove(projectId);
     rightTabsByProject.current.delete(projectId);
     spacesByProject.current.delete(projectId);
     params.clearDraftRightPane?.(projectId);
@@ -292,7 +294,7 @@ export function useChatActions(params: UseChatActionsParams) {
     params.forgetProjectDrafts(projectId);
     clearProjectSessionDrafts(projectId, removedSessionIds);
     if (removedProjectPath) clearProjectEditorDrafts(removedProjectPath);
-    const list = await window.veloom.projects.list();
+    const list = await client.projects.list();
     setProjects(list);
     if (displayedProjectId.current === projectId) {
       setActiveProjectId(list[0]?.id ?? null);
@@ -350,7 +352,7 @@ export function useChatActions(params: UseChatActionsParams) {
     const targetSessionId = activeSessionId;
     setLoadingConfig(true);
     try {
-      const res = await window.veloom.sessions.updateConfig(targetSessionId, { providerId });
+      const res = await getVeloomClient().sessions.updateConfig(targetSessionId, { providerId });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [providerId]: res.config! }));
@@ -374,7 +376,7 @@ export function useChatActions(params: UseChatActionsParams) {
     }
     const targetSessionId = activeSessionId;
     try {
-      const res = await window.veloom.sessions.updateConfig(targetSessionId, { modelId });
+      const res = await getVeloomClient().sessions.updateConfig(targetSessionId, { modelId });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
@@ -394,7 +396,7 @@ export function useChatActions(params: UseChatActionsParams) {
     }
     const targetSessionId = activeSessionId;
     try {
-      const res = await window.veloom.sessions.updateConfig(targetSessionId, { thoughtLevel });
+      const res = await getVeloomClient().sessions.updateConfig(targetSessionId, { thoughtLevel });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
@@ -414,7 +416,7 @@ export function useChatActions(params: UseChatActionsParams) {
     }
     const targetSessionId = activeSessionId;
     try {
-      const res = await window.veloom.sessions.updateConfig(targetSessionId, { modeId });
+      const res = await getVeloomClient().sessions.updateConfig(targetSessionId, { modeId });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
@@ -539,10 +541,11 @@ export function useChatActions(params: UseChatActionsParams) {
       let ensuredProject: ProjectRecord | null = null;
       if (!projectId) {
         if (!(await saveBeforeProjectChange())) return;
-        ensuredProject = await window.veloom.projects.ensureDefault();
+        const projectsApi = getVeloomClient().projects;
+        ensuredProject = await projectsApi.ensureDefault();
         if (!ensuredProject) {
           try {
-            ensuredProject = await window.veloom.projects.pickAndOpen();
+            ensuredProject = await projectsApi.pickAndOpen();
           } catch (err) {
             flashSessionToast(formatIpcError(err, t("error.actionFailed")));
             return;
@@ -643,7 +646,8 @@ export function useChatActions(params: UseChatActionsParams) {
         setQuickShowTranscript(true);
       }
       setErrorText(null);
-      stopWatching = window.veloom.chat.onEvent((event) => {
+      const chatApi = getVeloomClient().chat;
+      stopWatching = chatApi.onEvent((event) => {
         if (event.type === "turn_started" && event.sessionId === sessionId) {
           started = true;
           removeReferences(scope, selected);
@@ -652,10 +656,10 @@ export function useChatActions(params: UseChatActionsParams) {
       });
       const outgoing = sentAttachments.length ? sentAttachments : undefined;
       const result = choice
-        ? await window.veloom.chat.send(sessionId, text, outgoing, expected, undefined, choice)
+        ? await chatApi.send(sessionId, text, outgoing, expected, undefined, choice)
         : expected
-          ? await window.veloom.chat.send(sessionId, text, sentAttachments, expected)
-          : await window.veloom.chat.send(sessionId, text, outgoing);
+          ? await chatApi.send(sessionId, text, sentAttachments, expected)
+          : await chatApi.send(sessionId, text, outgoing);
       if (!result.ok) throw new Error(result.error || t("ah.sendFailed"));
       removeReferences(scope, selected);
     } catch (error) {

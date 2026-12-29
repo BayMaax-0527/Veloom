@@ -332,6 +332,7 @@ export function SettingsModal({
                         {id === "loomi" && loomState?.options.enabled && (
                           <span
                             className="vl-settings-nav-dot"
+                            role="img"
                             aria-label={`${loomiName} ${t("common.running")}`}
                           />
                         )}

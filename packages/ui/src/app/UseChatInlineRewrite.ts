@@ -1,8 +1,9 @@
-import { retryAccess } from "@veloom/shared/TaskAccess.js";
-import { t } from "@veloom/shared/I18n.js";
-import type React from "react";
 import type { MessageRecord, ProjectRecord, ProviderId, SessionRecord } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
+import { retryAccess } from "@veloom/shared/TaskAccess.js";
+import type React from "react";
 import type { TaskMenu } from "../components/TaskAccessMenu.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { buildProjectReference, type InlineAiTaskState } from "./AppTypes.js";
 import { saveSessionDraft } from "./WorkspaceSessionStorage.js";
 
@@ -54,9 +55,10 @@ export async function runInlineAiRewriteAction(
   let optimisticUserId: string | null = null;
   try {
     if (!sessionId) {
-      const created = await window.veloom.sessions.create(projectId, ctx.draftProviderId);
+      const sessionsApi = getVeloomClient().sessions;
+      const created = await sessionsApi.create(projectId, ctx.draftProviderId);
       const cleanupOrphanSession = () => {
-        void window.veloom.sessions.delete(created.id).catch(() => {});
+        void sessionsApi.delete(created.id).catch(() => {});
       };
       let finalSession = created;
       if (
@@ -67,7 +69,7 @@ export async function runInlineAiRewriteAction(
         ctx.draftLoomRef
       ) {
         try {
-          const res = await window.veloom.sessions.updateConfig(created.id, {
+          const res = await sessionsApi.updateConfig(created.id, {
             providerId: ctx.draftProviderId,
             modelId: ctx.draftModelId,
             thoughtLevel: ctx.draftThoughtLevel,
@@ -126,16 +128,10 @@ export async function runInlineAiRewriteAction(
       ? retryAccess(ctx.taskMenu?.value)
       : undefined;
     const outgoing = sentAttachments.length ? sentAttachments : undefined;
+    const chatApi = getVeloomClient().chat;
     const result = inlineAccess
-      ? await window.veloom.chat.send(
-          sessionId,
-          inputPayload.prompt,
-          outgoing,
-          undefined,
-          undefined,
-          inlineAccess
-        )
-      : await window.veloom.chat.send(sessionId, inputPayload.prompt, outgoing);
+      ? await chatApi.send(sessionId, inputPayload.prompt, outgoing, undefined, undefined, inlineAccess)
+      : await chatApi.send(sessionId, inputPayload.prompt, outgoing);
     if (!result.ok) {
       throw new Error(result.error || t("ah.rewrite.sendFailed"));
     }

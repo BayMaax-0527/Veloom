@@ -15,7 +15,7 @@ function outline(text: string) {
   if (lines.length !== sections.length) return;
   const rows = lines.map((line, i) => {
     const prefix = line.match(/^(?:\*\*)?(目标|路径|需决定|风险)(?:\*\*)?[\t ：:　]+/);
-    if (!prefix || prefix[1] !== sections[i]) return;
+    if (!prefix || prefix[1] !== sections[i]) return undefined;
     const end = line.match(/\r?\n$/)?.[0] ?? "";
     return { start: prefix[0], body: line.slice(prefix[0].length, line.length - end.length), end };
   });

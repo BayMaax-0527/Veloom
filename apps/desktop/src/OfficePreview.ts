@@ -1,255 +1,45 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { access, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
-import mammoth from "mammoth";
 import { decodeXmlEntities, normalizeOfficePartPath } from "@veloom/shared/OfficeXmlHelpers.js";
-import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
-import {
-  loadBoundedOfficeZip,
-  MAX_OFFICE_ARCHIVE_BYTES,
-  readBoundedZipBuffer,
-  readBoundedZipText,
-  type ZipByteTracker,
-} from "@veloom/shared/SafeOfficeZip.js";
-import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { OfficePreviewData, PptSlidePreview, WordBlockPreview } from "@veloom/shared/Types.js";
-import { renameWithWinRetry, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
+import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { computeFileRevisionSha256 } from "./FileSnapshotStore.js";
 import { HARDENED_PDFJS_OPTIONS, sofficeSemaphore } from "./LocalMediaLimiter.js";
+import {
+  findSofficeBinary,
+  MAX_PDF_BYTES,
+  type OfficePreviewConvertOptions,
+  officeFontEnvironment,
+  prunePreviewCache,
+  retainPreviewCacheKey,
+  runSofficeIsolatedProcess,
+  SOFFICE_HEADLESS_FLAGS,
+} from "./OfficePreviewSoffice.js";
+import {
+  buildParagraphWordBlocks,
+  readDocxBlocksFromPath,
+  readLegacyDocBlocksViaMacTextutil,
+} from "./OfficePreviewWord.js";
 import { parseStyledPptxSlides } from "./PptxPreviewParser.js";
 
+export {
+  findSofficeBinary,
+  type OfficePreviewConvertOptions,
+  officeFontEnvironment,
+  prunePreviewCache,
+  resetSofficeBinaryCache,
+  setCustomSofficeBinaryPath,
+} from "./OfficePreviewSoffice.js";
+export { parseMammothHtmlToBlocks } from "./OfficePreviewWord.js";
 export { decodeXmlEntities };
 export const normalizePptxTargetPath = normalizeOfficePartPath;
 
-const execFileAsync = promisify(execFile);
-const SOFFICE_HEADLESS_FLAGS = [
-  "--headless",
-  "--nologo",
-  "--nodefault",
-  "--nolockcheck",
-  "--norestore",
-] as const;
-const MAX_PDF_BYTES = 40 * 1024 * 1024;
-const MAX_PREVIEW_CACHE_BYTES = 200 * 1024 * 1024;
-const MAX_PREVIEW_CACHE_FILES = 60;
-const SOFFICE_KILL_GRACE_MS = 1500;
-
-const activePreviewCacheKeyCounts = new Map<string, number>();
 const inflightPdfConversions = new Map<string, Promise<string | null>>();
-const activePruneByDir = new Map<string, Promise<void>>();
-
-function retainPreviewCacheKey(cacheFileName: string): () => void {
-  activePreviewCacheKeyCounts.set(cacheFileName, (activePreviewCacheKeyCounts.get(cacheFileName) ?? 0) + 1);
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    const next = (activePreviewCacheKeyCounts.get(cacheFileName) ?? 1) - 1;
-    if (next <= 0) activePreviewCacheKeyCounts.delete(cacheFileName);
-    else activePreviewCacheKeyCounts.set(cacheFileName, next);
-  };
-}
-
-function killPreviewProcessTree(child: ChildProcess): void {
-  const pid = child.pid;
-  if (!pid || child.exitCode !== null) return;
-  if (process.platform === "win32") {
-    try {
-      spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { stdio: "ignore", windowsHide: true }).unref();
-    } catch {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        /* exited */
-      }
-    }
-    return;
-  }
-  const signalGroup = (sig: NodeJS.Signals) => {
-    try {
-      process.kill(-pid, sig);
-    } catch {
-      try {
-        child.kill(sig);
-      } catch {
-        /* exited */
-      }
-    }
-  };
-  signalGroup("SIGTERM");
-  const timer = setTimeout(() => {
-    if (child.exitCode === null) signalGroup("SIGKILL");
-  }, SOFFICE_KILL_GRACE_MS);
-  timer.unref?.();
-}
-
-async function runSofficeIsolatedProcess(
-  soffice: string,
-  args: readonly string[],
-  options: { timeoutMs: number; env?: NodeJS.ProcessEnv }
-): Promise<void> {
-  const launch = resolveSafeSpawnCommand(soffice, args, options.env ?? process.env);
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(launch.command, launch.args, {
-      env: options.env ?? process.env,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    let timedOut = false;
-    let settled = false;
-    let stderrText = "";
-    child.stdout?.resume();
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderrText.length < 1024) stderrText += chunk.toString("utf8").slice(0, 1024 - stderrText.length);
-    });
-    const timer = setTimeout(() => {
-      if (settled) return;
-      timedOut = true;
-      killPreviewProcessTree(child);
-    }, options.timeoutMs);
-    timer.unref?.();
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      err ? reject(err) : resolve();
-    };
-    child.once("error", finish);
-    child.once("close", (code) => {
-      if (timedOut) finish(new Error(`LibreOffice preview timed out after ${options.timeoutMs}ms`));
-      else if (code !== 0) finish(new Error(`LibreOffice exit ${code}: ${stderrText.trim()}`));
-      else finish();
-    });
-  });
-}
-
-export async function prunePreviewCache(
-  cacheDir: string,
-  protectedFileNames?: ReadonlySet<string>
-): Promise<void> {
-  const prev = activePruneByDir.get(cacheDir) ?? Promise.resolve();
-  const run = prev
-    .catch(() => {})
-    .then(async () => {
-      try {
-        const names = await readdir(cacheDir);
-        const pdfs: Array<{ name: string; path: string; mtimeMs: number; size: number }> = [];
-        let total = 0;
-        for (const name of names) {
-          if (!name.endsWith(".pdf")) continue;
-          const p = join(cacheDir, name);
-          const info = await stat(p).catch(() => null);
-          if (!info || !info.isFile()) continue;
-          total += info.size;
-          pdfs.push({ name, path: p, mtimeMs: info.mtimeMs, size: info.size });
-        }
-        if (total <= MAX_PREVIEW_CACHE_BYTES && pdfs.length <= MAX_PREVIEW_CACHE_FILES) return;
-        pdfs.sort((a, b) => a.mtimeMs - b.mtimeMs);
-        let remainingCount = pdfs.length;
-        for (const item of pdfs) {
-          if (total <= MAX_PREVIEW_CACHE_BYTES * 0.8 && remainingCount <= MAX_PREVIEW_CACHE_FILES) break;
-          if (activePreviewCacheKeyCounts.has(item.name) || protectedFileNames?.has(item.name)) continue;
-          await moveToSystemTrash(item.path).catch(() => {});
-          total -= item.size;
-          remainingCount -= 1;
-        }
-      } catch {
-        // best-effort cache hygiene
-      }
-    });
-  activePruneByDir.set(cacheDir, run);
-  try {
-    await run;
-  } finally {
-    if (activePruneByDir.get(cacheDir) === run) activePruneByDir.delete(cacheDir);
-  }
-}
-
-let cachedSofficePath: string | null | undefined;
-let customSofficePath: string | null = null;
-
-export function setCustomSofficeBinaryPath(binaryPath: string | null): void {
-  const cleaned = binaryPath?.trim() || null;
-  if (cleaned !== customSofficePath) {
-    customSofficePath = cleaned;
-    cachedSofficePath = undefined;
-  }
-}
-
-export function resetSofficeBinaryCache(): void {
-  cachedSofficePath = undefined;
-}
-
-export async function findSofficeBinary(forceRefresh = false): Promise<string | null> {
-  if (forceRefresh) cachedSofficePath = undefined;
-  if (cachedSofficePath !== undefined) return cachedSofficePath;
-  if (customSofficePath) {
-    try {
-      await access(customSofficePath);
-      cachedSofficePath = customSofficePath;
-      return customSofficePath;
-    } catch {
-      // fall through to standard detection
-    }
-  }
-  const stableCandidates =
-    process.platform === "win32"
-      ? [
-          "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
-          "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
-        ]
-      : [
-          "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-          join(homedir(), "Applications/LibreOffice.app/Contents/MacOS/soffice"),
-          "/opt/homebrew/bin/soffice",
-          "/usr/local/bin/soffice",
-          "/usr/bin/soffice",
-        ];
-  for (const p of stableCandidates) {
-    try {
-      await access(p);
-      cachedSofficePath = p;
-      return p;
-    } catch {
-      // continue
-    }
-  }
-  let devFallback: string | null = null;
-  try {
-    const { stdout } = await execFileAsync(platformAdapter.whichCommand, ["soffice"], {
-      timeout: 2500,
-      windowsHide: true,
-    });
-    const found = stdout.trim().split(/\r?\n/)[0]?.trim() || null;
-    if (found) {
-      if (!found.toLowerCase().includes("libreOfficedev".toLowerCase())) {
-        cachedSofficePath = found;
-        return found;
-      }
-      devFallback = found;
-    }
-  } catch {
-    // ignore
-  }
-  if (!devFallback && process.platform === "darwin") {
-    const devPath = "/Applications/LibreOfficeDev.app/Contents/MacOS/soffice";
-    try {
-      await access(devPath);
-      devFallback = devPath;
-    } catch {
-      // ignore
-    }
-  }
-  cachedSofficePath = devFallback;
-  return cachedSofficePath;
-}
 
 function collectDistinctCjkCodepoints(text: string, limit = 300): Set<number> {
   const out = new Set<number>();
@@ -344,45 +134,6 @@ export async function assessOfficePdfCjkFidelity(
   }
 }
 
-// Some macOS headless builds ship an older fontconfig that cannot see
-// system-managed fonts. Only change the converter's private environment.
-export async function officeFontEnvironment(workDir: string) {
-  if (process.platform !== "darwin" || process.env.FONTCONFIG_FILE || process.env.FONTCONFIG_PATH) return;
-  const root = "/System/Library/AssetsV2";
-  const assets = (await readdir(root).catch(() => []))
-    .filter((name) => /^com_apple_MobileAsset_Font[0-9]+$/.test(name))
-    .map((name) => join(root, name));
-  if (!assets.length) return;
-  const dirs = ["/System/Library/Fonts", "/Library/Fonts", "~/Library/Fonts", ...assets];
-  const config = join(workDir, "OfficeFonts.conf");
-  await writeFile(
-    config,
-    [
-      '<?xml version="1.0"?>',
-      '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">',
-      "<fontconfig>",
-      ...dirs.map((dir) => "<dir>" + dir + "</dir>"),
-      '<cachedir prefix="xdg">fontconfig</cachedir>',
-      "</fontconfig>",
-    ].join("\n"),
-    { flag: "wx", mode: 0o600 }
-  );
-  return { ...process.env, FONTCONFIG_FILE: config };
-}
-
-export interface OfficePreviewConvertOptions {
-  sofficeOverride?: string | null;
-  timeoutMs?: number;
-  runConvert?: (params: {
-    soffice: string;
-    filePath: string;
-    workDir: string;
-    profileDir: string;
-    timeoutMs: number;
-    env?: NodeJS.ProcessEnv;
-  }) => Promise<void>;
-}
-
 export async function tryConvertOfficeToPdfBase64(
   filePath: string,
   cacheDir: string,
@@ -475,244 +226,6 @@ export async function tryConvertOfficeToPdfBase64(
   }
 }
 
-function stripHtmlTags(html: string): string {
-  return decodeXmlEntities(
-    html
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|li|tr)>/gi, "\n")
-      .replace(/<[^>]+>/g, "")
-  )
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-function extractBalancedElements(
-  html: string,
-  tagNames: ReadonlySet<string>
-): Array<{ tag: string; openTag: string; inner: string }> {
-  const results: Array<{ tag: string; openTag: string; inner: string }> = [];
-  const tagRe = /<(\/?)([a-z][a-z0-9]*)\b[^>]*>/gi;
-  let pos = 0;
-  while (pos < html.length) {
-    tagRe.lastIndex = pos;
-    const openMatch = tagRe.exec(html);
-    if (!openMatch) break;
-    const isClose = openMatch[1] === "/";
-    const tag = openMatch[2]!.toLowerCase();
-    if (isClose || !tagNames.has(tag)) {
-      pos = tagRe.lastIndex;
-      continue;
-    }
-    const openTag = openMatch[0];
-    const innerStart = tagRe.lastIndex;
-    let depth = 1;
-    let endIdx = -1;
-    let innerEnd = innerStart;
-    while (depth > 0) {
-      const next = tagRe.exec(html);
-      if (!next) break;
-      const nextTag = next[2]!.toLowerCase();
-      if (nextTag !== tag) continue;
-      if (next[1] === "/") {
-        depth -= 1;
-        if (depth === 0) {
-          innerEnd = next.index;
-          endIdx = tagRe.lastIndex;
-        }
-      } else if (!next[0].endsWith("/>")) {
-        depth += 1;
-      }
-    }
-    if (endIdx < 0) {
-      pos = innerStart;
-      continue;
-    }
-    results.push({ tag, openTag, inner: html.slice(innerStart, innerEnd) });
-    pos = endIdx;
-  }
-  return results;
-}
-
-function collectListItemsRecursive(listHtml: string, ordered: boolean, depth = 0): string[] {
-  const items: string[] = [];
-  const indent = depth > 0 ? "  ".repeat(depth) : "";
-  const liElements = extractBalancedElements(listHtml, new Set(["li"]));
-  let directIndex = 0;
-  for (const li of liElements) {
-    const nestedLists = extractBalancedElements(li.inner, new Set(["ul", "ol"]));
-    // Strip top-level balanced nested lists without corrupting multi-level same-tag nesting.
-    let ownHtml = "";
-    let cursor = 0;
-    const openRe = /<(ul|ol)\b[^>]*>/gi;
-    while (cursor < li.inner.length) {
-      openRe.lastIndex = cursor;
-      const m = openRe.exec(li.inner);
-      if (!m) {
-        ownHtml += li.inner.slice(cursor);
-        break;
-      }
-      ownHtml += li.inner.slice(cursor, m.index);
-      const tag = m[1].toLowerCase();
-      let nesting = 1;
-      const scanRe = new RegExp(`<(\\/)?${tag}\\b[^>]*>`, "gi");
-      scanRe.lastIndex = openRe.lastIndex;
-      let endPos = li.inner.length;
-      while (nesting > 0) {
-        const next = scanRe.exec(li.inner);
-        if (!next) break;
-        if (next[1]) nesting -= 1;
-        else if (!next[0].endsWith("/>")) nesting += 1;
-        if (nesting === 0) endPos = scanRe.lastIndex;
-      }
-      cursor = endPos;
-    }
-    const ownText = stripHtmlTags(ownHtml);
-    if (ownText) {
-      directIndex += 1;
-      items.push(ordered ? `${indent}${directIndex}. ${ownText}` : `${indent}• ${ownText}`);
-    }
-    for (const nested of nestedLists) {
-      items.push(...collectListItemsRecursive(nested.inner, nested.tag === "ol", depth + 1));
-    }
-  }
-  return items;
-}
-
-function parseSpanAttr(openTag: string, attrName: "rowspan" | "colspan", maxSpan: number): number {
-  const re = new RegExp(`\\b${attrName}\\s*=\\s*(?:"(\\d+)"|'(\\d+)'|(\\d+))`, "i");
-  const m = re.exec(openTag);
-  const raw = Number(m?.[1] ?? m?.[2] ?? m?.[3] ?? 1);
-  if (!Number.isFinite(raw) || raw < 1) return 1;
-  return Math.min(maxSpan, Math.floor(raw));
-}
-
-export function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
-  const blocks: WordBlockPreview[] = [];
-  let seq = 0;
-
-  const topTags = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "table"]);
-  for (const { tag, inner } of extractBalancedElements(html, topTags)) {
-    if (tag.startsWith("h")) {
-      const text = stripHtmlTags(inner);
-      if (!text) continue;
-      seq += 1;
-      blocks.push({
-        id: `wb-${seq}`,
-        index: seq,
-        type: "heading",
-        level: Math.min(4, Math.max(1, Number(tag.slice(1)) || 1)),
-        text,
-      });
-    } else if (tag === "p") {
-      const text = stripHtmlTags(inner);
-      if (!text) continue;
-      seq += 1;
-      blocks.push({
-        id: `wb-${seq}`,
-        index: seq,
-        type: "paragraph",
-        text,
-      });
-    } else if (tag === "ul" || tag === "ol") {
-      const items = collectListItemsRecursive(inner, tag === "ol", 0);
-      if (items.length === 0) continue;
-      seq += 1;
-      blocks.push({
-        id: `wb-${seq}`,
-        index: seq,
-        type: "list",
-        text: items.join("\n"),
-      });
-    } else if (tag === "table") {
-      const rows: string[][] = [];
-      const activeRowSpans: number[] = [];
-      for (const tr of extractBalancedElements(inner, new Set(["tr"]))) {
-        const rowCells: string[] = [];
-        let col = 0;
-        const fillSpannedColumns = () => {
-          while ((activeRowSpans[col] ?? 0) > 0) {
-            rowCells.push("");
-            activeRowSpans[col] -= 1;
-            col += 1;
-          }
-        };
-        for (const cell of extractBalancedElements(tr.inner, new Set(["td", "th"]))) {
-          fillSpannedColumns();
-          const colSpan = parseSpanAttr(cell.openTag, "colspan", 64);
-          const rowSpan = parseSpanAttr(cell.openTag, "rowspan", 1000);
-          rowCells.push(stripHtmlTags(cell.inner));
-          for (let offset = 1; offset < colSpan; offset += 1) {
-            rowCells.push("");
-          }
-          if (rowSpan > 1) {
-            for (let offset = 0; offset < colSpan; offset += 1) {
-              activeRowSpans[col + offset] = Math.max(activeRowSpans[col + offset] ?? 0, rowSpan - 1);
-            }
-          }
-          col += colSpan;
-        }
-        fillSpannedColumns();
-        if (rowCells.length > 0) rows.push(rowCells);
-      }
-      if (rows.length === 0) continue;
-      seq += 1;
-      blocks.push({
-        id: `wb-${seq}`,
-        index: seq,
-        type: "table",
-        text: rows.map((r) => r.join(" | ")).join("\n"),
-        rows,
-      });
-    }
-  }
-
-  return blocks;
-}
-
-async function readDocxBlocksFromPath(
-  filePath: string
-): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
-  const warnings: string[] = [];
-  const info = await stat(filePath);
-  if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
-    throw new Error("Word 文档体积超出 32 MB 预览安全上限");
-  }
-  const rawBuf = await readFile(filePath);
-  const docxZip = await loadBoundedOfficeZip(rawBuf);
-  const docxTracker: ZipByteTracker = { totalUncompressedBytes: 0 };
-  for (const name of Object.keys(docxZip.files)) {
-    const f = docxZip.file(name);
-    if (!f || f.dir) continue;
-    if (name.endsWith(".xml") || name.endsWith(".rels")) {
-      await readBoundedZipText(f, docxTracker);
-    } else if (name.startsWith("word/media/")) {
-      const mediaBuf = await readBoundedZipBuffer(f, docxTracker);
-      if (mediaBuf.byteLength > 16 * 1024 * 1024) {
-        throw new Error(`Word 内嵌媒体体积超过安全上限：${name}`);
-      }
-    }
-  }
-  const result = await mammoth.convertToHtml({ buffer: rawBuf });
-  const blocks = parseMammothHtmlToBlocks(result.value);
-  if (blocks.length === 0) {
-    const raw = await mammoth.extractRawText({ buffer: rawBuf });
-    const paras = raw.value
-      .split(/\r?\n+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    return {
-      blocks: paras.map((text, idx) => ({
-        id: `wb-${idx + 1}`,
-        index: idx + 1,
-        type: "paragraph",
-        text,
-      })),
-      warnings,
-    };
-  }
-  return { blocks, warnings };
-}
-
 export async function extractLegacyDocBlocksViaSoffice(
   filePath: string,
   sofficeOverride?: string | null
@@ -752,19 +265,7 @@ export async function extractLegacyDocBlocksViaSoffice(
         );
         const convertedTxt = join(workDir, `${stem}.txt`);
         const rawText = (await readFile(convertedTxt, "utf8")).replace(/^\uFEFF/, "");
-        const paras = rawText
-          .split(/\r?\n+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        return {
-          blocks: paras.map((text, idx) => ({
-            id: `wb-${idx + 1}`,
-            index: idx + 1,
-            type: "paragraph",
-            text,
-          })),
-          warnings: [],
-        };
+        return { blocks: buildParagraphWordBlocks(rawText), warnings: [] };
       } catch {
         // try next format
       }
@@ -779,37 +280,10 @@ export async function readWordBlocks(
   filePath: string
 ): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
   const ext = extname(filePath).toLowerCase();
-  const revision = await computeFileRevisionSha256(filePath).catch(() => null);
-  const warnings: string[] = [];
 
   if (ext === ".doc") {
-    if (process.platform === "darwin") {
-      try {
-        const { stdout } = await execFileAsync(
-          "/usr/bin/textutil",
-          ["-convert", "txt", "-stdout", "-noload", "-nostore", "--", filePath],
-          {
-            timeout: 10_000,
-            maxBuffer: 8 * 1024 * 1024,
-          }
-        );
-        const paras = stdout
-          .split(/\r?\n+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        return {
-          blocks: paras.map((text, idx) => ({
-            id: `wb-${idx + 1}`,
-            index: idx + 1,
-            type: "paragraph",
-            text,
-          })),
-          warnings,
-        };
-      } catch {
-        // fall through to cross-platform LibreOffice conversion
-      }
-    }
+    const viaMacTextutil = await readLegacyDocBlocksViaMacTextutil(filePath);
+    if (viaMacTextutil) return viaMacTextutil;
     const viaSoffice = await extractLegacyDocBlocksViaSoffice(filePath);
     if (viaSoffice) return viaSoffice;
     return {

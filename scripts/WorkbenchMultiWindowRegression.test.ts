@@ -240,7 +240,10 @@ function createFixture(t: TestContext, opts?: FixtureOpts) {
     terminalManager,
     cachedPreferences: { theme: "light" },
     workbenchHub: null,
-    db: { surface: () => ({ revision: 1, changes: {}, canShare: true }) },
+    db: {
+      surface: () => ({ revision: 1, changes: {}, canShare: true }),
+      getSession: (id: string) => ({ id, projectId: "proj-1" }),
+    },
     loomCore: {
       surface: () => ({ revision: 1, changes: {}, canShare: false }),
       lite: async () => ({ workId: "w1" }),
@@ -918,13 +921,10 @@ test("FileWatchers: stopActiveFileWatcher preserves detached windows' watchers u
   hub.syncMainGroup(syncReq([prevTab("p1"), prevTab("p2")], "p1", "Proj", dir));
   const det1 = detachId(hub, "main", ["p1"]);
   const watch = (f: string, owner: WorkbenchWindowId) => watchProjectFile(rt, f, owner);
-  for (const [f, o] of [
-    [fMain, "main"],
-    [fDet, det1],
-    [fShared, "main"],
-    [fShared, det1],
-  ] as const)
-    watch(f, o);
+  watch(fMain, "main");
+  watch(fDet, det1);
+  watch(fShared, "main");
+  watch(fShared, det1);
   deq([rt.fileWatchers?.size, rt.fileWatchers?.get(fShared)?.refCount], [3, 2]);
   stopActiveFileWatcher(rt);
   deq(

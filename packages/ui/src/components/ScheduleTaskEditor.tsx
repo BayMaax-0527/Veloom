@@ -1,11 +1,4 @@
 import * as Switch from "@radix-ui/react-switch";
-import { t as translate } from "@veloom/shared/I18n.js";
-import { MAX_SCHEDULED_CALENDARS, scheduledCalendarOptions } from "@veloom/shared/ScheduledCalendars.js";
-import { ChevronDown, FolderOpen, FolderPlus, ShieldCheck, X } from "lucide-react";
-import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
-import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
 import type {
   FileEntry,
   ProjectRecord,
@@ -16,7 +9,15 @@ import type {
   ScheduledTaskPermissions,
   ScheduledTaskRecord,
 } from "@veloom/shared";
+import { isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
+import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
+import { t as translate } from "@veloom/shared/I18n.js";
+import { MAX_SCHEDULED_CALENDARS, scheduledCalendarOptions } from "@veloom/shared/ScheduledCalendars.js";
+import { ChevronDown, FolderOpen, FolderPlus, ShieldCheck, X } from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import {
   SCHEDULE_PERMISSIONS as PERMISSIONS,
@@ -190,8 +191,8 @@ function ActiveTaskEditor({
   useEffect(() => {
     if (hidden) return;
     let active = true;
-    void window.veloom.files
-      .listProjectFiles(project.path)
+    void getVeloomClient()
+      .files.listProjectFiles(project.path)
       .then((items) => {
         if (active) setFiles(items.filter((item) => !item.isDirectory));
       })
@@ -208,14 +209,14 @@ function ActiveTaskEditor({
     const refresh = async () => {
       const request = ++revision;
       try {
-        const { options } = await window.veloom.loom2.core.overview();
+        const { options } = await getVeloomClient().loom2.core.overview();
         if (request === revision) setCalendars(scheduledCalendarOptions(options, project.id));
       } catch {
         if (request === revision) setCalendars([]);
       }
     };
     void refresh();
-    const off = window.veloom.loom2.onUpdated(refresh);
+    const off = getVeloomClient().loom2.onUpdated(refresh);
     return () => {
       revision++;
       off();
@@ -225,8 +226,8 @@ function ActiveTaskEditor({
     let active = true;
     setConfig(null);
     if (showModelOptions && !hidden && provider?.ready) {
-      void window.veloom.providers
-        .getConfig(providerId, null, project.id)
+      void getVeloomClient()
+        .providers.getConfig(providerId, null, project.id)
         .then((result) => {
           if (active) setConfig(result);
         })
@@ -323,7 +324,7 @@ function ActiveTaskEditor({
     const { enabled: _enabled, ...editable } = input;
     const sig = JSON.stringify(editable);
     if (sig === lastSavedSigRef.current) return;
-    const saved = await window.veloom.schedules.upsert(input);
+    const saved = await getVeloomClient().schedules.upsert(input);
     lastSavedSigRef.current = sig;
     if (mounted.current) setError("");
     onSaved(saved, { auto: true });
@@ -379,7 +380,7 @@ function ActiveTaskEditor({
     setSaving(true);
     setError("");
     try {
-      const saved = await window.veloom.schedules.upsert(buildTaskInput());
+      const saved = await getVeloomClient().schedules.upsert(buildTaskInput());
       lastSavedSigRef.current = formSignature;
       onSaved(saved);
     } catch (reason) {
@@ -392,7 +393,7 @@ function ActiveTaskEditor({
 
   async function pickExternal() {
     try {
-      const picked = await window.veloom.files.pickExternalPaths();
+      const picked = await getVeloomClient().files.pickExternalPaths();
       if (mounted.current) setExternalPaths((previous) => Array.from(new Set([...previous, ...picked])));
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason));

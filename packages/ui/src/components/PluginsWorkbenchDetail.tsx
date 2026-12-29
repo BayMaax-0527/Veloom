@@ -1,13 +1,20 @@
-import type React from "react";
-import { useEffect, useState } from "react";
+import {
+  BUILTIN_CALENDAR_PLUGIN_ID,
+  BUILTIN_MAIL_PLUGIN_ID,
+  type MarketplacePluginItem,
+  type PluginAuthProbeResult,
+  type PluginAuthState,
+  type SpeechInstallProgress,
+  type SpeechRuntimeStatus,
+} from "@veloom/shared";
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
   Blocks,
   Check,
-  Copy,
   CheckCircle2,
+  Copy,
   ExternalLink,
   FolderOpen,
   KeyRound,
@@ -23,25 +30,19 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import {
-  BUILTIN_CALENDAR_PLUGIN_ID,
-  BUILTIN_MAIL_PLUGIN_ID,
-  type MarketplacePluginItem,
-  type PluginAuthProbeResult,
-  type PluginAuthState,
-  type SpeechInstallProgress,
-  type SpeechRuntimeStatus,
-} from "@veloom/shared";
+import type React from "react";
+import { useState } from "react";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { BundleService } from "./PluginBundleTools.js";
 import {
   engineScopeLabel,
-  PluginAvatar,
   type InstalledPluginEntry,
+  PluginAvatar,
   type PluginsNavView,
 } from "./PluginsSidebar.js";
 import { PluginsWorkbenchDetailConfig } from "./PluginsWorkbenchDetailConfig.js";
-import { ActionMenu, manualReason, type ActivePluginDetail } from "./PluginsWorkbenchHelpers.js";
+import { ActionMenu, type ActivePluginDetail, manualReason } from "./PluginsWorkbenchHelpers.js";
 import { SpeechMarketplacePanel } from "./SpeechMarketplacePanel.js";
 
 export interface PluginsWorkbenchDetailProps {
@@ -110,11 +111,8 @@ export function PluginsWorkbenchDetail({
   onOpenSpeechSettings,
 }: PluginsWorkbenchDetailProps) {
   const { t } = useT();
-  const [showAllSkills, setShowAllSkills] = useState(false);
-
-  useEffect(() => {
-    setShowAllSkills(false);
-  }, [detailKey]);
+  const [expandedSkillsKey, setExpandedSkillsKey] = useState<string | null>(null);
+  const showAllSkills = expandedSkillsKey === detailKey;
 
   if (!activeDetail) {
     return (
@@ -193,7 +191,7 @@ export function PluginsWorkbenchDetail({
                 <button
                   type="button"
                   className="vl-mp-secondary-btn"
-                  onClick={() => void window.veloom.files.openExternalUrl(item.homepageUrl!)}
+                  onClick={() => void getVeloomClient().files.openExternalUrl(item.homepageUrl!)}
                 >
                   <ExternalLink size={13} />
                   <span>{t("pc.detail.viewHomepage")}</span>
@@ -501,7 +499,7 @@ export function PluginsWorkbenchDetail({
                           void runAction(entry.key, async () => {
                             close();
                             invalidateAuth(entry.key);
-                            const result = await window.veloom.extensions.clearMcpAuthToken(
+                            const result = await getVeloomClient().extensions.clearMcpAuthToken(
                               entry.mcpServer!.id
                             );
                             if (!result.ok) throw new Error(t("pc.detail.clearTokenFailed"));
@@ -522,7 +520,7 @@ export function PluginsWorkbenchDetail({
                         role="menuitem"
                         onClick={() => {
                           close();
-                          void window.veloom.extensions.revealExtensionPath(installPath);
+                          void getVeloomClient().extensions.revealExtensionPath(installPath);
                         }}
                       >
                         <FolderOpen size={14} />
@@ -675,7 +673,7 @@ export function PluginsWorkbenchDetail({
                       type="button"
                       className="vl-mp-card-icon-btn"
                       title={t("pc.detail.revealInFinder")}
-                      onClick={() => void window.veloom.extensions.revealExtensionPath(sk.path!)}
+                      onClick={() => void getVeloomClient().extensions.revealExtensionPath(sk.path!)}
                     >
                       <FolderOpen size={14} />
                     </button>
@@ -686,7 +684,7 @@ export function PluginsWorkbenchDetail({
                 <button
                   type="button"
                   className="vl-detail-more-skills"
-                  onClick={() => setShowAllSkills(true)}
+                  onClick={() => setExpandedSkillsKey(detailKey)}
                 >
                   <Sparkles size={13} />
                   <span>
@@ -754,7 +752,7 @@ export function PluginsWorkbenchDetail({
                   <button
                     type="button"
                     className="vl-inline-link"
-                    onClick={() => void window.veloom.files.openExternalUrl(homepageUrl)}
+                    onClick={() => void getVeloomClient().files.openExternalUrl(homepageUrl)}
                   >
                     {homepageUrl}
                     <ExternalLink size={12} />

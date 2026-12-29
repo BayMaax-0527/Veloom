@@ -31,6 +31,7 @@ import {
   type MainRuntime,
   showDesktopNotification,
 } from "./MainRuntime.js";
+import { isRuntimeQuiescing } from "./RuntimeQuiesceState.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { sanitizeRuntimeEnvVars } from "./SecurityRules.js";
@@ -362,7 +363,7 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): (() => void) & { 
   const activeTicks = new Set<Promise<void>>();
   activeMaintenanceTicksByRuntime.set(rt, activeTicks);
   const tick = async () => {
-    if (stopped || rt.isQuitting) return;
+    if (stopped || rt.isQuitting || isRuntimeQuiescing(rt)) return;
     const prefs = rt.cachedPreferences;
 
     // 1) Local Auto-Backup check
@@ -412,7 +413,7 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): (() => void) & { 
     if (stopped || rt.isQuitting) return;
 
     // 3) Long-term WAL & storage hygiene (Trash-only)
-    if (rt.dataDir && !sweepInFlight) {
+    if (rt.dataDir && !sweepInFlight && !isRuntimeQuiescing(rt)) {
       sweepInFlight = true;
       try {
         const sweepParams: Parameters<typeof sweepLongTermStorage>[0] & { excludeNames?: string[] } = {

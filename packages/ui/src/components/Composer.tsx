@@ -1,9 +1,3 @@
-import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
-import { convertClipboardHtmlToMarkdown } from "@veloom/shared/HtmlToMarkdownPaste.js";
-import type React from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { QuickSourceItem } from "../app/AppTypes.js";
-import { useT } from "../app/UseLocale.js";
 import type {
   AvailableCommandItem,
   EnterKeyMode,
@@ -19,7 +13,14 @@ import type {
   SkillInfo,
   TurnSteerMode,
 } from "@veloom/shared";
-import { useOptionalVeloomClient } from "../services/VeloomClient.js";
+import { convertClipboardHtmlToMarkdown } from "@veloom/shared/HtmlToMarkdownPaste.js";
+import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
+import type { PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
+import type React from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { QuickSourceItem } from "../app/AppTypes.js";
+import { useT } from "../app/UseLocale.js";
+import { getVeloomClient, tryGetVeloomClient, useOptionalVeloomClient } from "../services/VeloomClient.js";
 import {
   ChatDropOverlay,
   ComposerAttachmentRail,
@@ -28,14 +29,6 @@ import {
   isOsPathDropTransfer,
 } from "./ChatAttachments.js";
 import {
-  ComposerQuickBarRow,
-  ComposerStandardInput,
-  type ComposerInputAreaProps,
-} from "./ComposerInputFooter.js";
-import { useFloatingToast } from "./FloatingToast.js";
-import type { PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
-import {
-  MAX_IMAGE_BYTES,
   buildFileMentionCandidates,
   buildLoomMentionCandidates,
   buildProviderMentionCandidates,
@@ -43,10 +36,17 @@ import {
   computeNextQuickBarExpanded,
   getVisionIncompatibleNotice,
   hasChatPayload,
+  MAX_IMAGE_BYTES,
   mergePromptAttachments,
   readFileAsImageAttachment,
 } from "./ComposerHelpers.js";
+import {
+  type ComposerInputAreaProps,
+  ComposerQuickBarRow,
+  ComposerStandardInput,
+} from "./ComposerInputFooter.js";
 import { ComposerAutocompletePopover, ComposerContextBar } from "./ComposerMenus.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
 import { SpeechInlineOverlays } from "./SpeechVoiceBar.js";
 import { useComposerAutocomplete } from "./UseComposerAutocomplete.js";
@@ -260,7 +260,7 @@ export function Composer({
 
     const minH = nextExpanded ? 36 : 28;
     el.style.height = `${Math.min(180, Math.max(minH, scrollH))}px`;
-  }, [value, placeholder, isQuickBar, quickBarExpanded]);
+  }, [value, isQuickBar, quickBarExpanded]);
   const [projectFiles, setProjectFiles] = useState<FileEntry[]>([]);
   const [mentionContext, setMentionContext] = useState<ProviderMentionContext | null>(null);
   const [sessionRefCandidates, setSessionRefCandidates] = useState<SessionReferenceCandidate[]>([]);
@@ -290,18 +290,21 @@ export function Composer({
       return;
     }
     let cancelled = false;
-    void window.veloom.files.listProjectFiles(projectRoot).then((list) => {
-      if (!cancelled) setProjectFiles(list);
-    });
+    void getVeloomClient()
+      .files.listProjectFiles(projectRoot)
+      .then((list) => {
+        if (!cancelled) setProjectFiles(list);
+      });
     return () => {
       cancelled = true;
     };
   }, [projectRoot]);
 
   useEffect(() => {
-    if (typeof window.veloom?.providers?.listMentionContext !== "function") return;
+    const providersApi = tryGetVeloomClient()?.providers;
+    if (typeof providersApi?.listMentionContext !== "function") return;
     let cancelled = false;
-    void window.veloom.providers
+    void providersApi
       .listMentionContext(providerId, projectRoot)
       .then((ctx) => {
         if (!cancelled) setMentionContext(ctx);
@@ -397,19 +400,22 @@ export function Composer({
     onQueueSend,
   });
 
+  const atQuery = autocomplete.atTrigger?.query;
+  const atTriggerOpen = autocomplete.atTrigger !== null;
+
   useEffect(() => {
-    if ((!autocomplete.atTrigger && !refMenuOpen) || !projectRoot) return;
+    if ((!atTriggerOpen && !refMenuOpen) || !projectRoot) return;
     let current = true;
-    void window.veloom.files.listProjectFiles(projectRoot).then((list) => {
-      if (current) setProjectFiles(list);
-    });
+    void getVeloomClient()
+      .files.listProjectFiles(projectRoot)
+      .then((list) => {
+        if (current) setProjectFiles(list);
+      });
     return () => {
       current = false;
     };
-  }, [Boolean(autocomplete.atTrigger), refMenuOpen, projectRoot]);
+  }, [atTriggerOpen, refMenuOpen, projectRoot]);
 
-  const atQuery = autocomplete.atTrigger?.query;
-  const atTriggerOpen = autocomplete.atTrigger !== null;
   useEffect(() => {
     const seq = ++sessionRefSeqRef.current;
     if (!atTriggerOpen) {
@@ -485,9 +491,10 @@ export function Composer({
         return;
       }
 
-      if (typeof window.veloom?.files?.resolveDroppedFiles === "function") {
+      const resolveDroppedFiles = tryGetVeloomClient()?.files?.resolveDroppedFiles;
+      if (typeof resolveDroppedFiles === "function") {
         try {
-          const res = await window.veloom.files.resolveDroppedFiles(arr, projectRoot, extraPaths);
+          const res = await resolveDroppedFiles(arr, projectRoot, extraPaths);
           mergeIncomingAttachments(res.attachments ?? [], res.warnings ?? []);
           return;
         } catch (err) {
@@ -523,9 +530,10 @@ export function Composer({
       showToast(t("cc.composer.cannotAttachNow"));
       return;
     }
-    if (typeof window.veloom?.files?.pickLocalAttachments === "function") {
+    const pickLocalAttachments = tryGetVeloomClient()?.files?.pickLocalAttachments;
+    if (typeof pickLocalAttachments === "function") {
       try {
-        const res = await window.veloom.files.pickLocalAttachments(projectRoot);
+        const res = await pickLocalAttachments(projectRoot);
         if (res && (res.attachments.length > 0 || res.warnings.length > 0)) {
           mergeIncomingAttachments(res.attachments, res.warnings);
         }

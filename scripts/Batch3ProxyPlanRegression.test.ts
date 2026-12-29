@@ -617,8 +617,10 @@ test("R1-P1-03 & R5-P2-04: Plan Mode blocks cross-session send, action_card, pre
   manager.setPlanMode(sessA.id, true);
 
   const inboxes = new Map<string, TurnInbox>();
-  const getInbox = (sid: string) =>
-    inboxes.get(sid) ?? (inboxes.set(sid, new TurnInbox()), inboxes.get(sid)!);
+  const getInbox = (sid: string) => {
+    if (!inboxes.has(sid)) inboxes.set(sid, new TurnInbox());
+    return inboxes.get(sid)!;
+  };
   let dispatchedB = 0;
 
   const rt = {
@@ -842,8 +844,10 @@ test("R1-P1-04: Cross-session active steer hop depth propagates across live sess
 
   const guard = new CrossSessionDispatchGuard({ maxHopDepth: 2 });
   const inboxes = new Map<string, TurnInbox>();
-  const getInbox = (sid: string) =>
-    inboxes.get(sid) ?? (inboxes.set(sid, new TurnInbox()), inboxes.get(sid)!);
+  const getInbox = (sid: string) => {
+    if (!inboxes.has(sid)) inboxes.set(sid, new TurnInbox());
+    return inboxes.get(sid)!;
+  };
 
   // All 4 sessions are concurrently active human-initiated turns (initial snapshot hop = 0)
   const activeSet = new Set([sA.id, sB.id, sC.id, sD.id]);

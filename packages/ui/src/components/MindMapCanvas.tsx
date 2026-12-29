@@ -1,28 +1,25 @@
+import { Background, type Edge, MiniMap, ReactFlow, ReactFlowProvider } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Background, MiniMap, ReactFlow, ReactFlowProvider, type Edge } from "@xyflow/react";
 import "../styles/vendor/VendorXyFlow.css";
+import { stripMindMapExt } from "@veloom/shared/AttachmentTypes.js";
 import {
   getNodePathLabels,
-  mindMapCanvasAnchor,
   MIND_MAP_READ_ERROR,
   type MindMapDocument,
+  mindMapCanvasAnchor,
   parseMindMapJson,
   serializeMindMapToPlaybook,
 } from "@veloom/shared/Mindmap.js";
-import { stripMindMapExt } from "@veloom/shared/AttachmentTypes.js";
 import { useT } from "../app/UseLocale.js";
-import { frameBounds, pathMidpoint } from "./mindmap/Layout.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { DocumentAiStatusCapsule } from "./DocumentAiStatusCapsule.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { InlineAiRewritePopover } from "./InlineAiRewritePopover.js";
-import {
-  CanvasApiContext,
-  type FollowSubmenuKind,
-  type MindMapCanvasProps,
-  type ModalDialog,
-  type TopicNodeData,
-  type WireEdgeData,
-} from "./mindmap/MindMapTypes.js";
+import { frameBounds, pathMidpoint } from "./mindmap/Layout.js";
+import { MindMapAiReviewBar } from "./mindmap/MindMapAiReviewBar.js";
+import { useLiveMindMap } from "./mindmap/MindMapBranchSelection.js";
+import { MindMapFollowToolbar } from "./mindmap/MindMapFollowToolbar.js";
+import { MindMapModals } from "./mindmap/MindMapModals.js";
 import { EDGE_TYPES, NODE_TYPES } from "./mindmap/MindMapNodesAndEdges.js";
 import {
   CaptionFloatingInput,
@@ -32,20 +29,24 @@ import {
   NodeAnchoredOverlay,
   ZoomPanel,
 } from "./mindmap/MindMapOverlays.js";
-import { MindMapToolbar } from "./mindmap/MindMapToolbar.js";
-import { MindMapFollowToolbar } from "./mindmap/MindMapFollowToolbar.js";
-import { MindMapAiReviewBar } from "./mindmap/MindMapAiReviewBar.js";
 import {
   MindMapRecoveryAndModeBanners,
   MindMapRelationBanner,
   MindMapStatusBar,
 } from "./mindmap/MindMapStatusAndBanners.js";
-import { MindMapModals } from "./mindmap/MindMapModals.js";
-import { useMindMapDocument } from "./mindmap/UseMindMapDocument.js";
-import { useMindMapShortcuts } from "./mindmap/UseMindMapShortcuts.js";
+import { MindMapToolbar } from "./mindmap/MindMapToolbar.js";
+import {
+  CanvasApiContext,
+  type FollowSubmenuKind,
+  type MindMapCanvasProps,
+  type ModalDialog,
+  type TopicNodeData,
+  type WireEdgeData,
+} from "./mindmap/MindMapTypes.js";
 import { useMindMapAiReview } from "./mindmap/UseMindMapAiReview.js";
-import { useLiveMindMap } from "./mindmap/MindMapBranchSelection.js";
+import { useMindMapDocument } from "./mindmap/UseMindMapDocument.js";
 import { useMindMapGraph } from "./mindmap/UseMindMapGraph.js";
+import { useMindMapShortcuts } from "./mindmap/UseMindMapShortcuts.js";
 
 function MindMapInner({
   parsed,
@@ -98,7 +99,11 @@ function MindMapInner({
     [toast]
   );
   const [showMiniMap, setShowMiniMap] = useState(!compact);
-  const [followSubmenu, setFollowSubmenu] = useState<FollowSubmenuKind>(null);
+  const [followSubmenuState, setFollowSubmenuState] = useState<{
+    kind: FollowSubmenuKind;
+    selected: string[];
+    editing: boolean;
+  } | null>(null);
 
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -149,7 +154,6 @@ function MindMapInner({
     setMode,
     exporting,
     imageTargetIdRef,
-    remember,
     commitDoc,
     updateNode,
     flushTypingToDoc,
@@ -335,9 +339,20 @@ function MindMapInner({
     return () => window.clearTimeout(timer);
   }, [graph.flow, graph.geometry, searchLocation]);
 
-  useEffect(() => {
-    setFollowSubmenu(null);
-  }, [selected, editing]);
+  const followSubmenu: FollowSubmenuKind =
+    followSubmenuState && followSubmenuState.selected === selected && followSubmenuState.editing === editing
+      ? followSubmenuState.kind
+      : null;
+  const setFollowSubmenu = useCallback(
+    (next: FollowSubmenuKind | ((prev: FollowSubmenuKind) => FollowSubmenuKind)) => {
+      setFollowSubmenuState((cur) => {
+        const prevKind = cur && cur.selected === selected && cur.editing === editing ? cur.kind : null;
+        const kind = typeof next === "function" ? next(prevKind) : next;
+        return kind ? { kind, selected, editing } : null;
+      });
+    },
+    [selected, editing]
+  );
 
   // Close menus on outside click (allow clicks inside dropdown menu items to fire!)
   useEffect(() => {
@@ -362,7 +377,7 @@ function MindMapInner({
     setRelation(null);
     setMode(null);
     setOpenMenu(null);
-    setFollowSubmenu(null);
+    setFollowSubmenuState(null);
     ai.setInlineRewriteIds(null);
     ai.setAiReviewExpanded(false);
     setNoteId(null);
@@ -839,7 +854,7 @@ function UnreadableMap({ filePath, projectRoot, onReload, onBack }: MindMapCanva
     if (!projectRoot) return;
     setBusy(true);
     try {
-      const copy = await window.veloom.files.duplicateItem(filePath, projectRoot);
+      const copy = await getVeloomClient().files.duplicateItem(filePath, projectRoot);
       setMessage(t("cm.mindmap.savedCopyNotice", { name: copy.newPath.split("/").pop() ?? "" }));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));

@@ -1,46 +1,20 @@
-import { mkdir } from "node:fs/promises";
-import { dirname, relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
-import { t } from "@veloom/shared/I18nRuntime.js";
-import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
+import { readActiveCanvas } from "@veloom/shared/CanvasState.js";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
-import { loomTools, type LoomToolCall } from "@veloom/shared/LoomTools";
+import { t } from "@veloom/shared/I18nRuntime.js";
+import { type LoomToolCall, loomTools } from "@veloom/shared/LoomTools";
 import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
-import {
-  createBuiltinToolCatalog,
-  LOAD_BUILTIN_TOOLS_NAME,
-  type BuiltinToolHints,
-  type BuiltinToolSuiteId,
-} from "./BuiltinToolCatalog.js";
-import {
-  executeGlobProjectFilesTool,
-  executeReadProjectFileTool,
-  GLOB_PROJECT_FILES_TOOL,
-} from "./WorkspaceFileSearch.js";
-import { executeGitInspectTool, VELOOM_GIT_INSPECT_TOOL } from "./WorkspaceGitTools.js";
-import {
-  createTextFile,
-  isMissingFile,
-  readEditableText,
-  resolveProjectPath,
-  saveEditableText,
-} from "@veloom/shared/ProjectFiles.js";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import type {
-  PluginManifest,
   McpServerConfig,
   PermissionPolicy,
+  PluginManifest,
   RuntimeEnvConfig,
   ScheduledTaskRecord,
   SkillInfo,
 } from "@veloom/shared/Types.js";
-import {
-  executeBaseCapabilityTool,
-  getBaseCapabilityToolDefinitions,
-  isBaseCapabilityBrowserTool,
-  isBaseCapabilityPythonTool,
-  type BaseCapabilityBindings,
-} from "./BaseCapabilityTools.js";
-import { bindChartWorkspace } from "./ChartWorkspace.js";
+import type { WebSearchServiceDescriptor } from "@veloom/shared/WebSearchTypes.js";
 import {
   executeAgentWorkflowTool,
   getWorkflowToolDefinitions,
@@ -50,15 +24,28 @@ import {
   type WorkspaceWorkflowBinding,
 } from "./AgentWorkflowTools.js";
 import {
+  type BaseCapabilityBindings,
+  executeBaseCapabilityTool,
+  getBaseCapabilityToolDefinitions,
+  isBaseCapabilityBrowserTool,
+  isBaseCapabilityPythonTool,
+} from "./BaseCapabilityTools.js";
+import {
+  type BuiltinToolHints,
+  type BuiltinToolSuiteId,
+  createBuiltinToolCatalog,
+  LOAD_BUILTIN_TOOLS_NAME,
+} from "./BuiltinToolCatalog.js";
+import {
   executeCollabTool,
   getCollabToolDefinitions,
   isCollabTool,
   type WorkspaceCollabBindings,
 } from "./CollabToolsRegistry.js";
 import { SESSION_SEND_MESSAGE_TOOL_NAME } from "./CrossSessionTools.js";
-import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
+import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { executeJobTool, isJobTool, JOB_TOOL_DEFINITIONS, type WorkspaceJobBinding } from "./JobTools.js";
-import { LOAD_MCP_TOOLS_NAME, McpToolLoader, type OfferedMcpToolEntry } from "./McpToolLoader.js";
+import { LOAD_MCP_TOOLS_NAME } from "./McpToolLoader.js";
 import {
   executeOfficeDocumentTool,
   isOfficeDocumentTool,
@@ -70,10 +57,22 @@ import {
   PDF_DOCUMENT_TOOL_DEFINITIONS,
 } from "./PdfDocumentTools.js";
 import { readExternalReference } from "./ScheduledContext.js";
-import { isProtectedSensitiveFile } from "./SecurityRules.js";
-import { SessionMcpBridgeAdapter } from "./SessionMcpPool.js";
 import { readSkillInstructions } from "./SkillContext.js";
+import type { ReviewResult, ToolReview } from "./TaskAutoReview.js";
 import { allowsScheduledTool } from "./TaskPermissions.js";
+import { isSearchEngineSerpUrl } from "./WebSearchPolicy.js";
+import {
+  buildCollabApprovalPermission,
+  extractUnambiguousSearchMcpQuery,
+  isCollabToolAllowedByAccess,
+} from "./WorkspaceCollabGuard.js";
+import {
+  executeGlobProjectFilesTool,
+  executeReadProjectFileTool,
+  GLOB_PROJECT_FILES_TOOL,
+} from "./WorkspaceFileSearch.js";
+import { executeGitInspectTool, VELOOM_GIT_INSPECT_TOOL } from "./WorkspaceGitTools.js";
+import { BASE_WORKSPACE_TOOLS } from "./WorkspaceToolSchemas.js";
 import {
   executeWorkspaceOfficeGenerate,
   executeWorkspaceRunCommand,
@@ -84,43 +83,25 @@ import {
   resolveEffectiveProxyActive,
   resolveWebSearchProbeUrl,
 } from "./WorkspaceToolsExtra.js";
-import { BASE_WORKSPACE_TOOLS } from "./WorkspaceToolSchemas.js";
 import {
-  isRecognizedSearchMcpServer,
-  isSearchEngineSerpUrl,
-  isSearchMcpToolDeclaration,
-  type ResolvedWebSearchPlan,
-} from "./WebSearchPolicy.js";
+  activateWorkspaceFallbackSearch,
+  connectWorkspaceMcpServers,
+  executeWorkspaceMcpTool,
+  type WorkspaceWebSearchBinding,
+} from "./WorkspaceToolsMcp.js";
+import { executeProposeCanvasEditTool, executeWriteProjectFileTool } from "./WorkspaceToolsWriteOps.js";
 import {
-  buildCollabApprovalPermission,
-  extractUnambiguousSearchMcpQuery,
-  isCollabToolAllowedByAccess,
-} from "./WorkspaceCollabGuard.js";
-import {
-  buildMcpSearchGroundingPayload,
   checkSearchOffBypass,
   executeWorkspaceWebSearchTool,
   WEB_SEARCH_TOOL_DEFINITION,
   WEB_SEARCH_TOOL_NAME,
 } from "./WorkspaceWebSearch.js";
-import type {
-  WebSearchGroundingPayload,
-  WebSearchProviderId,
-  WebSearchServiceDescriptor,
-  WebSearchStoredConfig,
-} from "@veloom/shared/WebSearchTypes.js";
 
+export type { WorkspaceWebSearchBinding };
 export { extractUnambiguousSearchMcpQuery, walkProjectFiles };
-export interface WorkspaceWebSearchBinding {
-  localOnly?: boolean;
-  plan: ResolvedWebSearchPlan;
-  config: WebSearchStoredConfig;
-  isGrantStillValid?: () => boolean;
-  onGrounding?: (grounding: WebSearchGroundingPayload) => void;
-  lookupImpl?: import("./WorkspaceToolsExtra.js").LookupAddressesFn;
-}
+
 interface WorkspaceToolsInput {
-  access?: import("@veloom/shared/TaskAccess.js").TaskAccess;
+  access?: TaskAccess;
   current?: () => boolean;
   sessionKey?: string;
   loom?: LoomToolCall;
@@ -138,12 +119,8 @@ interface WorkspaceToolsInput {
   cliPlugins?: PluginManifest[];
   permissionPolicy?: PermissionPolicy;
   runtimeEnv?: RuntimeEnvConfig;
-  review?: import("./TaskAutoReview.js").ToolReview;
-  authorize?: (
-    permission: ToolPermission,
-    signal?: AbortSignal,
-    reviewed?: import("./TaskAutoReview.js").ReviewResult
-  ) => Promise<boolean>;
+  review?: ToolReview;
+  authorize?: (permission: ToolPermission, signal?: AbortSignal, reviewed?: ReviewResult) => Promise<boolean>;
   confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   proxyEnabled?: boolean;
   resolveProxyActive?: (targetUrl: string) => Promise<boolean>;
@@ -166,7 +143,7 @@ interface WorkspaceToolsInput {
 }
 
 export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
-  const { projectRoot, projectName, canvasFile, task, signal } = input;
+  const { projectRoot, projectName, canvasFile, task, signal, access } = input;
   await resolveProjectPath(projectRoot, projectRoot);
   const workspace = {
     root: projectRoot,
@@ -175,70 +152,36 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
     onWrite: input.onWrite,
   };
-  const mcpBridge = new SessionMcpBridgeAdapter({
-    sessionKey: input.sessionKey,
-    fetchImpl: input.mcpFetch,
-    scheduled: Boolean(task),
-    dataDir: input.dataDir,
-  });
-  const connectorSignal =
-    input.mcpSignal && signal ? AbortSignal.any([input.mcpSignal, signal]) : (input.mcpSignal ?? signal);
-  const closeConnectors = () => {
-    void mcpBridge.dispose();
-  };
-  connectorSignal?.addEventListener("abort", closeConnectors, { once: true });
-  let managedComputerUse = false;
-  let mcpTools: ApiToolDefinition[] = [];
-  let mcpWarnings: string[] = [];
-  let allConfiguredMcpServers: McpServerConfig[] = [];
   let activeWebSearchPlan = input.webSearch?.plan;
-  const allowSearchMcpServer = (server: McpServerConfig): boolean => {
-    if (!activeWebSearchPlan) return true;
-    const isSearchServer =
-      activeWebSearchPlan.recognizedSearchMcpServerIds.has(server.id) ||
-      isRecognizedSearchMcpServer({ server });
-    if (!isSearchServer) return true;
-    return activeWebSearchPlan.allowed && activeWebSearchPlan.allowedSearchMcpServerIds.has(server.id);
-  };
-  const access = input.access;
-  const noNetwork = access?.noNetwork || input.webSearch?.localOnly;
-  const skipMcp = noNetwork || access?.readOnly || access?.noExtensions;
-  if (!skipMcp && (!task || (!task.dingtalk && task.permissions.externalMcp))) {
-    try {
-      const resultSet = await input.listMcpServers();
-      const rawConfigs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
-      allConfiguredMcpServers = rawConfigs;
-      const configs = rawConfigs.filter(
-        (s) =>
-          allowSearchMcpServer(s) && (!access?.noDesktop || s.id !== "plugin:veloom.tool.computer-use:cua")
-      );
-      managedComputerUse = !Array.isArray(resultSet) && resultSet.managedComputerUse;
-      connectorSignal?.throwIfAborted();
-      const mcpConnectStartedAt = Date.now();
-      const result = await mcpBridge.connectServers(
-        bindChartWorkspace(configs, workspace),
-        10_000,
-        connectorSignal
-      );
-      input.onMcpConnectDuration?.(Date.now() - mcpConnectStartedAt);
-      connectorSignal?.throwIfAborted();
-      mcpTools = result.tools.filter((tool) => {
-        if (!activeWebSearchPlan) return true;
-        if (!isSearchMcpToolDeclaration(tool)) return true;
-        const route = mcpBridge.describeTool(tool.name);
-        return Boolean(
-          activeWebSearchPlan.allowed &&
-            route &&
-            activeWebSearchPlan.allowedSearchMcpServerIds.has(route.serverId)
-        );
-      });
-      mcpWarnings = result.warnings;
-    } catch (error) {
-      await mcpBridge.dispose();
-      if (connectorSignal?.aborted) throw error;
-      mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
-    }
-  }
+  const {
+    mcpBridge,
+    mcpTools,
+    mcpLoader,
+    mcpSessionId,
+    mcpCatalogPrompt,
+    mcpWarnings,
+    managedComputerUse,
+    allConfiguredMcpServers,
+    connectorSignal,
+    closeConnectors,
+    noNetwork,
+    skipMcp,
+  } = await connectWorkspaceMcpServers({
+    sessionKey: input.sessionKey,
+    mcpFetch: input.mcpFetch,
+    mcpSignal: input.mcpSignal,
+    signal,
+    task,
+    dataDir: input.dataDir,
+    access,
+    webSearch: input.webSearch,
+    listMcpServers: input.listMcpServers,
+    workspace,
+    mcpLoadedTools: input.mcpLoadedTools,
+    mcpOnDemandThreshold: input.mcpOnDemandThreshold,
+    onMcpConnectDuration: input.onMcpConnectDuration,
+  });
+
   const tools: ApiToolDefinition[] = [
     ...BASE_WORKSPACE_TOOLS,
     ...OFFICE_DOCUMENT_TOOL_DEFINITIONS,
@@ -258,28 +201,6 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     tools.push(GLOB_PROJECT_FILES_TOOL, VELOOM_GIT_INSPECT_TOOL);
   }
 
-  const mcpSessionId = input.sessionKey ?? "default";
-  const mcpLoader = new McpToolLoader({
-    threshold: input.mcpOnDemandThreshold,
-    sessionStore: input.mcpLoadedTools,
-  });
-  const offeredMcpEntries: OfferedMcpToolEntry[] = [];
-  for (const tool of mcpTools) {
-    const meta = mcpBridge.describeTool(tool.name);
-    offeredMcpEntries.push({
-      serverId: meta?.serverId ?? "mcp",
-      serverName: meta?.serverName ?? meta?.serverId ?? "mcp",
-      rawName: meta?.originalToolName ?? tool.name,
-      exposedName: tool.name,
-      definition: tool,
-    });
-  }
-  mcpLoader.reconcile(offeredMcpEntries, {
-    sessionId: mcpSessionId,
-    skipPrune: Boolean(skipMcp || (task && (task.dingtalk || !task.permissions.externalMcp))),
-  });
-  const mcpCatalogPrompt =
-    !task && mcpLoader.shouldDefer() ? mcpLoader.buildSystemPromptCatalog(mcpSessionId) : "";
   if (!task && mcpLoader.shouldDefer()) {
     tools.push(mcpLoader.getLoaderToolDefinition());
     tools.push(...mcpLoader.getActiveTools(mcpSessionId));
@@ -308,15 +229,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   }
 
   if (input.loom)
-    for (const t of loomTools) {
-      if (task && t.name === "veloom_loom_watch") continue;
+    for (const loomTool of loomTools) {
+      if (task && loomTool.name === "veloom_loom_watch") continue;
       tools.push({
-        ...t,
+        ...loomTool,
         kind: "search",
         inputSchema: {
           type: "object",
           properties: { query: { type: "string", maxLength: 500 } },
-          required: t.name === "veloom_loom_work" ? [] : ["query"],
+          required: loomTool.name === "veloom_loom_work" ? [] : ["query"],
           additionalProperties: false,
         },
       });
@@ -443,7 +364,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           }
         });
       }
-      let reviewed: import("./TaskAutoReview.js").ReviewResult = false;
+      let reviewed: ReviewResult = false;
       if (!task && access?.preset === "assist") {
         if (!input.review)
           return { isError: true, outputText: "AUTO_REVIEW_FAILED · " + t("rt.perm.reviewFailed") };
@@ -466,7 +387,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         const collabRes = await executeCollabTool(name, args, input.collab, activeSignal);
         if (collabRes) return collabRes;
       }
-      if (loomTools.some((t) => t.name === name)) {
+      if (loomTools.some((loomTool) => loomTool.name === name)) {
         if (!input.loom || mcpBridge.hasTool(name) || (task && name === "veloom_loom_watch")) return denied();
         const query = typeof args.query === "string" ? args.query : "";
         if (
@@ -517,66 +438,24 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         });
       }
       if (mcpBridge.hasTool(name)) {
-        const isSearchMcp = Boolean(activeWebSearchPlan && isSearchMcpToolDeclaration(tool));
-        const route = isSearchMcp ? mcpBridge.describeTool(name) : undefined;
-        if (isSearchMcp && activeWebSearchPlan) {
-          const allowedMcp = Boolean(
-            activeWebSearchPlan.allowed &&
-              route &&
-              activeWebSearchPlan.allowedSearchMcpServerIds.has(route.serverId)
-          );
-          if (!allowedMcp || (input.webSearch?.isGrantStillValid && !input.webSearch.isGrantStillValid())) {
-            return { outputText: "搜索 MCP 未获本轮授权或许可已撤回，已拒绝执行", isError: true };
-          }
-          if (!task && activeWebSearchPlan.approvalMode === "per_call") {
-            const label = activeWebSearchPlan.selectedService?.label ?? route!.serverId;
-            const searchQuery = extractUnambiguousSearchMcpQuery(args);
-            const approved = await permit({
-              kind: "search",
-              title: t("rt.perm.webSearchMcpTitle", { label }),
-              summary: t("rt.perm.webSearchMcpSummary", {
-                label,
-                name,
-                args: JSON.stringify(args, null, 2),
-              }),
-              permKey: JSON.stringify(["web_search_mcp", route!.serverId, name, args]),
-              ...(searchQuery ? { searchQuery } : {}),
-              isReadOnly: false,
-              onceOnly: true,
-            });
-            if (!approved) return denied();
-            activeSignal?.throwIfAborted();
-            if (input.webSearch?.isGrantStillValid && !input.webSearch.isGrantStillValid()) {
-              return { outputText: "本会话的网页搜索许可已撤回或失效，已停止执行查询", isError: true };
-            }
-          }
-        }
-        const mcpCallSignal =
-          input.mcpSignal && activeSignal
-            ? AbortSignal.any([input.mcpSignal, activeSignal])
-            : (connectorSignal ?? activeSignal);
-        const mcpResult = await callExternalTool(mcpBridge, name, args, {
-          scheduled: Boolean(task),
+        return await executeWorkspaceMcpTool({
+          mcpBridge,
+          name,
+          tool,
+          args,
+          activeWebSearchPlan,
+          webSearch: input.webSearch,
+          task,
           managedComputerUse,
           workspace,
-          authorize: task
-            ? input.confirmExternal
-            : isSearchMcp && activeWebSearchPlan?.approvalMode === "per_call"
-              ? async () => input.webSearch?.isGrantStillValid?.() !== false && input.current?.() !== false
-              : permit,
-          signal: mcpCallSignal,
+          mcpSignal: input.mcpSignal,
+          connectorSignal,
+          activeSignal,
+          current: input.current,
+          confirmExternal: input.confirmExternal,
+          permit,
+          denied,
         });
-        if (isSearchMcp && route && !mcpResult.isError) {
-          input.webSearch?.onGrounding?.(
-            buildMcpSearchGroundingPayload({
-              serverId: route.serverId,
-              serviceLabel: activeWebSearchPlan?.selectedService?.label ?? route.serverId,
-              args,
-              outputText: mcpResult.outputText,
-            })
-          );
-        }
-        return mcpResult;
       }
       const canvasRead = name === "veloom_get_canvas_selection";
       const canvas = canvasRead ? await readActiveCanvas(canvasFile) : null;
@@ -681,68 +560,17 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
 
       if (name === "write_project_file") {
-        const rawP = typeof args.path === "string" ? args.path.trim() : "";
-        if (!rawP || typeof args.content !== "string") {
-          return { outputText: "请提供文件路径和完整文本", isError: true };
-        }
-        const prot = isProtectedSensitiveFile(rawP, input.permissionPolicy?.protectedFilePatterns);
-        if (prot.protected) {
-          return { outputText: `拒绝写入受保护敏感文件（命中规则「${prot.matchedRule}」）`, isError: true };
-        }
-        const path = await resolveProjectTarget(rawP, true);
-        const resolvedCheck = isProtectedSensitiveFile(path, input.permissionPolicy?.protectedFilePatterns);
-        if (resolvedCheck.protected) {
-          return {
-            outputText: `拒绝写入受保护敏感文件（命中规则「${resolvedCheck.matchedRule}」）`,
-            isError: true,
-          };
-        }
-        const previous = await readEditableText(path).catch((error: unknown) => {
-          if (isMissingFile(error)) return null;
-          throw error;
+        return await executeWriteProjectFileTool({
+          args,
+          projectRoot,
+          permissionPolicy: input.permissionPolicy,
+          signal: activeSignal,
+          resolveProjectTarget,
+          permit,
+          denied,
+          onBeforeWrite: input.onBeforeWrite,
+          onWrite: input.onWrite,
         });
-        if (
-          typeof args.expectedRevision === "string" &&
-          args.expectedRevision.trim() &&
-          (!previous || previous.revision !== args.expectedRevision.trim())
-        )
-          return {
-            outputText: "File changed on disk since last read (expectedRevision mismatch).",
-            isError: true,
-          };
-        const label = relative(projectRoot, path);
-        if (
-          !(await permit({
-            kind: "edit",
-            title: t("rt.perm.writeFileTitle", { label }),
-            summary: t("rt.perm.writeFileSummary", { label }),
-            file: { path, create: !previous },
-            permKey: `edit::${label}`,
-          }))
-        )
-          return denied();
-        activeSignal?.throwIfAborted();
-        await input.onBeforeWrite?.(path);
-        if (previous) {
-          await saveEditableText(projectRoot, path, args.content, previous.revision);
-        } else {
-          await resolveProjectTarget(path, true);
-          await mkdir(dirname(path), { recursive: true });
-          await resolveProjectTarget(path, true);
-          await createTextFile(path, args.content);
-        }
-        input.onWrite(path);
-        return {
-          outputText: JSON.stringify({ ok: true, path, bytes: Buffer.byteLength(args.content) }),
-          locations: [{ path }],
-          diffs: [
-            {
-              path,
-              oldText: previous ? safeSliceUtf16(previous.content, 0, 3000) : null,
-              newText: safeSliceUtf16(args.content, 0, 3000),
-            },
-          ],
-        };
       }
 
       if (
@@ -787,54 +615,18 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
 
       if (name === "veloom_propose_edit" || name === "veloom_propose_mindmap_edit") {
-        const mindmap = name === "veloom_propose_mindmap_edit";
-        if (mindmap && (!Array.isArray(args.ops) || args.ops.length === 0)) {
-          return { outputText: "请提供要调整的节点操作", isError: true };
-        }
-        if (!mindmap && typeof args.replacement !== "string") {
-          return { outputText: "请提供修订文本", isError: true };
-        }
-        const active = await readActiveCanvas(canvasFile);
-        const candidateFile =
-          typeof args.filePath === "string" && args.filePath.trim()
-            ? args.filePath.trim()
-            : typeof args.targetId === "string" && args.targetId.trim()
-              ? args.targetId.trim()
-              : (active?.filePath ?? "");
-        if (candidateFile) {
-          const prot = isProtectedSensitiveFile(candidateFile, input.permissionPolicy?.protectedFilePatterns);
-          if (prot.protected) {
-            return {
-              outputText: `拒绝读取或提议修改受保护敏感文件（命中规则「${prot.matchedRule}」）`,
-              isError: true,
-            };
-          }
-        }
-        const draft = await makeCanvasDraft({
+        return await executeProposeCanvasEditTool({
+          name,
+          args,
           projectRoot,
-          canvas: active,
-          filePath: typeof args.filePath === "string" ? args.filePath : undefined,
-          targetId: typeof args.targetId === "string" ? args.targetId : undefined,
-          originalText: typeof args.originalText === "string" ? args.originalText : undefined,
-          replacement: mindmap ? JSON.stringify({ ops: args.ops }, null, 2) : String(args.replacement),
-          rationale: typeof args.rationale === "string" ? args.rationale : "",
-          kind: mindmap ? "mindmap" : "text",
+          canvasFile,
+          draftsDir: input.draftsDir,
+          permissionPolicy: input.permissionPolicy,
+          access: input.access,
+          current: input.current,
+          denied,
+          onDraft: input.onDraft,
         });
-        if (
-          isProtectedSensitiveFile(draft.filePath, input.permissionPolicy?.protectedFilePatterns).protected
-        ) {
-          return { outputText: "拒绝提议修改受保护敏感文件", isError: true };
-        }
-        // The local proposal cannot change the original or reveal the selection.
-        if (input.access?.readOnly || input.current?.() === false) return denied();
-        await writeCanvasDraft(input.draftsDir, draft);
-        await input.onDraft();
-        return {
-          outputText: JSON.stringify({
-            ok: true,
-            draft: { draftId: draft.draftId, kind: draft.kind, status: draft.status },
-          }),
-        };
       }
 
       return { outputText: `未知工具：${name}`, isError: true };
@@ -857,75 +649,27 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     return loaderDef ? [...visible, loaderDef] : visible;
   };
 
-  const activateFallbackSearch = async (
-    fallbackService: WebSearchServiceDescriptor
-  ): Promise<{
-    tools: ApiToolDefinition[];
-    executeTool: typeof executeTool;
-    fallbackLabel: string;
-    fallbackProvider: string;
-    fallbackChannelKind: "host" | "mcp";
-  } | null> => {
-    if (!input.webSearch || !activeWebSearchPlan?.allowed) return null;
-    if (noNetwork || (skipMcp && fallbackService.kind === "mcp")) return null;
-    if (fallbackService.kind === "host") {
-      activeWebSearchPlan = {
-        ...activeWebSearchPlan,
-        selectedService: fallbackService,
-        allowHostWebSearch: true,
-        hostProvider: fallbackService.providerKey as WebSearchProviderId,
-        allowedSearchMcpServerIds: new Set<string>(),
-      };
-      if (!allowedTools.has(WEB_SEARCH_TOOL_NAME)) {
-        exposedTools.push(WEB_SEARCH_TOOL_DEFINITION);
-        allowedTools.set(WEB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_DEFINITION);
-      }
-      return {
-        tools: getExposedTools(),
-        executeTool,
-        fallbackLabel: fallbackService.label,
-        fallbackProvider: fallbackService.providerKey,
-        fallbackChannelKind: "host",
-      };
-    }
-    if (fallbackService.kind === "mcp" && fallbackService.mcpServerId) {
-      const targetServer = allConfiguredMcpServers.find((s) => s.id === fallbackService.mcpServerId);
-      if (!targetServer) return null;
-      activeWebSearchPlan = {
-        ...activeWebSearchPlan,
-        selectedService: fallbackService,
-        allowHostWebSearch: false,
-        hostProvider: null,
-        allowedSearchMcpServerIds: new Set([fallbackService.mcpServerId]),
-      };
-      const mcpFallbackStartedAt = Date.now();
-      const conn = await mcpBridge.connectServers(
-        bindChartWorkspace([targetServer], workspace),
-        10_000,
-        connectorSignal
-      );
-      input.onMcpConnectDuration?.(Date.now() - mcpFallbackStartedAt);
-      let addedSearchTool = false;
-      for (const tool of conn.tools) {
-        if (!isSearchMcpToolDeclaration(tool)) continue;
-        if (task && !allowsScheduledTool(task, tool.name, true)) continue;
-        addedSearchTool = true;
-        if (!allowedTools.has(tool.name)) {
-          exposedTools.push(tool);
-          allowedTools.set(tool.name, tool);
-        }
-      }
-      if (!addedSearchTool) return null;
-      return {
-        tools: getExposedTools(),
-        executeTool,
-        fallbackLabel: fallbackService.label,
-        fallbackProvider: fallbackService.mcpServerId,
-        fallbackChannelKind: "mcp",
-      };
-    }
-    return null;
-  };
+  const activateFallbackSearch = async (fallbackService: WebSearchServiceDescriptor) =>
+    activateWorkspaceFallbackSearch({
+      fallbackService,
+      webSearch: input.webSearch,
+      getActiveWebSearchPlan: () => activeWebSearchPlan,
+      setActiveWebSearchPlan: (next) => {
+        activeWebSearchPlan = next;
+      },
+      noNetwork,
+      skipMcp,
+      allConfiguredMcpServers,
+      mcpBridge,
+      workspace,
+      connectorSignal,
+      task,
+      exposedTools,
+      allowedTools,
+      onMcpConnectDuration: input.onMcpConnectDuration,
+      getExposedTools,
+      executeTool,
+    });
 
   return {
     get tools() {

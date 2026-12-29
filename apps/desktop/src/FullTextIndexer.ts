@@ -133,7 +133,9 @@ async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
     });
   } else if (!isOfficeDocExt(file.ext)) {
     const lines = (await readFile(file.path, "utf8")).split(/\r?\n/).slice(0, MAX_BLOCKS_PER_FILE);
-    lines.forEach((text, i) => blocks.push({ text, location: { kind: "line", line: i + 1, column: 1 } }));
+    lines.forEach((text, i) => {
+      blocks.push({ text, location: { kind: "line", line: i + 1, column: 1 } });
+    });
   }
   return blocks;
 }

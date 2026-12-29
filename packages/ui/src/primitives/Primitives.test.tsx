@@ -1,6 +1,6 @@
-import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Sparkles } from "lucide-react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Badge,
@@ -26,6 +26,30 @@ import {
   TabsList,
   TabsTrigger,
 } from "./Index.js";
+
+function SwitchHarness({ onChange }: { onChange: (next: boolean) => void }) {
+  const [checked, setChecked] = useState(false);
+  return (
+    <Switch
+      aria-label="后台自动巡检"
+      checked={checked}
+      onCheckedChange={(next) => {
+        setChecked(next);
+        onChange(next);
+      }}
+    />
+  );
+}
+
+function InputHarness() {
+  const [query, setQuery] = useState("脉络");
+  return (
+    <div>
+      <Input aria-label="端口" invalid defaultValue="bad" />
+      <Input aria-label="筛选列表" pill value={query} onChange={(e) => setQuery(e.target.value)} />
+    </div>
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -57,21 +81,7 @@ describe("Veloom UI Primitives", () => {
 
   it("Switch toggles checked state and invokes onCheckedChange", () => {
     const onChange = vi.fn();
-    function SwitchHarness() {
-      const [checked, setChecked] = useState(false);
-      return (
-        <Switch
-          aria-label="后台自动巡检"
-          checked={checked}
-          onCheckedChange={(next) => {
-            setChecked(next);
-            onChange(next);
-          }}
-        />
-      );
-    }
-
-    render(<SwitchHarness />);
+    render(<SwitchHarness onChange={onChange} />);
     const toggle = screen.getByRole("switch", { name: "后台自动巡检" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle);
@@ -133,16 +143,6 @@ describe("Veloom UI Primitives", () => {
   });
 
   it("Input marks aria-invalid and updates controlled value cleanly", () => {
-    function InputHarness() {
-      const [query, setQuery] = useState("脉络");
-      return (
-        <div>
-          <Input aria-label="端口" invalid defaultValue="bad" />
-          <Input aria-label="筛选列表" pill value={query} onChange={(e) => setQuery(e.target.value)} />
-        </div>
-      );
-    }
-
     render(<InputHarness />);
     expect(screen.getByLabelText("端口").getAttribute("aria-invalid")).toBe("true");
     const search = screen.getByLabelText("筛选列表") as HTMLInputElement;

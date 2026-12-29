@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   collectBranchIds,
-  reviseMindMapText,
   type MindMapDocument,
   type MindMapNode,
+  reviseMindMapText,
 } from "@veloom/shared/Mindmap.js";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../../app/UseLocale.js";
+import { tryGetVeloomClient } from "../../services/VeloomClient.js";
+import { type AutoSaveScope, useDebouncedAutoSave } from "../AutoSaveRegistry.js";
 import { useEditorDraft } from "../EditorDrafts.js";
-import { useDebouncedAutoSave, type AutoSaveScope } from "../AutoSaveRegistry.js";
 import { exportMindMapToFile, type MindMapExportFormat } from "./Export.js";
-import { makeId, type InteractionMode, type RelationSelection } from "./MindMapTypes.js";
+import { type InteractionMode, makeId, type RelationSelection } from "./MindMapTypes.js";
 
 export interface UseMindMapDocumentParams {
   filePath: string;
@@ -41,6 +42,8 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   const { t } = useT();
   const [doc, setDoc] = useState(parsed);
   const [editMode, setEditMode] = useState(initialMode);
+  const editModeRef = useRef(editMode);
+  editModeRef.current = editMode;
   const recovery = useEditorDraft(filePath, "map", rawContent);
   const recoveryPending = !!recovery.candidate || recovery.checking;
   const editing = editMode === "edit" && !recoveryPending;
@@ -90,7 +93,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     setDoc(parsed);
     setPast([]);
     setFuture([]);
-    setSelected(editMode === "read" ? [] : [parsed.rootId]);
+    setSelected(editModeRef.current === "read" ? [] : [parsed.rootId]);
     setTyping(null);
     setNoteId(null);
     setRelation(null);
@@ -98,7 +101,9 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     setReadFolds({});
   }, [rawContent, parsed, dirty]);
 
+  const lastDirtyRawContentRef = useRef(rawContent);
   useEffect(() => {
+    lastDirtyRawContentRef.current = rawContent;
     onDirtyChange?.(dirty);
   }, [dirty, rawContent, onDirtyChange]);
 
@@ -500,15 +505,15 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
       reader.onload = () => {
         if (typeof reader.result !== "string") return;
         const dataUrl = reader.result;
-        if (projectRoot && window.veloom?.files?.saveImageAsset) {
-          void window.veloom.files
-            .saveImageAsset({
-              projectRoot,
-              fileName: file.name || "image.png",
-              mimeType: file.type || "image/png",
-              dataBase64: dataUrl,
-              documentPath: filePath,
-            })
+        const saveImageAsset = tryGetVeloomClient()?.files?.saveImageAsset;
+        if (projectRoot && saveImageAsset) {
+          void saveImageAsset({
+            projectRoot,
+            fileName: file.name || "image.png",
+            mimeType: file.type || "image/png",
+            dataBase64: dataUrl,
+            documentPath: filePath,
+          })
             .then((saved) => {
               commitDoc(
                 updateNode(liveDoc.current, targetId, (n) => ({

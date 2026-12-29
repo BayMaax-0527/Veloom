@@ -134,7 +134,7 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
       }
       if (isDetachedWorkbenchWindowId(senderWindowId)) {
         const senderRoot = hub.getState(senderWindowId).group.projectRoot;
-        if (senderRoot && !canonicalPathsEqualSync(senderRoot, request.projectRoot)) {
+        if (!senderRoot || !canonicalPathsEqualSync(senderRoot, request.projectRoot)) {
           return {
             ok: false,
             errorCode: "invalid_request",
@@ -205,16 +205,17 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
       }
       if (isDetachedWorkbenchWindowId(senderWindowId)) {
         const senderGroup = hub.getState(senderWindowId).group;
-        if (senderGroup.projectRoot) {
-          if (request.projectRoot && !canonicalPathsEqualSync(senderGroup.projectRoot, request.projectRoot)) {
-            return { found: false };
-          }
-          return hub.findDetachedFile({
-            ...request,
-            projectId: senderGroup.projectId,
-            projectRoot: senderGroup.projectRoot,
-          });
+        if (!senderGroup.projectRoot) {
+          return { found: false };
         }
+        if (request.projectRoot && !canonicalPathsEqualSync(senderGroup.projectRoot, request.projectRoot)) {
+          return { found: false };
+        }
+        return hub.findDetachedFile({
+          ...request,
+          projectId: senderGroup.projectId,
+          projectRoot: senderGroup.projectRoot,
+        });
       }
       return hub.findDetachedFile(request);
     },

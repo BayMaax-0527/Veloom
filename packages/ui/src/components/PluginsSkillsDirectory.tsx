@@ -1,3 +1,4 @@
+import type { ManagedPersonalSkill, SkillInfo } from "@veloom/shared";
 import { getActiveLocale, t as translate } from "@veloom/shared/I18n.js";
 import {
   Check,
@@ -13,9 +14,9 @@ import {
   X,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ManagedPersonalSkill, SkillInfo } from "@veloom/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { PersonalSkillEditorModal } from "./PersonalSkillEditorModal.js";
 import modalStyles from "./PersonalSkillEditorModal.module.css";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
@@ -347,7 +348,7 @@ export function PluginsSkillsDirectory({
   const [editingBody, setEditingBody] = useState("");
 
   const refreshManagedPersonal = useCallback(async () => {
-    const fn = window.veloom?.extensions?.listPersonalSkills;
+    const fn = tryGetVeloomClient()?.extensions?.listPersonalSkills;
     if (!fn) return;
     try {
       setManagedPersonal(await fn());
@@ -356,7 +357,9 @@ export function PluginsSkillsDirectory({
     }
   }, []);
 
+  const lastSkillsRef = useRef(skills);
   useEffect(() => {
+    lastSkillsRef.current = skills;
     void refreshManagedPersonal();
   }, [refreshManagedPersonal, skills]);
 
@@ -365,12 +368,9 @@ export function PluginsSkillsDirectory({
     return collectDirectorySkills(skills, installedEntries, managedPersonal);
   }, [skills, installedEntries, managedPersonal, locale]);
 
-  const [categoryExpanded, setCategoryExpanded] = useState(false);
+  const [expandedCategory, setExpandedCategory] = useState<SkillFilterTab | null>(null);
   const [activeCategory, setActiveCategory] = useState<SkillFilterTab>("all");
-
-  useEffect(() => {
-    setCategoryExpanded(false);
-  }, [activeCategory]);
+  const categoryExpanded = expandedCategory === activeCategory;
 
   useEffect(() => {
     if (activeCategory === "project" && !hasProject && directory.project.length === 0) {
@@ -444,7 +444,7 @@ export function PluginsSkillsDirectory({
               type="button"
               className="vl-skill-card-title vl-market-card-open"
               title={t("pc.skills.revealTitle", { tooltip: titleTooltip })}
-              onClick={() => void window.veloom.extensions.revealExtensionPath(skill.path!)}
+              onClick={() => void getVeloomClient().extensions.revealExtensionPath(skill.path!)}
             >
               {skill.displayName}
             </button>
@@ -479,7 +479,7 @@ export function PluginsSkillsDirectory({
                 onClick={() => {
                   const target = skill.managedPersonal!;
                   void runAction(`ps-edit:${target.id}`, async () => {
-                    const res = await window.veloom.extensions.readPersonalSkill?.(target.id);
+                    const res = await getVeloomClient().extensions.readPersonalSkill?.(target.id);
                     if (res?.ok && res.data) {
                       setEditingSkill(res.data.skill);
                       setEditingBody(res.data.body);
@@ -501,7 +501,9 @@ export function PluginsSkillsDirectory({
                   onClick={() => {
                     const target = skill.managedPersonal!;
                     void runAction(`ps-approve:${target.id}`, async () => {
-                      const res = await window.veloom.extensions.approveRestoredPersonalSkill?.(target.id);
+                      const res = await getVeloomClient().extensions.approveRestoredPersonalSkill?.(
+                        target.id
+                      );
                       if (res?.ok) {
                         await refreshManagedPersonal();
                         await onReloadExtensions();
@@ -523,7 +525,7 @@ export function PluginsSkillsDirectory({
                   onClick={() => {
                     const target = skill.managedPersonal!;
                     void runAction(`ps-toggle:${target.id}`, async () => {
-                      const res = await window.veloom.extensions.togglePersonalSkill?.(
+                      const res = await getVeloomClient().extensions.togglePersonalSkill?.(
                         target.id,
                         !target.enabled
                       );
@@ -550,7 +552,7 @@ export function PluginsSkillsDirectory({
                 onClick={() => {
                   const target = skill.managedPersonal!;
                   void runAction(`ps-trash:${target.id}`, async () => {
-                    const res = await window.veloom.extensions.removePersonalSkill?.(target.id);
+                    const res = await getVeloomClient().extensions.removePersonalSkill?.(target.id);
                     if (res?.ok) {
                       await refreshManagedPersonal();
                       await onReloadExtensions();
@@ -612,7 +614,7 @@ export function PluginsSkillsDirectory({
               </button>
             )}
           </div>
-          {typeof window !== "undefined" && window.veloom?.extensions?.savePersonalSkill && (
+          {Boolean(tryGetVeloomClient()?.extensions?.savePersonalSkill) && (
             <button
               type="button"
               className="vl-capsule-pill"
@@ -632,7 +634,7 @@ export function PluginsSkillsDirectory({
             disabled={busyKeys.has("import-skill")}
             onClick={() =>
               void runAction("import-skill", async () => {
-                const res = await window.veloom.extensions.importSkillFolder();
+                const res = await getVeloomClient().extensions.importSkillFolder();
                 if (res.ok) {
                   await onReloadExtensions();
                   showNotice(t("pc.skills.importSuccess"));
@@ -701,7 +703,7 @@ export function PluginsSkillsDirectory({
                   <button
                     type="button"
                     className="vl-skills-head-action"
-                    onClick={() => setCategoryExpanded(false)}
+                    onClick={() => setExpandedCategory(null)}
                   >
                     {t("common.collapse")}
                   </button>
@@ -724,7 +726,9 @@ export function PluginsSkillsDirectory({
                       type="button"
                       className="vl-skill-disclosure-btn"
                       aria-expanded={categoryExpanded}
-                      onClick={() => setCategoryExpanded((prev) => !prev)}
+                      onClick={() =>
+                        setExpandedCategory((prev) => (prev === activeCategory ? null : activeCategory))
+                      }
                     >
                       {buildDisclosureText(activeCategoryItems, categoryExpanded)}
                     </button>
@@ -742,7 +746,7 @@ export function PluginsSkillsDirectory({
         initialBody={editingBody}
         onClose={() => setEditorOpen(false)}
         onSubmit={async (input) => {
-          const res = await window.veloom.extensions.savePersonalSkill?.(input);
+          const res = await getVeloomClient().extensions.savePersonalSkill?.(input);
           if (!res) return "Unavailable";
           if (!res.ok) return res.error ?? "Failed";
           await refreshManagedPersonal();

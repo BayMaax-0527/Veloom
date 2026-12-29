@@ -1,18 +1,19 @@
 import { getActiveLocale, t } from "@veloom/shared/I18n.js";
 import {
-  sanitizeMindMapWebUrl,
-  serializeMindMapToPlaybook,
   type MindMapDocument,
   type MindMapNode,
+  sanitizeMindMapWebUrl,
+  serializeMindMapToPlaybook,
 } from "@veloom/shared/Mindmap.js";
+import { getVeloomClient, tryGetVeloomClient } from "../../services/VeloomClient.js";
 import {
   branchColor,
   branchPath,
   crossPath,
   frameBounds,
   layoutMindMap,
-  pathMidpoint,
   type MindMapBox,
+  pathMidpoint,
 } from "./Layout.js";
 
 export type MindMapExportFormat = "png" | "pdf" | "html" | "markdown";
@@ -339,7 +340,7 @@ export async function exportMindMapToFile(
 
   if (format === "markdown") {
     const md = serializeMindMapToPlaybook(doc, undefined, true);
-    return window.veloom.files.saveExportFile({
+    return getVeloomClient().files.saveExportFile({
       defaultFileName: `${safeBase}.md`,
       filters: [{ name: t("ms.mm.export.filterMarkdown"), extensions: ["md"] }],
       textContent: md,
@@ -351,6 +352,8 @@ export async function exportMindMapToFile(
   const MAX_REMOTE_EXPORT_CHARS = 32_000_000;
   let remoteFetchedCount = 0;
   let remoteFetchedChars = 0;
+  const fetchRemoteImageDataUrl = tryGetVeloomClient()?.files?.fetchRemoteImageDataUrl;
+  const readImageDataUrl = tryGetVeloomClient()?.files?.readImageDataUrl;
   for (const node of Object.values(doc.nodes)) {
     const rawImg = node.image;
     if (!rawImg || resolvedImages.has(rawImg)) continue;
@@ -360,11 +363,11 @@ export async function exportMindMapToFile(
       if (
         remoteFetchedCount < MAX_REMOTE_EXPORT_IMAGES &&
         remoteFetchedChars < MAX_REMOTE_EXPORT_CHARS &&
-        typeof window.veloom?.files?.fetchRemoteImageDataUrl === "function"
+        typeof fetchRemoteImageDataUrl === "function"
       ) {
         remoteFetchedCount += 1;
         try {
-          const remoteRes = await window.veloom.files.fetchRemoteImageDataUrl(trimmed);
+          const remoteRes = await fetchRemoteImageDataUrl(trimmed);
           if (
             remoteRes?.dataUrl &&
             remoteFetchedChars + remoteRes.dataUrl.length <= MAX_REMOTE_EXPORT_CHARS
@@ -378,11 +381,11 @@ export async function exportMindMapToFile(
       }
       continue;
     }
-    if (opts?.projectRoot && typeof window.veloom?.files?.readImageDataUrl === "function") {
+    if (opts?.projectRoot && typeof readImageDataUrl === "function") {
       const absPath = resolveMindMapImageAbsPath(rawImg, opts.filePath, opts.projectRoot);
       if (!absPath) continue;
       try {
-        const res = await window.veloom.files.readImageDataUrl(absPath, opts.projectRoot);
+        const res = await readImageDataUrl(absPath, opts.projectRoot);
         if (res?.dataUrl) {
           resolvedImages.set(rawImg, res.dataUrl);
         }
@@ -445,7 +448,7 @@ export async function exportMindMapToFile(
       (sources ? `<h2>${escapeXml(t("ms.mm.export.sources"))}</h2><ul>${sources}</ul>` : "") +
       `</main></html>`;
 
-    return window.veloom.files.saveExportFile({
+    return getVeloomClient().files.saveExportFile({
       defaultFileName: `${safeBase}.html`,
       filters: [{ name: t("ms.mm.export.filterHtml"), extensions: ["html"] }],
       textContent: html,
@@ -456,7 +459,7 @@ export async function exportMindMapToFile(
   if (format === "png") {
     const blob = await canvasToBlob(canvas, "image/png");
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    return window.veloom.files.saveExportFile({
+    return getVeloomClient().files.saveExportFile({
       defaultFileName: `${safeBase}.png`,
       filters: [{ name: t("ms.mm.export.filterPng"), extensions: ["png"] }],
       dataBase64: bytesToBase64(bytes),
@@ -466,7 +469,7 @@ export async function exportMindMapToFile(
   const jpegBlob = await canvasToBlob(canvas, "image/jpeg", 0.94);
   const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer());
   const pdfBytes = buildSinglePagePdfBytes(jpegBytes, canvas.width, canvas.height);
-  return window.veloom.files.saveExportFile({
+  return getVeloomClient().files.saveExportFile({
     defaultFileName: `${safeBase}.pdf`,
     filters: [{ name: t("ms.mm.export.filterPdf"), extensions: ["pdf"] }],
     dataBase64: bytesToBase64(pdfBytes),

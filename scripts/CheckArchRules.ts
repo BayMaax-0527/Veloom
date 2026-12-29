@@ -76,7 +76,7 @@ export const LEGACY_PATCH_CSS_FILES = new Set([
  * Downward-only ceiling on non-test UI files directly accessing `window.veloom` (excl. `VeloomClient.ts`).
  * New UI modules must go through `useVeloomClient()` / `getVeloomClient()` / `tryGetVeloomClient()`.
  */
-export const MAX_RAW_WINDOW_VELOOM_FILES = 85;
+export const MAX_RAW_WINDOW_VELOOM_FILES = 0;
 
 /**
  * Downward-only ceiling on non-test `../` relative imports crossing workspace package boundaries.

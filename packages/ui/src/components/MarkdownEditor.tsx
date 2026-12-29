@@ -1,51 +1,40 @@
-import type React from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { pathToFileUrl } from "@veloom/shared/WorkspacePath.js";
+import type { CanvasDraftRecord, SearchLocation } from "@veloom/shared";
 import { splitLeadingDocMetaPrefix } from "@veloom/shared/DocDictationHelpers.js";
 import { applyTextReplacement } from "@veloom/shared/TextDrafts.js";
-import type { CanvasDraftRecord, SearchLocation } from "@veloom/shared";
-import { DocumentMarkdown } from "./markdown/DocumentMarkdown.js";
-import { RichMarkdownSurface, type RichMarkdownSurfaceHandle } from "./markdown/RichMarkdownSurface.js";
+import { pathToFileUrl } from "@veloom/shared/WorkspacePath.js";
+import type React from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
+import { type AutoSaveScope, useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
+import { type DraftEditMode, useEditorDraft } from "./EditorDrafts.js";
+import type { ToolbarActionItem } from "./EditorTools.js";
+import { useFloatingToast } from "./FloatingToast.js";
+import { MarkdownEditorSurface } from "./MarkdownEditorSurface.js";
 import {
-  MarkdownDocAudioOverlay,
   type MarkdownDocAudioBarHandle,
+  MarkdownDocAudioOverlay,
   type MarkdownDocAudioPlayerState,
 } from "./markdown/MarkdownDocAudioBar.js";
-import { useMarkdownEditorDictation } from "./markdown/UseMarkdownEditorDictation.js";
-import type { MarkdownExportFormat } from "./markdown/Export.js";
-import { computeManualRevisions, replaceRevisionText, type ManualRevision } from "./markdown/Revisions.js";
-import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
 import {
-  captureSelectedTextAsTodo,
-  captureSelectedTextToLoom,
   estimateReadingMinutes,
   extractHeadings,
   formatPickedAttachmentsAsMarkdown,
-  resolveMode,
   type MarkdownEditorMode,
+  resolveMode,
 } from "./markdown/MarkdownEditorHelpers.js";
-import type { ToolbarActionItem } from "./EditorTools.js";
-import { MarkdownEditorHeader } from "./markdown/MarkdownEditorToolbar.js";
 import {
   MarkdownDraftRecoveryBanner,
-  MarkdownFindReplaceBar,
-  MarkdownOutlineSidebar,
   MarkdownRevisionExitModal,
-  MarkdownSelectionBar,
   MarkdownStatusBar,
 } from "./markdown/MarkdownEditorOverlays.js";
 import { useMarkdownSourceOps, usePreviewReadingPosition } from "./markdown/MarkdownEditorSourceOps.js";
-import { useDebouncedAutoSave, type AutoSaveScope } from "./AutoSaveRegistry.js";
-import { useT } from "../app/UseLocale.js";
-import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { useEditorDraft, type DraftEditMode } from "./EditorDrafts.js";
-import { useFloatingToast } from "./FloatingToast.js";
-import {
-  getWindowSelectionAnchor,
-  rectToFloatingAnchor,
-  type FloatingSelectionAnchor,
-} from "./FloatingSelectionBar.js";
-import { WorkspaceAttachmentPicker, type PickedAttachmentItem } from "./WorkspaceAttachmentPicker.js";
+import { MarkdownEditorHeader } from "./markdown/MarkdownEditorToolbar.js";
+import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
+import type { RichMarkdownSurfaceHandle } from "./markdown/RichMarkdownSurface.js";
+import { useMarkdownEditorDictation } from "./markdown/UseMarkdownEditorDictation.js";
+import { useMarkdownRevisions } from "./UseMarkdownRevisions.js";
+import { type PickedAttachmentItem, WorkspaceAttachmentPicker } from "./WorkspaceAttachmentPicker.js";
 
 export type { MarkdownEditorMode };
 
@@ -103,6 +92,7 @@ interface Props {
 
 type EditorProps = Props &
   ({ managed: NonNullable<Props["managed"]> } | { onSave: NonNullable<Props["onSave"]> });
+
 export function MarkdownEditor(props: EditorProps) {
   return (
     <MarkdownEditorDocument
@@ -151,6 +141,7 @@ function MarkdownEditorDocument({
   onRefineAiDraft,
 }: Props) {
   const { t } = useT();
+  const isManaged = Boolean(managed);
   const effectiveDocumentTitle = documentTitle ?? t("cc.mdEditor.untitledDoc");
   const effectiveBackLabel = backLabel ?? t("cc.mdEditor.backToFiles");
   const effectivePlaceholder = placeholder ?? t("cc.mdEditor.placeholder");
@@ -190,16 +181,9 @@ function MarkdownEditorDocument({
   const source = useRef(value);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
 
-  // Track Changes (Revision Mode) state
-  const [revisionBase, setRevisionBase] = useState<string | null>(null);
-  const [revisionExitModal, setRevisionExitModal] = useState(false);
-
   // Utility panels
   const [showOutline, setShowOutline] = useState(false);
   const [showFind, setShowFind] = useState(false);
-
-  // Export menu
-  const [exporting, setExporting] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
@@ -207,6 +191,7 @@ function MarkdownEditorDocument({
   const richRef = useRef<RichMarkdownSurfaceHandle | null>(null);
   const audioBarRef = useRef<MarkdownDocAudioBarHandle | null>(null);
   const fileImageInputRef = useRef<HTMLInputElement | null>(null);
+  const editorRootRef = useRef<HTMLDivElement | null>(null);
   const lastPushAtRef = useRef<number>(0);
 
   usePreviewReadingPosition(previewRef, managed?.id ?? documentFilePath, compact, mode);
@@ -221,11 +206,11 @@ function MarkdownEditorDocument({
   // Keep edits entered while an earlier save is still awaiting the filesystem.
   useLayoutEffect(() => {
     if (value === source.current) return;
-    if (managed && value === currentDraft.current) {
+    if (isManaged && value === currentDraft.current) {
       source.current = value;
       return;
     }
-    const previouslyClean = managed || currentDraft.current === source.current;
+    const previouslyClean = isManaged || currentDraft.current === source.current;
     source.current = value;
     if (!previouslyClean && currentDraft.current !== value) return;
     currentDraft.current = value;
@@ -233,11 +218,11 @@ function MarkdownEditorDocument({
     setPast([]);
     setFuture([]);
     setSelectedText("");
-  }, [value]);
+  }, [value, isManaged]);
 
   useEffect(() => {
-    if (!managed) setMode(resolveMode(initialMode, isMarkdown));
-  }, [initialMode, isMarkdown]);
+    if (!isManaged) setMode(resolveMode(initialMode, isMarkdown));
+  }, [initialMode, isMarkdown, isManaged]);
 
   const dirty = managed?.dirty ?? draft !== value;
   const setLocalDraft = useCallback(
@@ -257,7 +242,7 @@ function MarkdownEditorDocument({
 
   useEffect(() => {
     onDirtyChange?.(dirty);
-  }, [dirty, value, onDirtyChange]);
+  }, [dirty, onDirtyChange]);
 
   useEffect(() => {
     onContentChange?.(draft);
@@ -282,11 +267,6 @@ function MarkdownEditorDocument({
   const minHeadingLevel = useMemo(
     () => (headings.length > 0 ? Math.min(...headings.map((h) => h.level)) : 1),
     [headings]
-  );
-
-  const manualRevisions = useMemo(
-    () => (revisionBase !== null ? computeManualRevisions(revisionBase, draft) : []),
-    [revisionBase, draft]
   );
 
   const updateSelection = useCallback(
@@ -339,7 +319,7 @@ function MarkdownEditorDocument({
 
   const localSave = useDebouncedAutoSave({
     dirty,
-    enabled: !managed && !recoveryPending,
+    enabled: !isManaged && !recoveryPending,
     changeKey: draft,
     delayMs: 650,
     scope: autoSaveScope,
@@ -369,103 +349,30 @@ function MarkdownEditorDocument({
     [documentFilePath, flashToast, t]
   );
 
-  // Track Changes (Revision Mode) controls
-  const toggleRevisionMode = useCallback(() => {
-    if (revisionBase === null) {
-      if (mode === "preview") setMode(isMarkdown ? "rich" : "edit");
-      setRevisionBase(draft);
-      flashToast(t("cc.mdEditor.revisionOn"));
-      return;
-    }
-    if (manualRevisions.length > 0) {
-      setRevisionExitModal(true);
-    } else {
-      setRevisionBase(null);
-    }
-  }, [revisionBase, mode, isMarkdown, draft, manualRevisions.length, flashToast, t]);
-
-  const resolveSingleRevision = useCallback(
-    (change: ManualRevision, accept: boolean) => {
-      if (revisionBase === null) return;
-      if (accept) {
-        if (revisionBase.slice(change.offset, change.offset + change.original.length) !== change.original) {
-          flashToast(t("cc.mdEditor.revisionBaseChanged"));
-          return;
-        }
-        setRevisionBase(
-          replaceRevisionText(revisionBase, change.offset, change.original, change.replacement)
-        );
-      } else {
-        if (
-          draft.slice(change.draftOffset, change.draftOffset + change.replacement.length) !==
-          change.replacement
-        ) {
-          flashToast(t("cc.mdEditor.bodyChanged"));
-          return;
-        }
-        const restored = replaceRevisionText(draft, change.draftOffset, change.replacement, change.original);
-        commitChange(restored, true);
-      }
-    },
-    [revisionBase, draft, commitChange, flashToast, t]
-  );
-
-  const acceptAllRevisions = useCallback(() => {
-    if (revisionBase === null) return;
-    setRevisionBase(draft);
-    flashToast(t("cc.mdEditor.acceptedAllRevisions"));
-  }, [revisionBase, draft, flashToast, t]);
-
-  const rejectAllRevisions = useCallback(() => {
-    if (revisionBase === null) return;
-    commitChange(revisionBase, true);
-    flashToast(t("cc.mdEditor.rejectedAllRevisions"));
-  }, [revisionBase, commitChange, flashToast, t]);
-
-  const handleExport = useCallback(
-    async (format: MarkdownExportFormat) => {
-      if (exporting) return;
-      setExporting(true);
-      try {
-        const { exportMarkdownToFile } = await import("./markdown/Export.js");
-        const res = await exportMarkdownToFile(
-          effectiveDocumentTitle,
-          format === "markdown" ? draft : body,
-          format,
-          {
-            documentFilePath,
-            projectRoot,
-          }
-        );
-        if (res.canceled) return;
-        if (res.ok) {
-          const labelMap: Record<MarkdownExportFormat, string> = {
-            html: "HTML",
-            docx: "Word (.docx)",
-            pdf: "PDF",
-            png: "PNG",
-            markdown: "Markdown",
-            print: t("cc.mdEditor.printLabel"),
-          };
-          flashToast(
-            format === "print"
-              ? t("cc.mdEditor.openedPrint")
-              : t("cc.mdEditor.exportedFormat", { format: labelMap[format] })
-          );
-        } else if (res.error) {
-          flashToast(t("cc.mdEditor.exportFailed", { error: res.error }), 4000);
-        }
-      } catch (error) {
-        flashToast(
-          t("cc.mdEditor.exportFailed", { error: error instanceof Error ? error.message : String(error) }),
-          4000
-        );
-      } finally {
-        setExporting(false);
-      }
-    },
-    [effectiveDocumentTitle, draft, body, exporting, documentFilePath, projectRoot, flashToast, t]
-  );
+  const {
+    revisionActive,
+    revisionExitModal,
+    setRevisionExitModal,
+    manualRevisions,
+    exporting,
+    toggleRevisionMode,
+    resolveSingleRevision,
+    acceptAllRevisions,
+    rejectAllRevisions,
+    confirmExitRevision,
+    handleExport,
+  } = useMarkdownRevisions({
+    draft,
+    body,
+    mode,
+    isMarkdown,
+    effectiveDocumentTitle,
+    documentFilePath,
+    projectRoot,
+    setMode,
+    commitChange,
+    flashToast,
+  });
 
   const sourceOps = useMarkdownSourceOps({
     draft,
@@ -521,7 +428,7 @@ function MarkdownEditorDocument({
     start += Math.max(0, effective.column - 1);
     if (mode === "rich") setMode("edit");
     sourceOps.jumpToOffset(start, effective.length);
-  }, [lineLocation, initialLine, lineSeq, draft, mode, recoveryPending, sourceOps]);
+  }, [lineLocation, initialLine, lineSeq, mode, recoveryPending, sourceOps]);
 
   function handleInsertPickedAttachments(items: PickedAttachmentItem[]) {
     if (items.length === 0) return;
@@ -540,8 +447,6 @@ function MarkdownEditorDocument({
 
   const isSourceEditing = mode === "edit" || mode === "split";
   const isRichMode = isMarkdown && mode === "rich";
-  const editorRootRef = useRef<HTMLDivElement | null>(null);
-  const selectionAnchorRectRef = useRef<FloatingSelectionAnchor | null>(null);
   const [audioPlayerState, setAudioPlayerState] = useState<MarkdownDocAudioPlayerState>({
     playing: false,
     viewMode: "closed",
@@ -550,7 +455,7 @@ function MarkdownEditorDocument({
   const { dictation, linkedAudioPaths, handleToggleDictation, handleTimestampClick, handleBodyBlurCapture } =
     useMarkdownEditorDictation({
       isMarkdown,
-      managed: Boolean(managed),
+      managed: isManaged,
       mode,
       isRichMode,
       draft,
@@ -569,7 +474,6 @@ function MarkdownEditorDocument({
 
   const lineCount = useMemo(() => (body ? body.split("\n").length : 0), [body]);
   const readingMinutes = useMemo(() => estimateReadingMinutes(body), [body]);
-  const revisionActive = revisionBase !== null;
 
   return (
     <div
@@ -633,8 +537,8 @@ function MarkdownEditorDocument({
         onApplyWrap={sourceOps.applyWrap}
         onApplyLinePrefix={sourceOps.applyLinePrefix}
         onInsertSnippet={sourceOps.insertSnippet}
-        onOpenAttachmentPicker={managed ? undefined : () => setShowAttachmentPicker(true)}
-        onOpenImageUpload={managed ? undefined : () => fileImageInputRef.current?.click()}
+        onOpenAttachmentPicker={isManaged ? undefined : () => setShowAttachmentPicker(true)}
+        onOpenImageUpload={isManaged ? undefined : () => fileImageInputRef.current?.click()}
         onBrowseAiChanges={handleBrowseAiChanges}
         onOpenInlineAiReply={onOpenInlineAiReply}
         onTriggerRewriteDocument={onRewriteDocument}
@@ -750,163 +654,50 @@ function MarkdownEditorDocument({
         />
       )}
 
-      <div
-        ref={bodyHostRef}
-        className={`mde-body mode-${mode} ${showOutline ? "with-outline" : ""} ${revisionActive ? "in-revision" : ""}`}
-        onClick={handleTimestampClick}
-        onBlurCapture={handleBodyBlurCapture}
-      >
-        {showFind && !isRichMode && (
-          <MarkdownFindReplaceBar
-            findQuery={sourceOps.findQuery}
-            replaceQuery={sourceOps.replaceQuery}
-            matchCount={sourceOps.matchOffsets.length}
-            activeMatchIdx={sourceOps.activeMatchIdx}
-            onFindQueryChange={sourceOps.setFindQuery}
-            onReplaceQueryChange={sourceOps.setReplaceQuery}
-            onJumpMatch={sourceOps.jumpMatch}
-            onReplaceCurrent={sourceOps.handleReplaceCurrent}
-            onReplaceAll={sourceOps.handleReplaceAll}
-            onClose={() => setShowFind(false)}
-          />
-        )}
-
-        {showOutline && (
-          <MarkdownOutlineSidebar
-            headings={headings}
-            minHeadingLevel={minHeadingLevel}
-            onJumpToHeading={sourceOps.jumpToHeading}
-          />
-        )}
-
-        {isRichMode && (
-          <RichMarkdownSurface
-            ref={richRef}
-            value={body}
-            isolateResources={!!managed}
-            documentTitle={effectiveDocumentTitle}
-            toolbarHost={toolbarHost}
-            onAskHere={onAskHere}
-            inlineAiStatus={effectiveAiStatus}
-            onBrowseAiChanges={handleBrowseAiChanges}
-            onOpenInlineAiReply={onOpenInlineAiReply}
-            documentFilePath={documentFilePath}
-            projectRoot={projectRoot}
-            compact={compact}
-            placeholder={effectivePlaceholder}
-            showFind={showFind}
-            onCloseFind={() => setShowFind(false)}
-            onChange={(next) => {
-              const separator =
-                header && next && !header.endsWith("\n") ? (header.includes("\r\n") ? "\r\n" : "\n") : "";
-              commitChange(header + separator + next, false);
-            }}
-            onSaveShortcut={() => void handleSave()}
-            onOpenFindShortcut={() => setShowFind(true)}
-            onSelectionChange={updateSelection}
-            onAskAiForSelection={onAskAiForSelection}
-            onCopyBlockLink={managed ? undefined : handleCopyBlockLink}
-            onOpenAttachmentPicker={managed ? undefined : () => setShowAttachmentPicker(true)}
-            onOpenLocalFile={onOpenLocalFile}
-            onOpenWebUrl={onOpenWebUrl}
-          />
-        )}
-
-        {(mode === "edit" || mode === "split") && (
-          <textarea
-            ref={textareaRef}
-            className="mde-textarea"
-            aria-label={managed ? t("cc.mdEditor.bodyAria") : undefined}
-            value={draft}
-            placeholder={effectivePlaceholder}
-            spellCheck={false}
-            onChange={(e) => sourceOps.changeSource(e.target.value)}
-            onKeyDown={sourceOps.handleEditorKeyDown}
-            onSelect={sourceOps.handleEditorSelect}
-            onMouseUp={(e) => {
-              selectionAnchorRectRef.current = {
-                top: e.clientY - 12,
-                bottom: e.clientY + 12,
-                left: e.clientX,
-                right: e.clientX,
-              };
-              sourceOps.handleEditorSelect();
-            }}
-          />
-        )}
-
-        {(mode === "preview" || mode === "split") && (
-          <div
-            ref={previewRef}
-            className="mde-preview"
-            tabIndex={0}
-            onMouseUp={() => {
-              selectionAnchorRectRef.current = getWindowSelectionAnchor();
-              sourceOps.syncPreviewSelection();
-            }}
-            onKeyUp={() => {
-              selectionAnchorRectRef.current = getWindowSelectionAnchor();
-              sourceOps.syncPreviewSelection();
-            }}
-          >
-            {managed ? (
-              managed.preview(body)
-            ) : isMarkdown ? (
-              <DocumentMarkdown
-                trackSourcePositions={Boolean(onAskAiForSelection)}
-                enableTimestampLinks={linkedAudioPaths.length > 0 && dictation.phase === "idle"}
-                content={body || t("cc.mdEditor.emptyDoc")}
-                documentFilePath={documentFilePath}
-                projectRoot={projectRoot}
-                onOpenLocalFile={onOpenLocalFile}
-                onOpenWebUrl={onOpenWebUrl}
-              />
-            ) : (
-              <pre className="space-code-view">{draft}</pre>
-            )}
-          </div>
-        )}
-      </div>
-
-      {selectedText && !isRichMode && !managed && (
-        <MarkdownSelectionBar
-          selectedLength={selectedText.length}
-          repositionKey={`${mode}:${selectedText.length}`}
-          boundaryRef={mode === "preview" ? previewRef : bodyHostRef}
-          getAnchor={() =>
-            mode === "preview"
-              ? (getWindowSelectionAnchor() ?? selectionAnchorRectRef.current)
-              : (selectionAnchorRectRef.current ??
-                rectToFloatingAnchor(textareaRef.current?.getBoundingClientRect()))
-          }
-          onClear={() => {
-            window.getSelection()?.removeAllRanges();
-            updateSelection("");
-          }}
-          onSaveAsTodo={() => {
-            const text = mode === "preview" ? sourceOps.currentPreviewSelection(selectedText) : selectedText;
-            void captureSelectedTextAsTodo(text, effectiveDocumentTitle);
-          }}
-          onSendToLoom={() => {
-            const text = mode === "preview" ? sourceOps.currentPreviewSelection(selectedText) : selectedText;
-            void captureSelectedTextToLoom(text, effectiveDocumentTitle);
-          }}
-          onAskHere={
-            onAskHere
-              ? () =>
-                  onAskHere(
-                    mode === "preview" ? sourceOps.currentPreviewSelection(selectedText) : selectedText
-                  )
-              : undefined
-          }
-          onAskAiForSelection={
-            onAskAiForSelection
-              ? () =>
-                  onAskAiForSelection(selectedText, undefined, sourceOps.selectedSourceStart(selectedText))
-              : undefined
-          }
-        />
-      )}
+      <MarkdownEditorSurface
+        mode={mode}
+        isMarkdown={isMarkdown}
+        isRichMode={isRichMode}
+        isManaged={isManaged}
+        managedPreview={managed?.preview}
+        compact={compact}
+        draft={draft}
+        header={header}
+        body={body}
+        effectiveDocumentTitle={effectiveDocumentTitle}
+        effectivePlaceholder={effectivePlaceholder}
+        documentFilePath={documentFilePath}
+        projectRoot={projectRoot}
+        toolbarHost={toolbarHost}
+        showFind={showFind}
+        onCloseFind={() => setShowFind(false)}
+        onOpenFind={() => setShowFind(true)}
+        showOutline={showOutline}
+        revisionActive={revisionActive}
+        headings={headings}
+        minHeadingLevel={minHeadingLevel}
+        selectedText={selectedText}
+        effectiveAiStatus={effectiveAiStatus}
+        enableTimestampLinks={linkedAudioPaths.length > 0 && dictation.phase === "idle"}
+        sourceOps={sourceOps}
+        bodyHostRef={bodyHostRef}
+        textareaRef={textareaRef}
+        previewRef={previewRef}
+        richRef={richRef}
+        onTimestampClick={handleTimestampClick}
+        onBodyBlurCapture={handleBodyBlurCapture}
+        onCommitChange={commitChange}
+        onSaveShortcut={() => void handleSave()}
+        onSelectionChange={updateSelection}
+        onBrowseAiChanges={handleBrowseAiChanges}
+        onOpenInlineAiReply={onOpenInlineAiReply}
+        onAskHere={onAskHere}
+        onAskAiForSelection={onAskAiForSelection}
+        onCopyBlockLink={isManaged ? undefined : handleCopyBlockLink}
+        onOpenAttachmentPicker={isManaged ? undefined : () => setShowAttachmentPicker(true)}
+        onOpenLocalFile={onOpenLocalFile}
+        onOpenWebUrl={onOpenWebUrl}
+      />
 
       <MarkdownStatusBar
         manualSave={managed?.manualSave}
@@ -936,10 +727,7 @@ function MarkdownEditorDocument({
         <MarkdownRevisionExitModal
           pendingCount={manualRevisions.length}
           onCancel={() => setRevisionExitModal(false)}
-          onConfirm={() => {
-            setRevisionBase(null);
-            setRevisionExitModal(false);
-          }}
+          onConfirm={confirmExitRevision}
         />
       )}
     </div>

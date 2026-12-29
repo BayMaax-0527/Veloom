@@ -1,4 +1,10 @@
-import type React from "react";
+import {
+  MINDMAP_LAYOUTS,
+  type MindMapDocument,
+  type MindMapEdgeStyle,
+  type MindMapLayout,
+  type MindMapNode,
+} from "@veloom/shared/Mindmap.js";
 import {
   ArrowLeft,
   Check,
@@ -23,23 +29,17 @@ import {
   Undo2,
   Waypoints,
 } from "lucide-react";
-import {
-  MINDMAP_LAYOUTS,
-  type MindMapDocument,
-  type MindMapEdgeStyle,
-  type MindMapLayout,
-  type MindMapNode,
-} from "@veloom/shared/Mindmap.js";
+import type React from "react";
 import { useT } from "../../app/UseLocale.js";
-import { DocumentAiStatusCapsule, type DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
+import { type DocumentAiStatus, DocumentAiStatusCapsule } from "../DocumentAiStatusCapsule.js";
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "../EditorTools.js";
 import type { MindMapExportFormat } from "./Export.js";
 import { MINDMAP_HIGHLIGHTS, MINDMAP_INK_COLORS } from "./Layout.js";
 import {
+  type InteractionMode,
   LAYOUT_ICONS,
   MINDMAP_LAYOUT_LABEL_KEYS,
   MINDMAP_TOOL_PRIORITY,
-  type InteractionMode,
 } from "./MindMapTypes.js";
 
 export interface MindMapToolbarProps {
@@ -90,7 +90,6 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
     fileName,
     doc,
     editing,
-    dirty,
     saving,
     recoveryPending,
     pastCount,
@@ -110,7 +109,6 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
     onBrowseAiChanges,
     onExitEditMode,
     onEnterEditMode,
-    onSaveNow,
     onUndo,
     onRedo,
     onToggleMenu,
@@ -197,7 +195,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
   );
 
   return (
-    <header className="editor-header" aria-label={t("ms.mm.toolbarAria")}>
+    <header className="editor-header" role="toolbar" aria-label={t("ms.mm.toolbarAria")}>
       <div className="editor-header-start">
         {editing ? (
           <button

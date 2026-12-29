@@ -1,3 +1,4 @@
+import type { CliAuthEvent } from "@veloom/shared";
 import {
   CheckCircle2,
   Copy,
@@ -12,8 +13,8 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import type { CliAuthEvent } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 
 const LazySettingsCliAuthTerminal = lazy(() => import("./SettingsCliAuthTerminal.js"));
 
@@ -83,13 +84,13 @@ export function SettingsCliAuthPanel({
   }, [sessionId]);
 
   useEffect(() => {
-    if (logRef.current) {
+    if (logs && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
   }, [logs]);
 
   useEffect(() => {
-    const unsubscribe = window.veloom.providers.onCliAuthEvent((ev: CliAuthEvent) => {
+    const unsubscribe = getVeloomClient().providers.onCliAuthEvent((ev: CliAuthEvent) => {
       if (!mountedRef.current || ev.providerId !== providerId) return;
       if (previousSessionIdsRef.current.has(ev.sessionId)) return;
       if (sessionRef.current && ev.sessionId !== sessionRef.current) return;
@@ -150,9 +151,12 @@ export function SettingsCliAuthPanel({
     return unsubscribe;
   }, [providerId, providerLabel, t]);
 
+  const startAuthRef = useRef(handleStartAuth);
+  startAuthRef.current = handleStartAuth;
+
   useEffect(() => {
-    if (autoStart) {
-      void handleStartAuth();
+    if (autoStart && providerId) {
+      void startAuthRef.current();
     }
   }, [autoStart, providerId]);
 
@@ -167,10 +171,11 @@ export function SettingsCliAuthPanel({
         copiedTimerRef.current = null;
       }
       const sid = sessionRef.current;
-      if (sid && typeof window.veloom?.providers?.cancelCliAuth === "function") {
+      const cancelCliAuth = tryGetVeloomClient()?.providers?.cancelCliAuth;
+      if (sid && typeof cancelCliAuth === "function") {
         sessionRef.current = null;
         previousSessionIdsRef.current.add(sid);
-        void window.veloom.providers.cancelCliAuth(sid).catch(() => {});
+        void cancelCliAuth(sid).catch(() => {});
       }
     };
   }, []);
@@ -181,8 +186,9 @@ export function SettingsCliAuthPanel({
       sessionRef.current = null;
       previousSessionIdsRef.current.add(prevSid);
       setSessionId(null);
-      if (typeof window.veloom?.providers?.cancelCliAuth === "function") {
-        void window.veloom.providers.cancelCliAuth(prevSid).catch(() => {});
+      const cancelCliAuth = tryGetVeloomClient()?.providers?.cancelCliAuth;
+      if (typeof cancelCliAuth === "function") {
+        void cancelCliAuth(prevSid).catch(() => {});
       }
     }
     const seq = ++startSeqRef.current;
@@ -201,17 +207,18 @@ export function SettingsCliAuthPanel({
     setTerminalChunks([]);
     setLogs("");
     try {
-      const res = await window.veloom.providers.startCliAuth(providerId);
+      const res = await getVeloomClient().providers.startCliAuth(providerId);
       if (seq === startSeqRef.current) startingRef.current = false;
       if (!mountedRef.current || seq !== startSeqRef.current) {
+        const cancelCliAuth = tryGetVeloomClient()?.providers?.cancelCliAuth;
         if (
           res.ok &&
           res.sessionId &&
           !terminalSessionIdsRef.current.has(res.sessionId) &&
-          typeof window.veloom?.providers?.cancelCliAuth === "function"
+          typeof cancelCliAuth === "function"
         ) {
           previousSessionIdsRef.current.add(res.sessionId);
-          void window.veloom.providers.cancelCliAuth(res.sessionId).catch(() => {});
+          void cancelCliAuth(res.sessionId).catch(() => {});
         }
         return;
       }
@@ -274,7 +281,7 @@ export function SettingsCliAuthPanel({
   async function handleCheckAuth() {
     setChecking(true);
     try {
-      const res = await window.veloom.providers.checkCliAuth(providerId);
+      const res = await getVeloomClient().providers.checkCliAuth(providerId);
       if (!mountedRef.current) return;
       if (res.authStatus === "authenticated") {
         setPhase("authenticated");
@@ -284,7 +291,9 @@ export function SettingsCliAuthPanel({
           sessionRef.current = null;
           previousSessionIdsRef.current.add(sid);
           setSessionId(null);
-          await window.veloom.providers.cancelCliAuth(sid).catch(() => {});
+          await getVeloomClient()
+            .providers.cancelCliAuth(sid)
+            .catch(() => {});
         }
         await onAuthCompletedRef.current?.(true);
       } else if (res.authStatus === "needs_login") {
@@ -312,7 +321,7 @@ export function SettingsCliAuthPanel({
       previousSessionIdsRef.current.add(sid);
       setSessionId(null);
       try {
-        await window.veloom.providers.cancelCliAuth(sid);
+        await getVeloomClient().providers.cancelCliAuth(sid);
       } catch (err) {
         if (mountedRef.current) {
           setPhase("error");
@@ -331,7 +340,7 @@ export function SettingsCliAuthPanel({
     const sid = sessionRef.current;
     if (!sid) return;
     try {
-      await window.veloom.providers.sendCliAuthInput(sid, replyInput);
+      await getVeloomClient().providers.sendCliAuthInput(sid, replyInput);
       if (mountedRef.current) setReplyInput("");
     } catch (err) {
       if (mountedRef.current) {
@@ -445,7 +454,7 @@ export function SettingsCliAuthPanel({
           <button
             type="button"
             className="vl-modal-pill-btn is-concentric"
-            onClick={() => void window.veloom.files.openExternalUrl(authUrl)}
+            onClick={() => void getVeloomClient().files.openExternalUrl(authUrl)}
           >
             <ExternalLink size={13} />
             <span>{t("sp.cliAuth.reopenAuthUrl")}</span>
@@ -477,12 +486,16 @@ export function SettingsCliAuthPanel({
             active={phase === "running" && Boolean(sessionId)}
             onData={(data) => {
               if (sessionRef.current) {
-                void window.veloom.providers.sendCliAuthInput(sessionRef.current, data, true).catch(() => {});
+                void getVeloomClient()
+                  .providers.sendCliAuthInput(sessionRef.current, data, true)
+                  .catch(() => {});
               }
             }}
             onResize={(cols, rows) => {
               if (sessionRef.current) {
-                void window.veloom.providers.resizeCliAuth(sessionRef.current, cols, rows).catch(() => {});
+                void getVeloomClient()
+                  .providers.resizeCliAuth(sessionRef.current, cols, rows)
+                  .catch(() => {});
               }
             }}
           />

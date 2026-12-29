@@ -45,21 +45,57 @@ const continuation = /^(?:[a-z\d_@*]|[.,，-]\d|[ \t]+\d|[ \t]*(?:万|亿|元|�
 const email =
   /(?<![a-z\d.!#$%&'*+/=?^_{|}~@-])\*{0,2}([a-z\d_%+-][a-z\d._%+-]{0,63}@(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63})(?![a-z\d_@-]|\.[a-z\d])/gi;
 
+const PAY_KEYWORDS = ["薪酬", "工资", "月薪", "年薪", "底薪", "薪资"] as const;
+const PAY_AGGREGATE_KEYWORDS = [
+  "总额",
+  "合计",
+  "预算",
+  "总计",
+  "平均",
+  "人均",
+  "中位数",
+  "区间",
+  "上限",
+  "下限",
+  "薪级",
+  "薪酬标准",
+  "招聘",
+  "薪酬包",
+] as const;
+const PAY_ROLE_KEYWORDS = [
+  "岗位",
+  "职位",
+  "职务",
+  "负责人",
+  "主管",
+  "总监",
+  "经理",
+  "主任",
+  "总裁",
+  "专员",
+  "组长",
+  "部长",
+  "工程师",
+  "会计",
+  "出纳",
+  "设计师",
+  "助理",
+  "分析师",
+] as const;
+
 // A salary can identify an employee in a small team without a name. Keep the
 // amount's exact span only when the same record supplies both team and role.
 // Never join employees across rows or treat a departmental aggregate as pay.
 function linkedPay(text: string): Location[] {
-  if (!/薪酬|工资|月薪|年薪|底薪|薪资/.test(text)) return [];
+  if (!PAY_KEYWORDS.some((kw) => text.includes(kw))) return [];
   const found: Location[] = [];
   for (const m of text.matchAll(/[^。！？!?\r\n]+/g)) {
     const row = m[0];
     if (
       row.length > 400 ||
-      /总额|合计|预算|总计|平均|人均|中位数|区间|上限|下限|薪级|薪酬标准|招聘|薪酬包/.test(row) ||
+      PAY_AGGREGATE_KEYWORDS.some((kw) => row.includes(kw)) ||
       !/(?:部门|团队|事业群|[\u3400-\u9fff]{2,12}(?:部|组|中心|处|科))/.test(row) ||
-      !/(?:岗位|职位|职务|负责人|主管|总监|经理|主任|总裁|专员|组长|部长|工程师|会计|出纳|设计师|助理|分析师)/.test(
-        row
-      )
+      !PAY_ROLE_KEYWORDS.some((kw) => row.includes(kw))
     )
       continue;
     const pay =

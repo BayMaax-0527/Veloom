@@ -159,6 +159,7 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
                 </div>
                 <strong
                   className="vl-light-share-pct"
+                  role="note"
                   aria-label={
                     row.share === null
                       ? t("cc.usage.shareUnavailableAria")

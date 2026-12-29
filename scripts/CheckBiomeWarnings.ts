@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
  * Burned down from 800 -> 510 in Wave 5 (noUnusedImports, useImportType, and
  * useButtonType promoted to hard errors in biome.json).
  */
-export const MAX_BIOME_WARNINGS_BASELINE = 505;
+export const MAX_BIOME_WARNINGS_BASELINE = 135;
 
 export interface BiomeWarningReport {
   warnings: number;

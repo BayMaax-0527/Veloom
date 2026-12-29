@@ -58,6 +58,40 @@ function WindowHarness(props: {
   );
 }
 
+function StreamHarness({ sessionId }: { sessionId: string }) {
+  const activeProjectPathRef = useRef<string | undefined>(undefined);
+  const activeSessionRef = useRef<string | null>(sessionId);
+  const searchQueryRef = useRef("");
+  const navigateRef = useRef(() => {});
+  const messagesFetchSeqRef = useRef(0);
+  const state = useChatStreamEvents({
+    activeProjectId: null,
+    activeSessionId: sessionId,
+    currentProviderId: "api:test",
+    currentProviderConfig: null,
+    activeProjectPathRef,
+    activeSessionRef,
+    searchQueryRef,
+    navigateRef,
+    refreshDrafts: vi.fn(async () => {}),
+    refreshLoomOverview: vi.fn(async () => {}),
+    reloadExtensions: vi.fn(async () => {}),
+    setDrafts: vi.fn(),
+    setShowRightPane: vi.fn(),
+    setSystemTheme: vi.fn(),
+    setProviderConfigs: vi.fn(),
+    setSessions: vi.fn(),
+    setMessages: vi.fn(),
+    enqueueWebUrl: vi.fn(),
+    setPluginAuthProbes: vi.fn(),
+    setInlineAiTasksByFile: vi.fn(),
+    setErrorText: vi.fn(),
+    messagesFetchSeqRef,
+  });
+  const blockA = state.liveTurns[sessionId]?.blocks[0];
+  return <div data-testid="sess-a-text">{blockA?.type === "text" ? blockA.text : ""}</div>;
+}
+
 describe("Performance UI paths", () => {
   it("mounts messageTarget on fresh mount, across loading empty->loaded, and on repeated target tokens", () => {
     const scrollToSpy = vi.fn();
@@ -127,42 +161,8 @@ describe("Performance UI paths", () => {
       },
     });
 
-    function StreamHarness() {
-      const activeProjectPathRef = useRef<string | undefined>(undefined);
-      const activeSessionRef = useRef<string | null>("sess-a");
-      const searchQueryRef = useRef("");
-      const navigateRef = useRef(() => {});
-      const messagesFetchSeqRef = useRef(0);
-      const state = useChatStreamEvents({
-        activeProjectId: null,
-        activeSessionId: "sess-a",
-        currentProviderId: "api:test",
-        currentProviderConfig: null,
-        activeProjectPathRef,
-        activeSessionRef,
-        searchQueryRef,
-        navigateRef,
-        refreshDrafts: vi.fn(async () => {}),
-        refreshLoomOverview: vi.fn(async () => {}),
-        reloadExtensions: vi.fn(async () => {}),
-        setDrafts: vi.fn(),
-        setShowRightPane: vi.fn(),
-        setSystemTheme: vi.fn(),
-        setProviderConfigs: vi.fn(),
-        setSessions: vi.fn(),
-        setMessages: vi.fn(),
-        enqueueWebUrl: vi.fn(),
-        setPluginAuthProbes: vi.fn(),
-        setInlineAiTasksByFile: vi.fn(),
-        setErrorText: vi.fn(),
-        messagesFetchSeqRef,
-      });
-      const blockA = state.liveTurns["sess-a"]?.blocks[0];
-      return <div data-testid="sess-a-text">{blockA?.type === "text" ? blockA.text : ""}</div>;
-    }
-
     try {
-      render(<StreamHarness />);
+      render(<StreamHarness sessionId="sess-a" />);
       expect(listener).toBeTypeOf("function");
 
       act(() => {

@@ -35,24 +35,12 @@ import {
   type VeloomChartBlock,
 } from "./ChartSchema.js";
 
-function polarArcPath(cx: number, cy: number, r: number, startDeg: number, endDeg: number): string {
-  const sweepDeg = Math.max(0, Math.min(359.99, endDeg - startDeg));
-  if (sweepDeg <= 0.05) return "";
-  const rad = (deg: number) => (deg * Math.PI) / 180;
-  const x1 = cx + r * Math.cos(rad(startDeg));
-  const y1 = cy + r * Math.sin(rad(startDeg));
-  const x2 = cx + r * Math.cos(rad(startDeg + sweepDeg));
-  const y2 = cy + r * Math.sin(rad(startDeg + sweepDeg));
-  const largeArc = sweepDeg > 180 ? 1 : 0;
-  return `M${x1.toFixed(2)},${y1.toFixed(2)} A${r.toFixed(2)},${r.toFixed(2)} 0 ${largeArc} 1 ${x2.toFixed(2)},${y2.toFixed(2)}`;
-}
-
 export function renderPartAndFlowChartBody(
   block: VeloomChartBlock,
   scheme: ChartDataScheme,
   width: number
 ): Omit<RenderedChartScene, "fullSvg"> {
-  const { definition, data } = block;
+  const { definition } = block;
   const paint = plotPaint(scheme);
   const dark = scheme === "dark";
   const palette = chartPaletteForScheme(scheme);

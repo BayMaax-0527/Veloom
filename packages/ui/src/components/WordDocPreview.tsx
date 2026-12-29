@@ -1,3 +1,4 @@
+import type { WordBlockPreview } from "@veloom/shared";
 import {
   ArrowLeft,
   Check,
@@ -12,9 +13,9 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import type { WordBlockPreview } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import {
@@ -25,6 +26,7 @@ import {
 import { useFloatingToast } from "./FloatingToast.js";
 import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
+import { useWordFindReplace } from "./UseWordFindReplace.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { WordBlockEditor } from "./WordBlockEditor.js";
 import {
@@ -43,7 +45,6 @@ import {
   type WordHeadingLevel,
 } from "./WordEditHelpers.js";
 import { WordEditToolbar } from "./WordEditToolbar.js";
-import { useWordFindReplace } from "./UseWordFindReplace.js";
 
 export interface WordDocAnchorPayload {
   kind: "word";
@@ -135,7 +136,9 @@ export function WordDocPreview({
     };
   }, []);
 
+  const selectionScopeRef = useRef<{ relativePath: string; blocks: WordBlockPreview[] } | null>(null);
   useEffect(() => {
+    selectionScopeRef.current = { relativePath, blocks };
     setWordPhrase("");
     setWordSelectionCtx(null);
     wordAnchorRectRef.current = null;
@@ -144,12 +147,18 @@ export function WordDocPreview({
     return () => cancelAnimationFrame(frame);
   }, [relativePath, blocks, locatedBlockId]);
 
+  const docSeedRef = useRef({ blocks, revision });
+  docSeedRef.current = { blocks, revision };
+  const prevDocKeyRef = useRef(`${relativePath}\0${filePath ?? ""}`);
   useEffect(() => {
+    const nextKey = `${relativePath}\0${filePath ?? ""}`;
+    if (prevDocKeyRef.current === nextKey) return;
+    prevDocKeyRef.current = nextKey;
     setEditMode(false);
     setSaveError("");
     setSavedNotice(false);
-    revisionRef.current = revision ?? null;
-    setDraftHistory(buildInitialWordDraft(blocks));
+    revisionRef.current = docSeedRef.current.revision ?? null;
+    setDraftHistory(buildInitialWordDraft(docSeedRef.current.blocks));
   }, [relativePath, filePath]);
 
   useEffect(() => {
@@ -397,7 +406,7 @@ export function WordDocPreview({
       setSaving(true);
       setSaveError("");
       try {
-        const res = await window.veloom.files.editOffice({
+        const res = await getVeloomClient().files.editOffice({
           kind: "docx",
           filePath,
           projectRoot,

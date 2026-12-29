@@ -234,6 +234,10 @@ export class SubagentService {
     return agent ? toSubagentSummary(agent) : null;
   }
 
+  getRootSessionId(agentId: string): string | null {
+    return this.agents.get(agentId)?.rootSessionId ?? null;
+  }
+
   listSubagents(parentOrRootSessionId: string, directOnly = false): SubagentSummary[] {
     const out: SubagentSummary[] = [];
     for (const agent of this.agents.values()) {

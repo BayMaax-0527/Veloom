@@ -340,9 +340,9 @@ interface ExitedTerminalSnapshot {
 export class TerminalSessionManager {
   private readonly sessions = new Map<string, LiveTerminal>();
   private readonly exitedSessions = new Map<string, ExitedTerminalSnapshot>();
-  private readonly emit: (event: TerminalEvent) => void;
+  private readonly emit: (event: TerminalEvent, ownerWindowId?: string) => void;
 
-  constructor(emit: (event: TerminalEvent) => void) {
+  constructor(emit: (event: TerminalEvent, ownerWindowId?: string) => void) {
     this.emit = emit;
   }
 
@@ -352,7 +352,7 @@ export class TerminalSessionManager {
   private recordAndEmitData(session: LiveTerminal, data: string): void {
     if (!data) return;
     session.outputBuffer.append(data);
-    this.emit({ type: "data", id: session.id, data });
+    this.emit({ type: "data", id: session.id, data }, session.ownerWindowId);
   }
 
   private storeExitedSnapshot(session: LiveTerminal, exitCode: number): void {
@@ -461,7 +461,7 @@ export class TerminalSessionManager {
       if (!session.disposed) {
         this.storeExitedSnapshot(session, code ?? 0);
       }
-      this.emit({ type: "exit", id, exitCode: code ?? 0 });
+      this.emit({ type: "exit", id, exitCode: code ?? 0 }, session.ownerWindowId);
     });
 
     child.on("error", (err) => {

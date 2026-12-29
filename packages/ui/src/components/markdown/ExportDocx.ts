@@ -34,7 +34,7 @@ import {
   parseRichMarkdownAst,
   sanitizeInlineTextStyle,
   type MdAlignment,
-} from "./RichFormatting.js";
+} from "./RichFormattingPure.js";
 
 function getJsxAttr(node: MdxJsxFlowElement | MdxJsxTextElement, name: string): string {
   const attr = node.attributes.find((a) => a.type === "mdxJsxAttribute" && a.name === name);

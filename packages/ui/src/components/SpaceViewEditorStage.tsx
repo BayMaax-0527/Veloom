@@ -1,4 +1,19 @@
-import React from "react";
+import type {
+  CanvasDraftRecord,
+  FileEntry,
+  OfficePreviewData,
+  ProjectRecord,
+  SearchLocation,
+  SpreadsheetPreviewData,
+} from "@veloom/shared";
+import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "@veloom/shared/AttachmentTypes.js";
+import {
+  buildLocalMediaUrl,
+  isAudioMediaExt,
+  isImageMediaExt,
+  isVideoMediaExt,
+} from "@veloom/shared/MediaPortals.js";
+import { sanitizeMindMapWebUrl } from "@veloom/shared/Mindmap.js";
 import {
   basenameWorkspacePath,
   joinWorkspacePath,
@@ -18,31 +33,17 @@ import {
   Music,
   Sparkles,
 } from "lucide-react";
-import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "@veloom/shared/AttachmentTypes.js";
-import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
-import {
-  buildLocalMediaUrl,
-  isAudioMediaExt,
-  isImageMediaExt,
-  isVideoMediaExt,
-} from "@veloom/shared/MediaPortals.js";
-import { sanitizeMindMapWebUrl } from "@veloom/shared/Mindmap.js";
-import type {
-  CanvasDraftRecord,
-  FileEntry,
-  OfficePreviewData,
-  ProjectRecord,
-  SpreadsheetPreviewData,
-  SearchLocation,
-} from "@veloom/shared";
+import React from "react";
+import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
+import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import type { FileMenuItem } from "./FileActionMenu.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
-import { MediaPreviewStage } from "./MediaPreviewStage.js";
 import {
   CodeFileEditor,
   MarkdownEditor,
@@ -51,8 +52,10 @@ import {
   SpreadsheetPreview,
 } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
+import { MediaPreviewStage } from "./MediaPreviewStage.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import {
+  type CanvasAnchor,
   classifyFileEntry,
   fileQuestion,
   formatBytes,
@@ -60,9 +63,7 @@ import {
   observeHiddenMediaPause,
   pauseMediaElementsIn,
   subscribeProjectFileDeleted,
-  type CanvasAnchor,
 } from "./SpaceViewHelpers.js";
-import { useT } from "../app/UseLocale.js";
 
 export type SpaceAskAiHandler = (
   promptText: string,
@@ -264,7 +265,7 @@ export function SpaceViewEditorStage({
     if (reloading.current) throw new DOMException(t("sf.stage.switchedToDisk"), "AbortError");
     onMarkSelfSave?.(true);
     try {
-      const saved = await window.veloom.files.writeText(
+      const saved = await getVeloomClient().files.writeText(
         openFile.path,
         project.path,
         content,
@@ -289,7 +290,7 @@ export function SpaceViewEditorStage({
     onMarkSelfSave?.(true);
     let res: { ok: boolean; error?: string; revision?: string };
     try {
-      res = await window.veloom.files.resolveDraft({
+      res = await getVeloomClient().files.resolveDraft({
         draftId,
         status: "applied",
         projectRoot: project.path,
@@ -302,7 +303,9 @@ export function SpaceViewEditorStage({
     }
     if (!res.ok) {
       onMarkSelfSave?.(false);
-      const disk = await window.veloom.files.readText(openFile.path, project.path).catch(() => null);
+      const disk = await getVeloomClient()
+        .files.readText(openFile.path, project.path)
+        .catch(() => null);
       if (
         disk &&
         disk.revision !== expectedRevision &&
@@ -339,7 +342,7 @@ export function SpaceViewEditorStage({
   }
 
   async function handleRejectAiDraft(draftId: string) {
-    const res = await window.veloom.files.resolveDraft({
+    const res = await getVeloomClient().files.resolveDraft({
       draftId,
       status: "rejected",
       projectRoot: project.path,
@@ -437,9 +440,11 @@ export function SpaceViewEditorStage({
         effectiveLocation
       );
     } else if (projectRoot) {
-      void window.veloom.files.revealInFinder(p, projectRoot).catch(() => {
-        onStatusMessage(t("sf.stage.externalPath", { path: p }));
-      });
+      void getVeloomClient()
+        .files.revealInFinder(p, projectRoot)
+        .catch(() => {
+          onStatusMessage(t("sf.stage.externalPath", { path: p }));
+        });
     }
   }
 
@@ -481,7 +486,7 @@ export function SpaceViewEditorStage({
     {
       label: t("sf.common.showInFinder"),
       icon: <ExternalLink size={14} />,
-      run: () => void window.veloom.files.revealInFinder(openFile.path, project.path),
+      run: () => void getVeloomClient().files.revealInFinder(openFile.path, project.path),
     },
     { label: t("sf.common.backToFiles"), icon: <ArrowLeft size={14} />, run: onReturnToDirectory },
   ];
@@ -744,7 +749,7 @@ export function SpaceViewEditorStage({
                             if (!ok) return;
                           }
                           try {
-                            const snap = await window.veloom.files.readText(openFile.path, project.path);
+                            const snap = await getVeloomClient().files.readText(openFile.path, project.path);
                             if (!mountedRef.current) return;
                             manualDirtyRef.current = false;
                             reportDirty(false);
@@ -882,7 +887,7 @@ export function SpaceViewEditorStage({
                 <button
                   type="button"
                   className="btn-ghost"
-                  onClick={() => void window.veloom.files.revealInFinder(openFile.path, project.path)}
+                  onClick={() => void getVeloomClient().files.revealInFinder(openFile.path, project.path)}
                 >
                   <ExternalLink size={13} />
                   {t("sf.common.showInFinder")}

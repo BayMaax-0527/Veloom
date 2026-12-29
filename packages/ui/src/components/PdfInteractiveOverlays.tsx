@@ -138,6 +138,13 @@ export function PdfInteractiveOverlays({
             const pt = getNormPt(e.clientX, e.clientY);
             if (pt) onPlaceText(pageNumber, pt.x, pt.y);
           }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.stopPropagation();
+              onPlaceText(pageNumber, 0.5, 0.5);
+            }
+          }}
         />
       )}
 

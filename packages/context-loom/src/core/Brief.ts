@@ -222,7 +222,9 @@ export function briefProjection(journal: Journal, documents: CoreDocument[], at:
       };
       if (waiting(marker, now)) {
         later.push({ ...item, until: marker?.until ? iso(marker.until) : undefined });
-        group.forEach((p) => withheld.add(p.id));
+        group.forEach((p) => {
+          withheld.add(p.id);
+        });
         continue;
       }
       // Share the duty's attention marker across its previews. The actual IDs

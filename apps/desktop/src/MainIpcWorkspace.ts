@@ -1,7 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { constants } from "node:fs";
 import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { dialog, shell } from "electron";
+import { dialog, type IpcMainInvokeEvent, shell } from "electron";
 import { z } from "zod";
 import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
 import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
@@ -61,15 +62,39 @@ import { moveProjectItems } from "./ProjectMoves.js";
 import { readSpreadsheetPreview } from "./Spreadsheet.js";
 import { walkProjectFiles } from "./WorkspaceTools.js";
 import { getSharedWorkspaceCatalogDb, scheduleBackgroundCatalogRefresh } from "./WorkspaceCatalogDb.js";
-import { createScopedIpcRegistrar, registerTypedIpc, resolveIpcSenderWindowId } from "./SecureIpc.js";
+import {
+  assertDetachedWindowProjectRoot,
+  createScopedIpcRegistrar,
+  registerTypedIpc,
+  resolveIpcSenderWindowId,
+} from "./SecureIpc.js";
 
 export function registerWorkspaceIpc(rt: MainRuntime): void {
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
-  const handleWb = createScopedIpcRegistrar(rt, "main-or-workbench");
+  const rawHandleWb = createScopedIpcRegistrar(rt, "main-or-workbench");
+  const activeWbEvent = new AsyncLocalStorage<IpcMainInvokeEvent>();
+  const handleWb = (<TArgs extends unknown[], TResult>(
+    channel: Parameters<typeof rawHandleWb>[0],
+    handler: (event: IpcMainInvokeEvent, ...args: TArgs) => TResult,
+    options?: Parameters<typeof rawHandleWb>[2]
+  ) =>
+    rawHandleWb(
+      channel,
+      (event, ...args) => activeWbEvent.run(event, () => handler(event, ...(args as TArgs))),
+      options
+    )) as typeof rawHandleWb;
   const pathArg = z.tuple([z.string().min(1)]);
   const twoPathsArgs = z.tuple([z.string().min(1), z.string().min(1)]);
-  const assertInside = (targetPath: string, projectRoot: string, allowMissing = false) =>
-    assertInsideProject(rt, targetPath, projectRoot, allowMissing);
+  const checkedRegisteredRoot = (projectRoot: string): string => {
+    const ev = activeWbEvent.getStore();
+    if (ev) assertDetachedWindowProjectRoot(rt, ev, projectRoot);
+    return registeredRoot(rt, projectRoot);
+  };
+  const assertInside = (targetPath: string, projectRoot: string, allowMissing = false) => {
+    const ev = activeWbEvent.getStore();
+    if (ev) assertDetachedWindowProjectRoot(rt, ev, projectRoot);
+    return assertInsideProject(rt, targetPath, projectRoot, allowMissing);
+  };
 
   handleWb(
     "veloom:files:list",
@@ -227,7 +252,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handleWb(
     "veloom:files:writeText",
     async (_e, filePath: string, projectRoot: string, content: string, expectedRevision: string) => {
-      const root = registeredRoot(rt, projectRoot);
+      const root = checkedRegisteredRoot(projectRoot);
       const revision = await saveEditableText(root, filePath, content, expectedRevision);
       markAppWritten(rt, resolve(root, filePath));
       return { ok: true, revision };
@@ -268,7 +293,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handleWb(
     "veloom:files:renameItem",
     async (_e, oldPath: string, newName: string, projectRoot: string) => {
-      const newPath = await renameProjectItem(registeredRoot(rt, projectRoot), oldPath, newName);
+      const newPath = await renameProjectItem(checkedRegisteredRoot(projectRoot), oldPath, newName);
       return { ok: true, newPath };
     },
     { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string().min(1)]) }
@@ -277,14 +302,14 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handleWb(
     "veloom:files:moveItems",
     (_e, sourcePaths: string[], targetDir: string, projectRoot: string) =>
-      moveProjectItems(registeredRoot(rt, projectRoot), sourcePaths, targetDir),
+      moveProjectItems(checkedRegisteredRoot(projectRoot), sourcePaths, targetDir),
     { argsSchema: z.tuple([z.array(z.string().min(1)), z.string().min(1), z.string().min(1)]) }
   );
 
   handleWb(
     "veloom:files:duplicateItem",
     async (_e, sourcePath: string, projectRoot: string) => {
-      const root = registeredRoot(rt, projectRoot);
+      const root = checkedRegisteredRoot(projectRoot);
       const safeSource = await assertInside(sourcePath, root, false);
       if (canonicalPathsEqualSync(safeSource, root)) {
         throw new Error("不能复制项目根目录");
@@ -318,7 +343,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handleWb(
     "veloom:files:deleteItem",
     async (_e, targetPath: string, projectRoot: string) => {
-      const root = registeredRoot(rt, projectRoot);
+      const root = checkedRegisteredRoot(projectRoot);
       const safeTarget = await assertInside(targetPath, root);
       if (canonicalPathsEqualSync(safeTarget, root)) {
         throw new Error("不能删除项目根目录");
@@ -533,7 +558,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
 
   handleWb("veloom:files:setActiveCanvas", (_e, projectRoot: string, canvas: ActiveCanvasState | null) => {
     const update = rt.canvasUpdates.then(async () => {
-      const root = registeredRoot(rt, projectRoot);
+      const root = checkedRegisteredRoot(projectRoot);
       const filePath = canvas ? await resolveProjectPath(root, canvas.filePath) : null;
       await writeStateJson(projectCanvasFile(rt.canvasRuntimeDir, root), {
         activeCanvas: canvas && { ...canvas, filePath },
@@ -546,7 +571,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handleWb(
     "veloom:files:listDrafts",
     async (_e, projectRoot: string) => {
-      const root = registeredRoot(rt, projectRoot);
+      const root = checkedRegisteredRoot(projectRoot);
       const drafts = (await readDraftsFromDisk(rt)).filter((draft) => draftProjectRoot(rt, draft) === root);
       for (const d of drafts) rt.knownDraftIds.add(d.draftId);
       return drafts;
@@ -556,15 +581,22 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
 
   handleWb(
     "veloom:files:applyDraft",
-    (_e, draftId: string, projectRoot: string) =>
-      resolveCanvasDraft(rt, { draftId, projectRoot, status: "applied" }),
+    (e, draftId: string, projectRoot: string) => {
+      assertDetachedWindowProjectRoot(rt, e, projectRoot);
+      return resolveCanvasDraft(rt, { draftId, projectRoot, status: "applied" });
+    },
     { argsSchema: twoPathsArgs }
   );
-  handleWb("veloom:files:resolveDraft", (_e, params: DraftResolutionInput) => resolveCanvasDraft(rt, params));
+  handleWb("veloom:files:resolveDraft", (e, params: DraftResolutionInput) => {
+    assertDetachedWindowProjectRoot(rt, e, params.projectRoot);
+    return resolveCanvasDraft(rt, params);
+  });
   handleWb(
     "veloom:files:rejectDraft",
-    (_e, draftId: string, projectRoot: string) =>
-      resolveCanvasDraft(rt, { draftId, projectRoot, status: "rejected" }),
+    (e, draftId: string, projectRoot: string) => {
+      assertDetachedWindowProjectRoot(rt, e, projectRoot);
+      return resolveCanvasDraft(rt, { draftId, projectRoot, status: "rejected" });
+    },
     { argsSchema: twoPathsArgs }
   );
 
@@ -708,7 +740,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
 
   handleMain("veloom:files:generateOffice", async (_e, req: GenerateOfficeRequest) => {
     try {
-      const safeRoot = registeredRoot(rt, req.projectRoot);
+      const safeRoot = checkedRegisteredRoot(req.projectRoot);
       const saved = await writeOfficeDeliverableToProject({ ...req, projectRoot: safeRoot });
       markAppWritten(rt, saved.path);
       return { ok: true, ...saved };

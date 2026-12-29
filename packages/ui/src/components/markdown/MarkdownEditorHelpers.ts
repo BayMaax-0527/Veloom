@@ -7,6 +7,7 @@ import {
   pathToFileUrl,
   stripTrailingSeparators,
 } from "@veloom/shared/WorkspacePath.js";
+import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 import { pushFloatingToast } from "../FloatingToast.js";
 import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";
 
@@ -172,7 +173,7 @@ export async function captureSelectedTextAsTodo(text: string, sourceLabel?: stri
   const notes = sourceLabel
     ? `${t("mr.capture.excerptPrefix", { source: sourceLabel })}\n${clean.slice(0, 1500)}`
     : clean.slice(0, 1500);
-  const createManualTodo = window.veloom?.loom2?.createManualTodo;
+  const createManualTodo = tryGetVeloomClient()?.loom2?.createManualTodo;
   if (typeof createManualTodo !== "function") {
     pushFloatingToast(t("mr.capture.saveTodoFailed"), { tone: "error" });
     return;
@@ -203,7 +204,7 @@ export async function captureSelectedTextToLoom(text: string, sourceLabel?: stri
   const payload = sourceLabel
     ? `${t("mr.capture.excerptPrefix", { source: sourceLabel })}\n${clean.slice(0, 4000)}`
     : clean.slice(0, 4000);
-  const submitQuickInbox = window.veloom?.quickInbox?.submit;
+  const submitQuickInbox = tryGetVeloomClient()?.quickInbox?.submit;
   if (typeof submitQuickInbox !== "function") {
     pushFloatingToast(t("mr.capture.sendToLoomFailed"), { tone: "error" });
     return;

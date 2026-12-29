@@ -539,53 +539,66 @@ export function LoomiAvatar({
     .filter(Boolean)
     .join(" ");
 
-  return (
+  const svg = (
+    <svg
+      className={styles.svg}
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={bgGradId} x1="16" y1="8" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="var(--loomi-s0)" />
+          <stop offset="48%" stopColor="var(--loomi-s1)" />
+          <stop offset="100%" stopColor="var(--loomi-s2)" />
+        </linearGradient>
+        {showShadow && (
+          <radialGradient id={shGradId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="var(--loomi-shadow)" stopOpacity={0.3} />
+            <stop offset="100%" stopColor="var(--loomi-shadow)" stopOpacity={0} />
+          </radialGradient>
+        )}
+      </defs>
+
+      {showShadow && (
+        <ellipse className={styles.shadow} cx={32} cy={57} rx={13} ry={2.6} fill={`url(#${shGradId})`} />
+      )}
+
+      <g className={styles.body}>
+        {renderBody(resolvedSpecies, `url(#${bgGradId})`)}
+        {renderFace(meta, resolvedMouth, state)}
+      </g>
+
+      <g className={styles.alertBadge}>
+        <circle className={styles.alertRing} cx={52} cy={13} r={4} fill="var(--vl-loomi-alert-dot)" />
+        <circle cx={52} cy={13} r={3.2} fill="var(--vl-loomi-alert-dot)" />
+      </g>
+    </svg>
+  );
+
+  return label ? (
     <span
       className={rootClass}
       data-loomi-species={resolvedSpecies}
       data-loomi-palette={resolvedPalette}
       data-loomi-state={state}
-      role={label ? "img" : undefined}
+      role="img"
       aria-label={label}
-      aria-hidden={label ? undefined : true}
     >
-      <svg
-        className={styles.svg}
-        width={size}
-        height={size}
-        viewBox="0 0 64 64"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id={bgGradId} x1="16" y1="8" x2="48" y2="54" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="var(--loomi-s0)" />
-            <stop offset="48%" stopColor="var(--loomi-s1)" />
-            <stop offset="100%" stopColor="var(--loomi-s2)" />
-          </linearGradient>
-          {showShadow && (
-            <radialGradient id={shGradId} cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="var(--loomi-shadow)" stopOpacity={0.3} />
-              <stop offset="100%" stopColor="var(--loomi-shadow)" stopOpacity={0} />
-            </radialGradient>
-          )}
-        </defs>
-
-        {showShadow && (
-          <ellipse className={styles.shadow} cx={32} cy={57} rx={13} ry={2.6} fill={`url(#${shGradId})`} />
-        )}
-
-        <g className={styles.body}>
-          {renderBody(resolvedSpecies, `url(#${bgGradId})`)}
-          {renderFace(meta, resolvedMouth, state)}
-        </g>
-
-        <g className={styles.alertBadge}>
-          <circle className={styles.alertRing} cx={52} cy={13} r={4} fill="var(--vl-loomi-alert-dot)" />
-          <circle cx={52} cy={13} r={3.2} fill="var(--vl-loomi-alert-dot)" />
-        </g>
-      </svg>
+      {svg}
+    </span>
+  ) : (
+    <span
+      className={rootClass}
+      data-loomi-species={resolvedSpecies}
+      data-loomi-palette={resolvedPalette}
+      data-loomi-state={state}
+      aria-hidden="true"
+    >
+      {svg}
     </span>
   );
 }

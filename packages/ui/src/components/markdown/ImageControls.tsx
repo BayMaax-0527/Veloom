@@ -24,7 +24,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../../primitives/Dialog.js";
-import { isAcceptedDocumentImageSource } from "./RichFormatting.js";
+import { isAcceptedDocumentImageSource } from "./RichFormattingPure.js";
 
 function ImageModalForm({
   initial,

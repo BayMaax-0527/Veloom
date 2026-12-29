@@ -104,7 +104,9 @@ export function survivingEdition(
     .filter((v) => v.parts.length || v.revision === origin.revision);
   // A window open before Clear cannot apply an edit against the mixed body.
   const last = versions.at(-1)!;
-  versions.forEach((v, i) => (v.revision = origin.revision + i + 1));
+  versions.forEach((v, i) => {
+    v.revision = origin.revision + i + 1;
+  });
   const anchors = new Set([...nodes.map((p) => p.id), ...Array.from(refs, (r) => key("removed", r))]);
   const item: Packed = {
     ...h,

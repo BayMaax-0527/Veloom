@@ -163,9 +163,9 @@ export function sanitizePersonalSkillsRegistryForRestore(
       slug,
       name: item.name.trim(),
       description: typeof item.description === "string" ? item.description.trim() : "",
-      enabled: sameApprovedLocal ? true : false,
+      enabled: Boolean(sameApprovedLocal),
       contentSha256: item.contentSha256,
-      pendingRestoreApproval: sameApprovedLocal ? false : true,
+      pendingRestoreApproval: !sameApprovedLocal,
       createdAt: typeof item.createdAt === "string" ? item.createdAt : new Date().toISOString(),
       updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : new Date().toISOString(),
     });

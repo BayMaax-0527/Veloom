@@ -1,25 +1,3 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import * as Switch from "@radix-ui/react-switch";
-import { formatIpcError } from "../app/ErrorMessages.js";
-import { isImeComposing } from "../app/ImeGuard.js";
-import { useT } from "../app/UseLocale.js";
-import {
-  Activity,
-  CheckCircle2,
-  ChevronRight,
-  Eye,
-  EyeOff,
-  FolderOpen,
-  KeyRound,
-  Loader2,
-  Pencil,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Trash2,
-  Wrench,
-  XCircle,
-} from "lucide-react";
 import type {
   AcpProviderId,
   ApiProviderProfile,
@@ -30,35 +8,27 @@ import type {
   ProjectRecord,
   ProviderInfo,
 } from "@veloom/shared";
-import { API_VENDOR_CATALOG, type ApiVendorPreset } from "./ApiProviderCatalog.js";
+import { Plus, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
+import type { ApiVendorPreset } from "./ApiProviderCatalog.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { LightUsageSection } from "./LightUsageSection.js";
-import type { LoomiSettings } from "./SettingsLoomiControls.js";
-import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
+import { SettingsAcpProvidersList } from "./SettingsAcpProvidersList.js";
 import { SettingsApiProfileForm } from "./SettingsApiProfileForm.js";
+import { SettingsApiProfilesList } from "./SettingsApiProfilesList.js";
 import { SettingsCliAddDialog } from "./SettingsCliAddDialog.js";
-import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
+import type { LoomiSettings } from "./SettingsLoomiControls.js";
 
 export type ProvidersSubTab = "acp" | "api" | "usage";
-
-const QUICK_START_VENDOR_IDS = ["deepseek", "qwen", "zhipu", "openai", "gemini", "openrouter", "ollama"];
 
 function mutateIdSet(prev: Set<string>, id: string, add: boolean): Set<string> {
   const next = new Set(prev);
   if (add) next.add(id);
   else next.delete(id);
   return next;
-}
-
-function ProviderTestBox({ ok, text }: { ok: boolean; text: string }) {
-  return (
-    <div className={`mcp-test-box ${ok ? "ok" : "fail"}`}>
-      <div className="mcp-test-head">
-        {ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-        <span>{text}</span>
-      </div>
-    </div>
-  );
 }
 
 interface SettingsProvidersSectionProps {
@@ -109,6 +79,7 @@ export function SettingsProvidersSection({
   const [refreshingEngines, setRefreshingEngines] = useState(false);
 
   useEffect(() => {
+    void navSeq;
     setSubTab(initialTab);
   }, [initialTab, navSeq]);
 
@@ -157,7 +128,8 @@ export function SettingsProvidersSection({
 
   useEffect(() => {
     let active = true;
-    void Promise.all([window.veloom.providers.listApiProfiles(), window.veloom.providers.getSecurityStatus()])
+    const providersApi = getVeloomClient().providers;
+    void Promise.all([providersApi.listApiProfiles(), providersApi.getSecurityStatus()])
       .then(([profiles, security]) => {
         if (active) {
           setApiProfiles(profiles);
@@ -191,7 +163,7 @@ export function SettingsProvidersSection({
     setRefreshingEngines(true);
     await runSafe(async () => {
       await onRefreshProviders();
-      const next = await window.veloom.providers.listApiProfiles();
+      const next = await getVeloomClient().providers.listApiProfiles();
       if (mountedRef.current) setApiProfiles(next);
     });
     if (mountedRef.current) setRefreshingEngines(false);
@@ -201,7 +173,7 @@ export function SettingsProvidersSection({
     setTestingApiIds((prev) => mutateIdSet(prev, profile.id, true));
     setExpandedApiIds((prev) => ({ ...prev, [profile.id]: true }));
     try {
-      const res = await window.veloom.providers.testApiProfile(profile);
+      const res = await getVeloomClient().providers.testApiProfile(profile);
       if (mountedRef.current) setApiTestResults((prev) => ({ ...prev, [profile.id]: res }));
     } catch (err) {
       if (mountedRef.current) {
@@ -221,7 +193,7 @@ export function SettingsProvidersSection({
         overridePath !== undefined
           ? overridePath.trim() || null
           : (preferences.cliOverrides[providerId]?.cliPath ?? null);
-      const res = await window.veloom.providers.testCli(providerId, pathArg);
+      const res = await getVeloomClient().providers.testCli(providerId, pathArg);
       if (mountedRef.current) setAcpCliTestResults((prev) => ({ ...prev, [providerId]: res }));
     } catch (err) {
       if (mountedRef.current) {
@@ -262,7 +234,7 @@ export function SettingsProvidersSection({
 
   function handleHideCliProvider(p: ProviderInfo) {
     return runSafe(async () => {
-      await window.veloom.providers.setCliHidden(p.id, true);
+      await getVeloomClient().providers.setCliHidden(p.id, true);
       if (mountedRef.current && activeAuthCliId === p.id) setActiveAuthCliId(null);
       await onRefreshProviders();
       if (mountedRef.current) onNotice(t("sp.providers.cliHiddenNotice", { label: p.label }));
@@ -273,7 +245,7 @@ export function SettingsProvidersSection({
     setInstallingAdapterId(p.id);
     await runSafe(
       async () => {
-        const res = await window.veloom.providers.installCliAdapter(p.id);
+        const res = await getVeloomClient().providers.installCliAdapter(p.id);
         if (!mountedRef.current) return;
         if (!res.ok) return onNotice(res.error || t("sp.providers.adapterInstallFailed", { label: p.label }));
         await onRefreshProviders();
@@ -297,7 +269,7 @@ export function SettingsProvidersSection({
 
   function handleToggleApiProfile(prof: ApiProviderProfile, checked: boolean) {
     return runSafe(async () => {
-      const updated = await window.veloom.providers.toggleApiProfile(prof.id, checked);
+      const updated = await getVeloomClient().providers.toggleApiProfile(prof.id, checked);
       if (mountedRef.current) setApiProfiles(updated);
       await onRefreshProviders();
     }, t("error.saveFailed"));
@@ -312,15 +284,11 @@ export function SettingsProvidersSection({
     });
     if (!confirmed) return;
     await runSafe(async () => {
-      const updated = await window.veloom.providers.deleteApiProfile(prof.id);
+      const updated = await getVeloomClient().providers.deleteApiProfile(prof.id);
       if (mountedRef.current) setApiProfiles(updated);
       await onRefreshProviders();
     }, t("sp.providers.deleteProfileFailed"));
   }
-
-  const quickStartVendors = QUICK_START_VENDOR_IDS.map((id) =>
-    API_VENDOR_CATALOG.find((v) => v.id === id)
-  ).filter((v): v is ApiVendorPreset => Boolean(v));
 
   return (
     <div className="vl-settings-stack">
@@ -403,279 +371,34 @@ export function SettingsProvidersSection({
       )}
 
       {subTab === "acp" && (
-        <section className="vl-settings-section">
-          <header>
-            <h3>{t("settings.providers.acpGroup")}</h3>
-            <p>{t("sp.providers.acpDesc")}</p>
-          </header>
-
-          <div className="vl-provider-cards">
-            {visibleAcpProviders.length === 0 && (
-              <div className="vl-cli-empty-channels">{t("sp.providers.acpEmpty")}</div>
-            )}
-
-            {visibleAcpProviders.map((p) => {
-              const acpId = p.id as AcpProviderId;
-              const savedOverride = preferences.cliOverrides[acpId]?.cliPath ?? "";
-              const draftPath = cliPathDrafts[p.id] ?? savedOverride;
-              const cliTest = acpCliTestResults[p.id];
-              const isTestingCli = testingAcpCliIds.has(p.id);
-              const isExpanded = Boolean(expandedCliIds[p.id]);
-              const isAuthOpen = activeAuthCliId === p.id;
-              const isInstallingAdapter = installingAdapterId === p.id;
-              const needsAdapter = p.cliInstalled && !p.adapterAvailable && Boolean(p.canAutoInstallAdapter);
-              const needsLogin = p.authStatus === "needs_login";
-              const dotClass = needsLogin ? "warn" : !p.ready ? "missing" : "ready";
-              const stateLabel = needsAdapter
-                ? t("sp.providers.stateMissingAdapter")
-                : needsLogin
-                  ? t("sp.providers.stateNeedsLogin")
-                  : !p.ready
-                    ? t("sp.providers.stateNotReady")
-                    : p.authStatus === "authenticated"
-                      ? t("sp.providers.stateAuthedReady")
-                      : t("common.ready");
-              const pillClass = !p.ready || needsLogin ? "is-warn" : "is-ready";
-
-              return (
-                <div className="vl-cli-card" key={p.id}>
-                  <div className="vl-cli-card-head">
-                    <button
-                      type="button"
-                      className="vl-cli-card-toggle"
-                      aria-expanded={isExpanded}
-                      onClick={() => setExpandedCliIds((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
-                    >
-                      <span className={`vl-cred-dot ${dotClass}`} />
-                      <ProviderBrandIcon provider={p} size={15} className="vl-engine-brand" />
-                      <strong>{p.label}</strong>
-                      <small>
-                        {p.catalogSource === "acp_registry"
-                          ? t("sp.providers.acpEcosystem")
-                          : t("sp.common.officialCli")}
-                      </small>
-                      {p.id === targetProviderId && (
-                        <span className="pill-tag is-accent">{t("sp.common.defaultChat")}</span>
-                      )}
-                      <span className={`vl-cli-state-pill ${pillClass}`}>{stateLabel}</span>
-                      <ChevronRight size={14} className={`vl-cli-chevron ${isExpanded ? "open" : ""}`} />
-                    </button>
-
-                    <div className="vl-cli-card-actions">
-                      {needsAdapter && (
-                        <button
-                          type="button"
-                          className="vl-modal-pill-btn is-primary"
-                          disabled={isInstallingAdapter}
-                          data-tooltip={t("sp.providers.installAdapterTip", {
-                            pkg: p.adapterPackage ?? "",
-                          })}
-                          onClick={() => void handleInstallCliAdapter(p)}
-                        >
-                          {isInstallingAdapter ? (
-                            <Loader2 size={12} className="spin" />
-                          ) : (
-                            <Wrench size={12} />
-                          )}
-                          <span>
-                            {isInstallingAdapter
-                              ? t("sp.providers.installingAdapter")
-                              : t("sp.common.installAdapter")}
-                          </span>
-                        </button>
-                      )}
-
-                      {p.ready && !needsLogin && p.id !== targetProviderId && (
-                        <button
-                          type="button"
-                          className="vl-modal-text-btn"
-                          onClick={() => void handleSetDefaultProvider(p.id, null, p.label)}
-                        >
-                          <span>{t("sp.common.setDefault")}</span>
-                        </button>
-                      )}
-
-                      {p.cliInstalled && (
-                        <button
-                          type="button"
-                          className={needsLogin ? "vl-modal-pill-btn is-primary" : "vl-modal-pill-btn"}
-                          data-tooltip={t("sp.providers.openBrowserAuthTip", { label: p.label })}
-                          onClick={() => setActiveAuthCliId(isAuthOpen ? null : p.id)}
-                        >
-                          <KeyRound size={12} />
-                          <span>
-                            {p.authStatus === "authenticated"
-                              ? t("sp.providers.reAuth")
-                              : t("sp.common.signInAuth")}
-                          </span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        className="icon-btn-sm"
-                        data-tooltip={t("sp.providers.hideCliTip", { label: p.label })}
-                        aria-label={t("sp.providers.hideCliAria", { label: p.label })}
-                        onClick={() => void handleHideCliProvider(p)}
-                      >
-                        <EyeOff size={13} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {isAuthOpen && (
-                    <SettingsCliAuthPanel
-                      providerId={p.id}
-                      providerLabel={p.label}
-                      authStatus={p.authStatus}
-                      authDetail={p.authDetail}
-                      interactiveLogin={p.interactiveLogin}
-                      onAuthCompleted={(authenticated) =>
-                        runSafe(async () => {
-                          await onRefreshProviders();
-                          if (!authenticated) return;
-                          const freshList = await window.veloom.providers.list().catch(() => null);
-                          const verified = freshList?.find((item) => item.id === p.id);
-                          const isReadyNow = verified
-                            ? verified.ready && verified.authStatus !== "needs_login"
-                            : authenticated;
-                          if (isReadyNow && !preferencesRef.current.defaultProviderId) {
-                            await onUpdatePreferences({
-                              defaultProviderId: p.id,
-                              defaultModelId: null,
-                              defaultThoughtLevel: null,
-                            });
-                          }
-                        })
-                      }
-                      onClose={() => setActiveAuthCliId(null)}
-                    />
-                  )}
-
-                  {isExpanded && (
-                    <div className="vl-engine-details">
-                      <p>
-                        {p.protocol === "acp-native"
-                          ? t("sp.common.nativeAcp")
-                          : t("sp.providers.officialAcpAdapter")}{" "}
-                        · {p.vendor}
-                        {p.authDetail ? ` · ${p.authDetail}` : ""}
-                      </p>
-                      <p className="vl-engine-path">
-                        {p.cliPath || t("sp.providers.executableNotFound")}
-                        {p.cliVersion && ` · ${p.cliVersion}`}
-                      </p>
-                      {p.installDir && (
-                        <p className="vl-engine-path">
-                          {t("sp.providers.installDir", { dir: p.installDir })}
-                        </p>
-                      )}
-                      <label className="vl-field-label" htmlFor={`cli-path-${acpId}`}>
-                        {t("sp.providers.executablePath")}
-                      </label>
-                      <div className="api-key-field">
-                        <input
-                          className="text-input"
-                          style={{ flex: 1, fontFamily: "var(--mono)" }}
-                          id={`cli-path-${acpId}`}
-                          placeholder={t("sp.providers.executablePlaceholder", {
-                            bin: acpId === "antigravity" ? "agy" : acpId,
-                          })}
-                          value={draftPath}
-                          onChange={(e) => setCliPathDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                          onBlur={() => {
-                            if (draftPath.trim() !== savedOverride.trim()) {
-                              void handleSaveCliPathOverride(acpId, draftPath);
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            if (isImeComposing(e)) return;
-                            if (e.key === "Enter" && draftPath.trim() !== savedOverride.trim()) {
-                              e.preventDefault();
-                              void handleSaveCliPathOverride(acpId, draftPath);
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="vl-modal-pill-btn"
-                          onClick={() =>
-                            void runSafe(async () => {
-                              const picked = await window.veloom.settings.pickCliExecutable();
-                              if (picked) {
-                                setCliPathDrafts((prev) => ({ ...prev, [p.id]: picked }));
-                                void handleSaveCliPathOverride(acpId, picked);
-                              }
-                            })
-                          }
-                        >
-                          <FolderOpen size={13} />
-                          <span>{t("sp.common.browse")}</span>
-                        </button>
-                      </div>
-                      <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 8 }}>
-                        {savedOverride && (
-                          <button
-                            type="button"
-                            className="vl-modal-text-btn"
-                            onClick={() => void handleSaveCliPathOverride(acpId, null)}
-                          >
-                            <RotateCcw size={12} />
-                            <span>{t("sp.providers.resetAutoDetect")}</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="vl-modal-pill-btn"
-                          disabled={isTestingCli}
-                          onClick={() => void handleTestAcpCli(acpId, draftPath)}
-                        >
-                          {isTestingCli ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
-                          <span>
-                            {isTestingCli ? t("sp.providers.checking") : t("sp.providers.testLaunch")}
-                          </span>
-                        </button>
-                      </div>
-                      {cliTest && (
-                        <ProviderTestBox
-                          ok={cliTest.ok}
-                          text={
-                            cliTest.ok
-                              ? t("sp.providers.cliLaunchOk", {
-                                  ms: cliTest.latencyMs,
-                                  target: cliTest.version || cliTest.cliPath || "",
-                                })
-                              : t("sp.providers.cliCheckFailed", {
-                                  ms: cliTest.latencyMs,
-                                  error: cliTest.error ?? "",
-                                })
-                          }
-                        />
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {hiddenAcpProviders.length > 0 && (
-            <div className="vl-cli-hidden-bar">
-              <span>{t("sp.providers.hiddenCountBar", { count: hiddenAcpProviders.length })}</span>
-              <button
-                type="button"
-                className="vl-modal-pill-btn"
-                onClick={() => {
-                  setCliAddInitialTab("hidden");
-                  setCliAddOpen(true);
-                }}
-              >
-                <Eye size={12} />
-                <span>{t("sp.providers.manageRestore")}</span>
-              </button>
-            </div>
-          )}
-        </section>
+        <SettingsAcpProvidersList
+          visibleAcpProviders={visibleAcpProviders}
+          hiddenAcpProviders={hiddenAcpProviders}
+          targetProviderId={targetProviderId}
+          preferences={preferences}
+          preferencesRef={preferencesRef}
+          expandedCliIds={expandedCliIds}
+          activeAuthCliId={activeAuthCliId}
+          installingAdapterId={installingAdapterId}
+          cliPathDrafts={cliPathDrafts}
+          testingAcpCliIds={testingAcpCliIds}
+          acpCliTestResults={acpCliTestResults}
+          onToggleExpanded={(id) => setExpandedCliIds((prev) => ({ ...prev, [id]: !prev[id] }))}
+          onSetActiveAuthCliId={setActiveAuthCliId}
+          onCliPathDraftChange={(id, value) => setCliPathDrafts((prev) => ({ ...prev, [id]: value }))}
+          onSaveCliPathOverride={handleSaveCliPathOverride}
+          onTestAcpCli={handleTestAcpCli}
+          onHideCliProvider={handleHideCliProvider}
+          onInstallCliAdapter={handleInstallCliAdapter}
+          onSetDefaultProvider={handleSetDefaultProvider}
+          onOpenHiddenDialog={() => {
+            setCliAddInitialTab("hidden");
+            setCliAddOpen(true);
+          }}
+          onRefreshProviders={onRefreshProviders}
+          onUpdatePreferences={onUpdatePreferences}
+          runSafe={runSafe}
+        />
       )}
 
       {subTab === "api" &&
@@ -714,225 +437,21 @@ export function SettingsProvidersSection({
             }}
           />
         ) : (
-          <section className="vl-settings-section">
-            <header>
-              <h3>{t("settings.providers.apiGroup")}</h3>
-              <p>{t("sp.providers.apiDesc")}</p>
-            </header>
-
-            {apiProfiles.length === 0 ? (
-              <div className="vl-api-empty-launch">
-                <p className="vl-api-empty-lead">{t("sp.providers.apiEmptyLead")}</p>
-                <div className="vl-api-vendor-grid">
-                  {quickStartVendors.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className="vl-api-vendor-card"
-                      onClick={() => openNewApiForm(preset)}
-                    >
-                      <ProviderBrandIcon
-                        brandId={preset.brandId ?? null}
-                        provider={{
-                          kind: "api",
-                          id: `api:${preset.id}`,
-                          label: preset.name,
-                          protocol: preset.protocol,
-                          baseUrl: preset.baseUrl,
-                        }}
-                        size={18}
-                        className="vl-engine-brand"
-                      />
-                      <div className="vl-api-vendor-card-body">
-                        <strong>{preset.label}</strong>
-                        <small>{preset.description}</small>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-                <div className="vl-api-empty-more">
-                  <button type="button" className="vl-modal-text-btn" onClick={() => openNewApiForm(null)}>
-                    <Plus size={12} />
-                    <span>{t("sp.providers.viewAllVendors")}</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="vl-provider-cards">
-                {apiProfiles.map((prof) => {
-                  const testRes = apiTestResults[prof.id];
-                  const isTesting = testingApiIds.has(prof.id);
-                  const isExpanded = Boolean(expandedApiIds[prof.id]);
-                  const provider = providers.find((item) => item.apiProfileId === prof.id);
-                  const dotClass = !prof.enabled
-                    ? "missing"
-                    : provider?.ready && !prof.credentialsUnavailable
-                      ? "ready"
-                      : "warn";
-                  const primaryModel = prof.defaultModel || prof.models[0] || "";
-                  return (
-                    <div className="vl-cli-card" key={prof.id}>
-                      <div className="vl-cli-card-head">
-                        <button
-                          type="button"
-                          className="vl-cli-card-toggle"
-                          aria-expanded={isExpanded}
-                          onClick={() =>
-                            setExpandedApiIds((prev) => ({ ...prev, [prof.id]: !prev[prof.id] }))
-                          }
-                        >
-                          <span className={`vl-cred-dot ${dotClass}`} />
-                          <ProviderBrandIcon
-                            provider={
-                              provider ?? {
-                                id: `api:${prof.id}`,
-                                kind: "api",
-                                label: prof.name,
-                                protocol: prof.protocol,
-                                baseUrl: prof.baseUrl,
-                                modelId: primaryModel || null,
-                              }
-                            }
-                            modelId={primaryModel || null}
-                            size={15}
-                            className="vl-engine-brand"
-                          />
-                          <strong>{prof.name}</strong>
-                          {prof.credentialsUnavailable && (
-                            <span className="pill-tag is-warn">{t("sp.providers.missingKeyBadge")}</span>
-                          )}
-                          {primaryModel && <small className="vl-api-card-model">{primaryModel}</small>}
-                          {prof.models.length > 1 && (
-                            <small>{t("sp.providers.modelsTotal", { count: prof.models.length })}</small>
-                          )}
-                          {targetProviderId === `api:${prof.id}` && (
-                            <span className="pill-tag is-accent">{t("sp.common.defaultChat")}</span>
-                          )}
-                          <ChevronRight size={14} className={`vl-cli-chevron ${isExpanded ? "open" : ""}`} />
-                        </button>
-
-                        <div className="vl-cli-card-actions">
-                          {prof.enabled &&
-                            !prof.credentialsUnavailable &&
-                            targetProviderId !== `api:${prof.id}` && (
-                              <button
-                                type="button"
-                                className="vl-modal-text-btn"
-                                onClick={() =>
-                                  void handleSetDefaultProvider(
-                                    `api:${prof.id}`,
-                                    primaryModel || null,
-                                    prof.name
-                                  )
-                                }
-                              >
-                                <span>{t("sp.common.setDefault")}</span>
-                              </button>
-                            )}
-                          <button
-                            type="button"
-                            className="icon-btn-sm"
-                            disabled={isTesting || prof.credentialsUnavailable}
-                            data-tooltip={t("sp.common.testConnection")}
-                            aria-label={t("sp.providers.testProfileAria", { name: prof.name })}
-                            onClick={() => void handleTestSavedApi(prof)}
-                          >
-                            {isTesting ? <Loader2 size={13} className="spin" /> : <Activity size={13} />}
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn-sm"
-                            data-tooltip={t("sp.providers.editProfile", { name: prof.name })}
-                            aria-label={t("sp.providers.editProfile", { name: prof.name })}
-                            onClick={() => startEditApiProfile(prof)}
-                          >
-                            <Pencil size={13} />
-                          </button>
-                          <Switch.Root
-                            className="switch-root"
-                            data-tooltip={
-                              prof.enabled
-                                ? t("sp.providers.disableProfile", { name: prof.name })
-                                : t("sp.providers.enableProfile", { name: prof.name })
-                            }
-                            aria-label={t("sp.providers.enableProfile", { name: prof.name })}
-                            checked={prof.enabled}
-                            onCheckedChange={(checked) => void handleToggleApiProfile(prof, checked)}
-                          >
-                            <Switch.Thumb className="switch-thumb" />
-                          </Switch.Root>
-                        </div>
-                      </div>
-
-                      {isExpanded && (
-                        <div className="vl-engine-details">
-                          <p className="vl-engine-path">
-                            {prof.protocol} · {prof.baseUrl}
-                          </p>
-                          <p>
-                            {prof.credentialsUnavailable
-                              ? t("sp.providers.credUnavailable")
-                              : prof.apiKey
-                                ? t("sp.providers.apiKeyEncrypted")
-                                : t("sp.providers.apiKeyNotSet")}
-                            {" · "}
-                            {t("sp.providers.enabledModelsCount", { count: prof.models.length })}
-                          </p>
-                          <div className="mcp-test-tools">
-                            {prof.models.slice(0, 12).map((m) => (
-                              <span
-                                className={`mcp-tool-pill${m === primaryModel ? " is-default" : ""}`}
-                                key={m}
-                              >
-                                {m === primaryModel ? `★ ${m}` : m}
-                              </span>
-                            ))}
-                            {prof.models.length > 12 && (
-                              <span className="mcp-tool-pill">+{prof.models.length - 12}</span>
-                            )}
-                          </div>
-                          {testRes && (
-                            <ProviderTestBox
-                              ok={testRes.ok}
-                              text={
-                                testRes.ok
-                                  ? t("sp.providers.apiConnected", {
-                                      ms: testRes.latencyMs,
-                                      preview: testRes.replyPreview ?? "",
-                                    })
-                                  : t("sp.common.connFailed", {
-                                      ms: testRes.latencyMs,
-                                      error: testRes.error ?? "",
-                                    })
-                              }
-                            />
-                          )}
-                          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                            <button
-                              type="button"
-                              className="vl-modal-pill-btn"
-                              onClick={() => startEditApiProfile(prof)}
-                            >
-                              <span>{t("sp.providers.editModelsConfig")}</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="vl-modal-text-btn is-danger"
-                              aria-label={t("sp.providers.deleteProfileAria", { name: prof.name })}
-                              onClick={() => void handleDeleteApiProfile(prof)}
-                            >
-                              <Trash2 size={13} />
-                              <span>{t("sp.common.delete")}</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          <SettingsApiProfilesList
+            apiProfiles={apiProfiles}
+            providers={providers}
+            targetProviderId={targetProviderId}
+            expandedApiIds={expandedApiIds}
+            testingApiIds={testingApiIds}
+            apiTestResults={apiTestResults}
+            onOpenNewApiForm={openNewApiForm}
+            onEditApiProfile={startEditApiProfile}
+            onToggleExpanded={(id) => setExpandedApiIds((prev) => ({ ...prev, [id]: !prev[id] }))}
+            onSetDefaultProvider={handleSetDefaultProvider}
+            onTestSavedApi={handleTestSavedApi}
+            onToggleApiProfile={handleToggleApiProfile}
+            onDeleteApiProfile={handleDeleteApiProfile}
+          />
         ))}
 
       <SettingsCliAddDialog

@@ -1,30 +1,31 @@
+import type { PromptAttachment } from "@veloom/shared";
 import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
+import { accessibleLibrary, chatContexts, validLibraryPin } from "@veloom/shared/LibraryAccess.js";
+import type { CoreDocument, CoreState } from "@veloom/shared/LoomCoreTypes.js";
+import {
+  briefSignalKey,
+  type MatterTurnTarget,
+  matterSelectionKey,
+} from "@veloom/shared/MatterAttachment.js";
 import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
-import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
 import {
-  movedAttachment,
-  movedPrompt,
-  useProjectPathChange,
-  type ProjectPathChange,
-} from "./ProjectPathChanges.js";
-import {
+  type SetStateAction,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type SetStateAction,
 } from "react";
-import type { CoreDocument, CoreState } from "@veloom/shared/LoomCoreTypes.js";
-import { accessibleLibrary, chatContexts, validLibraryPin } from "@veloom/shared/LibraryAccess.js";
+import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
+import { addReference, type QuickSourceItem, syncMatterReferences } from "./AppTypes.js";
 import {
-  briefSignalKey,
-  matterSelectionKey,
-  type MatterTurnTarget,
-} from "@veloom/shared/MatterAttachment.js";
-import type { PromptAttachment } from "@veloom/shared";
-import { addReference, syncMatterReferences, type QuickSourceItem } from "./AppTypes.js";
+  movedAttachment,
+  movedPrompt,
+  type ProjectPathChange,
+  useProjectPathChange,
+} from "./ProjectPathChanges.js";
 import type { UseChatActionsParams } from "./UseChatActions.js";
 import { useT } from "./UseLocale.js";
 import { clearProjectSessionDrafts } from "./WorkspaceSessionStorage.js";
@@ -252,8 +253,8 @@ function useScopedDraft<T>(
       const ref = projection.reference(item);
       if (!ref?.path || ref.fileIdentity !== "pending" || inspecting.current.has(ref)) continue;
       inspecting.current.add(ref);
-      void window.veloom.files
-        .inspectProjectFile(ref.path, projectRoot)
+      void getVeloomClient()
+        .files.inspectProjectFile(ref.path, projectRoot)
         .catch(() => "missing")
         .then((fileIdentity) => {
           inspecting.current.delete(ref);
@@ -473,7 +474,16 @@ export function useChatInputBindings({
       if (suggestion) dismiss();
       setInput((prev) => (typeof change === "function" ? change(prev || matterSuggestion || "") : change));
     },
-    [activeSessionId, activeProjectId, displayedProjectId, matterSuggestion, suggestion, dismiss, setInput]
+    [
+      activeSessionId,
+      activeSessionRef,
+      activeProjectId,
+      displayedProjectId,
+      matterSuggestion,
+      suggestion,
+      dismiss,
+      setInput,
+    ]
   );
   const insertChatPrompt = useCallback(
     (prompt: string, note?: PromptAttachment) => {

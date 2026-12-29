@@ -1,5 +1,4 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import * as Switch from "@radix-ui/react-switch";
 import {
   type AppPreferences,
   type AppPreferencesPatch,
@@ -12,25 +11,16 @@ import {
 } from "@veloom/shared";
 import { type LocalePreference, resolveLocalePreference, setActiveLocale } from "@veloom/shared/I18n.js";
 import type { CoreOptions } from "@veloom/shared/LoomCoreTypes";
-import { ArrowRight, Check, CheckCircle2, FolderOpen, Globe, Sparkles, UserCheck } from "lucide-react";
+import { ArrowRight, Check, Globe, Sparkles, UserCheck } from "lucide-react";
+import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
-import { LoomiAvatar, LoomiSwatch } from "./LoomiAvatar.js";
-import {
-  getLoomiMouthLabel,
-  getLoomiPaletteLabel,
-  getLoomiSpeciesLabel,
-  LOOMI_MOUTH_CATALOG,
-  LOOMI_PALETTE_CATALOG,
-  LOOMI_SPECIES_CATALOG,
-} from "./LoomiCatalog.js";
 import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 import { OnboardingEngineStep } from "./OnboardingEngineStep.js";
-import { TimePickerPopover } from "./TimePickerPopover.js";
-
-const FEATURED_SPECIES_IDS = ["miu", "puff", "koko", "pip"] as const;
+import { OnboardingLoomiStep } from "./OnboardingLoomiStep.js";
+import { OnboardingWorkspaceStep } from "./OnboardingWorkspaceStep.js";
 
 interface OnboardingWizardProps {
   open: boolean;
@@ -67,7 +57,7 @@ export function OnboardingWizard({
   onOpenLoomi,
   onClose,
 }: OnboardingWizardProps) {
-  const { locale, t } = useT();
+  const { t } = useT();
   const veloom = useVeloomClient();
   const [step, setStep] = useState<1 | 2 | 3>(initialStep);
   const [loaded, setLoaded] = useState<CoreOptions | null>(null);
@@ -106,13 +96,6 @@ export function OnboardingWizard({
   activeProjectIdRef.current = activeProjectId;
 
   const readyProviders = useMemo(() => providers.filter((p) => !p.hidden && p.ready), [providers]);
-  const featuredSpecies = useMemo(
-    () =>
-      FEATURED_SPECIES_IDS.map((id) => LOOMI_SPECIES_CATALOG.find((s) => s.id === id)).filter(
-        (s): s is NonNullable<typeof s> => Boolean(s)
-      ),
-    []
-  );
 
   const effectiveTheme = onChangeThemePreference ? themePreference : localTheme;
   const effectiveLocale: LocalePreference = preferences?.locale ?? localLocale;
@@ -311,14 +294,6 @@ export function OnboardingWizard({
     }
   }
 
-  const domainEnabled = Boolean(activeProject) && includeWorkspaceInLoom;
-  const currentSpeciesMeta =
-    LOOMI_SPECIES_CATALOG.find((s) => s.id === appearance.species) ?? LOOMI_SPECIES_CATALOG[0]!;
-  const currentPaletteMeta =
-    LOOMI_PALETTE_CATALOG.find((p) => p.id === appearance.palette) ?? LOOMI_PALETTE_CATALOG[0]!;
-  const currentSpeciesName = getLoomiSpeciesLabel(currentSpeciesMeta, locale);
-  const currentPaletteLabel = getLoomiPaletteLabel(currentPaletteMeta, locale);
-
   const panelProps = (id: 1 | 2 | 3) => ({
     id: `vl-onboarding-step-panel-${id}`,
     role: "tabpanel" as const,
@@ -441,409 +416,72 @@ export function OnboardingWizard({
             </section>
 
             <section {...panelProps(2)}>
-              <div className="vl-onboarding-head">
-                {step === 2 ? (
-                  <>
-                    <Dialog.Title className="vl-onboarding-title">{t("onboarding.step2Title")}</Dialog.Title>
-                    <Dialog.Description className="vl-onboarding-desc">
-                      {t("onboarding.step2Desc")}
-                    </Dialog.Description>
-                  </>
-                ) : (
-                  <>
-                    <h2 className="vl-onboarding-title">{t("onboarding.step2Title")}</h2>
-                    <p className="vl-onboarding-desc">{t("onboarding.step2Desc")}</p>
-                  </>
-                )}
-              </div>
-
-              <div className="vl-onboarding-group">
-                <div className="vl-onboarding-row is-compact">
-                  <span
-                    className={`vl-onboarding-icon-badge${activeProject ? " is-ok" : ""}`}
-                    aria-hidden="true"
-                  >
-                    {activeProject ? <CheckCircle2 size={16} /> : <FolderOpen size={16} />}
-                  </span>
-                  <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">
-                      {activeProject ? activeProject.name : t("onboarding.pickWorkspaceTitle")}
-                    </div>
-                    <p
-                      className={`vl-onboarding-row-sub${activeProject ? " is-mono" : ""}`}
-                      title={activeProject?.path}
-                    >
-                      {activeProject ? activeProject.path : t("onboarding.pickWorkspaceDesc")}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className={`vl-modal-pill-btn vl-onboarding-row-btn${activeProject ? "" : " is-primary"}`}
-                    onClick={() => void onPickProject()}
-                  >
-                    <FolderOpen size={13} />
-                    <span>{activeProject ? t("onboarding.changeFolder") : t("onboarding.pickFolder")}</span>
-                  </button>
-                </div>
-
-                <div className={`vl-onboarding-row is-compact${activeProject ? "" : " is-disabled"}`}>
-                  <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">{t("onboarding.watchWorkspaceTitle")}</div>
-                    <p className="vl-onboarding-row-sub">{t("onboarding.watchWorkspaceDesc")}</p>
-                  </div>
-                  <div className="vl-onboarding-inline-controls">
-                    <div
-                      className="vl-onboarding-segmented"
-                      role="group"
-                      aria-label={t("onboarding.workspaceDomainAria")}
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={workspaceDomain === "work"}
-                        className="vl-onboarding-seg-tab"
-                        disabled={!domainEnabled}
-                        onClick={() => setWorkspaceDomain("work")}
-                      >
-                        {t("common.work")}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={workspaceDomain === "personal"}
-                        className="vl-onboarding-seg-tab"
-                        disabled={!domainEnabled}
-                        onClick={() => setWorkspaceDomain("personal")}
-                      >
-                        {t("common.personal")}
-                      </button>
-                    </div>
-                    <Switch.Root
-                      className="vl-switch"
-                      aria-label={t("onboarding.watchWorkspaceAria")}
-                      checked={Boolean(activeProject) && includeWorkspaceInLoom}
-                      disabled={saving || !loaded || !activeProject}
-                      onCheckedChange={(checked) => {
-                        workspaceTouchedForProjectRef.current = activeProjectId;
-                        setIncludeWorkspaceInLoom(checked);
-                        if (checked) {
-                          touchedFieldsRef.current.enableLoom = true;
-                          setEnableLoom(true);
-                        }
-                      }}
-                    >
-                      <Switch.Thumb className="vl-switch-thumb" />
-                    </Switch.Root>
-                  </div>
-                </div>
-              </div>
-
-              <div className="vl-onboarding-group">
-                <div className="vl-onboarding-row is-compact">
-                  <div className="vl-onboarding-row-title">{t("settings.general.themeLabel")}</div>
-                  <div
-                    className="vl-onboarding-segmented"
-                    role="group"
-                    aria-label={t("settings.general.themeLabel")}
-                  >
-                    {(
-                      [
-                        { id: "light", label: t("common.light") },
-                        { id: "dark", label: t("common.dark") },
-                        { id: "system", label: t("common.system") },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        aria-pressed={effectiveTheme === opt.id}
-                        className="vl-onboarding-seg-tab"
-                        onClick={() => {
-                          setLocalTheme(opt.id);
-                          onChangeThemePreference?.(opt.id);
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="vl-onboarding-row is-compact">
-                  <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">{t("settings.general.contentFont")}</div>
-                    <p className="vl-onboarding-row-sub">{t("settings.general.contentFontDesc")}</p>
-                  </div>
-                  <div
-                    className="vl-onboarding-segmented"
-                    role="group"
-                    aria-label={t("settings.general.contentFont")}
-                  >
-                    {[13, 14, 15, 16].map((sz) => (
-                      <button
-                        key={sz}
-                        type="button"
-                        aria-pressed={effectiveFontSize === sz}
-                        className="vl-onboarding-seg-tab"
-                        onClick={() => {
-                          setLocalFontSize(sz);
-                          patchPreferences({ contentFontSize: sz });
-                        }}
-                      >
-                        {sz}px
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="vl-onboarding-row is-compact">
-                  <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">{t("settings.general.enterKey")}</div>
-                    <p className="vl-onboarding-row-sub">
-                      {effectiveEnterMode === "enter"
-                        ? t("settings.general.enterOnboardingEnter")
-                        : t("settings.general.enterOnboardingCmd", {
-                            key: formatAcceleratorLabel("CommandOrControl+Enter"),
-                          })}
-                    </p>
-                  </div>
-                  <div
-                    className="vl-onboarding-segmented"
-                    role="group"
-                    aria-label={t("settings.general.enterKey")}
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={effectiveEnterMode === "enter"}
-                      className="vl-onboarding-seg-tab"
-                      onClick={() => {
-                        setLocalEnterMode("enter");
-                        patchPreferences({ enterKeyMode: "enter" });
-                      }}
-                    >
-                      Enter
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={effectiveEnterMode === "cmd_enter"}
-                      className="vl-onboarding-seg-tab"
-                      onClick={() => {
-                        setLocalEnterMode("cmd_enter");
-                        patchPreferences({ enterKeyMode: "cmd_enter" });
-                      }}
-                    >
-                      {formatAcceleratorLabel("CommandOrControl+Enter")}
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <OnboardingWorkspaceStep
+                active={step === 2}
+                activeProject={activeProject}
+                includeWorkspaceInLoom={includeWorkspaceInLoom}
+                workspaceDomain={workspaceDomain}
+                saving={saving}
+                loaded={Boolean(loaded)}
+                effectiveTheme={effectiveTheme}
+                effectiveFontSize={effectiveFontSize}
+                effectiveEnterMode={effectiveEnterMode}
+                onPickProject={onPickProject}
+                onChangeWorkspaceDomain={setWorkspaceDomain}
+                onToggleWatchWorkspace={(checked) => {
+                  workspaceTouchedForProjectRef.current = activeProjectId;
+                  setIncludeWorkspaceInLoom(checked);
+                  if (checked) {
+                    touchedFieldsRef.current.enableLoom = true;
+                    setEnableLoom(true);
+                  }
+                }}
+                onChangeTheme={(nextTheme) => {
+                  setLocalTheme(nextTheme);
+                  onChangeThemePreference?.(nextTheme);
+                }}
+                onChangeFontSize={(sz) => {
+                  setLocalFontSize(sz);
+                  patchPreferences({ contentFontSize: sz });
+                }}
+                onChangeEnterMode={(mode) => {
+                  setLocalEnterMode(mode);
+                  patchPreferences({ enterKeyMode: mode });
+                }}
+              />
             </section>
 
             <section {...panelProps(3)}>
-              <div className="vl-onboarding-head">
-                {step === 3 ? (
-                  <>
-                    <Dialog.Title className="vl-onboarding-title">{t("onboarding.step3Title")}</Dialog.Title>
-                    <Dialog.Description className="vl-onboarding-desc">
-                      {t("onboarding.step3DescPrefix")}{" "}
-                      <kbd className="vl-onboarding-kbd">{loomiShortcutLabel}</kbd>{" "}
-                      {t("onboarding.step3DescSuffix")}
-                    </Dialog.Description>
-                  </>
-                ) : (
-                  <>
-                    <h2 className="vl-onboarding-title">{t("onboarding.step3Title")}</h2>
-                    <p className="vl-onboarding-desc">
-                      {t("onboarding.step3DescPrefix")}{" "}
-                      <kbd className="vl-onboarding-kbd">{loomiShortcutLabel}</kbd>{" "}
-                      {t("onboarding.step3DescSuffix")}
-                    </p>
-                  </>
-                )}
-              </div>
-
-              <div className="vl-onboarding-group vl-onboarding-loomi-card">
-                <div className="vl-onboarding-loomi-stage">
-                  <div className="vl-onboarding-loomi-preview">
-                    <LoomiAvatar
-                      species={appearance.species}
-                      palette={appearance.palette}
-                      mouth={appearance.mouth}
-                      size={52}
-                      showShadow={false}
-                    />
-                    <span className="vl-onboarding-loomi-caption">
-                      {currentSpeciesName} · {currentPaletteLabel}
-                    </span>
-                  </div>
-
-                  <div className="vl-onboarding-loomi-picker">
-                    <div
-                      className="vl-onboarding-species-grid"
-                      role="radiogroup"
-                      aria-label={t("onboarding.speciesAria")}
-                    >
-                      {featuredSpecies.map((sp) => {
-                        const active = appearance.species === sp.id;
-                        return (
-                          <button
-                            key={sp.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            className={`vl-onboarding-species-btn${active ? " is-active" : ""}`}
-                            onClick={() => handlePatchAppearance({ species: sp.id })}
-                          >
-                            <LoomiAvatar
-                              species={sp.id}
-                              palette={appearance.palette}
-                              mouth={appearance.mouth}
-                              size={26}
-                              showShadow={false}
-                              animated={false}
-                            />
-                            <span>{getLoomiSpeciesLabel(sp, locale)}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="vl-onboarding-loomi-bar">
-                      <div
-                        className="vl-onboarding-swatches"
-                        role="radiogroup"
-                        aria-label={t("onboarding.paletteAria")}
-                      >
-                        {LOOMI_PALETTE_CATALOG.map((pal) => {
-                          const palLabel = getLoomiPaletteLabel(pal, locale);
-                          return (
-                            <button
-                              key={pal.id}
-                              type="button"
-                              role="radio"
-                              aria-checked={appearance.palette === pal.id}
-                              aria-label={palLabel}
-                              title={palLabel}
-                              className="vl-onboarding-swatch-btn"
-                              onClick={() => handlePatchAppearance({ palette: pal.id })}
-                            >
-                              <LoomiSwatch palette={pal.id} selected={appearance.palette === pal.id} />
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div
-                        className="vl-onboarding-segmented"
-                        role="group"
-                        aria-label={t("onboarding.mouthAria")}
-                      >
-                        {LOOMI_MOUTH_CATALOG.map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            aria-pressed={appearance.mouth === m.id}
-                            className="vl-onboarding-seg-tab"
-                            onClick={() => handlePatchAppearance({ mouth: m.id })}
-                          >
-                            {getLoomiMouthLabel(m, locale)}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="vl-onboarding-group">
-                <div className="vl-onboarding-row is-compact">
-                  <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">{t("onboarding.enableLoomTitle")}</div>
-                    <p className="vl-onboarding-row-sub">
-                      {preferences?.loomBackgroundDeferred
-                        ? t("onboarding.enableLoomDeferred")
-                        : t("onboarding.enableLoomDesc")}
-                    </p>
-                  </div>
-                  <Switch.Root
-                    className="vl-switch"
-                    aria-label={t("onboarding.enableLoomTitle")}
-                    checked={enableLoom}
-                    disabled={saving || !loaded}
-                    onCheckedChange={(checked) => {
-                      touchedFieldsRef.current.enableLoom = true;
-                      setEnableLoom(checked);
-                      if (!checked) setIncludeWorkspaceInLoom(false);
-                    }}
-                  >
-                    <Switch.Thumb className="vl-switch-thumb" />
-                  </Switch.Root>
-                </div>
-
-                <div className={`vl-onboarding-row is-compact${enableLoom ? "" : " is-disabled"}`}>
-                  <div className="vl-onboarding-row-title">{t("onboarding.reminderCadence")}</div>
-                  <div className="vl-onboarding-inline-controls">
-                    <div
-                      className="vl-onboarding-segmented"
-                      role="group"
-                      aria-label={t("onboarding.reminderCadence")}
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={reminderMode === "instant"}
-                        className="vl-onboarding-seg-tab"
-                        disabled={!enableLoom || saving || !loaded}
-                        onClick={() => {
-                          touchedFieldsRef.current.reminderMode = true;
-                          setReminderMode("instant");
-                        }}
-                      >
-                        {t("onboarding.reminderInstant")}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={reminderMode === "digest"}
-                        className="vl-onboarding-seg-tab"
-                        disabled={!enableLoom || saving || !loaded}
-                        onClick={() => {
-                          touchedFieldsRef.current.reminderMode = true;
-                          setReminderMode("digest");
-                        }}
-                      >
-                        {t("onboarding.reminderDigest")}
-                      </button>
-                    </div>
-                    {reminderMode === "digest" && (
-                      <TimePickerPopover
-                        ariaLabel={t("onboarding.reminderDigest")}
-                        value={digestTime}
-                        disabled={!enableLoom || saving || !loaded}
-                        onChange={(nextTime) => {
-                          touchedFieldsRef.current.digestTime = true;
-                          setDigestTime(nextTime);
-                        }}
-                      />
-                    )}
-                  </div>
-                </div>
-
-                <div className="vl-onboarding-row is-compact">
-                  <label htmlFor="vl-onboarding-owner-name" className="vl-onboarding-row-title">
-                    {t("onboarding.ownerNameLabel")}{" "}
-                    <span className="vl-onboarding-optional">{t("common.optional")}</span>
-                  </label>
-                  <input
-                    id="vl-onboarding-owner-name"
-                    type="text"
-                    className="vl-onboarding-input is-inline"
-                    placeholder={t("onboarding.ownerNamePlaceholder")}
-                    value={ownerName}
-                    disabled={saving || !loaded}
-                    onChange={(e) => {
-                      touchedFieldsRef.current.ownerName = true;
-                      setOwnerName(e.target.value);
-                    }}
-                  />
-                </div>
-              </div>
+              <OnboardingLoomiStep
+                active={step === 3}
+                loomiShortcutLabel={loomiShortcutLabel}
+                appearance={appearance}
+                loomBackgroundDeferred={preferences?.loomBackgroundDeferred}
+                enableLoom={enableLoom}
+                reminderMode={reminderMode}
+                digestTime={digestTime}
+                ownerName={ownerName}
+                saving={saving}
+                loaded={Boolean(loaded)}
+                onPatchAppearance={handlePatchAppearance}
+                onToggleEnableLoom={(checked) => {
+                  touchedFieldsRef.current.enableLoom = true;
+                  setEnableLoom(checked);
+                  if (!checked) setIncludeWorkspaceInLoom(false);
+                }}
+                onChangeReminderMode={(mode) => {
+                  touchedFieldsRef.current.reminderMode = true;
+                  setReminderMode(mode);
+                }}
+                onChangeDigestTime={(nextTime) => {
+                  touchedFieldsRef.current.digestTime = true;
+                  setDigestTime(nextTime);
+                }}
+                onChangeOwnerName={(nextName) => {
+                  touchedFieldsRef.current.ownerName = true;
+                  setOwnerName(nextName);
+                }}
+              />
             </section>
           </div>
 

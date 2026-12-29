@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
 import type { SpreadsheetPreviewData, XlsxEditOp } from "@veloom/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
@@ -94,13 +95,18 @@ export function useSpreadsheetEdit({
     }
   }, [data, editMode]);
 
+  const latestDataRef = useRef(data);
+  latestDataRef.current = data;
+  const prevFilePathRef = useRef(filePath);
   useEffect(() => {
+    if (prevFilePathRef.current === filePath) return;
+    prevFilePathRef.current = filePath;
     setEditMode(false);
     setEditingCell(null);
     setSaveError("");
     setSavedNotice(false);
-    revisionRef.current = data.revision ?? null;
-    setHistory(createSpreadsheetEditHistory(data));
+    revisionRef.current = latestDataRef.current.revision ?? null;
+    setHistory(createSpreadsheetEditHistory(latestDataRef.current));
   }, [filePath]);
 
   const activeData = editMode ? history.current.data : data;
@@ -345,7 +351,7 @@ export function useSpreadsheetEdit({
       setSaving(true);
       setSaveError("");
       try {
-        const res = await window.veloom.files.editOffice({
+        const res = await getVeloomClient().files.editOffice({
           kind: isDelimited ? "delimited" : "xlsx",
           filePath,
           projectRoot,
@@ -513,7 +519,10 @@ export function useSpreadsheetFormulaSession({
     formulaDraftRef.current = val;
   }, []);
 
+  const lastSyncedCellKeyRef = useRef("");
+  const cellSyncKey = `${sheetIdx}:${selection?.r1 ?? -1}:${selection?.c1 ?? -1}:${activeCellRefLabel}`;
   useEffect(() => {
+    lastSyncedCellKeyRef.current = cellSyncKey;
     if (!edit.editMode) {
       formulaDirtyTargetRef.current = null;
       setHasPendingFormulaEdit(false);
@@ -526,16 +535,7 @@ export function useSpreadsheetFormulaSession({
       formulaDirtyTargetRef.current = null;
       setHasPendingFormulaEdit(false);
     }
-  }, [
-    activeCellRefLabel,
-    activeCellValue,
-    edit.cellDraft,
-    edit.editMode,
-    edit.editingCell,
-    selection?.c1,
-    selection?.r1,
-    sheetIdx,
-  ]);
+  }, [cellSyncKey, activeCellValue, edit.cellDraft, edit.editMode, edit.editingCell]);
 
   const commitPendingEditsBeforeNavigation = useCallback(() => {
     if (!edit.editMode) return;

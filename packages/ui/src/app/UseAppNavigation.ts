@@ -1,8 +1,8 @@
+import type { MessageRecord, ProjectRecord, PromptAttachment, SearchLocation } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
 import { joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { MessageRecord, ProjectRecord, PromptAttachment, SearchLocation } from "@veloom/shared";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { saveRightPane, saveSpaceEditors } from "../components/LoomEditorSaves.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";
@@ -92,16 +92,12 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setSearchQuery,
     activeSessionId,
     setActiveSessionId,
-    setMessages,
-    setErrorText,
-    setSessionToast,
     setMessageTarget,
     confirmDiscardLoomDirty,
     scheduleView,
     setScheduleView,
     selectedScheduleTaskId,
     setSelectedScheduleTaskId,
-    pendingJumpScheduleTaskIdRef,
     catalog,
     marketplaceQuery,
     showRightPane,
@@ -109,7 +105,6 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setRightPaneOpenForScope,
     setChatRightPaneOpen,
     setRequestedFilePath,
-    clearRequestedWebUrls,
     input,
     setInput,
     attachments,
@@ -126,7 +121,6 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setQuickShowTranscript,
     quickPinned,
     setQuickPinned,
-    setInlineAiTasksByFile,
     flashSessionToast,
   } = params;
 
@@ -156,10 +150,18 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   const [rightPreference, setRightPreference] = useState<number | null>(
     () => loadPersistedLayout().rightPreference
   );
+  const latestParamsRef = useRef(params);
+  latestParamsRef.current = params;
+
   const [rightFullscreen, setRightFullscreen] = useState(false);
 
+  const lastFullscreenContextRef = useRef<string>("");
   useEffect(() => {
-    setRightFullscreen(false);
+    const contextKey = `${navTab}\0${activeProjectId ?? ""}\0${activeSessionId ?? ""}`;
+    if (lastFullscreenContextRef.current !== contextKey) {
+      lastFullscreenContextRef.current = contextKey;
+      setRightFullscreen(false);
+    }
   }, [navTab, activeProjectId, activeSessionId]);
 
   useEffect(() => {
@@ -215,6 +217,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   useLayoutEffect(() => {
     if (displayedProjectId.current === activeProjectId) return;
     displayedProjectId.current = activeProjectId;
+    const latest = latestParamsRef.current;
+    const targetProject = latest.activeProject;
     pendingSpaceVisit.current = null;
     setVisits({ before: [], after: [] });
     replaySpace.current = null;
@@ -223,9 +227,9 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setSpaceSearchTarget(null);
     const savedSpace = activeProjectId ? spacesByProject.current.get(activeProjectId) : null;
     const pendingFile = pendingSpaceFileRef.current;
-    if (pendingFile && pendingFile.projectId === activeProjectId && activeProject?.path) {
+    if (pendingFile && pendingFile.projectId === activeProjectId && targetProject?.path) {
       pendingSpaceFileRef.current = null;
-      const ref = buildProjectReference(activeProject, pendingFile.filePath);
+      const ref = buildProjectReference(targetProject, pendingFile.filePath);
       if (ref?.relativePath) {
         const loc = { path: ref.relativePath, directory: false };
         setVisitedSpace(true);
@@ -242,7 +246,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         setSpaceCategory("all");
         setRequestedSpaceFilePath(null);
       }
-    } else if (savedSpace && activeProject?.path) {
+    } else if (savedSpace && targetProject?.path) {
       setSpaceCategory(savedSpace.category);
       setSpaceLocation(savedSpace.space);
       replaySpace.current = savedSpace.space;
@@ -250,26 +254,26 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         setDirectoryRequest({ relativePath: savedSpace.space.path, seq: ++navigationSequence.current });
       }
       setRequestedSpaceFilePath(
-        savedSpace.space.directory ? null : joinWorkspacePath(activeProject.path, savedSpace.space.path)
+        savedSpace.space.directory ? null : joinWorkspacePath(targetProject.path, savedSpace.space.path)
       );
     } else {
       setSpaceCategory("all");
       setRequestedSpaceFilePath(null);
     }
-    setRequestedFilePath(null);
-    clearRequestedWebUrls();
-    setQuickOpen(false);
-    setQuickShowTranscript(false);
-    setQuickPinned(false);
+    latest.setRequestedFilePath(null);
+    latest.clearRequestedWebUrls();
+    latest.setQuickOpen(false);
+    latest.setQuickShowTranscript(false);
+    latest.setQuickPinned(false);
     setQuickChatReturnOrigin(null);
-    setInlineAiTasksByFile({});
-    setActiveSessionId(null);
-    setMessages([]);
-    setErrorText(null);
-    setSessionToast(null);
-    const pendingTaskId = pendingJumpScheduleTaskIdRef.current;
-    pendingJumpScheduleTaskIdRef.current = null;
-    setSelectedScheduleTaskId(pendingTaskId);
+    latest.setInlineAiTasksByFile({});
+    latest.setActiveSessionId(null);
+    latest.setMessages([]);
+    latest.setErrorText(null);
+    latest.setSessionToast(null);
+    const pendingTaskId = latest.pendingJumpScheduleTaskIdRef.current;
+    latest.pendingJumpScheduleTaskIdRef.current = null;
+    latest.setSelectedScheduleTaskId(pendingTaskId);
   }, [activeProjectId]);
 
   useProjectPathChange((change) => {

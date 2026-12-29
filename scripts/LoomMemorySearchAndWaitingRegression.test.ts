@@ -187,7 +187,6 @@ test("M08 + M09 + M10 + M11 + M12: FTS5 lexical rank, controlled expansion, 1-ho
 
   // Bitemporal asKnown: fact recorded AFTER knownAt must NOT pollute historical snapshot
   const oct1 = +new Date("2026-10-01T00:00:00+08:00");
-  const oct15 = +new Date("2026-10-15T00:00:00+08:00");
   const nov1 = +new Date("2026-11-01T00:00:00+08:00");
   const oldOrig = seedMail(s, "policy-oct", "十月生效制度：差旅住宿上限 600 元。", { at: oct1 });
   const lateOrig = seedMail(s, "policy-nov", "十一月补录制度：差旅住宿上限调整为 800 元。", { at: nov1 });

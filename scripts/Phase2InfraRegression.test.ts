@@ -422,7 +422,7 @@ test("B-6: AcpSessionPool never evicts active inTurn sessions", async () => {
     },
     closeSessionBridges: async () => {},
   });
-  const liveSessions = new Map<string, any>([
+  const liveSessions = new Map<string, ReturnType<typeof mkEntry>>([
     ["s-active", mkEntry(true)],
     ["s-idle-1", mkEntry(false)],
     ["s-idle-2", mkEntry(false)],
@@ -441,7 +441,7 @@ test("B-6: AcpSessionPool never evicts active inTurn sessions", async () => {
       pendingPermissions: new Map(),
       pendingElicitations: new Map(),
       deferredSessionReloads: new Set(),
-    } as any,
+    } as unknown as Parameters<typeof evictIdleAcpSessions>[0],
     {
       maxIdle: 1,
       ttlMs: 1_000_000,

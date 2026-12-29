@@ -1,3 +1,4 @@
+import type { CanvasDraftRecord, GitDiffResult, GitFileChange, GitStatusResult } from "@veloom/shared";
 import {
   ArrowLeft,
   Check,
@@ -12,8 +13,8 @@ import {
   Rows2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CanvasDraftRecord, GitDiffResult, GitFileChange, GitStatusResult } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -50,7 +51,18 @@ export function RightChangesTab({
 }: RightChangesTabProps) {
   const { t } = useT();
   const [subTab, setSubTab] = useState<"git" | "drafts">(initialSubTab);
+  const prevSubTabTriggerRef = useRef<{ tab: "git" | "drafts"; seq: number | undefined }>({
+    tab: initialSubTab,
+    seq: subTabSeq,
+  });
   useEffect(() => {
+    if (
+      prevSubTabTriggerRef.current.tab === initialSubTab &&
+      prevSubTabTriggerRef.current.seq === subTabSeq
+    ) {
+      return;
+    }
+    prevSubTabTriggerRef.current = { tab: initialSubTab, seq: subTabSeq };
     setSubTab(initialSubTab);
   }, [initialSubTab, subTabSeq]);
   const [status, setStatus] = useState<GitStatusResult | null>(null);
@@ -94,7 +106,7 @@ export function RightChangesTab({
     }
     setLoading(true);
     try {
-      const res = await window.veloom.git.status(projectRoot);
+      const res = await getVeloomClient().git.status(projectRoot);
       if (statusSeqRef.current !== seq) return;
       setStatus(res);
     } catch {
@@ -105,7 +117,10 @@ export function RightChangesTab({
     }
   }, [projectRoot]);
 
+  const prevResetRootRef = useRef(projectRoot);
   useEffect(() => {
+    if (prevResetRootRef.current === projectRoot) return;
+    prevResetRootRef.current = projectRoot;
     diffSeqRef.current += 1;
     setSelectedFile(null);
     setDiffData(null);
@@ -116,11 +131,12 @@ export function RightChangesTab({
     if (active) void loadGitStatus();
   }, [active, loadGitStatus]);
 
+  const fileChangedSeq = fileChangedSignal?.seq;
   useEffect(() => {
-    if (active && fileChangedSignal) {
+    if (active && fileChangedSeq !== undefined) {
       void loadGitStatus();
     }
-  }, [active, fileChangedSignal?.seq, loadGitStatus]);
+  }, [active, fileChangedSeq, loadGitStatus]);
 
   const openDiff = useCallback(
     async (file: GitFileChange, staged: boolean) => {
@@ -129,7 +145,7 @@ export function RightChangesTab({
       setSelectedFile({ file, staged });
       setDiffLoading(true);
       try {
-        const res = await window.veloom.git.diff(projectRoot, file.relativePath, staged);
+        const res = await getVeloomClient().git.diff(projectRoot, file.relativePath, staged);
         if (diffSeqRef.current !== seq) return;
         setDiffData(res);
       } catch (err) {
@@ -211,7 +227,7 @@ export function RightChangesTab({
     if (!msg) return;
     setCommitting(true);
     try {
-      const res = await window.veloom.git.commit(projectRoot, msg, stageAll);
+      const res = await getVeloomClient().git.commit(projectRoot, msg, stageAll);
       if (res.ok) {
         setCommitMessage("");
         flash(t("dr.git.commitSuccess", { hash: res.commitHash ?? "HEAD" }));
@@ -249,7 +265,7 @@ export function RightChangesTab({
     applyingHunkRef.current = true;
     setApplyingHunk(true);
     try {
-      const res = await window.veloom.git.applyHunk(targetRoot, hunkPatch, mode);
+      const res = await getVeloomClient().git.applyHunk(targetRoot, hunkPatch, mode);
       if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
       if (!res.ok) {
         flash(res.error || t("dr.git.hunkFailed"));
@@ -259,7 +275,7 @@ export function RightChangesTab({
       await loadGitStatus();
       if (!isSameSelection()) return;
       const seq = ++diffSeqRef.current;
-      const refreshed = await window.veloom.git.diff(targetRoot, targetPath, targetStaged);
+      const refreshed = await getVeloomClient().git.diff(targetRoot, targetPath, targetStaged);
       if (!isSameSelection() || diffSeqRef.current !== seq) return;
       if (!refreshed.patch.includes("@@ ")) {
         setSelectedFile(null);
@@ -280,7 +296,7 @@ export function RightChangesTab({
   const handleStage = async (file: GitFileChange) => {
     if (!projectRoot) return;
     try {
-      await window.veloom.git.stage(projectRoot, file.relativePath);
+      await getVeloomClient().git.stage(projectRoot, file.relativePath);
       await loadGitStatus();
       if (selectedFile?.file.relativePath === file.relativePath) {
         setSelectedFile(null);
@@ -294,7 +310,7 @@ export function RightChangesTab({
   const handleUnstage = async (file: GitFileChange) => {
     if (!projectRoot) return;
     try {
-      await window.veloom.git.unstage(projectRoot, file.relativePath);
+      await getVeloomClient().git.unstage(projectRoot, file.relativePath);
       await loadGitStatus();
       if (selectedFile?.file.relativePath === file.relativePath) {
         setSelectedFile(null);
@@ -316,7 +332,7 @@ export function RightChangesTab({
     });
     if (!confirmed) return;
     try {
-      await window.veloom.git.discard(projectRoot, file.relativePath, file.status === "untracked");
+      await getVeloomClient().git.discard(projectRoot, file.relativePath, file.status === "untracked");
       await loadGitStatus();
       if (selectedFile?.file.relativePath === file.relativePath) {
         setSelectedFile(null);

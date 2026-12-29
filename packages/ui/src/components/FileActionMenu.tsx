@@ -127,22 +127,10 @@ export function FileActionMenu({ label, items, anchor, onClose }: FileActionMenu
           buttons[next]?.focus();
         }}
       >
-        {items.map((item, index) =>
-          item ? (
-            <button
-              key={`${index}-${item.label}`}
-              type="button"
-              role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
-              aria-checked={item.checked}
-              disabled={item.disabled}
-              tabIndex={-1}
-              title={item.subtitle ? `${item.label} — ${item.subtitle}` : item.label}
-              className={`vl-menu-item${item.danger ? " danger" : ""}`}
-              onClick={() => {
-                closeToTrigger();
-                item.run();
-              }}
-            >
+        {items.map((item, index) => {
+          if (!item) return <div className="vl-menu-sep" role="separator" key={index} />;
+          const content = (
+            <>
               {item.icon}
               <span className={`vl-menu-item-text${item.subtitle ? " file-project-option" : ""}`}>
                 {item.subtitle ? (
@@ -155,11 +143,34 @@ export function FileActionMenu({ label, items, anchor, onClose }: FileActionMenu
                 )}
               </span>
               {item.checked && <Check size={13} />}
+            </>
+          );
+          const sharedProps = {
+            disabled: item.disabled,
+            tabIndex: -1,
+            title: item.subtitle ? `${item.label} — ${item.subtitle}` : item.label,
+            className: `vl-menu-item${item.danger ? " danger" : ""}`,
+            onClick: () => {
+              closeToTrigger();
+              item.run();
+            },
+          };
+          return item.checked === undefined ? (
+            <button key={`${index}-${item.label}`} type="button" role="menuitem" {...sharedProps}>
+              {content}
             </button>
           ) : (
-            <div className="vl-menu-sep" role="separator" key={index} />
-          )
-        )}
+            <button
+              key={`${index}-${item.label}`}
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={item.checked}
+              {...sharedProps}
+            >
+              {content}
+            </button>
+          );
+        })}
       </div>
     </>,
     document.body

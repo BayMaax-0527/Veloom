@@ -55,7 +55,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
   const {
     navTab,
     sidebarCollapsed,
-    rightbarFullscreen,
     showRightPane,
     canGoBack,
     canGoForward,

@@ -1,3 +1,13 @@
+import type {
+  AppPreferences,
+  AppPreferencesPatch,
+  BackupArchiveListItem,
+  BackupInspectResult,
+  BackupRestoreResult,
+  BackupScope,
+  ProjectRecord,
+  StorageBreakdownResult,
+} from "@veloom/shared";
 import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import {
   Archive,
@@ -11,18 +21,9 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  AppPreferences,
-  AppPreferencesPatch,
-  BackupArchiveListItem,
-  BackupInspectResult,
-  BackupRestoreResult,
-  BackupScope,
-  ProjectRecord,
-  StorageBreakdownResult,
-} from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import styles from "./SettingsBackupPanel.module.css";
 
 interface SettingsBackupPanelProps {
@@ -79,9 +80,10 @@ export function SettingsBackupPanel({
   const isBackupInAppData = storage?.autoBackupInAppData ?? !configuredDir;
 
   const refreshBackupList = useCallback(async () => {
-    if (typeof window.veloom?.settings?.listBackups !== "function") return;
+    const listBackups = tryGetVeloomClient()?.settings?.listBackups;
+    if (typeof listBackups !== "function") return;
     try {
-      const res = await window.veloom.settings.listBackups({ projectId: project?.id ?? null });
+      const res = await listBackups({ projectId: project?.id ?? null });
       setBackupItems(res.items ?? []);
       setProjectBackupItems(res.projectItems ?? []);
     } catch {
@@ -96,11 +98,10 @@ export function SettingsBackupPanel({
   }, [refreshBackupList, storageRefreshSig]);
 
   async function handlePickBackupDir(useCurrentProject = false) {
-    if (typeof window.veloom?.settings?.pickBackupDir !== "function") return;
+    const pickBackupDir = tryGetVeloomClient()?.settings?.pickBackupDir;
+    if (typeof pickBackupDir !== "function") return;
     try {
-      const res = await window.veloom.settings.pickBackupDir(
-        useCurrentProject && project ? { projectId: project.id } : undefined
-      );
+      const res = await pickBackupDir(useCurrentProject && project ? { projectId: project.id } : undefined);
       if (res.canceled) return;
       if (!res.ok || !res.dir) {
         onNotice?.(res.error || t("error.saveFailed"));
@@ -143,9 +144,10 @@ export function SettingsBackupPanel({
     setExporting(true);
     try {
       const isDefaultExport = effectiveScope === "global" && !exportEncrypted;
+      const settingsApi = getVeloomClient().settings;
       const res = isDefaultExport
-        ? await window.veloom.settings.exportBackup()
-        : await window.veloom.settings.exportBackup({
+        ? await settingsApi.exportBackup()
+        : await settingsApi.exportBackup({
             scope: effectiveScope,
             ...(effectiveScope === "project" && project ? { projectId: project.id } : {}),
             encrypted: exportEncrypted,
@@ -176,13 +178,14 @@ export function SettingsBackupPanel({
     setRestoring(true);
     try {
       const hasOpts = Boolean(filePath || passphrase || targetProjectPath);
+      const settingsApi = getVeloomClient().settings;
       const res = hasOpts
-        ? await window.veloom.settings.restoreBackup({
+        ? await settingsApi.restoreBackup({
             ...(filePath ? { filePath } : {}),
             ...(passphrase ? { passphrase } : {}),
             ...(targetProjectPath ? { targetProjectPath } : {}),
           })
-        : await window.veloom.settings.restoreBackup();
+        : await settingsApi.restoreBackup();
       if (res.canceled) return;
       if (res.needsPassphrase && filePath) {
         setPendingRestore((prev) => ({
@@ -222,14 +225,15 @@ export function SettingsBackupPanel({
 
   async function handleStartRestore(presetFilePath?: string) {
     if (restoring || inspectingRestoreRef.current) return;
-    if (typeof window.veloom?.settings?.inspectBackup !== "function") {
+    const inspectBackup = tryGetVeloomClient()?.settings?.inspectBackup;
+    if (typeof inspectBackup !== "function") {
       await executeRestore(presetFilePath);
       return;
     }
     inspectingRestoreRef.current = true;
     setInspectingRestore(true);
     try {
-      const inspected = await window.veloom.settings.inspectBackup(presetFilePath);
+      const inspected = await inspectBackup(presetFilePath);
       if (inspected.canceled) return;
       if (!inspected.ok || !inspected.filePath) {
         onNotice?.(inspected.error || t("sc.data.restoreRetry"));
@@ -252,7 +256,7 @@ export function SettingsBackupPanel({
 
   async function handlePickRestoreTargetDir() {
     try {
-      const picked = await window.veloom.settings.pickDirectory(t("sc.data.restoreTargetFolderLabel"));
+      const picked = await getVeloomClient().settings.pickDirectory(t("sc.data.restoreTargetFolderLabel"));
       if (picked) setRestoreTargetDir(picked);
     } catch {
       // ignore
@@ -292,7 +296,7 @@ export function SettingsBackupPanel({
           <button
             type="button"
             className="vl-modal-text-btn"
-            onClick={() => void window.veloom.settings.openBackupDir?.()}
+            onClick={() => void getVeloomClient().settings.openBackupDir?.()}
           >
             <ExternalLink size={12} />
             <span>{t("sc.data.backupDirOpen")}</span>

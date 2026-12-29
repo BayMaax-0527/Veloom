@@ -476,6 +476,10 @@ export class SidechatService {
     return { ok: true, thread: this.toPublicThread(thread) };
   }
 
+  getParentSessionId(sidechatId: string): string | null {
+    return this.threads.get(sidechatId)?.parentSessionId ?? null;
+  }
+
   stopSidechat(sidechatId: string): { ok: boolean; stopped: boolean } {
     const thread = this.threads.get(sidechatId);
     if (!thread || !thread.activeAbort) return { ok: true, stopped: false };

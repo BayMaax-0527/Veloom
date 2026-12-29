@@ -74,7 +74,7 @@ export class Documents {
   readonly db: CoreDatabase;
   constructor(
     readonly journal: Journal,
-    private readonly _memoryTime?: string
+    _memoryTime?: string
   ) {
     this.db = journal.db;
   }

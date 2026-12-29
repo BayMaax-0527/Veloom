@@ -1,5 +1,5 @@
-import type React from "react";
-import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { formatDocTimestamp, resolveRelativeAudioPath } from "@veloom/shared/DocDictationHelpers.js";
+import { buildLocalMediaUrl } from "@veloom/shared/MediaPortals.js";
 import {
   Check,
   FolderOpen,
@@ -12,10 +12,20 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { formatDocTimestamp, resolveRelativeAudioPath } from "@veloom/shared/DocDictationHelpers.js";
-import { buildLocalMediaUrl } from "@veloom/shared/MediaPortals.js";
+import type React from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useT } from "../../app/UseLocale.js";
 import { Select } from "../../primitives/Select.js";
+import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 import { SPEECH_WAVE_BAR_COUNT } from "../UseSpeechRecorder.js";
 import type { DocDictationController } from "./UseDocDictation.js";
 
@@ -235,7 +245,9 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       return buildLocalMediaUrl(projectRoot, resolvedAbsPath);
     }, [resolvedAbsPath, projectRoot]);
 
+    const prevMediaSrcRef = useRef<string | null>(mediaSrc);
     useEffect(() => {
+      prevMediaSrcRef.current = mediaSrc;
       setPlaying(false);
       setCurrentTime(0);
       setDuration(0);
@@ -251,6 +263,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
     }, [playing, viewMode, currentTime, onPlayerStateChange]);
 
     useEffect(() => {
+      if (!mediaSrc || reloadSeq < 0) return;
       const el = audioRef.current;
       if (el) el.playbackRate = PLAYBACK_RATES[rateIdx] ?? 1;
     }, [rateIdx, mediaSrc, reloadSeq]);
@@ -298,7 +311,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       };
     }, []);
 
-    const applySeek = (seconds: number) => {
+    const applySeek = useCallback((seconds: number) => {
       const target = Math.max(0, seconds);
       pendingSeekRef.current = target;
       setCurrentTime(target);
@@ -307,7 +320,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
         el.currentTime = target;
         pendingSeekRef.current = null;
       }
-    };
+    }, []);
 
     const flushPendingSeek = (el: HTMLAudioElement) => {
       if (pendingSeekRef.current === null) return;
@@ -318,7 +331,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       pendingSeekRef.current = null;
     };
 
-    const stopAndClose = () => {
+    const stopAndClose = useCallback(() => {
       pendingSeekRef.current = null;
       const el = audioRef.current;
       if (el) {
@@ -329,7 +342,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       setCurrentTime(0);
       setMiniPos(null);
       setViewMode("closed");
-    };
+    }, []);
 
     const togglePlay = () => {
       const el = audioRef.current;
@@ -385,23 +398,29 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       window.addEventListener("pointercancel", cleanup);
     };
 
-    const computeAnchoredMiniPos = (anchorRect?: AudioAnchorRect | null) => {
-      if (!anchorRect) return null;
-      const host = editorRootRef?.current;
-      if (!host) return null;
-      const hostRect = host.getBoundingClientRect();
-      if (hostRect.width <= 0 || hostRect.height <= 0) return null;
-      const capsuleW = 204;
-      const capsuleH = 38;
-      const gap = 8;
-      const aboveTop = anchorRect.top - hostRect.top - capsuleH - gap;
-      const belowTop = anchorRect.bottom - hostRect.top + gap;
-      const rawTop = aboveTop >= 52 ? aboveTop : belowTop;
-      const top = Math.max(52, Math.min(Math.max(52, hostRect.height - capsuleH - 12), Math.round(rawTop)));
-      const rawLeft = anchorRect.left - hostRect.left;
-      const left = Math.max(12, Math.min(Math.max(12, hostRect.width - capsuleW - 12), Math.round(rawLeft)));
-      return { top, left };
-    };
+    const computeAnchoredMiniPos = useCallback(
+      (anchorRect?: AudioAnchorRect | null) => {
+        if (!anchorRect) return null;
+        const host = editorRootRef?.current;
+        if (!host) return null;
+        const hostRect = host.getBoundingClientRect();
+        if (hostRect.width <= 0 || hostRect.height <= 0) return null;
+        const capsuleW = 204;
+        const capsuleH = 38;
+        const gap = 8;
+        const aboveTop = anchorRect.top - hostRect.top - capsuleH - gap;
+        const belowTop = anchorRect.bottom - hostRect.top + gap;
+        const rawTop = aboveTop >= 52 ? aboveTop : belowTop;
+        const top = Math.max(52, Math.min(Math.max(52, hostRect.height - capsuleH - 12), Math.round(rawTop)));
+        const rawLeft = anchorRect.left - hostRect.left;
+        const left = Math.max(
+          12,
+          Math.min(Math.max(12, hostRect.width - capsuleW - 12), Math.round(rawLeft))
+        );
+        return { top, left };
+      },
+      [editorRootRef]
+    );
 
     useImperativeHandle(
       ref,
@@ -442,7 +461,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
           stopAndClose();
         },
       }),
-      [isDictating, viewMode]
+      [applySeek, computeAnchoredMiniPos, isDictating, stopAndClose, viewMode]
     );
 
     if (isDictating || linkedAudioPaths.length === 0 || !mediaSrc) return null;
@@ -452,7 +471,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
 
     const handleRevealAudio = () => {
       if (!resolvedAbsPath || !projectRoot) return;
-      void window.veloom?.files?.revealInFinder?.(resolvedAbsPath, projectRoot);
+      void tryGetVeloomClient()?.files?.revealInFinder?.(resolvedAbsPath, projectRoot);
     };
 
     return (

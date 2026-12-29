@@ -1,4 +1,4 @@
-import { HistoryPreview } from "./components/HistoryPreview.js";
+import type { VeloomApi } from "@veloom/shared";
 import { useEffect, useMemo, useRef } from "react";
 import { AppChatMainStage, renderAppComposer, renderAppTimeline } from "./app/AppComposerAndChat.js";
 import { AppModalsHost } from "./app/AppModalsHost.js";
@@ -14,7 +14,9 @@ import { useT } from "./app/UseLocale.js";
 import { ComputerUseLiveOverlay } from "./components/ComputerUseLiveOverlay.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { FloatingToastViewport } from "./components/FloatingToast.js";
+import { HistoryPreview } from "./components/HistoryPreview.js";
 import { normalizeSettingsTarget } from "./components/SettingsSectionMeta.js";
+import { getVeloomClient, tryGetVeloomClient } from "./services/VeloomClient.js";
 
 type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
@@ -83,11 +85,12 @@ export function App() {
 
   // Subscribe to Loom V2 live updates (global personal Loom)
   useEffect(() => {
-    if (!window.veloom?.loom2?.onUpdated) return;
-    return window.veloom.loom2.onUpdated(({ reason }) => {
+    const onUpdated = tryGetVeloomClient()?.loom2?.onUpdated;
+    if (!onUpdated) return;
+    return onUpdated(({ reason }) => {
       if (reason === "settings") {
-        void window.veloom.settings
-          .getPreferences()
+        void getVeloomClient()
+          .settings.getPreferences()
           .then(prefs.setPreferences)
           .catch(() => {});
       }
@@ -98,7 +101,7 @@ export function App() {
 
   // Subscribe to macOS Menu Bar Tray & Desktop Notification deep-link navigation
   const trayNavigateRef = useRef<
-    (payload: Parameters<Parameters<typeof window.veloom.loom2.onTrayNavigate>[0]>[0]) => Promise<void>
+    (payload: Parameters<Parameters<VeloomApi["loom2"]["onTrayNavigate"]>[0]>[0]) => Promise<void>
   >(async () => {});
   trayNavigateRef.current = async (payload) => {
     if (payload.settingsSection) {
@@ -155,8 +158,9 @@ export function App() {
     }
   };
   useEffect(() => {
-    if (!window.veloom?.loom2?.onTrayNavigate) return;
-    return window.veloom.loom2.onTrayNavigate((payload) => {
+    const onTrayNavigate = tryGetVeloomClient()?.loom2?.onTrayNavigate;
+    if (!onTrayNavigate) return;
+    return onTrayNavigate((payload) => {
       void trayNavigateRef.current(payload);
     });
   }, []);
@@ -496,7 +500,7 @@ export function App() {
             onOpenPluginHome={nav.openPluginHome}
             onCollapseToQuickChat={() => void nav.collapseBackToQuickChat()}
             onRenameSession={async (id, title) => {
-              const updated = await window.veloom.sessions.rename(id, title);
+              const updated = await getVeloomClient().sessions.rename(id, title);
               setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
             }}
             onExportConversation={() => void actions.handleExportConversation()}

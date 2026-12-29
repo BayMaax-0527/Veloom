@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, ChevronRight, Download, Loader2, Trash2, X } from "lucide-react";
 import type { PortableRuntimeProgress, PortableRuntimeSource, PortableRuntimeStatus } from "@veloom/shared";
+import { CheckCircle2, ChevronRight, Download, Loader2, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { formatSpeechBytes } from "./SpeechVoiceBar.js";
 
 interface SettingsPortableRuntimeCardProps {
@@ -32,10 +33,11 @@ export function SettingsPortableRuntimeCard({
   }, []);
 
   const loadStatus = useCallback(async () => {
-    if (typeof window.veloom?.portableRuntime?.getStatus !== "function") return;
+    const getStatus = tryGetVeloomClient()?.portableRuntime?.getStatus;
+    if (typeof getStatus !== "function") return;
     const seq = ++statusSeqRef.current;
     try {
-      const next = await window.veloom.portableRuntime.getStatus();
+      const next = await getStatus();
       if (!mountedRef.current || seq !== statusSeqRef.current) return;
       setStatus(next);
       if (
@@ -55,8 +57,9 @@ export function SettingsPortableRuntimeCard({
 
   useEffect(() => {
     void loadStatus();
-    if (typeof window.veloom?.portableRuntime?.onInstallProgress !== "function") return;
-    return window.veloom.portableRuntime.onInstallProgress((evt) => {
+    const onInstallProgress = tryGetVeloomClient()?.portableRuntime?.onInstallProgress;
+    if (typeof onInstallProgress !== "function") return;
+    return onInstallProgress((evt) => {
       if (!mountedRef.current) return;
       statusSeqRef.current += 1;
       setProgress(evt);
@@ -70,10 +73,11 @@ export function SettingsPortableRuntimeCard({
   }, [loadStatus]);
 
   async function handleInstall() {
-    if (busy || typeof window.veloom?.portableRuntime?.install !== "function") return;
+    const installFn = tryGetVeloomClient()?.portableRuntime?.install;
+    if (busy || typeof installFn !== "function") return;
     setBusy("install");
     try {
-      const res = await window.veloom.portableRuntime.install(source);
+      const res = await installFn(source);
       if (res.status) setStatus(res.status);
       if (res.ok) {
         setProgress(null);
@@ -93,10 +97,11 @@ export function SettingsPortableRuntimeCard({
   }
 
   async function handleUninstall() {
-    if (busy || typeof window.veloom?.portableRuntime?.uninstall !== "function") return;
+    const uninstallFn = tryGetVeloomClient()?.portableRuntime?.uninstall;
+    if (busy || typeof uninstallFn !== "function") return;
     setBusy("uninstall");
     try {
-      const res = await window.veloom.portableRuntime.uninstall();
+      const res = await uninstallFn();
       if (res.status) setStatus(res.status);
       setProgress(null);
       if (res.ok) {
@@ -179,7 +184,7 @@ export function SettingsPortableRuntimeCard({
             <button
               type="button"
               className="vl-modal-pill-btn"
-              onClick={() => void window.veloom?.portableRuntime?.cancelInstall?.()}
+              onClick={() => void tryGetVeloomClient()?.portableRuntime?.cancelInstall?.()}
             >
               <X size={13} />
               <span>{t("sp.common.cancelDownload")}</span>

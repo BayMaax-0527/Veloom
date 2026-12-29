@@ -1,3 +1,12 @@
+import type {
+  CanvasDraftRecord,
+  FileEntry,
+  OfficePreviewData,
+  ProjectRecord,
+  SearchLocation,
+  SpreadsheetPreviewData,
+} from "@veloom/shared";
+import { isChartFileName, isTextReviewableExt } from "@veloom/shared/AttachmentTypes.js";
 import { t as translate } from "@veloom/shared/I18n.js";
 import { isSpaceInboxRootDir, resolveSpaceInboxAbsPath } from "@veloom/shared/SpaceInbox.js";
 import {
@@ -7,46 +16,38 @@ import {
   relativeWorkspacePath,
   sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
+import { FolderOpen } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { movedEntry, movedPath, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
-import { spaceSelection } from "./SpaceSelection.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FolderOpen } from "lucide-react";
-import { isChartFileName, isTextReviewableExt } from "@veloom/shared/AttachmentTypes.js";
-import type {
-  CanvasDraftRecord,
-  FileEntry,
-  OfficePreviewData,
-  ProjectRecord,
-  SpreadsheetPreviewData,
-  SearchLocation,
-} from "@veloom/shared";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
-import { useFloatingToast } from "./FloatingToast.js";
 import type { FileMenuAnchor } from "./FileActionMenu.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { findAndFocusDetachedFile, useSpaceDetachedWindowSync } from "./SpaceDetachedBridge.js";
 import { useSpaceOfficeHandlers } from "./SpaceOfficeActions.js";
+import { spaceSelection } from "./SpaceSelection.js";
 import { SpaceViewCatalog } from "./SpaceViewCatalog.js";
 import { SpaceViewEditorStage } from "./SpaceViewEditorStage.js";
-import { createSpaceFileMutations } from "./UseSpaceFileMutations.js";
-import { useSpaceDirectoryLoader, useSpaceFileSync } from "./UseSpaceFileSync.js";
 import {
   buildRequestedFileEntry,
   buildSpaceBreadcrumbs,
+  type CanvasAnchor,
   classifyFileEntry,
   collectProjectDirs,
   filterAndSortSpaceEntries,
   isSpaceErrorMessage,
   matchesDeletedPath,
-  subscribeProjectFileDeleted,
-  type CanvasAnchor,
   type SpaceCategory,
   type SpaceTopTab,
+  subscribeProjectFileDeleted,
 } from "./SpaceViewHelpers.js";
+import { createSpaceFileMutations } from "./UseSpaceFileMutations.js";
+import { useSpaceDirectoryLoader, useSpaceFileSync } from "./UseSpaceFileSync.js";
 
 export type { SpaceCategory } from "./SpaceViewHelpers.js";
 
@@ -233,7 +234,7 @@ export function SpaceView({
     setSelectionMode(false);
     setOrganizerOpen(false);
     setUserPickedSort(false);
-  }, [projectRoot, clearOpenFile]);
+  }, [projectRoot, clearOpenFile, setStatusMessage]);
 
   useEffect(
     () => () => {
@@ -313,12 +314,19 @@ export function SpaceView({
     onInfoToast: toast.info,
   });
 
+  const categoryNavRef = useRef({ requestedFilePath, directoryRequest, returnToDirectory });
+  categoryNavRef.current = { requestedFilePath, directoryRequest, returnToDirectory };
   const previousCategory = useRef(category);
   useEffect(() => {
     if (previousCategory.current === category) return;
-    if (requestedFilePath || (directoryRequest && handledDirectory.current !== directoryRequest.seq)) return;
+    const {
+      requestedFilePath: reqPath,
+      directoryRequest: dirReq,
+      returnToDirectory: goDir,
+    } = categoryNavRef.current;
+    if (reqPath || (dirReq && handledDirectory.current !== dirReq.seq)) return;
     previousCategory.current = category;
-    void returnToDirectory();
+    void goDir();
   }, [category]);
 
   useEffect(() => {
@@ -450,9 +458,8 @@ export function SpaceView({
       const sequence = liveUpdate ? readSequence.current : ++readSequence.current;
       if (!liveUpdate) setStatusMessage(null);
       try {
-        const identity = await window.veloom.files
-          .inspectProjectFile(entry.path, projectRoot)
-          .catch(() => null);
+        const filesApi = getVeloomClient().files;
+        const identity = await filesApi.inspectProjectFile(entry.path, projectRoot).catch(() => null);
         const expected = visitedFiles.current.get(entry.path);
         if (!identity || (requireOriginal && !liveUpdate && expected && identity !== expected)) {
           throw new Error(translate("sf.space.fileUnavailable", { name: entry.name }));
@@ -476,9 +483,9 @@ export function SpaceView({
           return false;
         }
         const snapshot = text
-          ? await window.veloom.files.readText(entry.path, projectRoot)
+          ? await filesApi.readText(entry.path, projectRoot)
           : readCsvText
-            ? await window.veloom.files.readText(entry.path, projectRoot).catch(() => null)
+            ? await filesApi.readText(entry.path, projectRoot).catch(() => null)
             : null;
         if (isStale()) return false;
         if (watching) {
@@ -489,11 +496,9 @@ export function SpaceView({
           }
         }
         const nextSpreadsheet =
-          !isChart && kind === "spreadsheet"
-            ? await window.veloom.files.readSpreadsheet(entry.path, projectRoot)
-            : null;
+          !isChart && kind === "spreadsheet" ? await filesApi.readSpreadsheet(entry.path, projectRoot) : null;
         const nextOffice =
-          kind === "office" ? await window.veloom.files.readOfficePreview(entry.path, projectRoot) : null;
+          kind === "office" ? await filesApi.readOfficePreview(entry.path, projectRoot) : null;
         if (isStale()) return false;
         if (watching && dirtyRef.current) {
           setExternalConflict(true);
@@ -532,7 +537,15 @@ export function SpaceView({
         return false;
       }
     },
-    [project?.id, projectRoot, openFile, returnToDirectory, handleSelectTopTab, confirmDiscardSpaceEdits]
+    [
+      project?.id,
+      projectRoot,
+      openFile,
+      returnToDirectory,
+      handleSelectTopTab,
+      confirmDiscardSpaceEdits,
+      setStatusMessage,
+    ]
   );
 
   const { openFileInProject, recordAnchor, handleOfficeAnchor } = useSpaceFileSync({

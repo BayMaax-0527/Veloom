@@ -148,6 +148,37 @@ export function EditorMenu({
               }
               if (button.matches(".vl-rich-menu-item, .mm-menu-item")) setOpen(false);
             }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                if (submenu.activeKey !== null) {
+                  submenu.closeSubmenuImmediate();
+                } else {
+                  setOpen(false);
+                  trigger.current?.focus();
+                }
+                return;
+              }
+              if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+              const target = e.target as HTMLElement | null;
+              if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+              const buttons = Array.from(
+                e.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")
+              );
+              if (buttons.length === 0) return;
+              e.preventDefault();
+              const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+              const next =
+                e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? buttons.length - 1
+                    : idx < 0
+                      ? 0
+                      : (idx + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+              buttons[next]?.focus();
+            }}
           >
             {children}
           </div>

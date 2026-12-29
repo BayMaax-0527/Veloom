@@ -14,7 +14,9 @@ import { scopedHistory } from "./ConversationHistory.js";
 import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { getOrCreateTurnInbox, sendEvent } from "./MainRuntime.js";
+import { isRuntimeQuiescing, setRuntimeQuiescing } from "./RuntimeQuiesceState.js";
 
+export { isRuntimeQuiescing, setRuntimeQuiescing };
 export { type PlanSlashParseResult, parsePlanSlashCommand } from "./AgentWorkflowSchemas.js";
 
 import { applyGoalSlashCommand } from "./GoalDriverHelpers.js";
@@ -33,17 +35,7 @@ interface TrackedTurnEntry {
 }
 
 const trackedTurnsByRuntime = new WeakMap<MainRuntime, Set<TrackedTurnEntry>>();
-const quiescingRuntimes = new WeakSet<MainRuntime>();
 const tearingDownSessions = new WeakMap<MainRuntime, Map<string, "delete" | "archive" | "hide">>();
-
-export function setRuntimeQuiescing(rt: MainRuntime, quiescing: boolean): void {
-  if (quiescing) quiescingRuntimes.add(rt);
-  else quiescingRuntimes.delete(rt);
-}
-
-export function isRuntimeQuiescing(rt: MainRuntime): boolean {
-  return quiescingRuntimes.has(rt);
-}
 
 export function beginSessionTeardown(
   rt: MainRuntime,

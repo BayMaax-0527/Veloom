@@ -3,8 +3,8 @@ import type {
   WorkbenchDockRequest,
   WorkbenchDockTargetMode,
   WorkbenchDropTargetState,
-  WorkbenchForwardToChatPayload,
   WorkbenchForwardTargetSessionMode,
+  WorkbenchForwardToChatPayload,
   WorkbenchMainNavTab,
   WorkbenchOriginKind,
   WorkbenchSerializedTab,
@@ -15,6 +15,7 @@ import type {
   WorkbenchWindowSummary,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import type { RightTabItem, WorkbenchTabs } from "./RightWorkbenchTypes.js";
@@ -345,7 +346,7 @@ export async function forwardWorkbenchActionToMainChat(
   payload: WorkbenchForwardToChatPayload,
   options?: { silentToast?: boolean }
 ): Promise<boolean> {
-  const api = typeof window !== "undefined" ? window.veloom?.workbench : undefined;
+  const api = tryGetVeloomClient()?.workbench;
   if (!api?.forwardToMainChat) {
     if (!options?.silentToast) {
       pushFloatingToast(translate("dr.wb.forwardFailed"), { scope: "right", tone: "error" });

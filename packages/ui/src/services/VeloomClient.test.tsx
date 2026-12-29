@@ -1,11 +1,11 @@
-import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ProjectRecord, ProviderInfo } from "../../../shared/src/Types.js";
 import { ChatWelcomeLaunchpad } from "../components/ChatWelcomeLaunchpad.js";
 import type { WelcomeLaunchpadCard } from "../components/ChatWelcomeLaunchpadModel.js";
 import { SettingsModal } from "../components/SettingsModal.js";
 import { useUsageLedger } from "../components/UsageData.js";
-import type { ProjectRecord, ProviderInfo } from "../../../shared/src/Types.js";
 import {
   createEmptyUsageSummary,
   createMockVeloomClient,
@@ -23,6 +23,21 @@ afterEach(() => {
   resetVeloomClient();
   delete (window as { veloom?: unknown }).veloom;
 });
+
+function VeloomClientProbeComponent() {
+  const client = useVeloomClient();
+  const [name, setName] = React.useState("loading");
+  React.useEffect(() => {
+    void client.projects.list().then((rows) => setName(rows[0]?.name ?? "empty"));
+  }, [client]);
+  return <div data-testid="project-name">{name}</div>;
+}
+
+function VeloomUsageProbe() {
+  const { stats, loading } = useUsageLedger("7d", "proj-1", true);
+  if (loading) return <span>loading</span>;
+  return <span data-testid="usage-total">{stats?.totals.totalTokens ?? 0}</span>;
+}
 
 describe("VeloomClient abstraction and mock factory", () => {
   it("throws a clear error when no Electron bridge or mock is injected", () => {
@@ -45,18 +60,9 @@ describe("VeloomClient abstraction and mock factory", () => {
       },
     });
 
-    function ProbeComponent() {
-      const client = useVeloomClient();
-      const [name, setName] = React.useState("loading");
-      React.useEffect(() => {
-        void client.projects.list().then((rows) => setName(rows[0]?.name ?? "empty"));
-      }, [client]);
-      return <div data-testid="project-name">{name}</div>;
-    }
-
     render(
       <VeloomClientProvider client={mockClient}>
-        <ProbeComponent />
+        <VeloomClientProbeComponent />
       </VeloomClientProvider>
     );
 
@@ -77,13 +83,7 @@ describe("VeloomClient abstraction and mock factory", () => {
 
     const installed = installMockVeloomClient({ usage: { getStats } });
     try {
-      function UsageProbe() {
-        const { stats, loading } = useUsageLedger("7d", "proj-1", true);
-        if (loading) return <span>loading</span>;
-        return <span data-testid="usage-total">{stats?.totals.totalTokens ?? 0}</span>;
-      }
-
-      render(<UsageProbe />);
+      render(<VeloomUsageProbe />);
       await waitFor(() => {
         expect(screen.getByTestId("usage-total").textContent).toBe("42000");
       });

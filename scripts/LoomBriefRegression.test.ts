@@ -53,7 +53,9 @@ test("one numbered change per matter, independent of source volume. Non-action u
   assert.equal(h.view([d]).changes.length, 1);
   assert.equal(h.view([d]).items.length, 0);
   assert.equal(h.view([d]).notify, false);
-  d.evidence.forEach((e) => (e.type = "idea"));
+  for (const e of d.evidence) {
+    e.type = "idea";
+  }
   assert.equal(h.view([d]).changes.length, 0);
 });
 test("shared read state suppresses notices. A read receipt cannot consume a newly arrived change", async (t) => {

@@ -1,6 +1,10 @@
-import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
-import { FileText } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  CanvasDraftRecord,
+  FileEntry,
+  OfficePreviewData,
+  SearchLocation,
+  SpreadsheetPreviewData,
+} from "@veloom/shared";
 import {
   isChartFileName,
   isMarkdownExt,
@@ -8,44 +12,31 @@ import {
   isOfficeDocExt,
   isSpreadsheetExt,
 } from "@veloom/shared/AttachmentTypes.js";
-import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
 import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
-import { MediaPreviewStage } from "./MediaPreviewStage.js";
-import type {
-  CanvasDraftRecord,
-  FileEntry,
-  OfficePreviewData,
-  SpreadsheetPreviewData,
-  SearchLocation,
-} from "@veloom/shared";
+import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { type AutoSaveScope, flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
-import {
-  CodeFileEditor,
-  MarkdownEditor,
-  MindMapCanvas,
-  OfficeDocPreview,
-  SpreadsheetPreview,
-} from "./LazyDocumentEditors.js";
-import { useFloatingToast } from "./FloatingToast.js";
-import type { MarkdownEditorMode } from "./MarkdownEditor.js";
-import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import {
   DocumentPreviewFileActions,
   DocumentPreviewHeader,
   formatPreviewMediaMeta,
 } from "./DocumentPreviewHeader.js";
+import { DocumentPreviewStage } from "./DocumentPreviewStage.js";
 import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
-import { ImageZoomStage } from "./ImageZoomStage.js";
-import { usePreviewTransferSync } from "./UseWorkbenchDockSync.js";
+import { useFloatingToast } from "./FloatingToast.js";
+import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import {
   matchesDeletedPath,
   observeHiddenMediaPause,
   pauseMediaElementsIn,
   subscribeProjectFileDeleted,
 } from "./SpaceViewHelpers.js";
+import { useDocumentCanvasSync } from "./UseDocumentCanvasSync.js";
+import { usePreviewTransferSync } from "./UseWorkbenchDockSync.js";
 
 interface DocumentPreviewTabProps {
   projectRoot: string;
@@ -112,7 +103,6 @@ function DocumentPreviewFile({
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
   const [externalConflict, setExternalConflict] = useState(false);
-  const mapSelection = useRef("");
   const revisionRef = useRef("");
   const lastSelfSaveAtRef = useRef(0);
   const lastHandledSignalSeqRef = useRef(0);
@@ -192,8 +182,9 @@ function DocumentPreviewFile({
       }
       setErrorText(null);
       try {
+        const files = getVeloomClient().files;
         if (isMap || isChart || isTextEditable) {
-          const res = await window.veloom.files.readText(entry.path, projectRoot);
+          const res = await files.readText(entry.path, projectRoot);
           if (sequence !== loadSequence.current) return false;
           if (replaceEditor) {
             clearEditorDraft(entry.path, isMap ? "map" : "md");
@@ -208,12 +199,12 @@ function DocumentPreviewFile({
           setOfficeData(null);
           setImageData(null);
         } else if (isSheet) {
-          const data = await window.veloom.files.readSpreadsheet(entry.path, projectRoot);
+          const data = await files.readSpreadsheet(entry.path, projectRoot);
           if (sequence !== loadSequence.current) return false;
           const csvSnap = isCsvOrTsv
             ? csvSourceModeRef.current
-              ? await window.veloom.files.readText(entry.path, projectRoot)
-              : await window.veloom.files.readText(entry.path, projectRoot).catch(() => null)
+              ? await files.readText(entry.path, projectRoot)
+              : await files.readText(entry.path, projectRoot).catch(() => null)
             : null;
           if (sequence !== loadSequence.current) return false;
           if (replaceEditor) {
@@ -231,7 +222,7 @@ function DocumentPreviewFile({
           setOfficeData(null);
           setImageData(null);
         } else if (isOffice) {
-          const data = await window.veloom.files.readOfficePreview(entry.path, projectRoot);
+          const data = await files.readOfficePreview(entry.path, projectRoot);
           if (sequence !== loadSequence.current) return false;
           if (replaceEditor) {
             setEditorGeneration(++diskGeneration.current);
@@ -242,7 +233,7 @@ function DocumentPreviewFile({
           setSpreadsheetData(null);
           setImageData(null);
         } else if (isImage) {
-          const data = await window.veloom.files.readImageDataUrl(entry.path, projectRoot);
+          const data = await files.readImageDataUrl(entry.path, projectRoot);
           if (sequence !== loadSequence.current) return false;
           setImageData(data);
           setSpreadsheetData(null);
@@ -278,6 +269,7 @@ function DocumentPreviewFile({
       entry.path,
       entry.ext,
       entry.relativePath,
+      isAudio,
       isImage,
       isCsvOrTsv,
       isMap,
@@ -300,62 +292,26 @@ function DocumentPreviewFile({
     };
   }, [loadContent]);
 
-  // Sync active canvas state & file watcher whenever this preview tab becomes active
-  useEffect(() => {
-    if (!active) return;
-    let cancelled = false;
-    void window.veloom.files
-      .watchFile(entry.path, projectRoot)
-      .then(() => {
-        if (cancelled) void window.veloom.files.unwatchFile(entry.path, projectRoot).catch(() => {});
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-      void window.veloom.files.unwatchFile(entry.path, projectRoot).catch(() => {});
-      void window.veloom.files.setActiveCanvas(projectRoot, null).catch(() => {});
-    };
-  }, [active, entry.path, projectRoot]);
-
-  useEffect(() => {
-    if (!active || loading || errorText) return;
-    const canvasKind = isMap
-      ? "mindmap"
-      : isChart || isSheet
-        ? "spreadsheet"
-        : isOffice
-          ? (officeData?.kind ?? "office")
-          : isMarkdownExt(entry.ext)
-            ? "markdown"
-            : isTextEditable
-              ? "text"
-              : "other";
-    void window.veloom.files
-      .setActiveCanvas(projectRoot, {
-        filePath: entry.path,
-        targetId: entry.relativePath,
-        title: entry.name,
-        kind: canvasKind,
-        revision: isMap || isChart || isTextEditable ? revision : undefined,
-      })
-      .catch(() => {});
-  }, [
+  const {
+    handleTextSelection,
+    handleMindMapAnchor,
+    handleChartAnchor,
+    handleSheetRange,
+    handleOfficeAnchor,
+  } = useDocumentCanvasSync({
     active,
     loading,
     errorText,
-    entry.path,
-    entry.relativePath,
-    entry.name,
-    entry.ext,
+    projectRoot,
+    entry,
+    revision,
     isMap,
     isChart,
-    isOffice,
     isSheet,
+    isOffice,
     isTextEditable,
-    officeData?.kind,
-    projectRoot,
-    revision,
-  ]);
+    officeKind: officeData?.kind,
+  });
 
   // Handle external disk updates
   useEffect(() => {
@@ -372,81 +328,6 @@ function DocumentPreviewFile({
       if (ok) toast.info(t("cm.doc.syncedExternalUpdate"));
     });
   }, [fileChangedSignal, entry.path, isOffice, isSheet, loadContent, toast, t]);
-
-  const handleTextSelection = useCallback(
-    (selectedText: string) => {
-      if (!active) return;
-      void window.veloom.files
-        .setActiveCanvas(projectRoot, {
-          filePath: entry.path,
-          targetId: entry.relativePath,
-          title: entry.name,
-          kind: isMarkdownExt(entry.ext) ? "markdown" : "text",
-          selectedText: selectedText || undefined,
-          revision,
-        })
-        .catch(() => {});
-    },
-    [active, projectRoot, entry.path, entry.relativePath, entry.name, entry.ext, revision]
-  );
-
-  const handleMindMapAnchor = useCallback(
-    (anchor: { nodeId?: string; nodePath: string[]; summary: string } | null) => {
-      if (!active) return;
-      mapSelection.current = anchor?.summary ?? "";
-      void window.veloom.files
-        .setActiveCanvas(projectRoot, {
-          filePath: entry.path,
-          targetId: entry.relativePath,
-          title: entry.name,
-          kind: "mindmap",
-          mindmapNodeId: anchor?.nodeId,
-          mindmapNodePath: anchor?.nodePath,
-          selectedText: anchor?.summary,
-          revision,
-        })
-        .catch(() => {});
-    },
-    [active, projectRoot, entry.path, entry.relativePath, entry.name, revision]
-  );
-
-  const handleSheetRange = useCallback(
-    (anchor: { range: string; previewText: string } | null) => {
-      if (!active) return;
-      void window.veloom.files
-        .setActiveCanvas(projectRoot, {
-          filePath: entry.path,
-          targetId: entry.relativePath,
-          title: entry.name,
-          kind: "spreadsheet",
-          sheetRange: anchor?.range,
-          selectedText: anchor?.previewText,
-        })
-        .catch(() => {});
-    },
-    [active, projectRoot, entry.path, entry.relativePath, entry.name]
-  );
-
-  const handleOfficeAnchor = useCallback(
-    (anchor: OfficeAnchorPayload | null) => {
-      if (!active) return;
-      void window.veloom.files
-        .setActiveCanvas(projectRoot, {
-          filePath: entry.path,
-          targetId: entry.relativePath,
-          title: entry.name,
-          kind: anchor?.kind ?? officeData?.kind ?? "office",
-          pageNumber: anchor?.pageNumber,
-          regionRect: anchor?.regionRect,
-          paragraphIndex: anchor?.paragraphIndex,
-          slideNumber: anchor?.slideNumber,
-          slideBlockId: anchor?.slideBlockId,
-          selectedText: anchor?.selectedText,
-        })
-        .catch(() => {});
-    },
-    [active, projectRoot, entry.path, entry.relativePath, entry.name, officeData?.kind]
-  );
 
   const fileActions = (
     <DocumentPreviewFileActions
@@ -475,7 +356,7 @@ function DocumentPreviewFile({
     if (retiredOrReloading()) throw new DOMException(t("cm.doc.switchedToDisk"), "AbortError");
     lastSelfSaveAtRef.current = Date.now();
     try {
-      const saved = await window.veloom.files.writeText(
+      const saved = await getVeloomClient().files.writeText(
         entry.path,
         projectRoot,
         nextContent,
@@ -493,10 +374,30 @@ function DocumentPreviewFile({
     }
   };
 
+  const syncDiskAfterFailedApply = async (expectedRevision: string, sequence: number) => {
+    const disk = await getVeloomClient()
+      .files.readText(entry.path, projectRoot)
+      .catch(() => null);
+    if (
+      disk &&
+      disk.revision !== expectedRevision &&
+      sequence === loadSequence.current &&
+      !retiredOrReloading() &&
+      revisionRef.current === expectedRevision
+    ) {
+      if (dirtyRef.current) setExternalConflict(true);
+      else {
+        revisionRef.current = disk.revision;
+        setRevision(disk.revision);
+        setContent(disk.content);
+      }
+    }
+  };
+
   const handleAcceptAiDraft = async (aiDraft: CanvasDraftRecord, nextContent: string) => {
     const expectedRevision = revisionRef.current || revision;
     const sequence = loadSequence.current;
-    const res = await window.veloom.files.resolveDraft({
+    const res = await getVeloomClient().files.resolveDraft({
       draftId: aiDraft.draftId,
       status: "applied",
       projectRoot,
@@ -504,23 +405,7 @@ function DocumentPreviewFile({
       expectedRevision,
     });
     if (!res.ok) {
-      // A failed apply did not write anything. A delayed watcher event may
-      // still refer to another editor's change. Preserve any local draft.
-      const disk = await window.veloom.files.readText(entry.path, projectRoot).catch(() => null);
-      if (
-        disk &&
-        disk.revision !== expectedRevision &&
-        sequence === loadSequence.current &&
-        !retiredOrReloading() &&
-        revisionRef.current === expectedRevision
-      ) {
-        if (dirtyRef.current) setExternalConflict(true);
-        else {
-          revisionRef.current = disk.revision;
-          setRevision(disk.revision);
-          setContent(disk.content);
-        }
-      }
+      await syncDiskAfterFailedApply(expectedRevision, sequence);
       throw new Error(res.error);
     }
     lastSelfSaveAtRef.current = Date.now();
@@ -536,12 +421,40 @@ function DocumentPreviewFile({
   };
 
   const handleRejectAiDraft = async (draftId: string) => {
-    const res = await window.veloom.files.resolveDraft({
+    const res = await getVeloomClient().files.resolveDraft({
       draftId,
       status: "rejected",
       projectRoot,
     });
     if (!res.ok) throw new Error(res.error);
+    await onRefreshDrafts?.();
+  };
+
+  const handleResolveMindMapAiDraft = async (draftId: string, accept: boolean, mergedJson?: string) => {
+    const expectedRevision = revisionRef.current || revision;
+    const sequence = loadSequence.current;
+    const res = await getVeloomClient().files.resolveDraft({
+      draftId,
+      status: accept ? "applied" : "rejected",
+      projectRoot,
+      nextContent: accept ? mergedJson : undefined,
+      expectedRevision,
+    });
+    if (!res.ok) {
+      if (accept) await syncDiskAfterFailedApply(expectedRevision, sequence);
+      throw new Error(res.error);
+    }
+    if (accept && mergedJson) {
+      lastSelfSaveAtRef.current = Date.now();
+      if (sequence === loadSequence.current && !retiredOrReloading()) {
+        if (res.revision) {
+          revisionRef.current = res.revision;
+          setRevision(res.revision);
+        }
+        setContent(mergedJson);
+        setExternalConflict(false);
+      }
+    }
     await onRefreshDrafts?.();
   };
 
@@ -573,6 +486,60 @@ function DocumentPreviewFile({
     } else {
       onAskAiForSelection(prompt);
     }
+  };
+
+  const handleAskMindMapBranch = (prompt: string) => {
+    if (onInlineAiRewrite) {
+      void onInlineAiRewrite({
+        filePath: entry.path,
+        label: t("cm.doc.mindmapRewriteLabel", { name: entry.name }),
+        prompt,
+      });
+    } else {
+      onAskAiForSelection(prompt);
+    }
+  };
+
+  const handleReloadAfterEdit = () => {
+    lastSelfSaveAtRef.current = Date.now();
+    handleDirtyChange(false);
+    return loadContent(false, true);
+  };
+
+  const handleExitCsvSourceMode = () => {
+    void (async () => {
+      if (!(await flushAllAutoSaves(tabAutoSaveScope))) return;
+      const ok = await loadContent(false, true);
+      if (ok) setCsvSourceMode(false);
+    })();
+  };
+
+  const handleEnterCsvSourceMode = () => {
+    void (async () => {
+      if (dirtyRef.current) {
+        const ok = await confirmAction({
+          title: t("sf.officeEdit.discardConfirmTitle"),
+          description: t("sf.officeEdit.discardConfirm"),
+          confirmLabel: t("sf.officeEdit.cancelDiscard"),
+          cancelLabel: t("sf.officeEdit.keepEditing"),
+          tone: "danger",
+        });
+        if (!ok) return;
+      }
+      const seq = ++loadSequence.current;
+      try {
+        const snap = await getVeloomClient().files.readText(entry.path, projectRoot);
+        if (seq !== loadSequence.current) return;
+        handleDirtyChange(false);
+        setContent(snap.content);
+        revisionRef.current = snap.revision;
+        setRevision(snap.revision);
+        setCsvSourceMode(true);
+      } catch (err) {
+        if (seq !== loadSequence.current) return;
+        toast.error(err instanceof Error ? err.message : String(err));
+      }
+    })();
   };
 
   const hasOwnHeader =
@@ -622,327 +589,60 @@ function DocumentPreviewFile({
       )}
 
       <div className="dp-body" key={editorGeneration} inert={diskReloadPending}>
-        {loading ? (
-          <div className="dp-placeholder">{t("cm.doc.loadingFile")}</div>
-        ) : errorText ? (
-          <div className="dp-placeholder">
-            <span>{t("cm.doc.readFailed", { message: errorText })}</span>
-            <button type="button" className="btn-ghost mm-tool-btn" onClick={() => void loadContent()}>
-              {t("cm.doc.reloadFile")}
-            </button>
-          </div>
-        ) : isMap ? (
-          <MindMapCanvas
-            onReload={() => loadContent()}
-            searchLocation={location?.kind === "mindmap" ? location : undefined}
-            filePath={entry.path}
-            relativePath={entry.relativePath}
-            fileName={entry.name}
-            projectRoot={projectRoot}
-            rawContent={content}
-            fileActions={fileActions}
-            initialMode={initialMode === "preview" ? "read" : "edit"}
-            autoSaveScope={tabAutoSaveScope}
-            compact
-            aiDrafts={fileDrafts}
-            inlineAiStatus={inlineAiStatus}
-            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
-            onResolveAiDraft={async (draftId, accept, mergedJson) => {
-              const expectedRevision = revisionRef.current || revision;
-              const sequence = loadSequence.current;
-              const res = await window.veloom.files.resolveDraft({
-                draftId,
-                status: accept ? "applied" : "rejected",
-                projectRoot,
-                nextContent: accept ? mergedJson : undefined,
-                expectedRevision,
-              });
-              if (!res.ok) {
-                if (accept) {
-                  const disk = await window.veloom.files.readText(entry.path, projectRoot).catch(() => null);
-                  if (
-                    disk &&
-                    disk.revision !== expectedRevision &&
-                    sequence === loadSequence.current &&
-                    !retiredOrReloading() &&
-                    revisionRef.current === expectedRevision
-                  ) {
-                    if (dirtyRef.current) setExternalConflict(true);
-                    else {
-                      revisionRef.current = disk.revision;
-                      setRevision(disk.revision);
-                      setContent(disk.content);
-                    }
-                  }
-                }
-                throw new Error(res.error);
-              }
-              if (accept && mergedJson) {
-                lastSelfSaveAtRef.current = Date.now();
-                if (sequence === loadSequence.current && !retiredOrReloading()) {
-                  if (res.revision) {
-                    revisionRef.current = res.revision;
-                    setRevision(res.revision);
-                  }
-                  setContent(mergedJson);
-                  setExternalConflict(false);
-                }
-              }
-              await onRefreshDrafts?.();
-            }}
-            onSave={handleSaveText}
-            onDirtyChange={handleDirtyChange}
-            onAnchorChange={handleMindMapAnchor}
-            onSendSelectionToAi={(prompt) => onAskAiForSelection(prompt)}
-            onAskAiForBranch={(prompt) => {
-              if (onInlineAiRewrite) {
-                void onInlineAiRewrite({
-                  filePath: entry.path,
-                  label: t("cm.doc.mindmapRewriteLabel", { name: entry.name }),
-                  prompt,
-                });
-              } else {
-                onAskAiForSelection(prompt);
-              }
-            }}
-            onOpenLocalFile={onOpenLocalFile}
-            onOpenWebUrl={onOpenWebUrl}
-          />
-        ) : isChart ? (
-          <ChartPreviewCanvas
-            fileName={entry.name}
-            filePath={entry.path}
-            relativePath={entry.relativePath}
-            rawContent={content}
-            compact
-            fileActions={fileActions}
-            onAnchorChange={(summary) => {
-              if (!active) return;
-              void window.veloom.files
-                .setActiveCanvas(projectRoot, {
-                  filePath: entry.path,
-                  targetId: entry.relativePath,
-                  title: entry.name,
-                  kind: "spreadsheet",
-                  selectedText: summary ?? undefined,
-                  revision,
-                })
-                .catch(() => {});
-            }}
-            onAskAiForSelection={onAskAiForSelection}
-          />
-        ) : isSheet && csvSourceMode ? (
-          <CodeFileEditor
-            key={`${entry.path}:csv-src:${editorGeneration}`}
-            value={content}
-            fileName={entry.name}
-            relativePath={entry.relativePath}
-            filePath={entry.path}
-            projectRoot={projectRoot}
-            ext={entry.ext}
-            compact
-            initialMode="edit"
-            autoSaveScope={tabAutoSaveScope}
-            fileActions={fileActions}
-            backLabel={t("cm.doc.backToTable")}
-            onBack={() => {
-              void (async () => {
-                if (!(await flushAllAutoSaves(tabAutoSaveScope))) return;
-                const ok = await loadContent(false, true);
-                if (ok) setCsvSourceMode(false);
-              })();
-            }}
-            inlineAiStatus={inlineAiStatus}
-            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
-            aiDrafts={fileDrafts}
-            onAcceptAiDraft={handleAcceptAiDraft}
-            onRejectAiDraft={handleRejectAiDraft}
-            onRefineAiDraft={handleRefineAiDraft}
-            onSave={handleSaveText}
-            onDirtyChange={handleDirtyChange}
-            onSelectionChange={(anchor) => handleTextSelection(anchor?.text ?? "")}
-            onAskAiForSelection={handleAskSelectionRewrite}
-          />
-        ) : isSheet && spreadsheetData ? (
-          <SpreadsheetPreview
-            relativePath={entry.relativePath}
-            fileName={entry.name}
-            data={spreadsheetData}
-            target={location?.kind === "spreadsheet" ? location : undefined}
-            filePath={entry.path}
-            projectRoot={projectRoot}
-            onReloadFromDisk={() => {
-              lastSelfSaveAtRef.current = Date.now();
-              handleDirtyChange(false);
-              return loadContent(false, true);
-            }}
-            compact
-            fileActions={fileActions}
-            extraToolbarItems={
-              isCsvOrTsv
-                ? [
-                    {
-                      id: "csv-source-edit",
-                      label: t("cm.doc.sourceEdit"),
-                      icon: <FileText size={14} />,
-                      display: "pill",
-                      priority: 8,
-                      onSelect: () => {
-                        void (async () => {
-                          if (dirtyRef.current) {
-                            const ok = await confirmAction({
-                              title: t("sf.officeEdit.discardConfirmTitle"),
-                              description: t("sf.officeEdit.discardConfirm"),
-                              confirmLabel: t("sf.officeEdit.cancelDiscard"),
-                              cancelLabel: t("sf.officeEdit.keepEditing"),
-                              tone: "danger",
-                            });
-                            if (!ok) return;
-                          }
-                          const seq = ++loadSequence.current;
-                          try {
-                            const snap = await window.veloom.files.readText(entry.path, projectRoot);
-                            if (seq !== loadSequence.current) return;
-                            handleDirtyChange(false);
-                            setContent(snap.content);
-                            revisionRef.current = snap.revision;
-                            setRevision(snap.revision);
-                            setCsvSourceMode(true);
-                          } catch (err) {
-                            if (seq !== loadSequence.current) return;
-                            toast.error(err instanceof Error ? err.message : String(err));
-                          }
-                        })();
-                      },
-                    },
-                  ]
-                : undefined
-            }
-            onRangeSelected={handleSheetRange}
-            onAskAiForRange={onAskAiForSelection}
-            onDirtyChange={handleDirtyChange}
-          />
-        ) : isOffice && officeData ? (
-          <OfficeDocPreview
-            relativePath={entry.relativePath}
-            fileName={entry.name}
-            filePath={entry.path}
-            projectRoot={projectRoot}
-            onReloadFromDisk={() => {
-              lastSelfSaveAtRef.current = Date.now();
-              handleDirtyChange(false);
-              return loadContent(false, true);
-            }}
-            data={officeData}
-            location={location}
-            compact
-            fileActions={fileActions}
-            onAnchorChange={handleOfficeAnchor}
-            onAskAi={onAskAiForSelection}
-            onDirtyChange={handleDirtyChange}
-          />
-        ) : isImage && imageData ? (
-          <div className="dp-image-view">
-            <ImageZoomStage
-              src={imageData.dataUrl}
-              alt={entry.name}
-              compact
-              zoom={imageZoom}
-              onZoomChange={setImageZoom}
-            />
-            <footer className="vl-viewer-statusbar">
-              <span className="vl-viewer-statusbar-left">{mediaMeta || t("cm.doc.imageLabel")}</span>
-              <span className="vl-viewer-statusbar-right">
-                {t("cm.doc.zoomReadOnly", { percent: Math.round(imageZoom * 100) })}
-              </span>
-            </footer>
-          </div>
-        ) : isVideo || isAudio ? (
-          <MediaPreviewStage
-            kind={isVideo ? "video" : "audio"}
-            projectRoot={projectRoot}
-            filePath={entry.path}
-            fileName={entry.name}
-            statusLeft={mediaMeta || t(isVideo ? "cm.doc.videoLabel" : "sf.picker.kind.audio")}
-            statusRight={t("cm.doc.readOnlyPreview")}
-          />
-        ) : isMarkdownDoc ? (
-          <MarkdownEditor
-            initialLine={location?.kind === "line" ? location.line : initialLine}
-            lineSeq={lineSeq}
-            lineLocation={location?.kind === "line" ? location : undefined}
-            key={entry.path}
-            value={content}
-            documentTitle={entry.name}
-            documentFilePath={entry.path}
-            projectRoot={projectRoot}
-            isMarkdown
-            compact
-            initialMode={initialMode}
-            autoSaveScope={tabAutoSaveScope}
-            fileActions={fileActions}
-            aiDrafts={fileDrafts}
-            inlineAiStatus={inlineAiStatus}
-            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
-            onAcceptAiDraft={handleAcceptAiDraft}
-            onRejectAiDraft={handleRejectAiDraft}
-            onRefineAiDraft={handleRefineAiDraft}
-            onSave={handleSaveText}
-            onDirtyChange={handleDirtyChange}
-            onSelectionChange={handleTextSelection}
-            onAskAiForSelection={(selected, instruction) => {
-              const request = instruction
-                ? t("cm.doc.rewriteWithInstruction", { instruction })
-                : t("cm.doc.rewriteOptimize");
-              const prompt = t("cm.doc.selectionRewritePrompt", {
-                path: entry.relativePath,
-                selected: selected.slice(0, 400),
-                request,
-              });
-              handleAskSelectionRewrite(prompt);
-            }}
-            onOpenLocalFile={onOpenLocalFile}
-            onOpenWebUrl={onOpenWebUrl}
-          />
-        ) : isTextEditable ? (
-          <CodeFileEditor
-            key={entry.path}
-            value={content}
-            fileName={entry.name}
-            relativePath={entry.relativePath}
-            filePath={entry.path}
-            projectRoot={projectRoot}
-            ext={entry.ext}
-            compact
-            initialMode={initialMode === "edit" || initialMode === "split" ? "edit" : "preview"}
-            autoSaveScope={tabAutoSaveScope}
-            initialLine={location?.kind === "line" ? location.line : initialLine}
-            lineSeq={lineSeq}
-            lineLocation={location?.kind === "line" ? location : undefined}
-            fileActions={fileActions}
-            inlineAiStatus={inlineAiStatus}
-            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
-            aiDrafts={fileDrafts}
-            onAcceptAiDraft={handleAcceptAiDraft}
-            onRejectAiDraft={handleRejectAiDraft}
-            onRefineAiDraft={handleRefineAiDraft}
-            onSave={handleSaveText}
-            onDirtyChange={handleDirtyChange}
-            onSelectionChange={(anchor) => handleTextSelection(anchor?.text ?? "")}
-            onAskAiForSelection={handleAskSelectionRewrite}
-          />
-        ) : (
-          <div className="dp-image-view">
-            <div className="file-preview-body">{content}</div>
-            <footer className="vl-viewer-statusbar">
-              <span className="vl-viewer-statusbar-left">
-                <FileText size={12} />
-                <span>{entry.ext ? entry.ext.replace(/^\./, "").toUpperCase() : t("cm.att.typeFile")}</span>
-              </span>
-              <span className="vl-viewer-statusbar-right">{t("cm.doc.readOnlyPreview")}</span>
-            </footer>
-          </div>
-        )}
+        <DocumentPreviewStage
+          projectRoot={projectRoot}
+          entry={entry}
+          initialMode={initialMode}
+          initialLine={initialLine}
+          lineSeq={lineSeq}
+          location={location}
+          loading={loading}
+          errorText={errorText}
+          content={content}
+          spreadsheetData={spreadsheetData}
+          officeData={officeData}
+          imageData={imageData}
+          imageZoom={imageZoom}
+          onImageZoomChange={setImageZoom}
+          editorGeneration={editorGeneration}
+          isMap={isMap}
+          isChart={isChart}
+          isSheet={isSheet}
+          isCsvOrTsv={isCsvOrTsv}
+          csvSourceMode={csvSourceMode}
+          isOffice={isOffice}
+          isImage={isImage}
+          isVideo={isVideo}
+          isAudio={isAudio}
+          isTextEditable={isTextEditable}
+          isMarkdownDoc={isMarkdownDoc}
+          tabAutoSaveScope={tabAutoSaveScope}
+          fileActions={fileActions}
+          mediaMeta={mediaMeta}
+          fileDrafts={fileDrafts}
+          inlineAiStatus={inlineAiStatus}
+          onOpenInlineAiReply={onOpenInlineAiReply}
+          onRetryLoad={() => loadContent()}
+          onReloadAfterEdit={handleReloadAfterEdit}
+          onResolveMindMapAiDraft={handleResolveMindMapAiDraft}
+          onSaveText={handleSaveText}
+          onDirtyChange={handleDirtyChange}
+          onMindMapAnchor={handleMindMapAnchor}
+          onChartAnchorChange={handleChartAnchor}
+          onSheetRange={handleSheetRange}
+          onOfficeAnchor={handleOfficeAnchor}
+          onTextSelection={handleTextSelection}
+          onAskAiForSelection={onAskAiForSelection}
+          onAskMindMapBranch={handleAskMindMapBranch}
+          onAskSelectionRewrite={handleAskSelectionRewrite}
+          onAcceptAiDraft={handleAcceptAiDraft}
+          onRejectAiDraft={handleRejectAiDraft}
+          onRefineAiDraft={handleRefineAiDraft}
+          onExitCsvSourceMode={handleExitCsvSourceMode}
+          onEnterCsvSourceMode={handleEnterCsvSourceMode}
+          onOpenLocalFile={onOpenLocalFile}
+          onOpenWebUrl={onOpenWebUrl}
+        />
       </div>
     </div>
   );

@@ -42,7 +42,7 @@ export function LoomiFace({
   const unread = agent.view?.turns.some((turn) => turn.unread);
   const loomiName = getLoomiDisplayName(loomiAppearance);
   const state =
-    busy || agent.pending === "chat" || Boolean(agent.view?.executions?.length)
+    busy || agent.pending === "chat" || agent.view?.executions?.length
       ? "thinking"
       : unread
         ? "alert"

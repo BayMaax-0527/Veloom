@@ -465,8 +465,17 @@ export function PptPreviewStage({
                           <div
                             key={block.id}
                             ref={isSelected ? selectedElement : undefined}
+                            role="button"
+                            tabIndex={0}
+                            aria-pressed={isSelected}
                             className={`ppt-block kind-${block.kind} ${isSelected ? "selected" : ""}`}
                             onClick={() => onSelectBlock(block)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                onSelectBlock(block);
+                              }
+                            }}
                           >
                             <span className="ppt-block-tag">#{bIdx + 1}</span>
                             {block.kind === "table" && block.rows ? (

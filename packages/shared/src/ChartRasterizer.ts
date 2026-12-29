@@ -47,9 +47,9 @@ export async function rasterizeVeloomChartToPng(
     Array.isArray(input.data?.fields) &&
     Array.isArray(input.data?.rows) &&
     "definition" in input &&
-    Boolean(input.definition?.type) &&
+    input.definition?.type &&
     "categoryColors" in input &&
-    Boolean(input.categoryColors)
+    input.categoryColors
       ? (input as VeloomChartBlock)
       : prepareVeloomChartBlock(input as FlexibleChartInput);
 

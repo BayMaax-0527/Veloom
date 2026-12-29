@@ -551,7 +551,7 @@ export function AttachmentImageLightbox({
               <X size={18} />
             </button>
           </RadixDialog.Close>
-          <img className="vl-lightbox-img" src={src} alt={alt} onClick={(e) => e.stopPropagation()} />
+          <img className="vl-lightbox-img" src={src} alt={alt} />
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>

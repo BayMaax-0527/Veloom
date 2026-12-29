@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { relative } from "node:path";
 import type { PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "@veloom/shared";
+import { isDetachedWorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { PDFDocument } from "pdf-lib";
 import { capturePreEditSnapshot, computeBufferSha256, restorePreEditSnapshot } from "./FileSnapshotStore.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -8,6 +9,7 @@ import { markAppWritten } from "./MainRuntimeWorkspace.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
 import { withPdfWriteLock } from "./PdfLibHelpers.js";
 import { editPdfFromUi, inspectPdfDocument } from "./PdfWorkbenchOps.js";
+import { resolveIpcSenderWindowId } from "./SecureIpc.js";
 
 const MAX_UNDO_DEPTH = 10;
 const pdfUndoStacks = new Map<string, Array<{ preSha256: string; postSha256: string }>>();
@@ -104,7 +106,11 @@ export function registerPdfWorkbenchIpc(
     }
 
     const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
-    const authorizedPaths = new Set<string>([...rt.authorizedChatLocalPaths, ...rt.selectedExternalPaths]);
+    const senderWindowId = resolveIpcSenderWindowId(rt, _e);
+    const isDetached = Boolean(senderWindowId && isDetachedWorkbenchWindowId(senderWindowId));
+    const authorizedPaths = isDetached
+      ? new Set<string>()
+      : new Set<string>([...rt.authorizedChatLocalPaths, ...rt.selectedExternalPaths]);
     let capturedPreSha: string | null = null;
     let wroteInPlace = false;
     const res = await editPdfFromUi(input, {

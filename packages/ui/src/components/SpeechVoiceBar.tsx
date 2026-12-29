@@ -1,6 +1,7 @@
-import { useId } from "react";
 import { ArrowRight, Check, Loader2, Mic, X } from "lucide-react";
+import { useId } from "react";
 import { useT } from "../app/UseLocale.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { SPEECH_WAVE_BAR_COUNT, type SpeechRecorderController } from "./UseSpeechRecorder.js";
 
 export function formatSpeechBytes(bytes: number): string {
@@ -197,8 +198,11 @@ export function SpeechInlineOverlays({ speech, compact = false, onOpenSettings }
     speech.dismissInstallPrompt();
     if (onOpenSettings) {
       onOpenSettings();
-    } else if (typeof window.veloom?.speech?.openSettings === "function") {
-      void window.veloom.speech.openSettings();
+    } else {
+      const openSettings = tryGetVeloomClient()?.speech?.openSettings;
+      if (typeof openSettings === "function") {
+        void openSettings();
+      }
     }
   };
 

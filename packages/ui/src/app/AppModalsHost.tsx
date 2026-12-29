@@ -6,14 +6,15 @@ import type { PaletteAction } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type { PersonalSkillDraftPreview } from "../components/PersonalSkillEditorModal.js";
-import { CommandPalette, OnboardingWizard, PersonalSkillEditorModal, SettingsModal } from "./LazyAppViews.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
-import { useT } from "./UseLocale.js";
+import { CommandPalette, OnboardingWizard, PersonalSkillEditorModal, SettingsModal } from "./LazyAppViews.js";
 import type { AppState } from "./UseAppState.js";
+import { useT } from "./UseLocale.js";
 import {
   loadRecentPaletteItems,
-  recordRecentPaletteItem,
   type RecentPaletteRecord,
+  recordRecentPaletteItem,
 } from "./WorkspaceSessionStorage.js";
 
 export function AppModalsHost({ app }: { app: AppState }) {
@@ -67,8 +68,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
   const submittedSkillReviewRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (typeof window === "undefined" || !window.veloom?.chat?.onEvent) return;
-    return window.veloom.chat.onEvent((ev) => {
+    const onEvent = tryGetVeloomClient()?.chat?.onEvent;
+    if (!onEvent) return;
+    return onEvent((ev) => {
       if (ev.type === "personal_skill_review_request") {
         setPendingSkillReview({ requestId: ev.requestId, draft: ev.draft });
       } else if (ev.type === "personal_skill_review_resolved") {
@@ -490,7 +492,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
           const req = pendingSkillReview;
           setPendingSkillReview(null);
           if (req && submittedSkillReviewRef.current !== req.requestId) {
-            void window.veloom.extensions.resolvePersonalSkillReview?.(req.requestId, {
+            void getVeloomClient().extensions.resolvePersonalSkillReview?.(req.requestId, {
               approved: false,
             });
           }
@@ -501,7 +503,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         onSubmit={async (input) => {
           if (!pendingSkillReview) return null;
           const reqId = pendingSkillReview.requestId;
-          const res = await window.veloom.extensions.resolvePersonalSkillReview?.(reqId, {
+          const res = await getVeloomClient().extensions.resolvePersonalSkillReview?.(reqId, {
             approved: true,
             name: input.name,
             description: input.description,

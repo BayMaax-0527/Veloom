@@ -22,6 +22,13 @@ export const DESKTOP_BUNDLE_BUDGETS_BYTES: Record<string, number> = {
 export const MAX_SINGLE_UI_JS_CHUNK_BYTES = 2 * MIB;
 export const MAX_SINGLE_UI_CSS_CHUNK_BYTES = 850 * KIB;
 export const MAX_TOTAL_UI_ASSETS_BYTES = 14 * MIB;
+export const MAX_EAGER_UI_ENTRY_JS_BYTES = 1.6 * MIB;
+export const FORBIDDEN_EAGER_UI_CHUNK_PATTERNS: ReadonlyArray<{ pattern: RegExp; label: string }> = [
+  { pattern: /(?:^|\/)vendor-pdf-[^/]+\.js$/i, label: "vendor-pdf (PDF.js)" },
+  { pattern: /(?:^|\/)vendor-terminal-[^/]+\.js$/i, label: "vendor-terminal (xterm)" },
+  { pattern: /(?:^|\/)vendor-flow-[^/]+\.js$/i, label: "vendor-flow (ReactFlow)" },
+  { pattern: /(?:^|\/)RichMarkdownSurface-[^/]+\.js$/i, label: "RichMarkdownSurface (MDXEditor/Lexical)" },
+];
 
 export interface BundleBudgetViolation {
   file: string;
@@ -110,6 +117,40 @@ export function checkBundleBudget(repoRoot: string): BundleBudgetReport {
         actualBytes: entryCssIdx,
         limitBytes: 0,
         detail: `dist/ui/index.html 入口样式表未排在首位（当前顺序: ${linkHrefs.join(", ")}）`,
+      });
+    }
+
+    // Verify lazy-only heavy vendor/editor chunks never leak into index.html eager entry/modulepreload tags
+    const eagerJsRefs = [
+      ...indexHtml.matchAll(/<script\b[^>]*src=["']([^"']+\.js)["']/gi),
+      ...indexHtml.matchAll(/<link\b[^>]*rel=["']modulepreload["'][^>]*href=["']([^"']+\.js)["']/gi),
+    ].map((m) => (m[1] ?? "").replace(/^\.\//, ""));
+    let eagerJsBytes = 0;
+    const seenEager = new Set<string>();
+    for (const ref of eagerJsRefs) {
+      if (!ref || seenEager.has(ref)) continue;
+      seenEager.add(ref);
+      for (const forbidden of FORBIDDEN_EAGER_UI_CHUNK_PATTERNS) {
+        if (forbidden.pattern.test(ref)) {
+          violations.push({
+            file: `dist/ui/${ref}`,
+            actualBytes: 1,
+            limitBytes: 0,
+            detail: `重型懒加载分块 ${forbidden.label} 泄漏到 dist/ui/index.html 启动预加载链中`,
+          });
+        }
+      }
+      const absRef = join(uiDir, ref);
+      if (existsSync(absRef)) {
+        eagerJsBytes += statSync(absRef).size;
+      }
+    }
+    if (eagerJsBytes > MAX_EAGER_UI_ENTRY_JS_BYTES) {
+      violations.push({
+        file: "dist/ui/index.html",
+        actualBytes: eagerJsBytes,
+        limitBytes: MAX_EAGER_UI_ENTRY_JS_BYTES,
+        detail: `启动首屏同步/预加载 JS 总量 ${(eagerJsBytes / KIB).toFixed(1)} KiB 超过预算 ${(MAX_EAGER_UI_ENTRY_JS_BYTES / KIB).toFixed(1)} KiB`,
       });
     }
   }

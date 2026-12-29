@@ -23,7 +23,7 @@ import { Button } from "../primitives/Button.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { useDeliveryHistory } from "./AgentDelivery.js";
 import { canRevoke, canVerify, needsAttention, statuses, time } from "./CoreDeliveryReviewParts.js";
-import { workDateFormatter } from "./RightAgentWorkEditors.js";
+import { workDateFormatter } from "./LoomDateFormat.js";
 import styles from "./LoomiMattersPanel.module.css";
 import { openCard, type Product, productName, products, Risk } from "./LoomiProducts.js";
 

@@ -77,13 +77,19 @@ export function PersonalSkillEditorModal({
   };
 
   return (
-    <div className={styles.backdrop} role="presentation" onClick={() => !saving && onClose()}>
+    <div
+      className={styles.backdrop}
+      role="presentation"
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
+    >
       <div
         className={styles.dialog}
         role="dialog"
         aria-modal="true"
         aria-labelledby="personal-skill-editor-title"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className={styles.header}>
           <h2 id="personal-skill-editor-title" className={styles.title}>

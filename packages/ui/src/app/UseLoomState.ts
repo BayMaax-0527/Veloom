@@ -1,9 +1,10 @@
+import type { LoomActionItem } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { LoomActionItem } from "@veloom/shared";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { type LoomWorkspaceSnapshot, progressText, toSnapshot } from "../components/CoreOverview.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
 import { formatIpcError } from "./ErrorMessages.js";
 
@@ -54,14 +55,15 @@ export function useLoomState(params: UseLoomStateParams) {
 
   const refreshLoom2State = useCallback(async (_projectIdOverride?: string | null) => {
     const request = ++latestLoomRequest.current;
-    if (!window.veloom?.loom2) {
+    const loom2 = tryGetVeloomClient()?.loom2;
+    if (!loom2) {
       setLoom2Snapshot(null);
       setLoom2Actions([]);
       return;
     }
     setLoom2Loading(true);
     try {
-      const snap = toSnapshot(await window.veloom.loom2.core.overview());
+      const snap = toSnapshot(await loom2.core.overview());
       if (latestLoomRequest.current !== request) return;
       setLoom2Snapshot(snap);
       setLoom2Error("");
@@ -99,7 +101,7 @@ export function useLoomState(params: UseLoomStateParams) {
     if (loom2RunningCycle || !(await flushAllAutoSaves("loom"))) return;
     setLoom2RunningCycle(true);
     try {
-      const report = await window.veloom.loom2.core.run();
+      const report = await getVeloomClient().loom2.core.run();
       if (report.status === "completed") {
         setLoom2Feedback({ tone: "info", text: progressText(report) });
       } else if (report.status !== "partial" || navTab !== "loom") {
@@ -159,7 +161,7 @@ export function useLoomState(params: UseLoomStateParams) {
           activeProjectId && loom2Snapshot?.options.selection.personalProjectIds?.includes(activeProjectId)
             ? "personal"
             : "work";
-        const saved = await window.veloom.quickInbox.submit({
+        const saved = await getVeloomClient().quickInbox.submit({
           projectId: activeProjectId ?? undefined,
           domainScope,
           text: sourceLabel + "\n" + snippet,
@@ -187,7 +189,7 @@ export function useLoomState(params: UseLoomStateParams) {
       const title = rawTitle.length > 48 ? `${rawTitle.slice(0, 47)}…` : rawTitle;
       const notes = snippet.trim().slice(0, 1500);
       try {
-        await window.veloom.loom2.createManualTodo({
+        await getVeloomClient().loom2.createManualTodo({
           title,
           domainScope,
           notes,

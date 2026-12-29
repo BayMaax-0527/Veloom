@@ -629,7 +629,9 @@ export function ToolBlockView({
               })}
             </button>
           )}
-          {isRunning && <span className="tl-tool-running-dot" aria-label={tr("cm.tl.executing")} />}
+          {isRunning && (
+            <span className="tl-tool-running-dot" role="img" aria-label={tr("cm.tl.executing")} />
+          )}
           {isFailed && <span className="tl-tool-fail-tag">{tr("cm.common.failed")}</span>}
         </div>
       </div>

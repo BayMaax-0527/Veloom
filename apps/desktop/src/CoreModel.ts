@@ -197,8 +197,8 @@ function normalizeStructuredReplyText(rawText: string): string {
   }
 }
 
-const count = (value?: number) =>
-  value != null && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+const count = (value?: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
 // Direct API endpoints do not share a billing unit. Accept only an explicit
 // per-request amount AND currency in the provider's usage envelope. Never inspect
@@ -288,13 +288,42 @@ function buildApiPayload(
   };
 }
 
+interface GeminiPartPayload {
+  text?: unknown;
+  thought?: unknown;
+  functionCall?: unknown;
+  executableCode?: unknown;
+}
+
+interface RawApiReplyPayload {
+  usageMetadata?: Record<string, unknown>;
+  candidates?: Array<{
+    finishReason?: unknown;
+    content?: { parts?: GeminiPartPayload[] };
+  }>;
+  modelVersion?: unknown;
+  model?: unknown;
+  usage?: Record<string, unknown>;
+  choices?: Array<{
+    finish_reason?: unknown;
+    message?: {
+      role?: unknown;
+      content?: unknown;
+      refusal?: unknown;
+      tool_calls?: unknown;
+      function_call?: unknown;
+    };
+  }>;
+}
+
 function parseApiReply(
   protocol: ApiProviderProfile["protocol"],
   model: string,
-  data: any
+  rawData: unknown
 ): { result: ModelResponse; charge: CoreCharge | null } {
+  const data = (rawData && typeof rawData === "object" ? rawData : {}) as RawApiReplyPayload;
   if (protocol === "gemini") {
-    const meta = data?.usageMetadata;
+    const meta = data.usageMetadata;
     const inputTokens = count(meta?.promptTokenCount);
     const candidateTokens = count(meta?.candidatesTokenCount);
     const thoughtTokens = count(meta?.thoughtsTokenCount);
@@ -305,12 +334,12 @@ function parseApiReply(
     const totalTokens =
       count(meta?.totalTokenCount) ??
       (inputTokens != null && outputTokens != null ? inputTokens + outputTokens : undefined);
-    const candidate = Array.isArray(data?.candidates) ? data.candidates[0] : undefined;
+    const candidate = Array.isArray(data.candidates) ? data.candidates[0] : undefined;
     const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
-    const hasToolCall = parts.some((p: any) => p?.functionCall || p?.executableCode);
+    const hasToolCall = parts.some((p) => Boolean(p?.functionCall || p?.executableCode));
     const text = parts
-      .filter((p: any) => typeof p?.text === "string" && !p?.thought)
-      .map((p: any) => p.text)
+      .filter((p): p is GeminiPartPayload & { text: string } => typeof p?.text === "string" && !p?.thought)
+      .map((p) => p.text)
       .join("");
     const reported =
       typeof data?.modelVersion === "string" && data.modelVersion.length <= 256 ? data.modelVersion : model;
@@ -512,7 +541,7 @@ export async function coreCompletion(
       allowStreamFallback &&
       !useStream &&
       !signal.aborted &&
-      Boolean((err as { timeoutDrop?: boolean })?.timeoutDrop)
+      (err as { timeoutDrop?: boolean })?.timeoutDrop
     ) {
       useStream = true;
       markStreamPreferredForEndpoint(capKey);
@@ -554,11 +583,7 @@ export async function coreCompletion(
       activePayload = applyStreamingFields(activePayload, true, false);
       consumedErrorText = null;
       response = await dispatchRequest(activePayload, true);
-    } else if (
-      useStream &&
-      Boolean(resilience?.preferStream) &&
-      isStreamUnsupportedHttpError(consumedErrorText)
-    ) {
+    } else if (useStream && resilience?.preferStream && isStreamUnsupportedHttpError(consumedErrorText)) {
       useStream = false;
       activePayload = applyStreamingFields(activePayload, false);
       consumedErrorText = null;
@@ -600,12 +625,14 @@ export async function coreCompletion(
         await res.body?.cancel().catch(() => {});
         throw new Error("模型服务发生重定向，已拒绝该响应");
       }
-      const errSnippet =
-        preReadErr !== null
-          ? preReadErr
-          : res.status === 400 || res.status === 413 || res.status === 422
-            ? await readBoundedErrorText(res)
-            : (await res.body?.cancel().catch(() => {}), "");
+      let errSnippet = "";
+      if (preReadErr !== null) {
+        errSnippet = preReadErr;
+      } else if (res.status === 400 || res.status === 413 || res.status === 422) {
+        errSnippet = await readBoundedErrorText(res);
+      } else {
+        await res.body?.cancel().catch(() => {});
+      }
       signal.throwIfAborted();
       if (res.status === 413 || isContextOverflowError(errSnippet)) {
         throw new Error("本次输入超出所选模型上下文上限");

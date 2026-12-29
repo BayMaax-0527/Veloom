@@ -214,7 +214,7 @@ export function assembleSyntheticJsonFromSseEvents(
     if (typeof delta.role === "string" && delta.role) role = delta.role;
     if (typeof delta.content === "string") content += delta.content;
     if (delta.refusal) refusal = delta.refusal;
-    if ((Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) || Boolean(delta.function_call)) {
+    if ((Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) || delta.function_call) {
       hasToolCalls = true;
     }
   }

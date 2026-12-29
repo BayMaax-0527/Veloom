@@ -1,3 +1,4 @@
+import type { FileEntry, PromptAttachment } from "@veloom/shared";
 import {
   ancestorDirsWithinRoot,
   basenameWorkspacePath,
@@ -31,10 +32,10 @@ import {
   X,
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FileEntry, PromptAttachment } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { movedEntry, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -90,7 +91,21 @@ export function WorkspaceFileTree({
   const [showHidden, setShowHidden] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchFocusIdx, setSearchFocusIdx] = useState(0);
+  const [searchFocusState, setSearchFocusState] = useState<{ query: string; index: number }>({
+    query: "",
+    index: 0,
+  });
+  const searchFocusIdx = searchFocusState.query === searchQuery ? searchFocusState.index : 0;
+  const setSearchFocusIdx = useCallback(
+    (next: number | ((prev: number) => number)) => {
+      setSearchFocusState((prev) => {
+        const base = prev.query === searchQuery ? prev.index : 0;
+        const index = typeof next === "function" ? next(base) : next;
+        return { query: searchQuery, index };
+      });
+    },
+    [searchQuery]
+  );
   const [allFiles, setAllFiles] = useState<FileEntry[]>([]);
   const [loadingSearch, setLoadingSearch] = useState(false);
   const [searchRevision, setSearchRevision] = useState(0);
@@ -116,8 +131,15 @@ export function WorkspaceFileTree({
 
   const projectRootRef = useRef(projectRoot);
   projectRootRef.current = projectRoot;
+  const showHiddenRef = useRef(showHidden);
+  showHiddenRef.current = showHidden;
+  const expandedDirsRef = useRef(expandedDirs);
+  expandedDirsRef.current = expandedDirs;
+  const childrenByDirRef = useRef(childrenByDir);
+  childrenByDirRef.current = childrenByDir;
   const loadSeqByDirRef = useRef<Map<string, number>>(new Map());
   const searchListSeqRef = useRef(0);
+  const lastSearchRevisionRef = useRef(searchRevision);
 
   const { handleSelectFileEntry, handleOpenEntryInDetachedWindow, handleOpenEntryInSpace } =
     useWorkspaceTreeDetachedActions({
@@ -142,7 +164,7 @@ export function WorkspaceFileTree({
         return next;
       });
       try {
-        const list = await window.veloom.files.list(dirPath, targetRoot, hiddenFlag);
+        const list = await getVeloomClient().files.list(dirPath, targetRoot, hiddenFlag);
         if (projectRootRef.current !== targetRoot || loadSeqByDirRef.current.get(dirPath) !== seq) return;
         setChildrenByDir((prev) => ({ ...prev, [dirPath]: sortEntries(list) }));
       } catch (err) {
@@ -159,6 +181,8 @@ export function WorkspaceFileTree({
     },
     [projectRoot, t]
   );
+  const loadDirRef = useRef(loadDir);
+  loadDirRef.current = loadDir;
 
   // Reset tree when project switches
   useEffect(() => {
@@ -175,7 +199,7 @@ export function WorkspaceFileTree({
     setRenamingEntry(null);
     setContextMenu(null);
     if (projectRoot) {
-      void loadDir(projectRoot, showHidden);
+      void loadDirRef.current(projectRoot, showHiddenRef.current);
     }
   }, [projectRoot]);
 
@@ -194,7 +218,7 @@ export function WorkspaceFileTree({
       const seq = ++searchListSeqRef.current;
       setLoadingSearch(true);
       try {
-        const list = await window.veloom.files.listProjectFiles(targetRoot, showHidden);
+        const list = await getVeloomClient().files.listProjectFiles(targetRoot, showHidden);
         if (projectRootRef.current === targetRoot && searchListSeqRef.current === seq) {
           setAllFiles(list);
         }
@@ -262,20 +286,30 @@ export function WorkspaceFileTree({
   }, [projectRoot, expandedDirs, loadDir, showHidden]);
 
   // Reload when showHidden changes
+  const refreshTreeRef = useRef(refreshTree);
+  refreshTreeRef.current = refreshTree;
+  const prevShowHiddenRef = useRef(showHidden);
   useEffect(() => {
-    if (!projectRoot) return;
-    void refreshTree();
+    if (prevShowHiddenRef.current === showHidden) return;
+    prevShowHiddenRef.current = showHidden;
+    if (!projectRootRef.current) return;
+    void refreshTreeRef.current();
   }, [showHidden]);
 
   // Refresh affected directory when external disk changes happen
+  const fileChangedSeq = fileChangedSignal?.seq;
+  const fileChangedPathRef = useRef(fileChangedSignal?.filePath ?? null);
+  fileChangedPathRef.current = fileChangedSignal?.filePath ?? null;
   useEffect(() => {
-    if (!fileChangedSignal || !projectRoot) return;
-    if (!isPathEqualOrWithinRoot(fileChangedSignal.filePath, projectRoot)) return;
-    const parent = dirnameWorkspacePath(fileChangedSignal.filePath);
-    if (parent && (sameWorkspacePath(parent, projectRoot) || expandedDirs[parent])) {
-      void loadDir(parent, showHidden);
+    const root = projectRootRef.current;
+    const changedPath = fileChangedPathRef.current;
+    if (fileChangedSeq === undefined || !changedPath || !root) return;
+    if (!isPathEqualOrWithinRoot(changedPath, root)) return;
+    const parent = dirnameWorkspacePath(changedPath);
+    if (parent && (sameWorkspacePath(parent, root) || expandedDirsRef.current[parent])) {
+      void loadDirRef.current(parent, showHiddenRef.current);
     }
-  }, [fileChangedSignal?.seq]);
+  }, [fileChangedSeq]);
 
   // Auto-expand ancestor folders when activeFilePath changes (1:1 evercalc-next auto-locate)
   useEffect(() => {
@@ -294,8 +328,8 @@ export function WorkspaceFileTree({
       return changed ? next : prev;
     });
     for (const dir of ancestors) {
-      if (!childrenByDir[dir]) {
-        void loadDir(dir, showHidden);
+      if (!childrenByDirRef.current[dir]) {
+        void loadDirRef.current(dir, showHiddenRef.current);
       }
     }
   }, [activeFilePath, projectRoot]);
@@ -303,13 +337,14 @@ export function WorkspaceFileTree({
   // Fetch flat file index lazily when search is focused or active
   const searchActive = searchFocused || Boolean(searchQuery.trim());
   useEffect(() => {
+    lastSearchRevisionRef.current = searchRevision;
     if (!searchActive || !projectRoot) return;
     let cancelled = false;
     const targetRoot = projectRoot;
     const seq = ++searchListSeqRef.current;
     setLoadingSearch(true);
-    void window.veloom.files
-      .listProjectFiles(targetRoot, showHidden)
+    void getVeloomClient()
+      .files.listProjectFiles(targetRoot, showHidden)
       .then((list) => {
         if (!cancelled && projectRootRef.current === targetRoot && searchListSeqRef.current === seq) {
           setAllFiles(list);
@@ -452,10 +487,6 @@ export function WorkspaceFileTree({
       .filter((f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q))
       .slice(0, 100);
   }, [allFiles, searchQuery]);
-
-  useEffect(() => {
-    setSearchFocusIdx(0);
-  }, [searchQuery]);
 
   const hasExpandedDirs = useMemo(() => Object.values(expandedDirs).some(Boolean), [expandedDirs]);
 
@@ -651,7 +682,7 @@ export function WorkspaceFileTree({
     {
       label: t("sf.tree.revealRoot"),
       icon: <FolderOpen size={14} />,
-      run: () => void window.veloom.files.revealInFinder(rootPath, rootPath),
+      run: () => void getVeloomClient().files.revealInFinder(rootPath, rootPath),
     },
   ];
 
@@ -719,7 +750,7 @@ export function WorkspaceFileTree({
       {
         label: t("sf.common.showInFinder"),
         icon: <FolderOpen size={14} />,
-        run: () => void window.veloom.files.revealInFinder(entry.path, rootPath),
+        run: () => void getVeloomClient().files.revealInFinder(entry.path, rootPath),
       },
       null,
       {

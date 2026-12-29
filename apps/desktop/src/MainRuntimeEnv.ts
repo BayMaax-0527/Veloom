@@ -323,7 +323,9 @@ export const electronFetch: typeof fetch = async (input, init) => {
   }
   let headers = new Headers(reqObj?.headers);
   if (init?.headers) {
-    new Headers(init.headers).forEach((val, key) => headers.set(key, val));
+    new Headers(init.headers).forEach((val, key) => {
+      headers.set(key, val);
+    });
   }
   for (let hop = 0; hop <= 5; hop++) {
     const send = (payload: BodyInit | null | undefined, requestHeaders: Headers) => {

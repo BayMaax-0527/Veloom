@@ -1,3 +1,4 @@
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { DEFAULT_NEW_SESSION_TITLE } from "@veloom/shared/CoreTypes.js";
 import { setActiveLocale, t } from "@veloom/shared/I18n.js";
 import type {
@@ -16,20 +17,19 @@ import type {
   SubagentSummary,
   TurnInboxSnapshot,
 } from "@veloom/shared/Types.js";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type React from "react";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderAppComposer } from "../app/AppComposerAndChat.js";
-import { DEFAULT_ORG, DEFAULT_PREFERENCES, type AppNavTab } from "../app/AppTypes.js";
+import { type AppNavTab, DEFAULT_ORG, DEFAULT_PREFERENCES } from "../app/AppTypes.js";
 import { useAgentCollab } from "../app/UseAgentCollab.js";
 import { useAgentPowerTools } from "../app/UseAgentPowerTools.js";
 import { useAgentSessionStatuses, useAgentWorkflow } from "../app/UseAgentWorkflow.js";
 import type { AppState } from "../app/UseAppState.js";
-import { useChatActions, type UseChatActionsParams } from "../app/UseChatActions.js";
+import { type UseChatActionsParams, useChatActions } from "../app/UseChatActions.js";
 import { useChatStreamEvents } from "../app/UseChatStreamEvents.js";
 import { useRightPaneState, useSyncedState } from "../app/UseRightPaneState.js";
-import { useWorkspaceBootstrap, type UseWorkspaceBootstrapParams } from "../app/UseWorkspaceBootstrap.js";
+import { type UseWorkspaceBootstrapParams, useWorkspaceBootstrap } from "../app/UseWorkspaceBootstrap.js";
 import { loadSessionDraft, saveSessionDraft } from "../app/WorkspaceSessionStorage.js";
 import {
   createMockVeloomClient,
@@ -39,7 +39,7 @@ import {
 } from "../services/VeloomClient.js";
 import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
-import { resolveTabsAfterFileDeleted, RightWorkbenchPane, type WorkbenchTabs } from "./RightWorkbenchPane.js";
+import { RightWorkbenchPane, resolveTabsAfterFileDeleted, type WorkbenchTabs } from "./RightWorkbenchPane.js";
 import { buildFileEntryFromPath, type RightTabItem } from "./RightWorkbenchTypes.js";
 import { SidechatTab } from "./SidechatTab.js";
 import { SubagentTab } from "./SubagentTab.js";
@@ -264,6 +264,23 @@ function useFirstSendWithBootstrap(initialInput: string) {
     setActiveProjectId,
     setActiveSessionId,
   };
+}
+
+type BusyHarnessProps = {
+  initialInput: string;
+  client: ReturnType<typeof createMockVeloomClient>;
+  steer: (sid: string, text: string) => Promise<{ ok: boolean; error?: string }>;
+  handleStartSidechat: () => Promise<void>;
+};
+
+function BusyComposerHarness({ initialInput, client, steer, handleStartSidechat }: BusyHarnessProps) {
+  const [input, setInput] = useState(initialInput);
+  return (
+    <VeloomClientProvider client={client}>
+      <FloatingToastViewport scope="app" />
+      {renderAppComposer(makeBusyApp(input, setInput, steer, handleStartSidechat), false)}
+    </VeloomClientProvider>
+  );
 }
 
 function makeBusyApp(
@@ -851,17 +868,8 @@ describe("Batch 3 chat, right pane, sidechat, subagent, message-sync & agent sta
       throw new Error("Sidechat bridge down");
     });
 
-    function BusyComposerHarness({ initialInput }: { initialInput: string }) {
-      const [input, setInput] = useState(initialInput);
-      return (
-        <VeloomClientProvider client={mock.client}>
-          <FloatingToastViewport scope="app" />
-          {renderAppComposer(makeBusyApp(input, setInput, steer, handleStartSidechat), false)}
-        </VeloomClientProvider>
-      );
-    }
-
-    const { unmount } = render(<BusyComposerHarness initialInput="Steer this carefully" />);
+    const harnessBase = { client: mock.client, steer, handleStartSidechat };
+    const { unmount } = render(<BusyComposerHarness {...harnessBase} initialInput="Steer this carefully" />);
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.keyDown(textarea, { key: "Enter", isComposing: false });
     expect(steer).toHaveBeenCalledWith("sess-busy", "Steer this carefully");
@@ -889,7 +897,7 @@ describe("Batch 3 chat, right pane, sidechat, subagent, message-sync & agent sta
     unmount();
 
     saveSessionDraft("proj-a", "sess-busy", "/side check edge case");
-    const sideRender = render(<BusyComposerHarness initialInput="/side check edge case" />);
+    const sideRender = render(<BusyComposerHarness {...harnessBase} initialInput="/side check edge case" />);
     const sideTextarea = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.keyDown(sideTextarea, { key: "Enter", isComposing: false });
     await waitFor(() => expect(screen.getByText("Sidechat bridge down")).toBeTruthy());

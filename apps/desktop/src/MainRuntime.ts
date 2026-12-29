@@ -333,8 +333,12 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     electronFetch
   );
   (rt as { terminalManager: TerminalSessionManager }).terminalManager = new TerminalSessionManager(
-    (event) => {
-      broadcastWorkbenchEvent(rt, "veloom:terminal:event", event);
+    (event, ownerWindowId) => {
+      const owner = ownerWindowId ?? rt.terminalManager?.getOwner(event.id);
+      const targets = owner
+        ? [owner as import("@veloom/shared/WorkbenchWindowTypes.js").WorkbenchWindowId]
+        : ["main" as const];
+      broadcastWorkbenchEvent(rt, "veloom:terminal:event", event, undefined, targets);
     }
   );
   (rt as { cliAgentInstaller: CliAgentInstaller }).cliAgentInstaller = new CliAgentInstaller(

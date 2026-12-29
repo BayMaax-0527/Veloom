@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import "../styles/vendor/VendorXterm.css";
 import { Eraser, RotateCw, Terminal as TerminalIcon } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import {
@@ -113,9 +114,9 @@ export function RightTerminalTab({
     try {
       fit.fit();
       if (sessionIdRef.current) {
-        void Promise.resolve(window.veloom.terminal.resize(sessionIdRef.current, term.cols, term.rows)).catch(
-          () => {}
-        );
+        void Promise.resolve(
+          getVeloomClient().terminal.resize(sessionIdRef.current, term.cols, term.rows)
+        ).catch(() => {});
       }
     } catch {
       // ignore transient layout measurement
@@ -123,7 +124,7 @@ export function RightTerminalTab({
   }, []);
 
   useEffect(() => {
-    if (!projectRoot) return;
+    if (!projectRoot || restartToken < 0) return;
     const host = hostRef.current;
     if (!host) return;
 
@@ -158,7 +159,7 @@ export function RightTerminalTab({
       }
     };
 
-    const unsubEvents = window.veloom.terminal.onEvent((ev) => {
+    const unsubEvents = getVeloomClient().terminal.onEvent((ev) => {
       if (disposed) return;
       if (!sessionIdRef.current) {
         const list = earlyEvents.get(ev.id) ?? [];
@@ -179,7 +180,7 @@ export function RightTerminalTab({
 
     const dataDisposable = term.onData((data) => {
       if (sessionIdRef.current) {
-        void Promise.resolve(window.veloom.terminal.write(sessionIdRef.current, data)).catch(() => {});
+        void Promise.resolve(getVeloomClient().terminal.write(sessionIdRef.current, data)).catch(() => {});
       }
     });
 
@@ -197,11 +198,11 @@ export function RightTerminalTab({
       skipAttachRef.current = false;
 
       const startFreshTerminal = async () => {
-        const created = await window.veloom.terminal.create(projectRoot, cols, rows);
+        const created = await getVeloomClient().terminal.create(projectRoot, cols, rows);
         if (disposed) {
           const migrating = disposedWhileMigrating || (tabId ? isTerminalMigrating(tabId) : false);
           if (!migrating) {
-            void Promise.resolve(window.veloom.terminal.kill(created.id)).catch(() => {});
+            void Promise.resolve(getVeloomClient().terminal.kill(created.id)).catch(() => {});
           }
           return;
         }
@@ -232,7 +233,7 @@ export function RightTerminalTab({
           }
         }
 
-        const attachFn = window.veloom?.terminal?.attach;
+        const attachFn = tryGetVeloomClient()?.terminal?.attach;
         if (targetPtyId && typeof attachFn === "function") {
           try {
             const attached = await attachFn(targetPtyId);
@@ -240,7 +241,7 @@ export function RightTerminalTab({
               const migrating = disposedWhileMigrating || (tabId ? isTerminalMigrating(tabId) : false);
               if (attached?.ok && !migrating) {
                 const attachedId = attached.id || targetPtyId;
-                void Promise.resolve(window.veloom?.terminal?.kill?.(attachedId)).catch(() => {});
+                void Promise.resolve(tryGetVeloomClient()?.terminal?.kill?.(attachedId)).catch(() => {});
               }
               return;
             }
@@ -317,7 +318,7 @@ export function RightTerminalTab({
       sessionIdRef.current = null;
       if (sid && !migrating) {
         if (tabId) removeTerminalPtySession(tabId);
-        void Promise.resolve(window.veloom.terminal.kill(sid)).catch(() => {});
+        void Promise.resolve(getVeloomClient().terminal.kill(sid)).catch(() => {});
       }
       term.dispose();
       termRef.current = null;
@@ -412,7 +413,17 @@ export function RightTerminalTab({
         {!projectRoot ? (
           <div className="dp-placeholder">{t("dr.term.noProject")}</div>
         ) : (
-          <div className="vl-xterm-host" ref={hostRef} onClick={() => termRef.current?.focus()} />
+          <div
+            className="vl-xterm-host"
+            ref={hostRef}
+            onClick={() => termRef.current?.focus()}
+            onKeyDown={(e) => {
+              if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                termRef.current?.focus();
+              }
+            }}
+          />
         )}
       </div>
     </div>

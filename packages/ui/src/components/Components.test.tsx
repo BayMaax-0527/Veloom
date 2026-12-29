@@ -1,8 +1,14 @@
-import { chatScope, references, removeReferences, stageReference } from "./surface/SurfaceReferences.js";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  BUILTIN_SURFACE_PLUGIN_ID,
+  type PromptAttachment,
+  type SpeechSessionEvent,
+  type StreamEvent,
+} from "@veloom/shared";
 import { parseSurfaceSpec } from "@veloom/shared/surface/SurfaceProtocol.js";
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useChatSessionMemory, useChatText } from "../app/UseChatSessionMemory.js";
 import { Popover } from "../primitives/Popover.js";
 import {
   createEmptyCoreState,
@@ -10,16 +16,125 @@ import {
   VeloomClientProvider,
 } from "../services/VeloomClient.js";
 import { BudgetNotice } from "./BudgetNotice.js";
-import { confirmAction, ConfirmDialogHost } from "./ConfirmDialog.js";
+import { ConfirmDialogHost, confirmAction } from "./ConfirmDialog.js";
 import { ErrorBoundary } from "./ErrorBoundary.js";
 import { OnboardingWizard } from "./OnboardingWizard.js";
-import { BUILTIN_SURFACE_PLUGIN_ID } from "@veloom/shared";
 import { buildInstalledPluginEntries } from "./PluginPresentation.js";
 import { PluginsHttpMcpAuthFields } from "./PluginsMcpAuthFields.js";
 import { PluginAvatar } from "./PluginsSidebar.js";
-import { useChatSessionMemory, useChatText } from "../app/UseChatSessionMemory.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
+import { chatScope, references, removeReferences, stageReference } from "./surface/SurfaceReferences.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
+
+function BoomTestComponent(): never {
+  throw new Error("boom-test-error");
+}
+
+function HttpMcpAuthHarness() {
+  const [headers, setHeaders] = useState("");
+  return (
+    <PluginsHttpMcpAuthFields
+      server={{
+        id: "slack",
+        name: "Slack",
+        transport: "http",
+        url: "https://mcp.slack.com/mcp",
+        enabled: true,
+        source: "user",
+      }}
+      busy={false}
+      importingGhCli={false}
+      inlineMcpUrl="https://mcp.slack.com/mcp"
+      onChangeUrl={() => {}}
+      bearerTokenDraft=""
+      onChangeBearerToken={() => {}}
+      inlineOAuthClientId=""
+      onChangeOAuthClientId={() => {}}
+      inlineOAuthClientSecret=""
+      onChangeOAuthClientSecret={() => {}}
+      inlineOAuthScopes=""
+      onChangeOAuthScopes={() => {}}
+      inlineOAuthCallbackPort=""
+      onChangeOAuthCallbackPort={() => {}}
+      inlineMcpHeaders={headers}
+      onChangeHeaders={setHeaders}
+      onOpenExternalUrl={() => {}}
+      onCopyCallbackUri={() => {}}
+    />
+  );
+}
+
+function QueueFollowUpHarness({ initialText }: { initialText: string }) {
+  const [input, setInput] = useState(initialText);
+  const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
+  const session = {
+    id: "s-queue",
+    projectId: "p-1",
+    providerId: "api:demo",
+    modelId: "gpt-5",
+    thoughtLevel: null,
+    acpSessionId: null,
+    title: "队列测试",
+    groupId: null,
+    pinned: false,
+    archived: false,
+    sortOrder: 0,
+    createdAt: "2026-12-15T00:00:00Z",
+    updatedAt: "2026-12-15T00:00:00Z",
+  };
+  const mem = useChatSessionMemory({
+    activeProjectId: "p-1",
+    activeSessionId: "s-queue",
+    activeSession: session,
+    visibleModelId: "gpt-5",
+    sessions: [session],
+    access: { revision: 1, grants: new Map(), signals: new Map(), allows: () => true, instances: {} },
+    input,
+    attachments,
+    setInput,
+    setAttachments,
+  });
+  return (
+    <div>
+      <button type="button" onClick={mem.enqueueFollowUp}>
+        入队
+      </button>
+      <button type="button" onClick={() => setInput("继续")}>
+        追问
+      </button>
+      <button
+        type="button"
+        onClick={() => mem.editQueuedFollowUp(mem.activeQueuedItems.find((item) => item.text === "继续")!)}
+      >
+        取回
+      </button>
+      <span data-testid="queue-state">
+        {mem.activeQueuedItems.map((i) => `${i.text}:${i.review ?? "ready"}`).join("|")}
+      </span>
+    </div>
+  );
+}
+
+function SpeechScopeHarness({ sessionId }: { sessionId: string }) {
+  const chatText = useChatText("proj-1", sessionId, true);
+  const speech = useSpeechRecorder({
+    value: chatText.input,
+    onChange: chatText.edit,
+    scopeKey: chatText.scopeKey,
+    readScopedValue: chatText.readByScope,
+    onChangeScopedValue: chatText.writeByScope,
+  });
+  return (
+    <div>
+      <button type="button" onClick={() => void speech.start()}>
+        开始录音
+      </button>
+      <span data-testid="active-draft">{chatText.input}</span>
+      <span data-testid="sess-a-draft">{chatText.readByScope(JSON.stringify(["proj-1", "sess-A"]))}</span>
+      <span data-testid="sess-b-draft">{chatText.readByScope(JSON.stringify(["proj-1", "sess-B"]))}</span>
+    </div>
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -50,14 +165,10 @@ describe("Veloom production UI components (Wave 5)", () => {
     });
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    function Boom(): never {
-      throw new Error("boom-test-error");
-    }
-
     try {
       render(
         <ErrorBoundary variant="panel" title="测试面板">
-          <Boom />
+          <BoomTestComponent />
         </ErrorBoundary>
       );
 
@@ -364,41 +475,7 @@ describe("Veloom production UI components (Wave 5)", () => {
   });
 
   it("PluginsHttpMcpAuthFields keeps advanced disclosure open while typing inside its fields", () => {
-    function Harness() {
-      const [headers, setHeaders] = useState("");
-      return (
-        <PluginsHttpMcpAuthFields
-          server={{
-            id: "slack",
-            name: "Slack",
-            transport: "http",
-            url: "https://mcp.slack.com/mcp",
-            enabled: true,
-            source: "user",
-          }}
-          busy={false}
-          importingGhCli={false}
-          inlineMcpUrl="https://mcp.slack.com/mcp"
-          onChangeUrl={() => {}}
-          bearerTokenDraft=""
-          onChangeBearerToken={() => {}}
-          inlineOAuthClientId=""
-          onChangeOAuthClientId={() => {}}
-          inlineOAuthClientSecret=""
-          onChangeOAuthClientSecret={() => {}}
-          inlineOAuthScopes=""
-          onChangeOAuthScopes={() => {}}
-          inlineOAuthCallbackPort=""
-          onChangeOAuthCallbackPort={() => {}}
-          inlineMcpHeaders={headers}
-          onChangeHeaders={setHeaders}
-          onOpenExternalUrl={() => {}}
-          onCopyCallbackUri={() => {}}
-        />
-      );
-    }
-
-    const { container } = render(<Harness />);
+    const { container } = render(<HttpMcpAuthHarness />);
     const details = container.querySelector("details") as HTMLDetailsElement | null;
     expect(details).not.toBeNull();
     expect(details?.open).toBe(false);
@@ -446,14 +523,14 @@ describe("Veloom production UI components (Wave 5)", () => {
   });
 
   it("useChatSessionMemory pauses queued follow-ups on cancelled/error turn_released and auto-dispatches on completed", async () => {
-    let eventListener: ((ev: any) => void) | null = null;
+    let eventListener: ((ev: StreamEvent) => void) | null = null;
     const sendSpy = vi.fn(async () => ({ ok: true }));
     let canShare = true;
     const { restore } = installMockVeloomClient({
       surface: { state: async () => ({ revision: 0, changes: {}, canShare }) },
       chat: {
         send: sendSpy,
-        onEvent: (cb: (ev: any) => void) => {
+        onEvent: (cb: (ev: StreamEvent) => void) => {
           eventListener = cb;
           return () => {
             if (eventListener === cb) eventListener = null;
@@ -462,61 +539,8 @@ describe("Veloom production UI components (Wave 5)", () => {
       },
     });
 
-    function QueueHarness({ initialText }: { initialText: string }) {
-      const [input, setInput] = useState(initialText);
-      const [attachments, setAttachments] = useState<any[]>([]);
-      const session = {
-        id: "s-queue",
-        projectId: "p-1",
-        providerId: "api:demo",
-        modelId: "gpt-5",
-        thoughtLevel: null,
-        acpSessionId: null,
-        title: "队列测试",
-        groupId: null,
-        pinned: false,
-        archived: false,
-        sortOrder: 0,
-        createdAt: "2026-12-15T00:00:00Z",
-        updatedAt: "2026-12-15T00:00:00Z",
-      };
-      const mem = useChatSessionMemory({
-        activeProjectId: "p-1",
-        activeSessionId: "s-queue",
-        activeSession: session,
-        visibleModelId: "gpt-5",
-        sessions: [session],
-        access: { revision: 1, grants: new Map(), signals: new Map(), allows: () => true, instances: {} },
-        input,
-        attachments,
-        setInput,
-        setAttachments: setAttachments as any,
-      });
-      return (
-        <div>
-          <button type="button" onClick={mem.enqueueFollowUp}>
-            入队
-          </button>
-          <button type="button" onClick={() => setInput("继续")}>
-            追问
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              mem.editQueuedFollowUp(mem.activeQueuedItems.find((item) => item.text === "继续")!)
-            }
-          >
-            取回
-          </button>
-          <span data-testid="queue-state">
-            {mem.activeQueuedItems.map((i) => `${i.text}:${i.review ?? "ready"}`).join("|")}
-          </span>
-        </div>
-      );
-    }
-
     try {
-      render(<QueueHarness initialText="排队追问一" />);
+      render(<QueueFollowUpHarness initialText="排队追问一" />);
       fireEvent.click(screen.getByRole("button", { name: "入队" }));
       expect(screen.getByTestId("queue-state").textContent).toBe("排队追问一:ready");
 
@@ -567,7 +591,7 @@ describe("Veloom production UI components (Wave 5)", () => {
   });
 
   it("useSpeechRecorder locks owner session draft at start() so switching sessions mid-recording never leaks into new session", async () => {
-    let speechEventCb: ((ev: any) => void) | null = null;
+    let speechEventCb: ((ev: SpeechSessionEvent) => void) | null = null;
     const stopSpy = vi.fn(async () => ({ ok: true, text: "完整语音转写" }));
     const { restore } = installMockVeloomClient({
       speech: {
@@ -590,18 +614,19 @@ describe("Veloom production UI components (Wave 5)", () => {
         pushAudioChunk: vi.fn(async () => ({ ok: true })),
         stopSession: stopSpy,
         cancelSession: vi.fn(async () => ({ ok: true })),
-        onSessionEvent: (cb: (ev: any) => void) => {
+        onSessionEvent: (cb: (ev: SpeechSessionEvent) => void) => {
           speechEventCb = cb;
           return () => {
             if (speechEventCb === cb) speechEventCb = null;
           };
         },
         onInstallProgress: () => () => {},
-      } as any,
+      } as never,
     });
 
     const origMediaDevices = navigator.mediaDevices;
-    const origAudioCtx = (window as any).AudioContext;
+    const audioWin = window as unknown as { AudioContext?: unknown };
+    const origAudioCtx = audioWin.AudioContext;
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
       value: {
@@ -633,28 +658,7 @@ describe("Veloom production UI components (Wave 5)", () => {
       }
       async close() {}
     }
-    (window as any).AudioContext = FakeAudioContext;
-
-    function SpeechScopeHarness({ sessionId }: { sessionId: string }) {
-      const chatText = useChatText("proj-1", sessionId, true);
-      const speech = useSpeechRecorder({
-        value: chatText.input,
-        onChange: chatText.edit,
-        scopeKey: chatText.scopeKey,
-        readScopedValue: chatText.readByScope,
-        onChangeScopedValue: chatText.writeByScope,
-      });
-      return (
-        <div>
-          <button type="button" onClick={() => void speech.start()}>
-            开始录音
-          </button>
-          <span data-testid="active-draft">{chatText.input}</span>
-          <span data-testid="sess-a-draft">{chatText.readByScope(JSON.stringify(["proj-1", "sess-A"]))}</span>
-          <span data-testid="sess-b-draft">{chatText.readByScope(JSON.stringify(["proj-1", "sess-B"]))}</span>
-        </div>
-      );
-    }
+    audioWin.AudioContext = FakeAudioContext;
 
     try {
       const { rerender } = render(<SpeechScopeHarness sessionId="sess-A" />);
@@ -673,7 +677,7 @@ describe("Veloom production UI components (Wave 5)", () => {
       expect(screen.getByTestId("active-draft").textContent).toBe("");
     } finally {
       Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: origMediaDevices });
-      (window as any).AudioContext = origAudioCtx;
+      audioWin.AudioContext = origAudioCtx;
       restore();
     }
   });

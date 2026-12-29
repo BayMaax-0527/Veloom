@@ -1,4 +1,5 @@
 import { t } from "@veloom/shared/I18n.js";
+import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
 import {
   inferDefaultSteerMode,
   isPluginCompatibleWithEngine,
@@ -6,7 +7,6 @@ import {
 } from "@veloom/shared/Types.js";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
 import { ActionCardTail } from "../components/ActionCardTail.js";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
 import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";
@@ -335,7 +335,6 @@ function AppChatComposerSeat({
       !!activeSession.loomReferenceEnabled
     : !activeSession && draftLoomRef;
   const state = loom.loom2Snapshot;
-  const visibleModel = currentModelId ?? currentProviderConfig?.currentModelId ?? null;
 
   const hasActivePermission = Boolean(app.pendingPermission || app.pendingElicitation);
   const isQuestionMinimized = Boolean(pendingQuestion && minimizedQuestionId === pendingQuestion.id);
@@ -511,7 +510,7 @@ function AppChatComposerSeat({
           }}
           onSend={() => void actions.handleSend(inline)}
           onQueueSend={!inline ? handleBusySubmit : undefined}
-          onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
+          onCancel={() => activeSessionId && void getVeloomClient().chat.cancel(activeSessionId)}
           planMode={!inline && planMode}
           onTogglePlanMode={!inline ? handleTogglePlanMode : undefined}
           onExitPlanMode={
@@ -722,7 +721,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         onPermissionDecision={(optionId, requestId) => actions.handlePermissionDecision(optionId, requestId)}
         onElicitationDecision={handleElicitationDecision}
         onOpenExternalUrl={async (url) => {
-          const res = await window.veloom.files.openExternalUrl(url);
+          const res = await getVeloomClient().files.openExternalUrl(url);
           return Boolean(res?.ok);
         }}
         pendingSteers={!inline ? app.agentWorkflow?.queue?.nextStep : undefined}

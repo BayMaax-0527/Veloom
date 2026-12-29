@@ -1,3 +1,22 @@
+import {
+  addTopAreaChild$,
+  codeBlockPlugin,
+  codeMirrorPlugin,
+  editImageToolbarComponent$,
+  headingsPlugin,
+  imagePlugin,
+  linkDialogPlugin,
+  linkPlugin,
+  listsPlugin,
+  MDXEditor,
+  type MDXEditorMethods,
+  markdownShortcutPlugin,
+  quotePlugin,
+  realmPlugin,
+  searchPlugin,
+  tablePlugin,
+  thematicBreakPlugin,
+} from "@mdxeditor/editor";
 import type React from "react";
 import {
   forwardRef,
@@ -9,45 +28,27 @@ import {
   useState,
 } from "react";
 import { useT } from "../../app/UseLocale.js";
-import {
-  MDXEditor,
-  addTopAreaChild$,
-  codeBlockPlugin,
-  codeMirrorPlugin,
-  editImageToolbarComponent$,
-  headingsPlugin,
-  imagePlugin,
-  linkDialogPlugin,
-  linkPlugin,
-  listsPlugin,
-  markdownShortcutPlugin,
-  quotePlugin,
-  realmPlugin,
-  searchPlugin,
-  tablePlugin,
-  thematicBreakPlugin,
-  type MDXEditorMethods,
-} from "@mdxeditor/editor";
+import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 import "../../styles/vendor/VendorMdxEditor.css";
+import { veloomSyntaxHighlighting } from "../CodeHighlightStyle.js";
+import type { DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
+import { getVeloomCodeLanguages, VeloomCodeBlock } from "./CodeBlockSurface.js";
+import { VeloomImageDialog, VeloomImageTools } from "./ImageControls.js";
+import { createVeloomLinkDialog } from "./LinkControls.js";
 import {
   isRemoteDocumentImage,
   isSafeDocumentUrl,
   resolveDocumentImagePreviewUrl,
   richMarkdownPlugin,
 } from "./RichFormatting.js";
-import { VeloomImageDialog, VeloomImageTools } from "./ImageControls.js";
-import { createVeloomLinkDialog } from "./LinkControls.js";
-import { getVeloomCodeLanguages, VeloomCodeBlock } from "./CodeBlockSurface.js";
-import { veloomSyntaxHighlighting } from "../CodeHighlightStyle.js";
-import type { DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
+import { RichEditorChrome } from "./RichMarkdownChrome.js";
 import {
-  SurfaceBridgeContext,
   loadImageFileAsDataUrl,
   renderEditorIcon,
-  translateZh,
   type SurfaceBridge,
+  SurfaceBridgeContext,
+  translateZh,
 } from "./RichMarkdownConfig.js";
-import { RichEditorChrome } from "./RichMarkdownChrome.js";
 
 export interface RichMarkdownSurfaceHandle {
   scrollToHeading: (index: number, text: string) => void;
@@ -85,6 +86,16 @@ interface RichMarkdownSurfaceProps {
 
 /** 富文本代码块的 CodeMirror 扩展：模块级常量，保持 MDXEditor 依赖数组引用稳定。 */
 const CODE_BLOCK_EXTENSIONS = [veloomSyntaxHighlighting];
+
+function flashElement(target: HTMLElement) {
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  target.classList.remove("vl-heading-flash");
+  void target.offsetWidth;
+  target.classList.add("vl-heading-flash");
+  setTimeout(() => target.classList.remove("vl-heading-flash"), 1400);
+}
 
 const veloomEditorUiPlugin = realmPlugin({
   init(realm) {
@@ -149,16 +160,6 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
       }
       lastExternalValueRef.current = value;
     }, [value]);
-
-    const flashElement = (target: HTMLElement) => {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-      target.tabIndex = -1;
-      target.focus({ preventScroll: true });
-      target.classList.remove("vl-heading-flash");
-      void target.offsetWidth;
-      target.classList.add("vl-heading-flash");
-      setTimeout(() => target.classList.remove("vl-heading-flash"), 1400);
-    };
 
     useImperativeHandle(
       ref,
@@ -245,9 +246,10 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
             : async (file) => {
                 const dataUrl = await loadImageFileAsDataUrl(file);
                 const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;
-                if (rootDir && window.veloom?.files?.saveImageAsset) {
+                const saveImageAsset = tryGetVeloomClient()?.files?.saveImageAsset;
+                if (rootDir && saveImageAsset) {
                   try {
-                    const saved = await window.veloom.files.saveImageAsset({
+                    const saved = await saveImageAsset({
                       projectRoot: rootDir,
                       fileName: file.name || "image.png",
                       mimeType: file.type || "image/png",

@@ -98,7 +98,9 @@ function laneIdentity(route: CoreRoute) {
   // A custom gateway may use its own header name. Keep matching identical header sets.
   if (!Object.keys(route.profile.headers ?? {}).length) return route.provider;
   const pairs: Array<[string, string]> = [];
-  headers.forEach((value, name) => pairs.push([name, value]));
+  headers.forEach((value, name) => {
+    pairs.push([name, value]);
+  });
   return key(url.origin, pairs);
 }
 

@@ -365,7 +365,7 @@ export function MarkdownEditorHeader({
   );
 
   return (
-    <header className="editor-header" aria-label={t("mr.header.ariaToolbar")}>
+    <header className="editor-header" role="toolbar" aria-label={t("mr.header.ariaToolbar")}>
       <div className="editor-header-start">
         {headerStart ?? (
           <>

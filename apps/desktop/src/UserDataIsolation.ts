@@ -61,12 +61,17 @@ export function applyDevUserDataIsolation(
 
 function canonicalForCompare(pathStr: string): string {
   const resolved = resolve(pathStr);
-  let real = resolved;
-  try {
-    real = realpathSync(resolved);
-  } catch {
-    real = resolved;
-  }
+  const resolveDeepestExisting = (candidate: string): string => {
+    try {
+      return realpathSync.native(candidate);
+    } catch {
+      const parent = dirname(candidate);
+      if (parent === candidate) return candidate;
+      const tail = candidate.slice(parent.length).replace(/^[\\/]+/, "");
+      return tail ? join(resolveDeepestExisting(parent), tail) : resolveDeepestExisting(parent);
+    }
+  };
+  const real = resolveDeepestExisting(resolved);
   const normalized = real.normalize("NFC");
   return process.platform === "win32" || process.platform === "darwin"
     ? normalized.toLowerCase()

@@ -437,7 +437,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   data-turn-flash={flashedTurnMsgId === m.id ? "true" : undefined}
                   data-actions-reveal={idx === lastUserIdx ? "always" : "hover"}
                   data-search-target={effectiveSearchTargetId === m.id || undefined}
-                  tabIndex={0}
+                  tabIndex={-1}
                 >
                   {editingUserMsgId === m.id ? (
                     <div className="msg-user-edit-box">
@@ -701,7 +701,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   key={m.id}
                   data-message-id={m.id}
                   data-search-target={effectiveSearchTargetId === m.id || undefined}
-                  tabIndex={0}
+                  tabIndex={-1}
                 >
                   <MessageTimeline
                     blocks={getRenderableBlocks(m)}

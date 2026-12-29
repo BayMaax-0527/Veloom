@@ -11,36 +11,29 @@ import type { ApiProtocol, ApiProviderProfile, ApiTestResult } from "@veloom/sha
 import {
   Activity,
   ArrowLeft,
-  Check,
   CheckCircle2,
-  ChevronRight,
   Download,
   Eye,
   EyeOff,
   Loader2,
-  Plus,
-  Search,
   ShieldCheck,
-  Star,
-  X,
   XCircle,
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
-import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import {
-  API_VENDOR_CATALOG,
-  API_VENDOR_GROUPS,
   type ApiVendorPreset,
   detectProtocolFromUrl,
   findVendorPresetByBaseUrl,
   sanitizeDraftBaseUrl,
 } from "./ApiProviderCatalog.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
-
-const MASKED_SECRET = "••••••••";
+import { SettingsApiAdvancedFields } from "./SettingsApiAdvancedFields.js";
+import { SettingsApiModelPicker } from "./SettingsApiModelPicker.js";
+import { SettingsApiVendorPicker } from "./SettingsApiVendorPicker.js";
 
 function parseKeyValueLines(raw: string, separator: "=" | ":"): Record<string, string> | undefined {
   const out: Record<string, string> = {};
@@ -124,10 +117,10 @@ export function SettingsApiProfileForm({
   const [editingApiId] = useState<string | null>(initialProfile?.id ?? null);
   const [loadedExistingIds, setLoadedExistingIds] = useState<string[]>([]);
   useEffect(() => {
-    if (editingApiId || typeof window.veloom?.providers?.listApiProfiles !== "function") return;
+    const listApiProfiles = tryGetVeloomClient()?.providers?.listApiProfiles;
+    if (editingApiId || typeof listApiProfiles !== "function") return;
     let active = true;
-    void window.veloom.providers
-      .listApiProfiles()
+    void listApiProfiles()
       .then((list) => {
         if (active && Array.isArray(list)) setLoadedExistingIds(list.map((p) => p.id));
       })
@@ -136,6 +129,7 @@ export function SettingsApiProfileForm({
       active = false;
     };
   }, [editingApiId]);
+
   const [apiName, setApiName] = useState(initialProfile?.name ?? initialPreset?.name ?? "");
   const [apiProtocol, setApiProtocol] = useState<ApiProtocol>(
     initialProfile?.protocol ?? initialPreset?.protocol ?? "openai-compatible"
@@ -219,19 +213,6 @@ export function SettingsApiProfileForm({
     setFetchingApiModels(false);
     setTestingDraft(false);
   }
-
-  const vendorQuery = vendorSearch.trim().toLowerCase();
-  const filteredGroups = API_VENDOR_GROUPS.map((group) => ({
-    ...group,
-    items: API_VENDOR_CATALOG.filter((item) => {
-      if (item.group !== group.id) return false;
-      if (!vendorQuery) return true;
-      return [item.label, item.name, item.description, item.baseUrl, item.keywords ?? "", ...item.models]
-        .join(" ")
-        .toLowerCase()
-        .includes(vendorQuery);
-    }),
-  })).filter((g) => g.items.length > 0);
 
   const filteredFetchedModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
@@ -359,7 +340,7 @@ export function SettingsApiProfileForm({
     setFetchingApiModels(true);
     onNotice(null);
     try {
-      const res = await window.veloom.providers.fetchApiModels({
+      const res = await getVeloomClient().providers.fetchApiModels({
         protocol: apiProtocol,
         baseUrl: targetUrl,
         apiKey: effectiveApiKey,
@@ -411,7 +392,7 @@ export function SettingsApiProfileForm({
     setTestingDraft(true);
     setDraftApiTestResult(null);
     try {
-      const res = await window.veloom.providers.testApiProfile(draft);
+      const res = await getVeloomClient().providers.testApiProfile(draft);
       if (mountedRef.current && seq === testSeqRef.current) setDraftApiTestResult(res);
     } catch (err) {
       if (mountedRef.current && seq === testSeqRef.current) {
@@ -449,14 +430,15 @@ export function SettingsApiProfileForm({
     setSaving(true);
     try {
       let draft = initialDraft;
-      if (!editingApiId && typeof window.veloom?.providers?.listApiProfiles === "function") {
-        const latest = await window.veloom.providers.listApiProfiles().catch(() => null);
+      const providersApi = getVeloomClient().providers;
+      if (!editingApiId && typeof providersApi.listApiProfiles === "function") {
+        const latest = await providersApi.listApiProfiles().catch(() => null);
         if (Array.isArray(latest)) {
           const mergedIds = [...(existingProfileIds ?? []), ...latest.map((p) => p.id)];
           draft = buildDraftApiProfile(mergedIds);
         }
       }
-      const updated = await window.veloom.providers.upsertApiProfile(draft);
+      const updated = await providersApi.upsertApiProfile(draft);
       const persisted = updated.find((p) => p.id === draft.id) ?? draft;
       await onSaved(updated, persisted.name, persisted, setAsDefaultChat);
     } catch (error) {
@@ -468,63 +450,12 @@ export function SettingsApiProfileForm({
 
   if (step === "pick") {
     return (
-      <div className="vl-api-inline-panel">
-        <div className="vl-api-inline-head">
-          <button type="button" className="vl-modal-text-btn" onClick={onCancel}>
-            <ArrowLeft size={13} />
-            <span>{t("sp.common.backToList")}</span>
-          </button>
-          <span className="vl-api-inline-title">{t("sp.api.pickVendorTitle")}</span>
-          <div className="vl-api-search-pill">
-            <Search size={13} />
-            <input
-              type="search"
-              aria-label={t("sp.api.searchVendorAria")}
-              placeholder={t("sp.api.searchVendorPlaceholder")}
-              value={vendorSearch}
-              onChange={(e) => setVendorSearch(e.target.value)}
-            />
-          </div>
-        </div>
-
-        <div className="vl-api-vendor-groups">
-          {filteredGroups.map((group) => (
-            <div className="vl-api-vendor-group" key={group.id}>
-              <div className="vl-api-vendor-group-title">{group.label}</div>
-              <div className="vl-api-vendor-grid">
-                {group.items.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className="vl-api-vendor-card"
-                    onClick={() => selectVendorPreset(preset)}
-                  >
-                    <ProviderBrandIcon
-                      brandId={preset.brandId ?? null}
-                      provider={{
-                        kind: "api",
-                        id: `api:${preset.id}`,
-                        label: preset.name || preset.label,
-                        protocol: preset.protocol,
-                        baseUrl: preset.baseUrl,
-                      }}
-                      size={18}
-                      className="vl-engine-brand"
-                    />
-                    <div className="vl-api-vendor-card-body">
-                      <strong>{preset.label}</strong>
-                      <small>{preset.description}</small>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-          {filteredGroups.length === 0 && (
-            <div className="vl-cli-empty-channels">{t("sp.api.noMatchingVendor")}</div>
-          )}
-        </div>
-      </div>
+      <SettingsApiVendorPicker
+        vendorSearch={vendorSearch}
+        onVendorSearchChange={setVendorSearch}
+        onCancel={onCancel}
+        onSelectPreset={selectVendorPreset}
+      />
     );
   }
 
@@ -629,261 +560,57 @@ export function SettingsApiProfileForm({
           {urlHint && <p className="vl-api-url-hint">{urlHint}</p>}
         </div>
 
-        {/* Core Row 2: Selected Models + ★ Default + Searchable Checklist + Manual Add */}
-        <div className="vl-settings-row vl-api-form-col">
-          <div className="vl-api-field-head">
-            <div className="vl-setting-label">
-              {t("sp.api.enabledModelsLabel", { count: selectedModels.length })}
-            </div>
-            <span className="vl-api-field-tip">{t("sp.api.starToSetDefaultHint")}</span>
-          </div>
+        <SettingsApiModelPicker
+          apiBaseUrl={apiBaseUrl}
+          selectedModels={selectedModels}
+          defaultModel={defaultModel}
+          fetchedModels={fetchedModels}
+          filteredFetchedModels={filteredFetchedModels}
+          modelSearch={modelSearch}
+          manualModelInput={manualModelInput}
+          onModelSearchChange={setModelSearch}
+          onManualModelInputChange={setManualModelInput}
+          onSetDefaultModel={setDefaultModel}
+          onToggleModel={toggleModelSelection}
+          onSelectShownModels={() => {
+            const toAdd = filteredFetchedModels.slice(0, 30);
+            const next = uniqueNonEmpty([...selectedModels, ...toAdd]);
+            setSelectedModels(next);
+            if (!defaultModel) setDefaultModel(preferred(next));
+          }}
+          onClearSelectedModels={() => {
+            setSelectedModels([]);
+            setDefaultModel("");
+          }}
+          onAddManualModels={handleAddManualModels}
+        />
 
-          {selectedModels.length > 0 && !defaultModel && <p role="status">{t("sp.api.notChat")}</p>}
-          <div className="vl-api-selected-chips" aria-label={t("sp.api.enabledModelsAria")}>
-            {selectedModels.length === 0 ? (
-              <span className="vl-rule-empty">{t("sp.api.noModelsSelected")}</span>
-            ) : (
-              selectedModels.map((modelId) => {
-                const isDefault = defaultModel === modelId;
-                return (
-                  <span key={modelId} className={`vl-api-model-chip${isDefault ? " is-default" : ""}`}>
-                    <button
-                      type="button"
-                      className={`vl-api-model-star${isDefault ? " is-active" : ""}`}
-                      data-tooltip={
-                        isDefault
-                          ? t("sp.api.currentDefaultModel")
-                          : t("sp.api.setDefaultModel", { model: modelId })
-                      }
-                      aria-label={
-                        isDefault
-                          ? t("sp.api.isDefaultModelAria", { model: modelId })
-                          : t("sp.api.setDefaultModel", { model: modelId })
-                      }
-                      disabled={!isChatCandidate(apiBaseUrl, modelId)}
-                      onClick={() => setDefaultModel(modelId)}
-                    >
-                      <Star size={11} fill={isDefault ? "currentColor" : "none"} />
-                    </button>
-                    <code>{modelId}</code>
-                    <button
-                      type="button"
-                      className="vl-rule-chip-rm"
-                      data-tooltip={t("sp.api.removeModel", { model: modelId })}
-                      aria-label={t("sp.api.removeModel", { model: modelId })}
-                      onClick={() => toggleModelSelection(modelId)}
-                    >
-                      <X size={11} />
-                    </button>
-                  </span>
-                );
-              })
-            )}
-          </div>
-
-          {fetchedModels.length > 0 && (
-            <div className="vl-api-fetched-box">
-              <div className="vl-api-fetched-bar">
-                <div className="vl-api-search-pill is-compact">
-                  <Search size={12} />
-                  <input
-                    type="search"
-                    aria-label={t("sp.api.filterFetchedModelsAria")}
-                    placeholder={t("sp.api.searchAvailableModelsPlaceholder", {
-                      count: fetchedModels.length,
-                    })}
-                    value={modelSearch}
-                    onChange={(e) => setModelSearch(e.target.value)}
-                  />
-                </div>
-                <button
-                  type="button"
-                  className="vl-modal-text-btn"
-                  onClick={() => {
-                    const toAdd = filteredFetchedModels.slice(0, 30);
-                    const next = uniqueNonEmpty([...selectedModels, ...toAdd]);
-                    setSelectedModels(next);
-                    if (!defaultModel) setDefaultModel(preferred(next));
-                  }}
-                >
-                  {filteredFetchedModels.length > 30 ? t("sp.api.selectFirst30") : t("sp.api.selectAllShown")}
-                </button>
-                {selectedModels.length > 0 && (
-                  <button
-                    type="button"
-                    className="vl-modal-text-btn"
-                    onClick={() => {
-                      setSelectedModels([]);
-                      setDefaultModel("");
-                    }}
-                  >
-                    {t("sp.api.clearSelected")}
-                  </button>
-                )}
-              </div>
-              <div
-                className="vl-api-fetched-list"
-                role="listbox"
-                aria-label={t("sp.api.fetchedModelsListAria")}
-              >
-                {filteredFetchedModels.map((modelId) => {
-                  const checked = selectedModels.includes(modelId);
-                  return (
-                    <button
-                      key={modelId}
-                      type="button"
-                      role="option"
-                      aria-selected={checked}
-                      className={`vl-api-fetched-item${checked ? " is-checked" : ""}`}
-                      onClick={() => toggleModelSelection(modelId)}
-                    >
-                      <span className="vl-api-fetched-check">{checked && <Check size={11} />}</span>
-                      <code>{modelId}</code>
-                    </button>
-                  );
-                })}
-                {filteredFetchedModels.length === 0 && (
-                  <div className="vl-api-fetched-empty">
-                    {t("sp.api.noMatchingModel", { query: modelSearch })}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          <div className="vl-rule-input-row">
-            <input
-              type="text"
-              className="text-input"
-              style={{ fontFamily: "var(--mono)" }}
-              aria-label={t("sp.api.manualModelAria")}
-              placeholder={t("sp.api.manualModelPlaceholder")}
-              value={manualModelInput}
-              onChange={(e) => setManualModelInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (isImeComposing(e)) return;
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  handleAddManualModels();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="vl-modal-pill-btn"
-              disabled={!manualModelInput.trim()}
-              onClick={handleAddManualModels}
-            >
-              <Plus size={13} />
-              <span>{t("sp.api.add")}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Progressive Disclosure: Advanced Connection Settings */}
-        <details
-          className="vl-settings-disclosure vl-api-advanced"
+        <SettingsApiAdvancedFields
           open={advancedOpen}
-          onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
-        >
-          <summary>
-            <span>{t("sp.api.advancedSummary")}</span>
-            <small>{t("sp.api.advancedSub")}</small>
-            <ChevronRight size={14} />
-          </summary>
-          <div className="vl-api-advanced-grid">
-            <label className="vl-api-adv-field">
-              <span>{t("sp.api.displayName")}</span>
-              <input
-                className="text-input"
-                aria-label={t("sp.api.displayNameAria")}
-                placeholder={t("sp.api.displayNamePlaceholder")}
-                value={apiName}
-                onChange={(e) => setApiName(e.target.value)}
-              />
-            </label>
-            <label className="vl-api-adv-field">
-              <span>{t("sp.api.protocolLabel")}</span>
-              <select
-                className="text-input"
-                aria-label={t("sp.api.protocolAria")}
-                value={apiProtocol}
-                onChange={(e) => {
-                  invalidateAsyncDraftChecks();
-                  setApiProtocol(e.target.value as ApiProtocol);
-                }}
-              >
-                <option value="openai-compatible">{t("sp.api.protocolOpenAiOption")}</option>
-                <option value="gemini">Google Gemini API</option>
-              </select>
-            </label>
-            <label className="vl-api-adv-field is-full">
-              <span>API Base URL</span>
-              <input
-                className="text-input"
-                style={{ fontFamily: "var(--mono)" }}
-                aria-label="API Base URL"
-                placeholder={t("sp.api.baseUrlPlaceholder")}
-                value={apiBaseUrl}
-                onChange={(e) => handleBaseUrlChange(e.target.value)}
-                onBlur={handleBaseUrlBlur}
-              />
-            </label>
-            <label className="vl-api-adv-field is-full">
-              <span>{t("sp.api.thoughtLevelsLabel")}</span>
-              <input
-                className="text-input"
-                aria-label={t("sp.api.thoughtLevelsAria")}
-                placeholder={t("sp.api.thoughtLevelsPlaceholder")}
-                value={apiThoughtText}
-                onChange={(e) => setApiThoughtText(e.target.value)}
-              />
-            </label>
-            <label className="vl-api-adv-field is-full">
-              <span>{t("sp.api.customHeadersLabel")}</span>
-              {Object.keys(storedHeaders).length > 0 && (
-                <div className="vl-rule-tags" aria-label={t("settings.secret.configuredHeadersLabel")}>
-                  {Object.keys(storedHeaders).map((headerKey) => (
-                    <span key={headerKey} className="vl-rule-chip">
-                      <code>
-                        {headerKey}: {MASKED_SECRET}
-                      </code>
-                      <button
-                        type="button"
-                        className="vl-rule-chip-rm"
-                        data-tooltip={t("settings.secret.removeHeaderAria", { name: headerKey })}
-                        aria-label={t("settings.secret.removeHeaderAria", { name: headerKey })}
-                        onClick={() => {
-                          setStoredHeaders((prev) => {
-                            const next = { ...prev };
-                            delete next[headerKey];
-                            return next;
-                          });
-                        }}
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-              <textarea
-                className="sched-textarea"
-                rows={2}
-                autoComplete="off"
-                spellCheck={false}
-                aria-label={t("sp.api.customHeadersAria")}
-                placeholder={
-                  Object.keys(storedHeaders).length > 0
-                    ? t("settings.secret.addOrReplaceHeadersPlaceholder")
-                    : t("sp.api.customHeadersPlaceholder")
-                }
-                value={apiHeadersText}
-                onChange={(e) => setApiHeadersText(e.target.value)}
-              />
-            </label>
-          </div>
-        </details>
+          onOpenChange={setAdvancedOpen}
+          apiName={apiName}
+          onApiNameChange={setApiName}
+          apiProtocol={apiProtocol}
+          onApiProtocolChange={(nextProtocol) => {
+            invalidateAsyncDraftChecks();
+            setApiProtocol(nextProtocol);
+          }}
+          apiBaseUrl={apiBaseUrl}
+          onBaseUrlChange={handleBaseUrlChange}
+          onBaseUrlBlur={handleBaseUrlBlur}
+          apiThoughtText={apiThoughtText}
+          onApiThoughtTextChange={setApiThoughtText}
+          storedHeaders={storedHeaders}
+          onRemoveStoredHeader={(headerKey) => {
+            setStoredHeaders((prev) => {
+              const next = { ...prev };
+              delete next[headerKey];
+              return next;
+            });
+          }}
+          apiHeadersText={apiHeadersText}
+          onApiHeadersTextChange={setApiHeadersText}
+        />
       </div>
 
       {draftApiTestResult && (

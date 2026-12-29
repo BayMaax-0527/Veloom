@@ -1,10 +1,12 @@
-import { t } from "@veloom/shared/I18n.js";
-import { useCallback, useEffect, useRef, useState } from "react";
 import type { PromptAttachment } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { mergePromptAttachments } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type { SettingsDataTab, SettingsSection } from "../components/SettingsSectionMeta.js";
 import type { ProvidersSubTab, SettingsNavigateOptions } from "../components/SettingsView.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 
 export function useOverlayModals() {
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -116,9 +118,10 @@ export function useQuickChatDropHandler(opts: {
       const arr = Array.from(files ?? []);
       if (arr.length === 0 && extraPaths.length === 0) return;
       setQuickOpen(true);
-      if (typeof window.veloom?.files?.resolveDroppedFiles !== "function") return;
+      const filesApi = tryGetVeloomClient()?.files;
+      if (typeof filesApi?.resolveDroppedFiles !== "function") return;
       try {
-        const res = await window.veloom.files.resolveDroppedFiles(arr, activeProjectPath, extraPaths);
+        const res = await filesApi.resolveDroppedFiles(arr, activeProjectPath, extraPaths);
         const merged = mergePromptAttachments(
           quickAttachmentsRef.current,
           res.attachments ?? [],

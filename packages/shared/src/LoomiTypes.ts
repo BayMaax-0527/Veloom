@@ -78,7 +78,7 @@ export function normalizeLoomiAppearance(
   raw: Partial<LoomiAppearanceConfig> | null | undefined,
   fallback: LoomiAppearanceConfig = DEFAULT_LOOMI_APPEARANCE
 ): LoomiAppearanceConfig {
-  const hasRawName = Boolean(raw && Object.prototype.hasOwnProperty.call(raw, "name"));
+  const hasRawName = Boolean(raw && Object.hasOwn(raw, "name"));
   const resolvedName = hasRawName ? normalizeLoomiName(raw?.name) : normalizeLoomiName(fallback.name);
   const base: LoomiAppearanceConfig = {
     species: isLoomiSpeciesId(raw?.species) ? raw.species : fallback.species,

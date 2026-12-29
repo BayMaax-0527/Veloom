@@ -188,7 +188,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
           skippedConflicts = migrated.skippedConflicts;
         }
         const updated = rebindProjectPath(rt.db, projectId, resolvedDir);
-        stopActiveFileWatcher(rt);
+        rt.workbenchHub?.closeWindowsForProject?.(projectId);
+        stopActiveFileWatcher(rt, { force: true });
         await rt.loomCore.settingsChanged().catch(() => {});
         return {
           ok: true,

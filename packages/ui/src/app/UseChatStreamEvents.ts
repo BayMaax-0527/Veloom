@@ -16,6 +16,7 @@ import type {
 import { t } from "@veloom/shared/I18n.js";
 import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
 import { fetchTranscript, resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
 
@@ -67,32 +68,7 @@ export interface UseChatStreamEventsParams {
 }
 
 export function useChatStreamEvents(params: UseChatStreamEventsParams) {
-  const {
-    activeProjectId,
-    activeSessionId,
-    currentProviderId,
-    currentProviderConfig,
-    activeProjectPathRef,
-    activeSessionRef,
-    searchQueryRef,
-    navigateRef,
-    refreshDrafts,
-    refreshLoomOverview,
-    reloadExtensions,
-    onAppStateRestored,
-    setDrafts,
-    navTabRef,
-    setShowRightPane,
-    setChatRightPaneOpen,
-    setSystemTheme,
-    setProviderConfigs,
-    setSessions,
-    setMessages,
-    enqueueWebUrl,
-    setPluginAuthProbes,
-    setInlineAiTasksByFile,
-    setErrorText,
-  } = params;
+  const { activeSessionId, currentProviderId, currentProviderConfig, activeSessionRef } = params;
 
   const [liveTurns, setLiveTurns] = useState<Record<string, LiveTurnState>>({});
   const liveTurnsRef = useRef<Record<string, LiveTurnState>>({});
@@ -143,10 +119,8 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     };
   }, []);
   const messagesFetchSeqRef = resolveSharedMessagesFetchSeqRef(activeSessionRef, params.messagesFetchSeqRef);
-  const activeProjectIdRef = useRef(activeProjectId);
-  activeProjectIdRef.current = activeProjectId;
-  const onAppStateRestoredRef = useRef(onAppStateRestored);
-  onAppStateRestoredRef.current = onAppStateRestored;
+  const latestRef = useRef({ params, messagesFetchSeqRef });
+  latestRef.current = { params, messagesFetchSeqRef };
   const [commandsBySession, setCommandsBySession] = useState<
     Record<string, { providerId: ProviderId; commands: AvailableCommandItem[] }>
   >({});
@@ -212,38 +186,40 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       };
       deltaRafId = requestAnimationFrame(paint);
     };
-    const unsub = window.veloom.chat.onEvent((ev) => {
+    const unsub = getVeloomClient().chat.onEvent((ev) => {
+      const { params: cur, messagesFetchSeqRef: fetchSeqRef } = latestRef.current;
+
       if (ev.type === "draft_proposed") {
-        if (ev.draft.projectRoot !== activeProjectPathRef.current) return;
-        setDrafts((prev) => [ev.draft, ...prev.filter((d) => d.draftId !== ev.draft.draftId)]);
-        if (!navTabRef || navTabRef.current === "chat") {
-          if (setChatRightPaneOpen) setChatRightPaneOpen(true);
-          else setShowRightPane(true);
+        if (ev.draft.projectRoot !== cur.activeProjectPathRef.current) return;
+        cur.setDrafts((prev) => [ev.draft, ...prev.filter((d) => d.draftId !== ev.draft.draftId)]);
+        if (!cur.navTabRef || cur.navTabRef.current === "chat") {
+          if (cur.setChatRightPaneOpen) cur.setChatRightPaneOpen(true);
+          else cur.setShowRightPane(true);
         }
         return;
       }
 
       if (ev.type === "theme_changed") {
-        setSystemTheme(ev.resolvedTheme);
+        cur.setSystemTheme(ev.resolvedTheme);
         return;
       }
 
       if (ev.type === "draft_updated") {
-        setDrafts((prev) => prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d)));
+        cur.setDrafts((prev) => prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d)));
         return;
       }
 
       if (ev.type === "schedule_run_updated") {
         setLatestScheduleRun({ taskId: ev.taskId, run: ev.run });
         if (ev.run.status === "succeeded" || ev.run.status === "partial") {
-          void refreshLoomOverview().catch(() => {});
+          void cur.refreshLoomOverview().catch(() => {});
         }
         return;
       }
 
       if (ev.type === "config_updated") {
-        if (activeSessionRef.current === ev.sessionId) {
-          setProviderConfigs((prev) => ({ ...prev, [ev.config.providerId]: ev.config }));
+        if (cur.activeSessionRef.current === ev.sessionId) {
+          cur.setProviderConfigs((prev) => ({ ...prev, [ev.config.providerId]: ev.config }));
         }
         return;
       }
@@ -254,7 +230,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "session_updated") {
-        setSessions((prev) => prev.map((s) => (s.id === ev.session.id ? ev.session : s)));
+        cur.setSessions((prev) => prev.map((s) => (s.id === ev.session.id ? ev.session : s)));
         return;
       }
 
@@ -274,7 +250,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       if (ev.type === "browser_open_url") {
         if (!isSafeBrowserOpenUrl(ev.url)) return;
         const hasActiveTurn = Object.keys(liveTurnsRef.current).length > 0;
-        if (navTabRef && navTabRef.current !== "chat" && !hasActiveTurn) {
+        if (cur.navTabRef && cur.navTabRef.current !== "chat" && !hasActiveTurn) {
           return;
         }
         const now = Date.now();
@@ -292,12 +268,13 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         recentBrowserOpensRef.current = recent;
         const openBrowser = () => {
           if (!mountedRef.current) return;
-          if (setChatRightPaneOpen) setChatRightPaneOpen(true);
-          else setShowRightPane(true);
-          enqueueWebUrl(ev.url);
+          const live = latestRef.current.params;
+          if (live.setChatRightPaneOpen) live.setChatRightPaneOpen(true);
+          else live.setShowRightPane(true);
+          live.enqueueWebUrl(ev.url);
         };
-        if (hasActiveTurn && navTabRef && navTabRef.current !== "chat") {
-          void Promise.resolve(navigateRef.current("chat"))
+        if (hasActiveTurn && cur.navTabRef && cur.navTabRef.current !== "chat") {
+          void Promise.resolve(cur.navigateRef.current("chat"))
             .then((ok) => {
               if (ok === false) return;
               openBrowser();
@@ -326,9 +303,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "plugin_auth_changed") {
-        setPluginAuthProbes((prev) => ({ ...prev, [ev.result.pluginKey]: ev.result }));
+        cur.setPluginAuthProbes((prev) => ({ ...prev, [ev.result.pluginKey]: ev.result }));
         if (ev.result.state === "ready" || ev.result.state === "disabled") {
-          void reloadExtensions().catch(() => {});
+          void cur.reloadExtensions().catch(() => {});
         }
         return;
       }
@@ -344,23 +321,24 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         };
         liveTurnsRef.current = { ...liveTurnsRef.current, [ev.sessionId]: startedState };
         flushLiveTurnsSnapshot();
-        setSessions((prev) =>
+        cur.setSessions((prev) =>
           prev.map((s) =>
             s.id === ev.sessionId ? { ...s, messageCount: Math.max(1, s.messageCount ?? 0) } : s
           )
         );
-        if (ev.sessionId === activeSessionRef.current) {
-          setErrorText(null);
-          const seq = ++messagesFetchSeqRef.current;
-          void fetchTranscript(ev.sessionId, messagesFetchSeqRef)
+        if (ev.sessionId === cur.activeSessionRef.current) {
+          cur.setErrorText(null);
+          const seq = ++fetchSeqRef.current;
+          void fetchTranscript(ev.sessionId, fetchSeqRef)
             .then((msgs) => {
+              const live = latestRef.current.params;
               if (
                 mountedRef.current &&
-                seq === messagesFetchSeqRef.current &&
-                activeSessionRef.current === ev.sessionId
+                seq === fetchSeqRef.current &&
+                live.activeSessionRef.current === ev.sessionId
               ) {
                 const hydrated = hydrateEphemeralGrounding(msgs);
-                setMessages((prev) =>
+                live.setMessages((prev) =>
                   hydrated.length ||
                   !prev.some((m) => m.id.startsWith("local-") && m.sessionId === ev.sessionId)
                     ? hydrated
@@ -384,9 +362,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         };
         liveTurnsRef.current = { ...liveTurnsRef.current, [ev.sessionId]: nextLiveState };
         flushLiveTurnsSnapshot();
-        if (ev.sessionId === activeSessionRef.current) {
-          messagesFetchSeqRef.current += 1;
-          setMessages((prev) => {
+        if (ev.sessionId === cur.activeSessionRef.current) {
+          fetchSeqRef.current += 1;
+          cur.setMessages((prev) => {
             const next = [...prev];
             if (ev.assistantMessage && !next.some((m) => m.id === ev.assistantMessage!.id)) {
               next.push(ev.assistantMessage);
@@ -408,7 +386,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
             delete nextRef[ev.sessionId];
             liveTurnsRef.current = nextRef;
           }
-          setInlineAiTasksByFile((prev) => {
+          cur.setInlineAiTasksByFile((prev) => {
             let changed = false;
             const next: typeof prev = {};
             for (const [fp, task] of Object.entries(prev)) {
@@ -440,11 +418,11 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           return;
         }
         setLiveTurns((prev) => {
-          const cur = prev[ev.sessionId];
-          if (!cur) return prev;
+          const curTurn = prev[ev.sessionId];
+          if (!curTurn) return prev;
           return {
             ...prev,
-            [ev.sessionId]: { ...cur, stage: ev.stage, stageLabel: ev.label },
+            [ev.sessionId]: { ...curTurn, stage: ev.stage, stageLabel: ev.label },
           };
         });
         return;
@@ -480,13 +458,13 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           return;
         }
         setLiveTurns((prev) => {
-          const cur = prev[ev.sessionId];
-          if (!cur) return prev;
+          const curTurn = prev[ev.sessionId];
+          if (!curTurn) return prev;
           return {
             ...prev,
             [ev.sessionId]: {
-              ...cur,
-              blocks: applyStreamEventToBlocks(cur.blocks, ev),
+              ...curTurn,
+              blocks: applyStreamEventToBlocks(curTurn.blocks, ev),
             },
           };
         });
@@ -540,16 +518,17 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "session_compacted") {
-        if (ev.sessionId === activeSessionRef.current) {
-          const seq = ++messagesFetchSeqRef.current;
-          void fetchTranscript(ev.sessionId, messagesFetchSeqRef)
+        if (ev.sessionId === cur.activeSessionRef.current) {
+          const seq = ++fetchSeqRef.current;
+          void fetchTranscript(ev.sessionId, fetchSeqRef)
             .then((msgs) => {
+              const live = latestRef.current.params;
               if (
                 mountedRef.current &&
-                seq === messagesFetchSeqRef.current &&
-                activeSessionRef.current === ev.sessionId
+                seq === fetchSeqRef.current &&
+                live.activeSessionRef.current === ev.sessionId
               ) {
-                setMessages(hydrateEphemeralGrounding(msgs));
+                live.setMessages(hydrateEphemeralGrounding(msgs));
               }
             })
             .catch(() => {});
@@ -584,7 +563,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           delete next[ev.sessionId];
           return next;
         });
-        setInlineAiTasksByFile((prev) => {
+        cur.setInlineAiTasksByFile((prev) => {
           let changed = false;
           const next: typeof prev = {};
           for (const [fp, task] of Object.entries(prev)) {
@@ -595,30 +574,34 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
               next[fp] = task;
             }
           }
-          if (changed) void refreshDrafts();
+          if (changed) void latestRef.current.params.refreshDrafts();
           return changed ? next : prev;
         });
-        if (ev.sessionId === activeSessionRef.current) {
-          const seq = ++messagesFetchSeqRef.current;
-          void fetchTranscript(ev.sessionId, messagesFetchSeqRef)
+        if (ev.sessionId === cur.activeSessionRef.current) {
+          const seq = ++fetchSeqRef.current;
+          void fetchTranscript(ev.sessionId, fetchSeqRef)
             .then((messages) => {
+              const live = latestRef.current.params;
               if (
                 mountedRef.current &&
-                seq === messagesFetchSeqRef.current &&
-                activeSessionRef.current === ev.sessionId
+                seq === fetchSeqRef.current &&
+                live.activeSessionRef.current === ev.sessionId
               ) {
-                setMessages(hydrateEphemeralGrounding(messages));
+                live.setMessages(hydrateEphemeralGrounding(messages));
               }
             })
             .catch(() => {});
         }
-        if (activeProjectId) {
-          const capturedProjectId = activeProjectId;
-          void window.veloom.sessions.list(capturedProjectId, searchQueryRef.current).then((list) => {
-            if (activeProjectIdRef.current === capturedProjectId) {
-              setSessions(list);
-            }
-          });
+        const capturedProjectId = cur.activeProjectId;
+        if (capturedProjectId) {
+          void getVeloomClient()
+            .sessions.list(capturedProjectId, cur.searchQueryRef.current)
+            .then((list) => {
+              const live = latestRef.current.params;
+              if (live.activeProjectId === capturedProjectId) {
+                live.setSessions(list);
+              }
+            });
         }
         return;
       }
@@ -626,14 +609,14 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       if (ev.type === "app_state_restored") {
         burstBySession.clear();
         cancelDeltaRaf();
-        messagesFetchSeqRef.current += 1;
+        fetchSeqRef.current += 1;
         liveTurnsRef.current = {};
         ephemeralGroundingRef.current.clear();
         setLiveTurns({});
         setPendingPermissionsBySession({});
         setPendingElicitationsBySession({});
-        setErrorText(null);
-        onAppStateRestoredRef.current?.();
+        cur.setErrorText(null);
+        cur.onAppStateRestored?.();
         return;
       }
 
@@ -645,7 +628,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           liveTurnsRef.current = nextRef;
         }
         flushLiveTurnsSnapshot();
-        setSessions((prev) =>
+        cur.setSessions((prev) =>
           prev.map((s) =>
             s.id === ev.sessionId ? { ...s, messageCount: Math.max(1, s.messageCount ?? 0) } : s
           )
@@ -662,7 +645,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           delete next[ev.sessionId];
           return next;
         });
-        setInlineAiTasksByFile((prev) => {
+        cur.setInlineAiTasksByFile((prev) => {
           let changed = false;
           const next: typeof prev = {};
           for (const [fp, task] of Object.entries(prev)) {
@@ -675,17 +658,18 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           }
           return changed ? next : prev;
         });
-        if (ev.sessionId === activeSessionRef.current) {
-          setErrorText(ev.error);
-          const seq = ++messagesFetchSeqRef.current;
-          void fetchTranscript(ev.sessionId, messagesFetchSeqRef)
+        if (ev.sessionId === cur.activeSessionRef.current) {
+          cur.setErrorText(ev.error);
+          const seq = ++fetchSeqRef.current;
+          void fetchTranscript(ev.sessionId, fetchSeqRef)
             .then((msgs) => {
+              const live = latestRef.current.params;
               if (
                 mountedRef.current &&
-                seq === messagesFetchSeqRef.current &&
-                activeSessionRef.current === ev.sessionId
+                seq === fetchSeqRef.current &&
+                live.activeSessionRef.current === ev.sessionId
               ) {
-                setMessages(hydrateEphemeralGrounding(msgs));
+                live.setMessages(hydrateEphemeralGrounding(msgs));
               }
             })
             .catch(() => {});
@@ -696,7 +680,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       cancelDeltaRaf();
       unsub();
     };
-  }, [activeProjectId]);
+  }, [hydrateEphemeralGrounding]);
 
   const activeLiveTurn = activeSessionId ? (liveTurns[activeSessionId] ?? null) : null;
   const isStreaming = activeLiveTurn !== null;
@@ -717,7 +701,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
   const submitElicitation = useCallback(
     async (sessionId: string, requestId: string, decision: ElicitationDecisionPayload) => {
-      const res = await window.veloom.chat.respondElicitation(requestId, decision, sessionId);
+      const res = await getVeloomClient().chat.respondElicitation(requestId, decision, sessionId);
       if (!res?.ok) throw new Error(t("ah.stream.elicitationSubmitFailed"));
       setPendingElicitationsBySession((prev) => {
         const queue = prev[sessionId];
@@ -775,7 +759,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         )
       )
         throw new Error(t("ah.stream.confirmEnded"));
-      const res = await window.veloom.chat.respondPermission(requestId, optionId);
+      const res = await getVeloomClient().chat.respondPermission(requestId, optionId);
       if (!res?.ok) throw new Error(t("ah.stream.permissionSubmitFailed"));
       setPendingPermissionsBySession((prev) => {
         const queue = prev[sessionId];

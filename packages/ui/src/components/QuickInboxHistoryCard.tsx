@@ -1,8 +1,9 @@
+import type { QuickInboxDayDetail, QuickInboxDaySummary } from "@veloom/shared";
 import { ArrowUpRight, ExternalLink, FolderInput } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { QuickInboxDayDetail, QuickInboxDaySummary } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
@@ -35,7 +36,9 @@ export function QuickInboxHistoryCard({
     if (requestedDate) setSelectedDate(requestedDate);
   }, [requestedDate]);
 
+  const lastRefreshSignalRef = useRef(refreshSignal);
   useEffect(() => {
+    lastRefreshSignalRef.current = refreshSignal;
     let active = true;
     const projectChanged = prevProjectIdRef.current !== projectId;
     prevProjectIdRef.current = projectId;
@@ -46,8 +49,8 @@ export function QuickInboxHistoryCard({
       setSelectedDate(requestedDate ?? null);
     }
     setLoadFailed(false);
-    void window.veloom.quickInbox
-      .listDays(projectId)
+    void getVeloomClient()
+      .quickInbox.listDays(projectId)
       .then((list) => {
         if (!active) return;
         setDays(list);
@@ -71,12 +74,13 @@ export function QuickInboxHistoryCard({
   }, [days, selectedDate]);
 
   useEffect(() => {
+    lastRefreshSignalRef.current = refreshSignal;
     setDetail(null);
     setDetailLoadFailed(false);
     if (!selectedDate) return;
     let active = true;
-    void window.veloom.quickInbox
-      .readDay(projectId, selectedDate)
+    void getVeloomClient()
+      .quickInbox.readDay(projectId, selectedDate)
       .then((res) => {
         if (!active) return;
         setDetail(res);
@@ -99,9 +103,11 @@ export function QuickInboxHistoryCard({
   }, [projectId, selectedDate, refreshSignal]);
 
   function handleRevealLocalPath(filePath: string, date: string) {
-    void Promise.resolve(window.veloom.quickInbox.revealLocalPath(projectId, filePath, date)).catch((err) => {
-      toast.error(formatIpcError(err, t("error.actionFailed")));
-    });
+    void Promise.resolve(getVeloomClient().quickInbox.revealLocalPath(projectId, filePath, date)).catch(
+      (err) => {
+        toast.error(formatIpcError(err, t("error.actionFailed")));
+      }
+    );
   }
 
   const target = detail?.preview?.target;
@@ -124,7 +130,7 @@ export function QuickInboxHistoryCard({
         }))
       )
         return;
-      const res = await window.veloom.quickInbox.promoteDayToProject(projectId, date, {
+      const res = await getVeloomClient().quickInbox.promoteDayToProject(projectId, date, {
         revision: target.revision,
         domain: scope,
       });
@@ -134,7 +140,7 @@ export function QuickInboxHistoryCard({
           tone: "success",
           action: {
             label: t("cc.inbox.revealFile"),
-            onClick: () => void window.veloom.files.revealInFinder(path, target.path),
+            onClick: () => void getVeloomClient().files.revealInFinder(path, target.path),
           },
         });
       } else {

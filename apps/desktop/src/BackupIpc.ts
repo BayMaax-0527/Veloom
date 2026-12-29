@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { app, dialog, shell } from "electron";
 import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
@@ -34,6 +34,8 @@ import { drainAllActiveTurns, setRuntimeQuiescing } from "./MainTurnHelpers.js";
 import { abortAndDrainCompactions } from "./SettingsSystemIpc.js";
 import { lacksNativeAuthorization } from "./TaskPermissions.js";
 
+const restoringRuntimes = new WeakSet<MainRuntime>();
+
 export async function quiesceRuntimeForBackupRestore(rt: MainRuntime): Promise<void> {
   const knownSessions = new Set<string>();
   try {
@@ -50,6 +52,9 @@ export async function quiesceRuntimeForBackupRestore(rt: MainRuntime): Promise<v
   for (const sid of rt.liveSessions?.keys() ?? []) knownSessions.add(sid);
   for (const sid of Object.keys(rt.sessionWorkflows?.listStatuses?.() ?? {})) knownSessions.add(sid);
 
+  rt.workbenchHub?.closeAllDetachedWindows?.();
+  rt.terminalManager?.disposeAll?.();
+  stopActiveFileWatcher(rt, { force: true });
   rt.goalDriver?.disposeAll();
   for (const inbox of rt.turnInboxes?.values() ?? []) {
     inbox.clear();
@@ -94,6 +99,14 @@ export async function restoreBackupBufferWithQuiesce(
   zipBuffer: Buffer,
   options: { passphrase?: string; targetProjectPath?: string } = {}
 ): Promise<Awaited<ReturnType<typeof restoreSanitizedBackupBuffer>>> {
+  if (restoringRuntimes.has(rt)) {
+    return {
+      ok: false,
+      restoredFiles: 0,
+      error: "正在恢复备份，请勿重复操作",
+    };
+  }
+  restoringRuntimes.add(rt);
   let quiesced = false;
   try {
     const res = await restoreSanitizedBackupBuffer(
@@ -151,6 +164,7 @@ export async function restoreBackupBufferWithQuiesce(
     return res;
   } finally {
     if (quiesced) setRuntimeQuiescing(rt, false);
+    restoringRuntimes.delete(rt);
   }
 }
 
@@ -160,7 +174,10 @@ export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<st
   await applyPreferencesSideEffects(rt.cachedPreferences);
   rt.activeProjectId = null;
   rt.clearLoomiExternalSelection?.();
-  stopActiveFileWatcher(rt);
+  stopActiveFileWatcher(rt, { force: true });
+  rt.workbenchHub?.closeAllDetachedWindows?.();
+  rt.terminalManager?.disposeAll?.();
+  stopActiveFileWatcher(rt, { force: true });
   rt.goalDriver?.disposeAll();
   for (const inbox of rt.turnInboxes?.values() ?? []) {
     inbox.clear();
@@ -417,6 +434,10 @@ export function registerBackupIpc(rt: MainRuntime): void {
       if (options?.targetProjectPath?.trim()) {
         const targetDir = options.targetProjectPath.trim();
         resolvedTargetProjectPath = await realpath(targetDir);
+        const targetInfo = await stat(resolvedTargetProjectPath);
+        if (!targetInfo.isDirectory() || dirname(resolvedTargetProjectPath) === resolvedTargetProjectPath) {
+          return { ok: false, restoredFiles: 0, error: "请选择有效的项目文件夹（不能为文件或磁盘根目录）" };
+        }
         if (isInsideAppDataDir(rt.dataDir, resolvedTargetProjectPath)) {
           return { ok: false, restoredFiles: 0, error: "不能将项目还原到应用内部数据目录中" };
         }

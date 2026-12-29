@@ -62,7 +62,7 @@ test("ViewFilterStrip guards pending cross-remount entry glides against ResizeOb
 test("All top-bar mode switchers across Office, Code, Changes, and Artifacts use gliding ViewFilterStrip", async () => {
   const files = [
     "packages/ui/src/components/OfficeDocPreview.tsx",
-    "packages/ui/src/components/CodeFileEditor.tsx",
+    "packages/ui/src/components/CodeFileEditorToolbar.tsx",
     "packages/ui/src/components/RightChangesTab.tsx",
     "packages/ui/src/components/RightWorkbenchArtifacts.tsx",
   ];

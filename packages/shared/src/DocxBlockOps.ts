@@ -436,7 +436,7 @@ function rewriteParagraphElement(
     const tailSeg = segments[hyperlinks.length] ?? "";
     if (tailSeg) {
       const lastLink = hyperlinks[hyperlinks.length - 1]!;
-      let refNode = lastLink.nextSibling;
+      const refNode = lastLink.nextSibling;
       for (const run of createTextRuns(doc, wNs, tailSeg, rPrTemplate)) {
         paraEl.insertBefore(run, refNode);
       }
@@ -805,7 +805,7 @@ export function updateDocxTableCell(
     const lastPara = directParas[directParas.length - 1]!;
     const templatePPr = firstDirectChild(lastPara, "pPr");
     const templateRPr = extractDirectRunRPr(lastPara);
-    let anchor = lastPara.nextSibling;
+    const anchor = lastPara.nextSibling;
     for (let i = directParas.length; i < lines.length; i += 1) {
       const extraPara = createParagraphElement(doc, wNs, lines[i]!, undefined, templatePPr, templateRPr);
       targetCell.insertBefore(extraPara, anchor);
