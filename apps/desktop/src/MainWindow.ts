@@ -79,8 +79,8 @@ export function syncSystemIconsForCurrentAppearance(rt: MainRuntime): void {
 
 export function headlessSmoke() {
   return (
-    process.env.VELOOM_SMOKE_TEST === "1" &&
-    (process.env.VELOOM_INTERACTIVE_SMOKE !== "1" || process.env.VELOOM_HEADLESS === "1")
+    process.env.VELOOM_HEADLESS === "1" ||
+    (process.env.VELOOM_SMOKE_TEST === "1" && process.env.VELOOM_INTERACTIVE_SMOKE !== "1")
   );
 }
 
@@ -213,7 +213,12 @@ export function refreshTrayMenu(rt: MainRuntime): void {
 
   const totalTodos = workCount + personalCount;
   try {
-    if (process.platform === "darwin" && process.env.VELOOM_SMOKE_TEST !== "1" && app.dock) {
+    if (
+      process.platform === "darwin" &&
+      !headlessSmoke() &&
+      process.env.VELOOM_SMOKE_TEST !== "1" &&
+      app.dock
+    ) {
       app.dock.setBadge(totalTodos > 0 ? (totalTodos > 99 ? "99+" : String(totalTodos)) : "");
     }
   } catch {
@@ -310,7 +315,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
 }
 
 export function ensureTray(rt: MainRuntime): void {
-  if (process.env.VELOOM_SMOKE_TEST === "1") return;
+  if (process.env.VELOOM_SMOKE_TEST === "1" || headlessSmoke()) return;
   rt.refreshTray = () => refreshTrayMenu(rt);
   if (rt.tray && !rt.tray.isDestroyed()) {
     refreshTrayMenu(rt);
@@ -348,6 +353,7 @@ export function createWindow(rt: MainRuntime): void {
   const initialBackgroundColor = useDarkBg ? "#151517" : "#ffffff";
   rt.mainWindow = new BrowserWindow({
     show: false,
+    paintWhenInitiallyHidden: true,
     focusable: !hidden,
     skipTaskbar: hidden,
     x: savedBounds.x,

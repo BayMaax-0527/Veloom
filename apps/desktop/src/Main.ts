@@ -42,6 +42,7 @@ import { runScheduledTask } from "./MainScheduledRuns.js";
 import {
   createWindow,
   ensureTray,
+  headlessSmoke,
   registerMediaProtocol,
   sendAppNavigate,
   showMainWindow,
@@ -174,6 +175,9 @@ else {
 }
 
 async function start() {
+  if (service || headlessSmoke()) {
+    app.dock?.hide();
+  }
   await mkdir(rt.dataDir, { recursive: true });
   initVeloomLogger({ logsDir: join(rt.dataDir, "logs") });
   veloomLogger.info("lifecycle", "Veloom 主进程启动", { service, platform: process.platform });
@@ -216,7 +220,7 @@ async function start() {
       shutdownFromOS = true;
     });
   });
-  if (service) {
+  if (service || headlessSmoke()) {
     app.dock?.hide();
   }
   await applyServicePreferences(rt.cachedPreferences);
@@ -240,7 +244,9 @@ async function start() {
         service = false;
         rt.openInteractive = undefined;
         rt.refreshTray?.();
-        await app.dock?.show();
+        if (!headlessSmoke()) {
+          await app.dock?.show();
+        }
       })().catch((error) => {
         veloomLogger.error("lifecycle", "打开 Veloom 失败", { error });
         app.quit();
@@ -604,7 +610,7 @@ async function saveBeforeQuit(): Promise<boolean> {
 
   if (failedWin === rt.mainWindow) {
     showMainWindow(rt, { force: true });
-  } else if (!failedWin.isDestroyed()) {
+  } else if (!headlessSmoke() && !failedWin.isDestroyed()) {
     if (failedWin.isMinimized()) failedWin.restore();
     failedWin.show();
     failedWin.focus();

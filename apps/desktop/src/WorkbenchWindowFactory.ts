@@ -370,6 +370,7 @@ export function createDetachedWorkbenchWindow(
 
   const win = new BrowserWindowCtor({
     show: false,
+    paintWhenInitiallyHidden: true,
     focusable: !params.hidden,
     skipTaskbar: params.hidden,
     x: params.bounds.x,
@@ -593,6 +594,7 @@ export function buildWorkbenchDropZoneCandidates(params: {
     detachedIds: Array.from(detached.keys()),
   });
 
+  const headless = isHeadlessSmokeEnv();
   const candidates: DropZoneCandidate[] = [];
   for (const windowId of orderedIds) {
     const zones = getDropZones(windowId);
@@ -603,7 +605,7 @@ export function buildWorkbenchDropZoneCandidates(params: {
         windowId: "main",
         contentBounds: safeGetContentBounds(mainWindow, { x: 0, y: 0, width: 1360, height: 860 }),
         zones,
-        visible: mainWindow.isVisible?.() ?? true,
+        visible: headless ? true : (mainWindow.isVisible?.() ?? true),
         minimized: mainWindow.isMinimized?.() ?? false,
       });
     } else {
@@ -613,7 +615,7 @@ export function buildWorkbenchDropZoneCandidates(params: {
         windowId,
         contentBounds: safeGetContentBounds(record.win, record.bounds),
         zones,
-        visible: record.win ? (record.win.isVisible?.() ?? true) : true,
+        visible: headless ? true : record.win ? (record.win.isVisible?.() ?? true) : true,
         minimized: record.win ? (record.win.isMinimized?.() ?? false) : false,
       });
     }
@@ -729,13 +731,13 @@ export function pickPreferredTabId(
 
 export function isHeadlessSmokeEnv(): boolean {
   return (
-    process.env.VELOOM_SMOKE_TEST === "1" &&
-    (process.env.VELOOM_INTERACTIVE_SMOKE !== "1" || process.env.VELOOM_HEADLESS === "1")
+    process.env.VELOOM_HEADLESS === "1" ||
+    (process.env.VELOOM_SMOKE_TEST === "1" && process.env.VELOOM_INTERACTIVE_SMOKE !== "1")
   );
 }
 
 export function focusBrowserWindowSafe(win: BrowserWindow | null | undefined): void {
-  if (!win || win.isDestroyed?.()) return;
+  if (isHeadlessSmokeEnv() || !win || win.isDestroyed?.()) return;
   try {
     if (win.isMinimized?.()) win.restore();
     win.show();

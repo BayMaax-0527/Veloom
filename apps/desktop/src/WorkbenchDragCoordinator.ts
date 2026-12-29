@@ -418,11 +418,19 @@ html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:
 </style></head><body><div class="pill"><span class="title">${safeLabel}</span><span class="hint">${safeHint}</span></div></body></html>`;
 }
 
+function isHeadlessDragEnv(): boolean {
+  return (
+    process.env.VELOOM_HEADLESS === "1" ||
+    (process.env.VELOOM_SMOKE_TEST === "1" && process.env.VELOOM_INTERACTIVE_SMOKE !== "1")
+  );
+}
+
 export class ElectronDragGhostOverlay implements WorkbenchDragGhostController {
   private win: BrowserWindow | null = null;
   private lastHtmlKey = "";
 
   private ensureWindow(cursor: WorkbenchScreenPoint): BrowserWindow | null {
+    if (isHeadlessDragEnv()) return null;
     if (this.win && !this.win.isDestroyed()) return this.win;
     const BrowserWindowCtor =
       (electron as { BrowserWindow?: typeof electron.BrowserWindow }).BrowserWindow ??
@@ -470,6 +478,7 @@ export class ElectronDragGhostOverlay implements WorkbenchDragGhostController {
   }
 
   show(cursor: WorkbenchScreenPoint, state: WorkbenchDragGhostState): void {
+    if (isHeadlessDragEnv()) return;
     const win = this.ensureWindow(cursor);
     if (!win || win.isDestroyed()) return;
     const key = `${state.dark ? "d" : "l"}|${state.tone}|${state.label}|${state.hint}`;
@@ -486,7 +495,7 @@ export class ElectronDragGhostOverlay implements WorkbenchDragGhostController {
         width: GHOST_WIDTH,
         height: GHOST_HEIGHT,
       });
-      if (!win.isVisible()) win.showInactive();
+      if (!isHeadlessDragEnv() && !win.isVisible()) win.showInactive();
     } catch {
       // ignore transient positioning errors
     }

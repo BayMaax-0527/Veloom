@@ -14,7 +14,7 @@ import { ExternalSelectionEpochGate, readMacExternalSelection } from "./MacExter
 import { readWinExternalSelection } from "./WinExternalSelection.js";
 import { sendEvent, type MainRuntime } from "./MainRuntime.js";
 import { resolvePoolEventSession } from "./MainRuntimeWorkspace.js";
-import { installHostSessionCsp } from "./MainWindow.js";
+import { headlessSmoke, installHostSessionCsp } from "./MainWindow.js";
 import { registerTypedIpc } from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
@@ -312,6 +312,8 @@ function createPopup(rt: MainRuntime) {
     width: 620,
     height: 440,
     show: false,
+    paintWhenInitiallyHidden: true,
+    focusable: !headlessSmoke(),
     frame: false,
     transparent: true,
     hasShadow: false,
@@ -388,6 +390,7 @@ function showAndFocusPopup(win: BrowserWindow): void {
     Math.round(y + Math.max(36, Math.min(180, height * 0.18))),
     false
   );
+  if (headlessSmoke()) return;
   win.show();
   win.focus();
 }
