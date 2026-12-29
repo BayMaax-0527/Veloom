@@ -3,11 +3,8 @@ import { pathToFileURL } from "node:url";
 import * as electron from "electron";
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import type { z } from "zod";
-import type {
-  IpcInvokeArgs,
-  IpcInvokeResult,
-  VeloomTypedInvokeChannel,
-} from "../../../packages/shared/src/IpcContract.js";
+import type { IpcInvokeArgs, IpcInvokeResult, VeloomTypedInvokeChannel } from "@veloom/shared/IpcContract.js";
+import type { WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { isAllowedIpcSenderUrl, resolveTrustedDevUrl } from "./CrashGuardPolicy.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "./IpcSchemas.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -26,7 +23,8 @@ export {
   sendTypedRendererEvent,
 };
 
-export type IpcTrustScope = "main-only" | "loomi-only" | "main-or-loomi";
+export type IpcTrustScope =
+  "main-only" | "loomi-only" | "main-or-loomi" | "workbench-only" | "main-or-workbench" | "all-windows";
 
 export interface SecureIpcOptions {
   scope?: IpcTrustScope;
@@ -35,7 +33,7 @@ export interface SecureIpcOptions {
   argsSchema?: z.ZodType;
 }
 
-function isWindowMainFrame(
+export function isWindowMainFrame(
   rt: MainRuntime,
   win: BrowserWindow | null | undefined,
   event: IpcMainInvokeEvent
@@ -90,10 +88,31 @@ export function isTrustedIpcEvent(
   event: IpcMainInvokeEvent,
   scope: IpcTrustScope = "main-only"
 ): boolean {
-  return (
-    ((scope === "main-only" || scope === "main-or-loomi") && isWindowMainFrame(rt, rt.mainWindow, event)) ||
-    ((scope === "loomi-only" || scope === "main-or-loomi") && isWindowMainFrame(rt, rt.loomiPopup, event))
-  );
+  const isMain = isWindowMainFrame(rt, rt.mainWindow, event);
+  const isLoomi = isWindowMainFrame(rt, rt.loomiPopup, event);
+  const isWb = Boolean(rt.workbenchHub?.isWindowMainFrame(event));
+  switch (scope) {
+    case "main-only":
+      return isMain;
+    case "loomi-only":
+      return isLoomi;
+    case "main-or-loomi":
+      return isMain || isLoomi;
+    case "workbench-only":
+      return isWb;
+    case "main-or-workbench":
+      return isMain || isWb;
+    case "all-windows":
+      return isMain || isLoomi || isWb;
+  }
+}
+
+export function resolveIpcSenderWindowId(
+  rt: MainRuntime,
+  event: IpcMainInvokeEvent
+): WorkbenchWindowId | null {
+  if (isWindowMainFrame(rt, rt.mainWindow, event)) return "main";
+  return rt.workbenchHub?.resolveWindowIdForEvent(event) ?? null;
 }
 
 /**

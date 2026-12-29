@@ -1,8 +1,7 @@
 import type { BrowserBridgeControlState } from "@veloom/shared/BrowserBridgeTypes.js";
 import { BrowserBridge } from "./BrowserBridge.js";
-import { markAppWritten, sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { broadcastWorkbenchEvent, markAppWritten, sendEvent, type MainRuntime } from "./MainRuntime.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
-import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 
 export function createBrowserBridge(rt: MainRuntime): BrowserBridge {
   return new BrowserBridge({
@@ -10,7 +9,7 @@ export function createBrowserBridge(rt: MainRuntime): BrowserBridge {
       sendEvent(rt, { type: "browser_open_url", url });
     },
     emitState: (state: BrowserBridgeControlState) => {
-      sendTypedRendererEvent(rt.mainWindow, "veloom:browserBridge:state", state);
+      broadcastWorkbenchEvent(rt, "veloom:browserBridge:state", state);
     },
     onDownloadSaved: (absPath: string) => {
       markAppWritten(rt, absPath);
@@ -20,10 +19,10 @@ export function createBrowserBridge(rt: MainRuntime): BrowserBridge {
 }
 
 export function registerBrowserBridgeIpc(rt: MainRuntime): void {
-  const handleMain = createScopedIpcRegistrar(rt, "main-only");
+  const handleWb = createScopedIpcRegistrar(rt, "main-or-workbench");
 
-  handleMain("veloom:browserBridge:getState", () => rt.browserBridge.getState());
-  handleMain("veloom:browserBridge:pause", () => rt.browserBridge.pauseByUser());
-  handleMain("veloom:browserBridge:resume", () => rt.browserBridge.resumeByUser());
-  handleMain("veloom:browserBridge:cancel", () => rt.browserBridge.cancelControl());
+  handleWb("veloom:browserBridge:getState", () => rt.browserBridge.getState());
+  handleWb("veloom:browserBridge:pause", () => rt.browserBridge.pauseByUser());
+  handleWb("veloom:browserBridge:resume", () => rt.browserBridge.resumeByUser());
+  handleWb("veloom:browserBridge:cancel", () => rt.browserBridge.cancelControl());
 }

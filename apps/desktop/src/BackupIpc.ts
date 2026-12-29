@@ -531,6 +531,6 @@ export function registerBackupIpc(rt: MainRuntime): void {
       });
       return { ok: true };
     },
-    { scope: "main-or-loomi" }
+    { scope: "all-windows" }
   );
 }

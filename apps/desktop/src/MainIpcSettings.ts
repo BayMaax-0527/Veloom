@@ -10,6 +10,7 @@ import { coreProvider } from "./CoreProvider.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   applyPreferencesSideEffects,
+  broadcastWorkbenchEvent,
   closeAllLiveSessions,
   invalidateTaskApprovals,
   closeLiveSession,
@@ -51,7 +52,9 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     sendEvent(rt, { type: "approvals_cleared" });
     return { ok: true, clearedSessions: cleared };
   });
-  handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferencesPublic());
+  handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferencesPublic(), {
+    scope: "main-or-workbench",
+  });
   let preferencesChain: Promise<unknown> = Promise.resolve();
   const applySetPreferences = async (patch: AppPreferencesPatch) => {
     const { networkProxy: _ignoredProxy, ...effectivePatch } = patch;
@@ -75,7 +78,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       const resolved = resolveLocalePreference(preference, app.getLocale());
       setActiveLocale(resolved);
       rt.refreshTray?.();
-      sendTypedRendererEvent(rt.mainWindow, "veloom:settings:localeChanged", { preference, resolved });
+      broadcastWorkbenchEvent(rt, "veloom:settings:localeChanged", { preference, resolved });
       sendTypedRendererEvent(rt.loomiPopup, "veloom:settings:localeChanged", { preference, resolved });
     }
     if (previous.loomiImportExternalSelection && !updated.loomiImportExternalSelection) {

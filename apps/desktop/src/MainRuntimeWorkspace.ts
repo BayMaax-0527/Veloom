@@ -1,4 +1,6 @@
-import { sendTypedRendererEvent } from "./SecureIpcPush.js";
+import type { VeloomPushChannel, VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
+import type { WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
+import { type SendRendererEventOptions, sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import {
@@ -47,6 +49,51 @@ export function resolvePoolEventSession(rt: MainRuntime, rawSessionId: string): 
   return rawSessionId;
 }
 
+const WORKBENCH_BROADCAST_STREAM_EVENTS = new Set<StreamEvent["type"]>([
+  "file_changed",
+  "theme_changed",
+  "draft_proposed",
+  "draft_updated",
+  "browser_download_updated",
+  "turn_completed",
+  "turn_released",
+  "turn_error",
+  "app_state_restored",
+]);
+
+const watchedFilesByWindow = new WeakMap<MainRuntime, Map<WorkbenchWindowId, Map<string, number>>>();
+
+function getWindowWatchMap(rt: MainRuntime, ownerWindowId: WorkbenchWindowId): Map<string, number> {
+  let byWindow = watchedFilesByWindow.get(rt);
+  if (!byWindow) {
+    byWindow = new Map();
+    watchedFilesByWindow.set(rt, byWindow);
+  }
+  let files = byWindow.get(ownerWindowId);
+  if (!files) {
+    files = new Map();
+    byWindow.set(ownerWindowId, files);
+  }
+  return files;
+}
+
+export function broadcastWorkbenchEvent<C extends VeloomPushChannel>(
+  rt: MainRuntime,
+  channel: C,
+  payload: VeloomPushEventMap[C],
+  options?: SendRendererEventOptions,
+  targetWindowIds?: readonly WorkbenchWindowId[]
+): void {
+  const targetSet = targetWindowIds ? new Set(targetWindowIds) : null;
+  if (!targetSet || targetSet.has("main")) {
+    sendTypedRendererEvent(rt.mainWindow, channel, payload, options);
+  }
+  const detachedWindows = rt.workbenchHub?.getDetachedBrowserWindows?.(targetWindowIds) ?? [];
+  for (const win of detachedWindows) {
+    sendTypedRendererEvent(win, channel, payload, options);
+  }
+}
+
 export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
   if (
     "sessionId" in event &&
@@ -77,6 +124,12 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
   )
     sendTypedRendererEvent(rt.loomiPopup, "veloom:event", event);
   sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
+  if (WORKBENCH_BROADCAST_STREAM_EVENTS.has(event.type)) {
+    const detachedWindows = rt.workbenchHub?.getDetachedBrowserWindows?.() ?? [];
+    for (const win of detachedWindows) {
+      sendTypedRendererEvent(win, "veloom:event", event);
+    }
+  }
 }
 
 export function notifyLoom2Updated(rt: MainRuntime, projectId: string, reason: string): void {
@@ -110,16 +163,59 @@ export function markAppWritten(rt: MainRuntime, filePath: string): void {
   emitFileChangedDebounced(rt, filePath, (ev) => sendEvent(rt, ev));
 }
 
-export function unwatchProjectFile(rt: MainRuntime, safeFile?: string | null): void {
+export function releaseWindowFileWatchers(rt: MainRuntime, ownerWindowId: WorkbenchWindowId): void {
+  const byWindow = watchedFilesByWindow.get(rt);
+  const files = byWindow?.get(ownerWindowId);
+  if (!files) return;
+  byWindow?.delete(ownerWindowId);
+  for (const [filePath, count] of files.entries()) {
+    for (let i = 0; i < count; i += 1) {
+      unwatchPooledProjectFile(rt, filePath);
+    }
+  }
+}
+
+export function unwatchProjectFile(
+  rt: MainRuntime,
+  safeFile?: string | null,
+  ownerWindowId: WorkbenchWindowId = "main"
+): void {
+  if (!safeFile) {
+    stopActiveFileWatcher(rt, { ownerWindowId });
+    return;
+  }
+  const normalized = resolve(safeFile).normalize("NFC");
+  const files = watchedFilesByWindow.get(rt)?.get(ownerWindowId);
+  if (files) {
+    const current = files.get(normalized) ?? 0;
+    if (current <= 1) files.delete(normalized);
+    else files.set(normalized, current - 1);
+  }
   unwatchPooledProjectFile(rt, safeFile);
 }
 
-export function stopActiveFileWatcher(rt: MainRuntime): void {
+export function stopActiveFileWatcher(
+  rt: MainRuntime,
+  options?: { force?: boolean; ownerWindowId?: WorkbenchWindowId }
+): void {
+  const hasDetached = Boolean(rt.workbenchHub?.hasActiveDetachedWindows?.());
+  if (!options?.force && !rt.isQuitting && hasDetached) {
+    releaseWindowFileWatchers(rt, options?.ownerWindowId ?? "main");
+    return;
+  }
+  watchedFilesByWindow.delete(rt);
   stopAllPooledFileWatchers(rt);
 }
 
-export function watchProjectFile(rt: MainRuntime, safeFile: string): void {
-  watchPooledProjectFile(rt, safeFile, (normalized) => markAppWritten(rt, normalized));
+export function watchProjectFile(
+  rt: MainRuntime,
+  safeFile: string,
+  ownerWindowId: WorkbenchWindowId = "main"
+): void {
+  const normalized = resolve(safeFile).normalize("NFC");
+  const files = getWindowWatchMap(rt, ownerWindowId);
+  files.set(normalized, (files.get(normalized) ?? 0) + 1);
+  watchPooledProjectFile(rt, safeFile, (changedPath) => markAppWritten(rt, changedPath));
 }
 
 export function readDraftsFromDisk(rt: MainRuntime): Promise<CanvasDraftRecord[]> {
