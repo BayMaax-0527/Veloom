@@ -356,6 +356,7 @@ export interface RightWorkbenchTabStripDockProps {
   windowId: WorkbenchWindowId;
   detached: boolean;
   otherWindows: OtherWorkbenchWindowOption[];
+  dockContext: WorkbenchDockContext;
   dropTarget: WorkbenchDropTargetState | null;
   onDetachTab: (tabId: string) => void;
   onDetachAll: () => void;
@@ -859,6 +860,7 @@ export function useWorkbenchDockSync({
       windowId,
       detached,
       otherWindows,
+      dockContext,
       dropTarget,
       onDetachTab: (tabId) => {
         void detachTab(tabId);
@@ -883,6 +885,7 @@ export function useWorkbenchDockSync({
       windowId,
       detached,
       otherWindows,
+      dockContext,
       dropTarget,
       detachTab,
       detachAll,

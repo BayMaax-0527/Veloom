@@ -495,6 +495,30 @@ export async function runWorkbenchExtraFlows(ctx: UiFlowContext): Promise<FlowCh
             win1Tabs.some((id) => id.startsWith("preview:") && id.includes("00-从这里开始学习.md")),
             `Expected 00-从这里开始学习.md preview tab in win1, got ${JSON.stringify(win1Tabs)}`
           );
+          const win1DockBtn = win1.page.locator('[data-testid="detached-dock-to-main-btn"]');
+          await waitUntil(
+            async () => (await win1DockBtn.getAttribute("data-dock-mode")) === "space_file",
+            6_000,
+            "Space single-file detached window shows Back to Space mode"
+          );
+          assert.match((await win1DockBtn.innerText()).trim(), /回到空间|Back to Space/i);
+
+          // Detached Send-to-AI split pill defaults to New Chat when Space-origin & Main on Space
+          const sendTargetTrigger = win1.page.locator('[data-testid="detached-send-ai-target-trigger"]');
+          await sendTargetTrigger.waitFor({ state: "visible", timeout: 6_000 });
+          await sendTargetTrigger.click();
+          const newChatMenuItem = win1.page.locator('[data-testid="detached-send-ai-target-new-chat"]');
+          await newChatMenuItem.waitFor({ state: "visible", timeout: 5_000 });
+          assert.equal(
+            await newChatMenuItem.getAttribute("aria-checked"),
+            "true",
+            "Space-origin detached window while Main is on Space must default Send-to-AI to New Chat"
+          );
+          await win1.page.keyboard.press("Escape");
+          await win1.page
+            .locator('[data-testid="detached-send-ai-target-menu"]')
+            .waitFor({ state: "detached", timeout: 5_000 });
+
           await win1.page.screenshot({
             path: join(ctx.outDir, "workbench-space-detached-light.png"),
           });
@@ -564,6 +588,13 @@ export async function runWorkbenchExtraFlows(ctx: UiFlowContext): Promise<FlowCh
             (await callWorkbench<HubWindowState>(page, "getState", "main")).windows.length,
             2,
             "Decision 4A: same-project open must reuse win1 instead of spawning a second window"
+          );
+          await win1.page
+            .locator('[data-testid="detached-dock-split-group"]')
+            .waitFor({ state: "visible", timeout: 6_000 });
+          assert.match(
+            (await win1.page.locator('[data-testid="detached-dock-to-main-btn"]').innerText()).trim(),
+            /移入对话右栏|Move to Chat Pane/i
           );
           await assertSingleRowDetachedHeader(win1.page, "103-space-editor-merged-win1");
           // Space editor MUST have exited cleanly back to Space catalog!
@@ -667,25 +698,40 @@ export async function runWorkbenchExtraFlows(ctx: UiFlowContext): Promise<FlowCh
             );
           }
 
-          // Dock win2, win3, win4; then verify docking win1 while Main is on Space switches Main to Chat & expands right pane!
+          // Dock win2, win3, win4 while Main is on Chat; then return Main to Space and verify single-file win1 docks back directly into Space editor!
           for (const extraWin of [win4, win3, win2]) {
             await extraWin.page.locator('[data-testid="detached-dock-to-main-btn"]').click();
             await waitForPageClosed(extraWin.page);
           }
           await returnToSpaceRoot(page, true);
-          await win1.page.locator('[data-testid="detached-dock-to-main-btn"]').click();
+          const finalDockBtn = win1.page.locator('[data-testid="detached-dock-to-main-btn"]');
+          await waitUntil(
+            async () => (await finalDockBtn.getAttribute("data-dock-mode")) === "space_file",
+            6_000,
+            "win1 switches back to Back to Space mode once Main returns to Space"
+          );
+          await finalDockBtn.click();
           await waitForPageClosed(win1.page);
           await waitUntil(
             async () => {
+              const editorVisible = await page
+                .locator("main .space-editor-page")
+                .isVisible()
+                .catch(() => false);
+              const editorText = editorVisible
+                ? await page
+                    .locator("main .space-editor-page")
+                    .innerText()
+                    .catch(() => "")
+                : "";
               const collapsed = await page
                 .locator(MAIN_PANE_SEL)
                 .getAttribute("data-collapsed")
                 .catch(() => "true");
-              const ids = await getStripTabIds(page, true).catch(() => [] as string[]);
-              return collapsed !== "true" && ids.some((id) => id.includes("00-从这里开始学习.md"));
+              return editorVisible && editorText.includes("00-从这里开始学习.md") && collapsed === "true";
             },
             8_000,
-            "docking from detached window while Main is on Space switches to Chat & expands right pane"
+            "single-file detached window docks back into Space editor without switching to Chat"
           );
 
           for (let i = 0; i < spawnedList.length; i += 1) {
@@ -696,7 +742,7 @@ export async function runWorkbenchExtraFlows(ctx: UiFlowContext): Promise<FlowCh
             );
           }
 
-          return "Verified Space catalog (files only + dedupe), Decision 4A same-project tab reuse (Space editor + WorkspaceFileTree), pop-out to 4-window cap merge into win4, and Space->Chat dock expansion";
+          return "Verified Space catalog (files only + dedupe), Back to Space + multi-tab split dock + New Chat Send-to-AI default, Decision 4A same-project tab reuse, 4-window cap merge into win4, and Space single-file dock-back";
         } finally {
           await exitSpaceFileEditor(page).catch(() => {});
           await setThemeExplicitly(page, initialTheme).catch(() => {});

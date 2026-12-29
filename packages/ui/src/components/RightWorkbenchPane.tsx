@@ -31,7 +31,10 @@ import { clearEditorDraft, migrateEditorDraft } from "./EditorDrafts.js";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { sanitizeSafeHttpUrl } from "./RightBrowserTab.js";
-import { RightWorkbenchSendToAiPill } from "./RightWorkbenchSendToAiPill.js";
+import {
+  type DetachedSendToAiTargetProps,
+  RightWorkbenchSendToAiPill,
+} from "./RightWorkbenchSendToAiPill.js";
 import {
   computeDraftStripState,
   decorateVisibleWorkbenchTabs,
@@ -167,7 +170,8 @@ export interface RightWorkbenchPaneProps {
     reference?: PromptAttachment
   ) => void | boolean | Promise<void | boolean>;
   allowChatTodo?: boolean;
-  onAttachFileToChat?: (attachment: PromptAttachment) => void;
+  detachedSendTarget?: DetachedSendToAiTargetProps | null;
+  onAttachFileToChat?: (attachment: PromptAttachment) => void | boolean | Promise<void | boolean>;
   onAttachImageToChat?: (attachment: PromptAttachment) => void;
   onOpenInSpace?: (filePath: string) => void;
   onOpenGlobalSearch?: (query?: string) => void;
@@ -234,6 +238,7 @@ export function RightWorkbenchPane({
   onOpenInlineAiReply,
   onAskAiForSelection,
   allowChatTodo,
+  detachedSendTarget,
   onAttachFileToChat,
   onAttachImageToChat,
   onOpenInSpace,
@@ -836,6 +841,7 @@ export function RightWorkbenchPane({
         hasRegisteredSendAction={registeredSendTabId === activeTabId}
         onAskAiForSelection={onAskAiForSelection}
         onAttachFileToChat={onAttachFileToChat}
+        detachedSendTarget={detachedSendTarget}
       />
     </div>
   );
@@ -864,6 +870,7 @@ export function RightWorkbenchPane({
             ? {
                 ...dockSync.tabStripProps,
                 detachedPlatform,
+                detachedProjectId: detached ? (projectId ?? null) : null,
                 detachedProjectName: detached ? (projectName ?? null) : null,
                 detachedProjectRoot: detached ? projectRoot : null,
                 windowDragging,
