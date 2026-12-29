@@ -111,6 +111,8 @@ test("Wave D: PortableRuntimeInstaller verifies SHA-256, rejects tampered uv arc
 
   const hostPlatform: NodeJS.Platform = process.platform;
   const uvBinaryName: "uv" | "uv.exe" = hostPlatform === "win32" ? "uv.exe" : "uv";
+  const runtimePaths = resolvePortableRuntimePaths(dataDir, hostPlatform);
+  const mockPyRunner = join(runtimePaths.venvBinDir, "mock-python-runner.cjs");
 
   // Create a real tar.gz archive containing a mock uv binary
   const uvScript = join(pkgWork, "uv-mock", uvBinaryName);
@@ -120,16 +122,6 @@ test("Wave D: PortableRuntimeInstaller verifies SHA-256, rejects tampered uv arc
   await execFileAsync("tar", ["-czf", tgzPath, "-C", pkgWork, "uv-mock"]);
   const tgzBytes = await readFile(tgzPath);
   const tgzSha256 = createHash("sha256").update(tgzBytes).digest("hex");
-
-  const mockPyRunner = join(workDir, "mock-python-runner.cjs");
-  await writeFile(
-    mockPyRunner,
-    `const fs = require("node:fs");
-const scriptPath = process.argv[process.argv.length - 1];
-console.log("PY_OK:" + (process.env.PYTHONNOUSERSITE || "") + ":" + process.cwd() + ":" + fs.readFileSync(scriptPath, "utf8").trim());
-`,
-    "utf8"
-  );
 
   let tamper = false;
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -163,15 +155,23 @@ console.log("PY_OK:" + (process.env.PYTHONNOUSERSITE || "") + ":" + process.cwd(
       runUv: async (_uvBin, args) => {
         uvCommands.push([...args]);
         if (args[0] === "venv") {
-          const paths = resolvePortableRuntimePaths(dataDir, hostPlatform);
-          await mkdir(paths.venvBinDir, { recursive: true });
+          await mkdir(runtimePaths.venvBinDir, { recursive: true });
+          // Place runner inside venvBinDir so Linux bwrap (which only binds projectRoot + runtime rootDir) can read it
+          await writeFile(
+            mockPyRunner,
+            `const fs = require("node:fs");
+const scriptPath = process.argv[process.argv.length - 1];
+console.log("PY_OK:" + (process.env.PYTHONNOUSERSITE || "") + ":" + process.cwd() + ":" + fs.readFileSync(scriptPath, "utf8").trim());
+`,
+            "utf8"
+          );
           // Create a tiny mock python executable backed by node for portable deterministic testing
           await writeFile(
-            paths.venvPythonPath,
+            runtimePaths.venvPythonPath,
             `#!/bin/sh\nexec "${process.execPath}" "${mockPyRunner}" "$2"\n`,
             "utf8"
           );
-          await chmod(paths.venvPythonPath, 0o755);
+          await chmod(runtimePaths.venvPythonPath, 0o755);
         }
         return { stdout: "ok", stderr: "" };
       },

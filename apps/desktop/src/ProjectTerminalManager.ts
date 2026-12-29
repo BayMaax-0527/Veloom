@@ -41,10 +41,53 @@ export function findExecutable(name: string, candidates: string[]): string | nul
 // ---------------------------------------------------------------------------
 
 const PYTHON_PTY_BRIDGE = `
-import os, sys, pty, select, signal, struct, fcntl, termios, json, time
+import os, sys, pty, select, signal, struct, fcntl, termios, json, time, subprocess
 
 def _on_term(signum, frame):
     raise SystemExit(0)
+
+def _collect_subtree(root_pid, fd):
+    own_pgid = os.getpgrp()
+    own_pid = os.getpid()
+    pids = {root_pid}
+    pgids = set()
+    if root_pid > 1 and root_pid != own_pgid:
+        pgids.add(root_pid)
+    try:
+        fg = os.tcgetpgrp(fd)
+        if fg > 1 and fg != own_pgid:
+            pgids.add(fg)
+    except Exception:
+        pass
+    try:
+        out = subprocess.check_output(
+            ["ps", "-axo", "pid=,ppid=,pgid="],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=0.5,
+        )
+        children = {}
+        pgid_map = {}
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) != 3:
+                continue
+            p, pp, pg = int(parts[0]), int(parts[1]), int(parts[2])
+            children.setdefault(pp, []).append(p)
+            pgid_map[p] = pg
+        queue = [root_pid]
+        while queue:
+            cur = queue.pop()
+            pg = pgid_map.get(cur)
+            if pg and pg > 1 and pg != own_pgid:
+                pgids.add(pg)
+            for ch in children.get(cur, ()):
+                if ch != own_pid and ch not in pids:
+                    pids.add(ch)
+                    queue.append(ch)
+    except Exception:
+        pass
+    return pids, pgids
 
 signal.signal(signal.SIGTERM, _on_term)
 
@@ -118,31 +161,58 @@ try:
         if wpid == pid:
             break
 finally:
+    for ign_sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            signal.signal(ign_sig, signal.SIG_IGN)
+        except Exception:
+            pass
+    target_pids, target_pgids = _collect_subtree(pid, master_fd)
     try:
         os.close(master_fd)
     except Exception:
         pass
     for sig in (signal.SIGHUP, signal.SIGTERM):
-        try:
-            os.killpg(pid, sig)
-        except Exception:
-            pass
+        for pg in target_pgids:
+            try:
+                os.killpg(pg, sig)
+            except Exception:
+                pass
+        for p in target_pids:
+            try:
+                os.kill(p, sig)
+            except Exception:
+                pass
     deadline = time.monotonic() + 0.35
     while time.monotonic() < deadline:
         try:
             os.waitpid(pid, os.WNOHANG)
         except Exception:
             pass
-        try:
-            os.killpg(pid, 0)
-        except ProcessLookupError:
-            break
-        except Exception:
+        still_alive = False
+        for p in list(target_pids):
+            try:
+                os.kill(p, 0)
+                still_alive = True
+            except ProcessLookupError:
+                target_pids.discard(p)
+            except Exception:
+                target_pids.discard(p)
+        if not still_alive:
             break
         time.sleep(0.025)
     else:
+        for pg in target_pgids:
+            try:
+                os.killpg(pg, signal.SIGKILL)
+            except Exception:
+                pass
+        for p in target_pids:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except Exception:
+                pass
         try:
-            os.killpg(pid, signal.SIGKILL)
+            os.waitpid(pid, os.WNOHANG)
         except Exception:
             pass
 `;

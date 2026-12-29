@@ -55,7 +55,7 @@ function canonicalRoot(root: string): string {
   const entry = inspect(full);
   if (entry) {
     if (!entry.isDirectory()) throw new Error(`备份根目录无效：${basename(full)}`);
-    return realpathSync(full);
+    return realpathSync.native(full);
   }
   return join(canonicalRoot(dirname(full)), basename(full));
 }
