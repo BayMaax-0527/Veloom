@@ -14,36 +14,19 @@ import {
   type FlowCheckResult,
   type UiFlowContext,
 } from "./PlaywrightUiHarness.js";
-
-interface DetachedTelemetry {
-  consoleErrors: string[];
-  pageErrors: string[];
-  failedMediaRequests: Array<{ url: string; status: number }>;
-  cspViolations: number;
-}
-
-interface SpawnedDetached {
-  page: Page;
-  windowId: string;
-  tracker: DetachedTelemetry;
-}
-
-interface HubWindowSummary {
-  windowId: string;
-  tabCount: number;
-  title: string;
-  projectRoot?: string | null;
-  openFilePaths?: string[];
-}
-
-interface HubWindowState {
-  windowId: string;
-  group: {
-    tabs: Array<{ id: string; kind: string; title: string }>;
-    activeTabId: string;
-  };
-  windows: HubWindowSummary[];
-}
+import {
+  assertDetachedTelemetryClean,
+  callWorkbench,
+  closeAllDetachedWindows,
+  getStripTabIds,
+  type HubWindowState,
+  MAIN_PANE_SEL,
+  MAIN_STRIP_SEL,
+  type SpawnedDetached,
+  waitForDetachedWindow,
+  waitForPageClosed,
+  waitUntil,
+} from "./PlaywrightWorkbenchHelpers.js";
 
 type RendererVeloom = {
   workbench: Record<string, (...args: unknown[]) => Promise<unknown>>;
@@ -52,152 +35,6 @@ type RendererVeloom = {
     delete: (id: string) => Promise<unknown>;
   };
 };
-
-const MAIN_PANE_SEL = 'aside.right-pane[data-workbench-window-id="main"]';
-const MAIN_STRIP_SEL = `${MAIN_PANE_SEL} [data-testid="workbench-tab-strip"]`;
-
-function attachDetachedTelemetry(detachedPage: Page): DetachedTelemetry {
-  const tracker: DetachedTelemetry = {
-    consoleErrors: [],
-    pageErrors: [],
-    failedMediaRequests: [],
-    cspViolations: 0,
-  };
-  detachedPage.on("console", (msg) => {
-    if (msg.type() !== "error") return;
-    const text = msg.text().slice(0, 320);
-    if (text.startsWith("__VL_CSP_VIOLATION__:")) tracker.cspViolations += 1;
-    else tracker.consoleErrors.push(text);
-  });
-  detachedPage.on("pageerror", (err) => {
-    tracker.pageErrors.push(
-      `${err.message} | ${(err.stack ?? "").split("\n").slice(0, 3).join(" <- ")}`.slice(0, 360)
-    );
-  });
-  detachedPage.on("response", (res) => {
-    if (res.status() >= 400) {
-      tracker.failedMediaRequests.push({ url: res.url().slice(0, 200), status: res.status() });
-    }
-  });
-  return tracker;
-}
-
-async function assertDetachedTelemetryClean(
-  detachedPage: Page,
-  tracker: DetachedTelemetry,
-  label: string
-): Promise<void> {
-  if (!detachedPage.isClosed()) {
-    const domCsp = await detachedPage
-      .evaluate(() => (window as unknown as { __vlCspCount?: number }).__vlCspCount ?? 0)
-      .catch(() => 0);
-    tracker.cspViolations = Math.max(tracker.cspViolations, domCsp);
-  }
-  assert.deepEqual(
-    tracker.consoleErrors,
-    [],
-    `[${label}] Detached console errors: ${tracker.consoleErrors.join(" | ")}`
-  );
-  assert.deepEqual(
-    tracker.pageErrors,
-    [],
-    `[${label}] Detached page errors: ${tracker.pageErrors.join(" | ")}`
-  );
-  assert.deepEqual(
-    tracker.failedMediaRequests,
-    [],
-    `[${label}] Detached 4xx/5xx: ${JSON.stringify(tracker.failedMediaRequests)}`
-  );
-  assert.equal(tracker.cspViolations, 0, `[${label}] Detached CSP violations: ${tracker.cspViolations}`);
-}
-
-async function waitForPageClosed(targetPage: Page, timeoutMs = 10_000): Promise<void> {
-  if (targetPage.isClosed()) return;
-  await new Promise<void>((res, rej) => {
-    const timer = setTimeout(() => rej(new Error(`Timed out ${timeoutMs}ms waiting for close`)), timeoutMs);
-    targetPage.once("close", () => {
-      clearTimeout(timer);
-      res();
-    });
-  });
-}
-
-async function waitUntil(check: () => Promise<boolean>, timeoutMs: number, desc: string): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 120));
-  }
-  throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${desc}`);
-}
-
-async function callWorkbench<T>(targetPage: Page, method: string, arg?: unknown): Promise<T> {
-  return targetPage.evaluate(
-    async ({ m, a }) => {
-      const fn = (window as unknown as { veloom: RendererVeloom }).veloom.workbench[m];
-      if (typeof fn !== "function") throw new Error(`window.veloom.workbench.${m} missing`);
-      return a === undefined ? fn() : fn(a);
-    },
-    { m: method, a: arg }
-  ) as Promise<T>;
-}
-
-async function waitForDetachedWindow(
-  ctx: UiFlowContext,
-  trigger: () => Promise<void>
-): Promise<SpawnedDetached> {
-  const existing = new Set(ctx.app.windows());
-  const nextWin = ctx.app.waitForEvent("window", { predicate: (w) => !existing.has(w), timeout: 15_000 });
-  nextWin.catch(() => undefined);
-
-  await trigger();
-  const detachedPage = await nextWin;
-  detachedPage.setDefaultTimeout(12_000);
-  const tracker = attachDetachedTelemetry(detachedPage);
-  await detachedPage.waitForLoadState("domcontentloaded", { timeout: 15_000 });
-
-  const shell = detachedPage.locator('[data-testid="detached-workbench-window"]');
-  await shell.waitFor({ state: "visible", timeout: 15_000 });
-  await detachedPage.evaluate(() => {
-    const w = window as unknown as { __vlCspCount?: number; __vlCspInstalled?: boolean };
-    if (w.__vlCspInstalled) return;
-    w.__vlCspInstalled = true;
-    w.__vlCspCount = w.__vlCspCount ?? 0;
-    document.addEventListener("securitypolicyviolation", (ev) => {
-      w.__vlCspCount = (w.__vlCspCount ?? 0) + 1;
-      console.error(`__VL_CSP_VIOLATION__:${ev.violatedDirective || "unknown"}:${ev.blockedURI || ""}`);
-    });
-  });
-
-  const windowId = (await shell.getAttribute("data-window-id")) ?? "";
-  assert.ok(windowId.startsWith("det-"), `Expected det-* windowId, got "${windowId}"`);
-  await detachedPage
-    .locator('[data-testid="workbench-tab-strip"] .rp-tab-slot')
-    .first()
-    .waitFor({ state: "visible", timeout: 10_000 });
-  await detachedPage.waitForTimeout(320);
-  return { page: detachedPage, windowId, tracker };
-}
-
-async function getStripTabIds(targetPage: Page, inMain = false): Promise<string[]> {
-  const sel = inMain ? `${MAIN_STRIP_SEL} .rp-tab-slot` : '[data-testid="workbench-tab-strip"] .rp-tab-slot';
-  return targetPage
-    .locator(sel)
-    .evaluateAll((ns) => ns.map((n) => n.getAttribute("data-tab-id") ?? "").filter(Boolean));
-}
-
-async function closeAllDetachedWindows(ctx: UiFlowContext): Promise<void> {
-  for (const win of ctx.app.windows()) {
-    if (win === ctx.page || win.isClosed() || !win.url().includes("#workbench")) continue;
-    const wid = await win
-      .locator('[data-testid="detached-workbench-window"]')
-      .getAttribute("data-window-id")
-      .catch(() => null);
-    if (wid) await callWorkbench(win, "dockWindow", { windowId: wid }).catch(() => {});
-    else await win.close().catch(() => {});
-    await waitForPageClosed(win, 5_000).catch(() => {});
-  }
-}
 
 async function expandMainRightPane(page: Page): Promise<void> {
   await closeAnyOpenModal(page);
@@ -691,7 +528,7 @@ export async function runWorkbenchExtraFlows(ctx: UiFlowContext): Promise<FlowCh
             `Duplicate 'Open in independent window' must reuse win1, got ${afterDedupeMenu.windows.length}`
           );
 
-          // 2. Space Editor: open Word report in Space, then "移到独立窗口打开" -> opens win2 & exits Space editor!
+          // 2. Space Editor (Decision 4A): open Word report in Space, then "移到独立窗口打开" -> opens as new tab in existing win1 & exits Space editor!
           await openSpaceFile(page, "文档", "云帆3.0企业版项目验收与复盘报告.docx");
           assert.equal(
             await page
@@ -706,29 +543,35 @@ export async function runWorkbenchExtraFlows(ctx: UiFlowContext): Promise<FlowCh
             .getByRole("button", { name: /更多文档操作|更多操作|更多|More/i })
             .first();
           await editorMoreBtn.waitFor({ state: "visible", timeout: 8_000 });
-          const win2 = await waitForDetachedWindow(ctx, async () => {
-            await editorMoreBtn.click();
-            const moveItem = page
-              .getByRole("menuitem", { name: /移到独立窗口打开|Move to independent window/i })
-              .first();
-            await moveItem.waitFor({ state: "visible", timeout: 5_000 });
-            await moveItem.click();
-          });
-          spawnedList.push(win2);
-          await assertSingleRowDetachedHeader(win2.page, "103-space-editor-win2");
-          const win2Tabs = await getStripTabIds(win2.page, false);
-          assert.ok(
-            win2Tabs.some(
-              (id) => id.startsWith("preview:") && id.includes("云帆3.0企业版项目验收与复盘报告.docx")
-            ),
-            `Expected docx preview tab in win2, got ${JSON.stringify(win2Tabs)}`
+          await editorMoreBtn.click();
+          const moveItem = page
+            .getByRole("menuitem", { name: /移到独立窗口打开|Move to independent window/i })
+            .first();
+          await moveItem.waitFor({ state: "visible", timeout: 5_000 });
+          await moveItem.click();
+          await waitUntil(
+            async () => {
+              const tabs1 = await getStripTabIds(win1.page, false);
+              return (
+                tabs1.some((id) => id.includes("00-从这里开始学习.md")) &&
+                tabs1.some((id) => id.includes("云帆3.0企业版项目验收与复盘报告.docx"))
+              );
+            },
+            8_000,
+            "Space editor move-out merges docx into existing same-project win1 as a new tab"
           );
+          assert.equal(
+            (await callWorkbench<HubWindowState>(page, "getState", "main")).windows.length,
+            2,
+            "Decision 4A: same-project open must reuse win1 instead of spawning a second window"
+          );
+          await assertSingleRowDetachedHeader(win1.page, "103-space-editor-merged-win1");
           // Space editor MUST have exited cleanly back to Space catalog!
           await page
             .locator('main [role="toolbar"][aria-label*="文件目录"]')
             .waitFor({ state: "visible", timeout: 8_000 });
 
-          // 3. WorkspaceFileTree: switch to Chat, open files tab, check dedupe + open win3 & win4 + 4-window cap fallback
+          // 3. WorkspaceFileTree: switch to Chat, open files tab, check dedupe + Decision 4A same-project tab reuse + 4-window cap fallback
           await clickSidebarNav(page, /^新对话$|^New Chat$/i);
           await selectProjectInSidebar(page, "云帆科技");
           await page.locator("aside .vl-session-open").filter({ hasText: sessionTitle }).first().click();
@@ -752,19 +595,39 @@ export async function runWorkbenchExtraFlows(ctx: UiFlowContext): Promise<FlowCh
             `WorkspaceFileTree click on detached file must focus win1 instead of opening duplicate main tab: ${JSON.stringify(mainTabsAfterTreeClick)}`
           );
 
-          // Open win3 (JSON) & win4 (PNG) via WorkspaceFileTree -> reaches 4-window cap
-          const win3 = await openFileFromWorkspaceTreeToDetached(ctx, "试点客户配置.json", true);
-          assert.ok(win3, "Expected win3 to spawn for 试点客户配置.json");
-          spawnedList.push(win3);
-          const win3Tabs = await getStripTabIds(win3.page, false);
-          assert.ok(
-            win3Tabs.some((id) => id.startsWith("preview:") && id.includes("试点客户配置.json")),
-            `Expected JSON preview tab in win3, got ${JSON.stringify(win3Tabs)}`
+          // Opening JSON & PNG via WorkspaceFileTree merges both into existing same-project win1 (Decision 4A)
+          await openFileFromWorkspaceTreeToDetached(ctx, "试点客户配置.json", false);
+          await openFileFromWorkspaceTreeToDetached(ctx, "数据看板预览.png", false);
+          await waitUntil(
+            async () => {
+              const tabs1 = await getStripTabIds(win1.page, false);
+              return (
+                tabs1.some((id) => id.includes("试点客户配置.json")) &&
+                tabs1.some((id) => id.includes("数据看板预览.png"))
+              );
+            },
+            8_000,
+            "WorkspaceFileTree files merged as tabs into existing same-project win1"
+          );
+          assert.equal(
+            (await callWorkbench<HubWindowState>(page, "getState", "main")).windows.length,
+            2,
+            "Decision 4A: WorkspaceFileTree same-project opens reuse win1"
           );
 
-          const win4 = await openFileFromWorkspaceTreeToDetached(ctx, "数据看板预览.png", true);
-          assert.ok(win4, "Expected win4 to spawn for 数据看板预览.png");
-          spawnedList.push(win4);
+          // Pop out 3 tabs from win1 via tab context menu to reach 4-window cap (win1..win4)
+          const popOutFromWin1 = async (namePart: string): Promise<SpawnedDetached> => {
+            const tabId = (await getStripTabIds(win1.page, false)).find((id) => id.includes(namePart));
+            assert.ok(tabId, `Expected tab matching ${namePart} in win1`);
+            return waitForDetachedWindow(ctx, async () => {
+              await win1.page.locator(`.rp-tab-slot[data-tab-id="${tabId}"]`).click({ button: "right" });
+              await win1.page.locator('[data-testid="workbench-tab-menu-popout"]').click();
+            });
+          };
+          const win2 = await popOutFromWin1("云帆3.0企业版项目验收与复盘报告.docx");
+          const win3 = await popOutFromWin1("试点客户配置.json");
+          const win4 = await popOutFromWin1("数据看板预览.png");
+          spawnedList.push(win2, win3, win4);
           const capStateBefore = await callWorkbench<HubWindowState>(page, "getState", "main");
           assert.equal(
             capStateBefore.windows.length,
@@ -772,7 +635,7 @@ export async function runWorkbenchExtraFlows(ctx: UiFlowContext): Promise<FlowCh
             `Expected 1 main + 4 detached windows (cap=4), got ${capStateBefore.windows.length}`
           );
 
-          // 5th distinct file at 4-window cap -> MUST merge into most recently active detached window (win4) as a new tab!
+          // 5th distinct file -> merges into most recently active detached window (win4) as a new tab!
           await openFileFromWorkspaceTreeToDetached(ctx, "季度架构示意图.svg", false);
           await waitUntil(
             async () => {
@@ -833,7 +696,7 @@ export async function runWorkbenchExtraFlows(ctx: UiFlowContext): Promise<FlowCh
             );
           }
 
-          return "Verified Space catalog (files only + dedupe), Space editor move-out exit, WorkspaceFileTree detached open + dedupe, 4-window cap merge into win4, and Space->Chat dock expansion";
+          return "Verified Space catalog (files only + dedupe), Decision 4A same-project tab reuse (Space editor + WorkspaceFileTree), pop-out to 4-window cap merge into win4, and Space->Chat dock expansion";
         } finally {
           await exitSpaceFileEditor(page).catch(() => {});
           await setThemeExplicitly(page, initialTheme).catch(() => {});

@@ -35,6 +35,18 @@
     opacity: 0.55;
   }
 
+  .tabSlotReordering {
+    position: relative;
+    z-index: var(--vl-z-above);
+    opacity: 0.96;
+    will-change: transform;
+  }
+
+  .tabSlotSliding {
+    transition: transform var(--vl-duration-fast) var(--vl-ease);
+    will-change: transform;
+  }
+
   .dropIndicator {
     position: relative;
     display: inline-flex;
@@ -66,18 +78,6 @@
     height: 6px;
     border-radius: 50%;
     background: var(--vl-accent);
-  }
-
-  .blankDragArea {
-    flex: 1 1 var(--vl-space-4);
-    min-width: var(--vl-space-2);
-    height: 100%;
-    -webkit-app-region: no-drag;
-    cursor: grab;
-  }
-
-  .blankDragArea:active {
-    cursor: grabbing;
   }
 
   .blankIdleArea {

@@ -88,8 +88,7 @@ export const EN_SPACE = {
     "“{name}” has unsaved edits. Moving it to an independent window will discard them unless you save first.",
   "sf.space.manualDirtyDetachConfirm": "Discard & Move",
   "sf.space.focusedDetachedWindow": "“{name}” is already open in an independent window — focused it",
-  "sf.space.mergedIntoDetachedWindow":
-    "Window limit reached — opened “{name}” as a new tab in the active independent window",
+  "sf.space.mergedIntoDetachedWindow": "Opened “{name}” as a new tab in the independent window",
   "sf.space.movedToDetachedWindow": "“{name}” is now open in an independent window — closed the Space editor",
   "sf.space.openInDetachedWindowFailed": "Failed to open in independent window: {message}",
   "sf.space.fileUnavailable":

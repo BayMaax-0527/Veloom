@@ -35,6 +35,7 @@ import { createPortal } from "react-dom";
 import { useT } from "../app/UseLocale.js";
 import styles from "./RightWorkbenchTabStrip.module.css";
 import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
+import { isCloseButtonTarget } from "./TabStripTearOffHelpers.js";
 import { type DragDropPreparationResult, isTabDetachable, useTabStripTearOff } from "./UseTabStripTearOff.js";
 
 export type StripTab = RightTabItem | { kind: "agent"; id: "agent"; title: string };
@@ -63,6 +64,8 @@ export interface RightWorkbenchTabStripProps {
   detachedProjectRoot?: string | null;
   windowDragging?: boolean;
   onWindowDragPointerDown?: React.PointerEventHandler<HTMLElement>;
+  onSoleTabWindowDragPointerDown?: React.PointerEventHandler<HTMLElement>;
+  onWindowDragDoubleClick?: React.MouseEventHandler<HTMLElement>;
   otherWindows?: WorkbenchOtherWindowOption[];
   dropTarget?: WorkbenchDropTargetState | null;
   onDetachTab?: (tabId: string) => void;
@@ -384,6 +387,8 @@ export function RightWorkbenchTabStrip({
   detachedProjectRoot,
   windowDragging = false,
   onWindowDragPointerDown,
+  onSoleTabWindowDragPointerDown,
+  onWindowDragDoubleClick,
   otherWindows = [],
   dropTarget = null,
   onDetachTab,
@@ -436,10 +441,13 @@ export function RightWorkbenchTabStrip({
 
   const {
     draggingTabId,
+    draggingFromIndex,
+    draggingTabWidth,
+    dragOffsetX,
+    dragPhase,
     localInsertIndex,
     tabSlotRef,
     getTabPointerProps,
-    getBlankStripPointerProps,
     scheduleReportDropZones,
   } = useTabStripTearOff({
     windowId: effectiveWindowId,
@@ -538,7 +546,7 @@ export function RightWorkbenchTabStrip({
         : null;
 
   const hasDetachableTabs = useMemo(() => tabs.some(isTabDetachable), [tabs]);
-  const blankStripPointerProps = getBlankStripPointerProps();
+  const isSingleTabDetached = Boolean(detached && tabs.length === 1 && onSoleTabWindowDragPointerDown);
   const contextMenuTab = contextMenu ? (tabs.find((item) => item.id === contextMenu.tabId) ?? null) : null;
 
   const renderDropIndicator = (insertIndex: number) => (
@@ -560,10 +568,11 @@ export function RightWorkbenchTabStrip({
       data-platform={resolvedPlatform}
       data-drop-active={isRemoteTabStripDrop ? "true" : undefined}
       {...(detached
-        ? onWindowDragPointerDown
-          ? { onPointerDown: onWindowDragPointerDown }
-          : {}
-        : blankStripPointerProps)}
+        ? {
+            ...(onWindowDragPointerDown ? { onPointerDown: onWindowDragPointerDown } : {}),
+            ...(onWindowDragDoubleClick ? { onDoubleClick: onWindowDragDoubleClick } : {}),
+          }
+        : {})}
     >
       <div
         ref={tabsScrollRef}
@@ -588,9 +597,35 @@ export function RightWorkbenchTabStrip({
           const isActive = tab.id === activeTabId;
           const isFocusable = idx === focusableIdx;
           const nextIsActive = tabs[idx + 1]?.id === activeTabId;
-          const isSoleGuide = tabs.length === 1 && tab.kind === "guide";
+          // In a detached window, even a sole Start/Guide tab stays closable so the user is never trapped.
+          const isSoleGuide = !detached && tabs.length === 1 && tab.kind === "guide";
           const canClose = !isSoleGuide;
           const isDraggingThis = draggingTabId === tab.id;
+          const isLocalReordering = dragPhase === "reorder" && draggingFromIndex !== null;
+          const isReorderingThis = isLocalReordering && isDraggingThis;
+          let slotShiftX = 0;
+          if (isReorderingThis) {
+            slotShiftX = dragOffsetX;
+          } else if (
+            isLocalReordering &&
+            draggingTabWidth > 0 &&
+            localInsertIndex !== null &&
+            draggingFromIndex !== null
+          ) {
+            if (
+              localInsertIndex > draggingFromIndex + 1 &&
+              idx > draggingFromIndex &&
+              idx < localInsertIndex
+            ) {
+              slotShiftX = -draggingTabWidth;
+            } else if (
+              localInsertIndex < draggingFromIndex &&
+              idx >= localInsertIndex &&
+              idx < draggingFromIndex
+            ) {
+              slotShiftX = draggingTabWidth;
+            }
+          }
           const displayTitle = resolveDisplayTitle(tab);
           const tabTitle =
             tab.kind === "sidechat"
@@ -606,7 +641,35 @@ export function RightWorkbenchTabStrip({
                       : loomiMode
                         ? t("dr.strip.loomiGuideTitle")
                         : t("dr.strip.startTitle");
-          const tabPointerProps = getTabPointerProps(tab, idx);
+          const rawTabPointerProps = getTabPointerProps(tab, idx);
+          const tabPointerProps: React.HTMLAttributes<HTMLDivElement> = isSingleTabDetached
+            ? {
+                onPointerDown: (e) => {
+                  if (
+                    e.button === 0 &&
+                    e.isPrimary !== false &&
+                    !isCloseButtonTarget(e.target) &&
+                    !isActive
+                  ) {
+                    onSelectTab(tab.id);
+                  }
+                  onSoleTabWindowDragPointerDown?.(e);
+                },
+              }
+            : {
+                ...rawTabPointerProps,
+                onPointerDown: (e) => {
+                  if (
+                    e.button === 0 &&
+                    e.isPrimary !== false &&
+                    !isCloseButtonTarget(e.target) &&
+                    !isActive
+                  ) {
+                    onSelectTab(tab.id);
+                  }
+                  rawTabPointerProps.onPointerDown(e);
+                },
+              };
           const detachable = isTabDetachable(tab);
           const hasAnyMenuAction =
             canClose ||
@@ -619,7 +682,10 @@ export function RightWorkbenchTabStrip({
               {activeInsertIndex === idx && renderDropIndicator(idx)}
               <div
                 ref={tabSlotRef(tab.id)}
-                className={`rp-tab-slot${isDraggingThis ? ` ${styles.tabSlotDragging}` : ""}`}
+                className={`rp-tab-slot${isReorderingThis ? ` ${styles.tabSlotReordering}` : isDraggingThis ? ` ${styles.tabSlotDragging}` : isLocalReordering ? ` ${styles.tabSlotSliding}` : ""}`}
+                style={
+                  slotShiftX !== 0 ? { transform: `translateX(${Math.round(slotShiftX)}px)` } : undefined
+                }
                 data-tab-id={tab.id}
                 data-active={isActive ? "true" : undefined}
                 data-before-active={nextIsActive ? "true" : undefined}
@@ -710,12 +776,7 @@ export function RightWorkbenchTabStrip({
           aria-hidden="true"
         />
       ) : (
-        <div
-          className={hasDetachableTabs ? styles.blankDragArea : styles.blankIdleArea}
-          data-testid="workbench-blank-strip"
-          data-draggable={hasDetachableTabs ? "true" : undefined}
-          aria-hidden="true"
-        />
+        <div className={styles.blankIdleArea} data-testid="workbench-blank-strip" aria-hidden="true" />
       )}
 
       <div className="rp-strip-controls">
@@ -794,7 +855,7 @@ export function RightWorkbenchTabStrip({
           tabCount={tabs.length}
           windowId={effectiveWindowId}
           detached={detached}
-          canClose={!(tabs.length === 1 && contextMenuTab.kind === "guide")}
+          canClose={!(!detached && tabs.length === 1 && contextMenuTab.kind === "guide")}
           otherWindows={otherWindows}
           onDetachTab={onDetachTab}
           onMoveTabToWindow={onMoveTabToWindow}

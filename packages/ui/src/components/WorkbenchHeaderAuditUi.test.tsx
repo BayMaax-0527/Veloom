@@ -777,7 +777,6 @@ describe("Workbench single-row detached header & auditor #249 fixes", () => {
       });
 
       const cancelBtn = await screen.findByRole("button", { name: "Cancel" });
-      expect(moveWindowFastSpy).toHaveBeenCalledWith({ windowId: "det-fast", x: 100, y: 44 });
       expect(dragMoveFastSpy).toHaveBeenCalledWith({
         sourceWindowId: "det-fast",
         cursorScreenPoint: { x: 300, y: 144 },
@@ -793,5 +792,104 @@ describe("Workbench single-row detached header & auditor #249 fixes", () => {
       rafStub.mockRestore();
       cancelRafStub.mockRestore();
     }
+  });
+
+  it("Chrome shortcuts & collapseMainPane: Cmd/Ctrl+W closes active tab, Cmd/Ctrl+T opens new tab, Cmd/Ctrl+Shift+W requests window close, and drag-out collapseMainPane collapses Main", async () => {
+    const requestCloseWindow = vi.fn(async () => ({ ok: true }));
+    const closeEmptyWindow = vi.fn(async () => ({ ok: true, closed: true }));
+    let mainStateCb: ((payload: WorkbenchStateUpdatePayload) => void) | null = null;
+    const onCollapse = vi.fn();
+
+    ({ restore: restoreClient } = installMockVeloomClient({
+      workbench: {
+        getState: async () => ({
+          windowId: "det-keys",
+          group: {
+            windowId: "det-keys",
+            projectId: "proj-1",
+            projectRoot: "/proj/alpha",
+            projectName: "Alpha",
+            activeSessionId: "sess-1",
+            tabs: [
+              { id: "files", kind: "files", title: "Files" },
+              { id: "changes", kind: "changes", title: "Changes" },
+            ],
+            activeTabId: "files",
+            revision: 1,
+          },
+          windows: [],
+          dropTarget: null,
+          maxDetachedWindows: 4,
+          reason: "init",
+        }),
+        requestCloseWindow,
+        closeEmptyWindow,
+        onStateUpdated: (cb) => {
+          mainStateCb = cb;
+          return () => {
+            mainStateCb = null;
+          };
+        },
+      },
+    }));
+
+    const { unmount } = render(<DetachedWorkbenchWindow windowId="det-keys" />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+
+    // Ctrl+Tab switches to 2nd tab; Cmd/Ctrl+T opens a new guide tab
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
+    expect(screen.getAllByRole("tab")[1]?.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(3));
+
+    // Cmd/Ctrl+W closes active tab ONLY (does NOT call requestCloseWindow!)
+    fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+    expect(requestCloseWindow).not.toHaveBeenCalled();
+
+    // Cmd/Ctrl+Shift+W requests whole-window close
+    fireEvent.keyDown(window, { key: "W", ctrlKey: true, shiftKey: true });
+    expect(requestCloseWindow).toHaveBeenCalledWith({ windowId: "det-keys" });
+    unmount();
+
+    // Main window auto-collapses when Hub broadcasts collapseMainPane: true after last tab dragged out
+    render(
+      <RightWorkbenchPane
+        windowId="main"
+        initialState={{ tabs: [{ id: "files", kind: "files", title: "Files" }], activeTabId: "files" }}
+        onTabsChange={vi.fn()}
+        visible
+        projectId="proj-1"
+        projectRoot="/proj/alpha"
+        projectName="Alpha"
+        fullscreen={false}
+        onToggleFullscreen={vi.fn()}
+        onCollapse={onCollapse}
+        drafts={[]}
+        onRefreshDrafts={vi.fn(async () => {})}
+        onAskAiForSelection={vi.fn()}
+      />
+    );
+    act(() => {
+      mainStateCb?.({
+        windowId: "main",
+        group: {
+          windowId: "main",
+          projectId: "proj-1",
+          projectRoot: "/proj/alpha",
+          projectName: "Alpha",
+          activeSessionId: null,
+          tabs: [],
+          activeTabId: "",
+          revision: 9,
+        },
+        windows: [],
+        dropTarget: null,
+        maxDetachedWindows: 4,
+        reason: "detach",
+        collapseMainPane: true,
+      });
+    });
+    expect(onCollapse).toHaveBeenCalledTimes(1);
   });
 });

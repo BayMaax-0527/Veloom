@@ -17,7 +17,11 @@ import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import styles from "./DetachedWorkbenchWindow.module.css";
 import { FloatingToastViewport, ToastScopeProvider } from "./FloatingToast.js";
-import { RightWorkbenchPane, type WorkbenchDockSyncApi } from "./RightWorkbenchPane.js";
+import {
+  RightWorkbenchPane,
+  type WorkbenchDockSyncApi,
+  type WorkbenchPaneTabActions,
+} from "./RightWorkbenchPane.js";
 import type { SidechatTabRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
 import { useDetachedWindowDragHandle } from "./UseTabStripTearOff.js";
 import {
@@ -75,6 +79,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
   groupCtxRef.current = groupCtx;
   const tabsStateRef = useRef<WorkbenchTabs>({ tabs: [], activeTabId: "" });
   const dockSyncRef = useRef<WorkbenchDockSyncApi | null>(null);
+  const tabActionsRef = useRef<WorkbenchPaneTabActions | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -421,10 +426,90 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
     }
   }, []);
 
+  // Chrome-aligned detached window keyboard shortcuts:
+  // Cmd/Ctrl+W closes active tab, Cmd/Ctrl+Shift+W closes window, Cmd/Ctrl+T opens new tab,
+  // Ctrl+Tab / Ctrl+Shift+Tab & Cmd/Ctrl+1..9 cycle/select tabs.
+  useEffect(() => {
+    const isMac = detectPlatform() === "darwin";
+    const unsubCommand = window.veloom?.workbench?.onWindowCommand?.((payload) => {
+      if (!mountedRef.current || payload?.windowId !== windowId) return;
+      if (document.querySelector('[role="alertdialog"]')) return;
+      if (payload.command === "close_active_tab") {
+        tabActionsRef.current?.closeActiveTab();
+      } else if (payload.command === "new_tab") {
+        tabActionsRef.current?.openNewTab();
+      } else if (payload.command === "close_window") {
+        void window.veloom?.workbench?.requestCloseWindow?.({ windowId }).catch(() => {});
+      }
+    });
+
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.defaultPrevented || ev.isComposing || ev.repeat) return;
+      if (document.querySelector('[role="alertdialog"]')) return;
+      const targetEl = ev.target instanceof HTMLElement ? ev.target : null;
+      const inTerminal = Boolean(targetEl?.closest(".xterm"));
+      const primaryMod = isMac ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey;
+
+      if (ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === "Tab") {
+        ev.preventDefault();
+        tabActionsRef.current?.cycleTab(ev.shiftKey ? -1 : 1);
+        return;
+      }
+      if (isMac && ev.metaKey && ev.altKey && !ev.ctrlKey && !ev.shiftKey) {
+        if (ev.key === "ArrowRight") {
+          ev.preventDefault();
+          tabActionsRef.current?.cycleTab(1);
+          return;
+        }
+        if (ev.key === "ArrowLeft") {
+          ev.preventDefault();
+          tabActionsRef.current?.cycleTab(-1);
+          return;
+        }
+      }
+      if (!primaryMod || ev.altKey) return;
+      // On Windows/Linux, let Ctrl+W/Ctrl+T reach interactive terminal shells/vim unimpeded
+      if (!isMac && inTerminal) return;
+
+      const lower = ev.key.toLowerCase();
+      if (lower === "w") {
+        ev.preventDefault();
+        if (ev.shiftKey) {
+          void window.veloom?.workbench?.requestCloseWindow?.({ windowId }).catch(() => {});
+        } else {
+          tabActionsRef.current?.closeActiveTab();
+        }
+        return;
+      }
+      if (lower === "t" && !ev.shiftKey) {
+        ev.preventDefault();
+        tabActionsRef.current?.openNewTab();
+        return;
+      }
+      if (!ev.shiftKey && ev.key >= "1" && ev.key <= "9") {
+        ev.preventDefault();
+        const num = Number(ev.key);
+        if (num === 9) tabActionsRef.current?.selectLastTab();
+        else tabActionsRef.current?.selectTabByIndex(num - 1);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      unsubCommand?.();
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [windowId]);
+
   // Unified Pointer-driven custom header drag handle via UseTabStripTearOff (avoids macOS app-region drag).
   // Plain window repositioning on desktop never triggers destructive dirty/BrowserBridge prompts;
   // dropping onto another window's tabstrip/edge flushes autosaves and runs dirty/BrowserBridge guards first.
-  const { dragging: draggingWindow, handlePointerDown: handleDragPointerDown } = useDetachedWindowDragHandle({
+  const {
+    dragging: draggingWindow,
+    handlePointerDown: handleDragPointerDown,
+    handleSoleTabPointerDown,
+    handleDoubleClick: handleDragDoubleClick,
+  } = useDetachedWindowDragHandle({
     windowId,
     tabIds: currentTabIds,
     label: groupCtx.projectName || t("dr.wb.windowTitle"),
@@ -471,6 +556,9 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
             detachedPlatform={platform}
             windowDragging={draggingWindow}
             onWindowDragPointerDown={handleDragPointerDown}
+            onSoleTabWindowDragPointerDown={handleSoleTabPointerDown}
+            onWindowDragDoubleClick={handleDragDoubleClick}
+            tabActionsRef={tabActionsRef}
             suppressToastViewport
             onRemoteGroupApplied={handleRemoteGroupApplied}
             onDockSyncChange={handleDockSyncChange}

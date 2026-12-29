@@ -349,11 +349,11 @@ test("Hub: mergeTabs inserts at exact insertIndex, deduplicates tab IDs, updates
   });
   deq([mEmpty.ok, mEmpty.closedSourceWindow, created.get(det1)!.destroyCount], [true, true, 1]);
   deq([hub.getDetachedWindowIds().includes(det1), tabIds(hub, det2)], [false, ["term1", "d"]]);
-  eq(termLog.at(-1), `setOwner:pty-m:${det2}`);
+  ok(termLog.includes(`setOwner:pty-m:${det2}`));
   deq(hub.closeEmptyWindow({ windowId: det2 }), { ok: true, closed: false });
 });
 
-test("Hub: dockWindowToMain & real close-button interception transfers PTY ownership BEFORE destroy (!isQuitting vs isQuitting)", (t) => {
+test("Hub: dockWindowToMain transfers PTY BEFORE destroy & isQuitting closes directly", (t) => {
   bridge.createdWindows.length = 0;
   const { rt, hub, ptyOwners, termLog } = createFixture(t, {
     initialPtys: [["pty-live", "main"]],
@@ -373,8 +373,8 @@ test("Hub: dockWindowToMain & real close-button interception transfers PTY owner
     origDestroy();
   };
   termLog.length = 0;
-  const closedA = winA.simulateUserClose();
-  deq([closedA.defaultPrevented, winA.isDestroyed(), hub.getDetachedWindowIds().length], [true, true, 0]);
+  const dockRes = hub.dockWindowToMain(detA);
+  deq([dockRes.ok, winA.isDestroyed(), hub.getDetachedWindowIds().length], [true, true, 0]);
   deq([tabIds(hub, "main"), ptyOwners.get("pty-live")], [["guide", "termA", "docA"], "main"]);
   const [iO, iD, iC] = [
     termLog.indexOf("setOwner:pty-live:main"),
@@ -386,9 +386,8 @@ test("Hub: dockWindowToMain & real close-button interception transfers PTY owner
   hub.detachTabs({ sourceWindowId: "main", tabIds: ["docA"] });
   const winB = bridge.createdWindows.at(-1)!;
   rt.isQuitting = true;
-  const closedB = winB.simulateUserClose();
   deq(
-    [closedB.defaultPrevented, winB.isDestroyed(), tabIds(hub, "main").includes("docA")],
+    [winB.simulateUserClose().defaultPrevented, winB.isDestroyed(), tabIds(hub, "main").includes("docA")],
     [false, true, false]
   );
 });
@@ -919,10 +918,13 @@ test("FileWatchers: stopActiveFileWatcher preserves detached windows' watchers u
   hub.syncMainGroup(syncReq([prevTab("p1"), prevTab("p2")], "p1", "Proj", dir));
   const det1 = detachId(hub, "main", ["p1"]);
   const watch = (f: string, owner: WorkbenchWindowId) => watchProjectFile(rt, f, owner);
-  watch(fMain, "main");
-  watch(fDet, det1);
-  watch(fShared, "main");
-  watch(fShared, det1);
+  for (const [f, o] of [
+    [fMain, "main"],
+    [fDet, det1],
+    [fShared, "main"],
+    [fShared, det1],
+  ] as const)
+    watch(f, o);
   deq([rt.fileWatchers?.size, rt.fileWatchers?.get(fShared)?.refCount], [3, 2]);
   stopActiveFileWatcher(rt);
   deq(

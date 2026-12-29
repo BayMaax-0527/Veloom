@@ -1,5 +1,4 @@
 import type {
-  DetachedWorkbenchWindowId,
   WorkbenchDropTargetState,
   WorkbenchScreenPoint,
   WorkbenchTransferSnapshotMap,
@@ -19,6 +18,8 @@ import {
   type FrameHandle,
   isCloseButtonTarget,
   isInteractiveStripChild,
+  isPointerInsideStripReentryBand,
+  isPointerOutsideStripVertically,
   isTabDetachable,
   resolveReorderTargetIndex,
   scheduleAnimationFrame,
@@ -35,11 +36,16 @@ export {
   resolveReorderTargetIndex,
   type TearOffTabItem,
 } from "./TabStripTearOffHelpers.js";
+export {
+  type UseDetachedWindowDragHandleOptions,
+  useDetachedWindowDragHandle,
+  WINDOW_DRAG_START_THRESHOLD_PX,
+} from "./UseDetachedWindowDragHandle.js";
 
 export const TAB_DRAG_START_THRESHOLD_PX = 6;
 export const TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX = 28;
+export const TAB_TEAR_OFF_STRIP_SLOP_PX = 16;
 export const PANE_TEAR_OFF_THRESHOLD_PX = 36;
-export const WINDOW_DRAG_START_THRESHOLD_PX = 4;
 
 export type TabStripDragPhase = "idle" | "reorder" | "tearoff" | "pane";
 
@@ -80,6 +86,9 @@ export interface BlankStripPointerHandlers {
 
 export interface UseTabStripTearOffResult {
   draggingTabId: string | null;
+  draggingFromIndex: number | null;
+  draggingTabWidth: number;
+  dragOffsetX: number;
   dragPhase: TabStripDragPhase;
   localInsertIndex: number | null;
   tabSlotRef: (tabId: string) => (el: HTMLElement | null) => void;
@@ -87,20 +96,6 @@ export interface UseTabStripTearOffResult {
   getBlankStripPointerProps: () => BlankStripPointerHandlers;
   reportDropZonesNow: (force?: boolean) => void;
   scheduleReportDropZones: () => void;
-}
-
-export interface UseDetachedWindowDragHandleOptions {
-  windowId: DetachedWorkbenchWindowId;
-  tabIds: string[];
-  label: string;
-  onRequestDockStart?: () => Promise<boolean>;
-  onPrepareDockDrop?: (
-    tabIds: string[],
-    dropTarget: WorkbenchDropTargetState | null
-  ) => Promise<DragDropPreparationResult> | DragDropPreparationResult;
-  getTransferSnapshots?: (
-    tabIds: string[]
-  ) => Promise<WorkbenchTransferSnapshotMap | undefined> | WorkbenchTransferSnapshotMap | undefined;
 }
 
 interface ActiveStripDragSession {
@@ -116,6 +111,7 @@ interface ActiveStripDragSession {
   ipcDragStarted: boolean;
   dragStartPromise: Promise<unknown> | null;
   lastMovePromise: Promise<unknown> | null;
+  pendingCancelPromise: Promise<unknown> | null;
   lastDropTarget: WorkbenchDropTargetState | null;
   tabId: string | null;
   tabIds: string[];
@@ -124,25 +120,6 @@ interface ActiveStripDragSession {
   fromIndex: number;
   measuredRects: Array<{ left: number; width: number }>;
   localInsertIndex: number | null;
-}
-
-interface ActiveWindowDragSession {
-  pointerId: number;
-  captureEl: HTMLElement | null;
-  captured: boolean;
-  startScreenX: number;
-  startScreenY: number;
-  startClientX: number;
-  startClientY: number;
-  startWinX: number;
-  startWinY: number;
-  phase: "pending" | "awaiting_guard" | "dragging";
-  cancelled: boolean;
-  ipcDragStarted: boolean;
-  dragStartPromise: Promise<unknown> | null;
-  lastMovePromise: Promise<unknown> | null;
-  lastDropTarget: WorkbenchDropTargetState | null;
-  pendingPos: { x: number; y: number } | null;
 }
 
 function createStripDragSession(
@@ -169,6 +146,7 @@ function createStripDragSession(
     ipcDragStarted: false,
     dragStartPromise: null,
     lastMovePromise: null,
+    pendingCancelPromise: null,
     lastDropTarget: null,
     measuredRects: [],
     localInsertIndex: null,
@@ -181,6 +159,9 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
   const { windowId, tabs, stripRef, enabled = true } = options;
 
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
+  const [draggingFromIndex, setDraggingFromIndex] = useState<number | null>(null);
+  const [draggingTabWidth, setDraggingTabWidth] = useState(0);
+  const [dragOffsetX, setDragOffsetX] = useState(0);
   const [dragPhase, setDragPhase] = useState<TabStripDragPhase>("idle");
   const [localInsertIndex, setLocalInsertIndex] = useState<number | null>(null);
 
@@ -252,6 +233,9 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
       const opts = optionsRef.current;
       const wasActive = session.started || session.phase !== "pending";
       setDraggingTabId(null);
+      setDraggingFromIndex(null);
+      setDraggingTabWidth(0);
+      setDragOffsetX(0);
       setDragPhase("idle");
       setLocalInsertIndex(null);
       if (wasActive) opts.onDragActiveChange?.(false);
@@ -309,6 +293,58 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
     });
   }, []);
 
+  const cancelIpcTearOffToLocalReorder = useCallback((session: ActiveStripDragSession, clientX: number) => {
+    const opts = optionsRef.current;
+    cancelScheduledFrame(rafHandleRef.current);
+    rafHandleRef.current = null;
+    if (session.ipcDragStarted) {
+      const startPromise = session.dragStartPromise;
+      const lastMovePromise = session.lastMovePromise;
+      session.ipcDragStarted = false;
+      session.dragStartPromise = null;
+      session.lastMovePromise = null;
+      session.lastDropTarget = null;
+      const prevCancel = session.pendingCancelPromise;
+      const wb = tryGetVeloomClient()?.workbench;
+      if (wb?.dragEnd) {
+        const cancelChain = (async () => {
+          try {
+            if (prevCancel) await prevCancel;
+          } catch {
+            // ignore
+          }
+          try {
+            if (startPromise) await startPromise;
+          } catch {
+            // ignore
+          }
+          try {
+            if (lastMovePromise) await lastMovePromise;
+          } catch {
+            // ignore
+          }
+          await wb.dragEnd({ sourceWindowId: opts.windowId, cancelled: true }).catch(() => {});
+        })();
+        session.pendingCancelPromise = cancelChain;
+        void cancelChain.finally(() => {
+          if (session.pendingCancelPromise === cancelChain) {
+            session.pendingCancelPromise = null;
+          }
+        });
+      }
+    }
+    session.phase = "reorder";
+    session.measuredRects = opts.tabs.map((tab) => {
+      const rect = slotElsRef.current.get(tab.id)?.getBoundingClientRect();
+      return rect ? { left: rect.left, width: rect.width } : { left: 0, width: 0 };
+    });
+    const nextInsert = computeLocalInsertIndex(clientX, session.measuredRects);
+    session.localInsertIndex = nextInsert;
+    setDragPhase("reorder");
+    setLocalInsertIndex(nextInsert);
+    setDragOffsetX(clientX - session.startX);
+  }, []);
+
   const beginIpcTearOff = useCallback(
     (session: ActiveStripDragSession, mode: "tab" | "pane") => {
       if (
@@ -322,6 +358,7 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
       session.phase = "awaiting_guard";
       session.localInsertIndex = null;
       setLocalInsertIndex(null);
+      setDragOffsetX(0);
 
       const opts = optionsRef.current;
       const runStart = async () => {
@@ -332,12 +369,20 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
           } catch {
             allowed = false;
           }
-          if (!allowed || session.cancelled || sessionRef.current !== session) {
-            if (sessionRef.current === session) finalizeSession(session, true);
+          if (
+            !allowed ||
+            session.cancelled ||
+            sessionRef.current !== session ||
+            session.phase !== "awaiting_guard"
+          ) {
+            if (!allowed && sessionRef.current === session) finalizeSession(session, true);
             return;
           }
         }
-        if (session.cancelled || sessionRef.current !== session) return;
+        if (session.pendingCancelPromise) {
+          await session.pendingCancelPromise.catch(() => {});
+        }
+        if (session.cancelled || sessionRef.current !== session || session.phase !== "awaiting_guard") return;
 
         reportDropZonesNow(true);
         const wb = tryGetVeloomClient()?.workbench;
@@ -370,14 +415,14 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
             if (res && res.dropTarget !== undefined) {
               session.lastDropTarget = res.dropTarget;
             }
-            if (res && res.ok === false && sessionRef.current === session) {
+            if (res && res.ok === false && sessionRef.current === session && session.phase === nextPhase) {
               session.ipcDragStarted = false;
               finalizeSession(session, true);
             }
             return res;
           })
           .catch(() => {
-            if (sessionRef.current === session) {
+            if (sessionRef.current === session && session.phase === nextPhase) {
               session.ipcDragStarted = false;
               finalizeSession(session, true);
             }
@@ -428,33 +473,64 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
           const rect = slotElsRef.current.get(tab.id)?.getBoundingClientRect();
           return rect ? { left: rect.left, width: rect.width } : { left: 0, width: 0 };
         });
-        if (session.tabId) setDraggingTabId(session.tabId);
+        if (session.tabId) {
+          setDraggingTabId(session.tabId);
+          setDraggingFromIndex(session.fromIndex);
+          setDraggingTabWidth(session.measuredRects[session.fromIndex]?.width ?? 0);
+        }
       }
 
-      if (session.phase === "awaiting_guard") return;
+      const stripRect = optionsRef.current.stripRef.current?.getBoundingClientRect() ?? null;
+      const backInsideStrip = isPointerInsideStripReentryBand(
+        ev.clientX,
+        ev.clientY,
+        session.startY,
+        stripRect,
+        10
+      );
+
+      if (session.phase === "awaiting_guard") {
+        if (backInsideStrip) {
+          cancelIpcTearOffToLocalReorder(session, ev.clientX);
+        }
+        return;
+      }
+
       if (session.phase === "tearoff") {
+        if (backInsideStrip) {
+          cancelIpcTearOffToLocalReorder(session, ev.clientX);
+          return;
+        }
         if (session.ipcDragStarted) scheduleDragMove();
         return;
       }
 
       const canTearOff = session.tabIds.length > 0 && Boolean(tryGetVeloomClient()?.workbench?.dragStart);
-      if (Math.abs(dy) > TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX && canTearOff) {
+      const outsideVertically = isPointerOutsideStripVertically(
+        ev.clientY,
+        session.startY,
+        stripRect,
+        TAB_TEAR_OFF_STRIP_SLOP_PX,
+        TAB_TEAR_OFF_VERTICAL_THRESHOLD_PX
+      );
+      if (outsideVertically && canTearOff) {
         beginIpcTearOff(session, "tab");
         return;
       }
 
-      // Local horizontal reorder (|dy| <= 28px): ZERO IPC calls
+      // Local horizontal reorder inside strip band: ZERO IPC calls, Chrome-style live offset + slot preview
       if (session.phase !== "reorder") {
         session.phase = "reorder";
         setDragPhase("reorder");
       }
+      setDragOffsetX(dx);
       const nextInsert = computeLocalInsertIndex(ev.clientX, session.measuredRects);
       if (nextInsert !== session.localInsertIndex) {
         session.localInsertIndex = nextInsert;
         setLocalInsertIndex(nextInsert);
       }
     },
-    [beginIpcTearOff, scheduleDragMove]
+    [beginIpcTearOff, cancelIpcTearOffToLocalReorder, scheduleDragMove]
   );
 
   const handlePointerEndEvent = useCallback(
@@ -610,6 +686,9 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
 
   return {
     draggingTabId,
+    draggingFromIndex,
+    draggingTabWidth,
+    dragOffsetX,
     dragPhase,
     localInsertIndex,
     tabSlotRef,
@@ -618,232 +697,4 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
     reportDropZonesNow,
     scheduleReportDropZones,
   };
-}
-
-export function useDetachedWindowDragHandle(options: UseDetachedWindowDragHandleOptions): {
-  dragging: boolean;
-  handlePointerDown: React.PointerEventHandler<HTMLElement>;
-} {
-  const [dragging, setDragging] = useState(false);
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
-
-  const sessionRef = useRef<ActiveWindowDragSession | null>(null);
-  const rafHandleRef = useRef<FrameHandle | null>(null);
-  const detachListenersRef = useRef<(() => void) | null>(null);
-
-  const finishWindowDrag = useCallback(
-    (session: ActiveWindowDragSession, cancelled: boolean, dropCursorScreenPoint?: WorkbenchScreenPoint) => {
-      if (sessionRef.current !== session) return;
-      session.cancelled = cancelled;
-      sessionRef.current = null;
-      const hadPendingMove = rafHandleRef.current !== null;
-      cancelScheduledFrame(rafHandleRef.current);
-      rafHandleRef.current = null;
-      detachListenersRef.current?.();
-      detachListenersRef.current = null;
-      if (session.captured) {
-        tryReleasePointerCapture(session.captureEl, session.pointerId);
-        session.captured = false;
-      }
-      setDragging(false);
-      const opts = optionsRef.current;
-      if (!cancelled && hadPendingMove && session.phase === "dragging" && session.pendingPos) {
-        const wb = tryGetVeloomClient()?.workbench;
-        if (wb?.moveWindow) {
-          void wb
-            .moveWindow({ windowId: opts.windowId, x: session.pendingPos.x, y: session.pendingPos.y })
-            .catch(() => {});
-        }
-      }
-      if (session.ipcDragStarted) {
-        dispatchIpcDragEnd({
-          sourceWindowId: opts.windowId,
-          mode: "window",
-          cancelled,
-          startPromise: session.dragStartPromise,
-          lastMovePromise: session.lastMovePromise,
-          flushFinalMove: hadPendingMove,
-          getDropTarget: () => session.lastDropTarget,
-          dropCursorScreenPoint,
-          prepareDrop: opts.onPrepareDockDrop
-            ? (dropTarget) => opts.onPrepareDockDrop!(opts.tabIds, dropTarget)
-            : undefined,
-          resolveSnapshots:
-            !opts.onPrepareDockDrop && opts.getTransferSnapshots
-              ? async () => opts.getTransferSnapshots?.(opts.tabIds)
-              : undefined,
-        });
-      }
-    },
-    []
-  );
-
-  const flushPendingWindowMove = useCallback(() => {
-    if (rafHandleRef.current !== null) return;
-    rafHandleRef.current = scheduleAnimationFrame(() => {
-      rafHandleRef.current = null;
-      const active = sessionRef.current;
-      if (!active || active.cancelled || active.phase !== "dragging") return;
-      const wb = tryGetVeloomClient()?.workbench;
-      const windowId = optionsRef.current.windowId;
-      if (active.pendingPos && wb?.moveWindow) {
-        void wb.moveWindow({ windowId, x: active.pendingPos.x, y: active.pendingPos.y }).catch(() => {});
-      }
-      if (active.ipcDragStarted && wb?.dragMove) {
-        active.lastMovePromise = wb
-          .dragMove({ sourceWindowId: windowId })
-          .then((res) => {
-            if (res && res.dropTarget !== undefined) {
-              active.lastDropTarget = res.dropTarget;
-            }
-            return res;
-          })
-          .catch(() => undefined);
-      }
-    });
-  }, []);
-
-  const handlePointerDown: React.PointerEventHandler<HTMLElement> = useCallback(
-    (e) => {
-      if (e.button !== 0 || e.isPrimary === false) return;
-      if (
-        e.target instanceof Element &&
-        e.target !== e.currentTarget &&
-        e.target.closest('button, a, input, select, textarea, [role="tab"], [role="menu"], .rp-tab')
-      ) {
-        return;
-      }
-
-      if (sessionRef.current) finishWindowDrag(sessionRef.current, true);
-
-      const session: ActiveWindowDragSession = {
-        pointerId: e.pointerId,
-        captureEl: e.currentTarget,
-        captured: false,
-        startScreenX: e.screenX,
-        startScreenY: e.screenY,
-        startClientX: e.clientX,
-        startClientY: e.clientY,
-        startWinX: typeof window !== "undefined" && Number.isFinite(window.screenX) ? window.screenX : 0,
-        startWinY: typeof window !== "undefined" && Number.isFinite(window.screenY) ? window.screenY : 0,
-        phase: "pending",
-        cancelled: false,
-        ipcDragStarted: false,
-        dragStartPromise: null,
-        lastMovePromise: null,
-        lastDropTarget: null,
-        pendingPos: null,
-      };
-      sessionRef.current = session;
-      session.captured = trySetPointerCapture(e.currentTarget, e.pointerId);
-
-      const startDragging = (initialPos: { x: number; y: number }) => {
-        if (session.phase !== "pending") return;
-        session.phase = "awaiting_guard";
-        session.pendingPos = initialPos;
-
-        const runStart = async () => {
-          const opts = optionsRef.current;
-          if (opts.onRequestDockStart) {
-            let allowed = false;
-            try {
-              allowed = await opts.onRequestDockStart();
-            } catch {
-              allowed = false;
-            }
-            if (!allowed || session.cancelled || sessionRef.current !== session) {
-              if (sessionRef.current === session) finishWindowDrag(session, true);
-              return;
-            }
-          }
-          if (session.cancelled || sessionRef.current !== session) return;
-
-          session.phase = "dragging";
-          setDragging(true);
-
-          const wb = tryGetVeloomClient()?.workbench;
-          if (wb?.dragStart && opts.tabIds.length > 0) {
-            session.ipcDragStarted = true;
-            session.dragStartPromise = wb
-              .dragStart({
-                sourceWindowId: opts.windowId,
-                mode: "window",
-                tabIds: opts.tabIds,
-                label: opts.label.slice(0, 256),
-                windowOffset: { x: Math.round(session.startClientX), y: Math.round(session.startClientY) },
-              })
-              .then((res) => {
-                if (res && res.dropTarget !== undefined) {
-                  session.lastDropTarget = res.dropTarget;
-                }
-                if (res && res.ok === false && sessionRef.current === session) {
-                  session.ipcDragStarted = false;
-                }
-                return res;
-              })
-              .catch(() => {
-                if (sessionRef.current === session) session.ipcDragStarted = false;
-              });
-          }
-          flushPendingWindowMove();
-        };
-        void runStart();
-      };
-
-      detachListenersRef.current = attachWindowDragListeners({
-        onMove: (ev) => {
-          if (sessionRef.current !== session || session.cancelled || ev.pointerId !== session.pointerId) {
-            return;
-          }
-          const hasScreenDelta =
-            Number.isFinite(ev.screenX) &&
-            Number.isFinite(ev.screenY) &&
-            (ev.screenX !== session.startScreenX || ev.screenY !== session.startScreenY);
-          const dx = hasScreenDelta ? ev.screenX - session.startScreenX : ev.clientX - session.startClientX;
-          const dy = hasScreenDelta ? ev.screenY - session.startScreenY : ev.clientY - session.startClientY;
-          const nextPos = { x: Math.round(session.startWinX + dx), y: Math.round(session.startWinY + dy) };
-
-          if (session.phase === "pending") {
-            if (Math.hypot(dx, dy) > WINDOW_DRAG_START_THRESHOLD_PX) startDragging(nextPos);
-            return;
-          }
-          session.pendingPos = nextPos;
-          if (session.phase === "dragging") flushPendingWindowMove();
-        },
-        onUp: (ev) => {
-          if (sessionRef.current === session && ev.pointerId === session.pointerId) {
-            finishWindowDrag(session, false, extractDropScreenPoint(ev));
-          }
-        },
-        onCancel: (ev) => {
-          if (sessionRef.current === session && ev.pointerId === session.pointerId) {
-            finishWindowDrag(session, true);
-          }
-        },
-        onEscape: (ev) => {
-          if (sessionRef.current !== session) return;
-          ev.preventDefault();
-          finishWindowDrag(session, true);
-        },
-      });
-    },
-    [finishWindowDrag, flushPendingWindowMove]
-  );
-
-  useEffect(() => {
-    return () => {
-      const active = sessionRef.current;
-      if (active) {
-        finishWindowDrag(active, true);
-      } else {
-        cancelScheduledFrame(rafHandleRef.current);
-        rafHandleRef.current = null;
-        detachListenersRef.current?.();
-        detachListenersRef.current = null;
-      }
-    };
-  }, [finishWindowDrag]);
-
-  return { dragging, handlePointerDown };
 }

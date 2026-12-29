@@ -553,6 +553,9 @@ export function useWorkbenchDockSync({
       if (!detached && payload.expandMainPane) {
         onExpandMainPaneRef.current?.();
       }
+      if (!detached && payload.collapseMainPane) {
+        onCollapseMainPaneRef.current?.();
+      }
     };
 
     if (typeof api.getState === "function") {
@@ -763,8 +766,11 @@ export function useWorkbenchDockSync({
       tabIds: string[],
       dropTarget: WorkbenchDropTargetState | null
     ): Promise<PrepareMigrationResult> => {
-      // Dropping back onto the source window's own strip is a local noop (hub sets active: false on self-strip)
-      if (dropTarget?.mode === "tabstrip" && dropTarget.targetWindowId === windowId) {
+      // Dropping onto source window's own strip or a cross-project blocked target is a guaranteed noop
+      if (
+        dropTarget?.blockedReason === "cross_project" ||
+        (dropTarget?.mode === "tabstrip" && dropTarget.targetWindowId === windowId)
+      ) {
         return { ok: true, transferSnapshots: {}, migratedTerminalTabIds: [] };
       }
       return prepareTabsForMigration(tabsRef.current, tabIds);

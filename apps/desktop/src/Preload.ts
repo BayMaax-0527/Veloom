@@ -766,6 +766,8 @@ const api: VeloomApi = {
     dragMove: (request) => invokeContract("veloom:workbench:dragMove", request),
     dragEnd: (request) => invokeContract("veloom:workbench:dragEnd", request),
     moveWindow: (request) => invokeContract("veloom:workbench:moveWindow", request),
+    toggleMaximizeWindow: (request) => invokeContract("veloom:workbench:toggleMaximizeWindow", request),
+    requestCloseWindow: (request) => invokeContract("veloom:workbench:requestCloseWindow", request),
     restoreLayout: (layout) =>
       layout !== undefined
         ? invokeContract("veloom:workbench:restoreLayout", layout)
@@ -774,6 +776,7 @@ const api: VeloomApi = {
     onStateUpdated: (listener) => subscribePushEvent("veloom:workbench:stateUpdated", listener),
     onDropTargetUpdated: (listener) => subscribePushEvent("veloom:workbench:dropTargetUpdated", listener),
     onForwardedToMainChat: (listener) => subscribePushEvent("veloom:workbench:forwardedToMainChat", listener),
+    onWindowCommand: (listener) => subscribePushEvent("veloom:workbench:windowCommand", listener),
   },
   diagnostics: {
     reportRendererError: (payload) => ipcRenderer.invoke("veloom:diagnostics:reportRendererError", payload),
@@ -804,9 +807,12 @@ function buildDetachedWorkbenchApi() {
       dragMove: wb.dragMove,
       dragEnd: wb.dragEnd,
       moveWindow: wb.moveWindow,
+      toggleMaximizeWindow: wb.toggleMaximizeWindow,
+      requestCloseWindow: wb.requestCloseWindow,
       listWindows: wb.listWindows,
       onStateUpdated: wb.onStateUpdated,
       onDropTargetUpdated: wb.onDropTargetUpdated,
+      onWindowCommand: wb.onWindowCommand,
     },
     files: {
       list: api.files.list,

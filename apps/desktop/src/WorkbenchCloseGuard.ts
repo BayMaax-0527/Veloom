@@ -2,7 +2,6 @@ import { t as tRuntime } from "@veloom/shared/I18nRuntime.js";
 import {
   type DetachedWorkbenchWindowId,
   WORKBENCH_WINDOW_I18N_KEYS,
-  type WorkbenchDockResult,
   type WorkbenchGroupSnapshot,
   type WorkbenchSerializedTab,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
@@ -72,14 +71,10 @@ export async function promptDirtyDetachedClose(params: {
   try {
     const { response } = await dialogApi.showMessageBox(params.win, {
       type: "warning",
-      message: tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.dirtyTransferTitle),
+      message: tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.dirtyCloseTitle),
       detail:
-        params.errorMessage ??
-        tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.dirtyTransferDesc, { title: params.title }),
-      buttons: [
-        tRuntime("quit.backToEdit"),
-        tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.dirtyTransferDiscardAndMove),
-      ],
+        params.errorMessage ?? tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.dirtyCloseDesc, { title: params.title }),
+      buttons: [tRuntime("quit.backToEdit"), tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.dirtyCloseDiscard)],
       defaultId: 0,
       cancelId: 0,
     });
@@ -123,30 +118,21 @@ export async function executeDetachedWindowUserClose(params: {
   windowId: DetachedWorkbenchWindowId;
   win: BrowserWindow;
   getRecord: () => { win: BrowserWindow | null; group: WorkbenchGroupSnapshot } | undefined;
-  getMainProjectName: () => string | null;
   isAborted: () => boolean;
-  hostAdapter: Pick<WorkbenchWindowHostAdapter, "confirmDirtyClose" | "confirmCrossProjectClose">;
-  dockToMain: () => WorkbenchDockResult;
+  hostAdapter: Pick<WorkbenchWindowHostAdapter, "confirmDirtyClose">;
   forceDestroyWindow: () => void;
 }): Promise<void> {
-  const {
-    windowId,
-    win,
-    getRecord,
-    getMainProjectName,
-    isAborted,
-    hostAdapter,
-    dockToMain,
-    forceDestroyWindow,
-  } = params;
+  const { windowId, win, getRecord, isAborted, hostAdapter, forceDestroyWindow } = params;
 
   const flushed = await flushDetachedWindowDrafts(win);
   const current = getRecord();
   if (isAborted() || !current) return;
 
   if (!flushed.ok) {
+    const dirtyTab = current.group.tabs.find((tab) => tab.kind === "preview" && tab.dirty);
     const activeTab = current.group.tabs.find((tab) => tab.id === current.group.activeTabId);
-    const title = activeTab?.title || resolveWorkbenchWindowTitle(current.group.projectName);
+    const title =
+      dirtyTab?.title || activeTab?.title || resolveWorkbenchWindowTitle(current.group.projectName);
     const proceed = hostAdapter.confirmDirtyClose
       ? await hostAdapter.confirmDirtyClose({
           windowId,
@@ -158,25 +144,7 @@ export async function executeDetachedWindowUserClose(params: {
     if (!proceed || isAborted() || !getRecord()) return;
   }
 
-  const dockRes = dockToMain();
-  if (dockRes.ok) return;
-
-  const latest = getRecord();
-  if (!latest?.win || latest.win.isDestroyed?.()) return;
-
-  const forceClose = hostAdapter.confirmCrossProjectClose
-    ? await hostAdapter.confirmCrossProjectClose({
-        windowId,
-        win: latest.win,
-        sourceProjectName: latest.group.projectName,
-        targetProjectName: getMainProjectName(),
-      })
-    : await promptCrossProjectDetachedClose({
-        win: latest.win,
-        sourceProjectName: latest.group.projectName,
-        targetProjectName: getMainProjectName(),
-      });
-  if (forceClose && !isAborted() && getRecord()) {
+  if (!isAborted() && getRecord()) {
     forceDestroyWindow();
   }
 }

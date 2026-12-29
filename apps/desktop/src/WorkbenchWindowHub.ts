@@ -50,7 +50,6 @@ import {
   canFlushDetachedWindowRenderer,
   executeDetachedWindowUserClose,
   hasCrossProjectTabConflict,
-  promptCrossProjectDetachedClose,
 } from "./WorkbenchCloseGuard.js";
 import {
   type DetachedFileOpsHost,
@@ -66,8 +65,12 @@ import {
 } from "./WorkbenchDragCoordinator.js";
 import {
   executeWorkbenchDragEnd,
+  executeWorkbenchDragMove,
+  executeWorkbenchDragStart,
   executeWorkbenchMoveWindow,
   executeWorkbenchRestoreLayout,
+  executeWorkbenchToggleMaximize,
+  safeSetDetachedWindowOpacity,
   type WorkbenchHubDragLayoutHost,
 } from "./WorkbenchWindowDragOps.js";
 import {
@@ -83,7 +86,6 @@ import {
   isDetachableWorkbenchTab,
   isHeadlessSmokeEnv,
   isRuntimeDarkTheme,
-  isWholeDetachedWindowTabSet,
   mergeTabsDeduplicated,
   pickNextActiveTabId,
   pickPreferredTabId,
@@ -232,7 +234,8 @@ export class WorkbenchWindowHub {
   private buildStatePayload(
     windowId: WorkbenchWindowId,
     reason?: WorkbenchStateUpdateReason,
-    expandMainPane?: boolean
+    expandMainPane?: boolean,
+    collapseMainPane?: boolean
   ): WorkbenchStateUpdatePayload {
     return buildWorkbenchStatePayload({
       windowId,
@@ -244,18 +247,19 @@ export class WorkbenchWindowHub {
       revision: this.revision,
       reason,
       expandMainPane,
+      collapseMainPane,
     });
   }
 
   private broadcastStateUpdate(
     reason: WorkbenchStateUpdateReason,
-    options?: { excludeWindowId?: WorkbenchWindowId; expandMainPane?: boolean }
+    options?: { excludeWindowId?: WorkbenchWindowId; expandMainPane?: boolean; collapseMainPane?: boolean }
   ): void {
     if (options?.excludeWindowId !== "main") {
       this.pushToWindow(
         this.rt.mainWindow,
         "veloom:workbench:stateUpdated",
-        this.buildStatePayload("main", reason, options?.expandMainPane)
+        this.buildStatePayload("main", reason, options?.expandMainPane, options?.collapseMainPane)
       );
     }
     for (const [windowId, record] of this.detached.entries()) {
@@ -372,6 +376,19 @@ export class WorkbenchWindowHub {
           this.buildStatePayload(params.windowId, "init")
         );
       },
+      onNavigationReset: () => {
+        safeSetDetachedWindowOpacity(this.detached.get(params.windowId), 1);
+        const cancelledDrag = this.dragCoordinator.cancelDrag(params.windowId);
+        if (cancelledDrag) {
+          this.broadcastDropTarget({
+            targetWindowId: null,
+            mode: "desktop",
+            active: false,
+            dragId: cancelledDrag.dragId,
+            sourceWindowId: cancelledDrag.sourceWindowId,
+          });
+        }
+      },
       onCrashCleanup: () => this.handleDetachedWindowClosed(params.windowId),
     });
     return record;
@@ -412,36 +429,14 @@ export class WorkbenchWindowHub {
     const record = this.detached.get(windowId);
     if (!record) return;
 
+    const closeWindow = () => {
+      this.destroyDetachedWindow(windowId);
+      this.broadcastStateUpdate("close");
+    };
+
     const win = record.win;
     if (!win || !canFlushDetachedWindowRenderer(win)) {
-      const res = this.dockWindowToMain(windowId);
-      if (!res.ok && win && !win.isDestroyed?.()) {
-        veloomLogger.warn("workbench-hub", "关闭独立工作台窗口时合并回主窗口被阻止", {
-          windowId,
-          error: res.error,
-        });
-        this.closingDetachedWindows.add(windowId);
-        try {
-          const forceClose = this.hostAdapter.confirmCrossProjectClose
-            ? await this.hostAdapter.confirmCrossProjectClose({
-                windowId,
-                win,
-                sourceProjectName: record.group.projectName,
-                targetProjectName: this.mainGroup.projectName,
-              })
-            : await promptCrossProjectDetachedClose({
-                win,
-                sourceProjectName: record.group.projectName,
-                targetProjectName: this.mainGroup.projectName,
-              });
-          if (forceClose && !this.disposed && !this.rt.isQuitting && this.detached.has(windowId)) {
-            this.destroyDetachedWindow(windowId);
-            this.broadcastStateUpdate("close");
-          }
-        } finally {
-          this.closingDetachedWindows.delete(windowId);
-        }
-      }
+      closeWindow();
       return;
     }
 
@@ -451,14 +446,9 @@ export class WorkbenchWindowHub {
         windowId,
         win,
         getRecord: () => this.detached.get(windowId),
-        getMainProjectName: () => this.mainGroup.projectName,
         isAborted: () => this.disposed || this.rt.isQuitting,
         hostAdapter: this.hostAdapter,
-        dockToMain: () => this.dockWindowToMain(windowId),
-        forceDestroyWindow: () => {
-          this.destroyDetachedWindow(windowId);
-          this.broadcastStateUpdate("close");
-        },
+        forceDestroyWindow: closeWindow,
       });
     } finally {
       this.closingDetachedWindows.delete(windowId);
@@ -493,6 +483,7 @@ export class WorkbenchWindowHub {
   private destroyDetachedWindow(windowId: DetachedWorkbenchWindowId): boolean {
     const record = this.detached.get(windowId);
     if (!record) return false;
+    safeSetDetachedWindowOpacity(record, 1);
     record.allowDestroy = true;
     this.detached.delete(windowId);
     this.cleanupWindowTracking(windowId);
@@ -505,6 +496,7 @@ export class WorkbenchWindowHub {
         veloomLogger.warn("workbench-hub", "销毁独立工作台窗口失败", { windowId, error });
       }
     }
+    this.rt.terminalManager?.disposeByOwner?.(windowId);
     return true;
   }
 
@@ -570,7 +562,9 @@ export class WorkbenchWindowHub {
       this.destroyDetachedWindow(request.sourceWindowId);
     }
 
-    this.broadcastStateUpdate("detach");
+    const collapseMainPane =
+      request.sourceWindowId === "main" && this.mainGroup.tabs.filter(isDetachableWorkbenchTab).length === 0;
+    this.broadcastStateUpdate("detach", { collapseMainPane: collapseMainPane || undefined });
     return { ok: true, windowId: newWindowId, state: this.buildStatePayload(newWindowId, "detach") };
   }
 
@@ -629,12 +623,22 @@ export class WorkbenchWindowHub {
     }
 
     this.focusWindow(request.targetWindowId);
-    this.broadcastStateUpdate("merge", { expandMainPane: request.targetWindowId === "main" });
+    const collapseMainPane =
+      request.sourceWindowId === "main" && this.mainGroup.tabs.filter(isDetachableWorkbenchTab).length === 0;
+    this.broadcastStateUpdate("merge", {
+      expandMainPane: request.targetWindowId === "main",
+      collapseMainPane: collapseMainPane || undefined,
+    });
     return {
       ok: true,
       targetWindowId: request.targetWindowId,
       closedSourceWindow,
-      state: this.buildStatePayload(request.targetWindowId, "merge", request.targetWindowId === "main"),
+      state: this.buildStatePayload(
+        request.targetWindowId,
+        "merge",
+        request.targetWindowId === "main",
+        collapseMainPane || undefined
+      ),
     };
   }
 
@@ -780,55 +784,11 @@ export class WorkbenchWindowHub {
 
   dragStart(request: WorkbenchDragStartRequest): WorkbenchDragStartResult {
     this.trackMainWindowFocus();
-    if (!this.getGroup(request.sourceWindowId)) {
-      return { ok: false, error: "Source workbench window not found" };
-    }
-    const { session, dropTarget } = this.dragCoordinator.startDrag({
-      sourceWindowId: request.sourceWindowId,
-      mode: request.mode,
-      tabIds: request.tabIds,
-      label: request.label,
-      iconKind: request.iconKind,
-      windowOffset: request.windowOffset,
-      cursor: this.readCursorScreenPoint(request.cursorScreenPoint),
-      candidatesFrontToBack: this.getCandidatesFrontToBack({
-        sourceWindowId: request.sourceWindowId,
-        tabIds: request.tabIds,
-      }),
-      dark: this.isDarkTheme(),
-      canCreateNewWindow: this.detached.size < this.maxDetachedWindows,
-      maxWindows: this.maxDetachedWindows,
-      willMoveExistingWindow:
-        request.mode === "window" ||
-        isWholeDetachedWindowTabSet(this.detached, request.sourceWindowId, request.tabIds),
-      showGhost: !this.isHeadless(),
-    });
-    this.broadcastDropTarget(dropTarget);
-    return { ok: true, dragId: session.dragId, dropTarget };
+    return executeWorkbenchDragStart(this.createDragLayoutHost(), request);
   }
 
   dragMove(request: WorkbenchDragMoveRequest): WorkbenchDragMoveResult {
-    const active = this.dragCoordinator.getActiveDrag();
-    if (!active || active.sourceWindowId !== request.sourceWindowId) {
-      return { ok: false, dropTarget: null };
-    }
-    const { dropTarget, changed } = this.dragCoordinator.updateDrag({
-      sourceWindowId: request.sourceWindowId,
-      cursor: this.readCursorScreenPoint(request.cursorScreenPoint),
-      candidatesFrontToBack: this.getCandidatesFrontToBack({
-        sourceWindowId: active.sourceWindowId,
-        tabIds: active.tabIds,
-      }),
-      dark: this.isDarkTheme(),
-      canCreateNewWindow: this.detached.size < this.maxDetachedWindows,
-      maxWindows: this.maxDetachedWindows,
-      willMoveExistingWindow:
-        active.mode === "window" ||
-        isWholeDetachedWindowTabSet(this.detached, active.sourceWindowId, active.tabIds),
-      showGhost: !this.isHeadless(),
-    });
-    if (dropTarget && changed) this.broadcastDropTarget(dropTarget);
-    return { ok: true, dropTarget };
+    return executeWorkbenchDragMove(this.createDragLayoutHost(), request);
   }
 
   private createDragLayoutHost(): WorkbenchHubDragLayoutHost {
@@ -837,6 +797,9 @@ export class WorkbenchWindowHub {
       detached: this.detached,
       dragCoordinator: this.dragCoordinator,
       maxDetachedWindows: this.maxDetachedWindows,
+      hasGroup: (windowId) => Boolean(this.getGroup(windowId)),
+      isDarkTheme: () => this.isDarkTheme(),
+      isHeadless: () => this.isHeadless(),
       bumpRevision: () => this.bumpRevision(),
       readCursorScreenPoint: (override) => this.readCursorScreenPoint(override),
       getCandidatesFrontToBack: (dragContext) => this.getCandidatesFrontToBack(dragContext),
@@ -859,6 +822,16 @@ export class WorkbenchWindowHub {
 
   moveWindow(request: WorkbenchMoveWindowRequest): { ok: boolean; bounds?: WorkbenchBounds } {
     return executeWorkbenchMoveWindow(this.createDragLayoutHost(), request);
+  }
+
+  toggleMaximizeWindow(windowId: WorkbenchWindowId): { ok: boolean; maximized: boolean } {
+    return executeWorkbenchToggleMaximize(this.detached, windowId);
+  }
+
+  requestCloseWindow(windowId: WorkbenchWindowId): { ok: boolean } {
+    if (!isDetachedWorkbenchWindowId(windowId) || !this.detached.has(windowId)) return { ok: false };
+    void this.handleUserCloseDetachedWindow(windowId);
+    return { ok: true };
   }
 
   restoreLayout(layout?: WorkbenchPersistedWindowLayout): WorkbenchRestoreLayoutResult {

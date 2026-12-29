@@ -25,6 +25,7 @@ function makeMockWorkbenchApi() {
   const dragMove = vi.fn(async () => ({ ok: true, dropTarget: null }));
   const dragEnd = vi.fn(async () => ({ ok: true, action: "detached" as const }));
   const moveWindow = vi.fn(async () => ({ ok: true }));
+  const toggleMaximizeWindow = vi.fn(async () => ({ ok: true, maximized: true }));
 
   const workbench = {
     getState: vi.fn(),
@@ -40,6 +41,7 @@ function makeMockWorkbenchApi() {
     dragMove,
     dragEnd,
     moveWindow,
+    toggleMaximizeWindow,
     restoreLayout: vi.fn(),
     listWindows: vi.fn(async () => []),
     onStateUpdated: vi.fn(() => () => {}),
@@ -47,7 +49,7 @@ function makeMockWorkbenchApi() {
     onForwardedToMainChat: vi.fn(() => () => {}),
   } satisfies WorkbenchWindowApi;
 
-  return { workbench, reportDropZones, dragStart, dragMove, dragEnd, moveWindow };
+  return { workbench, reportDropZones, dragStart, dragMove, dragEnd, moveWindow, toggleMaximizeWindow };
 }
 
 function makeRect(left: number, top: number, width: number, height: number): DOMRect {
@@ -496,17 +498,14 @@ describe("UseTabStripTearOff & RightWorkbenchTabStrip", () => {
     });
   });
 
-  describe("blank strip pane tear-off (> 36px)", () => {
-    it("starts pane drag after moving > 36px and filters out guide tabs", async () => {
-      const tabsWithGuide: StripTab[] = [
-        { id: "guide-1", kind: "guide", title: "New Tab" },
-        { id: "files", kind: "files", title: "Files" },
-        { id: "term-1", kind: "terminal", title: "Terminal" },
-      ];
+  describe("Decision 2A & Chrome tab-strip behaviors", () => {
+    it("leaves docked blank strip for native window drag (zero pane tear-off IPC) and activates inactive tab immediately on pointerdown", () => {
+      const onSelectTab = vi.fn();
       const onRequestTearOffStart = vi.fn(async () => true);
 
-      renderStrip({ tabs: tabsWithGuide, activeTabId: "files", onRequestTearOffStart });
+      const { slots } = renderStrip({ activeTabId: "files", onSelectTab, onRequestTearOffStart });
       const blankStrip = screen.getByTestId("workbench-blank-strip");
+      expect(blankStrip.getAttribute("data-draggable")).toBeNull();
 
       fireEvent.pointerDown(blankStrip, {
         button: 0,
@@ -515,52 +514,94 @@ describe("UseTabStripTearOff & RightWorkbenchTabStrip", () => {
         clientX: 400,
         clientY: 20,
       });
-      fireEvent.pointerMove(blankStrip, { pointerId: 21, clientX: 400, clientY: 50 });
+      fireEvent.pointerMove(blankStrip, { pointerId: 21, clientX: 400, clientY: 120 });
+      fireEvent.pointerUp(blankStrip, { pointerId: 21, clientX: 400, clientY: 120 });
+      expect(onRequestTearOffStart).not.toHaveBeenCalled();
       expect(mockWb.dragStart).not.toHaveBeenCalled();
 
-      await act(async () => {
-        fireEvent.pointerMove(blankStrip, { pointerId: 21, clientX: 400, clientY: 65 });
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-
-      expect(onRequestTearOffStart).toHaveBeenCalledWith("pane", ["files", "term-1"]);
-      expect(mockWb.dragStart).toHaveBeenCalledWith({
-        sourceWindowId: "main",
-        mode: "pane",
-        tabIds: ["files", "term-1"],
-        label: "Workbench (2 tabs)",
-      });
-
-      await act(async () => {
-        fireEvent.pointerUp(blankStrip, { pointerId: 21, clientX: 400, clientY: 65 });
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-      expect(mockWb.dragEnd).toHaveBeenCalledWith({ sourceWindowId: "main", cancelled: false });
-    });
-
-    it("does nothing on blank strip drag when only guide tab exists", () => {
-      renderStrip({
-        tabs: [{ id: "guide-1", kind: "guide", title: "New Tab" }],
-        activeTabId: "guide-1",
-      });
-      const blankStrip = screen.getByTestId("workbench-blank-strip");
-      fireEvent.pointerDown(blankStrip, {
+      // Immediate pointerdown activation on inactive tab, but NOT on close button
+      fireEvent.pointerDown(slots[1]!, {
         button: 0,
         isPrimary: true,
         pointerId: 22,
-        clientX: 300,
+        clientX: 150,
         clientY: 20,
       });
-      fireEvent.pointerMove(blankStrip, { pointerId: 22, clientX: 300, clientY: 100 });
-      fireEvent.pointerUp(blankStrip, { pointerId: 22, clientX: 300, clientY: 100 });
-      expect(mockWb.dragStart).not.toHaveBeenCalled();
+      expect(onSelectTab).toHaveBeenCalledWith("term-1");
+      onSelectTab.mockClear();
+      fireEvent.pointerDown(slots[2]!.querySelector(".rp-tab-close")!, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 23,
+        clientX: 350,
+        clientY: 20,
+      });
+      expect(onSelectTab).not.toHaveBeenCalled();
+    });
+
+    it("reverses tear-off smoothly back into local horizontal reorder when pointer re-enters source strip, and delegates single-tab detached drag", async () => {
+      const onReorderTab = vi.fn();
+      const { slots, rerender } = renderStrip({ onReorderTab });
+      const firstSlot = slots[0]!;
+
+      fireEvent.pointerDown(firstSlot, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 24,
+        clientX: 40,
+        clientY: 20,
+      });
+      // Pull out past strip bottom (40 + 16 = 56) -> enters IPC tear-off
+      fireEvent.pointerMove(firstSlot, { pointerId: 24, clientX: 40, clientY: 70 });
+      expect(mockWb.dragStart).toHaveBeenCalledTimes(1);
+
+      // Pull back inside source strip -> cancels IPC drag and restores live horizontal reorder
+      await act(async () => {
+        fireEvent.pointerMove(firstSlot, { pointerId: 24, clientX: 320, clientY: 20 });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(mockWb.dragEnd).toHaveBeenCalledWith({ sourceWindowId: "main", cancelled: true });
+      expect(screen.getByTestId("workbench-drop-indicator").getAttribute("data-insert-index")).toBe("3");
+
+      fireEvent.pointerUp(firstSlot, { pointerId: 24, clientX: 320, clientY: 20 });
+      expect(onReorderTab).toHaveBeenCalledWith(0, 2);
+
+      // Single-tab detached window: sole tab delegates drag to window handle, and sole guide tab stays closable
+      const onSoleTabWindowDragPointerDown = vi.fn();
+      const onWindowDragDoubleClick = vi.fn();
+      rerender(
+        <RightWorkbenchTabStrip
+          {...buildStripProps({
+            windowId: "det-solo",
+            detached: true,
+            tabs: [{ id: "guide-solo", kind: "guide", title: "New Tab" }],
+            activeTabId: "guide-solo",
+            onSoleTabWindowDragPointerDown,
+            onWindowDragDoubleClick,
+          })}
+        />
+      );
+      const soleSlot = screen.getByTestId("workbench-tab-strip").querySelector(".rp-tab-slot")!;
+      expect(soleSlot.querySelector(".rp-tab-close")).toBeTruthy();
+      fireEvent.contextMenu(soleSlot, { clientX: 60, clientY: 20 });
+      expect(screen.getByTestId("workbench-tab-menu-close")).toBeTruthy();
+      fireEvent.keyDown(screen.getByTestId("workbench-tab-context-menu"), { key: "Escape" });
+      fireEvent.pointerDown(soleSlot, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 25,
+        clientX: 60,
+        clientY: 20,
+      });
+      expect(onSoleTabWindowDragPointerDown).toHaveBeenCalledTimes(1);
+      fireEvent.doubleClick(screen.getByTestId("detached-window-drag-handle"));
+      expect(onWindowDragDoubleClick).toHaveBeenCalledTimes(1);
     });
   });
 
   describe("useDetachedWindowDragHandle", () => {
-    it("captures pointer, starts window drag, moves via moveWindow + dragMove on rAF, and finishes cleanly", async () => {
+    it("captures pointer, starts window drag, drives movement via dragMove on rAF, supports double-click maximize, and finishes cleanly", async () => {
       vi.useFakeTimers();
       const onRequestDockStart = vi.fn(async () => true);
 
@@ -578,6 +619,14 @@ describe("UseTabStripTearOff & RightWorkbenchTabStrip", () => {
       const releasePointerCapture = vi.fn();
       handleEl.setPointerCapture = setPointerCapture;
       handleEl.releasePointerCapture = releasePointerCapture;
+
+      act(() => {
+        result.current.handleDoubleClick({
+          target: handleEl,
+          currentTarget: handleEl,
+        } as unknown as React.MouseEvent<HTMLElement>);
+      });
+      expect(mockWb.toggleMaximizeWindow).toHaveBeenCalledWith({ windowId: "det-win1" });
 
       act(() => {
         result.current.handlePointerDown(makePointerDownEvent(handleEl, 31, 40, 12, 240, 112));
@@ -610,7 +659,6 @@ describe("UseTabStripTearOff & RightWorkbenchTabStrip", () => {
       await act(async () => {
         vi.advanceTimersByTime(20);
       });
-      expect(mockWb.moveWindow).toHaveBeenCalledWith({ windowId: "det-win1", x: 40, y: 30 });
       expect(mockWb.dragMove).toHaveBeenCalledWith({ sourceWindowId: "det-win1" });
 
       await act(async () => {
