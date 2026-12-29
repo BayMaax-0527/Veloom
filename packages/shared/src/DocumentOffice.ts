@@ -10,6 +10,7 @@ import { DOMParser } from "@xmldom/xmldom";
 import type JSZip from "jszip";
 import { selectPages, type DocumentContent, type DocumentReadOptions } from "./DocumentReadContract.js";
 import { createPlatformAdapter, platformAdapter } from "./PlatformAdapter.js";
+import { resolveSafeSpawnCommand } from "./WinFsHelpers.js";
 import { loadBoundedOfficeZip, readBoundedZipBuffer, readBoundedZipText } from "./SafeOfficeZip.js";
 import { readEnvPath } from "./WinFsHelpers.js";
 
@@ -349,11 +350,20 @@ export async function extractLegacyDocTextViaSoffice(
     let lastError: unknown;
     for (const format of ["txt:Text (encoded):UTF8", "txt"]) {
       try {
-        await execFileAsync(
-          sofficePath,
-          [...commonArgs, "--convert-to", format, "--outdir", workDir, filePath],
-          { timeout: 30_000, maxBuffer: 8 * 1024 * 1024, signal, windowsHide: true }
-        );
+        const launch = resolveSafeSpawnCommand(sofficePath, [
+          ...commonArgs,
+          "--convert-to",
+          format,
+          "--outdir",
+          workDir,
+          filePath,
+        ]);
+        await execFileAsync(launch.command, launch.args, {
+          timeout: 30_000,
+          maxBuffer: 8 * 1024 * 1024,
+          signal,
+          windowsHide: true,
+        });
         const outTxt = join(workDir, `${stem}.txt`);
         const text = (await readFile(outTxt, "utf8")).replace(/^\uFEFF/, "");
         return text;

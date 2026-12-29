@@ -129,7 +129,7 @@ try {
     .run(JSON.stringify([{ originalId }]));
   lite.close();
   const store = new ConfigStore(join(data, "config"), join(process.cwd(), "plugins"));
-  await store.setAppPreferences({ onboardingCompleted: true, theme: "light" });
+  await store.setAppPreferences({ onboardingCompleted: true, theme: "light", locale: "zh-CN" });
   await store.setLoomEnabled(true);
 
   const electron = createRequire(import.meta.url)("electron");

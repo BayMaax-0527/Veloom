@@ -36,6 +36,7 @@ export interface PortableRuntimeServiceHost {
   fetchImpl: typeof fetch;
   emitInstallProgress: (progress: PortableRuntimeProgress) => void;
   resolveProxyEnv?: (targetUrl: string) => Promise<Record<string, string>>;
+  resolvePythonLaunch?: (pythonPath: string, args: string[]) => { command: string; args: string[] };
 }
 
 export interface RunPortablePythonInput {
@@ -213,9 +214,12 @@ export class PortableRuntimeService {
       };
     }
 
+    const pythonLaunch = this.host.resolvePythonLaunch
+      ? this.host.resolvePythonLaunch(paths.venvPythonPath, ["-Pu", scriptFile, ...extraArgs])
+      : { command: paths.venvPythonPath, args: ["-Pu", scriptFile, ...extraArgs] };
     const sandboxed = prepareSandboxedCommand({
-      command: paths.venvPythonPath,
-      args: ["-Pu", scriptFile, ...extraArgs],
+      command: pythonLaunch.command,
+      args: pythonLaunch.args,
       cwd: input.projectRoot,
       projectRoot: input.projectRoot,
       dataDir: this.host.dataDir,

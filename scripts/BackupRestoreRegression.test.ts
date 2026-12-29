@@ -298,7 +298,10 @@ test("all 402 portable skill files round-trip including large and executable ass
   const skill = join(dst, "config", "skills", "sample-skill");
   assert.equal((await readdir(skill)).length, 402);
   assert.equal((await stat(join(skill, "large.dat"))).size, 15 * 1024 * 1024 + 1);
-  assert.ok((await stat(join(skill, "run.sh"))).mode & 0o100);
+  assert.equal(await readFile(join(skill, "run.sh"), "utf8"), "#!/bin/sh\necho sample\n");
+  if (process.platform !== "win32") {
+    assert.ok((await stat(join(skill, "run.sh"))).mode & 0o100);
+  }
   assert.deepEqual(JSON.parse(await readFile(join(skill, "Account.json"), "utf8")), {
     apiKey: "",
     profile: "样本",

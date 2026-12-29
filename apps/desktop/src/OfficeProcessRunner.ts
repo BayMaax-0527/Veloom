@@ -5,6 +5,7 @@ import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import { resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import { sofficeSemaphore } from "./LocalMediaLimiter.js";
 import { officeFontEnvironment } from "./OfficePreview.js";
 
@@ -88,10 +89,12 @@ export async function runProcessIsolated(
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   options.signal?.throwIfAborted();
 
+  const env = options.env ?? process.env;
+  const launch = resolveSafeSpawnCommand(command, args, env);
   return await new Promise<IsolatedProcessResult>((resolve, reject) => {
-    const child = spawn(command, [...args], {
+    const child = spawn(launch.command, launch.args, {
       cwd: options.cwd,
-      env: options.env ?? process.env,
+      env,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,

@@ -276,7 +276,7 @@ test("R4-P1-05: canonical match allows OS aliases (Win 8.3/case, macOS /tmp), re
   assert.equal(canonicalPathsEqualSync("c:\\Proj", "C:\\proj", "win32"), true);
 
   // Real filesystem tests under /tmp (macOS system symlink) + real user symlinks
-  const baseTmp = mkdtempSync(join("/tmp", "vl-b4-r4p105-"));
+  const baseTmp = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "vl-b4-r4p105-"));
   const baseReal = realpathSync(baseTmp);
   makeTrashCleanup(t, baseReal);
 
@@ -295,7 +295,7 @@ test("R4-P1-05: canonical match allows OS aliases (Win 8.3/case, macOS /tmp), re
   makeTrashCleanup(t, outsideReal);
   await writeFile(join(outsideReal, "secret.md"), "top secret");
   const rootSymlink = join(baseReal, "symlink-root");
-  await symlink(outsideReal, rootSymlink);
+  await symlink(outsideReal, rootSymlink, process.platform === "win32" ? "junction" : "dir");
   await assert.rejects(() => resolveProjectPath(rootSymlink, "secret.md"), /项目根目录已变更/);
   await assert.rejects(() => resolveProjectPath(baseTmp, "symlink-root/secret.md"), /符号链接/);
 
@@ -304,7 +304,7 @@ test("R4-P1-05: canonical match allows OS aliases (Win 8.3/case, macOS /tmp), re
   assert.equal(extInfo.isDirectory, false);
   assert.equal(await readExternalReference([sampleFile], sampleFile), "hello cross-platform");
   const extLink = join(baseReal, "ext-link.md");
-  await symlink(join(outsideReal, "secret.md"), extLink);
+  await symlink(join(outsideReal, "secret.md"), extLink, "file");
   await assert.rejects(() => approvedExternalPath(extLink), /项目外参考路径已变化/);
 
   // DocumentReader.resolveAuthorizedReadTarget works via /tmp alias and rejects symlinks
@@ -488,9 +488,9 @@ test("R4-P1-06: ffmpeg resolution, LibreOffice .doc fallback, bundled pdfjs_canv
   });
   assert.equal(foundWinSoffice, "C:\\Program Files\\LibreOffice\\program\\soffice.exe");
 
-  const fakeSoffice = join(dir, "fake-soffice.mjs");
+  const fakeSofficeJs = join(dir, "fake-soffice.mjs");
   await writeFile(
-    fakeSoffice,
+    fakeSofficeJs,
     `#!${process.execPath}
 import { writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
@@ -509,7 +509,13 @@ process.exit(1);
 `,
     "utf8"
   );
-  chmodSync(fakeSoffice, 0o755);
+  let fakeSoffice = fakeSofficeJs;
+  if (process.platform === "win32") {
+    fakeSoffice = join(dir, "fake-soffice.cmd");
+    await writeFile(fakeSoffice, `@echo off\r\n"${process.execPath}" "${fakeSofficeJs}" %*\r\n`, "utf8");
+  } else {
+    chmodSync(fakeSofficeJs, 0o755);
+  }
 
   const dummyDoc = join(dir, "legacy.doc");
   await writeFile(dummyDoc, Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0x00, 0x00]));
@@ -715,9 +721,15 @@ test("R5-P1-11: PluginMarketplaceCommon and PluginCliAuth normalize Windows Path
   // Safe command resolution works for execCliJson & createDefaultCliExec
   const dir = await realpath(mkdtempSync(join(tmpdir(), "vl-b4-r5p111-")));
   makeTrashCleanup(t, dir);
-  const script = join(dir, "echo-json.mjs");
-  await writeFile(script, `#!${process.execPath}\nconsole.log(JSON.stringify({ ok: true }));\n`);
-  chmodSync(script, 0o755);
+  const scriptJs = join(dir, "echo-json.mjs");
+  await writeFile(scriptJs, `#!${process.execPath}\nconsole.log(JSON.stringify({ ok: true }));\n`);
+  let script = scriptJs;
+  if (process.platform === "win32") {
+    script = join(dir, "echo-json.cmd");
+    await writeFile(script, `@echo off\r\n"${process.execPath}" "${scriptJs}" %*\r\n`, "utf8");
+  } else {
+    chmodSync(scriptJs, 0o755);
+  }
 
   const jsonRes = await execCliJson<{ ok: boolean }>(script, [], 5000);
   assert.deepEqual(jsonRes, { ok: true, data: { ok: true } });

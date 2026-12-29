@@ -109,14 +109,27 @@ test("Wave D: PortableRuntimeInstaller verifies SHA-256, rejects tampered uv arc
   await mkdir(join(pkgWork, "uv-mock"), { recursive: true });
   await mkdir(projDir, { recursive: true });
 
+  const hostPlatform: NodeJS.Platform = process.platform;
+  const uvBinaryName: "uv" | "uv.exe" = hostPlatform === "win32" ? "uv.exe" : "uv";
+
   // Create a real tar.gz archive containing a mock uv binary
-  const uvScript = join(pkgWork, "uv-mock", "uv");
+  const uvScript = join(pkgWork, "uv-mock", uvBinaryName);
   await writeFile(uvScript, "#!/bin/sh\necho uv-mock\n", "utf8");
   await chmod(uvScript, 0o755);
   const tgzPath = join(workDir, "uv-mock.tar.gz");
   await execFileAsync("tar", ["-czf", tgzPath, "-C", pkgWork, "uv-mock"]);
   const tgzBytes = await readFile(tgzPath);
   const tgzSha256 = createHash("sha256").update(tgzBytes).digest("hex");
+
+  const mockPyRunner = join(workDir, "mock-python-runner.cjs");
+  await writeFile(
+    mockPyRunner,
+    `const fs = require("node:fs");
+const scriptPath = process.argv[process.argv.length - 1];
+console.log("PY_OK:" + (process.env.PYTHONNOUSERSITE || "") + ":" + process.cwd() + ":" + fs.readFileSync(scriptPath, "utf8").trim());
+`,
+    "utf8"
+  );
 
   let tamper = false;
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -136,8 +149,8 @@ test("Wave D: PortableRuntimeInstaller verifies SHA-256, rejects tampered uv arc
   try {
     const uvCommands: string[][] = [];
     const installer = new PortableRuntimeInstaller(dataDir, {
-      platform: "darwin",
-      arch: "arm64",
+      platform: hostPlatform,
+      arch: process.arch,
       officialBaseUrl: baseUrl,
       mirrorBaseUrl: baseUrl,
       artifactOverride: {
@@ -145,17 +158,17 @@ test("Wave D: PortableRuntimeInstaller verifies SHA-256, rejects tampered uv arc
         archiveKind: "tar.gz",
         sha256: tgzSha256,
         approxBytes: tgzBytes.byteLength,
-        binaryName: "uv",
+        binaryName: uvBinaryName,
       },
       runUv: async (_uvBin, args) => {
         uvCommands.push([...args]);
         if (args[0] === "venv") {
-          const paths = resolvePortableRuntimePaths(dataDir, "darwin");
+          const paths = resolvePortableRuntimePaths(dataDir, hostPlatform);
           await mkdir(paths.venvBinDir, { recursive: true });
           // Create a tiny mock python executable backed by node for portable deterministic testing
           await writeFile(
             paths.venvPythonPath,
-            `#!/bin/sh\nexec "${process.execPath}" -e 'const fs=require("fs");const f=process.argv[1];console.log("PY_OK:"+process.env.PYTHONNOUSERSITE+":"+process.cwd()+":"+fs.readFileSync(f,"utf8").trim());' "$2"\n`,
+            `#!/bin/sh\nexec "${process.execPath}" "${mockPyRunner}" "$2"\n`,
             "utf8"
           );
           await chmod(paths.venvPythonPath, 0o755);
@@ -190,6 +203,14 @@ test("Wave D: PortableRuntimeInstaller verifies SHA-256, rejects tampered uv arc
       dataDir,
       fetchImpl: fetch,
       emitInstallProgress: () => {},
+      ...(hostPlatform === "win32"
+        ? {
+            resolvePythonLaunch: (_py, args) => ({
+              command: process.execPath,
+              args: [mockPyRunner, ...args],
+            }),
+          }
+        : {}),
     });
     const runToolRes = await executePortablePythonTool(
       { code: "print(42)" },
