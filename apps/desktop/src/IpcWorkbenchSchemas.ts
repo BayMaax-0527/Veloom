@@ -73,6 +73,10 @@ export const workbenchDropZonesPayloadSchema = z.strictObject({
 const workbenchMarkdownEditorModeSchema = z.enum(["preview", "rich", "edit", "split"]);
 const workbenchArtifactPreviewLangSchema = z.enum(["html", "svg", "veloom-chart", "veloom-ui", "veloom-app"]);
 const planReviewStatusSchema = z.enum(["pending", "approved", "rejected", "dismissed"]);
+const workbenchOriginKindSchema = z.enum(["space", "chat"]);
+const workbenchMainNavTabSchema = z.enum(["chat", "space", "loom", "other"]);
+const workbenchDockTargetModeSchema = z.enum(["chat_pane", "space_file"]);
+const workbenchForwardTargetSessionModeSchema = z.enum(["current", "session", "new_chat"]);
 
 const surfaceOwnerSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -306,6 +310,8 @@ export const workbenchSyncMainGroupRequestSchema = z.strictObject({
   projectRoot: nullableBoundedPath,
   projectName: nullableBoundedTitle,
   activeSessionId: nullableBoundedId,
+  activeSessionTitle: nullableBoundedTitle.optional(),
+  mainNavTab: workbenchMainNavTabSchema.optional(),
   tabs: z.array(workbenchSerializedTabSchema).max(120),
   activeTabId: z.string().max(512),
 });
@@ -317,6 +323,8 @@ export const workbenchDetachRequestSchema = z.strictObject({
   bounds: workbenchPartialBoundsSchema.optional(),
   cursorScreenPoint: workbenchScreenPointSchema.optional(),
   transferSnapshots: workbenchTransferSnapshotMapSchema.optional(),
+  originKind: workbenchOriginKindSchema.optional(),
+  originSessionId: nullableBoundedId.optional(),
 });
 
 export const workbenchMergeRequestSchema = z.strictObject({
@@ -332,6 +340,10 @@ export const workbenchDockRequestSchema = z.strictObject({
   windowId: workbenchWindowIdSchema,
   insertIndex: z.number().int().min(0).max(500).optional(),
   transferSnapshots: workbenchTransferSnapshotMapSchema.optional(),
+  dockMode: workbenchDockTargetModeSchema.optional(),
+  targetSessionId: nullableBoundedId.optional(),
+  allowProjectSwitch: z.boolean().optional(),
+  spaceFilePath: boundedPath.optional(),
 });
 
 export const workbenchCloseEmptyWindowRequestSchema = z.strictObject({
@@ -347,6 +359,8 @@ export const workbenchOpenFileInDetachedWindowRequestSchema = z.strictObject({
   targetLine: z.number().int().min(1).max(10_000_000).optional(),
   location: searchLocationSchema.optional(),
   sessionId: nullableBoundedId.optional(),
+  originKind: workbenchOriginKindSchema.optional(),
+  originSessionId: nullableBoundedId.optional(),
   bounds: workbenchPartialBoundsSchema.optional(),
   transferSnapshots: workbenchTransferSnapshotMapSchema.optional(),
   forceNewWindow: z.boolean().optional(),
@@ -423,15 +437,34 @@ export const workbenchForwardToChatActionSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
-export const workbenchForwardToChatPayloadSchema = z.strictObject({
-  sourceWindowId: workbenchWindowIdSchema,
-  projectId: nullableBoundedId,
-  projectRoot: nullableBoundedPath.optional(),
-  projectName: nullableBoundedTitle,
-  sessionId: nullableBoundedId.optional(),
-  focusMainWindow: z.boolean().optional(),
-  action: workbenchForwardToChatActionSchema,
-});
+export const workbenchForwardToChatPayloadSchema = z
+  .strictObject({
+    sourceWindowId: workbenchWindowIdSchema,
+    projectId: nullableBoundedId,
+    projectRoot: nullableBoundedPath.optional(),
+    projectName: nullableBoundedTitle,
+    sessionId: nullableBoundedId.optional(),
+    targetSessionMode: workbenchForwardTargetSessionModeSchema.optional(),
+    targetSessionTitle: nullableBoundedTitle.optional(),
+    focusMainWindow: z.boolean().optional(),
+    action: workbenchForwardToChatActionSchema,
+  })
+  .superRefine((val, ctx) => {
+    if (val.targetSessionMode === "session" && !val.sessionId) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["sessionId"],
+        message: "sessionId is required when targetSessionMode is 'session'",
+      });
+    }
+    if (val.targetSessionMode === "new_chat" && val.sessionId != null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["sessionId"],
+        message: "sessionId must be null or omitted when targetSessionMode is 'new_chat'",
+      });
+    }
+  });
 
 export const workbenchPersistedDetachedWindowSchema = z.strictObject({
   windowId: detachedWorkbenchWindowIdSchema,
@@ -439,6 +472,8 @@ export const workbenchPersistedDetachedWindowSchema = z.strictObject({
   projectRoot: nullableBoundedPath,
   projectName: nullableBoundedTitle,
   activeSessionId: nullableBoundedId,
+  originKind: workbenchOriginKindSchema.optional(),
+  originSessionId: nullableBoundedId.optional(),
   bounds: workbenchBoundsSchema,
   tabs: z.array(workbenchSerializedTabSchema).max(120),
   activeTabId: z.string().max(512),

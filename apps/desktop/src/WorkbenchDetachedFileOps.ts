@@ -11,6 +11,7 @@ import {
   type WorkbenchGroupSnapshot,
   type WorkbenchOpenFileInDetachedWindowRequest,
   type WorkbenchOpenFileInDetachedWindowResult,
+  type WorkbenchOriginKind,
   type WorkbenchSerializedTab,
   type WorkbenchStateUpdatePayload,
   type WorkbenchStateUpdateReason,
@@ -39,6 +40,8 @@ export interface ResolvedProjectContext {
   projectRoot: string;
   projectName: string | null;
   activeSessionId: string | null;
+  originKind: WorkbenchOriginKind;
+  originSessionId: string | null;
 }
 
 export interface DetachedFileOpsHost {
@@ -196,13 +199,38 @@ export function resolveProjectContextForFileOpen(params: {
     (senderMatches ? params.senderGroup?.projectName : null) ??
     (mainMatches ? params.mainGroup.projectName : null) ??
     (basename(projectRoot) || null);
+  const originKind: WorkbenchOriginKind =
+    params.request.originKind ??
+    (senderMatches && params.senderGroup?.originKind
+      ? params.senderGroup.originKind
+      : params.mainGroup.mainNavTab === "space"
+        ? "space"
+        : "chat");
+  if (originKind === "space") {
+    return {
+      projectId,
+      projectRoot,
+      projectName,
+      activeSessionId: params.request.sessionId !== undefined ? params.request.sessionId : null,
+      originKind: "space",
+      originSessionId: null,
+    };
+  }
   const activeSessionId =
     params.request.sessionId !== undefined
       ? params.request.sessionId
       : ((senderMatches ? params.senderGroup?.activeSessionId : null) ??
         (mainMatches ? params.mainGroup.activeSessionId : null) ??
         null);
-  return { projectId, projectRoot, projectName, activeSessionId };
+  const originSessionId =
+    params.request.originSessionId !== undefined
+      ? params.request.originSessionId
+      : ((senderMatches
+          ? (params.senderGroup?.originSessionId ?? params.senderGroup?.activeSessionId)
+          : null) ??
+        activeSessionId ??
+        null);
+  return { projectId, projectRoot, projectName, activeSessionId, originKind, originSessionId };
 }
 
 function removeDuplicatePreviewFromMain(
@@ -399,6 +427,10 @@ export function executeOpenFileInDetachedWindow(
     if (sameProjectWin) {
       host.storeTransferSnapshots(request.transferSnapshots, sameProjectWin.windowId);
       const removedFromMain = removeDuplicatePreviewFromMain(host.mainGroup, trimmedPath, host.bumpRevision);
+      if (!sameProjectWin.group.originKind) {
+        sameProjectWin.group.originKind = projectCtx.originKind;
+        sameProjectWin.group.originSessionId = projectCtx.originSessionId;
+      }
       sameProjectWin.group.tabs = mergeTabsDeduplicated(sameProjectWin.group.tabs, [nextTab]);
       sameProjectWin.group.activeTabId = nextTab.id;
       sameProjectWin.group.revision = host.bumpRevision();
@@ -436,6 +468,8 @@ export function executeOpenFileInDetachedWindow(
       projectRoot: projectCtx.projectRoot,
       projectName: projectCtx.projectName,
       activeSessionId: projectCtx.activeSessionId,
+      originKind: projectCtx.originKind,
+      originSessionId: projectCtx.originSessionId,
       tabs: [nextTab],
       activeTabId: nextTab.id,
       revision: host.bumpRevision(),
@@ -477,6 +511,10 @@ export function executeOpenFileInDetachedWindow(
     record.group.projectRoot = projectCtx.projectRoot;
     record.group.projectName = projectCtx.projectName;
     if (!record.group.activeSessionId) record.group.activeSessionId = projectCtx.activeSessionId;
+    if (!record.group.originKind) {
+      record.group.originKind = projectCtx.originKind;
+      record.group.originSessionId = projectCtx.originSessionId;
+    }
     updateWindowTitleSafe(record.win, projectCtx.projectName);
   }
   const removedFromMain = removeDuplicatePreviewFromMain(host.mainGroup, trimmedPath, host.bumpRevision);
