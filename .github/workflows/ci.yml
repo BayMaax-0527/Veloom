@@ -1,16 +1,20 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       platform:
         description: "Target platform(s) to run"
         required: false
-        default: non-macos
+        default: all
         type: choice
         options:
-          - non-macos
           - all
+          - non-macos
           - macos
           - ubuntu
           - windows
@@ -24,8 +28,8 @@ concurrency:
 
 jobs:
   verify-macos:
-    # Full macOS verification runs locally; only run remote macOS runners when explicitly dispatched.
-    if: inputs.platform == 'all' || inputs.platform == 'macos'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
+    timeout-minutes: 30
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -57,12 +61,12 @@ jobs:
       - run: npm run test:audit
 
   verify-cross-platform:
-    if: inputs.platform != 'macos'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos'
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJson(inputs.platform == 'windows' && '["windows-latest"]' || inputs.platform == 'ubuntu' && '["ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+        os: ${{ fromJson(github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && '["windows-latest"]' || github.event_name == 'workflow_dispatch' && inputs.platform == 'ubuntu' && '["ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
