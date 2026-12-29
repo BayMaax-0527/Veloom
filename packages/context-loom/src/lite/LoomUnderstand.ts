@@ -1,46 +1,35 @@
+import type { LiteDomain } from "@veloom/shared/LoomLite.js";
+import { z } from "zod";
+import { check, key } from "../core/Contracts.js";
+import { runSleepConsolidation, shouldRunSleepConsolidation } from "./LoomConsolidation.js";
+import {
+  buildCandidateFactKeys,
+  type EnrichedContext,
+  makeContext,
+  resolveDedicatedReaderScope,
+} from "./LoomContextBuilder.js";
+import { buildSourceCoverageSummary, serializeBudgetedFacts } from "./LoomContextSelection.js";
 import { coordinateDomains, queueUpdates, watching } from "./LoomCoordination.js";
-import { key } from "../core/Contracts.js";
+import { type Context, decisions, repairMemoryEvidence } from "./LoomDecisions.js";
+import { LoomEvidenceScope } from "./LoomEvidenceScope.js";
+import type { LoomLiteDb } from "./LoomLiteDb.js";
+import { EvidenceReader, ReadingProgress, ReadingStalled, readingFields } from "./LoomReading.js";
+import { judgeResearch, researchEvent, researchInstruction, runResearchChecks } from "./LoomResearch.js";
 import {
   activateChanges,
   commitEvaluation,
   pendingDirectory,
   pendingWhere,
-  versionChanges,
   reviewChanges,
   reviewInstructions,
+  versionChanges,
 } from "./LoomReview.js";
-import { reviewable } from "./LoomFactReview.js";
-import { EvidenceReader, ReadingProgress, ReadingStalled, readingFields } from "./LoomReading.js";
-import { supplementInstruction } from "./LoomTemporary.js";
-import { researchInstruction, researchEvent, runResearchChecks, judgeResearch } from "./LoomResearch.js";
-import { check } from "../core/Contracts.js";
-import type { LiteDomain } from "@veloom/shared/LoomLite.js";
-import {
-  ask,
-  inputFacts,
-  inputOriginal,
-  inputWork,
-  materials,
-  refsOf,
-  type Fact,
-  type LiteIO,
-  type Original,
-  type Work,
-} from "./LoomWork.js";
-import {
-  buildSourceCoverageSummary,
-  extractTargetHints,
-  selectApplicableFacts,
-  serializeBudgetedFacts,
-} from "./LoomContextSelection.js";
-import { LoomEvidenceScope } from "./LoomEvidenceScope.js";
-import { decisions, repairMemoryEvidence, type Context } from "./LoomDecisions.js";
 import { runSchedule } from "./LoomSchedule.js";
-import { z } from "zod";
-import { isVisible, searchLoomDetailed, type LiteSearchDetailedResult } from "./LoomSearch.js";
-import { LoomTurnSearchCache } from "./LoomSearchQuery.js";
-import type { LoomLiteDb } from "./LoomLiteDb.js";
+import { supplementInstruction } from "./LoomTemporary.js";
+import { ask, inputFacts, inputOriginal, inputWork, type LiteIO, type Original } from "./LoomWork.js";
+
 export type { LiteIO } from "./LoomWork.js";
+export { makeContext };
 
 const judgment = decisions.extend(readingFields);
 const reviewAnswer = judgment.pick({ lookup: true, readMore: true, readingNote: true }).extend({
@@ -52,123 +41,10 @@ const understand = [
   "同一证据出现实质不同的干预时机时，alert 可附 alertWindow（新阶段开始时刻，带时区 ISO）。同一阶段复用相同时刻，不能跟着检查时间变更。用户已处理或明确不再提醒时停止。推翻用户纠正必须引用本轮可见的新原件原文。",
   "读完这批新增资料，结合背景独立判断要记住什么、判断有何改变、推进哪些具体工作、何时告知、可提前准备什么。默认静默。所有承诺分开判断，群发要求结合本人角色，办公通知看实质。核对同一组织、职责、生效时点、反证和本人纠偏。核实完成要求，知悉、准备、已提交、对方签收不能混淆。一个线程可有多项独立责任，更新原工作用 W 编号，避免重复登记。同主题不等于同责任。仅有制度、背景或旁观信息时只记忆，禁止给用户编造检查制度、确认信息或跟进他人的责任。工作变为等对方时改为 awaiting_other。非本人责任或假设不凭空创建工作。发现切实重大风险可只给 alert。偏好限对象和场景。时间按资料时点和时区理解，只有日期保留 dueText，不推测具体时刻。涉及潜在泄密时，sensitive 填写给本人的简短外发范围提示，不涉及则省略。",
   "原件、事实和工作的内部编号只放在引用字段中，不写入提醒和记忆正文。同一份材料不同版本的风险用一条通知说清，已在工作中通知的内容不重复发 alert。只返回有实质增量的 JSON，格式 {memoryOps:[],workOps:[],workDecisions:[],alert?:string,citations?:[],factRefs?:[],lookup?:[] }。资料编号仅用本次 O1 等，citations 必须为 [{originalId:'O1',quote:'逐字原文短句'}]。如有结论需核实、且可能改变本轮判断，lookup 可填明确的 O 编号请求补原文，否则省略。",
-  "memoryOps 各项 {op:'add'|'update'|'correct'|'withdraw',factKind:'event'|'decision'|'constraint'|'preference'|'hypothesis',basisKind:'evidence'|'owner'|'inferred',topicKey,narrative,tagsText,scopeTarget?,supersessionKey?,previousFactId?,validFrom?,invalidAt?,citations}。factRefs 和 previousFactId 只能引用输入 facts 中已有的 F 编号，没有输入事实就留空，不能引用本次新建记忆。同一维度在不同时段生效的制度要分别输出为独立事实并使用相同 supersessionKey，不能合写。区分申请与批复。只有真正替代的同一维度使用同一 supersessionKey。validFrom 为实际生效时间。撤销旧推测用 withdraw 指明 previousFactId:'F1' 和新证据。保留值得跟进的进展，聚合重复信息。",
+  "memoryOps 各项 {op:'add'|'update'|'correct'|'withdraw',factKind:'event'|'decision'|'constraint'|'preference'|'hypothesis',basisKind:'evidence'|'owner'|'inferred',topicKey,narrative,tagsText,scopeTarget?,supersessionKey?,previousFactId?,validFrom?,invalidAt?,citations}。factRefs 和 previousFactId 只能引用输入 facts 中已有的 F 编号，没有输入事实就留空，不能引用本次新建记忆。若更新 candidateKeys 中同主题既有维度或触及 hasOwnerCorrection:true 的记录，必须复用对应 supersessionKey 并填写 previousFactId 为对应 F 编号。同一维度在不同时段生效的制度要分别输出为独立事实并使用相同 supersessionKey，不能合写。区分申请与批复。只有真正替代的同一维度使用同一 supersessionKey。validFrom 为实际生效时间。撤销旧推测用 withdraw 指明 previousFactId:'F1' 和新证据。保留值得跟进的进展，聚合重复信息。",
   "workOps 各项 {existingWorkId:'W1'或null,itemKind:'owner_todo'|'awaiting_other'|'standing_watch',progressState:'open'|'acknowledged'|'in_progress'|'done'|'cancelled',title,topicKey,progressNote,dueText?,dueAt?,timeZone?,checkAt?,condition?,waitingOnWorkId?:'W1'|null,waitingCondition?,counterpartyRef?,fileRef?,sensitive?,citations,factRefs?:['F1']}。counterpartyRef 指明对方发来的 O 编号，fileRef 指工作区文件的 O 编号。不要填地址或路径。单层前置等待填本轮已展示的同域 W 编号及简明 waitingCondition，解除填 null。条件提醒给出 condition 和 checkAt。所有时间为含时区的 ISO 8601，timeZone 用 IANA。记忆和工作分别提供原件引用。引用制度、职责判断时添加 factRefs，只能使用输入 facts 已列出的 F 编号。新提取的记忆尚无编号，直接引用原件。",
   "每个需准备或提醒的工作给一条 workDecisions {workIndex:从0开始的workOps下标,notify:{when:'now'|'next_digest'|'later'|'never',at?,urgency:'urgent'|'normal',reason:给本人看的简明变化和需要决定的内容},prepare:{when:'now'|'later'|'never',at?,neededFacets:['advice','filePlans','replyDrafts']}}。按实际需要选择切面。当有真实文件且能低成本具体修订时，主动选 filePlans 和 fileRef，为每个可行方向做可核实的隔离预览，尚未拍板也可准备，不代表应用。later 必须含 at。准备与告知独立。紧急缺件先通知，常规材料可静默先做。不要为展示通知制造工作。alert 时附顶层 citations 或 factRefs。",
 ].join("\n");
-
-export function makeContext(
-  store: LoomLiteDb,
-  io: LiteIO,
-  domain: LiteDomain,
-  pending: Original[],
-  question?: string
-): Context {
-  const db = store.db;
-  const dedicatedSourceId =
-    pending.length > 0 &&
-    pending.every((o) => o.source_id === pending[0].source_id) &&
-    io.readerSources?.has(pending[0].source_id)
-      ? pending[0].source_id
-      : undefined;
-  const scope = { domain, external: true, sourceIds: dedicatedSourceId ? [dedicatedSourceId] : undefined };
-  // Scheduled model calls cannot inherit a paused source through background
-  // context. The user-initiated conversation retains its own visibility rules.
-  const background = question === undefined;
-  const visible = (row: Work | Fact) =>
-    background ? reviewable(db, row, scope.sourceIds) : isVisible(db, row.citations_json, scope);
-  const activeSource = db.prepare(
-    "SELECT 1 FROM sources_cursor WHERE source_id=? AND collection_state='active' AND access_tier='full' AND domain=?"
-  );
-  const works = (
-    db
-      .prepare(
-        "SELECT * FROM work_items WHERE domain=? ORDER BY (progress_state NOT IN ('done','cancelled')) DESC,updated_at DESC LIMIT 160"
-      )
-      .all(domain) as unknown as Work[]
-  ).filter(visible);
-  const topics = [...new Set(pending.flatMap((p) => [p.title, p.actor_name]).filter(Boolean))];
-  const q = question || topics.slice(0, 5).join(" ");
-  const searchCache = new LoomTurnSearchCache<LiteSearchDetailedResult>();
-  const dataVersion = String(store.mutationVersion);
-  let hits: LiteSearchDetailedResult["hits"] = [];
-  if (q) {
-    const cacheKey = {
-      query: q,
-      domain,
-      external: true,
-      sourceIds: scope.sourceIds,
-      at: io.now,
-      knownAt: io.now,
-      dataVersion,
-    };
-    const res = searchLoomDetailed(db, q, { ...scope, at: io.now, knownAt: io.now, limit: 20 });
-    searchCache.set(cacheKey, 20, res);
-    hits = res.hits;
-  }
-  if (pending.some((o) => o.category === "agent_decision" && o.ingest_status === "pending")) {
-    // A correction has already invalidated the old plan. Revisit only work linked to that correction.
-    const ids = new Set(pending.map((o) => o.original_id));
-    works.splice(0, works.length, ...works.filter((w) => refsOf(w).some((r) => ids.has(r.originalId))));
-  }
-  const related = (w: Work) =>
-    pending.some(
-      (o) =>
-        (o.thread_key && o.thread_key === w.thread_key) ||
-        (o.actor_id && o.actor_id === w.counterparty_id) ||
-        refsOf(w).some((r) => r.originalId === o.original_id)
-    );
-  const chosen = works.sort((a, b) => Number(related(b)) - Number(related(a))).slice(0, 40);
-  const targets = extractTargetHints(pending, chosen.filter(related));
-  const selectedFacts = selectApplicableFacts(db, {
-    domain,
-    now: io.now,
-    visible,
-    hits,
-    targets,
-  });
-  const picked = selectedFacts.facts;
-  const survivors = pending.flatMap((o) =>
-    o.active
-      ? []
-      : store.db
-          .prepare(
-            `SELECT f.citations_json FROM narrative_facts f WHERE f.domain=? AND f.recorded_until IS NOT NULL AND EXISTS(SELECT 1 FROM json_each(f.citations_json) WHERE json_extract(value,'$.originalId')=?) ORDER BY f.recorded_until DESC LIMIT 12`
-          )
-          .all(domain, o.original_id)
-          .flatMap((row) => refsOf({ citations_json: String(row.citations_json) }))
-  );
-  const refs = hits
-    .flatMap((h) => (h.kind === "original" ? [{ originalId: h.id }] : []))
-    .concat(
-      chosen.filter(related).flatMap((w) => refsOf(w)),
-      picked.flatMap((f) => refsOf(f))
-    );
-  const context = materials(db, domain, [...survivors, ...refs])
-    .filter(
-      (o) =>
-        o.active &&
-        !pending.some((p) => p.original_id === o.original_id) &&
-        o.ingest_status !== "pending" &&
-        o.observed_at <= io.now &&
-        (!background || activeSource.get(o.source_id, domain)) &&
-        (!dedicatedSourceId || o.source_id === dedicatedSourceId)
-    )
-    .slice(0, 18);
-  return {
-    domain,
-    now: io.now,
-    digestTime: io.digestTime,
-    pending,
-    os: [...pending, ...context],
-    works: chosen,
-    facts: picked,
-    searchCache,
-    priorityRuleCount: selectedFacts.priorityRuleCount,
-    omittedRuleCount: selectedFacts.omittedRuleCount,
-    omittedRuleTopics: selectedFacts.omittedRuleTopics,
-  };
-}
 
 function isOverflowError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? "");
@@ -216,24 +92,15 @@ export async function evaluate(
   reserve = 0
 ) {
   const one = ctx.pending[0];
-  const dedicatedReader =
-    !additional &&
-    !!one &&
-    one.category !== "agent_decision" &&
-    Boolean(io.readerSources?.has(one.source_id)) &&
-    ctx.pending.every((o) => o.source_id === one.source_id);
+  const dedicatedScope = !additional ? resolveDedicatedReaderScope(ctx.pending, io) : undefined;
+  const dedicatedReader = Boolean(dedicatedScope?.dedicatedSourceId && one);
+  const dedicatedAllowedSources =
+    (ctx as EnrichedContext).allowedDedicatedSources ?? dedicatedScope?.allowedDedicatedSources;
   const directory = ctx.user
     ? undefined
-    : pendingDirectory(store, ctx, io, dedicatedReader ? one.source_id : undefined);
-  const light =
-    dedicatedReader ||
-    (!additional &&
-      !io.review &&
-      !!one &&
-      one.category !== "agent_decision" &&
-      ctx.os.every((o) => o.source_id === one.source_id) &&
-      !ctx.directory?.some((o) => o.source_id !== one.source_id) &&
-      ((!ctx.facts.length && !ctx.works.length) || Boolean(io.hasLightModel)));
+    : pendingDirectory(store, ctx, io, dedicatedReader && one ? one.source_id : undefined);
+  // Non-isolated batches ALWAYS run S2 for memory/work decisions; only explicit per-source dedicatedReader routes to S1.
+  const light = dedicatedReader;
   const foreground = !ctx.user && ctx.pending.length > 0 && watching(store, io, ctx.domain).length > 0;
   const coordination =
     !dedicatedReader && !additional
@@ -275,15 +142,26 @@ export async function evaluate(
     const osSlice = compact
       ? [...ctx.pending, ...ctx.os.slice(ctx.pending.length, ctx.pending.length + maxContextCount)]
       : ctx.os;
-    const budgetedFacts = serializeBudgetedFacts(
-      compact ? ctx.facts.slice(0, Math.max(16, ctx.priorityRuleCount ?? 0)) : ctx.facts,
-      {
-        maxNarrative: compact ? 400 : 1200,
-        maxTotalChars: compact ? 10000 : 32000,
-        priorityCount: ctx.priorityRuleCount ?? 0,
-      }
-    );
+    const factsPool = compact ? ctx.facts.slice(0, Math.max(16, ctx.priorityRuleCount ?? 0)) : ctx.facts;
+    const budgetedFacts = serializeBudgetedFacts(factsPool, {
+      maxNarrative: compact ? 400 : 1200,
+      maxTotalChars: compact ? 10000 : 32000,
+      priorityCount: ctx.priorityRuleCount ?? 0,
+    });
     const factsSlice = budgetedFacts.items.map((item) => item.payload);
+    const shownIndexMap = new Map<number, string>();
+    for (const item of budgetedFacts.items) {
+      shownIndexMap.set(item.index, `F${item.index + 1}`);
+    }
+    const candidateKeys = buildCandidateFactKeys(factsPool, shownIndexMap).map(
+      ({ factId, topicKey, supersessionKey, scopeTarget, hasOwnerCorrection }) => ({
+        factId,
+        topicKey,
+        supersessionKey,
+        scopeTarget,
+        hasOwnerCorrection,
+      })
+    );
     const worksSlice = compact ? ctx.works.slice(0, 20) : ctx.works;
     const workRefMap = new Map(worksSlice.map((w, i) => [w.work_id, "W" + (i + 1)]));
     const sourceCoverage = buildSourceCoverageSummary(store.db, {
@@ -291,7 +169,7 @@ export async function evaluate(
       external: true,
       now: io.now,
       checkedSources: io.checkedSources,
-      sourceIds: dedicatedReader && one ? [one.source_id] : undefined,
+      sourceIds: dedicatedReader && one ? [...(dedicatedAllowedSources ?? [one.source_id])] : undefined,
     });
     const omittedRulesTotal = (ctx.omittedRuleCount ?? 0) + budgetedFacts.omittedPriorityCount;
     const shown = osSlice.map((o, i) =>
@@ -335,7 +213,7 @@ export async function evaluate(
         sourceEvents: io.sourceEvents
           ?.filter((e) => ctx.pending.some((o) => o.source_id === e.source))
           .map((e) => ({ source: key(e.source), at: e.at, kind: e.kind })),
-        gaps: io.gaps?.(ctx.domain, dedicatedReader ? one.source_id : undefined),
+        gaps: io.gaps?.(ctx.domain, dedicatedReader && one ? one.source_id : undefined),
         sourceCoverage,
         ...(omittedRulesTotal > 0
           ? {
@@ -346,6 +224,7 @@ export async function evaluate(
               },
             }
           : {}),
+        ...(candidateKeys.length ? { candidateKeys } : {}),
         materials: shown,
         facts: factsSlice,
         works: worksSlice.map((w, i) => inputWork(w, "W" + (i + 1), workRefMap)),
@@ -354,7 +233,7 @@ export async function evaluate(
         extra: extra ?? (fetched.length ? fetched : undefined),
         relatedReads: extra && fetched.length ? fetched : undefined,
       },
-      light ? one.source_id : undefined
+      light && one ? one.source_id : undefined
     );
     const emptyNoop =
       !extra &&
@@ -389,7 +268,7 @@ export async function evaluate(
             .map((i) => i.path.join(".") + " " + i.message)
             .join("，")
       );
-    ctx.shownFacts = factsSlice.length;
+    ctx.shownFacts = factsPool.length;
     ctx.shownWorks = worksSlice.length;
     ctx.shownOriginals = osSlice.length;
     const scope = (ctx.evidenceScope ??= new LoomEvidenceScope(ctx.domain, true));
@@ -463,7 +342,7 @@ export async function evaluate(
               materials,
               directory,
               facts: inputFacts(ctx.facts.slice(0, ctx.shownFacts)),
-              coverage: io.gaps?.(ctx.domain, dedicatedReader ? one.source_id : undefined),
+              coverage: io.gaps?.(ctx.domain, dedicatedReader && one ? one.source_id : undefined),
               reads,
               readRanges: reader.ranges,
             }
@@ -495,8 +374,6 @@ export async function evaluate(
         if (error instanceof ReadingBudget) throw error;
         throw new Error("独立复核未完成，保留判断进度");
       }
-      // A missed intervention is irreversible. Issue the warning alone without
-      // accepting the disputed facts, work changes or completion markers.
       ctx.reviewIncomplete = true;
       ctx.evidenceIssue = "独立复核未完成，已保留原件待核对";
       outcome = judgment.parse({
@@ -542,6 +419,7 @@ export async function evaluate(
     );
   return { ...outcome, ...(finishResearch ? { finishResearch } : {}) };
 }
+
 function inputs(store: LoomLiteDb, io: LiteIO, domain: LiteDomain) {
   const limit = io.focus ? JSON.stringify(io.focus) : null;
   const scoped = io.watch ? JSON.stringify(io.watch.sources) : null;
@@ -716,8 +594,6 @@ export async function runLoom(store: LoomLiteDb, io: LiteIO) {
         }
         incomplete = true;
         if (e instanceof ReadingBudget) {
-          // Let the remaining batch use its reserved budget. Rotate these
-          // unfinished inputs behind it on the next wake without counting a fault.
           for (const o of isolated.length ? isolated : take)
             store.db
               .prepare(
@@ -742,6 +618,9 @@ export async function runLoom(store: LoomLiteDb, io: LiteIO) {
         };
         const problem = await reviewChanges(store, reviewIO, domain, transitions, makeContext, evaluate);
         if (problem) issues.push(problem);
+        if (!io.review && !io.focus && available(io) > 1 && shouldRunSleepConsolidation(store, io, domain)) {
+          await runSleepConsolidation(store, io, { domains: [domain] });
+        }
       } catch (err) {
         io.signal?.throwIfAborted();
         issues.push(err instanceof Error ? err.message : "复核未完成");

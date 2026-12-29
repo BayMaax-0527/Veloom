@@ -1,38 +1,90 @@
 import { randomUUID } from "node:crypto";
 import { check, key } from "../core/Contracts.js";
-import type { Context, Outcome, collectRefs } from "./LoomDecisions.js";
-import { nextFactReview, type LoomLiteDb } from "./LoomLiteDb.js";
-import { original, permitted, refsOf, type Fact, type Original } from "./LoomWork.js";
+import type { Context, collectRefs, Outcome } from "./LoomDecisions.js";
+import { type LoomLiteDb, nextFactReview } from "./LoomLiteDb.js";
+import { type Fact, type Original, original, permitted, refsOf } from "./LoomWork.js";
 
 type Memory = Outcome["memoryOps"][number];
 const time = (s?: string | null) => (s == null ? undefined : Date.parse(s));
+const overlapSegmenter = new Intl.Segmenter("zh-CN", { granularity: "word" });
+const DIGIT_RUN_RE = /\d+(?:[.,]\d+)*/g;
+
 function shown<T>(rows: T[], count: number | undefined, prefix: string, ref: string) {
   const n = Number(ref.slice(1));
   return prefix + n === ref && Number.isInteger(n) && n <= (count ?? rows.length) ? rows[n - 1] : undefined;
 }
 
+function isExternalClipOriginal(o: Pick<Original, "metadata_json">): boolean {
+  if (!o.metadata_json || o.metadata_json === "{}") return false;
+  try {
+    return (JSON.parse(o.metadata_json) as { captureRole?: unknown })?.captureRole === "external_clip";
+  } catch {
+    return false;
+  }
+}
+
 function currentOwner(ctx: Context, o: Original) {
-  return !!ctx.user && ctx.os[0] === o && o.active && o.origin_class === "owner" && o.raw_text === ctx.user;
+  return (
+    !!ctx.user &&
+    ctx.os[0] === o &&
+    o.active &&
+    o.origin_class === "owner" &&
+    !isExternalClipOriginal(o) &&
+    o.raw_text === ctx.user
+  );
 }
 
 function shownQuote(ctx: Context, o: Original, quote: string, ref?: string) {
   if (ctx.evidenceScope && ref) {
     return ctx.evidenceScope.isQuoteInShownOriginal(ref, o, quote);
   }
-  return (
-    o.title.includes(quote) ||
-    (o.raw_text.includes(quote) &&
-      (!ctx.shownText || ctx.shownText[ctx.os.indexOf(o)]?.some((text) => text.includes(quote))))
-  );
+  const shownTexts = ctx.shownText?.[ctx.os.indexOf(o)];
+  if (shownTexts?.some((text) => text.includes(quote))) return true;
+  return o.title.includes(quote) || (o.raw_text.includes(quote) && !shownTexts);
 }
 
 // A lone symbol or an ambiguous substring cannot locate the passage that
 // changes a user correction. The model must judge the passage's significance.
-function locatable(o: Original, quote: string) {
+function locatable(ctx: Context, o: Original, quote: string) {
   if ([...quote].length < 2) return false;
-  return [o.title, o.raw_text].some(
-    (text) => text.includes(quote) && text.indexOf(quote) === text.lastIndexOf(quote)
-  );
+  const candidates = [o.title, o.raw_text, ...(ctx.shownText?.[ctx.os.indexOf(o)] ?? [])];
+  return candidates.some((text) => text.includes(quote) && text.indexOf(quote) === text.lastIndexOf(quote));
+}
+
+function extractSubjectTokens(narrative: string): Set<string> {
+  const stripped = narrative.replace(DIGIT_RUN_RE, " ").toLowerCase();
+  const tokens = new Set<string>();
+  for (const { segment, isWordLike } of overlapSegmenter.segment(stripped)) {
+    if (!isWordLike) continue;
+    const clean = segment.trim();
+    const chars = [...clean];
+    if (chars.length >= 2) tokens.add(clean);
+  }
+  let prevCjk = "";
+  for (const ch of stripped) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const isCjk = cp >= 0x3400 && cp <= 0x9fff;
+    if (isCjk) {
+      if (prevCjk) tokens.add(prevCjk + ch);
+      prevCjk = ch;
+    } else {
+      prevCjk = "";
+    }
+  }
+  return tokens;
+}
+
+export function hasHighNarrativeSubjectOverlap(left: string, right: string): boolean {
+  if (left.trim() === right.trim()) return true;
+  const a = extractSubjectTokens(left);
+  const b = extractSubjectTokens(right);
+  const minSize = Math.min(a.size, b.size);
+  if (minSize < 2) return false;
+  let shared = 0;
+  for (const tok of a) {
+    if (b.has(tok)) shared += 1;
+  }
+  return shared >= 2 && shared / minSize >= 0.4;
 }
 
 // Verify identity, chronology and literal provenance. Authority and the meaning of
@@ -68,12 +120,10 @@ function evidenceError(ctx: Context, f: Memory) {
       o.observed_at <= ctx.now &&
       !refsOf(prev).some((item) => item.originalId === o.original_id) &&
       quote &&
-      locatable(o, quote)
+      locatable(ctx, o, quote)
     )
       newEvidence = true;
   }
-  // Changes barred independently of the citation (e.g. learning a preference
-  // over an explicit decision) are ignored during commit, without a retry.
   if (
     !owner &&
     prev?.basis_kind === "owner" &&
@@ -134,8 +184,6 @@ export async function repairMemoryEvidence(
         out.memoryOps.push(item);
         const failed = remaining[index].item;
         if (out.alert && failed.narrative === item.narrative) {
-          // Replace only the rejected citation. A corrected O number must
-          // never leave the alert pointing to an unshown or invented passage.
           const refersToFailure = (r: Outcome["citations"][number]) =>
             failed.citations.some(
               (bad) => r.originalId === bad.originalId && (!r.quote || r.quote === bad.quote)
@@ -150,8 +198,6 @@ export async function repairMemoryEvidence(
     signal?.throwIfAborted();
   }
   if (remaining.length) {
-    // A successful literal repair does not retract the original warning.
-    // An independently quoted alert can share the same document.
     const dependent = remaining.some(
       ({ item }) =>
         (item.changeNotice && out.alert?.includes(item.changeNotice)) ||
@@ -198,8 +244,9 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
     )
       continue;
     const basis = ctx.os.filter((o) => citations.some((r) => r.originalId === o.original_id));
-    const owner = basis.some((o) => o.active && o.origin_class === "owner");
-    const user = basis.some((o) => currentOwner(ctx, o));
+    const hasExternalClip = basis.some((o) => isExternalClipOriginal(o));
+    const owner = !hasExternalClip && basis.some((o) => o.active && o.origin_class === "owner");
+    const user = !hasExternalClip && basis.some((o) => currentOwner(ctx, o));
     const since = time(f.validFrom) ?? Math.max(...basis.map((o) => o.occurred_at));
     const rawUntil = time(f.invalidAt);
     const until = rawUntil !== undefined && rawUntil > since ? rawUntil : undefined;
@@ -207,12 +254,18 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
     const dimension =
       prev?.supersession_key || f.supersessionKey || (prev ? key("replaces", prev.fact_id) : null);
     const inferred =
-      f.factKind === "hypothesis" || f.basisKind === "inferred" || (f.factKind === "preference" && !owner);
+      !hasExternalClip &&
+      (f.factKind === "hypothesis" || f.basisKind === "inferred" || (f.factKind === "preference" && !owner));
+    const effectiveBasisKind: Fact["basis_kind"] = hasExternalClip
+      ? "evidence"
+      : inferred
+        ? "inferred"
+        : owner && f.basisKind === "owner"
+          ? "owner"
+          : "evidence";
     const serialized = JSON.stringify(citations);
     const factId = key(domain, f.factKind, f.topicKey, scope, dimension, f.narrative, since, citations);
     if (f.op !== "withdraw" && !basis.some((o) => o.active)) {
-      // Keep a newly observed historical event out of the current knowledge
-      // interval, even when the model forgot to provide an end date.
       if (
         f.factKind === "event" &&
         !db.prepare("SELECT 1 FROM narrative_facts WHERE fact_id=?").get(factId)
@@ -222,7 +275,7 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
             fact_id: factId,
             domain,
             fact_kind: f.factKind,
-            basis_kind: inferred ? "inferred" : "evidence",
+            basis_kind: hasExternalClip ? "evidence" : inferred ? "inferred" : "evidence",
             topic_key: f.topicKey,
             scope_target: scope,
             narrative: f.narrative,
@@ -250,6 +303,7 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
     if (
       notice &&
       (inferred ||
+        hasExternalClip ||
         !f.changeNotice ||
         !prev ||
         protectedRows.some(
@@ -309,9 +363,6 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
     if (f.outcome !== undefined) review.outcome = f.outcome ?? undefined;
     if (reused) review.since = JSON.parse(prev.review_json ?? "{}").since ?? prev.created_at;
     const json = Object.keys(review).length ? JSON.stringify(review) : null;
-    // Supersession leaves a historical slice with the old wording and start.
-    // It must not shadow a fresh decision when the successor was withdrawn.
-    // Explicit expiry and an extant successor remain authoritative.
     const reinstated =
       prior &&
       prior.invalid_at != null &&
@@ -341,8 +392,6 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
         ).run(json, nextFactReview(since, prior.invalid_at, now, json), prior.fact_id);
       continue;
     }
-    // Stable identity deduplicates a live occurrence only. Archived knowledge
-    // retains its own ID so citations and history do not move to the new one.
     const existing = db.prepare("SELECT recorded_until FROM narrative_facts WHERE fact_id=?").get(factId);
     if (existing?.recorded_until === null && !changingEnd) continue;
     const id = changingEnd || existing ? randomUUID() : factId;
@@ -357,8 +406,6 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
         "UPDATE narrative_facts SET supersession_key=? WHERE fact_id=? AND recorded_until IS NULL"
       ).run(dimension, prev.fact_id);
     if (changingEnd) {
-      // A revised end supersedes the entire old interval. Otherwise the normal
-      // temporary-override logic would restore the claim after its new expiry.
       store.withdrawFact(prior.fact_id, now);
       if (inferred && !user) review.since ??= prior.created_at;
     }
@@ -367,7 +414,7 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
         fact_id: id,
         domain,
         fact_kind: f.factKind,
-        basis_kind: inferred ? "inferred" : owner && f.basisKind === "owner" ? "owner" : "evidence",
+        basis_kind: effectiveBasisKind,
         topic_key: f.topicKey,
         scope_target: scope,
         supersession_key: dimension,
@@ -376,7 +423,7 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
         valid_from: since,
         invalid_at: until,
         review_json: Object.keys(review).length ? JSON.stringify(review) : null,
-        ...(f.factKind === "preference" && owner && !inferred
+        ...(f.factKind === "preference" && effectiveBasisKind === "owner"
           ? {
               preference_json: JSON.stringify({
                 v: 1,
@@ -392,6 +439,36 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
     );
     if (changingEnd)
       db.prepare("UPDATE narrative_facts SET superseded_by=? WHERE fact_id=?").run(saved, prior.fact_id);
-    if (saved === id) announce();
+    if (saved === id) {
+      announce();
+      // Flag high-overlap conflicting sibling under same (domain, topic_key, fact_kind, scope_target) with a drifting supersession_key
+      if (f.factKind !== "event") {
+        const siblings = db
+          .prepare(
+            `SELECT fact_id, supersession_key, narrative, citations_json
+             FROM narrative_facts
+             WHERE domain=? AND topic_key=? AND fact_kind=? AND scope_target=?
+               AND fact_id<>? AND recorded_until IS NULL
+               AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?)`
+          )
+          .all(domain, f.topicKey, f.factKind, scope, saved, now, now) as Array<{
+          fact_id: string;
+          supersession_key: string | null;
+          narrative: string;
+          citations_json: string;
+        }>;
+        const hasConflictingDrift = siblings.some((sib) => {
+          if ((sib.supersession_key ?? null) === (dimension ?? null)) return false;
+          if (!sib.supersession_key && !dimension) return false;
+          if (!permitted(db, { domain, citations_json: sib.citations_json })) return false;
+          return hasHighNarrativeSubjectOverlap(sib.narrative, f.narrative);
+        });
+        if (hasConflictingDrift) {
+          db.prepare(
+            "UPDATE narrative_facts SET review_at=min(coalesce(review_at,?),?) WHERE fact_id=? AND recorded_until IS NULL"
+          ).run(now, now, saved);
+        }
+      }
+    }
   }
 }

@@ -95,8 +95,11 @@ export function prepareShortFts(db: DatabaseSync): boolean {
         END;
         CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_au AFTER UPDATE OF title, actor_name, raw_text, active, external_object, origin_class ON main.originals BEGIN
           DELETE FROM originals_bi_fts WHERE rowid = old.rowid;
-          DELETE FROM lite_bi_covered;
-          INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (0, new.rowid);
+          DELETE FROM lite_bi_dirty WHERE kind = 0 AND row_id = old.rowid;
+          DELETE FROM lite_bi_dirty WHERE kind = 0 AND row_id = new.rowid;
+          INSERT OR REPLACE INTO originals_bi_fts(rowid, tokens)
+            SELECT new.rowid, veloom_short_tokens(new.title, new.actor_name, new.raw_text)
+            WHERE new.active = 1 AND new.external_object <> '' AND new.origin_class <> 'system';
         END;
         CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_ad AFTER DELETE ON main.originals BEGIN
           DELETE FROM originals_bi_fts WHERE rowid = old.rowid;
@@ -108,8 +111,10 @@ export function prepareShortFts(db: DatabaseSync): boolean {
         END;
         CREATE TEMP TRIGGER IF NOT EXISTS facts_bi_au AFTER UPDATE OF topic_key, tags_text, narrative ON main.narrative_facts BEGIN
           DELETE FROM facts_bi_fts WHERE rowid = old.rowid;
-          DELETE FROM lite_bi_covered;
-          INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (1, new.rowid);
+          DELETE FROM lite_bi_dirty WHERE kind = 1 AND row_id = old.rowid;
+          DELETE FROM lite_bi_dirty WHERE kind = 1 AND row_id = new.rowid;
+          INSERT OR REPLACE INTO facts_bi_fts(rowid, tokens)
+            VALUES (new.rowid, veloom_short_tokens(new.topic_key, new.tags_text, new.narrative));
         END;
         CREATE TEMP TRIGGER IF NOT EXISTS facts_bi_ad AFTER DELETE ON main.narrative_facts BEGIN
           DELETE FROM facts_bi_fts WHERE rowid = old.rowid;

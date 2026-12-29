@@ -1,0 +1,499 @@
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
+import {
+  type EntityAliasIndex,
+  isValidSingleEmail,
+  normalizeEntityKey,
+  resolveEntityAliases,
+} from "./LoomEntityAliases.js";
+import type { LiteFact, LiteSource } from "./LoomLiteDb.js";
+import type { LiteHit, LiteScope } from "./LoomSearch.js";
+import type { StructuredTimeFilter } from "./LoomSearchQuery.js";
+import type { Original, Work } from "./LoomWork.js";
+
+export interface ScoredCandidate {
+  hit: LiteHit;
+  weight: number;
+  lexicalScore: number;
+  direct: boolean;
+  primaryMatched: boolean;
+  exact: boolean;
+  matchedPrimary: number;
+  matchedExpansion: number;
+  rawRow?: Record<string, unknown>;
+}
+
+export type VisibilityChecker = (citationsJson: string) => LiteSource[] | undefined;
+
+export function excerpt(body: string, words: string[], maxLen = 1200): string {
+  if (body.length <= maxLen) return body;
+  const pos = words.map((word) => (word ? body.indexOf(word) : -1)).find((p) => p >= 0) ?? 0;
+  const from = Math.max(0, pos - Math.min(300, Math.floor(maxLen / 4)));
+  return (from ? "…" : "") + body.slice(from, from + maxLen) + (from + maxLen < body.length ? "…" : "");
+}
+
+export function calendarIntersectsWindow(metaJson: string, from: number, until: number): boolean | null {
+  if (!metaJson || !metaJson.includes("calendar")) return null;
+  try {
+    const meta = JSON.parse(metaJson) as { calendar?: { start?: string; end?: string; cancelled?: boolean } };
+    if (!meta?.calendar || meta.calendar.cancelled) return meta?.calendar ? false : null;
+    const start = Date.parse(String(meta.calendar.start ?? ""));
+    const end = Date.parse(String(meta.calendar.end ?? ""));
+    if (!Number.isFinite(start)) return null;
+    const effectiveEnd = Number.isFinite(end) && end > start ? end : start + 1;
+    return start < until && effectiveEnd > from;
+  } catch {
+    return null;
+  }
+}
+
+export function buildTimeClauses(
+  facts: boolean,
+  scope: LiteScope,
+  timeFilter: StructuredTimeFilter | undefined,
+  effectiveAt: number,
+  effectiveKnown: number
+): { where: string[]; bound: SQLInputValue[]; allowInactiveBeforeKnown: boolean } {
+  const where = [
+    "r.domain=?",
+    facts
+      ? "r.created_at<=?"
+      : "r.observed_at<=? AND r.external_object<>'' AND r.origin_class<>'system' AND json_extract(r.metadata_json,'$.question') IS NOT 1",
+  ];
+  const bound: SQLInputValue[] = [scope.domain, effectiveKnown];
+  let allowInactiveBeforeKnown = false;
+
+  if (scope.history) {
+    return { where, bound, allowInactiveBeforeKnown: true };
+  }
+
+  if (timeFilter?.mode === "events") {
+    if (facts) {
+      where.push(
+        "(r.recorded_until IS NULL OR ?<r.recorded_until) AND r.valid_from<? AND (r.invalid_at IS NULL OR r.invalid_at>?)"
+      );
+      bound.push(effectiveKnown, timeFilter.until, timeFilter.from);
+    } else {
+      where.push(
+        "r.active=1 AND ((r.occurred_at>=? AND r.occurred_at<?) OR json_type(r.metadata_json,'$.calendar')='object')"
+      );
+      bound.push(timeFilter.from, timeFilter.until);
+    }
+    return { where, bound, allowInactiveBeforeKnown };
+  }
+
+  if (timeFilter?.mode === "asKnown") {
+    allowInactiveBeforeKnown = true;
+    if (facts) {
+      where.push(
+        "(r.recorded_until IS NULL OR ?<r.recorded_until) AND r.valid_from<=? AND (r.invalid_at IS NULL OR ?<r.invalid_at)"
+      );
+      bound.push(effectiveKnown, effectiveAt, effectiveAt);
+    } else {
+      where.push(
+        "(r.active=1 OR coalesce(json_extract(r.metadata_json,'$.retiredAt'),0)>?) AND r.occurred_at<=?"
+      );
+      bound.push(effectiveKnown, effectiveAt);
+    }
+    return { where, bound, allowInactiveBeforeKnown };
+  }
+
+  if (facts) {
+    where.push(
+      "(r.recorded_until IS NULL OR ?<r.recorded_until) AND r.valid_from<=? AND (r.invalid_at IS NULL OR ?<r.invalid_at)"
+    );
+    bound.push(effectiveKnown, effectiveAt, effectiveAt);
+  } else {
+    where.push("r.active=1 AND r.occurred_at<=?");
+    bound.push(effectiveAt);
+  }
+  return { where, bound, allowInactiveBeforeKnown };
+}
+
+export function buildHitFromRow(
+  facts: boolean,
+  row: Record<string, unknown>,
+  refs: string,
+  sourceIds: string[],
+  highlightTerms: string[],
+  excerptLimit: number
+): LiteHit {
+  const id = String(facts ? row.fact_id : row.original_id);
+  const stamp = Number(facts ? row.valid_from : row.occurred_at);
+  const title = String(facts ? row.topic_key : row.title);
+  const text = String(facts ? row.narrative : row.raw_text);
+  const hit: LiteHit = {
+    kind: facts ? "fact" : "original",
+    id,
+    title,
+    text: excerpt(text, highlightTerms, excerptLimit),
+    citations: JSON.parse(refs),
+    sourceIds,
+    at: stamp,
+  };
+  if (facts) {
+    hit.factKind = row.fact_kind as NonNullable<LiteFact["fact_kind"]>;
+    hit.basisKind = row.basis_kind as NonNullable<LiteFact["basis_kind"]>;
+    if (row.invalid_at !== null) hit.validUntil = Number(row.invalid_at);
+    hit.recordedAt = Number(row.created_at);
+    if (row.recorded_until !== null) hit.recordedUntil = Number(row.recorded_until);
+  }
+  return hit;
+}
+
+export function computeRecencyWeight(facts: boolean, row: Record<string, unknown>, at: number): number {
+  const stamp = Number(facts ? row.valid_from : row.occurred_at);
+  const ageDays = Math.max(0, (at - (facts ? Math.max(Number(row.created_at), stamp) : stamp)) / 86400000);
+  const steady = facts && ["constraint", "decision", "preference"].includes(String(row.fact_kind));
+  return steady ? 1 : 0.3 + 0.7 * 2 ** (-ageDays / 45);
+}
+
+/**
+ * 1-hop bounded association expansion from visible direct hits only.
+ * Traverses non-empty thread_key, cross-source `verified_alias` counterparty equivalence set,
+ * or shared active work. Every associated record is re-checked against `visible()` and time boundaries.
+ */
+export function expandOneHopAssociations(
+  db: DatabaseSync,
+  scope: LiteScope,
+  visible: VisibilityChecker,
+  hits: Map<string, ScoredCandidate>,
+  timeFilter: StructuredTimeFilter | undefined,
+  effectiveAt: number,
+  effectiveKnown: number,
+  excerptLimit: number
+): void {
+  const MAX_ASSOCIATED = 6;
+  let added = 0;
+  const seedOriginals: Array<{ id: string; sourceId: string; actorId: string; threadKey: string }> = [];
+  const origLookup = db.prepare(
+    "SELECT original_id, source_id, actor_id, thread_key FROM originals WHERE original_id=? AND domain=?"
+  );
+
+  for (const candidate of hits.values()) {
+    if (!candidate.direct || seedOriginals.length >= 4) continue;
+    if (candidate.hit.kind === "original" && candidate.rawRow) {
+      seedOriginals.push({
+        id: candidate.hit.id,
+        sourceId: String(candidate.rawRow.source_id ?? ""),
+        actorId: String(candidate.rawRow.actor_id ?? ""),
+        threadKey: String(candidate.rawRow.thread_key ?? ""),
+      });
+    } else if (candidate.hit.kind === "fact") {
+      const firstOrig = candidate.hit.citations.find((c) => c.originalId)?.originalId;
+      if (firstOrig) {
+        const row = origLookup.get(firstOrig, scope.domain) as
+          | { original_id: string; source_id: string; actor_id: string; thread_key: string }
+          | undefined;
+        if (row && visible(JSON.stringify([{ originalId: row.original_id }]))) {
+          seedOriginals.push({
+            id: row.original_id,
+            sourceId: row.source_id,
+            actorId: row.actor_id,
+            threadKey: row.thread_key,
+          });
+        }
+      }
+    }
+  }
+
+  if (!seedOriginals.length) return;
+  const aliasIndex = resolveEntityAliases(db, {
+    domain: scope.domain,
+    external: scope.external,
+    sourceIds: scope.sourceIds,
+    projectId: scope.projectId,
+    now: effectiveKnown,
+  });
+
+  const { where, bound } = buildTimeClauses(false, scope, timeFilter, effectiveAt, effectiveKnown);
+  const addOriginalRow = (
+    row: Record<string, unknown>,
+    reason: NonNullable<LiteHit["associationReason"]>
+  ) => {
+    if (added >= MAX_ASSOCIATED) return;
+    const id = String(row.original_id);
+    const hitKey = `original:${id}`;
+    if (hits.has(hitKey)) return;
+    if (timeFilter?.mode === "events") {
+      const calMatch = calendarIntersectsWindow(
+        String(row.metadata_json ?? ""),
+        timeFilter.from,
+        timeFilter.until
+      );
+      if (calMatch === false) return;
+      if (calMatch === null) {
+        const occ = Number(row.occurred_at);
+        if (occ < timeFilter.from || occ >= timeFilter.until) return;
+      }
+    }
+    const refs = JSON.stringify([{ originalId: id }]);
+    const allowed = visible(refs);
+    if (!allowed) return;
+    const hit = buildHitFromRow(
+      false,
+      row,
+      refs,
+      allowed.map((s) => s.source_id),
+      [],
+      excerptLimit
+    );
+    hit.associationReason = reason;
+    hits.set(hitKey, {
+      hit,
+      weight: computeRecencyWeight(false, row, effectiveAt),
+      lexicalScore: 0.2,
+      direct: false,
+      primaryMatched: false,
+      exact: false,
+      matchedPrimary: 0,
+      matchedExpansion: 0,
+    });
+    added += 1;
+  };
+
+  for (const seed of seedOriginals) {
+    if (added >= MAX_ASSOCIATED) break;
+    if (seed.threadKey) {
+      const rows = db
+        .prepare(
+          `SELECT r.* FROM originals r WHERE ${where.join(" AND ")} AND r.thread_key=? AND r.original_id<>? ORDER BY r.occurred_at DESC LIMIT 4`
+        )
+        .all(...bound, seed.threadKey, seed.id) as Record<string, unknown>[];
+      for (const row of rows) addOriginalRow(row, "same_thread");
+    }
+    if (added < MAX_ASSOCIATED && seed.actorId) {
+      if (seed.sourceId) {
+        const sameSourceRows = db
+          .prepare(
+            `SELECT r.* FROM originals r WHERE ${where.join(" AND ")} AND r.source_id=? AND r.actor_id=? AND r.original_id<>? ORDER BY r.occurred_at DESC LIMIT 4`
+          )
+          .all(...bound, seed.sourceId, seed.actorId, seed.id) as Record<string, unknown>[];
+        for (const row of sameSourceRows) addOriginalRow(row, "same_counterparty");
+      }
+      if (added < MAX_ASSOCIATED) {
+        const verifiedIds = aliasIndex.verifiedCounterpartyIdsOf(seed.actorId);
+        if (verifiedIds.size > 1 || (verifiedIds.size === 1 && isValidSingleEmail(seed.actorId))) {
+          const idJson = JSON.stringify([...verifiedIds]);
+          const crossSourceRows = db
+            .prepare(
+              `SELECT r.* FROM originals r WHERE ${where.join(" AND ")}
+               AND (lower(r.actor_id) IN (SELECT value FROM json_each(?)) OR lower(r.recipient_scope) IN (SELECT value FROM json_each(?)))
+               AND r.original_id<>? ORDER BY r.occurred_at DESC LIMIT 4`
+            )
+            .all(...bound, idJson, idJson, seed.id) as Record<string, unknown>[];
+          for (const row of crossSourceRows) addOriginalRow(row, "same_counterparty");
+        }
+      }
+    }
+    if (added < MAX_ASSOCIATED) {
+      const siblingWork = db
+        .prepare(
+          `SELECT citations_json FROM work_items WHERE domain=? AND progress_state NOT IN ('cancelled')
+           AND EXISTS(SELECT 1 FROM json_each(citations_json) WHERE json_extract(value,'$.originalId')=?) LIMIT 3`
+        )
+        .all(scope.domain, seed.id) as Array<{ citations_json: string }>;
+      for (const w of siblingWork) {
+        if (!visible(w.citations_json)) continue;
+        const cites = JSON.parse(w.citations_json) as LiteCitation[];
+        for (const c of cites) {
+          if (!c.originalId || c.originalId === seed.id || added >= MAX_ASSOCIATED) continue;
+          const row = db
+            .prepare(`SELECT r.* FROM originals r WHERE ${where.join(" AND ")} AND r.original_id=? LIMIT 1`)
+            .get(...bound, c.originalId) as Record<string, unknown> | undefined;
+          if (row) addOriginalRow(row, "same_work");
+        }
+      }
+    }
+  }
+}
+
+const DAY_MS = 86400000;
+
+function splitNormalizedRecipients(scopeText: string): string[] {
+  if (!scopeText) return [];
+  return scopeText
+    .split(/[,;]/)
+    .map((s) => normalizeEntityKey(s))
+    .filter(Boolean);
+}
+
+/**
+ * Deterministic SQL counter-evidence Slot A (up to 6 originals):
+ * 1) Recent 7-day `origin_class = 'owner'` replies on the same `thread_key` or to any `verified_alias` counterparty;
+ * 2) Latest up to 3 post-`occurred_at` replies on the same communication `thread_key`.
+ */
+export function queryCounterEvidenceOriginals(
+  db: DatabaseSync,
+  options: {
+    domain: LiteDomain;
+    now: number;
+    pending: readonly Original[];
+    aliasIndex: EntityAliasIndex;
+    background: boolean;
+    allowedDedicatedSources?: ReadonlySet<string>;
+    maxResults?: number;
+  }
+): Original[] {
+  const { domain, now, pending, aliasIndex, background, allowedDedicatedSources } = options;
+  const maxResults = options.maxResults ?? 6;
+  if (!pending.length || maxResults <= 0) return [];
+
+  const pendingIds = new Set(pending.map((p) => p.original_id));
+  const threadMinOccurred = new Map<string, number>();
+  const verifiedTargets = new Set<string>();
+
+  for (const p of pending) {
+    if (p.thread_key && p.category !== "workspace" && p.category !== "agent_decision") {
+      const prev = threadMinOccurred.get(p.thread_key);
+      if (prev === undefined || p.occurred_at < prev) {
+        threadMinOccurred.set(p.thread_key, p.occurred_at);
+      }
+    }
+    if (p.actor_id && p.origin_class !== "owner") {
+      for (const alias of aliasIndex.verifiedAliasesOf(p.actor_id)) {
+        verifiedTargets.add(alias);
+      }
+    }
+  }
+
+  if (!threadMinOccurred.size && !verifiedTargets.size) return [];
+
+  const sourceStateClause = background
+    ? "s.collection_state='active'"
+    : "s.collection_state NOT IN ('removed','restored')";
+  const out: Original[] = [];
+  const seen = new Set<string>();
+
+  const accept = (row: Original): boolean => {
+    if (out.length >= maxResults) return false;
+    if (!row.active || pendingIds.has(row.original_id) || seen.has(row.original_id)) return false;
+    if (allowedDedicatedSources && !allowedDedicatedSources.has(row.source_id)) return false;
+    seen.add(row.original_id);
+    out.push(row);
+    return true;
+  };
+
+  // 1) Recent 7d owner replies (Sent mail / IM replies by owner)
+  const cutoff7d = now - 7 * DAY_MS;
+  const ownerRows = db
+    .prepare(
+      `SELECT o.*, s.category
+       FROM originals o
+       JOIN sources_cursor s USING(source_id)
+       WHERE o.domain=? AND o.domain=s.domain
+         AND s.access_tier='full' AND ${sourceStateClause} AND s.category<>'agent_decision'
+         AND o.active=1 AND o.external_object<>''
+         AND o.ingest_status NOT IN ('pending','system_ignored')
+         AND o.origin_class='owner'
+         AND o.occurred_at>=? AND o.occurred_at<=? AND o.observed_at<=?
+       ORDER BY o.occurred_at DESC
+       LIMIT 64`
+    )
+    .all(domain, cutoff7d, now, now) as unknown as Original[];
+
+  for (const row of ownerRows) {
+    if (out.length >= maxResults) break;
+    const sameThread = Boolean(row.thread_key && threadMinOccurred.has(row.thread_key));
+    const rcptMatched =
+      verifiedTargets.size > 0 &&
+      splitNormalizedRecipients(row.recipient_scope).some((rcpt) => verifiedTargets.has(rcpt));
+    if (sameThread || rcptMatched) {
+      accept(row);
+    }
+  }
+
+  // 2) Latest up to 3 post-occurred_at thread replies per pending thread
+  if (out.length < maxResults && threadMinOccurred.size > 0) {
+    const threadStmt = db.prepare(
+      `SELECT o.*, s.category
+       FROM originals o
+       JOIN sources_cursor s USING(source_id)
+       WHERE o.domain=? AND o.domain=s.domain
+         AND s.access_tier='full' AND ${sourceStateClause} AND s.category<>'agent_decision'
+         AND o.active=1 AND o.external_object<>''
+         AND o.ingest_status NOT IN ('pending','system_ignored')
+         AND o.origin_class<>'system'
+         AND o.thread_key=? AND o.occurred_at>=? AND o.occurred_at<=? AND o.observed_at<=?
+       ORDER BY (o.occurred_at>?) DESC, o.occurred_at DESC
+       LIMIT 4`
+    );
+    for (const [threadKey, minAt] of threadMinOccurred.entries()) {
+      if (out.length >= maxResults) break;
+      const rows = threadStmt.all(domain, threadKey, minAt, now, now, minAt) as unknown as Original[];
+      let perThread = 0;
+      for (const row of rows) {
+        if (out.length >= maxResults || perThread >= 3) break;
+        if (accept(row)) perThread += 1;
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Deterministic SQL counter-evidence Slot B (up to 6 works):
+ * Recent 14-day `done` / `cancelled` works matching current `thread_key`, `verified_alias`, or `topic_key`
+ * so thank-you / follow-up messages do not resurrect recently finished tasks.
+ */
+export function queryRecentTerminalCounterWorks(
+  db: DatabaseSync,
+  options: {
+    domain: LiteDomain;
+    now: number;
+    pending: readonly Original[];
+    matchedTopics: ReadonlySet<string>;
+    aliasIndex: EntityAliasIndex;
+    visible: (w: Work) => boolean;
+    maxResults?: number;
+  }
+): Work[] {
+  const { domain, now, pending, matchedTopics, aliasIndex, visible } = options;
+  const maxResults = options.maxResults ?? 6;
+  if (!pending.length || maxResults <= 0) return [];
+
+  const pendingThreads = new Set(
+    pending
+      .filter((p) => p.thread_key && p.category !== "workspace" && p.category !== "agent_decision")
+      .map((p) => p.thread_key)
+  );
+  const pendingActors = pending.flatMap((p) => [p.actor_id, p.actor_name]).filter(Boolean);
+  const pendingTexts = pending.map((p) => `${p.title}\n${p.raw_text.slice(0, 1200)}`.toLowerCase());
+
+  const cutoff14d = now - 14 * DAY_MS;
+  const candidates = (
+    db
+      .prepare(
+        `SELECT * FROM work_items
+         WHERE domain=? AND progress_state IN ('done','cancelled')
+           AND updated_at>=? AND updated_at<=?
+         ORDER BY updated_at DESC
+         LIMIT 80`
+      )
+      .all(domain, cutoff14d, now) as unknown as Work[]
+  ).filter(visible);
+
+  const out: Work[] = [];
+  for (const w of candidates) {
+    if (out.length >= maxResults) break;
+    const sameThread = Boolean(w.thread_key && pendingThreads.has(w.thread_key));
+    const sameActor =
+      !sameThread &&
+      pendingActors.some(
+        (actor) =>
+          (w.counterparty_id && aliasIndex.areVerifiedSameEntity(actor, w.counterparty_id)) ||
+          (w.counterparty_name && aliasIndex.areVerifiedSameEntity(actor, w.counterparty_name))
+      );
+    const lowTopic = w.topic_key.trim().toLowerCase();
+    const sameTopic =
+      !sameThread &&
+      !sameActor &&
+      lowTopic.length >= 2 &&
+      (matchedTopics.has(lowTopic) || pendingTexts.some((txt) => txt.includes(lowTopic)));
+    if (sameThread || sameActor || sameTopic) {
+      out.push(w);
+    }
+  }
+  return out;
+}

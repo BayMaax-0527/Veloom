@@ -1,22 +1,22 @@
-import type { ConnectorChangeSet } from "@veloom/shared/ConnectorReadTypes.js";
 import {
+  type Binding,
   hash,
   key,
-  type Binding,
   type Original,
   type ReadIndex,
   type ReadPage,
 } from "@veloom/context-loom/core/Contracts.js";
-import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
 import { eventDigest } from "@veloom/context-loom/core/ReadPlan.js";
+import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
+import type { ConnectorChangeSet } from "@veloom/shared/ConnectorReadTypes.js";
 import {
+  type Capability,
   ConnectorIssue,
   ensure,
   matchesSafePattern,
-  record,
-  type Capability,
   type Query,
   type RecordPaths,
+  record,
   type Session,
 } from "./CoreConnectorSession.js";
 
@@ -210,6 +210,15 @@ const timePaths =
 const revPaths = "version|revision|etag|updatedAt|updated_at|modifiedAt|gmtModified|modifiedTime";
 const secretUrl =
   /https?:\/\/[^\s<>"\]]+(?:[?&](?:x-(?:oss|amz)-[^=]+|signature|access_token|token|api_key|key)=[^\s<>"\]]*)/gi;
+const connectorEmailRe = /^[a-z\d.!#$%&'*+/=?^_{|}~+-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i;
+function optionalValidEmail(raw: unknown): string | undefined {
+  const candidate = field(
+    raw,
+    "sender.email|senderEmail|sender_email|author.email|authorEmail|actor.email|actorEmail|from.email|from.address|user.email|email"
+  );
+  const clean = candidate.trim().toLowerCase();
+  return clean.length >= 5 && clean.length <= 254 && connectorEmailRe.test(clean) ? clean : undefined;
+}
 function textOf(raw: unknown, path: string) {
   for (const p of path.split("|")) {
     const value = pathValue(raw, p);
@@ -504,14 +513,16 @@ export async function* readRows(
         const actor = field(raw, cap.paths.actorPath || "actor|author|sender|from");
         const text = textOf(raw, cap.paths.textPath || "text|body|content|description");
         const actorId = field(raw, "sender.id|senderId|senderStaffId|actorId|author.id");
+        const actorEmail = optionalValidEmail(raw);
         const direct =
           record(raw) && (raw.isDirect === true || raw.mentionedMe === true || raw.isAtMe === true);
         const sentBySelf = record(raw) && raw.sentBySelf === true;
         const audience: Original["audience"] =
-          row.thread || actorId || direct || sentBySelf
+          row.thread || actorId || actorEmail || direct || sentBySelf
             ? {
                 thread: row.thread ? key(binding.source, row.thread) : undefined,
                 actorId: actorId ? key(binding.source, actorId) : undefined,
+                ...(actorEmail ? { email: actorEmail } : {}),
                 direct,
                 sentBySelf,
               }

@@ -38,6 +38,28 @@ const CATEGORY_LABELS: Record<string, string> = {
   temporary: "临时关注",
 };
 
+const GLOBAL_PROJECT_SHARED_CATEGORIES = new Set(["mail", "sent", "cli", "mcp", "capture", "agent_decision"]);
+
+/**
+ * When `projectId` is specified (e.g. project conversations & scheduled tasks via LiteTools),
+ * allow sources explicitly scoped to `projectId` PLUS same-domain `access_tier === 'full'`
+ * global communication/capture/decision sources (`project_scope_id === null`), while strictly
+ * blocking other projects, `calendar`, `local_only`, and non-matching `temporary`/`workspace`/`chat`.
+ */
+export function isProjectVisibleSource(
+  source: {
+    category: string;
+    access_tier?: string;
+    project_scope_id?: string | null;
+  },
+  projectId: string | undefined
+): boolean {
+  if (projectId === undefined) return true;
+  if (source.project_scope_id === projectId) return true;
+  if (source.project_scope_id != null) return false;
+  return source.access_tier === "full" && GLOBAL_PROJECT_SHARED_CATEGORIES.has(source.category);
+}
+
 /**
  * Build a minimal, privacy-safe source coverage summary for model prompts and tool outputs.
  * Strictly hides unauthorized/local_only sources on external channels and strips raw gap notes,
@@ -74,7 +96,7 @@ export function buildSourceCoverageSummary(
 
   const visibleRows = rows.filter((row) => {
     if (external && (row.access_tier !== "full" || row.collection_state === "restored")) return false;
-    if (projectId !== undefined && row.project_scope_id !== projectId) return false;
+    if (!isProjectVisibleSource(row, projectId)) return false;
     if (sourceIds && !sourceIds.includes(row.source_id)) return false;
     return true;
   });
