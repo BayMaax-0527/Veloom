@@ -94,6 +94,8 @@ interface SpaceViewCatalogProps {
   onNavigateParent: (targetPath: string) => void;
   onOpenEntry: (entry: FileEntry) => void;
   onOpenInDetachedWindow?: (entry: FileEntry) => void;
+  isFileInDetachedWindow?: (filePath: string) => boolean;
+  onFocusDetachedEntry?: (entry: FileEntry) => void;
   onToggleSelectPath: (filePath: string) => void;
   onSelectAllOrNone: () => void;
   onOpenCreateModal: (kind: "markdown" | "mindmap" | "folder") => void;
@@ -164,6 +166,8 @@ export function SpaceViewCatalog({
   onNavigateParent,
   onOpenEntry,
   onOpenInDetachedWindow,
+  isFileInDetachedWindow,
+  onFocusDetachedEntry,
   onToggleSelectPath,
   onSelectAllOrNone,
   onOpenCreateModal,
@@ -632,6 +636,8 @@ export function SpaceViewCatalog({
             contextMenuPath={contextMenu?.entry.path ?? null}
             onToggleSelectPath={onToggleSelectPath}
             onOpenEntry={onOpenEntry}
+            isFileInDetachedWindow={isFileInDetachedWindow}
+            onFocusDetachedEntry={onFocusDetachedEntry}
             onAttachEntryToChat={onAttachEntryToChat}
             onSetContextMenu={onSetContextMenu}
             onStartDrag={startEntryDrag}
