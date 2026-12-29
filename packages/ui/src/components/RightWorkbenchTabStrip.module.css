@@ -10,6 +10,16 @@
     -webkit-app-region: no-drag;
   }
 
+  .detachedStrip[data-detached="true"] {
+    container-type: inline-size;
+    padding-inline-start: var(--vl-space-3);
+    padding-inline-end: var(--vl-space-4);
+  }
+
+  .detachedStrip[data-detached="true"][data-platform="darwin"] {
+    padding-inline-start: var(--vl-traffic-light-inset);
+  }
+
   .tabButton {
     display: inline-flex;
     align-items: center;
@@ -76,21 +86,99 @@
     height: 100%;
   }
 
-  .dockMainBtn {
+  .detachedDragHandle {
+    flex: 1 1 var(--vl-space-8);
+    min-width: var(--vl-space-6);
+    height: var(--vl-control-md);
     display: inline-flex;
     align-items: center;
-    gap: var(--vl-space-1-5);
-    height: var(--vl-control-md);
-    padding: 0 var(--vl-space-2);
-    border: var(--vl-border-width) solid var(--vl-border-l3);
+    justify-content: center;
+    padding: 0 var(--vl-space-1);
     border-radius: var(--vl-radius-sm);
-    background: var(--vl-surface);
+    background: transparent;
+    color: var(--vl-muted);
+    cursor: grab;
+    touch-action: none;
+    -webkit-app-region: no-drag;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .detachedDragGrip {
+    opacity: 0.45;
+    flex-shrink: 0;
+    pointer-events: none;
+    transition: opacity var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .detachedDragHandle:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink-2);
+  }
+
+  .detachedDragHandle:hover .detachedDragGrip {
+    opacity: 0.9;
+  }
+
+  .detachedDragHandle[data-dragging="true"] {
+    cursor: grabbing;
+    background: var(--vl-selected);
+    color: var(--vl-ink);
+  }
+
+  .detachedDragHandle[data-dragging="true"] .detachedDragGrip {
+    opacity: 1;
+  }
+
+  .detachedProjectBadge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    max-width: 120px;
+    height: var(--vl-control-sm);
+    padding: 0 var(--vl-space-2);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    background: var(--vl-subtle);
     color: var(--vl-ink-2);
     font-size: var(--vl-text-xs);
     font-weight: var(--vl-weight-medium);
-    line-height: 1;
+    line-height: var(--vl-leading-tight);
+    flex-shrink: 0;
+  }
+
+  .detachedProjectIcon {
+    flex-shrink: 0;
+    color: var(--vl-icon);
+  }
+
+  .detachedProjectName {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dockMainBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--vl-space-1-5);
+    height: var(--vl-control-md);
+    padding: 0 var(--vl-space-2);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-layer-1);
+    color: var(--vl-ink);
+    font: inherit;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: var(--vl-leading-tight);
     white-space: nowrap;
     cursor: pointer;
+    flex-shrink: 0;
     -webkit-app-region: no-drag;
     transition:
       background-color var(--vl-duration-fast) var(--vl-ease),
@@ -104,9 +192,34 @@
     border-color: var(--vl-border-strong);
   }
 
+  .dockMainBtn:active {
+    background: var(--vl-selected);
+  }
+
   .dockMainBtn:focus-visible {
     outline: 2px solid var(--vl-focus-ring);
-    outline-offset: 1px;
+    outline-offset: -2px;
+  }
+
+  .dockMainLabel {
+    white-space: nowrap;
+  }
+
+  @container (max-width: 580px) {
+    .detachedProjectBadge {
+      display: none;
+    }
+  }
+
+  @container (max-width: 480px) {
+    .dockMainBtn {
+      width: var(--vl-control-md);
+      padding: 0;
+    }
+
+    .dockMainLabel {
+      display: none;
+    }
   }
 
   .contextBackdrop {

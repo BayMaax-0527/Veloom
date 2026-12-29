@@ -92,6 +92,12 @@ export interface VeloomInvokeContractMap {
   "veloom:workbench:mergeTabs": FnContract<NonNullable<VeloomApi["workbench"]>["mergeTabs"]>;
   "veloom:workbench:dockWindow": FnContract<NonNullable<VeloomApi["workbench"]>["dockWindow"]>;
   "veloom:workbench:closeEmptyWindow": FnContract<NonNullable<VeloomApi["workbench"]>["closeEmptyWindow"]>;
+  "veloom:workbench:openFileInDetachedWindow": FnContract<
+    NonNullable<NonNullable<VeloomApi["workbench"]>["openFileInDetachedWindow"]>
+  >;
+  "veloom:workbench:findDetachedFile": FnContract<
+    NonNullable<NonNullable<VeloomApi["workbench"]>["findDetachedFile"]>
+  >;
   "veloom:workbench:consumeTransfer": FnContract<NonNullable<VeloomApi["workbench"]>["consumeTransfer"]>;
   "veloom:workbench:forwardToMainChat": FnContract<NonNullable<VeloomApi["workbench"]>["forwardToMainChat"]>;
   "veloom:workbench:reportDropZones": FnContract<NonNullable<VeloomApi["workbench"]>["reportDropZones"]>;

@@ -1,5 +1,8 @@
+import { lstat } from "node:fs/promises";
+import { canonicalPathsEqualSync, toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import { isDetachedWorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { assertInsideProject, registeredRoot } from "./MainRuntimeWorkspace.js";
 import { registerTypedIpc, resolveIpcSenderWindowId } from "./SecureIpc.js";
 import { WorkbenchWindowHub } from "./WorkbenchWindowHub.js";
 
@@ -115,13 +118,114 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
 
   registerTypedIpc(
     rt,
+    "veloom:workbench:openFileInDetachedWindow",
+    async (event, request) => {
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (!senderWindowId) {
+        return {
+          ok: false,
+          errorCode: "invalid_request",
+          error: "Unauthorized window cannot open files in a detached workbench window",
+        };
+      }
+      if (isDetachedWorkbenchWindowId(senderWindowId)) {
+        const senderRoot = hub.getState(senderWindowId).group.projectRoot;
+        if (senderRoot && !canonicalPathsEqualSync(senderRoot, request.projectRoot)) {
+          return {
+            ok: false,
+            errorCode: "invalid_request",
+            error: "Detached window cannot open files belonging to another project",
+          };
+        }
+      }
+      if (request.entry.isDirectory) {
+        return {
+          ok: false,
+          errorCode: "directory_not_supported",
+          error: "Directories cannot be opened in a detached workbench window",
+        };
+      }
+      let normalizedRequest = request;
+      if (typeof rt.db?.listProjects === "function") {
+        let safeRoot: string;
+        let safeFile: string;
+        try {
+          safeRoot = registeredRoot(rt, request.projectRoot);
+          safeFile = await assertInsideProject(rt, request.entry.path, safeRoot, false);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            ok: false,
+            errorCode: message.includes("尚未在 Veloom 中打开为项目")
+              ? "project_not_found"
+              : "invalid_request",
+            error: message,
+          };
+        }
+        const info = await lstat(safeFile).catch(() => null);
+        if (!info || info.isDirectory() || info.isSymbolicLink()) {
+          return {
+            ok: false,
+            errorCode: info?.isDirectory() ? "directory_not_supported" : "invalid_request",
+            error: info?.isDirectory()
+              ? "Directories cannot be opened in a detached workbench window"
+              : "Target file does not exist or is a symbolic link",
+          };
+        }
+        const relPosix = toProjectRelativePosixPath(safeRoot, safeFile) ?? request.entry.relativePath;
+        normalizedRequest = {
+          ...request,
+          projectRoot: safeRoot,
+          entry: {
+            ...request.entry,
+            path: safeFile,
+            relativePath: relPosix,
+            isDirectory: false,
+            size: info.size,
+            mtimeMs: info.mtimeMs,
+          },
+        };
+      }
+      return hub.openFileInDetachedWindow(normalizedRequest, senderWindowId);
+    },
+    { scope: "main-or-workbench" }
+  );
+
+  registerTypedIpc(
+    rt,
+    "veloom:workbench:findDetachedFile",
+    (event, request) => {
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (!senderWindowId) {
+        return { found: false };
+      }
+      if (isDetachedWorkbenchWindowId(senderWindowId)) {
+        const senderGroup = hub.getState(senderWindowId).group;
+        if (senderGroup.projectRoot) {
+          if (request.projectRoot && !canonicalPathsEqualSync(senderGroup.projectRoot, request.projectRoot)) {
+            return { found: false };
+          }
+          return hub.findDetachedFile({
+            ...request,
+            projectId: senderGroup.projectId,
+            projectRoot: senderGroup.projectRoot,
+          });
+        }
+      }
+      return hub.findDetachedFile(request);
+    },
+    { scope: "main-or-workbench" }
+  );
+
+  registerTypedIpc(
+    rt,
     "veloom:workbench:consumeTransfer",
     (event, tabId) => {
       const senderWindowId = resolveIpcSenderWindowId(rt, event);
       if (!senderWindowId) {
         return { ok: false, snapshot: null };
       }
-      return hub.consumeTransferSnapshot(tabId);
+      return hub.consumeTransferSnapshot(tabId, senderWindowId);
     },
     { scope: "main-or-workbench" }
   );
@@ -134,9 +238,13 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
       if (!senderWindowId || senderWindowId === "main") {
         return { ok: false, error: "Forwarding is only allowed from detached workbench windows" };
       }
+      const senderGroup = hub.getState(senderWindowId).group;
       return hub.forwardToMainChat({
         ...payload,
         sourceWindowId: senderWindowId,
+        projectId: senderGroup.projectId,
+        projectRoot: senderGroup.projectRoot,
+        projectName: senderGroup.projectName ?? payload.projectName,
       });
     },
     { scope: "workbench-only" }

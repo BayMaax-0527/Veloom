@@ -798,11 +798,30 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     { argsSchema: z.tuple([z.string().min(1), z.number().optional(), z.number().optional()]) }
   );
 
+  const isTerminalOwnedBySender = (event: Electron.IpcMainInvokeEvent, id: string): boolean => {
+    const senderWindowId = resolveIpcSenderWindowId(rt, event);
+    if (!senderWindowId) return false;
+    if (senderWindowId === "main") return true;
+    return rt.terminalManager.getOwner(id) === senderWindowId;
+  };
+
   registerTypedIpc(
     rt,
     "veloom:terminal:attach",
     (event, id, explicitOwner) => {
-      const senderWindowId = resolveIpcSenderWindowId(rt, event) ?? "main";
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (!senderWindowId) {
+        return { ok: false, id, bufferedOutput: "", alive: false, error: "Unauthorized window" };
+      }
+      if (senderWindowId !== "main" && rt.terminalManager.getOwner(id) !== senderWindowId) {
+        return {
+          ok: false,
+          id,
+          bufferedOutput: "",
+          alive: false,
+          error: "Terminal session is not owned by this window",
+        };
+      }
       const ownerWindowId = senderWindowId !== "main" ? senderWindowId : (explicitOwner ?? "main");
       return rt.terminalManager.attach(id, ownerWindowId);
     },
@@ -811,24 +830,24 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
 
   handleWb(
     "veloom:terminal:write",
-    (_e, id: string, data: string) => ({
-      ok: rt.terminalManager.write(id, data),
+    (event, id: string, data: string) => ({
+      ok: isTerminalOwnedBySender(event, id) ? rt.terminalManager.write(id, data) : false,
     }),
     { argsSchema: z.tuple([z.string().min(1), z.string()]) }
   );
 
   handleWb(
     "veloom:terminal:resize",
-    (_e, id: string, cols: number, rows: number) => ({
-      ok: rt.terminalManager.resize(id, cols, rows),
+    (event, id: string, cols: number, rows: number) => ({
+      ok: isTerminalOwnedBySender(event, id) ? rt.terminalManager.resize(id, cols, rows) : false,
     }),
     { argsSchema: z.tuple([z.string().min(1), z.number(), z.number()]) }
   );
 
   handleWb(
     "veloom:terminal:kill",
-    (_e, id: string) => ({
-      ok: rt.terminalManager.kill(id),
+    (event, id: string) => ({
+      ok: isTerminalOwnedBySender(event, id) ? rt.terminalManager.kill(id) : false,
     }),
     { argsSchema: pathArg }
   );

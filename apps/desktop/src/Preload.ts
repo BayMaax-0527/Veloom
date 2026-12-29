@@ -756,6 +756,9 @@ const api: VeloomApi = {
     mergeTabs: (request) => invokeContract("veloom:workbench:mergeTabs", request),
     dockWindow: (request) => invokeContract("veloom:workbench:dockWindow", request),
     closeEmptyWindow: (request) => invokeContract("veloom:workbench:closeEmptyWindow", request),
+    openFileInDetachedWindow: (request) =>
+      invokeContract("veloom:workbench:openFileInDetachedWindow", request),
+    findDetachedFile: (request) => invokeContract("veloom:workbench:findDetachedFile", request),
     consumeTransfer: (tabId) => invokeContract("veloom:workbench:consumeTransfer", tabId),
     forwardToMainChat: (payload) => invokeContract("veloom:workbench:forwardToMainChat", payload),
     reportDropZones: (payload) => invokeContract("veloom:workbench:reportDropZones", payload),
@@ -792,6 +795,8 @@ function buildDetachedWorkbenchApi() {
       mergeTabs: wb.mergeTabs,
       dockWindow: wb.dockWindow,
       closeEmptyWindow: wb.closeEmptyWindow,
+      openFileInDetachedWindow: wb.openFileInDetachedWindow,
+      findDetachedFile: wb.findDetachedFile,
       consumeTransfer: wb.consumeTransfer,
       forwardToMainChat: wb.forwardToMainChat,
       reportDropZones: wb.reportDropZones,

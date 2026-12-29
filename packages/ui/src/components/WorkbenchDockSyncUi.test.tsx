@@ -325,21 +325,31 @@ describe("WorkbenchDockSync, DetachedWorkbenchWindow, and RightTerminalTab migra
       },
     }));
 
-    render(<DetachedWorkbenchWindow windowId="det-alpha" />);
+    const { container } = render(<DetachedWorkbenchWindow windowId="det-alpha" />);
 
     await waitFor(() => {
       expect(screen.getByTestId("detached-project-badge").textContent).toContain("Alpha");
     });
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
-    expect(screen.getByTestId("detached-window-drag-handle")).toBeTruthy();
-    // Single unified dock-to-main button in detached header (no duplicate strip button)
-    expect(screen.getByTestId("detached-dock-to-main-btn")).toBeTruthy();
+    // Unified single-row detached header: zero extra <header> row; tabs, drag handle, badge & dock button all share one strip
+    expect(container.querySelector("header")).toBeNull();
+    const strip = screen.getByTestId("workbench-tab-strip");
+    expect(strip.getAttribute("data-detached")).toBe("true");
+    expect(["darwin", "other"]).toContain(strip.getAttribute("data-platform"));
+    const dragHandle = screen.getByTestId("detached-window-drag-handle");
+    const dockBtn = screen.getByTestId("detached-dock-to-main-btn");
+    expect(strip.contains(screen.getByRole("tablist"))).toBe(true);
+    expect(strip.contains(dragHandle)).toBe(true);
+    expect(strip.contains(screen.getByTestId("detached-project-badge"))).toBe(true);
+    expect(strip.contains(dockBtn)).toBe(true);
     expect(screen.queryByTestId("workbench-dock-main-btn")).toBeNull();
 
-    fireEvent.click(screen.getByTestId("detached-dock-to-main-btn"));
+    fireEvent.pointerDown(dockBtn, { button: 0, isPrimary: true, pointerId: 9, clientX: 500, clientY: 16 });
+    fireEvent.click(dockBtn);
     await waitFor(() => {
       expect(dockWindowSpy).toHaveBeenCalledWith(expect.objectContaining({ windowId: "det-alpha" }));
     });
+    expect(dragHandle.getAttribute("data-dragging")).toBeNull();
   });
 
   it("wires RightWorkbenchPane to RightWorkbenchTabStrip popout button and detached drag handle", async () => {

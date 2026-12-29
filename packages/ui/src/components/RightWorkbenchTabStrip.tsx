@@ -15,13 +15,16 @@ import {
   FileDiff,
   FileImage,
   FileText,
+  Folder,
   FolderTree,
   GitBranch,
   Globe,
+  GripHorizontal,
   Maximize,
   MessagesSquare,
   Minimize,
   PanelRight,
+  PanelRightClose,
   Plus,
   Sparkles,
   Terminal,
@@ -33,7 +36,7 @@ import { createPortal } from "react-dom";
 import { useT } from "../app/UseLocale.js";
 import styles from "./RightWorkbenchTabStrip.module.css";
 import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
-import { isTabDetachable, useTabStripTearOff } from "./UseTabStripTearOff.js";
+import { type DragDropPreparationResult, isTabDetachable, useTabStripTearOff } from "./UseTabStripTearOff.js";
 
 export type StripTab = RightTabItem | { kind: "agent"; id: "agent"; title: string };
 
@@ -56,6 +59,11 @@ export interface RightWorkbenchTabStripProps {
   onCollapse: () => void;
   windowId?: WorkbenchWindowId;
   detached?: boolean;
+  detachedPlatform?: "darwin" | "other";
+  detachedProjectName?: string | null;
+  detachedProjectRoot?: string | null;
+  windowDragging?: boolean;
+  onWindowDragPointerDown?: React.PointerEventHandler<HTMLElement>;
   otherWindows?: WorkbenchOtherWindowOption[];
   dropTarget?: WorkbenchDropTargetState | null;
   onDetachTab?: (tabId: string) => void;
@@ -64,6 +72,11 @@ export interface RightWorkbenchTabStripProps {
   onDockToMain?: () => void;
   onReorderTab?: (fromIndex: number, toIndex: number) => void;
   onRequestTearOffStart?: (mode: "tab" | "pane", tabIds: string[]) => Promise<boolean>;
+  onPrepareTearOffDrop?: (
+    mode: "tab" | "pane",
+    tabIds: string[],
+    dropTarget: WorkbenchDropTargetState | null
+  ) => Promise<DragDropPreparationResult> | DragDropPreparationResult;
   onGetTransferSnapshots?: (
     tabIds: string[]
   ) => Promise<WorkbenchTransferSnapshotMap | undefined> | WorkbenchTransferSnapshotMap | undefined;
@@ -74,6 +87,11 @@ interface TabContextMenuState {
   x: number;
   y: number;
   triggerEl: HTMLElement | null;
+}
+
+function detectStripPlatform(): "darwin" | "other" {
+  if (typeof navigator === "undefined") return "other";
+  return /mac/i.test(navigator.platform || navigator.userAgent) ? "darwin" : "other";
 }
 
 function TabIcon({ tab, loomiMode }: { tab: StripTab; loomiMode?: boolean }) {
@@ -362,6 +380,11 @@ export function RightWorkbenchTabStrip({
   onCollapse,
   windowId,
   detached = false,
+  detachedPlatform,
+  detachedProjectName,
+  detachedProjectRoot,
+  windowDragging = false,
+  onWindowDragPointerDown,
   otherWindows = [],
   dropTarget = null,
   onDetachTab,
@@ -370,6 +393,7 @@ export function RightWorkbenchTabStrip({
   onDockToMain,
   onReorderTab,
   onRequestTearOffStart,
+  onPrepareTearOffDrop,
   onGetTransferSnapshots,
 }: RightWorkbenchTabStripProps) {
   const { t } = useT();
@@ -381,6 +405,7 @@ export function RightWorkbenchTabStrip({
   const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null);
 
   const effectiveWindowId: WorkbenchWindowId = windowId ?? "main";
+  const resolvedPlatform = detached ? (detachedPlatform ?? detectStripPlatform()) : undefined;
   const activeIdx = tabs.findIndex((tab) => tab.id === activeTabId);
   const focusableIdx = Math.max(activeIdx, 0);
 
@@ -410,27 +435,34 @@ export function RightWorkbenchTabStrip({
     if (active) setContextMenu(null);
   }, []);
 
-  const { draggingTabId, localInsertIndex, tabSlotRef, getTabPointerProps, getBlankStripPointerProps } =
-    useTabStripTearOff({
-      windowId: effectiveWindowId,
-      tabs,
-      stripRef,
-      enabled: visible,
-      getTabLabel: resolveDisplayTitle,
-      getPaneLabel: (count) => t("dr.wb.dragPaneLabel", { count }),
-      onReorderTab,
-      onRequestTearOffStart,
-      getTransferSnapshots: onGetTransferSnapshots,
-      onDragActiveChange: handleDragActiveChange,
-    });
+  const {
+    draggingTabId,
+    localInsertIndex,
+    tabSlotRef,
+    getTabPointerProps,
+    getBlankStripPointerProps,
+    scheduleReportDropZones,
+  } = useTabStripTearOff({
+    windowId: effectiveWindowId,
+    tabs,
+    stripRef,
+    enabled: visible,
+    getTabLabel: resolveDisplayTitle,
+    getPaneLabel: (count) => t("dr.wb.dragPaneLabel", { count }),
+    onReorderTab,
+    onRequestTearOffStart,
+    onPrepareTearOffDrop,
+    getTransferSnapshots: onGetTransferSnapshots,
+    onDragActiveChange: handleDragActiveChange,
+  });
 
-  // Dismiss context menu if its target tab was removed
+  // Dismiss context menu if its target tab was removed or a detached window drag begins
   useEffect(() => {
     if (!contextMenu) return;
-    if (!tabs.some((item) => item.id === contextMenu.tabId)) {
+    if (windowDragging || !tabs.some((item) => item.id === contextMenu.tabId)) {
       setContextMenu(null);
     }
-  }, [contextMenu, tabs]);
+  }, [contextMenu, tabs, windowDragging]);
 
   const handleTabKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
@@ -526,8 +558,13 @@ export function RightWorkbenchTabStrip({
       data-testid="workbench-tab-strip"
       data-window-id={effectiveWindowId}
       data-detached={detached ? "true" : undefined}
+      data-platform={resolvedPlatform}
       data-drop-active={isRemoteTabStripDrop ? "true" : undefined}
-      {...blankStripPointerProps}
+      {...(detached
+        ? onWindowDragPointerDown
+          ? { onPointerDown: onWindowDragPointerDown }
+          : {}
+        : blankStripPointerProps)}
     >
       <div
         ref={tabsScrollRef}
@@ -536,11 +573,15 @@ export function RightWorkbenchTabStrip({
         aria-label={isRemoteTabStripDrop ? t("dr.wb.tabStripDropAria") : t("dr.strip.tabListAria")}
         data-overflow-left={overflowLeft ? "true" : undefined}
         data-overflow-right={overflowRight ? "true" : undefined}
-        onScroll={syncTabOverflow}
+        onScroll={() => {
+          syncTabOverflow();
+          scheduleReportDropZones();
+        }}
         onWheel={(e) => {
           if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && tabsScrollRef.current) {
             tabsScrollRef.current.scrollLeft += e.deltaY;
             syncTabOverflow();
+            scheduleReportDropZones();
           }
         }}
       >
@@ -662,12 +703,23 @@ export function RightWorkbenchTabStrip({
         </button>
       )}
 
-      <div
-        className={hasDetachableTabs ? styles.blankDragArea : styles.blankIdleArea}
-        data-testid="workbench-blank-strip"
-        data-draggable={hasDetachableTabs ? "true" : undefined}
-        aria-hidden="true"
-      />
+      {detached ? (
+        <div
+          className={styles.detachedDragHandle}
+          data-testid="detached-window-drag-handle"
+          data-dragging={windowDragging ? "true" : undefined}
+          data-tooltip={t("dr.wb.dockDragHandle")}
+        >
+          <GripHorizontal size={14} className={styles.detachedDragGrip} aria-hidden="true" />
+        </div>
+      ) : (
+        <div
+          className={hasDetachableTabs ? styles.blankDragArea : styles.blankIdleArea}
+          data-testid="workbench-blank-strip"
+          data-draggable={hasDetachableTabs ? "true" : undefined}
+          aria-hidden="true"
+        />
+      )}
 
       <div className="rp-strip-controls">
         {!detached && onDetachAll && (
@@ -683,17 +735,31 @@ export function RightWorkbenchTabStrip({
             <ExternalLink size={15} strokeWidth={1.75} />
           </button>
         )}
+        {detached && detachedProjectName && (
+          <span
+            className={styles.detachedProjectBadge}
+            role="note"
+            data-testid="detached-project-badge"
+            data-tooltip={detachedProjectRoot || detachedProjectName}
+            aria-label={t("dr.wb.projectBadgeAria", { project: detachedProjectName })}
+          >
+            <Folder size={12} className={styles.detachedProjectIcon} aria-hidden="true" />
+            <span className={styles.detachedProjectName}>{detachedProjectName}</span>
+          </span>
+        )}
         {detached && onDockToMain && (
           <button
             type="button"
             className={styles.dockMainBtn}
-            data-testid="workbench-dock-main-btn"
+            data-testid="detached-dock-to-main-btn"
+            data-tooltip={t("dr.wb.dockToMainTooltip")}
+            data-tooltip-align="end"
             title={t("dr.wb.dockToMainTooltip")}
             aria-label={t("dr.wb.dockToMain")}
             onClick={onDockToMain}
           >
-            <ArrowLeftToLine size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>{t("dr.wb.dockToMain")}</span>
+            <PanelRightClose size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span className={styles.dockMainLabel}>{t("dr.wb.dockToMainShort")}</span>
           </button>
         )}
         {!detached && (

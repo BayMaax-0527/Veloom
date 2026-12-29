@@ -544,6 +544,7 @@ export const EN_DELIVERY_RIGHT = {
   "dr.wb.popOutTab": "Pop Out to Separate Window",
   "dr.wb.noDetachableTabs": "No detachable tabs available",
   "dr.wb.dockToMain": "Dock Back to Main Window",
+  "dr.wb.dockToMainShort": "Dock to Main",
   "dr.wb.dockToMainTooltip": "Merge all tabs in this window back into the main workbench",
   "dr.wb.mergeTabToMain": "Merge Back to Main Window",
   "dr.wb.dockDragHandle": "Drag to move window or dock back to main window",

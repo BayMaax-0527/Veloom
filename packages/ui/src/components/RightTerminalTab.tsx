@@ -128,6 +128,7 @@ export function RightTerminalTab({
     if (!host) return;
 
     let disposed = false;
+    let disposedWhileMigrating = false;
     setExited(null);
 
     const term = new XTerm({
@@ -198,7 +199,7 @@ export function RightTerminalTab({
       const startFreshTerminal = async () => {
         const created = await window.veloom.terminal.create(projectRoot, cols, rows);
         if (disposed) {
-          const migrating = tabId ? isTerminalMigrating(tabId) : false;
+          const migrating = disposedWhileMigrating || (tabId ? isTerminalMigrating(tabId) : false);
           if (!migrating) {
             void Promise.resolve(window.veloom.terminal.kill(created.id)).catch(() => {});
           }
@@ -235,7 +236,14 @@ export function RightTerminalTab({
         if (targetPtyId && typeof attachFn === "function") {
           try {
             const attached = await attachFn(targetPtyId);
-            if (disposed) return;
+            if (disposed) {
+              const migrating = disposedWhileMigrating || (tabId ? isTerminalMigrating(tabId) : false);
+              if (attached?.ok && !migrating) {
+                const attachedId = attached.id || targetPtyId;
+                void Promise.resolve(window.veloom?.terminal?.kill?.(attachedId)).catch(() => {});
+              }
+              return;
+            }
             if (attached?.ok) {
               const attachedId = attached.id || targetPtyId;
               sessionIdRef.current = attachedId;
@@ -304,6 +312,7 @@ export function RightTerminalTab({
       releaseEvents();
       dataDisposable.dispose();
       const migrating = tabId ? consumeTerminalMigrating(tabId) : false;
+      disposedWhileMigrating = migrating;
       const sid = sessionIdRef.current;
       sessionIdRef.current = null;
       if (sid && !migrating) {

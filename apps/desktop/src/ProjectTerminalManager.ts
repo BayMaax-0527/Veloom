@@ -160,6 +160,7 @@ export interface TerminalAttachResult {
   bufferedOutput: string;
   alive: boolean;
   cwd?: string;
+  shell?: string;
   exitCode?: number;
   error?: string;
 }
@@ -260,6 +261,7 @@ interface LiveTerminal {
 interface ExitedTerminalSnapshot {
   id: string;
   cwd: string;
+  shell: string;
   ownerWindowId: string;
   exitCode: number;
   bufferedOutput: string;
@@ -288,6 +290,7 @@ export class TerminalSessionManager {
     this.exitedSessions.set(session.id, {
       id: session.id,
       cwd: session.cwd,
+      shell: basename(session.shell) || session.shell,
       ownerWindowId: session.ownerWindowId,
       exitCode,
       bufferedOutput: session.outputBuffer.readAll(),
@@ -411,6 +414,7 @@ export class TerminalSessionManager {
         bufferedOutput: live.outputBuffer.readAll(),
         alive: true,
         cwd: live.cwd,
+        shell: basename(live.shell) || live.shell,
       };
     }
     const exited = this.exitedSessions.get(id);
@@ -424,6 +428,7 @@ export class TerminalSessionManager {
         bufferedOutput: exited.bufferedOutput,
         alive: false,
         cwd: exited.cwd,
+        shell: exited.shell,
         exitCode: exited.exitCode,
       };
     }

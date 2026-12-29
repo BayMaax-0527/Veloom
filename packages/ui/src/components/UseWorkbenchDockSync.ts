@@ -236,6 +236,7 @@ export async function captureTransferSnapshotsForTabs(
 export interface PrepareMigrationResult {
   ok: boolean;
   cancelled?: boolean;
+  hadPrompt?: boolean;
   transferSnapshots: WorkbenchTransferSnapshotMap;
   migratedTerminalTabIds: string[];
 }
@@ -250,12 +251,14 @@ export async function prepareTabsForMigration(
   if (migratingTabs.length === 0) {
     return { ok: false, transferSnapshots: {}, migratedTerminalTabIds: [] };
   }
+  let hadPrompt = false;
 
   // 1. Flush autosaves and guard manual-dirty editors (Office/Excel/PPT/PDF) or failed saves
   for (const tab of migratingTabs) {
     if (tab.kind !== "preview") continue;
     const flushed = await flushAllAutoSaves(`workbench:${tab.entry.path}`);
     if (!flushed) {
+      hadPrompt = true;
       const proceed = await confirmAction({
         title: translate("dr.wb.dirtyTransferTitle"),
         description: translate("dr.wb.dirtyTransferDesc", { title: tab.title }),
@@ -263,7 +266,7 @@ export async function prepareTabsForMigration(
         tone: "danger",
       });
       if (!proceed) {
-        return { ok: false, cancelled: true, transferSnapshots: {}, migratedTerminalTabIds: [] };
+        return { ok: false, cancelled: true, hadPrompt, transferSnapshots: {}, migratedTerminalTabIds: [] };
       }
     }
   }
@@ -283,6 +286,7 @@ export async function prepareTabsForMigration(
             return knownWcId === undefined || knownWcId === controlledWcId;
           });
         if (affectsControlledTab) {
+          hadPrompt = true;
           const stopAndMove = await confirmAction({
             title: translate("dr.wb.browserBridgeActiveTitle"),
             description: translate("dr.wb.browserBridgeActiveDesc"),
@@ -290,7 +294,13 @@ export async function prepareTabsForMigration(
             tone: "danger",
           });
           if (!stopAndMove) {
-            return { ok: false, cancelled: true, transferSnapshots: {}, migratedTerminalTabIds: [] };
+            return {
+              ok: false,
+              cancelled: true,
+              hadPrompt,
+              transferSnapshots: {},
+              migratedTerminalTabIds: [],
+            };
           }
           if (typeof bridge.cancel === "function") {
             await bridge.cancel().catch(() => {});
@@ -312,7 +322,7 @@ export async function prepareTabsForMigration(
     }
   }
 
-  return { ok: true, transferSnapshots, migratedTerminalTabIds };
+  return { ok: true, hadPrompt, transferSnapshots, migratedTerminalTabIds };
 }
 
 export function rollbackMigratingTerminals(tabIds: readonly string[]): void {
@@ -367,6 +377,11 @@ export interface RightWorkbenchTabStripDockProps {
   onDockToMain?: () => void;
   onReorderTab: (fromIndex: number, toIndex: number) => void;
   onRequestTearOffStart: (mode: "tab" | "pane", tabIds: string[]) => Promise<boolean>;
+  onPrepareTearOffDrop: (
+    mode: "tab" | "pane",
+    tabIds: string[],
+    dropTarget: WorkbenchDropTargetState | null
+  ) => Promise<PrepareMigrationResult>;
   onGetTransferSnapshots: (tabIds: readonly string[]) => Promise<WorkbenchTransferSnapshotMap>;
 }
 
@@ -385,6 +400,11 @@ export interface WorkbenchDockSyncApi {
   ) => Promise<boolean>;
   dockToMain: () => Promise<boolean>;
   requestTearOffStart: (mode: "tab" | "pane", tabIds: string[]) => Promise<boolean>;
+  prepareTearOffDrop: (
+    mode: "tab" | "pane",
+    tabIds: string[],
+    dropTarget: WorkbenchDropTargetState | null
+  ) => Promise<PrepareMigrationResult>;
   captureSnapshotsForTabs: (tabIds: readonly string[]) => Promise<WorkbenchTransferSnapshotMap>;
   tabStripProps: RightWorkbenchTabStripDockProps;
 }
@@ -399,6 +419,7 @@ export interface UseWorkbenchDockSyncOptions {
   tabs: RightTabItem[];
   activeTabId: string;
   enabled?: boolean;
+  syncOutbound?: boolean;
   onApplyRemoteGroup: (payload: WorkbenchStateUpdatePayload) => void;
   onReorderTab: (fromIndex: number, toIndex: number) => void;
   onExpandMainPane?: () => void;
@@ -448,6 +469,7 @@ export function useWorkbenchDockSync({
   tabs,
   activeTabId,
   enabled = true,
+  syncOutbound = enabled,
   onApplyRemoteGroup,
   onReorderTab,
   onExpandMainPane,
@@ -565,7 +587,7 @@ export function useWorkbenchDockSync({
 
   // Keep both main and detached window groups synchronized with Hub (echo-free via fingerprint match)
   useEffect(() => {
-    if (!enabled || !hydratedRef.current || typeof window === "undefined") return;
+    if (!enabled || !syncOutbound || !hydratedRef.current || typeof window === "undefined") return;
     const syncGroup = window.veloom?.workbench?.syncMainGroup;
     if (typeof syncGroup !== "function") return;
     const serializedTabs = enrichTerminalTabsForSync(tabs);
@@ -585,7 +607,7 @@ export function useWorkbenchDockSync({
         if (res && Array.isArray(res.windows)) setWindows(res.windows);
       })
       .catch(() => {});
-  }, [enabled, projectId, projectRoot, projectName, activeSessionId, tabs, activeTabId]);
+  }, [enabled, syncOutbound, projectId, projectRoot, projectName, activeSessionId, tabs, activeTabId]);
 
   const detachTabIds = useCallback(
     async (tabIds: string[]): Promise<boolean> => {
@@ -728,29 +750,26 @@ export function useWorkbenchDockSync({
 
   const requestTearOffStart = useCallback(
     async (_mode: "tab" | "pane", tabIds: string[]): Promise<boolean> => {
-      const prep = await prepareTabsForMigration(tabsRef.current, tabIds);
-      if (prep.ok && prep.migratedTerminalTabIds.length > 0 && typeof window !== "undefined") {
-        // Release migration markers if the pointer drag is cancelled or repositions without unmounting the tab.
-        const trackedIds = prep.migratedTerminalTabIds;
-        const scheduleRollback = () => {
-          window.removeEventListener("pointerup", scheduleRollback, true);
-          window.removeEventListener("pointercancel", scheduleRollback, true);
-          window.removeEventListener("keydown", onEscapeRollback, true);
-          window.setTimeout(() => {
-            const stillMounted = trackedIds.filter((id) => tabsRef.current.some((tab) => tab.id === id));
-            rollbackMigratingTerminals(stillMounted);
-          }, 400);
-        };
-        const onEscapeRollback = (ev: KeyboardEvent) => {
-          if (ev.key === "Escape") scheduleRollback();
-        };
-        window.addEventListener("pointerup", scheduleRollback, true);
-        window.addEventListener("pointercancel", scheduleRollback, true);
-        window.addEventListener("keydown", onEscapeRollback, true);
-      }
-      return prep.ok;
+      // Non-blocking start check only; modal dirty/BrowserBridge confirmation runs on pointerup drop
+      // (prepareTearOffDrop) so users can release the pointer to interact with confirmation dialogs.
+      return tabIds.some((id) => tabsRef.current.some((tab) => tab.id === id && tab.kind !== "guide"));
     },
     []
+  );
+
+  const prepareTearOffDrop = useCallback(
+    async (
+      _mode: "tab" | "pane",
+      tabIds: string[],
+      dropTarget: WorkbenchDropTargetState | null
+    ): Promise<PrepareMigrationResult> => {
+      // Dropping back onto the source window's own strip is a local noop (hub sets active: false on self-strip)
+      if (dropTarget?.mode === "tabstrip" && dropTarget.targetWindowId === windowId) {
+        return { ok: true, transferSnapshots: {}, migratedTerminalTabIds: [] };
+      }
+      return prepareTabsForMigration(tabsRef.current, tabIds);
+    },
+    [windowId]
   );
 
   const captureSnapshotsForTabs = useCallback(
@@ -802,6 +821,7 @@ export function useWorkbenchDockSync({
         : undefined,
       onReorderTab: (from, to) => onReorderTabRef.current(from, to),
       onRequestTearOffStart: requestTearOffStart,
+      onPrepareTearOffDrop: prepareTearOffDrop,
       onGetTransferSnapshots: captureSnapshotsForTabs,
     }),
     [
@@ -814,6 +834,7 @@ export function useWorkbenchDockSync({
       moveTabToWindow,
       dockToMain,
       requestTearOffStart,
+      prepareTearOffDrop,
       captureSnapshotsForTabs,
     ]
   );
@@ -829,6 +850,7 @@ export function useWorkbenchDockSync({
     moveTabToWindow,
     dockToMain,
     requestTearOffStart,
+    prepareTearOffDrop,
     captureSnapshotsForTabs,
     tabStripProps,
   };

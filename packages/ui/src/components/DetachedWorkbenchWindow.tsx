@@ -11,7 +11,6 @@ import type {
   DetachedWorkbenchWindowId,
   WorkbenchStateUpdatePayload,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
-import { Folder, GripHorizontal, PanelRightClose } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applySidechatStreamEvent } from "../app/UseAgentPowerTools.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
@@ -24,7 +23,7 @@ import { useDetachedWindowDragHandle } from "./UseTabStripTearOff.js";
 import {
   forwardWorkbenchActionToMainChat,
   markTerminalMigrating,
-  rollbackMigratingTerminals,
+  prepareTabsForMigration,
 } from "./UseWorkbenchDockSync.js";
 
 export interface DetachedWorkbenchWindowProps {
@@ -423,92 +422,55 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
   }, []);
 
   // Unified Pointer-driven custom header drag handle via UseTabStripTearOff (avoids macOS app-region drag).
-  // Plain window repositioning on desktop must NEVER trigger destructive dirty/BrowserBridge prompts;
-  // snapshots are captured on drop (pointerup) before dragEnd so docking preserves live PTY & tab state.
+  // Plain window repositioning on desktop never triggers destructive dirty/BrowserBridge prompts;
+  // dropping onto another window's tabstrip/edge flushes autosaves and runs dirty/BrowserBridge guards first.
   const { dragging: draggingWindow, handlePointerDown: handleDragPointerDown } = useDetachedWindowDragHandle({
     windowId,
     tabIds: currentTabIds,
     label: groupCtx.projectName || t("dr.wb.windowTitle"),
-    getTransferSnapshots: async (ids) => {
+    onPrepareDockDrop: async (ids, dropTarget) => {
       const sync = dockSyncRef.current;
-      if (!sync || ids.length === 0) return undefined;
+      if (!sync || ids.length === 0) return { ok: true };
+      const isDockingDrop = Boolean(
+        dropTarget?.active &&
+          (dropTarget.mode === "tabstrip" || dropTarget.mode === "edge") &&
+          dropTarget.targetWindowId !== windowId
+      );
+      if (isDockingDrop) {
+        const prep = await prepareTabsForMigration(tabsStateRef.current.tabs, ids);
+        return {
+          ok: prep.ok,
+          transferSnapshots: prep.transferSnapshots,
+          migratedTerminalTabIds: prep.migratedTerminalTabIds,
+          hadPrompt: prep.hadPrompt,
+        };
+      }
       const terminalIds = tabsStateRef.current.tabs
         .filter((tab) => tab.kind === "terminal" && ids.includes(tab.id))
         .map((tab) => tab.id);
       const snapshots = await sync.captureSnapshotsForTabs(ids);
-      if (terminalIds.length > 0) {
-        for (const id of terminalIds) markTerminalMigrating(id);
-        window.setTimeout(() => {
-          if (!mountedRef.current) return;
-          const stillMounted = terminalIds.filter((id) =>
-            tabsStateRef.current.tabs.some((tab) => tab.id === id)
-          );
-          rollbackMigratingTerminals(stillMounted);
-        }, 400);
-      }
-      return snapshots;
+      for (const id of terminalIds) markTerminalMigrating(id);
+      return { ok: true, transferSnapshots: snapshots, migratedTerminalTabIds: terminalIds };
     },
   });
 
   const platform = detectPlatform();
-  const projectBadgeLabel = groupCtx.projectName || t("dr.wb.noProjectBadge");
-  const projectBadgeAria = groupCtx.projectName
-    ? t("dr.wb.projectBadgeAria", { project: groupCtx.projectName })
-    : t("dr.wb.noProjectBadge");
 
   return (
     <ToastScopeProvider scope="right">
-      <div className={styles.shell} data-testid="detached-workbench-window" data-window-id={windowId}>
-        <header
-          className={styles.header}
-          data-platform={platform}
-          role="toolbar"
-          aria-label={t("dr.wb.detachedToolbarAria")}
-        >
-          <span
-            className={styles.projectBadge}
-            role="note"
-            data-testid="detached-project-badge"
-            data-empty={!groupCtx.projectName ? "true" : undefined}
-            aria-label={projectBadgeAria}
-            title={groupCtx.projectRoot || projectBadgeLabel}
-          >
-            <Folder size={12} aria-hidden="true" />
-            <span className={styles.projectName}>{projectBadgeLabel}</span>
-          </span>
-
-          <button
-            type="button"
-            className={styles.dragHandle}
-            data-testid="detached-window-drag-handle"
-            data-dragging={draggingWindow ? "true" : undefined}
-            title={t("dr.wb.dockDragHandle")}
-            aria-label={t("dr.wb.dockDragHandle")}
-            onPointerDown={handleDragPointerDown}
-          >
-            <GripHorizontal size={14} aria-hidden="true" />
-          </button>
-
-          <div className={styles.headerActions}>
-            <button
-              type="button"
-              className={styles.dockButton}
-              data-testid="detached-dock-to-main-btn"
-              title={t("dr.wb.dockToMainTooltip")}
-              aria-label={t("dr.wb.dockToMain")}
-              onClick={() => void dockSyncRef.current?.dockToMain()}
-            >
-              <PanelRightClose size={13} aria-hidden="true" />
-              <span>{t("dr.wb.dockToMain")}</span>
-            </button>
-          </div>
-        </header>
-
+      <div
+        className={styles.shell}
+        data-testid="detached-workbench-window"
+        data-window-id={windowId}
+        data-platform={platform}
+      >
         <div className={styles.body}>
           <RightWorkbenchPane
             windowId={windowId}
             detached
-            hideStripDockButton
+            detachedPlatform={platform}
+            windowDragging={draggingWindow}
+            onWindowDragPointerDown={handleDragPointerDown}
             suppressToastViewport
             onRemoteGroupApplied={handleRemoteGroupApplied}
             onDockSyncChange={handleDockSyncChange}

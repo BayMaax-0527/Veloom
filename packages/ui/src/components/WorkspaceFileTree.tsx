@@ -3,12 +3,11 @@ import {
   basenameWorkspacePath,
   dirnameWorkspacePath,
   isPathEqualOrWithinRoot,
-  joinWorkspacePath,
   rebaseWorkspacePath,
-  relativeWorkspacePath,
   sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
 import {
+  AppWindow,
   AtSign,
   ChevronDown,
   ChevronRight,
@@ -32,21 +31,21 @@ import {
   X,
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
-import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { movedEntry, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
-import { confirmAction } from "./ConfirmDialog.js";
 import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import { useWorkspaceTreeDetachedActions } from "./SpaceDetachedBridge.js";
+import { matchesDeletedPath, subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
 import {
-  matchesDeletedPath,
-  publishProjectFileDeleted,
-  subscribeProjectFileDeleted,
-} from "./SpaceViewHelpers.js";
+  commitWorkspaceTreeRename,
+  createWorkspaceTreeItem,
+  deleteWorkspaceTreeEntry,
+  importWorkspaceTreeFiles,
+} from "./WorkspaceFileTreeMutations.js";
 import {
   FileTreeCreateBox,
   type FileTreeCreatingState,
@@ -105,6 +104,7 @@ export function WorkspaceFileTree({
   const renameFinished = useRef(false);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const toast = useFloatingToast();
 
   const showToast = useCallback(
@@ -118,6 +118,15 @@ export function WorkspaceFileTree({
   projectRootRef.current = projectRoot;
   const loadSeqByDirRef = useRef<Map<string, number>>(new Map());
   const searchListSeqRef = useRef(0);
+
+  const { handleSelectFileEntry, handleOpenEntryInDetachedWindow, handleOpenEntryInSpace } =
+    useWorkspaceTreeDetachedActions({
+      rootRef,
+      projectRoot,
+      projectName,
+      onOpenFile,
+      onOpenInSpace,
+    });
 
   const loadDir = useCallback(
     async (dirPath: string, hiddenFlag: boolean) => {
@@ -361,170 +370,73 @@ export function WorkspaceFileTree({
   }
 
   async function handleCreateItem() {
-    try {
-      await createItem();
-    } catch (error) {
-      showToast(
-        t("sf.tree.createFailed", { message: error instanceof Error ? error.message : String(error) })
-      );
-    }
-  }
-
-  async function createItem() {
     if (!projectRoot || !creatingState) return;
-    const { kind, parentDir } = creatingState;
-    const raw =
-      newItemName.trim() ||
-      (kind === "markdown"
-        ? t("sf.tree.defaultDocName")
-        : kind === "mindmap"
-          ? t("sf.tree.defaultMindmapName")
-          : t("sf.common.newFolder"));
-    const safe = raw.replace(/[\\/:*?"<>|]/g, "-");
-
-    if (kind === "folder") {
-      const targetDir = joinWorkspacePath(parentDir, safe);
-      await window.veloom.files.createDir(targetDir, projectRoot);
-      setSearchRevision((value) => value + 1);
-      setCreatingState(null);
-      setNewItemName("");
-      setExpandedDirs((prev) => ({ ...prev, [parentDir]: true }));
-      await loadDir(parentDir, showHidden);
-      return;
-    }
-
-    const isMd = kind === "markdown";
-    const ext = isMd ? ".md" : MINDMAP_DEFAULT_EXT;
-    const fileName = (isMd ? safe.endsWith(".md") : safe.toLowerCase().endsWith(MINDMAP_DEFAULT_EXT))
-      ? safe
-      : `${safe}${ext}`;
-    const fullPath = joinWorkspacePath(parentDir, fileName);
-    const relPath = relativeWorkspacePath(fullPath, projectRoot) ?? fileName;
-    const content = isMd
-      ? `# ${fileName.replace(/\.md$/i, "")}\n\n`
-      : JSON.stringify(createDefaultMindMap(stripMindMapExt(fileName)), null, 2);
-    await window.veloom.files.createText(fullPath, projectRoot, content);
-    setSearchRevision((value) => value + 1);
-    setCreatingState(null);
-    setNewItemName("");
-    if (!sameWorkspacePath(parentDir, projectRoot)) {
-      setExpandedDirs((prev) => ({ ...prev, [parentDir]: true }));
-    }
-    await loadDir(parentDir, showHidden);
-    onOpenFile(
-      {
-        name: fileName,
-        path: fullPath,
-        relativePath: relPath,
-        isDirectory: false,
-        size: content.length,
-        ext,
-      },
-      "edit"
-    );
+    await createWorkspaceTreeItem({
+      projectRoot,
+      creatingState,
+      newItemName,
+      showHidden,
+      setSearchRevision,
+      setCreatingState,
+      setNewItemName,
+      setExpandedDirs,
+      loadDir,
+      onOpenFile,
+      showToast,
+    });
   }
 
   async function handleCommitRename() {
     if (!projectRoot || !renamingEntry || renameFinished.current) return;
     renameFinished.current = true;
-    const trimmed = renameDraft.trim();
+    const trimmedName = renameDraft.trim();
     const target = renamingEntry;
     setRenamingEntry(null);
-    if (!trimmed || trimmed === target.name) return;
-    try {
-      const flushed = (await flushAllAutoSaves("workbench")) && (await flushAllAutoSaves("space"));
-      if (!flushed) {
-        showToast(t("sf.tree.unsavedBeforeRename"));
-        return;
-      }
-      const res = await window.veloom.files.renameItem(target.path, trimmed, projectRoot);
-      if (res.ok) {
-        onFileRenamed?.(target.path, res.newPath, target.isDirectory);
-        setSearchRevision((value) => value + 1);
-        const parentDir = dirnameWorkspacePath(target.path);
-        if (target.isDirectory) {
-          const change = { root: projectRoot, from: target.path, to: res.newPath, directory: true };
-          const remapPath = (p: string) => rebaseWorkspacePath(p, target.path, res.newPath, true);
-          const affectedExpanded = Object.entries(expandedDirs)
-            .filter(([dir, isOpen]) => isOpen && isPathEqualOrWithinRoot(dir, target.path))
-            .map(([dir]) => remapPath(dir));
-          setExpandedDirs((prev) => {
-            const next: Record<string, boolean> = {};
-            for (const [k, v] of Object.entries(prev)) next[remapPath(k)] = v;
-            return next;
-          });
-          setChildrenByDir((prev) => {
-            const next: Record<string, FileEntry[]> = {};
-            for (const [k, entries] of Object.entries(prev)) {
-              next[remapPath(k)] = entries.map((entry) => movedEntry(entry, change));
-            }
-            return next;
-          });
-          const dirsToReload = Array.from(new Set([...(parentDir ? [parentDir] : []), ...affectedExpanded]));
-          await Promise.all(dirsToReload.map((dir) => loadDir(dir, showHidden)));
-        } else if (parentDir) {
-          await loadDir(parentDir, showHidden);
-        }
-        showToast(t("sf.tree.renamedTo", { name: trimmed }));
-      } else {
-        const msg =
-          "error" in res && typeof res.error === "string" && res.error ? res.error : t("error.actionFailed");
-        showToast(t("sf.tree.renameFailed", { message: msg }));
-      }
-    } catch (err) {
-      showToast(t("sf.tree.renameFailed", { message: err instanceof Error ? err.message : String(err) }));
+    if (!trimmedName || trimmedName === target.name) return;
+    const flushed = (await flushAllAutoSaves("workbench")) && (await flushAllAutoSaves("space"));
+    if (!flushed) {
+      showToast(t("sf.tree.unsavedBeforeRename"));
+      return;
     }
+    await commitWorkspaceTreeRename({
+      projectRoot,
+      target,
+      trimmedName,
+      expandedDirs,
+      showHidden,
+      onFileRenamed,
+      setSearchRevision,
+      setExpandedDirs,
+      setChildrenByDir,
+      loadDir,
+      showToast,
+    });
   }
 
   async function handleDeleteEntry(entry: FileEntry) {
     if (!projectRoot) return;
-    const target = entry.isDirectory
-      ? t("sf.tree.trashFolderTarget", { name: entry.name })
-      : t("sf.tree.trashFileTarget", { name: entry.name });
-    if (
-      !(await confirmAction({
-        title: t("sf.tree.trashConfirmTitle"),
-        description: t("sf.tree.trashConfirmDesc", { target }),
-        confirmLabel: t("sf.common.moveToTrash"),
-        tone: "danger",
-      }))
-    ) {
-      return;
-    }
-    try {
-      const res = await window.veloom.files.deleteItem(entry.path, projectRoot);
-      if (res.ok) {
-        publishProjectFileDeleted({ root: projectRoot, path: entry.path, directory: entry.isDirectory });
-        setSearchRevision((value) => value + 1);
-        const parent = dirnameWorkspacePath(entry.path);
-        await loadDir(parent, showHidden);
-        onFileDeleted?.(entry.path, entry.isDirectory);
-        showToast(t("sf.tree.movedToTrash", { name: entry.name }));
-      } else {
-        const msg =
-          "error" in res && typeof res.error === "string" && res.error ? res.error : t("error.actionFailed");
-        showToast(t("sf.tree.deleteFailed", { message: msg }));
-      }
-    } catch (err) {
-      showToast(t("sf.tree.deleteFailed", { message: err instanceof Error ? err.message : String(err) }));
-    }
+    await deleteWorkspaceTreeEntry({
+      projectRoot,
+      entry,
+      showHidden,
+      setSearchRevision,
+      loadDir,
+      onFileDeleted,
+      showToast,
+    });
   }
 
   async function handleImportFiles(targetDir: string) {
     if (!projectRoot) return;
-    try {
-      const res = await window.veloom.files.importFiles(targetDir, projectRoot);
-      if (res.imported.length > 0) {
-        setSearchRevision((value) => value + 1);
-        if (targetDir !== projectRoot) {
-          setExpandedDirs((prev) => ({ ...prev, [targetDir]: true }));
-        }
-        await loadDir(targetDir, showHidden);
-        showToast(t("sf.tree.importedCount", { count: res.imported.length }));
-      }
-    } catch (err) {
-      showToast(t("sf.tree.importFailed", { message: err instanceof Error ? err.message : String(err) }));
-    }
+    await importWorkspaceTreeFiles({
+      projectRoot,
+      targetDir,
+      showHidden,
+      setSearchRevision,
+      setExpandedDirs,
+      loadDir,
+      showToast,
+    });
   }
 
   function openMenuAt(entry: FileEntry, event: React.MouseEvent<HTMLElement>) {
@@ -650,7 +562,7 @@ export function WorkspaceFileTree({
                   if (entry.isDirectory) {
                     void toggleDirectory(entry);
                   } else {
-                    onOpenFile(entry);
+                    handleSelectFileEntry(entry);
                   }
                 }}
               >
@@ -747,13 +659,22 @@ export function WorkspaceFileTree({
     const actions: FileMenuItem[] = entry.isDirectory
       ? creationActions(entry)
       : [
-          { label: t("sf.tree.openInTab"), icon: <FileText size={14} />, run: () => onOpenFile(entry) },
+          {
+            label: t("sf.tree.openInTab"),
+            icon: <FileText size={14} />,
+            run: () => handleSelectFileEntry(entry),
+          },
+          {
+            label: t("sf.tree.openInDetachedWindow"),
+            icon: <AppWindow size={14} />,
+            run: () => handleOpenEntryInDetachedWindow(entry),
+          },
           ...(onOpenInSpace
             ? [
                 {
                   label: t("sf.tree.openInSpace"),
                   icon: <Maximize2 size={14} />,
-                  run: () => onOpenInSpace(entry.path),
+                  run: () => handleOpenEntryInSpace(entry),
                 },
               ]
             : []),
@@ -811,7 +732,7 @@ export function WorkspaceFileTree({
   }
 
   return (
-    <div className="rft-root">
+    <div ref={rootRef} className="rft-root">
       <div className="rp-subtoolbar rft-toolbar" role="toolbar" aria-label={t("sf.tree.toolbarAria")}>
         <span className="vl-capsule-pill vl-capsule-identity rft-identity" title={projectRoot}>
           <FolderOpen size={13} />
@@ -842,7 +763,7 @@ export function WorkspaceFileTree({
                 setSearchFocusIdx((idx) => (idx - 1 + searchHits.length) % searchHits.length);
               } else if (e.key === "Enter" && searchHits[searchFocusIdx]) {
                 e.preventDefault();
-                onOpenFile(searchHits[searchFocusIdx]);
+                handleSelectFileEntry(searchHits[searchFocusIdx]);
               }
             }}
           />
@@ -896,7 +817,7 @@ export function WorkspaceFileTree({
             activeFilePath={activeFilePath}
             renamingEntry={renamingEntry}
             onHoverIdx={setSearchFocusIdx}
-            onOpenFile={onOpenFile}
+            onOpenFile={handleSelectFileEntry}
             onContextMenu={openMenuAt}
             renderRenameInput={renameInput}
             renderMoreButton={moreButton}

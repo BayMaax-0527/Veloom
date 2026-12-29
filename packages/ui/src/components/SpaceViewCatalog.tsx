@@ -2,6 +2,7 @@ import { isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
 import type React from "react";
 import { useCallback, useState } from "react";
 import {
+  AppWindow,
   ArrowDownUp,
   ArrowLeft,
   AtSign,
@@ -92,6 +93,7 @@ interface SpaceViewCatalogProps {
   onPickProject: () => void;
   onNavigateParent: (targetPath: string) => void;
   onOpenEntry: (entry: FileEntry) => void;
+  onOpenInDetachedWindow?: (entry: FileEntry) => void;
   onToggleSelectPath: (filePath: string) => void;
   onSelectAllOrNone: () => void;
   onOpenCreateModal: (kind: "markdown" | "mindmap" | "folder") => void;
@@ -161,6 +163,7 @@ export function SpaceViewCatalog({
   onPickProject,
   onNavigateParent,
   onOpenEntry,
+  onOpenInDetachedWindow,
   onToggleSelectPath,
   onSelectAllOrNone,
   onOpenCreateModal,
@@ -332,6 +335,15 @@ export function SpaceViewCatalog({
         icon: <FolderOpen size={14} />,
         run: () => onOpenEntry(entry),
       },
+      ...(!entry.isDirectory && onOpenInDetachedWindow
+        ? [
+            {
+              label: t("sf.catalog.openInDetachedWindow"),
+              icon: <AppWindow size={14} />,
+              run: () => onOpenInDetachedWindow(entry),
+            },
+          ]
+        : []),
       ...(!entry.isDirectory && onAttachEntryToChat
         ? [
             {

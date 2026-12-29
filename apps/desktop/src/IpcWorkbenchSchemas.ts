@@ -338,6 +338,26 @@ export const workbenchCloseEmptyWindowRequestSchema = z.strictObject({
   windowId: workbenchWindowIdSchema,
 });
 
+export const workbenchOpenFileInDetachedWindowRequestSchema = z.strictObject({
+  projectId: nullableBoundedId.optional(),
+  projectRoot: boundedPath,
+  projectName: nullableBoundedTitle.optional(),
+  entry: fileEntrySchema,
+  initialMode: workbenchMarkdownEditorModeSchema.optional(),
+  targetLine: z.number().int().min(1).max(10_000_000).optional(),
+  location: searchLocationSchema.optional(),
+  sessionId: nullableBoundedId.optional(),
+  bounds: workbenchPartialBoundsSchema.optional(),
+  transferSnapshots: workbenchTransferSnapshotMapSchema.optional(),
+});
+
+export const workbenchFindDetachedFileRequestSchema = z.strictObject({
+  projectId: nullableBoundedId.optional(),
+  projectRoot: nullableBoundedPath.optional(),
+  filePath: boundedPath,
+  focusIfFound: z.boolean().optional(),
+});
+
 export const workbenchMoveWindowRequestSchema = z.strictObject({
   windowId: workbenchWindowIdSchema,
   x: finiteCoord,
@@ -435,6 +455,8 @@ export const WORKBENCH_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:workbench:mergeTabs": z.tuple([workbenchMergeRequestSchema]),
   "veloom:workbench:dockWindow": z.tuple([workbenchDockRequestSchema]),
   "veloom:workbench:closeEmptyWindow": z.tuple([workbenchCloseEmptyWindowRequestSchema]),
+  "veloom:workbench:openFileInDetachedWindow": z.tuple([workbenchOpenFileInDetachedWindowRequestSchema]),
+  "veloom:workbench:findDetachedFile": z.tuple([workbenchFindDetachedFileRequestSchema]),
   "veloom:workbench:consumeTransfer": z.tuple([boundedId]),
   "veloom:workbench:forwardToMainChat": z.tuple([workbenchForwardToChatPayloadSchema]),
   "veloom:workbench:reportDropZones": z.tuple([workbenchDropZonesPayloadSchema]),

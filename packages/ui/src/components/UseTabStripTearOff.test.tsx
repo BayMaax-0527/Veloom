@@ -710,16 +710,22 @@ describe("UseTabStripTearOff & RightWorkbenchTabStrip", () => {
       expect(screen.queryByTestId("workbench-drop-indicator")).toBeNull();
     });
 
-    it("renders pop-out button in docked mode and dock-to-main button in detached mode", () => {
+    it("renders pop-out button in docked mode and unified single-row detached header controls in detached mode", () => {
       const onDetachAll = vi.fn();
       const onDockToMain = vi.fn();
+      const onWindowDragPointerDown = vi.fn();
 
       const { rerender } = renderStrip({ detached: false, onDetachAll });
+      const dockedStrip = screen.getByTestId("workbench-tab-strip");
+      expect(dockedStrip.getAttribute("data-detached")).toBeNull();
+      expect(dockedStrip.getAttribute("data-platform")).toBeNull();
+      expect(screen.getByTestId("workbench-blank-strip")).toBeTruthy();
+      expect(screen.queryByTestId("detached-window-drag-handle")).toBeNull();
+      expect(screen.queryByTestId("detached-dock-to-main-btn")).toBeNull();
       const popoutBtn = screen.getByTestId("workbench-popout-pane-btn") as HTMLButtonElement;
       expect(popoutBtn.disabled).toBe(false);
       fireEvent.click(popoutBtn);
       expect(onDetachAll).toHaveBeenCalledTimes(1);
-      expect(screen.queryByTestId("workbench-dock-main-btn")).toBeNull();
 
       rerender(
         <RightWorkbenchTabStrip
@@ -734,11 +740,58 @@ describe("UseTabStripTearOff & RightWorkbenchTabStrip", () => {
       expect((screen.getByTestId("workbench-popout-pane-btn") as HTMLButtonElement).disabled).toBe(true);
 
       rerender(
-        <RightWorkbenchTabStrip {...buildStripProps({ windowId: "det-1", detached: true, onDockToMain })} />
+        <RightWorkbenchTabStrip
+          {...buildStripProps({
+            windowId: "det-1",
+            detached: true,
+            detachedPlatform: "darwin",
+            detachedProjectName: "Alpha",
+            detachedProjectRoot: "/proj/alpha",
+            onDockToMain,
+            onWindowDragPointerDown,
+          })}
+        />
       );
-      fireEvent.click(screen.getByTestId("workbench-dock-main-btn"));
-      expect(onDockToMain).toHaveBeenCalledTimes(1);
+      const detachedStrip = screen.getByTestId("workbench-tab-strip");
+      expect(detachedStrip.getAttribute("data-detached")).toBe("true");
+      expect(detachedStrip.getAttribute("data-platform")).toBe("darwin");
+      expect(screen.queryByTestId("workbench-blank-strip")).toBeNull();
       expect(screen.queryByTestId("workbench-popout-pane-btn")).toBeNull();
+      expect(screen.queryByTestId("workbench-dock-main-btn")).toBeNull();
+
+      const dragHandle = screen.getByTestId("detached-window-drag-handle");
+      const badge = screen.getByTestId("detached-project-badge");
+      const dockBtn = screen.getByTestId("detached-dock-to-main-btn");
+      expect(detachedStrip.contains(dragHandle)).toBe(true);
+      expect(detachedStrip.contains(badge)).toBe(true);
+      expect(detachedStrip.contains(dockBtn)).toBe(true);
+      expect(badge.textContent).toContain("Alpha");
+
+      fireEvent.pointerDown(dragHandle, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 41,
+        clientX: 200,
+        clientY: 16,
+      });
+      expect(onWindowDragPointerDown).toHaveBeenCalledTimes(1);
+      expect(mockWb.dragStart).not.toHaveBeenCalled();
+
+      fireEvent.click(dockBtn);
+      expect(onDockToMain).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <RightWorkbenchTabStrip
+          {...buildStripProps({
+            windowId: "det-1",
+            detached: true,
+            detachedPlatform: "other",
+            onDockToMain,
+          })}
+        />
+      );
+      expect(screen.getByTestId("workbench-tab-strip").getAttribute("data-platform")).toBe("other");
+      expect(screen.queryByTestId("detached-project-badge")).toBeNull();
     });
 
     it("opens tab context menu on right-click with docked & detached actions, keyboard nav, and dismissal", async () => {

@@ -259,7 +259,13 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       onTabsChange={saveRightTabs}
       onExpandFromHub={() => {
         nav.setRightFullscreen(false);
-        setShowRightPane(true);
+        if (app.navTab === "chat" || app.navTab === "loom" || app.navTab === "todo") {
+          setShowRightPane(true);
+        } else {
+          if (typeof app.setChatRightPaneOpen === "function") app.setChatRightPaneOpen(true);
+          else setShowRightPane(true);
+          void nav.setNavTab("chat");
+        }
       }}
       onRemoteGroupApplied={app.applyRemoteMainGroup}
       visible={nav.rightbarVisible}

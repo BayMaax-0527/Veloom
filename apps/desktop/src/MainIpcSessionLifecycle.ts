@@ -51,11 +51,11 @@ function unwatchProjectFilesUnderRoot(rt: MainRuntime, projectPath: string): voi
   for (const entry of [...(rt.fileWatchers?.values() ?? [])]) {
     if (!matchesProject(entry.filePath)) continue;
     entry.refCount = 1;
-    unwatchProjectFile(rt, entry.filePath);
+    unwatchProjectFile(rt, entry.filePath, "main", { force: true });
   }
   if (rt.activeFileWatcher && matchesProject(rt.activeFileWatcher.filePath)) {
     rt.activeFileWatcher.refCount = 1;
-    unwatchProjectFile(rt, rt.activeFileWatcher.filePath);
+    unwatchProjectFile(rt, rt.activeFileWatcher.filePath, "main", { force: true });
   }
 }
 

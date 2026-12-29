@@ -534,6 +534,7 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.wb.popOutTab": "弹出到独立窗口",
   "dr.wb.noDetachableTabs": "当前没有可拆出的标签页",
   "dr.wb.dockToMain": "合并回主窗口",
+  "dr.wb.dockToMainShort": "合并回主窗口",
   "dr.wb.dockToMainTooltip": "将当前窗口所有标签合并回主窗口右栏",
   "dr.wb.mergeTabToMain": "合并回主窗口",
   "dr.wb.dockDragHandle": "拖动以移动窗口或合并到主窗口",

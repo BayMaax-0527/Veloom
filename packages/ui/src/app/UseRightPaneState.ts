@@ -270,12 +270,18 @@ export function useRightPaneState({
       }
       setActiveRightTabId((prev) => (prev === nextState.activeTabId ? prev : nextState.activeTabId));
       if (payload.expandMainPane) {
-        setShowRightPane(true);
+        const liveScope = resolveRightPaneScopeKey(
+          navTabRef.current,
+          activeProjectIdRef.current,
+          activeSessionRef.current
+        );
+        if (liveScope) setShowRightPane(true);
+        else setChatRightPaneOpen(true);
       } else if (payload.reason === "detach" && getDetachableTabIds(nextTabs).length === 0) {
         setShowRightPane(false);
       }
     },
-    [setShowRightPane]
+    [navTabRef, activeProjectIdRef, activeSessionRef, setShowRightPane, setChatRightPaneOpen]
   );
 
   // Restore previously persisted detached workbench windows once on main-window startup
@@ -312,6 +318,7 @@ export function useRightPaneState({
           w.projectId,
           w.tabCount,
           w.activeTabId,
+          w.openFilePaths ?? [],
           w.bounds?.x ?? null,
           w.bounds?.y ?? null,
           w.bounds?.width ?? null,

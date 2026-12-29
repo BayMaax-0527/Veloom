@@ -132,11 +132,13 @@ export interface WorkbenchDropTargetState {
 export interface WorkbenchWindowSummary {
   windowId: WorkbenchWindowId;
   projectId: string | null;
+  projectRoot?: string | null;
   projectName: string | null;
   title: string;
   tabCount: number;
   activeTabId: string;
   activeTabTitle?: string;
+  openFilePaths?: string[];
   focused?: boolean;
   bounds?: WorkbenchBounds;
 }
@@ -153,7 +155,7 @@ export interface WorkbenchGroupSnapshot {
 }
 
 export type WorkbenchStateUpdateReason =
-  "init" | "sync" | "detach" | "merge" | "dock" | "close" | "restore" | "focus";
+  "init" | "sync" | "detach" | "merge" | "dock" | "close" | "restore" | "focus" | "open_file";
 
 export interface WorkbenchStateUpdatePayload {
   windowId: WorkbenchWindowId;
@@ -283,6 +285,46 @@ export interface WorkbenchDockResult {
 
 export interface WorkbenchCloseEmptyWindowRequest {
   windowId: WorkbenchWindowId;
+}
+
+export interface WorkbenchOpenFileInDetachedWindowRequest {
+  projectId?: string | null;
+  projectRoot: string;
+  projectName?: string | null;
+  entry: FileEntry;
+  initialMode?: WorkbenchMarkdownEditorMode;
+  targetLine?: number;
+  location?: SearchLocation;
+  sessionId?: string | null;
+  bounds?: Partial<WorkbenchBounds>;
+  transferSnapshots?: WorkbenchTransferSnapshotMap;
+}
+
+export interface WorkbenchOpenFileInDetachedWindowResult {
+  ok: boolean;
+  windowId?: DetachedWorkbenchWindowId;
+  tabId?: string;
+  reusedExisting?: boolean;
+  mergedIntoActiveWindow?: boolean;
+  removedFromMain?: boolean;
+  state?: WorkbenchStateUpdatePayload;
+  errorCode?: "invalid_request" | "directory_not_supported" | "project_not_found" | "cross_project_cap";
+  error?: string;
+}
+
+export interface WorkbenchFindDetachedFileRequest {
+  projectId?: string | null;
+  projectRoot?: string | null;
+  filePath: string;
+  focusIfFound?: boolean;
+}
+
+export interface WorkbenchFindDetachedFileResult {
+  found: boolean;
+  windowId?: DetachedWorkbenchWindowId;
+  tabId?: string;
+  projectId?: string | null;
+  projectRoot?: string | null;
 }
 
 export interface WorkbenchConsumeTransferResult {
@@ -426,6 +468,10 @@ export interface WorkbenchWindowApi {
   mergeTabs: (request: WorkbenchMergeRequest) => Promise<WorkbenchMergeResult>;
   dockWindow: (request: WorkbenchDockRequest) => Promise<WorkbenchDockResult>;
   closeEmptyWindow: (request: WorkbenchCloseEmptyWindowRequest) => Promise<{ ok: boolean; closed: boolean }>;
+  openFileInDetachedWindow?: (
+    request: WorkbenchOpenFileInDetachedWindowRequest
+  ) => Promise<WorkbenchOpenFileInDetachedWindowResult>;
+  findDetachedFile?: (request: WorkbenchFindDetachedFileRequest) => Promise<WorkbenchFindDetachedFileResult>;
   consumeTransfer: (tabId: string) => Promise<WorkbenchConsumeTransferResult>;
   forwardToMainChat: (payload: WorkbenchForwardToChatPayload) => Promise<{ ok: boolean; error?: string }>;
   reportDropZones: (payload: WorkbenchDropZonesPayload) => Promise<{ ok: boolean }>;

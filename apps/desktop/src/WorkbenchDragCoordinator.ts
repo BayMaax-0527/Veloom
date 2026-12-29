@@ -63,6 +63,7 @@ export interface DropZoneCandidate {
   zones: WorkbenchDropZonesPayload;
   visible: boolean;
   minimized?: boolean;
+  droppable?: boolean;
 }
 
 export interface ActiveWorkbenchDragSession {
@@ -310,6 +311,7 @@ export function hitTestWorkbenchDropTarget(params: {
     const localY = params.cursor.y - bounds.y;
 
     if (
+      candidate.droppable !== false &&
       candidate.zones.tabStripRect &&
       pointInRect(localX, localY, candidate.zones.tabStripRect, slopX, slopY)
     ) {
@@ -326,6 +328,7 @@ export function hitTestWorkbenchDropTarget(params: {
     }
 
     if (
+      candidate.droppable !== false &&
       candidate.windowId === "main" &&
       params.sourceWindowId !== "main" &&
       candidate.zones.rightEdgeDockRect &&

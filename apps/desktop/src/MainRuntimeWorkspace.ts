@@ -61,9 +61,21 @@ const WORKBENCH_BROADCAST_STREAM_EVENTS = new Set<StreamEvent["type"]>([
   "app_state_restored",
 ]);
 
-const watchedFilesByWindow = new WeakMap<MainRuntime, Map<WorkbenchWindowId, Map<string, number>>>();
+const CASE_INSENSITIVE_WATCHER_FS = process.platform === "darwin" || process.platform === "win32";
 
-function getWindowWatchMap(rt: MainRuntime, ownerWindowId: WorkbenchWindowId): Map<string, number> {
+interface WindowWatchRef {
+  filePath: string;
+  count: number;
+}
+
+const watchedFilesByWindow = new WeakMap<MainRuntime, Map<WorkbenchWindowId, Map<string, WindowWatchRef>>>();
+
+function normalizeWindowWatchKey(filePath: string): string {
+  const normalized = resolve(filePath).normalize("NFC");
+  return CASE_INSENSITIVE_WATCHER_FS ? normalized.toLowerCase() : normalized;
+}
+
+function getWindowWatchMap(rt: MainRuntime, ownerWindowId: WorkbenchWindowId): Map<string, WindowWatchRef> {
   let byWindow = watchedFilesByWindow.get(rt);
   if (!byWindow) {
     byWindow = new Map();
@@ -168,9 +180,9 @@ export function releaseWindowFileWatchers(rt: MainRuntime, ownerWindowId: Workbe
   const files = byWindow?.get(ownerWindowId);
   if (!files) return;
   byWindow?.delete(ownerWindowId);
-  for (const [filePath, count] of files.entries()) {
-    for (let i = 0; i < count; i += 1) {
-      unwatchPooledProjectFile(rt, filePath);
+  for (const ref of files.values()) {
+    for (let i = 0; i < ref.count; i += 1) {
+      unwatchPooledProjectFile(rt, ref.filePath);
     }
   }
 }
@@ -178,20 +190,32 @@ export function releaseWindowFileWatchers(rt: MainRuntime, ownerWindowId: Workbe
 export function unwatchProjectFile(
   rt: MainRuntime,
   safeFile?: string | null,
-  ownerWindowId: WorkbenchWindowId = "main"
+  ownerWindowId: WorkbenchWindowId = "main",
+  options?: { force?: boolean }
 ): void {
   if (!safeFile) {
-    stopActiveFileWatcher(rt, { ownerWindowId });
+    stopActiveFileWatcher(rt, { ownerWindowId, force: options?.force });
     return;
   }
-  const normalized = resolve(safeFile).normalize("NFC");
-  const files = watchedFilesByWindow.get(rt)?.get(ownerWindowId);
-  if (files) {
-    const current = files.get(normalized) ?? 0;
-    if (current <= 1) files.delete(normalized);
-    else files.set(normalized, current - 1);
+  const key = normalizeWindowWatchKey(safeFile);
+  if (options?.force) {
+    const byWindow = watchedFilesByWindow.get(rt);
+    if (byWindow) {
+      for (const files of byWindow.values()) {
+        files.delete(key);
+      }
+    }
+    unwatchPooledProjectFile(rt, safeFile);
+    return;
   }
-  unwatchPooledProjectFile(rt, safeFile);
+  const files = watchedFilesByWindow.get(rt)?.get(ownerWindowId);
+  const existing = files?.get(key);
+  if (!existing || existing.count <= 0) {
+    return;
+  }
+  if (existing.count <= 1) files!.delete(key);
+  else existing.count -= 1;
+  unwatchPooledProjectFile(rt, existing.filePath);
 }
 
 export function stopActiveFileWatcher(
@@ -213,8 +237,14 @@ export function watchProjectFile(
   ownerWindowId: WorkbenchWindowId = "main"
 ): void {
   const normalized = resolve(safeFile).normalize("NFC");
+  const key = normalizeWindowWatchKey(normalized);
   const files = getWindowWatchMap(rt, ownerWindowId);
-  files.set(normalized, (files.get(normalized) ?? 0) + 1);
+  const existing = files.get(key);
+  if (existing) {
+    existing.count += 1;
+  } else {
+    files.set(key, { filePath: normalized, count: 1 });
+  }
   watchPooledProjectFile(rt, safeFile, (changedPath) => markAppWritten(rt, changedPath));
 }
 

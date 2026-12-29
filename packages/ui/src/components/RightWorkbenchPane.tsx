@@ -1,10 +1,10 @@
 import { t as translate } from "@veloom/shared/I18n.js";
+import type { WorkbenchStateUpdatePayload, WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import {
   isPathEqualOrWithinRoot,
   isPathWithinRoot,
   sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
-import type { WorkbenchStateUpdatePayload, WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { FileDiff } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -50,9 +50,9 @@ import {
   filterTabsForSession,
   findSoleVisibleGuideTabId,
   type PlanPreviewRequest,
-  resolveActiveTabForSession,
   type RightTabItem,
   type RightWorkbenchSubagentCollabProps,
+  resolveActiveTabForSession,
   type SidechatTabRequest,
   upsertPlanPreviewTab,
   upsertSidechatTab,
@@ -80,7 +80,9 @@ export type { RightWorkbenchTabStripDockProps, WorkbenchDockSyncApi } from "./Us
 export interface RightWorkbenchPaneProps {
   windowId?: WorkbenchWindowId;
   detached?: boolean;
-  hideStripDockButton?: boolean;
+  detachedPlatform?: "darwin" | "other";
+  windowDragging?: boolean;
+  onWindowDragPointerDown?: React.PointerEventHandler<HTMLElement>;
   suppressToastViewport?: boolean;
   hostOverlay?: React.ReactNode;
   onExpandFromHub?: () => void;
@@ -150,7 +152,9 @@ export interface RightWorkbenchPaneProps {
 export function RightWorkbenchPane({
   windowId = "main",
   detached = false,
-  hideStripDockButton = false,
+  detachedPlatform,
+  windowDragging = false,
+  onWindowDragPointerDown,
   suppressToastViewport = false,
   hostOverlay,
   onExpandFromHub,
@@ -298,7 +302,8 @@ export function RightWorkbenchPane({
     activeSessionId,
     tabs,
     activeTabId,
-    enabled: !loomiMode && !agentTab,
+    enabled: true,
+    syncOutbound: !loomiMode && !agentTab,
     onApplyRemoteGroup: handleApplyRemoteGroup,
     onReorderTab: handleReorderTab,
     onExpandMainPane: onExpandFromHub,
@@ -786,7 +791,11 @@ export function RightWorkbenchPane({
           {...(!loomiMode
             ? {
                 ...dockSync.tabStripProps,
-                onDockToMain: hideStripDockButton ? undefined : dockSync.tabStripProps.onDockToMain,
+                detachedPlatform,
+                detachedProjectName: detached ? (projectName ?? null) : null,
+                detachedProjectRoot: detached ? projectRoot : null,
+                windowDragging,
+                onWindowDragPointerDown,
               }
             : {})}
         />

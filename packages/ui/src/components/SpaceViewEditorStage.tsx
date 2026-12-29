@@ -7,6 +7,7 @@ import {
   sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
 import {
+  AppWindow,
   ArrowLeft,
   ExternalLink,
   FileSpreadsheet,
@@ -69,6 +70,14 @@ export type SpaceAskAiHandler = (
   options?: { nodeIds?: string[]; promptIntent?: "create" | "edit"; sourceLabel?: string }
 ) => void;
 
+export interface SpaceEditorDetachContext {
+  isManualDirtyEditor: boolean;
+  isDirty: boolean;
+  initialMode: MarkdownEditorMode;
+  targetLine?: number;
+  location?: SearchLocation;
+}
+
 interface SpaceViewEditorStageProps {
   project: ProjectRecord;
   openFile: FileEntry;
@@ -88,6 +97,8 @@ interface SpaceViewEditorStageProps {
   inlineAiStatus: DocumentAiStatus | null;
   getSelectedAnchor: () => CanvasAnchor | undefined;
   onReturnToDirectory: () => void;
+  onMoveToDetachedWindow?: (context: SpaceEditorDetachContext) => void;
+  onManualDirtyEditorChange?: (isManual: boolean) => void;
   onReloadFromDisk: (preserveDraft?: boolean) => Promise<boolean>;
   onMarkSelfSave?: (active?: boolean) => void;
   onDismissConflict: () => void;
@@ -134,6 +145,8 @@ export function SpaceViewEditorStage({
   inlineAiStatus,
   getSelectedAnchor,
   onReturnToDirectory,
+  onMoveToDetachedWindow,
+  onManualDirtyEditorChange,
   onReloadFromDisk,
   onMarkSelfSave,
   onDismissConflict,
@@ -214,6 +227,11 @@ export function SpaceViewEditorStage({
       reportDirty(false);
     });
   }, [openFile.path, projectRoot, reportDirty]);
+
+  React.useEffect(() => {
+    onManualDirtyEditorChange?.(isManualDirtyEditor);
+    return () => onManualDirtyEditorChange?.(false);
+  }, [isManualDirtyEditor, onManualDirtyEditorChange]);
 
   React.useEffect(() => {
     if (!isManualDirtyEditor) {
@@ -435,6 +453,22 @@ export function SpaceViewEditorStage({
   }
 
   const fileMenu: FileMenuItem[] = [
+    ...(onMoveToDetachedWindow
+      ? [
+          {
+            label: t("sf.stage.moveToDetachedWindow"),
+            icon: <AppWindow size={14} />,
+            run: () =>
+              onMoveToDetachedWindow({
+                isManualDirtyEditor,
+                isDirty: editorDirtyRef.current || manualDirtyRef.current,
+                initialMode: csvSourceActive ? "edit" : initialEditorMode,
+                targetLine: effectiveLine,
+                location,
+              }),
+          },
+        ]
+      : []),
     ...(onOpenFullChat
       ? [
           {

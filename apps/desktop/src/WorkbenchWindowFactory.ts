@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { VeloomPushChannel, VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
+import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
 import {
   type DetachedWorkbenchWindowId,
   isDetachedWorkbenchWindowId,
@@ -29,6 +30,7 @@ import { attachWorkbenchCrashGuard, type WorkbenchCrashCleanupReason } from "./C
 import { resolveTrustedDevUrl } from "./CrashGuardPolicy.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { platformAdapter } from "./PlatformAdapter.js";
+import { releaseWindowFileWatchers } from "./MainRuntimeWorkspace.js";
 import { installHostWindowSecurity } from "./WebviewHostGuard.js";
 import {
   type DisplayWorkAreaResolver,
@@ -137,13 +139,18 @@ export class WorkbenchTransferCache {
     this.ttlMs = options?.ttlMs ?? WORKBENCH_TRANSFER_TTL_MS;
   }
 
-  store(map?: WorkbenchTransferSnapshotMap): void {
+  private static makeKey(tabId: string, targetWindowId?: WorkbenchWindowId): string {
+    return `${targetWindowId ?? "*"}\0${tabId}`;
+  }
+
+  store(map?: WorkbenchTransferSnapshotMap, targetWindowId?: WorkbenchWindowId): void {
     if (!map) return;
     this.pruneExpired();
     const expiresAt = this.now() + this.ttlMs;
     for (const [tabId, snapshot] of Object.entries(map)) {
-      this.cache.delete(tabId);
-      this.cache.set(tabId, { snapshot: structuredClone(snapshot), expiresAt });
+      const key = WorkbenchTransferCache.makeKey(tabId, targetWindowId);
+      this.cache.delete(key);
+      this.cache.set(key, { snapshot: structuredClone(snapshot), expiresAt });
     }
     while (this.cache.size > MAX_TRANSFER_SNAPSHOTS) {
       const oldestKey = this.cache.keys().next().value;
@@ -153,12 +160,34 @@ export class WorkbenchTransferCache {
     this.schedulePrune();
   }
 
-  consume(tabId: string): WorkbenchConsumeTransferResult {
+  consume(tabId: string, consumerWindowId?: WorkbenchWindowId): WorkbenchConsumeTransferResult {
     this.pruneExpired();
-    const entry = this.cache.get(tabId);
-    if (!entry) return { ok: true, snapshot: null };
-    this.cache.delete(tabId);
-    return { ok: true, snapshot: entry.expiresAt <= this.now() ? null : entry.snapshot };
+    const keys = consumerWindowId
+      ? [WorkbenchTransferCache.makeKey(tabId, consumerWindowId), WorkbenchTransferCache.makeKey(tabId)]
+      : [WorkbenchTransferCache.makeKey(tabId)];
+    for (const key of keys) {
+      const entry = this.cache.get(key);
+      if (!entry) continue;
+      this.cache.delete(key);
+      return { ok: true, snapshot: entry.expiresAt <= this.now() ? null : entry.snapshot };
+    }
+    return { ok: true, snapshot: null };
+  }
+
+  clearForWindow(windowId: WorkbenchWindowId): number {
+    const prefix = `${windowId}\0`;
+    let removed = 0;
+    for (const key of Array.from(this.cache.keys())) {
+      if (key.startsWith(prefix)) {
+        this.cache.delete(key);
+        removed += 1;
+      }
+    }
+    if (this.cache.size === 0 && this.pruneTimer) {
+      clearTimeout(this.pruneTimer);
+      this.pruneTimer = null;
+    }
+    return removed;
   }
 
   pruneExpired(): number {
@@ -476,12 +505,32 @@ export function createDetachedWorkbenchWindow(
     }
     params.onClosed();
   });
+  win.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      releaseWindowFileWatchers(params.rt, params.windowId);
+    }
+  });
   win.webContents.on("did-finish-load", () => {
     params.onReadyToSync();
   });
 
   loadWorkbenchUi();
   return win;
+}
+
+export function collectPreviewFilePaths(tabs: readonly WorkbenchSerializedTab[]): string[] {
+  const seen = new Set<string>();
+  const paths: string[] = [];
+  for (const tab of tabs) {
+    if (tab.kind !== "preview") continue;
+    const raw = tab.entry.path?.trim();
+    if (!raw) continue;
+    const key = normalizePathForCompare(raw);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    paths.push(raw);
+  }
+  return paths;
 }
 
 export function buildWorkbenchWindowSummaries(params: {
@@ -499,11 +548,13 @@ export function buildWorkbenchWindowSummaries(params: {
     {
       windowId: "main",
       projectId: mainGroup.projectId,
+      projectRoot: mainGroup.projectRoot,
       projectName: mainGroup.projectName,
       title: tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.mainWindowLabel),
       tabCount: mainGroup.tabs.filter(isDetachableWorkbenchTab).length,
       activeTabId: mainGroup.activeTabId,
       activeTabTitle: mainActive?.title,
+      openFilePaths: collectPreviewFilePaths(mainGroup.tabs),
       focused: Boolean(mainWindow && !mainWindow.isDestroyed?.() && mainWindow.isFocused?.()),
       bounds: mainBounds,
     },
@@ -514,11 +565,13 @@ export function buildWorkbenchWindowSummaries(params: {
     summaries.push({
       windowId: record.windowId,
       projectId: record.group.projectId,
+      projectRoot: record.group.projectRoot,
       projectName: record.group.projectName,
       title: resolveWorkbenchWindowTitle(record.group.projectName),
       tabCount: record.group.tabs.filter(isDetachableWorkbenchTab).length,
       activeTabId: record.group.activeTabId,
       activeTabTitle: activeTab?.title,
+      openFilePaths: collectPreviewFilePaths(record.group.tabs),
       focused: Boolean(record.win && !record.win.isDestroyed?.() && record.win.isFocused?.()),
       bounds: record.bounds,
     });
@@ -749,4 +802,56 @@ export function focusBrowserWindowSafe(win: BrowserWindow | null | undefined): v
 
 export function boundsEqual(a: WorkbenchBounds, b: WorkbenchBounds): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+export function resolveHubHostAdapter(params: {
+  rt: MainRuntime;
+  maxDetachedWindows: number;
+  overrides?: Partial<WorkbenchWindowHostAdapter>;
+  detached: ReadonlyMap<DetachedWorkbenchWindowId, DetachedWindowRecord>;
+  isHeadless: () => boolean;
+  isDarkTheme: () => boolean;
+  pushToWindow: <C extends VeloomPushChannel>(
+    win: BrowserWindow | null | undefined,
+    channel: C,
+    payload: VeloomPushEventMap[C]
+  ) => boolean;
+}): WorkbenchWindowHostAdapter {
+  const { rt, maxDetachedWindows, overrides, detached, isHeadless, isDarkTheme, pushToWindow } = params;
+  return {
+    createDetachedWindow:
+      overrides?.createDetachedWindow ??
+      ((createParams) =>
+        createDetachedWorkbenchWindow({
+          rt,
+          windowId: createParams.windowId,
+          bounds: createParams.bounds,
+          title: createParams.title,
+          hidden: isHeadless(),
+          dark: isDarkTheme(),
+          shouldAllowDestroy: () => {
+            const rec = detached.get(createParams.windowId);
+            return !rec || rec.allowDestroy;
+          },
+          pushToWindow,
+          onUserCloseAttempt: createParams.onUserCloseAttempt,
+          onClosed: createParams.onClosed,
+          onFocused: createParams.onFocused,
+          onBoundsChanged: createParams.onBoundsChanged,
+          onReadyToSync: createParams.onReadyToSync,
+          onCrashCleanup: createParams.onCrashCleanup,
+        })),
+    getCursorScreenPoint: overrides?.getCursorScreenPoint,
+    getDisplayResolver: overrides?.getDisplayResolver,
+    createGhostOverlay: overrides?.createGhostOverlay,
+    confirmDirtyClose: overrides?.confirmDirtyClose,
+    confirmCrossProjectClose: overrides?.confirmCrossProjectClose,
+    isDarkTheme: overrides?.isDarkTheme,
+    isHeadless: overrides?.isHeadless,
+    focusMainWindow: overrides?.focusMainWindow,
+    sendPushEvent: overrides?.sendPushEvent,
+    now: overrides?.now,
+    transferTtlMs: overrides?.transferTtlMs,
+    maxDetachedWindows,
+  };
 }
