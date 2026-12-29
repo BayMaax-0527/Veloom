@@ -1,10 +1,14 @@
 import { t as translate } from "@veloom/shared/I18n.js";
 import {
   MAX_DETACHED_WORKBENCH_WINDOWS,
+  type WorkbenchDockSpaceFileTarget,
   type WorkbenchDropTargetState,
-  type WorkbenchForwardToChatPayload,
+  type WorkbenchMainNavTab,
+  type WorkbenchOriginKind,
   type WorkbenchSerializedTab,
+  type WorkbenchSessionBrief,
   type WorkbenchStateUpdatePayload,
+  type WorkbenchSyncMainGroupRequest,
   type WorkbenchTransferSnapshot,
   type WorkbenchTransferSnapshotMap,
   type WorkbenchWindowId,
@@ -19,6 +23,25 @@ import { pushFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { getDetachableTabIds } from "./RightWorkbenchTabActions.js";
 import type { RightTabItem } from "./RightWorkbenchTypes.js";
+import {
+  buildMainSyncFingerprint,
+  buildOtherWindowOptions,
+  buildWorkbenchDockContext,
+  executeDockWindowWithConfirm,
+  type OtherWorkbenchWindowOption,
+  resolveDockTargetTabIds,
+  type WorkbenchDockActionOptions,
+  type WorkbenchDockContext,
+  type WorkbenchDockTargetSessionParams,
+} from "./WorkbenchDockRoutingHelpers.js";
+
+export {
+  forwardWorkbenchActionToMainChat,
+  type OtherWorkbenchWindowOption,
+  type WorkbenchDockActionOptions,
+  type WorkbenchDockContext,
+  type WorkbenchDockTargetSessionParams,
+} from "./WorkbenchDockRoutingHelpers.js";
 
 const TERMINAL_MIGRATION_TTL_MS = 15_000;
 const migratingTerminals = new Map<string, number>();
@@ -329,43 +352,6 @@ export function rollbackMigratingTerminals(tabIds: readonly string[]): void {
   for (const tabId of tabIds) unmarkTerminalMigrating(tabId);
 }
 
-export async function forwardWorkbenchActionToMainChat(
-  payload: WorkbenchForwardToChatPayload,
-  options?: { silentToast?: boolean }
-): Promise<boolean> {
-  const api = typeof window !== "undefined" ? window.veloom?.workbench : undefined;
-  if (!api?.forwardToMainChat) {
-    if (!options?.silentToast) {
-      pushFloatingToast(translate("dr.wb.forwardFailed"), { scope: "right", tone: "error" });
-    }
-    return false;
-  }
-  try {
-    const res = await api.forwardToMainChat(payload);
-    if (!res?.ok) {
-      if (!options?.silentToast) {
-        pushFloatingToast(translate("dr.wb.forwardFailed"), { scope: "right", tone: "error" });
-      }
-      return false;
-    }
-    if (!options?.silentToast) {
-      pushFloatingToast(translate("dr.wb.forwardedToMain"), { scope: "right", tone: "success" });
-    }
-    return true;
-  } catch {
-    if (!options?.silentToast) {
-      pushFloatingToast(translate("dr.wb.forwardFailed"), { scope: "right", tone: "error" });
-    }
-    return false;
-  }
-}
-
-export interface OtherWorkbenchWindowOption {
-  windowId: WorkbenchWindowId;
-  label: string;
-  tabCount: number;
-}
-
 export interface RightWorkbenchTabStripDockProps {
   windowId: WorkbenchWindowId;
   detached: boolean;
@@ -374,7 +360,7 @@ export interface RightWorkbenchTabStripDockProps {
   onDetachTab: (tabId: string) => void;
   onDetachAll: () => void;
   onMoveTabToWindow: (tabId: string, targetWindowId: WorkbenchWindowId) => void;
-  onDockToMain?: () => void;
+  onDockToMain?: (options?: WorkbenchDockActionOptions) => void;
   onReorderTab: (fromIndex: number, toIndex: number) => void;
   onRequestTearOffStart: (mode: "tab" | "pane", tabIds: string[]) => Promise<boolean>;
   onPrepareTearOffDrop: (
@@ -388,6 +374,8 @@ export interface RightWorkbenchTabStripDockProps {
 export interface WorkbenchDockSyncApi {
   windows: WorkbenchWindowSummary[];
   otherWindows: OtherWorkbenchWindowOption[];
+  recentSessions: WorkbenchSessionBrief[];
+  dockContext: WorkbenchDockContext;
   dropTarget: WorkbenchDropTargetState | null;
   edgeDockActive: boolean;
   maxDetachedWindows: number;
@@ -398,7 +386,7 @@ export interface WorkbenchDockSyncApi {
     targetWindowId: WorkbenchWindowId,
     insertIndex?: number
   ) => Promise<boolean>;
-  dockToMain: () => Promise<boolean>;
+  dockToMain: (options?: WorkbenchDockActionOptions) => Promise<boolean>;
   requestTearOffStart: (mode: "tab" | "pane", tabIds: string[]) => Promise<boolean>;
   prepareTearOffDrop: (
     mode: "tab" | "pane",
@@ -416,6 +404,8 @@ export interface UseWorkbenchDockSyncOptions {
   projectRoot: string | null;
   projectName: string | null;
   activeSessionId: string | null | undefined;
+  activeSessionTitle?: string | null;
+  mainNavTab?: WorkbenchMainNavTab;
   tabs: RightTabItem[];
   activeTabId: string;
   enabled?: boolean;
@@ -424,6 +414,8 @@ export interface UseWorkbenchDockSyncOptions {
   onReorderTab: (fromIndex: number, toIndex: number) => void;
   onExpandMainPane?: () => void;
   onCollapseMainPane?: () => void;
+  onDockSpaceFile?: (target: WorkbenchDockSpaceFileTarget, dockToProjectId?: string | null) => void;
+  onDockTargetSession?: (params: WorkbenchDockTargetSessionParams) => void;
 }
 
 function enrichTerminalTabsForSync(tabs: readonly RightTabItem[]): WorkbenchSerializedTab[] {
@@ -434,31 +426,6 @@ function enrichTerminalTabsForSync(tabs: readonly RightTabItem[]): WorkbenchSeri
   });
 }
 
-function buildMainSyncFingerprint(params: {
-  projectId: string | null;
-  projectRoot: string | null;
-  projectName: string | null;
-  activeSessionId: string | null;
-  tabs: WorkbenchSerializedTab[];
-  activeTabId: string;
-}): string {
-  return JSON.stringify([
-    params.projectId,
-    params.projectRoot,
-    params.projectName,
-    params.activeSessionId,
-    params.activeTabId,
-    params.tabs.map((tab) => {
-      if (tab.kind === "preview") {
-        return [tab.id, tab.title, tab.entry.path, tab.initialMode, Boolean(tab.dirty)];
-      }
-      if (tab.kind === "browser") return [tab.id, tab.title, tab.currentUrl];
-      if (tab.kind === "terminal") return [tab.id, tab.title, tab.ptySessionId ?? ""];
-      return [tab.id, tab.kind, tab.title];
-    }),
-  ]);
-}
-
 export function useWorkbenchDockSync({
   windowId,
   detached,
@@ -466,6 +433,8 @@ export function useWorkbenchDockSync({
   projectRoot,
   projectName,
   activeSessionId,
+  activeSessionTitle,
+  mainNavTab,
   tabs,
   activeTabId,
   enabled = true,
@@ -474,11 +443,20 @@ export function useWorkbenchDockSync({
   onReorderTab,
   onExpandMainPane,
   onCollapseMainPane,
+  onDockSpaceFile,
+  onDockTargetSession,
 }: UseWorkbenchDockSyncOptions): WorkbenchDockSyncApi {
   const [windows, setWindows] = useState<WorkbenchWindowSummary[]>([]);
+  const [recentSessions, setRecentSessions] = useState<WorkbenchSessionBrief[]>([]);
+  const [originKind, setOriginKind] = useState<WorkbenchOriginKind | null>(null);
+  const [originSessionId, setOriginSessionId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<WorkbenchDropTargetState | null>(null);
   const [maxDetachedWindows, setMaxDetachedWindows] = useState(MAX_DETACHED_WORKBENCH_WINDOWS);
 
+  const windowsRef = useRef(windows);
+  windowsRef.current = windows;
+  const projectNameRef = useRef(projectName);
+  projectNameRef.current = projectName;
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const activeTabIdRef = useRef(activeTabId);
@@ -489,12 +467,17 @@ export function useWorkbenchDockSync({
   onExpandMainPaneRef.current = onExpandMainPane;
   const onCollapseMainPaneRef = useRef(onCollapseMainPane);
   onCollapseMainPaneRef.current = onCollapseMainPane;
+  const onDockSpaceFileRef = useRef(onDockSpaceFile);
+  onDockSpaceFileRef.current = onDockSpaceFile;
+  const onDockTargetSessionRef = useRef(onDockTargetSession);
+  onDockTargetSessionRef.current = onDockTargetSession;
   const onReorderTabRef = useRef(onReorderTab);
   onReorderTabRef.current = onReorderTab;
 
   const hydratedRef = useRef(!detached);
   const lastRemoteRevisionRef = useRef<number>(-1);
   const lastSyncedFingerprintRef = useRef<string>("");
+  const lastSyncedMainTabsRef = useRef<{ tabs: WorkbenchSerializedTab[]; activeTabId: string } | null>(null);
 
   // Subscribe to Hub state & drop-target updates + initial hydration
   useEffect(() => {
@@ -524,11 +507,25 @@ export function useWorkbenchDockSync({
         lastRemoteRevisionRef.current = rev;
       }
 
+      if (Array.isArray(payload.recentSessions)) setRecentSessions(payload.recentSessions);
+      if (payload.group.originKind !== undefined) setOriginKind(payload.group.originKind ?? null);
+      if (payload.group.originSessionId !== undefined) {
+        setOriginSessionId(payload.group.originSessionId ?? null);
+      }
+
+      if (!detached && payload.dockSpaceFile) {
+        hydratedRef.current = true;
+        onDockSpaceFileRef.current?.(payload.dockSpaceFile, payload.dockToProjectId ?? null);
+        return;
+      }
+
+      const isTargetedMainDock =
+        !detached && Boolean(payload.dockToProjectId || payload.dockTargetSessionId !== undefined);
       // Detached windows hydrate from initial getState, then only apply structural Hub mutations
       // (detach/merge/dock/close/restore/init) — never overwrite live tabs on "sync" or "focus" broadcasts.
       const shouldApplyGroup = isInitialFetch
         ? detached
-        : payload.reason !== "sync" && payload.reason !== "focus";
+        : payload.reason !== "sync" && payload.reason !== "focus" && !payload.dockToProjectId;
       if (shouldApplyGroup) {
         hydratedRef.current = true;
         const appliedTabs = enrichTerminalTabsForSync(
@@ -538,17 +535,41 @@ export function useWorkbenchDockSync({
         );
         const appliedActiveId =
           appliedTabs.find((tab) => tab.id === payload.group.activeTabId)?.id ?? appliedTabs[0]?.id ?? "";
+        if (!detached) {
+          lastSyncedMainTabsRef.current = { tabs: appliedTabs, activeTabId: appliedActiveId };
+        }
         lastSyncedFingerprintRef.current = buildMainSyncFingerprint({
           projectId: payload.group.projectId,
           projectRoot: payload.group.projectRoot,
           projectName: payload.group.projectName,
           activeSessionId: payload.group.activeSessionId,
+          ...(!detached
+            ? {
+                activeSessionTitle: payload.group.activeSessionTitle ?? null,
+                mainNavTab: payload.group.mainNavTab,
+              }
+            : {}),
           tabs: appliedTabs,
           activeTabId: appliedActiveId,
         });
         onApplyRemoteGroupRef.current(payload);
       } else if (isInitialFetch) {
         hydratedRef.current = true;
+      }
+
+      if (isTargetedMainDock) {
+        if (onDockTargetSessionRef.current) {
+          onDockTargetSessionRef.current({
+            targetSessionId: payload.dockTargetSessionId,
+            dockToProjectId: payload.dockToProjectId ?? null,
+            incomingTabs: payload.dockIncomingTabs,
+            activeTabId: payload.dockActiveTabId,
+            insertIndex: payload.dockInsertIndex,
+          });
+        } else if (payload.expandMainPane) {
+          onExpandMainPaneRef.current?.();
+        }
+        return;
       }
       if (!detached && payload.expandMainPane) {
         onExpandMainPaneRef.current?.();
@@ -588,19 +609,32 @@ export function useWorkbenchDockSync({
     };
   }, [enabled, windowId, detached]);
 
-  // Keep both main and detached window groups synchronized with Hub (echo-free via fingerprint match)
+  // Keep both main and detached window groups synchronized with Hub (echo-free via fingerprint match).
+  // When main enters Loomi mode (syncOutbound === false), keep mainNavTab/activeSessionTitle synced
+  // without overwriting Chat workbench tabs.
   useEffect(() => {
-    if (!enabled || !syncOutbound || !hydratedRef.current || typeof window === "undefined") return;
+    if (!enabled || !hydratedRef.current || typeof window === "undefined") return;
+    if (detached && !syncOutbound) return;
     const syncGroup = window.veloom?.workbench?.syncMainGroup;
     if (typeof syncGroup !== "function") return;
-    const serializedTabs = enrichTerminalTabsForSync(tabs);
-    const payload = {
+    const serializedTabs = syncOutbound
+      ? enrichTerminalTabsForSync(tabs)
+      : (lastSyncedMainTabsRef.current?.tabs ?? enrichTerminalTabsForSync(tabs));
+    const effectiveActiveTabId = syncOutbound
+      ? activeTabId
+      : (lastSyncedMainTabsRef.current?.activeTabId ?? activeTabId);
+    if (!detached && syncOutbound) {
+      lastSyncedMainTabsRef.current = { tabs: serializedTabs, activeTabId: effectiveActiveTabId };
+    }
+    const payload: WorkbenchSyncMainGroupRequest = {
       projectId,
       projectRoot,
       projectName,
       activeSessionId: activeSessionId ?? null,
+      ...(!detached && activeSessionTitle !== undefined ? { activeSessionTitle } : {}),
+      ...(!detached && mainNavTab !== undefined ? { mainNavTab } : {}),
       tabs: serializedTabs,
-      activeTabId,
+      activeTabId: effectiveActiveTabId,
     };
     const fingerprint = buildMainSyncFingerprint(payload);
     if (fingerprint === lastSyncedFingerprintRef.current) return;
@@ -608,9 +642,22 @@ export function useWorkbenchDockSync({
     void syncGroup(payload)
       .then((res) => {
         if (res && Array.isArray(res.windows)) setWindows(res.windows);
+        if (res && Array.isArray(res.recentSessions)) setRecentSessions(res.recentSessions);
       })
       .catch(() => {});
-  }, [enabled, syncOutbound, projectId, projectRoot, projectName, activeSessionId, tabs, activeTabId]);
+  }, [
+    enabled,
+    syncOutbound,
+    detached,
+    projectId,
+    projectRoot,
+    projectName,
+    activeSessionId,
+    activeSessionTitle,
+    mainNavTab,
+    tabs,
+    activeTabId,
+  ]);
 
   const detachTabIds = useCallback(
     async (tabIds: string[]): Promise<boolean> => {
@@ -717,39 +764,29 @@ export function useWorkbenchDockSync({
     [windowId]
   );
 
-  const dockToMain = useCallback(async (): Promise<boolean> => {
-    if (!detached || windowId === "main") return false;
-    const api = typeof window !== "undefined" ? window.veloom?.workbench : undefined;
-    if (!api?.dockWindow) return false;
-    const allIds = tabsRef.current.map((t) => t.id);
-    const prep =
-      allIds.length > 0
-        ? await prepareTabsForMigration(tabsRef.current, allIds)
-        : { ok: true, transferSnapshots: {}, migratedTerminalTabIds: [] };
-    if (!prep.ok) return false;
-    try {
-      const res = await api.dockWindow({
+  const dockToMain = useCallback(
+    async (options?: WorkbenchDockActionOptions): Promise<boolean> => {
+      if (!detached || windowId === "main") return false;
+      const api = typeof window !== "undefined" ? window.veloom?.workbench : undefined;
+      if (!api?.dockWindow) return false;
+      const targetTabIds = resolveDockTargetTabIds(tabsRef.current, activeTabIdRef.current, options);
+      const prep =
+        targetTabIds.length > 0
+          ? await prepareTabsForMigration(tabsRef.current, targetTabIds)
+          : { ok: true, transferSnapshots: {}, migratedTerminalTabIds: [] };
+      if (!prep.ok) return false;
+      return executeDockWindowWithConfirm({
+        api,
         windowId,
         transferSnapshots: prep.transferSnapshots,
+        options,
+        windows: windowsRef.current,
+        projectName: projectNameRef.current,
+        onRollback: () => rollbackMigratingTerminals(prep.migratedTerminalTabIds),
       });
-      if (!res?.ok) {
-        rollbackMigratingTerminals(prep.migratedTerminalTabIds);
-        pushFloatingToast(translate("dr.wb.dockFailed", { error: res?.error || "unknown" }), {
-          scope: "right",
-          tone: "error",
-        });
-        return false;
-      }
-      return true;
-    } catch (err) {
-      rollbackMigratingTerminals(prep.migratedTerminalTabIds);
-      pushFloatingToast(
-        translate("dr.wb.dockFailed", { error: err instanceof Error ? err.message : String(err) }),
-        { scope: "right", tone: "error" }
-      );
-      return false;
-    }
-  }, [detached, windowId]);
+    },
+    [detached, windowId]
+  );
 
   const requestTearOffStart = useCallback(
     async (_mode: "tab" | "pane", tabIds: string[]): Promise<boolean> => {
@@ -793,18 +830,21 @@ export function useWorkbenchDockSync({
   );
 
   const otherWindows = useMemo<OtherWorkbenchWindowOption[]>(
-    () =>
-      windows
-        .filter((w) => w.windowId !== windowId)
-        .map((w) => ({
-          windowId: w.windowId,
-          label:
-            w.windowId === "main"
-              ? translate("dr.wb.mainWindowLabel")
-              : w.activeTabTitle || w.projectName || w.title || w.windowId,
-          tabCount: w.tabCount,
-        })),
+    () => buildOtherWindowOptions(windows, windowId),
     [windows, windowId]
+  );
+
+  const dockContext = useMemo<WorkbenchDockContext>(
+    () =>
+      buildWorkbenchDockContext({
+        windows,
+        tabs,
+        activeTabId,
+        originKind,
+        originSessionId,
+        recentSessions,
+      }),
+    [windows, tabs, activeTabId, originKind, originSessionId, recentSessions]
   );
 
   const edgeDockActive = Boolean(
@@ -830,8 +870,8 @@ export function useWorkbenchDockSync({
         void moveTabToWindow(tabId, targetId);
       },
       onDockToMain: detached
-        ? () => {
-            void dockToMain();
+        ? (options?: WorkbenchDockActionOptions) => {
+            void dockToMain(options);
           }
         : undefined,
       onReorderTab: (from, to) => onReorderTabRef.current(from, to),
@@ -857,6 +897,8 @@ export function useWorkbenchDockSync({
   return {
     windows,
     otherWindows,
+    recentSessions,
+    dockContext,
     dropTarget,
     edgeDockActive,
     maxDetachedWindows,

@@ -6,6 +6,7 @@ import {
   isWorkbenchWindowId,
   type WorkbenchFindDetachedFileResult,
   type WorkbenchOpenFileInDetachedWindowResult,
+  type WorkbenchOriginKind,
   type WorkbenchWindowId,
   type WorkbenchWindowSummary,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
@@ -272,6 +273,7 @@ export interface OpenFileEntryInDetachedWindowOptions {
   targetLine?: number;
   location?: SearchLocation;
   sessionId?: string | null;
+  originKind?: WorkbenchOriginKind;
   spaceEditorContext?: {
     isManualDirtyEditor: boolean;
     isDirty: boolean;
@@ -299,6 +301,7 @@ export async function openFileEntryInDetachedWindow(
     targetLine,
     location,
     sessionId = null,
+    originKind,
     spaceEditorContext,
     toastScope = "app",
   } = options;
@@ -359,6 +362,7 @@ export async function openFileEntryInDetachedWindow(
       targetLine,
       location,
       sessionId,
+      ...(originKind ? { originKind } : {}),
     });
 
     if (!res?.ok) {
@@ -448,6 +452,8 @@ export function useSpaceDetachedWindowSync(params: {
         projectRoot: project.path,
         projectName: project.name,
         entry,
+        sessionId: null,
+        originKind: "space",
         toastScope: "app",
       });
     },
@@ -465,6 +471,8 @@ export function useSpaceDetachedWindowSync(params: {
         initialMode: context.initialMode,
         targetLine: context.targetLine,
         location: context.location,
+        sessionId: null,
+        originKind: "space",
         spaceEditorContext: {
           isManualDirtyEditor: context.isManualDirtyEditor,
           isDirty: context.isDirty || dirtyRef.current,
@@ -577,6 +585,7 @@ export function useWorkspaceTreeDetachedActions(params: {
         projectRoot,
         projectName: projectName ?? null,
         entry,
+        originKind: "chat",
         toastScope: "right",
       });
     },
