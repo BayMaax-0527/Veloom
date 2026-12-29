@@ -1,6 +1,7 @@
 import { isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
 import type React from "react";
 import {
+  AppWindow,
   AtSign,
   CheckSquare,
   FileSpreadsheet,
@@ -23,6 +24,7 @@ import {
 import type { FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 import type { FileMenuAnchor } from "./FileActionMenu.js";
+import styles from "./SpaceCatalogEntries.module.css";
 import { classifyFileEntry, formatBytes, formatModifiedTime } from "./SpaceViewHelpers.js";
 
 export interface SpaceCatalogEntriesProps {
@@ -41,6 +43,8 @@ export interface SpaceCatalogEntriesProps {
   contextMenuPath: string | null;
   onToggleSelectPath: (filePath: string) => void;
   onOpenEntry: (entry: FileEntry) => void;
+  isFileInDetachedWindow?: (filePath: string) => boolean;
+  onFocusDetachedEntry?: (entry: FileEntry) => void;
   onAttachEntryToChat?: (entry: FileEntry) => void;
   onSetContextMenu: (menu: { anchor: FileMenuAnchor; entry: FileEntry } | null) => void;
   onStartDrag: (event: React.DragEvent<HTMLElement>, entry: FileEntry) => void;
@@ -66,6 +70,8 @@ export function SpaceCatalogEntries({
   contextMenuPath,
   onToggleSelectPath,
   onOpenEntry,
+  isFileInDetachedWindow,
+  onFocusDetachedEntry,
   onAttachEntryToChat,
   onSetContextMenu,
   onStartDrag,
@@ -75,6 +81,31 @@ export function SpaceCatalogEntries({
   onFolderDrop,
 }: SpaceCatalogEntriesProps) {
   const { t } = useT();
+
+  function renderDetachedBadge(entry: FileEntry, variant: "list" | "grid") {
+    if (entry.isDirectory || !isFileInDetachedWindow?.(entry.path)) return null;
+    const tooltip = t("sf.catalog.inDetachedWindowTooltip");
+    const ariaLabel = t("sf.catalog.focusDetachedWindowAria", { name: entry.name });
+    return (
+      <button
+        type="button"
+        className={`${styles.detachedBadge} ${
+          variant === "grid" ? styles.detachedBadgeGrid : styles.detachedBadgeList
+        }`}
+        data-testid="space-file-detached-badge"
+        title={tooltip}
+        aria-label={ariaLabel}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (onFocusDetachedEntry) onFocusDetachedEntry(entry);
+          else onOpenEntry(entry);
+        }}
+      >
+        <AppWindow size={11} className={styles.detachedBadgeIcon} aria-hidden="true" />
+        <span className={styles.detachedBadgeLabel}>{t("sf.catalog.inDetachedWindowBadge")}</span>
+      </button>
+    );
+  }
 
   function renderMoreButton(entry: FileEntry, grid = false) {
     const moreLabel = t("sf.common.itemMoreActions", { name: entry.name });
@@ -169,55 +200,58 @@ export function SpaceCatalogEntries({
                   {isSelected ? <CheckSquare size={14} /> : <Square size={14} />}
                 </button>
               )}
-              <button
-                type="button"
-                className="space-grid-thumb"
-                title={
-                  selectionMode
-                    ? isSelected
-                      ? t("sf.catalog.deselect")
-                      : t("sf.catalog.selectThis")
-                    : entry.relativePath
-                }
-                onClick={(event) => {
-                  if (selectionMode || (!isInboxRoot && (event.metaKey || event.ctrlKey))) {
-                    onToggleSelectPath(entry.path);
-                  } else {
-                    onOpenEntry(entry);
+              <div className={styles.gridThumbWrap}>
+                <button
+                  type="button"
+                  className="space-grid-thumb"
+                  title={
+                    selectionMode
+                      ? isSelected
+                        ? t("sf.catalog.deselect")
+                        : t("sf.catalog.selectThis")
+                      : entry.relativePath
                   }
-                }}
-              >
-                {isImg ? (
-                  <img src={buildLocalMediaUrl(project.path, entry.path)} alt={entry.name} loading="lazy" />
-                ) : isVid ? (
-                  <div className="space-grid-glyph">
-                    <Film size={24} />
-                    <span>{entry.ext.replace(/^\./, "").toUpperCase()}</span>
-                  </div>
-                ) : isAud ? (
-                  <div className="space-grid-glyph">
-                    <Music size={24} />
-                    <span>{entry.ext.replace(/^\./, "").toUpperCase()}</span>
-                  </div>
-                ) : (
-                  <div className="space-grid-glyph">
-                    {kind === "folder" ? (
-                      <Folder size={24} />
-                    ) : kind === "mindmap" ? (
-                      <GitBranch size={24} />
-                    ) : kind === "office" ? (
-                      <Presentation size={24} />
-                    ) : kind === "spreadsheet" ? (
-                      <FileSpreadsheet size={24} />
-                    ) : (
-                      <FileText size={24} />
-                    )}
-                    <span>
-                      {kind === "folder" ? t("sf.common.folder") : entry.ext || t("sf.common.file")}
-                    </span>
-                  </div>
-                )}
-              </button>
+                  onClick={(event) => {
+                    if (selectionMode || (!isInboxRoot && (event.metaKey || event.ctrlKey))) {
+                      onToggleSelectPath(entry.path);
+                    } else {
+                      onOpenEntry(entry);
+                    }
+                  }}
+                >
+                  {isImg ? (
+                    <img src={buildLocalMediaUrl(project.path, entry.path)} alt={entry.name} loading="lazy" />
+                  ) : isVid ? (
+                    <div className="space-grid-glyph">
+                      <Film size={24} />
+                      <span>{entry.ext.replace(/^\./, "").toUpperCase()}</span>
+                    </div>
+                  ) : isAud ? (
+                    <div className="space-grid-glyph">
+                      <Music size={24} />
+                      <span>{entry.ext.replace(/^\./, "").toUpperCase()}</span>
+                    </div>
+                  ) : (
+                    <div className="space-grid-glyph">
+                      {kind === "folder" ? (
+                        <Folder size={24} />
+                      ) : kind === "mindmap" ? (
+                        <GitBranch size={24} />
+                      ) : kind === "office" ? (
+                        <Presentation size={24} />
+                      ) : kind === "spreadsheet" ? (
+                        <FileSpreadsheet size={24} />
+                      ) : (
+                        <FileText size={24} />
+                      )}
+                      <span>
+                        {kind === "folder" ? t("sf.common.folder") : entry.ext || t("sf.common.file")}
+                      </span>
+                    </div>
+                  )}
+                </button>
+                {renderDetachedBadge(entry, "grid")}
+              </div>
               {renderMoreButton(entry, true)}
               <div className="space-grid-meta">
                 <span className="space-grid-name" title={entry.relativePath}>
@@ -324,6 +358,7 @@ export function SpaceCatalogEntries({
                   )}
                 </span>
               </button>
+              {renderDetachedBadge(entry, "list")}
             </div>
             <span className="space-row-type">
               {kind === "folder"

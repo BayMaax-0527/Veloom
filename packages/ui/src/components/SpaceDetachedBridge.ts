@@ -9,9 +9,13 @@ import {
   type WorkbenchWindowId,
   type WorkbenchWindowSummary,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
-import { sameWorkspacePath, workspacePathCompareKey } from "@veloom/shared/WorkspacePath.js";
+import {
+  isPathWithinRoot,
+  sameWorkspacePath,
+  workspacePathCompareKey,
+} from "@veloom/shared/WorkspacePath.js";
 import type React from "react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
@@ -65,6 +69,119 @@ export function findDetachedWindowHoldingFile(
     }
   }
   return null;
+}
+
+export function collectDetachedOpenFileKeys(
+  windows: readonly WorkbenchWindowSummary[] | undefined,
+  projectRoot: string | null | undefined,
+  projectId?: string | null
+): Set<string> {
+  const keys = new Set<string>();
+  if (!windows || !projectRoot) return keys;
+  for (const win of windows) {
+    if (!isDetachedWorkbenchWindowId(win.windowId)) continue;
+    if (win.projectRoot && !sameWorkspacePath(win.projectRoot, projectRoot)) continue;
+    if (!win.projectRoot && projectId && win.projectId && win.projectId !== projectId) continue;
+    if (!Array.isArray(win.openFilePaths)) continue;
+    for (const openPath of win.openFilePaths) {
+      if (typeof openPath !== "string" || !openPath.trim()) continue;
+      if (!isPathWithinRoot(openPath, projectRoot)) continue;
+      keys.add(workspacePathCompareKey(openPath));
+    }
+  }
+  return keys;
+}
+
+function areKeySetsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const key of a) {
+    if (!b.has(key)) return false;
+  }
+  return true;
+}
+
+export function useDetachedOpenFilePaths(
+  projectRoot: string | null | undefined,
+  projectId?: string | null
+): {
+  detachedOpenFileKeys: ReadonlySet<string>;
+  isFileInDetachedWindow: (filePath: string) => boolean;
+  refreshDetachedWindows: () => void;
+} {
+  const windowsRef = useRef<WorkbenchWindowSummary[]>([]);
+  const mountedRef = useRef(true);
+  const [detachedOpenFileKeys, setDetachedOpenFileKeys] = useState<ReadonlySet<string>>(() => new Set());
+
+  const applyWindows = useCallback(
+    (windows: readonly WorkbenchWindowSummary[]) => {
+      windowsRef.current = [...windows];
+      const next = collectDetachedOpenFileKeys(windows, projectRoot, projectId);
+      setDetachedOpenFileKeys((prev) => (areKeySetsEqual(prev, next) ? prev : next));
+    },
+    [projectRoot, projectId]
+  );
+
+  const refreshDetachedWindows = useCallback(() => {
+    if (!projectRoot) return;
+    const wb = tryGetVeloomClient()?.workbench;
+    if (typeof wb?.listWindows !== "function") return;
+    void wb
+      .listWindows()
+      .then((list) => {
+        if (mountedRef.current && Array.isArray(list)) {
+          applyWindows(list);
+        }
+      })
+      .catch(() => {});
+  }, [projectRoot, applyWindows]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const nextFromCache = collectDetachedOpenFileKeys(windowsRef.current, projectRoot, projectId);
+    setDetachedOpenFileKeys((prev) => (areKeySetsEqual(prev, nextFromCache) ? prev : nextFromCache));
+    if (!projectRoot) return;
+    const wb = tryGetVeloomClient()?.workbench;
+    if (!wb) return;
+    let active = true;
+    let receivedPush = false;
+    const unsub =
+      typeof wb.onStateUpdated === "function"
+        ? wb.onStateUpdated((payload) => {
+            if (!active || !Array.isArray(payload?.windows)) return;
+            receivedPush = true;
+            applyWindows(payload.windows);
+          })
+        : undefined;
+    if (typeof wb.listWindows === "function") {
+      void wb
+        .listWindows()
+        .then((list) => {
+          if (active && !receivedPush && Array.isArray(list)) {
+            applyWindows(list);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+      mountedRef.current = false;
+      unsub?.();
+    };
+  }, [projectRoot, projectId, applyWindows]);
+
+  const isFileInDetachedWindow = useCallback(
+    (filePath: string): boolean => {
+      if (!filePath || detachedOpenFileKeys.size === 0) return false;
+      return detachedOpenFileKeys.has(workspacePathCompareKey(filePath));
+    },
+    [detachedOpenFileKeys]
+  );
+
+  return {
+    detachedOpenFileKeys,
+    isFileInDetachedWindow,
+    refreshDetachedWindows,
+  };
 }
 
 export async function findAndFocusDetachedFile(params: {
@@ -290,6 +407,10 @@ export function useSpaceDetachedWindowSync(params: {
 }) {
   const { project, openFile, dirtyRef, manualDirtyEditorRef, exitOpenFileImmediately, onInfoToast } = params;
   const projectRoot = project?.path ?? null;
+  const { isFileInDetachedWindow, refreshDetachedWindows } = useDetachedOpenFilePaths(
+    projectRoot,
+    project?.id ?? null
+  );
 
   useEffect(() => {
     if (!openFile || !projectRoot) return;
@@ -355,9 +476,28 @@ export function useSpaceDetachedWindowSync(params: {
     [project, openFile, dirtyRef, exitOpenFileImmediately]
   );
 
+  const handleFocusDetachedEntry = useCallback(
+    (entry: FileEntry) => {
+      if (!project || entry.isDirectory) return;
+      void findAndFocusDetachedFile({
+        projectId: project.id,
+        projectRoot: project.path,
+        filePath: entry.path,
+        fileName: entry.name,
+        focusIfFound: true,
+        toastScope: "app",
+      }).then((res) => {
+        if (!res.found) refreshDetachedWindows();
+      });
+    },
+    [project, refreshDetachedWindows]
+  );
+
   return {
     handleOpenEntryInDetachedWindow,
     handleMoveEditorToDetachedWindow,
+    isFileInDetachedWindow,
+    handleFocusDetachedEntry,
   };
 }
 

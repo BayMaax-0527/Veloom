@@ -299,7 +299,12 @@ export function SpaceView({
     [openFile, exitOpenFileImmediately, confirmDiscardSpaceEdits]
   );
 
-  const { handleOpenEntryInDetachedWindow, handleMoveEditorToDetachedWindow } = useSpaceDetachedWindowSync({
+  const {
+    handleOpenEntryInDetachedWindow,
+    handleMoveEditorToDetachedWindow,
+    isFileInDetachedWindow,
+    handleFocusDetachedEntry,
+  } = useSpaceDetachedWindowSync({
     project,
     openFile,
     dirtyRef,
@@ -826,6 +831,8 @@ export function SpaceView({
       onNavigateParent={(targetPath) => void returnToDirectory(targetPath)}
       onOpenEntry={(entry) => void openEntry(entry)}
       onOpenInDetachedWindow={handleOpenEntryInDetachedWindow}
+      isFileInDetachedWindow={isFileInDetachedWindow}
+      onFocusDetachedEntry={handleFocusDetachedEntry}
       onToggleSelectPath={toggleSelectPath}
       onSelectAllOrNone={() => setSelectedEntries(selection.toggleVisible())}
       onOpenCreateModal={(kind) => {
