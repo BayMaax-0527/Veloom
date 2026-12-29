@@ -31,8 +31,8 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComputerUseMonitorSnapshot } from "../../../shared/src/ComputerUseTypes.js";
-import { getRenderableBlocks } from "../../../shared/src/Timeline.js";
+import type { ComputerUseMonitorSnapshot } from "@veloom/shared/ComputerUseTypes.js";
+import { getRenderableBlocks } from "@veloom/shared/Timeline.js";
 import {
   AttachmentTypeGlyph,
   attachmentCategory,

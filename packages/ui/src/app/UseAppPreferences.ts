@@ -9,7 +9,7 @@ import {
   type AppPreferences,
   type AppPreferencesPatch,
   type ThemePreference,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { DEFAULT_PREFERENCES } from "./AppTypes.js";
 import { syncDocumentLocale } from "./UseLocale.js";

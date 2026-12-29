@@ -1,5 +1,5 @@
-import { check } from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs } from "../../../packages/context-loom/src/core/WindowAging.js";
+import { check } from "@veloom/context-loom/core/Contracts.js";
+import { dayMs } from "@veloom/context-loom/core/WindowAging.js";
 
 export interface Civil {
   wall: number;

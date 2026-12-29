@@ -1,7 +1,7 @@
 import { Check, Download, ImageOff, Loader2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import type { ToolCallImagePreview } from "../../../shared/src/Types.js";
+import type { ToolCallImagePreview } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { pushFloatingToast } from "./FloatingToast.js";

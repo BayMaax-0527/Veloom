@@ -1,10 +1,6 @@
 import { scrollToRow } from "./UseTranscriptWindow.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type {
-  ElicitationRequestPayload,
-  MessageRecord,
-  PermissionRequestPayload,
-} from "../../../shared/src/Types.js";
+import type { ElicitationRequestPayload, MessageRecord, PermissionRequestPayload } from "@veloom/shared";
 import type { AppNavTab, LiveTurnState } from "./AppTypes.js";
 import { loadSessionScrollOffset, saveSessionScrollOffset } from "./WorkspaceScenePersistence.js";
 

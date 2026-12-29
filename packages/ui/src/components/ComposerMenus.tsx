@@ -23,8 +23,8 @@ import {
 } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
-import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
-import type { PromptAttachment } from "../../../shared/src/Types.js";
+import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
+import type { PromptAttachment } from "@veloom/shared";
 import { attachmentDedupKey, type MentionOption, type SlashOption } from "./ComposerHelpers.js";
 
 export interface ComposerContextBarProps {

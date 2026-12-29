@@ -16,20 +16,14 @@ import {
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
-import {
-  check,
-  hash,
-  iso,
-  requireItem,
-  type Binding,
-} from "../../../packages/context-loom/src/core/Contracts.js";
+import { check, hash, iso, requireItem, type Binding } from "@veloom/context-loom/core/Contracts.js";
 import {
   applyPatch,
   ticketId,
   type DeliveryMaterial,
   type SourceCheck,
-} from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
-import type { Verification } from "../../../packages/context-loom/src/core/Delivery.js";
+} from "@veloom/context-loom/core/DeliveryPrimitives.js";
+import type { Verification } from "@veloom/context-loom/core/Delivery.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";

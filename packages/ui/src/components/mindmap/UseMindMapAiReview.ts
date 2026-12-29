@@ -6,8 +6,8 @@ import {
   parseMindMapJson,
   type MindMapDiffItem,
   type MindMapDocument,
-} from "../../../../shared/src/Mindmap.js";
-import type { CanvasDraftRecord } from "../../../../shared/src/Types.js";
+} from "@veloom/shared/Mindmap.js";
+import type { CanvasDraftRecord } from "@veloom/shared";
 import { useT } from "../../app/UseLocale.js";
 import type { DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 import { buildMindMapAiPrompt, type ModalDialog } from "./MindMapTypes.js";

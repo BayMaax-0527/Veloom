@@ -6,7 +6,7 @@ import {
   sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
 import { Folder } from "lucide-react";
-import type { FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+import type { FileEntry, ProjectRecord } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { MovePreview, type SpaceSelection } from "./SpaceSelection.js";

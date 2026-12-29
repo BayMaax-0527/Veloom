@@ -1,14 +1,6 @@
 import { veloomLogger } from "./VeloomLogger.js";
-import {
-  applyStreamEventToBlocks,
-  extractLegacySummaryFromBlocks,
-} from "../../../packages/shared/src/Timeline.js";
-import type {
-  ProjectRecord,
-  ScheduledTaskRecord,
-  ScheduledTaskRunRecord,
-  StreamEvent,
-} from "../../../packages/shared/src/Types.js";
+import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
+import type { ProjectRecord, ScheduledTaskRecord, ScheduledTaskRunRecord, StreamEvent } from "@veloom/shared";
 import {
   lacksNativeAuthorization,
   nativeAuthorizationMessage,

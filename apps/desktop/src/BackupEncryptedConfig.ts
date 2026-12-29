@@ -6,19 +6,19 @@ import {
   isBlockedMarketplaceSource,
   isBlockedMcpServer,
   isBlockedModelId,
-} from "../../../packages/shared/src/BlockedProviders.js";
-import { isBlockedRuntimeEnvVarName } from "../../../packages/shared/src/SecurityRules.js";
+} from "@veloom/shared/BlockedProviders.js";
+import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
 import {
   decryptSecret,
   encryptSecret,
   sanitizePermissionPolicy,
   sanitizePreferences,
   type SecretCodec,
-} from "../../../packages/config-store/src/StoreHelpers.js";
+} from "@veloom/config-store/StoreHelpers.js";
 import {
   PERSONAL_SKILLS_REGISTRY_FILE,
   type PersistedPersonalSkillsRegistry,
-} from "../../../packages/config-store/src/StorePersonalSkills.js";
+} from "@veloom/config-store/StorePersonalSkills.js";
 import { readOptional, resolveUnder } from "./BackupFiles.js";
 
 type Fields = Record<string, unknown>;

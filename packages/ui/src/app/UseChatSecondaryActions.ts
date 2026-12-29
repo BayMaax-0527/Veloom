@@ -12,7 +12,7 @@ import type {
 } from "@veloom/shared/Types.js";
 import { isPathWithinRoot } from "@veloom/shared/WorkspacePath.js";
 import type React from "react";
-import { isImageMediaExt } from "../../../shared/src/MediaPortals.js";
+import { isImageMediaExt } from "@veloom/shared/MediaPortals.js";
 import { confirmAction } from "../components/ConfirmDialog.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";

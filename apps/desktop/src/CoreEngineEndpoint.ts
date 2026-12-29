@@ -1,7 +1,7 @@
 import { assertAllowedApiRequest } from "@veloom/shared/BlockedProviders.js";
-import { buildGeminiUrl, buildOpenAiUrl } from "../../../packages/acp-gateway/src/ApiClientStream.js";
-import { check } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { ApiProtocol, ApiProviderProfile } from "../../../packages/shared/src/CoreTypes.js";
+import { buildGeminiUrl, buildOpenAiUrl } from "@veloom/acp-gateway/ApiClientStream.js";
+import { check } from "@veloom/context-loom/core/Contracts.js";
+import type { ApiProtocol, ApiProviderProfile } from "@veloom/shared/CoreTypes.js";
 
 const SUPPORTED_PROTOCOLS = new Set<ApiProtocol>(["openai-compatible", "gemini"]);
 

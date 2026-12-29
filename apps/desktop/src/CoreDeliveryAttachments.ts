@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import { check, hash } from "../../../packages/context-loom/src/core/Contracts.js";
-import { safeLine } from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
+import { check, hash } from "@veloom/context-loom/core/Contracts.js";
+import { safeLine } from "@veloom/context-loom/core/DeliveryPrimitives.js";
 
 export interface MailAttachment {
   name: string;

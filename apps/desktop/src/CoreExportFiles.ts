@@ -4,7 +4,7 @@ import { lstat, mkdir, open, realpath, type FileHandle } from "node:fs/promises"
 import { isAbsolute, join, resolve } from "node:path";
 import { trashBackupPath } from "./BackupTrash.js";
 import { exportOrigin, type RecordExport } from "./CoreExportOrigins.js";
-import { exportPrefix, type ExportIssue } from "../../../packages/shared/src/LoomExport.js";
+import { exportPrefix, type ExportIssue } from "@veloom/shared/LoomExport.js";
 
 /** A label must never be interpreted as a path. Room for prefix, collision suffix and extension
  * is reserved in bytes, not JavaScript code units. */

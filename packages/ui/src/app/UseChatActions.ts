@@ -5,9 +5,9 @@ import {
   hasBrief,
   type MatterTurnTarget,
   matterAttachmentHandle,
-} from "../../../shared/src/MatterAttachment.js";
-import { MIND_MAP_BRANCH_ERROR } from "../../../shared/src/Mindmap.js";
-import type { MessageRecord, ProjectRecord, ProviderId } from "../../../shared/src/Types.js";
+} from "@veloom/shared/MatterAttachment.js";
+import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
+import type { MessageRecord, ProjectRecord, ProviderId } from "@veloom/shared";
 import { hasChatPayload, parseControlSlashCommand } from "../components/ComposerHelpers.js";
 import { clearProjectEditorDrafts } from "../components/EditorDrafts.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";

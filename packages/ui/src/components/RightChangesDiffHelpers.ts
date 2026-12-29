@@ -1,6 +1,6 @@
 import { t as translate } from "@veloom/shared/I18n.js";
 import { diffLines } from "diff";
-import type { GitFileChange } from "../../../shared/src/Types.js";
+import type { GitFileChange } from "@veloom/shared";
 
 export interface DiffRow {
   kind: "context" | "add" | "del";

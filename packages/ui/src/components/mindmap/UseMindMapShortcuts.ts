@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { MindMapNode } from "../../../../shared/src/Mindmap.js";
+import type { MindMapNode } from "@veloom/shared/Mindmap.js";
 import type { InteractionMode, ModalDialog, RelationSelection } from "./MindMapTypes.js";
 
 export interface UseMindMapShortcutsParams {

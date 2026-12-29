@@ -7,7 +7,7 @@ import type {
   ProviderId,
   SearchLocation,
   SidechatThread,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";

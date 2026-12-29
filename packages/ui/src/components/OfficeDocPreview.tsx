@@ -2,12 +2,7 @@ import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { ArrowLeft, Edit3, FileText, Layers, RefreshCw, Sparkles } from "lucide-react";
 import type { ComponentProps } from "react";
 import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import type {
-  OfficePreviewData,
-  PdfRegionRect,
-  PptBlockPreview,
-  SearchLocation,
-} from "../../../shared/src/Types.js";
+import type { OfficePreviewData, PdfRegionRect, PptBlockPreview, SearchLocation } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";

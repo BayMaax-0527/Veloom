@@ -18,15 +18,15 @@ import {
   Music,
   Sparkles,
 } from "lucide-react";
-import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
+import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "@veloom/shared/AttachmentTypes.js";
 import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
 import {
   buildLocalMediaUrl,
   isAudioMediaExt,
   isImageMediaExt,
   isVideoMediaExt,
-} from "../../../shared/src/MediaPortals.js";
-import { sanitizeMindMapWebUrl } from "../../../shared/src/Mindmap.js";
+} from "@veloom/shared/MediaPortals.js";
+import { sanitizeMindMapWebUrl } from "@veloom/shared/Mindmap.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
@@ -34,7 +34,7 @@ import type {
   ProjectRecord,
   SpreadsheetPreviewData,
   SearchLocation,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";

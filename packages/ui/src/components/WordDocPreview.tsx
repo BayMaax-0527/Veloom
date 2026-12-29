@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import type { WordBlockPreview } from "../../../shared/src/Types.js";
+import type { WordBlockPreview } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";

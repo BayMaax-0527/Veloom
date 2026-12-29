@@ -10,8 +10,8 @@ import {
   resolveSafeSpawnCommand,
   setSingleEnvPath,
 } from "@veloom/shared/WinFsHelpers.js";
-import { expandSearchBinDirs } from "../../../packages/acp-gateway/src/Index.js";
-import type { PluginCliAuthProbeSpec } from "../../../packages/shared/src/Types.js";
+import { expandSearchBinDirs } from "@veloom/acp-gateway";
+import type { PluginCliAuthProbeSpec } from "@veloom/shared";
 
 const execFileAsync = promisify(execFile);
 

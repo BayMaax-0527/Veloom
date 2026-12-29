@@ -1,4 +1,4 @@
-import type { EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import type { EvidenceView } from "@veloom/shared/LoomCoreTypes.js";
 import { key } from "./Contracts.js";
 import type { LibraryContext, LibraryHistory, LibraryReference, LibrarySource } from "./LibraryDraft.js";
 

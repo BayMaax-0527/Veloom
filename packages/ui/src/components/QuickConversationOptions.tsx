@@ -12,12 +12,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
-import type {
-  ProviderConfigState,
-  ProviderId,
-  ProviderInfo,
-  SessionRecord,
-} from "../../../shared/src/Types.js";
+import type { ProviderConfigState, ProviderId, ProviderInfo, SessionRecord } from "@veloom/shared";
 import {
   CascadingSubmenuPortal,
   isWithinCascadingGroup,

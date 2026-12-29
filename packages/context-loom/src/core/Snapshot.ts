@@ -1,7 +1,7 @@
 import { restoreArchive, savedEntries } from "./LibraryArchive.js";
 import { deliveryGuards, restoreDeliveryGuards } from "./DeliveryGuards.js";
 import { packLibrary, stageLibraryRestore } from "./LibraryBackup.js";
-import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument } from "@veloom/shared/LoomCoreTypes.js";
 import {
   authorityMap,
   authorizedRevision,

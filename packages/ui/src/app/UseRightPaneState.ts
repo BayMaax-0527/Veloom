@@ -9,12 +9,7 @@ import {
 } from "@veloom/shared/WorkbenchWindowTypes.js";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  PlanReviewRequest,
-  ProjectRecord,
-  ScheduledTaskRecord,
-  SearchLocation,
-} from "../../../shared/src/Types.js";
+import type { PlanReviewRequest, ProjectRecord, ScheduledTaskRecord, SearchLocation } from "@veloom/shared";
 import type {
   ArtifactPreviewRequest,
   PlanPreviewRequest,

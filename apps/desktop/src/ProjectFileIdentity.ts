@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
-import { projectFileIdentity } from "../../../packages/shared/src/ProjectFiles.js";
-import type { PromptAttachment } from "../../../packages/shared/src/Types.js";
+import { projectFileIdentity } from "@veloom/shared/ProjectFiles.js";
+import type { PromptAttachment } from "@veloom/shared";
 
 export async function assertProjectFileIdentities(
   attachments: readonly PromptAttachment[],

@@ -1,6 +1,6 @@
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
-import type { MarketplaceCatalogResponse, ProjectRecord } from "../../../shared/src/Types.js";
+import type { MarketplaceCatalogResponse, ProjectRecord } from "@veloom/shared";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
 import { getNavLabel, type AppNavTab, type SpaceLocation } from "./AppTypes.js";

@@ -3,7 +3,7 @@ import { lstat, open, realpath } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isAbsolute, resolve } from "node:path";
-import type { CalendarFeedConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import type { CalendarFeedConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import {
   check,
   date,
@@ -14,8 +14,8 @@ import {
   type Original,
   type ReadIndex,
   type ReadPage,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
 import { parseCalendar, type CalendarInstance, type CalendarRemoval } from "./CoreCalendarIcs.js";
 import { macCalendar } from "./CoreCalendarMac.js";
 import { pinnedWebSocketOptions, type PublicWebRoute } from "./PublicWebDns.js";

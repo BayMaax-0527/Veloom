@@ -14,8 +14,8 @@ import {
   setSingleEnvPath,
   WIN_CMD_META_RE,
 } from "@veloom/shared/WinFsHelpers.js";
-import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
-import { expandSearchBinDirs, resolveExecutable } from "../../../packages/acp-gateway/src/Registry.js";
+import { hash } from "@veloom/context-loom/core/Contracts.js";
+import { expandSearchBinDirs, resolveExecutable } from "@veloom/acp-gateway/Registry.js";
 import { ConnectorIssue, ensure, type Session } from "./CoreConnectorSession.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
 

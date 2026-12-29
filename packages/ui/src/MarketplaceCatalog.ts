@@ -1,5 +1,5 @@
 import { t } from "@veloom/shared/I18n.js";
-import type { MarketplaceCatalogResponse, VeloomApi } from "../../shared/src/Types.js";
+import type { MarketplaceCatalogResponse, VeloomApi } from "@veloom/shared";
 
 type CatalogApi = Pick<VeloomApi["extensions"], "listMarketplace" | "loadMoreMarketplace">;
 type Page = Awaited<ReturnType<CatalogApi["loadMoreMarketplace"]>>;

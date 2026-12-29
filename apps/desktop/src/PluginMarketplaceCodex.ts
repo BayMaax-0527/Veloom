@@ -1,11 +1,7 @@
 import { readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import type {
-  MarketplacePluginItem,
-  PluginCapability,
-  PluginEngineScope,
-} from "../../../packages/shared/src/Types.js";
+import type { MarketplacePluginItem, PluginCapability, PluginEngineScope } from "@veloom/shared";
 import { ensurePopularityScore } from "./PluginMarketplaceCatalog.js";
 import {
   BUILTIN_HOST_PLUGIN_ICONS,

@@ -4,12 +4,12 @@ import type {
   CalendarFeedUpsertInput,
   MailAccountConfig,
   MailAccountUpsertInput,
-} from "../../shared/src/OfficeConnectorTypes.js";
-import { writeStateJson } from "../../shared/src/StateFiles.js";
+} from "@veloom/shared/OfficeConnectorTypes.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import {
   hasSameMailCredentialBinding,
   normalizeMailConnection,
-} from "../../shared/src/OfficeConnectorTypes.js";
+} from "@veloom/shared/OfficeConnectorTypes.js";
 import {
   ENCRYPTED_PREFIX,
   MASKED_SECRET,

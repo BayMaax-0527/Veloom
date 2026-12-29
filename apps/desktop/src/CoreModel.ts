@@ -1,24 +1,24 @@
-import { apiSessionProfile, openAiUsage } from "../../../packages/acp-gateway/src/ApiClientStream.js";
+import { apiSessionProfile, openAiUsage } from "@veloom/acp-gateway/ApiClientStream.js";
 import {
   decorateOpenAiChatRequestForSearch,
   inspectNativeSearchCapability,
-} from "../../../packages/acp-gateway/src/ApiNativeSearch.js";
-import { geminiThinkingConfig } from "../../../packages/acp-gateway/src/GeminiThinking.js";
+} from "@veloom/acp-gateway/ApiNativeSearch.js";
+import { geminiThinkingConfig } from "@veloom/acp-gateway/GeminiThinking.js";
 import {
   check,
   matchesReportedModel,
   type ModelResponse,
   type Request,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import { isHighThoughtLevel } from "../../../packages/context-loom/src/core/PromptBudget.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import { isHighThoughtLevel } from "@veloom/context-loom/core/PromptBudget.js";
 import {
   CircuitOpenError,
   EndpointCircuitBreaker,
   extractStructuredJson,
   fetchWithResilience,
   isContextOverflowError,
-} from "../../../packages/shared/src/LlmResilience.js";
-import type { ApiProviderProfile } from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/LlmResilience.js";
+import type { ApiProviderProfile } from "@veloom/shared";
 import type { CoreAcpRunner, CoreCharge, CoreUsageReceipt } from "./CoreAcpModel.js";
 import { buildGeminiUrl } from "@veloom/acp-gateway/ApiClientStream";
 import { coreApiTarget } from "./CoreEngineEndpoint.js";

@@ -4,14 +4,14 @@ import {
   isMindMapFileName,
   isOfficeDocExt,
   isSpreadsheetExt,
-} from "../../../packages/shared/src/AttachmentTypes.js";
+} from "@veloom/shared/AttachmentTypes.js";
 import { parseVeloomChartBlock, summarizeVeloomChartText } from "@veloom/shared/ChartEngine.js";
-import { parseMindMapJson } from "../../../packages/shared/src/Mindmap.js";
+import { parseMindMapJson } from "@veloom/shared/Mindmap.js";
 import type {
   ProjectContentSearchFileGroup,
   ProjectContentSearchOptions,
   SearchLocation,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
 import {
   createGlobFilter,

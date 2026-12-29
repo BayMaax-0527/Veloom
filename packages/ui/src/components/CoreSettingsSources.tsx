@@ -5,7 +5,7 @@ import {
   type ConnectorReadGrant,
   type ConnectorReadOption,
   connectorReadGrantSchema,
-} from "../../../shared/src/ConnectorReadTypes.js";
+} from "@veloom/shared/ConnectorReadTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";

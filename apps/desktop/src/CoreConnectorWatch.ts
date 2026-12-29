@@ -1,5 +1,5 @@
 import type { ConnectorChangeSet } from "@veloom/shared/ConnectorReadTypes.js";
-import type { Original } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { Original } from "@veloom/context-loom/core/Contracts.js";
 import { ensure, type Capability, type Session } from "./CoreConnectorSession.js";
 import type { Probe, ProbeContext } from "./CoreConnectorProbe.js";
 

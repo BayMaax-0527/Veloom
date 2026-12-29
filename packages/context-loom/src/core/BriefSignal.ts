@@ -1,4 +1,4 @@
-import type { CoreDocument, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProposal, EvidenceView } from "@veloom/shared/LoomCoreTypes.js";
 import { authorityMap, key, type Authorization } from "./Contracts.js";
 
 /** For inbox attention only. Delivery, command snapshots and decisions still use exact

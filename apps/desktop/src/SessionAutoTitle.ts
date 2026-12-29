@@ -1,13 +1,13 @@
 import type * as acp from "@agentclientprotocol/sdk";
-import { inspectNativeSearchCapability } from "../../../packages/acp-gateway/src/ApiNativeSearch.js";
-import { runApiTurn } from "../../../packages/acp-gateway/src/Index.js";
+import { inspectNativeSearchCapability } from "@veloom/acp-gateway/ApiNativeSearch.js";
+import { runApiTurn } from "@veloom/acp-gateway";
 import type {
   ApiProviderProfile,
   PromptAttachment,
   ProviderId,
   SessionRecord,
   UsageInfo,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 
 const AUTO_TITLE_TIMEOUT_MS = 12_000;
 const AUTO_TITLE_DEFAULT_MAX_LENGTH = 36;

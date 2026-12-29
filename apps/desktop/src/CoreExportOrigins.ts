@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs";
-import { check, hash } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { CoreDatabase } from "../../../packages/context-loom/src/core/Database.js";
+import { check, hash } from "@veloom/context-loom/core/Contracts.js";
+import type { CoreDatabase } from "@veloom/context-loom/core/Database.js";
 
 // A local file identity survives renames and in-place edits. Birth time distinguishes
 // reused inodes. No file names, text, content hashes or matter identifiers are stored.

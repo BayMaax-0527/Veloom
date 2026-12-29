@@ -1,5 +1,5 @@
 import { basename, resolve } from "node:path";
-import type { ActionMaterial } from "../../../packages/context-loom/src/lite/ActionMaterial.js";
+import type { ActionMaterial } from "@veloom/context-loom/lite/ActionMaterial.js";
 import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import type { CalendarFeedConfig, MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import type {
@@ -8,19 +8,19 @@ import type {
   PluginManifest,
 } from "@veloom/shared/PluginMarketplaceTypes.js";
 import type { SkillInfo } from "@veloom/shared/Types.js";
-import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
+import type { McpReadServer } from "@veloom/config-store/StoreMcp.js";
 import {
   check,
   key,
   requireItem,
   type Authorization,
   type Binding,
-} from "../../../packages/context-loom/src/core/Contracts.js";
+} from "@veloom/context-loom/core/Contracts.js";
 import {
   checkDeliveryAccess,
   safeLine,
   type DeliveryMaterial,
-} from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
+} from "@veloom/context-loom/core/DeliveryPrimitives.js";
 import { calendarWriteRoute, preflightMacCalendarWrite, type MacJxaRunner } from "./CoreCalendarWriteMac.js";
 import { trustedSource } from "./CoreConnectorCli.js";
 import { autoDetectedLocalCliPlugins } from "./CoreConnectors.js";

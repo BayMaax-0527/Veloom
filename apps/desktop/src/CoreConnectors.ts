@@ -7,19 +7,16 @@ import {
   type Binding,
   type ReadIndex,
   type ReadPage,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import { windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
-import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import { windowStart } from "@veloom/context-loom/core/WindowAging.js";
+import type { McpReadServer } from "@veloom/config-store/StoreMcp.js";
 import {
   connectorReadGrantSchema,
   type ConnectorChangeSet,
   type ConnectorReadGrant,
   type ConnectorReadOption,
-} from "../../../packages/shared/src/ConnectorReadTypes.js";
-import {
-  isPluginCompatibleWithEngine,
-  type PluginManifest,
-} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+} from "@veloom/shared/ConnectorReadTypes.js";
+import { isPluginCompatibleWithEngine, type PluginManifest } from "@veloom/shared/PluginMarketplaceTypes.js";
 import { AUTONOMOUS_SKILLS_TOOL, openCli, prepareCli, type CliTarget } from "./CoreConnectorCli.js";
 import { openMcp, prepareMcp, validateMcp, verifyMcpToken, type McpTarget } from "./CoreConnectorMcp.js";
 import { program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";

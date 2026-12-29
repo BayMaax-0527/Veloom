@@ -6,8 +6,8 @@ import type {
   BriefReference,
   BriefReply,
   CoreBrief,
-} from "../../../shared/src/LoomBrief.js";
-import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LoomBrief.js";
+import type { CoreDocument } from "@veloom/shared/LoomCoreTypes.js";
 import { amendedRevision, type AmendmentAttempt } from "./DeliveryAmendment.js";
 import { currentDeliveryPreview } from "./DeliveryMaterial.js";
 import { check, date, iso, key, type StoredOriginal } from "./Contracts.js";

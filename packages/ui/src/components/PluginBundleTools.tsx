@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { McpServerConfig, McpTestResult } from "../../../shared/src/Types.js";
+import type { McpServerConfig, McpTestResult } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 

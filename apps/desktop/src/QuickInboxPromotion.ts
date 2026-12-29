@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { QuickInboxDayDetail } from "../../../packages/shared/src/QuickInboxTypes.js";
+import type { QuickInboxDayDetail } from "@veloom/shared/QuickInboxTypes.js";
 import { dayEntries, inboxAsset } from "./QuickInboxStorage.js";
 
 export type InboxTarget = { id: string; name: string; path: string; domain: "work" | "personal" };

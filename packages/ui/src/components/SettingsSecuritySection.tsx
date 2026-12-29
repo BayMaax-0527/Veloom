@@ -1,7 +1,7 @@
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight, ChevronRight, FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { PermissionPolicy } from "../../../shared/src/Types.js";
+import type { PermissionPolicy } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { ComputerUsePanel } from "./ComputerUsePanel.js";

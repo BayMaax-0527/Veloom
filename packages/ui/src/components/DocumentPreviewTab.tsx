@@ -7,9 +7,9 @@ import {
   isMindMapFileName,
   isOfficeDocExt,
   isSpreadsheetExt,
-} from "../../../shared/src/AttachmentTypes.js";
+} from "@veloom/shared/AttachmentTypes.js";
 import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
-import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
+import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
 import { MediaPreviewStage } from "./MediaPreviewStage.js";
 import type {
   CanvasDraftRecord,
@@ -17,7 +17,7 @@ import type {
   OfficePreviewData,
   SpreadsheetPreviewData,
   SearchLocation,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { type AutoSaveScope, flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";

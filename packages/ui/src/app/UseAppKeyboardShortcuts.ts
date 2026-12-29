@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { ProjectRecord } from "../../../shared/src/Types.js";
+import type { ProjectRecord } from "@veloom/shared";
 import type { AppNavTab } from "./AppTypes.js";
 
 const NAV_TABS: AppNavTab[] = ["chat", "loom", "space", "schedules", "plugins"];

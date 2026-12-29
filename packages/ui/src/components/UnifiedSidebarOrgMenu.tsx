@@ -15,7 +15,7 @@ import {
 import type React from "react";
 import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
-import type { ConversationGroup, ConversationOrganization } from "../../../shared/src/Types.js";
+import type { ConversationGroup, ConversationOrganization } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { PortalMenuPosition } from "./UnifiedSidebarSessionRow.js";

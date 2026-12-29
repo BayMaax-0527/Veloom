@@ -20,7 +20,7 @@ import type {
   BackupScope,
   ProjectRecord,
   StorageBreakdownResult,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import styles from "./SettingsBackupPanel.module.css";

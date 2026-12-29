@@ -1,6 +1,6 @@
 import { memoryEngine } from "./ModelScope.js";
 import { z } from "zod";
-import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, EvidenceView } from "@veloom/shared/LoomCoreTypes.js";
 import {
   authorityMap,
   check,

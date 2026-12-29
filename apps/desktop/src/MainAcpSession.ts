@@ -3,16 +3,9 @@ import { dirname, join, relative } from "node:path";
 import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
-import {
-  AcpGatewaySession,
-  detectAcpSteerStrategy,
-  extractProviderConfigState,
-} from "../../../packages/acp-gateway/src/Index.js";
-import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
-import {
-  applyStreamEventToBlocks,
-  MutableTimelineAccumulator,
-} from "../../../packages/shared/src/Timeline.js";
+import { AcpGatewaySession, detectAcpSteerStrategy, extractProviderConfigState } from "@veloom/acp-gateway";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { applyStreamEventToBlocks, MutableTimelineAccumulator } from "@veloom/shared/Timeline.js";
 import { evictIdleAcpSessions, touchAcpSessionActivity } from "./AcpSessionPool.js";
 import { scopedTools } from "./LiteTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
@@ -63,7 +56,7 @@ import {
   HOST_WORKSPACE_TOOL_NAMES,
   OFFICE_TOOL_NAMES,
   openOfficeWriteApproval,
-} from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
+} from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { createAcpHostWorkspaceToolHandler } from "./AcpHostWorkspaceTools.js";
 import {
   handleLiveAcpModeNotification,

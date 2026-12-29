@@ -1,7 +1,7 @@
 import { type Dirent, existsSync, lstatSync, realpathSync } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import type { BackupArchiveListItem } from "../../../packages/shared/src/CoreTypes.js";
+import type { BackupArchiveListItem } from "@veloom/shared/CoreTypes.js";
 import { backupRoots, resolveUnder } from "./BackupFiles.js";
 import { isInsideAppDataDir } from "./UserDataIsolation.js";
 

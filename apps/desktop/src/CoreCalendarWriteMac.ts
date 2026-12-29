@@ -2,13 +2,13 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { CalendarFeedConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import { z } from "zod";
-import { check, hash, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { Verification } from "../../../packages/context-loom/src/core/Delivery.js";
+import { check, hash, type Binding } from "@veloom/context-loom/core/Contracts.js";
+import type { Verification } from "@veloom/context-loom/core/Delivery.js";
 import {
   calendarEventOutputHash,
   canonicalCalendarTimezone,
   type CalendarWriteTarget,
-} from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
+} from "@veloom/context-loom/core/DeliveryPrimitives.js";
 import { calendarBinding } from "./CoreCalendar.js";
 import type { Outcome, SubmitGate } from "./CoreDeliveryMail.js";
 

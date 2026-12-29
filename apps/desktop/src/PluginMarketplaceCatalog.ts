@@ -1,10 +1,6 @@
-import { registryDefaults } from "../../../packages/config-store/src/McpPackageDefaults.js";
-import type {
-  MarketplacePluginItem,
-  McpServerConfig,
-  PluginManifest,
-} from "../../../packages/shared/src/Types.js";
-import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import { registryDefaults } from "@veloom/config-store/McpPackageDefaults.js";
+import type { MarketplacePluginItem, McpServerConfig, PluginManifest } from "@veloom/shared";
+import { tencentLocationEndpoint } from "@veloom/shared/PluginMarketplaceTypes.js";
 import {
   cleanText,
   marketplaceMcpIdentity,

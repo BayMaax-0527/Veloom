@@ -1,5 +1,5 @@
-import { optionalGap, type BriefAside, type BriefItem } from "../../../shared/src/LoomBrief.js";
-import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import { optionalGap, type BriefAside, type BriefItem } from "@veloom/shared/LoomBrief.js";
+import type { CoreDocument } from "@veloom/shared/LoomCoreTypes.js";
 import { key, type StoredOriginal } from "./Contracts.js";
 import { disclosure } from "./Disclosure.js";
 import { exactDue } from "./DutyTiming.js";

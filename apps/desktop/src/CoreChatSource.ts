@@ -6,9 +6,9 @@ import {
   type ReadIndex,
   type ReadPage,
   type Original,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import { windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
-import { extractPureUserChatTextForLoom } from "../../../packages/shared/src/ChatUserTextFilter.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import { windowStart } from "@veloom/context-loom/core/WindowAging.js";
+import { extractPureUserChatTextForLoom } from "@veloom/shared/ChatUserTextFilter.js";
 import type { VeloomDatabase } from "./Database.js";
 
 type Conversations = Pick<VeloomDatabase, "getSession" | "matterChatRows">;

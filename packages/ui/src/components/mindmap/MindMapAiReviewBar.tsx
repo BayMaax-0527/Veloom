@@ -1,7 +1,7 @@
 import type React from "react";
 import { Check, Sparkles, X } from "lucide-react";
-import type { MindMapDiffItem, MindMapDocument } from "../../../../shared/src/Mindmap.js";
-import type { CanvasDraftRecord } from "../../../../shared/src/Types.js";
+import type { MindMapDiffItem, MindMapDocument } from "@veloom/shared/Mindmap.js";
+import type { CanvasDraftRecord } from "@veloom/shared";
 import { useT } from "../../app/UseLocale.js";
 
 export interface MindMapAiReviewBarProps {

@@ -2,7 +2,7 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CheckCheck, FileDiff, RotateCcw, Send, Sparkles, X } from "lucide-react";
-import type { CanvasDraftRecord } from "../../../../shared/src/Types.js";
+import type { CanvasDraftRecord } from "@veloom/shared";
 import { useT } from "../../app/UseLocale.js";
 import { MarkdownView } from "../MarkdownView.js";
 import { parseRichMarkdownAst } from "./RichFormatting.js";

@@ -5,8 +5,8 @@ import {
   buildDocAudioRelativePath,
   resolveRelativeAudioPath,
   upsertLinkedAudioComment,
-} from "../../../../shared/src/DocDictationHelpers.js";
-import type { SpeechSessionEvent } from "../../../../shared/src/Types.js";
+} from "@veloom/shared/DocDictationHelpers.js";
+import type { SpeechSessionEvent } from "@veloom/shared";
 import { useT } from "../../app/UseLocale.js";
 import {
   claimActiveSpeechRecorder,

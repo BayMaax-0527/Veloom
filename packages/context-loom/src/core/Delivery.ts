@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DeliveryReceipt, DeliverySelection, DeliveryStatus } from "../../../shared/src/LoomDelivery.js";
+import type { DeliveryReceipt, DeliverySelection, DeliveryStatus } from "@veloom/shared/LoomDelivery.js";
 import { check, date, hash, iso, requireItem, type StoredRevision } from "./Contracts.js";
 import type { Journal } from "./Journal.js";
 import { amendedRevision, markStopped, textDigest, type AmendmentAttempt } from "./DeliveryAmendment.js";

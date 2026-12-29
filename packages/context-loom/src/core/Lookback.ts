@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CoreDocument, CoreLookback, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreLookback, EvidenceView } from "@veloom/shared/LoomCoreTypes.js";
 import {
   date,
   hash,

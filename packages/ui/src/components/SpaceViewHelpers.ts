@@ -15,9 +15,9 @@ import {
   isMindMapFileName,
   isOfficeDocExt,
   isSpreadsheetExt,
-} from "../../../shared/src/AttachmentTypes.js";
-import { isPreviewableMediaExt } from "../../../shared/src/MediaPortals.js";
-import type { ActiveCanvasState, FileEntry } from "../../../shared/src/Types.js";
+} from "@veloom/shared/AttachmentTypes.js";
+import { isPreviewableMediaExt } from "@veloom/shared/MediaPortals.js";
+import type { ActiveCanvasState, FileEntry } from "@veloom/shared";
 
 export type SpaceCategory =
   "all" | "inbox" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";

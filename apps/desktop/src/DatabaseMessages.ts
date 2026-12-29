@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { extractPureUserChatTextForLoom } from "../../../packages/shared/src/ChatUserTextFilter.js";
+import { extractPureUserChatTextForLoom } from "@veloom/shared/ChatUserTextFilter.js";
 import type {
   MessageRecord,
   PromptAttachment,
@@ -8,7 +8,7 @@ import type {
   SessionRecord,
   TimelineBlock,
   ToolCallItem,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import { splitChatImagePayloads } from "./ChatAttachments.js";
 import { parseHistoryScope, scopedHistory } from "./ConversationHistory.js";
 import { deleteMessageFtsByIds, type FtsState, indexMessageFts, runTransaction } from "./DatabaseSchema.js";

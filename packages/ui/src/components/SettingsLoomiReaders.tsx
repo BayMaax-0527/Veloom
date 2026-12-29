@@ -1,6 +1,6 @@
 import type { I18nKey } from "@veloom/shared/I18n.js";
 import { useState } from "react";
-import type { CoreOptions, ReadingEngine, SourceOption } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreOptions, ReadingEngine, SourceOption } from "@veloom/shared/LoomCoreTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { autoChatCovered, busyOnly, included, isMail, selectReader } from "./CoreSettingsScope.js";
 import { canConfigureLoomi, LoomiUnavailable, type LoomiSettings } from "./SettingsLoomiControls.js";

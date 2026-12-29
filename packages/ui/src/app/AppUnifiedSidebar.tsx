@@ -8,7 +8,7 @@ import type {
   ProviderInfo,
   SessionRecord,
   SessionStatusInfo,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { type SidebarSessionStatus, UnifiedSidebar } from "../components/UnifiedSidebar.js";
 import type { AppNavTab } from "./AppTypes.js";

@@ -1,7 +1,7 @@
 import { pendingSubmission } from "./DeliveryCondition.js";
 import { isAbsolute } from "node:path";
-import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
-import type { DeliverySelection } from "../../../shared/src/LoomDelivery.js";
+import type { CoreDocument, CoreProposal } from "@veloom/shared/LoomCoreTypes.js";
+import type { DeliverySelection } from "@veloom/shared/LoomDelivery.js";
 import {
   check,
   date,

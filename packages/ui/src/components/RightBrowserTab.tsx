@@ -13,7 +13,7 @@ import {
   RotateCw,
   X,
 } from "lucide-react";
-import type { BrowserBridgeControlState, PromptAttachment } from "../../../shared/src/Types.js";
+import type { BrowserBridgeControlState, PromptAttachment } from "@veloom/shared";
 import type { ElectronWebviewElement } from "../Global.d.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";

@@ -1,5 +1,5 @@
 import * as pdfjsLib from "pdfjs-dist";
-import type { PdfRegionRect } from "../../../shared/src/Types.js";
+import type { PdfRegionRect } from "@veloom/shared";
 
 export interface PdfAnchor {
   pageNumber: number;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SpreadsheetPreviewData, XlsxEditOp } from "../../../shared/src/Types.js";
+import type { SpreadsheetPreviewData, XlsxEditOp } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";

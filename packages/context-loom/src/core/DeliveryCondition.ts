@@ -1,4 +1,4 @@
-import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProposal } from "@veloom/shared/LoomCoreTypes.js";
 import type { StoredOriginal } from "./Contracts.js";
 
 // A scheduled reminder requires an affirmative pending state for the sole

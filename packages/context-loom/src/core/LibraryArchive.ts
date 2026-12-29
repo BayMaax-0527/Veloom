@@ -1,4 +1,4 @@
-import type { CoreDocument, CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreRevision } from "@veloom/shared/LoomCoreTypes.js";
 import { authorityMap, date, key } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import { markDisclosures } from "./Disclosure.js";

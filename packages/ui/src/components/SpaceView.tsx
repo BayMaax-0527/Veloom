@@ -12,7 +12,7 @@ import { useT } from "../app/UseLocale.js";
 import { spaceSelection } from "./SpaceSelection.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen } from "lucide-react";
-import { isChartFileName, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
+import { isChartFileName, isTextReviewableExt } from "@veloom/shared/AttachmentTypes.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
@@ -20,7 +20,7 @@ import type {
   ProjectRecord,
   SpreadsheetPreviewData,
   SearchLocation,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";

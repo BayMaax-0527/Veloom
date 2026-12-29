@@ -12,8 +12,8 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { formatDocTimestamp, resolveRelativeAudioPath } from "../../../../shared/src/DocDictationHelpers.js";
-import { buildLocalMediaUrl } from "../../../../shared/src/MediaPortals.js";
+import { formatDocTimestamp, resolveRelativeAudioPath } from "@veloom/shared/DocDictationHelpers.js";
+import { buildLocalMediaUrl } from "@veloom/shared/MediaPortals.js";
 import { useT } from "../../app/UseLocale.js";
 import { Select } from "../../primitives/Select.js";
 import { SPEECH_WAVE_BAR_COUNT } from "../UseSpeechRecorder.js";

@@ -9,8 +9,8 @@ import {
   type MindMapLayout,
   type MindMapNode,
   type MindMapRef,
-} from "../../../../shared/src/Mindmap.js";
-import type { CanvasDraftRecord, SearchLocation } from "../../../../shared/src/Types.js";
+} from "@veloom/shared/Mindmap.js";
+import type { CanvasDraftRecord, SearchLocation } from "@veloom/shared";
 import type { AutoSaveScope } from "../AutoSaveRegistry.js";
 import type { DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 import type { MindMapBox } from "./Layout.js";

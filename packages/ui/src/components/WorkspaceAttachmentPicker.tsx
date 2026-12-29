@@ -35,9 +35,9 @@ import {
   classifyAttachmentPickerCategory,
   formatAttachmentKindLabel,
   type AttachmentPickerCategory,
-} from "../../../shared/src/AttachmentTypes.js";
-import { isImageMediaExt } from "../../../shared/src/MediaPortals.js";
-import type { FileEntry } from "../../../shared/src/Types.js";
+} from "@veloom/shared/AttachmentTypes.js";
+import { isImageMediaExt } from "@veloom/shared/MediaPortals.js";
+import type { FileEntry } from "@veloom/shared";
 
 export interface PickedAttachmentItem {
   kind: "file" | "loom_note";

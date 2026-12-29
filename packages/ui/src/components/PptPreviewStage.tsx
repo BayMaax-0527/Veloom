@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PptBlockPreview, PptSlidePreview } from "../../../shared/src/Types.js";
+import type { PptBlockPreview, PptSlidePreview } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { CanvasPageDock } from "./CanvasPageDock.js";

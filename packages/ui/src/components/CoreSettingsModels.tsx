@@ -5,9 +5,9 @@ import type {
   AppPreferencesPatch,
   ProviderConfigState,
   ProviderInfo,
-} from "../../../shared/src/CoreTypes.js";
-import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
-import type { CoreOptions } from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/CoreTypes.js";
+import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
+import type { CoreOptions } from "@veloom/shared/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 

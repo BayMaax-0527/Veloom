@@ -6,7 +6,7 @@ import {
 } from "@veloom/shared/Types.js";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MIND_MAP_BRANCH_ERROR } from "../../../shared/src/Mindmap.js";
+import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
 import { ActionCardTail } from "../components/ActionCardTail.js";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
 import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";

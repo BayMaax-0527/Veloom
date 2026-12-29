@@ -19,7 +19,7 @@ import {
   Unlink,
   Waypoints,
 } from "lucide-react";
-import type { MindMapDocument, MindMapNode } from "../../../../shared/src/Mindmap.js";
+import type { MindMapDocument, MindMapNode } from "@veloom/shared/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
 import { MINDMAP_HIGHLIGHTS, MINDMAP_INK_COLORS, type MindMapGeometry } from "./Layout.js";
 import { FollowToolbarOverlay } from "./MindMapOverlays.js";

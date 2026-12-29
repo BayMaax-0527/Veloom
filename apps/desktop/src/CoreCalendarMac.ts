@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { MacCalendarListResult, MacCalendarOption } from "@veloom/shared/OfficeConnectorTypes.js";
 import { z } from "zod";
-import { check } from "../../../packages/context-loom/src/core/Contracts.js";
+import { check } from "@veloom/context-loom/core/Contracts.js";
 import type { CalendarInstance, CalendarRemoval } from "./CoreCalendarIcs.js";
 import type { Range } from "./CoreCalendarRecurrence.js";
 

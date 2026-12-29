@@ -16,7 +16,7 @@ import type {
   ProviderInfo,
   UsageRange,
   UsageStatsSummary,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import {
   OfficialCliDiagnostics,
   UsageLedgerDetails,

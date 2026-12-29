@@ -1,17 +1,13 @@
-import type {
-  BackgroundStatus,
-  CoreProgress,
-  RunTrigger,
-} from "../../../packages/shared/src/LoomCoreTypes.js";
+import type { BackgroundStatus, CoreProgress, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type { ConnectorChangeSet } from "@veloom/shared/ConnectorReadTypes.js";
-import type { Binding, Original } from "../../../packages/context-loom/src/core/Contracts.js";
-import { check, hash, iso, key, requireItem } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { Binding, Original } from "@veloom/context-loom/core/Contracts.js";
+import { check, hash, iso, key, requireItem } from "@veloom/context-loom/core/Contracts.js";
 import {
   automationConfigured,
   backgroundAllowed,
   type PulseCommand,
   type WakePlan,
-} from "../../../packages/context-loom/src/core/Pulse.js";
+} from "@veloom/context-loom/core/Pulse.js";
 import { isWithinQuietHours } from "./BackupDiagnostics.js";
 import { budget, CoreBudgetError, type Access } from "./CoreAccess.js";
 import { confirmConnectorCapture, connectorChanges, grantForBinding } from "./CoreConnectors.js";

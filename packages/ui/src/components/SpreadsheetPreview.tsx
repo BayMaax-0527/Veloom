@@ -1,7 +1,7 @@
 import { ArrowLeft, Check, Copy, Edit3, FileSpreadsheet, Loader2, Search, Sparkles, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../../shared/src/Types.js";
+import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";

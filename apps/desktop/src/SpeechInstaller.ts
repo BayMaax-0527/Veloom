@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import {
   assertSafeSpeechDownloadUrl,
   atomicReplaceFile,
@@ -24,7 +24,7 @@ import type {
   SpeechOfficialSourceInfo,
   SpeechPreferences,
   SpeechRuntimeStatus,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import {
   buildModelCandidateUrls,
   ESTIMATED_RUNTIME_BYTES,

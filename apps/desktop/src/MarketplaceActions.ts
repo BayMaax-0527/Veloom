@@ -6,7 +6,7 @@ import type {
   MarketplaceSourceConfig,
   MarketplaceSourceKind,
   McpServerConfig,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 
 import {
   marketplaceMcpIdentity,

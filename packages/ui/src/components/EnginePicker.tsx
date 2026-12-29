@@ -10,7 +10,7 @@ import {
   type ProviderConfigState,
   type ProviderId,
   type ProviderInfo,
-} from "../../../shared/src/CoreTypes.js";
+} from "@veloom/shared/CoreTypes.js";
 import {
   CascadingSubmenuPortal,
   isWithinCascadingGroup,

@@ -35,9 +35,9 @@ import {
 import { MindMapBranchLabel } from "./mindmap/MindMapBranchSelection.js";
 import { matterCaption } from "./CoreOverview.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
-import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
-import { matterAttachmentHandle, matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
-import type { MessageRecord, PromptAttachment } from "../../../shared/src/Types.js";
+import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
+import { matterAttachmentHandle, matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
+import type { MessageRecord, PromptAttachment } from "@veloom/shared";
 
 const WHEEL_LINE_PX = 16;
 

@@ -11,13 +11,13 @@ import type {
   SpreadsheetPreviewData,
   SpreadsheetSearchLocation,
   SpreadsheetSheetPreview,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import {
   formatExcelJsPreviewCell,
   parseXlsxOoxmlFallback,
   type ParsedSpreadsheetCell,
   type ParsedSpreadsheetSheet,
-} from "../../../packages/shared/src/SpreadsheetOoxml.js";
+} from "@veloom/shared/SpreadsheetOoxml.js";
 import {
   loadBoundedOfficeZip,
   MAX_OFFICE_SINGLE_XML_BYTES,

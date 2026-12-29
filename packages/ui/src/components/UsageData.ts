@@ -1,11 +1,6 @@
 import { t } from "@veloom/shared/I18n.js";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type {
-  OfficialCliUsageProbe,
-  ProviderInfo,
-  UsageRange,
-  UsageStatsSummary,
-} from "../../../shared/src/Types.js";
+import type { OfficialCliUsageProbe, ProviderInfo, UsageRange, UsageStatsSummary } from "@veloom/shared";
 import { getVeloomClient } from "../services/VeloomClient.js";
 
 export const RANGE_OPTIONS: ReadonlyArray<{ id: UsageRange; label: string }> = [

@@ -1,6 +1,6 @@
 import { exactDue, proposalTiming } from "./DutyTiming.js";
 export { exactDue } from "./DutyTiming.js";
-import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProposal } from "@veloom/shared/LoomCoreTypes.js";
 import { date, iso, key, type StoredOriginal } from "./Contracts.js";
 
 type Priority = CoreProposal["priority"];

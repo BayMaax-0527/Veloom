@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { extractStructuredJson } from "../../../packages/acp-gateway/src/LlmResilience.js";
+import { extractStructuredJson } from "@veloom/acp-gateway/LlmResilience.js";
 import {
   hash,
   key,
   type Binding,
   type Original,
   type ReadIndex,
-} from "../../../packages/context-loom/src/core/Contracts.js";
+} from "@veloom/context-loom/core/Contracts.js";
 import type {
   ConnectorChangeSet,
   ConnectorReadEffect,

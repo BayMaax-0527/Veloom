@@ -1,6 +1,6 @@
 import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { dialog } from "electron";
-import { check } from "../../../packages/context-loom/src/core/Contracts.js";
+import { check } from "@veloom/context-loom/core/Contracts.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import type { ConfirmDelivery, ConfirmDeliveryBatch } from "./CoreDelivery.js";
 import { deliveryActionLabel, formatConfirmationFields } from "./CoreConfirmFormat.js";

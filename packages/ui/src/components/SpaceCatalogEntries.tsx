@@ -20,8 +20,8 @@ import {
   isAudioMediaExt,
   isImageMediaExt,
   isVideoMediaExt,
-} from "../../../shared/src/MediaPortals.js";
-import type { FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+} from "@veloom/shared/MediaPortals.js";
+import type { FileEntry, ProjectRecord } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import type { FileMenuAnchor } from "./FileActionMenu.js";
 import styles from "./SpaceCatalogEntries.module.css";

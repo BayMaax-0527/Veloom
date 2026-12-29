@@ -6,7 +6,7 @@ import {
   isBlockedCliCommand,
   isBlockedCliProviderId,
 } from "@veloom/shared/BlockedProviders.js";
-import type { CliInstallOption } from "../../shared/src/Types.js";
+import type { CliInstallOption } from "@veloom/shared";
 import {
   npmCliExecutable,
   parseUvToolPackage,

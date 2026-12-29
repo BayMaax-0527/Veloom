@@ -2,7 +2,7 @@ import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
-import { resolveExecutable, stripAnsiAndControls } from "../../../packages/acp-gateway/src/Index.js";
+import { resolveExecutable, stripAnsiAndControls } from "@veloom/acp-gateway";
 
 export const SENSITIVE_ENV_KEY_RE =
   /(?:^|_)(?:token|secret|api_?key|access_?key|private_?key|pass(?:word|phrase)?|pwd|auth|cookie|credential)(?:$|_)/i;

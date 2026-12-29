@@ -1,13 +1,13 @@
 import { formatLocaleDateTime, type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import { Calendar, FilePenLine, Mail, Send } from "lucide-react";
-import type { CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreProposal } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   DeliveryIssue,
   DeliveryReceipt,
   DeliveryReview,
   DeliveryStatus,
   LoomDeliveryBridge,
-} from "../../../shared/src/LoomDelivery.js";
+} from "@veloom/shared/LoomDelivery.js";
 import { useT } from "../app/UseLocale.js";
 import { DisclosureNotice } from "./CoreRedaction.js";
 import { formatAttachmentSize } from "./MailDraftExtras.js";

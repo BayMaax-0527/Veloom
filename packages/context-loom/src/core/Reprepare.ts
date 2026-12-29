@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProposal } from "@veloom/shared/LoomCoreTypes.js";
 import {
   check,
   date,
@@ -9,7 +9,7 @@ import {
   type StoredOriginal,
   type StoredRevision,
 } from "./Contracts.js";
-import { planReview } from "../../../shared/src/PlanChanges.js";
+import { planReview } from "@veloom/shared/PlanChanges.js";
 import { disclosure } from "./Disclosure.js";
 import { dayMs, type Journal } from "./Journal.js";
 import { checkedSource } from "./SourceVerification.js";

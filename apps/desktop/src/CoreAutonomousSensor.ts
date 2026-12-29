@@ -1,15 +1,9 @@
 import { basename } from "node:path";
-import { extractStructuredJson } from "../../../packages/acp-gateway/src/LlmResilience.js";
+import { extractStructuredJson } from "@veloom/acp-gateway/LlmResilience.js";
 import type { ConnectorReadEffect } from "@veloom/shared/ConnectorReadTypes.js";
-import type { PluginManifest } from "../../../packages/shared/src/Types.js";
-import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
-import {
-  hash,
-  key,
-  type Binding,
-  type Original,
-  type Request,
-} from "../../../packages/context-loom/src/core/Contracts.js";
+import type { PluginManifest } from "@veloom/shared";
+import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
+import { hash, key, type Binding, type Original, type Request } from "@veloom/context-loom/core/Contracts.js";
 import { cliOutput, program, type Program } from "./CoreConnectorProcess.js";
 import { ConnectorIssue, matchesSafePattern, record, type Session } from "./CoreConnectorSession.js";
 import {

@@ -1,12 +1,6 @@
-import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "../../../packages/shared/src/Types.js";
-import type { CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
-import {
-  check,
-  hash,
-  key,
-  type Binding,
-  type RunOptions,
-} from "../../../packages/context-loom/src/core/Contracts.js";
+import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "@veloom/shared";
+import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
+import { check, hash, key, type Binding, type RunOptions } from "@veloom/context-loom/core/Contracts.js";
 import {
   coreProvider,
   coreRoute,

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import {
   applyBaselineSchemaAndLegacyColumns,
   applyScheduledTaskTriggersAndCleanup,

@@ -2,13 +2,13 @@ import { installedDefaults } from "./McpPackageDefaults.js";
 import { randomUUID } from "node:crypto";
 import { assertAllowedMcpServer, isBlockedMcpServer } from "@veloom/shared/BlockedProviders.js";
 import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
-import { writeStateJson } from "../../shared/src/StateFiles.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import {
   normalizeOAuthCallbackPort,
   isPluginCompatibleWithEngine,
   type McpServerConfig,
   type PluginManifest,
-} from "../../shared/src/Types.js";
+} from "@veloom/shared";
 import {
   canRenew,
   grantIdentity,

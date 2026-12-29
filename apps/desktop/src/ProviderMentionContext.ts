@@ -1,5 +1,5 @@
 import { distinguishMcpInstances } from "@veloom/shared/Types.js";
-import { isApiProviderId } from "../../../packages/acp-gateway/src/Index.js";
+import { isApiProviderId } from "@veloom/acp-gateway";
 import type {
   MarketplacePluginItem,
   McpServerConfig,
@@ -7,7 +7,7 @@ import type {
   ProviderId,
   ProviderMentionContext,
   ProviderMentionPluginItem,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import {
   computeProviderLaunchFingerprint,
   invalidateProviderLaunchCache,

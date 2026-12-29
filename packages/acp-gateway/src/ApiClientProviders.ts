@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { assertAllowedApiRequest } from "@veloom/shared/BlockedProviders.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
-import { modelSupportsVision, resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
-import type { UsageInfo } from "../../shared/src/Types.js";
+import { modelSupportsVision, resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
+import type { UsageInfo } from "@veloom/shared";
 import {
   createHeaderTimeoutSignal,
   detectUnsupportedParamFromError,
@@ -10,7 +10,7 @@ import {
   InlineThinkSplitter,
   sharedEndpointModelCompatCache,
 } from "./DirectModelAutoAdapt.js";
-import { redactRuntimeSecrets } from "../../shared/src/StructuredLogger.js";
+import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import { fetchWithResilience } from "./LlmResilience.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
 import {

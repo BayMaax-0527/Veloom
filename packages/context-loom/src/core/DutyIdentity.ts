@@ -1,4 +1,4 @@
-import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProposal } from "@veloom/shared/LoomCoreTypes.js";
 import { key, unique } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 

@@ -1,16 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
-import { extractApiProfileId, isApiProviderId } from "../../../packages/acp-gateway/src/Index.js";
+import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
 import {
   matterAttachmentHandle,
   matterSelectionKey,
   type MatterTurnTarget,
-} from "../../../packages/shared/src/MatterAttachment.js";
-import { chatContexts } from "../../../packages/shared/src/LibraryAccess.js";
-import type {
-  ApiProviderProfile,
-  PromptAttachment,
-  SessionRecord,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/MatterAttachment.js";
+import { chatContexts } from "@veloom/shared/LibraryAccess.js";
+import type { ApiProviderProfile, PromptAttachment, SessionRecord } from "@veloom/shared";
 import { formatMatterReference } from "./ChatAttachments.js";
 import type { LiveSessionEntry, MainRuntime } from "./MainRuntime.js";
 

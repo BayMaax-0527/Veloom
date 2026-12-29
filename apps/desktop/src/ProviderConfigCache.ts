@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import type { ProviderConfigState, ProviderId } from "../../../packages/shared/src/Types.js";
+import type { ProviderConfigState, ProviderId } from "@veloom/shared";
 
 interface ProjectProviderConfig {
   state?: ProviderConfigState;

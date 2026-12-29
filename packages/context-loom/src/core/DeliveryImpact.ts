@@ -1,5 +1,5 @@
-import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
-import type { DeliveryImpact, DeliveryReceipt } from "../../../shared/src/LoomDelivery.js";
+import type { CoreDocument, EvidenceView } from "@veloom/shared/LoomCoreTypes.js";
+import type { DeliveryImpact, DeliveryReceipt } from "@veloom/shared/LoomDelivery.js";
 import {
   hash,
   key,
@@ -10,7 +10,7 @@ import {
   type StoredRevision,
 } from "./Contracts.js";
 import { deliverySelection, ticketId, type DeliveryMaterial } from "./DeliveryMaterial.js";
-import { percentageResult } from "../../../shared/src/DeliveryComputation.js";
+import { percentageResult } from "@veloom/shared/DeliveryComputation.js";
 import { followupReceipt } from "./DeliveryAmendment.js";
 import { uncertain } from "./FactStatus.js";
 import type { Journal } from "./Journal.js";

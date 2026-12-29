@@ -4,7 +4,7 @@ import {
   serializeMindMapToPlaybook,
   type MindMapDocument,
   type MindMapNode,
-} from "../../../../shared/src/Mindmap.js";
+} from "@veloom/shared/Mindmap.js";
 import {
   branchColor,
   branchPath,

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
-import type { MessageRecord } from "../../../shared/src/Types.js";
+import type { MessageRecord } from "@veloom/shared";
 
 export interface ChatInPageSearchBarProps {
   open: boolean;

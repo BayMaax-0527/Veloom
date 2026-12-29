@@ -1,4 +1,4 @@
-import type { ActionMaterial } from "../../../packages/context-loom/src/lite/ActionMaterial.js";
+import type { ActionMaterial } from "@veloom/context-loom/lite/ActionMaterial.js";
 import { randomUUID } from "node:crypto";
 import type {
   DeliveryBatch,
@@ -10,8 +10,8 @@ import type {
   LoomDeliveryBridge,
 } from "@veloom/shared/LoomDelivery.js";
 import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
-import { check, date, iso, requireItem } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { DeliveryCommand, DeliveryResult } from "../../../packages/context-loom/src/core/Delivery.js";
+import { check, date, iso, requireItem } from "@veloom/context-loom/core/Contracts.js";
+import type { DeliveryCommand, DeliveryResult } from "@veloom/context-loom/core/Delivery.js";
 import {
   checkDeliveryAccess,
   checkWindow,
@@ -22,7 +22,7 @@ import {
   ticketId,
   type DeliveryMaterial,
   type WindowSpec,
-} from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
+} from "@veloom/context-loom/core/DeliveryPrimitives.js";
 import {
   submitMacCalendarWrite,
   verifyMacCalendarResult,

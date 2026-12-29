@@ -1,4 +1,4 @@
-import type { LoomDomain } from "../../../shared/src/LoomCoreTypes.js";
+import type { LoomDomain } from "@veloom/shared/LoomCoreTypes.js";
 import { unique, type Grant } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import type { Journal } from "./Journal.js";

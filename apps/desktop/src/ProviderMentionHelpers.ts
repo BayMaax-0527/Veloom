@@ -1,11 +1,7 @@
 import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type {
-  ProviderId,
-  ProviderMentionPluginItem,
-  ProviderMentionRuleItem,
-} from "../../../packages/shared/src/Types.js";
+import type { ProviderId, ProviderMentionPluginItem, ProviderMentionRuleItem } from "@veloom/shared";
 
 import { cleanText, inspectAntigravityPlugin, readJsonSafe } from "./PluginMarketplaceCommon.js";
 

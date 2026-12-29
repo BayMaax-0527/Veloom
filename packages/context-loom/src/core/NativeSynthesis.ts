@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { LoomDomain } from "../../../shared/src/LoomCoreTypes.js";
-import type { LoomDocRole } from "../../../shared/src/LoomTypes.js";
+import type { LoomDomain } from "@veloom/shared/LoomCoreTypes.js";
+import type { LoomDocRole } from "@veloom/shared/LoomTypes.js";
 import { date, hash, type Grant, type Request, type StoredOriginal } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import { blockSize, dayMs } from "./Journal.js";

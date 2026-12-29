@@ -1,6 +1,6 @@
 import { t } from "@veloom/shared/I18n.js";
-import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
-import { accessibleLibrary, accessibleMatters, safeCaption } from "../../../shared/src/LibraryAccess.js";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
+import { accessibleLibrary, accessibleMatters, safeCaption } from "@veloom/shared/LibraryAccess.js";
 import type { AppNavTab } from "./AppTypes.js";
 
 const LAYOUT_KEY = "veloom:ui:layout:v1";

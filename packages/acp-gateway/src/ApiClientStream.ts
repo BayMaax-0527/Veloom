@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { sanitizeApiBaseUrl } from "@veloom/shared/ApiEndpoint.js";
-import { resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
-import { redactRuntimeSecrets } from "../../shared/src/StructuredLogger.js";
+import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
+import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import type {
   ApiProviderProfile,
   ToolCallDiffPreview,
@@ -9,7 +9,7 @@ import type {
   ToolCallLocationItem,
   TurnStage,
   UsageInfo,
-} from "../../shared/src/Types.js";
+} from "@veloom/shared";
 
 export interface ApiToolDefinition {
   name: string;

@@ -1,10 +1,6 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
-import {
-  MIND_MAP_BRANCH_ERROR,
-  validMindMapBranch,
-  type MindMapDocument,
-} from "../../../../shared/src/Mindmap.js";
-import type { PromptAttachment } from "../../../../shared/src/Types.js";
+import { MIND_MAP_BRANCH_ERROR, validMindMapBranch, type MindMapDocument } from "@veloom/shared/Mindmap.js";
+import type { PromptAttachment } from "@veloom/shared";
 
 // A branch may disappear in an open editor before its autosave reaches the desktop.
 const editors = new Set<{ path: string; doc: MindMapDocument | null }>();

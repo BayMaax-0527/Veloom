@@ -19,8 +19,8 @@ import type {
   AppPreferencesPatch,
   ProjectRecord,
   StorageBreakdownResult,
-} from "../../../shared/src/Types.js";
-import { GLOBAL_LOOM_ID } from "../../../shared/src/LoomTypes.js";
+} from "@veloom/shared";
+import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { QuickInboxHistoryCard } from "./QuickInboxHistoryCard.js";
 import { SettingsBackupPanel } from "./SettingsBackupPanel.js";
 import backupStyles from "./SettingsBackupPanel.module.css";

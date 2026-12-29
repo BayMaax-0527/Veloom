@@ -26,7 +26,7 @@ import type {
   ProviderInfo,
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";

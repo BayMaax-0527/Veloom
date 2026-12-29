@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
+import type { LibraryDocument } from "@veloom/shared/LoomCoreTypes.js";
 import {
   check,
   editSchema,

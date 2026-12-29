@@ -1,5 +1,5 @@
-import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
-import type { MemoryView } from "../../../shared/src/LoomMemoryTypes.js";
+import type { CoreDocument } from "@veloom/shared/LoomCoreTypes.js";
+import type { MemoryView } from "@veloom/shared/LoomMemoryTypes.js";
 import { authorityMap, date } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import { disclosure } from "./Disclosure.js";

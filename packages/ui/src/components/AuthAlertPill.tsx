@@ -1,7 +1,7 @@
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronRight } from "lucide-react";
-import type { PluginAuthProbeResult } from "../../../shared/src/Types.js";
+import type { PluginAuthProbeResult } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 
 type AuthAlertTarget = { kind: "plugins"; pluginKey: string } | { kind: "loom_connectors" };

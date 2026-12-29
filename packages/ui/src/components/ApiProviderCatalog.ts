@@ -1,5 +1,5 @@
 import { t } from "@veloom/shared/I18n.js";
-import type { ApiProtocol } from "../../../shared/src/Types.js";
+import type { ApiProtocol } from "@veloom/shared";
 import type { ProviderBrandId } from "./ProviderBrandResolver.js";
 
 export type ApiVendorGroup = "domestic" | "global" | "local" | "custom";

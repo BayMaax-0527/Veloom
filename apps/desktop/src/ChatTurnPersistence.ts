@@ -6,7 +6,7 @@ import type {
   ProviderId,
   TimelineBlock,
 } from "@veloom/shared/Types.js";
-import { inspectNativeSearchCapability } from "../../../packages/acp-gateway/src/ApiNativeSearch.js";
+import { inspectNativeSearchCapability } from "@veloom/acp-gateway/ApiNativeSearch.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
 import { FAILED_USER_TURN_BLOCK_ID, appendCancelledNoticeBlock } from "./ConversationHistory.js";

@@ -18,8 +18,8 @@ import {
   DOC_TIMESTAMP_TOKEN_RE,
   parseTimestampToSeconds,
   stripDocAudioComments,
-} from "../../../shared/src/DocDictationHelpers.js";
-import { isCompleteHtmlDocument } from "../../../shared/src/HtmlPreviewCsp.js";
+} from "@veloom/shared/DocDictationHelpers.js";
+import { isCompleteHtmlDocument } from "@veloom/shared/HtmlPreviewCsp.js";
 import { parsePdfAnchorHash } from "./PdfPreviewHelpers.js";
 import { useT } from "../app/UseLocale.js";
 

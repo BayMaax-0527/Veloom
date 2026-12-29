@@ -5,7 +5,7 @@ import {
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
 import type { ProviderId } from "@veloom/shared/Types.js";
-import { extractProviderConfigState } from "../../../packages/acp-gateway/src/Index.js";
+import { extractProviderConfigState } from "@veloom/acp-gateway";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import { isPermissiveAcpMode } from "./MainAcpConfig.js";
 import { closeLiveSession, type LiveSessionEntry, type MainRuntime, sendEvent } from "./MainRuntime.js";

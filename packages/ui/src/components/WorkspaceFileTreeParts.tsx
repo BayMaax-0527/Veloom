@@ -11,8 +11,8 @@ import {
   Presentation,
   X,
 } from "lucide-react";
-import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
-import type { FileEntry } from "../../../shared/src/Types.js";
+import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
+import type { FileEntry } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);

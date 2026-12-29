@@ -1,6 +1,6 @@
 import { sanitizeApprovalText, sanitizeJsonForApprovalDisplay } from "./ApprovalTextSanitizer.js";
 import { checkChartFiles, type ChartWorkspace } from "./ChartWorkspace.js";
-import type { ExternalMcpBridge, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
+import type { ExternalMcpBridge, ApiToolExecResult } from "@veloom/acp-gateway";
 
 export interface ToolPermission {
   kind: string;

@@ -1,4 +1,4 @@
-import type { ConnectorChangeSet } from "../../../packages/shared/src/ConnectorReadTypes.js";
+import type { ConnectorChangeSet } from "@veloom/shared/ConnectorReadTypes.js";
 import {
   hash,
   key,
@@ -6,9 +6,9 @@ import {
   type Original,
   type ReadIndex,
   type ReadPage,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
-import { eventDigest } from "../../../packages/context-loom/src/core/ReadPlan.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
+import { eventDigest } from "@veloom/context-loom/core/ReadPlan.js";
 import {
   ConnectorIssue,
   ensure,

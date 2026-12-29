@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { ManagedPersonalSkill, SavePersonalSkillInput } from "../../../shared/src/Types.js";
+import type { ManagedPersonalSkill, SavePersonalSkillInput } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import styles from "./PersonalSkillEditorModal.module.css";
 

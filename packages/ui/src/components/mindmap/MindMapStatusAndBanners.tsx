@@ -1,5 +1,5 @@
 import { GitFork, Pencil, Trash2 } from "lucide-react";
-import type { MindMapDocument } from "../../../../shared/src/Mindmap.js";
+import type { MindMapDocument } from "@veloom/shared/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
 import {
   getNodeFileRefs,

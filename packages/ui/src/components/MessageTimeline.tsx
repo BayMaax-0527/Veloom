@@ -23,7 +23,7 @@ import {
   Square,
   Workflow,
 } from "lucide-react";
-import type { SearchLocation, TimelineBlock, TurnStage, UsageInfo } from "../../../shared/src/Types.js";
+import type { SearchLocation, TimelineBlock, TurnStage, UsageInfo } from "@veloom/shared";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { ConversationImageCard } from "./SafeMediaPreview.js";

@@ -6,13 +6,13 @@ import {
   isWindowsDrivePath,
   resolvePathWithinRoot,
 } from "@veloom/shared/WorkspacePath.js";
-import { buildLocalMediaUrl } from "../../../../shared/src/MediaPortals.js";
+import { buildLocalMediaUrl } from "@veloom/shared/MediaPortals.js";
 import {
   sanitizeMindMapWebUrl,
   type MindMapDocument,
   type MindMapNode,
   type MindMapRef,
-} from "../../../../shared/src/Mindmap.js";
+} from "@veloom/shared/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
 import { isSafeDocumentImage } from "../markdown/RichFormatting.js";
 import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";

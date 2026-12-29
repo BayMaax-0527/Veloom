@@ -29,7 +29,7 @@ import type {
   CliTestResult,
   ProjectRecord,
   ProviderInfo,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { API_VENDOR_CATALOG, type ApiVendorPreset } from "./ApiProviderCatalog.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { LightUsageSection } from "./LightUsageSection.js";

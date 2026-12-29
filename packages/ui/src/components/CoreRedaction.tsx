@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { findRedactions, redactionPreview, redactionSummary } from "../../../shared/src/LoomRedaction.js";
+import { findRedactions, redactionPreview, redactionSummary } from "@veloom/shared/LoomRedaction.js";
 import { useT } from "../app/UseLocale.js";
 
 interface Props {

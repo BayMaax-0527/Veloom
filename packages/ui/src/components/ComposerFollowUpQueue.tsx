@@ -1,7 +1,7 @@
 import type { SurfaceReference } from "./surface/SurfaceReferences.js";
 import { Clock, CornerDownLeft, Pencil, X } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
-import type { PromptAttachment } from "../../../shared/src/Types.js";
+import type { PromptAttachment } from "@veloom/shared";
 
 export interface QueuedFollowUpItem {
   id: string;

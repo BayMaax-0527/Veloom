@@ -10,7 +10,7 @@ import {
   type PluginAuthState,
   type PluginManifest,
   type ProviderInfo,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 
 export interface InstalledPluginGroup {

@@ -1,6 +1,6 @@
 import { t } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { LoomActionItem } from "../../../shared/src/Types.js";
+import type { LoomActionItem } from "@veloom/shared";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { type LoomWorkspaceSnapshot, progressText, toSnapshot } from "../components/CoreOverview.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";

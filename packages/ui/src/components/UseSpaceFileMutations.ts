@@ -1,7 +1,7 @@
 import { t } from "@veloom/shared/I18n.js";
-import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
-import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
-import type { FileEntry } from "../../../shared/src/Types.js";
+import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "@veloom/shared/AttachmentTypes.js";
+import { createDefaultMindMap } from "@veloom/shared/Mindmap.js";
+import type { FileEntry } from "@veloom/shared";
 import { publishProjectPathChange } from "../app/ProjectPathChanges.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";

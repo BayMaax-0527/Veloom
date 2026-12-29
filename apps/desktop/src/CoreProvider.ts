@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { coreApiTarget } from "./CoreEngineEndpoint.js";
-import { check, hash, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
-import type {
-  ApiProviderProfile,
-  AppPreferences,
-  ProviderInfo,
-} from "../../../packages/shared/src/CoreTypes.js";
+import { check, hash, type Request } from "@veloom/context-loom/core/Contracts.js";
+import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "@veloom/shared/CoreTypes.js";
 
 type Preferences = Pick<
   AppPreferences,

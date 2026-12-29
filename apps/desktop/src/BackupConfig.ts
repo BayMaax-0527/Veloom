@@ -7,19 +7,19 @@ import {
   isBlockedMarketplaceSource,
   isBlockedMcpServer,
   isBlockedModelId,
-} from "../../../packages/shared/src/BlockedProviders.js";
-import { isBlockedRuntimeEnvVarName } from "../../../packages/shared/src/SecurityRules.js";
-import { redactSensitiveLogText } from "../../../packages/shared/src/StructuredLogger.js";
+} from "@veloom/shared/BlockedProviders.js";
+import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
+import { redactSensitiveLogText } from "@veloom/shared/StructuredLogger.js";
 import {
   DEFAULT_PERMISSION_POLICY,
   sanitizePermissionPolicy,
   sanitizePreferences,
-} from "../../../packages/config-store/src/StoreHelpers.js";
+} from "@veloom/config-store/StoreHelpers.js";
 import {
   PERSONAL_SKILLS_REGISTRY_FILE,
   sanitizePersonalSkillsRegistryForRestore,
   type PersistedPersonalSkillsRegistry,
-} from "../../../packages/config-store/src/StorePersonalSkills.js";
+} from "@veloom/config-store/StorePersonalSkills.js";
 
 export const backupConfigFiles = new Set([
   "preferences.json",

@@ -1,10 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  McpServerConfig,
-  PluginAuthProbeResult,
-  PluginManifest,
-  SkillInfo,
-} from "../../../shared/src/Types.js";
+import type { McpServerConfig, PluginAuthProbeResult, PluginManifest, SkillInfo } from "@veloom/shared";
 import { buildInstalledPluginEntries } from "../components/PluginPresentation.js";
 import { MarketplaceCatalog } from "../MarketplaceCatalog.js";
 import type { AppNavTab } from "./AppTypes.js";

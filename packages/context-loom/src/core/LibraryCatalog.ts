@@ -4,8 +4,8 @@ import type {
   EvidenceView,
   LibraryDocument,
   TrackedMatter,
-} from "../../../shared/src/LoomCoreTypes.js";
-import { sensitiveDocuments } from "../../../shared/src/LibraryAccess.js";
+} from "@veloom/shared/LoomCoreTypes.js";
+import { sensitiveDocuments } from "@veloom/shared/LibraryAccess.js";
 import { date, key, unique } from "./Contracts.js";
 import type { Journal } from "./Journal.js";
 import { normal } from "./LibraryClaims.js";

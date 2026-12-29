@@ -1,4 +1,4 @@
-import type { SourceRun } from "../../../shared/src/LoomCoreTypes.js";
+import type { SourceRun } from "@veloom/shared/LoomCoreTypes.js";
 import {
   check,
   key,

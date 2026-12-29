@@ -1,4 +1,4 @@
-import type { DocxEditOp, WordBlockPreview } from "../../../shared/src/Types.js";
+import type { DocxEditOp, WordBlockPreview } from "@veloom/shared";
 
 export type WordHeadingLevel = 0 | 1 | 2 | 3;
 

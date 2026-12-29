@@ -1,5 +1,5 @@
 import { fetchBodyBatch } from "./MailImapTlsHelpers.js";
-import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import {
   check,
   date,
@@ -10,8 +10,8 @@ import {
   type ReadPage,
   type ReadIndex,
   type Original,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
 import {
   connectSocket,
   IMAP_LITERAL_KEEP_BYTES,

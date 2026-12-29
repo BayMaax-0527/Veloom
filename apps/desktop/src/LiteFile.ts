@@ -1,16 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import {
-  check,
-  hash,
-  iso,
-  requireItem,
-  type Original,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import {
-  applyPatch,
-  checkDeliveryAccess,
-  safeLine,
-} from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
+import { check, hash, iso, requireItem, type Original } from "@veloom/context-loom/core/Contracts.js";
+import { applyPatch, checkDeliveryAccess, safeLine } from "@veloom/context-loom/core/DeliveryPrimitives.js";
 import { validLiteOriginalId } from "@veloom/context-loom/lite/LoomOriginalVersions";
 import type { LiteFilePlan } from "@veloom/shared/LoomLite.js";
 import { deliveryFileContext, type DeliveryAccess } from "./CoreDelivery.js";

@@ -1,4 +1,4 @@
-import type { ConnectorReadGrant } from "../../../shared/src/ConnectorReadTypes.js";
+import type { ConnectorReadGrant } from "@veloom/shared/ConnectorReadTypes.js";
 import type {
   CoreAutomation,
   CoreOptions,
@@ -6,7 +6,7 @@ import type {
   LoomDomain,
   ReadingEngine,
   SourceOption,
-} from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LoomCoreTypes.js";
 import { useT } from "../app/UseLocale.js";
 
 export interface ScopeProps {

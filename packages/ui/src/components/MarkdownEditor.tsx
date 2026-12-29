@@ -1,9 +1,9 @@
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pathToFileUrl } from "@veloom/shared/WorkspacePath.js";
-import { splitLeadingDocMetaPrefix } from "../../../shared/src/DocDictationHelpers.js";
-import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
-import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
+import { splitLeadingDocMetaPrefix } from "@veloom/shared/DocDictationHelpers.js";
+import { applyTextReplacement } from "@veloom/shared/TextDrafts.js";
+import type { CanvasDraftRecord, SearchLocation } from "@veloom/shared";
 import { DocumentMarkdown } from "./markdown/DocumentMarkdown.js";
 import { RichMarkdownSurface, type RichMarkdownSurfaceHandle } from "./markdown/RichMarkdownSurface.js";
 import {

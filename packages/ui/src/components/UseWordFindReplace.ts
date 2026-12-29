@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { WordBlockPreview } from "../../../shared/src/Types.js";
+import type { WordBlockPreview } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {

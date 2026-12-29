@@ -1,7 +1,7 @@
 import { check, date } from "./Contracts.js";
 import type { Observation } from "./Evidence.js";
 
-import { uncertain } from "../../../shared/src/LoomEvidence.js";
+import { uncertain } from "@veloom/shared/LoomEvidence.js";
 
 function includesAnyTerm(text: string, terms: readonly string[]): boolean {
   return terms.some((term) => text.includes(term));

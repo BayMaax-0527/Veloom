@@ -7,7 +7,7 @@ import {
   type MarketplaceSourceStatus,
   type PluginAuthProbeResult,
   type ProviderId,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { matchesEngineScope, type InstalledPluginEntry, type PluginsNavView } from "./PluginsSidebar.js";
 import { categorySortIndex, normalizeUnifiedCategory } from "./PluginPresentation.js";
 

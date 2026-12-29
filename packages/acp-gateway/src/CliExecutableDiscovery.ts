@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import type { CliAuthStatusResult, CliOverrideConfig, ProviderInfo } from "../../shared/src/Types.js";
+import type { CliAuthStatusResult, CliOverrideConfig, ProviderInfo } from "@veloom/shared";
 import type { AppBundleBinPaths } from "./CliAgentCatalog.js";
 
 /**

@@ -3,11 +3,7 @@ import * as Switch from "@radix-ui/react-switch";
 import { Loader2, Plus, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  CliProbeResult,
-  MarketplaceCatalogResponse,
-  MarketplaceSourceConfig,
-} from "../../../shared/src/Types.js";
+import type { CliProbeResult, MarketplaceCatalogResponse, MarketplaceSourceConfig } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { readArgs } from "./PluginPresentation.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";

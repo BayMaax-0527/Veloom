@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { CalendarFeedConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import type { CalendarFeedConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 
 export interface ParsedCalendarEvent {
   uid: string;

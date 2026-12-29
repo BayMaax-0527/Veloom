@@ -21,8 +21,8 @@ import {
   distinguishMcpInstances,
   resolvedMcpHttpMode,
   VELOOM_CHARTS_PLUGIN_ID,
-} from "../../shared/src/PluginMarketplaceTypes.js";
-import type { McpServerConfig, McpTestResult } from "../../shared/src/Types.js";
+} from "@veloom/shared/PluginMarketplaceTypes.js";
+import type { McpServerConfig, McpTestResult } from "@veloom/shared";
 import type { ApiToolDefinition, ApiToolExecResult } from "./ApiClient.js";
 
 export const MCP_CREDENTIALS_UNAVAILABLE_ERROR =

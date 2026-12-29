@@ -1,5 +1,5 @@
 import { extname } from "node:path";
-import type { VeloomPushEventMap } from "../../../packages/shared/src/IpcContract.js";
+import type { VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { session, systemPreferences } from "electron";
 import { z } from "zod";
@@ -11,7 +11,7 @@ import type {
   SpeechModelTier,
   SpeechSessionEvent,
   SpeechStartSessionInput,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import { assertInsideProject, electronFetch, type MainRuntime, registeredRoot } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";

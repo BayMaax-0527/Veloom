@@ -6,12 +6,7 @@ import {
   relativeWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
 import type { SurfaceLocation } from "./surface/SurfaceSession.js";
-import type {
-  FileEntry,
-  PlanReviewStatus,
-  SearchLocation,
-  SubagentSummary,
-} from "../../../shared/src/Types.js";
+import type { FileEntry, PlanReviewStatus, SearchLocation, SubagentSummary } from "@veloom/shared";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 
 export type ArtifactPreviewLang = "html" | "svg" | "veloom-chart" | "veloom-ui" | "veloom-app";

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GLOBAL_LOOM_ID, type LoomActionItem, type LoomDomainScope } from "../../../shared/src/LoomTypes.js";
+import { GLOBAL_LOOM_ID, type LoomActionItem, type LoomDomainScope } from "@veloom/shared/LoomTypes.js";
 import { key } from "./Contracts.js";
 
 const id = z.string().min(1).max(256);

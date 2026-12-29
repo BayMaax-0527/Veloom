@@ -1,5 +1,5 @@
-import { isApiProviderId } from "../../../packages/acp-gateway/src/Index.js";
-import type { ProviderId, ProviderInfo } from "../../../packages/shared/src/Types.js";
+import { isApiProviderId } from "@veloom/acp-gateway";
+import type { ProviderId, ProviderInfo } from "@veloom/shared";
 import {
   computeProviderLaunchFingerprint,
   invalidateProviderLaunchCache,

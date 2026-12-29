@@ -13,11 +13,11 @@ import {
   type Original,
   type ReadIndex,
   type ReadPage,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import { eventDigest } from "../../../packages/context-loom/src/core/ReadPlan.js";
-import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
-import { isLoomExport } from "../../../packages/shared/src/LoomExport.js";
-import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import { eventDigest } from "@veloom/context-loom/core/ReadPlan.js";
+import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
+import { isLoomExport } from "@veloom/shared/LoomExport.js";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isExportedFile } from "./CoreExportOrigins.js";
 import { maxOfficeBytes, officeStamp, officeTypes, officeWarning, readOfficeText } from "./CoreOffice.js";
 

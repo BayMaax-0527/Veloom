@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DeliveryReview } from "../../../shared/src/LoomDelivery.js";
+import type { DeliveryReview } from "@veloom/shared/LoomDelivery.js";
 import { check, date, hash, requireItem, unique, type Authorization } from "./Contracts.js";
 import { dayMs } from "./WindowAging.js";
 

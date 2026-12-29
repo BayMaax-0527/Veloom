@@ -1,5 +1,5 @@
-import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
-import type { LoomDocRole } from "../../../shared/src/LoomTypes.js";
+import type { CoreDocument } from "@veloom/shared/LoomCoreTypes.js";
+import type { LoomDocRole } from "@veloom/shared/LoomTypes.js";
 import type { StoredOriginal } from "./Contracts.js";
 
 /** Worker-only inputs. The owner of the catalog rechecks the exact support before saving.

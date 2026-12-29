@@ -1,11 +1,7 @@
 import { extname } from "node:path";
-import type { ConfigStore } from "../../../packages/config-store/src/Store.js";
-import {
-  isPluginCompatibleWithEngine,
-  type PluginManifest,
-  type SkillInfo,
-} from "../../../packages/shared/src/Types.js";
-import { readEditableText } from "../../../packages/shared/src/ProjectFiles.js";
+import type { ConfigStore } from "@veloom/config-store";
+import { isPluginCompatibleWithEngine, type PluginManifest, type SkillInfo } from "@veloom/shared";
+import { readEditableText } from "@veloom/shared/ProjectFiles.js";
 
 export async function readSkillInstructions(skills: SkillInfo[], name: string): Promise<string> {
   const skill = skills.find((entry) => entry.name.toLowerCase() === name.toLowerCase());

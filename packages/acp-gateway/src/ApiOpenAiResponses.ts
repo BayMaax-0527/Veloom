@@ -8,7 +8,7 @@ import {
   type WebSearchGroundingPayload,
 } from "@veloom/shared/WebSearchTypes.js";
 import { createHeaderTimeoutSignal, formatFriendlyUpstreamError } from "./DirectModelAutoAdapt.js";
-import { redactRuntimeSecrets } from "../../shared/src/StructuredLogger.js";
+import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import { fetchWithResilience } from "./LlmResilience.js";
 import {
   buildOpenAiUrl,

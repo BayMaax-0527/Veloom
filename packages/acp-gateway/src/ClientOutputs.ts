@@ -1,9 +1,5 @@
 import type * as acp from "@agentclientprotocol/sdk";
-import type {
-  ToolCallDiffPreview,
-  ToolCallImagePreview,
-  ToolCallLocationItem,
-} from "../../shared/src/Types.js";
+import type { ToolCallDiffPreview, ToolCallImagePreview, ToolCallLocationItem } from "@veloom/shared";
 
 export const MAX_INPUT_PREVIEW_CHARS = 700;
 export const MAX_OUTPUT_PREVIEW_CHARS = 2600;

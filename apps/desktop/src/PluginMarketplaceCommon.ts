@@ -1,4 +1,4 @@
-import { isPreviousInstall, stdioInstallId } from "../../../packages/config-store/src/McpPackageDefaults.js";
+import { isPreviousInstall, stdioInstallId } from "@veloom/config-store/McpPackageDefaults.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open, readdir, realpath, stat } from "node:fs/promises";
@@ -17,13 +17,13 @@ import {
   resolvedMcpHttpMode,
   TENCENT_LOCATION_MCP_URL,
   tencentLocationEndpoint,
-} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+} from "@veloom/shared/PluginMarketplaceTypes.js";
 import type {
   MarketplaceInstallSpec,
   MarketplacePluginItem,
   McpServerConfig,
   PluginCapability,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 
 const execFileAsync = promisify(execFile);
 
@@ -678,7 +678,7 @@ export async function runExternalPluginCliAction(params: {
   }
 }
 
-export { isPluginCompatibleWithEngine } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+export { isPluginCompatibleWithEngine } from "@veloom/shared/PluginMarketplaceTypes.js";
 
 export function normalizeMarketplaceSourceName(url: string, explicitName?: string): string {
   if (explicitName?.trim()) return explicitName.trim();

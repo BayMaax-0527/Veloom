@@ -11,7 +11,7 @@ import type {
   ProviderInfo,
   ScheduledTaskRecord,
   SessionRecord,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { DEFAULT_ORG, DEFAULT_PREFERENCES } from "./AppTypes.js";
 import { partitionPrunableEmptySessions } from "./EmptySessionGuard.js";
 import { loadPersistedWorkspace, loadSessionDraft } from "./WorkspaceSessionStorage.js";

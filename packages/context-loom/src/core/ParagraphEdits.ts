@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { CoreEdit } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreEdit } from "@veloom/shared/LoomCoreTypes.js";
 import { check, type Section, type StoredRevision } from "./Contracts.js";
 
 function changes(base: Section[], body: string) {

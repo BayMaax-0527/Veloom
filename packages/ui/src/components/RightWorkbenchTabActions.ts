@@ -5,15 +5,15 @@ import {
   isMindMapFileName,
   isOfficeDocExt,
   isSpreadsheetExt,
-} from "../../../shared/src/AttachmentTypes.js";
-import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
+} from "@veloom/shared/AttachmentTypes.js";
+import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
   SearchLocation,
   SidechatThread,
   SubagentSummary,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { movedPath, type ProjectPathChange } from "../app/ProjectPathChanges.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";

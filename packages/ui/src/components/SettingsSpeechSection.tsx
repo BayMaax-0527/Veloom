@@ -25,7 +25,7 @@ import type {
   SpeechMicrophonePermission,
   SpeechModelTier,
   SpeechRuntimeStatus,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";

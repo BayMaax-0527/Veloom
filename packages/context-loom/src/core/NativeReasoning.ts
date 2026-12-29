@@ -4,7 +4,7 @@ import type {
   LibraryDocument,
   SourceCoverage,
   TrackedMatter,
-} from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LoomCoreTypes.js";
 import { hash, type Authorization, type Request } from "./Contracts.js";
 import {
   computeProposalLifecycle,

@@ -9,4 +9,4 @@ export {
   normalizeEndpointKey,
   type ResilientFetchOptions,
   type StructuredJsonResult,
-} from "../../shared/src/LlmResilience.js";
+} from "@veloom/shared/LlmResilience.js";

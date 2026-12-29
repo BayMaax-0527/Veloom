@@ -1,6 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { SpreadsheetPreviewData, XlsxEditOp } from "../../../shared/src/Types.js";
+import type { SpreadsheetPreviewData, XlsxEditOp } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { useFloatingToast } from "./FloatingToast.js";

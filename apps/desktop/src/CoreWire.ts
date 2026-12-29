@@ -1,4 +1,4 @@
-import type { LookbackReply, LookbackTarget } from "../../../packages/context-loom/src/core/Lookback.js";
+import type { LookbackReply, LookbackTarget } from "@veloom/context-loom/core/Lookback.js";
 import type {
   EventQuota,
   SourceEvent,
@@ -11,8 +11,8 @@ import type {
   LoomCoreBridge,
   MatterRecheck,
   RunTrigger,
-} from "../../../packages/shared/src/LoomCoreTypes.js";
-import type { LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
+} from "@veloom/shared/LoomCoreTypes.js";
+import type { LoomActionItem } from "@veloom/shared/LoomTypes.js";
 import type {
   Authorization,
   Binding,
@@ -21,9 +21,9 @@ import type {
   ReadPage,
   ReadIndex,
   ModelResponse,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import type { CoreBackup } from "../../../packages/context-loom/src/core/SnapshotSchema.js";
-import type { TaskOperation } from "../../../packages/context-loom/src/core/TaskContract.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import type { CoreBackup } from "@veloom/context-loom/core/SnapshotSchema.js";
+import type { TaskOperation } from "@veloom/context-loom/core/TaskContract.js";
 
 /** A write during a real source read can only be checked once that exact read has finished. */
 export type ReviewTarget = MatterRecheck & { afterRun?: string };

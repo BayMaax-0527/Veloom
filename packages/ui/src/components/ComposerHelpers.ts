@@ -7,8 +7,8 @@ import {
   type PromptTemplateItem,
 } from "@veloom/shared/PromptTemplates.js";
 import type { QuickSourceItem } from "../app/AppTypes.js";
-import { accessibleLibrary, libraryAttachment, librarySensitive } from "../../../shared/src/LibraryAccess.js";
-import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
+import { accessibleLibrary, libraryAttachment, librarySensitive } from "@veloom/shared/LibraryAccess.js";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   AvailableCommandItem,
   FileEntry,
@@ -18,7 +18,7 @@ import type {
   SessionRecord,
   SessionReferenceCandidate,
   SkillInfo,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 
 export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 

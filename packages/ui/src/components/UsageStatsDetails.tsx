@@ -12,7 +12,7 @@ import {
   Terminal,
   XCircle,
 } from "lucide-react";
-import type { OfficialCliUsageProbe, ProviderInfo, UsageStatsSummary } from "../../../shared/src/Types.js";
+import type { OfficialCliUsageProbe, ProviderInfo, UsageStatsSummary } from "@veloom/shared";
 import {
   formatCosts,
   formatReportedTokens,

@@ -2,12 +2,7 @@ import { t } from "@veloom/shared/I18n.js";
 import { joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type {
-  MessageRecord,
-  ProjectRecord,
-  PromptAttachment,
-  SearchLocation,
-} from "../../../shared/src/Types.js";
+import type { MessageRecord, ProjectRecord, PromptAttachment, SearchLocation } from "@veloom/shared";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { saveRightPane, saveSpaceEditors } from "../components/LoomEditorSaves.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";

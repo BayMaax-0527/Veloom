@@ -1,4 +1,4 @@
-import type { DeliverySelection } from "../../../shared/src/LoomDelivery.js";
+import type { DeliverySelection } from "@veloom/shared/LoomDelivery.js";
 import { hash, iso, key, requireItem, type Authorization, type StoredRevision } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import type { DeliveryBasis } from "./DeliveryImpact.js";

@@ -1,7 +1,7 @@
 import { AlertCircle, Blocks, Loader2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import type { MarketplacePluginItem, MarketplaceSourceStatus } from "../../../shared/src/Types.js";
+import type { MarketplacePluginItem, MarketplaceSourceStatus } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 
 export type LoadMarketplacePage = (

@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ManagedPersonalSkill, SkillInfo } from "../../../shared/src/Types.js";
+import type { ManagedPersonalSkill, SkillInfo } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { PersonalSkillEditorModal } from "./PersonalSkillEditorModal.js";
 import modalStyles from "./PersonalSkillEditorModal.module.css";

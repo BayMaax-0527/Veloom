@@ -1,6 +1,6 @@
-import type { CoreCall, CoreStage, LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
-import { extractStructuredJson } from "../../../shared/src/LlmResilience.js";
-import { formatUserFacingLoomIssue } from "../../../shared/src/LoomIssueFormatter.js";
+import type { CoreCall, CoreStage, LibraryDocument } from "@veloom/shared/LoomCoreTypes.js";
+import { extractStructuredJson } from "@veloom/shared/LlmResilience.js";
+import { formatUserFacingLoomIssue } from "@veloom/shared/LoomIssueFormatter.js";
 import {
   authorityMap,
   check,

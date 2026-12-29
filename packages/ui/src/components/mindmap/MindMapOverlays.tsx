@@ -2,7 +2,7 @@ import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Panel, ViewportPortal, useReactFlow, useViewport } from "@xyflow/react";
 import { Map as MapIcon, Minus, Plus, Scan, Sparkles, X } from "lucide-react";
-import type { MindMapDocument, MindMapEdgeStyle } from "../../../../shared/src/Mindmap.js";
+import type { MindMapDocument, MindMapEdgeStyle } from "@veloom/shared/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
 import { FloatingSelectionBar } from "../FloatingSelectionBar.js";
 import { branchColor, crossPath, frameBounds, type MindMapBox, type MindMapGeometry } from "./Layout.js";

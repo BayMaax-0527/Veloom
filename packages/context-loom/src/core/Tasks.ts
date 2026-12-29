@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { LoomActionItem } from "../../../shared/src/LoomTypes.js";
+import type { LoomActionItem } from "@veloom/shared/LoomTypes.js";
 import { base, command, type TaskOperation } from "./TaskContract.js";
 export { base, command, type TaskOperation };
-import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProposal } from "@veloom/shared/LoomCoreTypes.js";
 import { check, iso, key, requireItem } from "./Contracts.js";
 import type { Journal } from "./Journal.js";
 import { windowState } from "./WindowAging.js";

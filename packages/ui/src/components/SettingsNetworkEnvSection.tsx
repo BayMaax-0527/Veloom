@@ -10,11 +10,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import type {
-  AppPreferences,
-  AppPreferencesPatch,
-  RuntimeEnvProbeResult,
-} from "../../../shared/src/Types.js";
+import type { AppPreferences, AppPreferencesPatch, RuntimeEnvProbeResult } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { SettingsPortableRuntimeCard } from "./SettingsPortableRuntimeCard.js";

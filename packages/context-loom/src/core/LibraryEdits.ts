@@ -1,6 +1,6 @@
 import { recordPromises } from "./HandCommitments.js";
 import { reserveLibrary } from "./LibraryRetention.js";
-import type { CoreEdit } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreEdit } from "@veloom/shared/LoomCoreTypes.js";
 import { check, hash, key, requireItem } from "./Contracts.js";
 import type { Journal } from "./Journal.js";
 import { invalidateContexts, invalidatedBy } from "./LibraryLinks.js";

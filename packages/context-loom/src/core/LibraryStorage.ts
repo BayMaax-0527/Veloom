@@ -3,7 +3,7 @@ import type {
   DocumentReference,
   EvidenceView,
   LibraryDocument,
-} from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LoomCoreTypes.js";
 import { authorityMap, check, date, hash, iso, key, requireItem, unique } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import { markDisclosures } from "./Disclosure.js";

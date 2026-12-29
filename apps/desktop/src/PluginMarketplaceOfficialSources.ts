@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { writeStateJson } from "../../../packages/shared/src/StateFiles.js";
-import type { MarketplaceInstallSpec, MarketplacePluginItem } from "../../../packages/shared/src/Types.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import type { MarketplaceInstallSpec, MarketplacePluginItem } from "@veloom/shared";
 import {
   cleanText,
   httpUrl,

@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { classifyAttachmentKind } from "../../../shared/src/AttachmentTypes.js";
-import type { FileEntry } from "../../../shared/src/Types.js";
+import { classifyAttachmentKind } from "@veloom/shared/AttachmentTypes.js";
+import type { FileEntry } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import styles from "./SpaceSelection.module.css";
 

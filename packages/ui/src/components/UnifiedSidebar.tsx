@@ -21,7 +21,7 @@ import {
   type ProjectRecord,
   type ProviderInfo,
   type SessionRecord,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import type { AppNavTab } from "../app/AppTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { ConversationSidebarDialogs } from "./ConversationSidebarDialogs.js";

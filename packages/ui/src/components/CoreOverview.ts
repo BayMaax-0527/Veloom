@@ -1,9 +1,5 @@
 import { t } from "@veloom/shared/I18n.js";
-import {
-  GLOBAL_LOOM_ID,
-  type LoomDocSummaryCard,
-  type LoomSelfAnchor,
-} from "../../../shared/src/LoomTypes.js";
+import { GLOBAL_LOOM_ID, type LoomDocSummaryCard, type LoomSelfAnchor } from "@veloom/shared/LoomTypes.js";
 import type {
   CoreDocument,
   CoreProposal,
@@ -11,15 +7,10 @@ import type {
   CoreState,
   CoreProgress,
   SourceCoverage,
-} from "../../../shared/src/LoomCoreTypes.js";
-import {
-  documentId,
-  libraryTitle,
-  safeCaption,
-  sensitiveDocuments,
-} from "../../../shared/src/LibraryAccess.js";
+} from "@veloom/shared/LoomCoreTypes.js";
+import { documentId, libraryTitle, safeCaption, sensitiveDocuments } from "@veloom/shared/LibraryAccess.js";
 
-export { matterCaption } from "../../../shared/src/WelcomeGreetingHelpers.js";
+export { matterCaption } from "@veloom/shared/WelcomeGreetingHelpers.js";
 
 export function isSensitiveMatter(doc: CoreDocument) {
   return !!doc.risk || !!doc.lookback?.risk || doc.proposals.some((p) => !!p.risk);

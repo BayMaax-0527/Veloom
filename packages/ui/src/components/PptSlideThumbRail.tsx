@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, CopyPlus, GripVertical, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { PptSlidePreview } from "../../../shared/src/Types.js";
+import type { PptSlidePreview } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import railStyles from "./DocumentThumbRail.module.css";
 import { PptSlideCanvas, PptSlideThumbSwatch } from "./PptSlideCanvas.js";

@@ -6,9 +6,9 @@ import {
   generateDocxBuffer,
   markdownToDocxSections,
   type DocxSectionSpec,
-} from "../../../packages/shared/src/OfficeDeliverables.js";
-import { getRenderableBlocks, summaryBlocks } from "../../../packages/shared/src/Timeline.js";
-import type { MessageRecord, PromptAttachment, SessionRecord } from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/OfficeDeliverables.js";
+import { getRenderableBlocks, summaryBlocks } from "@veloom/shared/Timeline.js";
+import type { MessageRecord, PromptAttachment, SessionRecord } from "@veloom/shared";
 import { restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { readCliScreenshotDataUrl } from "./CliToolMediaStore.js";
 import { isCancelledAssistantMessage, isFailedUserTurnMessage } from "./DatabaseMessages.js";

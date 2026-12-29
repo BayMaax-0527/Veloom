@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { MemoryInput } from "../../../shared/src/LoomMemoryTypes.js";
+import type { MemoryInput } from "@veloom/shared/LoomMemoryTypes.js";
 import { check, hash, iso, key, requireItem, type StoredRevision } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import { writeCorrection, undoCorrection, correctionTarget } from "./LibraryCorrections.js";

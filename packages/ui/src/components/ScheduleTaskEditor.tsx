@@ -4,8 +4,8 @@ import { MAX_SCHEDULED_CALENDARS, scheduledCalendarOptions } from "@veloom/share
 import { ChevronDown, FolderOpen, FolderPlus, ShieldCheck, X } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
-import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
+import { isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
+import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
 import type {
   FileEntry,
   ProjectRecord,
@@ -15,7 +15,7 @@ import type {
   ScheduledTaskInput,
   ScheduledTaskPermissions,
   ScheduledTaskRecord,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import {

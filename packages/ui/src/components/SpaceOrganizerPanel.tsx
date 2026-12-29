@@ -2,7 +2,7 @@ import { isPathInsideDir, isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Folder, FolderOpen, FolderPlus, Plus, X } from "lucide-react";
-import type { FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+import type { FileEntry, ProjectRecord } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { naturalCollator } from "./SpaceViewHelpers.js";

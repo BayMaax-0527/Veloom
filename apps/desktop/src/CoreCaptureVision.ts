@@ -1,13 +1,8 @@
 import { execFile } from "node:child_process";
 import { z } from "zod";
-import { extractStructuredJson } from "../../../packages/acp-gateway/src/LlmResilience.js";
+import { extractStructuredJson } from "@veloom/acp-gateway/LlmResilience.js";
 import { ocrSemaphore } from "./LocalMediaLimiter.js";
-import {
-  check,
-  hash,
-  type ModelResponse,
-  type Request,
-} from "../../../packages/context-loom/src/core/Contracts.js";
+import { check, hash, type ModelResponse, type Request } from "@veloom/context-loom/core/Contracts.js";
 
 export type VisualRead = (
   jpeg: string,

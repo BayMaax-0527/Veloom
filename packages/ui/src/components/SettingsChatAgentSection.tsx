@@ -9,8 +9,8 @@ import type {
   ProviderConfigState,
   ProviderId,
   ProviderInfo,
-} from "../../../shared/src/Types.js";
-import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
+} from "@veloom/shared";
+import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Index.js";

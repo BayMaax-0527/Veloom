@@ -1,4 +1,4 @@
-import type { QuietHoursConfig } from "../../../packages/shared/src/CoreTypes.js";
+import type { QuietHoursConfig } from "@veloom/shared/CoreTypes.js";
 
 import { redactSensitiveText } from "./BackupConfig.js";
 import { logRuntimeEvent, readRecentPersistedLogs } from "./VeloomLogger.js";

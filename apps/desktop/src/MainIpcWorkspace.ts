@@ -4,7 +4,7 @@ import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { dialog, shell } from "electron";
 import { z } from "zod";
 import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
-import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
+import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
 import {
   createTextFile,
   isExistingFile,
@@ -13,16 +13,16 @@ import {
   renameProjectItem,
   resolveProjectPath,
   saveEditableText,
-} from "../../../packages/shared/src/ProjectFiles.js";
-import { writeStateJson } from "../../../packages/shared/src/StateFiles.js";
-import { canonicalPathsEqualSync } from "../../../packages/shared/src/WinFsHelpers.js";
+} from "@veloom/shared/ProjectFiles.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
 import type {
   ActiveCanvasState,
   DraftResolutionInput,
   FileEntry,
   ProjectContentSearchOptions,
   SpreadsheetSearchLocation,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
 import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
 import { promoteCliScreenshotToProject, readCliScreenshotDataUrl } from "./CliToolMediaStore.js";

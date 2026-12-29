@@ -9,12 +9,8 @@ import {
 } from "../components/surface/SurfaceReferences.js";
 import { movedAttachment, movedPrompt, useProjectPathChange } from "./ProjectPathChanges.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { PromptAttachment, SessionRecord } from "../../../shared/src/Types.js";
-import {
-  hasBrief,
-  matterAttachmentHandle,
-  type MatterTurnTarget,
-} from "../../../shared/src/MatterAttachment.js";
+import type { PromptAttachment, SessionRecord } from "@veloom/shared";
+import { hasBrief, matterAttachmentHandle, type MatterTurnTarget } from "@veloom/shared/MatterAttachment.js";
 import type { QueuedFollowUpItem } from "../components/ComposerFollowUpQueue.js";
 import { hasChatPayload } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";

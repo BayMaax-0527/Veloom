@@ -1,5 +1,5 @@
 import { reserveLibrary } from "./LibraryRetention.js";
-import type { CoreDocument, CoreProposal, DocumentReference } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProposal, DocumentReference } from "@veloom/shared/LoomCoreTypes.js";
 import { authorityMap, check, clearIdentity, key, requireItem, unique } from "./Contracts.js";
 import type { Journal } from "./Journal.js";
 import {

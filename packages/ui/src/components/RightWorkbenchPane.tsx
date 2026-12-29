@@ -20,7 +20,7 @@ import type {
   ProviderId,
   SearchLocation,
   SidechatThread,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";

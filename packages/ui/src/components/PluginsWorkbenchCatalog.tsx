@@ -24,7 +24,7 @@ import {
   type MarketplacePluginItem,
   type MarketplaceSourceStatus,
   type ProviderId,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { MarketplaceResults } from "./MarketplaceResults.js";
 import { normalizeUnifiedCategory } from "./PluginPresentation.js";

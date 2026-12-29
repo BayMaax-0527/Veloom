@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { check } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { CoreDatabase } from "../../../packages/context-loom/src/core/Database.js";
+import { check } from "@veloom/context-loom/core/Contracts.js";
+import type { CoreDatabase } from "@veloom/context-loom/core/Database.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const receipt = z.strictObject({

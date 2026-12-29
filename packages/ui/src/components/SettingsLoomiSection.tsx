@@ -8,7 +8,7 @@ import {
 } from "@veloom/shared";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { useState } from "react";
-import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";

@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { closeSync, openSync } from "node:fs";
-import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument } from "@veloom/shared/LoomCoreTypes.js";
 import {
   authorityMap,
   check,

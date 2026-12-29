@@ -1,9 +1,5 @@
 import { join } from "node:path";
-import type {
-  SpeechDownloadSource,
-  SpeechModelTier,
-  SpeechPreferences,
-} from "../../../packages/shared/src/Types.js";
+import type { SpeechDownloadSource, SpeechModelTier, SpeechPreferences } from "@veloom/shared";
 
 export const SHERPA_ONNX_VERSION = "2.0.4";
 export const SENSEVOICE_MODEL_ID = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09";

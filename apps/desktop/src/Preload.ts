@@ -1,6 +1,6 @@
 import { WORKBENCH_WINDOW_ARG_FLAG, type WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
+import type { MatterTurnTarget } from "@veloom/shared/MatterAttachment.js";
 import type {
   AcpProviderId,
   ActiveCanvasState,
@@ -22,7 +22,7 @@ import type {
   VeloomPushChannel,
   VeloomPushEventMap,
   VeloomTypedInvokeChannel,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 
 export function invokeContract<C extends VeloomTypedInvokeChannel>(
   channel: C,

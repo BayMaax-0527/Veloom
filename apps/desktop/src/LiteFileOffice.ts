@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { check } from "../../../packages/context-loom/src/core/Contracts.js";
-import { applyPatch } from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
+import { check } from "@veloom/context-loom/core/Contracts.js";
+import { applyPatch } from "@veloom/context-loom/core/DeliveryPrimitives.js";
 import type { LiteFilePlan } from "@veloom/shared/LoomLite.js";
 import { editDocxBuffer, editPptxBuffer } from "@veloom/shared/OfficeInPlaceEditor.js";
 import {

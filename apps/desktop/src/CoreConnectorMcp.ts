@@ -6,12 +6,9 @@ import {
   ToolListChangedNotificationSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
-import {
-  resolvedMcpHttpMode,
-  type McpServerConfig,
-} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import { hash } from "@veloom/context-loom/core/Contracts.js";
+import type { McpReadServer } from "@veloom/config-store/StoreMcp.js";
+import { resolvedMcpHttpMode, type McpServerConfig } from "@veloom/shared/PluginMarketplaceTypes.js";
 import { checkedEnv, configuredValue, program, stdio, type Program } from "./CoreConnectorProcess.js";
 import {
   ConnectorIssue,

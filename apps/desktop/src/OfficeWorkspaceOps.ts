@@ -10,8 +10,8 @@ import {
   type DocxGenerationInput,
   type PptxGenerationInput,
   type XlsxGenerationInput,
-} from "../../../packages/shared/src/OfficeDeliverables.js";
-import { createUniqueProjectFile } from "../../../packages/shared/src/ProjectFiles.js";
+} from "@veloom/shared/OfficeDeliverables.js";
+import { createUniqueProjectFile } from "@veloom/shared/ProjectFiles.js";
 
 export type OfficeDeliverableFormat = "docx" | "xlsx" | "pptx";
 

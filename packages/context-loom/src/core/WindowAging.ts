@@ -1,4 +1,4 @@
-import type { CoreDocument, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, SourceCoverage } from "@veloom/shared/LoomCoreTypes.js";
 import { check, date, hash, iso, type StoredOriginal } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 

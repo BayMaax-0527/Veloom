@@ -2,7 +2,7 @@ import { veloomLogger } from "./VeloomLogger.js";
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
-import { sanitizeProjectDirName } from "../../../packages/shared/src/ProjectFiles.js";
+import { sanitizeProjectDirName } from "@veloom/shared/ProjectFiles.js";
 import { BackupFileTransaction, safeSegment, type FileChange } from "./BackupFiles.js";
 
 export const inboxDate = /^\d{4}-\d{2}-\d{2}$/;

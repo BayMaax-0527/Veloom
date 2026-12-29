@@ -18,7 +18,7 @@ import type {
   ToolCallImagePreview,
   ToolCallLocationItem,
   UsageInfo,
-} from "../../shared/src/Types.js";
+} from "@veloom/shared";
 
 import {
   terminateAcpChildProcess,

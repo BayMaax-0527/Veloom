@@ -12,7 +12,7 @@ import type {
   ProviderConfigState,
   ProviderId,
   ProviderInfo,
-} from "../../shared/src/Types.js";
+} from "@veloom/shared";
 import {
   apiSessionProfile,
   buildGeminiUrl,

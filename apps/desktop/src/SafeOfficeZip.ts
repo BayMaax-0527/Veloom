@@ -1,2 +1,2 @@
 // Compatibility shim: canonical SafeOfficeZip lives in packages/shared.
-export * from "../../../packages/shared/src/SafeOfficeZip.js";
+export * from "@veloom/shared/SafeOfficeZip.js";

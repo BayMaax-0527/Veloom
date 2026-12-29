@@ -1,10 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Cpu, KeyRound } from "lucide-react";
-import type { ProviderInfo } from "../../../shared/src/CoreTypes.js";
-import {
-  buildCachedPluginIconUrl,
-  PLUGIN_ICON_PROXY_ORIGIN,
-} from "../../../shared/src/PluginMarketplaceTypes.js";
+import type { ProviderInfo } from "@veloom/shared/CoreTypes.js";
+import { buildCachedPluginIconUrl, PLUGIN_ICON_PROXY_ORIGIN } from "@veloom/shared/PluginMarketplaceTypes.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import {
   resolveProviderBrand,

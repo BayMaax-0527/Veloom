@@ -1,6 +1,6 @@
-import { testMcpConnection } from "../../../packages/acp-gateway/src/McpBridge.js";
+import { testMcpConnection } from "@veloom/acp-gateway/McpBridge.js";
 import { mcpProbeSummary, type McpServerConfig, type PluginAuthProbeResult } from "@veloom/shared/Types.js";
-import { isPreviousInstall, stdioInstallId } from "../../../packages/config-store/src/McpPackageDefaults.js";
+import { isPreviousInstall, stdioInstallId } from "@veloom/config-store/McpPackageDefaults.js";
 import { formatRuntimePrerequisiteGuidance } from "./PluginRuntimePrerequisites.js";
 import { findMissingStdioEnvKeys } from "./PluginOAuth.js";
 

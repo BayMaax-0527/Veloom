@@ -5,7 +5,7 @@ import type {
   PptSlidePreview,
   PptTableCellPreview,
   PptxEditOp,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 
 export interface EditablePptBlock {
   id: string;

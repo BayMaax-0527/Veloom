@@ -1,7 +1,7 @@
 import { ImagePlus } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import type { PptBlockPreview, PptSlidePreview } from "../../../shared/src/Types.js";
+import type { PptBlockPreview, PptSlidePreview } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import styles from "./PptSlideCanvas.module.css";

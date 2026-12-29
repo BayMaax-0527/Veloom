@@ -29,7 +29,7 @@ import {
   type MindMapEdgeStyle,
   type MindMapLayout,
   type MindMapNode,
-} from "../../../../shared/src/Mindmap.js";
+} from "@veloom/shared/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
 import { DocumentAiStatusCapsule, type DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "../EditorTools.js";

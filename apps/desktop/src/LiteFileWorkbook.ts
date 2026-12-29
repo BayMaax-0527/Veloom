@@ -1,4 +1,4 @@
-import { check, hash, key, requireItem } from "../../../packages/context-loom/src/core/Contracts.js";
+import { check, hash, key, requireItem } from "@veloom/context-loom/core/Contracts.js";
 import type { LiteFilePlan } from "@veloom/shared/LoomLite.js";
 import { editXlsxBuffer, type XlsxCellScalar } from "@veloom/shared/OfficeInPlaceEditor.js";
 import { children, elements, OfficeWorkbookPackage } from "@veloom/shared/OfficeWorkbookPackage.js";

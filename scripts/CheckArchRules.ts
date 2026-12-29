@@ -82,7 +82,7 @@ export const MAX_RAW_WINDOW_VELOOM_FILES = 85;
  * Downward-only ceiling on non-test `../` relative imports crossing workspace package boundaries.
  * New cross-package imports must use `@veloom/shared` (and sibling `@veloom/*`) aliases.
  */
-export const MAX_DEEP_RELATIVE_CROSS_PKG_IMPORTS = 710;
+export const MAX_DEEP_RELATIVE_CROSS_PKG_IMPORTS = 0;
 
 const PATCH_CSS_NAME_RE = /(?:Part\d+|Refined|Polish|DarkContrast)\.css$/;
 const NODE_OR_ELECTRON_SPECIFIER_RE =

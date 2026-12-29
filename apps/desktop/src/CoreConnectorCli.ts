@@ -1,7 +1,7 @@
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
+import { hash } from "@veloom/context-loom/core/Contracts.js";
 import {
   formatMultiGroupSenseId,
   MAX_CONNECTOR_GROUPS_PER_ACCOUNT,
@@ -10,7 +10,7 @@ import {
   type PluginDispatchActionSpec,
   type PluginManifest,
   type PluginSenseSourceSpec,
-} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+} from "@veloom/shared/PluginMarketplaceTypes.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";

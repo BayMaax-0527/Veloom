@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import type React from "react";
-import type { SpreadsheetPreviewData } from "../../../shared/src/Types.js";
+import type { SpreadsheetPreviewData } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import editStyles from "./OfficeLightweightEditor.module.css";

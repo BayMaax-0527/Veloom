@@ -1,4 +1,4 @@
-import type { CoreDocument, CoreProgress, MatterRecheck } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProgress, MatterRecheck } from "@veloom/shared/LoomCoreTypes.js";
 import {
   blockSize,
   check,

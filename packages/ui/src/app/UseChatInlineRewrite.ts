@@ -1,7 +1,7 @@
 import { retryAccess } from "@veloom/shared/TaskAccess.js";
 import { t } from "@veloom/shared/I18n.js";
 import type React from "react";
-import type { MessageRecord, ProjectRecord, ProviderId, SessionRecord } from "../../../shared/src/Types.js";
+import type { MessageRecord, ProjectRecord, ProviderId, SessionRecord } from "@veloom/shared";
 import type { TaskMenu } from "../components/TaskAccessMenu.js";
 import { buildProjectReference, type InlineAiTaskState } from "./AppTypes.js";
 import { saveSessionDraft } from "./WorkspaceSessionStorage.js";

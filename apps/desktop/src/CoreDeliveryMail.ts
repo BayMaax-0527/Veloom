@@ -8,15 +8,15 @@ import {
 import net from "node:net";
 import tls from "node:tls";
 import { once } from "node:events";
-import { check, hash, key, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
+import { check, hash, key, type Binding } from "@veloom/context-loom/core/Contracts.js";
 import {
   mailbox,
   mailOutput,
   normalizeAndValidateCc,
   type DeliveryMaterial,
   type SourceCheck,
-} from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
-import type { DeliveryOutcome, Verification } from "../../../packages/context-loom/src/core/Delivery.js";
+} from "@veloom/context-loom/core/DeliveryPrimitives.js";
+import type { DeliveryOutcome, Verification } from "@veloom/context-loom/core/Delivery.js";
 import { normalizeMailConnection, type MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import { mailBinding, parseOriginal, sentMailbox } from "./CoreMail.js";
 import {

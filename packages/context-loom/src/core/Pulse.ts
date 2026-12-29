@@ -7,7 +7,7 @@ import type {
   RunTrigger,
   BackgroundStatus,
 } from "@veloom/shared/LoomCoreTypes.js";
-import type { ConnectorChangeSet } from "../../../shared/src/ConnectorReadTypes.js";
+import type { ConnectorChangeSet } from "@veloom/shared/ConnectorReadTypes.js";
 import { check, date, hash, iso, key, type Authorization, type Grant } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import type { Journal } from "./Journal.js";

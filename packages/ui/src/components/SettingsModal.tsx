@@ -19,7 +19,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import {
   getLoomiDisplayName,
   type AppPreferences,
@@ -28,7 +28,7 @@ import {
   type ProjectRecord,
   type ProviderInfo,
   type ThemePreference,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { formatLocaleNumber, type I18nKey } from "@veloom/shared/I18n.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";

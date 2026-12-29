@@ -15,8 +15,8 @@ import {
   type WorkbenchWindowSummary,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isMindMapFileName, isOfficeDocExt, isSpreadsheetExt } from "../../../shared/src/AttachmentTypes.js";
-import type { FileEntry } from "../../../shared/src/Types.js";
+import { isMindMapFileName, isOfficeDocExt, isSpreadsheetExt } from "@veloom/shared/AttachmentTypes.js";
+import type { FileEntry } from "@veloom/shared";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { pushFloatingToast } from "./FloatingToast.js";

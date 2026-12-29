@@ -1,6 +1,6 @@
 import { ArrowUpRight, ExternalLink, FolderInput } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { QuickInboxDayDetail, QuickInboxDaySummary } from "../../../shared/src/Types.js";
+import type { QuickInboxDayDetail, QuickInboxDaySummary } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";

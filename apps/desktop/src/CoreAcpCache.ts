@@ -1,4 +1,4 @@
-import type { ProviderInfo } from "../../../packages/shared/src/Types.js";
+import type { ProviderInfo } from "@veloom/shared";
 
 export interface CoreAcpProviderCacheEntry {
   sig: string;

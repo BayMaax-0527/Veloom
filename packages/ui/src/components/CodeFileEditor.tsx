@@ -47,8 +47,8 @@ import {
   syntaxHighlighting,
 } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
-import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
-import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
+import { applyTextReplacement } from "@veloom/shared/TextDrafts.js";
+import type { CanvasDraftRecord, SearchLocation } from "@veloom/shared";
 import { DocumentAiStatusCapsule, type DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";

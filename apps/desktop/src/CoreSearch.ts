@@ -1,4 +1,4 @@
-import type { GlobalSearchItem } from "../../../packages/shared/src/CoreTypes.js";
+import type { GlobalSearchItem } from "@veloom/shared/CoreTypes.js";
 import {
   accessibleLibrary,
   accessibleMatters,
@@ -7,8 +7,8 @@ import {
   paragraphTarget,
   privateText,
   safeCaption,
-} from "../../../packages/shared/src/LibraryAccess.js";
-import type { CoreState } from "../../../packages/shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LibraryAccess.js";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 
 const matches = (q: string, text: string) => text.toLowerCase().includes(q);
 function excerpt(text: string, q: string) {

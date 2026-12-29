@@ -1,12 +1,7 @@
 import type React from "react";
 import { useState } from "react";
 import { CheckSquare, ChevronRight, Expand, FileText, Minimize2, Pin, PinOff, X } from "lucide-react";
-import type {
-  ProviderConfigState,
-  ProviderId,
-  ProviderInfo,
-  SessionRecord,
-} from "../../../shared/src/Types.js";
+import type { ProviderConfigState, ProviderId, ProviderInfo, SessionRecord } from "@veloom/shared";
 import { MindMapBranchLabel } from "../components/mindmap/MindMapBranchSelection.js";
 import { extractDroppedPayload } from "../components/ChatAttachments.js";
 import { QuickConversationOptions } from "../components/QuickConversationOptions.js";

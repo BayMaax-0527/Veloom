@@ -3,8 +3,8 @@ import { clearLiteScope, clearLiteImpact, syncLiteSources } from "./LiteSourcesS
 import { dialog, shell } from "electron";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import type { CoreOptions, CoreSelection, SourceOption } from "../../../packages/shared/src/LoomCoreTypes.js";
-import type { ConnectorReadGrant } from "../../../packages/shared/src/ConnectorReadTypes.js";
+import type { CoreOptions, CoreSelection, SourceOption } from "@veloom/shared/LoomCoreTypes.js";
+import type { ConnectorReadGrant } from "@veloom/shared/ConnectorReadTypes.js";
 import {
   check,
   clearIdentity,
@@ -12,8 +12,8 @@ import {
   requireItem,
   type Binding,
   type Authorization,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import type { ClearImpact } from "../../../packages/context-loom/src/core/Forget.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import type { ClearImpact } from "@veloom/context-loom/core/Forget.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import type { CoreWorkerClient } from "./CoreWorkerClient.js";
 import { findAccess, type Access } from "./CoreAccess.js";

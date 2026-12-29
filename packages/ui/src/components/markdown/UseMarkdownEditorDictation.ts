@@ -5,7 +5,7 @@ import {
   parseTimestampToSeconds,
   removeLiveDictationLine,
   upsertLiveDictationLine,
-} from "../../../../shared/src/DocDictationHelpers.js";
+} from "@veloom/shared/DocDictationHelpers.js";
 import { useT } from "../../app/UseLocale.js";
 import type { MarkdownEditorMode } from "./MarkdownEditorHelpers.js";
 import type {

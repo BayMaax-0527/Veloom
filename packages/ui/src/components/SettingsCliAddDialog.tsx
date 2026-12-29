@@ -14,12 +14,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import type {
-  CliCatalogItem,
-  CliCatalogResponse,
-  CliInstallEvent,
-  ProviderInfo,
-} from "../../../shared/src/Types.js";
+import type { CliCatalogItem, CliCatalogResponse, CliInstallEvent, ProviderInfo } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";

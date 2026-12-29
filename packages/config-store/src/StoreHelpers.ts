@@ -17,8 +17,8 @@ import {
   normalizePromptTemplateTrigger,
   type PromptTemplateItem,
 } from "@veloom/shared/PromptTemplates.js";
-import { isMissingFile } from "../../shared/src/ProjectFiles.js";
-import { isBlockedRuntimeEnvVarName } from "../../shared/src/SecurityRules.js";
+import { isMissingFile } from "@veloom/shared/ProjectFiles.js";
+import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
 import type {
   AppPreferences,
   CliOverrideConfig,
@@ -27,7 +27,7 @@ import type {
   PluginDispatchActionSpec,
   PluginSenseSourceSpec,
   PluginSettingFieldSpec,
-} from "../../shared/src/Types.js";
+} from "@veloom/shared";
 
 export interface PersistedMcpFile {
   mcpServers: Record<

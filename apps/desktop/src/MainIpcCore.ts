@@ -14,11 +14,11 @@ import {
   extractApiProfileId,
   isApiProviderId,
   testSingleCliProvider,
-} from "../../../packages/acp-gateway/src/Index.js";
-import type { MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
+} from "@veloom/acp-gateway";
+import type { MatterTurnTarget } from "@veloom/shared/MatterAttachment.js";
 import { ownsLoomFrame } from "./CoreLoomIpc.js";
-import { createTextFile, isExistingFile } from "../../../packages/shared/src/ProjectFiles.js";
-import type { AcpProviderId, PromptAttachment, ProviderId } from "../../../packages/shared/src/Types.js";
+import { createTextFile, isExistingFile } from "@veloom/shared/ProjectFiles.js";
+import type { AcpProviderId, PromptAttachment, ProviderId } from "@veloom/shared";
 import { probeProviderConfig } from "./MainAcpSession.js";
 import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { CODEX_ISOLATED_CLI_VERSION_RE, detectDesktopAcpProviders } from "./MainIpcCliAgents.js";

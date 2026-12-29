@@ -1,5 +1,5 @@
-import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
-import type { DeliveryReceipt } from "../../../shared/src/LoomDelivery.js";
+import type { CoreDocument } from "@veloom/shared/LoomCoreTypes.js";
+import type { DeliveryReceipt } from "@veloom/shared/LoomDelivery.js";
 import { hash, type StoredRevision } from "./Contracts.js";
 import { deliveryMaterial, ticketId, type DeliveryMaterial } from "./DeliveryMaterial.js";
 import type { Journal } from "./Journal.js";

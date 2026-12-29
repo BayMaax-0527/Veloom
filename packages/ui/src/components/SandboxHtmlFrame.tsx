@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { injectSrcDocCsp, type SurfaceAppOptions } from "../../../shared/src/HtmlPreviewCsp.js";
+import { injectSrcDocCsp, type SurfaceAppOptions } from "@veloom/shared/HtmlPreviewCsp.js";
 import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import styles from "./SandboxHtmlFrame.module.css";

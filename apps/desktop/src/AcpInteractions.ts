@@ -8,7 +8,7 @@ import type {
   ElicitationFieldSpec,
   ElicitationRequestPayload,
   PermissionPolicy,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import {
   isSafeLinearRegexPattern,
   sanitizeApprovalText,

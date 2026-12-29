@@ -1,5 +1,5 @@
 import type { BrowserWindow } from "electron";
-import type { VeloomPushChannel, VeloomPushEventMap } from "../../../packages/shared/src/IpcContract.js";
+import type { VeloomPushChannel, VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);

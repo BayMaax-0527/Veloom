@@ -12,12 +12,7 @@ import {
   Rows2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  CanvasDraftRecord,
-  GitDiffResult,
-  GitFileChange,
-  GitStatusResult,
-} from "../../../shared/src/Types.js";
+import type { CanvasDraftRecord, GitDiffResult, GitFileChange, GitStatusResult } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";

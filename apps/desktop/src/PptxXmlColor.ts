@@ -6,7 +6,7 @@ import {
   readBoundedZipBuffer,
   readBoundedZipText,
   type ZipByteTracker,
-} from "../../../packages/shared/src/SafeOfficeZip.js";
+} from "@veloom/shared/SafeOfficeZip.js";
 
 export { normalizeOfficePartPath as normalizePptxPartPath };
 

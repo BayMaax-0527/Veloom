@@ -1,5 +1,5 @@
 import { t, type I18nKey } from "@veloom/shared/I18n.js";
-import type { MindMapDocument, MindMapEdgeStyle, MindMapNode } from "../../../../shared/src/Mindmap.js";
+import type { MindMapDocument, MindMapEdgeStyle, MindMapNode } from "@veloom/shared/Mindmap.js";
 
 export const BRANCH_PALETTE = [
   "#3466a4",

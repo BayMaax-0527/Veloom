@@ -3,13 +3,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { check, hash } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
+import { check, hash } from "@veloom/context-loom/core/Contracts.js";
+import type { McpReadServer } from "@veloom/config-store/StoreMcp.js";
 import {
   resolvedMcpHttpMode,
   type PluginDispatchActionSpec,
   type PluginManifest,
-} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+} from "@veloom/shared/PluginMarketplaceTypes.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import {
   cliOutput,

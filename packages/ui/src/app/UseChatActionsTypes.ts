@@ -11,7 +11,7 @@ import type {
   ProviderInfo,
   SearchLocation,
   SessionRecord,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import type { WorkbenchTabs } from "../components/RightWorkbenchPane.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
 import type { TaskMenu } from "../components/TaskAccessMenu.js";

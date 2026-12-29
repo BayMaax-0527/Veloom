@@ -1,35 +1,21 @@
 import { parentPort, workerData } from "node:worker_threads";
-import { CoreDatabase } from "../../../packages/context-loom/src/core/Database.js";
-import { resetClearWatermark, sourceImpact } from "../../../packages/context-loom/src/core/Forget.js";
-import {
-  controlPulse,
-  pulseCursor,
-  pulsePriorities,
-  settlePulse,
-} from "../../../packages/context-loom/src/core/Pulse.js";
-import {
-  arrangeBrief,
-  briefProjection,
-  claimNotice,
-  noticeFailed,
-} from "../../../packages/context-loom/src/core/Brief.js";
+import { CoreDatabase } from "@veloom/context-loom/core/Database.js";
+import { resetClearWatermark, sourceImpact } from "@veloom/context-loom/core/Forget.js";
+import { controlPulse, pulseCursor, pulsePriorities, settlePulse } from "@veloom/context-loom/core/Pulse.js";
+import { arrangeBrief, briefProjection, claimNotice, noticeFailed } from "@veloom/context-loom/core/Brief.js";
 import { deliveryGuards } from "@veloom/context-loom/core/DeliveryGuards";
-import { DeliveryJournal } from "../../../packages/context-loom/src/core/Delivery.js";
-import { projectActivePreviews } from "../../../packages/context-loom/src/core/DeliveryProjection.js";
-import { projectLookbacks, type LookbackReply } from "../../../packages/context-loom/src/core/Lookback.js";
-import { memoryView, changeMemory } from "../../../packages/context-loom/src/core/Memory.js";
-import { Journal } from "../../../packages/context-loom/src/core/Journal.js";
-import { editDocument } from "../../../packages/context-loom/src/core/LibraryEdits.js";
-import {
-  offerAfterEdit,
-  recheckMatter,
-  recheckOffer,
-} from "../../../packages/context-loom/src/core/MatterRecheck.js";
-import { Documents } from "../../../packages/context-loom/src/core/Documents.js";
-import { Pipeline } from "../../../packages/context-loom/src/core/Pipeline.js";
-import { historyEntries } from "../../../packages/context-loom/src/core/LibraryArchive.js";
-import { makeSnapshot, restoreSnapshot } from "../../../packages/context-loom/src/core/Snapshot.js";
-import { changeTask, listTasks } from "../../../packages/context-loom/src/core/Tasks.js";
+import { DeliveryJournal } from "@veloom/context-loom/core/Delivery.js";
+import { projectActivePreviews } from "@veloom/context-loom/core/DeliveryProjection.js";
+import { projectLookbacks, type LookbackReply } from "@veloom/context-loom/core/Lookback.js";
+import { memoryView, changeMemory } from "@veloom/context-loom/core/Memory.js";
+import { Journal } from "@veloom/context-loom/core/Journal.js";
+import { editDocument } from "@veloom/context-loom/core/LibraryEdits.js";
+import { offerAfterEdit, recheckMatter, recheckOffer } from "@veloom/context-loom/core/MatterRecheck.js";
+import { Documents } from "@veloom/context-loom/core/Documents.js";
+import { Pipeline } from "@veloom/context-loom/core/Pipeline.js";
+import { historyEntries } from "@veloom/context-loom/core/LibraryArchive.js";
+import { makeSnapshot, restoreSnapshot } from "@veloom/context-loom/core/Snapshot.js";
+import { changeTask, listTasks } from "@veloom/context-loom/core/Tasks.js";
 import {
   check,
   editSchema,
@@ -41,7 +27,7 @@ import {
   type ModelResponse,
   type ReadPage,
   type Services,
-} from "../../../packages/context-loom/src/core/Contracts.js";
+} from "@veloom/context-loom/core/Contracts.js";
 import type { HostQuery, Job, Response, ReviewTarget, ToHost, ToWorker } from "./CoreWire.js";
 import { planJournal } from "./CorePlanJournal.js";
 import { exportOrigins, recordExportOrigin } from "./CoreExportOrigins.js";

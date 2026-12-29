@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import type { ConversationGroup, ProjectRecord, SessionRecord } from "../../../shared/src/Types.js";
+import type { ConversationGroup, ProjectRecord, SessionRecord } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 

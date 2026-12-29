@@ -2,7 +2,7 @@ import { configuredValue } from "./CoreConnectorProcess.js";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import type { PluginManifest, SkillInfo } from "@veloom/shared/Types.js";
-import { hash, type ModelResponse, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
+import { hash, type ModelResponse, type Request } from "@veloom/context-loom/core/Contracts.js";
 import type { ConnectorReadEffect } from "@veloom/shared/ConnectorReadTypes.js";
 import type { ConnectorHost } from "./CoreConnectorSession.js";
 

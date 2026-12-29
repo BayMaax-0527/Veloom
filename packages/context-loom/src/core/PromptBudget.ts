@@ -1,4 +1,4 @@
-import { isContextOverflowError } from "../../../shared/src/LlmResilience.js";
+import { isContextOverflowError } from "@veloom/shared/LlmResilience.js";
 import { date } from "./Contracts.js";
 import type { Observation } from "./Evidence.js";
 

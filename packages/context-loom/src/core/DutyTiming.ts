@@ -1,4 +1,4 @@
-import type { CoreDocument, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProposal, EvidenceView } from "@veloom/shared/LoomCoreTypes.js";
 import { iso } from "./Contracts.js";
 
 // A due label is quoted from a request, not a scheduled appointment. Never invent a clock time

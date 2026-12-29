@@ -1,5 +1,5 @@
 import { extname, resolve } from "node:path";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
+import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { readDirectory, readOptional, resolveUnder, type FileChange } from "./BackupFiles.js";
 import {
   commitInboxFiles,

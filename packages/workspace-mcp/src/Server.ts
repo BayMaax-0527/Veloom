@@ -10,15 +10,15 @@ import {
 } from "@veloom/shared/DocumentReader.js";
 import { loomTools } from "@veloom/shared/LoomTools";
 import { z } from "zod";
-import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../shared/src/CanvasState.js";
-import { generateMindMapJson, type MindMapGenerationInput } from "../../shared/src/MindmapGenerator.js";
+import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
+import { generateMindMapJson, type MindMapGenerationInput } from "@veloom/shared/MindmapGenerator.js";
 import {
   generateDocxBuffer,
   generatePptxBuffer,
   generateXlsxBuffer,
   markdownToPptxSlides,
-} from "../../shared/src/OfficeDeliverables.js";
-import { emptyAppendResult, officeEditPreview } from "../../shared/src/OfficeEditPreview.js";
+} from "@veloom/shared/OfficeDeliverables.js";
+import { emptyAppendResult, officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
 import {
   type DocxEditOp,
   editDocxInPlace,
@@ -26,13 +26,13 @@ import {
   editXlsxInPlace,
   type PptxEditOp,
   type XlsxEditOp,
-} from "../../shared/src/OfficeInPlaceEditor.js";
-import type { OfficeWrite } from "../../shared/src/OfficeXmlHelpers.js";
-import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
-import { isProtectedSensitiveFile } from "../../shared/src/SecurityRules.js";
-import { resolveGeneratedDeliverableRelPath } from "../../shared/src/SpaceInbox.js";
-import { writeStateJson } from "../../shared/src/StateFiles.js";
-import type { CanvasDraftRecord } from "../../shared/src/Types.js";
+} from "@veloom/shared/OfficeInPlaceEditor.js";
+import type { OfficeWrite } from "@veloom/shared/OfficeXmlHelpers.js";
+import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
+import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import type { CanvasDraftRecord } from "@veloom/shared";
 import { parseEnabledHostToolCaps, registerHostWorkspaceTools } from "./HostToolsRegistration.js";
 import {
   notifyOfficeFileWritten,

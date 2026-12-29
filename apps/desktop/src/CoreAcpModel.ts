@@ -6,14 +6,14 @@ import {
   findBlockedConfigModel,
 } from "@veloom/shared/BlockedProviders.js";
 import { extractStructuredJson, isContextOverflowError } from "@veloom/shared/LlmResilience.js";
-import { AcpGatewaySession } from "../../../packages/acp-gateway/src/Index.js";
+import { AcpGatewaySession } from "@veloom/acp-gateway";
 import {
   check,
   type ModelResponse,
   matchesReportedModel,
   type Request,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import type { ProviderConfigState, ProviderInfo, UsageInfo } from "../../../packages/shared/src/Types.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import type { ProviderConfigState, ProviderInfo, UsageInfo } from "@veloom/shared";
 import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 import type { CoreRoute } from "./CoreProvider.js";
 import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";

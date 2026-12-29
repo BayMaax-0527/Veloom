@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import type { MarketplaceInstallSpec, PluginManifest } from "../../../packages/shared/src/Types.js";
+import type { MarketplaceInstallSpec, PluginManifest } from "@veloom/shared";
 import { CURATED_OPEN_MCP_CATALOG } from "./PluginMarketplaceCuratedData.js";
 import { CURATED_DOMESTIC_OFFICIAL_CATALOG } from "./PluginMarketplaceDomesticData.js";
 import { assertSafeArchiveDownloadUrl } from "./SafeArchiveExtract.js";

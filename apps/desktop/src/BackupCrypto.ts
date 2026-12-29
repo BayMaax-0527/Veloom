@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from "node:crypto";
-import type { BackupScope } from "../../../packages/shared/src/CoreTypes.js";
+import type { BackupScope } from "@veloom/shared/CoreTypes.js";
 
 const MAGIC = Buffer.from([0x56, 0x4c, 0x4f, 0x4f, 0x4d, 0x45, 0x4e, 0x43, 0x01]); // "VLOOMENC\x01"
 const MAX_HEADER_BYTES = 64 * 1024;

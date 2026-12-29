@@ -6,7 +6,7 @@ import { Check, ChevronUp, Loader2, MessageSquare, Plus, SendHorizontal } from "
 import type React from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { PromptAttachment } from "../../../shared/src/Types.js";
+import type { PromptAttachment } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import styles from "./RightWorkbenchSendToAiPill.module.css";

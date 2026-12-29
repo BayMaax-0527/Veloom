@@ -16,14 +16,14 @@ import {
   useState,
   type SetStateAction,
 } from "react";
-import type { CoreDocument, CoreState } from "../../../shared/src/LoomCoreTypes.js";
-import { accessibleLibrary, chatContexts, validLibraryPin } from "../../../shared/src/LibraryAccess.js";
+import type { CoreDocument, CoreState } from "@veloom/shared/LoomCoreTypes.js";
+import { accessibleLibrary, chatContexts, validLibraryPin } from "@veloom/shared/LibraryAccess.js";
 import {
   briefSignalKey,
   matterSelectionKey,
   type MatterTurnTarget,
-} from "../../../shared/src/MatterAttachment.js";
-import type { PromptAttachment } from "../../../shared/src/Types.js";
+} from "@veloom/shared/MatterAttachment.js";
+import type { PromptAttachment } from "@veloom/shared";
 import { addReference, syncMatterReferences, type QuickSourceItem } from "./AppTypes.js";
 import type { UseChatActionsParams } from "./UseChatActions.js";
 import { useT } from "./UseLocale.js";

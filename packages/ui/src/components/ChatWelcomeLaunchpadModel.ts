@@ -5,8 +5,8 @@ import type {
   LoomDocSummaryCard,
   PromptAttachment,
   ScheduledTaskRunRecord,
-} from "../../../shared/src/Types.js";
-import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import {
   accessibleLibrary,
   chatContexts,
@@ -17,9 +17,9 @@ import {
   safeCaption,
   matchesLibraryPin,
   validLibraryPin,
-} from "../../../shared/src/LibraryAccess.js";
+} from "@veloom/shared/LibraryAccess.js";
 import type { LoomWorkspaceSnapshot } from "./CoreOverview.js";
-import { isTodoActionActiveOpen, scoreTodoUrgency } from "../../../shared/src/WelcomeGreetingHelpers.js";
+import { isTodoActionActiveOpen, scoreTodoUrgency } from "@veloom/shared/WelcomeGreetingHelpers.js";
 
 export type WelcomeProjectRun = ScheduledTaskRunRecord & { taskName: string };
 

@@ -1,4 +1,4 @@
-import { GLOBAL_LOOM_ID } from "../../../shared/src/LoomTypes.js";
+import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import {
   captureFingerprint,
   check,

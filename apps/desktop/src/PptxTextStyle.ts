@@ -3,7 +3,7 @@ import type {
   PptParagraphPreview,
   PptTableCellPreview,
   PptTextRunPreview,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import {
   attrLocal,
   boolAttr,

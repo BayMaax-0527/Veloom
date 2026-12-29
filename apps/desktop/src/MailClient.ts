@@ -1,8 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type {
-  MailAccountConfig,
-  MailConnectionTestResult,
-} from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import type { MailAccountConfig, MailConnectionTestResult } from "@veloom/shared/OfficeConnectorTypes.js";
 import {
   connectSocket,
   ensureImapTransportSecurity,

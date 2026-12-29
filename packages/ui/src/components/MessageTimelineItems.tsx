@@ -29,7 +29,7 @@ import {
 import { t, type I18nKey } from "@veloom/shared/I18n.js";
 import { useT } from "../app/UseLocale.js";
 import { ToolImagesGrid } from "./SafeMediaPreview.js";
-import type { TimelineBlock, ToolCallDiffPreview, ToolCallItem } from "../../../shared/src/Types.js";
+import type { TimelineBlock, ToolCallDiffPreview, ToolCallItem } from "@veloom/shared";
 
 export interface DeliverableFileItem {
   path: string;

@@ -8,7 +8,7 @@ import type {
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
   TimelineBlock,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import { scheduleBlockReason, storedSchedulePolicy, taskPermissions } from "./TaskPermissions.js";
 import { runTransaction } from "./DatabaseSchema.js";
 

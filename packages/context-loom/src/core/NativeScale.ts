@@ -1,4 +1,4 @@
-import type { CoreDocument, LibraryDocument, LoomDomain } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, LibraryDocument, LoomDomain } from "@veloom/shared/LoomCoreTypes.js";
 import { hash } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import type { ExistingDocDigest, SynthesisBatch } from "./NativeSynthesis.js";

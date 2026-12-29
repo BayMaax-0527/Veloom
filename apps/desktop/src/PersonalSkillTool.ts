@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import type { ManagedPersonalSkill } from "@veloom/shared/Types.js";
-import { detectPersonalSkillSensitiveRisks } from "../../../packages/config-store/src/StorePersonalSkills.js";
+import { detectPersonalSkillSensitiveRisks } from "@veloom/config-store/StorePersonalSkills.js";
 import type { MainRuntime } from "./MainRuntime.js";
 export { SAVE_PERSONAL_SKILL_TOOL_DEF, SAVE_PERSONAL_SKILL_TOOL_NAME } from "./BaseCapabilityTools.js";
 

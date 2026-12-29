@@ -10,7 +10,7 @@ import type {
   CoreProgress,
   CoreStage,
   SourceCoverage,
-} from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LoomCoreTypes.js";
 import {
   type Authorization,
   type Binding,

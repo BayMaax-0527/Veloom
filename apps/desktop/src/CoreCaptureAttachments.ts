@@ -7,8 +7,8 @@ import {
   type Binding,
   type Original,
   type ReadIndex,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import type { CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import { readOptional, resolveUnder } from "./BackupFiles.js";
 import { maxOfficeBytes, officeTypes, readOfficeText } from "./CoreOffice.js";
 import { nativeCaptureRead, type LocalRead, type VisualRead } from "./CoreCaptureVision.js";

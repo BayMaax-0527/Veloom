@@ -8,8 +8,8 @@ import {
   type MindMapDocument,
   parseMindMapJson,
   serializeMindMapToPlaybook,
-} from "../../../shared/src/Mindmap.js";
-import { stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
+} from "@veloom/shared/Mindmap.js";
+import { stripMindMapExt } from "@veloom/shared/AttachmentTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { frameBounds, pathMidpoint } from "./mindmap/Layout.js";
 import { DocumentAiStatusCapsule } from "./DocumentAiStatusCapsule.js";

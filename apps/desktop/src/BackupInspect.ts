@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import type { BackupScope } from "../../../packages/shared/src/CoreTypes.js";
+import type { BackupScope } from "@veloom/shared/CoreTypes.js";
 import { inspectEncryptedBackupHeader, isEncryptedBackupBuffer } from "./BackupCrypto.js";
 
 const MAX_INSPECT_ARCHIVE_BYTES = 256 * 1024 * 1024;

@@ -1,17 +1,17 @@
-import { hash, key } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { McpReadFilter, McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
-import type { Renewal } from "../../../packages/config-store/src/StoreMcpRenewal.js";
+import { hash, key } from "@veloom/context-loom/core/Contracts.js";
+import type { McpReadFilter, McpReadServer } from "@veloom/config-store/StoreMcp.js";
+import type { Renewal } from "@veloom/config-store/StoreMcpRenewal.js";
 import {
   connectorReadGrantSchema,
   type ConnectorReadGrant,
   type ConnectorReadOption,
-} from "../../../packages/shared/src/ConnectorReadTypes.js";
+} from "@veloom/shared/ConnectorReadTypes.js";
 import type {
   McpServerConfig,
   PluginManifest,
   PluginSenseSourceSpec,
-} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
-import type { SkillInfo } from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/PluginMarketplaceTypes.js";
+import type { SkillInfo } from "@veloom/shared";
 import type { Program } from "./CoreConnectorProcess.js";
 import type { AutonomousRead } from "./CoreAutonomousSkillGuard.js";
 import type { SkillGuideEntry } from "./CoreAutonomousSensor.js";

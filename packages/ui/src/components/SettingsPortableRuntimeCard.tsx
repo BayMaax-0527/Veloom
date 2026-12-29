@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronRight, Download, Loader2, Trash2, X } from "lucide-react";
-import type {
-  PortableRuntimeProgress,
-  PortableRuntimeSource,
-  PortableRuntimeStatus,
-} from "../../../shared/src/Types.js";
+import type { PortableRuntimeProgress, PortableRuntimeSource, PortableRuntimeStatus } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { formatSpeechBytes } from "./SpeechVoiceBar.js";

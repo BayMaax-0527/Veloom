@@ -4,12 +4,8 @@ import { isIP } from "node:net";
 import { buildDiscoveryUrls, extractWWWAuthenticateParams } from "@modelcontextprotocol/sdk/client/auth.js";
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js";
 import { mcpProbeSummary } from "@veloom/shared/Types.js";
-import type { McpOAuthGrant } from "../../../packages/config-store/src/Store.js";
-import type {
-  McpServerConfig,
-  McpTestResult,
-  PluginAuthProbeResult,
-} from "../../../packages/shared/src/Types.js";
+import type { McpOAuthGrant } from "@veloom/config-store";
+import type { McpServerConfig, McpTestResult, PluginAuthProbeResult } from "@veloom/shared";
 import {
   isPrivateOrReservedIp,
   pinPublicWebRoute,

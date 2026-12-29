@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
-import type { ProviderInfo } from "../../../shared/src/Types.js";
+import type { ProviderInfo } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { describeInstalledPluginScope } from "./LoomiScopeAddDrawer.js";
 import {

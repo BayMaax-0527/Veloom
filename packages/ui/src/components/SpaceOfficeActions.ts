@@ -1,8 +1,8 @@
 import { t as translate } from "@veloom/shared/I18n.js";
 import { useCallback } from "react";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
-import { buildBatchOfficePrompt } from "../../../shared/src/OfficeBatchPrompts.js";
-import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+import { buildBatchOfficePrompt } from "@veloom/shared/OfficeBatchPrompts.js";
+import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 
 function stemOf(name: string): string {

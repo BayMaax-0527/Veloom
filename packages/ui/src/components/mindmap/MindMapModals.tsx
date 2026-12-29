@@ -1,6 +1,6 @@
 import React from "react";
-import { formatAttachmentKindLabel } from "../../../../shared/src/AttachmentTypes.js";
-import type { MindMapDocument, MindMapRef } from "../../../../shared/src/Mindmap.js";
+import { formatAttachmentKindLabel } from "@veloom/shared/AttachmentTypes.js";
+import type { MindMapDocument, MindMapRef } from "@veloom/shared/Mindmap.js";
 import { isImeComposing } from "../../app/ImeGuard.js";
 import { useT } from "../../app/UseLocale.js";
 import {

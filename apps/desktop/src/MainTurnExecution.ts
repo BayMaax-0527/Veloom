@@ -1,24 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
-import {
-  extractApiProfileId,
-  isApiProviderId,
-  isContextOverflowError,
-} from "../../../packages/acp-gateway/src/Index.js";
+import { extractApiProfileId, isApiProviderId, isContextOverflowError } from "@veloom/acp-gateway";
 import {
   briefTurnIssue,
   hasBrief,
   type MatterTurnTarget,
   matterAttachmentHandle,
   matterSelectionKey,
-} from "../../../packages/shared/src/MatterAttachment.js";
+} from "@veloom/shared/MatterAttachment.js";
 import {
   extractLegacySummaryFromBlocks,
   MutableTimelineAccumulator,
   sanitizeBlocksForPersistence,
-} from "../../../packages/shared/src/Timeline.js";
-import type { MessageRecord, PromptAttachment, StreamEvent } from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Timeline.js";
+import type { MessageRecord, PromptAttachment, StreamEvent } from "@veloom/shared";
 import { runAcpTurnBranch } from "./AcpTurnExecution.js";
 import { prepareHandoff } from "./ChatHandoff.js";
 import { bindDocumentScopes, buildApiChatHistory, restoreChatImageAttachments } from "./ChatImageHistory.js";

@@ -6,7 +6,7 @@ import type {
   ProviderId,
   ProviderInfo,
   TurnSteerMode,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { ComposerAddMenu } from "./ComposerMenus.js";
 import { MinimizedQuestionPill, PlanModeChip } from "./ComposerWorkflowControls.js";

@@ -4,10 +4,10 @@ import {
   rebaseWorkspacePath,
   relativeWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
-import { buildBatchOfficePrompt } from "../../../shared/src/OfficeBatchPrompts.js";
+import { buildBatchOfficePrompt } from "@veloom/shared/OfficeBatchPrompts.js";
 import { useLayoutEffect, useRef } from "react";
-import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
-import { extractLowerExt } from "../../../shared/src/AttachmentTypes.js";
+import type { FileEntry, PromptAttachment } from "@veloom/shared";
+import { extractLowerExt } from "@veloom/shared/AttachmentTypes.js";
 
 export interface ProjectPathChange {
   root: string;

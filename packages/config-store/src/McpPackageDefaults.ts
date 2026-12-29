@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { MarketplaceInstallSpec } from "../../shared/src/Types.js";
+import type { MarketplaceInstallSpec } from "@veloom/shared";
 
 type Stdio = Extract<MarketplaceInstallSpec, { kind: "mcp_stdio" }>;
 // Match only verified, versioned registry commands. Preserve custom arguments and future releases.

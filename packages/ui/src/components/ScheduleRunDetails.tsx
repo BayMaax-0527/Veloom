@@ -2,7 +2,7 @@ import { formatLocaleDateTime, type I18nKey, t as translate } from "@veloom/shar
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
 import { FileDown, Sparkles } from "lucide-react";
-import type { ScheduledTaskRecord, ScheduledTaskRunRecord } from "../../../shared/src/Types.js";
+import type { ScheduledTaskRecord, ScheduledTaskRunRecord } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";

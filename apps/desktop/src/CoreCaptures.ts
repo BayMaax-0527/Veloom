@@ -10,8 +10,8 @@ import {
   type ReadIndex,
   type ReadPage,
   unique,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
+} from "@veloom/context-loom/core/Contracts.js";
+import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { readDirectory, readOptional, resolveUnder } from "./BackupFiles.js";
 import { resolveQuickInboxDir } from "./QuickInbox.js";

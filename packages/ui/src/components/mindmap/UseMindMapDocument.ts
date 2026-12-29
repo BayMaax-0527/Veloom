@@ -4,7 +4,7 @@ import {
   reviseMindMapText,
   type MindMapDocument,
   type MindMapNode,
-} from "../../../../shared/src/Mindmap.js";
+} from "@veloom/shared/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
 import { useEditorDraft } from "../EditorDrafts.js";
 import { useDebouncedAutoSave, type AutoSaveScope } from "../AutoSaveRegistry.js";

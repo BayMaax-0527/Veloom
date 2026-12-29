@@ -1,4 +1,4 @@
-import type { DocumentReference, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import type { DocumentReference, EvidenceView } from "@veloom/shared/LoomCoreTypes.js";
 import type { CoreDatabase } from "./Database.js";
 import type { Matter } from "./Evidence.js";
 import { type Paragraph, readableHeads } from "./LibraryStorage.js";

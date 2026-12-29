@@ -13,8 +13,8 @@ import {
 import { toUnpackedAsarPath } from "@veloom/shared/AsarPath.js";
 import { BoundedLruMap, BoundedLruSet } from "@veloom/shared/LlmResilience.js";
 export { BoundedLruMap, BoundedLruSet };
-import { type ConfigStore, DEFAULT_APP_PREFERENCES } from "../../../packages/config-store/src/Store.js";
-import type { DocumentScope } from "../../../packages/shared/src/DocumentReader.js";
+import { type ConfigStore, DEFAULT_APP_PREFERENCES } from "@veloom/config-store";
+import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import type {
   AppPreferences,
   CliProbeResult,
@@ -27,7 +27,7 @@ import type {
   TurnInboxItem,
   TurnStage,
   UsageInfo,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import type { BuiltinToolSuiteId } from "./BuiltinToolCatalog.js";
 import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
 import { CliAgentAuthManager } from "./CliAgentAuth.js";

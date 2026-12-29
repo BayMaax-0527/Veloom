@@ -3,21 +3,12 @@ import type { CoreSelection, CoreState, LoomCoreBridge, RunTrigger } from "@velo
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { dialog } from "electron";
-import {
-  check,
-  emptySelection,
-  hash,
-  requireItem,
-} from "../../../packages/context-loom/src/core/Contracts.js";
-import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
-import type { CoreBackup, SnapshotPort } from "../../../packages/context-loom/src/core/SnapshotSchema.js";
-import type { TaskOperation } from "../../../packages/context-loom/src/core/TaskContract.js";
-import type {
-  DeliveryBatch,
-  DeliveryIssue,
-  DeliverySelection,
-} from "../../../packages/shared/src/LoomDelivery.js";
-import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
+import { check, emptySelection, hash, requireItem } from "@veloom/context-loom/core/Contracts.js";
+import { pairedTargets } from "@veloom/context-loom/core/ReadPlan.js";
+import type { CoreBackup, SnapshotPort } from "@veloom/context-loom/core/SnapshotSchema.js";
+import type { TaskOperation } from "@veloom/context-loom/core/TaskContract.js";
+import type { DeliveryBatch, DeliveryIssue, DeliverySelection } from "@veloom/shared/LoomDelivery.js";
+import { GLOBAL_LOOM_ID, type LoomActionItem } from "@veloom/shared/LoomTypes.js";
 import { ActionDelivery } from "./ActionDelivery.js";
 import { captureConnectorVersions } from "./ConnectorCapture.js";
 import { type Access, findAccess, invalidateCoreAcpProviderCache, ReadSession } from "./CoreAccess.js";

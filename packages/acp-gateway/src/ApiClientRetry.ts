@@ -8,4 +8,4 @@ export {
   parseRetryAfterMs,
   type RetryEventInfo,
   sleepWithAbort,
-} from "../../shared/src/LlmResilience.js";
+} from "@veloom/shared/LlmResilience.js";

@@ -4,7 +4,7 @@ import type {
   CoreEdit,
   CorePreviewEdit,
   CoreRevision,
-} from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LoomCoreTypes.js";
 import {
   check,
   decideSchema,

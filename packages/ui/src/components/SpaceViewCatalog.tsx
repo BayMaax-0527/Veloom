@@ -32,7 +32,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
 import { SpaceCatalogEntries } from "./SpaceCatalogEntries.js";

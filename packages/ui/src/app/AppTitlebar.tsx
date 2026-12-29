@@ -12,7 +12,7 @@ import {
   Search,
 } from "lucide-react";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
-import type { MarketplaceCatalogResponse, ProjectRecord, SessionRecord } from "../../../shared/src/Types.js";
+import type { MarketplaceCatalogResponse, ProjectRecord, SessionRecord } from "@veloom/shared";
 import { FileMenuButton } from "../components/FileActionMenu.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import { SessionActivityToggle } from "../components/SessionActivityPanel.js";

@@ -1,4 +1,4 @@
-import type { ProviderInfo } from "../../../shared/src/CoreTypes.js";
+import type { ProviderInfo } from "@veloom/shared/CoreTypes.js";
 
 export type ProviderBrandId =
   | "antigravity"

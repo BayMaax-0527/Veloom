@@ -1,5 +1,5 @@
 import { Worker } from "node:worker_threads";
-import { check, readableError } from "../../../packages/context-loom/src/core/Contracts.js";
+import { check, readableError } from "@veloom/context-loom/core/Contracts.js";
 import type { HostJob, HostResult, Response, ToHost, WireApi } from "./CoreWire.js";
 
 const DEFAULT_RPC_TIMEOUT_MS = 90_000;

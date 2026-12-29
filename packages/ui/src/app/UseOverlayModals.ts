@@ -1,6 +1,6 @@
 import { t } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PromptAttachment } from "../../../shared/src/Types.js";
+import type { PromptAttachment } from "@veloom/shared";
 import { mergePromptAttachments } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type { SettingsDataTab, SettingsSection } from "../components/SettingsSectionMeta.js";

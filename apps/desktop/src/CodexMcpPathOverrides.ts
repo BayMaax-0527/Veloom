@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
-import { resolveExecutable } from "../../../packages/acp-gateway/src/Index.js";
+import { resolveExecutable } from "@veloom/acp-gateway";
 import {
   DEFAULT_SYSTEM_BIN_DIRS,
   extractJsonArrayFromCliOutput,

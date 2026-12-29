@@ -1,10 +1,10 @@
 import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared";
 import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
 import { createContext, useContext } from "react";
-import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
+import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
 import { isSensitiveMatter } from "../components/CoreOverview.js";
-import { libraryAttachment, matchesLibraryPin } from "../../../shared/src/LibraryAccess.js";
-import type { LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
+import { libraryAttachment, matchesLibraryPin } from "@veloom/shared/LibraryAccess.js";
+import type { LibraryDocument } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   AppPreferences,
   ConversationOrganization,
@@ -17,7 +17,7 @@ import type {
   ProviderInfo,
   TimelineBlock,
   TurnStage,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import type { ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
 import type { PaletteAction } from "../components/CommandPalette.js";
 import type { DocumentAiStatus } from "../components/DocumentAiStatusCapsule.js";

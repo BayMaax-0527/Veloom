@@ -12,9 +12,9 @@ import {
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
 import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
-import { apiCredentialIssue } from "../../shared/src/CoreTypes.js";
-import { isBlockedRuntimeEnvVarName } from "../../shared/src/SecurityRules.js";
-import { writeStateJson } from "../../shared/src/StateFiles.js";
+import { apiCredentialIssue } from "@veloom/shared/CoreTypes.js";
+import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import type {
   ApiProviderProfile,
   AppPreferences,
@@ -22,7 +22,7 @@ import type {
   CliOverrideConfig,
   MarketplaceSourceConfig,
   PermissionPolicy,
-} from "../../shared/src/Types.js";
+} from "@veloom/shared";
 import {
   DEFAULT_MARKETPLACE_SOURCES,
   decryptRecord,

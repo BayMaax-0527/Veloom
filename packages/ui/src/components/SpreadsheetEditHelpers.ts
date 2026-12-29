@@ -1,4 +1,4 @@
-import type { SpreadsheetPreviewData, XlsxEditOp } from "../../../shared/src/Types.js";
+import type { SpreadsheetPreviewData, XlsxEditOp } from "@veloom/shared";
 
 export type ExcelSheetNameError =
   "empty" | "too_long" | "invalid_chars" | "edge_quote" | "reserved_history" | "exists";

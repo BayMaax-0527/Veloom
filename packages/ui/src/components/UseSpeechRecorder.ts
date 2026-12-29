@@ -1,10 +1,6 @@
 import { t } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type {
-  SpeechInstallProgress,
-  SpeechRuntimeStatus,
-  SpeechSessionEvent,
-} from "../../../shared/src/Types.js";
+import type { SpeechInstallProgress, SpeechRuntimeStatus, SpeechSessionEvent } from "@veloom/shared";
 
 export type SpeechRecorderPhase = "idle" | "starting" | "recording" | "finalizing";
 

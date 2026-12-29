@@ -1,22 +1,22 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
 import { basename } from "node:path";
-import type { SecretCodec } from "../../../packages/config-store/src/StoreHelpers.js";
+import type { SecretCodec } from "@veloom/config-store/StoreHelpers.js";
 import {
   PERSONAL_SKILLS_REGISTRY_FILE,
   sanitizePersonalSkillSlug,
   type PersistedPersonalSkillRecord,
   type PersistedPersonalSkillsRegistry,
-} from "../../../packages/config-store/src/StorePersonalSkills.js";
-import { parseSkillFrontmatter } from "../../../packages/config-store/src/StorePluginFs.js";
+} from "@veloom/config-store/StorePersonalSkills.js";
+import { parseSkillFrontmatter } from "@veloom/config-store/StorePluginFs.js";
 import {
   getBlockedClaudePolicyReason,
   isBlockedCliCommand,
   isBlockedCliProviderId,
   isBlockedMcpServer,
-} from "../../../packages/shared/src/BlockedProviders.js";
-import type { BackupScope, RestoredProjectSummary } from "../../../packages/shared/src/CoreTypes.js";
-import { isBlockedRuntimeEnvVarName } from "../../../packages/shared/src/SecurityRules.js";
+} from "@veloom/shared/BlockedProviders.js";
+import type { BackupScope, RestoredProjectSummary } from "@veloom/shared/CoreTypes.js";
+import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
 import {
   backupConfigFiles,
   excludedBackupPart,
@@ -63,7 +63,7 @@ import {
   parseSnapshot,
   type CoreBackup,
   type SnapshotPort,
-} from "../../../packages/context-loom/src/core/SnapshotSchema.js";
+} from "@veloom/context-loom/core/SnapshotSchema.js";
 
 export { inspectBackupBuffer } from "./BackupInspect.js";
 

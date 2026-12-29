@@ -20,7 +20,7 @@ import type {
   OfficialCliMetricItem,
   OfficialCliUsageProbe,
   ProviderInfo,
-} from "../../shared/src/Types.js";
+} from "@veloom/shared";
 import {
   CURATED_CLI_RECIPES,
   RETIRED_ACP_REGISTRY_IDS,

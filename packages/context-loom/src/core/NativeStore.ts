@@ -6,7 +6,7 @@ import type {
   DocumentReference,
   EvidenceView,
   LibraryDocument,
-} from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LoomCoreTypes.js";
 import {
   authorityMap,
   check,

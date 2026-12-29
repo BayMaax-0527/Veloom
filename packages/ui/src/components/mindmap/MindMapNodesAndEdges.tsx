@@ -14,7 +14,7 @@ import {
   MINDMAP_MAX_NOTE_LENGTH,
   MINDMAP_MAX_TEXT_LENGTH,
   type MindMapNode,
-} from "../../../../shared/src/Mindmap.js";
+} from "@veloom/shared/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
 import {
   getRemoteImageDisplayHost,

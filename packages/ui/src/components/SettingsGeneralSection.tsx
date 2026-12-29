@@ -12,7 +12,7 @@ import {
   type AppPreferences,
   type AppPreferencesPatch,
   type ThemePreference,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { formatAcceleratorLabel, isMacPlatform } from "./LoomiShortcut.js";

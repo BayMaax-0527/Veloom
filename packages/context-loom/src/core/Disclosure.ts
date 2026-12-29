@@ -1,5 +1,5 @@
-import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
-import { findRedactions, redactionSummary } from "../../../shared/src/LoomRedaction.js";
+import type { CoreDocument } from "@veloom/shared/LoomCoreTypes.js";
+import { findRedactions, redactionSummary } from "@veloom/shared/LoomRedaction.js";
 
 function includesAnyTerm(text: string, terms: readonly string[]): boolean {
   return terms.some((term) => text.includes(term));

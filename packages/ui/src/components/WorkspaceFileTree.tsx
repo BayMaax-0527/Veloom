@@ -31,7 +31,7 @@ import {
   X,
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
+import type { FileEntry, PromptAttachment } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { movedEntry, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";

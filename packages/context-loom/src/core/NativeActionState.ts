@@ -5,7 +5,7 @@ import type {
   CoreProposalUpdate,
   DocumentReference,
   EvidenceView,
-} from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LoomCoreTypes.js";
 import { hash, unique } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 

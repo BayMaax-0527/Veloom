@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
-import type { ScheduledTaskInput } from "../../../packages/shared/src/Types.js";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import type { ScheduledTaskInput } from "@veloom/shared";
 import { nextCronSlot, validateCronExpression } from "./Cron.js";
 import { registerCoreLoomIpc } from "./CoreLoomIpc.js";
 import type { MainRuntime } from "./MainRuntime.js";

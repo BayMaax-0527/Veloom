@@ -1,6 +1,6 @@
 import { AlertCircle, Music } from "lucide-react";
 import { useState } from "react";
-import { buildLocalMediaUrl } from "../../../shared/src/MediaPortals.js";
+import { buildLocalMediaUrl } from "@veloom/shared/MediaPortals.js";
 import { useT } from "../app/UseLocale.js";
 
 export interface MediaPreviewStageProps {

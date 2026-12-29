@@ -1,6 +1,6 @@
 import { getLoomiDisplayName } from "@veloom/shared/LoomiTypes";
 import { useCallback } from "react";
-import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -8,7 +8,7 @@ import type {
   ProjectRecord,
   ProviderInfo,
   ThemePreference,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { SettingsChatAgentSection } from "./SettingsChatAgentSection.js";

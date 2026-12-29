@@ -1,5 +1,5 @@
 import { localCitation } from "./HandCommitments.js";
-import type { CoreDocument, CoreProposal, DocumentReference } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreDocument, CoreProposal, DocumentReference } from "@veloom/shared/LoomCoreTypes.js";
 import { check, hash, key, originalKey, unique, type StoredOriginal } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import { markDisclosures } from "./Disclosure.js";

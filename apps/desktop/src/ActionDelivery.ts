@@ -1,11 +1,11 @@
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { check } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { DeliveryCommand, DeliveryResult } from "../../../packages/context-loom/src/core/Delivery.js";
-import { ActionJournal } from "../../../packages/context-loom/src/lite/ActionJournal.js";
+import { check } from "@veloom/context-loom/core/Contracts.js";
+import type { DeliveryCommand, DeliveryResult } from "@veloom/context-loom/core/Delivery.js";
+import { ActionJournal } from "@veloom/context-loom/lite/ActionJournal.js";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
-import { actionMaterial } from "../../../packages/context-loom/src/lite/ActionMaterial.js";
+import { actionMaterial } from "@veloom/context-loom/lite/ActionMaterial.js";
 import type { DeliverySelection } from "@veloom/shared/LoomDelivery.js";
 import {
   DesktopDelivery,

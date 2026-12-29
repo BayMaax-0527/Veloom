@@ -1,4 +1,4 @@
-import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
+import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
 import { convertClipboardHtmlToMarkdown } from "@veloom/shared/HtmlToMarkdownPaste.js";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +18,7 @@ import type {
   SessionReferenceCandidate,
   SkillInfo,
   TurnSteerMode,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { useOptionalVeloomClient } from "../services/VeloomClient.js";
 import {
   ChatDropOverlay,

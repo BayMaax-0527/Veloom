@@ -1,5 +1,5 @@
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { automationConfigured } from "../../../packages/context-loom/src/core/Pulse.js";
+import { automationConfigured } from "@veloom/context-loom/core/Pulse.js";
 import { reviewOriginal } from "./CoreLookback.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -14,7 +14,7 @@ import {
   type Request,
   type ReadIndex,
   type ReadPage,
-} from "../../../packages/context-loom/src/core/Contracts.js";
+} from "@veloom/context-loom/core/Contracts.js";
 import type { CoreCall, CoreOptions, CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
@@ -44,7 +44,7 @@ import { trustedIdentityPlugins } from "./CoreConnectorCli.js";
 import { discoverOwnerIdentity, type DiscoveredIdentity } from "./CoreAutonomousSensor.js";
 import { program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
-import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
+import { pairedTargets } from "@veloom/context-loom/core/ReadPlan.js";
 import { coreAcpProviderCache, invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { coreRoute, observeChatInstances } from "./CoreProvider.js";
 import type { HostJob, HostResult } from "./CoreWire.js";

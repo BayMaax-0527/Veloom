@@ -1,7 +1,7 @@
 import { t } from "@veloom/shared/I18n.js";
 import { isPathEqualOrWithinRoot } from "@veloom/shared/WorkspacePath.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isSensitiveDraftPath, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
+import { isSensitiveDraftPath, isTextReviewableExt } from "@veloom/shared/AttachmentTypes.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 

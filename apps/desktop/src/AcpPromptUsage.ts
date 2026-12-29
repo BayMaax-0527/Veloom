@@ -1,5 +1,5 @@
 import type * as acp from "@agentclientprotocol/sdk";
-import type { UsageInfo } from "../../../packages/shared/src/Types.js";
+import type { UsageInfo } from "@veloom/shared";
 
 export function extractAcpPromptUsage(
   result: acp.PromptResponse,

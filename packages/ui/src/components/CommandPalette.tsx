@@ -24,11 +24,7 @@ import {
   Sun,
 } from "lucide-react";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
-import type {
-  GlobalSearchItem,
-  ProjectContentSearchResult,
-  SearchLocation,
-} from "../../../shared/src/Types.js";
+import type { GlobalSearchItem, ProjectContentSearchResult, SearchLocation } from "@veloom/shared";
 import type { RecentPaletteRecord } from "../app/WorkspaceSessionStorage.js";
 
 export type PaletteActionIcon =
