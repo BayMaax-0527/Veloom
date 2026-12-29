@@ -12,7 +12,6 @@ import type {
   WorkbenchStateUpdatePayload,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { Folder, GripHorizontal, PanelRightClose } from "lucide-react";
-import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applySidechatStreamEvent } from "../app/UseAgentPowerTools.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
@@ -21,11 +20,8 @@ import styles from "./DetachedWorkbenchWindow.module.css";
 import { FloatingToastViewport, ToastScopeProvider } from "./FloatingToast.js";
 import { RightWorkbenchPane, type WorkbenchDockSyncApi } from "./RightWorkbenchPane.js";
 import type { SidechatTabRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
-import {
-  forwardWorkbenchActionToMainChat,
-  markTerminalMigrating,
-  rollbackMigratingTerminals,
-} from "./UseWorkbenchDockSync.js";
+import { useDetachedWindowDragHandle } from "./UseTabStripTearOff.js";
+import { forwardWorkbenchActionToMainChat } from "./UseWorkbenchDockSync.js";
 
 export interface DetachedWorkbenchWindowProps {
   windowId: DetachedWorkbenchWindowId;
@@ -68,7 +64,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
   const [requestedSidechat, setRequestedSidechat] = useState<SidechatTabRequest | null>(null);
   const [sidechats, setSidechats] = useState<SidechatThread[]>([]);
   const [subagents, setSubagents] = useState<SubagentSummary[]>([]);
-  const [draggingWindow, setDraggingWindow] = useState(false);
+  const [currentTabIds, setCurrentTabIds] = useState<string[]>([]);
 
   const fileChangeSeqRef = useRef(0);
   const webUrlSeqRef = useRef(0);
@@ -294,6 +290,10 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
 
   const handleTabsChange = useCallback((next: WorkbenchTabs) => {
     tabsStateRef.current = next;
+    const nextIds = next.tabs.map((tab) => tab.id);
+    setCurrentTabIds((prev) =>
+      prev.length === nextIds.length && prev.every((id, idx) => id === nextIds[idx]) ? prev : nextIds
+    );
   }, []);
 
   const handleDockSyncChange = useCallback((sync: WorkbenchDockSyncApi) => {
@@ -418,135 +418,18 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
     }
   }, []);
 
-  // Pointer-driven custom header drag handle (avoids macOS -webkit-app-region: drag swallowing pointerup)
-  const handleDragPointerDown = useCallback<React.PointerEventHandler<HTMLButtonElement>>(
-    (e) => {
-      if (e.button !== 0) return;
-      const api = window.veloom?.workbench;
-      if (!api?.dragStart || !api?.dragEnd) return;
-
-      const target = e.currentTarget;
-      const pointerId = e.pointerId;
-      const startX = e.screenX;
-      const startY = e.screenY;
-      const offsetX = e.clientX;
-      const offsetY = e.clientY;
-      let started = false;
-      let finished = false;
-      let rafId: number | null = null;
-      let latestScreenX = startX;
-      let latestScreenY = startY;
-
-      try {
-        target.setPointerCapture(pointerId);
-      } catch {
-        // ignore synthetic test pointer events without active pointer id
-      }
-
-      const cleanupListeners = () => {
-        if (rafId !== null) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-        window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("pointerup", onPointerUp);
-        window.removeEventListener("pointercancel", onPointerCancel);
-        window.removeEventListener("keydown", onKeyDown);
-        try {
-          if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
-        } catch {
-          // ignore
-        }
-        setDraggingWindow(false);
-      };
-
-      const finishDrag = async (cancelled: boolean) => {
-        if (finished) return;
-        finished = true;
-        cleanupListeners();
-        if (!started) return;
-        const allTabIds = tabsStateRef.current.tabs.map((tab) => tab.id);
-        const terminalIds = tabsStateRef.current.tabs
-          .filter((tab) => tab.kind === "terminal")
-          .map((tab) => tab.id);
-        let transferSnapshots = {};
-        if (!cancelled && dockSyncRef.current) {
-          transferSnapshots = await dockSyncRef.current.captureSnapshotsForTabs(allTabIds);
-          for (const id of terminalIds) markTerminalMigrating(id);
-        }
-        try {
-          const res = await api.dragEnd({
-            sourceWindowId: windowId,
-            cancelled,
-            cursorScreenPoint: { x: latestScreenX, y: latestScreenY },
-            transferSnapshots: cancelled ? undefined : transferSnapshots,
-          });
-          if (cancelled || (res.action !== "docked" && res.action !== "merged")) {
-            rollbackMigratingTerminals(terminalIds);
-          }
-        } catch {
-          rollbackMigratingTerminals(terminalIds);
-        }
-      };
-
-      const onPointerMove = (ev: PointerEvent) => {
-        if (finished) return;
-        latestScreenX = ev.screenX;
-        latestScreenY = ev.screenY;
-        if (!started) {
-          if (Math.hypot(ev.screenX - startX, ev.screenY - startY) < 4) return;
-          started = true;
-          setDraggingWindow(true);
-          const tabIds = tabsStateRef.current.tabs.map((tab) => tab.id);
-          const label = groupCtxRef.current.projectName || t("dr.wb.windowTitle");
-          void api
-            .dragStart({
-              sourceWindowId: windowId,
-              mode: "window",
-              tabIds,
-              label,
-              cursorScreenPoint: { x: ev.screenX, y: ev.screenY },
-              windowOffset: { x: offsetX, y: offsetY },
-            })
-            .catch(() => {});
-        }
-        if (rafId === null) {
-          rafId = requestAnimationFrame(() => {
-            rafId = null;
-            if (finished) return;
-            void api.moveWindow?.({
-              windowId,
-              x: Math.round(latestScreenX - offsetX),
-              y: Math.round(latestScreenY - offsetY),
-            });
-            void api.dragMove?.({
-              sourceWindowId: windowId,
-              cursorScreenPoint: { x: latestScreenX, y: latestScreenY },
-            });
-          });
-        }
-      };
-
-      const onPointerUp = () => {
-        void finishDrag(false);
-      };
-      const onPointerCancel = () => {
-        void finishDrag(true);
-      };
-      const onKeyDown = (ev: KeyboardEvent) => {
-        if (ev.key === "Escape") {
-          ev.preventDefault();
-          void finishDrag(true);
-        }
-      };
-
-      window.addEventListener("pointermove", onPointerMove);
-      window.addEventListener("pointerup", onPointerUp);
-      window.addEventListener("pointercancel", onPointerCancel);
-      window.addEventListener("keydown", onKeyDown);
+  // Unified Pointer-driven custom header drag handle via UseTabStripTearOff (avoids macOS app-region drag)
+  const { dragging: draggingWindow, handlePointerDown: handleDragPointerDown } = useDetachedWindowDragHandle({
+    windowId,
+    tabIds: currentTabIds,
+    label: groupCtx.projectName || t("dr.wb.windowTitle"),
+    onRequestDockStart: async () => {
+      const sync = dockSyncRef.current;
+      const ids = tabsStateRef.current.tabs.map((tab) => tab.id);
+      if (!sync || ids.length === 0) return true;
+      return sync.requestTearOffStart("pane", ids);
     },
-    [windowId, t]
-  );
+  });
 
   const platform = detectPlatform();
   const projectBadgeLabel = groupCtx.projectName || t("dr.wb.noProjectBadge");
@@ -606,6 +489,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
           <RightWorkbenchPane
             windowId={windowId}
             detached
+            hideStripDockButton
             suppressToastViewport
             onRemoteGroupApplied={handleRemoteGroupApplied}
             onDockSyncChange={handleDockSyncChange}

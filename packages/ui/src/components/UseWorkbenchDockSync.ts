@@ -643,6 +643,25 @@ export function useWorkbenchDockSync({
   const requestTearOffStart = useCallback(
     async (_mode: "tab" | "pane", tabIds: string[]): Promise<boolean> => {
       const prep = await prepareTabsForMigration(tabsRef.current, tabIds);
+      if (prep.ok && prep.migratedTerminalTabIds.length > 0 && typeof window !== "undefined") {
+        // Release migration markers if the pointer drag is cancelled or repositions without unmounting the tab.
+        const trackedIds = prep.migratedTerminalTabIds;
+        const scheduleRollback = () => {
+          window.removeEventListener("pointerup", scheduleRollback, true);
+          window.removeEventListener("pointercancel", scheduleRollback, true);
+          window.removeEventListener("keydown", onEscapeRollback, true);
+          window.setTimeout(() => {
+            const stillMounted = trackedIds.filter((id) => tabsRef.current.some((tab) => tab.id === id));
+            rollbackMigratingTerminals(stillMounted);
+          }, 400);
+        };
+        const onEscapeRollback = (ev: KeyboardEvent) => {
+          if (ev.key === "Escape") scheduleRollback();
+        };
+        window.addEventListener("pointerup", scheduleRollback, true);
+        window.addEventListener("pointercancel", scheduleRollback, true);
+        window.addEventListener("keydown", onEscapeRollback, true);
+      }
       return prep.ok;
     },
     []

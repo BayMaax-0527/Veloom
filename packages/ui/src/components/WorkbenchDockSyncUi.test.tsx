@@ -18,6 +18,7 @@ import { registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { DetachedWorkbenchWindow } from "./DetachedWorkbenchWindow.js";
 import { captureSelectedTextAsTodo, captureSelectedTextToLoom } from "./markdown/MarkdownEditorHelpers.js";
+import { RightWorkbenchPane } from "./RightWorkbenchPane.js";
 import { getDetachableTabIds, reorderWorkbenchTabs } from "./RightWorkbenchTabActions.js";
 import type { RightTabItem } from "./RightWorkbenchTypes.js";
 import {
@@ -328,10 +329,109 @@ describe("WorkbenchDockSync, DetachedWorkbenchWindow, and RightTerminalTab migra
     });
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(screen.getByTestId("detached-window-drag-handle")).toBeTruthy();
+    // Single unified dock-to-main button in detached header (no duplicate strip button)
+    expect(screen.getByTestId("detached-dock-to-main-btn")).toBeTruthy();
+    expect(screen.queryByTestId("workbench-dock-main-btn")).toBeNull();
 
     fireEvent.click(screen.getByTestId("detached-dock-to-main-btn"));
     await waitFor(() => {
       expect(dockWindowSpy).toHaveBeenCalledWith(expect.objectContaining({ windowId: "det-alpha" }));
+    });
+  });
+
+  it("wires RightWorkbenchPane to RightWorkbenchTabStrip popout button and detached drag handle", async () => {
+    const detachTabsSpy = vi.fn(async () => ({ ok: true, windowId: "det-2" as const }));
+    const dragStartSpy = vi.fn(async () => ({ ok: true, dragId: "d-1", dropTarget: null }));
+    const dragEndSpy = vi.fn(async () => ({ ok: true, action: "moved" as const }));
+    const statePayload: WorkbenchStateUpdatePayload = {
+      windowId: "det-drag",
+      group: {
+        windowId: "det-drag",
+        projectId: "proj-1",
+        projectRoot: "/proj/alpha",
+        projectName: "Alpha",
+        activeSessionId: "sess-1",
+        tabs: [{ id: "files", kind: "files", title: "Files" }],
+        activeTabId: "files",
+        revision: 1,
+      },
+      windows: [],
+      dropTarget: null,
+      maxDetachedWindows: 4,
+      reason: "init",
+    };
+
+    ({ restore: restoreClient } = installMockVeloomClient({
+      workbench: {
+        getState: async (id = "main") =>
+          id === "det-drag" ? statePayload : { ...statePayload, windowId: "main" },
+        detachTabs: detachTabsSpy,
+        dragStart: dragStartSpy,
+        dragEnd: dragEndSpy,
+      },
+    }));
+
+    const { unmount } = render(
+      <RightWorkbenchPane
+        initialState={{ tabs: [{ id: "files", kind: "files", title: "Files" }], activeTabId: "files" }}
+        onTabsChange={vi.fn()}
+        visible
+        projectId="proj-1"
+        projectRoot="/proj/alpha"
+        projectName="Alpha"
+        fullscreen={false}
+        onToggleFullscreen={vi.fn()}
+        onCollapse={vi.fn()}
+        drafts={[]}
+        onRefreshDrafts={vi.fn(async () => {})}
+        onAskAiForSelection={vi.fn()}
+      />
+    );
+
+    const popoutBtn = screen.getByTestId("workbench-popout-pane-btn");
+    fireEvent.click(popoutBtn);
+    await waitFor(() => {
+      expect(detachTabsSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceWindowId: "main", tabIds: ["files"] })
+      );
+    });
+    unmount();
+
+    render(<DetachedWorkbenchWindow windowId="det-drag" />);
+    await waitFor(() => expect(screen.getByTestId("detached-project-badge").textContent).toContain("Alpha"));
+    const handle = screen.getByTestId("detached-window-drag-handle");
+    fireEvent.pointerDown(handle, {
+      pointerId: 1,
+      button: 0,
+      isPrimary: true,
+      clientX: 20,
+      clientY: 10,
+      screenX: 200,
+      screenY: 100,
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 1,
+      clientX: 60,
+      clientY: 30,
+      screenX: 240,
+      screenY: 120,
+    });
+    await waitFor(() => {
+      expect(dragStartSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceWindowId: "det-drag", mode: "window", tabIds: ["files"] })
+      );
+    });
+    fireEvent.pointerUp(window, {
+      pointerId: 1,
+      clientX: 60,
+      clientY: 30,
+      screenX: 240,
+      screenY: 120,
+    });
+    await waitFor(() => {
+      expect(dragEndSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceWindowId: "det-drag", cancelled: false })
+      );
     });
   });
 

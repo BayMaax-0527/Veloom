@@ -80,6 +80,7 @@ export type { RightWorkbenchTabStripDockProps, WorkbenchDockSyncApi } from "./Us
 export interface RightWorkbenchPaneProps {
   windowId?: WorkbenchWindowId;
   detached?: boolean;
+  hideStripDockButton?: boolean;
   suppressToastViewport?: boolean;
   onExpandFromHub?: () => void;
   onRemoteGroupApplied?: (payload: WorkbenchStateUpdatePayload) => void;
@@ -148,6 +149,7 @@ export interface RightWorkbenchPaneProps {
 export function RightWorkbenchPane({
   windowId = "main",
   detached = false,
+  hideStripDockButton = false,
   suppressToastViewport = false,
   onExpandFromHub,
   onRemoteGroupApplied,
@@ -778,6 +780,12 @@ export function RightWorkbenchPane({
           onOpenGuide={openOrFocusGuide}
           onToggleFullscreen={onToggleFullscreen}
           onCollapse={onCollapse}
+          {...(!loomiMode
+            ? {
+                ...dockSync.tabStripProps,
+                onDockToMain: hideStripDockButton ? undefined : dockSync.tabStripProps.onDockToMain,
+              }
+            : {})}
         />
       )}
 
