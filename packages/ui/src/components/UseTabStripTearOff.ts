@@ -1,6 +1,7 @@
 import type {
   WorkbenchDropTargetState,
   WorkbenchScreenPoint,
+  WorkbenchTabStripRect,
   WorkbenchTransferSnapshotMap,
   WorkbenchWindowId,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
@@ -54,7 +55,10 @@ export interface UseTabStripTearOffOptions<T extends TearOffTabItem = TearOffTab
   tabs: readonly T[];
   stripRef: RefObject<HTMLElement | null>;
   enabled?: boolean;
+  instantTearOffSingleTab?: boolean;
   getTabLabel?: (tab: T) => string;
+  getTabIconKind?: (tab: T) => string;
+  getPreviewRect?: () => WorkbenchTabStripRect | null;
   getPaneLabel?: (tabCount: number) => string;
   onReorderTab?: (fromIndex: number, toIndex: number) => void;
   onRequestTearOffStart?: (mode: "tab" | "pane", tabIds: string[]) => Promise<boolean>;
@@ -402,6 +406,7 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
             ? (opts.getPaneLabel?.(session.tabIds.length) ?? session.tabLabel)
             : session.tabLabel;
         const label = rawLabel.slice(0, 256);
+        const previewRect = mode === "tab" ? (opts.getPreviewRect?.() ?? null) : null;
 
         session.dragStartPromise = wb
           .dragStart({
@@ -410,6 +415,7 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
             tabIds: session.tabIds,
             label,
             ...(mode === "tab" && session.tabKind ? { iconKind: session.tabKind } : {}),
+            ...(previewRect ? { previewRect } : {}),
           })
           .then((res) => {
             if (res && res.dropTarget !== undefined) {
@@ -480,14 +486,13 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
         }
       }
 
-      const stripRect = optionsRef.current.stripRef.current?.getBoundingClientRect() ?? null;
-      const backInsideStrip = isPointerInsideStripReentryBand(
-        ev.clientX,
-        ev.clientY,
-        session.startY,
-        stripRect,
-        10
+      const instantSingleTab = Boolean(
+        optionsRef.current.instantTearOffSingleTab && optionsRef.current.tabs.length === 1
       );
+      const stripRect = optionsRef.current.stripRef.current?.getBoundingClientRect() ?? null;
+      const backInsideStrip =
+        !instantSingleTab &&
+        isPointerInsideStripReentryBand(ev.clientX, ev.clientY, session.startY, stripRect, 10);
 
       if (session.phase === "awaiting_guard") {
         if (backInsideStrip) {
@@ -506,6 +511,10 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
       }
 
       const canTearOff = session.tabIds.length > 0 && Boolean(tryGetVeloomClient()?.workbench?.dragStart);
+      if (instantSingleTab && canTearOff) {
+        beginIpcTearOff(session, "tab");
+        return;
+      }
       const outsideVertically = isPointerOutsideStripVertically(
         ev.clientY,
         session.startY,
@@ -573,6 +582,7 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
 
         const matched = opts.tabs[index] as T | undefined;
         const label = matched && opts.getTabLabel ? opts.getTabLabel(matched) : tab.title;
+        const iconKind = matched && opts.getTabIconKind ? opts.getTabIconKind(matched) : tab.kind;
         sessionRef.current = createStripDragSession({
           kind: "tab",
           pointerId: e.pointerId,
@@ -581,7 +591,7 @@ export function useTabStripTearOff<T extends TearOffTabItem = TearOffTabItem>(
           startY: e.clientY,
           tabId: tab.id,
           tabIds: isTabDetachable(tab) ? [tab.id] : [],
-          tabKind: tab.kind,
+          tabKind: iconKind,
           tabLabel: label,
           fromIndex: index,
         });

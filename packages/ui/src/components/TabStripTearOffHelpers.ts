@@ -1,4 +1,14 @@
+import {
+  extractLowerExt,
+  isChartFileName,
+  isMindMapFileName,
+  PDF_EXTS,
+  PPT_EXTS,
+  SPREADSHEET_EXTS,
+  WORD_EXTS,
+} from "@veloom/shared/AttachmentTypes.js";
 import { t as translate } from "@veloom/shared/I18n.js";
+import { isImageMediaExt } from "@veloom/shared/MediaPortals.js";
 import {
   MAX_DETACHED_WORKBENCH_WINDOWS,
   type WorkbenchDragEndResult,
@@ -35,6 +45,34 @@ export interface FrameHandle {
 
 export function isTabDetachable(tab: TearOffTabItem): boolean {
   return tab.kind !== "guide" && tab.kind !== "agent";
+}
+
+export function resolveTabDragIconKind(tab: {
+  kind: string;
+  lang?: string;
+  entry?: { name: string; ext: string };
+}): string {
+  if (tab.kind === "preview" && tab.entry) {
+    if (isMindMapFileName(tab.entry.name)) return "mindmap";
+    if (isChartFileName(tab.entry.name)) return "chart";
+    const ext = (tab.entry.ext || extractLowerExt(tab.entry.name)).toLowerCase();
+    if (SPREADSHEET_EXTS.has(ext) || ext === ".xls") return "spreadsheet";
+    if (WORD_EXTS.has(ext)) return "word";
+    if (PPT_EXTS.has(ext)) return "ppt";
+    if (PDF_EXTS.has(ext)) return "pdf";
+    if (isImageMediaExt(ext)) return "image";
+    return "file";
+  }
+  if (tab.kind === "artifact" && tab.lang === "veloom-chart") return "chart";
+  return tab.kind;
+}
+
+export function measurePreviewBodyRect(stripEl: HTMLElement | null): WorkbenchTabStripRect | null {
+  if (!stripEl) return null;
+  const pane = stripEl.closest(".right-pane");
+  if (!pane) return null;
+  const body = pane.querySelector<HTMLElement>(".rp-content-shell");
+  return toDropRect(body?.getBoundingClientRect());
 }
 
 export function computeLocalInsertIndex(

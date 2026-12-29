@@ -10,6 +10,7 @@ import type { TerminalSessionManager } from "../apps/desktop/src/ProjectTerminal
 import type {
   DisplayWorkArea,
   WorkbenchDragGhostController,
+  WorkbenchDragGhostState,
 } from "../apps/desktop/src/WorkbenchDragCoordinator.js";
 import {
   type DetachedWorkbenchWindowId,
@@ -45,6 +46,14 @@ class FakeWebContents extends EventEmitter {
   destroyed = false;
   loading = false;
   flushResult = true;
+  captureHandler:
+    | ((rect?: WorkbenchBounds) => Promise<{
+        isEmpty: () => boolean;
+        getSize: () => { width: number; height: number };
+        resize: (opts: { width?: number; quality?: string }) => { toJPEG: (q: number) => Buffer };
+        toJPEG: (q: number) => Buffer;
+      }>)
+    | null = null;
   constructor(url: string) {
     super();
     this.mainFrame = { url };
@@ -54,6 +63,15 @@ class FakeWebContents extends EventEmitter {
   isLoading = () => this.loading;
   getURL = () => this.mainFrame.url;
   executeJavaScript = async () => this.flushResult;
+  capturePage = async (captureRect?: WorkbenchBounds) => {
+    if (this.captureHandler) return this.captureHandler(captureRect);
+    return {
+      isEmpty: () => true,
+      getSize: () => ({ width: 0, height: 0 }),
+      resize: () => ({ toJPEG: () => Buffer.alloc(0) }),
+      toJPEG: () => Buffer.alloc(0),
+    };
+  };
   send = (channel: string, payload: unknown) => this.sent.push({ channel, payload });
   setWindowOpenHandler = noop;
   reload = noop;
@@ -144,7 +162,10 @@ const electronHook = registerHooks({
 });
 
 const { WorkbenchWindowHub } = await import("../apps/desktop/src/WorkbenchWindowHub.js");
-const { clampDraggedWindowBounds } = await import("../apps/desktop/src/WorkbenchDragCoordinator.js");
+const { buildGhostOverlayHtml, clampDraggedWindowBounds, resolveGhostPresentation } = await import(
+  "../apps/desktop/src/WorkbenchDragCoordinator.js"
+);
+const { DRAGGED_HIDDEN_OPACITY } = await import("../apps/desktop/src/WorkbenchWindowDragOps.js");
 const { registerWorkbenchWindowIpc } = await import("../apps/desktop/src/WorkbenchWindowIpc.js");
 
 const APP_ROOT = "/veloom-test-app";
@@ -243,11 +264,18 @@ function createFixture(
   return { rt, mainWin, hub, created, ptyOwners };
 }
 
-test("Chrome window drag: main-process grabOffset moves smoothly across monitors, drops opacity to 0.72 + shows ghost over drop target, and Esc restores initialBounds", (t) => {
+test("Chrome window drag: main-process grabOffset moves smoothly across monitors, hides window (0.01) + shows tabpill ghost over drop target, and Esc restores initialBounds", (t) => {
   const ghostLog: string[] = [];
+  const ghostStates: WorkbenchDragGhostState[] = [];
   const ghost: WorkbenchDragGhostController = {
-    show: (_c, st) => ghostLog.push(`show:${st.variant ?? st.tone}`),
-    update: (_c, st) => ghostLog.push(`update:${st.variant ?? st.tone}`),
+    show: (_c, st) => {
+      ghostStates.push(st);
+      ghostLog.push(`show:${st.presentation ?? resolveGhostPresentation(st)}:${st.variant ?? st.tone}`);
+    },
+    update: (_c, st) => {
+      ghostStates.push(st);
+      ghostLog.push(`update:${st.presentation ?? resolveGhostPresentation(st)}:${st.variant ?? st.tone}`);
+    },
     hide: () => ghostLog.push("hide"),
     dispose: () => ghostLog.push("dispose"),
   };
@@ -281,7 +309,8 @@ test("Chrome window drag: main-process grabOffset moves smoothly across monitors
     sourceWindowId: detId,
     mode: "window",
     tabIds: ["a"],
-    label: "Alpha",
+    label: "a.md",
+    iconKind: "file",
     cursorScreenPoint: { x: 350, y: 160 },
   });
   eq(startRes.ok, true);
@@ -291,10 +320,12 @@ test("Chrome window drag: main-process grabOffset moves smoothly across monitors
   hub.dragMove({ sourceWindowId: detId, cursorScreenPoint: { x: 1500, y: 200 } });
   deq([detWin.bounds.x, detWin.bounds.y, detWin.opacity], [1350, 180, 1]);
 
-  // 3. Move over Main's top-right header dock zone (1050, 20) -> opacity drops to 0.72 + ghost shows "dock"
+  // 3. Move over Main's top-right header dock zone (1050, 20) -> hides giant window (0.01) + shows minimalist tabpill
   hub.dragMove({ sourceWindowId: detId, cursorScreenPoint: { x: 1050, y: 20 } });
-  eq(detWin.opacity, 0.72);
-  ok(ghostLog.some((entry) => entry.endsWith(":dock")));
+  eq(detWin.opacity, DRAGGED_HIDDEN_OPACITY);
+  ok(ghostLog.some((entry) => entry.endsWith(":tabpill:dock")));
+  eq(ghostStates.at(-1)?.label, "a.md");
+  eq(ghostStates.at(-1)?.iconKind, "file");
 
   // 4. Move away to desktop -> opacity restores to 1 & ghost hides
   hub.dragMove({ sourceWindowId: detId, cursorScreenPoint: { x: 600, y: 500 } });
@@ -310,6 +341,169 @@ test("Chrome window drag: main-process grabOffset moves smoothly across monitors
   // Cross-display permissive clamp helper keeps titlebar reachable while allowing screen-edge overhang
   const clamped = clampDraggedWindowBounds(rect(1300, -30, 600, 500), rect(0, 25, 1440, 875));
   deq([clamped.x, clamped.y], [1300, 25]);
+});
+
+test("Dual-mode drag preview: live capturePage thumbnail outside target strips morphs to minimalist tabpill inside target strips, hides sole detached window after capture, and guards late resolve", async (t) => {
+  const ghostStates: WorkbenchDragGhostState[] = [];
+  const thumbnails: string[] = [];
+  const ghost: WorkbenchDragGhostController = {
+    show: (_c, st) => ghostStates.push(st),
+    update: (_c, st) => ghostStates.push(st),
+    setThumbnail: (url) => thumbnails.push(url),
+    hide: noop,
+    dispose: noop,
+  };
+  const { mainWin, hub, created } = createFixture(t, { ghost });
+  hub.syncMainGroup({
+    projectId: "proj-1",
+    projectRoot: "/proj",
+    projectName: "Alpha",
+    activeSessionId: "s1",
+    tabs: [makeTab("a", "报价单.xlsx"), makeTab("b", "战略.vmap")],
+    activeTabId: "a",
+  });
+  const detId = hub.detachTabs({ sourceWindowId: "main", tabIds: ["a"] })
+    .windowId as DetachedWorkbenchWindowId;
+  const detWin = created.get(detId)!;
+  // Position detWin overlapping mainWin's tab strip so we also prove excludeSourceFromHitTest stops self-occlusion
+  detWin.setBounds(rect(0, 0, 900, 600));
+  detWin.focus();
+  hub.reportDropZones({
+    windowId: "main",
+    tabStripRect: rect(600, 0, 600, 40),
+    tabRects: [{ tabId: "b", index: 0, ...rect(600, 4, 150, 32) }],
+  });
+  hub.reportDropZones({
+    windowId: detId,
+    tabStripRect: rect(0, 0, 900, 40),
+    tabRects: [{ tabId: "a", index: 0, ...rect(76, 4, 150, 32) }],
+  });
+
+  // Deferred capturePage lets us verify detWin stays opacity=1 during capture and hides to 0.01 right after
+  const opacityAtCapture: number[] = [];
+  const capturedRects: Array<WorkbenchBounds | undefined> = [];
+  let resolveCapture!: () => void;
+  detWin.webContents.captureHandler = async (captureRect) => {
+    opacityAtCapture.push(detWin.opacity);
+    capturedRects.push(captureRect);
+    await new Promise<void>((r) => {
+      resolveCapture = r;
+    });
+    return {
+      isEmpty: () => false,
+      getSize: () => ({ width: 900, height: 560 }),
+      resize: ({ width }) => {
+        eq(width, 464);
+        return { toJPEG: () => Buffer.from("fake-jpeg-bytes") };
+      },
+      toJPEG: () => Buffer.from("raw"),
+    };
+  };
+
+  // 1. Start sole-tab drag on desktop -> ghost starts in "thumbnail" presentation, window waits at opacity=1 for capturePage
+  const startRes = hub.dragStart({
+    sourceWindowId: detId,
+    mode: "tab",
+    tabIds: ["a"],
+    label: "报价单.xlsx",
+    iconKind: "spreadsheet",
+    previewRect: rect(0, 40, 900, 560),
+    cursorScreenPoint: { x: 200, y: 300 },
+  });
+  eq(startRes.ok, true);
+  eq(detWin.opacity, 1);
+  eq(ghostStates.at(-1)?.presentation, "thumbnail");
+  eq(ghostStates.at(-1)?.iconKind, "spreadsheet");
+  deq(opacityAtCapture, [1]);
+  deq(capturedRects[0], rect(0, 40, 900, 560));
+
+  // Complete capturePage -> thumbnail injected & source detached window hides to 0.01
+  resolveCapture();
+  await new Promise((r) => setTimeout(r, 15));
+  eq(detWin.opacity, DRAGGED_HIDDEN_OPACITY);
+  eq(thumbnails.length, 1);
+  ok(thumbnails[0]!.startsWith("data:image/jpeg;base64,"));
+
+  // 2. Move into Main's tab strip (even though detWin overlaps 0..900!) -> hits Main and morphs to minimalist "tabpill"
+  const moveHit = hub.dragMove({ sourceWindowId: detId, cursorScreenPoint: { x: 700, y: 20 } });
+  eq(moveHit.dropTarget?.targetWindowId, "main");
+  eq(moveHit.dropTarget?.mode, "tabstrip");
+  eq(moveHit.dropTarget?.active, true);
+  eq(ghostStates.at(-1)?.presentation, "tabpill");
+  eq(ghostStates.at(-1)?.variant, "merge");
+  eq(detWin.opacity, DRAGGED_HIDDEN_OPACITY);
+
+  // 3. Move back out to desktop -> morphs cleanly back to "thumbnail" retaining the captured thumbnailDataUrl
+  hub.dragMove({ sourceWindowId: detId, cursorScreenPoint: { x: 1320, y: 760 } });
+  eq(ghostStates.at(-1)?.presentation, "thumbnail");
+  eq(ghostStates.at(-1)?.thumbnailDataUrl, thumbnails[0]);
+
+  // 4. Drop on desktop -> moves detWin BEFORE restoring opacity=1 (lossless move_existing, no reload)
+  let opacityDuringMove = -1;
+  const origSetBounds = detWin.setBounds;
+  detWin.setBounds = (next) => {
+    opacityDuringMove = detWin.opacity;
+    return origSetBounds(next);
+  };
+  const endMove = hub.dragEnd({ sourceWindowId: detId, cursorScreenPoint: { x: 1320, y: 760 } });
+  detWin.setBounds = origSetBounds;
+  deq(
+    [endMove.ok, endMove.action, opacityDuringMove, detWin.opacity],
+    [true, "moved", DRAGGED_HIDDEN_OPACITY, 1]
+  );
+
+  // 5. Late capturePage resolution after Esc cancel must NEVER re-hide detWin
+  let resolveLate!: () => void;
+  detWin.webContents.captureHandler = async () => {
+    await new Promise<void>((r) => {
+      resolveLate = r;
+    });
+    return {
+      isEmpty: () => false,
+      getSize: () => ({ width: 320, height: 240 }),
+      resize: () => ({ toJPEG: () => Buffer.from("late") }),
+      toJPEG: () => Buffer.from("late"),
+    };
+  };
+  hub.dragStart({
+    sourceWindowId: detId,
+    mode: "tab",
+    tabIds: ["a"],
+    label: "报价单.xlsx",
+    iconKind: "spreadsheet",
+    cursorScreenPoint: { x: 200, y: 300 },
+  });
+  hub.dragEnd({ sourceWindowId: detId, cancelled: true });
+  eq(detWin.opacity, 1);
+  resolveLate();
+  await new Promise((r) => setTimeout(r, 15));
+  eq(detWin.opacity, 1);
+  eq(thumbnails.length, 1);
+
+  // 6. Verify buildGhostOverlayHtml embeds both dual-mode containers & strips unsafe thumbnail URLs
+  const safeHtml = buildGhostOverlayHtml({
+    label: "报价单.xlsx",
+    hint: "",
+    tone: "default",
+    dark: false,
+    iconKind: "spreadsheet",
+    tabCount: 2,
+    thumbnailDataUrl: thumbnails[0],
+  });
+  ok(safeHtml.includes('class="thumb-card"'));
+  ok(safeHtml.includes('class="tab-pill"'));
+  ok(safeHtml.includes('class="count-badge">2</span>'));
+  ok(safeHtml.includes(thumbnails[0]!));
+
+  const unsafeHtml = buildGhostOverlayHtml({
+    label: "x",
+    hint: "",
+    tone: "default",
+    dark: true,
+    thumbnailDataUrl: 'javascript:alert(1)"',
+  });
+  ok(!unsafeHtml.includes("javascript:alert"));
+  void mainWin;
 });
 
 test("Chrome shortcuts & IPC: before-input-event intercepts Cmd/Ctrl+W/T/Shift+W, toggleMaximizeWindow toggles, and dirty close prompts via confirmDirtyClose", async (t) => {
@@ -370,7 +564,7 @@ test("Chrome shortcuts & IPC: before-input-event intercepts Cmd/Ctrl+W/T/Shift+W
   const det2Id = fromDet.windowId!;
   const det2Win = bridge.createdWindows.at(-1)!;
 
-  // Drag takeover + navigation reset both restore opacity from 0.72 back to 1
+  // Drag takeover + navigation reset both restore opacity from DRAGGED_HIDDEN_OPACITY back to 1
   hub.reportDropZones({
     windowId: "main",
     tabStripRect: null,
@@ -384,7 +578,7 @@ test("Chrome shortcuts & IPC: before-input-event intercepts Cmd/Ctrl+W/T/Shift+W
     label: "Alpha",
     cursorScreenPoint: { x: 1050, y: 20 },
   });
-  eq(detWin.opacity, 0.72);
+  eq(detWin.opacity, DRAGGED_HIDDEN_OPACITY);
   // Another window starts a drag -> evicted detWin immediately restores opacity=1
   hub.dragStart({
     sourceWindowId: det2Id,
@@ -393,7 +587,7 @@ test("Chrome shortcuts & IPC: before-input-event intercepts Cmd/Ctrl+W/T/Shift+W
     label: "Alpha",
     cursorScreenPoint: { x: 1050, y: 20 },
   });
-  deq([detWin.opacity, det2Win.opacity], [1, 0.72]);
+  deq([detWin.opacity, det2Win.opacity], [1, DRAGGED_HIDDEN_OPACITY]);
   // Navigation reset (crash auto-reload) restores opacity=1 and clears active drag
   det2Win.webContents.emit("did-start-navigation", {}, det2Win.webContents.mainFrame.url, false, true);
   eq(det2Win.opacity, 1);

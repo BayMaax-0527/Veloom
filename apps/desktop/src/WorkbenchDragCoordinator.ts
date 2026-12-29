@@ -18,7 +18,9 @@ import * as electron from "electron";
 import {
   buildGhostOverlayHtml,
   ElectronDragGhostOverlay,
+  resolveGhostPresentation,
   type WorkbenchDragGhostController,
+  type WorkbenchDragGhostPresentation,
   type WorkbenchDragGhostState,
   type WorkbenchDragGhostVariant,
 } from "./WorkbenchDragGhost.js";
@@ -26,7 +28,9 @@ import {
 export {
   buildGhostOverlayHtml,
   ElectronDragGhostOverlay,
+  resolveGhostPresentation,
   type WorkbenchDragGhostController,
+  type WorkbenchDragGhostPresentation,
   type WorkbenchDragGhostState,
   type WorkbenchDragGhostVariant,
 };
@@ -87,6 +91,9 @@ export interface ActiveWorkbenchDragSession {
   windowOffset?: WorkbenchScreenPoint;
   initialBounds?: WorkbenchBounds;
   grabOffset?: WorkbenchScreenPoint;
+  excludeSourceFromHitTest?: boolean;
+  awaitingThumbnailHide?: boolean;
+  thumbnailDataUrl?: string | null;
   startedAt: number;
 }
 
@@ -317,6 +324,7 @@ export function hitTestWorkbenchDropTarget(params: {
   mode: WorkbenchDragMode;
   tabIds: string[];
   candidatesFrontToBack: readonly DropZoneCandidate[];
+  excludeSourceFromHitTest?: boolean;
   tabStripHitSlopX?: number;
   tabStripHitSlopY?: number;
 }): WorkbenchDropTargetState {
@@ -325,7 +333,12 @@ export function hitTestWorkbenchDropTarget(params: {
 
   for (const candidate of params.candidatesFrontToBack) {
     if (!candidate.visible || candidate.minimized) continue;
-    if (params.mode === "window" && candidate.windowId === params.sourceWindowId) continue;
+    if (
+      (params.mode === "window" || params.excludeSourceFromHitTest) &&
+      candidate.windowId === params.sourceWindowId
+    ) {
+      continue;
+    }
 
     const bounds = candidate.contentBounds;
     const localX = params.cursor.x - bounds.x;
@@ -510,14 +523,21 @@ export class WorkbenchDragCoordinator {
     }
   ): WorkbenchDragGhostState {
     const variantHints = this.buildVariantHints(options.maxWindows);
+    const shared = {
+      label: session.label,
+      dark: options.dark,
+      iconKind: session.iconKind,
+      tabCount: session.tabIds.length,
+      thumbnailDataUrl: session.thumbnailDataUrl ?? null,
+      variantHints,
+    };
     if (target.blockedReason === "cross_project") {
       return {
-        label: session.label,
+        ...shared,
         hint: variantHints.cross_project,
         tone: "warning",
-        dark: options.dark,
+        presentation: "tabpill",
         variant: "cross_project",
-        variantHints,
       };
     }
     if (
@@ -527,52 +547,53 @@ export class WorkbenchDragCoordinator {
       target.targetWindowId !== session.sourceWindowId
     ) {
       return {
-        label: session.label,
+        ...shared,
         hint: variantHints.merge,
         tone: "accent",
-        dark: options.dark,
+        presentation: "tabpill",
         variant: "merge",
-        variantHints,
       };
     }
     if (target.mode === "edge" && target.active && target.targetWindowId === "main") {
       return {
-        label: session.label,
+        ...shared,
         hint: variantHints.dock,
         tone: "accent",
-        dark: options.dark,
+        presentation: "tabpill",
         variant: "dock",
-        variantHints,
       };
     }
     if (options.willMoveExistingWindow) {
       return {
-        label: session.label,
+        ...shared,
         hint: variantHints.move,
         tone: "default",
-        dark: options.dark,
+        presentation: "thumbnail",
         variant: "move",
-        variantHints,
       };
     }
     if (!options.canCreateNewWindow) {
       return {
-        label: session.label,
+        ...shared,
         hint: variantHints.limit,
         tone: "warning",
-        dark: options.dark,
+        presentation: "thumbnail",
         variant: "limit",
-        variantHints,
       };
     }
     return {
-      label: session.label,
+      ...shared,
       hint: variantHints.new,
       tone: "default",
-      dark: options.dark,
+      presentation: "thumbnail",
       variant: "new",
-      variantHints,
     };
+  }
+
+  setActiveThumbnail(dragId: string, dataUrl: string): void {
+    if (!this.activeDrag || this.activeDrag.dragId !== dragId) return;
+    this.activeDrag.thumbnailDataUrl = dataUrl;
+    this.ghostOverlay?.setThumbnail?.(dataUrl);
   }
 
   private shouldShowGhostForTarget(
@@ -600,6 +621,7 @@ export class WorkbenchDragCoordinator {
     windowOffset?: WorkbenchScreenPoint;
     initialBounds?: WorkbenchBounds;
     grabOffset?: WorkbenchScreenPoint;
+    excludeSourceFromHitTest?: boolean;
     cursor: WorkbenchScreenPoint;
     candidatesFrontToBack: readonly DropZoneCandidate[];
     dark: boolean;
@@ -619,6 +641,8 @@ export class WorkbenchDragCoordinator {
       windowOffset: params.windowOffset ? { ...params.windowOffset } : undefined,
       initialBounds: params.initialBounds ? { ...params.initialBounds } : undefined,
       grabOffset: params.grabOffset ? { ...params.grabOffset } : undefined,
+      excludeSourceFromHitTest: params.excludeSourceFromHitTest,
+      thumbnailDataUrl: null,
       startedAt: Date.now(),
     };
     this.activeDrag = session;
@@ -629,6 +653,7 @@ export class WorkbenchDragCoordinator {
       mode: session.mode,
       tabIds: session.tabIds,
       candidatesFrontToBack: params.candidatesFrontToBack,
+      excludeSourceFromHitTest: session.excludeSourceFromHitTest,
     });
     this.lastDropTarget = dropTarget;
     if (params.showGhost && this.shouldShowGhostForTarget(session, dropTarget)) {
@@ -659,6 +684,7 @@ export class WorkbenchDragCoordinator {
       mode: session.mode,
       tabIds: session.tabIds,
       candidatesFrontToBack: params.candidatesFrontToBack,
+      excludeSourceFromHitTest: session.excludeSourceFromHitTest,
     });
     const changed = !dropTargetsEqual(this.lastDropTarget, next);
     this.lastDropTarget = next;
@@ -690,6 +716,7 @@ export class WorkbenchDragCoordinator {
       mode: session.mode,
       tabIds: session.tabIds,
       candidatesFrontToBack: params.candidatesFrontToBack,
+      excludeSourceFromHitTest: session.excludeSourceFromHitTest,
     });
     this.activeDrag = null;
     this.lastDropTarget = null;
