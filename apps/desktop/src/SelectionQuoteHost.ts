@@ -1,3 +1,4 @@
+import { key } from "@veloom/context-loom/core/Contracts";
 import { createManual } from "@veloom/context-loom/lite/LoomConversation";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { permitted } from "@veloom/context-loom/lite/LoomWork";
@@ -16,6 +17,7 @@ import {
 import type { MessageRecord, PromptAttachment } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { saveQuickInboxCapture } from "./QuickInbox.js";
+import type { CaptureRole } from "./QuickInboxStorage.js";
 
 export interface QuoteVerificationContext {
   chatDb?: {
@@ -69,7 +71,13 @@ function matchesQuotedSourceExcerpt(
 }
 
 export type QuoteVerificationResult =
-  | { ok: true; sourceText: string; domain?: LiteDomain }
+  | {
+      ok: true;
+      sourceText: string;
+      domain?: LiteDomain;
+      sourceRole?: string;
+      hasExternalCitations?: boolean;
+    }
   | { ok: false; reason: "revoked" | "version_changed" | "invalid"; message: string };
 
 interface TurnQuoteRow {
@@ -135,7 +143,7 @@ export function verifySelectionQuote(
         message: "所引用文本与原文不匹配，请重新划词选择。",
       };
     }
-    return { ok: true, sourceText: currentText };
+    return { ok: true, sourceText: currentText, sourceRole: message.role };
   }
 
   if (quote.sourceKind === "loomi_turn") {
@@ -184,7 +192,22 @@ export function verifySelectionQuote(
         message: "所引用文本与原文不匹配，请重新划词选择。",
       };
     }
-    return { ok: true, sourceText: currentText, domain: row.domain };
+    const hasExternalCitations = Boolean(
+      row.citations_json &&
+        row.citations_json !== "[]" &&
+        ctx.loomDb
+          .prepare(
+            "SELECT 1 FROM json_each(?) j JOIN originals o ON o.original_id=json_extract(j.value,'$.originalId') WHERE o.origin_class!='owner' LIMIT 1"
+          )
+          .get(row.citations_json)
+    );
+    return {
+      ok: true,
+      sourceText: currentText,
+      domain: row.domain,
+      sourceRole: row.role,
+      hasExternalCitations,
+    };
   }
 
   return { ok: false, reason: "invalid", message: "不支持的引用来源类型。" };
@@ -259,6 +282,86 @@ export async function saveVerifiedSelectionQuote(
     };
   }
 
+  const isExternalClip =
+    verdict.sourceRole !== "user" ||
+    Boolean(verdict.hasExternalCitations) ||
+    /\bhttps?:\/\/\S+/i.test(excerpt);
+  const captureRole: CaptureRole = isExternalClip ? "external_clip" : "owner_note";
+
+  const externalVerdict = verifySelectionQuote(
+    {
+      chatDb: rt.db,
+      loomDb: store.db,
+      externalModel: true,
+    },
+    input.quote
+  );
+  const chatSessionId = input.quote.sourceKind === "chat_message" ? input.quote.sessionId?.trim() : undefined;
+  const chatSession = chatSessionId ? rt.db.getSession(chatSessionId) : null;
+  const localOnlyChatSource = Boolean(
+    chatSession &&
+      store.db
+        .prepare(
+          "SELECT 1 FROM sources_cursor WHERE collection_state!='removed' AND access_tier='local_only' AND (project_scope_id=? OR source_id IN (?,?)) LIMIT 1"
+        )
+        .get(chatSession.projectId, `chat:${chatSessionId}`, `chat:personal:${chatSessionId}`)
+  );
+  if (!externalVerdict.ok || localOnlyChatSource) {
+    const localSourceId = `owner:${input.domain}:local`;
+    const externalObject = `quote:${key(input.requestId)}`;
+    const localId = store.tx(() => {
+      store.source({
+        source_id: localSourceId,
+        domain: input.domain,
+        category: "agent_decision",
+        collection_state: "active",
+        access_tier: "local_only",
+        project_scope_id: null,
+      });
+      const existing = store.db
+        .prepare("SELECT original_id FROM originals WHERE source_id=? AND external_object=? AND active=1")
+        .get(localSourceId, externalObject) as { original_id?: string } | undefined;
+      if (existing?.original_id) return existing.original_id;
+      const origId = store.ingest({
+        source_id: localSourceId,
+        domain: input.domain,
+        external_object: externalObject,
+        version_stamp: key(excerpt, captureRole),
+        title,
+        raw_text: excerpt,
+        locator: externalObject,
+        origin_class: captureRole === "external_clip" ? "group_or_cc" : "owner",
+        metadata_json: JSON.stringify(
+          captureRole === "external_clip" ? { captureRole: "external_clip" } : {}
+        ),
+        observed_at: now,
+        occurred_at: now,
+        ingest_status: "processed",
+      });
+      store.fact(
+        {
+          domain: input.domain,
+          fact_kind: "event",
+          basis_kind: captureRole === "external_clip" ? "evidence" : "owner",
+          topic_key: title,
+          narrative: excerpt,
+          valid_from: now,
+          citations_json: JSON.stringify([{ originalId: origId, quote: excerpt.slice(0, 240) }]),
+        },
+        now,
+        { invalidate: false }
+      );
+      return origId;
+    });
+    return {
+      ok: true,
+      target: "loomi",
+      domain: input.domain,
+      id: localId,
+      title,
+    };
+  }
+
   const workspace = input.projectId ? rt.db.getProject(input.projectId) : null;
   const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
   const { result } = await saveQuickInboxCapture({
@@ -268,6 +371,7 @@ export async function saveVerifiedSelectionQuote(
     workspaceId: workspace?.id ?? null,
     allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
     protectedFilePatterns: policy?.protectedFilePatterns,
+    captureRole,
     input: {
       projectId: input.projectId,
       domainScope: input.domain,

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, constants } from "node:fs";
-import { open, lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { constants, lstatSync } from "node:fs";
+import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
@@ -21,11 +21,13 @@ import { exportOrigin } from "./CoreExportOrigins.js";
 import { maxOfficeBytes, officeTypes } from "./CoreOffice.js";
 import { type InboxTarget, inboxEntries, inboxExternalPaths, inboxRevision } from "./QuickInboxPromotion.js";
 import {
+  type CaptureRole,
   commitInboxFiles,
   dayEntries,
   documentSnapshotLabel,
   escapeCaptureHeadings,
   fileSnapshotLabel,
+  formatCaptureHeading,
   inboxAsset,
   inboxDate,
   inboxScope,
@@ -169,6 +171,7 @@ export async function saveQuickInboxCapture(params: {
   ownerPrincipal?: string | null;
   allowedDataSubdirs?: string[];
   protectedFilePatterns?: string[];
+  captureRole?: CaptureRole;
   now?: Date;
 }): Promise<{
   result: QuickInboxSubmitResult;
@@ -256,7 +259,7 @@ export async function saveQuickInboxCapture(params: {
     }
     for (const [rel, bytes] of assets) changes.push(plannedFile(data, prefix + rel, bytes));
     const records = files.map((file) => file.record);
-    const markdown = [`### ${hm} · ${label} <!-- ${entryId} --> <!-- at=${at} -->`, ""];
+    const markdown = [formatCaptureHeading({ hm, label, entryId, at, captureRole: params.captureRole }), ""];
     // A pasted Markdown heading must not split a capture or change its work/personal boundary.
     if (text) markdown.push(escapeCaptureHeadings(text), "");
     for (const image of screenshots) {
