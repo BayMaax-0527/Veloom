@@ -1,5 +1,10 @@
 import { t as translate } from "@veloom/shared/I18n.js";
-import type { WorkbenchStateUpdatePayload, WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
+import type {
+  WorkbenchDockSpaceFileTarget,
+  WorkbenchMainNavTab,
+  WorkbenchStateUpdatePayload,
+  WorkbenchWindowId,
+} from "@veloom/shared/WorkbenchWindowTypes.js";
 import {
   isPathEqualOrWithinRoot,
   isPathWithinRoot,
@@ -60,7 +65,11 @@ import {
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
 import { subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
-import { useWorkbenchDockSync, type WorkbenchDockSyncApi } from "./UseWorkbenchDockSync.js";
+import {
+  useWorkbenchDockSync,
+  type WorkbenchDockSyncApi,
+  type WorkbenchDockTargetSessionParams,
+} from "./UseWorkbenchDockSync.js";
 
 export {
   MAX_RIGHT_BROWSER_TABS,
@@ -99,6 +108,8 @@ export interface RightWorkbenchPaneProps {
   onExpandFromHub?: () => void;
   onRemoteGroupApplied?: (payload: WorkbenchStateUpdatePayload) => void;
   onDockSyncChange?: (sync: WorkbenchDockSyncApi) => void;
+  onDockSpaceFile?: (target: WorkbenchDockSpaceFileTarget, dockToProjectId?: string | null) => void;
+  onDockTargetSession?: (params: WorkbenchDockTargetSessionParams) => void;
   loomiAgent?: { agent: AgentController; refreshSignal: number; loomiName?: string };
   agentTab?: { body: React.ReactNode };
   initialState?: WorkbenchTabs;
@@ -106,6 +117,8 @@ export interface RightWorkbenchPaneProps {
   visible: boolean;
   projectId?: string | null;
   activeSessionId?: string | null;
+  activeSessionTitle?: string | null;
+  mainNavTab?: WorkbenchMainNavTab;
   projectRoot: string | null;
   projectName?: string | null;
   requestedFilePath?: string | null;
@@ -174,6 +187,8 @@ export function RightWorkbenchPane({
   onExpandFromHub,
   onRemoteGroupApplied,
   onDockSyncChange,
+  onDockSpaceFile,
+  onDockTargetSession,
   loomiAgent,
   agentTab,
   initialState,
@@ -181,6 +196,8 @@ export function RightWorkbenchPane({
   visible,
   projectId = null,
   activeSessionId,
+  activeSessionTitle,
+  mainNavTab,
   projectRoot,
   projectName,
   requestedFilePath,
@@ -314,6 +331,8 @@ export function RightWorkbenchPane({
     projectRoot,
     projectName: projectName ?? null,
     activeSessionId,
+    activeSessionTitle,
+    mainNavTab,
     tabs,
     activeTabId,
     enabled: true,
@@ -322,6 +341,8 @@ export function RightWorkbenchPane({
     onReorderTab: handleReorderTab,
     onExpandMainPane: onExpandFromHub,
     onCollapseMainPane: onCollapse,
+    onDockSpaceFile,
+    onDockTargetSession,
   });
 
   useEffect(() => {
