@@ -82,6 +82,7 @@ export interface RightWorkbenchPaneProps {
   detached?: boolean;
   hideStripDockButton?: boolean;
   suppressToastViewport?: boolean;
+  hostOverlay?: React.ReactNode;
   onExpandFromHub?: () => void;
   onRemoteGroupApplied?: (payload: WorkbenchStateUpdatePayload) => void;
   onDockSyncChange?: (sync: WorkbenchDockSyncApi) => void;
@@ -151,6 +152,7 @@ export function RightWorkbenchPane({
   detached = false,
   hideStripDockButton = false,
   suppressToastViewport = false,
+  hostOverlay,
   onExpandFromHub,
   onRemoteGroupApplied,
   onDockSyncChange,
@@ -507,10 +509,10 @@ export function RightWorkbenchPane({
   }, []);
 
   async function closeTab(tabId: string) {
-    const target = tabsRef.current.find((t) => t.id === tabId);
-    if (!target) return;
-    if (target.kind === "preview" && target.dirty) {
-      if (!(await flushAllAutoSaves(`workbench:${target.entry.path}`))) {
+    const t = tabsRef.current.find((item) => item.id === tabId);
+    if (!t) return;
+    if (t.kind === "preview" && t.dirty) {
+      if (!(await flushAllAutoSaves(`workbench:${t.entry.path}`))) {
         const discard = await confirmAction({
           title: tr("dr.pane.autosaveFailTitle"),
           description: tr("dr.pane.autosaveFailDesc"),
@@ -518,8 +520,8 @@ export function RightWorkbenchPane({
           tone: "danger",
         });
         if (!discard) return;
-        clearEditorDraft(target.entry.path, "md");
-        clearEditorDraft(target.entry.path, "map");
+        clearEditorDraft(t.entry.path, "md");
+        clearEditorDraft(t.entry.path, "map");
       }
     }
 
@@ -558,10 +560,11 @@ export function RightWorkbenchPane({
           if (remembered === oldId) activeTabBySessionRef.current.set(sid, newId);
         }
       }
-      setTabs(
-        (prev) => renamePreviewTabsForPathChange(prev, activeTabIdRef.current, projectRoot, change).nextTabs
-      );
-      if (outcome.nextActiveId) setActiveTabId(outcome.nextActiveId);
+      const nextActiveId = outcome.nextActiveId;
+      const applyRename = (prev: RightTabItem[]) =>
+        renamePreviewTabsForPathChange(prev, activeTabIdRef.current, projectRoot, change).nextTabs;
+      setTabs((prev) => applyRename(prev));
+      if (nextActiveId) setActiveTabId(nextActiveId);
     },
     [projectRoot]
   );
@@ -760,7 +763,7 @@ export function RightWorkbenchPane({
     </div>
   );
 
-  return (
+  const pane = (
     <aside
       className={`right-pane ${fullscreen ? "fullscreen" : ""}`}
       data-collapsed={!visible ? "true" : undefined}
@@ -795,5 +798,13 @@ export function RightWorkbenchPane({
         <ToastScopeProvider scope="right">{contentShell}</ToastScopeProvider>
       )}
     </aside>
+  );
+
+  if (!hostOverlay) return pane;
+  return (
+    <>
+      {hostOverlay}
+      {pane}
+    </>
   );
 }

@@ -439,21 +439,21 @@ describe("WorkbenchDockSync, DetachedWorkbenchWindow, and RightTerminalTab migra
   });
 
   it("renders 56px edge dock preview when collapsed and requires cross-project confirmation on forward", async () => {
-    let dropListener: ((state: WorkbenchDropTargetState) => void) | null = null;
-    let forwardListener: ((payload: WorkbenchForwardToChatPayload) => void) | null = null;
+    const dropListeners = new Set<(state: WorkbenchDropTargetState) => void>();
+    const forwardListeners = new Set<(payload: WorkbenchForwardToChatPayload) => void>();
 
     ({ restore: restoreClient } = installMockVeloomClient({
       workbench: {
         onDropTargetUpdated: (cb) => {
-          dropListener = cb;
+          dropListeners.add(cb);
           return () => {
-            dropListener = null;
+            dropListeners.delete(cb);
           };
         },
         onForwardedToMainChat: (cb) => {
-          forwardListener = cb;
+          forwardListeners.add(cb);
           return () => {
-            forwardListener = null;
+            forwardListeners.delete(cb);
           };
         },
       },
@@ -539,18 +539,22 @@ describe("WorkbenchDockSync, DetachedWorkbenchWindow, and RightTerminalTab migra
 
     expect(screen.queryByTestId("workbench-edge-dock-preview")).toBeNull();
     act(() => {
-      dropListener?.({ targetWindowId: "main", mode: "edge", active: true });
+      for (const listener of dropListeners) {
+        listener({ targetWindowId: "main", mode: "edge", active: true });
+      }
     });
     expect(screen.getByTestId("workbench-edge-dock-preview")).toBeTruthy();
 
     // Cross-project forward MUST prompt and NEVER silently leak into Project B
     act(() => {
-      forwardListener?.({
-        sourceWindowId: "det-1",
-        projectId: "proj-a",
-        projectName: "Alpha",
-        action: { type: "send_selection", text: "secret from Alpha" },
-      });
+      for (const listener of forwardListeners) {
+        listener({
+          sourceWindowId: "det-1",
+          projectId: "proj-a",
+          projectName: "Alpha",
+          action: { type: "send_selection", text: "secret from Alpha" },
+        });
+      }
     });
 
     const cancelBtn = await screen.findByRole("button", { name: "Cancel" });
@@ -561,12 +565,14 @@ describe("WorkbenchDockSync, DetachedWorkbenchWindow, and RightTerminalTab migra
 
     // Confirming switches to Project A first
     act(() => {
-      forwardListener?.({
-        sourceWindowId: "det-1",
-        projectId: "proj-a",
-        projectName: "Alpha",
-        action: { type: "send_selection", text: "from Alpha" },
-      });
+      for (const listener of forwardListeners) {
+        listener({
+          sourceWindowId: "det-1",
+          projectId: "proj-a",
+          projectName: "Alpha",
+          action: { type: "send_selection", text: "from Alpha" },
+        });
+      }
     });
     const switchBtn = await screen.findByRole("button", { name: "Switch Project & Insert" });
     fireEvent.click(switchBtn);

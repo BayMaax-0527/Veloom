@@ -282,7 +282,9 @@ export function useRightPaneState({
   const restoredDetachedRef = useRef(false);
   useEffect(() => {
     if (restoredDetachedRef.current || typeof window === "undefined") return;
-    if (document.documentElement.dataset.workbenchWindow === "true") return;
+    if (typeof document !== "undefined" && document.documentElement?.dataset?.workbenchWindow === "true") {
+      return;
+    }
     const restoreLayout = window.veloom?.workbench?.restoreLayout;
     if (typeof restoreLayout !== "function") return;
     restoredDetachedRef.current = true;
@@ -296,7 +298,9 @@ export function useRightPaneState({
   const lastPersistedSummaryKeyRef = useRef<string>("");
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (document.documentElement.dataset.workbenchWindow === "true") return;
+    if (typeof document !== "undefined" && document.documentElement?.dataset?.workbenchWindow === "true") {
+      return;
+    }
     const api = window.veloom?.workbench;
     if (!api?.onStateUpdated || !api?.getState) return;
 
