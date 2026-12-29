@@ -9,7 +9,7 @@ export const EN_APP_HOOKS = {
   "ah.chat.pickProjectRequired": "Please select a local project folder before sending",
   "ah.project.rebound": "Rebound project folder “{name}”",
   "ah.project.migrated": "Moved {count} file(s) and bound project to the new folder",
-  "ah.project.showcaseCreated": 'Created starter showcase "{name}" — open 00-从这里开始学习.md to explore',
+  "ah.project.showcaseCreated": "Created starter showcase “{name}” — open 00-从这里开始学习.md to explore",
   "ah.welcome.pickProject": "Open Project Folder",
   "ah.welcome.restoreBackup": "Restore from Backup",
   "ah.editAndResend": "Edit & resend",

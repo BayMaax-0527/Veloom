@@ -100,6 +100,7 @@ import {
   resolveHubHostAdapter,
   resolveSourceFallbackBounds,
   resolveWorkbenchWindowTitle,
+  stripUnownedTerminalTabs,
   transferTerminalTabsOwnership,
   type WorkbenchStatePayloadExtras,
   WorkbenchTransferCache,
@@ -336,6 +337,7 @@ export class WorkbenchWindowHub {
     );
     if (record.group.originKind !== undefined) nextGroup.originKind = record.group.originKind;
     if (record.group.originSessionId !== undefined) nextGroup.originSessionId = record.group.originSessionId;
+    stripUnownedTerminalTabs(this.rt, nextGroup.tabs, windowId);
     record.group = nextGroup;
     if (record.win && !record.win.isDestroyed?.()) {
       try {
@@ -600,7 +602,13 @@ export class WorkbenchWindowHub {
       activeTabId: pickPreferredTabId(movedTabs, request.activeTabId, prevActive),
       revision: rev,
     };
-    transferTerminalTabsOwnership(this.rt, newGroup.tabs, newWindowId, request.transferSnapshots);
+    transferTerminalTabsOwnership(
+      this.rt,
+      newGroup.tabs,
+      request.sourceWindowId,
+      newWindowId,
+      request.transferSnapshots
+    );
     this.spawnDetachedWindow({ windowId: newWindowId, group: newGroup, bounds: safeBounds });
 
     if (
@@ -660,7 +668,13 @@ export class WorkbenchWindowHub {
     );
     targetGroup.revision = rev;
 
-    transferTerminalTabsOwnership(this.rt, movedTabs, request.targetWindowId, request.transferSnapshots);
+    transferTerminalTabsOwnership(
+      this.rt,
+      movedTabs,
+      request.sourceWindowId,
+      request.targetWindowId,
+      request.transferSnapshots
+    );
 
     let closedSourceWindow = false;
     if (
@@ -896,12 +910,11 @@ export class WorkbenchWindowHub {
   }
 
   closeAllDetachedWindows(): number {
-    this.dragCoordinator.cancelDrag();
+    this.cancelDrag();
     const ids = Array.from(this.detached.keys());
-    for (const windowId of ids) {
-      this.destroyDetachedWindow(windowId);
-    }
+    for (const windowId of ids) this.destroyDetachedWindow(windowId);
     this.focusOrder = ["main"];
+    if (ids.length > 0 && !this.disposed && !this.rt.isQuitting) this.broadcastStateUpdate("close");
     return ids.length;
   }
 
@@ -915,6 +928,7 @@ export class WorkbenchWindowHub {
         closed += 1;
       }
     }
+    if (closed > 0 && !this.disposed && !this.rt.isQuitting) this.broadcastStateUpdate("close");
     return closed;
   }
 

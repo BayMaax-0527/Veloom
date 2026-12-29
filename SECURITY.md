@@ -33,7 +33,7 @@ We aim to acknowledge private reports within **72 hours** and coordinate remedia
 
 Veloom enforces defense-in-depth across the following trust boundaries (audited by automated gates in `npm run check:rules`, `npm run check:supply-chain`, `npm run test:e2e`, and `npm run test:audit`):
 
-- **IPC Trust & Schema Validation (`SecureIpc.ts` + `IpcContract.ts` + `IpcSchemas.ts`)**: Every renderer-to-main IPC channel enforces explicit sender frame trust (`main-only`, `main-or-workbench`, or `loomi-popup`) and Zod runtime schema validation.
+- **IPC Trust & Schema Validation (`SecureIpc.ts` + `IpcContract.ts` + `IpcSchemas.ts`)**: Every renderer-to-main IPC channel enforces explicit sender frame trust (`main-only`, `loomi-only`, `main-or-loomi`, `workbench-only`, `main-or-workbench`, or `all-windows`) and Zod runtime schema validation.
 - **Project Root Containment & OS Trash Only**: Workspace file tools validate real paths (`O_NOFOLLOW` / symlink escape protection), enforce protected-file rules, and route all user deletions to OS Trash (`SafeTrash` / `shell.trashItem`).
 - **OS Execution Sandbox**: Command execution uses native platform isolation (macOS Seatbelt, Linux Bubblewrap, Windows Job Object + ConPTY) with clean process-tree teardown.
 - **Credential & Privacy Isolation**: Secrets are encrypted with OS keychain (`safeStorage`) and never written to plain-text logs or standard `.zip` backups; encrypted `.vbackup` archives use AES-256-GCM + scrypt. Sources marked `local_only` are blocked from external cloud models.

@@ -102,10 +102,16 @@ type AutoBackupResult = {
 let autoBackupInFlight: Promise<AutoBackupResult> | null = null;
 
 export async function runLocalAutoBackup(rt: MainRuntime): Promise<AutoBackupResult> {
+  if (isRuntimeQuiescing(rt)) {
+    return { ok: false, error: "正在恢复备份，已暂停自动备份" };
+  }
   if (autoBackupInFlight) return autoBackupInFlight;
   autoBackupInFlight = (async (): Promise<AutoBackupResult> => {
     try {
       const archive = await runtimeArchive(rt);
+      if (isRuntimeQuiescing(rt)) {
+        return { ok: false, error: "正在恢复备份，已取消自动备份" };
+      }
       const { fileCount } = archive;
       const { savedPath, filename, notice, totalCopies } = await saveAutoArchive(
         rt.dataDir,
@@ -113,10 +119,12 @@ export async function runLocalAutoBackup(rt: MainRuntime): Promise<AutoBackupRes
         rt.cachedPreferences.autoBackup?.maxCopies ?? 5,
         rt.cachedPreferences.autoBackup?.backupDir
       );
-      const nowIso = new Date().toISOString();
-      rt.cachedPreferences = await rt.configStore.setAppPreferences({
-        autoBackup: { lastBackupAt: nowIso },
-      });
+      if (!isRuntimeQuiescing(rt)) {
+        const nowIso = new Date().toISOString();
+        rt.cachedPreferences = await rt.configStore.setAppPreferences({
+          autoBackup: { lastBackupAt: nowIso },
+        });
+      }
       appendRuntimeDiagnostic(
         notice ? "warn" : "info",
         "backup",

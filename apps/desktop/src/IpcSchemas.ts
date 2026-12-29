@@ -546,7 +546,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:providers:securityStatus": emptyTuple,
   "veloom:projects:list": emptyTuple,
   "veloom:projects:pick": emptyTuple,
-  "veloom:projects:createShowcase": z.tuple([z.string().min(1).max(4096).optional()]),
+  "veloom:projects:createShowcase": emptyTuple,
   "veloom:projects:ensureDefault": emptyTuple,
   "veloom:settings:getPermissionPolicy": emptyTuple,
   "veloom:settings:clearSessionApprovals": emptyTuple,

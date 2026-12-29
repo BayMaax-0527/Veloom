@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import JSZip from "jszip";
 import { inspectBackupBuffer } from "../apps/desktop/src/BackupInspect.js";
@@ -39,6 +40,9 @@ const { assertDetachedWindowProjectRoot, assertDetachedWindowSessionScope } = aw
   "../apps/desktop/src/SecureIpc.js"
 );
 const { WorkbenchWindowHub } = await import("../apps/desktop/src/WorkbenchWindowHub.js");
+const { stripUnownedTerminalTabs, transferTerminalTabsOwnership } = await import(
+  "../apps/desktop/src/WorkbenchWindowFactory.js"
+);
 hook.deregister();
 
 test("P1-1: isInsideAppDataDir detects symlinks and non-existent nested subpaths under symlinks", (t) => {
@@ -66,16 +70,30 @@ test("P1-1: isInsideAppDataDir detects symlinks and non-existent nested subpaths
     false,
     "Legitimate non-existent external folder must be allowed"
   );
+  assert.equal(
+    isInsideAppDataDir(dataDir, join(userDataDir, "..hidden")),
+    true,
+    "Dot-dot prefixed child name inside userDataDir must still be detected as inside"
+  );
+  const danglingLink = join(externalDir, "DanglingToAppData");
+  symlinkSync(join(userDataDir, "nonexistent-sub"), danglingLink);
+  assert.equal(
+    isInsideAppDataDir(dataDir, danglingLink),
+    true,
+    "Dangling symlink pointing into userDataDir must be detected as inside"
+  );
 });
 
 test("P0-2: detached window project pinning and session scope checks fail closed", () => {
+  const mainFrameObj = { url: pathToFileURL("/app/dist/ui/index.html").href };
+  const mainWebContents = { id: 1, mainFrame: mainFrameObj };
   const fakeDetachedEvent = {
     sender: { id: 42 },
-    senderFrame: { url: "file:///index.html#workbench" },
+    senderFrame: { url: `${pathToFileURL("/app/dist/ui/index.html").href}#workbench` },
   } as unknown as Electron.IpcMainInvokeEvent;
   const fakeMainEvent = {
-    sender: { id: 1 },
-    senderFrame: { url: "file:///index.html" },
+    sender: mainWebContents,
+    senderFrame: mainFrameObj,
   } as unknown as Electron.IpcMainInvokeEvent;
 
   let detachedGroup: { projectId: string | null; projectRoot: string | null } = {
@@ -84,9 +102,10 @@ test("P0-2: detached window project pinning and session scope checks fail closed
   };
 
   const fakeRt = {
+    appRoot: "/app",
     mainWindow: {
       isDestroyed: () => false,
-      webContents: { id: 1, mainFrame: fakeMainEvent.senderFrame },
+      webContents: mainWebContents,
     },
     workbenchHub: {
       resolveWindowIdForEvent: (ev: Electron.IpcMainInvokeEvent) =>
@@ -295,4 +314,45 @@ test("DisplayKeywordMatchers preserves provider brand and plugin category matchi
   assert.equal(matchPluginCategoryKey("影音设计工具"), "pc.cat.design");
   assert.equal(matchPluginCategoryKey("知识库与笔记"), "pc.cat.knowledge");
   assert.equal(matchPluginCategoryKey("未知分类"), "pc.cat.other");
+});
+
+test("W5-Pass1: detached window guards fail closed on null sender and block cross-window PTY ownership takeover", () => {
+  const rt = {
+    mainWindow: null,
+    workbenchHub: { resolveWindowIdForEvent: () => null },
+  } as unknown as MainRuntime;
+  const fakeEvent = { sender: {}, senderFrame: {} } as unknown as Parameters<
+    typeof assertDetachedWindowProjectRoot
+  >[1];
+  assert.throws(() => assertDetachedWindowProjectRoot(rt, fakeEvent, "/tmp/proj"), /未授权窗口/);
+  assert.throws(() => assertDetachedWindowSessionScope(rt, fakeEvent, "sess-1"), /未授权窗口/);
+
+  const owners = new Map<string, string>([
+    ["pty-main", "main"],
+    ["pty-det-a", "det-a"],
+  ]);
+  const ptyRt = {
+    terminalManager: {
+      getOwner: (id: string) => owners.get(id),
+      setOwner: (id: string, win: string) => owners.set(id, win),
+    },
+  } as unknown as MainRuntime;
+
+  const forgedTabs = [
+    { id: "term:1", kind: "terminal" as const, title: "Terminal", ptySessionId: "pty-main" },
+  ];
+  stripUnownedTerminalTabs(ptyRt, forgedTabs, "det-a");
+  assert.equal(forgedTabs[0]!.ptySessionId, undefined, "syncDetachedGroup must strip foreign PTY ids");
+
+  const hijackTabs = [{ id: "term:2", kind: "terminal" as const, title: "Terminal" }];
+  transferTerminalTabsOwnership(ptyRt, hijackTabs, "det-a", "det-b", {
+    "term:2": { kind: "terminal", ptySessionId: "pty-main" },
+  });
+  assert.equal(owners.get("pty-main"), "main", "det-a must not reassign main-owned PTY");
+
+  const legitTabs = [
+    { id: "term:3", kind: "terminal" as const, title: "Terminal", ptySessionId: "pty-det-a" },
+  ];
+  transferTerminalTabsOwnership(ptyRt, legitTabs, "det-a", "det-b");
+  assert.equal(owners.get("pty-det-a"), "det-b", "det-a may transfer its own PTY");
 });

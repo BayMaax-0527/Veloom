@@ -61,5 +61,5 @@ body:
     id: logs
     attributes:
       label: Screenshots or Redacted Diagnostic Report / 截图或脱敏诊断报告
-      description: You can export a secret-redacted diagnostic report from Settings → Storage & Backup → Export Diagnostic Report.
+      description: You can export a secret-redacted diagnostic report from Settings → Storage & Backup → Export Sanitized Diagnostics Report.
       placeholder: Paste screenshots or redacted logs here (never paste API keys or private tokens)...

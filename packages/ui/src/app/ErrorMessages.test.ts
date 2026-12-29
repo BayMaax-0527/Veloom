@@ -41,7 +41,7 @@ describe("formatIpcError bilingual human-readable translation", () => {
     expect(formatIpcError("", "Custom fallback")).toBe("Custom fallback");
   });
 
-  it("preserves explicit localized domain errors verbatim", () => {
+  it("preserves explicit localized domain errors and avoids false-matching plain numbers", () => {
     setActiveLocale("zh-CN");
     const domainMsg = "不能将示例空间创建在应用内部数据目录中，请选择独立的本地文件夹";
     expect(
@@ -49,5 +49,26 @@ describe("formatIpcError bilingual human-readable translation", () => {
         new Error(`Error invoking remote method 'veloom:projects:createShowcase': Error: ${domainMsg}`)
       )
     ).toBe(domainMsg);
+    expect(formatIpcError("Syntax error on line 401")).toBe("Syntax error on line 401");
+    expect(formatIpcError("Failed parsing 429 rows from CSV")).toBe("Failed parsing 429 rows from CSV");
+    expect(formatIpcError("Worksheet has 503 empty cells")).toBe("Worksheet has 503 empty cells");
+    expect(formatIpcError("Unauthorized window cannot open files in a detached workbench window")).toBe(
+      "Unauthorized window cannot open files in a detached workbench window"
+    );
+    expect(formatIpcError("Rejected: cross-session send rate limit exceeded (5/min). Retry after 12s.")).toBe(
+      "Rejected: cross-session send rate limit exceeded (5/min). Retry after 12s."
+    );
+    expect(
+      formatIpcError(
+        "Microphone permission denied. Allow Veloom in System Settings → Privacy & Security → Microphone."
+      )
+    ).toBe(
+      "Microphone permission denied. Allow Veloom in System Settings → Privacy & Security → Microphone."
+    );
+    expect(formatIpcError("HTTP/1.1 401 Unauthorized")).toContain("凭据无效或已过期");
+    expect(formatIpcError("Request failed with status code 403")).toContain("拒绝了本次请求");
+    expect(formatIpcError("HTTP/2 429 Too Many Requests")).toContain("速率或配额上限");
+    expect(formatIpcError("Request failed with status code 401")).toContain("凭据无效或已过期");
+    expect(formatIpcError("Request failed with status 502")).toContain("暂时不可用");
   });
 });

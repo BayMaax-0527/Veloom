@@ -150,23 +150,20 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return annotateProjectPathStatus(rt.dataDir, rt.db.upsertProject(basename(folderPath), folderPath));
   });
 
-  handle("veloom:projects:createShowcase", async (_e, parentDir?: string) => {
-    let resolvedParent = parentDir?.trim() || "";
-    if (!resolvedParent) {
-      let defaultPath: string | undefined;
-      try {
-        defaultPath = app.getPath("documents");
-      } catch {
-        defaultPath = undefined;
-      }
-      const picked = await dialog.showOpenDialog({
-        title: t("rt.dialog.pickShowcaseParentTitle"),
-        defaultPath,
-        properties: ["openDirectory", "createDirectory"],
-      });
-      if (picked.canceled || picked.filePaths.length === 0) return null;
-      resolvedParent = picked.filePaths[0]!;
+  handle("veloom:projects:createShowcase", async () => {
+    let defaultPath: string | undefined;
+    try {
+      defaultPath = app.getPath("documents");
+    } catch {
+      defaultPath = undefined;
     }
+    const picked = await dialog.showOpenDialog({
+      title: t("rt.dialog.pickShowcaseParentTitle"),
+      defaultPath,
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (picked.canceled || picked.filePaths.length === 0) return null;
+    const resolvedParent = picked.filePaths[0]!;
     const { targetDir } = await createShowcaseWorkspace({
       appRoot: rt.appRoot,
       dataDir: rt.dataDir,

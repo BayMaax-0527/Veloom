@@ -388,12 +388,15 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
 
   handleWb(
     "veloom:files:revealInFinder",
-    async (_e, targetPath: string, projectRoot: string) => {
+    async (e, targetPath: string, projectRoot: string) => {
+      assertDetachedWindowProjectRoot(rt, e, projectRoot);
+      const senderWindowId = resolveIpcSenderWindowId(rt, e);
       try {
         const safeTarget = await assertInside(targetPath, projectRoot);
         shell.showItemInFolder(safeTarget);
         return { ok: true };
-      } catch {
+      } catch (err) {
+        if (senderWindowId !== "main") throw err;
         const real = await realpath(targetPath);
         if (!rt.authorizedChatLocalPaths.has(real)) {
           throw new Error("目标路径不在当前项目或已授权本地附件范围内");

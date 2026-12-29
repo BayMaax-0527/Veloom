@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import type { LoomDomainScope, ProjectRecord, ThemePreference } from "@veloom/shared";
 import { CheckCircle2, FolderOpen, Sparkles } from "lucide-react";
+import { useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 
@@ -43,6 +44,7 @@ export function OnboardingWorkspaceStep({
   onChangeEnterMode,
 }: OnboardingWorkspaceStepProps) {
   const { t } = useT();
+  const [creatingShowcase, setCreatingShowcase] = useState(false);
   const domainEnabled = Boolean(activeProject) && includeWorkspaceInLoom;
 
   return (
@@ -85,7 +87,12 @@ export function OnboardingWorkspaceStep({
                 type="button"
                 className="vl-modal-pill-btn vl-onboarding-row-btn"
                 title={t("onboarding.tryShowcaseTitle")}
-                onClick={() => void onCreateShowcase()}
+                disabled={creatingShowcase}
+                onClick={() => {
+                  if (creatingShowcase) return;
+                  setCreatingShowcase(true);
+                  void onCreateShowcase().finally(() => setCreatingShowcase(false));
+                }}
               >
                 <Sparkles size={13} />
                 <span>{t("onboarding.tryShowcase")}</span>

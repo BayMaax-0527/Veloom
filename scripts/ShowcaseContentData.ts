@@ -110,7 +110,12 @@ export const REGION_DONUT_CHART: FlexibleChartInput = {
 
 export const SHOWCASE_LEARNING_GUIDE_MD = `# 00 · 从这里开始学习 Veloom（云帆科技实战案例）
 
-欢迎打开 **云帆科技 · 2026 年度经营复盘与新品发布筹备** 实战工作区！本工作区里的每一份 Word、Excel、PPT、PDF、思维导图、图表与代码样例数据前后严格勾稽，你可以直接跟着下面 **8 个循序渐进的实战任务**，10 分钟完整体验 Veloom 的核心能力。
+欢迎打开 **云帆科技 · 2026 年度经营复盘与新品发布筹备** 实战工作区！本工作区里的每一份 Word、Excel、PPT、PDF、思维导图、图表与代码样例数据前后严格勾稽，所有文件全部保存在你亲自选择的本地文件夹中（随时可修改或移入系统废纸篓）。
+
+> **3 分钟快速体验 / 3-Minute Quick Start**
+> 1. **跨文档溯源提问 / Cross-Document Citations**：直接复制下方任务 1 发给 AI，体验跨 Word / Excel / PDF 的可点击锚点溯源（Copy Task 1 below to test clickable anchors across Word, Excel, and PDF）。
+> 2. **空间多格式编辑与独立窗口 / Space & Detached Windows**：切到左侧「空间」，打开思维导图（\`.vmap\`）、表格（\`.xlsx\`）或汇报 PPT（\`.pptx\`），试试把标签拖出或右键「在独立窗口打开」（Open MindMap/Excel/PPT in Space and tear out a tab into an independent window）。
+> 3. **计划模式与无损备份 / Plan Mode & Lossless Backup**：在对话输入框试试 \`/plan\`，或前往「设置 → 存储与备份」体验一键无损导出（\`.zip\` / 加密 \`.vbackup\`）与还原（Try \`/plan\` or Settings → Storage & Backup for lossless \`.zip\` / encrypted \`.vbackup\` export & restore）。
 
 > 提示：所有数字与客户名（华晨物流、远景制造、恒安医药）均为虚构业务数据，可放心用于测试、演示与二次改编。
 

@@ -595,7 +595,7 @@ export function executeWorkbenchRestoreLayout(
       tabs,
       revision: host.bumpRevision(),
     });
-    transferTerminalTabsOwnership(host.rt, tabs, candidateId);
+    transferTerminalTabsOwnership(host.rt, tabs, "main", candidateId);
     host.spawnDetachedWindow({ windowId: candidateId, group, bounds: safeBounds });
     restoredWindowIds.push(candidateId);
   }

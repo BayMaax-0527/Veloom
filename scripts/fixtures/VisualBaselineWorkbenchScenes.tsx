@@ -13,6 +13,7 @@ export function SceneDetachedWorkbench() {
       id: "preview:/Users/demo/Workspace/Veloom/roadmap.vmap",
       kind: "preview",
       title: isEn ? "2027-Strategy-Roadmap.vmap" : "云帆2027年度战略规划.vmap",
+      initialMode: "preview",
       entry: {
         name: isEn ? "2027-Strategy-Roadmap.vmap" : "云帆2027年度战略规划.vmap",
         path: "/Users/demo/Workspace/Veloom/roadmap.vmap",
@@ -27,6 +28,7 @@ export function SceneDetachedWorkbench() {
       id: "preview:/Users/demo/Workspace/Veloom/report.docx",
       kind: "preview",
       title: isEn ? "Q4-Review-Report.docx" : "云帆3.0项目验收复盘.docx",
+      initialMode: "preview",
       entry: {
         name: isEn ? "Q4-Review-Report.docx" : "云帆3.0项目验收复盘.docx",
         path: "/Users/demo/Workspace/Veloom/report.docx",
@@ -38,7 +40,7 @@ export function SceneDetachedWorkbench() {
       },
     },
     {
-      id: "changes:proj-1",
+      id: "changes",
       kind: "changes",
       title: t("dr.guide.changes"),
     },
@@ -72,17 +74,17 @@ export function SceneDetachedWorkbench() {
           originSessionId: null,
           mainNavTab: "space",
           mainProjectId: sampleProject.id,
-          mainProjectName: sampleProject.name,
           mainActiveSessionId: "sess-1",
           mainActiveSessionTitle: isEn ? "Release Review" : "发布评审对话",
           recentSessions: [
             {
               id: "sess-1",
               title: isEn ? "Release Review" : "发布评审对话",
-              updatedAt: "2026-12-29T10:00:00Z",
+              updatedAt: 1767002400000,
             },
           ],
-          tabCount: tabs.length,
+          activePreviewFilePath: "/Users/demo/Workspace/Veloom/roadmap.vmap",
+          isSinglePreviewTab: false,
         }}
         onSelectTab={noop}
         onCloseTab={noop}

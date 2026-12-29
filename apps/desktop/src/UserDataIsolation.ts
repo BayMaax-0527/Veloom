@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
 import { copyFile, mkdir, readdir } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProjectRecord } from "@veloom/shared/Types.js";
 import type { VeloomDatabase } from "./Database.js";
 import { normalizeProjectPathForCompare, runTransaction } from "./DatabaseSchema.js";
@@ -59,16 +59,39 @@ export function applyDevUserDataIsolation(
   return target;
 }
 
+function isRelativeChildPath(rel: string): boolean {
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !rel.startsWith("../") &&
+    !rel.startsWith("..\\") &&
+    !isAbsolute(rel)
+  );
+}
+
 function canonicalForCompare(pathStr: string): string {
   const resolved = resolve(pathStr);
-  const resolveDeepestExisting = (candidate: string): string => {
+  const resolveDeepestExisting = (candidate: string, depth = 0): string => {
     try {
       return realpathSync.native(candidate);
     } catch {
+      if (depth < 16) {
+        try {
+          const st = lstatSync(candidate);
+          if (st.isSymbolicLink()) {
+            const linkTarget = readlinkSync(candidate);
+            const nextTarget = isAbsolute(linkTarget) ? linkTarget : resolve(dirname(candidate), linkTarget);
+            return resolveDeepestExisting(nextTarget, depth + 1);
+          }
+        } catch {
+          // path truly does not exist yet; walk up to deepest existing ancestor
+        }
+      }
       const parent = dirname(candidate);
       if (parent === candidate) return candidate;
       const tail = candidate.slice(parent.length).replace(/^[\\/]+/, "");
-      return tail ? join(resolveDeepestExisting(parent), tail) : resolveDeepestExisting(parent);
+      return tail ? join(resolveDeepestExisting(parent, depth), tail) : resolveDeepestExisting(parent, depth);
     }
   };
   const real = resolveDeepestExisting(resolved);
@@ -90,7 +113,7 @@ export function isInsideAppDataDir(dataDir: string, targetPath: string): boolean
   const canonTarget = canonicalForCompare(targetPath);
   if (canonTarget === canonOuter) return true;
   const rel = relative(canonOuter, canonTarget);
-  return rel !== "" && !rel.startsWith("..") && rel !== ".." && !isAbsolute(rel);
+  return isRelativeChildPath(rel);
 }
 
 /**
@@ -147,7 +170,7 @@ export async function copyLegacyWorkspaceFiles(
   const canonDst = canonicalForCompare(destDir);
   if (canonSrc === canonDst) return { copiedFiles: 0, skippedConflicts: 0 };
   const relCheck = relative(canonSrc, canonDst);
-  if (relCheck && !relCheck.startsWith("..") && !isAbsolute(relCheck)) {
+  if (isRelativeChildPath(relCheck)) {
     throw new Error("目标目录不能位于原目录内部");
   }
 

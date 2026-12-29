@@ -31,7 +31,7 @@ import {
   type MainRuntime,
 } from "./MainRuntime.js";
 import { drainAllActiveTurns, setRuntimeQuiescing } from "./MainTurnHelpers.js";
-import { abortAndDrainCompactions } from "./SettingsSystemIpc.js";
+import { abortAndDrainCompactions, drainSettingsMaintenanceTick } from "./SettingsSystemIpc.js";
 import { lacksNativeAuthorization } from "./TaskPermissions.js";
 
 const restoringRuntimes = new WeakSet<MainRuntime>();
@@ -132,6 +132,7 @@ export async function restoreBackupBufferWithQuiesce(
                 throw new Error("仍有进行中的对话未能及时停止，已取消恢复备份，请稍后重试。");
               }
               await abortAndDrainCompactions(rt, 3000);
+              await drainSettingsMaintenanceTick(rt, 3000);
             },
             async (skipCore) => {
               // Cooperative restore yields between SQLite batches while holding BEGIN IMMEDIATE on
@@ -246,7 +247,10 @@ function findContainingProject(
   for (const proj of rt.db.listProjects()) {
     const root = resolve(proj.path);
     const rel = relative(root, target);
-    if (rel === "" || (!rel.startsWith("..") && rel !== ".." && !isAbsolute(rel))) {
+    if (
+      rel === "" ||
+      (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel))
+    ) {
       return proj;
     }
   }

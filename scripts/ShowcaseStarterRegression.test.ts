@@ -56,6 +56,16 @@ test("ShowcaseStarter materializes full curated showcase, never overwrites exist
     enCopy.targetDir,
     "allocateUniqueShowcaseDir must never collide with existing folder"
   );
+
+  // Concurrent creation must atomically allocate distinct sibling folders without collision
+  const concurrentRoot = join(root, "concurrent-docs");
+  mkdirSync(concurrentRoot, { recursive: true });
+  const [c1, c2] = await Promise.all([
+    createShowcaseWorkspace({ appRoot: REPO_ROOT, dataDir, parentDir: concurrentRoot, locale: "en-US" }),
+    createShowcaseWorkspace({ appRoot: REPO_ROOT, dataDir, parentDir: concurrentRoot, locale: "en-US" }),
+  ]);
+  assert.notEqual(c1.targetDir, c2.targetDir);
+  assert.ok(c1.copiedFiles >= 20 && c2.copiedFiles >= 20);
 });
 
 test("ShowcaseStarter rejects appData directory, symlink into appData, relative paths, and file targets", async (t) => {
@@ -87,6 +97,40 @@ test("ShowcaseStarter rejects appData directory, symlink into appData, relative 
     () => createShowcaseWorkspace({ appRoot: REPO_ROOT, dataDir, parentDir: plainFile }),
     /请选择文件夹/
   );
+  await assert.rejects(
+    () =>
+      createShowcaseWorkspace({
+        appRoot: REPO_ROOT,
+        dataDir,
+        parentDir: userDataDir,
+        locale: "en-US",
+      }),
+    /internal app data directory/i
+  );
+
+  // Must reject self-copy inside source template directory and filesystem root
+  const srcDir = resolveBundledShowcaseSourceDir(REPO_ROOT);
+  await assert.rejects(
+    () => createShowcaseWorkspace({ appRoot: REPO_ROOT, dataDir, parentDir: srcDir, locale: "en-US" }),
+    /template source directory/i
+  );
+  const fsRoot = process.platform === "win32" ? resolve(externalDir).slice(0, 3) : "/";
+  await assert.rejects(
+    () => createShowcaseWorkspace({ appRoot: REPO_ROOT, dataDir, parentDir: fsRoot, locale: "en-US" }),
+    /filesystem root/i
+  );
+
+  // Must skip dangling symlink at primary destination name without following/overwriting it
+  const danglingParent = join(root, "dangling-parent");
+  mkdirSync(danglingParent, { recursive: true });
+  symlinkSync(join(root, "nonexistent-target"), join(danglingParent, "Veloom-Starter-Showcase"));
+  const safeCopy = await createShowcaseWorkspace({
+    appRoot: REPO_ROOT,
+    dataDir,
+    parentDir: danglingParent,
+    locale: "en-US",
+  });
+  assert.ok(safeCopy.targetDir.endsWith("Veloom-Starter-Showcase (2)"));
 });
 
 test("Showcase packaging classifies Office, PDF, and audio showcase assets as binary", () => {

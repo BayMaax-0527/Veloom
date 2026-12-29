@@ -12,7 +12,7 @@ This file documents major releases and core capability milestones of **Veloom** 
 
 ### 1. Chrome-Style Detachable Multi-Window Workbench & Space Integration
 - **Single-Tab / Whole-Pane Tear-Out & Cross-Window Merge**: Introduced main-process `WorkbenchWindowHub` managing the main right pane alongside independent workbench windows with a clean single-row tab strip (adapting to macOS traffic lights), dual-mode pointer drag previews (thumbnail outside strips ↔ compact insertion tab inside strips), and lossless preservation of terminal PTYs, browser views, and editor drafts.
-- **Clear Space ↔ Chat Routing**: Open Space files directly in detached windows (with live *In Window* status badges that focus the existing window on repeat click); added explicit *Return to Space* vs. *Move to Chat Pane ▾* routing, a targeted bottom-left *Send to AI* session selector, and fail-closed project/session window pinning.
+- **Clear Space ↔ Chat Routing**: Open Space files directly in detached windows (with live *In Window* status badges that focus the existing window on repeat click); added explicit *Back to Space* vs. *Move to Chat Pane ▾* routing, a targeted bottom-left *Send to AI* session selector, and fail-closed project/session window pinning.
 
 ### 2. Decoupled Local Storage & AES-256-GCM Lossless Backup / Restore
 - **Project Folders Strictly Decoupled from App Data**: User project folders are never affected by app uninstall or reset. Added visual storage breakdown, configurable external auto-backup directories (or saving into the active project), and full/single-project lossless `.zip` & password-encrypted AES-256-GCM `.vbackup` atomic restore—backed by quiesced backup concurrency guards and zip-bomb archive caps.

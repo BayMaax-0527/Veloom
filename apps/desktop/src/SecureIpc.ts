@@ -126,7 +126,11 @@ export function assertDetachedWindowProjectRoot(
   targetProjectRoot: string
 ): void {
   const senderWindowId = resolveIpcSenderWindowId(rt, event);
-  if (!senderWindowId || !isDetachedWorkbenchWindowId(senderWindowId)) return;
+  if (senderWindowId === "main") return;
+  if (!senderWindowId) {
+    throw new Error("未授权窗口无权访问项目文件");
+  }
+  if (!isDetachedWorkbenchWindowId(senderWindowId)) return;
   const senderRoot = rt.workbenchHub?.getState(senderWindowId).group.projectRoot;
   if (!senderRoot) {
     throw new Error("当前独立工作台窗口未绑定项目，无权访问项目文件");
@@ -146,7 +150,11 @@ export function assertDetachedWindowSessionScope(
   sessionId: string | null | undefined
 ): void {
   const senderWindowId = resolveIpcSenderWindowId(rt, event);
-  if (!senderWindowId || !isDetachedWorkbenchWindowId(senderWindowId)) return;
+  if (senderWindowId === "main") return;
+  if (!senderWindowId) {
+    throw new Error("未授权窗口无权访问会话资源");
+  }
+  if (!isDetachedWorkbenchWindowId(senderWindowId)) return;
   const senderProjectId = rt.workbenchHub?.getState(senderWindowId).group.projectId;
   if (!senderProjectId || !sessionId) {
     throw new Error("当前独立工作台窗口未绑定项目，无权访问会话资源");

@@ -742,20 +742,38 @@ export function buildWorkbenchDropZoneCandidates(params: {
   return candidates;
 }
 
+export function stripUnownedTerminalTabs(
+  rt: MainRuntime,
+  tabs: readonly WorkbenchSerializedTab[],
+  ownerWindowId: WorkbenchWindowId
+): void {
+  const tm = rt.terminalManager;
+  for (const tab of tabs) {
+    if (tab.kind === "terminal" && tab.ptySessionId && tm?.getOwner?.(tab.ptySessionId) !== ownerWindowId) {
+      delete tab.ptySessionId;
+    }
+  }
+}
+
 export function transferTerminalTabsOwnership(
   rt: MainRuntime,
   tabs: readonly WorkbenchSerializedTab[],
+  sourceWindowId: WorkbenchWindowId,
   targetWindowId: WorkbenchWindowId,
   snapshots?: WorkbenchTransferSnapshotMap
 ): void {
+  const tm = rt.terminalManager;
   for (const tab of tabs) {
     if (tab.kind !== "terminal") continue;
     const snap = snapshots?.[tab.id];
     const ptyId = tab.ptySessionId || (snap?.kind === "terminal" ? snap.ptySessionId : undefined);
-    if (ptyId) {
-      if (!tab.ptySessionId) tab.ptySessionId = ptyId;
-      rt.terminalManager?.setOwner?.(ptyId, targetWindowId);
+    if (!ptyId) continue;
+    if (sourceWindowId !== "main" && tm?.getOwner?.(ptyId) !== sourceWindowId) {
+      delete tab.ptySessionId;
+      continue;
     }
+    if (!tab.ptySessionId) tab.ptySessionId = ptyId;
+    tm?.setOwner?.(ptyId, targetWindowId);
   }
 }
 
@@ -763,13 +781,10 @@ export function sanitizeRestoredWindowTabs(
   rt: MainRuntime,
   entry: WorkbenchPersistedDetachedWindow
 ): WorkbenchSerializedTab[] {
+  const tm = rt.terminalManager;
   return entry.tabs.filter(isDetachableWorkbenchTab).map((rawTab) => {
     const cloned = cloneWorkbenchTab(rawTab);
-    if (
-      cloned.kind === "terminal" &&
-      cloned.ptySessionId &&
-      !rt.terminalManager?.getOwner?.(cloned.ptySessionId)
-    ) {
+    if (cloned.kind === "terminal" && cloned.ptySessionId && !tm?.getOwner?.(cloned.ptySessionId)) {
       delete cloned.ptySessionId;
     }
     return cloned;

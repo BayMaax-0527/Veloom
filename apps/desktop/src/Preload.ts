@@ -83,7 +83,7 @@ const api: VeloomApi = {
   projects: {
     list: () => ipcRenderer.invoke("veloom:projects:list"),
     pickAndOpen: () => ipcRenderer.invoke("veloom:projects:pick"),
-    createShowcase: (parentDir?: string) => ipcRenderer.invoke("veloom:projects:createShowcase", parentDir),
+    createShowcase: () => ipcRenderer.invoke("veloom:projects:createShowcase"),
     ensureDefault: () => ipcRenderer.invoke("veloom:projects:ensureDefault"),
     remove: (projectId: string) => ipcRenderer.invoke("veloom:projects:remove", projectId),
     rebindPath: (projectId: string, options?: { folderPath?: string; migrateLegacyFiles?: boolean }) =>

@@ -314,7 +314,7 @@ export function executeDockWindowToMain(
 
   // Transfer PTY ownership BEFORE destroying the detached window so CrashGuard keeps them alive.
   if (movableTabs.length > 0) {
-    transferTerminalTabsOwnership(host.rt, movableTabs, "main", options?.transferSnapshots);
+    transferTerminalTabsOwnership(host.rt, movableTabs, windowId, "main", options?.transferSnapshots);
   }
 
   let mainExtras: WorkbenchStatePayloadExtras;

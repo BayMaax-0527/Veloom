@@ -222,43 +222,30 @@ export function useChatActions(params: UseChatActionsParams) {
     setSessionToast,
   ]);
 
-  async function handlePickProject() {
+  async function openProjectViaPicker(
+    openFn: () => Promise<ProjectRecord | null> | undefined,
+    createdToastKey?: "ah.project.showcaseCreated"
+  ) {
     if (!(await saveBeforeProjectChange())) return;
-    const projectsApi = getVeloomClient().projects;
     let proj: ProjectRecord | null = null;
     try {
-      proj = await projectsApi.pickAndOpen();
+      proj = (await openFn()) ?? null;
     } catch (err) {
       flashSessionToast(formatIpcError(err, t("error.actionFailed")));
       return;
     }
     if (!proj) return;
-    const list = await projectsApi.list();
+    const list = await getVeloomClient().projects.list();
     if (!(await setNavTab("chat", proj.id))) return;
     setProjects(list);
     setActiveProjectId(proj.id);
     setSearchQuery("");
+    if (createdToastKey) flashSessionToast(t(createdToastKey, { name: proj.name }));
   }
 
-  async function handleCreateShowcase() {
-    if (!(await saveBeforeProjectChange())) return;
-    const projectsApi = getVeloomClient().projects;
-    if (typeof projectsApi.createShowcase !== "function") return;
-    let proj: ProjectRecord | null = null;
-    try {
-      proj = await projectsApi.createShowcase();
-    } catch (err) {
-      flashSessionToast(formatIpcError(err, t("error.actionFailed")));
-      return;
-    }
-    if (!proj) return;
-    const list = await projectsApi.list();
-    if (!(await setNavTab("chat", proj.id))) return;
-    setProjects(list);
-    setActiveProjectId(proj.id);
-    setSearchQuery("");
-    flashSessionToast(t("ah.project.showcaseCreated", { name: proj.name }));
-  }
+  const handlePickProject = () => openProjectViaPicker(() => getVeloomClient().projects.pickAndOpen());
+  const handleCreateShowcase = () =>
+    openProjectViaPicker(() => getVeloomClient().projects.createShowcase?.(), "ah.project.showcaseCreated");
 
   async function handleRebindProject(
     projectId: string,

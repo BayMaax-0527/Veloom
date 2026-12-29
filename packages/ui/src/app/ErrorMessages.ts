@@ -2,7 +2,8 @@ import { type I18nKey, t } from "@veloom/shared/I18n.js";
 
 const RAW_ERROR_RULES: ReadonlyArray<{ pattern: RegExp; key: I18nKey }> = [
   {
-    pattern: /\b(?:EACCES|EPERM)\b|permission denied|operation not permitted/i,
+    pattern:
+      /\b(?:EACCES|EPERM)\b|operation not permitted|permission denied,\s*(?:open|stat|lstat|mkdir|unlink|scandir|read|write|access|copyfile|rename)/i,
     key: "error.permissionDenied",
   },
   { pattern: /\bENOENT\b|no such file or directory/i, key: "error.notFound" },
@@ -17,16 +18,21 @@ const RAW_ERROR_RULES: ReadonlyArray<{ pattern: RegExp; key: I18nKey }> = [
   },
   {
     pattern:
-      /\b(?:401|Unauthorized|invalid_api_key|authentication_error)\b|incorrect api key|invalid api key/i,
+      /(?:HTTP(?:\/[\d.]+)?\s+|status(?:\s*code)?[\s:=]*|\bcode[\s:=]*)401\b|\b401\s+Unauthorized\b|\b(?:invalid_api_key|authentication_error)\b|incorrect api key|invalid api key/i,
     key: "error.authUnauthorized",
   },
-  { pattern: /\b403\b.*\bforbidden\b|\bHTTP\s*403\b/i, key: "error.authForbidden" },
   {
-    pattern: /\b429\b|rate[_\s-]?limit|too many requests|insufficient_quota/i,
+    pattern: /(?:HTTP(?:\/[\d.]+)?\s+|status(?:\s*code)?[\s:=]*|\bcode[\s:=]*)403\b|\b403\b.*\bforbidden\b/i,
+    key: "error.authForbidden",
+  },
+  {
+    pattern:
+      /(?:HTTP(?:\/[\d.]+)?\s+|status(?:\s*code)?[\s:=]*|\bcode[\s:=]*)429\b|\b429\b.*(?:too many requests|rate[_\s-]?limit)|too many requests|insufficient_quota|\brate_limit_exceeded\b/i,
     key: "error.rateLimited",
   },
   {
-    pattern: /\b(?:502|503|504)\b|service unavailable|bad gateway|gateway timeout|overloaded_error/i,
+    pattern:
+      /(?:HTTP(?:\/[\d.]+)?\s+|status(?:\s*code)?[\s:=]*|\bcode[\s:=]*)(?:502|503|504)\b|service unavailable|bad gateway|gateway timeout|overloaded_error/i,
     key: "error.upstreamUnavailable",
   },
   { pattern: /\bAbortError\b|the operation was aborted/i, key: "error.aborted" },
