@@ -78,6 +78,7 @@ export interface UseWorkspaceBootstrapParams {
   activeSessionId: string | null;
   activeSessionRef: React.MutableRefObject<string | null>;
   pendingJumpSessionIdRef: React.MutableRefObject<string | null>;
+  pendingNewChatProjectIdRef?: React.MutableRefObject<string | null>;
   stickToBottomRef: React.MutableRefObject<boolean>;
   providers: ProviderInfo[];
   currentProviderId: ProviderId;
@@ -117,6 +118,7 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
     activeSessionId,
     activeSessionRef,
     pendingJumpSessionIdRef,
+    pendingNewChatProjectIdRef,
     stickToBottomRef,
     providers,
     currentProviderId,
@@ -350,9 +352,17 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
         setSessions(list);
         setOrganization(org);
         const jumpTarget = pendingJumpSessionIdRef.current;
+        const forceNewChat = Boolean(
+          pendingNewChatProjectIdRef && pendingNewChatProjectIdRef.current === activeProjectId
+        );
+        if (forceNewChat && pendingNewChatProjectIdRef) {
+          pendingNewChatProjectIdRef.current = null;
+        }
         if (jumpTarget && list.some((s) => s.id === jumpTarget)) {
           pendingJumpSessionIdRef.current = null;
           setActiveSessionId(jumpTarget);
+        } else if (forceNewChat) {
+          setActiveSessionId((cur) => (cur && list.some((s) => s.id === cur) ? cur : null));
         } else {
           const persistedSessionId = loadPersistedWorkspace().lastSessionByProject?.[activeProjectId];
           setActiveSessionId((cur) => {
@@ -366,6 +376,9 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
         }
       } catch (err) {
         if (cancelled) return;
+        if (pendingNewChatProjectIdRef?.current === activeProjectId) {
+          pendingNewChatProjectIdRef.current = null;
+        }
         if (projectChanged) {
           messagesFetchSeqRef.current += 1;
           setSessions([]);

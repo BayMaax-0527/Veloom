@@ -7,7 +7,7 @@ import type {
   WorkbenchDropTargetState,
   WorkbenchForwardToChatPayload,
   WorkbenchOpenFileInDetachedWindowResult,
-  WorkbenchPersistedWindowLayout,
+  WorkbenchPersistedDetachedWindow,
   WorkbenchSerializedTab,
   WorkbenchStateUpdatePayload,
   WorkbenchSyncMainGroupRequest,
@@ -17,7 +17,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRightPaneHost } from "../app/AppRightPaneHost.js";
 import type { AppNavTab } from "../app/AppTypes.js";
 import type { AppState } from "../app/UseAppState.js";
-import { useSyncedState } from "../app/UseRightPaneState.js";
+import {
+  type PendingCrossProjectDock,
+  type PendingWorkbenchForward,
+  useSyncedState,
+} from "../app/UseRightPaneState.js";
 import {
   loadPersistedDetachedWorkbenches,
   savePersistedDetachedWorkbenches,
@@ -25,7 +29,7 @@ import {
 import { installMockVeloomClient } from "../services/VeloomClient.js";
 import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
-import type { RightTabItem } from "./RightWorkbenchTypes.js";
+import type { RightTabItem, WorkbenchTabs } from "./RightWorkbenchTypes.js";
 import {
   openFileEntryInDetachedWindow,
   useSpaceDetachedWindowSync,
@@ -43,25 +47,22 @@ import {
   resolveDefaultSendTarget,
 } from "./WorkbenchDockRoutingHelpers.js";
 
-const projectA: ProjectRecord = {
-  id: "proj-a",
-  name: "Alpha",
-  path: "/workspace/alpha",
+const mkProject = (id: string, name: string, path: string): ProjectRecord => ({
+  id,
+  name,
+  path,
   createdAt: "2026-01-01T00:00:00.000Z",
   lastOpenedAt: "2026-01-01T00:00:00.000Z",
-};
-const projectB: ProjectRecord = {
-  id: "proj-b",
-  name: "Beta",
-  path: "/workspace/beta",
-  createdAt: "2026-01-01T00:00:00.000Z",
-  lastOpenedAt: "2026-01-01T00:00:00.000Z",
-};
-const RECENT_SESSIONS = [
+});
+const projectA = mkProject("proj-a", "Alpha", "/workspace/alpha");
+const projectB = mkProject("proj-b", "Beta", "/workspace/beta");
+const RECENT = [
   { id: "s1", title: "Architecture Plan" },
   { id: "s2", title: "Bug Triage" },
 ];
 const FILES_TAB: RightTabItem = { id: "files", kind: "files", title: "Files" };
+const fill = (keys: string, value: unknown) => Object.fromEntries(keys.split(" ").map((k) => [k, value]));
+const scopeOf = (pid: string, sid: string | null) => JSON.stringify([pid, sid]);
 
 function makeFileEntry(root: string, name: string): FileEntry {
   const dot = name.lastIndexOf(".");
@@ -81,20 +82,22 @@ function makePreviewTab(root: string, name: string): Extract<RightTabItem, { kin
 }
 
 function makeMainPayload(
-  project: ProjectRecord,
+  p: ProjectRecord,
   revision: number,
-  extras: Partial<WorkbenchStateUpdatePayload> = {}
+  extras: Partial<WorkbenchStateUpdatePayload> = {},
+  tabs: WorkbenchSerializedTab[] = [FILES_TAB],
+  activeTabId = "files"
 ): WorkbenchStateUpdatePayload {
   return {
     windowId: "main",
     group: {
       windowId: "main",
-      projectId: project.id,
-      projectRoot: project.path,
-      projectName: project.name,
+      projectId: p.id,
+      projectRoot: p.path,
+      projectName: p.name,
       activeSessionId: "sess-b",
-      tabs: [FILES_TAB],
-      activeTabId: "files",
+      tabs,
+      activeTabId,
       revision,
     },
     windows: [],
@@ -105,8 +108,8 @@ function makeMainPayload(
   };
 }
 
-function resolveTarget(overrides: Partial<ResolveDefaultSendTargetContext> = {}) {
-  return resolveDefaultSendTarget({
+const resolveTarget = (overrides: Partial<ResolveDefaultSendTargetContext> = {}) =>
+  resolveDefaultSendTarget({
     projectId: "proj-a",
     mainNavTab: "chat",
     mainProjectId: "proj-a",
@@ -114,29 +117,24 @@ function resolveTarget(overrides: Partial<ResolveDefaultSendTargetContext> = {})
     mainActiveSessionTitle: "Architecture Plan",
     originKind: "space",
     originSessionId: null,
-    recentSessions: RECENT_SESSIONS,
+    recentSessions: RECENT,
     newChatLabel: "New Chat",
     ...overrides,
   });
-}
 
 function buildMockApp(overrides: Partial<AppState> = {}): AppState {
   const noop = vi.fn();
   const noopAsync = vi.fn(async () => {});
   const trueAsync = vi.fn(async () => true);
-  const nullFields = Object.fromEntries(
-    "requestedFilePath requestedFileLine requestedFileLocation requestedWebUrl requestedArtifact requestedPlanReview requestedSidechat requestedSubagent"
-      .split(" ")
-      .map((k) => [k, null])
-  );
-  const noopFields = Object.fromEntries(
-    "saveRightTabs applyRemoteMainGroup setChatRightPaneOpen setRightPaneOpenForScope setRequestedFilePath setRequestedFileLine setRequestedFileLocation consumeRequestedWebUrl setRequestedArtifact setRequestedPlanReview setRequestedSidechat setRequestedSubagent setShowRightPane setAttachments setInput setErrorText setMessageTarget insertChatPrompt setActiveSessionId handleStartSidechat openPaletteWith"
-      .split(" ")
-      .map((k) => [k, noop])
-  );
   return {
-    ...nullFields,
-    ...noopFields,
+    ...fill(
+      "requestedFilePath requestedFileLine requestedFileLocation requestedWebUrl requestedArtifact requestedPlanReview requestedSidechat requestedSubagent",
+      null
+    ),
+    ...fill(
+      "saveRightTabs applyRemoteMainGroup setChatRightPaneOpen setRightPaneOpenForScope setRequestedFilePath setRequestedFileLine setRequestedFileLocation consumeRequestedWebUrl setRequestedArtifact setRequestedPlanReview setRequestedSidechat setRequestedSubagent setShowRightPane setAttachments setInput setErrorText setMessageTarget insertChatPrompt setActiveSessionId handleStartSidechat openPaletteWith",
+      noop
+    ),
     activeProjectId: projectA.id,
     activeProject: projectA,
     projects: [projectA, projectB],
@@ -148,6 +146,9 @@ function buildMockApp(overrides: Partial<AppState> = {}): AppState {
     activeSessionId: "sess-1",
     activeSessionRef: { current: "sess-1" },
     pendingJumpSessionIdRef: { current: null },
+    pendingNewChatProjectIdRef: { current: null },
+    pendingWorkbenchForwardRef: { current: null },
+    pendingCrossProjectDockRef: { current: null },
     navTab: "chat",
     rightTabsByProject: { current: new Map() },
     nav: {
@@ -177,19 +178,21 @@ function buildMockApp(overrides: Partial<AppState> = {}): AppState {
   } as unknown as AppState;
 }
 
-function ScopedComposerHost({
-  scopedInputs,
-  scopedAttachments,
-  onNavTab,
-}: {
+function ScopedComposerHost(props: {
   scopedInputs: Map<string, string>;
   scopedAttachments: Map<string, PromptAttachment[]>;
   onNavTab: (tab: AppNavTab) => void;
+  jumpRef: { current: string | null };
+  newChatRef: { current: string | null };
 }) {
+  const { scopedInputs, scopedAttachments, onNavTab, jumpRef, newChatRef } = props;
   const [activeProjectId, setActiveProjectId] = useState<string | null>(projectA.id);
   const [activeSessionId, setActiveSessionId, activeSessionRef] = useSyncedState<string | null>("sess-1");
   const [navTab, setNavTabState] = useState<AppNavTab>("space");
   const [, setTick] = useState(0);
+  const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
+  const pendingWorkbenchForwardRef = useRef<PendingWorkbenchForward | null>(null);
+  const pendingCrossProjectDockRef = useRef<PendingCrossProjectDock | null>(null);
   const scopeKey = JSON.stringify([activeProjectId, activeSessionId]);
   const scopeRef = useRef(scopeKey);
   useLayoutEffect(() => {
@@ -220,6 +223,11 @@ function ScopedComposerHost({
     activeProject: activeProjectId === projectB.id ? projectB : projectA,
     activeSessionId,
     activeSessionRef,
+    pendingJumpSessionIdRef: jumpRef,
+    pendingNewChatProjectIdRef: newChatRef,
+    pendingWorkbenchForwardRef,
+    pendingCrossProjectDockRef,
+    rightTabsByProject,
     setActiveSessionId,
     navTab,
     setInput: setInput as AppState["setInput"],
@@ -265,7 +273,7 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
   });
 
   it("resolves default Send-to-AI targets across Chat, Space, origin session, and cross-project rules", () => {
-    // Rule 1: Same project + Main on Chat
+    const newChat = { mode: "new_chat", sessionId: null, label: "New Chat" };
     expect(resolveTarget()).toEqual({ mode: "current", sessionId: "s1", label: "Architecture Plan" });
     expect(
       resolveTarget({
@@ -282,43 +290,32 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
         originKind: "chat",
         originSessionId: "s1",
       })
-    ).toEqual({ mode: "new_chat", sessionId: null, label: "New Chat" });
-
-    // Rule 2: Main on Space + chat origin in recentSessions
+    ).toEqual(newChat);
     expect(resolveTarget({ mainNavTab: "space", originKind: "chat", originSessionId: "s2" })).toEqual({
       mode: "session",
       sessionId: "s2",
       label: "Bug Triage",
     });
-
-    // Rule 3: Space origin / deleted origin / cross-project never target stale unrelated session
-    expect(resolveTarget({ mainNavTab: "space", originKind: "space", originSessionId: null })).toEqual({
-      mode: "new_chat",
-      sessionId: null,
-      label: "New Chat",
-    });
-    expect(resolveTarget({ mainNavTab: "space", originKind: "chat", originSessionId: "s-deleted" })).toEqual({
-      mode: "new_chat",
-      sessionId: null,
-      label: "New Chat",
-    });
+    expect(resolveTarget({ mainNavTab: "space", originKind: "space", originSessionId: null })).toEqual(
+      newChat
+    );
+    expect(resolveTarget({ mainNavTab: "space", originKind: "chat", originSessionId: "s-deleted" })).toEqual(
+      newChat
+    );
     expect(
       resolveTarget({
         mainProjectId: "proj-b",
         mainActiveSessionId: "s-beta",
         mainActiveSessionTitle: "Beta",
       })
-    ).toEqual({
-      mode: "new_chat",
-      sessionId: null,
-      label: "New Chat",
-    });
-
-    expect(mapAppNavTabToWorkbenchMainNavTab("chat")).toBe("chat");
-    expect(mapAppNavTabToWorkbenchMainNavTab("space")).toBe("space");
-    expect(mapAppNavTabToWorkbenchMainNavTab("loom")).toBe("loom");
-    expect(mapAppNavTabToWorkbenchMainNavTab("todo")).toBe("loom");
-    expect(mapAppNavTabToWorkbenchMainNavTab("plugins")).toBe("other");
+    ).toEqual(newChat);
+    expect(["chat", "space", "loom", "todo", "plugins"].map(mapAppNavTabToWorkbenchMainNavTab)).toEqual([
+      "chat",
+      "space",
+      "loom",
+      "loom",
+      "other",
+    ]);
   });
 
   it("tags originKind on Space detached open/move and WorkspaceFileTree detached open", async () => {
@@ -344,7 +341,6 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
         onInfoToast: vi.fn(),
       })
     );
-
     act(() => spaceHook.current.handleOpenEntryInDetachedWindow(spec));
     await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
     expect(openSpy.mock.calls[0]?.[0]).toMatchObject({
@@ -385,8 +381,7 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
       projectRoot: projectA.path,
       entry: makeFileEntry(projectA.path, "plain.md"),
     });
-    const plainCall = (openSpy.mock.calls[3]?.[0] ?? {}) as Record<string, unknown>;
-    expect("originKind" in plainCall).toBe(false);
+    expect("originKind" in ((openSpy.mock.calls[3]?.[0] ?? {}) as Record<string, unknown>)).toBe(false);
   });
 
   it("syncs mainNavTab/activeSessionTitle, tracks recentSessions/dockContext, handles Space dock-back, and confirms cross-project dock retry", async () => {
@@ -414,6 +409,10 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
       .mockResolvedValueOnce({ ok: true, dockedMode: "chat_pane", mergedTabIds: ["terminal:t1"] });
 
     const previewTab = makePreviewTab(projectA.path, "brief.md");
+    const recentSessions = [
+      { id: "sess-1", title: "API Review" },
+      { id: "sess-2", title: "Release Notes" },
+    ];
     const detachedInitial: WorkbenchStateUpdatePayload = {
       windowId: "det-1",
       group: {
@@ -441,15 +440,11 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
           activeSessionTitle: "API Review",
         },
       ],
-      recentSessions: [
-        { id: "sess-1", title: "API Review" },
-        { id: "sess-2", title: "Release Notes" },
-      ],
+      recentSessions,
       dropTarget: null,
       maxDetachedWindows: 4,
       reason: "init",
     };
-
     ({ restore: restoreClient } = installMockVeloomClient({
       workbench: {
         getState: async (id = "main") =>
@@ -468,48 +463,41 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
     const onApplyRemote = vi.fn();
     const onExpandMainPane = vi.fn();
     const onDockSpaceFile = vi.fn();
+    const shared = {
+      projectId: projectA.id,
+      projectRoot: projectA.path,
+      projectName: projectA.name,
+      onReorderTab: vi.fn(),
+    };
     const mainHook = renderHook(
-      ({
-        mainNavTab,
-        activeSessionTitle,
-        syncOutbound,
-      }: {
+      (p: {
         mainNavTab: "chat" | "space" | "loom";
         activeSessionTitle: string | null;
         syncOutbound: boolean;
       }) =>
         useWorkbenchDockSync({
+          ...shared,
           windowId: "main",
           detached: false,
-          projectId: projectA.id,
-          projectRoot: projectA.path,
-          projectName: projectA.name,
           activeSessionId: "sess-1",
-          activeSessionTitle,
-          mainNavTab,
           tabs: [FILES_TAB],
           activeTabId: "files",
-          syncOutbound,
           onApplyRemoteGroup: onApplyRemote,
-          onReorderTab: vi.fn(),
           onExpandMainPane,
           onDockSpaceFile,
           onDockTargetSession: vi.fn(),
+          ...p,
         }),
       { initialProps: { mainNavTab: "chat", activeSessionTitle: "API Review", syncOutbound: true } }
     );
-
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
     expect(syncSpy.mock.calls[0]?.[0]).toMatchObject({
       mainNavTab: "chat",
       activeSessionTitle: "API Review",
     });
-
     mainHook.rerender({ mainNavTab: "space", activeSessionTitle: "API Review", syncOutbound: true });
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(2));
     expect(syncSpy.mock.calls[1]?.[0].mainNavTab).toBe("space");
-
-    // Switching to Loomi (syncOutbound=false) still updates mainNavTab without dropping tabs
     mainHook.rerender({ mainNavTab: "loom", activeSessionTitle: "Renamed Chat", syncOutbound: false });
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(3));
     expect(syncSpy.mock.calls[2]?.[0]).toMatchObject({
@@ -518,8 +506,7 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
       tabs: [FILES_TAB],
     });
 
-    // Receiving dockSpaceFile calls onDockSpaceFile and skips onExpandMainPane & onApplyRemote
-    act(() => {
+    act(() =>
       stateListener?.(
         makeMainPayload(projectA, 4, {
           expandMainPane: false,
@@ -529,8 +516,8 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
             projectRoot: projectA.path,
           },
         })
-      );
-    });
+      )
+    );
     expect(onDockSpaceFile).toHaveBeenCalledWith(
       expect.objectContaining({ filePath: previewTab.entry.path }),
       null
@@ -539,32 +526,25 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
     expect(onApplyRemote).not.toHaveBeenCalled();
     mainHook.unmount();
 
-    // Detached hook tracks dockContext & recentSessions + cross-project confirm cancel/retry
     render(
       <>
         <ConfirmDialogHost />
         <FloatingToastViewport scope="right" />
       </>
     );
-
     const terminalTab: RightTabItem = { id: "terminal:t1", kind: "terminal", title: "zsh" };
     const detachedHook = renderHook(
-      ({ tabs, activeTabId }: { tabs: RightTabItem[]; activeTabId: string }) =>
+      (p: { tabs: RightTabItem[]; activeTabId: string }) =>
         useWorkbenchDockSync({
+          ...shared,
           windowId: "det-1",
           detached: true,
-          projectId: projectA.id,
-          projectRoot: projectA.path,
-          projectName: projectA.name,
           activeSessionId: null,
-          tabs,
-          activeTabId,
           onApplyRemoteGroup: vi.fn(),
-          onReorderTab: vi.fn(),
+          ...p,
         }),
       { initialProps: { tabs: [previewTab] as RightTabItem[], activeTabId: previewTab.id } }
     );
-
     await waitFor(() => expect(detachedHook.result.current.recentSessions).toHaveLength(2));
     expect(detachedHook.result.current.dockContext).toEqual({
       mainNavTab: "space",
@@ -573,17 +553,12 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
       mainActiveSessionTitle: "API Review",
       originKind: "space",
       originSessionId: null,
-      recentSessions: [
-        { id: "sess-1", title: "API Review" },
-        { id: "sess-2", title: "Release Notes" },
-      ],
+      recentSessions,
       activePreviewFilePath: previewTab.entry.path,
       isSinglePreviewTab: true,
     });
 
     detachedHook.rerender({ tabs: [terminalTab], activeTabId: terminalTab.id });
-
-    // Cancel cross-project dock -> rolls back migrating terminal and returns false
     let dockPromise!: Promise<boolean>;
     act(() => {
       dockPromise = detachedHook.result.current.dockToMain({ dockMode: "chat_pane", targetSessionId: null });
@@ -597,13 +572,12 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
       targetSessionId: null,
     });
 
-    // Confirm cross-project dock via tabStripProps.onDockToMain(options) -> retries with allowProjectSwitch
-    act(() => {
+    act(() =>
       detachedHook.result.current.tabStripProps.onDockToMain?.({
         dockMode: "chat_pane",
         targetSessionId: "sess-2",
-      });
-    });
+      })
+    );
     fireEvent.click(await screen.findByRole("button", { name: t("dr.wb.crossProjectDockConfirm") }));
     await waitFor(() => expect(dockWindowSpy).toHaveBeenCalledTimes(3));
     expect(dockWindowSpy.mock.calls[2]?.[0]).toMatchObject({
@@ -630,27 +604,38 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
     const scopedInputs = new Map<string, string>();
     const scopedAttachments = new Map<string, PromptAttachment[]>();
     const setNavTabSpy = vi.fn((_tab: AppNavTab) => {});
+    const jumpRef = { current: null as string | null };
+    const newChatRef = { current: null as string | null };
 
-    const emitForward = (payload: WorkbenchForwardToChatPayload) => {
+    // P0 #1: AppRightPaneHost stays hook-free and returns RightWorkbenchPane directly
+    const directEl = AppRightPaneHost({ app: buildMockApp() });
+    expect(typeof directEl.props.onAskAiForSelection).toBe("function");
+    expect(directEl.props.hostOverlay).toBeTruthy();
+
+    const emitFwd = (p: ProjectRecord, extra: Partial<WorkbenchForwardToChatPayload>) =>
       act(() => {
+        const payload = {
+          sourceWindowId: p.id === projectA.id ? "det-1" : "det-2",
+          projectId: p.id,
+          projectName: p.name,
+          ...extra,
+        } as WorkbenchForwardToChatPayload;
         for (const listener of forwardListeners) listener(payload);
       });
-    };
 
     render(
       <ScopedComposerHost
         scopedInputs={scopedInputs}
         scopedAttachments={scopedAttachments}
         onNavTab={setNavTabSpy}
+        jumpRef={jumpRef}
+        newChatRef={newChatRef}
       />
     );
     expect(screen.getByTestId("active-scope-out").textContent).toBe("proj-a:sess-1");
 
-    // 1. new_chat switches to null first and writes into [proj-a, null] without leaking to sess-1
-    emitForward({
-      sourceWindowId: "det-1",
-      projectId: projectA.id,
-      projectName: projectA.name,
+    // 1. new_chat writes into [proj-a, null] without leaking to sess-1
+    emitFwd(projectA, {
       targetSessionMode: "new_chat",
       action: {
         type: "send_selection",
@@ -659,18 +644,15 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
         sourceLabel: "notes.md",
       },
     });
-    await waitFor(() => expect(scopedInputs.get(JSON.stringify([projectA.id, null]))).toBe("Fresh excerpt"));
+    await waitFor(() => expect(scopedInputs.get(scopeOf(projectA.id, null))).toBe("Fresh excerpt"));
     expect(screen.getByTestId("active-scope-out").textContent).toBe("proj-a:draft");
-    expect(scopedAttachments.get(JSON.stringify([projectA.id, null]))).toEqual([
+    expect(scopedAttachments.get(scopeOf(projectA.id, null))).toEqual([
       expect.objectContaining({ path: `${projectA.path}/notes.md`, name: "notes.md" }),
     ]);
-    expect(scopedInputs.get(JSON.stringify([projectA.id, "sess-1"]))).toBeUndefined();
+    expect(scopedInputs.get(scopeOf(projectA.id, "sess-1"))).toBeUndefined();
 
-    // 2. session switches to sess-2 first and attaches into [proj-a, sess-2]
-    emitForward({
-      sourceWindowId: "det-1",
-      projectId: projectA.id,
-      projectName: projectA.name,
+    // 2. session writes into [proj-a, sess-2]
+    emitFwd(projectA, {
       targetSessionMode: "session",
       sessionId: "sess-2",
       action: {
@@ -680,33 +662,23 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
         prefillText: "Check section 2",
       },
     });
-    await waitFor(() =>
-      expect(scopedInputs.get(JSON.stringify([projectA.id, "sess-2"]))).toBe("Check section 2")
-    );
+    await waitFor(() => expect(scopedInputs.get(scopeOf(projectA.id, "sess-2"))).toBe("Check section 2"));
     expect(screen.getByTestId("active-scope-out").textContent).toBe("proj-a:sess-2");
-    expect(scopedAttachments.get(JSON.stringify([projectA.id, "sess-2"]))).toEqual([
+    expect(scopedAttachments.get(scopeOf(projectA.id, "sess-2"))).toEqual([
       expect.objectContaining({ path: `${projectA.path}/spec.md`, name: "spec.md" }),
     ]);
 
     // 3. current appends immediately into sess-2
-    emitForward({
-      sourceWindowId: "det-1",
-      projectId: projectA.id,
-      projectName: projectA.name,
+    emitFwd(projectA, {
       targetSessionMode: "current",
       action: { type: "send_selection", text: "More context" },
     });
     await waitFor(() =>
-      expect(scopedInputs.get(JSON.stringify([projectA.id, "sess-2"]))).toBe(
-        "Check section 2\n\nMore context"
-      )
+      expect(scopedInputs.get(scopeOf(projectA.id, "sess-2"))).toBe("Check section 2\n\nMore context")
     );
 
-    // 4. Cross-project forward confirms with target session title, switches project & session, then writes
-    emitForward({
-      sourceWindowId: "det-2",
-      projectId: projectB.id,
-      projectName: projectB.name,
+    // 4. Cross-project forward survives <RightWorkbenchPane key={activeProjectId}> remount
+    emitFwd(projectB, {
       targetSessionMode: "session",
       sessionId: "sess-b2",
       targetSessionTitle: "Beta Design",
@@ -714,11 +686,31 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
     });
     expect(await screen.findByText(/Beta Design/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("dr.wb.crossProjectSwitchAndSend") }));
-    await waitFor(() =>
-      expect(scopedInputs.get(JSON.stringify([projectB.id, "sess-b2"]))).toBe("From Beta window")
-    );
+    await waitFor(() => expect(scopedInputs.get(scopeOf(projectB.id, "sess-b2"))).toBe("From Beta window"));
     expect(screen.getByTestId("active-scope-out").textContent).toBe("proj-b:sess-b2");
+    expect(jumpRef.current).toBe("sess-b2");
     expect(setNavTabSpy).toHaveBeenCalledWith("chat");
+
+    // 5. P1 #5: Cross-project targetSessionMode="current" routes deterministically via sessionId / New Chat guard
+    emitFwd(projectA, {
+      targetSessionMode: "current",
+      sessionId: "sess-a2",
+      action: { type: "send_selection", text: "Current mode targeted" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: t("dr.wb.crossProjectSwitchAndSend") }));
+    await waitFor(() =>
+      expect(scopedInputs.get(scopeOf(projectA.id, "sess-a2"))).toBe("Current mode targeted")
+    );
+    expect(jumpRef.current).toBe("sess-a2");
+
+    emitFwd(projectB, {
+      targetSessionMode: "current",
+      sessionId: null,
+      action: { type: "send_selection", text: "Current mode draft" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: t("dr.wb.crossProjectSwitchAndSend") }));
+    await waitFor(() => expect(scopedInputs.get(scopeOf(projectB.id, null))).toBe("Current mode draft"));
+    expect(newChatRef.current).toBe(projectB.id);
   });
 
   it("keeps Main on Space for dockSpaceFile, routes same/cross-project chat dock cleanly, and renders dynamic edge-dock labels", async () => {
@@ -741,14 +733,10 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
       },
     }));
 
-    const openSpaceFileSpy = vi.fn(async () => {});
-    const openSpaceFileInProjectSpy = vi.fn(async () => {});
-    const setNavTabSpy = vi.fn(async () => true);
-    const selectProjectSpy = vi.fn(async () => true);
-    const setShowRightPaneSpy = vi.fn();
-    const setChatRightPaneOpenSpy = vi.fn();
-    const setRightPaneOpenForScopeSpy = vi.fn();
-    const setActiveSessionIdSpy = vi.fn();
+    const [openSpaceFileSpy, openSpaceFileInProjectSpy] = [vi.fn(async () => {}), vi.fn(async () => {})];
+    const [setNavTabSpy, selectProjectSpy] = [vi.fn(async () => true), vi.fn(async () => true)];
+    const [setShowRightPaneSpy, setChatRightPaneOpenSpy, setRightPaneOpenForScopeSpy, setActiveSessionIdSpy] =
+      [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
     const rightTabsMap = new Map<string, { tabs: RightTabItem[]; activeTabId: string }>([
       [projectB.id, { tabs: [FILES_TAB], activeTabId: "files" }],
       [projectA.id, { tabs: [{ id: "changes", kind: "changes", title: "Changes" }], activeTabId: "changes" }],
@@ -778,35 +766,39 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
       },
     });
 
-    const emitDrop = (tabIds: string[]) =>
+    const emitDrop = (tabIds: string[], dockToSpaceHint?: boolean) =>
       act(() => {
         for (const listener of dropListeners) {
-          listener({ targetWindowId: "main", mode: "edge", active: true, tabIds });
+          listener({
+            targetWindowId: "main",
+            mode: "edge",
+            active: true,
+            tabIds,
+            ...(dockToSpaceHint !== undefined ? { dockToSpaceHint } : {}),
+          });
         }
       });
 
     const { rerender } = render(<AppRightPaneHost app={baseApp} />);
+    const edgeText = () => screen.getByTestId("workbench-edge-dock-preview").textContent;
 
-    // 1. Dynamic edge-dock labels on Space & Chat
-    emitDrop([`preview:${projectB.path}/doc.md`]);
-    expect(screen.getByTestId("workbench-edge-dock-preview").textContent).toContain(
-      t("dr.wb.dragGhostDockSpace")
-    );
+    // 1. Dynamic edge-dock labels on Space, Loom/Other, and Chat (P2 #8 item 1)
+    emitDrop([`preview:${projectB.path}/doc.md`], true);
+    expect(edgeText()).toContain(t("dr.wb.dragGhostDockSpace"));
+    emitDrop([`preview:${projectB.path}/doc.md`], false);
+    expect(edgeText()).toContain(t("dr.wb.dragGhostDockChat"));
     emitDrop(["terminal:t1"]);
-    expect(screen.getByTestId("workbench-edge-dock-preview").textContent).toContain(
-      t("dr.wb.dragGhostDockChat")
-    );
-
+    expect(edgeText()).toContain(t("dr.wb.dragGhostDockChat"));
+    rerender(<AppRightPaneHost app={{ ...baseApp, navTab: "loom" }} />);
+    expect(edgeText()).toBe(t("dr.wb.dragGhostDockChat"));
+    rerender(<AppRightPaneHost app={{ ...baseApp, navTab: "plugins" }} />);
+    expect(edgeText()).toBe(t("dr.wb.dragGhostDockChat"));
     rerender(<AppRightPaneHost app={{ ...baseApp, navTab: "chat" }} />);
-    expect(screen.getByTestId("workbench-edge-dock-preview").textContent).toContain(
-      t("dr.wb.dragGhostDockTargetChat", { target: "Beta Sprint" })
-    );
+    expect(edgeText()).toContain(t("dr.wb.dragGhostDockTargetChat", { target: "Beta Sprint" }));
     rerender(
       <AppRightPaneHost app={{ ...baseApp, navTab: "chat", activeSession: null, activeSessionId: null }} />
     );
-    expect(screen.getByTestId("workbench-edge-dock-preview").textContent).toContain(
-      t("dr.wb.dragGhostDockTargetChat", { target: t("dr.wb.newChatLabel") })
-    );
+    expect(edgeText()).toContain(t("dr.wb.dragGhostDockTargetChat", { target: t("dr.wb.newChatLabel") }));
 
     // 2. dockSpaceFile same project stays in Space without switching to Chat
     const emitDock = (rev: number, extras: Partial<WorkbenchStateUpdatePayload>) =>
@@ -870,37 +862,34 @@ describe("Workbench main-window & hub-sync routing upgrade", () => {
   });
 
   it("persists and reloads originKind & originSessionId in detached layout storage and merges tabs cleanly", () => {
-    const layout: WorkbenchPersistedWindowLayout = {
-      version: 1,
-      updatedAt: "2026-12-29T00:00:00.000Z",
-      windows: [
-        {
-          windowId: "det-origin",
-          projectId: projectA.id,
-          projectRoot: projectA.path,
-          projectName: projectA.name,
-          activeSessionId: null,
-          originKind: "space",
-          originSessionId: null,
-          bounds: { x: 80, y: 90, width: 760, height: 640 },
-          tabs: [makePreviewTab(projectA.path, "memo.md")],
-          activeTabId: `preview:${projectA.path}/memo.md`,
-        },
-        {
-          windowId: "det-chat",
-          projectId: projectA.id,
-          projectRoot: projectA.path,
-          projectName: projectA.name,
-          activeSessionId: "sess-1",
-          originKind: "chat",
-          originSessionId: "sess-1",
-          bounds: { x: 140, y: 120, width: 760, height: 640 },
-          tabs: [FILES_TAB],
-          activeTabId: "files",
-        },
-      ],
-    };
-    savePersistedDetachedWorkbenches(layout, 0);
+    const mkWin = (
+      windowId: WorkbenchPersistedDetachedWindow["windowId"],
+      originKind: "space" | "chat",
+      originSessionId: string | null,
+      tabs: WorkbenchSerializedTab[]
+    ): WorkbenchPersistedDetachedWindow => ({
+      windowId,
+      projectId: projectA.id,
+      projectRoot: projectA.path,
+      projectName: projectA.name,
+      activeSessionId: originSessionId,
+      originKind,
+      originSessionId,
+      bounds: { x: 80, y: 90, width: 760, height: 640 },
+      tabs,
+      activeTabId: tabs[0]!.id,
+    });
+    savePersistedDetachedWorkbenches(
+      {
+        version: 1,
+        updatedAt: "2026-12-29T00:00:00.000Z",
+        windows: [
+          mkWin("det-origin", "space", null, [makePreviewTab(projectA.path, "memo.md")]),
+          mkWin("det-chat", "chat", "sess-1", [FILES_TAB]),
+        ],
+      },
+      0
+    );
     const loaded = loadPersistedDetachedWorkbenches();
     expect(loaded?.windows[0]).toMatchObject({ originKind: "space", originSessionId: null });
     expect(loaded?.windows[1]).toMatchObject({ originKind: "chat", originSessionId: "sess-1" });

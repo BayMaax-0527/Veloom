@@ -147,6 +147,7 @@ export interface WorkbenchDropTargetState {
   dragId?: string;
   sourceWindowId?: WorkbenchWindowId;
   tabIds?: string[];
+  dockToSpaceHint?: boolean;
 }
 
 export interface WorkbenchWindowSummary {

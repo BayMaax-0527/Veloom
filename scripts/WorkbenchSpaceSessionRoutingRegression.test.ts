@@ -119,6 +119,7 @@ const electronHook = registerHooks({
 });
 
 const { WorkbenchWindowHub } = await import("../apps/desktop/src/WorkbenchWindowHub.js");
+const { dropTargetsEqual } = await import("../apps/desktop/src/WorkbenchDragCoordinator.js");
 const { registerWorkbenchWindowIpc } = await import("../apps/desktop/src/WorkbenchWindowIpc.js");
 const {
   workbenchDockRequestSchema,
@@ -528,8 +529,13 @@ test("Dock routing: single-file dock back to Space (auto & drag-end) emits dockS
     cursorScreenPoint: { x: 1240, y: 200 },
   });
   deq(
-    [dragStart.ok, dragStart.dropTarget?.mode, dragStart.dropTarget?.targetWindowId],
-    [true, "edge", "main"]
+    [
+      dragStart.ok,
+      dragStart.dropTarget?.mode,
+      dragStart.dropTarget?.targetWindowId,
+      dragStart.dropTarget?.dockToSpaceHint,
+    ],
+    [true, "edge", "main", true]
   );
   const lastGhost = ghostUpdates.at(-1);
   deq(
@@ -547,6 +553,49 @@ test("Dock routing: single-file dock back to Space (auto & drag-end) emits dockS
     hub.getState("main").group.tabs.map((tab) => tab.id),
     [existingMainTab.id]
   );
+
+  // 3. Dragging 1 preview tab out of a multi-tab detached window onto Main edge while Main is on Space
+  // must set dockToSpaceHint=false (Hub drops via mergeTabs into Chat, not space_file)
+  const openMulti = openSpaceFile("docs/PartA.md");
+  ok(openMulti.ok && openMulti.windowId);
+  openSpaceFile("docs/PartB.md");
+  const partATabId = `preview:${ROOT_A}/docs/PartA.md`;
+  const multiDragStart = hub.dragStart({
+    sourceWindowId: openMulti.windowId,
+    mode: "tab",
+    tabIds: [partATabId],
+    label: "PartA.md",
+    cursorScreenPoint: { x: 1240, y: 200 },
+  });
+  deq(
+    [
+      multiDragStart.ok,
+      multiDragStart.dropTarget?.mode,
+      multiDragStart.dropTarget?.targetWindowId,
+      multiDragStart.dropTarget?.dockToSpaceHint,
+    ],
+    [true, "edge", "main", false]
+  );
+  eq(ghostUpdates.at(-1)?.hint, ZH_DELIVERY_RIGHT[WORKBENCH_WINDOW_I18N_KEYS.dragGhostDockMain]);
+  const multiDragMove = hub.dragMove({
+    sourceWindowId: openMulti.windowId,
+    cursorScreenPoint: { x: 1245, y: 210 },
+  });
+  deq([multiDragMove.ok, multiDragMove.dropTarget?.dockToSpaceHint], [true, false]);
+  eq(
+    dropTargetsEqual(
+      { targetWindowId: "main", mode: "edge", active: true, dockToSpaceHint: false },
+      { targetWindowId: "main", mode: "edge", active: true, dockToSpaceHint: true }
+    ),
+    false
+  );
+  const multiDragEnd = hub.dragEnd({
+    sourceWindowId: openMulti.windowId,
+    cursorScreenPoint: { x: 1240, y: 200 },
+  });
+  deq([multiDragEnd.ok, multiDragEnd.action], [true, "merged"]);
+  eq(lastMainState()?.dockSpaceFile, undefined);
+  ok(hub.getState("main").group.tabs.some((tab) => tab.id === partATabId));
 });
 
 test("Dock routing: multi-tab Space-origin dock -> New Chat draft; explicit space_file keeps remaining tabs alive", (t) => {

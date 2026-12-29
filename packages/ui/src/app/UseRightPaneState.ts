@@ -1,6 +1,7 @@
 import { alignPathToRoot, isAbsoluteWorkspacePath, joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import {
   isDetachedWorkbenchWindowId,
+  type WorkbenchForwardToChatPayload,
   type WorkbenchPersistedDetachedWindow,
   type WorkbenchSerializedTab,
   type WorkbenchStateUpdatePayload,
@@ -36,6 +37,17 @@ import {
 export interface WebUrlRequest {
   url: string;
   seq: number;
+}
+
+export interface PendingWorkbenchForward {
+  payload: WorkbenchForwardToChatPayload;
+  expectedProjectId: string | null;
+  expectedSessionId: string | null | undefined;
+}
+
+export interface PendingCrossProjectDock {
+  projectId: string;
+  targetSessionId: string | null;
 }
 
 export function useSyncedState<T>(
@@ -101,6 +113,8 @@ export function useRightPaneState({
 
   const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
   const noProjectRightTabsRef = useRef<WorkbenchTabs | null>(null);
+  const pendingWorkbenchForwardRef = useRef<PendingWorkbenchForward | null>(null);
+  const pendingCrossProjectDockRef = useRef<PendingCrossProjectDock | null>(null);
 
   useEffect(() => {
     setSelectedScheduleRunId(null);
@@ -444,6 +458,8 @@ export function useRightPaneState({
     setRequestedSubagent,
     activeRightTabId,
     rightTabsByProject,
+    pendingWorkbenchForwardRef,
+    pendingCrossProjectDockRef,
     saveRightTabs,
     reorderRightTabs,
     mergeDockedTabsIntoProject,

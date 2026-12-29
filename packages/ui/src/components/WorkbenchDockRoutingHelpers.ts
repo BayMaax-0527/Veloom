@@ -229,7 +229,30 @@ export function mergeIncomingWorkbenchTabs(
 }
 
 export function isSinglePreviewDragState(edgeDockState: WorkbenchDropTargetState | null): boolean {
-  return Boolean(edgeDockState?.tabIds?.length === 1 && edgeDockState.tabIds[0]?.startsWith("preview:"));
+  if (!edgeDockState) return false;
+  if (typeof edgeDockState.dockToSpaceHint === "boolean") {
+    return edgeDockState.dockToSpaceHint;
+  }
+  return Boolean(edgeDockState.tabIds?.length === 1 && edgeDockState.tabIds[0]?.startsWith("preview:"));
+}
+
+export function resolveEdgeDockPreviewLabel(params: {
+  navTab: string;
+  edgeDockState: WorkbenchDropTargetState;
+  activeSessionTitle?: string | null;
+}): string {
+  const mapped = mapAppNavTabToWorkbenchMainNavTab(params.navTab);
+  if (mapped === "space") {
+    return isSinglePreviewDragState(params.edgeDockState)
+      ? translate("dr.wb.dragGhostDockSpace")
+      : translate("dr.wb.dragGhostDockChat");
+  }
+  if (mapped === "chat") {
+    return translate("dr.wb.dragGhostDockTargetChat", {
+      target: params.activeSessionTitle?.trim() || translate("dr.wb.newChatLabel"),
+    });
+  }
+  return translate("dr.wb.dragGhostDockChat");
 }
 
 export function buildOtherWindowOptions(
