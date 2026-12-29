@@ -42,10 +42,14 @@ function snapshotRow(table: Table, row: RecordRow) {
     const {
       stamp,
       mail,
+      audience,
       taskState,
       calendar,
       origin,
       compacted,
+      fullDigest,
+      fullLength,
+      captureRole,
       question,
       publicEvidence,
       retiredAt,
@@ -56,9 +60,17 @@ function snapshotRow(table: Table, row: RecordRow) {
     // Whitelist addressing information, without exporting transport parameters.
     const safeMail =
       mail &&
+      typeof mail === "object" &&
+      !Array.isArray(mail) &&
       Object.fromEntries(
-        Object.entries(mail).filter(([key]) =>
-          [
+        Object.entries(mail as Record<string, unknown>).filter(([key, val]) => {
+          if (key === "cc") {
+            return Array.isArray(val) && val.every((item) => typeof item === "string");
+          }
+          if (key === "senderName") {
+            return typeof val === "string";
+          }
+          return [
             "message",
             "replyTo",
             "recipient",
@@ -68,12 +80,23 @@ function snapshotRow(table: Table, row: RecordRow) {
             "account",
             "threadRoot",
             "autoSubmitted",
-          ].includes(key)
-        )
+          ].includes(key);
+        })
       );
+    const safeAudienceEntries =
+      audience && typeof audience === "object" && !Array.isArray(audience)
+        ? Object.entries(audience as Record<string, unknown>).filter(
+            ([key, val]) =>
+              (key === "email" && typeof val === "string") ||
+              (key === "thread" && typeof val === "string") ||
+              (key === "actorId" && typeof val === "string") ||
+              ((key === "direct" || key === "sentBySelf") && typeof val === "boolean")
+          )
+        : [];
     row.metadata_json = JSON.stringify({
       stamp,
       mail: safeMail,
+      ...(safeAudienceEntries.length ? { audience: Object.fromEntries(safeAudienceEntries) } : {}),
       retiredReason: ["unavailable", "withdrawn", "superseded", "unverified"].includes(retiredReason)
         ? retiredReason
         : undefined,
@@ -87,6 +110,13 @@ function snapshotRow(table: Table, row: RecordRow) {
       calendar,
       origin,
       compacted,
+      fullDigest:
+        typeof fullDigest === "string" && /^[a-f0-9]{64}$/.test(fullDigest) ? fullDigest : undefined,
+      fullLength:
+        typeof fullLength === "number" && Number.isSafeInteger(fullLength) && fullLength >= 0
+          ? fullLength
+          : undefined,
+      captureRole: captureRole === "owner_note" || captureRole === "external_clip" ? captureRole : undefined,
       publicEvidence,
       question,
     });
@@ -104,12 +134,29 @@ function snapshotRow(table: Table, row: RecordRow) {
     }
   }
   if (table === "work_items") {
-    const { paths, sensitive, waitingOnWorkId, waitingCondition } = JSON.parse(String(row.next_steps_json));
+    const { paths, sensitive, waitingOnWorkId, waitingCondition, settling } = JSON.parse(
+      String(row.next_steps_json)
+    );
+    const safeSettling =
+      settling &&
+      typeof settling === "object" &&
+      !Array.isArray(settling) &&
+      typeof settling.source === "string" &&
+      settling.source &&
+      typeof settling.until === "number" &&
+      Number.isFinite(settling.until)
+        ? {
+            source: settling.source,
+            ...(typeof settling.thread === "string" && settling.thread ? { thread: settling.thread } : {}),
+            until: settling.until,
+          }
+        : undefined;
     row.next_steps_json = JSON.stringify({
       paths,
       sensitive,
       ...(typeof waitingOnWorkId === "string" && waitingOnWorkId ? { waitingOnWorkId } : {}),
       ...(typeof waitingCondition === "string" && waitingCondition ? { waitingCondition } : {}),
+      ...(safeSettling ? { settling: safeSettling } : {}),
     });
     row.next_check_at = null;
   }
@@ -527,20 +574,53 @@ export function pruneLite(db: DatabaseSync, now: number) {
     for (const row of affected) rebuildReport(db, String(row.turn_id), true);
     db.prepare("DELETE FROM narrative_facts WHERE fact_id IN (SELECT value FROM json_each(?))").run(staleIds);
   }
-  // Cold, independently re-readable evidence can be compacted. Never truncate an active citation.
-  db.prepare(`WITH cold AS (SELECT o.original_id,octet_length(o.raw_text) AS bytes,o.observed_at FROM originals o JOIN sources_cursor s USING(source_id)
-   WHERE s.category IN ('mail','sent','workspace','calendar','cli','mcp') AND s.collection_state='active' AND o.observed_at<?
-   AND o.origin_class NOT IN ('owner','system') AND o.ingest_status!='pending' AND length(o.raw_text)>420
-   AND o.original_id NOT IN (SELECT evidence_orig_id FROM work_items WHERE evidence_orig_id IS NOT NULL)
-   AND o.original_id NOT IN (
-     SELECT json_extract(value,'$.originalId') FROM (
-       SELECT citations_json FROM narrative_facts UNION ALL SELECT citations_json FROM work_items
-       UNION ALL SELECT citations_json FROM agent_turns UNION ALL SELECT citations_json FROM work_cards
-     ),json_each(citations_json) WHERE json_type(value,'$.originalId')='text'
-   ) ORDER BY o.observed_at LIMIT 256),
-   batch AS (SELECT original_id, sum(bytes) OVER(ORDER BY observed_at,original_id)-bytes AS processed FROM cold)
-   UPDATE originals SET raw_text=substr(raw_text,1,420),metadata_json=json_set(metadata_json,'$.compacted',json('true'))
-   WHERE original_id IN (SELECT original_id FROM batch WHERE processed<4194304)`).run(cold);
+  // Cold, independently re-readable evidence can be compacted (excluding `calendar`, which has no lookback channel).
+  // Never truncate an active citation, and record `fullDigest` + `fullLength` in JS before truncating `raw_text`.
+  db.exec("SAVEPOINT prune_cold");
+  try {
+    const coldCandidates = db
+      .prepare(`WITH cold AS (SELECT o.original_id,o.raw_text,o.metadata_json,octet_length(o.raw_text) AS bytes,o.observed_at FROM originals o JOIN sources_cursor s USING(source_id)
+       WHERE s.category IN ('mail','sent','workspace','cli','mcp') AND s.collection_state='active' AND o.observed_at<?
+       AND o.origin_class NOT IN ('owner','system') AND o.ingest_status!='pending' AND length(o.raw_text)>420
+       AND o.original_id NOT IN (SELECT evidence_orig_id FROM work_items WHERE evidence_orig_id IS NOT NULL)
+       AND o.original_id NOT IN (
+         SELECT json_extract(value,'$.originalId') FROM (
+           SELECT citations_json FROM narrative_facts UNION ALL SELECT citations_json FROM work_items
+           UNION ALL SELECT citations_json FROM agent_turns UNION ALL SELECT citations_json FROM work_cards
+         ),json_each(citations_json) WHERE json_type(value,'$.originalId')='text'
+       ) ORDER BY o.observed_at LIMIT 256),
+       batch AS (SELECT original_id,raw_text,metadata_json, sum(bytes) OVER(ORDER BY observed_at,original_id)-bytes AS processed FROM cold)
+       SELECT original_id,raw_text,metadata_json FROM batch WHERE processed<4194304`)
+      .all(cold);
+    if (coldCandidates.length) {
+      const compactOriginal = db.prepare(
+        "UPDATE originals SET raw_text=substr(raw_text,1,420),metadata_json=? WHERE original_id=?"
+      );
+      for (const candidate of coldCandidates) {
+        const rawText = String(candidate.raw_text);
+        const prevMeta = JSON.parse(String(candidate.metadata_json || "{}")) as Record<string, unknown>;
+        const fullDigest =
+          typeof prevMeta.fullDigest === "string" && /^[a-f0-9]{64}$/.test(prevMeta.fullDigest)
+            ? prevMeta.fullDigest
+            : hash(rawText);
+        const fullLength =
+          typeof prevMeta.fullLength === "number" && Number.isSafeInteger(prevMeta.fullLength)
+            ? prevMeta.fullLength
+            : rawText.length;
+        const nextMeta = JSON.stringify({
+          ...prevMeta,
+          compacted: true,
+          fullDigest,
+          fullLength,
+        });
+        compactOriginal.run(nextMeta, String(candidate.original_id));
+      }
+    }
+    db.exec("RELEASE prune_cold");
+  } catch (err) {
+    db.exec("ROLLBACK TO prune_cold; RELEASE prune_cold");
+    throw err;
+  }
   db.prepare(
     `UPDATE work_cards SET initial_snap_json='{}' WHERE updated_at<? AND card_state IN ('handled','superseded','dismissed') AND initial_snap_json<>'{}'
       AND NOT EXISTS(SELECT 1 FROM json_tree(facets_json) WHERE key='edited' AND value=1)`

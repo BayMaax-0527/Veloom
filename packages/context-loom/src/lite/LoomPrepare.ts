@@ -1,12 +1,26 @@
 import { askDraft } from "./LoomDraftReading.js";
+import {
+  extractExplicitCurrencyAmountsInYuan,
+  preparedEventSchema,
+  preparedFilePlanSchema,
+  preparedReplySchema,
+  proposedCardSchema,
+  verifyDraftAmountsAgainstWorkbook,
+} from "./LoomDraftAmountAudit.js";
+import { collision, filterAuthorizedDraftCc } from "./ConversationProducts.js";
 import { extractTargetHints, selectApplicableFacts, serializeBudgetedFacts } from "./LoomContextSelection.js";
 import { isPreferenceStopped } from "./LoomPreference.js";
 import { reviewable } from "./LoomFactReview.js";
-import { z } from "zod";
 import { check, key } from "../core/Contracts.js";
-import type { LiteCitation, LiteFacets, LiteFilePlan, LiteReplyDraft } from "@veloom/shared/LoomLite.js";
+import type {
+  LiteCitation,
+  LiteEventProposal,
+  LiteFacets,
+  LiteFilePlan,
+  LiteReplyDraft,
+} from "@veloom/shared/LoomLite.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
-import { byRef, sensitivity, uniqueRefs } from "./LoomDecisions.js";
+import { byRef, uniqueRefs } from "./LoomDecisions.js";
 import {
   active,
   currentCard,
@@ -31,52 +45,11 @@ import {
   type Work,
 } from "./LoomWork.js";
 
-const text = z.string().trim().min(1).max(6000);
-const tiny = z.string().min(1).max(150);
-const advice = z.object({
-  summary: text.nullish(),
-  steps: z.array(text).max(15).nullish(),
-  options: z
-    .array(z.object({ id: tiny, title: text }))
-    .max(8)
-    .nullish(),
-});
-const file = z.object({
-  id: tiny.nullish(),
-  title: tiny.nullish(),
-  optionId: tiny.nullish(),
-  fileRef: tiny,
-  intent: z.discriminatedUnion("op", [
-    z.object({ op: z.literal("move_detail"), rowRef: tiny, destinationSheet: tiny }),
-    z.object({
-      op: z.literal("replace_text"),
-      before: z.string().min(1).max(4000),
-      after: z.string().max(4000),
-    }),
-  ]),
-});
-const reply = z.object({
-  id: tiny.nullish(),
-  sourceRef: tiny,
-  bodyText: text,
-  subject: z.string().max(400).nullish(),
-  attachmentRefs: z.array(tiny).max(10).nullish(),
-});
-const proposed = z.object({
-  proactiveMessageMd: text.nullish(),
-  card: z.object({
-    title: text,
-    statusBadge: tiny.nullish(),
-    facets: z.object({
-      advice: advice.nullish(),
-      filePlans: z.array(z.unknown()).max(10).nullish(),
-      replyDrafts: z.array(z.unknown()).max(12).nullish(),
-      sensitive: sensitivity(400),
-    }),
-  }),
-});
+export { extractExplicitCurrencyAmountsInYuan };
+
 const instruction =
-  "基于当前工作，准备可供本人审阅的内容。只处理本卡所列的一项具体责任，即使同一线程含其他工作，也不要代替其他工作表态。仅做 neededFacets 所需部分。没有能力核实的内容说明缺口。高返工成本只给简短提纲、利弊和待决定项。没有拍板时回信仅询问或中性陈述，不写已执行、已附文件或替用户承诺。对每位收件人分别拟稿，sourceRef 只能选择 replyTargets 所列的来件 O 编号，缺少对象时跳过对应回信并说明缺口，voice 仅供措辞参考。涉及敏感信息在 sensitive 填写醒目范围提示，不混进正文。含 sheets 的工作簿只允许 move_detail（引用行内原样 rowRef 及全新目标工作表名），禁止 replace_text。含 text 的文档才允许 replace_text，before 必须是原文非空且唯一的片段。若不需修改则忽略对应计划。文件只能引用已读 files 中的 O 编号与该版本 rowRef，禁止填路径、执行参数或核验状态。对有选项的修改必须填写 optionId，与 advice.options 对应。用 JSON 返回 {proactiveMessageMd,card:{title,statusBadge,facets:{sensitive?,advice?:{summary,steps?:string[],options?:[{id,title}]},filePlans?:[{title,optionId?,fileRef,intent:{op:'move_detail',rowRef,destinationSheet}或{op:'replace_text',before,after}}],replyDrafts?:[{sourceRef,subject,bodyText,attachmentRefs:[]}]}}}。尽量简短，数字按原文币种单位复算。用户要求修改时以之前版本为基础，勿丢其他产物。";
+  "基于当前工作，准备可供本人审阅的内容。只处理本卡所列的一项具体责任，即使同一线程含其他工作，也不要代替其他工作表态。仅做 neededFacets 所需部分。没有能力核实的内容说明缺口并在 advice.unknowns 列出。高返工成本只给简短提纲、利弊(options[].pros/risk/recommended)和待决定项。没有拍板时回信仅询问或中性陈述，不写已执行、已附文件或替用户承诺。对每位收件人分别拟稿，sourceRef 只能选择 replyTargets 所列的来件 O 编号；邮件抄送 cc 仅允许保留来件信封已有的干系人或本人明确指定的邮箱；缺少对象时跳过对应回信并说明缺口，voice（含 genericVoice 通用口吻参考）仅供措辞参考。涉及敏感信息在 sensitive 填写醒目范围提示，不混进正文。含 sheets 的工作簿可使用 move_detail（可移入新建或表头一致的已有表）、update_cells（按 rowRef+columnHeader+beforeValue 更新）或 append_detail_row（追加行），禁止 replace_text。含 text 的文档可使用 replace_text（支持 after 为空串删除）或 replace_hunks（最多 8 处非重叠替换），before 必须是原文非空且唯一的片段。需要预约会议或日程时可在 events 返回含时区 ISO 起止时间的日程提议。文件只能引用已读 files 中的 O 编号与该版本 rowRef，对有选项的修改必须填写 optionId 与 advice.options 对应。用 JSON 返回 {proactiveMessageMd,card:{title,statusBadge,facets:{sensitive?,advice?:{summary,steps?:string[],unknowns?:string[],options?:[{id,title,pros?,risk?,recommended?}]},filePlans?:[...],replyDrafts?:[{sourceRef,subject,bodyText,cc?:string[],attachmentRefs:[],taskMeta?:{assignee?,dueAt?,tasklist?}}],events?:[{title,startAt,endAt,allDay?,timezone?,location?,notes?,attendees?}]}}}。尽量简短，数字按原文币种单位复算。用户要求修改时以之前版本为基础，勿丢其他产物。";
+
 export function saveCard(
   store: LoomLiteDb,
   w: Work,
@@ -134,6 +107,7 @@ export function saveCard(
     now
   );
 }
+
 export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
   const db = store.db;
   check(active(w) && reviewable(db, w), "工作材料仅本机可用或已失效");
@@ -149,8 +123,14 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
       if (w.target_file_path && o.locator !== w.target_file_path) continue;
       const ref = "O" + (i + 1);
       try {
-        const file = (await io.readFile(o.original_id)) as Record<string, unknown>;
-        files[ref] = { ...file, fileRef: ref, allowedIntent: file.sheets ? "move_detail" : "replace_text" };
+        const fileData = (await io.readFile(o.original_id)) as Record<string, unknown>;
+        files[ref] = {
+          ...fileData,
+          fileRef: ref,
+          allowedIntent: fileData.sheets
+            ? ["move_detail", "update_cells", "append_detail_row"]
+            : ["replace_text", "replace_hunks"],
+        };
       } catch {
         gaps.push(o.title + " 当前无法核实，未生成修改操作");
       }
@@ -186,13 +166,36 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
     }
     return [];
   });
+
+  // Pull latest 4 active originals sharing `thread_key` for multi-turn thread continuity.
+  const threadKeys = [
+    ...new Set(
+      [
+        w.thread_key,
+        ...originals
+          .filter((o) => ["mail", "sent", "cli", "mcp"].includes(o.category))
+          .map((o) => o.thread_key),
+      ].filter(Boolean)
+    ),
+  ];
+  const citedOriginalIds = new Set(originals.map((o) => o.original_id));
+  const threadOriginals: Original[] = threadKeys.length
+    ? ((db
+        .prepare(
+          "SELECT o.*,s.category FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.domain=? AND o.active=1 AND o.external_object<>'' AND o.thread_key<>'' AND o.thread_key IN (SELECT value FROM json_each(?)) AND s.domain=o.domain AND s.access_tier='full' AND s.collection_state='active' AND s.category IN ('mail','sent','cli','mcp') ORDER BY o.occurred_at DESC,o.observed_at DESC LIMIT 4"
+        )
+        .all(w.domain, JSON.stringify(threadKeys)) as unknown as Original[]) ?? [])
+    : [];
+  const extraThreadOriginals = threadOriginals.filter((o) => !citedOriginalIds.has(o.original_id));
+
   const people = originals
     .filter((o) => ["mail", "cli", "mcp"].includes(o.category) && o.actor_id)
     .map((o) => o.actor_id);
-  const voice: Original[] = [];
-  if (needs.has("replyDrafts"))
+  const voiceEntries: Array<{ original: Original; genericVoice?: true }> = [];
+  const seenVoiceIds = new Set<string>();
+  if (needs.has("replyDrafts")) {
     for (const who of new Set(people)) {
-      if (voice.length >= 9) break;
+      if (voiceEntries.length >= 9) break;
       const person = originals.find((o) => o.actor_id === who)!;
       const target = db
         .prepare(
@@ -204,9 +207,31 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
         .prepare(
           "SELECT o.*,s.category FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.domain=? AND s.access_tier='full' AND s.collection_state='active' AND o.domain=s.domain AND o.origin_class='owner' AND o.recipient_scope=? AND o.active=1 AND (o.source_id=? OR (?<>'' AND json_extract(o.metadata_json,'$.mail.account')=?)) ORDER BY occurred_at DESC LIMIT 3"
         )
-        .all(w.domain, who, person.source_id, same, same);
-      voice.push(...(rows as unknown as Original[]));
+        .all(w.domain, who, person.source_id, same, same) as unknown as Original[];
+      if (rows.length > 0) {
+        for (const r of rows) {
+          if (!seenVoiceIds.has(r.original_id) && voiceEntries.length < 9) {
+            seenVoiceIds.add(r.original_id);
+            voiceEntries.push({ original: r });
+          }
+        }
+      } else {
+        const fallbackRows = db
+          .prepare(
+            "SELECT o.*,s.category FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.domain=? AND s.access_tier='full' AND s.collection_state='active' AND o.domain=s.domain AND o.origin_class='owner' AND o.active=1 AND (o.source_id=? OR (?<>'' AND json_extract(o.metadata_json,'$.mail.account')=?)) ORDER BY occurred_at DESC LIMIT 3"
+          )
+          .all(w.domain, person.source_id, same, same) as unknown as Original[];
+        for (const r of fallbackRows) {
+          if (!seenVoiceIds.has(r.original_id) && voiceEntries.length < 9) {
+            seenVoiceIds.add(r.original_id);
+            voiceEntries.push({ original: r, genericVoice: true });
+          }
+        }
+      }
     }
+  }
+  const voice = voiceEntries.map((entry) => entry.original);
+
   const applicable = selectApplicableFacts(db, {
     domain: w.domain,
     now: io.now,
@@ -245,7 +270,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
       }，已暂停自动生成可直接交付的草稿，请先核实`
     );
   }
-  // Re-check after asynchronous file reads and before every continuation.
+
   const checkInputs = () => {
     check(getWork(db, w.work_id)?.revision === w.revision && reviewable(db, w), "工作依据已变化");
     if (previous && previousFacets) check(reviewable(db, previous), "旧稿权限已变化");
@@ -260,17 +285,24 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
       "记忆依据已变化"
     );
     check(
-      voice.every((o) =>
+      [...voice, ...extraThreadOriginals].every((o) =>
         db
           .prepare(
             "SELECT 1 FROM originals o JOIN sources_cursor s USING(source_id) WHERE original_id=? AND o.active=1 AND o.domain=s.domain AND o.domain=? AND s.access_tier='full' AND s.collection_state='active'"
           )
           .get(o.original_id, w.domain)
       ),
-      "口吻样本的权限已变化"
+      "口吻样本或同线程记录的权限已变化"
     );
   };
-  const model = proposed.parse(
+
+  const serializeOriginalWithCc = (o: Original, id: string, max?: number) => {
+    const base = inputOriginal(o, id, max);
+    const meta = parse<{ mail?: { cc?: string[] } }>(o.metadata_json || "{}");
+    return meta.mail?.cc?.length ? { ...base, cc: meta.mail.cc } : base;
+  };
+
+  const model = proposedCardSchema.parse(
     await askDraft(
       {
         ...io,
@@ -284,10 +316,21 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
         work: inputWork(w, "W1"),
         neededFacets: [...needs],
         replyTargets,
-        originals: originals.map((o, i) => inputOriginal(o, "O" + (i + 1))),
+        originals: originals.map((o, i) => serializeOriginalWithCc(o, "O" + (i + 1))),
+        ...(threadOriginals.length
+          ? {
+              threadContext: threadOriginals
+                .toReversed()
+                .map((o, i) => serializeOriginalWithCc(o, "T" + (i + 1), 1600)),
+            }
+          : {}),
         files,
         gaps,
-        voice: voice.map((o) => ({ to: o.recipient_scope, text: o.raw_text.slice(0, 650) })),
+        voice: voiceEntries.map(({ original: o, genericVoice }) => ({
+          to: o.recipient_scope,
+          text: o.raw_text.slice(0, 650),
+          ...(genericVoice ? { genericVoice: true as const } : {}),
+        })),
         facts: budgetedFacts.items.map((item) => item.payload),
         ...(omittedRuleCount > 0
           ? {
@@ -305,10 +348,12 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
             ?.filter((d) => d.deliveryAvailable !== false)
             .map((d) => ({
               recipient: d.recipient,
+              cc: d.cc,
               bodyText: d.bodyText,
               manual: d.edited,
             })),
           files: prior.filePlans?.filter((p) => !p.error).map((p) => p.preview),
+          events: prior.events,
           choice: prior.chosenOptionId,
         },
       },
@@ -317,7 +362,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
   );
   const { advice: a, sensitive } = model.card.facets;
   const filePlans = (model.card.facets.filePlans ?? []).flatMap((v) => {
-    const checked = file.safeParse(v);
+    const checked = preparedFilePlanSchema.safeParse(v);
     if (!checked.success) {
       gaps.push("文件操作缺少有效定位，保留文字建议");
       return [];
@@ -325,13 +370,22 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
     return [checked.data];
   });
   const replyDrafts = (model.card.facets.replyDrafts ?? []).flatMap((v) => {
-    const checked = reply.safeParse(v);
+    const checked = preparedReplySchema.safeParse(v);
     if (!checked.success || !originals.some((_, i) => checked.data.sourceRef === "O" + (i + 1))) {
       gaps.push("回信缺少可靠依据");
       return [];
     }
     return [checked.data];
   });
+  const proposedEvents = (model.card.facets.events ?? []).flatMap((v) => {
+    const checked = preparedEventSchema.safeParse(v);
+    if (!checked.success) {
+      gaps.push("日程提议起止时间无效，已跳过");
+      return [];
+    }
+    return [checked.data];
+  });
+
   const activeFacts = facts.flatMap((f) => refsOf(f).map((r) => ({ ...r, factId: f.fact_id })));
   const common = uniqueRefs([
     ...refs.filter(
@@ -354,8 +408,15 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
     advice: a
       ? {
           summary: a.summary ?? undefined,
-          options: a.options ?? undefined,
+          options: a.options?.map((o) => ({
+            id: o.id,
+            title: o.title,
+            ...(o.pros ? { pros: o.pros } : {}),
+            ...(o.risk ? { risk: o.risk } : {}),
+            ...(o.recommended != null ? { recommended: o.recommended } : {}),
+          })),
           steps: a.steps ?? undefined,
+          ...(a.unknowns?.length ? { unknowns: a.unknowns } : {}),
           evidence: refs,
         }
       : undefined,
@@ -365,8 +426,35 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
   if (edits) result.sensitive = sensitivityNotes(prior?.sensitive, s.sensitive, result.sensitive);
   if (!needs.has("filePlans") && current === previous) result.filePlans = prior?.filePlans;
   if (!needs.has("replyDrafts") && current === previous) result.replyDrafts = prior?.replyDrafts;
+  if (!needs.has("events") && current === previous && prior?.events?.length) result.events = prior.events;
   if ((!a || !needs.has("advice")) && current === previous) result.advice = prior?.advice;
   if (current === previous && prior?.sensitive && !result.sensitive) result.sensitive = prior.sensitive;
+
+  if ((needs.has("events") || proposedEvents.length > 0) && omittedRuleCount === 0 && proposedEvents.length) {
+    const builtEvents: LiteEventProposal[] = [];
+    for (const [idx, ev] of proposedEvents.entries()) {
+      const oldEv = ev.id ? prior?.events?.find((p) => p.id === ev.id) : undefined;
+      const evId = oldEv?.id ?? key(w.work_id, "event", idx, ev.title, ev.startAt);
+      if (builtEvents.some((x) => x.id === evId)) continue;
+      builtEvents.push({
+        id: evId,
+        revision: (oldEv?.revision ?? 0) + 1,
+        title: ev.title,
+        startAt: ev.startAt,
+        endAt: ev.endAt,
+        ...(ev.allDay != null ? { allDay: ev.allDay } : {}),
+        ...(ev.timezone ? { timezone: ev.timezone } : {}),
+        ...(ev.location ? { location: ev.location } : {}),
+        ...(ev.notes ? { notes: ev.notes } : {}),
+        ...(ev.attendees?.length ? { attendees: ev.attendees } : {}),
+        ...(oldEv?.targetCalendarId ? { targetCalendarId: oldEv.targetCalendarId } : {}),
+        conflict: collision(store, w.domain, ev.startAt, ev.endAt),
+        sourceLabel: oldEv?.sourceLabel || "日程提议 · 尚未预约",
+      });
+    }
+    if (builtEvents.length) result.events = builtEvents;
+  }
+
   if (needs.has("filePlans") && omittedRuleCount === 0)
     for (const p of filePlans ?? []) {
       if (!files[p.fileRef] || !io.verifyPlan) {
@@ -395,12 +483,26 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
         dependencies: uniqueRefs([...common, { originalId: target.original_id }]),
       };
       try {
-        check(!a?.options?.length || a.options.some((o) => o.id === plan.optionId), "尚未关联选项");
+        check(
+          !result.advice?.options?.length || result.advice.options.some((o) => o.id === plan.optionId),
+          "尚未关联选项"
+        );
         result.filePlans!.push(await io.verifyPlan(plan));
       } catch {
         gaps.push(target.title + " 修改预览未通过核验，请核对原件");
       }
     }
+
+  const hasUnchosenOptions = Boolean(
+    result.advice?.options?.length &&
+      (!result.chosenOptionId || !result.advice.options.some((o) => o.id === result.chosenOptionId))
+  );
+  let needsDecisionBadge = hasUnchosenOptions;
+  const ownerOriginalTexts = originals
+    .filter((o) => o.origin_class === "owner" && o.active)
+    .map((o) => o.raw_text);
+  const sourceTextsForAmountCheck = [...originals.map((o) => o.raw_text), ...facts.map((f) => f.narrative)];
+
   if (needs.has("replyDrafts") && omittedRuleCount === 0)
     for (const d of replyDrafts ?? []) {
       const source = byRef(originals, "O", d.sourceRef);
@@ -411,30 +513,113 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
       const id = key(w.work_id, "draft", source.original_id);
       if (result.replyDrafts!.some((p) => p.id === id)) continue;
       const old = prior?.replyDrafts?.find((x) => x.id === id);
+
+      const sourceMeta = parse<{
+        mail?: { account?: string };
+        dispatch?: {
+          pluginId?: string;
+          actionName?: string;
+          targetLabel?: string;
+          params?: Record<string, string | number | boolean>;
+        };
+      }>(source.metadata_json || "{}");
+      const isPlugin = source.category !== "mail";
+      const verifiedDispatch =
+        isPlugin && sourceMeta.dispatch?.pluginId?.trim() && sourceMeta.dispatch?.actionName?.trim()
+          ? sourceMeta.dispatch
+          : undefined;
+      const isTaskAction =
+        verifiedDispatch?.actionName === "create_task" || verifiedDispatch?.actionName === "create_todo";
+      const baseParams = verifiedDispatch?.params ?? {};
+      const resolvedTaskMeta = isTaskAction
+        ? {
+            ...(d.taskMeta?.assignee?.trim()
+              ? { assignee: d.taskMeta.assignee.trim() }
+              : typeof baseParams.assignee === "string" && baseParams.assignee.trim()
+                ? { assignee: baseParams.assignee.trim() }
+                : typeof baseParams.executors === "string" && baseParams.executors.trim()
+                  ? { assignee: baseParams.executors.trim() }
+                  : {}),
+            ...(d.taskMeta?.dueAt?.trim()
+              ? { dueAt: d.taskMeta.dueAt.trim() }
+              : typeof baseParams.dueAt === "string" && baseParams.dueAt.trim()
+                ? { dueAt: baseParams.dueAt.trim() }
+                : {}),
+            ...(d.taskMeta?.tasklist?.trim()
+              ? { tasklist: d.taskMeta.tasklist.trim() }
+              : typeof baseParams.tasklist === "string" && baseParams.tasklist.trim()
+                ? { tasklist: baseParams.tasklist.trim() }
+                : {}),
+          }
+        : undefined;
+
+      const finalSubject = d.subject ?? source.title;
+      const authorizedCc = !isPlugin
+        ? filterAuthorizedDraftCc({
+            rawCc: d.cc,
+            source,
+            ownerAccount: sourceMeta.mail?.account,
+            primaryRecipient: source.actor_id,
+            ownerTexts: ownerOriginalTexts,
+            rules: io.rules ?? "",
+            subject: finalSubject,
+            bodyText: d.bodyText,
+          })
+        : undefined;
+
       const next: LiteReplyDraft = {
         id,
         revision: (old?.revision ?? 0) + 1,
         sourceRef: source.original_id,
-        recipient:
-          JSON.parse(source.metadata_json).dispatch?.targetLabel || source.actor_name || source.actor_id,
+        recipient: verifiedDispatch?.targetLabel || source.actor_name || source.actor_id,
         dependencies: uniqueRefs([...common, { originalId: source.original_id }]),
-        subject: d.subject ?? source.title,
+        subject: finalSubject,
         bodyText: d.bodyText,
-        channel: source.category === "mail" ? "email" : "plugin",
+        channel: isPlugin ? "plugin" : "email",
+        ...(authorizedCc ? { cc: authorizedCc } : {}),
+        ...(isPlugin && verifiedDispatch?.actionName
+          ? { pluginActionName: verifiedDispatch.actionName }
+          : {}),
+        ...(resolvedTaskMeta && Object.keys(resolvedTaskMeta).length ? { taskMeta: resolvedTaskMeta } : {}),
         attachmentRefs: [],
       };
       if (d.attachmentRefs?.length) {
-        if (d.attachmentRefs.some((id) => !files[id] || filePlans?.some((p) => p.fileRef === id))) {
+        const hasPendingFilePlan = d.attachmentRefs.some(
+          (refId) =>
+            filePlans.some((p) => p.fileRef === refId) ||
+            (result.filePlans ?? []).some(
+              (p) => p.fileRef === (files[refId] ? byRef(originals, "O", refId).original_id : "")
+            )
+        );
+        const hasUnreadableAttachment = d.attachmentRefs.some((refId) => !files[refId]);
+        if (hasUnchosenOptions || hasPendingFilePlan || hasUnreadableAttachment) {
+          next.attachmentRefs = [];
+          if (hasUnchosenOptions || hasPendingFilePlan) {
+            needsDecisionBadge = true;
+          }
           gaps.push("请先核实附件版本，再确认回信");
-          continue;
+        } else {
+          next.attachmentRefs = d.attachmentRefs.map((refId) => byRef(originals, "O", refId).original_id);
+          next.dependencies?.push(...next.attachmentRefs.map((originalId) => ({ originalId })));
         }
-        next.attachmentRefs = d.attachmentRefs.map((id) => byRef(originals, "O", id).original_id);
-        next.dependencies?.push(...next.attachmentRefs.map((originalId) => ({ originalId })));
+      }
+      if (
+        !verifyDraftAmountsAgainstWorkbook(
+          next.bodyText,
+          result.filePlans ?? [],
+          result.chosenOptionId,
+          sourceTextsForAmountCheck
+        )
+      ) {
+        next.deliveryAvailable = false;
+        gaps.push("回信金额与工作簿独立复算合计不一致，请先核对金额");
       }
       if (old?.edited) {
         result.replyDrafts!.push(old);
         gaps.push("保留了您手改的回信，请核对新依据");
-      } else result.replyDrafts!.push(next);
+      } else {
+        result.replyDrafts!.push(next);
+      }
     }
   for (const draft of prior?.replyDrafts ?? [])
     if (draft.edited && !result.replyDrafts?.some((n) => n.id === draft.id)) {
@@ -449,6 +634,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
     ...refs,
     ...(edits && previous ? refsOf(previous) : []),
     ...voice.map((o) => ({ originalId: o.original_id, use: "voice" })),
+    ...extraThreadOriginals.map((o) => ({ originalId: o.original_id, use: "voice" })),
     ...activeFacts,
   ]);
   const summary = [
@@ -457,10 +643,16 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
       ? result.filePlans.map((p) => p.preview?.slice(0, 160) || p.title).join("、")
       : "",
     result.replyDrafts?.length ? result.replyDrafts.length + " 份回信草稿" : "",
+    result.events?.length ? result.events.length + " 项日程提议" : "",
     ...gaps,
   ]
     .filter(Boolean)
     .join(" · ");
+  const resolvedBadge = needsDecisionBadge
+    ? "待拍板"
+    : gaps.length
+      ? "待核对"
+      : model.card.statusBadge || undefined;
   store.tx(() => {
     const live = currentCard(db, w.work_id);
     check(
@@ -480,16 +672,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
       data.prepareAt = io.now + 1800000;
     }
     if (!data.reason && data.notifyAt != null) data.reason = model.proactiveMessageMd ?? undefined;
-    saveCard(
-      store,
-      w,
-      io.now,
-      result,
-      all,
-      summary || "资料不足，需核对",
-      gaps.length ? "待核对" : model.card.statusBadge || undefined,
-      model.card.title
-    );
+    saveCard(store, w, io.now, result, all, summary || "资料不足，需核对", resolvedBadge, model.card.title);
     saveSteps(db, fresh, data);
   });
   return gaps;

@@ -1,6 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import { check, hash, iso, requireItem, type Original } from "@veloom/context-loom/core/Contracts.js";
-import { applyPatch, checkDeliveryAccess, safeLine } from "@veloom/context-loom/core/DeliveryPrimitives.js";
+import {
+  applyHunksPatch,
+  applyPatch,
+  checkDeliveryAccess,
+  formatTextHunksPreview,
+  safeLine,
+} from "@veloom/context-loom/core/DeliveryPrimitives.js";
 import { validLiteOriginalId } from "@veloom/context-loom/lite/LoomOriginalVersions";
 import type { LiteFilePlan } from "@veloom/shared/LoomLite.js";
 import { deliveryFileContext, type DeliveryAccess } from "./CoreDelivery.js";
@@ -73,7 +79,7 @@ export async function readLiteFile(
   const base = { fileRef: originalId, path: file.path, offset };
   const invalid = "文件读取起点超出范围";
   if (/\.xlsx$/i.test(file.path)) {
-    const all = await workbookRows(file.bytes, file.version);
+    const all = (await workbookRows(file.bytes, file.version)).filter((s) => !s.hidden);
     const length = all.reduce((n, s) => n + s.rows.length, 0);
     check(offset === 0 || offset < length, invalid);
     let remaining = 24000,
@@ -124,15 +130,49 @@ export async function verifyLitePlan(
   if (intent.op === "replace_text") {
     check(
       intent.before !== intent.after &&
-        intent.before.trim() &&
-        intent.after.trim() &&
+        Boolean(intent.before.trim()) &&
         intent.before.length <= 4000 &&
         intent.after.length <= 4000 &&
+        !intent.before.includes("\0") &&
         !intent.after.includes("\0"),
       "修改范围不明确或超出可核验长度"
     );
+  } else if (intent.op === "replace_hunks") {
+    check(
+      Array.isArray(intent.hunks) &&
+        intent.hunks.length >= 1 &&
+        intent.hunks.length <= 8 &&
+        intent.hunks.every(
+          (h) =>
+            h.before !== h.after &&
+            Boolean(h.before.trim()) &&
+            h.before.length <= 4000 &&
+            h.after.length <= 4000 &&
+            !h.before.includes("\0") &&
+            !h.after.includes("\0")
+        ),
+      "修改范围不明确或超出可核验长度"
+    );
+  } else if (intent.op === "move_detail") {
+    check(Boolean(intent.rowRef.trim()) && safeLine(intent.destinationSheet), "缺少工作表或明细定位");
+  } else if (intent.op === "update_cells") {
+    check(
+      safeLine(intent.sheet) &&
+        Boolean(intent.rowRef.trim()) &&
+        Array.isArray(intent.edits) &&
+        intent.edits.length >= 1 &&
+        intent.edits.length <= 16,
+      "缺少工作表或单元格定位"
+    );
   } else {
-    check(intent.op === "move_detail" && safeLine(intent.destinationSheet), "缺少工作表或明细定位");
+    check(
+      intent.op === "append_detail_row" &&
+        safeLine(intent.sheet) &&
+        Array.isArray(intent.values) &&
+        intent.values.length >= 1 &&
+        intent.values.length <= 256,
+      "缺少工作表或追加行内容"
+    );
   }
   let seal: string, preview: string, workbook: LiteFilePlan["workbook"];
   if (file.binary) {
@@ -141,12 +181,16 @@ export async function verifyLitePlan(
     preview = result.preview;
     workbook = "workbook" in result ? result.workbook : undefined;
   } else {
-    check(intent.op === "replace_text", "移动明细需要现有工作簿");
-    const next = applyPatch(file.text, intent);
+    check(intent.op === "replace_text" || intent.op === "replace_hunks", "移动或更新表格明细需要现有工作簿");
+    const next =
+      intent.op === "replace_text" ? applyPatch(file.text, intent) : applyHunksPatch(file.text, intent.hunks);
     if (/\.(?:json|vmap)$/i.test(file.path)) JSON.parse(next);
     check(Buffer.byteLength(next) + (file.withBom ? 3 : 0) <= 256000, "修改后超出文本大小限制");
     seal = hash("file-result", next);
-    preview = "− " + intent.before + "\n+ " + intent.after;
+    preview =
+      intent.op === "replace_text"
+        ? "− " + intent.before + "\n+ " + intent.after
+        : formatTextHunksPreview(intent.hunks);
   }
   return { ...plan, error: undefined, verified: true, preview, workbook, seal };
 }

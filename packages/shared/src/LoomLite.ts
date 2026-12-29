@@ -1,5 +1,24 @@
 export type LiteDomain = "work" | "personal";
 export type LiteState = "open" | "acknowledged" | "in_progress" | "done" | "cancelled";
+export type LiteCellScalar = string | number | boolean | null;
+export interface LitePublicEvidenceView {
+  url: string;
+  quote: string;
+  title?: string;
+  readAt?: string;
+  published?: string | null;
+  scope?: string;
+  relation?: "supports" | "contradicts" | "context";
+}
+export interface LiteSupplementCandidate {
+  id: string;
+  projectId: string;
+  relativePath: string;
+  label: string;
+  purpose: string;
+  until?: string;
+  cardId?: string;
+}
 export interface LiteFilePlan {
   id: string;
   revision: number;
@@ -8,7 +27,23 @@ export interface LiteFilePlan {
   optionId?: string;
   intent:
     | { op: "move_detail"; rowRef: string; destinationSheet: string }
-    | { op: "replace_text"; before: string; after: string };
+    | { op: "replace_text"; before: string; after: string }
+    | { op: "replace_hunks"; hunks: { before: string; after: string }[] }
+    | {
+        op: "update_cells";
+        sheet: string;
+        rowRef: string;
+        edits: {
+          columnHeader: string;
+          beforeValue: LiteCellScalar;
+          afterValue: LiteCellScalar;
+        }[];
+      }
+    | {
+        op: "append_detail_row";
+        sheet: string;
+        values: LiteCellScalar[];
+      };
   preview?: string;
   /** Bounded display data from the host's independently verified XLSX result. */
   workbook?: {
@@ -51,6 +86,7 @@ export interface LiteCitation {
   at?: number;
   locator?: string;
   factId?: string;
+  publicEvidence?: LitePublicEvidenceView[];
 }
 export interface LiteFactView {
   id: string;
@@ -131,15 +167,24 @@ export interface LiteConfirmProposal {
   declineLabel?: string;
   status?: "pending" | "confirmed" | "declined";
 }
+export interface LiteAdviceOption {
+  id: string;
+  title: string;
+  pros?: string;
+  risk?: string;
+  recommended?: boolean;
+}
+export interface LiteAdvice {
+  summary?: string;
+  options?: LiteAdviceOption[];
+  steps?: string[];
+  unknowns?: string[];
+  evidence?: LiteCitation[];
+}
 export interface LiteFacets {
   execution?: { projectId?: string; workspace?: string; scope?: string; previousCardId?: string };
   chosenOptionId?: string;
-  advice?: {
-    summary?: string;
-    options?: Array<{ id: string; title: string }>;
-    steps?: string[];
-    evidence?: LiteCitation[];
-  };
+  advice?: LiteAdvice;
   filePlans?: LiteFilePlan[];
   replyDrafts?: LiteReplyDraft[];
   tables?: LiteTableView[];
@@ -147,6 +192,8 @@ export interface LiteFacets {
   artifacts?: LiteArtifactView[];
   confirm?: LiteConfirmProposal;
   memoryInspect?: string[];
+  publicEvidence?: LitePublicEvidenceView[];
+  supplementCandidates?: LiteSupplementCandidate[];
   sensitive?: string;
 }
 export interface LiteCardView {
@@ -160,6 +207,8 @@ export interface LiteCardView {
   facets: LiteFacets;
   citations: LiteCitation[];
   facts: LiteFactView[];
+  publicEvidence?: LitePublicEvidenceView[];
+  supplementCandidates?: LiteSupplementCandidate[];
   state: "open" | "prepared" | "superseded" | "handled" | "dismissed";
   updatedAt: number;
   domain: LiteDomain;
@@ -275,6 +324,20 @@ export interface LiteView {
   more?: boolean;
   search?: LiteSearchResult;
   window?: LiteWindowState;
+  supplementCandidates?: LiteSupplementCandidate[];
+}
+export interface LiteApproveSupplementRequest {
+  op: "approve_supplement";
+  id?: string;
+  candidateId?: string;
+  cardId?: string;
+  projectId?: string;
+  relativePath?: string;
+  purpose?: string;
+  until?: string;
+  domain?: LiteDomain;
+  retain?: boolean;
+  decline?: boolean;
 }
 export type LiteRequest =
   | {
@@ -331,7 +394,7 @@ export type LiteRequest =
       webSearch?: import("./WebSearchTypes.js").WebSearchTurnRequest;
     }
   | { op: "choose"; cardId: string; optionId: string }
-  | { op: "dismiss"; cardId: string }
+  | { op: "dismiss"; cardId: string; muteTopic?: boolean }
   | { op: "correct"; factId: string; text: string; validFrom?: number }
   | { op: "undo"; factId: string }
   | { op: "stopPreference"; factId: string }

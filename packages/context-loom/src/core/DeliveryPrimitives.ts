@@ -1,7 +1,14 @@
 import { z } from "zod";
 import type { DeliveryReview } from "@veloom/shared/LoomDelivery.js";
+import {
+  applyTolerantTextHunks,
+  formatTextHunksPreview,
+  type TextPatchHunk,
+} from "@veloom/shared/TolerantTextPatch.js";
 import { check, date, hash, requireItem, unique, type Authorization } from "./Contracts.js";
 import { dayMs } from "./WindowAging.js";
+
+export { applyTolerantTextHunks, formatTextHunksPreview, type TextPatchHunk };
 
 const opaque = z.string().regex(/^[a-f0-9]{32}$/);
 export const deliverySelection = z.strictObject({
@@ -115,6 +122,7 @@ export type DeliveryMaterial = Omit<DeliveryReview, "reviewId" | "expiresAt"> & 
   pluginDispatch?: PluginDispatchTarget;
   calendarWrite?: CalendarWriteTarget;
   patch?: FileTarget;
+  hunksPatch?: TextPatchHunk[];
 };
 
 export function mailbox(value: string) {
@@ -204,6 +212,14 @@ export function applyPatch(text: string, patch: FileTarget) {
   const next = text.slice(0, pos) + patch.after + text.slice(pos + patch.before.length);
   check(Buffer.byteLength(next) <= 256000, "修改后的文件超出可核验范围");
   return next;
+}
+
+export function applyHunksPatch(text: string, hunks: readonly TextPatchHunk[]): string {
+  return applyTolerantTextHunks(text, hunks, {
+    maxHunks: 8,
+    maxHunkLength: 4000,
+    maxOutputBytes: 256000,
+  });
 }
 
 export function mailOutput(

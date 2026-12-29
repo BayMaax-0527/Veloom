@@ -17,6 +17,7 @@ import {
 import {
   calendarEventOutputHash,
   checkDeliveryAccess,
+  formatTextHunksPreview,
   mailbox,
   mailOutput,
   normalizeAndValidateCc,
@@ -377,11 +378,13 @@ export function actionMaterial(
     check(
       office ||
         (/\.(?:md|mdx|txt|rst|csv|tsv|json|vmap)$/i.test(ref.locator) &&
-          product.intent.op === "replace_text"),
+          (product.intent.op === "replace_text" || product.intent.op === "replace_hunks")),
       changed
     );
     if (!office && product.intent.op === "replace_text")
       check(product.preview === "− " + product.intent.before + "\n+ " + product.intent.after, changed);
+    if (!office && product.intent.op === "replace_hunks")
+      check(product.preview === formatTextHunksPreview(product.intent.hunks), changed);
     material = {
       ...base,
       kind: "patch",
@@ -393,7 +396,11 @@ export function actionMaterial(
       body: product.preview,
       ...(office
         ? { officePlan: product }
-        : { patch: product.intent.op === "replace_text" ? product.intent : undefined }),
+        : product.intent.op === "replace_text"
+          ? { patch: product.intent }
+          : product.intent.op === "replace_hunks"
+            ? { hunksPatch: product.intent.hunks }
+            : {}),
     };
   } else {
     const body = product.bodyText,

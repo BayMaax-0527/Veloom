@@ -9,6 +9,8 @@ import type {
   LiteDomain,
 } from "@veloom/shared/LoomLite.js";
 import { check, key, type Authorization } from "../core/Contracts.js";
+import { mailbox, normalizeAndValidateCc, safeLine } from "../core/DeliveryPrimitives.js";
+import { ownerProhibitsMail } from "../core/Disclosure.js";
 import {
   decisions,
   collectRefs,
@@ -18,7 +20,7 @@ import {
   type Outcome,
 } from "./LoomDecisions.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
-import { parse, permitted, refsOf, type LiteIO, type Card } from "./LoomWork.js";
+import { parse, permitted, refsOf, type LiteIO, type Card, type Original } from "./LoomWork.js";
 import { standaloneSender, standaloneRecipient, standaloneSnapshot } from "./ActionScope.js";
 
 const title = z.string().trim().min(1),
@@ -52,6 +54,7 @@ const reply = z.object({
   subject: z.string().default(""),
   bodyText: title,
   recipient: id,
+  cc: z.array(z.string()).max(10).nullish(),
   sourceRef: z.string().optional(),
   attachmentRefs: z.array(title).optional(),
 });
@@ -72,19 +75,55 @@ const event = z
     attendees: z.array(title).optional(),
   })
   .refine((e) => e.startAt < e.endAt, "结束应晚于开始");
+const adviceOption = z.object({
+  id: title,
+  title,
+  pros: title.optional(),
+  risk: title.optional(),
+  recommended: z.boolean().optional(),
+});
 const advice = z.object({
   summary: id,
   steps: z.array(title).optional(),
-  options: z.array(z.object({ id: title, title })).optional(),
+  unknowns: z.array(title).max(12).optional(),
+  options: z.array(adviceOption).optional(),
 });
+const cellScalar = z.union([z.string().max(2000), z.number().finite(), z.boolean(), z.null()]);
 const change = z.object({
   id,
   title,
   fileRef: title,
   optionId: id,
   intent: z.discriminatedUnion("op", [
-    z.object({ op: z.literal("replace_text"), before: title, after: z.string() }),
+    z.object({ op: z.literal("replace_text"), before: title, after: z.string().max(4000) }),
+    z.object({
+      op: z.literal("replace_hunks"),
+      hunks: z
+        .array(z.object({ before: title, after: z.string().max(4000) }))
+        .min(1)
+        .max(8),
+    }),
     z.object({ op: z.literal("move_detail"), rowRef: title, destinationSheet: title }),
+    z.object({
+      op: z.literal("update_cells"),
+      sheet: title,
+      rowRef: title,
+      edits: z
+        .array(
+          z.object({
+            columnHeader: title,
+            beforeValue: cellScalar,
+            afterValue: cellScalar,
+          })
+        )
+        .min(1)
+        .max(16),
+    }),
+    z.object({
+      op: z.literal("append_detail_row"),
+      sheet: title,
+      values: z.array(cellScalar).min(1).max(256),
+    }),
   ]),
 });
 const products = z.object({
@@ -147,7 +186,7 @@ export function verifyFocus(card: Card | undefined, r: ChatRequest) {
   return f;
 }
 
-function collision(store: LoomLiteDb, domain: LiteDomain, start: number, end: number) {
+export function collision(store: LoomLiteDb, domain: LiteDomain, start: number, end: number) {
   const entries = store.db
     .prepare(`SELECT o.metadata_json FROM originals o JOIN sources_cursor s USING(source_id)
  WHERE o.domain=? AND s.category='calendar' AND o.active=1 AND s.collection_state='active'
@@ -165,6 +204,65 @@ function collision(store: LoomLiteDb, domain: LiteDomain, start: number, end: nu
         overlapMinutes: Math.ceil((Math.min(b, end) - Math.max(a, start)) / 60000),
       };
   }
+}
+
+export function filterAuthorizedDraftCc(opts: {
+  rawCc: readonly string[] | null | undefined;
+  source?: Original;
+  ownerAccount?: string;
+  primaryRecipient?: string;
+  ownerTexts: readonly string[];
+  rules: string;
+  subject: string;
+  bodyText: string;
+}): string[] | undefined {
+  if (!opts.rawCc?.length) return undefined;
+  const envelopeAllowed = new Set<string>();
+  let accountLower = opts.ownerAccount?.trim().toLowerCase() ?? "";
+  if (opts.source?.category === "mail") {
+    const meta = parse<{
+      mail?: { account?: string; recipient?: string; cc?: string[] };
+    }>(opts.source.metadata_json || "{}");
+    if (!accountLower && typeof meta.mail?.account === "string") {
+      accountLower = meta.mail.account.trim().toLowerCase();
+    }
+    const candidates = [
+      opts.source.actor_id,
+      ...(meta.mail?.recipient ? meta.mail.recipient.split(",") : []),
+      ...(Array.isArray(meta.mail?.cc) ? meta.mail.cc : []),
+    ];
+    for (const raw of candidates) {
+      const trimmed = String(raw ?? "").trim();
+      if (!trimmed || !mailbox(trimmed)) continue;
+      const lower = trimmed.toLowerCase();
+      if (lower !== accountLower) envelopeAllowed.add(lower);
+    }
+  }
+  const primaryLower = opts.primaryRecipient?.trim().toLowerCase() ?? "";
+  const authorized: string[] = [];
+  for (const item of opts.rawCc) {
+    const stripped =
+      item
+        .trim()
+        .match(/^[^<>@]*<([^<>]+)>$/)?.[1]
+        ?.trim() ?? item.trim();
+    if (!stripped || !safeLine(stripped) || !mailbox(stripped)) continue;
+    const canon = mailAddress(stripped);
+    const lower = canon.toLowerCase();
+    if ((accountLower && lower === accountLower) || (primaryLower && lower === primaryLower)) continue;
+    const inEnvelope = envelopeAllowed.has(lower);
+    const inOwnerPrompt = opts.ownerTexts.some((txt) => standaloneRecipient(txt, canon));
+    if (!inEnvelope && !inOwnerPrompt) continue;
+    if (ownerProhibitsMail(opts.rules, canon, opts.subject, opts.bodyText)) continue;
+    authorized.push(canon);
+  }
+  if (!authorized.length) return undefined;
+  const clean = normalizeAndValidateCc(authorized, {
+    from: accountLower || undefined,
+    to: opts.primaryRecipient && mailbox(opts.primaryRecipient) ? [opts.primaryRecipient] : undefined,
+    normalize: mailAddress,
+  });
+  return clean.length ? clean : undefined;
 }
 
 export async function present(
@@ -259,6 +357,22 @@ export async function present(
       const links = [...attachments, sourceRef].filter(Boolean).map((originalId) => ({ originalId }));
       dependencies.push(...links);
       const isPluginSource = Boolean(source && source.category !== "mail");
+      const senderAccount = source
+        ? auth.bindings.find((b) => b.source === source.source_id)?.account
+        : standaloneSender(auth, ctx.domain)?.account;
+      const ownerPromptTexts = ctx.os[0]?.origin_class === "owner" ? [ctx.os[0].raw_text] : [];
+      const authorizedCc = !isPluginSource
+        ? filterAuthorizedDraftCc({
+            rawCc: d.cc,
+            source,
+            ownerAccount: senderAccount,
+            primaryRecipient: address,
+            ownerTexts: ownerPromptTexts,
+            rules: auth.selection.rules,
+            subject: d.subject,
+            bodyText: d.bodyText,
+          })
+        : undefined;
       const initialTaskMeta =
         verifiedDispatch &&
         (verifiedDispatch.actionName === "create_task" || verifiedDispatch.actionName === "create_todo")
@@ -282,6 +396,7 @@ export async function present(
         recipient: address,
         bodyText: d.bodyText,
         subject: d.subject,
+        ...(authorizedCc ? { cc: authorizedCc } : {}),
         attachmentRefs: attachments,
         channel: isPluginSource ? "plugin" : "email",
         ...(isPluginSource && verifiedDispatch?.actionName

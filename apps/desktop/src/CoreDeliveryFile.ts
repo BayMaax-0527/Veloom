@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { check, hash, iso, requireItem, type Binding } from "@veloom/context-loom/core/Contracts.js";
 import {
+  applyHunksPatch,
   applyPatch,
   ticketId,
   type DeliveryMaterial,
@@ -337,7 +338,10 @@ export async function submitPatch(
     );
     expected = result.buffer;
   } else {
-    const next = applyPatch(current.text, requireItem(m.patch));
+    const next = m.hunksPatch
+      ? applyHunksPatch(current.text, m.hunksPatch)
+      : applyPatch(current.text, requireItem(m.patch));
+    if (/\.(?:json|vmap)$/i.test(path)) JSON.parse(next);
     expected = Buffer.concat([current.withBom ? bom : Buffer.alloc(0), Buffer.from(next)]);
     check(expected.length <= 256000 && hash("file-result", next) === m.output, "待写入文本与签发内容不一致");
   }

@@ -14,6 +14,7 @@ import {
 import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
 import {
   connectSocket,
+  decodeRfc2047Header,
   IMAP_LITERAL_KEEP_BYTES,
   imapCommand,
   imapQuote,
@@ -44,6 +45,77 @@ function addresses(header: string, exactLocal = false) {
     values.push(exactLocal ? canonicalAddress(mailbox) : mailbox.toLowerCase());
   }
   return values;
+}
+
+type ExtendedMailMeta = NonNullable<Original["mail"]> & {
+  senderName?: string;
+  cc?: string[];
+};
+
+const HIDDEN_NAME_CHARS = /[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\uFEFF]/gu;
+
+function extractSenderDisplayName(
+  rawFromHeader: string | undefined,
+  verifiedActor: string
+): string | undefined {
+  if (!rawFromHeader || !verifiedActor) return undefined;
+  const trimmed = rawFromHeader.trim();
+  if (!trimmed.endsWith(">")) return undefined;
+  const angleIdx = trimmed.lastIndexOf("<");
+  if (angleIdx <= 0) return undefined;
+  let phrase = trimmed.slice(0, angleIdx).trim();
+  if (!phrase) return undefined;
+  if (phrase.startsWith('"') && phrase.endsWith('"') && phrase.length >= 2) {
+    phrase = phrase
+      .slice(1, -1)
+      .replace(/\\(["\\])/g, "$1")
+      .trim();
+  }
+  let decoded = decodeRfc2047Header(phrase)
+    .replace(HIDDEN_NAME_CHARS, "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  if (decoded.startsWith('"') && decoded.endsWith('"') && decoded.length >= 2) {
+    decoded = decoded
+      .slice(1, -1)
+      .replace(/\\(["\\])/g, "$1")
+      .trim();
+  }
+  if (
+    !decoded ||
+    decoded.length > 80 ||
+    decoded.includes("@") ||
+    /[<>]/.test(decoded) ||
+    decoded.toLowerCase() === verifiedActor.toLowerCase()
+  ) {
+    return undefined;
+  }
+  return decoded;
+}
+
+function extractEnvelopeCc(
+  rawCcHeader: string | undefined,
+  toList: readonly string[],
+  actor: string,
+  account: string,
+  isSentMailbox: boolean
+): string[] | undefined {
+  const parsedCc = rawCcHeader ? addresses(rawCcHeader) : [];
+  const toPeers =
+    !isSentMailbox && (toList.length > 1 || (toList.length === 1 && !toList.includes(account))) ? toList : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const candidate of [...toPeers, ...parsedCc]) {
+    if (!candidate || candidate === account || candidate === actor) continue;
+    if (isSentMailbox && toList.includes(candidate)) continue;
+    if (!seen.has(candidate)) {
+      seen.add(candidate);
+      out.push(candidate);
+      if (out.length >= 20) break;
+    }
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 export function mailBinding(account: MailAccountConfig, kind: "mail" | "sent"): Binding {
@@ -99,7 +171,7 @@ export function parseOriginal(
   check(!raw.endsWith("[邮件过大，剩余附件内容已跳过]"), "邮件体积过大，正文未完整读取");
   const head = raw.split(/\r?\n\r?\n/, 1)[0];
   const headers = parseMimeHeadersMap(head);
-  for (const name of ["date", "from", "to", "message-id", "in-reply-to"]) {
+  for (const name of ["date", "from", "to", "cc", "message-id", "in-reply-to"]) {
     check((head.match(new RegExp("^" + name + "\\s*:", "gim")) ?? []).length <= 1, "邮件标识或身份重复");
   }
   const stamp = headers.get("date");
@@ -122,12 +194,31 @@ export function parseOriginal(
     ? parseRawMimeMessage(raw, 256000)
     : parseRawMimeMessage(raw, 256000, "complete");
   check(parsed.textBody.trim() && parsed.textBody.length < 256001, "邮件正文为空或未完整读取");
-  const from = addresses(headers.get("from") || "");
+  const fromRaw = headers.get("from") || "";
+  const from = addresses(fromRaw);
   const to = addresses(headers.get("to") || "");
   const actor = from.length === 1 ? from[0] : "";
+  const sentBySelf = binding.category === "sent" && actor === binding.account;
+  const senderName = extractSenderDisplayName(fromRaw, actor);
+  const cc = extractEnvelopeCc(headers.get("cc"), to, actor, binding.account, sentBySelf);
   const direct =
     to.includes(binding.account) && binding.category === "mail" && !!actor && actor !== binding.account;
   const object = namespace + "/" + uid;
+  const mailMeta: ExtendedMailMeta = {
+    message,
+    replyTo,
+    ...(threadRoot ? { threadRoot } : {}),
+    ...(submitted && submitted !== "no" ? { autoSubmitted: true } : {}),
+    ...(senderName ? { senderName } : {}),
+    ...(cc ? { cc } : {}),
+    recipient: to.join(", "),
+    direct,
+    sentBySelf,
+    // Missing/invalid parent IDs are not evidence of independence when any thread header exists.
+    standalone:
+      !/^(?:in-reply-to|references|thread-index|thread-topic)\s*:/im.test(head) &&
+      !/^\s*(?:re|fw|fwd|回复|答复|转发)\s*[:：]/i.test(parsed.subject),
+  };
   return {
     object,
     stamp: mimeStamp,
@@ -139,19 +230,7 @@ export function parseOriginal(
     actor,
     locator:
       binding.label + " · UID " + object.split("/").slice(-2).join("/") + (message ? " · " + message : ""),
-    mail: {
-      message,
-      replyTo,
-      ...(threadRoot ? { threadRoot } : {}),
-      ...(submitted && submitted !== "no" ? { autoSubmitted: true } : {}),
-      recipient: to.join(", "),
-      direct,
-      sentBySelf: binding.category === "sent" && actor === binding.account,
-      // Missing/invalid parent IDs are not evidence of independence when any thread header exists.
-      standalone:
-        !/^(?:in-reply-to|references|thread-index|thread-topic)\s*:/im.test(head) &&
-        !/^\s*(?:re|fw|fwd|回复|答复|转发)\s*[:：]/i.test(parsed.subject),
-    },
+    mail: mailMeta,
   };
 }
 

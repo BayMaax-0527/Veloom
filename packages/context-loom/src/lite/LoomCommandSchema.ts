@@ -1,6 +1,6 @@
 import { taskAccessSchema } from "@veloom/shared/TaskAccess.js";
 import { z } from "zod";
-import type { LiteRequest } from "@veloom/shared/LoomLite.js";
+import type { LiteApproveSupplementRequest, LiteRequest } from "@veloom/shared/LoomLite.js";
 
 const token = z.string().min(1).max(512);
 const title = z.string().trim().min(1).max(500);
@@ -165,7 +165,22 @@ export const liteCommand = z.discriminatedUnion("op", [
       })
       .optional(),
   }),
-  z.strictObject({ op: z.literal("dismiss"), cardId: token }),
+  z.strictObject({ op: z.literal("dismiss"), cardId: token, muteTopic: z.boolean().optional() }),
+  z
+    .strictObject({
+      op: z.literal("approve_supplement"),
+      id: token.optional(),
+      candidateId: token.optional(),
+      cardId: token.optional(),
+      projectId: token.optional(),
+      relativePath: z.string().trim().min(1).max(4096).optional(),
+      purpose: z.string().trim().min(1).max(512).optional(),
+      until: z.string().trim().min(1).max(128).optional(),
+      domain,
+      retain: z.boolean().optional(),
+      decline: z.boolean().optional(),
+    })
+    .refine((r) => Boolean(r.id || r.candidateId), "缺少补证候选项标识"),
   z.strictObject({
     op: z.literal("correct"),
     factId: token,
@@ -176,4 +191,6 @@ export const liteCommand = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("stopPreference"), factId: token }),
 ]);
 
-export const parseCommand = (data: unknown): LiteRequest => liteCommand.parse(data);
+export type ParsedLiteCommand = LiteRequest | LiteApproveSupplementRequest;
+export const parseExtendedCommand = (data: unknown): ParsedLiteCommand => liteCommand.parse(data);
+export const parseCommand = (data: unknown): LiteRequest => liteCommand.parse(data) as LiteRequest;
