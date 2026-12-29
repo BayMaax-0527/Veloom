@@ -222,25 +222,33 @@ export function useChatActions(params: UseChatActionsParams) {
     setSessionToast,
   ]);
 
+  const projectPickerInFlightRef = useRef(false);
+
   async function openProjectViaPicker(
     openFn: () => Promise<ProjectRecord | null> | undefined,
     createdToastKey?: "ah.project.showcaseCreated"
   ) {
-    if (!(await saveBeforeProjectChange())) return;
-    let proj: ProjectRecord | null = null;
+    if (projectPickerInFlightRef.current) return;
+    projectPickerInFlightRef.current = true;
     try {
-      proj = (await openFn()) ?? null;
-    } catch (err) {
-      flashSessionToast(formatIpcError(err, t("error.actionFailed")));
-      return;
+      if (!(await saveBeforeProjectChange())) return;
+      let proj: ProjectRecord | null = null;
+      try {
+        proj = (await openFn()) ?? null;
+      } catch (err) {
+        flashSessionToast(formatIpcError(err, t("error.actionFailed")));
+        return;
+      }
+      if (!proj) return;
+      const list = await getVeloomClient().projects.list();
+      if (!(await setNavTab("chat", proj.id))) return;
+      setProjects(list);
+      setActiveProjectId(proj.id);
+      setSearchQuery("");
+      if (createdToastKey) flashSessionToast(t(createdToastKey, { name: proj.name }));
+    } finally {
+      projectPickerInFlightRef.current = false;
     }
-    if (!proj) return;
-    const list = await getVeloomClient().projects.list();
-    if (!(await setNavTab("chat", proj.id))) return;
-    setProjects(list);
-    setActiveProjectId(proj.id);
-    setSearchQuery("");
-    if (createdToastKey) flashSessionToast(t(createdToastKey, { name: proj.name }));
   }
 
   const handlePickProject = () => openProjectViaPicker(() => getVeloomClient().projects.pickAndOpen());

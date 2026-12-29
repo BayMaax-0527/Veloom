@@ -99,6 +99,62 @@ export function resolveCliScreenshotSessionDir(
   return join(resolveCliScreenshotBaseDir(providerId, opts), sanitizePathToken(sessionId, "session"));
 }
 
+export async function extractCliScreenshotSessionId(
+  targetPath: string,
+  opts: CliScreenshotEnvOptions
+): Promise<string | null> {
+  if (!targetPath || !isAbsolute(targetPath)) return null;
+  const realTarget = await realpath(targetPath).catch(() => null);
+  if (!realTarget) return null;
+
+  // <dataDir>/cli-media/<provider>/<sessionId>/<file>
+  const cliMediaRoot = join(resolve(opts.dataDir), "cli-media");
+  if (await isRealPathContainedInside(cliMediaRoot, realTarget)) {
+    const realRoot = await realpath(cliMediaRoot).catch(() => cliMediaRoot);
+    const parts = realTarget
+      .slice(realRoot.length)
+      .replace(/^[/\\]+/, "")
+      .split(/[/\\]+/);
+    return parts.length >= 3 ? (parts[1] ?? null) : null;
+  }
+
+  // <codexHome>/tmp/veloom-screenshots/<sessionId>/<file> or ~/.gemini/antigravity-cli/tmp/veloom-screenshots/<sessionId>/<file>
+  const screenshotRoots = [
+    join(resolveCodexHomeForMedia(opts), "tmp", "veloom-screenshots"),
+    join(resolve(opts.homeDir ?? homedir()), ".gemini", "antigravity-cli", "tmp", "veloom-screenshots"),
+  ];
+  for (const root of screenshotRoots) {
+    if (await isRealPathContainedInside(root, realTarget)) {
+      const realRoot = await realpath(root).catch(() => root);
+      const parts = realTarget
+        .slice(realRoot.length)
+        .replace(/^[/\\]+/, "")
+        .split(/[/\\]+/);
+      return parts.length >= 2 ? (parts[0] ?? null) : null;
+    }
+  }
+
+  // Generic ~/.<safeProvider>/tmp/veloom-screenshots/<sessionId>/<file>
+  const realHome = await realpath(opts.homeDir ?? homedir()).catch(() => resolve(opts.homeDir ?? homedir()));
+  if (isContainedInside(realHome, realTarget)) {
+    const parts = realTarget
+      .slice(realHome.length)
+      .replace(/^[/\\]+/, "")
+      .split(/[/\\]+/);
+    if (
+      parts.length >= 5 &&
+      parts[0]?.startsWith(".") &&
+      !isBlockedCliProviderId(parts[0].slice(1)) &&
+      isSafeProviderDotDirId(parts[0].slice(1)) &&
+      parts[1] === "tmp" &&
+      parts[2] === "veloom-screenshots"
+    ) {
+      return parts[3] ?? null;
+    }
+  }
+  return null;
+}
+
 export async function isPathInsideCliScreenshotRoots(
   targetPath: string,
   opts: CliScreenshotEnvOptions

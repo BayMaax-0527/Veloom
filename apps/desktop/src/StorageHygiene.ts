@@ -360,14 +360,21 @@ export async function sweepLongTermStorage(params: {
   nowMs?: number;
   loomiProductsCapBytes?: number;
   skipOsTmpdir?: boolean;
+  excludeNames?: readonly string[];
 }): Promise<StorageSweepReport> {
   const nowMs = params.nowMs ?? Date.now();
   const day = 24 * 60 * 60 * 1000;
+  const excludeSet = params.excludeNames?.length ? new Set(params.excludeNames) : null;
   const trashedLogs = await trashEntriesOlderThan(join(params.dataDir, "logs"), 30 * day, nowMs);
   const trashedTempDirs = params.skipOsTmpdir
     ? 0
     : await trashEntriesOlderThan(tmpdir(), day, nowMs, (n) => n.startsWith("veloom-"));
-  const trashedCanvasRuns = await trashEntriesOlderThan(join(params.dataDir, "canvas-runs"), 7 * day, nowMs);
+  const trashedCanvasRuns = await trashEntriesOlderThan(
+    join(params.dataDir, "canvas-runs"),
+    7 * day,
+    nowMs,
+    excludeSet ? (n) => !excludeSet.has(n) : undefined
+  );
   const trashedCorruptedBackups = await trashEntriesOlderThan(
     join(params.dataDir, "backups", "corrupted"),
     30 * day,

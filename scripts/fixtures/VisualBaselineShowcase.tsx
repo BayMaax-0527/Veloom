@@ -831,8 +831,16 @@ const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   settings_general_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_data: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_data_en: [".vl-settings-panel", ".vl-settings-active-title"],
-  settings_backup: [".vl-settings-panel", ".vl-settings-active-title"],
-  settings_backup_en: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_backup: [
+    ".vl-settings-panel",
+    ".vl-settings-active-title",
+    '[data-testid="settings-backup-actions"]',
+  ],
+  settings_backup_en: [
+    ".vl-settings-panel",
+    ".vl-settings-active-title",
+    '[data-testid="settings-backup-actions"]',
+  ],
   settings_security_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_chat_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_loomi_en: [".vl-settings-panel", ".vl-settings-active-title"],
@@ -914,13 +922,15 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
     const index = match ? Number(match[1]) - 1 : 0;
     document.querySelectorAll<HTMLButtonElement>(".vl-onboarding-step-pill")[index]?.click();
     await new Promise((r) => setTimeout(r, 120));
-  } else if (scene === "settings_data" || scene === "settings_data_en") {
-    const tabs = document.querySelectorAll<HTMLButtonElement>(".vl-settings-panel [role='tab']");
-    tabs[1]?.click();
-    await new Promise((r) => setTimeout(r, 160));
-    const scrollEl = document.querySelector<HTMLElement>(".vl-settings-body");
-    if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
-    await new Promise((r) => setTimeout(r, 60));
+  } else if (scene === "settings_backup" || scene === "settings_backup_en") {
+    const scrollEl = document.querySelector<HTMLElement>(".vl-settings-options");
+    const target = document.querySelector<HTMLElement>('[data-testid="settings-backup-actions"]');
+    if (scrollEl && target) {
+      scrollEl.scrollTop = Math.max(0, target.offsetTop - 240);
+    } else if (scrollEl) {
+      scrollEl.scrollTop = Math.round(scrollEl.scrollHeight * 0.45);
+    }
+    await new Promise((r) => setTimeout(r, 80));
   }
 
   return auditRenderedScene({

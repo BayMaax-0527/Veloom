@@ -262,7 +262,7 @@ export async function resolveDocumentImagePreviewUrl(
   const cached = localImageDataUrlCache.get(localPath);
   if (cached) return cached;
   try {
-    const res = await tryGetVeloomClient()?.files?.readImageDataUrl(localPath, projectRoot);
+    const res = await tryGetVeloomClient()?.files?.readImageDataUrl?.(localPath, projectRoot);
     if (res?.dataUrl) {
       localImageDataUrlCache.set(localPath, res.dataUrl);
       return res.dataUrl;

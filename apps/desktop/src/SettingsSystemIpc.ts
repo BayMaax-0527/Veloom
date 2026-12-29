@@ -99,14 +99,43 @@ type AutoBackupResult = {
   error?: string;
 };
 
-let autoBackupInFlight: Promise<AutoBackupResult> | null = null;
+const autoBackupInFlightByRuntime = new WeakMap<MainRuntime, Promise<AutoBackupResult>>();
+
+export async function drainAutoBackup(rt: MainRuntime, timeoutMs = 4000): Promise<boolean> {
+  const inflight = autoBackupInFlightByRuntime.get(rt);
+  if (!inflight) return true;
+  let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  try {
+    await Promise.race([
+      inflight.then(
+        () => {},
+        () => {}
+      ),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(
+          () => {
+            timedOut = true;
+            resolve();
+          },
+          Math.max(50, timeoutMs)
+        );
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return !timedOut;
+}
 
 export async function runLocalAutoBackup(rt: MainRuntime): Promise<AutoBackupResult> {
   if (isRuntimeQuiescing(rt)) {
     return { ok: false, error: "正在恢复备份，已暂停自动备份" };
   }
-  if (autoBackupInFlight) return autoBackupInFlight;
-  autoBackupInFlight = (async (): Promise<AutoBackupResult> => {
+  const existing = autoBackupInFlightByRuntime.get(rt);
+  if (existing) return existing;
+  const task = (async (): Promise<AutoBackupResult> => {
     try {
       const archive = await runtimeArchive(rt);
       if (isRuntimeQuiescing(rt)) {
@@ -121,9 +150,12 @@ export async function runLocalAutoBackup(rt: MainRuntime): Promise<AutoBackupRes
       );
       if (!isRuntimeQuiescing(rt)) {
         const nowIso = new Date().toISOString();
-        rt.cachedPreferences = await rt.configStore.setAppPreferences({
+        const updatedPrefs = await rt.configStore.setAppPreferences({
           autoBackup: { lastBackupAt: nowIso },
         });
+        if (!isRuntimeQuiescing(rt)) {
+          rt.cachedPreferences = updatedPrefs;
+        }
       }
       appendRuntimeDiagnostic(
         notice ? "warn" : "info",
@@ -137,9 +169,10 @@ export async function runLocalAutoBackup(rt: MainRuntime): Promise<AutoBackupRes
       return { ok: false, error: message };
     }
   })().finally(() => {
-    autoBackupInFlight = null;
+    if (autoBackupInFlightByRuntime.get(rt) === task) autoBackupInFlightByRuntime.delete(rt);
   });
-  return autoBackupInFlight;
+  autoBackupInFlightByRuntime.set(rt, task);
+  return task;
 }
 
 export function registerSettingsSystemIpc(rt: MainRuntime): void {
@@ -424,12 +457,11 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): (() => void) & { 
     if (rt.dataDir && !sweepInFlight && !isRuntimeQuiescing(rt)) {
       sweepInFlight = true;
       try {
-        const sweepParams: Parameters<typeof sweepLongTermStorage>[0] & { excludeNames?: string[] } = {
+        await sweepLongTermStorage({
           dataDir: rt.dataDir,
           db: rt.db,
           ...(rt.canvasRuntimeDir ? { excludeNames: [basename(rt.canvasRuntimeDir)] } : {}),
-        };
-        await sweepLongTermStorage(sweepParams).catch(() => {});
+        }).catch(() => {});
       } finally {
         sweepInFlight = false;
       }

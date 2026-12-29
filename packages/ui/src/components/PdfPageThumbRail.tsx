@@ -143,6 +143,7 @@ export interface PdfPageThumbRailProps {
     rotations: Record<string, number>;
   }) => Promise<boolean>;
   onExtract: (pages: number[]) => Promise<boolean>;
+  canMerge?: boolean;
   onMerge: () => Promise<boolean>;
   onClose: () => void;
 }
@@ -168,6 +169,7 @@ export function PdfPageThumbRail({
   onJumpPage,
   onApply,
   onExtract,
+  canMerge = true,
   onMerge,
   onClose,
 }: PdfPageThumbRailProps) {
@@ -590,15 +592,17 @@ export function PdfPageThumbRail({
               <FileOutput size={12} />
               <span>{t("sf.pdf.orgExtractBtn", { count: selectedOrigPages.length })}</span>
             </button>
-            <button
-              type="button"
-              className={railStyles.railActionBtn}
-              disabled={saving}
-              onClick={() => void onMerge()}
-            >
-              <FilePlus2 size={12} />
-              <span>{t("sf.pdf.orgMergeBtn")}</span>
-            </button>
+            {canMerge && (
+              <button
+                type="button"
+                className={railStyles.railActionBtn}
+                disabled={saving}
+                onClick={() => void onMerge()}
+              >
+                <FilePlus2 size={12} />
+                <span>{t("sf.pdf.orgMergeBtn")}</span>
+              </button>
+            )}
           </div>
           <div className={railStyles.railFooterRow}>
             {hasChanges && (

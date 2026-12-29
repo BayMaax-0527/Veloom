@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
-import { copyFile, mkdir, readdir } from "node:fs/promises";
+import { constants, existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
+import { copyFile, lstat, mkdir, readdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProjectRecord } from "@veloom/shared/Types.js";
 import type { VeloomDatabase } from "./Database.js";
@@ -70,11 +70,18 @@ function isRelativeChildPath(rel: string): boolean {
   );
 }
 
+function stripWinExtendedPrefix(p: string): string {
+  if (process.platform !== "win32") return p;
+  if (/^\\\\\?\\UNC\\/i.test(p)) return `\\\\${p.slice(8)}`;
+  if (/^\\\\\?\\[A-Za-z]:[\\/]/.test(p)) return p.slice(4);
+  return p;
+}
+
 function canonicalForCompare(pathStr: string): string {
-  const resolved = resolve(pathStr);
+  const resolved = resolve(stripWinExtendedPrefix(pathStr));
   const resolveDeepestExisting = (candidate: string, depth = 0): string => {
     try {
-      return realpathSync.native(candidate);
+      return stripWinExtendedPrefix(realpathSync.native(candidate));
     } catch {
       if (depth < 16) {
         try {
@@ -178,7 +185,16 @@ export async function copyLegacyWorkspaceFiles(
   let skippedConflicts = 0;
 
   async function walk(src: string, dst: string): Promise<void> {
-    await mkdir(dst, { recursive: true });
+    try {
+      const dstStat = await lstat(dst);
+      if (dstStat.isSymbolicLink() || !dstStat.isDirectory()) {
+        skippedConflicts++;
+        return;
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+      await mkdir(dst, { recursive: true });
+    }
     const entries = await readdir(src, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue;
@@ -187,12 +203,16 @@ export async function copyLegacyWorkspaceFiles(
       if (entry.isDirectory()) {
         await walk(srcPath, dstPath);
       } else if (entry.isFile()) {
-        if (existsSync(dstPath)) {
-          skippedConflicts++;
-          continue;
+        try {
+          await copyFile(srcPath, dstPath, constants.COPYFILE_EXCL);
+          copiedFiles++;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
+            skippedConflicts++;
+          } else {
+            throw err;
+          }
         }
-        await copyFile(srcPath, dstPath);
-        copiedFiles++;
       }
     }
   }

@@ -719,6 +719,7 @@ export function PdfPreview({
             }}
             onApply={workbench.applyPageChanges}
             onExtract={workbench.extractPages}
+            canMerge={workbench.canMergePdf}
             onMerge={workbench.mergePdfs}
             onClose={() => setRailOpen(false)}
           />

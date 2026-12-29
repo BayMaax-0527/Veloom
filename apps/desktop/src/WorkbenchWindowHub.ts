@@ -513,6 +513,7 @@ export class WorkbenchWindowHub {
   private handleDetachedWindowClosed(windowId: DetachedWorkbenchWindowId): void {
     const existed = this.detached.delete(windowId);
     this.cleanupWindowTracking(windowId);
+    this.rt.terminalManager?.disposeByOwner?.(windowId);
     if (existed && !this.disposed && !this.rt.isQuitting) this.broadcastStateUpdate("close");
   }
 

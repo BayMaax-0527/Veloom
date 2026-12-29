@@ -13,7 +13,7 @@ import { GoalDriver } from "./GoalDriver.js";
 import { JobRegistry } from "./JobRegistry.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { electronFetch } from "./MainRuntimeEnv.js";
-import { broadcastWorkbenchEvent } from "./MainRuntimeWorkspace.js";
+import { broadcastWorkbenchEvent, resolveScopedWorkbenchTargetIds } from "./MainRuntimeWorkspace.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { SessionRecoveryManager } from "./SessionRecovery.js";
 import { SessionWorkflowManager } from "./SessionWorkflowState.js";
@@ -143,7 +143,10 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     fetchImpl: electronFetch,
     breaker: rt.llmCircuitBreaker,
     onEvent: (event) => {
-      broadcastWorkbenchEvent(rt, "veloom:agent:sidechatEvent", event);
+      const parentSessionId =
+        "parentSessionId" in event ? event.parentSessionId : event.thread?.parentSessionId;
+      const targets = resolveScopedWorkbenchTargetIds(rt, { sessionId: parentSessionId });
+      broadcastWorkbenchEvent(rt, "veloom:agent:sidechatEvent", event, undefined, targets);
     },
     isAcpProviderReady: async (providerId) => {
       if (!rt.runSidechatAcpPrompt) return false;
@@ -258,7 +261,8 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
         changed = true;
       }
       if (changed) schedulePersistAgentState();
-      broadcastWorkbenchEvent(rt, "veloom:agent:subagentsUpdated", payload);
+      const targets = resolveScopedWorkbenchTargetIds(rt, { sessionId: payload.parentSessionId });
+      broadcastWorkbenchEvent(rt, "veloom:agent:subagentsUpdated", payload, undefined, targets);
     },
     runDirectSubagent: async (params) => {
       if (!rt.runSubagentDirect) {

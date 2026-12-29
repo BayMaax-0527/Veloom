@@ -405,7 +405,7 @@ export function SettingsBackupPanel({
         )}
       </div>
 
-      <div className="vl-settings-row">
+      <div className="vl-settings-row" data-testid="settings-backup-actions">
         <div>
           <div className="vl-setting-label">{t("sc.data.manualBackupLabel")}</div>
           <p>{t("sc.data.manualBackupDesc")}</p>

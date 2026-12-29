@@ -30,7 +30,7 @@ export interface SessionConfigUpdatePatch {
   linkedActionId?: string | null;
 }
 
-function unwatchProjectFilesUnderRoot(rt: MainRuntime, projectPath: string): void {
+export function unwatchProjectFilesUnderRoot(rt: MainRuntime, projectPath: string): void {
   const roots = [resolve(projectPath)];
   try {
     const real = realpathSync(projectPath);

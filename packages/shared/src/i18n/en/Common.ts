@@ -28,6 +28,8 @@ export const EN_COMMON = {
   "error.elicitationSubmitFailed": "Failed to submit response. Please try again.",
   "error.permissionDenied": "Permission denied. Check folder permissions or OS privacy access and retry.",
   "error.notFound": "File or folder not found. It may have been moved or trashed.",
+  "error.commandNotFound":
+    "Executable “{cmd}” was not found. Install it or verify it is on your system PATH.",
   "error.diskFull": "Not enough disk space. Free up storage and try again.",
   "error.fileBusy": "File is locked by another app. Close it there and retry.",
   "error.dbBusy": "Local database is busy. Wait a moment and try again.",
@@ -35,12 +37,13 @@ export const EN_COMMON = {
     "Local database integrity check failed. Restore a backup in Settings → Storage & Backup.",
   "error.networkUnreachable":
     "Network or endpoint unreachable. Check your connection, OS proxy, or base URL.",
+  "error.timeout": "Request timed out. Check your connection and try again.",
   "error.authUnauthorized":
-    "Credentials invalid or expired. Check your API key or sign in again under Settings → Models & Usage.",
+    "Credentials invalid or expired. Check your API key or access token in Settings, or sign in again.",
   "error.authForbidden":
-    "Request blocked by provider permissions or policy. Check account access and model settings.",
+    "Request blocked by service permissions or policy. Check your account access and configuration.",
   "error.rateLimited": "Rate limit or quota reached. Wait briefly or switch to another model.",
-  "error.upstreamUnavailable": "Model service is temporarily unavailable. Please retry shortly.",
+  "error.upstreamUnavailable": "Remote service is temporarily unavailable. Please retry shortly.",
   "error.aborted": "Action canceled.",
   "nav.chat": "Chat",
   "nav.todo": "To-Do",

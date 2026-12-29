@@ -9,6 +9,7 @@ import {
   resolveBundledShowcaseSourceDir,
 } from "../apps/desktop/src/ShowcaseStarter.js";
 import { BINARY_ASSET_RE } from "./PackageDesktopAssets.js";
+import { shouldUnpackFromAsar } from "./PackageRelease.js";
 import { isolatedRoot } from "./fixtures/CoreSamples.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -146,4 +147,10 @@ test("Showcase packaging classifies Office, PDF, and audio showcase assets as bi
   ]) {
     assert.equal(BINARY_ASSET_RE.test(binFile), true, `Expected ${binFile} to be treated as binary`);
   }
+  assert.equal(shouldUnpackFromAsar("examples/showcase/00-从这里开始学习.md"), true);
+  assert.equal(shouldUnpackFromAsar("examples/showcase/表格/云帆2026年度经营与试点数据看板.xlsx"), true);
+  const unpackedProbe = resolveBundledShowcaseSourceDir(
+    "/Applications/Veloom.app/Contents/Resources/app.asar"
+  );
+  assert.equal(unpackedProbe.includes("examples"), true);
 });

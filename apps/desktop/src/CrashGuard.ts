@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import { isDetachedWorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import * as electron from "electron";
 import { app, type BrowserWindow, dialog, shell } from "electron";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
@@ -272,8 +273,8 @@ export function attachWindowResilience(
     );
     const popupWin = !mainWin && (wasLoomiPopup || isLoomiPopupWindow());
     const workbenchWin = !mainWin && !popupWin && workbenchWindowId !== null;
-    if (workbenchWin) {
-      rt.workbenchHub?.cancelDrag?.();
+    if (workbenchWin && isDetachedWorkbenchWindowId(workbenchWindowId)) {
+      rt.workbenchHub?.cancelDrag?.(workbenchWindowId);
     }
     if (rt.isQuitting || details.reason === "clean-exit" || process.env.VELOOM_SMOKE_TEST === "1") {
       if (popupWin) settlePopupOwnedPrompts();

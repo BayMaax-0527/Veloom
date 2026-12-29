@@ -165,7 +165,10 @@ export function findMostRecentDetachedWindowForProject(params: {
   if (sameProject) return { record: sameProject, adoptedProject: false };
   const ordered = getDetachedWindowsByRecency(params.detached, params.focusOrder);
   for (const record of ordered) {
-    if (isProjectUnboundGroup(record.group)) {
+    if (
+      isProjectUnboundGroup(record.group) &&
+      record.group.tabs.every((tab) => tab.kind === "browser" || tab.kind === "guide")
+    ) {
       return { record, adoptedProject: true };
     }
   }

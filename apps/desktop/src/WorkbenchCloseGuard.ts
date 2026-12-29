@@ -17,13 +17,18 @@ import {
 const DETACHED_CLOSE_FLUSH_TIMEOUT_MS = 3000;
 
 export function hasCrossProjectTabConflict(
-  sourceGroup: Pick<WorkbenchGroupSnapshot, "projectId">,
-  targetGroup: Pick<WorkbenchGroupSnapshot, "projectId">,
+  sourceGroup: Pick<WorkbenchGroupSnapshot, "projectId" | "windowId">,
+  targetGroup: Pick<WorkbenchGroupSnapshot, "projectId" | "windowId">,
   tabs: readonly WorkbenchSerializedTab[]
 ): boolean {
+  const hasProjectTab = tabs.some((tab) => tab.kind !== "browser" && tab.kind !== "guide");
+  if (!hasProjectTab) return false;
+  // Never merge project-scoped tabs (terminal/preview/changes/sidechat/subagent) into an unbound
+  // detached window — otherwise the unbound window inherits live PTYs/project state and could later
+  // be adopted by a different project at the 4-window cap.
+  if (targetGroup.windowId !== "main" && !targetGroup.projectId) return true;
   if (!sourceGroup.projectId || !targetGroup.projectId) return false;
-  if (sourceGroup.projectId === targetGroup.projectId) return false;
-  return tabs.some((tab) => tab.kind !== "browser" && tab.kind !== "guide");
+  return sourceGroup.projectId !== targetGroup.projectId;
 }
 
 export function canFlushDetachedWindowRenderer(win: BrowserWindow | null | undefined): boolean {

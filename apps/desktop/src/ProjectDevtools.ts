@@ -434,21 +434,50 @@ export async function applyGitHunk(
     return { ok: false, error: "无效的 Diff Hunk 补丁" };
   }
   // Validate every target path in patch headers before invoking git apply.
+  // Also track expected hunk line counts so plain unified diffs (`--- a/other` / `+++ b/other`
+  // appended after the first hunk without `diff --git `) cannot smuggle a second file.
   const rawLines = hunkPatch.split("\n");
   const filteredLines: string[] = [];
   let sawTargetPath = false;
   let sawDiffHeader = false;
+  let sawHunk = false;
   let inHeader = true;
+  let oldRemaining = 0;
+  let newRemaining = 0;
   for (const line of rawLines) {
     const cleanLine = line.replace(/\r$/, "");
     if (cleanLine.startsWith("diff --git ")) {
-      if (sawDiffHeader || sawTargetPath) {
+      if (sawDiffHeader || sawTargetPath || sawHunk) {
         return { ok: false, error: "不支持在单个 Hunk 补丁中修改多个文件" };
       }
       sawDiffHeader = true;
       inHeader = true;
     } else if (cleanLine.startsWith("@@ ")) {
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(cleanLine);
+      if (!m) {
+        return { ok: false, error: "无效的 Diff Hunk 头格式" };
+      }
+      oldRemaining = m[2] === undefined ? 1 : Number(m[2]);
+      newRemaining = m[4] === undefined ? 1 : Number(m[4]);
       inHeader = false;
+      sawHunk = true;
+    } else if (!inHeader) {
+      if (oldRemaining <= 0 && newRemaining <= 0) {
+        if (cleanLine === "" || cleanLine.startsWith("\\ No newline")) {
+          // trailing newline or no-newline marker
+        } else {
+          return { ok: false, error: "不支持在单个 Hunk 补丁中修改多个文件" };
+        }
+      } else if (cleanLine.startsWith(" ")) {
+        oldRemaining -= 1;
+        newRemaining -= 1;
+      } else if (cleanLine.startsWith("-")) {
+        oldRemaining -= 1;
+      } else if (cleanLine.startsWith("+")) {
+        newRemaining -= 1;
+      } else if (!cleanLine.startsWith("\\ No newline")) {
+        return { ok: false, error: "补丁包含意外的非 Hunk 正文行" };
+      }
     }
     if (inHeader) {
       if (/^(?:(?:old|new|new file|deleted file)\s+mode)\s+120\d{3}\b/.test(cleanLine)) {

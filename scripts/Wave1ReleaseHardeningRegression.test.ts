@@ -1,14 +1,17 @@
 import { strict as assert } from "node:assert";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import JSZip from "jszip";
 import { inspectBackupBuffer } from "../apps/desktop/src/BackupInspect.js";
-import { MAX_BACKUP_ENTRIES } from "../apps/desktop/src/BackupZipIo.js";
+import { MAX_BACKUP_ENTRIES, readBackupArchiveZip } from "../apps/desktop/src/BackupZipIo.js";
+import { extractCliScreenshotSessionId } from "../apps/desktop/src/CliToolMediaStore.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import { applyGitHunk } from "../apps/desktop/src/ProjectDevtools.js";
 import { TerminalSessionManager } from "../apps/desktop/src/ProjectTerminalManager.js";
+import { sweepLongTermStorage } from "../apps/desktop/src/StorageHygiene.js";
 import { isInsideAppDataDir } from "../apps/desktop/src/UserDataIsolation.js";
 import {
   matchPluginCategoryKey,
@@ -43,6 +46,8 @@ const { WorkbenchWindowHub } = await import("../apps/desktop/src/WorkbenchWindow
 const { stripUnownedTerminalTabs, transferTerminalTabsOwnership } = await import(
   "../apps/desktop/src/WorkbenchWindowFactory.js"
 );
+const { resolveScopedWorkbenchTargetIds } = await import("../apps/desktop/src/MainRuntimeWorkspace.js");
+const { hasCrossProjectTabConflict } = await import("../apps/desktop/src/WorkbenchCloseGuard.js");
 hook.deregister();
 
 test("P1-1: isInsideAppDataDir detects symlinks and non-existent nested subpaths under symlinks", (t) => {
@@ -355,4 +360,104 @@ test("W5-Pass1: detached window guards fail closed on null sender and block cros
   ];
   transferTerminalTabsOwnership(ptyRt, legitTabs, "det-a", "det-b");
   assert.equal(owners.get("pty-det-a"), "det-b", "det-a may transfer its own PTY");
+});
+
+test("PreMerge-Audit-A: BackupZipIo, scoped broadcasts, unbound merge, canvas excludeNames, and applyGitHunk multi-file guard", async (t) => {
+  // 1. P0-1: Directory manifest.json must be rejected by readBackupArchiveZip (with checkCRC32: false)
+  const dirZip = new JSZip();
+  dirZip.folder("manifest.json");
+  const dirBuf = await dirZip.generateAsync({ type: "nodebuffer" });
+  await assert.rejects(() => readBackupArchiveZip(dirBuf, false), /缺少有效的 manifest\.json/);
+
+  // 2. P1-2: resolveScopedWorkbenchTargetIds isolates detached broadcasts by project/path
+  const scopedRt = {
+    db: {
+      getSession: (sid: string) =>
+        sid === "sess-a"
+          ? { id: "sess-a", projectId: "proj-a" }
+          : sid === "sess-b"
+            ? { id: "sess-b", projectId: "proj-b" }
+            : null,
+    },
+    workbenchHub: {
+      listWindows: () => [
+        { windowId: "main", projectId: "proj-a", projectRoot: "/tmp/proj-a" },
+        { windowId: "det-a", projectId: "proj-a", projectRoot: "/tmp/proj-a" },
+        { windowId: "det-b", projectId: "proj-b", projectRoot: "/tmp/proj-b" },
+      ],
+    },
+  } as unknown as MainRuntime;
+  assert.deepEqual(resolveScopedWorkbenchTargetIds(scopedRt, { sessionId: "sess-a" }), ["main", "det-a"]);
+  assert.deepEqual(resolveScopedWorkbenchTargetIds(scopedRt, { filePath: "/tmp/proj-b/src/a.ts" }), [
+    "main",
+    "det-b",
+  ]);
+  assert.deepEqual(resolveScopedWorkbenchTargetIds(scopedRt, { sessionId: "unknown" }), ["main"]);
+
+  // 3. P1-3: extractCliScreenshotSessionId extracts session folder from cli-media root
+  const root = isolatedRoot(t);
+  const cliDir = join(root, "cli-media", "codex", "sess-secret-1");
+  mkdirSync(cliDir, { recursive: true });
+  const shot = join(cliDir, "frame.png");
+  writeFileSync(shot, Buffer.from([137, 80, 78, 71]));
+  assert.equal(await extractCliScreenshotSessionId(shot, { dataDir: root }), "sess-secret-1");
+
+  // 4. P1-4: Merging project-scoped terminal into an unbound detached window must be blocked
+  assert.equal(
+    hasCrossProjectTabConflict(
+      { windowId: "det-a", projectId: "proj-a" },
+      { windowId: "det-unbound", projectId: null },
+      [{ id: "term:1", kind: "terminal", title: "Terminal" }]
+    ),
+    true
+  );
+  assert.equal(
+    hasCrossProjectTabConflict(
+      { windowId: "det-a", projectId: "proj-a" },
+      { windowId: "det-unbound", projectId: null },
+      [
+        {
+          id: "browser:1",
+          kind: "browser",
+          title: "Browser",
+          initialUrl: "https://example.com",
+          currentUrl: "https://example.com",
+        },
+      ]
+    ),
+    false
+  );
+
+  // 5. P2-8: sweepLongTermStorage respects excludeNames for active canvas-runs directory
+  const canvasRuns = join(root, "canvas-runs");
+  const activeRun = join(canvasRuns, "active-run-keep");
+  const staleRun = join(canvasRuns, "stale-run-trash");
+  mkdirSync(activeRun, { recursive: true });
+  mkdirSync(staleRun, { recursive: true });
+  const oldDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+  utimesSync(activeRun, oldDate, oldDate);
+  utimesSync(staleRun, oldDate, oldDate);
+  const sweep = await sweepLongTermStorage({
+    dataDir: root,
+    skipOsTmpdir: true,
+    excludeNames: ["active-run-keep"],
+  });
+  assert.equal(sweep.trashedCanvasRuns, 1);
+
+  // 6. P2-10: applyGitHunk rejects plain unified multi-file diff without second diff --git header
+  const multiFilePlainPatch = [
+    "--- a/ok.txt",
+    "+++ b/ok.txt",
+    "@@ -1,1 +1,1 @@",
+    "-hello",
+    "+world",
+    "--- a/evil.txt",
+    "+++ b/evil.txt",
+    "@@ -1,1 +1,1 @@",
+    "-a",
+    "+b",
+  ].join("\n");
+  const hunkRes = await applyGitHunk(root, multiFilePlainPatch, "stage");
+  assert.equal(hunkRes.ok, false);
+  assert.match(hunkRes.error ?? "", /多个文件/);
 });

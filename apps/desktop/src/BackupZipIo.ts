@@ -259,7 +259,12 @@ export async function readBoundedZipEntryBuffer(
       .on("end", () => {
         if (settled) return;
         settled = true;
-        resolveRead(Buffer.concat(chunks));
+        const out = Buffer.concat(chunks);
+        if (typeof rawData?.crc32 === "number" && crc32(out) >>> 0 !== rawData.crc32 >>> 0) {
+          rejectRead(new Error(`备份条目校验和不匹配，文件可能已损坏：${item.name}`));
+          return;
+        }
+        resolveRead(out);
       })
       .resume();
   });
@@ -271,7 +276,9 @@ export async function readBackupArchiveZip(buffer: Buffer, trustedEncrypted: boo
   }
   let zip: JSZip;
   try {
-    zip = await JSZip.loadAsync(buffer, { checkCRC32: true });
+    // Never pass checkCRC32: true here — JSZip eagerly inflates every entry without byte caps
+    // during loadAsync (zip-bomb DoS). CRC32 is verified inside readBoundedZipEntryBuffer instead.
+    zip = await JSZip.loadAsync(buffer, { checkCRC32: false });
   } catch (cause) {
     throw new Error("备份 ZIP 已损坏或不完整，请重新选择文件", { cause });
   }
@@ -280,7 +287,7 @@ export async function readBackupArchiveZip(buffer: Buffer, trustedEncrypted: boo
     throw new Error("备份 ZIP 包含的文件条目数超过安全上限");
   }
   const manifestEntry = zip.file("manifest.json");
-  if (!manifestEntry || manifestEntry.unsafeOriginalName !== "manifest.json")
+  if (!manifestEntry || manifestEntry.dir || manifestEntry.unsafeOriginalName !== "manifest.json")
     throw new Error("缺少有效的 manifest.json");
   const manifestBuf = await readBoundedZipEntryBuffer(manifestEntry, 8 * 1024 * 1024, 8 * 1024 * 1024);
   const manifest = JSON.parse(manifestBuf.toString("utf8"));
@@ -314,7 +321,8 @@ export async function readBackupArchiveZip(buffer: Buffer, trustedEncrypted: boo
     if (normalized.has(identity)) throw new Error("清单包含重名文件");
     normalized.add(identity);
     const item = zip.file(name);
-    if (!item || item.unsafeOriginalName !== name) throw new Error(`清单中的文件缺失或路径无效：${name}`);
+    if (!item || item.dir || item.unsafeOriginalName !== name)
+      throw new Error(`清单中的文件缺失或路径无效：${name}`);
     if (typeof item.unixPermissions === "number" && (item.unixPermissions & 0o170000) === 0o120000) {
       throw new Error(`备份文件包含符号链接：${name}`);
     }

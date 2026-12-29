@@ -129,4 +129,6 @@ jobs:
           scripts/AcpRelayRegression.test.ts
           scripts/AcpSecurityAndMediaIsolationRegression.test.ts
           scripts/BackupRestoreRegression.test.ts
+          scripts/ShowcaseStarterRegression.test.ts
+          scripts/Wave1ReleaseHardeningRegression.test.ts
           scripts/WaveDPortableRuntimeRegression.test.ts

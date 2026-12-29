@@ -27,6 +27,7 @@ export const FORBIDDEN_EAGER_UI_CHUNK_PATTERNS: ReadonlyArray<{ pattern: RegExp;
   { pattern: /(?:^|\/)vendor-pdf-[^/]+\.js$/i, label: "vendor-pdf (PDF.js)" },
   { pattern: /(?:^|\/)vendor-terminal-[^/]+\.js$/i, label: "vendor-terminal (xterm)" },
   { pattern: /(?:^|\/)vendor-flow-[^/]+\.js$/i, label: "vendor-flow (ReactFlow)" },
+  { pattern: /(?:^|\/)MarkdownEditor-[^/]+\.js$/i, label: "MarkdownEditor (MDXEditor/Lexical)" },
   { pattern: /(?:^|\/)RichMarkdownSurface-[^/]+\.js$/i, label: "RichMarkdownSurface (MDXEditor/Lexical)" },
 ];
 
@@ -120,29 +121,54 @@ export function checkBundleBudget(repoRoot: string): BundleBudgetReport {
       });
     }
 
-    // Verify lazy-only heavy vendor/editor chunks never leak into index.html eager entry/modulepreload tags
+    // Verify lazy-only heavy vendor/editor chunks never leak into index.html OR the static ESM
+    // import graph reachable from entry index-*.js / App-*.js (catching Vite-stripped modulePreload).
     const eagerJsRefs = [
       ...indexHtml.matchAll(/<script\b[^>]*src=["']([^"']+\.js)["']/gi),
       ...indexHtml.matchAll(/<link\b[^>]*rel=["']modulepreload["'][^>]*href=["']([^"']+\.js)["']/gi),
     ].map((m) => (m[1] ?? "").replace(/^\.\//, ""));
     let eagerJsBytes = 0;
     const seenEager = new Set<string>();
+    const assetsDir = join(uiDir, "assets");
+    const appShellChunks = existsSync(assetsDir)
+      ? readdirSync(assetsDir)
+          .filter((name) => /^App-[^/]+\.js$/i.test(name))
+          .map((name) => `assets/${name}`)
+      : [];
+    const STATIC_ESM_IMPORT_RE = /(?:^|[;\n])\s*import\s*(?:[^"'`]+?\s+from\s*)?["'](\.[^"']+\.js)["']/g;
+    const queue = [...eagerJsRefs, ...appShellChunks];
+    const visitedGraph = new Set<string>();
     for (const ref of eagerJsRefs) {
       if (!ref || seenEager.has(ref)) continue;
       seenEager.add(ref);
+      const absRef = join(uiDir, ref);
+      if (existsSync(absRef)) eagerJsBytes += statSync(absRef).size;
+    }
+    while (queue.length > 0) {
+      const ref = queue.shift()!;
+      if (!ref || visitedGraph.has(ref)) continue;
+      visitedGraph.add(ref);
       for (const forbidden of FORBIDDEN_EAGER_UI_CHUNK_PATTERNS) {
         if (forbidden.pattern.test(ref)) {
           violations.push({
             file: `dist/ui/${ref}`,
             actualBytes: 1,
             limitBytes: 0,
-            detail: `重型懒加载分块 ${forbidden.label} 泄漏到 dist/ui/index.html 启动预加载链中`,
+            detail: `重型懒加载分块 ${forbidden.label} 泄漏到启动静态导入/预加载链中`,
           });
         }
       }
       const absRef = join(uiDir, ref);
-      if (existsSync(absRef)) {
-        eagerJsBytes += statSync(absRef).size;
+      if (!existsSync(absRef)) continue;
+      const src = readFileSync(absRef, "utf8");
+      const refDir = dirname(absRef);
+      for (const m of src.matchAll(STATIC_ESM_IMPORT_RE)) {
+        const imported = m[1];
+        if (!imported) continue;
+        const resolvedRel = relative(uiDir, resolve(refDir, imported)).replaceAll("\\", "/");
+        if (!resolvedRel.startsWith("..") && !visitedGraph.has(resolvedRel)) {
+          queue.push(resolvedRel);
+        }
       }
     }
     if (eagerJsBytes > MAX_EAGER_UI_ENTRY_JS_BYTES) {

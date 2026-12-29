@@ -1,5 +1,5 @@
 import type { VeloomPushChannel, VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
-import type { WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
+import { isDetachedWorkbenchWindowId, type WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { type SendRendererEventOptions, sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
@@ -49,17 +49,43 @@ export function resolvePoolEventSession(rt: MainRuntime, rawSessionId: string): 
   return rawSessionId;
 }
 
-const WORKBENCH_BROADCAST_STREAM_EVENTS = new Set<StreamEvent["type"]>([
+const WORKBENCH_GLOBAL_STREAM_EVENTS = new Set<StreamEvent["type"]>(["theme_changed", "app_state_restored"]);
+
+const WORKBENCH_SCOPED_STREAM_EVENTS = new Set<StreamEvent["type"]>([
   "file_changed",
-  "theme_changed",
   "draft_proposed",
   "draft_updated",
   "browser_download_updated",
   "turn_completed",
   "turn_released",
   "turn_error",
-  "app_state_restored",
 ]);
+
+export function resolveScopedWorkbenchTargetIds(
+  rt: MainRuntime,
+  scope: { projectId?: string | null; sessionId?: string | null; filePath?: string | null }
+): WorkbenchWindowId[] {
+  const targets: WorkbenchWindowId[] = ["main"];
+  const windows = rt.workbenchHub?.listWindows?.() ?? [];
+  if (windows.length === 0) return targets;
+  const resolvedProjectId =
+    scope.projectId ?? (scope.sessionId ? (rt.db?.getSession?.(scope.sessionId)?.projectId ?? null) : null);
+  const filePath = scope.filePath?.trim() || null;
+  for (const w of windows) {
+    if (!isDetachedWorkbenchWindowId(w.windowId)) continue;
+    const matchByProject = Boolean(resolvedProjectId && w.projectId && w.projectId === resolvedProjectId);
+    const matchByPath = Boolean(
+      filePath &&
+        w.projectRoot &&
+        (canonicalPathsEqualSync(w.projectRoot, filePath) ||
+          safeRelativeInsideRoot(w.projectRoot, filePath) !== null)
+    );
+    if (matchByProject || matchByPath) {
+      targets.push(w.windowId);
+    }
+  }
+  return targets;
+}
 
 const CASE_INSENSITIVE_WATCHER_FS = process.platform === "darwin" || process.platform === "win32";
 
@@ -136,10 +162,28 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
   )
     sendTypedRendererEvent(rt.loomiPopup, "veloom:event", event);
   sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
-  if (WORKBENCH_BROADCAST_STREAM_EVENTS.has(event.type)) {
+  if (WORKBENCH_GLOBAL_STREAM_EVENTS.has(event.type)) {
     const detachedWindows = rt.workbenchHub?.getDetachedBrowserWindows?.() ?? [];
     for (const win of detachedWindows) {
       sendTypedRendererEvent(win, "veloom:event", event);
+    }
+  } else if (WORKBENCH_SCOPED_STREAM_EVENTS.has(event.type)) {
+    let targetIds: WorkbenchWindowId[] = ["main"];
+    if (event.type === "turn_completed" || event.type === "turn_released" || event.type === "turn_error") {
+      targetIds = resolveScopedWorkbenchTargetIds(rt, { sessionId: event.sessionId });
+    } else if (event.type === "draft_proposed" || event.type === "draft_updated") {
+      targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.draft.filePath });
+    } else if (event.type === "file_changed") {
+      targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.filePath });
+    } else if (event.type === "browser_download_updated") {
+      targetIds = resolveScopedWorkbenchTargetIds(rt, { filePath: event.savePath });
+    }
+    const detachedTargets = targetIds.filter(isDetachedWorkbenchWindowId);
+    if (detachedTargets.length > 0) {
+      const detachedWindows = rt.workbenchHub?.getDetachedBrowserWindows?.(detachedTargets) ?? [];
+      for (const win of detachedWindows) {
+        sendTypedRendererEvent(win, "veloom:event", event);
+      }
     }
   }
 }

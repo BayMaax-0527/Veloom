@@ -873,7 +873,7 @@ test("Broadcast: broadcastWorkbenchEvent targets selectively and sendEvent filte
   const ts = "2026-01-01T00:00:00Z";
   const draft = {
     draftId: "d1",
-    filePath: "/p/a.md",
+    filePath: "/proj/a.md",
     kind: "text" as const,
     status: "pending" as const,
     targetId: "t1",
@@ -893,7 +893,7 @@ test("Broadcast: broadcastWorkbenchEvent targets selectively and sendEvent filte
     createdAt: ts,
   };
   const allowed: StreamEvent[] = [
-    { type: "file_changed", filePath: "/p/a.md" },
+    { type: "file_changed", filePath: "/proj/a.md" },
     { type: "theme_changed", resolvedTheme: "dark" },
     { type: "draft_proposed", draft },
     { type: "turn_completed", sessionId: "s1", stopReason: "end_turn", message: msg },
@@ -906,7 +906,8 @@ test("Broadcast: broadcastWorkbenchEvent targets selectively and sendEvent filte
   eq(win2.webContents.sent.filter((r) => r.channel === "veloom:event").length, 4);
   const before = counts();
   sendEvent(rt, { type: "browser_open_url", url: "https://example.com" });
-  deq(counts(), [before[0]! + 1, before[1]!, before[2]!]);
+  sendEvent(rt, { type: "file_changed", filePath: "/other-proj/secret.md" });
+  deq(counts(), [before[0]! + 2, before[1]!, before[2]!]);
 });
 
 test("FileWatchers: stopActiveFileWatcher preserves detached windows' watchers unless rt.isQuitting or { force: true }", async (t) => {

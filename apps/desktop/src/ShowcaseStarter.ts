@@ -1,6 +1,7 @@
 import { constants, existsSync, lstatSync } from "node:fs";
 import { copyFile, mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { toUnpackedAsarPath } from "@veloom/shared/AsarPath.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { isInsideAppDataDir } from "./UserDataIsolation.js";
 
@@ -22,7 +23,7 @@ function pathEntryExists(candidate: string): boolean {
 }
 
 export function resolveBundledShowcaseSourceDir(appRoot: string): string {
-  return join(resolve(appRoot), "examples", "showcase");
+  return toUnpackedAsarPath(join(resolve(appRoot), "examples", "showcase"));
 }
 
 export function allocateUniqueShowcaseDir(parentDir: string, locale?: string): string {

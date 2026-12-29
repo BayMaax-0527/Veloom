@@ -70,5 +70,8 @@ describe("formatIpcError bilingual human-readable translation", () => {
     expect(formatIpcError("HTTP/2 429 Too Many Requests")).toContain("速率或配额上限");
     expect(formatIpcError("Request failed with status code 401")).toContain("凭据无效或已过期");
     expect(formatIpcError("Request failed with status 502")).toContain("暂时不可用");
+    expect(formatIpcError("TimeoutError: The operation was aborted due to timeout")).toContain("超时");
+    expect(formatIpcError("spawn codex ENOENT")).toContain("codex");
+    expect(formatIpcError("Export service unavailable")).toBe("Export service unavailable");
   });
 });

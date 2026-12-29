@@ -31,7 +31,11 @@ import {
   type MainRuntime,
 } from "./MainRuntime.js";
 import { drainAllActiveTurns, setRuntimeQuiescing } from "./MainTurnHelpers.js";
-import { abortAndDrainCompactions, drainSettingsMaintenanceTick } from "./SettingsSystemIpc.js";
+import {
+  abortAndDrainCompactions,
+  drainAutoBackup,
+  drainSettingsMaintenanceTick,
+} from "./SettingsSystemIpc.js";
 import { lacksNativeAuthorization } from "./TaskPermissions.js";
 
 const restoringRuntimes = new WeakSet<MainRuntime>();
@@ -131,8 +135,12 @@ export async function restoreBackupBufferWithQuiesce(
               if (!drained) {
                 throw new Error("仍有进行中的对话未能及时停止，已取消恢复备份，请稍后重试。");
               }
-              await abortAndDrainCompactions(rt, 3000);
-              await drainSettingsMaintenanceTick(rt, 3000);
+              const drainedCompactions = await abortAndDrainCompactions(rt, 3000);
+              const drainedMaintenance = await drainSettingsMaintenanceTick(rt, 3000);
+              const drainedAutoBackup = await drainAutoBackup(rt, 3000);
+              if (!drainedCompactions || !drainedMaintenance || !drainedAutoBackup) {
+                throw new Error("后台维护或自动备份任务尚未结束，已取消恢复备份，请稍后重试。");
+              }
             },
             async (skipCore) => {
               // Cooperative restore yields between SQLite batches while holding BEGIN IMMEDIATE on

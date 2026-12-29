@@ -178,6 +178,7 @@ export function shouldUnpackFromAsar(relPath: string): boolean {
   if (norm.startsWith("node_modules/pdfjs-dist/standard_fonts/")) return true;
   if (norm.startsWith("dist/workspace-mcp/")) return true;
   if (norm.startsWith("plugins/")) return true;
+  if (norm.startsWith("examples/showcase/")) return true;
   if (norm.startsWith("apps/desktop/assets/icons/")) return true;
   if (
     norm === "dist/desktop/CoreWorker.cjs" ||
@@ -552,6 +553,7 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   const pdfjsStandardFontsCount = plan.files.filter((f) =>
     f.startsWith("node_modules/pdfjs-dist/standard_fonts/")
   ).length;
+  const showcaseFilesCount = plan.files.filter((f) => f.startsWith("examples/showcase/")).length;
   const hasWinIcons = plan.files.includes("apps/desktop/assets/icons/icon.ico");
   const hasCrossPlatformTrayIcons =
     plan.files.includes("apps/desktop/assets/icons/tray-white.png") &&
@@ -559,6 +561,9 @@ export async function packageRelease(opts: PackageReleaseOptions) {
 
   if (pdfjsCmapsCount === 0 || pdfjsStandardFontsCount === 0) {
     throw new Error("Packaged asset plan is missing pdfjs-dist cmaps or standard_fonts");
+  }
+  if (showcaseFilesCount === 0) {
+    throw new Error("Packaged asset plan is missing examples/showcase starter workspace files");
   }
   if (!hasWinIcons || !hasCrossPlatformTrayIcons) {
     throw new Error("Packaged asset plan is missing Windows .ico or cross-platform tray icons");
@@ -601,6 +606,7 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       uiAssets: plan.ui,
       pdfjsCmapsCount,
       pdfjsStandardFontsCount,
+      showcaseFilesCount,
       entitlementsPresent,
       asarIntegrityEnabled: true,
       secretScanFiles,

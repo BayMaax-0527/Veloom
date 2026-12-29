@@ -2,8 +2,8 @@ import { readTranscript } from "./DatabaseMessages.js";
 import { formatSessionMarkdownExport } from "./ChatWordExport.js";
 import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
-import { mkdir, realpath, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { app, dialog } from "electron";
 import { assertAllowedSessionTarget } from "@veloom/shared/BlockedProviders.js";
 import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
@@ -31,9 +31,12 @@ import {
   removeProjectWithTeardown,
   type SessionConfigUpdatePatch,
   setSessionArchivedWithTeardown,
+  unwatchProjectFilesUnderRoot,
   updateSessionConfigWithPlanGuard,
 } from "./MainIpcSessionLifecycle.js";
 import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
+import { normalizeProjectPathForCompare } from "./DatabaseSchema.js";
+import { revokeProjectHtmlPreviewGrants } from "./LocalHtmlPreviewServer.js";
 import {
   assertInsideProject,
   buildCliSpawnEnv,
@@ -198,11 +201,25 @@ export function registerCoreIpc(rt: MainRuntime): void {
           targetDir = picked.filePaths[0];
         }
         const resolvedDir = await realpath(targetDir);
+        const dirStat = await stat(resolvedDir);
+        if (!dirStat.isDirectory()) {
+          return { ok: false, error: "请选择文件夹而不是单个文件" };
+        }
+        if (dirname(resolvedDir) === resolvedDir) {
+          return { ok: false, error: "不能将磁盘根目录关联为项目文件夹，请选择具体子目录" };
+        }
         if (isInsideAppDataDir(rt.dataDir, resolvedDir)) {
           return {
             ok: false,
             error: "不能将项目关联到应用内部数据目录中，请选择独立的本地文件夹",
           };
+        }
+        const targetKey = normalizeProjectPathForCompare(resolvedDir);
+        const existingConflict = rt.db
+          .listProjects()
+          .find((p) => p.id !== projectId && normalizeProjectPathForCompare(p.path) === targetKey);
+        if (existingConflict) {
+          return { ok: false, error: "所选文件夹已绑定到另一个项目，请选择其他目录" };
         }
         let copiedFiles = 0;
         let skippedConflicts = 0;
@@ -212,6 +229,11 @@ export function registerCoreIpc(rt: MainRuntime): void {
           skippedConflicts = migrated.skippedConflicts;
         }
         const updated = rebindProjectPath(rt.db, projectId, resolvedDir);
+        const sessions = rt.db.listSessions(projectId);
+        await Promise.allSettled(sessions.map((sess) => closeLiveSession(rt, sess.id)));
+        revokeProjectHtmlPreviewGrants(current.path);
+        rt.terminalManager?.disposeProject?.(current.path);
+        unwatchProjectFilesUnderRoot(rt, current.path);
         rt.workbenchHub?.closeWindowsForProject?.(projectId);
         stopActiveFileWatcher(rt, { force: true });
         await rt.loomCore.settingsChanged().catch(() => {});

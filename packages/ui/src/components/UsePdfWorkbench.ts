@@ -11,7 +11,7 @@ import type {
 } from "@veloom/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
-import { getVeloomClient } from "../services/VeloomClient.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
 export type PdfEditPanel =
@@ -65,6 +65,7 @@ export interface PdfWorkbenchController {
     rotations: Record<string, number>;
   }) => Promise<boolean>;
   extractPages: (pages: number[]) => Promise<boolean>;
+  canMergePdf: boolean;
   mergePdfs: () => Promise<boolean>;
   applyWatermark: (opts: {
     watermark: string;
@@ -354,10 +355,13 @@ export function usePdfWorkbench({
     [runEdit, t]
   );
 
+  const canMergePdf = typeof tryGetVeloomClient()?.files?.pickLocalAttachments === "function";
+
   const mergePdfs = useCallback(async () => {
-    if (!canEdit || !filePath || !projectRoot) return false;
+    const pickLocalAttachments = tryGetVeloomClient()?.files?.pickLocalAttachments;
+    if (!canEdit || !filePath || !projectRoot || typeof pickLocalAttachments !== "function") return false;
     try {
-      const picked = await getVeloomClient().files.pickLocalAttachments(projectRoot);
+      const picked = await pickLocalAttachments(projectRoot);
       const pdfPaths = picked.attachments
         .map((a) => a.path)
         .filter((p): p is string => Boolean(p && p.toLowerCase().endsWith(".pdf")));
@@ -434,6 +438,7 @@ export function usePdfWorkbench({
     saveForm,
     applyPageChanges,
     extractPages,
+    canMergePdf,
     mergePdfs,
     applyWatermark,
   };

@@ -384,7 +384,9 @@ export function checkContent(file: string, data: string) {
 
 function collectBundledShowcaseFiles(root: string): string[] {
   const showcaseRoot = join(root, "examples", "showcase");
-  if (!existsSync(showcaseRoot)) return [];
+  if (!existsSync(showcaseRoot)) {
+    throw new Error(`Missing required starter showcase directory: ${showcaseRoot}`);
+  }
   const out: string[] = [];
   const walk = (absDir: string, relPrefix: string) => {
     for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
@@ -398,6 +400,9 @@ function collectBundledShowcaseFiles(root: string): string[] {
     }
   };
   walk(showcaseRoot, "examples/showcase");
+  if (out.length === 0) {
+    throw new Error(`Starter showcase directory is empty: ${showcaseRoot}`);
+  }
   return out;
 }
 

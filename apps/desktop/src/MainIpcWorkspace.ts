@@ -26,7 +26,12 @@ import type {
 } from "@veloom/shared";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
 import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
-import { promoteCliScreenshotToProject, readCliScreenshotDataUrl } from "./CliToolMediaStore.js";
+import {
+  extractCliScreenshotSessionId,
+  isPathInsideCliScreenshotRoots,
+  promoteCliScreenshotToProject,
+  readCliScreenshotDataUrl,
+} from "./CliToolMediaStore.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
 import {
   assertInsideProject,
@@ -64,6 +69,7 @@ import { walkProjectFiles } from "./WorkspaceTools.js";
 import { getSharedWorkspaceCatalogDb, scheduleBackgroundCatalogRefresh } from "./WorkspaceCatalogDb.js";
 import {
   assertDetachedWindowProjectRoot,
+  assertDetachedWindowSessionScope,
   createScopedIpcRegistrar,
   registerTypedIpc,
   resolveIpcSenderWindowId,
@@ -159,12 +165,21 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     { argsSchema: twoPathsArgs }
   );
 
-  handleWb("veloom:files:readImageDataUrl", async (_e, filePath: string, projectRoot?: string | null) => {
-    const cliMedia = await readCliScreenshotDataUrl(filePath, {
+  handleWb("veloom:files:readImageDataUrl", async (e, filePath: string, projectRoot?: string | null) => {
+    const senderWindowId = resolveIpcSenderWindowId(rt, e);
+    const cliEnv = {
       dataDir: rt.dataDir,
       codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
-    });
-    if (cliMedia) return cliMedia;
+    };
+    const isCliRoot = await isPathInsideCliScreenshotRoots(filePath, cliEnv);
+    if (isCliRoot) {
+      if (senderWindowId !== "main") {
+        const cliSessionId = await extractCliScreenshotSessionId(filePath, cliEnv);
+        assertDetachedWindowSessionScope(rt, e, cliSessionId);
+      }
+      const cliMedia = await readCliScreenshotDataUrl(filePath, cliEnv);
+      if (cliMedia) return cliMedia;
+    }
     if (!projectRoot) {
       throw new Error("目标图片不在允许访问的目录范围内");
     }
@@ -209,15 +224,22 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
 
   handleWb(
     "veloom:files:promoteToolScreenshotToProject",
-    async (_e, params: { sourcePath: string; projectRoot: string; fileName?: string }) => {
+    async (e, params: { sourcePath: string; projectRoot: string; fileName?: string }) => {
+      const cliEnv = {
+        dataDir: rt.dataDir,
+        codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
+      };
+      if (resolveIpcSenderWindowId(rt, e) !== "main") {
+        if (await isPathInsideCliScreenshotRoots(params.sourcePath, cliEnv)) {
+          const cliSessionId = await extractCliScreenshotSessionId(params.sourcePath, cliEnv);
+          assertDetachedWindowSessionScope(rt, e, cliSessionId);
+        }
+      }
       return promoteCliScreenshotToProject({
         sourcePath: params.sourcePath,
         projectRoot: params.projectRoot,
         fileName: params.fileName,
-        envOptions: {
-          dataDir: rt.dataDir,
-          codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
-        },
+        envOptions: cliEnv,
         assertInsideProject: assertInside,
         onProjectFileWritten: (absPath) => markAppWritten(rt, absPath),
       });

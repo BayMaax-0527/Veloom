@@ -57,7 +57,10 @@ export function normalizeProjectPathForCompare(
     }
   }
   if (platform === "win32") {
-    const normalized = win32Path.normalize(candidate.replace(/\//g, "\\"));
+    let winCandidate = candidate.replace(/\//g, "\\");
+    if (/^\\\\\?\\UNC\\/i.test(winCandidate)) winCandidate = `\\\\${winCandidate.slice(8)}`;
+    else if (/^\\\\\?\\[A-Za-z]:\\/.test(winCandidate)) winCandidate = winCandidate.slice(4);
+    const normalized = win32Path.normalize(winCandidate);
     const stripped = /^[A-Za-z]:\\+$/.test(normalized)
       ? `${normalized.slice(0, 2)}\\`
       : normalized.replace(/\\+$/, "");
