@@ -19,6 +19,7 @@ import { PHASE3_IPC_SCHEMAS } from "./IpcSchemasPhase3.js";
 import { PHASE4_IPC_SCHEMAS } from "./IpcSchemasPhase4.js";
 import { AGENT_IPC_SCHEMAS, agentRuntimePreferencesSchema } from "./IpcAgentSchemas.js";
 import { CUA_IPC_SCHEMAS } from "./IpcCuaSchemas.js";
+import { WORKBENCH_IPC_SCHEMAS } from "./IpcWorkbenchSchemas.js";
 
 function omitSchemas(
   source: Readonly<Record<string, z.ZodType>>,
@@ -908,4 +909,5 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ...PHASE3_IPC_SCHEMAS,
   ...PHASE4_IPC_SCHEMAS,
   ...AGENT_IPC_SCHEMAS,
+  ...WORKBENCH_IPC_SCHEMAS,
 };
