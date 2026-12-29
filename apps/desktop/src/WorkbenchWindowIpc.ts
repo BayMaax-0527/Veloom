@@ -94,6 +94,10 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
       return hub.dockWindowToMain(senderWindowId, {
         insertIndex: request.insertIndex,
         transferSnapshots: request.transferSnapshots,
+        dockMode: request.dockMode,
+        targetSessionId: request.targetSessionId,
+        allowProjectSwitch: request.allowProjectSwitch,
+        spaceFilePath: request.spaceFilePath,
       });
     },
     { scope: "workbench-only" }

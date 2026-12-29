@@ -9,12 +9,14 @@ import {
   WORKBENCH_WINDOW_I18N_KEYS,
   type WorkbenchBounds,
   type WorkbenchConsumeTransferResult,
+  type WorkbenchDockSpaceFileTarget,
   type WorkbenchDropTargetState,
   type WorkbenchDropZonesPayload,
   type WorkbenchGroupSnapshot,
   type WorkbenchPersistedDetachedWindow,
   type WorkbenchScreenPoint,
   type WorkbenchSerializedTab,
+  type WorkbenchSessionBrief,
   type WorkbenchStateUpdatePayload,
   type WorkbenchStateUpdateReason,
   type WorkbenchSyncMainGroupRequest,
@@ -588,6 +590,11 @@ export function buildWorkbenchWindowSummaries(params: {
       openFilePaths: collectPreviewFilePaths(mainGroup.tabs),
       focused: Boolean(mainWindow && !mainWindow.isDestroyed?.() && mainWindow.isFocused?.()),
       bounds: mainBounds,
+      ...(mainGroup.mainNavTab !== undefined ? { mainNavTab: mainGroup.mainNavTab } : {}),
+      activeSessionId: mainGroup.activeSessionId,
+      ...(mainGroup.activeSessionTitle !== undefined
+        ? { activeSessionTitle: mainGroup.activeSessionTitle }
+        : {}),
     },
   ];
   for (const record of detached.values()) {
@@ -605,9 +612,25 @@ export function buildWorkbenchWindowSummaries(params: {
       openFilePaths: collectPreviewFilePaths(record.group.tabs),
       focused: Boolean(record.win && !record.win.isDestroyed?.() && record.win.isFocused?.()),
       bounds: record.bounds,
+      ...(record.group.originKind !== undefined ? { originKind: record.group.originKind } : {}),
+      ...(record.group.originSessionId !== undefined
+        ? { originSessionId: record.group.originSessionId }
+        : {}),
+      activeSessionId: record.group.activeSessionId,
     });
   }
   return summaries;
+}
+
+export interface WorkbenchStatePayloadExtras {
+  expandMainPane?: boolean;
+  collapseMainPane?: boolean;
+  dockTargetSessionId?: string | null;
+  dockToProjectId?: string | null;
+  dockSpaceFile?: WorkbenchDockSpaceFileTarget;
+  dockIncomingTabs?: WorkbenchSerializedTab[];
+  dockActiveTabId?: string;
+  dockInsertIndex?: number;
 }
 
 export function buildWorkbenchStatePayload(params: {
@@ -619,8 +642,8 @@ export function buildWorkbenchStatePayload(params: {
   maxDetachedWindows: number;
   revision: number;
   reason?: WorkbenchStateUpdateReason;
-  expandMainPane?: boolean;
-  collapseMainPane?: boolean;
+  recentSessions?: WorkbenchSessionBrief[];
+  extras?: WorkbenchStatePayloadExtras;
 }): WorkbenchStateUpdatePayload {
   const {
     windowId,
@@ -631,8 +654,8 @@ export function buildWorkbenchStatePayload(params: {
     maxDetachedWindows,
     revision,
     reason,
-    expandMainPane,
-    collapseMainPane,
+    recentSessions,
+    extras,
   } = params;
   const group =
     windowId === "main"
@@ -656,8 +679,17 @@ export function buildWorkbenchStatePayload(params: {
     dropTarget,
     maxDetachedWindows,
     ...(reason ? { reason } : {}),
-    ...(expandMainPane !== undefined ? { expandMainPane } : {}),
-    ...(collapseMainPane !== undefined ? { collapseMainPane } : {}),
+    ...(recentSessions !== undefined ? { recentSessions } : {}),
+    ...(extras?.expandMainPane !== undefined ? { expandMainPane: extras.expandMainPane } : {}),
+    ...(extras?.collapseMainPane !== undefined ? { collapseMainPane: extras.collapseMainPane } : {}),
+    ...(extras?.dockTargetSessionId !== undefined ? { dockTargetSessionId: extras.dockTargetSessionId } : {}),
+    ...(extras?.dockToProjectId !== undefined ? { dockToProjectId: extras.dockToProjectId } : {}),
+    ...(extras?.dockSpaceFile !== undefined ? { dockSpaceFile: structuredClone(extras.dockSpaceFile) } : {}),
+    ...(extras?.dockIncomingTabs !== undefined
+      ? { dockIncomingTabs: extras.dockIncomingTabs.map(cloneWorkbenchTab) }
+      : {}),
+    ...(extras?.dockActiveTabId !== undefined ? { dockActiveTabId: extras.dockActiveTabId } : {}),
+    ...(extras?.dockInsertIndex !== undefined ? { dockInsertIndex: extras.dockInsertIndex } : {}),
   };
 }
 
@@ -757,6 +789,8 @@ export function buildRestoredDetachedGroup(params: {
     projectRoot: entry.projectRoot,
     projectName: entry.projectName,
     activeSessionId: entry.activeSessionId,
+    ...(entry.originKind !== undefined ? { originKind: entry.originKind } : {}),
+    ...(entry.originSessionId !== undefined ? { originSessionId: entry.originSessionId } : {}),
     tabs,
     activeTabId: tabs.some((tab) => tab.id === entry.activeTabId) ? entry.activeTabId : tabs[0]!.id,
     revision,
@@ -788,6 +822,8 @@ export function buildGroupFromSyncRequest(
     projectRoot: snapshot.projectRoot,
     projectName: snapshot.projectName,
     activeSessionId: snapshot.activeSessionId,
+    ...(snapshot.activeSessionTitle !== undefined ? { activeSessionTitle: snapshot.activeSessionTitle } : {}),
+    ...(snapshot.mainNavTab !== undefined ? { mainNavTab: snapshot.mainNavTab } : {}),
     tabs: snapshot.tabs.map(cloneWorkbenchTab),
     activeTabId: snapshot.activeTabId,
     revision,

@@ -520,6 +520,7 @@ export class WorkbenchDragCoordinator {
       canCreateNewWindow: boolean;
       maxWindows: number;
       willMoveExistingWindow: boolean;
+      dockToSpaceHint?: boolean;
     }
   ): WorkbenchDragGhostState {
     const variantHints = this.buildVariantHints(options.maxWindows);
@@ -557,7 +558,9 @@ export class WorkbenchDragCoordinator {
     if (target.mode === "edge" && target.active && target.targetWindowId === "main") {
       return {
         ...shared,
-        hint: variantHints.dock,
+        hint: options.dockToSpaceHint
+          ? tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.dragGhostDockSpace)
+          : variantHints.dock,
         tone: "accent",
         presentation: "tabpill",
         variant: "dock",
@@ -628,6 +631,7 @@ export class WorkbenchDragCoordinator {
     canCreateNewWindow: boolean;
     maxWindows: number;
     willMoveExistingWindow: boolean;
+    dockToSpaceHint?: boolean;
     showGhost: boolean;
   }): { session: ActiveWorkbenchDragSession; dropTarget: WorkbenchDropTargetState } {
     this.cleanupGhost();
@@ -671,6 +675,7 @@ export class WorkbenchDragCoordinator {
     canCreateNewWindow: boolean;
     maxWindows: number;
     willMoveExistingWindow: boolean;
+    dockToSpaceHint?: boolean;
     showGhost: boolean;
   }): { dropTarget: WorkbenchDropTargetState | null; changed: boolean } {
     const session = this.activeDrag;
