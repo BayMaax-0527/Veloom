@@ -1,7 +1,7 @@
-import { primaryEngine } from "@veloom/context-loom/core/ModelScope";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { type Binding, check, clearIdentity, iso, key } from "@veloom/context-loom/core/Contracts";
+import { primaryEngine } from "@veloom/context-loom/core/ModelScope";
 import type { LiteDomain, LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { publishObservation } from "@veloom/context-loom/lite/LoomSchedule";
 import {
@@ -21,12 +21,21 @@ import { expireSupplements, lastLiteClear, type SourceCursor } from "./LiteSourc
 import {
   forgetTemporaryBuffer,
   loadTemporaryBuffer,
-  saveTemporaryBuffer,
   recoveryWindow,
   type Sample,
+  saveTemporaryBuffer,
 } from "./LiteTemporaryBuffer.js";
 import { bindRemote, type RemoteTarget, sampleRemote, verifyRemote } from "./LiteTemporaryRemote.js";
 import type { MainRuntime } from "./MainRuntime.js";
+
+export {
+  type ApproveSupplementInput,
+  approveSupplementCandidate,
+  declineSupplementByCode,
+  matchSupplementCandidates,
+  type SupplementCandidate,
+  type SupplementMatchOptions,
+} from "./LiteSupplementMatch.js";
 
 type Chats = Parameters<typeof chatBinding>[0];
 type Refresh = () => Promise<Access>;

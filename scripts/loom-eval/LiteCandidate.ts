@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { hash } from "@veloom/context-loom/core/Contracts";
+import { hash, matchesReportedModel } from "@veloom/context-loom/core/Contracts";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { searchLoom } from "@veloom/context-loom/lite/LoomSearch";
 import { runLoom } from "@veloom/context-loom/lite/LoomUnderstand";
@@ -8,8 +8,10 @@ import type { LiteIO } from "@veloom/context-loom/lite/LoomWork";
 import Excel from "exceljs";
 import { previewMove, workbookRows } from "../../apps/desktop/src/LiteFileWorkbook.js";
 import { toLiteOriginal } from "../../apps/desktop/src/LiteSources.js";
+import { resolveLiteEvalProfile } from "./LiteAcceptance.js";
 import { bindings, headers, manager, rows, sheet } from "./LiteAcceptanceData.js";
 import { type RecordEntry, runAcceptance } from "./LiteAcceptanceLive.js";
+import { evaluateDatabaseSupersessionConflicts } from "./LiteReplayMetrics.js";
 
 // This fixture loads only synthetic XLSX bytes. It has no filesystem writer or message sender.
 async function testWorkbook(id: string, log: RecordEntry) {
@@ -53,6 +55,10 @@ async function testWorkbook(id: string, log: RecordEntry) {
 }
 
 runAcceptance("lite", async ({ dir, model, infer, log, batches }) => {
+  const evalProfile = resolveLiteEvalProfile({
+    ...process.env,
+    VELOOM_EVAL_MODEL: process.env.VELOOM_EVAL_MODEL ?? model,
+  });
   const store = new LoomLiteDb(join(dir, "loom-lite.sqlite"));
   const { db } = store;
   const select = (q: string) => db.prepare(q).all();
@@ -61,7 +67,13 @@ runAcceptance("lite", async ({ dir, model, infer, log, batches }) => {
   try {
     for (const [index, batch] of batches.entries()) {
       const now = Date.parse(batch.at);
-      log("batch", { index, now: batch.at, input: batch.input, gap: batch.gap });
+      log("batch", {
+        index,
+        evalProfile: evalProfile.profile,
+        now: batch.at,
+        input: batch.input,
+        gap: batch.gap,
+      });
       for (const b of bindings)
         store.source({
           source_id: b.source,
@@ -87,10 +99,15 @@ runAcceptance("lite", async ({ dir, model, infer, log, batches }) => {
         role: manager.role,
         rules: manager.rules,
         signal,
+        hasLightModel: evalProfile.profile === "mixed" && Boolean(evalProfile.lightModel),
         review: index > 0 && now - Date.parse(batches[index - 1].at) >= 2 * 86400000,
         infer: async (req) => {
           const result = await infer(req, signal);
-          assert.equal(result.reported, model);
+          const expectedModel =
+            evalProfile.profile === "mixed" && req.stage === "S1" && evalProfile.lightModel
+              ? evalProfile.lightModel
+              : model;
+          assert.ok(matchesReportedModel(expectedModel, result.reported));
           assert.ok(!result.rejected);
           return result.text;
         },
@@ -103,9 +120,12 @@ runAcceptance("lite", async ({ dir, model, infer, log, batches }) => {
       const cards = select(
         "SELECT work_id AS workId,work_revision AS revision,title,status_badge AS status,card_state AS state,due_label AS due,prepared_summary AS summary,facets_json FROM work_cards"
       ).map(({ facets_json, ...c }) => ({ ...c, facets: JSON.parse(String(facets_json)) }));
+      const supersessionAudit = evaluateDatabaseSupersessionConflicts(store, now);
       log("snapshot", {
         index,
+        evalProfile: evalProfile.profile,
         ...result,
+        supersessionAudit,
         work,
         cards,
         memory: select(

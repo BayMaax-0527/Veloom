@@ -3,23 +3,51 @@ import { z } from "zod";
 const note = z.string().trim().min(1).max(320);
 const instant = z.iso.datetime({ offset: true });
 
+export const publicHost = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(100)
+  .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,60}[a-z0-9])?\.)+[a-z]{2,16}$/)
+  .refine(
+    (s) =>
+      !/(?:^|\.)(?:local|localhost|internal|lan|corp|home|intranet|test|invalid|example)$/i.test(s) &&
+      !/\d{5}|[a-z0-9]{25}/i.test(s)
+  );
+
+export const publicTerms = z
+  .string()
+  .trim()
+  .min(2)
+  .max(64)
+  .regex(/^[\p{Letter}0-9]+(?:(?: +|-)[\p{Letter}0-9]+)*$/u)
+  .refine((s) => !/\d{5}/.test(s.replace(/[ -]/g, "")) && !/[a-z0-9]{21}/i.test(s));
+
 // This is the *entire* outbound payload. Neither URLs nor free-form trailing search operators are accepted.
-export const publicTarget = z.strictObject({
-  host: z
-    .string()
-    .max(100)
-    .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,60}[a-z0-9])?\.)+[a-z]{2,16}$/)
-    .refine(
-      (s) => !/(?:^|\.)(?:local|localhost|internal|lan|corp|home|test|invalid)$|\d{5}|[a-z0-9]{25}/i.test(s)
-    ),
-  terms: z
-    .string()
-    .trim()
-    .min(2)
-    .max(64)
-    .regex(/^[\p{Letter}0-9 ]+$/u)
-    .refine((s) => !/\d{5}/.test(s.replaceAll(" ", "")) && !/[a-z0-9]{21}/i.test(s)),
-});
+// Accepts legacy `{ host, terms }`, multi-domain `{ hosts?: string[], terms }` (up to 3 root domains),
+// or omitted hosts for public emergencies, holidays, or CVEs whose official publisher domain is unknown upfront.
+export const publicTarget = z
+  .strictObject({
+    host: publicHost.optional(),
+    hosts: z.array(publicHost).max(3).optional(),
+    terms: publicTerms,
+  })
+  .refine((t) => !(t.host && t.hosts?.length), {
+    message: "Provide either host or hosts (up to 3 domains), not both",
+  });
+
+export function targetHosts(target: z.infer<typeof publicTarget>): string[] {
+  if (target.host) return [target.host.toLowerCase()];
+  if (!target.hosts?.length) return [];
+  return [...new Set(target.hosts.map((h) => h.toLowerCase()))].slice(0, 3);
+}
+
+export function isAllowedPublicResearchHostname(hostname: string, hosts: readonly string[]): boolean {
+  const clean = hostname.trim().toLowerCase().replace(/\.$/, "");
+  if (!publicHost.safeParse(clean).success) return false;
+  if (hosts.length === 0) return true;
+  return hosts.some((allowed) => clean === allowed || clean.endsWith(`.${allowed}`));
+}
 
 export const investigation = z.strictObject({
   originalId: z.string().regex(/^O[1-9]\d{0,2}$/),
