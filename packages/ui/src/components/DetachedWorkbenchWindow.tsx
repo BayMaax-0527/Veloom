@@ -9,19 +9,24 @@ import type {
 } from "@veloom/shared/Types";
 import type {
   DetachedWorkbenchWindowId,
+  WorkbenchForwardTargetSessionMode,
   WorkbenchStateUpdatePayload,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applySidechatStreamEvent } from "../app/UseAgentPowerTools.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import styles from "./DetachedWorkbenchWindow.module.css";
-import { FloatingToastViewport, ToastScopeProvider } from "./FloatingToast.js";
+import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import {
   RightWorkbenchPane,
   type WorkbenchDockSyncApi,
   type WorkbenchPaneTabActions,
 } from "./RightWorkbenchPane.js";
+import type {
+  DetachedSendToAiTargetProps,
+  DetachedSendToAiTargetSelection,
+} from "./RightWorkbenchSendToAiPill.js";
 import type { SidechatTabRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
 import { resolveTabDragIconKind } from "./TabStripTearOffHelpers.js";
 import { useDetachedWindowDragHandle } from "./UseTabStripTearOff.js";
@@ -29,7 +34,9 @@ import {
   forwardWorkbenchActionToMainChat,
   markTerminalMigrating,
   prepareTabsForMigration,
+  type WorkbenchDockContext,
 } from "./UseWorkbenchDockSync.js";
+import { resolveDefaultSendTarget } from "./WorkbenchDockRoutingHelpers.js";
 
 export interface DetachedWorkbenchWindowProps {
   windowId: DetachedWorkbenchWindowId;
@@ -56,6 +63,27 @@ function detectPlatform(): "darwin" | "other" {
   return /mac/i.test(navigator.platform || navigator.userAgent) ? "darwin" : "other";
 }
 
+function buildForwardTargetFields(target: DetachedSendToAiTargetSelection): {
+  targetSessionMode: WorkbenchForwardTargetSessionMode;
+  sessionId: string | null;
+  targetSessionTitle: string | null;
+} {
+  const cleanSessionId = target.sessionId?.trim() || null;
+  const cleanLabel = target.label.trim().slice(0, 512) || null;
+  if (target.mode === "new_chat" || (target.mode === "session" && !cleanSessionId)) {
+    return {
+      targetSessionMode: "new_chat",
+      sessionId: null,
+      targetSessionTitle: cleanLabel,
+    };
+  }
+  return {
+    targetSessionMode: target.mode,
+    sessionId: cleanSessionId,
+    targetSessionTitle: cleanLabel,
+  };
+}
+
 export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowProps) {
   const { t } = useT();
   const [groupCtx, setGroupCtx] = useState<DetachedGroupContext>({
@@ -77,6 +105,11 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
     activeTitle: string | null;
     activeIconKind?: string;
   }>({ tabIds: [], activeTitle: null });
+  const [dockContext, setDockContext] = useState<WorkbenchDockContext | null>(null);
+  const [selectedTargetOverride, setSelectedTargetOverride] = useState<{
+    projectId: string | null;
+    target: DetachedSendToAiTargetSelection;
+  } | null>(null);
 
   const fileChangeSeqRef = useRef(0);
   const webUrlSeqRef = useRef(0);
@@ -324,7 +357,106 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
 
   const handleDockSyncChange = useCallback((sync: WorkbenchDockSyncApi) => {
     dockSyncRef.current = sync;
+    setDockContext((prev) => (prev === sync.dockContext ? prev : sync.dockContext));
   }, []);
+
+  const newChatLabel = t("dr.wb.newChatLabel");
+  const recentSessions = dockContext?.recentSessions ?? [];
+  const defaultSendTarget = useMemo<DetachedSendToAiTargetSelection>(
+    () =>
+      resolveDefaultSendTarget({
+        projectId: groupCtx.projectId,
+        mainNavTab: dockContext?.mainNavTab ?? null,
+        mainProjectId: dockContext?.mainProjectId ?? null,
+        mainActiveSessionId: dockContext?.mainActiveSessionId ?? null,
+        mainActiveSessionTitle: dockContext?.mainActiveSessionTitle ?? null,
+        originKind: dockContext?.originKind ?? null,
+        originSessionId: dockContext?.originSessionId ?? null,
+        recentSessions,
+        newChatLabel,
+      }),
+    [
+      groupCtx.projectId,
+      dockContext?.mainNavTab,
+      dockContext?.mainProjectId,
+      dockContext?.mainActiveSessionId,
+      dockContext?.mainActiveSessionTitle,
+      dockContext?.originKind,
+      dockContext?.originSessionId,
+      recentSessions,
+      newChatLabel,
+    ]
+  );
+
+  useEffect(() => {
+    if (!selectedTargetOverride) return;
+    if (selectedTargetOverride.projectId !== groupCtx.projectId) {
+      setSelectedTargetOverride(null);
+      return;
+    }
+    if (selectedTargetOverride.target.mode !== "session" || !dockContext) return;
+    const targetId = selectedTargetOverride.target.sessionId;
+    if (!targetId || !dockContext.recentSessions.some((session) => session.id === targetId)) {
+      setSelectedTargetOverride(null);
+    }
+  }, [selectedTargetOverride, groupCtx.projectId, dockContext]);
+
+  const resolvedOverride = useMemo<DetachedSendToAiTargetSelection | null>(() => {
+    if (!selectedTargetOverride || selectedTargetOverride.projectId !== groupCtx.projectId) {
+      return null;
+    }
+    const { target } = selectedTargetOverride;
+    if (target.mode === "new_chat") {
+      return { mode: "new_chat", sessionId: null, label: newChatLabel };
+    }
+    if (target.mode === "session") {
+      const targetId = target.sessionId;
+      if (!targetId) return null;
+      if (dockContext) {
+        const matched = dockContext.recentSessions.find((session) => session.id === targetId);
+        if (!matched) return null;
+        return {
+          mode: "session",
+          sessionId: targetId,
+          label: matched.title.trim() || target.label || newChatLabel,
+        };
+      }
+    }
+    return target;
+  }, [selectedTargetOverride, groupCtx.projectId, dockContext, newChatLabel]);
+
+  const effectiveTarget = resolvedOverride ?? defaultSendTarget;
+  const effectiveTargetRef = useRef<DetachedSendToAiTargetSelection>(effectiveTarget);
+  effectiveTargetRef.current = effectiveTarget;
+
+  const handleSelectSendTarget = useCallback((next: DetachedSendToAiTargetSelection) => {
+    effectiveTargetRef.current = next;
+    setSelectedTargetOverride({ projectId: groupCtxRef.current.projectId, target: next });
+  }, []);
+
+  const mainSameProject = Boolean(
+    dockContext && (dockContext.mainProjectId ?? null) === (groupCtx.projectId ?? null)
+  );
+  const detachedSendTarget = useMemo<DetachedSendToAiTargetProps>(
+    () => ({
+      targetMode: effectiveTarget.mode,
+      targetSessionId: effectiveTarget.sessionId,
+      targetLabel: effectiveTarget.label,
+      mainActiveSessionId: dockContext?.mainActiveSessionId ?? null,
+      mainSameProject,
+      recentSessions,
+      onSelectTarget: handleSelectSendTarget,
+    }),
+    [
+      effectiveTarget.mode,
+      effectiveTarget.sessionId,
+      effectiveTarget.label,
+      dockContext?.mainActiveSessionId,
+      mainSameProject,
+      recentSessions,
+      handleSelectSendTarget,
+    ]
+  );
 
   const handleCloseEmptyDetachedWindow = useCallback(() => {
     void window.veloom?.workbench?.closeEmptyWindow?.({ windowId }).catch(() => {});
@@ -334,45 +466,61 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
   const handleAskAiForSelection = useCallback(
     async (promptText: string, reference?: PromptAttachment): Promise<boolean> => {
       const ctx = groupCtxRef.current;
-      return forwardWorkbenchActionToMainChat({
-        sourceWindowId: windowId,
-        projectId: ctx.projectId,
-        projectRoot: ctx.projectRoot,
-        projectName: ctx.projectName,
-        sessionId: ctx.activeSessionId,
-        focusMainWindow: true,
-        action: {
-          type: "send_selection",
-          text: promptText,
-          sourceLabel: reference?.name,
-          filePath: reference?.path,
-          relativePath: reference?.relativePath,
+      const targetFields = buildForwardTargetFields(effectiveTargetRef.current);
+      const ok = await forwardWorkbenchActionToMainChat(
+        {
+          sourceWindowId: windowId,
+          projectId: ctx.projectId,
+          projectRoot: ctx.projectRoot,
+          projectName: ctx.projectName,
+          ...targetFields,
+          focusMainWindow: true,
+          action: {
+            type: "send_selection",
+            text: promptText,
+            sourceLabel: reference?.name,
+            filePath: reference?.path,
+            relativePath: reference?.relativePath,
+          },
         },
-      });
+        { silentToast: true }
+      );
+      if (!ok) {
+        pushFloatingToast(t("dr.wb.forwardFailed"), { scope: "right", tone: "error" });
+      }
+      return ok;
     },
-    [windowId]
+    [windowId, t]
   );
 
   const handleAttachToMainChat = useCallback(
-    (attachment: PromptAttachment) => {
+    async (attachment: PromptAttachment): Promise<boolean> => {
       const ctx = groupCtxRef.current;
-      void forwardWorkbenchActionToMainChat({
-        sourceWindowId: windowId,
-        projectId: ctx.projectId,
-        projectRoot: ctx.projectRoot,
-        projectName: ctx.projectName,
-        sessionId: ctx.activeSessionId,
-        focusMainWindow: true,
-        action: {
-          type: "attach_file",
-          filePath: attachment.path ?? attachment.relativePath ?? attachment.name,
-          relativePath: attachment.relativePath,
-          name: attachment.name,
-          attachment,
+      const targetFields = buildForwardTargetFields(effectiveTargetRef.current);
+      const ok = await forwardWorkbenchActionToMainChat(
+        {
+          sourceWindowId: windowId,
+          projectId: ctx.projectId,
+          projectRoot: ctx.projectRoot,
+          projectName: ctx.projectName,
+          ...targetFields,
+          focusMainWindow: true,
+          action: {
+            type: "attach_file",
+            filePath: attachment.path ?? attachment.relativePath ?? attachment.name,
+            relativePath: attachment.relativePath,
+            name: attachment.name,
+            attachment,
+          },
         },
-      });
+        { silentToast: true }
+      );
+      if (!ok) {
+        pushFloatingToast(t("dr.wb.forwardFailed"), { scope: "right", tone: "error" });
+      }
+      return ok;
     },
-    [windowId]
+    [windowId, t]
   );
 
   const handleInsertSidechatReply = useCallback(
@@ -380,20 +528,25 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
       const clean = text.trim();
       if (!clean) return;
       const ctx = groupCtxRef.current;
+      const targetFields = buildForwardTargetFields(effectiveTargetRef.current);
       const activeTab = tabsStateRef.current.tabs.find((tab) => tab.id === tabsStateRef.current.activeTabId);
       const sidechatId = activeTab?.kind === "sidechat" ? activeTab.sidechatId : "";
+      const actionSessionId =
+        (targetFields.targetSessionMode === "new_chat" ? null : targetFields.sessionId) ??
+        ctx.activeSessionId ??
+        undefined;
       void forwardWorkbenchActionToMainChat({
         sourceWindowId: windowId,
         projectId: ctx.projectId,
         projectRoot: ctx.projectRoot,
         projectName: ctx.projectName,
-        sessionId: ctx.activeSessionId,
+        ...targetFields,
         focusMainWindow: true,
         action: {
           type: "insert_sidechat_reply",
           sidechatId,
           text: clean,
-          sessionId: ctx.activeSessionId ?? undefined,
+          ...(actionSessionId ? { sessionId: actionSessionId } : {}),
         },
       });
     },
@@ -410,6 +563,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
         projectRoot: ctx.projectRoot,
         projectName: ctx.projectName,
         sessionId: ctx.activeSessionId,
+        targetSessionMode: "session",
         focusMainWindow: true,
         action: {
           type: "open_session",
@@ -614,6 +768,7 @@ export function DetachedWorkbenchWindow({ windowId }: DetachedWorkbenchWindowPro
             onOpenInlineAiReply={handleOpenInlineAiReply}
             onAskAiForSelection={handleAskAiForSelection}
             allowChatTodo={false}
+            detachedSendTarget={detachedSendTarget}
             onAttachFileToChat={handleAttachToMainChat}
             onAttachImageToChat={handleAttachToMainChat}
           />
