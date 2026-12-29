@@ -2,11 +2,13 @@ import {
   type AppPreferences,
   type AppPreferencesPatch,
   type CliOverrideConfig,
+  MAX_DETACHED_WORKBENCH_WINDOWS,
   normalizeLoomiAppearance,
   type VeloomApi,
   type WebSearchConfigPatch,
   type WebSearchProviderId,
   type WebSearchPublicConfig,
+  type WorkbenchWindowApi,
 } from "@veloom/shared";
 
 function mergeNullableRecord<T extends object>(
@@ -321,6 +323,55 @@ export function createMockAgentBridge(overrides?: Partial<VeloomApi["agent"]>): 
       resumeGoal: async () => ({ ok: true }),
       clearGoal: async () => ({ ok: true, cleared: true }),
       onGoalUpdated: () => () => {},
+    },
+    overrides
+  );
+}
+
+export function createMockWorkbenchBridge(overrides?: Partial<WorkbenchWindowApi>): WorkbenchWindowApi {
+  return makeNamespaceProxy<WorkbenchWindowApi>(
+    {
+      getState: async (windowId = "main") => ({
+        windowId,
+        group: {
+          windowId,
+          projectId: null,
+          projectRoot: null,
+          projectName: null,
+          activeSessionId: null,
+          tabs: [],
+          activeTabId: "",
+          revision: 0,
+        },
+        windows: [],
+        dropTarget: null,
+        maxDetachedWindows: MAX_DETACHED_WORKBENCH_WINDOWS,
+        reason: "init",
+      }),
+      syncMainGroup: async (snapshot) => ({
+        windowId: "main",
+        group: { windowId: "main", ...snapshot, revision: 1 },
+        windows: [],
+        dropTarget: null,
+        maxDetachedWindows: MAX_DETACHED_WORKBENCH_WINDOWS,
+        reason: "sync",
+      }),
+      detachTabs: async () => ({ ok: false, errorCode: "invalid_request", error: "mock" }),
+      mergeTabs: async () => ({ ok: false, errorCode: "invalid_request", error: "mock" }),
+      dockWindow: async () => ({ ok: true, mergedTabIds: [] }),
+      closeEmptyWindow: async () => ({ ok: true, closed: false }),
+      consumeTransfer: async () => ({ ok: true, snapshot: null }),
+      forwardToMainChat: async () => ({ ok: true }),
+      reportDropZones: async () => ({ ok: true }),
+      dragStart: async () => ({ ok: true, dragId: "mock-drag", dropTarget: null }),
+      dragMove: async () => ({ ok: true, dropTarget: null }),
+      dragEnd: async () => ({ ok: true, action: "noop" }),
+      moveWindow: async () => ({ ok: true }),
+      restoreLayout: async () => ({ ok: true, restoredWindowIds: [], skippedCount: 0 }),
+      listWindows: async () => [],
+      onStateUpdated: () => () => {},
+      onDropTargetUpdated: () => () => {},
+      onForwardedToMainChat: () => () => {},
     },
     overrides
   );

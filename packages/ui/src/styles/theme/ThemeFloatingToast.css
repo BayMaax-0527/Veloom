@@ -1,5 +1,6 @@
 /* ── Global & Right-Pane Floating Auto-Dismiss Toast System ── */
-html[data-loomi-popup] {
+html[data-loomi-popup],
+html[data-workbench-window] {
   --vl-sidebar-width: 0px;
   --vl-right-width: 0px;
 }

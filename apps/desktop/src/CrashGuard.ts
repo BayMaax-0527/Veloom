@@ -119,11 +119,50 @@ export function installMainProcessCrashGuards(rt: MainRuntime): void {
   });
 }
 
+export type WorkbenchCrashCleanupReason = "render-process-gone" | "closed";
+export type WorkbenchCrashCleanupCallback = (reason: WorkbenchCrashCleanupReason) => void;
+
 export interface WindowResilienceOptions {
   label: string;
   devUrl?: string | null;
   allowAutoReload?: boolean;
   reloadTarget?: () => void;
+  /**
+   * Optional detached workbench window identifier (`det-*`).
+   * When set on a non-main window, fatal crash or close disposes only PTYs owned
+   * by this window ID and invokes `onWorkbenchCleanup` without disturbing main-window state.
+   */
+  workbenchWindowId?: string;
+  onWorkbenchCleanup?: WorkbenchCrashCleanupCallback;
+}
+
+export interface WorkbenchCrashGuardOptions {
+  devUrl?: string | null;
+  allowAutoReload?: boolean;
+  reloadTarget?: () => void;
+  onCleanup?: WorkbenchCrashCleanupCallback;
+}
+
+/**
+ * Attaches renderer crash recovery, hang telemetry, navigation confinement,
+ * and window-scoped PTY/state cleanup to a detached workbench BrowserWindow.
+ */
+export function attachWorkbenchCrashGuard(
+  rt: MainRuntime,
+  win: BrowserWindow,
+  windowId: string,
+  optionsOrCleanup?: WorkbenchCrashGuardOptions | WorkbenchCrashCleanupCallback
+): void {
+  const opts: WorkbenchCrashGuardOptions =
+    typeof optionsOrCleanup === "function" ? { onCleanup: optionsOrCleanup } : (optionsOrCleanup ?? {});
+  attachWindowResilience(rt, win, {
+    label: `WorkbenchWindow:${windowId}`,
+    devUrl: opts.devUrl,
+    allowAutoReload: opts.allowAutoReload ?? true,
+    reloadTarget: opts.reloadTarget,
+    workbenchWindowId: windowId,
+    onWorkbenchCleanup: opts.onCleanup,
+  });
 }
 
 /**
@@ -143,7 +182,27 @@ export function attachWindowResilience(
     : null;
   const isMainWindow = () => rt.mainWindow === win || options.label === "MainWindow";
   const isLoomiPopupWindow = () => rt.loomiPopup === win || options.label === "LoomiPopup";
+  const workbenchWindowId = options.workbenchWindowId?.trim() || null;
   let wasLoomiPopup = isLoomiPopupWindow();
+  let workbenchCleanupInvoked = false;
+  const runWorkbenchCleanup = (reason: WorkbenchCrashCleanupReason) => {
+    if (!workbenchWindowId) return;
+    if (typeof rt.terminalManager?.disposeByOwner === "function") {
+      rt.terminalManager.disposeByOwner(workbenchWindowId);
+    }
+    if (!workbenchCleanupInvoked) {
+      workbenchCleanupInvoked = true;
+      try {
+        options.onWorkbenchCleanup?.(reason);
+      } catch (error) {
+        veloomLogger.error("renderer-crash", "独立工作台窗口清理回调执行失败", {
+          windowId: workbenchWindowId,
+          reason,
+          error,
+        });
+      }
+    }
+  };
   const settlePopupOwnedPrompts = () => {
     const isPopupOwned = (rawSessionId: string): boolean => {
       if (typeof rt.loomCore?.isPopupLoomiSession !== "function") return false;
@@ -183,7 +242,13 @@ export function attachWindowResilience(
     const mainWin = isMainWindow();
     if (mainWin) {
       stopActiveFileWatcher(rt);
-      rt.terminalManager?.disposeAll();
+      if (rt.isQuitting) {
+        rt.terminalManager?.disposeAll();
+      } else if (typeof rt.terminalManager?.disposeByOwner === "function") {
+        rt.terminalManager.disposeByOwner("main");
+      } else {
+        rt.terminalManager?.disposeAll?.();
+      }
       for (const [reqId, pending] of Array.from(rt.pendingPermissions?.entries() ?? [])) {
         if (pending.sessionId.startsWith("loomi:") || pending.sessionId.startsWith("loomi-scope:")) continue;
         rt.pendingPermissions.delete(reqId);
@@ -206,12 +271,15 @@ export function attachWindowResilience(
       `[${options.label}] render-process-gone reason=${details.reason} exitCode=${details.exitCode}`
     );
     const popupWin = !mainWin && (wasLoomiPopup || isLoomiPopupWindow());
+    const workbenchWin = !mainWin && !popupWin && workbenchWindowId !== null;
     if (rt.isQuitting || details.reason === "clean-exit" || process.env.VELOOM_SMOKE_TEST === "1") {
       if (popupWin) settlePopupOwnedPrompts();
+      if (workbenchWin) runWorkbenchCleanup("render-process-gone");
       return;
     }
     if (!options.allowAutoReload || win.isDestroyed()) {
       if (popupWin) settlePopupOwnedPrompts();
+      if (workbenchWin) runWorkbenchCleanup("render-process-gone");
       return;
     }
 
@@ -227,6 +295,7 @@ export function attachWindowResilience(
 
     if (!mainWin) {
       if (popupWin) settlePopupOwnedPrompts();
+      if (workbenchWin) runWorkbenchCleanup("render-process-gone");
       if (!win.isDestroyed()) win.hide();
       return;
     }
@@ -296,6 +365,8 @@ export function attachWindowResilience(
     if (wasLoomiPopup || isLoomiPopupWindow()) {
       rt.loomiPopupRecording = false;
       settlePopupOwnedPrompts();
+    } else if (!isMainWindow() && workbenchWindowId !== null) {
+      runWorkbenchCleanup("closed");
     }
   });
 

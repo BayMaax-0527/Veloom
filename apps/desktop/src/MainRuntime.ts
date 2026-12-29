@@ -44,7 +44,7 @@ import {
   naturalFileCollator,
 } from "./MainRuntimeEnv.js";
 import { MailOAuthCredentialManager } from "./MailOAuth.js";
-import { sendEvent } from "./MainRuntimeWorkspace.js";
+import { broadcastWorkbenchEvent, sendEvent } from "./MainRuntimeWorkspace.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
 import { PluginIconCache } from "./PluginIconCache.js";
@@ -68,6 +68,7 @@ import type { PortableRuntimeService } from "./PortableRuntimeService.js";
 import type { SpeechService } from "./SpeechService.js";
 import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
 import { WebSearchSessionGrantRegistry } from "./WebSearchPolicy.js";
+import type { WorkbenchWindowHub } from "./WorkbenchWindowHub.js";
 
 export { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 export {
@@ -203,6 +204,7 @@ export interface MainRuntime {
   readonly backgroundLlmCircuitBreaker: EndpointCircuitBreaker;
   mainWindow: BrowserWindow | null;
   loomiPopup: BrowserWindow | null;
+  workbenchHub: WorkbenchWindowHub | null;
   pickingLoomiFile: boolean;
   loomiPopupPinned: boolean;
   loomiPopupRecording: boolean;
@@ -296,6 +298,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     backgroundLlmCircuitBreaker: new EndpointCircuitBreaker({ failureThreshold: 5, cooldownMs: 30_000 }),
     mainWindow: null,
     loomiPopup: null,
+    workbenchHub: null,
     pickingLoomiFile: false,
     loomiPopupPinned: false,
     loomiPopupRecording: false,
@@ -331,7 +334,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
   );
   (rt as { terminalManager: TerminalSessionManager }).terminalManager = new TerminalSessionManager(
     (event) => {
-      sendTypedRendererEvent(rt.mainWindow, "veloom:terminal:event", event);
+      broadcastWorkbenchEvent(rt, "veloom:terminal:event", event);
     }
   );
   (rt as { cliAgentInstaller: CliAgentInstaller }).cliAgentInstaller = new CliAgentInstaller(

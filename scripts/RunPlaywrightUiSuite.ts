@@ -20,6 +20,8 @@ import { runBackupRecoveryFlows, runPluginsAndSecurityFlows } from "./Playwright
 import { runResilienceAndA11yFlows } from "./PlaywrightFlowsResilienceAndA11y.js";
 import { runSpaceFilesFlows } from "./PlaywrightFlowsSpaceFiles.js";
 import { runVisualConsistencyFlows } from "./PlaywrightFlowsVisualConsistency.js";
+import { runWorkbenchExtraFlows } from "./PlaywrightFlowsWorkbenchExtra.js";
+import { runWorkbenchMultiWindowFlows } from "./PlaywrightFlowsWorkbenchMultiWindow.js";
 import {
   closeElectronCleanly,
   type FlowCheckResult,
@@ -42,6 +44,7 @@ const ALL_SUITES: readonly SuiteGroup[] = [
   "agent_collab_ui",
   "resilience_and_a11y",
   "deep_runtime",
+  "workbench_multi_window",
   "platform",
   "recovery",
   "visual",
@@ -245,6 +248,10 @@ async function main() {
       agent_collab_ui: () => runAgentAndSettingsFlows(ctx),
       resilience_and_a11y: () => runResilienceAndA11yFlows(ctx),
       deep_runtime: () => runDeepRuntimeFlows(ctx),
+      workbench_multi_window: async () => [
+        ...(await runWorkbenchMultiWindowFlows(ctx)),
+        ...(await runWorkbenchExtraFlows(ctx)),
+      ],
       chat: () => runChatWorkbenchFlows(ctx),
       platform: () => runPluginsAndSecurityFlows(ctx),
       recovery: () => runBackupRecoveryFlows(ctx),

@@ -6,14 +6,41 @@ import "../styles/vendor/VendorXterm.css";
 import { Eraser, RotateCw, Terminal as TerminalIcon } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { pushFloatingToast } from "./FloatingToast.js";
+import {
+  consumeTabTransferSnapshot,
+  consumeTerminalMigrating,
+  getTerminalPtySession,
+  isTerminalMigrating,
+  recordTerminalPtySession,
+  removeTerminalPtySession,
+} from "./UseWorkbenchDockSync.js";
 
 interface RightTerminalTabProps {
+  tabId?: string;
+  ptySessionId?: string;
+  onPtySessionIdChange?: (sessionId: string) => void;
   projectRoot: string | null;
   projectName?: string | null;
   active: boolean;
   onTitleChange?: (title: string) => void;
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
   onSendTerminalOutputToChat?: (prompt: string) => void;
+}
+
+/**
+ * Removes any prefix of live chunks queued during `terminal.attach()` that is already present at
+ * the tail of `bufferedOutput` so reattach never duplicates in-flight terminal output.
+ */
+export function dedupeTerminalReplayOverlap(bufferedOutput: string, queuedText: string): string {
+  if (!bufferedOutput || !queuedText) return queuedText;
+  const maxOverlap = Math.min(bufferedOutput.length, queuedText.length, 4096);
+  for (let len = maxOverlap; len > 0; len -= 1) {
+    if (bufferedOutput.endsWith(queuedText.slice(0, len))) {
+      return queuedText.slice(len);
+    }
+  }
+  return queuedText;
 }
 
 function readTerminalTheme() {
@@ -51,6 +78,9 @@ function readTerminalTheme() {
 }
 
 export function RightTerminalTab({
+  tabId,
+  ptySessionId,
+  onPtySessionIdChange,
   projectRoot,
   projectName,
   active,
@@ -65,6 +95,11 @@ export function RightTerminalTab({
   const sessionIdRef = useRef<string | null>(null);
   const onTitleChangeRef = useRef(onTitleChange);
   onTitleChangeRef.current = onTitleChange;
+  const onPtySessionIdChangeRef = useRef(onPtySessionIdChange);
+  onPtySessionIdChangeRef.current = onPtySessionIdChange;
+  const ptySessionIdRef = useRef(ptySessionId);
+  ptySessionIdRef.current = ptySessionId;
+  const skipAttachRef = useRef(false);
 
   const [shellName, setShellName] = useState("zsh");
   const [exited, setExited] = useState<number | null>(null);
@@ -93,6 +128,7 @@ export function RightTerminalTab({
     if (!host) return;
 
     let disposed = false;
+    let disposedWhileMigrating = false;
     setExited(null);
 
     const term = new XTerm({
@@ -147,7 +183,7 @@ export function RightTerminalTab({
       }
     });
 
-    // Fit first, then start backend PTY
+    // Fit first, then attach to migrated PTY or start a fresh backend PTY
     requestAnimationFrame(() => {
       if (disposed) return;
       try {
@@ -157,33 +193,108 @@ export function RightTerminalTab({
       }
       const cols = Math.max(40, term.cols || 80);
       const rows = Math.max(10, term.rows || 24);
-      void window.veloom.terminal
-        .create(projectRoot, cols, rows)
-        .then((created) => {
-          if (disposed) {
+      const skipAttach = skipAttachRef.current;
+      skipAttachRef.current = false;
+
+      const startFreshTerminal = async () => {
+        const created = await window.veloom.terminal.create(projectRoot, cols, rows);
+        if (disposed) {
+          const migrating = disposedWhileMigrating || (tabId ? isTerminalMigrating(tabId) : false);
+          if (!migrating) {
             void Promise.resolve(window.veloom.terminal.kill(created.id)).catch(() => {});
-            return;
           }
-          sessionIdRef.current = created.id;
-          const queued = earlyEvents.get(created.id);
-          earlyEvents.clear();
-          if (queued) {
-            for (const item of queued) applyTerminalEvent(item);
+          return;
+        }
+        sessionIdRef.current = created.id;
+        if (tabId) recordTerminalPtySession(tabId, created.id);
+        onPtySessionIdChangeRef.current?.(created.id);
+        const queued = earlyEvents.get(created.id);
+        earlyEvents.clear();
+        if (queued) {
+          for (const item of queued) applyTerminalEvent(item);
+        }
+        setShellName(created.shell);
+        onTitleChangeRef.current?.(translate("dr.term.title", { shell: created.shell }));
+        syncSize();
+        term.focus();
+      };
+
+      const initTerminal = async () => {
+        let targetPtyId: string | undefined;
+        if (!skipAttach) {
+          targetPtyId = ptySessionIdRef.current || (tabId ? getTerminalPtySession(tabId) : undefined);
+          if (tabId) {
+            const snapshot = await consumeTabTransferSnapshot(tabId);
+            if (disposed) return;
+            if (snapshot?.kind === "terminal" && snapshot.ptySessionId) {
+              targetPtyId = snapshot.ptySessionId;
+            }
           }
-          setShellName(created.shell);
-          onTitleChangeRef.current?.(translate("dr.term.title", { shell: created.shell }));
-          syncSize();
-          term.focus();
-        })
-        .catch((err) => {
-          releaseEvents();
-          if (!disposed) {
-            setExited(-1);
-            term.writeln(
-              translate("dr.term.startFailed", { error: err instanceof Error ? err.message : String(err) })
-            );
+        }
+
+        const attachFn = window.veloom?.terminal?.attach;
+        if (targetPtyId && typeof attachFn === "function") {
+          try {
+            const attached = await attachFn(targetPtyId);
+            if (disposed) {
+              const migrating = disposedWhileMigrating || (tabId ? isTerminalMigrating(tabId) : false);
+              if (attached?.ok && !migrating) {
+                const attachedId = attached.id || targetPtyId;
+                void Promise.resolve(window.veloom?.terminal?.kill?.(attachedId)).catch(() => {});
+              }
+              return;
+            }
+            if (attached?.ok) {
+              const attachedId = attached.id || targetPtyId;
+              sessionIdRef.current = attachedId;
+              if (tabId) recordTerminalPtySession(tabId, attachedId);
+              onPtySessionIdChangeRef.current?.(attachedId);
+              const buffered = attached.bufferedOutput || "";
+              if (buffered) {
+                term.write(buffered);
+              }
+              const queued = earlyEvents.get(attachedId);
+              earlyEvents.clear();
+              if (queued) {
+                const queuedText = queued
+                  .filter((item): item is { type: "data"; data: string } => item.type === "data")
+                  .map((item) => item.data)
+                  .join("");
+                const remainder = dedupeTerminalReplayOverlap(buffered, queuedText);
+                if (remainder) term.write(remainder);
+                for (const item of queued) {
+                  if (item.type === "exit") applyTerminalEvent(item);
+                }
+              }
+              if (attached.shell) {
+                setShellName(attached.shell);
+                onTitleChangeRef.current?.(translate("dr.term.title", { shell: attached.shell }));
+              }
+              if (!attached.alive) {
+                setExited(attached.exitCode ?? 0);
+              }
+              syncSize();
+              term.focus();
+              return;
+            }
+          } catch {
+            if (disposed) return;
           }
-        });
+          pushFloatingToast(translate("dr.wb.terminalAttachFailed"), { scope: "right" });
+        }
+
+        await startFreshTerminal();
+      };
+
+      void initTerminal().catch((err) => {
+        releaseEvents();
+        if (!disposed) {
+          setExited(-1);
+          term.writeln(
+            translate("dr.term.startFailed", { error: err instanceof Error ? err.message : String(err) })
+          );
+        }
+      });
     });
 
     const ro = new ResizeObserver(() => syncSize());
@@ -200,14 +311,19 @@ export function RightTerminalTab({
       mo.disconnect();
       releaseEvents();
       dataDisposable.dispose();
+      const migrating = tabId ? consumeTerminalMigrating(tabId) : false;
+      disposedWhileMigrating = migrating;
       const sid = sessionIdRef.current;
       sessionIdRef.current = null;
-      if (sid) void Promise.resolve(window.veloom.terminal.kill(sid)).catch(() => {});
+      if (sid && !migrating) {
+        if (tabId) removeTerminalPtySession(tabId);
+        void Promise.resolve(window.veloom.terminal.kill(sid)).catch(() => {});
+      }
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [projectRoot, restartToken, syncSize]);
+  }, [projectRoot, restartToken, syncSize, tabId]);
 
   useEffect(() => {
     if (active) {
@@ -268,7 +384,10 @@ export function RightTerminalTab({
       label: t("dr.term.restart"),
       icon: <RotateCw size={13} />,
       priority: 20,
-      onSelect: () => setRestartToken((token) => token + 1),
+      onSelect: () => {
+        skipAttachRef.current = true;
+        setRestartToken((token) => token + 1);
+      },
     },
   ];
 

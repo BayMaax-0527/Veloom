@@ -24,11 +24,12 @@ import {
   applyMockWebSearchPatch,
   createDefaultMockWebSearchConfig,
   createMockAgentBridge,
+  createMockWorkbenchBridge,
   makeNamespaceProxy,
   mergeMockPreferences,
 } from "./VeloomClientAgent.js";
 
-export { createMockAgentBridge } from "./VeloomClientAgent.js";
+export { createMockAgentBridge, createMockWorkbenchBridge } from "./VeloomClientAgent.js";
 
 let injectedClient: VeloomApi | null = null;
 
@@ -418,6 +419,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
     ),
     terminal: makeNamespaceProxy<VeloomApi["terminal"]>(
       {
+        attach: async (id) => ({ ok: true, id, bufferedOutput: "", alive: true }),
         onEvent: () => () => {},
       },
       overrides.terminal
@@ -868,6 +870,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       },
       overrides.computerUse
     ),
+    workbench: createMockWorkbenchBridge(overrides.workbench),
     diagnostics: {
       reportRendererError: async () => ({ ok: true }),
       ...(overrides.diagnostics ?? {}),

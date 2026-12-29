@@ -1,4 +1,5 @@
 import { t as translate } from "@veloom/shared/I18n.js";
+import type { WorkbenchStateUpdatePayload, WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import {
   isPathEqualOrWithinRoot,
   isPathWithinRoot,
@@ -6,13 +7,6 @@ import {
 } from "@veloom/shared/WorkspacePath.js";
 import { FileDiff } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  isChartFileName,
-  isMindMapFileName,
-  isOfficeDocExt,
-  isSpreadsheetExt,
-} from "../../../shared/src/AttachmentTypes.js";
-import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   CanvasDraftRecord,
   EnterKeyMode,
@@ -22,21 +16,33 @@ import type {
   SearchLocation,
   SidechatThread,
 } from "../../../shared/src/Types.js";
-import { movedPath, publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
+import { publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { canReviewDraftFile, clearEditorDraft, migrateEditorDraft } from "./EditorDrafts.js";
+import { clearEditorDraft, migrateEditorDraft } from "./EditorDrafts.js";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { sanitizeSafeHttpUrl } from "./RightBrowserTab.js";
 import { RightWorkbenchSendToAiPill } from "./RightWorkbenchSendToAiPill.js";
+import {
+  computeDraftStripState,
+  decorateVisibleWorkbenchTabs,
+  renamePreviewTabsForPathChange,
+  reorderWorkbenchTabs,
+  resolveTabCloseOutcome,
+  resolveTabsAfterFileDeleted,
+  upsertArtifactTab,
+  upsertBoundedBrowserTab,
+  upsertChangesTab,
+  upsertFilesTab,
+  upsertPreviewFileTab,
+} from "./RightWorkbenchTabActions.js";
 import { RightWorkbenchTabBody } from "./RightWorkbenchTabBody.js";
 import { RightWorkbenchTabStrip } from "./RightWorkbenchTabStrip.js";
 import {
-  appendOrReplaceSoleGuideTab,
   type ArtifactPreviewRequest,
   buildFileEntryFromPath,
   createBrowserTabItem,
@@ -44,9 +50,9 @@ import {
   filterTabsForSession,
   findSoleVisibleGuideTabId,
   type PlanPreviewRequest,
-  resolveActiveTabForSession,
   type RightTabItem,
   type RightWorkbenchSubagentCollabProps,
+  resolveActiveTabForSession,
   type SidechatTabRequest,
   upsertPlanPreviewTab,
   upsertSidechatTab,
@@ -54,7 +60,13 @@ import {
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
 import { subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
+import { useWorkbenchDockSync, type WorkbenchDockSyncApi } from "./UseWorkbenchDockSync.js";
 
+export {
+  MAX_RIGHT_BROWSER_TABS,
+  resolveTabsAfterFileDeleted,
+  upsertBoundedBrowserTab,
+} from "./RightWorkbenchTabActions.js";
 export type {
   ArtifactPreviewRequest,
   PlanPreviewRequest,
@@ -63,112 +75,19 @@ export type {
   SubagentTabRequest,
   WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
+export type { RightWorkbenchTabStripDockProps, WorkbenchDockSyncApi } from "./UseWorkbenchDockSync.js";
 
-const ARTIFACT_TITLE_KEYS = {
-  "veloom-ui": "dr.pane.artUi",
-  "veloom-app": "dr.pane.artApp",
-  "veloom-chart": "dr.pane.artChart",
-  svg: "dr.pane.artSvg",
-  html: "dr.pane.artHtml",
-} as const;
-
-export const MAX_RIGHT_BROWSER_TABS = 12;
-
-export function upsertBoundedBrowserTab(
-  prev: RightTabItem[],
-  tab: RightTabItem,
-  currentActiveTabId: string,
-  replaceGuideId?: string
-): { tabs: RightTabItem[]; nextActiveId: string } {
-  const targetUrl = tab.kind === "browser" ? tab.currentUrl.trim() : "";
-  if (targetUrl) {
-    const duplicate = prev.find((t) => t.kind === "browser" && t.currentUrl.trim() === targetUrl);
-    if (duplicate) {
-      return { tabs: prev, nextActiveId: duplicate.id };
-    }
-  }
-  const browserTabs = prev.filter((t) => t.kind === "browser");
-  if (browserTabs.length >= MAX_RIGHT_BROWSER_TABS) {
-    const victim = browserTabs.find((t) => t.id !== currentActiveTabId) ?? browserTabs[0];
-    if (victim) {
-      const replaced = prev
-        .filter((t) => !replaceGuideId || t.id !== replaceGuideId)
-        .map((t) => (t.id === victim.id ? tab : t));
-      return { tabs: replaced, nextActiveId: tab.id };
-    }
-  }
-  if (replaceGuideId) {
-    return {
-      tabs: prev.map((t) => (t.id === replaceGuideId ? tab : t)),
-      nextActiveId: tab.id,
-    };
-  }
-  return { tabs: [...prev, tab], nextActiveId: tab.id };
-}
-
-export function resolveTabsAfterFileDeleted(
-  snapshot: readonly RightTabItem[],
-  activeTabId: string,
-  activeSessionId: string | null | undefined,
-  targetPath: string,
-  isDirectory: boolean
-): {
-  changed: boolean;
-  deletedPaths: string[];
-  nextTabs: RightTabItem[];
-  nextActiveId: string;
-  createdGuide: Extract<RightTabItem, { kind: "guide" }> | null;
-} {
-  const matchesDeleted = (t: RightTabItem) =>
-    t.kind === "preview" &&
-    (isDirectory
-      ? isPathEqualOrWithinRoot(t.entry.path, targetPath)
-      : sameWorkspacePath(t.entry.path, targetPath));
-  const deletedPaths: string[] = [];
-  const remaining: RightTabItem[] = [];
-  for (const tab of snapshot) {
-    if (tab.kind === "preview" && matchesDeleted(tab)) deletedPaths.push(tab.entry.path);
-    else remaining.push(tab);
-  }
-  if (deletedPaths.length === 0) {
-    return {
-      changed: false,
-      deletedPaths,
-      nextTabs: [...snapshot],
-      nextActiveId: activeTabId,
-      createdGuide: null,
-    };
-  }
-  const visibleBefore = filterTabsForSession(snapshot, activeSessionId);
-  const nextVisible = filterTabsForSession(remaining, activeSessionId);
-  if (nextVisible.length === 0) {
-    const guide = createGuideTab();
-    return {
-      changed: true,
-      deletedPaths,
-      nextTabs: [...remaining, guide],
-      nextActiveId: guide.id,
-      createdGuide: guide,
-    };
-  }
-  if (nextVisible.some((t) => t.id === activeTabId)) {
-    return {
-      changed: true,
-      deletedPaths,
-      nextTabs: remaining,
-      nextActiveId: activeTabId,
-      createdGuide: null,
-    };
-  }
-  const prevIdx = visibleBefore.findIndex((t) => t.id === activeTabId);
-  const fallback =
-    prevIdx >= 0
-      ? (nextVisible[Math.max(0, Math.min(prevIdx - 1, nextVisible.length - 1))] ?? nextVisible[0]!)
-      : nextVisible[0]!;
-  return { changed: true, deletedPaths, nextTabs: remaining, nextActiveId: fallback.id, createdGuide: null };
-}
-
-interface RightWorkbenchPaneProps {
+export interface RightWorkbenchPaneProps {
+  windowId?: WorkbenchWindowId;
+  detached?: boolean;
+  detachedPlatform?: "darwin" | "other";
+  windowDragging?: boolean;
+  onWindowDragPointerDown?: React.PointerEventHandler<HTMLElement>;
+  suppressToastViewport?: boolean;
+  hostOverlay?: React.ReactNode;
+  onExpandFromHub?: () => void;
+  onRemoteGroupApplied?: (payload: WorkbenchStateUpdatePayload) => void;
+  onDockSyncChange?: (sync: WorkbenchDockSyncApi) => void;
   loomiAgent?: { agent: AgentController; refreshSignal: number; loomiName?: string };
   agentTab?: { body: React.ReactNode };
   initialState?: WorkbenchTabs;
@@ -231,6 +150,16 @@ interface RightWorkbenchPaneProps {
 }
 
 export function RightWorkbenchPane({
+  windowId = "main",
+  detached = false,
+  detachedPlatform,
+  windowDragging = false,
+  onWindowDragPointerDown,
+  suppressToastViewport = false,
+  hostOverlay,
+  onExpandFromHub,
+  onRemoteGroupApplied,
+  onDockSyncChange,
   loomiAgent,
   agentTab,
   initialState,
@@ -280,12 +209,14 @@ export function RightWorkbenchPane({
   onOpenGlobalSearch,
 }: RightWorkbenchPaneProps) {
   const { t: tr } = useT();
-  const [tabs, setTabs] = useState<RightTabItem[]>(
-    () =>
-      initialState?.tabs.map((tab) =>
+  const [tabs, setTabs] = useState<RightTabItem[]>(() => {
+    if (initialState?.tabs) {
+      return initialState.tabs.map((tab) =>
         tab.kind === "browser" ? { ...tab, initialUrl: tab.currentUrl } : tab
-      ) ?? [createGuideTab()]
-  );
+      );
+    }
+    return detached ? [] : [createGuideTab()];
+  });
   const [activeTabId, setActiveTabId] = useState(
     () => tabs.find((t) => t.id === initialState?.activeTabId)?.id ?? tabs[0]?.id ?? ""
   );
@@ -298,6 +229,7 @@ export function RightWorkbenchPane({
   React.useLayoutEffect(() => {
     onTabsChange({ tabs, activeTabId });
   }, [tabs, activeTabId, onTabsChange]);
+
   const tabSendActionRef = useRef<(() => Promise<boolean> | boolean) | null>(null);
   const lastClearedSendTabIdRef = useRef<string | null>(activeTabId);
   const [registeredSendTabId, setRegisteredSendTabId] = useState<string | null>(null);
@@ -333,14 +265,54 @@ export function RightWorkbenchPane({
     }
   }, [loomiVisible, requestedFilePath, requestedWebUrl, requestedArtifact]);
 
-  // Expanding an empty rightbar installs the default Start Page (Guide) automatically
+  // Expanding an empty docked rightbar installs the default Start Page (Guide) automatically
   useEffect(() => {
-    if (visible && tabs.length === 0) {
+    if (visible && !detached && tabs.length === 0) {
       const g = createGuideTab();
       setTabs([g]);
       setActiveTabId(g.id);
     }
-  }, [visible, tabs.length]);
+  }, [visible, detached, tabs.length]);
+
+  const handleReorderTab = useCallback((fromIndex: number, toIndex: number) => {
+    setTabs((prev) => reorderWorkbenchTabs(prev, fromIndex, toIndex, activeSessionIdRef.current));
+  }, []);
+
+  const onRemoteGroupAppliedRef = useRef(onRemoteGroupApplied);
+  onRemoteGroupAppliedRef.current = onRemoteGroupApplied;
+  const handleApplyRemoteGroup = useCallback((payload: WorkbenchStateUpdatePayload) => {
+    const nextTabs = payload.group.tabs.map((tab) =>
+      tab.kind === "browser" ? { ...tab, initialUrl: tab.currentUrl } : tab
+    ) as RightTabItem[];
+    const nextActive =
+      nextTabs.find((tab) => tab.id === payload.group.activeTabId)?.id ?? nextTabs[0]?.id ?? "";
+    tabsRef.current = nextTabs;
+    activeTabIdRef.current = nextActive;
+    setTabs(nextTabs);
+    setActiveTabId(nextActive);
+    onRemoteGroupAppliedRef.current?.(payload);
+  }, []);
+
+  const dockSync = useWorkbenchDockSync({
+    windowId,
+    detached,
+    projectId,
+    projectRoot,
+    projectName: projectName ?? null,
+    activeSessionId,
+    tabs,
+    activeTabId,
+    enabled: true,
+    syncOutbound: !loomiMode && !agentTab,
+    onApplyRemoteGroup: handleApplyRemoteGroup,
+    onReorderTab: handleReorderTab,
+    onExpandMainPane: onExpandFromHub,
+    onCollapseMainPane: onCollapse,
+  });
+
+  useEffect(() => {
+    onDockSyncChange?.(dockSync);
+  }, [onDockSyncChange, dockSync]);
 
   const openOrFocusGuide = useCallback(() => {
     const existing = tabsRef.current.find((t) => t.kind === "guide");
@@ -355,52 +327,22 @@ export function RightWorkbenchPane({
 
   const openOrFocusFiles = useCallback((replaceGuideId?: string) => {
     const existing = tabsRef.current.find((t) => t.kind === "files");
-    if (existing) {
-      setActiveTabId(existing.id);
-      if (replaceGuideId) setTabs((prev) => prev.filter((t) => t.id !== replaceGuideId));
-      return;
-    }
-    const filesTab: RightTabItem = { id: "files", kind: "files", title: translate("dr.localFiles") };
-    setTabs((prev) => {
-      if (prev.some((t) => t.kind === "files")) {
-        return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
-      }
-      return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? filesTab : t)) : [...prev, filesTab];
-    });
-    setActiveTabId(filesTab.id);
+    setTabs((prev) => upsertFilesTab(prev, replaceGuideId));
+    setActiveTabId(existing?.id ?? "files");
   }, []);
 
   const openOrFocusChanges = useCallback((subTab: "git" | "drafts" = "git", replaceGuideId?: string) => {
     const existing = tabsRef.current.find((t) => t.kind === "changes");
-    const targetId = existing?.id ?? "changes";
-    const changesTab: RightTabItem = {
-      id: "changes",
-      kind: "changes",
-      title: translate("dr.pane.changesReview"),
-      initialSubTab: subTab,
-      subTabSeq: 1,
-    };
-    setTabs((prev) => {
-      if (prev.some((t) => t.kind === "changes")) {
-        const updated = prev.map((t) =>
-          t.kind === "changes" ? { ...t, initialSubTab: subTab, subTabSeq: (t.subTabSeq ?? 0) + 1 } : t
-        );
-        return replaceGuideId ? updated.filter((t) => t.id !== replaceGuideId) : updated;
-      }
-      return replaceGuideId
-        ? prev.map((t) => (t.id === replaceGuideId ? changesTab : t))
-        : [...prev, changesTab];
-    });
-    setActiveTabId(targetId);
+    setTabs((prev) => upsertChangesTab(prev, subTab, replaceGuideId));
+    setActiveTabId(existing?.id ?? "changes");
   }, []);
 
   const openTerminalTab = useCallback((replaceGuideId?: string) => {
     const id = `terminal:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
     const tab: RightTabItem = { id, kind: "terminal", title: translate("dr.pane.terminal") };
-    setTabs((prev) => {
-      if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? tab : t));
-      return [...prev, tab];
-    });
+    setTabs((prev) =>
+      replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? tab : t)) : [...prev, tab]
+    );
     setActiveTabId(id);
   }, []);
 
@@ -431,37 +373,19 @@ export function RightWorkbenchPane({
       location?: SearchLocation
     ) => {
       if (entry.isDirectory) return;
-      const tabId = `preview:${entry.path}`;
-      const lineSeq = targetLine ? Date.now() : undefined;
-      setTabs((prev) => {
-        const existing = prev.find((t) => t.id === tabId);
-        if (existing) {
-          if ((targetLine || location) && existing.kind === "preview") {
-            return prev.map((t) =>
-              t.id === tabId && t.kind === "preview"
-                ? { ...t, targetLine, lineSeq, location: location && { ...location } }
-                : t
-            );
-          }
-          return prev;
-        }
-        const nextTab: RightTabItem = {
-          id: tabId,
-          kind: "preview",
-          title: entry.name,
-          entry,
-          initialMode: mode,
-          targetLine,
-          location,
-          lineSeq,
-          dirty: false,
-        };
-        if (replaceActiveGuide) {
-          return appendOrReplaceSoleGuideTab(prev, nextTab, activeSessionIdRef.current);
-        }
-        return [...prev, nextTab];
-      });
-      setActiveTabId(tabId);
+      setTabs(
+        (prev) =>
+          upsertPreviewFileTab(
+            prev,
+            entry,
+            mode,
+            replaceActiveGuide,
+            activeSessionIdRef.current,
+            targetLine,
+            location
+          ).tabs
+      );
+      setActiveTabId(`preview:${entry.path}`);
     },
     []
   );
@@ -483,14 +407,14 @@ export function RightWorkbenchPane({
       if (nextActiveId !== activeTabIdRef.current) setActiveTabId(nextActiveId);
       return;
     }
-    if (needsGuide && visible) {
+    if (needsGuide && visible && !detached) {
       const g = createGuideTab();
       setTabs((prev) => (prev.some((tab) => tab.kind === "guide") ? prev : [...prev, g]));
       setActiveTabId(g.id);
     } else if (activeTabIdRef.current !== "") {
       setActiveTabId("");
     }
-  }, [activeSessionId, activeTabId, visible]);
+  }, [activeSessionId, activeTabId, visible, detached]);
 
   // Open local file requested externally (chat diff card, deliverable card, file:// link, file:line, pdf#pN&quote=)
   useEffect(() => {
@@ -517,30 +441,13 @@ export function RightWorkbenchPane({
   // Open live HTML/SVG/Surface code artifact preview requested from chat code block
   useEffect(() => {
     if (!requestedArtifact) return;
-    const isSurfaceArtifact =
-      requestedArtifact.lang === "veloom-ui" || requestedArtifact.lang === "veloom-app";
-    const normalizedLocation = requestedArtifact.location
-      ? { owner: requestedArtifact.location.owner, slot: requestedArtifact.location.slot }
-      : undefined;
-    const id =
-      isSurfaceArtifact && normalizedLocation
-        ? `artifact:${requestedArtifact.lang}:${JSON.stringify([normalizedLocation.owner, normalizedLocation.slot])}`
-        : `artifact:${requestedArtifact.seq}`;
-    const title = requestedArtifact.title || translate(ARTIFACT_TITLE_KEYS[requestedArtifact.lang]);
-    const nextTab: RightTabItem = {
-      id,
-      kind: "artifact",
-      lang: requestedArtifact.lang,
-      code: requestedArtifact.code,
-      location: normalizedLocation,
-      title,
-    };
-    setTabs((prev) =>
-      prev.some((t) => t.id === id)
-        ? prev.map((t) => (t.id === id ? nextTab : t))
-        : appendOrReplaceSoleGuideTab(prev, nextTab, activeSessionIdRef.current)
+    const { activeTabId: nextId } = upsertArtifactTab(
+      tabsRef.current,
+      requestedArtifact,
+      activeSessionIdRef.current
     );
-    setActiveTabId(id);
+    setTabs((prev) => upsertArtifactTab(prev, requestedArtifact, activeSessionIdRef.current).tabs);
+    setActiveTabId(nextId);
     onConsumeRequestedArtifact?.();
   }, [requestedArtifact, onConsumeRequestedArtifact]);
 
@@ -559,7 +466,6 @@ export function RightWorkbenchPane({
   const matchesCurrentSession = (sid?: string | null) =>
     !sid || activeSessionIdRef.current === undefined || sid === activeSessionIdRef.current;
 
-  // Open Plan Review preview tab inside Right Workbench (native tab, zero fixed portal)
   useEffect(() => {
     if (!requestedPlanReview) return;
     setTabs((prev) => upsertPlanPreviewTab(prev, requestedPlanReview).tabs);
@@ -569,7 +475,6 @@ export function RightWorkbenchPane({
     onConsumeRequestedPlanReview?.();
   }, [requestedPlanReview, onConsumeRequestedPlanReview]);
 
-  // Open native Sidechat tab inside Right Workbench
   useEffect(() => {
     if (!requestedSidechat) return;
     setTabs((prev) => upsertSidechatTab(prev, requestedSidechat, activeSessionIdRef.current).tabs);
@@ -579,7 +484,6 @@ export function RightWorkbenchPane({
     onConsumeRequestedSidechat?.();
   }, [requestedSidechat, onConsumeRequestedSidechat]);
 
-  // Open native Subagent tab inside Right Workbench
   useEffect(() => {
     const req = subagentCollab?.requestedSubagent;
     if (!req) return;
@@ -601,21 +505,19 @@ export function RightWorkbenchPane({
     );
   }, [resolvedPlanReview]);
 
-  function setTabDirty(tabId: string, dirty: boolean) {
+  const setTabDirty = useCallback((tabId: string, dirty: boolean) => {
     setTabs((previous) => {
       const tab = previous.find((t) => t.id === tabId);
-      if (!tab || tab.kind !== "preview" || Boolean(tab.dirty) === dirty) {
-        return previous;
-      }
+      if (!tab || tab.kind !== "preview" || Boolean(tab.dirty) === dirty) return previous;
       return previous.map((item) => (item === tab ? { ...tab, dirty } : item));
     });
-  }
+  }, []);
 
   async function closeTab(tabId: string) {
-    const target = tabsRef.current.find((t) => t.id === tabId);
-    if (!target) return;
-    if (target.kind === "preview" && target.dirty) {
-      if (!(await flushAllAutoSaves(`workbench:${target.entry.path}`))) {
+    const t = tabsRef.current.find((item) => item.id === tabId);
+    if (!t) return;
+    if (t.kind === "preview" && t.dirty) {
+      if (!(await flushAllAutoSaves(`workbench:${t.entry.path}`))) {
         const discard = await confirmAction({
           title: tr("dr.pane.autosaveFailTitle"),
           description: tr("dr.pane.autosaveFailDesc"),
@@ -623,70 +525,50 @@ export function RightWorkbenchPane({
           tone: "danger",
         });
         if (!discard) return;
-        clearEditorDraft(target.entry.path, "md");
-        clearEditorDraft(target.entry.path, "map");
+        clearEditorDraft(t.entry.path, "md");
+        clearEditorDraft(t.entry.path, "map");
       }
     }
 
-    const snapshot = tabsRef.current;
-    const currentSessionId = activeSessionIdRef.current;
-    const visibleBefore = filterTabsForSession(snapshot, currentSessionId);
-    const visibleIdx = visibleBefore.findIndex((t) => t.id === tabId);
-    const nextVisible = filterTabsForSession(
-      snapshot.filter((t) => t.id !== tabId),
-      currentSessionId
+    const outcome = resolveTabCloseOutcome(
+      tabsRef.current,
+      activeTabIdRef.current,
+      activeSessionIdRef.current,
+      tabId
     );
     setTabs((prev) => prev.filter((t) => t.id !== tabId));
-    if (visibleIdx < 0) return;
-    if (nextVisible.length === 0) {
-      setActiveTabId("");
-      onCollapse();
-      return;
-    }
-    if (activeTabIdRef.current === tabId) {
-      setActiveTabId((nextVisible[Math.max(0, visibleIdx - 1)] ?? nextVisible[0]).id);
-    }
+    if (outcome.nextActiveId !== null) setActiveTabId(outcome.nextActiveId);
+    if (outcome.shouldCollapse) onCollapse();
   }
 
   const handleFileRenamed = useCallback(
     (oldPath: string, newPath: string, isDirectory: boolean) => {
       if (!projectRoot) return;
       const change = { root: projectRoot, from: oldPath, to: newPath, directory: isDirectory };
-      let nextActiveId: string | null = null;
-      const currentActive = activeTabIdRef.current;
-      for (const t of tabsRef.current) {
-        if (t.kind !== "preview") continue;
-        const updatedPath = movedPath(t.entry.path, change);
-        if (updatedPath !== t.entry.path) {
-          if (t.dirty) {
-            migrateEditorDraft(t.entry.path, updatedPath, "md");
-            migrateEditorDraft(t.entry.path, updatedPath, "map");
-          } else {
-            clearEditorDraft(t.entry.path, "md");
-            clearEditorDraft(t.entry.path, "map");
-          }
-          const nextTabId = `preview:${updatedPath}`;
-          for (const [sid, remembered] of activeTabBySessionRef.current) {
-            if (remembered === t.id) activeTabBySessionRef.current.set(sid, nextTabId);
-          }
-          if (currentActive === t.id) nextActiveId = nextTabId;
+      const outcome = renamePreviewTabsForPathChange(
+        tabsRef.current,
+        activeTabIdRef.current,
+        projectRoot,
+        change
+      );
+      if (!outcome.changed) return;
+      for (const m of outcome.draftMigrations) {
+        migrateEditorDraft(m.oldPath, m.newPath, "md");
+        migrateEditorDraft(m.oldPath, m.newPath, "map");
+      }
+      for (const p of outcome.draftClears) {
+        clearEditorDraft(p, "md");
+        clearEditorDraft(p, "map");
+      }
+      for (const { oldId, newId } of outcome.renamedTabIds) {
+        for (const [sid, remembered] of activeTabBySessionRef.current) {
+          if (remembered === oldId) activeTabBySessionRef.current.set(sid, newId);
         }
       }
-      setTabs((prev) =>
-        prev.map((t) => {
-          if (t.kind !== "preview") return t;
-          const updatedPath = movedPath(t.entry.path, change);
-          if (updatedPath === t.entry.path) return t;
-          const nextEntry = buildFileEntryFromPath(updatedPath, projectRoot);
-          return {
-            ...t,
-            id: `preview:${updatedPath}`,
-            title: nextEntry.name,
-            entry: nextEntry,
-            dirty: t.dirty,
-          };
-        })
-      );
+      const nextActiveId = outcome.nextActiveId;
+      const applyRename = (prev: RightTabItem[]) =>
+        renamePreviewTabsForPathChange(prev, activeTabIdRef.current, projectRoot, change).nextTabs;
+      setTabs((prev) => applyRename(prev));
       if (nextActiveId) setActiveTabId(nextActiveId);
     },
     [projectRoot]
@@ -737,6 +619,16 @@ export function RightWorkbenchPane({
     );
   }, []);
 
+  const handleUpdateTerminalSessionId = useCallback((tabId: string, ptySessionId: string) => {
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === tabId && t.kind === "terminal" && t.ptySessionId !== ptySessionId
+          ? { ...t, ptySessionId }
+          : t
+      )
+    );
+  }, []);
+
   async function handleApplyDraft(draft: CanvasDraftRecord) {
     if (!projectRoot) return;
     const res = await window.veloom.files.applyDraft(draft.draftId, projectRoot);
@@ -766,32 +658,13 @@ export function RightWorkbenchPane({
   }
 
   const pendingDrafts = drafts.filter((d) => d.status === "pending");
-  // Cached project tabs are navigation hints. Never re-expose an old title after a scope change.
-  const visibleTabs = filterTabsForSession(tabs, activeSessionId).map((tab) => {
-    if (tab.kind === "files") return { ...tab, title: tr("dr.localFiles") };
-    if (tab.kind === "changes") return { ...tab, title: tr("dr.pane.changesReview") };
-    if (tab.kind === "plan_preview") {
-      if (activePlanReview && activePlanReview.reviewId === tab.reviewId) {
-        return {
-          ...tab,
-          planMarkdown: activePlanReview.planMarkdown,
-          summary: activePlanReview.summary,
-          status: activePlanReview.status,
-        };
-      }
-      return tab;
-    }
-    if (tab.kind === "sidechat") {
-      const live = sidechats?.find((s) => s.id === tab.sidechatId);
-      return live ? { ...tab, title: live.title.slice(0, 36) } : tab;
-    }
-    if (tab.kind === "subagent") {
-      const live = subagentCollab?.subagents?.find((s) => s.id === tab.subagentId);
-      return live ? { ...tab, title: live.name.slice(0, 36) } : tab;
-    }
-    return tab;
+  const visibleTabs = decorateVisibleWorkbenchTabs(tabs, activeSessionId, {
+    activePlanReview,
+    sidechats,
+    subagents: subagentCollab?.subagents,
   });
   const activeTab = visibleTabs.find((t) => t.id === activeTabId) ?? null;
+
   useProjectPathChange(({ root, from, to, directory }) => {
     if (sameWorkspacePath(root, projectRoot)) handleFileRenamed(from, to, directory);
   });
@@ -802,35 +675,107 @@ export function RightWorkbenchPane({
     });
   }, [projectRoot, handleFileDeleted]);
 
-  const activePreviewEntry = activeTab?.kind === "preview" ? activeTab.entry : null;
-  const activePreviewPath = activePreviewEntry?.path ?? null;
-  const activePreviewSupportsDraftUi = Boolean(
-    activePreviewEntry &&
-      (isMindMapFileName(activePreviewEntry.name) ||
-        (!isChartFileName(activePreviewEntry.name) &&
-          !isOfficeDocExt(activePreviewEntry.ext) &&
-          !isSpreadsheetExt(activePreviewEntry.ext) &&
-          !isImageMediaExt(activePreviewEntry.ext) &&
-          !isVideoMediaExt(activePreviewEntry.ext) &&
-          !isAudioMediaExt(activePreviewEntry.ext) &&
-          canReviewDraftFile(activePreviewEntry.ext)))
-  );
-  const activeTabHasOwnDrafts = Boolean(
-    activePreviewPath &&
-      activePreviewSupportsDraftUi &&
-      pendingDrafts.some((d) => sameWorkspacePath(d.filePath, activePreviewPath))
-  );
-  const externalDrafts = pendingDrafts.filter(
-    (d) => !activePreviewPath || !sameWorkspacePath(d.filePath, activePreviewPath)
+  const { activePreviewPath, activeTabHasOwnDrafts, externalDrafts } = computeDraftStripState(
+    activeTab,
+    pendingDrafts
   );
 
-  return (
+  const contentShell = (
+    <div className="rp-content-shell">
+      {!suppressToastViewport && <FloatingToastViewport scope="right" />}
+      {agentTab?.body}
+      {!agentTab && !activeTabHasOwnDrafts && externalDrafts.length > 0 && activeTab?.kind !== "changes" && (
+        <div className="rp-draft-strip" role="status">
+          <span className="rp-draft-strip-text">
+            <FileDiff size={13} />
+            <span>{tr("dr.pane.externalDrafts", { count: externalDrafts.length })}</span>
+          </span>
+          <button
+            type="button"
+            className="vl-capsule-pill vl-capsule-neutral rp-draft-strip-btn"
+            onClick={() => openOrFocusChanges("drafts")}
+          >
+            <span>{tr("dr.pane.reviewAll")}</span>
+          </button>
+        </div>
+      )}
+
+      <RightWorkbenchTabBody
+        loomiAgent={loomiAgent}
+        tabs={visibleTabs}
+        activeTabId={activeTabId}
+        visible={visible && !agentTab}
+        hidden={!!agentTab}
+        projectId={projectId}
+        projectRoot={projectRoot}
+        projectName={projectName}
+        pendingDrafts={pendingDrafts}
+        activePreviewPath={activePreviewPath}
+        fileChangedSignal={fileChangedSignal}
+        inlineAiStatusByFile={inlineAiStatusByFile}
+        onRefreshDrafts={onRefreshDrafts}
+        onInlineAiRewrite={onInlineAiRewrite}
+        onOpenInlineAiReply={onOpenInlineAiReply}
+        onAskAiForSelection={onAskAiForSelection}
+        allowChatTodo={allowChatTodo}
+        onAttachFileToChat={onAttachFileToChat}
+        onAttachImageToChat={onAttachImageToChat}
+        onOpenInSpace={onOpenInSpace}
+        onOpenFiles={openOrFocusFiles}
+        onOpenSidechat={onOpenSidechat}
+        onOpenBrowser={openBrowserTab}
+        onOpenChanges={openOrFocusChanges}
+        onOpenTerminal={openTerminalTab}
+        onOpenGlobalSearch={onOpenGlobalSearch}
+        onOpenFile={openFileInTab}
+        onFileRenamed={(from, to, directory) => {
+          if (projectRoot) publishProjectPathChange({ root: projectRoot, from, to, directory });
+        }}
+        onFileDeleted={handleFileDeleted}
+        onSetTabDirty={setTabDirty}
+        onUpdateTabTitle={handleUpdateTabTitle}
+        onUpdateBrowserUrl={handleUpdateBrowserUrl}
+        onUpdateTerminalSessionId={handleUpdateTerminalSessionId}
+        onApplyDraft={handleApplyDraft}
+        onRejectDraft={handleRejectDraft}
+        onApprovePlanReview={async (sessionId, reviewId) => {
+          await onApprovePlanReview?.(sessionId, reviewId);
+          setTabs((prev) =>
+            prev.map((tab) =>
+              tab.kind === "plan_preview" && tab.reviewId === reviewId ? { ...tab, status: "approved" } : tab
+            )
+          );
+        }}
+        sidechats={sidechats}
+        onSendSidechatMessage={onSendSidechatMessage}
+        onStopSidechat={onStopSidechat}
+        onInsertSidechatReply={onInsertSidechatReply}
+        enterKeyMode={enterKeyMode}
+        getProviderLabel={getProviderLabel}
+        subagentCollab={subagentCollab}
+        onCloseTab={(tabId) => void closeTab(tabId)}
+        onRegisterActiveTabSendAction={registerActiveTabSendAction}
+      />
+
+      <RightWorkbenchSendToAiPill
+        activeTab={!agentTab ? activeTab : null}
+        activeTabId={activeTabId}
+        tabSendActionRef={tabSendActionRef}
+        hasRegisteredSendAction={registeredSendTabId === activeTabId}
+        onAskAiForSelection={onAskAiForSelection}
+        onAttachFileToChat={onAttachFileToChat}
+      />
+    </div>
+  );
+
+  const pane = (
     <aside
       className={`right-pane ${fullscreen ? "fullscreen" : ""}`}
       data-collapsed={!visible ? "true" : undefined}
+      data-detached-workbench={detached ? "true" : undefined}
+      data-workbench-window-id={windowId}
       aria-hidden={!visible || undefined}
     >
-      {/* 40px Shell Top-Chrome Dockkit Tab Strip */}
       {!agentTab && (
         <RightWorkbenchTabStrip
           loomiMode={loomiMode}
@@ -843,104 +788,32 @@ export function RightWorkbenchPane({
           onOpenGuide={openOrFocusGuide}
           onToggleFullscreen={onToggleFullscreen}
           onCollapse={onCollapse}
+          {...(!loomiMode
+            ? {
+                ...dockSync.tabStripProps,
+                detachedPlatform,
+                detachedProjectName: detached ? (projectName ?? null) : null,
+                detachedProjectRoot: detached ? projectRoot : null,
+                windowDragging,
+                onWindowDragPointerDown,
+              }
+            : {})}
         />
       )}
 
-      {/* Content Shell below the 40px Titlebar Seam */}
-      <ToastScopeProvider scope="right">
-        <div className="rp-content-shell">
-          <FloatingToastViewport scope="right" />
-          {/* Compact Pending Drafts Banner (suppressed when active tab already owns its own review card) */}
-          {agentTab?.body}
-          {!agentTab &&
-            !activeTabHasOwnDrafts &&
-            externalDrafts.length > 0 &&
-            activeTab?.kind !== "changes" && (
-              <div className="rp-draft-strip" role="status">
-                <span className="rp-draft-strip-text">
-                  <FileDiff size={13} />
-                  <span>{tr("dr.pane.externalDrafts", { count: externalDrafts.length })}</span>
-                </span>
-                <button
-                  type="button"
-                  className="vl-capsule-pill vl-capsule-neutral rp-draft-strip-btn"
-                  onClick={() => openOrFocusChanges("drafts")}
-                >
-                  <span>{tr("dr.pane.reviewAll")}</span>
-                </button>
-              </div>
-            )}
-
-          {/* Tab Content Host (keepMounted for live browser, preview editors, and file tree) */}
-          <RightWorkbenchTabBody
-            loomiAgent={loomiAgent}
-            tabs={visibleTabs}
-            activeTabId={activeTabId}
-            visible={visible && !agentTab}
-            hidden={!!agentTab}
-            projectId={projectId}
-            projectRoot={projectRoot}
-            projectName={projectName}
-            pendingDrafts={pendingDrafts}
-            activePreviewPath={activePreviewPath}
-            fileChangedSignal={fileChangedSignal}
-            inlineAiStatusByFile={inlineAiStatusByFile}
-            onRefreshDrafts={onRefreshDrafts}
-            onInlineAiRewrite={onInlineAiRewrite}
-            onOpenInlineAiReply={onOpenInlineAiReply}
-            onAskAiForSelection={onAskAiForSelection}
-            allowChatTodo={allowChatTodo}
-            onAttachFileToChat={onAttachFileToChat}
-            onAttachImageToChat={onAttachImageToChat}
-            onOpenInSpace={onOpenInSpace}
-            onOpenFiles={openOrFocusFiles}
-            onOpenSidechat={onOpenSidechat}
-            onOpenBrowser={openBrowserTab}
-            onOpenChanges={openOrFocusChanges}
-            onOpenTerminal={openTerminalTab}
-            onOpenGlobalSearch={onOpenGlobalSearch}
-            onOpenFile={openFileInTab}
-            onFileRenamed={(from, to, directory) => {
-              if (projectRoot) publishProjectPathChange({ root: projectRoot, from, to, directory });
-            }}
-            onFileDeleted={handleFileDeleted}
-            onSetTabDirty={setTabDirty}
-            onUpdateTabTitle={handleUpdateTabTitle}
-            onUpdateBrowserUrl={handleUpdateBrowserUrl}
-            onApplyDraft={handleApplyDraft}
-            onRejectDraft={handleRejectDraft}
-            onApprovePlanReview={async (sessionId, reviewId) => {
-              await onApprovePlanReview?.(sessionId, reviewId);
-              setTabs((prev) =>
-                prev.map((tab) =>
-                  tab.kind === "plan_preview" && tab.reviewId === reviewId
-                    ? { ...tab, status: "approved" }
-                    : tab
-                )
-              );
-            }}
-            sidechats={sidechats}
-            onSendSidechatMessage={onSendSidechatMessage}
-            onStopSidechat={onStopSidechat}
-            onInsertSidechatReply={onInsertSidechatReply}
-            enterKeyMode={enterKeyMode}
-            getProviderLabel={getProviderLabel}
-            subagentCollab={subagentCollab}
-            onCloseTab={(tabId) => void closeTab(tabId)}
-            onRegisterActiveTabSendAction={registerActiveTabSendAction}
-          />
-
-          {/* Unified EverCalc-style Left-Edge Floating "Send to AI" Pill (replaces inconsistent per-tab top AI buttons) */}
-          <RightWorkbenchSendToAiPill
-            activeTab={!agentTab ? activeTab : null}
-            activeTabId={activeTabId}
-            tabSendActionRef={tabSendActionRef}
-            hasRegisteredSendAction={registeredSendTabId === activeTabId}
-            onAskAiForSelection={onAskAiForSelection}
-            onAttachFileToChat={onAttachFileToChat}
-          />
-        </div>
-      </ToastScopeProvider>
+      {suppressToastViewport ? (
+        contentShell
+      ) : (
+        <ToastScopeProvider scope="right">{contentShell}</ToastScopeProvider>
+      )}
     </aside>
+  );
+
+  if (!hostOverlay) return pane;
+  return (
+    <>
+      {hostOverlay}
+      {pane}
+    </>
   );
 }

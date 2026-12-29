@@ -52,6 +52,7 @@ import type {
 import type { OfficialCliUsageProbe, UsageRange, UsageStatsSummary } from "./UsageTypes.js";
 import type { OfficeWorkbenchEditInput, OfficeWorkbenchEditResult } from "./OfficeEditTypes.js";
 import type { PdfInspectResult, PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "./PdfTypes.js";
+import type { TerminalAttachResult, WorkbenchWindowApi, WorkbenchWindowId } from "./WorkbenchWindowTypes.js";
 import type {
   ActiveCanvasState,
   CanvasDraftRecord,
@@ -265,6 +266,7 @@ export interface VeloomApi {
       cols?: number,
       rows?: number
     ) => Promise<{ id: string; shell: string; cwd: string }>;
+    attach?: (id: string, ownerWindowId?: WorkbenchWindowId) => Promise<TerminalAttachResult>;
     write: (id: string, data: string) => Promise<{ ok: boolean }>;
     resize: (id: string, cols: number, rows: number) => Promise<{ ok: boolean }>;
     kill: (id: string) => Promise<{ ok: boolean }>;
@@ -853,6 +855,7 @@ export interface VeloomApi {
       listener: (snapshot: import("./ComputerUseTypes.js").ComputerUseMonitorSnapshot) => void
     ) => () => void;
   };
+  workbench?: WorkbenchWindowApi;
   diagnostics?: {
     reportRendererError: (payload: {
       source: "error-boundary" | "window-error" | "unhandled-rejection";

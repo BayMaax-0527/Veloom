@@ -1,3 +1,4 @@
+import { WORKBENCH_WINDOW_ARG_FLAG, type WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
 import type {
@@ -252,6 +253,10 @@ const api: VeloomApi = {
   terminal: {
     create: (projectRoot: string, cols = 80, rows = 24) =>
       ipcRenderer.invoke("veloom:terminal:create", projectRoot, cols, rows),
+    attach: (id: string, ownerWindowId?: WorkbenchWindowId) =>
+      ownerWindowId !== undefined
+        ? invokeContract("veloom:terminal:attach", id, ownerWindowId)
+        : invokeContract("veloom:terminal:attach", id),
     write: (id: string, data: string) => ipcRenderer.invoke("veloom:terminal:write", id, data),
     resize: (id: string, cols: number, rows: number) =>
       ipcRenderer.invoke("veloom:terminal:resize", id, cols, rows),
@@ -741,14 +746,132 @@ const api: VeloomApi = {
     dismissMonitor: () => invokeContract("veloom:cua:dismissMonitor"),
     onMonitorSnapshot: (listener) => subscribePushEvent("veloom:cua:monitor", listener),
   },
+  workbench: {
+    getState: (windowId?: WorkbenchWindowId) =>
+      windowId !== undefined
+        ? invokeContract("veloom:workbench:getState", windowId)
+        : invokeContract("veloom:workbench:getState"),
+    syncMainGroup: (snapshot) => invokeContract("veloom:workbench:syncMainGroup", snapshot),
+    detachTabs: (request) => invokeContract("veloom:workbench:detachTabs", request),
+    mergeTabs: (request) => invokeContract("veloom:workbench:mergeTabs", request),
+    dockWindow: (request) => invokeContract("veloom:workbench:dockWindow", request),
+    closeEmptyWindow: (request) => invokeContract("veloom:workbench:closeEmptyWindow", request),
+    openFileInDetachedWindow: (request) =>
+      invokeContract("veloom:workbench:openFileInDetachedWindow", request),
+    findDetachedFile: (request) => invokeContract("veloom:workbench:findDetachedFile", request),
+    consumeTransfer: (tabId) => invokeContract("veloom:workbench:consumeTransfer", tabId),
+    forwardToMainChat: (payload) => invokeContract("veloom:workbench:forwardToMainChat", payload),
+    reportDropZones: (payload) => invokeContract("veloom:workbench:reportDropZones", payload),
+    dragStart: (request) => invokeContract("veloom:workbench:dragStart", request),
+    dragMove: (request) => invokeContract("veloom:workbench:dragMove", request),
+    dragEnd: (request) => invokeContract("veloom:workbench:dragEnd", request),
+    moveWindow: (request) => invokeContract("veloom:workbench:moveWindow", request),
+    restoreLayout: (layout) =>
+      layout !== undefined
+        ? invokeContract("veloom:workbench:restoreLayout", layout)
+        : invokeContract("veloom:workbench:restoreLayout"),
+    listWindows: () => invokeContract("veloom:workbench:listWindows"),
+    onStateUpdated: (listener) => subscribePushEvent("veloom:workbench:stateUpdated", listener),
+    onDropTargetUpdated: (listener) => subscribePushEvent("veloom:workbench:dropTargetUpdated", listener),
+    onForwardedToMainChat: (listener) => subscribePushEvent("veloom:workbench:forwardedToMainChat", listener),
+  },
   diagnostics: {
     reportRendererError: (payload) => ipcRenderer.invoke("veloom:diagnostics:reportRendererError", payload),
   },
 };
 
 const popup = process.argv.includes("--veloom-loomi-popup");
+const workbenchWindow = process.argv.includes(WORKBENCH_WINDOW_ARG_FLAG);
 const { pickFiles, submit, getDroppedFilePaths } = api.quickInbox;
 const { getStatus: getWebSearchStatus } = api.webSearch;
+
+function buildDetachedWorkbenchApi() {
+  const wb = api.workbench!;
+  return {
+    workbench: {
+      getState: wb.getState,
+      syncMainGroup: wb.syncMainGroup,
+      detachTabs: wb.detachTabs,
+      mergeTabs: wb.mergeTabs,
+      dockWindow: wb.dockWindow,
+      closeEmptyWindow: wb.closeEmptyWindow,
+      openFileInDetachedWindow: wb.openFileInDetachedWindow,
+      findDetachedFile: wb.findDetachedFile,
+      consumeTransfer: wb.consumeTransfer,
+      forwardToMainChat: wb.forwardToMainChat,
+      reportDropZones: wb.reportDropZones,
+      dragStart: wb.dragStart,
+      dragMove: wb.dragMove,
+      dragEnd: wb.dragEnd,
+      moveWindow: wb.moveWindow,
+      listWindows: wb.listWindows,
+      onStateUpdated: wb.onStateUpdated,
+      onDropTargetUpdated: wb.onDropTargetUpdated,
+    },
+    files: {
+      list: api.files.list,
+      inspectProjectFile: api.files.inspectProjectFile,
+      listProjectFiles: api.files.listProjectFiles,
+      readText: api.files.readText,
+      readImageDataUrl: api.files.readImageDataUrl,
+      fetchRemoteImageDataUrl: api.files.fetchRemoteImageDataUrl,
+      saveImageAsset: api.files.saveImageAsset,
+      promoteToolScreenshotToProject: api.files.promoteToolScreenshotToProject,
+      writeText: api.files.writeText,
+      createText: api.files.createText,
+      createDir: api.files.createDir,
+      renameItem: api.files.renameItem,
+      moveItems: api.files.moveItems,
+      duplicateItem: api.files.duplicateItem,
+      deleteItem: api.files.deleteItem,
+      importFiles: api.files.importFiles,
+      revealInFinder: api.files.revealInFinder,
+      openExternalUrl: api.files.openExternalUrl,
+      saveExportFile: api.files.saveExportFile,
+      exportHtmlToPdf: api.files.exportHtmlToPdf,
+      exportHtmlToPng: api.files.exportHtmlToPng,
+      serveHtmlPreview: api.files.serveHtmlPreview,
+      readSpreadsheet: api.files.readSpreadsheet,
+      readOfficePreview: api.files.readOfficePreview,
+      inspectPdf: api.files.inspectPdf,
+      editPdf: api.files.editPdf,
+      editOffice: api.files.editOffice,
+      watchFile: api.files.watchFile,
+      unwatchFile: api.files.unwatchFile,
+      setActiveCanvas: api.files.setActiveCanvas,
+      listDrafts: api.files.listDrafts,
+      applyDraft: api.files.applyDraft,
+      resolveDraft: api.files.resolveDraft,
+      rejectDraft: api.files.rejectDraft,
+      searchContent: api.files.searchContent,
+    },
+    git: api.git,
+    terminal: api.terminal,
+    surface: api.surface,
+    browserBridge: api.browserBridge,
+    agent: {
+      createSidechat: api.agent.createSidechat,
+      sendSidechatMessage: api.agent.sendSidechatMessage,
+      stopSidechat: api.agent.stopSidechat,
+      listSidechats: api.agent.listSidechats,
+      closeSidechat: api.agent.closeSidechat,
+      onSidechatEvent: api.agent.onSidechatEvent,
+      listSubagents: api.agent.listSubagents,
+      interruptSubagent: api.agent.interruptSubagent,
+      sendSubagentMessage: api.agent.sendSubagentMessage,
+      onSubagentsUpdated: api.agent.onSubagentsUpdated,
+    },
+    chat: {
+      onEvent: api.chat.onEvent,
+    },
+    settings: {
+      getPreferences: api.settings.getPreferences,
+      onLocaleChanged: api.settings.onLocaleChanged,
+    },
+    diagnostics: api.diagnostics,
+  };
+}
+
 contextBridge.exposeInMainWorld(
   "veloom",
   popup
@@ -763,5 +886,7 @@ contextBridge.exposeInMainWorld(
         files: { openExternalUrl: api.files.openExternalUrl },
         diagnostics: api.diagnostics,
       }
-    : api
+    : workbenchWindow
+      ? buildDetachedWorkbenchApi()
+      : api
 );

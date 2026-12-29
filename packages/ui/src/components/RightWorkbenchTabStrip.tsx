@@ -1,29 +1,99 @@
+import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
+import type {
+  WorkbenchDropTargetState,
+  WorkbenchTransferSnapshotMap,
+  WorkbenchWindowId,
+} from "@veloom/shared/WorkbenchWindowTypes.js";
 import {
+  ArrowLeftToLine,
   BarChart3,
   Bot,
   ClipboardList,
+  CornerDownLeft,
+  ExternalLink,
   Eye,
   FileDiff,
   FileImage,
   FileText,
+  Folder,
   FolderTree,
   GitBranch,
   Globe,
+  GripHorizontal,
   Maximize,
   MessagesSquare,
   Minimize,
   PanelRight,
+  PanelRightClose,
   Plus,
   Sparkles,
   Terminal,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
+import type React from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useT } from "../app/UseLocale.js";
+import styles from "./RightWorkbenchTabStrip.module.css";
 import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
+import { type DragDropPreparationResult, isTabDetachable, useTabStripTearOff } from "./UseTabStripTearOff.js";
 
-type StripTab = RightTabItem | { kind: "agent"; id: "agent"; title: string };
+export type StripTab = RightTabItem | { kind: "agent"; id: "agent"; title: string };
+
+export interface WorkbenchOtherWindowOption {
+  windowId: WorkbenchWindowId;
+  label: string;
+  tabCount: number;
+}
+
+export interface RightWorkbenchTabStripProps {
+  loomiMode?: boolean;
+  tabs: StripTab[];
+  activeTabId: string;
+  visible: boolean;
+  fullscreen: boolean;
+  onSelectTab: (tabId: string) => void;
+  onCloseTab: (tabId: string) => void;
+  onOpenGuide?: () => void;
+  onToggleFullscreen: () => void;
+  onCollapse: () => void;
+  windowId?: WorkbenchWindowId;
+  detached?: boolean;
+  detachedPlatform?: "darwin" | "other";
+  detachedProjectName?: string | null;
+  detachedProjectRoot?: string | null;
+  windowDragging?: boolean;
+  onWindowDragPointerDown?: React.PointerEventHandler<HTMLElement>;
+  otherWindows?: WorkbenchOtherWindowOption[];
+  dropTarget?: WorkbenchDropTargetState | null;
+  onDetachTab?: (tabId: string) => void;
+  onDetachAll?: () => void;
+  onMoveTabToWindow?: (tabId: string, targetWindowId: WorkbenchWindowId) => void;
+  onDockToMain?: () => void;
+  onReorderTab?: (fromIndex: number, toIndex: number) => void;
+  onRequestTearOffStart?: (mode: "tab" | "pane", tabIds: string[]) => Promise<boolean>;
+  onPrepareTearOffDrop?: (
+    mode: "tab" | "pane",
+    tabIds: string[],
+    dropTarget: WorkbenchDropTargetState | null
+  ) => Promise<DragDropPreparationResult> | DragDropPreparationResult;
+  onGetTransferSnapshots?: (
+    tabIds: string[]
+  ) => Promise<WorkbenchTransferSnapshotMap | undefined> | WorkbenchTransferSnapshotMap | undefined;
+}
+
+interface TabContextMenuState {
+  tabId: string;
+  x: number;
+  y: number;
+  triggerEl: HTMLElement | null;
+}
+
+function detectStripPlatform(): "darwin" | "other" {
+  if (typeof navigator === "undefined") return "other";
+  return /mac/i.test(navigator.platform || navigator.userAgent) ? "darwin" : "other";
+}
+
 function TabIcon({ tab, loomiMode }: { tab: StripTab; loomiMode?: boolean }) {
   switch (tab.kind) {
     case "guide":
@@ -59,17 +129,242 @@ function TabIcon({ tab, loomiMode }: { tab: StripTab; loomiMode?: boolean }) {
   }
 }
 
-interface RightWorkbenchTabStripProps {
-  loomiMode?: boolean;
-  tabs: StripTab[];
-  activeTabId: string;
-  visible: boolean;
-  fullscreen: boolean;
-  onSelectTab: (tabId: string) => void;
+interface TabContextMenuProps {
+  menu: TabContextMenuState;
+  tab: StripTab;
+  tabCount: number;
+  windowId: WorkbenchWindowId;
+  detached: boolean;
+  canClose: boolean;
+  otherWindows: WorkbenchOtherWindowOption[];
+  onDetachTab?: (tabId: string) => void;
+  onMoveTabToWindow?: (tabId: string, targetWindowId: WorkbenchWindowId) => void;
   onCloseTab: (tabId: string) => void;
-  onOpenGuide?: () => void;
-  onToggleFullscreen: () => void;
-  onCollapse: () => void;
+  onDismiss: (restoreFocus?: boolean) => void;
+}
+
+function TabContextMenu({
+  menu,
+  tab,
+  tabCount,
+  windowId,
+  detached,
+  canClose,
+  otherWindows,
+  onDetachTab,
+  onMoveTabToWindow,
+  onCloseTab,
+  onDismiss,
+}: TabContextMenuProps) {
+  const { t } = useT();
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
+  const detachable = isTabDetachable(tab);
+  const showPopOut = Boolean(onDetachTab && detachable && (!detached || tabCount > 1));
+  const showMergeToMain = Boolean(detached && detachable && onMoveTabToWindow);
+  const moveTargets = useMemo(() => {
+    if (!detachable || !onMoveTabToWindow) return [];
+    return otherWindows.filter((item) => {
+      if (item.windowId === windowId) return false;
+      if (showMergeToMain && item.windowId === "main") return false;
+      return true;
+    });
+  }, [detachable, onMoveTabToWindow, otherWindows, windowId, showMergeToMain]);
+
+  const hasWindowActions = showPopOut || showMergeToMain || moveTargets.length > 0;
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - width - 8);
+    const maxTop = Math.max(8, window.innerHeight - height - 8);
+    el.style.left = `${Math.max(8, Math.min(menu.x, maxLeft))}px`;
+    el.style.top = `${Math.max(8, Math.min(menu.y, maxTop))}px`;
+    const firstEnabled = Array.from(el.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')).find(
+      (btn) => !btn.disabled
+    );
+    firstEnabled?.focus({ preventScroll: true });
+  }, [menu]);
+
+  useEffect(() => {
+    const handleOutside = (ev: Event) => {
+      const target = ev.target;
+      if (target instanceof Node && menuRef.current?.contains(target)) return;
+      onDismissRef.current(false);
+    };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        onDismissRef.current(true);
+      }
+    };
+    const handleBlurOrResize = () => onDismissRef.current(false);
+    document.addEventListener("pointerdown", handleOutside, true);
+    document.addEventListener("mousedown", handleOutside, true);
+    document.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("resize", handleBlurOrResize);
+    window.addEventListener("blur", handleBlurOrResize);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutside, true);
+      document.removeEventListener("mousedown", handleOutside, true);
+      document.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("resize", handleBlurOrResize);
+      window.removeEventListener("blur", handleBlurOrResize);
+    };
+  }, []);
+
+  if (!hasWindowActions && !canClose) return null;
+
+  const handleMenuKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (ev) => {
+    if (ev.key === "Escape" || ev.key === "Tab") {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+      onDismiss(true);
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(ev.key)) return;
+    ev.preventDefault();
+    const buttons = Array.from(
+      ev.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')
+    ).filter((btn) => !btn.disabled);
+    if (buttons.length === 0) return;
+    const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const nextIdx =
+      ev.key === "Home"
+        ? 0
+        : ev.key === "End"
+          ? buttons.length - 1
+          : (currentIdx + (ev.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[nextIdx]?.focus();
+  };
+
+  return createPortal(
+    <>
+      <div
+        className={styles.contextBackdrop}
+        aria-hidden="true"
+        onPointerDown={(ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onDismiss(false);
+        }}
+        onContextMenu={(ev) => {
+          ev.preventDefault();
+          onDismiss(false);
+        }}
+      />
+      <div
+        ref={menuRef}
+        className={styles.contextMenu}
+        role="menu"
+        aria-label={t("dr.wb.tabContextMenuAria")}
+        data-testid="workbench-tab-context-menu"
+        onKeyDown={handleMenuKeyDown}
+      >
+        {showPopOut && (
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={styles.contextMenuItem}
+            data-testid="workbench-tab-menu-popout"
+            onClick={() => {
+              onDismiss(false);
+              onDetachTab?.(tab.id);
+            }}
+          >
+            <span className={styles.contextMenuItemIcon} aria-hidden="true">
+              <ExternalLink size={13} />
+            </span>
+            <span className={styles.contextMenuItemLabel}>{t("dr.wb.popOutTab")}</span>
+          </button>
+        )}
+
+        {showMergeToMain && (
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={styles.contextMenuItem}
+            data-testid="workbench-tab-menu-dock-main"
+            onClick={() => {
+              onDismiss(false);
+              onMoveTabToWindow?.(tab.id, "main");
+            }}
+          >
+            <span className={styles.contextMenuItemIcon} aria-hidden="true">
+              <ArrowLeftToLine size={13} />
+            </span>
+            <span className={styles.contextMenuItemLabel}>{t("dr.wb.mergeTabToMain")}</span>
+          </button>
+        )}
+
+        {moveTargets.length > 0 && (
+          <>
+            {(showPopOut || showMergeToMain) && <div className={styles.contextMenuSep} role="separator" />}
+            <div className={styles.contextMenuSectionLabel} role="presentation">
+              {t("dr.wb.moveToWindow")}
+            </div>
+            {moveTargets.map((target) => {
+              const targetLabel =
+                target.windowId === "main"
+                  ? t("dr.wb.mainWindowLabel")
+                  : target.tabCount > 0
+                    ? t("dr.wb.detachedWindowItemCount", { title: target.label, count: target.tabCount })
+                    : t("dr.wb.detachedWindowItem", { title: target.label });
+              return (
+                <button
+                  key={target.windowId}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={styles.contextMenuItem}
+                  data-testid={`workbench-tab-menu-move-${target.windowId}`}
+                  onClick={() => {
+                    onDismiss(false);
+                    onMoveTabToWindow?.(tab.id, target.windowId);
+                  }}
+                >
+                  <span className={styles.contextMenuItemIcon} aria-hidden="true">
+                    <CornerDownLeft size={13} />
+                  </span>
+                  <span className={styles.contextMenuItemLabel}>{targetLabel}</span>
+                </button>
+              );
+            })}
+          </>
+        )}
+
+        {hasWindowActions && canClose && <div className={styles.contextMenuSep} role="separator" />}
+
+        {canClose && (
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={`${styles.contextMenuItem} ${styles.contextMenuItemDanger}`}
+            data-testid="workbench-tab-menu-close"
+            onClick={() => {
+              onDismiss(false);
+              onCloseTab(tab.id);
+            }}
+          >
+            <span className={styles.contextMenuItemIcon} aria-hidden="true">
+              <X size={13} />
+            </span>
+            <span className={styles.contextMenuItemLabel}>{t("dr.wb.closeTab")}</span>
+          </button>
+        )}
+      </div>
+    </>,
+    document.body
+  );
 }
 
 export function RightWorkbenchTabStrip({
@@ -83,15 +378,91 @@ export function RightWorkbenchTabStrip({
   onOpenGuide,
   onToggleFullscreen,
   onCollapse,
+  windowId,
+  detached = false,
+  detachedPlatform,
+  detachedProjectName,
+  detachedProjectRoot,
+  windowDragging = false,
+  onWindowDragPointerDown,
+  otherWindows = [],
+  dropTarget = null,
+  onDetachTab,
+  onDetachAll,
+  onMoveTabToWindow,
+  onDockToMain,
+  onReorderTab,
+  onRequestTearOffStart,
+  onPrepareTearOffDrop,
+  onGetTransferSnapshots,
 }: RightWorkbenchTabStripProps) {
   const { t } = useT();
+  const stripRef = useRef<HTMLDivElement | null>(null);
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [overflowLeft, setOverflowLeft] = useState(false);
   const [overflowRight, setOverflowRight] = useState(false);
+  const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null);
 
+  const effectiveWindowId: WorkbenchWindowId = windowId ?? "main";
+  const resolvedPlatform = detached ? (detachedPlatform ?? detectStripPlatform()) : undefined;
   const activeIdx = tabs.findIndex((tab) => tab.id === activeTabId);
-  const focusableIdx = activeIdx >= 0 ? activeIdx : 0;
+  const focusableIdx = Math.max(activeIdx, 0);
+
+  const resolveDisplayTitle = useCallback(
+    (tab: StripTab) => {
+      if (tab.kind === "guide") {
+        return loomiMode ? t("dr.matters") : t("dr.newTab");
+      }
+      if (tab.kind === "sidechat" && tab.title === "Sidechat") {
+        return t("dr.guide.sidechat");
+      }
+      return tab.title;
+    },
+    [loomiMode, t]
+  );
+
+  const dismissContextMenu = useCallback((restoreFocus = false) => {
+    setContextMenu((prev) => {
+      if (restoreFocus && prev?.triggerEl) {
+        prev.triggerEl.focus({ preventScroll: true });
+      }
+      return null;
+    });
+  }, []);
+
+  const handleDragActiveChange = useCallback((active: boolean) => {
+    if (active) setContextMenu(null);
+  }, []);
+
+  const {
+    draggingTabId,
+    localInsertIndex,
+    tabSlotRef,
+    getTabPointerProps,
+    getBlankStripPointerProps,
+    scheduleReportDropZones,
+  } = useTabStripTearOff({
+    windowId: effectiveWindowId,
+    tabs,
+    stripRef,
+    enabled: visible,
+    getTabLabel: resolveDisplayTitle,
+    getPaneLabel: (count) => t("dr.wb.dragPaneLabel", { count }),
+    onReorderTab,
+    onRequestTearOffStart,
+    onPrepareTearOffDrop,
+    getTransferSnapshots: onGetTransferSnapshots,
+    onDragActiveChange: handleDragActiveChange,
+  });
+
+  // Dismiss context menu if its target tab was removed or a detached window drag begins
+  useEffect(() => {
+    if (!contextMenu) return;
+    if (windowDragging || !tabs.some((item) => item.id === contextMenu.tabId)) {
+      setContextMenu(null);
+    }
+  }, [contextMenu, tabs, windowDragging]);
 
   const handleTabKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
@@ -130,6 +501,9 @@ export function RightWorkbenchTabStrip({
   }, []);
 
   useEffect(() => {
+    void tabs;
+    void fullscreen;
+    void visible;
     syncTabOverflow();
     const el = tabsScrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -140,6 +514,8 @@ export function RightWorkbenchTabStrip({
 
   // Keep active tab visible when tabs overflow horizontally
   useEffect(() => {
+    void activeTabId;
+    void tabs.length;
     const el = tabsScrollRef.current;
     if (!el || !visible) return;
     const activeSlot = el.querySelector<HTMLElement>('.rp-tab-slot[data-active="true"]');
@@ -149,20 +525,63 @@ export function RightWorkbenchTabStrip({
     }
   }, [activeTabId, tabs.length, visible, syncTabOverflow]);
 
+  const isRemoteTabStripDrop = Boolean(
+    dropTarget?.active &&
+      dropTarget.mode === "tabstrip" &&
+      dropTarget.targetWindowId === effectiveWindowId &&
+      dropTarget.sourceWindowId !== effectiveWindowId
+  );
+  const activeInsertIndex =
+    localInsertIndex !== null
+      ? Math.max(0, Math.min(tabs.length, localInsertIndex))
+      : isRemoteTabStripDrop
+        ? Math.max(0, Math.min(tabs.length, dropTarget?.insertIndex ?? tabs.length))
+        : null;
+
+  const hasDetachableTabs = useMemo(() => tabs.some(isTabDetachable), [tabs]);
+  const blankStripPointerProps = getBlankStripPointerProps();
+  const contextMenuTab = contextMenu ? (tabs.find((item) => item.id === contextMenu.tabId) ?? null) : null;
+
+  const renderDropIndicator = (insertIndex: number) => (
+    <span
+      className={styles.dropIndicator}
+      data-testid="workbench-drop-indicator"
+      data-insert-index={String(insertIndex)}
+      aria-hidden="true"
+    />
+  );
+
   return (
-    <div className="rp-tabstrip">
+    <div
+      ref={stripRef}
+      className={`rp-tabstrip${detached ? ` ${styles.detachedStrip}` : ""}${isRemoteTabStripDrop ? ` ${styles.tabStripDropTarget}` : ""}`}
+      data-testid="workbench-tab-strip"
+      data-window-id={effectiveWindowId}
+      data-detached={detached ? "true" : undefined}
+      data-platform={resolvedPlatform}
+      data-drop-active={isRemoteTabStripDrop ? "true" : undefined}
+      {...(detached
+        ? onWindowDragPointerDown
+          ? { onPointerDown: onWindowDragPointerDown }
+          : {}
+        : blankStripPointerProps)}
+    >
       <div
         ref={tabsScrollRef}
         className="rp-tabs-scroll"
         role="tablist"
-        aria-label={t("dr.strip.tabListAria")}
+        aria-label={isRemoteTabStripDrop ? t("dr.wb.tabStripDropAria") : t("dr.strip.tabListAria")}
         data-overflow-left={overflowLeft ? "true" : undefined}
         data-overflow-right={overflowRight ? "true" : undefined}
-        onScroll={syncTabOverflow}
+        onScroll={() => {
+          syncTabOverflow();
+          scheduleReportDropZones();
+        }}
         onWheel={(e) => {
           if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && tabsScrollRef.current) {
             tabsScrollRef.current.scrollLeft += e.deltaY;
             syncTabOverflow();
+            scheduleReportDropZones();
           }
         }}
       >
@@ -172,14 +591,8 @@ export function RightWorkbenchTabStrip({
           const nextIsActive = tabs[idx + 1]?.id === activeTabId;
           const isSoleGuide = tabs.length === 1 && tab.kind === "guide";
           const canClose = !isSoleGuide;
-          const displayTitle =
-            tab.kind === "guide"
-              ? loomiMode
-                ? t("dr.matters")
-                : t("dr.newTab")
-              : tab.kind === "sidechat" && tab.title === "Sidechat"
-                ? t("dr.guide.sidechat")
-                : tab.title;
+          const isDraggingThis = draggingTabId === tab.id;
+          const displayTitle = resolveDisplayTitle(tab);
           const tabTitle =
             tab.kind === "sidechat"
               ? displayTitle
@@ -194,70 +607,88 @@ export function RightWorkbenchTabStrip({
                       : loomiMode
                         ? t("dr.strip.loomiGuideTitle")
                         : t("dr.strip.startTitle");
+          const tabPointerProps = getTabPointerProps(tab, idx);
+          const detachable = isTabDetachable(tab);
+          const hasAnyMenuAction =
+            canClose ||
+            (detachable &&
+              (Boolean(onDetachTab && (!detached || tabs.length > 1)) ||
+                Boolean(onMoveTabToWindow && (detached || otherWindows.length > 0))));
+
           return (
-            <div
-              key={tab.id}
-              className="rp-tab-slot"
-              data-active={isActive ? "true" : undefined}
-              data-before-active={nextIsActive ? "true" : undefined}
-              data-last={idx === tabs.length - 1 ? "true" : undefined}
-              data-quiet={isSoleGuide ? "true" : undefined}
-            >
+            <Fragment key={tab.id}>
+              {activeInsertIndex === idx && renderDropIndicator(idx)}
               <div
-                className={`rp-tab ${isActive ? "active" : ""} ${isSoleGuide ? "quiet" : ""}`}
-                onAuxClick={(e) => {
-                  if (e.button === 1 && canClose) {
-                    e.preventDefault();
-                    onCloseTab(tab.id);
-                  }
+                ref={tabSlotRef(tab.id)}
+                className={`rp-tab-slot${isDraggingThis ? ` ${styles.tabSlotDragging}` : ""}`}
+                data-tab-id={tab.id}
+                data-active={isActive ? "true" : undefined}
+                data-before-active={nextIsActive ? "true" : undefined}
+                data-last={idx === tabs.length - 1 ? "true" : undefined}
+                data-quiet={isSoleGuide ? "true" : undefined}
+                data-dragging={isDraggingThis ? "true" : undefined}
+                {...tabPointerProps}
+                onContextMenu={(e) => {
+                  if (!hasAnyMenuAction) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setContextMenu({
+                    tabId: tab.id,
+                    x: e.clientX,
+                    y: e.clientY,
+                    triggerEl: tabRefs.current[tab.id] ?? null,
+                  });
                 }}
               >
-                <button
-                  ref={(el) => {
-                    tabRefs.current[tab.id] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  tabIndex={isFocusable ? 0 : -1}
-                  aria-selected={isActive}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    flex: 1,
-                    minWidth: 0,
-                    height: "100%",
-                    textAlign: "left",
-                    cursor: "inherit",
-                  }}
-                  onClick={() => onSelectTab(tab.id)}
-                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  title={tabTitle}
-                >
-                  <span className="rp-tab-icon" data-tab-kind={tab.kind}>
-                    <TabIcon tab={tab} loomiMode={loomiMode} />
-                  </span>
-                  <span className="rp-tab-title">{displayTitle}</span>
-                </button>
-                {canClose && (
-                  <button
-                    type="button"
-                    className="rp-tab-close"
-                    tabIndex={isFocusable ? 0 : -1}
-                    title={t("dr.strip.closeTab", { title: displayTitle })}
-                    aria-label={t("dr.strip.closeTab", { title: displayTitle })}
-                    onClick={(e) => {
-                      e.stopPropagation();
+                <div
+                  className={`rp-tab ${isActive ? "active" : ""} ${isSoleGuide ? "quiet" : ""}`}
+                  onAuxClick={(e) => {
+                    if (e.button === 1 && canClose) {
+                      e.preventDefault();
                       onCloseTab(tab.id);
+                    }
+                  }}
+                >
+                  <button
+                    ref={(el) => {
+                      tabRefs.current[tab.id] = el;
                     }}
+                    type="button"
+                    role="tab"
+                    tabIndex={isFocusable ? 0 : -1}
+                    aria-selected={isActive}
+                    className={styles.tabButton}
+                    onClick={() => onSelectTab(tab.id)}
+                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                    title={tabTitle}
                   >
-                    <X size={11} />
+                    <span className="rp-tab-icon" data-tab-kind={tab.kind}>
+                      <TabIcon tab={tab} loomiMode={loomiMode} />
+                    </span>
+                    <span className="rp-tab-title">{displayTitle}</span>
                   </button>
-                )}
+                  {canClose && (
+                    <button
+                      type="button"
+                      className="rp-tab-close"
+                      data-tab-close="true"
+                      tabIndex={isFocusable ? 0 : -1}
+                      title={t("dr.strip.closeTab", { title: displayTitle })}
+                      aria-label={t("dr.strip.closeTab", { title: displayTitle })}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(tab.id);
+                      }}
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
+            </Fragment>
           );
         })}
+        {activeInsertIndex === tabs.length && renderDropIndicator(tabs.length)}
       </div>
 
       {onOpenGuide && !tabs.some((item) => item.kind === "guide") && (
@@ -272,26 +703,108 @@ export function RightWorkbenchTabStrip({
         </button>
       )}
 
+      {detached ? (
+        <div
+          className={styles.detachedDragHandle}
+          data-testid="detached-window-drag-handle"
+          data-dragging={windowDragging ? "true" : undefined}
+          data-tooltip={t("dr.wb.dockDragHandle")}
+        >
+          <GripHorizontal size={14} className={styles.detachedDragGrip} aria-hidden="true" />
+        </div>
+      ) : (
+        <div
+          className={hasDetachableTabs ? styles.blankDragArea : styles.blankIdleArea}
+          data-testid="workbench-blank-strip"
+          data-draggable={hasDetachableTabs ? "true" : undefined}
+          aria-hidden="true"
+        />
+      )}
+
       <div className="rp-strip-controls">
-        <button
-          type="button"
-          className="vl-icon-button"
-          title={fullscreen ? t("dr.pane.restoreSplit") : t("dr.pane.expandRight")}
-          aria-label={fullscreen ? t("dr.pane.restoreSplit") : t("dr.pane.expandRight")}
-          onClick={onToggleFullscreen}
-        >
-          {fullscreen ? <Minimize size={16} strokeWidth={1.75} /> : <Maximize size={16} strokeWidth={1.75} />}
-        </button>
-        <button
-          type="button"
-          className="vl-icon-button"
-          title={t("dr.pane.collapseRight")}
-          aria-label={t("dr.pane.collapseRight")}
-          onClick={onCollapse}
-        >
-          <PanelRight size={16} strokeWidth={1.75} />
-        </button>
+        {!detached && onDetachAll && (
+          <button
+            type="button"
+            className="vl-icon-button"
+            data-testid="workbench-popout-pane-btn"
+            disabled={!hasDetachableTabs}
+            title={hasDetachableTabs ? t("dr.wb.popOutPaneTooltip") : t("dr.wb.noDetachableTabs")}
+            aria-label={t("dr.wb.popOutPane")}
+            onClick={onDetachAll}
+          >
+            <ExternalLink size={15} strokeWidth={1.75} />
+          </button>
+        )}
+        {detached && detachedProjectName && (
+          <span
+            className={styles.detachedProjectBadge}
+            role="note"
+            data-testid="detached-project-badge"
+            data-tooltip={detachedProjectRoot || detachedProjectName}
+            aria-label={t("dr.wb.projectBadgeAria", { project: detachedProjectName })}
+          >
+            <Folder size={12} className={styles.detachedProjectIcon} aria-hidden="true" />
+            <span className={styles.detachedProjectName}>{detachedProjectName}</span>
+          </span>
+        )}
+        {detached && onDockToMain && (
+          <button
+            type="button"
+            className={styles.dockMainBtn}
+            data-testid="detached-dock-to-main-btn"
+            data-tooltip={t("dr.wb.dockToMainTooltip")}
+            data-tooltip-align="end"
+            title={t("dr.wb.dockToMainTooltip")}
+            aria-label={t("dr.wb.dockToMain")}
+            onClick={onDockToMain}
+          >
+            <PanelRightClose size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span className={styles.dockMainLabel}>{t("dr.wb.dockToMainShort")}</span>
+          </button>
+        )}
+        {!detached && (
+          <>
+            <button
+              type="button"
+              className="vl-icon-button"
+              title={fullscreen ? t("dr.pane.restoreSplit") : t("dr.pane.expandRight")}
+              aria-label={fullscreen ? t("dr.pane.restoreSplit") : t("dr.pane.expandRight")}
+              onClick={onToggleFullscreen}
+            >
+              {fullscreen ? (
+                <Minimize size={16} strokeWidth={1.75} />
+              ) : (
+                <Maximize size={16} strokeWidth={1.75} />
+              )}
+            </button>
+            <button
+              type="button"
+              className="vl-icon-button"
+              title={t("dr.pane.collapseRight")}
+              aria-label={t("dr.pane.collapseRight")}
+              onClick={onCollapse}
+            >
+              <PanelRight size={16} strokeWidth={1.75} />
+            </button>
+          </>
+        )}
       </div>
+
+      {contextMenu && contextMenuTab && (
+        <TabContextMenu
+          menu={contextMenu}
+          tab={contextMenuTab}
+          tabCount={tabs.length}
+          windowId={effectiveWindowId}
+          detached={detached}
+          canClose={!(tabs.length === 1 && contextMenuTab.kind === "guide")}
+          otherWindows={otherWindows}
+          onDetachTab={onDetachTab}
+          onMoveTabToWindow={onMoveTabToWindow}
+          onCloseTab={onCloseTab}
+          onDismiss={dismissContextMenu}
+        />
+      )}
     </div>
   );
 }

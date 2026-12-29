@@ -39,6 +39,7 @@ import {
 } from "./DocumentPreviewHeader.js";
 import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
+import { usePreviewTransferSync } from "./UseWorkbenchDockSync.js";
 import {
   matchesDeletedPath,
   observeHiddenMediaPause,
@@ -149,6 +150,7 @@ function DocumentPreviewFile({
   }, []);
 
   const tabAutoSaveScope: AutoSaveScope = `workbench:${entry.path}`;
+  usePreviewTransferSync(entry, dpRootRef, initialMode);
   const isManualDirtyEditor = isOffice || (isSheet && !csvSourceMode);
   useEffect(() => {
     if (!isManualDirtyEditor) return;

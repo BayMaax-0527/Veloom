@@ -32,6 +32,13 @@ export interface VeloomPushEventMap {
   "veloom:agent:subagentsUpdated": ListenerPayload<VeloomApi["agent"]["onSubagentsUpdated"]>;
   "veloom:agent:teamBoardUpdated": ListenerPayload<VeloomApi["agent"]["onTeamBoardUpdated"]>;
   "veloom:agent:goalUpdated": ListenerPayload<VeloomApi["agent"]["onGoalUpdated"]>;
+  "veloom:workbench:stateUpdated": ListenerPayload<NonNullable<VeloomApi["workbench"]>["onStateUpdated"]>;
+  "veloom:workbench:dropTargetUpdated": ListenerPayload<
+    NonNullable<VeloomApi["workbench"]>["onDropTargetUpdated"]
+  >;
+  "veloom:workbench:forwardedToMainChat": ListenerPayload<
+    NonNullable<VeloomApi["workbench"]>["onForwardedToMainChat"]
+  >;
 }
 
 export type VeloomPushChannel = keyof VeloomPushEventMap;
@@ -76,6 +83,30 @@ export interface VeloomInvokeContractMap {
   "veloom:files:editOffice": FnContract<VeloomApi["files"]["editOffice"]>;
   "veloom:git:commit": FnContract<VeloomApi["git"]["commit"]>;
   "veloom:git:applyHunk": FnContract<VeloomApi["git"]["applyHunk"]>;
+  "veloom:terminal:attach": FnContract<NonNullable<VeloomApi["terminal"]["attach"]>>;
+
+  // Detachable Workbench Multi-Window
+  "veloom:workbench:getState": FnContract<NonNullable<VeloomApi["workbench"]>["getState"]>;
+  "veloom:workbench:syncMainGroup": FnContract<NonNullable<VeloomApi["workbench"]>["syncMainGroup"]>;
+  "veloom:workbench:detachTabs": FnContract<NonNullable<VeloomApi["workbench"]>["detachTabs"]>;
+  "veloom:workbench:mergeTabs": FnContract<NonNullable<VeloomApi["workbench"]>["mergeTabs"]>;
+  "veloom:workbench:dockWindow": FnContract<NonNullable<VeloomApi["workbench"]>["dockWindow"]>;
+  "veloom:workbench:closeEmptyWindow": FnContract<NonNullable<VeloomApi["workbench"]>["closeEmptyWindow"]>;
+  "veloom:workbench:openFileInDetachedWindow": FnContract<
+    NonNullable<NonNullable<VeloomApi["workbench"]>["openFileInDetachedWindow"]>
+  >;
+  "veloom:workbench:findDetachedFile": FnContract<
+    NonNullable<NonNullable<VeloomApi["workbench"]>["findDetachedFile"]>
+  >;
+  "veloom:workbench:consumeTransfer": FnContract<NonNullable<VeloomApi["workbench"]>["consumeTransfer"]>;
+  "veloom:workbench:forwardToMainChat": FnContract<NonNullable<VeloomApi["workbench"]>["forwardToMainChat"]>;
+  "veloom:workbench:reportDropZones": FnContract<NonNullable<VeloomApi["workbench"]>["reportDropZones"]>;
+  "veloom:workbench:dragStart": FnContract<NonNullable<VeloomApi["workbench"]>["dragStart"]>;
+  "veloom:workbench:dragMove": FnContract<NonNullable<VeloomApi["workbench"]>["dragMove"]>;
+  "veloom:workbench:dragEnd": FnContract<NonNullable<VeloomApi["workbench"]>["dragEnd"]>;
+  "veloom:workbench:moveWindow": FnContract<NonNullable<VeloomApi["workbench"]>["moveWindow"]>;
+  "veloom:workbench:restoreLayout": FnContract<NonNullable<VeloomApi["workbench"]>["restoreLayout"]>;
+  "veloom:workbench:listWindows": FnContract<NonNullable<VeloomApi["workbench"]>["listWindows"]>;
 
   // Chat & Settings
   "veloom:chat:send": FnContract<VeloomApi["chat"]["send"]>;

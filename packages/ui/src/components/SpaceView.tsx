@@ -1,12 +1,6 @@
 import { t as translate } from "@veloom/shared/I18n.js";
+import { isSpaceInboxRootDir, resolveSpaceInboxAbsPath } from "@veloom/shared/SpaceInbox.js";
 import {
-  isDirectChildOfSpaceInbox,
-  isSpaceInboxRelativePath,
-  isSpaceInboxRootDir,
-  resolveSpaceInboxAbsPath,
-} from "@veloom/shared/SpaceInbox.js";
-import {
-  isPathEqualOrWithinRoot,
   isPathWithinRoot,
   isSafeRelativeSubpath,
   joinWorkspacePath,
@@ -18,9 +12,8 @@ import { useT } from "../app/UseLocale.js";
 import { spaceSelection } from "./SpaceSelection.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen } from "lucide-react";
-import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
+import { isChartFileName, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
 import type {
-  ActiveCanvasState,
   CanvasDraftRecord,
   FileEntry,
   OfficePreviewData,
@@ -35,18 +28,17 @@ import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import type { FileMenuAnchor } from "./FileActionMenu.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
-import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
+import { findAndFocusDetachedFile, useSpaceDetachedWindowSync } from "./SpaceDetachedBridge.js";
 import { useSpaceOfficeHandlers } from "./SpaceOfficeActions.js";
 import { SpaceViewCatalog } from "./SpaceViewCatalog.js";
 import { SpaceViewEditorStage } from "./SpaceViewEditorStage.js";
 import { createSpaceFileMutations } from "./UseSpaceFileMutations.js";
+import { useSpaceDirectoryLoader, useSpaceFileSync } from "./UseSpaceFileSync.js";
 import {
   buildRequestedFileEntry,
   buildSpaceBreadcrumbs,
   classifyFileEntry,
   collectProjectDirs,
-  computeSpaceCategoryCounts,
-  emptyCategoryCounts,
   filterAndSortSpaceEntries,
   isSpaceErrorMessage,
   matchesDeletedPath,
@@ -126,11 +118,7 @@ export function SpaceView({
 }: Props) {
   const { t } = useT();
   const [currentDir, setCurrentDir] = useState<string | null>(project?.path ?? null);
-  const [dirEntries, setDirEntries] = useState<FileEntry[]>([]);
-  const [inboxEntries, setInboxEntries] = useState<FileEntry[]>([]);
-  const [allProjectFiles, setAllProjectFiles] = useState<FileEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [loading, setLoading] = useState(false);
   const [sortBy, setSortBy] = useState<"name" | "mtime" | "size">("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [userPickedSort, setUserPickedSort] = useState(false);
@@ -177,7 +165,6 @@ export function SpaceView({
   const lastSelfSaveAtRef = useRef(0);
   const lastHandledWatchSeqRef = useRef(0);
   const [diskReloadVersion, setDiskReloadVersion] = useState(0);
-  const refreshSequence = useRef(0);
   const activeRef = useRef(active);
   activeRef.current = active;
   const selectedAnchor = useRef<{ filePath: string; value: CanvasAnchor } | null>(null);
@@ -196,6 +183,10 @@ export function SpaceView({
   const revisionRef = useRef<string | undefined>(undefined);
   const dirtyRef = useRef(editorDirty);
   dirtyRef.current = editorDirty;
+  const manualDirtyEditorRef = useRef(false);
+  const handleManualDirtyEditorChange = useCallback((isManual: boolean) => {
+    manualDirtyEditorRef.current = isManual;
+  }, []);
 
   const setStatusMessage = useCallback(
     (msg: string | null) => {
@@ -248,59 +239,29 @@ export function SpaceView({
     () => () => {
       readSequence.current++;
       watchReadSequence.current++;
-      refreshSequence.current++;
     },
     []
   );
 
   const bumpOrganizerTree = useCallback(() => setOrganizerRefreshVersion((v) => v + 1), []);
 
-  const refreshFiles = useCallback(async () => {
-    const sequence = ++refreshSequence.current;
-    if (!projectRoot) {
-      setDirEntries([]);
-      setInboxEntries([]);
-      setAllProjectFiles([]);
-      onCategoryCountsChange?.(emptyCategoryCounts());
-      return;
-    }
-    setLoading(true);
-    try {
-      const targetDir =
-        currentDir && isPathEqualOrWithinRoot(currentDir, projectRoot) ? currentDir : projectRoot;
-      const [dirList, recursiveList] = await Promise.all([
-        window.veloom.files.list(targetDir, projectRoot, showHidden),
-        window.veloom.files.listProjectFiles(projectRoot, showHidden),
-      ]);
-      const inboxAbs = resolveSpaceInboxAbsPath(projectRoot);
-      const hasInbox =
-        isInboxTab ||
-        (sameWorkspacePath(targetDir, projectRoot) && dirList.some((entry) => isSpaceInboxRootDir(entry))) ||
-        recursiveList.some((entry) => isSpaceInboxRelativePath(entry.relativePath));
-      let nextInboxEntries: FileEntry[] = [];
-      if (hasInbox) {
-        const rawInbox = await window.veloom.files.list(inboxAbs, projectRoot, showHidden).catch(() => []);
-        nextInboxEntries = rawInbox.filter(
-          (entry) => isPathWithinRoot(entry.path, inboxAbs) || isDirectChildOfSpaceInbox(entry.relativePath)
-        );
-      }
-      if (sequence !== refreshSequence.current) return;
-      setDirEntries(dirList);
-      setInboxEntries(nextInboxEntries);
-      setAllProjectFiles(recursiveList);
-      onCategoryCountsChange?.(computeSpaceCategoryCounts(recursiveList, nextInboxEntries.length));
-    } catch (error) {
-      if (sequence === refreshSequence.current) {
-        setStatusMessage(error instanceof Error ? error.message : String(error));
-      }
-    } finally {
-      if (sequence === refreshSequence.current) setLoading(false);
-    }
-  }, [projectRoot, currentDir, showHidden, isInboxTab, onCategoryCountsChange]);
-
-  useEffect(() => {
-    void refreshFiles();
-  }, [refreshFiles]);
+  const {
+    dirEntries,
+    setDirEntries,
+    inboxEntries,
+    setInboxEntries,
+    allProjectFiles,
+    setAllProjectFiles,
+    loading,
+    refreshFiles,
+  } = useSpaceDirectoryLoader({
+    projectRoot,
+    currentDir,
+    showHidden,
+    isInboxTab,
+    onCategoryCountsChange,
+    onError: setStatusMessage,
+  });
 
   const confirmDiscardSpaceEdits = useCallback(
     (
@@ -316,23 +277,36 @@ export function SpaceView({
     []
   );
 
+  const exitOpenFileImmediately = useCallback(() => {
+    readSequence.current++;
+    clearOpenFile();
+    setContextMenu(null);
+  }, [clearOpenFile]);
+
   const returnToDirectory = useCallback(
     async (target?: string): Promise<boolean> => {
       if (openFile && dirtyRef.current && !(await flushAllAutoSaves("space"))) {
         if (!(await confirmDiscardSpaceEdits("sf.space.discardAndLeaveDesc", "sf.space.discardAndLeave")))
           return false;
       }
-      readSequence.current++;
-      clearOpenFile();
-      setContextMenu(null);
+      exitOpenFileImmediately();
       if (target !== undefined) {
         setCurrentDir(target);
         setSearchQuery("");
       }
       return true;
     },
-    [openFile, clearOpenFile, confirmDiscardSpaceEdits]
+    [openFile, exitOpenFileImmediately, confirmDiscardSpaceEdits]
   );
+
+  const { handleOpenEntryInDetachedWindow, handleMoveEditorToDetachedWindow } = useSpaceDetachedWindowSync({
+    project,
+    openFile,
+    dirtyRef,
+    manualDirtyEditorRef,
+    exitOpenFileImmediately,
+    onInfoToast: toast.info,
+  });
 
   const previousCategory = useRef(category);
   useEffect(() => {
@@ -447,6 +421,19 @@ export function SpaceView({
         return returnToDirectory(entry.path);
       }
       if (sameWorkspacePath(openFile?.path, entry.path) && reason === "open") return true;
+      if (reason === "open") {
+        const preCheckSeq = readSequence.current;
+        const detached = await findAndFocusDetachedFile({
+          projectId: project?.id ?? null,
+          projectRoot,
+          filePath: entry.path,
+          fileName: entry.name,
+          focusIfFound: true,
+          toastScope: "app",
+        });
+        if (detached.found) return false;
+        if (preCheckSeq !== readSequence.current) return false;
+      }
       if (reason === "open" && openFile && dirtyRef.current && !(await flushAllAutoSaves("space"))) {
         if (!(await confirmDiscardSpaceEdits("sf.space.discardAndSwitchDesc", "sf.space.discardAndSwitch")))
           return false;
@@ -540,90 +527,27 @@ export function SpaceView({
         return false;
       }
     },
-    [projectRoot, openFile, returnToDirectory, handleSelectTopTab, confirmDiscardSpaceEdits]
+    [project?.id, projectRoot, openFile, returnToDirectory, handleSelectTopTab, confirmDiscardSpaceEdits]
   );
 
-  const openFileInProject = Boolean(openFile && projectRoot && isPathWithinRoot(openFile.path, projectRoot));
-
-  useEffect(() => {
-    if (!active || !openFile || !projectRoot || !openFileInProject) return;
-    let cancelled = false;
-    const { path: watchedPath } = openFile;
-    void window.veloom.files.watchFile(watchedPath, projectRoot).then(
-      () => cancelled && void window.veloom.files.unwatchFile(watchedPath, projectRoot).catch(() => {}),
-      () => {}
-    );
-    return () => {
-      cancelled = true;
-      void window.veloom.files.unwatchFile(watchedPath, projectRoot).catch(() => {});
-      void window.veloom.files.setActiveCanvas(projectRoot, null).catch(() => {});
-    };
-  }, [active, openFile?.path, projectRoot, openFileInProject]);
-
-  const canvas = useMemo<ActiveCanvasState | null>(() => {
-    if (!openFile || !openFileInProject) return null;
-    const cat = classifyFileEntry(openFile);
-    const kind =
-      cat === "mindmap" || cat === "spreadsheet"
-        ? cat
-        : cat === "office"
-          ? (officeData?.kind ?? "office")
-          : isMarkdownExt(openFile.ext)
-            ? "markdown"
-            : canReviewDraftFile(openFile.ext) || isTextReviewableExt(openFile.ext)
-              ? "text"
-              : "other";
-    return {
-      filePath: openFile.path,
-      targetId: openFile.relativePath,
-      title: openFile.name,
-      kind,
-      revision: revision || undefined,
-    };
-  }, [openFile, revision, officeData?.kind]);
-
-  const recordAnchor = useCallback(
-    (value: CanvasAnchor) => {
-      if (!canvas || !projectRoot) return;
-      selectedAnchor.current = { filePath: canvas.filePath, value };
-      if (activeRef.current) {
-        void window.veloom.files.setActiveCanvas(projectRoot, { ...canvas, ...value }).catch(() => {});
-      }
-    },
-    [canvas, projectRoot]
-  );
-
-  const handleOfficeAnchor = useCallback(
-    (anchor: OfficeAnchorPayload | null) => recordAnchor(anchor ?? {}),
-    [recordAnchor]
-  );
-
-  useEffect(() => {
-    if (!active || !canvas || !projectRoot) return;
-    const anchor = selectedAnchor.current?.filePath === canvas.filePath ? selectedAnchor.current.value : {};
-    void window.veloom.files.setActiveCanvas(projectRoot, { ...canvas, ...anchor }).catch(() => {});
-  }, [active, projectRoot, canvas]);
-
-  useEffect(() => {
-    if (!projectRoot || !fileChangedSignal?.filePath) return;
-    if (isPathEqualOrWithinRoot(fileChangedSignal.filePath, projectRoot)) {
-      if (!sameWorkspacePath(openFile?.path, fileChangedSignal.filePath))
-        visitedFiles.current.delete(fileChangedSignal.filePath);
-      bumpOrganizerTree();
-      void refreshFiles();
-    }
-  }, [fileChangedSignal, projectRoot, openFile?.path, refreshFiles, bumpOrganizerTree]);
-
-  useEffect(() => {
-    if (!fileChangedSignal || !openFile || !projectRoot) return;
-    if (!sameWorkspacePath(fileChangedSignal.filePath, openFile.path)) return;
-    if (lastHandledWatchSeqRef.current === fileChangedSignal.seq) return;
-    lastHandledWatchSeqRef.current = fileChangedSignal.seq;
-    if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
-    void openEntry(openFile, initialEditorMode, "watch", false).then((loaded) => {
-      if (loaded) toast.info(translate("sf.space.syncedExternal"));
-    });
-  }, [fileChangedSignal, openFile, projectRoot, initialEditorMode, openEntry, toast]);
+  const { openFileInProject, recordAnchor, handleOfficeAnchor } = useSpaceFileSync({
+    active,
+    activeRef,
+    projectRoot,
+    openFile,
+    revision,
+    officeData,
+    initialEditorMode,
+    fileChangedSignal,
+    visitedFiles,
+    selectedAnchor,
+    lastSelfSaveAtRef,
+    lastHandledWatchSeqRef,
+    bumpOrganizerTree,
+    refreshFiles,
+    openEntry,
+    onSyncedExternalToast: toast.info,
+  });
 
   const handledFileRequest = useRef<string | null>(null);
   useEffect(() => {
@@ -802,6 +726,8 @@ export function SpaceView({
           selectedAnchor.current?.filePath === openFile.path ? selectedAnchor.current.value : undefined
         }
         onReturnToDirectory={() => void returnToDirectory()}
+        onMoveToDetachedWindow={handleMoveEditorToDetachedWindow}
+        onManualDirtyEditorChange={handleManualDirtyEditorChange}
         onReloadFromDisk={(preserveDraft) =>
           openEntry(openFile, initialEditorMode, preserveDraft ? "refresh" : "reload")
         }
@@ -899,6 +825,7 @@ export function SpaceView({
       onPickProject={onPickProject}
       onNavigateParent={(targetPath) => void returnToDirectory(targetPath)}
       onOpenEntry={(entry) => void openEntry(entry)}
+      onOpenInDetachedWindow={handleOpenEntryInDetachedWindow}
       onToggleSelectPath={toggleSelectPath}
       onSelectAllOrNone={() => setSelectedEntries(selection.toggleVisible())}
       onOpenCreateModal={(kind) => {

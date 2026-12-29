@@ -147,17 +147,129 @@ finally:
             pass
 `;
 
+export const DEFAULT_TERMINAL_OWNER_WINDOW_ID = "main";
+export const TERMINAL_OUTPUT_BUFFER_MAX_BYTES = 128 * 1024;
+
+export interface TerminalCreateOptions {
+  ownerWindowId?: string;
+}
+
+export interface TerminalAttachResult {
+  ok: boolean;
+  id: string;
+  bufferedOutput: string;
+  alive: boolean;
+  cwd?: string;
+  shell?: string;
+  exitCode?: number;
+  error?: string;
+}
+
+function sliceUtf8From(buf: Buffer, startOffset: number): Buffer {
+  let start = Math.max(0, startOffset);
+  while (start < buf.length && (buf[start]! & 0xc0) === 0x80) {
+    start += 1;
+  }
+  if (start >= buf.length) return Buffer.alloc(0);
+  return Buffer.from(buf.subarray(start));
+}
+
+function sliceUtf8Tail(buf: Buffer, maxBytes: number): Buffer {
+  if (buf.length <= maxBytes) return buf;
+  return sliceUtf8From(buf, buf.length - maxBytes);
+}
+
+/**
+ * Byte-bounded UTF-8 ring buffer that trims oldest output on UTF-8 codepoint
+ * boundaries so multi-byte characters are never split mid-codepoint.
+ */
+export class Utf8RingBuffer {
+  private readonly maxBytes: number;
+  private chunks: Buffer[] = [];
+  private totalBytes = 0;
+
+  constructor(maxBytes: number = TERMINAL_OUTPUT_BUFFER_MAX_BYTES) {
+    this.maxBytes = Math.max(0, Math.floor(maxBytes));
+  }
+
+  append(text: string): void {
+    if (!text || this.maxBytes <= 0) return;
+    const chunk = Buffer.from(text, "utf8");
+    if (chunk.length === 0) return;
+
+    if (chunk.length >= this.maxBytes) {
+      const trimmed = sliceUtf8Tail(chunk, this.maxBytes);
+      this.chunks = trimmed.length > 0 ? [trimmed] : [];
+      this.totalBytes = trimmed.length;
+      return;
+    }
+
+    this.chunks.push(chunk);
+    this.totalBytes += chunk.length;
+
+    while (this.totalBytes > this.maxBytes && this.chunks.length > 0) {
+      const overflow = this.totalBytes - this.maxBytes;
+      const head = this.chunks[0]!;
+      if (head.length <= overflow) {
+        this.chunks.shift();
+        this.totalBytes -= head.length;
+      } else {
+        const trimmedHead = sliceUtf8From(head, overflow);
+        this.totalBytes -= head.length - trimmedHead.length;
+        if (trimmedHead.length === 0) {
+          this.chunks.shift();
+        } else {
+          this.chunks[0] = trimmedHead;
+        }
+        break;
+      }
+    }
+
+    if (this.chunks.length > 512) {
+      this.chunks = [Buffer.concat(this.chunks, this.totalBytes)];
+    }
+  }
+
+  readAll(): string {
+    if (this.chunks.length === 0) return "";
+    if (this.chunks.length === 1) return this.chunks[0]!.toString("utf8");
+    return Buffer.concat(this.chunks, this.totalBytes).toString("utf8");
+  }
+
+  byteLength(): number {
+    return this.totalBytes;
+  }
+
+  clear(): void {
+    this.chunks = [];
+    this.totalBytes = 0;
+  }
+}
+
 interface LiveTerminal {
   id: string;
   cwd: string;
   shell: string;
+  ownerWindowId: string;
   usePtyBridge: boolean;
   child: ChildProcess;
   decoder: StringDecoder;
+  outputBuffer: Utf8RingBuffer;
+  disposed: boolean;
+}
+
+interface ExitedTerminalSnapshot {
+  id: string;
+  cwd: string;
+  shell: string;
+  ownerWindowId: string;
+  exitCode: number;
+  bufferedOutput: string;
 }
 
 export class TerminalSessionManager {
   private readonly sessions = new Map<string, LiveTerminal>();
+  private readonly exitedSessions = new Map<string, ExitedTerminalSnapshot>();
   private readonly emit: (event: TerminalEvent) => void;
 
   constructor(emit: (event: TerminalEvent) => void) {
@@ -165,8 +277,37 @@ export class TerminalSessionManager {
   }
 
   private static readonly MAX_TERMINAL_SESSIONS = 16;
+  private static readonly MAX_EXITED_SNAPSHOTS = 32;
 
-  create(safeRoot: string, cols = 80, rows = 24): { id: string; shell: string; cwd: string } {
+  private recordAndEmitData(session: LiveTerminal, data: string): void {
+    if (!data) return;
+    session.outputBuffer.append(data);
+    this.emit({ type: "data", id: session.id, data });
+  }
+
+  private storeExitedSnapshot(session: LiveTerminal, exitCode: number): void {
+    this.exitedSessions.delete(session.id);
+    this.exitedSessions.set(session.id, {
+      id: session.id,
+      cwd: session.cwd,
+      shell: basename(session.shell) || session.shell,
+      ownerWindowId: session.ownerWindowId,
+      exitCode,
+      bufferedOutput: session.outputBuffer.readAll(),
+    });
+    while (this.exitedSessions.size > TerminalSessionManager.MAX_EXITED_SNAPSHOTS) {
+      const oldestKey = this.exitedSessions.keys().next().value;
+      if (!oldestKey) break;
+      this.exitedSessions.delete(oldestKey);
+    }
+  }
+
+  create(
+    safeRoot: string,
+    cols = 80,
+    rows = 24,
+    options?: TerminalCreateOptions
+  ): { id: string; shell: string; cwd: string } {
     if (this.sessions.size >= TerminalSessionManager.MAX_TERMINAL_SESSIONS) {
       throw new Error(
         `最多同时开启 ${TerminalSessionManager.MAX_TERMINAL_SESSIONS} 个终端会话，请先关闭旧终端`
@@ -213,37 +354,111 @@ export class TerminalSessionManager {
 
     const decoder = new StringDecoder("utf8");
     const stderrDecoder = new StringDecoder("utf8");
-    const session: LiveTerminal = { id, cwd: safeRoot, shell, usePtyBridge, child, decoder };
+    const ownerWindowId = options?.ownerWindowId?.trim() || DEFAULT_TERMINAL_OWNER_WINDOW_ID;
+    const session: LiveTerminal = {
+      id,
+      cwd: safeRoot,
+      shell,
+      ownerWindowId,
+      usePtyBridge,
+      child,
+      decoder,
+      outputBuffer: new Utf8RingBuffer(TERMINAL_OUTPUT_BUFFER_MAX_BYTES),
+      disposed: false,
+    };
     this.sessions.set(id, session);
     if (!usePtyBridge) {
       const hint = platformAdapter.isWindows
         ? "[提示] 当前处于基础管道终端模式，部分全屏交互式 CLI 可能受限。\r\n"
         : "[提示] 未检测到 python3，当前以基础管道模式运行终端（无 PTY 窗口缩放与交互控制）。安装 Python 3 后重开终端即可启用完整 PTY。\r\n";
-      this.emit({ type: "data", id, data: hint });
+      this.recordAndEmitData(session, hint);
     }
 
     child.stdout?.on("data", (chunk: Buffer) => {
       const text = decoder.write(chunk);
-      if (text) this.emit({ type: "data", id, data: text });
+      if (text) this.recordAndEmitData(session, text);
     });
 
     child.stderr?.on("data", (chunk: Buffer) => {
       const text = stderrDecoder.write(chunk);
-      if (text) this.emit({ type: "data", id, data: text });
+      if (text) this.recordAndEmitData(session, text);
     });
 
     child.on("close", (code) => {
       const tail = decoder.end() + stderrDecoder.end();
-      if (tail) this.emit({ type: "data", id, data: tail });
+      if (tail) this.recordAndEmitData(session, tail);
       this.sessions.delete(id);
+      if (!session.disposed) {
+        this.storeExitedSnapshot(session, code ?? 0);
+      }
       this.emit({ type: "exit", id, exitCode: code ?? 0 });
     });
 
     child.on("error", (err) => {
-      this.emit({ type: "data", id, data: `\r\n[终端启动失败: ${err.message}]\r\n` });
+      this.recordAndEmitData(session, `\r\n[终端启动失败: ${err.message}]\r\n`);
     });
 
     return { id, shell: basename(shell) || shell, cwd: safeRoot };
+  }
+
+  attach(id: string, newOwnerWindowId?: string): TerminalAttachResult {
+    const nextOwner = newOwnerWindowId?.trim();
+    const live = this.sessions.get(id);
+    if (live) {
+      if (nextOwner) {
+        live.ownerWindowId = nextOwner;
+      }
+      return {
+        ok: true,
+        id: live.id,
+        bufferedOutput: live.outputBuffer.readAll(),
+        alive: true,
+        cwd: live.cwd,
+        shell: basename(live.shell) || live.shell,
+      };
+    }
+    const exited = this.exitedSessions.get(id);
+    if (exited) {
+      if (nextOwner) {
+        exited.ownerWindowId = nextOwner;
+      }
+      return {
+        ok: true,
+        id: exited.id,
+        bufferedOutput: exited.bufferedOutput,
+        alive: false,
+        cwd: exited.cwd,
+        shell: exited.shell,
+        exitCode: exited.exitCode,
+      };
+    }
+    return {
+      ok: false,
+      id,
+      bufferedOutput: "",
+      alive: false,
+      error: "Terminal session not found",
+    };
+  }
+
+  setOwner(id: string, ownerWindowId: string): boolean {
+    const cleanOwner = ownerWindowId.trim();
+    if (!cleanOwner) return false;
+    const live = this.sessions.get(id);
+    if (live) {
+      live.ownerWindowId = cleanOwner;
+      return true;
+    }
+    const exited = this.exitedSessions.get(id);
+    if (exited) {
+      exited.ownerWindowId = cleanOwner;
+      return true;
+    }
+    return false;
+  }
+
+  getOwner(id: string): string | null {
+    return this.sessions.get(id)?.ownerWindowId ?? this.exitedSessions.get(id)?.ownerWindowId ?? null;
   }
 
   write(id: string, data: string): boolean {
@@ -275,8 +490,10 @@ export class TerminalSessionManager {
   }
 
   kill(id: string): boolean {
+    this.exitedSessions.delete(id);
     const s = this.sessions.get(id);
     if (!s) return false;
+    s.disposed = true;
     this.sessions.delete(id);
     try {
       s.child.stdin?.end();
@@ -341,6 +558,23 @@ export class TerminalSessionManager {
     return this.sessions.size;
   }
 
+  disposeByOwner(ownerWindowId: string): number {
+    const cleanOwner = ownerWindowId.trim();
+    if (!cleanOwner) return 0;
+    let disposed = 0;
+    for (const [id, session] of Array.from(this.sessions.entries())) {
+      if (session.ownerWindowId === cleanOwner) {
+        if (this.kill(id)) disposed += 1;
+      }
+    }
+    for (const [id, exited] of Array.from(this.exitedSessions.entries())) {
+      if (exited.ownerWindowId === cleanOwner) {
+        this.exitedSessions.delete(id);
+      }
+    }
+    return disposed;
+  }
+
   disposeProject(projectRoot: string): number {
     const rootCandidates = [resolve(projectRoot)];
     try {
@@ -349,17 +583,27 @@ export class TerminalSessionManager {
     } catch {
       // directory may no longer exist
     }
-    let disposed = 0;
-    for (const [id, session] of Array.from(this.sessions.entries())) {
-      const cwdCandidates = [resolve(session.cwd)];
+    const matchesProject = (cwd: string): boolean => {
+      const cwdCandidates = [resolve(cwd)];
       try {
-        const realCwd = realpathSync(session.cwd);
+        const realCwd = realpathSync(cwd);
         if (!cwdCandidates.includes(realCwd)) cwdCandidates.push(realCwd);
       } catch {
         // ignore
       }
-      if (cwdCandidates.some((cwd) => rootCandidates.some((root) => isContainedPath(cwd, root)))) {
+      return cwdCandidates.some((candidate) =>
+        rootCandidates.some((root) => isContainedPath(candidate, root))
+      );
+    };
+    let disposed = 0;
+    for (const [id, session] of Array.from(this.sessions.entries())) {
+      if (matchesProject(session.cwd)) {
         if (this.kill(id)) disposed += 1;
+      }
+    }
+    for (const [id, exited] of Array.from(this.exitedSessions.entries())) {
+      if (matchesProject(exited.cwd)) {
+        this.exitedSessions.delete(id);
       }
     }
     return disposed;
@@ -369,5 +613,6 @@ export class TerminalSessionManager {
     for (const id of Array.from(this.sessions.keys())) {
       this.kill(id);
     }
+    this.exitedSessions.clear();
   }
 }

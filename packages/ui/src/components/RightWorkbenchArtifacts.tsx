@@ -9,6 +9,7 @@ import { pushFloatingToast } from "./FloatingToast.js";
 import { HtmlPreviewStage } from "./HtmlPreviewStage.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
 import type { ArtifactPreviewLang } from "./RightWorkbenchTypes.js";
+import { consumeTabTransferSnapshot, registerTabTransferCollector } from "./UseWorkbenchDockSync.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { VeloomChartCard, VeloomChartErrorCard, tryPrepareVeloomChart } from "./charts/VeloomChartCard.js";
 import chartStyles from "./charts/VeloomChartCard.module.css";
@@ -43,6 +44,30 @@ export function ArtifactPreviewTab({
     () => (location ? { owner: location.owner, slot: location.slot } : undefined),
     [location]
   );
+
+  useEffect(() => {
+    if (!tabId) return;
+    return registerTabTransferCollector(tabId, () => ({
+      kind: "artifact",
+      lang,
+      code,
+      location: workbenchLocation,
+      viewMode: mode,
+    }));
+  }, [tabId, lang, code, workbenchLocation, mode]);
+
+  useEffect(() => {
+    if (!tabId) return;
+    let activeFlag = true;
+    void consumeTabTransferSnapshot(tabId).then((snapshot) => {
+      if (activeFlag && snapshot?.kind === "artifact" && snapshot.viewMode) {
+        setMode(snapshot.viewMode);
+      }
+    });
+    return () => {
+      activeFlag = false;
+    };
+  }, [tabId]);
   const badgeText = isChart ? "CHART" : lang.toUpperCase();
   const chartParsed = useMemo(() => (isChart ? tryPrepareVeloomChart(code) : null), [isChart, code]);
 

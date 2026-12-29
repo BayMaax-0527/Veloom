@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, dialog, nativeTheme, powerMonitor } from "electron";
+import { app, type BrowserWindow, dialog, nativeTheme, powerMonitor } from "electron";
 import { ConfigStore } from "@veloom/config-store";
 import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
@@ -42,6 +42,7 @@ import { runScheduledTask } from "./MainScheduledRuns.js";
 import {
   createWindow,
   ensureTray,
+  headlessSmoke,
   registerMediaProtocol,
   sendAppNavigate,
   showMainWindow,
@@ -65,6 +66,8 @@ import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogge
 import { registerSurfaceIpc } from "./SurfaceIpc.js";
 import { registerLoomiPopup, toggleLoomiPopup } from "./LoomiPopup.js";
 import { applyDevUserDataIsolation } from "./UserDataIsolation.js";
+import { WorkbenchWindowHub } from "./WorkbenchWindowHub.js";
+import { registerWorkbenchWindowIpc } from "./WorkbenchWindowIpc.js";
 
 registerVeloomMediaSchemePrivileges();
 applyDevUserDataIsolation(app, process.argv, process.env);
@@ -131,6 +134,7 @@ function registerIpcHandlers(): void {
   registerSpeechIpc(rt);
   registerPortableRuntimeIpc(rt);
   registerBrowserBridgeIpc(rt);
+  registerWorkbenchWindowIpc(rt);
   const setPopupReply = registerSurfaceIpc(rt);
   registerLoomiPopup(rt, setPopupReply);
 }
@@ -171,6 +175,9 @@ else {
 }
 
 async function start() {
+  if (service || headlessSmoke()) {
+    app.dock?.hide();
+  }
   await mkdir(rt.dataDir, { recursive: true });
   initVeloomLogger({ logsDir: join(rt.dataDir, "logs") });
   veloomLogger.info("lifecycle", "Veloom 主进程启动", { service, platform: process.platform });
@@ -213,7 +220,7 @@ async function start() {
       shutdownFromOS = true;
     });
   });
-  if (service) {
+  if (service || headlessSmoke()) {
     app.dock?.hide();
   }
   await applyServicePreferences(rt.cachedPreferences);
@@ -237,7 +244,9 @@ async function start() {
         service = false;
         rt.openInteractive = undefined;
         rt.refreshTray?.();
-        await app.dock?.show();
+        if (!headlessSmoke()) {
+          await app.dock?.show();
+        }
       })().catch((error) => {
         veloomLogger.error("lifecycle", "打开 Veloom 失败", { error });
         app.quit();
@@ -265,6 +274,9 @@ async function openInteractive(loomStartPromise?: Promise<unknown>) {
   rt.speechService = createSpeechService(rt);
   rt.portableRuntimeService = createPortableRuntimeService(rt);
   rt.browserBridge = createBrowserBridge(rt);
+  rt.workbenchHub = new WorkbenchWindowHub(rt, {
+    focusMainWindow: () => showMainWindow(rt),
+  });
   rt.toggleLoomiPopup = () => toggleLoomiPopup(rt);
   setLoomiShortcutHandler(() => {
     toggleLoomiPopup(rt);
@@ -541,32 +553,77 @@ async function withQuitTimeout<T>(work: Promise<T>, label: string, ms = 4000): P
   }
 }
 
-async function saveBeforeQuit(): Promise<boolean> {
-  const win = rt.mainWindow;
-  if (!win || win.isDestroyed()) return true;
-  let disabledHere = false;
-  let errorMessage: string | undefined;
+async function flushWindowDraftsBeforeQuit(
+  win: BrowserWindow
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (win.isDestroyed()) return { ok: true };
+  const renderer = win.webContents;
+  if (renderer.isDestroyed() || renderer.isCrashed() || !renderer.getURL()) return { ok: true };
   try {
-    const renderer = win.webContents;
-    if (renderer.isDestroyed() || renderer.isCrashed() || !renderer.getURL()) return true;
-    if (win.isEnabled()) {
-      win.setEnabled(false);
-      disabledHere = true;
-    }
     const saved = await withQuitTimeout(
       renderer.executeJavaScript("window.veloomFlushEditorDrafts?.()"),
       "退出前保存更改"
     );
-    if (saved !== false) return true;
+    return { ok: saved !== false };
   } catch (error) {
-    errorMessage = error instanceof Error ? error.message : String(error);
+    const errorMessage = error instanceof Error ? error.message : String(error);
     veloomLogger.error("lifecycle", "退出前保存更改失败", { error });
+    return { ok: false, errorMessage };
   }
-  if (!win.isDestroyed()) {
-    if (disabledHere) win.setEnabled(true);
+}
+
+async function saveBeforeQuit(): Promise<boolean> {
+  const targetWindows: BrowserWindow[] = [];
+  if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+    targetWindows.push(rt.mainWindow);
+  }
+  for (const detachedWin of rt.workbenchHub?.getDetachedBrowserWindows() ?? []) {
+    if (!detachedWin.isDestroyed()) {
+      targetWindows.push(detachedWin);
+    }
+  }
+  if (targetWindows.length === 0) return true;
+
+  const disabledWindows: BrowserWindow[] = [];
+  for (const win of targetWindows) {
+    if (!win.isDestroyed() && win.isEnabled()) {
+      win.setEnabled(false);
+      disabledWindows.push(win);
+    }
+  }
+
+  let failedWin: BrowserWindow | null = null;
+  let errorMessage: string | undefined;
+  for (const win of targetWindows) {
+    const result = await flushWindowDraftsBeforeQuit(win);
+    if (!result.ok) {
+      failedWin = win;
+      errorMessage = result.errorMessage;
+      break;
+    }
+  }
+  if (!failedWin) return true;
+
+  for (const win of disabledWindows) {
+    if (!win.isDestroyed()) win.setEnabled(true);
+  }
+
+  if (failedWin === rt.mainWindow) {
     showMainWindow(rt, { force: true });
+  } else if (!headlessSmoke() && !failedWin.isDestroyed()) {
+    if (failedWin.isMinimized()) failedWin.restore();
+    failedWin.show();
+    failedWin.focus();
+  }
+
+  const dialogParent = !failedWin.isDestroyed()
+    ? failedWin
+    : rt.mainWindow && !rt.mainWindow.isDestroyed()
+      ? rt.mainWindow
+      : null;
+  if (dialogParent) {
     const { response } = await dialog
-      .showMessageBox(win, {
+      .showMessageBox(dialogParent, {
         type: "warning",
         message: t("quit.unsavedTitle"),
         detail: errorMessage ?? t("quit.unsavedDetail"),
@@ -596,6 +653,7 @@ async function shutDown(): Promise<void> {
     flushCoalescedRendererEvents();
     unregisterGlobalShortcuts();
     rt.loomiPopup?.destroy();
+    rt.workbenchHub?.disposeAll();
     rt.speechService?.dispose();
     rt.portableRuntimeService?.dispose();
     rt.browserBridge?.dispose();
@@ -613,7 +671,7 @@ async function shutDown(): Promise<void> {
       ? settle(rt.subagents.disposeAll(), "关闭子代理 ACP 会话")
       : Promise.resolve();
     rt.goalDriver?.disposeAll();
-    stopActiveFileWatcher(rt);
+    stopActiveFileWatcher(rt, { force: true });
     if (rt.tray && !rt.tray.isDestroyed()) {
       rt.tray.destroy();
       rt.tray = null;

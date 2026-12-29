@@ -33,29 +33,50 @@ export function registerAgentPowerIpc(rt: MainRuntime): void {
     return rt.jobRegistry.killJob(jobId);
   });
 
-  registerTypedIpc(rt, "veloom:agent:createSidechat", async (_event, input: SidechatCreateInput) => {
-    return await rt.sidechatService.createSidechat(input);
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:agent:createSidechat",
+    async (_event, input: SidechatCreateInput) => {
+      return await rt.sidechatService.createSidechat(input);
+    },
+    { scope: "main-or-workbench" }
+  );
 
   registerTypedIpc(
     rt,
     "veloom:agent:sendSidechatMessage",
     async (_event, sidechatId: string, text: string) => {
       return await rt.sidechatService.sendMessage(sidechatId, text);
-    }
+    },
+    { scope: "main-or-workbench" }
   );
 
-  registerTypedIpc(rt, "veloom:agent:stopSidechat", (_event, sidechatId: string) => {
-    return rt.sidechatService.stopSidechat(sidechatId);
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:agent:stopSidechat",
+    (_event, sidechatId: string) => {
+      return rt.sidechatService.stopSidechat(sidechatId);
+    },
+    { scope: "main-or-workbench" }
+  );
 
-  registerTypedIpc(rt, "veloom:agent:listSidechats", (_event, parentSessionId: string) => {
-    return rt.sidechatService.listSidechats(parentSessionId);
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:agent:listSidechats",
+    (_event, parentSessionId: string) => {
+      return rt.sidechatService.listSidechats(parentSessionId);
+    },
+    { scope: "main-or-workbench" }
+  );
 
-  registerTypedIpc(rt, "veloom:agent:closeSidechat", (_event, sidechatId: string) => {
-    return rt.sidechatService.closeSidechat(sidechatId);
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:agent:closeSidechat",
+    (_event, sidechatId: string) => {
+      return rt.sidechatService.closeSidechat(sidechatId);
+    },
+    { scope: "main-or-workbench" }
+  );
 
   registerTypedIpc(rt, "veloom:agent:getTrajectory", (_event, sessionId: string) => {
     const messages = rt.db.listMessages(sessionId);

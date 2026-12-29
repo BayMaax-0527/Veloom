@@ -13,6 +13,7 @@ import { GoalDriver } from "./GoalDriver.js";
 import { JobRegistry } from "./JobRegistry.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { electronFetch } from "./MainRuntimeEnv.js";
+import { broadcastWorkbenchEvent } from "./MainRuntimeWorkspace.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { SessionRecoveryManager } from "./SessionRecovery.js";
 import { SessionWorkflowManager } from "./SessionWorkflowState.js";
@@ -142,7 +143,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     fetchImpl: electronFetch,
     breaker: rt.llmCircuitBreaker,
     onEvent: (event) => {
-      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:sidechatEvent", event);
+      broadcastWorkbenchEvent(rt, "veloom:agent:sidechatEvent", event);
     },
     isAcpProviderReady: async (providerId) => {
       if (!rt.runSidechatAcpPrompt) return false;
@@ -257,7 +258,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
         changed = true;
       }
       if (changed) schedulePersistAgentState();
-      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:subagentsUpdated", payload);
+      broadcastWorkbenchEvent(rt, "veloom:agent:subagentsUpdated", payload);
     },
     runDirectSubagent: async (params) => {
       if (!rt.runSubagentDirect) {

@@ -15,17 +15,32 @@ export function registerAgentCollabIpc(rt: MainRuntime): void {
   rt.runSubagentDirect = (params) => runDesktopDirectSubagent(rt, params);
   rt.runSubagentAcp = (params) => runDesktopAcpSubagent(rt, params);
 
-  registerTypedIpc(rt, "veloom:agent:listSubagents", (_event, parentSessionId: string) => {
-    return rt.subagents.listSubagents(parentSessionId);
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:agent:listSubagents",
+    (_event, parentSessionId: string) => {
+      return rt.subagents.listSubagents(parentSessionId);
+    },
+    { scope: "main-or-workbench" }
+  );
 
-  registerTypedIpc(rt, "veloom:agent:interruptSubagent", (_event, agentId: string) => {
-    return rt.subagents.interruptSubagent(agentId);
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:agent:interruptSubagent",
+    (_event, agentId: string) => {
+      return rt.subagents.interruptSubagent(agentId);
+    },
+    { scope: "main-or-workbench" }
+  );
 
-  registerTypedIpc(rt, "veloom:agent:sendSubagentMessage", async (_event, agentId: string, text: string) => {
-    return await rt.subagents.sendSubagentMessage(agentId, text);
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:agent:sendSubagentMessage",
+    async (_event, agentId: string, text: string) => {
+      return await rt.subagents.sendSubagentMessage(agentId, text);
+    },
+    { scope: "main-or-workbench" }
+  );
 
   registerTypedIpc(rt, "veloom:agent:setTeamMode", (_event, sessionId: string, enabled: boolean) => {
     if (!rt.db.getSession(sessionId)) {
