@@ -23,7 +23,6 @@ import {
   MessagesSquare,
   Minimize,
   PanelRight,
-  PanelRightClose,
   Plus,
   Sparkles,
   Terminal,
@@ -41,6 +40,13 @@ import {
   resolveTabDragIconKind,
 } from "./TabStripTearOffHelpers.js";
 import { type DragDropPreparationResult, isTabDetachable, useTabStripTearOff } from "./UseTabStripTearOff.js";
+import {
+  WorkbenchDockActionMenu,
+  type WorkbenchDockActionOptions,
+  type WorkbenchDockContext,
+} from "./WorkbenchDockActionMenu.js";
+
+export type { WorkbenchDockActionOptions, WorkbenchDockContext } from "./WorkbenchDockActionMenu.js";
 
 export type StripTab = RightTabItem | { kind: "agent"; id: "agent"; title: string };
 
@@ -64,8 +70,10 @@ export interface RightWorkbenchTabStripProps {
   windowId?: WorkbenchWindowId;
   detached?: boolean;
   detachedPlatform?: "darwin" | "other";
+  detachedProjectId?: string | null;
   detachedProjectName?: string | null;
   detachedProjectRoot?: string | null;
+  dockContext?: WorkbenchDockContext | null;
   windowDragging?: boolean;
   onWindowDragPointerDown?: React.PointerEventHandler<HTMLElement>;
   onSoleTabWindowDragPointerDown?: React.PointerEventHandler<HTMLElement>;
@@ -75,7 +83,7 @@ export interface RightWorkbenchTabStripProps {
   onDetachTab?: (tabId: string) => void;
   onDetachAll?: () => void;
   onMoveTabToWindow?: (tabId: string, targetWindowId: WorkbenchWindowId) => void;
-  onDockToMain?: () => void;
+  onDockToMain?: (options?: WorkbenchDockActionOptions) => void;
   onReorderTab?: (fromIndex: number, toIndex: number) => void;
   onRequestTearOffStart?: (mode: "tab" | "pane", tabIds: string[]) => Promise<boolean>;
   onPrepareTearOffDrop?: (
@@ -387,8 +395,10 @@ export function RightWorkbenchTabStrip({
   windowId,
   detached = false,
   detachedPlatform,
+  detachedProjectId,
   detachedProjectName,
   detachedProjectRoot,
+  dockContext,
   windowDragging = false,
   onWindowDragPointerDown,
   onSoleTabWindowDragPointerDown,
@@ -820,19 +830,12 @@ export function RightWorkbenchTabStrip({
           </span>
         )}
         {detached && onDockToMain && (
-          <button
-            type="button"
-            className={styles.dockMainBtn}
-            data-testid="detached-dock-to-main-btn"
-            data-tooltip={t("dr.wb.dockToMainTooltip")}
-            data-tooltip-align="end"
-            title={t("dr.wb.dockToMainTooltip")}
-            aria-label={t("dr.wb.dockToMain")}
-            onClick={onDockToMain}
-          >
-            <PanelRightClose size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span className={styles.dockMainLabel}>{t("dr.wb.dockToMainShort")}</span>
-          </button>
+          <WorkbenchDockActionMenu
+            dockContext={dockContext}
+            projectId={detachedProjectId}
+            windowDragging={windowDragging}
+            onDockToMain={onDockToMain}
+          />
         )}
         {!detached && (
           <>

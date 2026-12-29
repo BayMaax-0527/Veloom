@@ -238,6 +238,12 @@ export function loadPersistedDetachedWorkbenches(): WorkbenchPersistedWindowLayo
         projectRoot: typeof win.projectRoot === "string" ? win.projectRoot : null,
         projectName: typeof win.projectName === "string" ? win.projectName : null,
         activeSessionId: typeof win.activeSessionId === "string" ? win.activeSessionId : null,
+        ...(win.originKind === "space" || win.originKind === "chat" ? { originKind: win.originKind } : {}),
+        ...(typeof win.originSessionId === "string"
+          ? { originSessionId: win.originSessionId }
+          : win.originSessionId === null
+            ? { originSessionId: null }
+            : {}),
         bounds: {
           x: Math.round(win.bounds.x),
           y: Math.round(win.bounds.y),

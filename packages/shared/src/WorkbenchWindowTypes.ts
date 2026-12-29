@@ -22,6 +22,25 @@ export function isWorkbenchWindowId(id: string): id is WorkbenchWindowId {
 
 export type WorkbenchMarkdownEditorMode = "preview" | "rich" | "edit" | "split";
 export type WorkbenchArtifactPreviewLang = "html" | "svg" | "veloom-chart" | "veloom-ui" | "veloom-app";
+export type WorkbenchOriginKind = "space" | "chat";
+export type WorkbenchMainNavTab = "chat" | "space" | "loom" | "other";
+export type WorkbenchDockTargetMode = "chat_pane" | "space_file";
+export type WorkbenchForwardTargetSessionMode = "current" | "session" | "new_chat";
+
+export interface WorkbenchSessionBrief {
+  id: string;
+  title: string;
+  updatedAt?: number;
+}
+
+export interface WorkbenchDockSpaceFileTarget {
+  filePath: string;
+  projectId: string | null;
+  projectRoot: string | null;
+  initialMode?: WorkbenchMarkdownEditorMode;
+  targetLine?: number;
+  location?: SearchLocation;
+}
 
 export interface WorkbenchSurfaceLocation {
   owner: SurfaceOwner;
@@ -128,6 +147,7 @@ export interface WorkbenchDropTargetState {
   dragId?: string;
   sourceWindowId?: WorkbenchWindowId;
   tabIds?: string[];
+  dockToSpaceHint?: boolean;
 }
 
 export interface WorkbenchWindowSummary {
@@ -142,6 +162,11 @@ export interface WorkbenchWindowSummary {
   openFilePaths?: string[];
   focused?: boolean;
   bounds?: WorkbenchBounds;
+  originKind?: WorkbenchOriginKind;
+  originSessionId?: string | null;
+  mainNavTab?: WorkbenchMainNavTab;
+  activeSessionId?: string | null;
+  activeSessionTitle?: string | null;
 }
 
 export interface WorkbenchGroupSnapshot {
@@ -150,6 +175,10 @@ export interface WorkbenchGroupSnapshot {
   projectRoot: string | null;
   projectName: string | null;
   activeSessionId: string | null;
+  activeSessionTitle?: string | null;
+  mainNavTab?: WorkbenchMainNavTab;
+  originKind?: WorkbenchOriginKind;
+  originSessionId?: string | null;
   tabs: WorkbenchSerializedTab[];
   activeTabId: string;
   revision?: number;
@@ -167,6 +196,13 @@ export interface WorkbenchStateUpdatePayload {
   reason?: WorkbenchStateUpdateReason;
   expandMainPane?: boolean;
   collapseMainPane?: boolean;
+  recentSessions?: WorkbenchSessionBrief[];
+  dockTargetSessionId?: string | null;
+  dockToProjectId?: string | null;
+  dockSpaceFile?: WorkbenchDockSpaceFileTarget;
+  dockIncomingTabs?: WorkbenchSerializedTab[];
+  dockActiveTabId?: string;
+  dockInsertIndex?: number;
 }
 
 export type WorkbenchTransferSnapshot =
@@ -228,6 +264,8 @@ export interface WorkbenchSyncMainGroupRequest {
   projectRoot: string | null;
   projectName: string | null;
   activeSessionId: string | null;
+  activeSessionTitle?: string | null;
+  mainNavTab?: WorkbenchMainNavTab;
   tabs: WorkbenchSerializedTab[];
   activeTabId: string;
 }
@@ -239,6 +277,8 @@ export interface WorkbenchDetachRequest {
   bounds?: Partial<WorkbenchBounds>;
   cursorScreenPoint?: WorkbenchScreenPoint;
   transferSnapshots?: WorkbenchTransferSnapshotMap;
+  originKind?: WorkbenchOriginKind;
+  originSessionId?: string | null;
 }
 
 export interface WorkbenchDetachResult {
@@ -276,12 +316,21 @@ export interface WorkbenchDockRequest {
   windowId: WorkbenchWindowId;
   insertIndex?: number;
   transferSnapshots?: WorkbenchTransferSnapshotMap;
+  dockMode?: WorkbenchDockTargetMode;
+  targetSessionId?: string | null;
+  allowProjectSwitch?: boolean;
+  spaceFilePath?: string;
 }
 
 export interface WorkbenchDockResult {
   ok: boolean;
   mergedTabIds?: string[];
+  dockedMode?: WorkbenchDockTargetMode;
   state?: WorkbenchStateUpdatePayload;
+  errorCode?: "cross_project" | "not_found" | "invalid_request";
+  sourceProjectId?: string | null;
+  sourceProjectName?: string | null;
+  targetProjectName?: string | null;
   error?: string;
 }
 
@@ -309,6 +358,8 @@ export interface WorkbenchOpenFileInDetachedWindowRequest {
   targetLine?: number;
   location?: SearchLocation;
   sessionId?: string | null;
+  originKind?: WorkbenchOriginKind;
+  originSessionId?: string | null;
   bounds?: Partial<WorkbenchBounds>;
   transferSnapshots?: WorkbenchTransferSnapshotMap;
   forceNewWindow?: boolean;
@@ -437,6 +488,8 @@ export interface WorkbenchForwardToChatPayload {
   projectRoot?: string | null;
   projectName: string | null;
   sessionId?: string | null;
+  targetSessionMode?: WorkbenchForwardTargetSessionMode;
+  targetSessionTitle?: string | null;
   focusMainWindow?: boolean;
   action: WorkbenchForwardToChatAction;
 }
@@ -447,6 +500,8 @@ export interface WorkbenchPersistedDetachedWindow {
   projectRoot: string | null;
   projectName: string | null;
   activeSessionId: string | null;
+  originKind?: WorkbenchOriginKind;
+  originSessionId?: string | null;
   bounds: WorkbenchBounds;
   tabs: WorkbenchSerializedTab[];
   activeTabId: string;
@@ -561,4 +616,26 @@ export const WORKBENCH_WINDOW_I18N_KEYS = {
   detachedToolbarAria: "dr.wb.detachedToolbarAria",
   terminalReattached: "dr.wb.terminalReattached",
   terminalAttachFailed: "dr.wb.terminalAttachFailed",
+  backToSpace: "dr.wb.backToSpace",
+  backToSpaceTooltip: "dr.wb.backToSpaceTooltip",
+  moveToChatPane: "dr.wb.moveToChatPane",
+  moveToChatPaneTooltip: "dr.wb.moveToChatPaneTooltip",
+  openCurrentFileInSpace: "dr.wb.openCurrentFileInSpace",
+  dockMenuAria: "dr.wb.dockMenuAria",
+  dockToNewChat: "dr.wb.dockToNewChat",
+  dockToTargetChat: "dr.wb.dockToTargetChat",
+  newChatLabel: "dr.wb.newChatLabel",
+  currentChatLabel: "dr.wb.currentChatLabel",
+  sendToTarget: "dr.wb.sendToTarget",
+  sentToTarget: "dr.wb.sentToTarget",
+  chooseTargetChat: "dr.wb.chooseTargetChat",
+  chooseTargetChatAria: "dr.wb.chooseTargetChatAria",
+  recentChatsHeading: "dr.wb.recentChatsHeading",
+  noRecentChats: "dr.wb.noRecentChats",
+  dragGhostDockSpace: "dr.wb.dragGhostDockSpace",
+  dragGhostDockChat: "dr.wb.dragGhostDockChat",
+  dragGhostDockTargetChat: "dr.wb.dragGhostDockTargetChat",
+  crossProjectDockTitle: "dr.wb.crossProjectDockTitle",
+  crossProjectDockDesc: "dr.wb.crossProjectDockDesc",
+  crossProjectDockConfirm: "dr.wb.crossProjectDockConfirm",
 } as const;

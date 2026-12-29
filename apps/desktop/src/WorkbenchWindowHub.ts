@@ -11,7 +11,6 @@ import {
   type WorkbenchConsumeTransferResult,
   type WorkbenchDetachRequest,
   type WorkbenchDetachResult,
-  type WorkbenchDockRequest,
   type WorkbenchDockResult,
   type WorkbenchDragEndRequest,
   type WorkbenchDragEndResult,
@@ -30,6 +29,7 @@ import {
   type WorkbenchMoveWindowRequest,
   type WorkbenchOpenFileInDetachedWindowRequest,
   type WorkbenchOpenFileInDetachedWindowResult,
+  type WorkbenchOriginKind,
   type WorkbenchPersistedWindowLayout,
   type WorkbenchRestoreLayoutResult,
   type WorkbenchScreenPoint,
@@ -57,6 +57,13 @@ import {
   executeOpenFileInDetachedWindow,
 } from "./WorkbenchDetachedFileOps.js";
 import {
+  executeDockWindowToMain,
+  isSinglePreviewTabForSpaceDock,
+  listRecentProjectSessions,
+  resolveSessionTitleFromDb,
+  type WorkbenchDockOptions,
+} from "./WorkbenchDockRouting.js";
+import {
   createElectronDisplayResolver,
   type DisplayWorkAreaResolver,
   resolveSafeWindowBounds,
@@ -79,13 +86,13 @@ import {
   buildWorkbenchDropZoneCandidates,
   buildWorkbenchStatePayload,
   buildWorkbenchWindowSummaries,
-  cloneWorkbenchTab,
   type DetachedWindowRecord,
   extractMovableTabs,
   focusBrowserWindowSafe,
   isDetachableWorkbenchTab,
   isHeadlessSmokeEnv,
   isRuntimeDarkTheme,
+  isWholeDetachedWindowTabSet,
   mergeTabsDeduplicated,
   pickNextActiveTabId,
   pickPreferredTabId,
@@ -94,6 +101,7 @@ import {
   resolveSourceFallbackBounds,
   resolveWorkbenchWindowTitle,
   transferTerminalTabsOwnership,
+  type WorkbenchStatePayloadExtras,
   WorkbenchTransferCache,
   type WorkbenchWindowHostAdapter,
 } from "./WorkbenchWindowFactory.js";
@@ -234,9 +242,11 @@ export class WorkbenchWindowHub {
   private buildStatePayload(
     windowId: WorkbenchWindowId,
     reason?: WorkbenchStateUpdateReason,
-    expandMainPane?: boolean,
-    collapseMainPane?: boolean
+    extras?: WorkbenchStatePayloadExtras
   ): WorkbenchStateUpdatePayload {
+    const recentSessions = isDetachedWorkbenchWindowId(windowId)
+      ? listRecentProjectSessions(this.rt, this.detached.get(windowId)?.group.projectId ?? null)
+      : undefined;
     return buildWorkbenchStatePayload({
       windowId,
       mainGroup: this.mainGroup,
@@ -246,8 +256,8 @@ export class WorkbenchWindowHub {
       maxDetachedWindows: this.maxDetachedWindows,
       revision: this.revision,
       reason,
-      expandMainPane,
-      collapseMainPane,
+      recentSessions,
+      extras,
     });
   }
 
@@ -259,7 +269,10 @@ export class WorkbenchWindowHub {
       this.pushToWindow(
         this.rt.mainWindow,
         "veloom:workbench:stateUpdated",
-        this.buildStatePayload("main", reason, options?.expandMainPane, options?.collapseMainPane)
+        this.buildStatePayload("main", reason, {
+          expandMainPane: options?.expandMainPane,
+          collapseMainPane: options?.collapseMainPane,
+        })
       );
     }
     for (const [windowId, record] of this.detached.entries()) {
@@ -286,9 +299,17 @@ export class WorkbenchWindowHub {
 
   syncMainGroup(snapshot: WorkbenchSyncMainGroupRequest): WorkbenchStateUpdatePayload {
     this.trackMainWindowFocus();
-    const prevKey = `${this.mainGroup.projectId}|${this.mainGroup.projectName}|${this.mainGroup.tabs.length}|${this.mainGroup.activeTabId}`;
-    this.mainGroup = buildGroupFromSyncRequest("main", snapshot, this.bumpRevision());
-    const nextKey = `${this.mainGroup.projectId}|${this.mainGroup.projectName}|${this.mainGroup.tabs.length}|${this.mainGroup.activeTabId}`;
+    const resolvedTitle =
+      snapshot.activeSessionTitle !== undefined
+        ? snapshot.activeSessionTitle
+        : snapshot.activeSessionId
+          ? resolveSessionTitleFromDb(this.rt, snapshot.projectId, snapshot.activeSessionId)
+          : null;
+    const enrichedSnapshot: WorkbenchSyncMainGroupRequest =
+      resolvedTitle !== undefined ? { ...snapshot, activeSessionTitle: resolvedTitle } : snapshot;
+    const prevKey = `${this.mainGroup.projectId}|${this.mainGroup.projectRoot}|${this.mainGroup.projectName}|${this.mainGroup.tabs.length}|${this.mainGroup.activeTabId}|${this.mainGroup.mainNavTab ?? ""}|${this.mainGroup.activeSessionId ?? ""}|${this.mainGroup.activeSessionTitle ?? ""}`;
+    this.mainGroup = buildGroupFromSyncRequest("main", enrichedSnapshot, this.bumpRevision());
+    const nextKey = `${this.mainGroup.projectId}|${this.mainGroup.projectRoot}|${this.mainGroup.projectName}|${this.mainGroup.tabs.length}|${this.mainGroup.activeTabId}|${this.mainGroup.mainNavTab ?? ""}|${this.mainGroup.activeSessionId ?? ""}|${this.mainGroup.activeSessionTitle ?? ""}`;
     if (prevKey !== nextKey && this.detached.size > 0) {
       this.broadcastStateUpdate("sync", { excludeWindowId: "main" });
     }
@@ -301,9 +322,9 @@ export class WorkbenchWindowHub {
   ): WorkbenchStateUpdatePayload {
     const record = this.detached.get(windowId);
     if (!record) return this.buildStatePayload(windowId, "sync");
-    // Pin projectId/projectRoot to the Hub's authoritative binding so a detached renderer
-    // cannot clear or swap its project to bypass cross-project guards.
-    record.group = buildGroupFromSyncRequest(
+    // Pin projectId/projectRoot and origin metadata to the Hub's authoritative binding so a
+    // detached renderer cannot clear or swap its project/origin to bypass routing guards.
+    const nextGroup = buildGroupFromSyncRequest(
       windowId,
       {
         ...snapshot,
@@ -313,6 +334,9 @@ export class WorkbenchWindowHub {
       },
       this.bumpRevision()
     );
+    if (record.group.originKind !== undefined) nextGroup.originKind = record.group.originKind;
+    if (record.group.originSessionId !== undefined) nextGroup.originSessionId = record.group.originSessionId;
+    record.group = nextGroup;
     if (record.win && !record.win.isDestroyed?.()) {
       try {
         record.win.setTitle?.(resolveWorkbenchWindowTitle(record.group.projectName));
@@ -365,7 +389,17 @@ export class WorkbenchWindowHub {
         void this.handleUserCloseDetachedWindow(params.windowId);
       },
       onClosed: () => this.handleDetachedWindowClosed(params.windowId),
-      onFocused: () => this.markWindowFocused(params.windowId),
+      onFocused: () => {
+        this.markWindowFocused(params.windowId);
+        const latest = this.detached.get(params.windowId);
+        if (latest?.win && !latest.win.isDestroyed?.()) {
+          this.pushToWindow(
+            latest.win,
+            "veloom:workbench:stateUpdated",
+            this.buildStatePayload(params.windowId, "focus")
+          );
+        }
+      },
       onBoundsChanged: (nextBounds) => this.handleDetachedWindowBoundsChanged(params.windowId, nextBounds),
       onReadyToSync: () => {
         const latest = this.detached.get(params.windowId);
@@ -542,12 +576,26 @@ export class WorkbenchWindowHub {
     sourceGroup.activeTabId = pickNextActiveTabId(remainingTabs, prevActive, firstRemovedIdx);
     sourceGroup.revision = rev;
 
+    const originKind: WorkbenchOriginKind =
+      request.originKind ??
+      (isDetachedWorkbenchWindowId(request.sourceWindowId) ? (sourceGroup.originKind ?? "chat") : "chat");
+    const originSessionId: string | null =
+      request.originSessionId !== undefined
+        ? request.originSessionId
+        : originKind === "space"
+          ? null
+          : isDetachedWorkbenchWindowId(request.sourceWindowId) && sourceGroup.originSessionId !== undefined
+            ? sourceGroup.originSessionId
+            : sourceGroup.activeSessionId;
+
     const newGroup: WorkbenchGroupSnapshot = {
       windowId: newWindowId,
       projectId: sourceGroup.projectId,
       projectRoot: sourceGroup.projectRoot,
       projectName: sourceGroup.projectName,
-      activeSessionId: sourceGroup.activeSessionId,
+      activeSessionId: originKind === "space" ? null : sourceGroup.activeSessionId,
+      originKind,
+      originSessionId,
       tabs: movedTabs,
       activeTabId: pickPreferredTabId(movedTabs, request.activeTabId, prevActive),
       revision: rev,
@@ -633,53 +681,32 @@ export class WorkbenchWindowHub {
       ok: true,
       targetWindowId: request.targetWindowId,
       closedSourceWindow,
-      state: this.buildStatePayload(
-        request.targetWindowId,
-        "merge",
-        request.targetWindowId === "main",
-        collapseMainPane || undefined
-      ),
+      state: this.buildStatePayload(request.targetWindowId, "merge", {
+        expandMainPane: request.targetWindowId === "main",
+        collapseMainPane: collapseMainPane || undefined,
+      }),
     };
   }
 
-  dockWindowToMain(
-    windowId: WorkbenchWindowId,
-    options?: Pick<WorkbenchDockRequest, "insertIndex" | "transferSnapshots">
-  ): WorkbenchDockResult {
-    if (!isDetachedWorkbenchWindowId(windowId)) {
-      return { ok: false, error: "Only detached workbench windows can be docked to main" };
-    }
-    const record = this.detached.get(windowId);
-    if (!record) return { ok: false, error: "Detached workbench window not found" };
-
-    const movableTabs = record.group.tabs.filter(isDetachableWorkbenchTab).map(cloneWorkbenchTab);
-    if (hasCrossProjectTabConflict(record.group, this.mainGroup, movableTabs)) {
-      return {
-        ok: false,
-        error: "Cannot dock project tabs while the main window is open on a different project",
-      };
-    }
-    this.transferCache.store(options?.transferSnapshots, "main");
-    const mergedTabIds = movableTabs.map((tab) => tab.id);
-
-    if (movableTabs.length > 0) {
-      this.mainGroup.tabs = mergeTabsDeduplicated(this.mainGroup.tabs, movableTabs, options?.insertIndex);
-      this.mainGroup.activeTabId = movableTabs.some((tab) => tab.id === record.group.activeTabId)
-        ? record.group.activeTabId
-        : movableTabs[0]!.id;
-      this.mainGroup.revision = this.bumpRevision();
-      // Transfer PTY ownership BEFORE destroying the detached window so CrashGuard keeps them alive.
-      transferTerminalTabsOwnership(this.rt, movableTabs, "main", options?.transferSnapshots);
-    }
-
-    this.destroyDetachedWindow(windowId);
-    this.focusWindow("main");
-    this.broadcastStateUpdate("dock", { expandMainPane: movableTabs.length > 0 });
-    return {
-      ok: true,
-      mergedTabIds,
-      state: this.buildStatePayload("main", "dock", movableTabs.length > 0),
-    };
+  dockWindowToMain(windowId: WorkbenchWindowId, options?: WorkbenchDockOptions): WorkbenchDockResult {
+    return executeDockWindowToMain(
+      {
+        rt: this.rt,
+        mainGroup: this.mainGroup,
+        detached: this.detached,
+        bumpRevision: () => this.bumpRevision(),
+        storeTransferSnapshots: (map, targetWindowId) => this.transferCache.store(map, targetWindowId),
+        destroyDetachedWindow: (detId) => this.destroyDetachedWindow(detId),
+        focusWindow: (winId) => this.focusWindow(winId),
+        buildStatePayload: (winId, reason, extras) => this.buildStatePayload(winId, reason, extras),
+        pushStatePayload: (winId, payload) => {
+          const win = winId === "main" ? this.rt.mainWindow : this.detached.get(winId)?.win;
+          this.pushToWindow(win, "veloom:workbench:stateUpdated", payload);
+        },
+      },
+      windowId,
+      options
+    );
   }
 
   private createDetachedFileOpsHost(): DetachedFileOpsHost {
@@ -695,13 +722,13 @@ export class WorkbenchWindowHub {
       spawnDetachedWindow: (params) => this.spawnDetachedWindow(params),
       focusWindow: (windowId) => this.focusWindow(windowId),
       buildStatePayload: (windowId, reason, expandMainPane) =>
-        this.buildStatePayload(windowId, reason, expandMainPane),
+        this.buildStatePayload(windowId, reason, { expandMainPane }),
       pushStateToWindow: (windowId, reason, expandMainPane) => {
         const win = windowId === "main" ? this.rt.mainWindow : this.detached.get(windowId)?.win;
         this.pushToWindow(
           win,
           "veloom:workbench:stateUpdated",
-          this.buildStatePayload(windowId, reason, expandMainPane)
+          this.buildStatePayload(windowId, reason, { expandMainPane })
         );
       },
     };
@@ -808,6 +835,13 @@ export class WorkbenchWindowHub {
       broadcastStateUpdate: (reason, options) => this.broadcastStateUpdate(reason, options),
       clearBoundsBroadcastTimer: (windowId) => this.clearBoundsBroadcastTimer(windowId),
       scheduleMoveBoundsBroadcast: (windowId) => this.scheduleMoveBoundsBroadcast(windowId),
+      willDockToSpace: (sourceWindowId, tabIds) => {
+        if (!isDetachedWorkbenchWindowId(sourceWindowId)) return false;
+        const record = this.detached.get(sourceWindowId);
+        if (!record) return false;
+        if (!isWholeDetachedWindowTabSet(this.detached, sourceWindowId, tabIds)) return false;
+        return isSinglePreviewTabForSpaceDock(this.mainGroup, record.group);
+      },
       dockWindowToMain: (windowId, options) => this.dockWindowToMain(windowId, options),
       mergeTabs: (request) => this.mergeTabs(request),
       detachTabs: (request) => this.detachTabs(request),

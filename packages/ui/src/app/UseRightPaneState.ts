@@ -1,7 +1,9 @@
 import { alignPathToRoot, isAbsoluteWorkspacePath, joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import {
   isDetachedWorkbenchWindowId,
+  type WorkbenchForwardToChatPayload,
   type WorkbenchPersistedDetachedWindow,
+  type WorkbenchSerializedTab,
   type WorkbenchStateUpdatePayload,
   type WorkbenchWindowSummary,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
@@ -23,6 +25,7 @@ import type {
 import { getDetachableTabIds, reorderWorkbenchTabs } from "../components/RightWorkbenchTabActions.js";
 import type { RightTabItem } from "../components/RightWorkbenchTypes.js";
 import type { ScheduleSidebarView } from "../components/SchedulesView.js";
+import { mergeIncomingWorkbenchTabs } from "../components/WorkbenchDockRoutingHelpers.js";
 import type { AppNavTab } from "./AppTypes.js";
 import {
   loadPersistedDetachedWorkbenches,
@@ -34,6 +37,17 @@ import {
 export interface WebUrlRequest {
   url: string;
   seq: number;
+}
+
+export interface PendingWorkbenchForward {
+  payload: WorkbenchForwardToChatPayload;
+  expectedProjectId: string | null;
+  expectedSessionId: string | null | undefined;
+}
+
+export interface PendingCrossProjectDock {
+  projectId: string;
+  targetSessionId: string | null;
 }
 
 export function useSyncedState<T>(
@@ -99,6 +113,8 @@ export function useRightPaneState({
 
   const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
   const noProjectRightTabsRef = useRef<WorkbenchTabs | null>(null);
+  const pendingWorkbenchForwardRef = useRef<PendingWorkbenchForward | null>(null);
+  const pendingCrossProjectDockRef = useRef<PendingCrossProjectDock | null>(null);
 
   useEffect(() => {
     setSelectedScheduleRunId(null);
@@ -255,9 +271,31 @@ export function useRightPaneState({
     [activeProjectId, activeSessionRef, saveRightTabs]
   );
 
+  const mergeDockedTabsIntoProject = useCallback(
+    (
+      targetProjectId: string | null,
+      incomingTabs: readonly WorkbenchSerializedTab[],
+      activeTabId?: string,
+      insertIndex?: number
+    ) => {
+      if (!incomingTabs || incomingTabs.length === 0) return;
+      const existing = targetProjectId
+        ? rightTabsByProject.current.get(targetProjectId)
+        : noProjectRightTabsRef.current;
+      const merged = mergeIncomingWorkbenchTabs(existing, incomingTabs, activeTabId, insertIndex);
+      if (targetProjectId) {
+        rightTabsByProject.current.set(targetProjectId, merged);
+      } else {
+        noProjectRightTabsRef.current = merged;
+      }
+    },
+    []
+  );
+
   const applyRemoteMainGroup = useCallback(
     (payload: WorkbenchStateUpdatePayload) => {
       if (payload.windowId !== "main") return;
+      if (payload.dockSpaceFile || payload.dockToProjectId) return;
       const nextTabs = payload.group.tabs as RightTabItem[];
       const nextState: WorkbenchTabs = {
         tabs: nextTabs,
@@ -269,7 +307,7 @@ export function useRightPaneState({
         noProjectRightTabsRef.current = nextState;
       }
       setActiveRightTabId((prev) => (prev === nextState.activeTabId ? prev : nextState.activeTabId));
-      if (payload.expandMainPane) {
+      if (payload.expandMainPane && payload.dockTargetSessionId === undefined) {
         const liveScope = resolveRightPaneScopeKey(
           navTabRef.current,
           activeProjectIdRef.current,
@@ -319,6 +357,8 @@ export function useRightPaneState({
           w.tabCount,
           w.activeTabId,
           w.openFilePaths ?? [],
+          w.originKind ?? null,
+          w.originSessionId ?? null,
           w.bounds?.x ?? null,
           w.bounds?.y ?? null,
           w.bounds?.width ?? null,
@@ -357,6 +397,10 @@ export function useRightPaneState({
           projectRoot: detail.group.projectRoot,
           projectName: detail.group.projectName,
           activeSessionId: detail.group.activeSessionId,
+          ...(detail.group.originKind !== undefined ? { originKind: detail.group.originKind } : {}),
+          ...(detail.group.originSessionId !== undefined
+            ? { originSessionId: detail.group.originSessionId }
+            : {}),
           bounds: summary.bounds ?? { x: 120, y: 120, width: 760, height: 680 },
           tabs: detail.group.tabs,
           activeTabId: detail.group.activeTabId,
@@ -414,8 +458,11 @@ export function useRightPaneState({
     setRequestedSubagent,
     activeRightTabId,
     rightTabsByProject,
+    pendingWorkbenchForwardRef,
+    pendingCrossProjectDockRef,
     saveRightTabs,
     reorderRightTabs,
+    mergeDockedTabsIntoProject,
     applyRemoteMainGroup,
   };
 }

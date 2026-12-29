@@ -325,6 +325,7 @@ export function hitTestWorkbenchDropTarget(params: {
   tabIds: string[];
   candidatesFrontToBack: readonly DropZoneCandidate[];
   excludeSourceFromHitTest?: boolean;
+  dockToSpaceHint?: boolean;
   tabStripHitSlopX?: number;
   tabStripHitSlopY?: number;
 }): WorkbenchDropTargetState {
@@ -395,6 +396,7 @@ export function hitTestWorkbenchDropTarget(params: {
         dragId: params.dragId,
         sourceWindowId: params.sourceWindowId,
         tabIds: [...params.tabIds],
+        ...(params.dockToSpaceHint !== undefined ? { dockToSpaceHint: params.dockToSpaceHint } : {}),
       };
     }
 
@@ -431,6 +433,7 @@ export function dropTargetsEqual(
     a.insertIndex === b.insertIndex &&
     a.active === b.active &&
     (a.blockedReason ?? null) === (b.blockedReason ?? null) &&
+    Boolean(a.dockToSpaceHint) === Boolean(b.dockToSpaceHint) &&
     a.dragId === b.dragId &&
     a.sourceWindowId === b.sourceWindowId
   );
@@ -520,6 +523,7 @@ export class WorkbenchDragCoordinator {
       canCreateNewWindow: boolean;
       maxWindows: number;
       willMoveExistingWindow: boolean;
+      dockToSpaceHint?: boolean;
     }
   ): WorkbenchDragGhostState {
     const variantHints = this.buildVariantHints(options.maxWindows);
@@ -557,7 +561,9 @@ export class WorkbenchDragCoordinator {
     if (target.mode === "edge" && target.active && target.targetWindowId === "main") {
       return {
         ...shared,
-        hint: variantHints.dock,
+        hint: options.dockToSpaceHint
+          ? tWorkbench(WORKBENCH_WINDOW_I18N_KEYS.dragGhostDockSpace)
+          : variantHints.dock,
         tone: "accent",
         presentation: "tabpill",
         variant: "dock",
@@ -628,6 +634,7 @@ export class WorkbenchDragCoordinator {
     canCreateNewWindow: boolean;
     maxWindows: number;
     willMoveExistingWindow: boolean;
+    dockToSpaceHint?: boolean;
     showGhost: boolean;
   }): { session: ActiveWorkbenchDragSession; dropTarget: WorkbenchDropTargetState } {
     this.cleanupGhost();
@@ -654,6 +661,7 @@ export class WorkbenchDragCoordinator {
       tabIds: session.tabIds,
       candidatesFrontToBack: params.candidatesFrontToBack,
       excludeSourceFromHitTest: session.excludeSourceFromHitTest,
+      dockToSpaceHint: params.dockToSpaceHint,
     });
     this.lastDropTarget = dropTarget;
     if (params.showGhost && this.shouldShowGhostForTarget(session, dropTarget)) {
@@ -671,6 +679,7 @@ export class WorkbenchDragCoordinator {
     canCreateNewWindow: boolean;
     maxWindows: number;
     willMoveExistingWindow: boolean;
+    dockToSpaceHint?: boolean;
     showGhost: boolean;
   }): { dropTarget: WorkbenchDropTargetState | null; changed: boolean } {
     const session = this.activeDrag;
@@ -685,6 +694,7 @@ export class WorkbenchDragCoordinator {
       tabIds: session.tabIds,
       candidatesFrontToBack: params.candidatesFrontToBack,
       excludeSourceFromHitTest: session.excludeSourceFromHitTest,
+      dockToSpaceHint: params.dockToSpaceHint,
     });
     const changed = !dropTargetsEqual(this.lastDropTarget, next);
     this.lastDropTarget = next;

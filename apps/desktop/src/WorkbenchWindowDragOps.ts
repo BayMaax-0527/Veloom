@@ -72,9 +72,18 @@ export interface WorkbenchHubDragLayoutHost {
   ) => void;
   clearBoundsBroadcastTimer: (windowId: DetachedWorkbenchWindowId) => void;
   scheduleMoveBoundsBroadcast: (windowId: DetachedWorkbenchWindowId) => void;
+  willDockToSpace?: (sourceWindowId: WorkbenchWindowId, tabIds: readonly string[]) => boolean;
   dockWindowToMain: (
     windowId: WorkbenchWindowId,
-    options?: Pick<WorkbenchDockRequest, "insertIndex" | "transferSnapshots">
+    options?: Pick<
+      WorkbenchDockRequest,
+      | "insertIndex"
+      | "transferSnapshots"
+      | "dockMode"
+      | "targetSessionId"
+      | "allowProjectSwitch"
+      | "spaceFilePath"
+    >
   ) => WorkbenchDockResult;
   mergeTabs: (request: WorkbenchMergeRequest) => WorkbenchMergeResult;
   detachTabs: (request: WorkbenchDetachRequest) => WorkbenchDetachResult;
@@ -261,6 +270,8 @@ export function executeWorkbenchDragStart(
     canCreateNewWindow: host.detached.size < host.maxDetachedWindows,
     maxWindows: host.maxDetachedWindows,
     willMoveExistingWindow: movingWholeDetached,
+    dockToSpaceHint:
+      movingWholeDetached && Boolean(host.willDockToSpace?.(request.sourceWindowId, request.tabIds)),
     showGhost: !host.isHeadless(),
   });
 
@@ -343,6 +354,9 @@ export function executeWorkbenchDragMove(
       { allowCrossDisplay: true, referencePoint: cursor }
     );
   }
+  const movingWholeDetached =
+    active.mode === "window" ||
+    isWholeDetachedWindowTabSet(host.detached, active.sourceWindowId, active.tabIds);
   const { dropTarget, changed } = host.dragCoordinator.updateDrag({
     sourceWindowId: request.sourceWindowId,
     cursor,
@@ -353,9 +367,9 @@ export function executeWorkbenchDragMove(
     dark: host.isDarkTheme(),
     canCreateNewWindow: host.detached.size < host.maxDetachedWindows,
     maxWindows: host.maxDetachedWindows,
-    willMoveExistingWindow:
-      active.mode === "window" ||
-      isWholeDetachedWindowTabSet(host.detached, active.sourceWindowId, active.tabIds),
+    willMoveExistingWindow: movingWholeDetached,
+    dockToSpaceHint:
+      movingWholeDetached && Boolean(host.willDockToSpace?.(active.sourceWindowId, active.tabIds)),
     showGhost: !host.isHeadless(),
   });
   syncDraggedWindowVisualOpacity(host.detached, active, dropTarget);

@@ -1,35 +1,88 @@
 import { getLoomiDisplayName } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
+import type {
+  WorkbenchDockSpaceFileTarget,
+  WorkbenchDropTargetState,
+  WorkbenchForwardToChatPayload,
+} from "@veloom/shared/WorkbenchWindowTypes.js";
 import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
-import type { WorkbenchForwardToChatPayload } from "@veloom/shared/WorkbenchWindowTypes.js";
 import { PanelRightOpen } from "lucide-react";
+import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { confirmAction } from "../components/ConfirmDialog.js";
 import detachedStyles from "../components/DetachedWorkbenchWindow.module.css";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
+import {
+  mapAppNavTabToWorkbenchMainNavTab,
+  mergeIncomingWorkbenchTabs,
+  resolveEdgeDockPreviewLabel,
+  type WorkbenchDockTargetSessionParams,
+} from "../components/WorkbenchDockRoutingHelpers.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { addReference } from "./AppTypes.js";
 import { RightAgentWorkTab } from "./LazyAppViews.js";
 import type { AppState } from "./UseAppState.js";
+import {
+  type PendingCrossProjectDock,
+  type PendingWorkbenchForward,
+  resolveChatRightPaneScopeKey,
+} from "./UseRightPaneState.js";
 
 const TOP_HEADER_DOCK_WIDTH_PX = 220;
 const TOP_HEADER_DOCK_MIN_LEFT_PX = 240;
 const TITLEBAR_OFFSET_PX = 40;
 
+const fallbackPendingForwards = new WeakMap<object, React.MutableRefObject<PendingWorkbenchForward | null>>();
+const fallbackPendingDocks = new WeakMap<object, React.MutableRefObject<PendingCrossProjectDock | null>>();
+
+function getPendingForwardRef(app: AppState): React.MutableRefObject<PendingWorkbenchForward | null> {
+  if (app.pendingWorkbenchForwardRef) return app.pendingWorkbenchForwardRef;
+  let ref = fallbackPendingForwards.get(app.rightTabsByProject);
+  if (!ref) {
+    ref = { current: null };
+    fallbackPendingForwards.set(app.rightTabsByProject, ref);
+  }
+  return ref;
+}
+
+function getPendingCrossProjectDockRef(
+  app: AppState
+): React.MutableRefObject<PendingCrossProjectDock | null> {
+  if (app.pendingCrossProjectDockRef) return app.pendingCrossProjectDockRef;
+  let ref = fallbackPendingDocks.get(app.rightTabsByProject);
+  if (!ref) {
+    ref = { current: null };
+    fallbackPendingDocks.set(app.rightTabsByProject, ref);
+  }
+  return ref;
+}
+
+function resolveExpectedForwardSessionId(
+  payload: WorkbenchForwardToChatPayload,
+  isCrossProject = false
+): string | null | undefined {
+  if (payload.action.type === "open_session") return undefined;
+  if (payload.targetSessionMode === "new_chat") return null;
+  const trimmedSessionId = payload.sessionId?.trim() || null;
+  if (payload.targetSessionMode === "session" && trimmedSessionId) return trimmedSessionId;
+  if (isCrossProject) return trimmedSessionId;
+  return undefined;
+}
+
 function WorkbenchMainHostBridge({ app }: { app: AppState }) {
-  const { activeProjectId, nav } = app;
-  const [edgeDockActive, setEdgeDockActive] = useState(false);
+  const { activeProjectId, activeSessionId, nav } = app;
+  const [edgeDockState, setEdgeDockState] = useState<WorkbenchDropTargetState | null>(null);
   const appRef = useRef(app);
   appRef.current = app;
-  const pendingCrossProjectForwardRef = useRef<WorkbenchForwardToChatPayload | null>(null);
 
   // Track right-edge dock target state when dragging detached tabs/windows over collapsed main right edge
   useEffect(() => {
     const onDropTargetUpdated = window.veloom?.workbench?.onDropTargetUpdated;
     if (typeof onDropTargetUpdated !== "function") return;
     return onDropTargetUpdated((state) => {
-      setEdgeDockActive(Boolean(state?.active && state.mode === "edge" && state.targetWindowId === "main"));
+      const isMainEdge = Boolean(state?.active && state.mode === "edge" && state.targetWindowId === "main");
+      setEdgeDockState(isMainEdge ? state : null);
     });
   }, []);
 
@@ -37,7 +90,7 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
   useLayoutEffect(() => {
     const reportDropZones = window.veloom?.workbench?.reportDropZones;
     if (typeof reportDropZones !== "function" || !nav.rightbarVisible) return;
-    setEdgeDockActive(false);
+    setEdgeDockState(null);
     void reportDropZones({
       windowId: "main",
       tabStripRect: null,
@@ -77,7 +130,7 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
     };
   }, [nav.rightbarVisible]);
 
-  const applyForwardedToMainChat = useCallback(async (payload: WorkbenchForwardToChatPayload) => {
+  const applyForwardedToMainChatNow = useCallback(async (payload: WorkbenchForwardToChatPayload) => {
     const cur = appRef.current;
     const { action } = payload;
     const focusComposer = () => {
@@ -87,16 +140,17 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
     };
 
     if (!(await cur.nav.setNavTab("chat"))) return;
-    if (cur.nav.rightFullscreen) cur.nav.setRightFullscreen(false);
+    const live = appRef.current;
+    if (live.nav.rightFullscreen) live.nav.setRightFullscreen(false);
 
     if (action.type === "send_selection") {
       const clean = action.text.trim();
       if (clean) {
-        cur.setInput((prev) => (prev.trim() ? `${prev}\n\n${clean}` : clean));
+        live.setInput((prev) => (prev.trim() ? `${prev}\n\n${clean}` : clean));
       }
       if (action.filePath) {
         const name = action.sourceLabel || basenameWorkspacePath(action.filePath);
-        cur.setAttachments((prev) =>
+        live.setAttachments((prev) =>
           addReference(prev, {
             id: `file:${action.filePath}`,
             kind: "file",
@@ -118,10 +172,10 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
         path: action.filePath,
         relativePath: action.relativePath,
       };
-      cur.setAttachments((prev) => addReference(prev, att));
+      live.setAttachments((prev) => addReference(prev, att));
       if (action.prefillText?.trim()) {
         const prefill = action.prefillText.trim();
-        cur.setInput((prev) => (prev.trim() ? `${prev}\n\n${prefill}` : prefill));
+        live.setInput((prev) => (prev.trim() ? `${prev}\n\n${prefill}` : prefill));
       }
       focusComposer();
       return;
@@ -130,27 +184,81 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
     if (action.type === "insert_sidechat_reply") {
       const clean = action.text.trim();
       if (!clean) return;
-      cur.setInput((prev) => (prev.trim() ? `${prev}\n\n${clean}` : clean));
+      live.setInput((prev) => (prev.trim() ? `${prev}\n\n${clean}` : clean));
       focusComposer();
       return;
     }
 
     if (action.type === "open_session") {
       if (action.sessionId) {
-        cur.setActiveSessionId(action.sessionId);
+        live.setActiveSessionId(action.sessionId);
       }
       if (action.focusComposer) focusComposer();
     }
   }, []);
 
-  // Apply deferred cross-project forward only AFTER activeProjectId has switched cleanly
+  const dispatchSameProjectForward = useCallback(
+    async (payload: WorkbenchForwardToChatPayload) => {
+      const cur = appRef.current;
+      if (!(await cur.nav.setNavTab("chat"))) return;
+      const live = appRef.current;
+      if (live.nav.rightFullscreen) live.nav.setRightFullscreen(false);
+
+      const expectedSessionId = resolveExpectedForwardSessionId(payload, false);
+      if (expectedSessionId !== undefined && live.activeSessionId !== expectedSessionId) {
+        // Defer writing composer text/attachments until React commits the new activeSessionId so
+        // scoped draft hooks (useChatText / useMatterDrafts) bind to the target session cleanly.
+        getPendingForwardRef(live).current = {
+          payload,
+          expectedProjectId: live.activeProjectId,
+          expectedSessionId,
+        };
+        if (expectedSessionId === null) {
+          live.setErrorText?.(null);
+          live.setMessageTarget?.(null);
+        }
+        live.setActiveSessionId(expectedSessionId);
+        return;
+      }
+
+      await applyForwardedToMainChatNow(payload);
+    },
+    [applyForwardedToMainChatNow]
+  );
+
+  // Complete cross-project dock session selection once target project commits
   useEffect(() => {
-    const pending = pendingCrossProjectForwardRef.current;
+    const cur = appRef.current;
+    const pendingDockRef = getPendingCrossProjectDockRef(cur);
+    const pending = pendingDockRef.current;
+    if (!pending || pending.projectId !== activeProjectId) return;
+    pendingDockRef.current = null;
+    void cur.nav.setNavTab("chat");
+    if (pending.targetSessionId === null) {
+      cur.setErrorText?.(null);
+      cur.setMessageTarget?.(null);
+    }
+    cur.setActiveSessionId(pending.targetSessionId);
+  }, [activeProjectId]);
+
+  // Apply deferred cross-project / cross-session forward only AFTER target project & session commit
+  useEffect(() => {
+    const cur = appRef.current;
+    const pendingForwardRef = getPendingForwardRef(cur);
+    const pending = pendingForwardRef.current;
     if (!pending) return;
-    if (pending.projectId && pending.projectId !== activeProjectId) return;
-    pendingCrossProjectForwardRef.current = null;
-    void applyForwardedToMainChat(pending);
-  }, [activeProjectId, applyForwardedToMainChat]);
+    if (pending.expectedProjectId && pending.expectedProjectId !== activeProjectId) return;
+    if (pending.expectedSessionId !== undefined && pending.expectedSessionId !== activeSessionId) {
+      if (pending.expectedSessionId === null) {
+        cur.setErrorText?.(null);
+        cur.setMessageTarget?.(null);
+      }
+      cur.setActiveSessionId(pending.expectedSessionId);
+      return;
+    }
+    pendingForwardRef.current = null;
+    void applyForwardedToMainChatNow(pending.payload);
+  }, [activeProjectId, activeSessionId, applyForwardedToMainChatNow]);
 
   // Receive forwarded actions from detached workbench windows with strict cross-project confirmation
   useEffect(() => {
@@ -167,33 +275,80 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
           const sourceProjectRecord = cur.projects.find((p) => p.id === sourceProjectId) ?? null;
           const sourceProject = payload.projectName || sourceProjectRecord?.name || sourceProjectId;
           const targetProject = cur.activeProject?.name || t("dr.wb.noProjectBadge");
+          const baseDesc = t("dr.wb.crossProjectDesc", { sourceProject, targetProject });
+          const targetChatLabel =
+            payload.targetSessionMode === "new_chat"
+              ? t("dr.wb.newChatLabel")
+              : payload.targetSessionTitle?.trim() || null;
+          const description = targetChatLabel
+            ? `${baseDesc} (${t("dr.wb.sendToTarget", { target: targetChatLabel })})`
+            : baseDesc;
           const confirmed = await confirmAction({
             title: t("dr.wb.crossProjectTitle"),
-            description: t("dr.wb.crossProjectDesc", { sourceProject, targetProject }),
+            description,
             confirmLabel: t("dr.wb.crossProjectSwitchAndSend"),
           });
           if (!confirmed) return;
-          if (!sourceProjectRecord) {
+          const liveCur = appRef.current;
+          if (!liveCur.projects.find((p) => p.id === sourceProjectId)) {
             pushFloatingToast(t("dr.wb.forwardFailed"), { tone: "error" });
             return;
           }
-          if (payload.action.type === "open_session" && payload.action.sessionId) {
-            cur.pendingJumpSessionIdRef.current = payload.action.sessionId;
+          if (liveCur.activeProjectId === sourceProjectId) {
+            await dispatchSameProjectForward(payload);
+            return;
           }
-          pendingCrossProjectForwardRef.current = payload;
-          const switched = await cur.nav.selectProject(sourceProjectId);
+          const expectedSessionId = resolveExpectedForwardSessionId(payload, true);
+          if (payload.action.type === "open_session" && payload.action.sessionId) {
+            liveCur.pendingJumpSessionIdRef.current = payload.action.sessionId;
+            if (liveCur.pendingNewChatProjectIdRef) liveCur.pendingNewChatProjectIdRef.current = null;
+          } else if (typeof expectedSessionId === "string") {
+            liveCur.pendingJumpSessionIdRef.current = expectedSessionId;
+            if (liveCur.pendingNewChatProjectIdRef) liveCur.pendingNewChatProjectIdRef.current = null;
+          } else if (expectedSessionId === null) {
+            liveCur.pendingJumpSessionIdRef.current = null;
+            if (liveCur.pendingNewChatProjectIdRef) {
+              liveCur.pendingNewChatProjectIdRef.current = sourceProjectId;
+            }
+          }
+          const pendingForwardRef = getPendingForwardRef(liveCur);
+          pendingForwardRef.current = {
+            payload,
+            expectedProjectId: sourceProjectId,
+            expectedSessionId,
+          };
+          const switched = await liveCur.nav.selectProject(sourceProjectId);
           if (!switched) {
-            pendingCrossProjectForwardRef.current = null;
+            pendingForwardRef.current = null;
+            if (payload.action.type === "open_session" && payload.action.sessionId) {
+              if (liveCur.pendingJumpSessionIdRef.current === payload.action.sessionId) {
+                liveCur.pendingJumpSessionIdRef.current = null;
+              }
+            } else if (typeof expectedSessionId === "string") {
+              if (liveCur.pendingJumpSessionIdRef.current === expectedSessionId) {
+                liveCur.pendingJumpSessionIdRef.current = null;
+              }
+            } else if (
+              expectedSessionId === null &&
+              liveCur.pendingNewChatProjectIdRef?.current === sourceProjectId
+            ) {
+              liveCur.pendingNewChatProjectIdRef.current = null;
+            }
           }
           return;
         }
 
-        await applyForwardedToMainChat(payload);
+        await dispatchSameProjectForward(payload);
       })();
     });
-  }, [applyForwardedToMainChat]);
+  }, [dispatchSameProjectForward]);
 
-  if (nav.rightbarVisible || !edgeDockActive) return null;
+  if (nav.rightbarVisible || !edgeDockState) return null;
+  const edgeDockLabel = resolveEdgeDockPreviewLabel({
+    navTab: app.navTab,
+    edgeDockState,
+    activeSessionTitle: app.activeSession?.title,
+  });
   return (
     <div
       className={detachedStyles.edgeDockPreview}
@@ -202,7 +357,7 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
       aria-live="polite"
     >
       <PanelRightOpen size={16} aria-hidden="true" />
-      <span className={detachedStyles.edgeDockLabel}>{t("dr.wb.edgeDockHint")}</span>
+      <span className={detachedStyles.edgeDockLabel}>{edgeDockLabel}</span>
     </div>
   );
 }
@@ -241,6 +396,98 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
     insertChatPrompt,
   } = app;
 
+  const handleDockSpaceFile = (target: WorkbenchDockSpaceFileTarget, dockToProjectId?: string | null) => {
+    nav.setRightFullscreen(false);
+    const targetProjectId = dockToProjectId ?? target.projectId ?? null;
+    if (
+      targetProjectId &&
+      targetProjectId !== activeProjectId &&
+      typeof nav.openSpaceFileInProject === "function"
+    ) {
+      void nav.openSpaceFileInProject(target.filePath, targetProjectId, target.location);
+    } else {
+      void nav.openSpaceFile(target.filePath, target.location);
+    }
+  };
+
+  const handleDockTargetSession = async (params: WorkbenchDockTargetSessionParams) => {
+    nav.setRightFullscreen(false);
+    const { targetSessionId, dockToProjectId, incomingTabs, activeTabId, insertIndex } = params;
+
+    if (dockToProjectId && dockToProjectId !== activeProjectId) {
+      const resolvedTargetSession = targetSessionId !== undefined ? targetSessionId : null;
+      if (incomingTabs && incomingTabs.length > 0) {
+        if (typeof app.mergeDockedTabsIntoProject === "function") {
+          app.mergeDockedTabsIntoProject(dockToProjectId, incomingTabs, activeTabId, insertIndex);
+        } else {
+          const existing = rightTabsByProject.current.get(dockToProjectId);
+          rightTabsByProject.current.set(
+            dockToProjectId,
+            mergeIncomingWorkbenchTabs(existing, incomingTabs, activeTabId, insertIndex)
+          );
+        }
+      }
+      const scopeKey = resolveChatRightPaneScopeKey(dockToProjectId, resolvedTargetSession);
+      if (typeof app.setRightPaneOpenForScope === "function") {
+        app.setRightPaneOpenForScope(scopeKey, true);
+      } else if (typeof app.setChatRightPaneOpen === "function") {
+        app.setChatRightPaneOpen(true, resolvedTargetSession);
+      } else {
+        setShowRightPane(true);
+      }
+      if (typeof resolvedTargetSession === "string") {
+        app.pendingJumpSessionIdRef.current = resolvedTargetSession;
+        if (app.pendingNewChatProjectIdRef) app.pendingNewChatProjectIdRef.current = null;
+      } else {
+        app.pendingJumpSessionIdRef.current = null;
+        if (app.pendingNewChatProjectIdRef) app.pendingNewChatProjectIdRef.current = dockToProjectId;
+      }
+      const pendingDockRef = getPendingCrossProjectDockRef(app);
+      pendingDockRef.current = {
+        projectId: dockToProjectId,
+        targetSessionId: resolvedTargetSession,
+      };
+      const switched = await nav.selectProject(dockToProjectId);
+      if (!switched) {
+        pendingDockRef.current = null;
+        if (typeof resolvedTargetSession === "string") {
+          if (app.pendingJumpSessionIdRef.current === resolvedTargetSession) {
+            app.pendingJumpSessionIdRef.current = null;
+          }
+        } else if (app.pendingNewChatProjectIdRef?.current === dockToProjectId) {
+          app.pendingNewChatProjectIdRef.current = null;
+        }
+        return;
+      }
+      void nav.setNavTab("chat");
+      return;
+    }
+
+    if (targetSessionId === null) {
+      app.setErrorText?.(null);
+      app.setMessageTarget?.(null);
+      app.setActiveSessionId(null);
+      if (typeof app.setChatRightPaneOpen === "function") app.setChatRightPaneOpen(true, null);
+      else setShowRightPane(true);
+      void nav.setNavTab("chat");
+      return;
+    }
+    if (typeof targetSessionId === "string") {
+      app.setActiveSessionId(targetSessionId);
+      if (typeof app.setChatRightPaneOpen === "function") app.setChatRightPaneOpen(true, targetSessionId);
+      else setShowRightPane(true);
+      void nav.setNavTab("chat");
+      return;
+    }
+    if (app.navTab === "chat" || app.navTab === "loom" || app.navTab === "todo") {
+      setShowRightPane(true);
+    } else {
+      if (typeof app.setChatRightPaneOpen === "function") app.setChatRightPaneOpen(true);
+      else setShowRightPane(true);
+      void nav.setNavTab("chat");
+    }
+  };
+
   const agentPage = app.navTab === "loom" || app.navTab === "todo";
   const { agent, agentWorkflow, agentPowerTools, agentCollab } = app;
   const loomiName = getLoomiDisplayName(app.prefs.preferences.loomiAppearance);
@@ -273,10 +520,14 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
           void nav.setNavTab("chat");
         }
       }}
+      onDockSpaceFile={handleDockSpaceFile}
+      onDockTargetSession={(params) => void handleDockTargetSession(params)}
       onRemoteGroupApplied={app.applyRemoteMainGroup}
       visible={nav.rightbarVisible}
       projectId={activeProjectId}
       activeSessionId={app.activeSessionId}
+      activeSessionTitle={app.activeSession?.title ?? null}
+      mainNavTab={mapAppNavTabToWorkbenchMainNavTab(app.navTab)}
       projectRoot={activeProject?.path ?? null}
       projectName={activeProject?.name ?? null}
       loomiAgent={agentPage ? { agent, refreshSignal: loom.loom2RefreshSignal, loomiName } : undefined}

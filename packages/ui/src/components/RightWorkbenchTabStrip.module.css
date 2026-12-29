@@ -130,63 +130,8 @@
     white-space: nowrap;
   }
 
-  .dockMainBtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--vl-space-1-5);
-    height: var(--vl-control-md);
-    padding: 0 var(--vl-space-2);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    border-radius: var(--vl-radius-sm);
-    background: var(--vl-layer-1);
-    color: var(--vl-ink);
-    font: inherit;
-    font-size: var(--vl-text-xs);
-    font-weight: var(--vl-weight-medium);
-    line-height: var(--vl-leading-tight);
-    white-space: nowrap;
-    cursor: pointer;
-    flex-shrink: 0;
-    -webkit-app-region: no-drag;
-    transition:
-      background-color var(--vl-duration-fast) var(--vl-ease),
-      color var(--vl-duration-fast) var(--vl-ease),
-      border-color var(--vl-duration-fast) var(--vl-ease);
-  }
-
-  .dockMainBtn:hover {
-    background: var(--vl-hover);
-    color: var(--vl-ink);
-    border-color: var(--vl-border-strong);
-  }
-
-  .dockMainBtn:active {
-    background: var(--vl-selected);
-  }
-
-  .dockMainBtn:focus-visible {
-    outline: 2px solid var(--vl-focus-ring);
-    outline-offset: -2px;
-  }
-
-  .dockMainLabel {
-    white-space: nowrap;
-  }
-
   @container (max-width: 580px) {
     .detachedProjectBadge {
-      display: none;
-    }
-  }
-
-  @container (max-width: 480px) {
-    .dockMainBtn {
-      width: var(--vl-control-md);
-      padding: 0;
-    }
-
-    .dockMainLabel {
       display: none;
     }
   }

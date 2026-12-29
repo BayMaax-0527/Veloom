@@ -74,10 +74,12 @@ export function ArtifactPreviewTab({
   useEffect(() => {
     if (!onRegisterSendAction) return;
     if (active && onSendToChat && !surface) {
-      onRegisterSendAction(() => {
+      onRegisterSendAction(async () => {
         const label = isChart ? t("dr.art.dataChart") : t("dr.art.prototype", { lang: lang.toUpperCase() });
-        onSendToChat(t("dr.art.promptIterate", { label, title, lang, code: code.slice(0, 4000) }));
-        return true;
+        const res = await onSendToChat(
+          t("dr.art.promptIterate", { label, title, lang, code: code.slice(0, 4000) })
+        );
+        return res !== false;
       });
     } else if (active) {
       onRegisterSendAction(null);

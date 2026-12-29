@@ -1,5 +1,10 @@
 import { t as translate } from "@veloom/shared/I18n.js";
-import type { WorkbenchStateUpdatePayload, WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
+import type {
+  WorkbenchDockSpaceFileTarget,
+  WorkbenchMainNavTab,
+  WorkbenchStateUpdatePayload,
+  WorkbenchWindowId,
+} from "@veloom/shared/WorkbenchWindowTypes.js";
 import {
   isPathEqualOrWithinRoot,
   isPathWithinRoot,
@@ -26,7 +31,10 @@ import { clearEditorDraft, migrateEditorDraft } from "./EditorDrafts.js";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { sanitizeSafeHttpUrl } from "./RightBrowserTab.js";
-import { RightWorkbenchSendToAiPill } from "./RightWorkbenchSendToAiPill.js";
+import {
+  type DetachedSendToAiTargetProps,
+  RightWorkbenchSendToAiPill,
+} from "./RightWorkbenchSendToAiPill.js";
 import {
   computeDraftStripState,
   decorateVisibleWorkbenchTabs,
@@ -60,7 +68,11 @@ import {
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
 import { subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
-import { useWorkbenchDockSync, type WorkbenchDockSyncApi } from "./UseWorkbenchDockSync.js";
+import {
+  useWorkbenchDockSync,
+  type WorkbenchDockSyncApi,
+  type WorkbenchDockTargetSessionParams,
+} from "./UseWorkbenchDockSync.js";
 
 export {
   MAX_RIGHT_BROWSER_TABS,
@@ -99,6 +111,8 @@ export interface RightWorkbenchPaneProps {
   onExpandFromHub?: () => void;
   onRemoteGroupApplied?: (payload: WorkbenchStateUpdatePayload) => void;
   onDockSyncChange?: (sync: WorkbenchDockSyncApi) => void;
+  onDockSpaceFile?: (target: WorkbenchDockSpaceFileTarget, dockToProjectId?: string | null) => void;
+  onDockTargetSession?: (params: WorkbenchDockTargetSessionParams) => void;
   loomiAgent?: { agent: AgentController; refreshSignal: number; loomiName?: string };
   agentTab?: { body: React.ReactNode };
   initialState?: WorkbenchTabs;
@@ -106,6 +120,8 @@ export interface RightWorkbenchPaneProps {
   visible: boolean;
   projectId?: string | null;
   activeSessionId?: string | null;
+  activeSessionTitle?: string | null;
+  mainNavTab?: WorkbenchMainNavTab;
   projectRoot: string | null;
   projectName?: string | null;
   requestedFilePath?: string | null;
@@ -154,7 +170,8 @@ export interface RightWorkbenchPaneProps {
     reference?: PromptAttachment
   ) => void | boolean | Promise<void | boolean>;
   allowChatTodo?: boolean;
-  onAttachFileToChat?: (attachment: PromptAttachment) => void;
+  detachedSendTarget?: DetachedSendToAiTargetProps | null;
+  onAttachFileToChat?: (attachment: PromptAttachment) => void | boolean | Promise<void | boolean>;
   onAttachImageToChat?: (attachment: PromptAttachment) => void;
   onOpenInSpace?: (filePath: string) => void;
   onOpenGlobalSearch?: (query?: string) => void;
@@ -174,6 +191,8 @@ export function RightWorkbenchPane({
   onExpandFromHub,
   onRemoteGroupApplied,
   onDockSyncChange,
+  onDockSpaceFile,
+  onDockTargetSession,
   loomiAgent,
   agentTab,
   initialState,
@@ -181,6 +200,8 @@ export function RightWorkbenchPane({
   visible,
   projectId = null,
   activeSessionId,
+  activeSessionTitle,
+  mainNavTab,
   projectRoot,
   projectName,
   requestedFilePath,
@@ -217,6 +238,7 @@ export function RightWorkbenchPane({
   onOpenInlineAiReply,
   onAskAiForSelection,
   allowChatTodo,
+  detachedSendTarget,
   onAttachFileToChat,
   onAttachImageToChat,
   onOpenInSpace,
@@ -294,6 +316,7 @@ export function RightWorkbenchPane({
 
   const onRemoteGroupAppliedRef = useRef(onRemoteGroupApplied);
   onRemoteGroupAppliedRef.current = onRemoteGroupApplied;
+  const activeTabBySessionRef = useRef<Map<string, string>>(new Map());
   const handleApplyRemoteGroup = useCallback((payload: WorkbenchStateUpdatePayload) => {
     const nextTabs = payload.group.tabs.map((tab) =>
       tab.kind === "browser" ? { ...tab, initialUrl: tab.currentUrl } : tab
@@ -302,6 +325,9 @@ export function RightWorkbenchPane({
       nextTabs.find((tab) => tab.id === payload.group.activeTabId)?.id ?? nextTabs[0]?.id ?? "";
     tabsRef.current = nextTabs;
     activeTabIdRef.current = nextActive;
+    if (typeof payload.dockTargetSessionId === "string" && nextActive) {
+      activeTabBySessionRef.current.set(payload.dockTargetSessionId, nextActive);
+    }
     setTabs(nextTabs);
     setActiveTabId(nextActive);
     onRemoteGroupAppliedRef.current?.(payload);
@@ -314,6 +340,8 @@ export function RightWorkbenchPane({
     projectRoot,
     projectName: projectName ?? null,
     activeSessionId,
+    activeSessionTitle,
+    mainNavTab,
     tabs,
     activeTabId,
     enabled: true,
@@ -322,6 +350,8 @@ export function RightWorkbenchPane({
     onReorderTab: handleReorderTab,
     onExpandMainPane: onExpandFromHub,
     onCollapseMainPane: onCollapse,
+    onDockSpaceFile,
+    onDockTargetSession,
   });
 
   useEffect(() => {
@@ -404,7 +434,6 @@ export function RightWorkbenchPane({
     []
   );
 
-  const activeTabBySessionRef = useRef<Map<string, string>>(new Map());
   const prevSessionIdRef = useRef<string | null | undefined>(activeSessionId);
   useEffect(() => {
     if (activeSessionId === undefined) return;
@@ -815,6 +844,7 @@ export function RightWorkbenchPane({
         hasRegisteredSendAction={registeredSendTabId === activeTabId}
         onAskAiForSelection={onAskAiForSelection}
         onAttachFileToChat={onAttachFileToChat}
+        detachedSendTarget={detachedSendTarget}
       />
     </div>
   );
@@ -843,6 +873,7 @@ export function RightWorkbenchPane({
             ? {
                 ...dockSync.tabStripProps,
                 detachedPlatform,
+                detachedProjectId: detached ? (projectId ?? null) : null,
                 detachedProjectName: detached ? (projectName ?? null) : null,
                 detachedProjectRoot: detached ? projectRoot : null,
                 windowDragging,

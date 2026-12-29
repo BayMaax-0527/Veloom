@@ -1,0 +1,266 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .dockMainBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--vl-space-1-5);
+    height: var(--vl-control-md);
+    padding: 0 var(--vl-space-2);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-layer-1);
+    color: var(--vl-ink);
+    font: inherit;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: var(--vl-leading-tight);
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+    -webkit-app-region: no-drag;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease),
+      border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .dockMainBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+    border-color: var(--vl-border-strong);
+  }
+
+  .dockMainBtn:active {
+    background: var(--vl-selected);
+  }
+
+  .dockMainBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: -2px;
+  }
+
+  .dockMainLabel {
+    white-space: nowrap;
+  }
+
+  .splitGroup {
+    display: inline-flex;
+    align-items: stretch;
+    height: var(--vl-control-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-layer-1);
+    flex-shrink: 0;
+    -webkit-app-region: no-drag;
+    transition: border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .splitGroup:hover,
+  .splitGroup[data-open="true"] {
+    border-color: var(--vl-border-strong);
+  }
+
+  .splitPrimaryBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--vl-space-1-5);
+    height: 100%;
+    padding: 0 var(--vl-space-2);
+    border: 0;
+    border-radius: var(--vl-radius-sm) 0 0 var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-ink);
+    font: inherit;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: var(--vl-leading-tight);
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .splitPrimaryBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .splitPrimaryBtn:active {
+    background: var(--vl-selected);
+  }
+
+  .splitPrimaryBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: -2px;
+  }
+
+  .splitDivider {
+    width: var(--vl-border-width);
+    align-self: stretch;
+    margin: var(--vl-space-1) 0;
+    background: var(--vl-border-l2);
+    flex-shrink: 0;
+  }
+
+  .splitMenuTrigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0 var(--vl-radius-sm) var(--vl-radius-sm) 0;
+    background: transparent;
+    color: var(--vl-icon);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .splitMenuTrigger:hover,
+  .splitGroup[data-open="true"] .splitMenuTrigger {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .splitMenuTrigger:active {
+    background: var(--vl-selected);
+  }
+
+  .splitMenuTrigger:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: -2px;
+  }
+
+  .chevron,
+  .chevronOpen {
+    transition: transform var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .chevronOpen {
+    transform: rotate(180deg);
+  }
+
+  @container (max-width: 480px) {
+    .dockMainBtn {
+      width: var(--vl-control-md);
+      padding: 0;
+    }
+
+    .splitPrimaryBtn {
+      width: var(--vl-control-md);
+      padding: 0;
+    }
+
+    .dockMainLabel {
+      display: none;
+    }
+  }
+
+  .menuBackdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--vl-z-menu-portal);
+    background: transparent;
+  }
+
+  .menu {
+    position: fixed;
+    z-index: var(--vl-z-menu-portal);
+    min-width: 204px;
+    max-width: 280px;
+    padding: var(--vl-menu-padding);
+    border: var(--vl-border-width) solid var(--vl-border-l3);
+    border-radius: var(--vl-menu-radius);
+    background: var(--vl-menu-fill);
+    box-shadow: var(--vl-elevation-prominent);
+    backdrop-filter: blur(16px);
+    display: flex;
+    flex-direction: column;
+    color: var(--vl-ink);
+    user-select: none;
+  }
+
+  .menuSectionLabel {
+    padding: var(--vl-menu-label-padding);
+    font-size: var(--vl-menu-label-size);
+    line-height: var(--vl-menu-label-leading);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-muted);
+  }
+
+  .menuItem {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-menu-item-gap);
+    width: 100%;
+    min-height: var(--vl-menu-item-height);
+    padding: var(--vl-menu-item-padding);
+    border: 0;
+    border-radius: var(--vl-menu-item-radius);
+    background: transparent;
+    color: var(--vl-ink);
+    font: inherit;
+    font-size: var(--vl-menu-item-size);
+    line-height: var(--vl-menu-item-leading);
+    font-weight: var(--vl-menu-item-weight);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .menuItem:hover:not(:disabled),
+  .menuItem:focus-visible {
+    background: var(--vl-hover);
+    outline: none;
+  }
+
+  .menuItem:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .menuItemIcon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--vl-icon);
+  }
+
+  .menuItemLabel {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .menuSep {
+    height: var(--vl-border-width);
+    margin: var(--vl-menu-sep-margin);
+    background: var(--vl-border-l2);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dockMainBtn,
+    .splitGroup,
+    .splitPrimaryBtn,
+    .splitMenuTrigger,
+    .chevron,
+    .chevronOpen,
+    .menuItem {
+      transition: none;
+    }
+  }
+}
