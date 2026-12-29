@@ -77,12 +77,23 @@ export type {
 } from "./RightWorkbenchTypes.js";
 export type { RightWorkbenchTabStripDockProps, WorkbenchDockSyncApi } from "./UseWorkbenchDockSync.js";
 
+export interface WorkbenchPaneTabActions {
+  closeActiveTab: () => void;
+  openNewTab: () => void;
+  selectTabByIndex: (index: number) => void;
+  selectLastTab: () => void;
+  cycleTab: (delta: 1 | -1) => void;
+}
+
 export interface RightWorkbenchPaneProps {
   windowId?: WorkbenchWindowId;
   detached?: boolean;
   detachedPlatform?: "darwin" | "other";
   windowDragging?: boolean;
   onWindowDragPointerDown?: React.PointerEventHandler<HTMLElement>;
+  onSoleTabWindowDragPointerDown?: React.PointerEventHandler<HTMLElement>;
+  onWindowDragDoubleClick?: React.MouseEventHandler<HTMLElement>;
+  tabActionsRef?: React.MutableRefObject<WorkbenchPaneTabActions | null>;
   suppressToastViewport?: boolean;
   hostOverlay?: React.ReactNode;
   onExpandFromHub?: () => void;
@@ -155,6 +166,9 @@ export function RightWorkbenchPane({
   detachedPlatform,
   windowDragging = false,
   onWindowDragPointerDown,
+  onSoleTabWindowDragPointerDown,
+  onWindowDragDoubleClick,
+  tabActionsRef,
   suppressToastViewport = false,
   hostOverlay,
   onExpandFromHub,
@@ -665,6 +679,43 @@ export function RightWorkbenchPane({
   });
   const activeTab = visibleTabs.find((t) => t.id === activeTabId) ?? null;
 
+  const closeTabRef = useRef(closeTab);
+  closeTabRef.current = closeTab;
+  const visibleTabsRef = useRef(visibleTabs);
+  visibleTabsRef.current = visibleTabs;
+  useEffect(() => {
+    if (!tabActionsRef) return;
+    tabActionsRef.current = {
+      closeActiveTab: () => {
+        const cur = activeTabIdRef.current || visibleTabsRef.current[0]?.id;
+        if (cur) void closeTabRef.current(cur);
+      },
+      openNewTab: () => {
+        openOrFocusGuide();
+      },
+      selectTabByIndex: (index: number) => {
+        const target = visibleTabsRef.current[index];
+        if (target) setActiveTabId(target.id);
+      },
+      selectLastTab: () => {
+        const list = visibleTabsRef.current;
+        const target = list[list.length - 1];
+        if (target) setActiveTabId(target.id);
+      },
+      cycleTab: (delta: 1 | -1) => {
+        const list = visibleTabsRef.current;
+        if (list.length <= 1) return;
+        const idx = list.findIndex((item) => item.id === activeTabIdRef.current);
+        const start = idx >= 0 ? idx : 0;
+        const next = list[(start + delta + list.length) % list.length];
+        if (next) setActiveTabId(next.id);
+      },
+    };
+    return () => {
+      tabActionsRef.current = null;
+    };
+  }, [tabActionsRef, openOrFocusGuide]);
+
   useProjectPathChange(({ root, from, to, directory }) => {
     if (sameWorkspacePath(root, projectRoot)) handleFileRenamed(from, to, directory);
   });
@@ -796,6 +847,8 @@ export function RightWorkbenchPane({
                 detachedProjectRoot: detached ? projectRoot : null,
                 windowDragging,
                 onWindowDragPointerDown,
+                onSoleTabWindowDragPointerDown,
+                onWindowDragDoubleClick,
               }
             : {})}
         />

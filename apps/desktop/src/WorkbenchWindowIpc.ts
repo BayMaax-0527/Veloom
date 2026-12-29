@@ -317,6 +317,32 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
 
   registerTypedIpc(
     rt,
+    "veloom:workbench:toggleMaximizeWindow",
+    (event, request) => {
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (!senderWindowId || senderWindowId === "main" || request.windowId !== senderWindowId) {
+        return { ok: false, maximized: false };
+      }
+      return hub.toggleMaximizeWindow(senderWindowId);
+    },
+    { scope: "workbench-only" }
+  );
+
+  registerTypedIpc(
+    rt,
+    "veloom:workbench:requestCloseWindow",
+    (event, request) => {
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (!senderWindowId || senderWindowId === "main" || request.windowId !== senderWindowId) {
+        return { ok: false };
+      }
+      return hub.requestCloseWindow(senderWindowId);
+    },
+    { scope: "workbench-only" }
+  );
+
+  registerTypedIpc(
+    rt,
     "veloom:workbench:restoreLayout",
     (event, layout) => {
       const senderWindowId = resolveIpcSenderWindowId(rt, event);

@@ -311,16 +311,49 @@ test("Hub.openFileInDetachedWindow: creates new detached window, focuses existin
   const mainAfterDup = mainWin.webContents.sent.at(-1)?.payload as WorkbenchStateUpdatePayload | undefined;
   eq(mainAfterDup?.reason, "sync");
 
-  // 3. Open f2, f3, f4 -> fills up to MAX_DETACHED_WORKBENCH_WINDOWS (4)
-  const r2 = hub.openFileInDetachedWindow({ projectId: "proj-a", projectRoot: root, entry: f2 });
-  const r3 = hub.openFileInDetachedWindow({ projectId: "proj-a", projectRoot: root, entry: f3 });
-  const r4 = hub.openFileInDetachedWindow({ projectId: "proj-a", projectRoot: root, entry: f4 });
+  // 3. Decision 4A: Opening f2 in the same project reuses existing det window r1 as a new active tab!
+  const r2Merged = hub.openFileInDetachedWindow({ projectId: "proj-a", projectRoot: root, entry: f2 });
+  deq(
+    [
+      r2Merged.ok,
+      r2Merged.windowId,
+      r2Merged.reusedExisting,
+      r2Merged.mergedIntoActiveWindow,
+      hub.getDetachedWindowIds().length,
+    ],
+    [true, r1.windowId, false, true, 1]
+  );
+  deq(
+    hub.getState(r1.windowId!).group.tabs.map((tab) => tab.id),
+    [`preview:${f1.path}`, `preview:${f2.path}`]
+  );
+
+  // 4. forceNewWindow: true spawns distinct windows up to MAX_DETACHED_WORKBENCH_WINDOWS (4)
+  const r2 = hub.openFileInDetachedWindow({
+    projectId: "proj-a",
+    projectRoot: root,
+    entry: f3,
+    forceNewWindow: true,
+  });
+  const r3 = hub.openFileInDetachedWindow({
+    projectId: "proj-a",
+    projectRoot: root,
+    entry: f4,
+    forceNewWindow: true,
+  });
+  const fExtra = makeEntry(root, "docs/Extra.md");
+  const r4 = hub.openFileInDetachedWindow({
+    projectId: "proj-a",
+    projectRoot: root,
+    entry: fExtra,
+    forceNewWindow: true,
+  });
   deq(
     [r2.ok, r3.ok, r4.ok, hub.getDetachedWindowIds().length],
     [true, true, true, MAX_DETACHED_WORKBENCH_WINDOWS]
   );
 
-  // 4. Focus window #2 so it is the MOST RECENTLY ACTIVE detached window, then open f5 at 4-window cap
+  // 5. Focus window #2 so it is the MOST RECENTLY ACTIVE detached window, then open f5 at 4-window cap
   created.get(r2.windowId!)!.focus();
   const r5 = hub.openFileInDetachedWindow({ projectId: "proj-a", projectRoot: root, entry: f5 });
   deq(
@@ -330,27 +363,27 @@ test("Hub.openFileInDetachedWindow: creates new detached window, focuses existin
   const w2Group = hub.getState(r2.windowId!).group;
   deq(
     w2Group.tabs.map((tab) => tab.id),
-    [`preview:${f2.path}`, `preview:${f5.path}`]
+    [`preview:${f3.path}`, `preview:${f5.path}`]
   );
   eq(w2Group.activeTabId, `preview:${f5.path}`);
 
-  // 5. findDetachedFile finds f2 in r2, activates its tab & focuses r2 when focusIfFound: true
-  const lookupReadOnly = hub.findDetachedFile({ projectRoot: root, filePath: f2.path });
+  // 6. findDetachedFile finds f3 in r2, activates its tab & focuses r2 when focusIfFound: true
+  const lookupReadOnly = hub.findDetachedFile({ projectRoot: root, filePath: f3.path });
   deq(lookupReadOnly, {
     found: true,
     windowId: r2.windowId,
-    tabId: `preview:${f2.path}`,
+    tabId: `preview:${f3.path}`,
     projectId: "proj-a",
     projectRoot: root,
   });
   eq(hub.getState(r2.windowId!).group.activeTabId, `preview:${f5.path}`);
   const lookupAndFocus = hub.findDetachedFile({
     projectRoot: root,
-    filePath: f2.path,
+    filePath: f3.path,
     focusIfFound: true,
   });
   eq(lookupAndFocus.found, true);
-  eq(hub.getState(r2.windowId!).group.activeTabId, `preview:${f2.path}`);
+  eq(hub.getState(r2.windowId!).group.activeTabId, `preview:${f3.path}`);
   eq(hub.findDetachedFile({ projectRoot: root, filePath: join(root, "missing.md") }).found, false);
 });
 
@@ -382,7 +415,7 @@ test("Hub.openFileInDetachedWindow: guards directories, out-of-root paths, cross
   });
   deq([escapeRes.ok, escapeRes.errorCode], [false, "invalid_request"]);
 
-  // Fill all 4 detached windows with Project A
+  // Fill all 4 detached windows with Project A (forceNewWindow: true)
   for (const name of ["1.md", "2.md", "3.md", "4.md"]) {
     eq(
       hub.openFileInDetachedWindow({
@@ -390,6 +423,7 @@ test("Hub.openFileInDetachedWindow: guards directories, out-of-root paths, cross
         projectRoot: rootA,
         projectName: "ProjA",
         entry: makeEntry(rootA, name),
+        forceNewWindow: true,
       }).ok,
       true
     );
@@ -536,7 +570,7 @@ test("IPC security: openFileInDetachedWindow & findDetachedFile enforce register
   eq(crossFind.found, false);
 });
 
-test("Lifecycle: cross-project detached window whose renderer cannot flush still prompts and closes cleanly instead of hanging", async (t) => {
+test("Lifecycle (Decision 1A): closing cross-project detached window closes directly without docking or cross-project merge prompt", async (t) => {
   let promptCalls = 0;
   const { hub, created } = createFixture(t, {
     confirmCrossProjectClose: async () => {
@@ -565,7 +599,15 @@ test("Lifecycle: cross-project detached window whose renderer cannot flush still
   const closeRes = detWin.simulateUserClose();
   eq(closeRes.defaultPrevented, true);
   await new Promise((r) => setTimeout(r, 20));
-  deq([promptCalls, detWin.isDestroyed(), hub.getDetachedWindowIds().length], [1, true, 0]);
+  deq(
+    [
+      promptCalls,
+      detWin.isDestroyed(),
+      hub.getDetachedWindowIds().length,
+      hub.getState("main").group.tabs.length,
+    ],
+    [0, true, 0, 0]
+  );
 });
 
 test("Preload: detached workbench window exposes openFileInDetachedWindow and findDetachedFile while preserving allowlist", async () => {
@@ -864,7 +906,7 @@ test("Audit #7: cross-project drag suppresses tabstrip/edge drop highlight while
     activeTabId: tabA.id,
   });
 
-  // 1. Project A file dragged over Project B tabstrip (occluding detA) -> mode === "desktop" (no false highlight, no see-through!)
+  // 1. Project A file dragged over Project B tabstrip (occluding detA) -> blockedReason="cross_project", active=false (zero blue highlight, zero see-through, noop on drop)
   const startProj = hub.dragStart({
     sourceWindowId: "main",
     mode: "tab",
@@ -873,10 +915,17 @@ test("Audit #7: cross-project drag suppresses tabstrip/edge drop highlight while
     cursorScreenPoint: { x: 300, y: 120 },
   });
   deq(
-    [startProj.ok, startProj.dropTarget?.mode, startProj.dropTarget?.targetWindowId],
-    [true, "desktop", null]
+    [
+      startProj.ok,
+      startProj.dropTarget?.mode,
+      startProj.dropTarget?.targetWindowId,
+      startProj.dropTarget?.active,
+      startProj.dropTarget?.blockedReason,
+    ],
+    [true, "tabstrip", detB, false, "cross_project"]
   );
-  hub.dragEnd({ sourceWindowId: "main", cancelled: true });
+  const endBlocked = hub.dragEnd({ sourceWindowId: "main", cursorScreenPoint: { x: 300, y: 120 } });
+  deq([endBlocked.ok, endBlocked.action], [true, "noop"]);
 
   // 2. Browser tab dragged over Project B tabstrip -> still droppable ("tabstrip" on detB)
   const startBrowser = hub.dragStart({

@@ -96,6 +96,39 @@ export function buildDropZonesPayload(
   return { windowId, tabStripRect, tabRects };
 }
 
+export function isPointerOutsideStripVertically(
+  clientY: number,
+  startY: number,
+  stripRect: DOMRect | null | undefined,
+  slopPx: number,
+  fallbackDeltaPx: number
+): boolean {
+  if (stripRect && stripRect.height > 0) {
+    return clientY < stripRect.top - slopPx || clientY > stripRect.bottom + slopPx;
+  }
+  return Math.abs(clientY - startY) > fallbackDeltaPx;
+}
+
+export function isPointerInsideStripReentryBand(
+  clientX: number,
+  clientY: number,
+  startY: number,
+  stripRect: DOMRect | null | undefined,
+  reentrySlopY = 14,
+  reentrySlopX = 16,
+  fallbackDeltaPx = 18
+): boolean {
+  if (stripRect && stripRect.height > 0 && stripRect.width > 0) {
+    return (
+      clientY >= stripRect.top - reentrySlopY &&
+      clientY <= stripRect.bottom + reentrySlopY &&
+      clientX >= stripRect.left - reentrySlopX &&
+      clientX <= stripRect.right + reentrySlopX
+    );
+  }
+  return Math.abs(clientY - startY) <= fallbackDeltaPx;
+}
+
 export function isCloseButtonTarget(target: EventTarget | null): boolean {
   return target instanceof Element && Boolean(target.closest('.rp-tab-close, [data-tab-close="true"]'));
 }

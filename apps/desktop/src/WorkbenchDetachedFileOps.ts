@@ -137,17 +137,30 @@ export function findDetachedPreviewTabMatch(params: {
   return null;
 }
 
+export function findSameProjectDetachedWindow(params: {
+  detached: ReadonlyMap<DetachedWorkbenchWindowId, DetachedWindowRecord>;
+  focusOrder: readonly WorkbenchWindowId[];
+  project: Pick<ResolvedProjectContext, "projectId" | "projectRoot">;
+  excludeWindowId?: WorkbenchWindowId;
+}): DetachedWindowRecord | null {
+  const ordered = getDetachedWindowsByRecency(params.detached, params.focusOrder);
+  for (const record of ordered) {
+    if (params.excludeWindowId && record.windowId === params.excludeWindowId) continue;
+    if (isSameWorkbenchProject(record.group, params.project)) {
+      return record;
+    }
+  }
+  return null;
+}
+
 export function findMostRecentDetachedWindowForProject(params: {
   detached: ReadonlyMap<DetachedWorkbenchWindowId, DetachedWindowRecord>;
   focusOrder: readonly WorkbenchWindowId[];
   project: Pick<ResolvedProjectContext, "projectId" | "projectRoot">;
 }): { record: DetachedWindowRecord; adoptedProject: boolean } | null {
+  const sameProject = findSameProjectDetachedWindow(params);
+  if (sameProject) return { record: sameProject, adoptedProject: false };
   const ordered = getDetachedWindowsByRecency(params.detached, params.focusOrder);
-  for (const record of ordered) {
-    if (isSameWorkbenchProject(record.group, params.project)) {
-      return { record, adoptedProject: false };
-    }
-  }
   for (const record of ordered) {
     if (isProjectUnboundGroup(record.group)) {
       return { record, adoptedProject: true };
@@ -374,7 +387,39 @@ export function executeOpenFileInDetachedWindow(
     nowMs
   );
 
-  // (b) Detached window count < max -> spawn a new detached workbench window with this file tab
+  // (b) Decision 4A: By default (unless forceNewWindow=true), if this project already has a detached
+  // workbench window (other than the invoking detached window itself), open the file as a new active tab there.
+  if (!request.forceNewWindow) {
+    const sameProjectWin = findSameProjectDetachedWindow({
+      detached: host.detached,
+      focusOrder: host.focusOrder,
+      project: projectCtx,
+      excludeWindowId: isDetachedWorkbenchWindowId(sourceWindowId) ? sourceWindowId : undefined,
+    });
+    if (sameProjectWin) {
+      host.storeTransferSnapshots(request.transferSnapshots, sameProjectWin.windowId);
+      const removedFromMain = removeDuplicatePreviewFromMain(host.mainGroup, trimmedPath, host.bumpRevision);
+      sameProjectWin.group.tabs = mergeTabsDeduplicated(sameProjectWin.group.tabs, [nextTab]);
+      sameProjectWin.group.activeTabId = nextTab.id;
+      sameProjectWin.group.revision = host.bumpRevision();
+      host.focusWindow(sameProjectWin.windowId);
+      broadcastAfterFileOpen(host, sameProjectWin.windowId, {
+        removedFromMain,
+        targetIsNewlySpawned: false,
+      });
+      return {
+        ok: true,
+        windowId: sameProjectWin.windowId,
+        tabId: nextTab.id,
+        reusedExisting: false,
+        mergedIntoActiveWindow: true,
+        removedFromMain,
+        state: host.buildStatePayload(sameProjectWin.windowId, "open_file"),
+      };
+    }
+  }
+
+  // (c) Detached window count < max -> spawn a new detached workbench window with this file tab
   if (host.detached.size < host.maxDetachedWindows) {
     const newWindowId: DetachedWorkbenchWindowId = `det-${randomUUID().slice(0, 10)}`;
     host.storeTransferSnapshots(request.transferSnapshots, newWindowId);

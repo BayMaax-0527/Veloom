@@ -349,6 +349,7 @@ export const workbenchOpenFileInDetachedWindowRequestSchema = z.strictObject({
   sessionId: nullableBoundedId.optional(),
   bounds: workbenchPartialBoundsSchema.optional(),
   transferSnapshots: workbenchTransferSnapshotMapSchema.optional(),
+  forceNewWindow: z.boolean().optional(),
 });
 
 export const workbenchFindDetachedFileRequestSchema = z.strictObject({
@@ -464,6 +465,8 @@ export const WORKBENCH_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:workbench:dragMove": z.tuple([workbenchDragMoveRequestSchema]),
   "veloom:workbench:dragEnd": z.tuple([workbenchDragEndRequestSchema]),
   "veloom:workbench:moveWindow": z.tuple([workbenchMoveWindowRequestSchema]),
+  "veloom:workbench:toggleMaximizeWindow": z.tuple([workbenchCloseEmptyWindowRequestSchema]),
+  "veloom:workbench:requestCloseWindow": z.tuple([workbenchCloseEmptyWindowRequestSchema]),
   "veloom:workbench:restoreLayout": z.union([
     emptyTuple,
     z.tuple([workbenchPersistedWindowLayoutSchema.optional()]),

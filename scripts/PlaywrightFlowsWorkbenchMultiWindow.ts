@@ -11,6 +11,19 @@ import {
   type FlowCheckResult,
   type UiFlowContext,
 } from "./PlaywrightUiHarness.js";
+import {
+  assertDetachedTelemetryClean,
+  callWorkbench,
+  closeAllDetachedWindows,
+  getStripTabIds,
+  type HubWindowState,
+  MAIN_PANE_SEL,
+  MAIN_STRIP_SEL,
+  type SpawnedDetached,
+  waitForDetachedWindow,
+  waitForPageClosed,
+  waitUntil,
+} from "./PlaywrightWorkbenchHelpers.js";
 
 const DETACHED_OMITTED_NAMESPACES =
   "providers projects sessions schedules extensions usage search loom2 loomiPopup quickInbox speech portableRuntime computerUse webSearch".split(
@@ -35,28 +48,6 @@ const DETACHED_PRUNED_METHODS: Readonly<Record<string, readonly string[]>> = {
     ),
 };
 
-interface DetachedTelemetry {
-  consoleErrors: string[];
-  pageErrors: string[];
-  failedMediaRequests: Array<{ url: string; status: number }>;
-  cspViolations: number;
-}
-
-interface SpawnedDetached {
-  page: Page;
-  windowId: string;
-  tracker: DetachedTelemetry;
-}
-
-interface HubWindowState {
-  windowId: string;
-  group: {
-    tabs: Array<{ id: string; kind: string; title: string; ptySessionId?: string }>;
-    activeTabId: string;
-  };
-  windows: Array<{ windowId: string; tabCount: number; title: string }>;
-}
-
 type RendererVeloom = {
   workbench: Record<string, (...args: unknown[]) => Promise<unknown>>;
   browserBridge: { getState: () => Promise<{ phase: string }>; cancel: () => Promise<{ phase: string }> };
@@ -69,139 +60,6 @@ type RendererVeloom = {
     serveHtmlPreview: (p: string, r: string) => Promise<{ url: string }>;
   };
 };
-
-const MAIN_PANE_SEL = 'aside.right-pane[data-workbench-window-id="main"]';
-const MAIN_STRIP_SEL = `${MAIN_PANE_SEL} [data-testid="workbench-tab-strip"]`;
-
-function attachDetachedTelemetry(detachedPage: Page): DetachedTelemetry {
-  const tracker: DetachedTelemetry = {
-    consoleErrors: [],
-    pageErrors: [],
-    failedMediaRequests: [],
-    cspViolations: 0,
-  };
-  detachedPage.on("console", (msg) => {
-    if (msg.type() !== "error") return;
-    const text = msg.text().slice(0, 320);
-    if (text.startsWith("__VL_CSP_VIOLATION__:")) tracker.cspViolations += 1;
-    else tracker.consoleErrors.push(text);
-  });
-  detachedPage.on("pageerror", (err) => {
-    tracker.pageErrors.push(
-      `${err.message} | ${(err.stack ?? "").split("\n").slice(0, 3).join(" <- ")}`.slice(0, 360)
-    );
-  });
-  detachedPage.on("response", (res) => {
-    if (res.status() >= 400)
-      tracker.failedMediaRequests.push({ url: res.url().slice(0, 200), status: res.status() });
-  });
-  return tracker;
-}
-
-async function assertDetachedTelemetryClean(
-  detachedPage: Page,
-  tracker: DetachedTelemetry,
-  label: string
-): Promise<void> {
-  if (!detachedPage.isClosed()) {
-    const domCsp = await detachedPage
-      .evaluate(() => (window as unknown as { __vlCspCount?: number }).__vlCspCount ?? 0)
-      .catch(() => 0);
-    tracker.cspViolations = Math.max(tracker.cspViolations, domCsp);
-  }
-  assert.deepEqual(
-    tracker.consoleErrors,
-    [],
-    `[${label}] Detached console errors: ${tracker.consoleErrors.join(" | ")}`
-  );
-  assert.deepEqual(
-    tracker.pageErrors,
-    [],
-    `[${label}] Detached page errors: ${tracker.pageErrors.join(" | ")}`
-  );
-  assert.deepEqual(
-    tracker.failedMediaRequests,
-    [],
-    `[${label}] Detached 4xx/5xx: ${JSON.stringify(tracker.failedMediaRequests)}`
-  );
-  assert.equal(tracker.cspViolations, 0, `[${label}] Detached CSP violations: ${tracker.cspViolations}`);
-}
-
-async function waitForPageClosed(targetPage: Page, timeoutMs = 10_000): Promise<void> {
-  if (targetPage.isClosed()) return;
-  await new Promise<void>((res, rej) => {
-    const timer = setTimeout(() => rej(new Error(`Timed out ${timeoutMs}ms waiting for close`)), timeoutMs);
-    targetPage.once("close", () => {
-      clearTimeout(timer);
-      res();
-    });
-  });
-}
-
-async function waitUntil(check: () => Promise<boolean>, timeoutMs: number, desc: string): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 120));
-  }
-  throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${desc}`);
-}
-
-async function callWorkbench<T>(targetPage: Page, method: string, arg?: unknown): Promise<T> {
-  return targetPage.evaluate(
-    async ({ m, a }) => {
-      const fn = (window as unknown as { veloom: RendererVeloom }).veloom.workbench[m];
-      if (typeof fn !== "function") throw new Error(`window.veloom.workbench.${m} missing`);
-      return a === undefined ? fn() : fn(a);
-    },
-    { m: method, a: arg }
-  ) as Promise<T>;
-}
-
-async function waitForDetachedWindow(
-  ctx: UiFlowContext,
-  trigger: () => Promise<void>
-): Promise<SpawnedDetached> {
-  const existing = new Set(ctx.app.windows());
-  const nextWin = ctx.app.waitForEvent("window", { predicate: (w) => !existing.has(w), timeout: 15_000 });
-  nextWin.catch(() => undefined);
-
-  await trigger();
-  const detachedPage = await nextWin;
-  detachedPage.setDefaultTimeout(12_000);
-  const tracker = attachDetachedTelemetry(detachedPage);
-  await detachedPage.waitForLoadState("domcontentloaded", { timeout: 15_000 });
-
-  const shell = detachedPage.locator('[data-testid="detached-workbench-window"]');
-  await shell.waitFor({ state: "visible", timeout: 15_000 });
-  await detachedPage.evaluate(() => {
-    const w = window as unknown as { __vlCspCount?: number; __vlCspInstalled?: boolean };
-    if (w.__vlCspInstalled) return;
-    w.__vlCspInstalled = true;
-    w.__vlCspCount = w.__vlCspCount ?? 0;
-    document.addEventListener("securitypolicyviolation", (ev) => {
-      w.__vlCspCount = (w.__vlCspCount ?? 0) + 1;
-      console.error(`__VL_CSP_VIOLATION__:${ev.violatedDirective || "unknown"}:${ev.blockedURI || ""}`);
-    });
-  });
-
-  const windowId = (await shell.getAttribute("data-window-id")) ?? "";
-  assert.ok(windowId.startsWith("det-"), `Expected det-* windowId, got "${windowId}"`);
-  assert.ok(detachedPage.url().includes(`#workbench?windowId=${encodeURIComponent(windowId)}`));
-  await detachedPage
-    .locator('[data-testid="workbench-tab-strip"] .rp-tab-slot')
-    .first()
-    .waitFor({ state: "visible", timeout: 10_000 });
-  await detachedPage.waitForTimeout(240);
-  return { page: detachedPage, windowId, tracker };
-}
-
-async function getStripTabIds(targetPage: Page, inMain = false): Promise<string[]> {
-  const sel = inMain ? `${MAIN_STRIP_SEL} .rp-tab-slot` : '[data-testid="workbench-tab-strip"] .rp-tab-slot';
-  return targetPage
-    .locator(sel)
-    .evaluateAll((ns) => ns.map((n) => n.getAttribute("data-tab-id") ?? "").filter(Boolean));
-}
 
 async function waitMainCollapsed(page: Page, expected: boolean): Promise<void> {
   await waitUntil(
@@ -308,19 +166,6 @@ async function assertDropIndicatorRendered(strip: Locator, expectedIndex: number
     m.h >= 16 && m.w === "2px" && m.bg !== "rgba(0, 0, 0, 0)",
     `Unexpected indicator style: ${JSON.stringify(m)}`
   );
-}
-
-async function closeAllDetachedWindows(ctx: UiFlowContext): Promise<void> {
-  for (const win of ctx.app.windows()) {
-    if (win === ctx.page || win.isClosed() || !win.url().includes("#workbench")) continue;
-    const wid = await win
-      .locator('[data-testid="detached-workbench-window"]')
-      .getAttribute("data-window-id")
-      .catch(() => null);
-    if (wid) await callWorkbench(win, "dockWindow", { windowId: wid }).catch(() => {});
-    else await win.close().catch(() => {});
-    await waitForPageClosed(win, 5_000).catch(() => {});
-  }
 }
 
 async function resetMainWorkbenchTabs(ctx: UiFlowContext): Promise<void> {
@@ -665,20 +510,39 @@ export async function runWorkbenchMultiWindowFlows(ctx: UiFlowContext): Promise<
       }
     );
 
-    // 99: Close Detached Window Defaults to Dock-to-Main
+    // 99: Decision 1A & Chrome Shortcuts (Cmd/Ctrl+T, Cmd/Ctrl+W active-tab close, native close without docking)
     await pushFlow(
-      "99-workbench-detached-close-defaults-to-dock-to-main",
-      "关闭独立工作台窗口默认合回主窗口且不丢失终端状态与标签页",
+      "99-workbench-detached-close-chrome-shortcuts",
+      "独立工作台 Chrome 快捷键（⌘T/⌘W 关当前标签）与点击窗口关闭按钮直接关闭不回灌主窗",
       async () => {
         await resetMainWorkbenchTabs(ctx);
         await openGuideToolTab(page, "files", true);
         await openGuideToolTab(page, "terminal", true);
-        const { tabId, ptySessionId } = await waitForLiveTerminalPty(page);
-        await runTerminalEcho(page, "VELOOM_CLOSE_DOCK_", "SAFE");
+        const { tabId } = await waitForLiveTerminalPty(page);
+        await runTerminalEcho(page, "VELOOM_CLOSE_CHROME_", "SAFE");
 
         const spawned = await popOutPane();
-        await waitForTerminalReplay(spawned.page, ["VELOOM_CLOSE_DOCK_SAFE"], "detached terminal replay");
-        await assertDetachedTelemetryClean(spawned.page, spawned.tracker, "99-close-to-dock");
+        await waitMainCollapsed(page, true);
+        await waitForTerminalReplay(spawned.page, ["VELOOM_CLOSE_CHROME_SAFE"], "detached terminal replay");
+
+        const modKey = process.platform === "darwin" ? "Meta" : "Control";
+        await spawned.page.keyboard.press(`${modKey}+t`);
+        await waitUntil(
+          async () => (await getStripTabIds(spawned.page, false)).length === 3,
+          5_000,
+          "Cmd/Ctrl+T new tab"
+        );
+
+        await spawned.page.keyboard.press(`${modKey}+w`);
+        await waitUntil(
+          async () => {
+            const ids = await getStripTabIds(spawned.page, false);
+            return ids.length === 2 && ids.includes("files") && ids.includes(tabId);
+          },
+          5_000,
+          "Cmd/Ctrl+W active tab close"
+        );
+        await assertDetachedTelemetryClean(spawned.page, spawned.tracker, "99-chrome-shortcuts");
 
         await ctx.app.evaluate(({ BrowserWindow }, wid: string) => {
           const target = BrowserWindow.getAllWindows().find(
@@ -688,29 +552,19 @@ export async function runWorkbenchMultiWindowFlows(ctx: UiFlowContext): Promise<
           target.close();
         }, spawned.windowId);
         await waitForPageClosed(spawned.page);
-
         await waitUntil(
-          async () => {
-            const ids = await getStripTabIds(page, true);
-            return (
-              (await page.locator(MAIN_PANE_SEL).getAttribute("data-collapsed")) !== "true" &&
-              ids.includes("files") &&
-              ids.includes(tabId)
-            );
-          },
-          10_000,
-          "detached tabs merged back on close"
+          async () => (await callWorkbench<HubWindowState>(page, "getState", "main")).windows.length === 1,
+          8_000,
+          "window closed"
         );
-        await page
-          .locator(`${MAIN_PANE_SEL} .rp-tab-slot[data-tab-id="${tabId}"] button[role="tab"]`)
-          .click();
-        await waitForTerminalReplay(page, ["VELOOM_CLOSE_DOCK_SAFE"], "terminal replay after close-to-dock");
-
         const mainState = await callWorkbench<HubWindowState>(page, "getState", "main");
-        assert.equal(mainState.group.tabs.find((t) => t.id === tabId)?.ptySessionId, ptySessionId);
-        assert.equal(mainState.windows.length, 1);
-        await assertDetachedTelemetryClean(spawned.page, spawned.tracker, "99-close-to-dock-post-close");
-        return `Closing detached window ${spawned.windowId} cleanly docked files + live terminal (${ptySessionId.slice(0, 8)}) back to main`;
+        assert.equal(
+          mainState.group.tabs.some((t) => t.id === tabId || t.id === "files"),
+          false
+        );
+        assert.equal(await page.locator(MAIN_PANE_SEL).getAttribute("data-collapsed"), "true");
+        await assertDetachedTelemetryClean(spawned.page, spawned.tracker, "99-close-chrome-post-close");
+        return `Verified Cmd/Ctrl+T, Cmd/Ctrl+W active-tab close, and direct close of ${spawned.windowId} without docking back`;
       }
     );
 

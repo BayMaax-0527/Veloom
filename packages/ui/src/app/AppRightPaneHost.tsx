@@ -13,7 +13,8 @@ import { addReference } from "./AppTypes.js";
 import { RightAgentWorkTab } from "./LazyAppViews.js";
 import type { AppState } from "./UseAppState.js";
 
-const EDGE_DOCK_WIDTH_PX = 56;
+const TOP_HEADER_DOCK_WIDTH_PX = 220;
+const TOP_HEADER_DOCK_MIN_LEFT_PX = 240;
 const TITLEBAR_OFFSET_PX = 40;
 
 function WorkbenchMainHostBridge({ app }: { app: AppState }) {
@@ -45,29 +46,34 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
     }).catch(() => {});
   }, [nav.rightbarVisible]);
 
-  // Report 56px right-edge dock zone when main right pane is collapsed
+  // Decision 3A: Report top-right titlebar dock zone (aligned with expanded tab strip) when right pane is collapsed.
+  // Avoids full-height right-edge blind swallowing when positioning windows side-by-side.
   useEffect(() => {
     const reportDropZones = window.veloom?.workbench?.reportDropZones;
     if (typeof reportDropZones !== "function" || nav.rightbarVisible) return;
-    const reportEdge = () => {
+    const reportHeaderDock = () => {
       const width = window.innerWidth;
-      const height = window.innerHeight;
+      const dockWidth = Math.min(
+        TOP_HEADER_DOCK_WIDTH_PX,
+        Math.max(120, width - TOP_HEADER_DOCK_MIN_LEFT_PX)
+      );
+      const dockX = Math.max(0, width - dockWidth);
       void reportDropZones({
         windowId: "main",
         tabStripRect: null,
         tabRects: [],
         rightEdgeDockRect: {
-          x: Math.max(0, width - EDGE_DOCK_WIDTH_PX),
-          y: TITLEBAR_OFFSET_PX,
-          width: EDGE_DOCK_WIDTH_PX,
-          height: Math.max(0, height - TITLEBAR_OFFSET_PX),
+          x: dockX,
+          y: 0,
+          width: dockWidth,
+          height: TITLEBAR_OFFSET_PX,
         },
       }).catch(() => {});
     };
-    reportEdge();
-    window.addEventListener("resize", reportEdge);
+    reportHeaderDock();
+    window.addEventListener("resize", reportHeaderDock);
     return () => {
-      window.removeEventListener("resize", reportEdge);
+      window.removeEventListener("resize", reportHeaderDock);
     };
   }, [nav.rightbarVisible]);
 

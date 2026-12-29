@@ -43,21 +43,24 @@
 
   .edgeDockPreview {
     position: fixed;
-    top: var(--vl-titlebar-height);
-    right: 0;
-    bottom: 0;
-    width: 56px;
+    top: var(--vl-space-1);
+    right: var(--vl-space-3);
+    height: var(--vl-control-lg);
     z-index: var(--vl-z-overlay);
     pointer-events: none;
-    display: flex;
-    flex-direction: column;
+    display: inline-flex;
+    flex-direction: row;
     align-items: center;
     justify-content: center;
-    gap: var(--vl-space-2);
-    padding: var(--vl-space-2);
+    gap: var(--vl-space-1-5);
+    padding: 0 var(--vl-space-3);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: var(--vl-accent-soft);
-    border-inline-start: 2px solid var(--vl-accent);
-    box-shadow: var(--vl-elevation-panel);
+    border: var(--vl-border-width) solid var(--vl-accent);
+    box-shadow:
+      inset 0 0 0 1px var(--vl-accent-border),
+      var(--vl-elevation-panel);
     color: var(--vl-accent);
   }
 
@@ -65,8 +68,6 @@
     font-size: var(--vl-text-xs);
     font-weight: var(--vl-weight-medium);
     line-height: var(--vl-leading-tight);
-    writing-mode: vertical-rl;
-    text-orientation: mixed;
-    text-align: center;
+    white-space: nowrap;
   }
 }

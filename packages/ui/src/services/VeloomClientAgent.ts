@@ -367,11 +367,14 @@ export function createMockWorkbenchBridge(overrides?: Partial<WorkbenchWindowApi
       dragMove: async () => ({ ok: true, dropTarget: null }),
       dragEnd: async () => ({ ok: true, action: "noop" }),
       moveWindow: async () => ({ ok: true }),
+      toggleMaximizeWindow: async () => ({ ok: true, maximized: false }),
+      requestCloseWindow: async () => ({ ok: true }),
       restoreLayout: async () => ({ ok: true, restoredWindowIds: [], skippedCount: 0 }),
       listWindows: async () => [],
       onStateUpdated: () => () => {},
       onDropTargetUpdated: () => () => {},
       onForwardedToMainChat: () => () => {},
+      onWindowCommand: () => () => {},
     },
     overrides
   );

@@ -39,6 +39,9 @@ export interface VeloomPushEventMap {
   "veloom:workbench:forwardedToMainChat": ListenerPayload<
     NonNullable<VeloomApi["workbench"]>["onForwardedToMainChat"]
   >;
+  "veloom:workbench:windowCommand": ListenerPayload<
+    NonNullable<NonNullable<VeloomApi["workbench"]>["onWindowCommand"]>
+  >;
 }
 
 export type VeloomPushChannel = keyof VeloomPushEventMap;
@@ -105,6 +108,12 @@ export interface VeloomInvokeContractMap {
   "veloom:workbench:dragMove": FnContract<NonNullable<VeloomApi["workbench"]>["dragMove"]>;
   "veloom:workbench:dragEnd": FnContract<NonNullable<VeloomApi["workbench"]>["dragEnd"]>;
   "veloom:workbench:moveWindow": FnContract<NonNullable<VeloomApi["workbench"]>["moveWindow"]>;
+  "veloom:workbench:toggleMaximizeWindow": FnContract<
+    NonNullable<NonNullable<VeloomApi["workbench"]>["toggleMaximizeWindow"]>
+  >;
+  "veloom:workbench:requestCloseWindow": FnContract<
+    NonNullable<NonNullable<VeloomApi["workbench"]>["requestCloseWindow"]>
+  >;
   "veloom:workbench:restoreLayout": FnContract<NonNullable<VeloomApi["workbench"]>["restoreLayout"]>;
   "veloom:workbench:listWindows": FnContract<NonNullable<VeloomApi["workbench"]>["listWindows"]>;
 

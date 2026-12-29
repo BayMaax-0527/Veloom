@@ -559,8 +559,9 @@ export const EN_DELIVERY_RIGHT = {
   "dr.wb.dragGhostNewWindow": "Release to open in new window",
   "dr.wb.dragGhostMoveWindow": "Release to move window here",
   "dr.wb.dragGhostLimitReached": "Detached window limit reached ({max})",
+  "dr.wb.dragGhostCrossProject": "Different project — cannot merge",
   "dr.wb.dragPaneLabel": "Workbench ({count} tabs)",
-  "dr.wb.edgeDockHint": "Drop to dock in right pane",
+  "dr.wb.edgeDockHint": "Drop to dock in right workbench",
   "dr.wb.tabStripDropAria": "Drop to merge tab into this window",
   "dr.wb.crossProjectTitle": "Send to Another Project?",
   "dr.wb.crossProjectDesc":
@@ -574,6 +575,10 @@ export const EN_DELIVERY_RIGHT = {
     "“{title}” has unsaved edits. Save before moving it to another window to avoid losing changes.",
   "dr.wb.dirtyTransferSaveAndMove": "Save & Move",
   "dr.wb.dirtyTransferDiscardAndMove": "Discard & Move",
+  "dr.wb.dirtyCloseTitle": "Unsaved Changes in Window",
+  "dr.wb.dirtyCloseDesc":
+    "“{title}” has unsaved edits. Closing this window will discard them unless you save first.",
+  "dr.wb.dirtyCloseDiscard": "Discard & Close",
   "dr.wb.browserBridgeActiveTitle": "AI Is Controlling This Browser Tab",
   "dr.wb.browserBridgeActiveDesc":
     "Moving or detaching this tab will interrupt the active browser automation task. Stop AI control and continue?",

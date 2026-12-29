@@ -549,8 +549,9 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.wb.dragGhostNewWindow": "松手创建独立窗口",
   "dr.wb.dragGhostMoveWindow": "松手移动独立窗口",
   "dr.wb.dragGhostLimitReached": "已达独立窗口上限（{max} 个）",
+  "dr.wb.dragGhostCrossProject": "属于不同项目，无法合并",
   "dr.wb.dragPaneLabel": "工作台（{count} 个标签）",
-  "dr.wb.edgeDockHint": "释放以停靠到右栏",
+  "dr.wb.edgeDockHint": "松手合并到右侧工作台",
   "dr.wb.tabStripDropAria": "释放以将标签页合并到此窗口",
   "dr.wb.crossProjectTitle": "跨项目发送到对话",
   "dr.wb.crossProjectDesc":
@@ -563,6 +564,9 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.wb.dirtyTransferDesc": "「{title}」包含尚未保存的修改。移出窗口前请先保存，否则未保存内容将会丢失。",
   "dr.wb.dirtyTransferSaveAndMove": "先保存再移出",
   "dr.wb.dirtyTransferDiscardAndMove": "放弃修改并移出",
+  "dr.wb.dirtyCloseTitle": "关闭窗口前有未保存修改",
+  "dr.wb.dirtyCloseDesc": "「{title}」包含尚未保存的修改。直接关闭将丢失未保存内容，确定要放弃并关闭窗口吗？",
+  "dr.wb.dirtyCloseDiscard": "放弃修改并关闭",
   "dr.wb.browserBridgeActiveTitle": "AI 正在操控当前浏览器标签",
   "dr.wb.browserBridgeActiveDesc":
     "移动或拆出此标签页会中断当前的浏览器自动化任务。是否停止 AI 操控并继续移动？",

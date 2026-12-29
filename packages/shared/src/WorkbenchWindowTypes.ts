@@ -124,6 +124,7 @@ export interface WorkbenchDropTargetState {
   mode: WorkbenchDropTargetMode;
   insertIndex?: number;
   active: boolean;
+  blockedReason?: "cross_project" | null;
   dragId?: string;
   sourceWindowId?: WorkbenchWindowId;
   tabIds?: string[];
@@ -165,6 +166,7 @@ export interface WorkbenchStateUpdatePayload {
   maxDetachedWindows: number;
   reason?: WorkbenchStateUpdateReason;
   expandMainPane?: boolean;
+  collapseMainPane?: boolean;
 }
 
 export type WorkbenchTransferSnapshot =
@@ -287,6 +289,17 @@ export interface WorkbenchCloseEmptyWindowRequest {
   windowId: WorkbenchWindowId;
 }
 
+export interface WorkbenchToggleMaximizeWindowRequest {
+  windowId: WorkbenchWindowId;
+}
+
+export type WorkbenchWindowCommand = "close_active_tab" | "new_tab" | "close_window";
+
+export interface WorkbenchWindowCommandPayload {
+  windowId: DetachedWorkbenchWindowId;
+  command: WorkbenchWindowCommand;
+}
+
 export interface WorkbenchOpenFileInDetachedWindowRequest {
   projectId?: string | null;
   projectRoot: string;
@@ -298,6 +311,7 @@ export interface WorkbenchOpenFileInDetachedWindowRequest {
   sessionId?: string | null;
   bounds?: Partial<WorkbenchBounds>;
   transferSnapshots?: WorkbenchTransferSnapshotMap;
+  forceNewWindow?: boolean;
 }
 
 export interface WorkbenchOpenFileInDetachedWindowResult {
@@ -479,11 +493,16 @@ export interface WorkbenchWindowApi {
   dragMove: (request: WorkbenchDragMoveRequest) => Promise<WorkbenchDragMoveResult>;
   dragEnd: (request: WorkbenchDragEndRequest) => Promise<WorkbenchDragEndResult>;
   moveWindow: (request: WorkbenchMoveWindowRequest) => Promise<{ ok: boolean; bounds?: WorkbenchBounds }>;
+  toggleMaximizeWindow?: (
+    request: WorkbenchToggleMaximizeWindowRequest
+  ) => Promise<{ ok: boolean; maximized: boolean }>;
+  requestCloseWindow?: (request: WorkbenchCloseEmptyWindowRequest) => Promise<{ ok: boolean }>;
   restoreLayout: (layout?: WorkbenchPersistedWindowLayout) => Promise<WorkbenchRestoreLayoutResult>;
   listWindows: () => Promise<WorkbenchWindowSummary[]>;
   onStateUpdated: (listener: (payload: WorkbenchStateUpdatePayload) => void) => () => void;
   onDropTargetUpdated: (listener: (state: WorkbenchDropTargetState) => void) => () => void;
   onForwardedToMainChat: (listener: (payload: WorkbenchForwardToChatPayload) => void) => () => void;
+  onWindowCommand?: (listener: (payload: WorkbenchWindowCommandPayload) => void) => () => void;
 }
 
 /**
@@ -510,6 +529,7 @@ export const WORKBENCH_WINDOW_I18N_KEYS = {
   dragGhostNewWindow: "dr.wb.dragGhostNewWindow",
   dragGhostMoveWindow: "dr.wb.dragGhostMoveWindow",
   dragGhostLimitReached: "dr.wb.dragGhostLimitReached",
+  dragGhostCrossProject: "dr.wb.dragGhostCrossProject",
   dragPaneLabel: "dr.wb.dragPaneLabel",
   edgeDockHint: "dr.wb.edgeDockHint",
   tabStripDropAria: "dr.wb.tabStripDropAria",
@@ -523,6 +543,9 @@ export const WORKBENCH_WINDOW_I18N_KEYS = {
   dirtyTransferDesc: "dr.wb.dirtyTransferDesc",
   dirtyTransferSaveAndMove: "dr.wb.dirtyTransferSaveAndMove",
   dirtyTransferDiscardAndMove: "dr.wb.dirtyTransferDiscardAndMove",
+  dirtyCloseTitle: "dr.wb.dirtyCloseTitle",
+  dirtyCloseDesc: "dr.wb.dirtyCloseDesc",
+  dirtyCloseDiscard: "dr.wb.dirtyCloseDiscard",
   browserBridgeActiveTitle: "dr.wb.browserBridgeActiveTitle",
   browserBridgeActiveDesc: "dr.wb.browserBridgeActiveDesc",
   browserBridgeStopAndMove: "dr.wb.browserBridgeStopAndMove",

@@ -88,7 +88,7 @@ export const ZH_SPACE = {
     "「{name}」包含未保存修改。移到独立窗口打开会放弃这些修改，建议先保存后再移动。",
   "sf.space.manualDirtyDetachConfirm": "放弃修改并移动",
   "sf.space.focusedDetachedWindow": "「{name}」已在独立窗口中打开，已切换至该窗口",
-  "sf.space.mergedIntoDetachedWindow": "独立窗口已达上限，已在当前独立窗口的新标签页中打开「{name}」",
+  "sf.space.mergedIntoDetachedWindow": "已在独立窗口的新标签页中打开「{name}」",
   "sf.space.movedToDetachedWindow": "「{name}」已在独立窗口中打开，已退出空间编辑",
   "sf.space.openInDetachedWindowFailed": "在独立窗口打开失败：{message}",
   "sf.space.fileUnavailable": "「{name}」已移动、被替换或无法读取，请在文件列表中重新选择。",

@@ -55,6 +55,7 @@ export interface WorkbenchWindowHostAdapter {
     onFocused: () => void;
     onBoundsChanged?: (bounds: WorkbenchBounds) => void;
     onReadyToSync: () => void;
+    onNavigationReset?: () => void;
     onCrashCleanup: (reason: WorkbenchCrashCleanupReason) => void;
   }) => BrowserWindow | null;
   getCursorScreenPoint?: () => WorkbenchScreenPoint;
@@ -252,6 +253,7 @@ export interface CreateDetachedWorkbenchWindowParams {
   onFocused: () => void;
   onBoundsChanged?: (bounds: WorkbenchBounds) => void;
   onReadyToSync: () => void;
+  onNavigationReset?: () => void;
   onCrashCleanup: (reason: WorkbenchCrashCleanupReason) => void;
 }
 
@@ -505,9 +507,38 @@ export function createDetachedWorkbenchWindow(
     }
     params.onClosed();
   });
+  win.webContents.on("before-input-event", (event, input) => {
+    // On macOS, the native application menu intercepts Cmd+W before renderer keydown.
+    // Intercept Cmd+W / Cmd+Shift+W / Cmd+T here (ignoring auto-repeat) and forward to renderer
+    // so modal alertdialog guards apply uniformly and Windows/Linux terminal Ctrl+W stays untouched.
+    if (process.platform !== "darwin" || input.type !== "keyDown" || input.isAutoRepeat) return;
+    if (!input.meta || input.control || input.alt) return;
+    const lowerKey = input.key.toLowerCase();
+    if (lowerKey === "w") {
+      event.preventDefault();
+      params.pushToWindow(win, "veloom:workbench:windowCommand", {
+        windowId: params.windowId,
+        command: input.shift ? "close_window" : "close_active_tab",
+      });
+      return;
+    }
+    if (lowerKey === "t" && !input.shift) {
+      event.preventDefault();
+      params.pushToWindow(win, "veloom:workbench:windowCommand", {
+        windowId: params.windowId,
+        command: "new_tab",
+      });
+    }
+  });
   win.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
       releaseWindowFileWatchers(params.rt, params.windowId);
+      params.onNavigationReset?.();
+      try {
+        win.setOpacity?.(1);
+      } catch {
+        // ignore
+      }
     }
   });
   win.webContents.on("did-finish-load", () => {
@@ -589,6 +620,7 @@ export function buildWorkbenchStatePayload(params: {
   revision: number;
   reason?: WorkbenchStateUpdateReason;
   expandMainPane?: boolean;
+  collapseMainPane?: boolean;
 }): WorkbenchStateUpdatePayload {
   const {
     windowId,
@@ -600,6 +632,7 @@ export function buildWorkbenchStatePayload(params: {
     revision,
     reason,
     expandMainPane,
+    collapseMainPane,
   } = params;
   const group =
     windowId === "main"
@@ -624,6 +657,7 @@ export function buildWorkbenchStatePayload(params: {
     maxDetachedWindows,
     ...(reason ? { reason } : {}),
     ...(expandMainPane !== undefined ? { expandMainPane } : {}),
+    ...(collapseMainPane !== undefined ? { collapseMainPane } : {}),
   };
 }
 
@@ -839,6 +873,7 @@ export function resolveHubHostAdapter(params: {
           onFocused: createParams.onFocused,
           onBoundsChanged: createParams.onBoundsChanged,
           onReadyToSync: createParams.onReadyToSync,
+          onNavigationReset: createParams.onNavigationReset,
           onCrashCleanup: createParams.onCrashCleanup,
         })),
     getCursorScreenPoint: overrides?.getCursorScreenPoint,
