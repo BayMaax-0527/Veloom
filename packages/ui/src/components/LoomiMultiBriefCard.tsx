@@ -16,7 +16,8 @@ import { useT } from "../app/UseLocale.js";
 import { type AgentController, unfinished } from "../app/UseProactiveAgent.js";
 import styles from "./LoomiCards.module.css";
 import { outcomeItems } from "./LoomiOutcomeList.js";
-import { openCard, products, Risk } from "./LoomiProducts.js";
+import { isWorkbookPlanOp, openCard, products, Risk } from "./LoomiProducts.js";
+import { LoomiSupplementCandidates, supplementCandidatesOf } from "./LoomiSupplementCandidates.js";
 
 type BriefFilter = "all" | "todo" | "deliverables" | "advice";
 
@@ -110,6 +111,8 @@ export function LoomiMultiBriefCard({
           const firstDraft = card.facets.replyDrafts?.[0];
           const firstEvent = card.facets.events?.[0];
           const firstPlan = card.facets.filePlans?.[0];
+          const firstPlanIsSheet = Boolean(firstPlan && isWorkbookPlanOp(firstPlan.intent.op));
+          const supplementCount = supplementCandidatesOf(card).length;
           const optionCount = card.facets.advice?.options?.length ?? 0;
           const isWaiting = work?.kind === "awaiting_other";
           const isPureTodo =
@@ -147,7 +150,9 @@ export function LoomiMultiBriefCard({
                     firstDraft
                       ? styles.subIconComm
                       : firstPlan
-                        ? styles.subIconSheet
+                        ? firstPlanIsSheet
+                          ? styles.subIconSheet
+                          : styles.subIconDoc
                         : firstEvent || isWaiting
                           ? styles.subIconEvent
                           : optionCount > 0
@@ -158,7 +163,11 @@ export function LoomiMultiBriefCard({
                   {firstDraft ? (
                     <Mail size={13} />
                   ) : firstPlan ? (
-                    <FileSpreadsheet size={13} />
+                    firstPlanIsSheet ? (
+                      <FileSpreadsheet size={13} />
+                    ) : (
+                      <FileText size={13} />
+                    )
                   ) : firstEvent ? (
                     <Calendar size={13} />
                   ) : isWaiting ? (
@@ -180,12 +189,17 @@ export function LoomiMultiBriefCard({
                   <span className={styles.subIndex}>{index + 1}. </span>
                   {card.title}
                 </span>
-                {(due || subSummary || risk || allProducts.length > 0) && (
+                {(due || subSummary || risk || allProducts.length > 0 || supplementCount > 0) && (
                   <span className={styles.subMeta}>
                     {due && <time>{due}</time>}
                     {subSummary && <span>{subSummary}</span>}
                     {allProducts.length > 0 && (
                       <span>{t("lc.materialsCount", { count: allProducts.length })}</span>
+                    )}
+                    {supplementCount > 0 && (
+                      <span className={`${styles.tag} ${styles.tagWarn}`}>
+                        {t("lc.supplement.pendingCount", { count: supplementCount })}
+                      </span>
                     )}
                     <Risk compact risk={risk} />
                   </span>
@@ -226,6 +240,12 @@ export function LoomiMultiBriefCard({
           );
         })}
       </div>
+
+      {visibleRows.map(({ card }) =>
+        supplementCandidatesOf(card).length > 0 ? (
+          <LoomiSupplementCandidates key={`supp:${card.id}`} card={card} agent={agent} />
+        ) : null
+      )}
 
       <div className={styles.foot}>
         <div className={styles.footLeft}>

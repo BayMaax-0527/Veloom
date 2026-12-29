@@ -450,7 +450,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
             threadKey: point?.thread_key || old?.thread_key,
             citedOriginals: cited,
           });
-          const downgrade = shouldDowngradeToDigest(db, notifTuple?.tuple);
+          const downgrade = shouldDowngradeToDigest(db, notifTuple?.tuple, now);
           if (downgrade.downgrade) {
             effectiveWhen = "next_digest";
             s.preference = downgrade.factId;
@@ -471,8 +471,12 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       if (prevSettling) {
         if (terminal || ctx.user || prevSettling.until <= now) {
           delete s.settling;
-        } else if (cited.some((o) => o.origin_class === "direct")) {
-          // Direct `@` mention during settling immediately clears settling and promotes notification/prep!
+        } else if (
+          cited.some((o) => o.origin_class === "direct") ||
+          s.urgent ||
+          (due != null && due - now <= 3 * 3600_000)
+        ) {
+          // Direct `@` mention, urgent escalation, or near-deadline (<= 3h) during settling immediately clears settling and promotes notification/prep!
           delete s.settling;
           s.notifyAt = now;
           s.prepareAt = now;
@@ -488,7 +492,8 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         !terminal &&
         !s.condition &&
         !s.watch &&
-        change?.notify.when !== "never"
+        change &&
+        change.notify.when !== "never"
       ) {
         const settling = computeGroupSettlingWindow({
           db,
@@ -505,8 +510,8 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         if (settling) {
           s.settling = settling;
           s.checkAt = settling.until;
-          s.notifyAt = s.notifyAt != null && s.notifyAt > settling.until ? s.notifyAt : settling.until;
-          s.prepareAt = settling.until;
+          if (s.notifyAt != null && s.notifyAt < settling.until) s.notifyAt = settling.until;
+          if (s.prepareAt != null && s.prepareAt < settling.until) s.prepareAt = settling.until;
         }
       }
       if (s.condition && s.notifyAt !== undefined && s.notifyAt > now) {

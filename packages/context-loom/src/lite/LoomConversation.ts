@@ -388,6 +388,35 @@ export async function chat(
         "所引用原文已变更，请重新划词选择"
       );
       check(matchesQuotedSourceExcerpt(currentText, quote), "所引用文本与原文不匹配，请重新划词选择");
+    } else if (quote.sourceKind === "chat_message") {
+      const chatSessionId = quote.sessionId?.trim();
+      check(Boolean(chatSessionId), "所引用对话已不可用，请移除引用后重试");
+      check(!quote.domain || quote.domain === domain, "所引用内容不属于当前域，请移除引用后重试");
+      const physical = key("clear-v1", "chat", key(chatSessionId!));
+      const chatRows = db
+        .prepare(
+          `SELECT domain, access_tier, collection_state
+           FROM sources_cursor
+           WHERE category='chat' AND collection_state!='removed'
+             AND (source_id IN (?,?) OR json_extract(cursor_token,'$.physical')=?)`
+        )
+        .all(`chat:${chatSessionId}`, `chat:personal:${chatSessionId}`, physical) as Array<{
+        domain: LiteDomain;
+        access_tier: string;
+        collection_state: string;
+      }>;
+      if (chatRows.length > 0) {
+        check(
+          chatRows.some((row) => row.domain === domain),
+          "所引用内容不属于当前域，请移除引用后重试"
+        );
+        if (!offline) {
+          check(
+            chatRows.every((row) => row.access_tier === "full" && row.collection_state !== "restored"),
+            "所引用内容仅限本机查看，无法随消息发给所选模型"
+          );
+        }
+      }
     }
   }
   const o = ownerOriginal(store, domain, "本人对话", r.text, io.now, userId);
@@ -618,6 +647,18 @@ export async function chat(
         db.prepare(
           "UPDATE originals SET metadata_json=json_remove(metadata_json,'$.question') WHERE original_id=?"
         ).run(o);
+      if (result?.localOnly) {
+        const localSourceId = `owner:${domain}:local`;
+        store.source({
+          source_id: localSourceId,
+          domain,
+          category: "agent_decision",
+          collection_state: "active",
+          access_tier: "local_only",
+          project_scope_id: null,
+        });
+        db.prepare("UPDATE originals SET source_id=? WHERE original_id=?").run(localSourceId, o);
+      }
       const inputs = uniqueRefs([
         { originalId: o },
         ...cites,
@@ -640,7 +681,9 @@ export async function chat(
             facets_json: JSON.stringify({
               memoryInspect: cites.flatMap((r) => (r.factId ? [r.factId] : [])),
             }),
-            citations_json: JSON.stringify(cites),
+            citations_json: JSON.stringify(
+              result?.localOnly ? uniqueRefs([{ originalId: o }, ...cites]) : cites
+            ),
             card_state: "open",
           },
           io.now
@@ -683,7 +726,7 @@ export async function chat(
     const c = currentCard(db, workId);
     if (!c) continue;
     db.prepare("UPDATE work_cards SET turn_id=?,card_state='open' WHERE card_id=?").run(id, c.card_id);
-    if ((steps(fresh).prepareAt ?? Infinity) <= io.now) {
+    if (!result?.localOnly && (steps(fresh).prepareAt ?? Infinity) <= io.now) {
       try {
         await prepareWork(store, io, fresh);
       } catch {

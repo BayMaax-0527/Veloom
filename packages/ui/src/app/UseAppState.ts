@@ -424,6 +424,7 @@ export function useAppState() {
     focusTodoAction: agentRuntime.agent.focusWork,
     focusLoomSelection: agentRuntime.agent.focus,
     focusLoomTurn: agentRuntime.agent.jumpToTurn,
+    refreshLoom: agentRuntime.agent.refresh,
     rightTabsByProject: rightPane.rightTabsByProject,
     spacesByProject: nav.spacesByProject,
     forgetProjectDrafts,

@@ -119,15 +119,17 @@ function findUniqueSpan(
       assertValid(proj.normalized.lastIndexOf(needle) === pos, "未找到唯一匹配的原文");
       const start = proj.starts[pos]!;
       let end = proj.ends[pos + needle.length - 1]!;
-      // Include trailing horizontal spaces before a newline when line-end spaces were stripped.
+      // Include trailing horizontal spaces ONLY when they run all the way to EOL or EOF.
       if (stripTrailing) {
-        while (end < text.length && (text[end] === " " || text[end] === "\t" || text[end] === "\u00a0")) {
-          const restToEol = text[end + 1];
-          if (restToEol === "\r" || restToEol === "\n" || end + 1 === text.length) {
-            end += 1;
-            break;
-          }
-          end += 1;
+        let probe = end;
+        while (
+          probe < text.length &&
+          (text[probe] === " " || text[probe] === "\t" || text[probe] === "\u00a0")
+        ) {
+          probe += 1;
+        }
+        if (probe === text.length || text[probe] === "\r" || text[probe] === "\n") {
+          end = probe;
         }
       }
       return { start, end, matchedBefore: text.slice(start, end) };
@@ -226,10 +228,15 @@ export function applyTolerantTextHunks(
 ): string {
   const maxOutputBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const ordered = resolveTolerantTextHunks(text, hunks, options);
+  const pureCrlfFile = text.includes("\r\n") && !/(?<!\r)\n/.test(text);
   let next = text;
   for (let i = ordered.length - 1; i >= 0; i -= 1) {
     const h = ordered[i]!;
-    next = next.slice(0, h.start) + h.after + next.slice(h.end);
+    const replacement =
+      (h.matchedBefore.includes("\r\n") || pureCrlfFile) && !h.after.includes("\r\n")
+        ? h.after.replaceAll("\n", "\r\n")
+        : h.after;
+    next = next.slice(0, h.start) + replacement + next.slice(h.end);
   }
   assertValid(new TextEncoder().encode(next).byteLength <= maxOutputBytes, "修改后的文件超出可核验范围");
   return next;

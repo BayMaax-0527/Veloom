@@ -520,11 +520,9 @@ export function WorkSources({ list }: { list: LiteCitation[] }) {
   return (
     <>
       {list.map((c, i) => {
-        const publicEvidence = (
-          c as LiteCitation & {
-            publicEvidence?: Array<{ url: string; quote: string; title?: string }>;
-          }
-        ).publicEvidence?.filter((ev) => typeof ev.url === "string" && ev.url.startsWith("https://"));
+        const publicEvidence = c.publicEvidence?.filter(
+          (ev) => typeof ev.url === "string" && ev.url.startsWith("https://")
+        );
         return (
           <blockquote key={c.originalId + ":" + i} className={styles.source}>
             <div className={styles.meta}>

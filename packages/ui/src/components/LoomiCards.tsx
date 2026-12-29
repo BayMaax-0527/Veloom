@@ -20,7 +20,6 @@ import { type AgentController, unfinished } from "../app/UseProactiveAgent.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { workDateFormatter } from "./RightAgentWorkEditors.js";
 import styles from "./LoomiCards.module.css";
-import { LoomiDismissFeedbackRow } from "./LoomiDismissFeedback.js";
 import { LoomiDuePill } from "./LoomiDuePill.js";
 import { LoomiMultiBriefCard } from "./LoomiMultiBriefCard.js";
 import { outcomeItems, LoomiOutcomeList } from "./LoomiOutcomeList.js";
@@ -180,6 +179,7 @@ function SingleTurnCard({
   const singleProduct = count === 1 && !combined ? allProducts[0] : undefined;
   const singleDraft = singleProduct && "bodyText" in singleProduct ? singleProduct : undefined;
   const singlePlan = singleProduct && !("bodyText" in singleProduct) ? singleProduct : undefined;
+  const singlePlanIsSheet = Boolean(singlePlan && isWorkbookPlanOp(singlePlan.intent.op));
   const hasOptions = Boolean(advice?.options?.length);
   const isPureTodo = isTodo && Boolean(work) && count === 0 && !hasOptions && !combined;
   const verifiedPlanCount = (card.facets.filePlans ?? []).filter((p) => p.verified).length;
@@ -258,7 +258,9 @@ function SingleTurnCard({
                 singleDraft
                   ? styles.toneComm
                   : singlePlan
-                    ? styles.toneSheet
+                    ? singlePlanIsSheet
+                      ? styles.toneSheet
+                      : styles.toneDoc
                     : count > 1
                       ? styles.toneAction
                       : hasOptions
@@ -271,7 +273,11 @@ function SingleTurnCard({
               {singleDraft ? (
                 <Mail size={15} />
               ) : singlePlan ? (
-                <FileSpreadsheet size={15} />
+                singlePlanIsSheet ? (
+                  <FileSpreadsheet size={15} />
+                ) : (
+                  <FileText size={15} />
+                )
               ) : count > 1 ? (
                 <Package size={15} />
               ) : hasOptions ? (
@@ -389,6 +395,11 @@ function SingleTurnCard({
                       >
                         <span className={styles.radioDot} aria-hidden="true" />
                         <span className={styles.optionTitle}>{o.title}</span>
+                        {o.recommended && (
+                          <span className={`${styles.tag} ${styles.tagSuccess}`}>
+                            {t("lc.card.recommended")}
+                          </span>
+                        )}
                         {selected && <span className={styles.optionBadge}>{t("lc.card.selected")}</span>}
                       </button>
                     );
@@ -446,14 +457,16 @@ function SingleTurnCard({
               ) : singlePlan.intent.op === "replace_text" ? (
                 <div className={styles.diffBox}>
                   <div className={styles.diffDel}>− {singlePlan.intent.before}</div>
-                  <div className={styles.diffAdd}>+ {singlePlan.intent.after}</div>
+                  {singlePlan.intent.after !== "" && (
+                    <div className={styles.diffAdd}>+ {singlePlan.intent.after}</div>
+                  )}
                 </div>
               ) : singlePlan.intent.op === "replace_hunks" ? (
                 <div className={styles.diffBox}>
                   {singlePlan.intent.hunks.slice(0, 2).map((h, idx) => (
                     <div key={idx}>
                       <div className={styles.diffDel}>− {h.before}</div>
-                      <div className={styles.diffAdd}>+ {h.after}</div>
+                      {h.after !== "" && <div className={styles.diffAdd}>+ {h.after}</div>}
                     </div>
                   ))}
                 </div>
@@ -554,7 +567,6 @@ function SingleTurnCard({
             ) : null}
           </div>
         </div>
-        <LoomiDismissFeedbackRow card={card} agent={agent} />
       </section>
       {richBlocks}
     </>

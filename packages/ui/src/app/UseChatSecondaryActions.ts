@@ -67,6 +67,7 @@ export interface UseChatSecondaryActionsParams {
   focusTodoAction: (actionId: string) => void;
   focusLoomSelection?: (target?: AgentSelection) => void;
   focusLoomTurn?: (target: AgentTurnTarget) => Promise<{ found: boolean }>;
+  refreshLoom?: () => void | Promise<void>;
   flashSessionToast: (msg: string) => void;
   messagesFetchSeqRef?: React.MutableRefObject<number>;
 }
@@ -536,8 +537,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
             productId: item.productId,
             ...(isFactHit ? { basis: true } : {}),
           });
-          if (wasLoomTab && targetCardId.startsWith("fact-inspect:") && typeof window !== "undefined") {
-            window.dispatchEvent(new Event("focus"));
+          if (wasLoomTab && targetCardId.startsWith("fact-inspect:")) {
+            void params.refreshLoom?.();
           }
           if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
           else setShowRightPane(true);
@@ -546,8 +547,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
             cardId: `fact-inspect:${factId}`,
             basis: true,
           });
-          if (wasLoomTab && typeof window !== "undefined") {
-            window.dispatchEvent(new Event("focus"));
+          if (wasLoomTab) {
+            void params.refreshLoom?.();
           }
           if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
           else setShowRightPane(true);

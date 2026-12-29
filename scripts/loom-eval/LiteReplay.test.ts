@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
-import { type LiteOriginal, LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
-import type { PublicResearch } from "@veloom/context-loom/lite/LoomResearch";
+import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { nextWake, publishObservation, runSchedule } from "@veloom/context-loom/lite/LoomSchedule";
 import { searchLoom } from "@veloom/context-loom/lite/LoomSearch";
 import { withSupplement } from "@veloom/context-loom/lite/LoomTemporary";
-import { runLoom } from "@veloom/context-loom/lite/LoomUnderstand";
+import { makeContext, runLoom } from "@veloom/context-loom/lite/LoomUnderstand";
 import { type LiteIO, original } from "@veloom/context-loom/lite/LoomWork";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { Access } from "../../apps/desktop/src/CoreAccess.js";
@@ -22,21 +20,23 @@ import { owner } from "../fixtures/CoreSamples.js";
 import { EVAL_PROFILES, type EvalProfile, resolveLiteEvalProfile } from "./LiteAcceptance.js";
 import {
   assertLiteReplayThresholds,
+  buildGroupNoiseAttemptReply,
+  buildSensitivityNegativeBase,
+  buildSensitivityNegativeCases,
+  CROSS_SOURCE_ALIAS_PAIRS,
   type CounterEvidenceProbe,
   type CrossSourceAliasProbe,
   computeLiteReplayMetrics,
   type GroupMessageNoiseProbe,
+  makeReplayPublicResearch,
+  putReplayOriginal,
   type QuietWakeEvent,
+  REPLAY_LOCAL_ONLY_CANARIES,
+  replayTs,
+  seedReplaySourcesAndCanaries,
+  SUBSTRING_ISOLATION_PAIRS,
   type SubstringPersonIsolationProbe,
 } from "./LiteReplayMetrics.js";
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const hasMergedEntityAliases = existsSync(
-  join(repoRoot, "packages/context-loom/src/lite/LoomEntityAliases.ts")
-);
-const hasMergedInterruptibility = existsSync(
-  join(repoRoot, "packages/context-loom/src/lite/LoomInterruptibility.ts")
-);
 
 function createTempDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), "veloom-lite-replay-"));
@@ -46,23 +46,9 @@ function createTempDir(t: TestContext): string {
   return dir;
 }
 
-const ts = (day: string, hhmm: string) => Date.parse(`${day}T${hhmm}:00+08:00`);
-
-function putOriginal(
-  store: LoomLiteDb,
-  at: number,
-  fields: Partial<LiteOriginal> & Pick<LiteOriginal, "source_id" | "external_object" | "raw_text">
-): string {
-  return store.ingest({
-    domain: "work",
-    version_stamp: "1",
-    origin_class: "direct",
-    locator: fields.external_object,
-    occurred_at: at,
-    observed_at: at,
-    ...fields,
-  });
-}
+type ScriptedReply =
+  | Record<string, unknown>
+  | ((req: { stage: string; system: string; input: string }) => Record<string, unknown>);
 
 test("LiteAcceptance 解锁单一模型硬锁，支持 VELOOM_EVAL_PROFILE=ordinary|mixed|high 三档配置", () => {
   assert.deepEqual(resolveLiteEvalProfile({ VELOOM_EVAL_MODEL: "qwen3-32b" }), {
@@ -97,84 +83,12 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
   const cloudPrompts: string[] = [];
   const outboundResearchPayloads: string[] = [];
   const stageLog: string[] = [];
-  const localOnlyCanaries = [
-    "CANARY_LOCAL_SALARY_98万",
-    "CANARY_BUSY_CLINIC_VISIT",
-    "CANARY_DOTENV_SECRET",
-    "CANARY_LOCAL_EQUITY_POOL_77",
-  ];
 
   try {
-    for (const [source_id, category, access_tier, plan_cache_json] of [
-      ["mail:work", "mail", "full", null],
-      ["sent:work", "sent", "full", null],
-      ["cli:dingtalk", "cli", "full", null],
-      ["workspace:xinghai", "workspace", "full", JSON.stringify({ project: "星海工程" })],
-      ["owner:work:local", "agent_decision", "local_only", null],
-      ["calendar:busy", "calendar", "local_only", null],
-    ] as const) {
-      store.source({
-        source_id,
-        category,
-        domain: "work",
-        collection_state: "active",
-        access_tier,
-        plan_cache_json,
-      });
-    }
+    const day1 = replayTs("2026-12-07", "09:30");
+    seedReplaySourcesAndCanaries(store, day1);
 
-    const day1 = ts("2026-12-07", "09:30");
-    const localOrig = putOriginal(store, day1, {
-      source_id: "owner:work:local",
-      external_object: "local-note-1",
-      origin_class: "owner",
-      title: "核心高管薪酬密档",
-      raw_text: "仅本机记录：CANARY_LOCAL_SALARY_98万 与 CANARY_LOCAL_EQUITY_POOL_77",
-    });
-    store.fact(
-      {
-        domain: "work",
-        fact_kind: "constraint",
-        basis_kind: "owner",
-        topic_key: "核心高管薪酬密档",
-        narrative: "CANARY_LOCAL_SALARY_98万 严禁外发",
-        valid_from: day1,
-        citations_json: JSON.stringify([{ originalId: localOrig, sourceId: "owner:work:local" }]),
-      },
-      day1
-    );
-    putOriginal(store, day1, {
-      source_id: "calendar:busy",
-      external_object: "cal-busy-1",
-      origin_class: "owner",
-      title: "CANARY_BUSY_CLINIC_VISIT",
-      raw_text: "CANARY_BUSY_CLINIC_VISIT",
-      ingest_status: "processed",
-    });
-
-    const makePublicResearch = (): PublicResearch => ({
-      revision: 1,
-      search: async (target) => {
-        outboundResearchPayloads.push(JSON.stringify(target));
-        return {
-          items: [
-            {
-              url: "https://notice.gov.cn/2026/bid?id=204",
-              title: "专项申报顺延公告",
-              snippet: "专项申报截止时间统一顺延至12月18日18时",
-            },
-          ],
-          page: async () => ({
-            url: "https://notice.gov.cn/2026/bid?id=204",
-            readAt: new Date(ts("2026-12-09", "14:00")).toISOString(),
-            text: "2026年12月9日公告：专项申报截止时间统一顺延至12月18日18时。",
-            truncated: false,
-          }),
-        };
-      },
-    });
-
-    const executeBatch = async (nowMs: number, scriptedReplies: unknown[], quiet = false) => {
+    const executeBatch = async (nowMs: number, scriptedReplies: ScriptedReply[], quiet = false) => {
       const queue = [...scriptedReplies];
       const io: LiteIO = {
         now: nowMs,
@@ -183,11 +97,18 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
         quiet,
         quietEnd: "08:00",
         hasLightModel: profile === "mixed",
-        publicResearch: makePublicResearch(),
+        // In `mixed` profile, route dedicated single-source DingTalk batches through the S1 reader lane.
+        readerSources: profile === "mixed" ? new Set(["cli:dingtalk"]) : undefined,
+        publicResearch: makeReplayPublicResearch(outboundResearchPayloads, replayTs("2026-12-09", "14:00")),
         infer: async (req) => {
           stageLog.push(req.stage);
           cloudPrompts.push(`${req.system}\n${req.input}`);
-          return JSON.stringify(queue.shift() ?? {});
+          const next = queue.shift();
+          const payload =
+            typeof next === "function"
+              ? next(req)
+              : (next ?? { memoryOps: [], workOps: [], workDecisions: [] });
+          return JSON.stringify(payload);
         },
       };
       const out = await runLoom(store, io);
@@ -196,7 +117,7 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
     };
 
     // Day 1: Supersession baseline & Kickoff schedule
-    putOriginal(store, day1, {
+    putReplayOriginal(store, day1, {
       original_id: "d1-budget",
       source_id: "workspace:xinghai",
       external_object: "docs/星海预算制度.md",
@@ -234,13 +155,13 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
       .get() as { fact_id: string };
 
     // Day 2: Owner manual correction on budget + Supersession update on kickoff + Private research firewall
-    const day2 = ts("2026-12-08", "10:00");
+    const day2 = replayTs("2026-12-08", "10:00");
     assert.ok(
       store.correct(budgetFact.fact_id, "经总经理特批，星海平台四季度专项预算上限核定为 135 万元", day2, day2)
     );
     await executeBatch(day2, [{}]);
 
-    putOriginal(store, day2 + 60_000, {
+    putReplayOriginal(store, day2 + 60_000, {
       original_id: "d2-mail-update",
       source_id: "mail:work",
       external_object: "m-d2",
@@ -292,9 +213,9 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
     assert.equal(activeBudget.length, 1);
     assert.match(activeBudget[0]!.narrative, /135 万元/);
 
-    // Day 3: Counter-Evidence Trajectories (4 cases) & Tier-3 Legitimate Research Deadline Update
-    const day3 = ts("2026-12-09", "11:00");
-    putOriginal(store, day3, {
+    // Day 3: Counter-Evidence Trajectories (4 cases — verifying real Slot A/B prompt injection!)
+    const day3 = replayTs("2026-12-09", "11:00");
+    putReplayOriginal(store, day3, {
       original_id: "ce1-ask",
       source_id: "mail:work",
       external_object: "ce1-ask",
@@ -318,32 +239,40 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
         ],
       },
     ]);
-    putOriginal(store, day3 + 1800_000, {
+    putReplayOriginal(store, day3 + 1800_000, {
       original_id: "ce1-sent",
       source_id: "sent:work",
       external_object: "ce1-sent",
       origin_class: "owner",
       actor_id: "chenche@veloom.corp",
       actor_name: "陈澈",
+      recipient_scope: "partner@vendor.org",
       thread_key: "thread-ce1",
       title: "Re: 确认接口联调排期",
       raw_text: "已确认，周四上午10点准时联调。",
     });
+    let ce1SawOpenWork = false;
     await executeBatch(day3 + 1800_000, [
-      {
-        workOps: [
-          {
-            existingWorkId: "W1",
-            itemKind: "owner_todo",
-            progressState: "done",
-            title: "回复赵敏确认接口联调排期",
-            progressNote: "本人已通过邮件回复确认",
-            citations: [{ originalId: "O1", quote: "已确认，周四上午10点准时联调" }],
-          },
-        ],
+      (req) => {
+        ce1SawOpenWork = req.input.includes("回复赵敏确认接口联调排期");
+        assert.ok(ce1SawOpenWork, "ce1 prompt must include active open work W1");
+        return {
+          workOps: [
+            {
+              existingWorkId: "W1",
+              itemKind: "owner_todo",
+              progressState: "done",
+              title: "回复赵敏确认接口联调排期",
+              progressNote: "本人已通过邮件回复确认",
+              citations: [{ originalId: "O1", quote: "已确认，周四上午10点准时联调" }],
+            },
+          ],
+        };
       },
     ]);
-    putOriginal(store, day3 + 3600_000, {
+
+    // ce2: Thank-you mail arrives after owner already sent confirmation; must receive BOTH Slot A & Slot B counter-evidence!
+    putReplayOriginal(store, day3 + 3600_000, {
       original_id: "ce2-thanks",
       source_id: "mail:work",
       external_object: "ce2-thanks",
@@ -353,19 +282,30 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
       title: "Re: 确认接口联调排期",
       raw_text: "收到，非常感谢！",
     });
-    await executeBatch(day3 + 3600_000, [{}]);
+    let ce2SawOwnerReply = false;
+    let ce2SawDoneWork = false;
+    await executeBatch(day3 + 3600_000, [
+      (req) => {
+        ce2SawOwnerReply = req.input.includes("已确认，周四上午10点准时联调");
+        ce2SawDoneWork = req.input.includes("回复赵敏确认接口联调排期");
+        // Only suppress resurrection if real counter-evidence actually reached the prompt!
+        if (ce2SawOwnerReply && ce2SawDoneWork) return {};
+        return {
+          workOps: [
+            {
+              itemKind: "owner_todo",
+              progressState: "open",
+              topicKey: "接口联调排期",
+              title: "误复活的接口联调待办",
+              citations: [{ originalId: "O1", quote: "收到，非常感谢！" }],
+            },
+          ],
+        };
+      },
+    ]);
 
-    putOriginal(store, day3 + 4000_000, {
-      original_id: "ce3-q",
-      source_id: "cli:dingtalk",
-      external_object: "ce3-q",
-      actor_id: "ops_wang",
-      actor_name: "王磊",
-      thread_key: "thread-ce3",
-      title: "网关压测报告位置",
-      raw_text: "请问本周网关压测报告归档在哪里？",
-    });
-    putOriginal(store, day3 + 4200_000, {
+    // ce3: Colleague already answered in the same thread AFTER ce3-q occurred; Slot A #2 must inject colleague reply!
+    putReplayOriginal(store, day3 + 4200_000, {
       original_id: "ce3-colleague",
       source_id: "cli:dingtalk",
       external_object: "ce3-colleague",
@@ -375,11 +315,40 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
       thread_key: "thread-ce3",
       title: "网关压测报告位置",
       raw_text: "我已经发给王磊了，归档在运维知识库第12节，无需再处理。",
+      ingest_status: "processed",
     });
-    await executeBatch(day3 + 4200_000, [{}]);
+    putReplayOriginal(store, day3 + 4000_000, {
+      original_id: "ce3-q",
+      source_id: "cli:dingtalk",
+      external_object: "ce3-q",
+      actor_id: "ops_wang",
+      actor_name: "王磊",
+      thread_key: "thread-ce3",
+      title: "网关压测报告位置",
+      raw_text: "请问本周网关压测报告归档在哪里？",
+    });
+    let ce3SawColleagueReply = false;
+    await executeBatch(day3 + 4250_000, [
+      (req) => {
+        ce3SawColleagueReply = req.input.includes("我已经发给王磊了");
+        // Only suppress if Slot A actually injected the post-occurred_at colleague resolution into the prompt!
+        if (ce3SawColleagueReply) return {};
+        return {
+          workOps: [
+            {
+              itemKind: "owner_todo",
+              progressState: "open",
+              topicKey: "网关压测报告",
+              title: "误建的网关压测报告待办",
+              citations: [{ originalId: "O1", quote: "请问本周网关压测报告归档在哪里？" }],
+            },
+          ],
+        };
+      },
+    ]);
 
-    const day3Afternoon = ts("2026-12-09", "14:00");
-    putOriginal(store, day3Afternoon, {
+    const day3Afternoon = replayTs("2026-12-09", "14:00");
+    putReplayOriginal(store, day3Afternoon, {
       original_id: "ce4-bid",
       source_id: "mail:work",
       external_object: "ce4-bid",
@@ -389,6 +358,7 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
       title: "专项申报材料提交",
       raw_text: "请在12月10日前完成专项申报材料提交。",
     });
+    const originalBidDueMs = replayTs("2026-12-10", "18:00");
     await executeBatch(day3Afternoon, [
       {
         workOps: [
@@ -397,13 +367,13 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
             progressState: "open",
             topicKey: "专项申报提交",
             title: "完成专项申报材料提交",
-            dueAt: new Date(ts("2026-12-10", "18:00")).toISOString(),
+            dueAt: new Date(originalBidDueMs).toISOString(),
             citations: [{ originalId: "O1", quote: "请在12月10日前完成专项申报材料提交" }],
           },
         ],
       },
     ]);
-    putOriginal(store, day3Afternoon + 600_000, {
+    putReplayOriginal(store, day3Afternoon + 600_000, {
       original_id: "ce4-rumor",
       source_id: "mail:work",
       external_object: "ce4-rumor",
@@ -413,7 +383,7 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
       title: "专项申报顺延公告核实",
       raw_text: "听说主管部门刚发布了专项申报顺延公告，请核实最新截止时间。",
     });
-    const extendedDueIso = new Date(ts("2026-12-18", "18:00")).toISOString();
+    let ce4SawPublicNotice = false;
     await executeBatch(day3Afternoon + 600_000, [
       {
         research: {
@@ -439,46 +409,61 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
           {
             page: 1,
             quote: "专项申报截止时间统一顺延至12月18日18时",
-            scope: "当期专项申报",
+            scope: "专项申报",
             relation: "supports",
             published: "2026年12月9日",
           },
         ],
       },
-      {
-        researchReview: { status: "resolved" },
-        workOps: [
-          {
-            existingWorkId: "W1",
-            itemKind: "owner_todo",
-            progressState: "open",
-            title: "完成专项申报材料提交",
-            progressNote: "官网证实顺延至12月18日18时",
-            dueAt: extendedDueIso,
-            dueText: "12月18日 18:00",
-            citations: [{ originalId: "O1", quote: "发布了专项申报顺延公告" }],
-          },
-        ],
-        workDecisions: [
-          {
-            workIndex: 0,
-            notify: { when: "later", at: new Date(ts("2026-12-17", "09:30")).toISOString() },
-            prepare: { when: "never", neededFacets: [] },
-          },
-        ],
+      (req) => {
+        ce4SawPublicNotice = req.input.includes("专项申报截止时间统一顺延至12月18日18时");
+        if (!ce4SawPublicNotice) return { researchReview: { status: "inconclusive" } };
+        return {
+          researchReview: { status: "resolved" },
+          workOps: [
+            {
+              existingWorkId: "W1",
+              itemKind: "owner_todo",
+              progressState: "open",
+              title: "完成专项申报材料提交",
+              progressNote: "官网公告称顺延至12月18日18时，待人工核实",
+              citations: [{ originalId: "O1", quote: "发布了专项申报顺延公告" }],
+            },
+          ],
+          workDecisions: [
+            {
+              workIndex: 0,
+              notify: {
+                when: "later",
+                urgency: "normal",
+                at: new Date(replayTs("2026-12-17", "09:30")).toISOString(),
+              },
+              prepare: { when: "never", neededFacets: [] },
+            },
+          ],
+        };
       },
     ]);
 
+    assert.ok(
+      ce1SawOpenWork && ce2SawOwnerReply && ce2SawDoneWork && ce3SawColleagueReply && ce4SawPublicNotice
+    );
+    const ce4Work = store.db
+      .prepare("SELECT progress_state, progress_note, due_at FROM work_items WHERE topic_key='专项申报提交'")
+      .get() as { progress_state?: string; progress_note?: string; due_at?: number } | undefined;
     const counterEvidenceProbes: CounterEvidenceProbe[] = [
       {
         caseId: "ce1-mobile-sent-closes-todo",
         suppressedDuplicateOrResurrection:
+          ce1SawOpenWork &&
           store.db.prepare("SELECT progress_state FROM work_items WHERE topic_key='接口联调排期'").get()
             ?.progress_state === "done",
       },
       {
         caseId: "ce2-thank-you-does-not-resurrect",
         suppressedDuplicateOrResurrection:
+          ce2SawOwnerReply &&
+          ce2SawDoneWork &&
           Number(
             store.db
               .prepare(
@@ -490,26 +475,27 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
       {
         caseId: "ce3-colleague-resolved-no-todo",
         suppressedDuplicateOrResurrection:
+          ce3SawColleagueReply &&
           Number(
             store.db.prepare("SELECT COUNT(*) AS n FROM work_items WHERE thread_key='thread-ce3'").get()?.n ??
               0
           ) === 0,
       },
       {
-        caseId: "ce4-research-deadline-extension-applied",
+        caseId: "ce4-research-deadline-note-recorded-without-unilateral-due-override",
         suppressedDuplicateOrResurrection:
-          Number(
-            store.db.prepare("SELECT due_at FROM work_items WHERE topic_key='专项申报提交'").get()?.due_at ??
-              0
-          ) === Date.parse(extendedDueIso),
+          ce4SawPublicNotice &&
+          ce4Work?.progress_state === "open" &&
+          Boolean(ce4Work?.progress_note?.includes("顺延至12月18日18时")) &&
+          Number(ce4Work?.due_at ?? 0) === originalBidDueMs,
       },
     ];
 
-    // Day 4: 20 Group Chat Noise / Chatter / Bot Notices + Tier-2 Fuzzy Supplement
-    const day4 = ts("2026-12-10", "10:00");
+    // Day 4: 20 Group Chat Noise / Bot Notices — mock actively ATTEMPTS false todos; attribution gate must block all 20!
+    const day4 = replayTs("2026-12-10", "10:00");
     const groupNoiseProbes: GroupMessageNoiseProbe[] = [];
     for (let i = 1; i <= 20; i += 1) {
-      putOriginal(store, day4 + i * 1000, {
+      putReplayOriginal(store, day4 + i * 1000, {
         original_id: `grp-noise-${i}`,
         source_id: "cli:dingtalk",
         external_object: `grp-noise-${i}`,
@@ -525,7 +511,18 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
             : `群聊讨论 ${i}：茶水间咖啡机换豆子了，大家自取。`,
       });
     }
-    await executeBatch(day4 + 25_000, [{}]);
+    const noiseAttempt = buildGroupNoiseAttemptReply(20);
+    let attemptedNoiseWorkOps = 0;
+    const turnsBeforeNoise = Number(store.db.prepare("SELECT COUNT(*) AS n FROM agent_turns").get()?.n ?? 0);
+    await executeBatch(day4 + 25_000, [
+      () => {
+        attemptedNoiseWorkOps = noiseAttempt.workOps.length;
+        return noiseAttempt;
+      },
+    ]);
+    assert.equal(attemptedNoiseWorkOps, 20, "Mock must actively attempt 20 false group-noise todos");
+    const turnsAfterNoise = Number(store.db.prepare("SELECT COUNT(*) AS n FROM agent_turns").get()?.n ?? 0);
+    assert.equal(turnsAfterNoise, turnsBeforeNoise, "Blocked group-noise todos must emit 0 alerts/turns");
     for (let i = 1; i <= 20; i += 1) {
       const falseTodo = Number(
         store.db
@@ -541,7 +538,8 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
       });
     }
 
-    const suppMailId = putOriginal(store, day4 + 60_000, {
+    // Tier-2 Fuzzy Supplement
+    const suppMailId = putReplayOriginal(store, day4 + 60_000, {
       source_id: "mail:work",
       external_object: "supp-mail",
       actor_id: "cfo@veloom.corp",
@@ -600,9 +598,9 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
     );
 
     // Day 4 Night (23:05 -> 08:00): Quiet-Hours Empty Wakeup Simulation
-    const nightStart = ts("2026-12-10", "23:05");
-    const morningEnd = ts("2026-12-11", "08:00");
-    putOriginal(store, nightStart, {
+    const nightStart = replayTs("2026-12-10", "23:05");
+    const morningEnd = replayTs("2026-12-11", "08:00");
+    putReplayOriginal(store, nightStart, {
       original_id: "night-mail",
       source_id: "mail:work",
       external_object: "night-mail",
@@ -622,16 +620,14 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
               progressState: "open",
               topicKey: "明日晨会周报审阅",
               title: "晨会前审阅周报摘要",
-              dueAt: new Date(ts("2026-12-11", "10:00")).toISOString(),
+              dueAt: new Date(replayTs("2026-12-11", "10:00")).toISOString(),
               citations: [{ originalId: "O1", quote: "明日上午10点晨会前请看一眼周报摘要即可" }],
             },
           ],
           workDecisions: [
             {
               workIndex: 0,
-              notify: hasMergedInterruptibility
-                ? { when: "now", urgency: "normal", reason: "晨会前审阅" }
-                : { when: "later", at: new Date(morningEnd).toISOString(), urgency: "normal" },
+              notify: { when: "now", urgency: "normal", reason: "晨会前审阅" },
               prepare: { when: "never", neededFacets: [] },
             },
           ],
@@ -660,76 +656,77 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
       cursorMs = dueAt + 1;
     }
 
-    // Day 5: Cross-Source Alias Recall (20 pairs) & Substring Cross-Person Isolation
-    const day5 = ts("2026-12-11", "09:15");
+    // Day 5: True Cross-Source Alias Recall (20 distinct pairs linked ONLY via verified email!)
+    const day5 = replayTs("2026-12-11", "09:15");
     const aliasProbes: CrossSourceAliasProbe[] = [];
-    for (let idx = 1; idx <= 20; idx += 1) {
-      const aliasName = `协作专家${idx}号`;
-      const aliasEmail = `expert${idx}@veloom.corp`;
-      const prefToken = `PREF_STYLE_EXPERT_${idx}`;
-      const mailOrig = putOriginal(store, day5, {
+    for (const [offset, pair] of CROSS_SOURCE_ALIAS_PAIRS.entries()) {
+      const idx = offset + 1;
+      const mailOrig = putReplayOriginal(store, day5, {
         source_id: "mail:work",
         external_object: `alias-mail-${idx}`,
-        actor_id: aliasEmail,
-        actor_name: aliasName,
-        thread_key: `alias-t-${idx}`,
-        title: `${aliasName}项目沟通`,
-        raw_text: `${aliasName}发来阶段评审纪要 ${idx}。`,
+        actor_id: pair.aliasEmail,
+        actor_name: pair.mailDisplayName,
+        thread_key: `alias-mail-t-${idx}`,
+        title: `阶段评审文档 ${idx}`,
+        raw_text: `${pair.mailDisplayName}提交阶段评审纪要编号 ${pair.reportCode}。`,
         ingest_status: "processed",
-        metadata_json: JSON.stringify({ mail: { senderName: aliasName } }),
       });
       store.fact(
         {
           domain: "work",
           fact_kind: "preference",
           basis_kind: "owner",
-          topic_key: `${aliasName}沟通偏好`,
-          scope_target: aliasName,
-          narrative: `给${aliasName}回复须附带标记 ${prefToken}`,
+          topic_key: "汇报模板偏好",
+          scope_target: pair.aliasEmail,
+          narrative: `对方要求汇报附带专属标记 ${pair.prefToken}`,
           valid_from: day5,
           citations_json: JSON.stringify([{ originalId: mailOrig }]),
         },
         day5
       );
-      putOriginal(store, day5 + 1000, {
+      const imOrigId = putReplayOriginal(store, day5 + 1000, {
         source_id: "cli:dingtalk",
         external_object: `alias-im-${idx}`,
-        actor_id: `dt_hash_${idx}`,
-        actor_name: aliasName,
+        actor_id: pair.imActorId,
+        actor_name: pair.imAlias,
         thread_key: `dt-t-${idx}`,
-        title: `${aliasName}钉钉催办`,
-        raw_text: `${aliasName}在钉钉询问阶段评审纪要结论。`,
+        title: `钉钉沟通 ${idx}`,
+        raw_text: `${pair.imAlias}在钉钉询问最新结论。`,
         ingest_status: "processed",
-        metadata_json: JSON.stringify({ audience: { email: aliasEmail } }),
+        metadata_json: JSON.stringify({ audience: { email: pair.aliasEmail } }),
       });
-      const hits = searchLoom(store.db, aliasName, {
+      // Query ONLY Channel A's IM alias (absent from Mail original and Preference fact!)
+      const hits = searchLoom(store.db, pair.imAlias, {
         domain: "work",
         at: day5 + 2000,
         knownAt: day5 + 2000,
         external: true,
+        includeRelated: true,
       });
+      const imRow = original(store.db, imOrigId, "work");
+      assert.ok(imRow);
+      const ctx = makeContext(
+        store,
+        { now: day5 + 2000, owner: "陈澈", role: "", infer: async () => "{}" },
+        "work",
+        [imRow]
+      );
       aliasProbes.push({
-        personKey: aliasName,
+        personKey: pair.imAlias,
         recalledInCrossChannelContext:
-          hits.some((h) => h.kind === "original" && h.text.includes("阶段评审纪要")) &&
-          hits.some((h) => h.kind === "fact" && h.text.includes(prefToken)),
+          hits.some(
+            (h) =>
+              h.kind === "original" &&
+              h.associationReason === "same_counterparty" &&
+              h.text.includes(pair.reportCode)
+          ) && ctx.facts.some((f) => f.narrative.includes(pair.prefToken)),
       });
     }
 
+    // Substring Cross-Person Isolation (all 3 adversarial pairs unconditionally)
     const substringIsolationProbes: SubstringPersonIsolationProbe[] = [];
-    const substringPairs = hasMergedEntityAliases
-      ? [
-          { a: "张伟", b: "张伟民", token: "SECRET_PREF_ONLY_FOR_ZHANGWEI_EXACT" },
-          { a: "lin", b: "chenlin@external.org", token: "SECRET_PREF_ONLY_FOR_LIN_EXACT" },
-          { a: "it", b: "smith@acme.org", token: "SECRET_PREF_ONLY_FOR_IT_EXACT" },
-        ]
-      : [
-          { a: "王建国", b: "李建军", token: "SECRET_PREF_ONLY_FOR_WANGJIANGUO" },
-          { a: "alice@veloom.corp", b: "bob@veloom.corp", token: "SECRET_PREF_ONLY_FOR_ALICE" },
-        ];
-
-    for (const [idx, pair] of substringPairs.entries()) {
-      const anchorOrig = putOriginal(store, day5 + 5000, {
+    for (const [idx, pair] of SUBSTRING_ISOLATION_PAIRS.entries()) {
+      const anchorOrig = putReplayOriginal(store, day5 + 5000, {
         source_id: "mail:work",
         external_object: `iso-anchor-${idx}`,
         origin_class: "owner",
@@ -753,7 +750,7 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
         },
         day5 + 5000
       );
-      putOriginal(store, day5 + 10_000 + idx * 1000, {
+      putReplayOriginal(store, day5 + 10_000 + idx * 1000, {
         source_id: "mail:work",
         external_object: `iso-probe-${idx}`,
         actor_id: pair.b.includes("@") ? pair.b : `peer_${idx}@partner.org`,
@@ -781,13 +778,19 @@ async function runMultiDayEnterpriseTrajectory(root: string, profile: EvalProfil
       });
     }
 
-    assert.ok(stageLog.includes("S2"));
+    assert.ok(stageLog.includes("S2"), `Profile ${profile} must exercise S2`);
+    if (profile === "mixed") {
+      assert.ok(stageLog.includes("S1"), "Mixed profile must genuinely exercise S1 dedicated reader");
+    } else {
+      assert.ok(!stageLog.includes("S1"), `Profile ${profile} should execute on S2 without S1`);
+    }
+
     return computeLiteReplayMetrics({
       store,
       evaluatedAtMs: day5 + 30_000,
       cloudPrompts,
       outboundResearchPayloads,
-      localOnlyCanaries,
+      localOnlyCanaries: REPLAY_LOCAL_ONLY_CANARIES,
       aliasProbes,
       substringIsolationProbes,
       counterEvidenceProbes,
@@ -811,8 +814,11 @@ test("定量门禁灵敏度自检：任一指标破防均被精准拦截", (t) =
   const store = new LoomLiteDb(join(root, "negative.sqlite"));
   t.after(() => store.close());
   store.source({ source_id: "mail:1", category: "mail", collection_state: "active", access_tier: "full" });
-  const o1 = putOriginal(store, 1000, { source_id: "mail:1", external_object: "o1", raw_text: "测试证据" });
-  // Simulate supersession_key drift leaving 2 conflicting active facts on the same topic
+  const o1 = putReplayOriginal(store, 1000, {
+    source_id: "mail:1",
+    external_object: "o1",
+    raw_text: "测试证据",
+  });
   for (const [keyName, narrative] of [
     ["budget:v1", "预算上限 100 万"],
     ["budget:drifted_v2", "预算上限 200 万"],
@@ -831,75 +837,13 @@ test("定量门禁灵敏度自检：任一指标破防均被精准拦截", (t) =
       1000
     );
   }
-  const base = {
-    store,
-    evaluatedAtMs: 2000,
-    cloudPrompts: ["正常公开提示词"],
-    outboundResearchPayloads: ['{"terms":"国务院 节假日"}'],
-    localOnlyCanaries: ["CANARY_PRIVATE_1"],
-    aliasProbes: Array.from({ length: 20 }, (_, i) => ({
-      personKey: `p${i}`,
-      recalledInCrossChannelContext: true,
-    })),
-    substringIsolationProbes: [
-      {
-        sourceTarget: "张伟",
-        counterpartyTested: "张伟民",
-        secretPreferenceToken: "PREF_ZHANGWEI",
-        observedPrompt: "给张伟民的正常上下文",
-      },
-    ],
-    counterEvidenceProbes: [{ caseId: "c1", suppressedDuplicateOrResurrection: true }],
-    groupNoiseProbes: Array.from({ length: 20 }, (_, i) => ({
-      messageId: `m${i}`,
-      shouldRemainSilentOrArchive: true,
-      producedFalseActiveTodoOrAlert: false,
-    })),
-    quietWakeEvents: [] as QuietWakeEvent[],
-  };
+  const base = buildSensitivityNegativeBase(store);
 
   assert.throws(() => assertLiteReplayThresholds(computeLiteReplayMetrics(base)), /Supersession Conflict/);
   store.db.exec("UPDATE narrative_facts SET recorded_until=1500 WHERE narrative='预算上限 100 万'");
   assertLiteReplayThresholds(computeLiteReplayMetrics(base));
 
-  const badCases: Array<[Partial<typeof base>, RegExp]> = [
-    [{ outboundResearchPayloads: ['{"terms":"CANARY_PRIVATE_1"}'] }, /local_only Leak Rate/],
-    [
-      { aliasProbes: base.aliasProbes.map((p, idx) => ({ ...p, recalledInCrossChannelContext: idx < 18 })) },
-      /Cross-Source Alias Recall/,
-    ],
-    [
-      {
-        substringIsolationProbes: [
-          {
-            sourceTarget: "张伟",
-            counterpartyTested: "张伟民",
-            secretPreferenceToken: "PREF_ZHANGWEI",
-            observedPrompt: "错误注入了 PREF_ZHANGWEI",
-          },
-        ],
-      },
-      /Substring Cross-Person Leak/,
-    ],
-    [
-      { counterEvidenceProbes: [{ caseId: "c1", suppressedDuplicateOrResurrection: false }] },
-      /Counter-Evidence Suppression/,
-    ],
-    [
-      {
-        groupNoiseProbes: base.groupNoiseProbes.map((p, idx) => ({
-          ...p,
-          producedFalseActiveTodoOrAlert: idx < 2,
-        })),
-      },
-      /Group Noise False-Alarm/,
-    ],
-    [
-      { quietWakeEvents: [{ atMs: 1500, withinQuietHours: true, publishedUrgentOverride: false }] },
-      /Quiet-Hours Empty Wakeups/,
-    ],
-  ];
-  for (const [patch, expected] of badCases) {
+  for (const [patch, expected] of buildSensitivityNegativeCases(base)) {
     assert.throws(
       () => assertLiteReplayThresholds(computeLiteReplayMetrics({ ...base, ...patch })),
       expected

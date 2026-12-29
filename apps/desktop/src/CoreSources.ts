@@ -18,6 +18,7 @@ import { eventDigest } from "@veloom/context-loom/core/ReadPlan.js";
 import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
 import { isLoomExport } from "@veloom/shared/LoomExport.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "@veloom/shared/SensitivePathRules.js";
 import { isExportedFile } from "./CoreExportOrigins.js";
 import { maxOfficeBytes, officeStamp, officeTypes, officeWarning, readOfficeText } from "./CoreOffice.js";
 
@@ -126,17 +127,50 @@ export function workspaceFileStamp(stat: {
   return hash(stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs);
 }
 
+export interface TemporaryFilePolicy {
+  protectedFilePatterns?: readonly string[];
+  dataDir?: string | null;
+}
+
+function assertTemporaryFilePolicy(
+  abs: string,
+  relPath: string,
+  resolvedRoot: string,
+  policy?: TemporaryFilePolicy
+) {
+  const relPosix = relPath.replaceAll("\\", "/");
+  const patterns = policy?.protectedFilePatterns ? [...policy.protectedFilePatterns] : undefined;
+  check(
+    !isProtectedSensitiveFile(relPosix, patterns).protected &&
+      !isProtectedSensitiveFile(abs, patterns).protected,
+    "文件命中敏感路径保护规则，不允许读取"
+  );
+  check(
+    !isBlockedSensitiveHostPath({
+      realTargetPath: abs,
+      dataDir: policy?.dataDir,
+      allowedDataSubdirs: [resolvedRoot],
+      protectedFilePatterns: patterns,
+    }).blocked,
+    "文件属于受限敏感路径，不允许读取"
+  );
+}
+
 async function fileContent(
   root: string,
   path: string,
   officeSignal?: AbortSignal,
   exportOrigins?: ReadonlySet<string>,
-  guard?: { live: () => void; identity: string }
+  guard?: { live: () => void; identity: string; policy?: TemporaryFilePolicy }
 ) {
   const office = !!officeSignal && officeTypes.test(path);
   check(!path.split(/[\\/]/).some(disallowed) && (supported.test(path) || office), "文件不在允许读取的范围");
+  const resolvedRoot = await resolveProjectPath(root, root);
   const abs = await resolveProjectPath(root, path);
-  guard?.live();
+  if (guard) {
+    guard.live();
+    assertTemporaryFilePolicy(abs, path, resolvedRoot, guard.policy);
+  }
   const handle = await open(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
@@ -210,7 +244,8 @@ export async function temporaryFile(
   path: string,
   excludedRoot: string,
   exportOrigins: ReadonlySet<string> | undefined,
-  live: () => void
+  live: () => void,
+  policy?: TemporaryFilePolicy
 ) {
   live();
   check(
@@ -219,9 +254,11 @@ export async function temporaryFile(
       (supported.test(path) || officeTypes.test(path)),
     "文件不在允许读取的范围"
   );
+  const resolvedRoot = await resolveProjectPath(project.path, project.path);
   const abs = await resolveProjectPath(project.path, path);
   live();
   check(!excludedLocation(abs, excludedRoot) && !(await legacyChild(abs)), "来源属于排除目录");
+  assertTemporaryFilePolicy(abs, path, resolvedRoot, policy);
   const exists = async (dir: string, name: string) => {
     live();
     try {
@@ -244,7 +281,7 @@ export async function temporaryFile(
         ),
       "不能读取旧脉络目录"
     );
-    if (dir === resolve(project.path)) break;
+    if (dir === resolvedRoot || dir === resolve(project.path)) break;
     check(dir !== dirname(dir), "项目路径变更");
   }
   live();
@@ -257,11 +294,14 @@ export async function temporaryFile(
     "文件范围不可用"
   );
   const identity = fileIdentity(info);
+  const statFingerprint = `${info.ino}:${info.mtimeMs}:${info.size}`;
   return {
     identity,
+    fileIdentity: statFingerprint,
     stamp: workspaceFileStamp(info),
     modified: info.mtimeMs,
-    read: (signal: AbortSignal) => fileContent(project.path, path, signal, exportOrigins, { live, identity }),
+    read: (signal: AbortSignal) =>
+      fileContent(project.path, path, signal, exportOrigins, { live, identity, policy }),
   };
 }
 

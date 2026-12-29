@@ -234,6 +234,20 @@ export function rewriteRowInternalFormula(formula: string, fromRow: number, toRo
   return "=" + out;
 }
 
+function excelRound(x: number, digits: number): number {
+  if (x === 0) return 0;
+  const sign = x < 0 ? -1 : 1;
+  const abs = Math.abs(x);
+  const [mantissa, expStr] = abs.toExponential(14).split("e");
+  const shifted = Number(`${mantissa}e${Number(expStr) + digits}`);
+  if (!Number.isFinite(shifted)) return x;
+  const rounded = Math.floor(shifted + 0.5);
+  if (rounded === 0) return 0;
+  const [rMantissa, rExpStr] = rounded.toExponential().split("e");
+  const result = Number(`${rMantissa}e${Number(rExpStr) - digits}`);
+  return Number.isFinite(result) ? sign * result : x;
+}
+
 /**
  * Deterministically evaluates literal numbers or pure row-internal arithmetic (`+ - * / () SUM ROUND`)
  * on a single row without trusting cached `<v>` values or dynamic evaluation.
@@ -313,8 +327,7 @@ export function evaluateRowNumericCell(
           unsupportedWorkbookCellMsg
         );
         pos += 1;
-        const factor = 10 ** digits;
-        return Math.round((x + Number.EPSILON) * factor) / factor;
+        return excelRound(x, digits);
       }
       let total = 0;
       skipWs();
@@ -382,9 +395,10 @@ export interface ParsedColumnSum {
 }
 
 export function parseColumnSum(formula: string, ownerSheet: string): ParsedColumnSum | undefined {
-  const match = /^=SUM\(((?:(?:'(?:[^']|'')+'|[^!]+)!))?(\$?([A-Z]+)\$?)(\d+):(\$?([A-Z]+)\$?)(\d+)\)$/i.exec(
-    formula
-  );
+  const match =
+    /^=SUM\(((?:(?:'(?:[^']|'')+'|[^!]+)!))?(\$?([A-Z]{1,3})\$?)([1-9]\d*):(\$?([A-Z]{1,3})\$?)([1-9]\d*)\)$/i.exec(
+      formula
+    );
   if (!match) return undefined;
   const rawQualifier = match[1] ?? "";
   let targetSheet = ownerSheet;
@@ -393,16 +407,38 @@ export function parseColumnSum(formula: string, ownerSheet: string): ParsedColum
     targetSheet =
       inner.startsWith("'") && inner.endsWith("'") ? inner.slice(1, -1).replaceAll("''", "'") : inner;
   }
-  if (match[3]!.toUpperCase() !== match[6]!.toUpperCase()) return undefined;
-  const column = address(match[3]! + match[4]!).column - 1;
+  const colLetters = match[3]!.toUpperCase();
+  if (colLetters !== match[6]!.toUpperCase()) return undefined;
+  const colIndex = colLettersToIndex(colLetters);
+  if (colIndex < 1 || colIndex > MAX_EXCEL_COL) return undefined;
+  const r1 = Number(match[4]);
+  const r2 = Number(match[7]);
+  if (
+    !Number.isSafeInteger(r1) ||
+    !Number.isSafeInteger(r2) ||
+    r1 < 1 ||
+    r1 > MAX_EXCEL_ROW ||
+    r2 < 1 ||
+    r2 > MAX_EXCEL_ROW
+  ) {
+    return undefined;
+  }
+  let column: number;
+  try {
+    column = address(colLetters + r1).column - 1;
+  } catch {
+    return undefined;
+  }
+  if (column < 0 || column >= MAX_EXCEL_COL) return undefined;
+  const reversed = r1 > r2;
   return {
     targetSheet,
-    colLetters: match[3]!.toUpperCase(),
-    startColToken: match[2]!,
-    endColToken: match[5]!,
+    colLetters,
+    startColToken: reversed ? match[5]! : match[2]!,
+    endColToken: reversed ? match[2]! : match[5]!,
     column,
-    startRow: Number(match[4]),
-    endRow: Number(match[7]),
+    startRow: reversed ? r2 : r1,
+    endRow: reversed ? r1 : r2,
     sheetPrefix: rawQualifier,
   };
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LiteDomain, LiteFacets, LiteRequest } from "@veloom/shared/LoomLite.js";
 import { check, key, requireItem } from "../core/Contracts.js";
-import { normalizeAndValidateCc, safeLine } from "../core/DeliveryPrimitives.js";
+import { mailbox, normalizeAndValidateCc, safeLine } from "../core/DeliveryPrimitives.js";
 import { rows } from "./ConversationProducts.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { recordNotificationAdoption, recordNotificationDismiss } from "./LoomPreference.js";
@@ -12,6 +12,7 @@ import {
   getWork,
   insertTurn,
   type LiteIO,
+  original,
   parse,
   permitted,
   refsOf,
@@ -19,9 +20,7 @@ import {
   steps,
 } from "./LoomWork.js";
 
-export type CardActionRequest =
-  | Extract<LiteRequest, { op: "choose" | "edit" }>
-  | (Extract<LiteRequest, { op: "dismiss" }> & { muteTopic?: boolean });
+export type CardActionRequest = Extract<LiteRequest, { op: "choose" | "edit" | "dismiss" }>;
 
 export function ownerOriginal(
   store: LoomLiteDb,
@@ -157,8 +156,49 @@ export async function actOnCard(store: LoomLiteDb, r: CardActionRequest, io: Lit
       draft.subject = r.subject ?? draft.subject;
       if (r.cc !== undefined) {
         check(draft.channel === "email", "仅邮件草稿支持抄送（Cc）");
+        const sourceOrig = draft.sourceRef ? original(db, draft.sourceRef, c.domain, false) : undefined;
+        let fromAccount: string | undefined;
+        if (sourceOrig?.metadata_json) {
+          try {
+            const parsedMeta = JSON.parse(sourceOrig.metadata_json) as { mail?: { account?: string } };
+            const acct = parsedMeta.mail?.account?.trim();
+            if (acct && mailbox(acct)) fromAccount = acct;
+          } catch {
+            // ignore malformed metadata_json
+          }
+        }
+        if (!fromAccount && sourceOrig) {
+          const fallbackRow = db
+            .prepare(
+              "SELECT json_extract(metadata_json,'$.mail.account') AS account FROM originals WHERE source_id=? AND domain=? AND json_extract(metadata_json,'$.mail.account') IS NOT NULL ORDER BY observed_at DESC LIMIT 1"
+            )
+            .get(sourceOrig.source_id, c.domain) as { account?: string | null } | undefined;
+          const acct = fallbackRow?.account?.trim();
+          if (acct && mailbox(acct)) fromAccount = acct;
+        }
+        if (!fromAccount && !sourceOrig) {
+          const activeAccounts = db
+            .prepare(
+              `SELECT DISTINCT json_extract(o.metadata_json,'$.mail.account') AS account
+               FROM originals o JOIN sources_cursor s USING(source_id)
+               WHERE o.domain=? AND o.domain=s.domain AND s.category='mail' AND s.collection_state='active'
+                 AND json_extract(o.metadata_json,'$.mail.account') IS NOT NULL
+               LIMIT 2`
+            )
+            .all(c.domain) as Array<{ account?: string | null }>;
+          if (activeAccounts.length === 1) {
+            const acct = activeAccounts[0]?.account?.trim();
+            if (acct && mailbox(acct)) fromAccount = acct;
+          }
+        }
+        const toAddresses: string[] = [];
+        const sourceActor = sourceOrig?.actor_id?.trim();
+        if (sourceActor && mailbox(sourceActor)) toAddresses.push(sourceActor);
+        const draftRecipient = draft.recipient?.trim();
+        if (draftRecipient && mailbox(draftRecipient)) toAddresses.push(draftRecipient);
         const cleanCc = normalizeAndValidateCc(r.cc, {
-          to: draft.recipient ? [draft.recipient] : undefined,
+          ...(fromAccount ? { from: fromAccount } : {}),
+          ...(toAddresses.length ? { to: toAddresses } : {}),
         });
         draft.cc = cleanCc.length ? cleanCc : undefined;
       }

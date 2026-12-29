@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import {
   shouldSuppressProactiveBanner,
@@ -18,16 +18,25 @@ type Report = {
   turnIds?: readonly string[];
 };
 
-function resolveWorkspaceFileMtimeMs(rt: MainRuntime, query: WorkspaceFileMtimeQuery): number | undefined {
+export function resolveWorkspaceFileMtimeMs(
+  rt: MainRuntime,
+  query: WorkspaceFileMtimeQuery
+): number | undefined {
   const rel = query.locator.trim();
   if (!rel || isAbsolute(rel)) return undefined;
   const checkInsideRoot = (folderPath: string): number | undefined => {
     const root = resolve(folderPath);
+    const rootPrefix = root.endsWith(sep) ? root : root + sep;
     const full = resolve(root, rel);
-    if (full !== root && !full.startsWith(root + sep)) return undefined;
+    if (!full.startsWith(rootPrefix)) return undefined;
     try {
-      const st = statSync(full, { throwIfNoEntry: false });
-      return st?.isFile() ? st.mtimeMs : undefined;
+      const lst = lstatSync(full, { throwIfNoEntry: false });
+      if (!lst || lst.isSymbolicLink() || !lst.isFile()) return undefined;
+      const realRoot = realpathSync(root);
+      const realRootPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
+      const realFull = realpathSync(full);
+      if (!realFull.startsWith(realRootPrefix)) return undefined;
+      return lst.mtimeMs;
     } catch {
       return undefined;
     }

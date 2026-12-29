@@ -363,7 +363,7 @@ export function enrichFactSearchHits<
 >(db: DatabaseSync, hits: readonly T[], trackedFactIds?: Set<string>): T[] {
   if (!db.isOpen || !hits.length) return [...hits];
   const findCardForFact = db.prepare(
-    `SELECT c.card_id, c.work_id, c.turn_id, c.domain, c.citations_json
+    `SELECT c.card_id, c.work_id, c.turn_id, c.card_state, c.domain, c.citations_json
      FROM work_cards c, narrative_facts f
      WHERE f.fact_id=? AND c.domain=f.domain AND c.card_state NOT IN ('dismissed','prepared')
        AND (
@@ -388,6 +388,7 @@ export function enrichFactSearchHits<
       card_id: string;
       work_id: string | null;
       turn_id: string | null;
+      card_state: string;
       domain: LiteDomain;
       citations_json: string;
     }>;
@@ -402,6 +403,9 @@ export function enrichFactSearchHits<
           turnId = turnRow.turn_id;
         }
       }
+      // Non-open cards (`handled` / `superseded`) are only hydrated into view when anchored to a permitted turn.
+      // Without a permitted `turnId`, linking them directly dead-ends in `dr.work.notInScope`.
+      if (c.card_state !== "open" && !turnId) continue;
       return {
         ...hit,
         cardId: c.card_id,

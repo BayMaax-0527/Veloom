@@ -49,6 +49,7 @@ export function LoomiTimelineSearchBar({
 
   const { searchTimeline } = agent;
   const request = useRef(0);
+  const openSeq = useRef(0);
   const runSearch = useCallback(
     async (cursor?: LiteSearchResult["nextCursor"]) => {
       const current = ++request.current;
@@ -123,15 +124,16 @@ export function LoomiTimelineSearchBar({
         const targetCardId = hit.cardId ?? linkedCard?.id ?? `fact-inspect:${factId}`;
         const targetWorkId = hit.workId ?? linkedCard?.workId;
         const targetTurnId = hit.turnId ?? linkedCard?.turnId;
+        const current = request.current;
+        const seq = ++openSeq.current;
         if (targetTurnId) {
-          const current = request.current;
           const jump = await agent.jumpToTurn({
             turnId: targetTurnId,
             cardId: targetCardId,
             workId: targetWorkId,
             query: query.trim() || undefined,
           });
-          if (current !== request.current) return;
+          if (current !== request.current || seq !== openSeq.current) return;
           if (!jump.found) {
             setActiveIndex(0);
             setHits((prev) => prev.filter((item) => item.id !== hit.id));
@@ -140,6 +142,7 @@ export function LoomiTimelineSearchBar({
           }
         } else if (!agent.view?.cards.some((c) => c.id === targetCardId)) {
           await agent.refresh();
+          if (current !== request.current || seq !== openSeq.current) return;
         }
         agent.focus({ cardId: targetCardId, workId: targetWorkId, basis: true });
         onOpenRightPane?.();
@@ -148,6 +151,7 @@ export function LoomiTimelineSearchBar({
       }
       if (hit.turnId) {
         const current = request.current;
+        const seq = ++openSeq.current;
         const jump = await agent.jumpToTurn({
           turnId: hit.turnId,
           cardId: hit.cardId,
@@ -155,7 +159,7 @@ export function LoomiTimelineSearchBar({
           productId: hit.productId,
           query: query.trim() || undefined,
         });
-        if (current !== request.current) return;
+        if (current !== request.current || seq !== openSeq.current) return;
         if (!jump.found) {
           setActiveIndex(0);
           setHits((prev) => prev.filter((item) => item.id !== hit.id));

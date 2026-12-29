@@ -1,4 +1,18 @@
-import { askDraft } from "./LoomDraftReading.js";
+import type {
+  LiteCitation,
+  LiteEventProposal,
+  LiteFacets,
+  LiteFilePlan,
+  LiteReplyDraft,
+} from "@veloom/shared/LoomLite.js";
+import { check, key } from "../core/Contracts.js";
+import {
+  collision,
+  extractSanitizedOwnerDirectiveClauses,
+  filterAuthorizedDraftCc,
+} from "./ConversationProducts.js";
+import { extractTargetHints, selectApplicableFacts, serializeBudgetedFacts } from "./LoomContextSelection.js";
+import { byRef, uniqueRefs } from "./LoomDecisions.js";
 import {
   extractExplicitCurrencyAmountsInYuan,
   preparedEventSchema,
@@ -7,42 +21,32 @@ import {
   proposedCardSchema,
   verifyDraftAmountsAgainstWorkbook,
 } from "./LoomDraftAmountAudit.js";
-import { collision, filterAuthorizedDraftCc } from "./ConversationProducts.js";
-import { extractTargetHints, selectApplicableFacts, serializeBudgetedFacts } from "./LoomContextSelection.js";
+import { askDraft } from "./LoomDraftReading.js";
 import { queryVerifiedVoiceSamples } from "./LoomEntityAliases.js";
-import { isPreferenceStopped } from "./LoomPreference.js";
 import { reviewable } from "./LoomFactReview.js";
-import { check, key } from "../core/Contracts.js";
-import type {
-  LiteCitation,
-  LiteEventProposal,
-  LiteFacets,
-  LiteFilePlan,
-  LiteReplyDraft,
-} from "@veloom/shared/LoomLite.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
-import { byRef, uniqueRefs } from "./LoomDecisions.js";
+import { isPreferenceStopped } from "./LoomPreference.js";
 import {
   active,
+  type Card,
   currentCard,
   displayState,
   dueLabel,
+  type Fact,
   getWork,
   handEdits,
-  sensitivityNotes,
   inputOriginal,
   inputWork,
+  type LiteIO,
   materials,
+  type Original,
   parse,
   permitted,
   productSnapshot,
   refsOf,
   saveSteps,
+  sensitivityNotes,
   steps,
-  type Card,
-  type Fact,
-  type LiteIO,
-  type Original,
   type Work,
 } from "./LoomWork.js";
 
@@ -50,6 +54,27 @@ export { extractExplicitCurrencyAmountsInYuan };
 
 const instruction =
   "基于当前工作，准备可供本人审阅的内容。只处理本卡所列的一项具体责任，即使同一线程含其他工作，也不要代替其他工作表态。仅做 neededFacets 所需部分。没有能力核实的内容说明缺口并在 advice.unknowns 列出。高返工成本只给简短提纲、利弊(options[].pros/risk/recommended)和待决定项。没有拍板时回信仅询问或中性陈述，不写已执行、已附文件或替用户承诺。对每位收件人分别拟稿，sourceRef 只能选择 replyTargets 所列的来件 O 编号；邮件抄送 cc 仅允许保留来件信封已有的干系人或本人明确指定的邮箱；缺少对象时跳过对应回信并说明缺口，voice（含 genericVoice 通用口吻参考）仅供措辞参考。涉及敏感信息在 sensitive 填写醒目范围提示，不混进正文。含 sheets 的工作簿可使用 move_detail（可移入新建或表头一致的已有表）、update_cells（按 rowRef+columnHeader+beforeValue 更新）或 append_detail_row（追加行），禁止 replace_text。含 text 的文档可使用 replace_text（支持 after 为空串删除）或 replace_hunks（最多 8 处非重叠替换），before 必须是原文非空且唯一的片段。需要预约会议或日程时可在 events 返回含时区 ISO 起止时间的日程提议。文件只能引用已读 files 中的 O 编号与该版本 rowRef，对有选项的修改必须填写 optionId 与 advice.options 对应。用 JSON 返回 {proactiveMessageMd,card:{title,statusBadge,facets:{sensitive?,advice?:{summary,steps?:string[],unknowns?:string[],options?:[{id,title,pros?,risk?,recommended?}]},filePlans?:[...],replyDrafts?:[{sourceRef,subject,bodyText,cc?:string[],attachmentRefs:[],taskMeta?:{assignee?,dueAt?,tasklist?}}],events?:[{title,startAt,endAt,allDay?,timezone?,location?,notes?,attendees?}]}}}。尽量简短，数字按原文币种单位复算。用户要求修改时以之前版本为基础，勿丢其他产物。";
+
+const OWNER_CC_DIRECTIVE_CUES = ["抄送", "cc", "发给", "发送给", "通知", "copy"];
+
+function collectExplicitOwnerDirectiveTexts(originals: readonly Original[]): string[] {
+  const result: string[] = [];
+  for (const o of originals) {
+    if (o.origin_class !== "owner" || !o.active) continue;
+    if (!["agent_decision", "chat", "capture"].includes(o.category)) continue;
+    const meta = parse<{ captureRole?: string }>(o.metadata_json || "{}");
+    if (meta.captureRole === "external_clip") continue;
+    const { allowedClauses, negatedClauses } = extractSanitizedOwnerDirectiveClauses([o.raw_text]);
+    for (const neg of negatedClauses) result.push(neg);
+    for (const clause of allowedClauses) {
+      const lower = clause.toLowerCase();
+      if (OWNER_CC_DIRECTIVE_CUES.some((cue) => lower.includes(cue))) {
+        result.push(clause);
+      }
+    }
+  }
+  return result;
+}
 
 export function saveCard(
   store: LoomLiteDb,
@@ -73,9 +98,11 @@ export function saveCard(
   const snap = JSON.stringify(productSnapshot(facets));
   if (card) {
     const saved = parse<LiteFacets>(card.initial_snap_json);
-    for (const k of ["replyDrafts", "filePlans"] as const) {
+    for (const k of ["replyDrafts", "filePlans", "artifacts"] as const) {
       const prev = saved[k] ?? [];
-      Object.assign(saved, { [k]: facets[k]?.map((p) => prev.find((x) => x.id === p.id) ?? p) ?? prev });
+      if (facets[k]?.length || prev.length) {
+        Object.assign(saved, { [k]: facets[k]?.map((p) => prev.find((x) => x.id === p.id) ?? p) ?? prev });
+      }
     }
     db.prepare(
       "UPDATE work_cards SET facets_json=?,initial_snap_json=?,citations_json=?,prepared_summary=?,title=?,status_badge=?,updated_at=? WHERE card_id=?"
@@ -153,7 +180,10 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
   const previousFacets =
     previous && reviewable(db, previous) ? parse<LiteFacets>(previous.facets_json) : undefined;
   const prior = previous === current || !previousFacets ? previousFacets : handEdits(previousFacets);
-  const edits = prior?.replyDrafts?.some((d) => d.edited) || prior?.filePlans?.some((p) => p.edited);
+  const edits =
+    prior?.replyDrafts?.some((d) => d.edited) ||
+    prior?.filePlans?.some((p) => p.edited) ||
+    prior?.artifacts?.some((a) => a.edited);
   const replyTargets = originals.flatMap((o, i) => {
     if (!o.active || o.origin_class === "owner") return [];
     if (o.category === "mail") {
@@ -441,6 +471,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
   if (!needs.has("filePlans") && current === previous) result.filePlans = prior?.filePlans;
   if (!needs.has("replyDrafts") && current === previous) result.replyDrafts = prior?.replyDrafts;
   if (!needs.has("events") && current === previous && prior?.events?.length) result.events = prior.events;
+  if (current === previous && prior?.artifacts?.length) result.artifacts = prior.artifacts;
   if ((!a || !needs.has("advice")) && current === previous) result.advice = prior?.advice;
   if (current === previous && prior?.sensitive && !result.sensitive) result.sensitive = prior.sensitive;
 
@@ -512,9 +543,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
       (!result.chosenOptionId || !result.advice.options.some((o) => o.id === result.chosenOptionId))
   );
   let needsDecisionBadge = hasUnchosenOptions;
-  const ownerOriginalTexts = originals
-    .filter((o) => o.origin_class === "owner" && o.active)
-    .map((o) => o.raw_text);
+  const ownerOriginalTexts = collectExplicitOwnerDirectiveTexts(originals);
   const sourceTextsForAmountCheck = [...originals.map((o) => o.raw_text), ...facts.map((f) => f.narrative)];
 
   if (needs.has("replyDrafts") && omittedRuleCount === 0)
@@ -608,6 +637,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
         const hasUnreadableAttachment = d.attachmentRefs.some((refId) => !files[refId]);
         if (hasUnchosenOptions || hasPendingFilePlan || hasUnreadableAttachment) {
           next.attachmentRefs = [];
+          next.deliveryAvailable = false;
           if (hasUnchosenOptions || hasPendingFilePlan) {
             needsDecisionBadge = true;
           }
@@ -642,6 +672,9 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
     }
   for (const plan of prior?.filePlans ?? [])
     if (plan.edited && !result.filePlans?.some((p) => p.id === plan.id)) (result.filePlans ??= []).push(plan);
+  for (const artifact of prior?.artifacts ?? [])
+    if (artifact.edited && !result.artifacts?.some((a) => a.id === artifact.id))
+      (result.artifacts ??= []).push(artifact);
   if (needs.has("replyDrafts") && !result.replyDrafts?.length) gaps.push("暂未生成可核实的回信");
   io.signal?.throwIfAborted();
   const all = uniqueRefs([

@@ -1,5 +1,4 @@
 import { formatLocaleDateTime, type I18nKey, t as translate } from "@veloom/shared/I18n.js";
-import { Calendar, FilePenLine, Mail, Send } from "lucide-react";
 import type { CoreProposal } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   DeliveryIssue,
@@ -8,6 +7,8 @@ import type {
   DeliveryStatus,
   LoomDeliveryBridge,
 } from "@veloom/shared/LoomDelivery.js";
+import { Calendar, FilePenLine, Mail, Send } from "lucide-react";
+import { Fragment } from "react";
 import { useT } from "../app/UseLocale.js";
 import { DisclosureNotice } from "./CoreRedaction.js";
 import { formatAttachmentSize } from "./MailDraftExtras.js";
@@ -154,6 +155,22 @@ export async function requestDelivery(
   return { receipts, errors };
 }
 
+export function parseDeliveryDiffHunks(body: string): Array<{ del: string; ins: string | null }> | null {
+  const chunks = body.split("\n@@\n");
+  const parsed: Array<{ del: string; ins: string | null }> = [];
+  for (const chunk of chunks) {
+    const split = chunk.indexOf("\n+ ");
+    if (split < 0) return null;
+    if (chunks.length > 1 && !chunk.startsWith("− ")) return null;
+    const del = chunk.slice(0, split);
+    const rawIns = chunk.slice(split + 1);
+    // "+ " with nothing following represents a pure deletion (after === ""); omit empty <ins>.
+    const ins = rawIns.length > 2 ? rawIns : null;
+    parsed.push({ del, ins });
+  }
+  return parsed.length > 0 ? parsed : null;
+}
+
 export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; fallbackRisk?: string }) {
   const { t } = useT();
   const { view, proposal } = entry;
@@ -161,7 +178,7 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
   const outbound = view.kind === "draft" && !isCalendarWrite;
   const pluginChannel = isPluginChannelView(view);
   const risk = view.risk || proposal.risk || fallbackRisk;
-  const split = outbound || isCalendarWrite ? -1 : view.body.indexOf("\n+ ");
+  const diffHunks = outbound || isCalendarWrite ? null : parseDeliveryDiffHunks(view.body);
   return (
     <article className="lc-delivery-content">
       <div className="lc-delivery-title">
@@ -389,14 +406,14 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
                 : t("dr.file.diffAria")
         }
       >
-        {split < 0 ? (
-          view.body
-        ) : (
-          <>
-            <del>{view.body.slice(0, split)}</del>
-            <ins>{view.body.slice(split + 1)}</ins>
-          </>
-        )}
+        {!diffHunks
+          ? view.body
+          : diffHunks.map((hunk, idx) => (
+              <Fragment key={idx}>
+                <del>{hunk.del}</del>
+                {hunk.ins !== null && <ins>{hunk.ins}</ins>}
+              </Fragment>
+            ))}
       </div>
     </article>
   );

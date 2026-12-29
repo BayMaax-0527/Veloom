@@ -288,7 +288,10 @@ export async function handleTemporaryScope(
       identity = binding.fingerprint;
     } else if (kind === "file") {
       binding = await projectBinding(p, domain, access.excludedRoot);
-      const file = await temporaryFile(p, target, access.excludedRoot, access.exportOrigins, live);
+      const file = await temporaryFile(p, target, access.excludedRoot, access.exportOrigins, live, {
+        protectedFilePatterns: access.protectedFilePatterns,
+        dataDir: rt?.dataDir,
+      });
       identity = file.identity;
       check(file.modified > lastLiteClear(store, binding), unavailable);
     } else {
@@ -481,7 +484,10 @@ async function sample(
   } else {
     const binding = await projectBinding(p, data.domain, access.excludedRoot);
     check(binding.fingerprint === data.fingerprint, unavailable);
-    const file = await temporaryFile(p, data.target, access.excludedRoot, access.exportOrigins, live);
+    const file = await temporaryFile(p, data.target, access.excludedRoot, access.exportOrigins, live, {
+      protectedFilePatterns: access.protectedFilePatterns,
+      dataDir: rt?.dataDir,
+    });
     check(file.identity === data.identity && file.modified > lastLiteClear(store, binding), unavailable);
     live();
     if (file.stamp !== data.stamp) {

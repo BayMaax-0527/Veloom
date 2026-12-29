@@ -1,67 +1,38 @@
-import type { LiteCardView, LiteRequest } from "@veloom/shared/LoomLite";
-import { useState } from "react";
+import type { LiteCardView, LiteCitation, LiteRequest } from "@veloom/shared/LoomLite";
 import { useT } from "../app/UseLocale.js";
-import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { pushFloatingToast } from "./FloatingToast.js";
-import styles from "./LoomiCards.module.css";
 
 function buildMuteTopicDismissRequest(cardId: string): LiteRequest {
-  const req: LiteRequest & { muteTopic?: boolean } = {
+  return {
     op: "dismiss",
     cardId,
     muteTopic: true,
   };
-  return req as LiteRequest;
 }
 
-export function LoomiDismissFeedbackRow({ card, agent }: { card: LiteCardView; agent: AgentController }) {
-  const { t } = useT();
-  const [routed, setRouted] = useState(false);
-
-  if (card.state !== "dismissed") return null;
-
+function hasCitableMuteSource(card: LiteCardView, workCitations?: readonly LiteCitation[]): boolean {
   return (
-    <div className={styles.foot}>
-      <div className={styles.footLeft}>
-        <span className={styles.footHint}>
-          {routed ? t("lc.card.routedSimilarToDigest") : t("lc.card.dismissedToast")}
-        </span>
-      </div>
-      {!routed && (
-        <div className={styles.footRight}>
-          <button
-            type="button"
-            className={`${styles.btn} ${styles.btnSoft} ${styles.btnXs}`}
-            disabled={!!agent.pending}
-            onClick={async () => {
-              const ok = await agent.run(buildMuteTopicDismissRequest(card.id));
-              if (ok) {
-                setRouted(true);
-                pushFloatingToast(t("lc.card.routedSimilarToDigest"), { tone: "success" });
-              }
-            }}
-          >
-            {t("lc.card.routeSimilarToDigest")}
-          </button>
-        </div>
-      )}
-    </div>
+    card.citations.some((c) => Boolean(c.originalId)) ||
+    Boolean(workCitations?.some((c) => Boolean(c.originalId)))
   );
 }
 
 export function LoomiDismissActionButton({
   card,
+  workCitations,
   pending,
   run,
   close,
 }: {
   card: LiteCardView;
+  workCitations?: readonly LiteCitation[];
   pending: boolean;
   run: (request: LiteRequest) => Promise<boolean>;
   close: () => void;
 }) {
   const { t } = useT();
+  const canMuteSimilar = hasCitableMuteSource(card, workCitations);
 
   return (
     <Button
@@ -73,14 +44,22 @@ export function LoomiDismissActionButton({
           close();
           pushFloatingToast(t("lc.card.dismissedToast"), {
             tone: "info",
-            action: {
-              label: t("lc.card.routeSimilarToDigest"),
-              onClick: () => {
-                void run(buildMuteTopicDismissRequest(card.id)).then((ok) => {
-                  if (ok) pushFloatingToast(t("lc.card.routedSimilarToDigest"), { tone: "success" });
-                });
-              },
-            },
+            ...(canMuteSimilar
+              ? {
+                  action: {
+                    label: t("lc.card.routeSimilarToDigest"),
+                    onClick: () => {
+                      void run(buildMuteTopicDismissRequest(card.id)).then((ok) => {
+                        if (ok) {
+                          pushFloatingToast(t("lc.card.routedSimilarToDigest"), { tone: "success" });
+                        } else {
+                          pushFloatingToast(t("lc.card.routeSimilarFailed"), { tone: "error" });
+                        }
+                      });
+                    },
+                  },
+                }
+              : {}),
           });
         }
       }}

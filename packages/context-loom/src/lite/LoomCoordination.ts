@@ -219,6 +219,10 @@ export function extractOriginalTimeWindows(
     searchPos = mIdx + 1;
     const month = readDigitsBefore(combined, mIdx, 2);
     const afterMonth = readDigitsAfter(combined, mIdx + 1, 2);
+    let daySuffixIdx = afterMonth ? afterMonth.nextIdx : -1;
+    while (daySuffixIdx >= 0 && daySuffixIdx < combined.length && combined[daySuffixIdx] === " ") {
+      daySuffixIdx += 1;
+    }
     if (
       month &&
       month >= 1 &&
@@ -226,15 +230,35 @@ export function extractOriginalTimeWindows(
       afterMonth &&
       afterMonth.value >= 1 &&
       afterMonth.value <= 31 &&
-      (combined[afterMonth.nextIdx] === "日" || combined[afterMonth.nextIdx] === "号")
+      daySuffixIdx >= 0 &&
+      (combined[daySuffixIdx] === "日" || combined[daySuffixIdx] === "号")
     ) {
-      let year = refDate.getFullYear();
-      const beforeMonthPos = mIdx - String(month).length - 1;
-      if (beforeMonthPos >= 0 && combined[beforeMonthPos] === "年") {
-        const parsedYear = readDigitsBefore(combined, beforeMonthPos, 4);
-        if (parsedYear && parsedYear >= 2000 && parsedYear <= 2100) year = parsedYear;
+      let scanBack = mIdx - 1;
+      while (scanBack >= 0 && combined[scanBack] === " ") scanBack -= 1;
+      let monthDigits = 0;
+      while (scanBack >= 0 && monthDigits < 2) {
+        const code = combined.charCodeAt(scanBack);
+        if (code < 48 || code > 57) break;
+        scanBack -= 1;
+        monthDigits += 1;
       }
-      candidateDays.push({ year, month, day: afterMonth.value, pos: afterMonth.nextIdx + 1 });
+      while (scanBack >= 0 && combined[scanBack] === " ") scanBack -= 1;
+      let year = refDate.getFullYear();
+      let hasExplicitYear = false;
+      if (scanBack >= 0 && combined[scanBack] === "年") {
+        const parsedYear = readDigitsBefore(combined, scanBack, 4);
+        if (parsedYear && parsedYear >= 2000 && parsedYear <= 2100) {
+          year = parsedYear;
+          hasExplicitYear = true;
+        }
+      }
+      if (!hasExplicitYear) {
+        const parsedTs = new Date(year, month - 1, afterMonth.value, 0, 0, 0, 0).getTime();
+        if (refDate.getTime() - parsedTs > 180 * DAY_MS) {
+          year += 1;
+        }
+      }
+      candidateDays.push({ year, month, day: afterMonth.value, pos: daySuffixIdx + 1 });
       const dayStart = new Date(year, month - 1, afterMonth.value, 0, 0, 0, 0).getTime();
       broadWindows.push({ start: dayStart, end: dayStart + DAY_MS });
     }
@@ -278,6 +302,7 @@ function rangesOverlap(a: TimeRange, b: TimeRange): boolean {
 function detectLocalOnlyBusyConflicts(
   store: LoomLiteDb,
   otherDomain: LiteDomain,
+  now: number,
   localItems: ReadonlyArray<{ o: Original; tag: string; preciseSlots: TimeRange[] }>
 ): DomainCoordinationLink[] {
   const withPrecise = localItems.filter((item) => item.preciseSlots.length > 0);
@@ -289,9 +314,9 @@ function detectLocalOnlyBusyConflicts(
        FROM originals o JOIN sources_cursor s USING(source_id)
        WHERE o.domain=? AND s.domain=o.domain
          AND s.category='calendar' AND s.access_tier='local_only' AND s.collection_state='active'
-         AND o.active=1 AND o.external_object<>''`
+         AND o.active=1 AND o.external_object<>'' AND o.observed_at<=?`
     )
-    .all(otherDomain) as Array<{ metadata_json: string }>;
+    .all(otherDomain, now) as Array<{ metadata_json: string }>;
   if (!busyRows.length) return [];
 
   const busySlots: TimeRange[] = [];
@@ -337,6 +362,8 @@ function prefilterRemoteFullCandidates(
     allBroadWindows.push({ start: now - DAY_MS, end: now + 30 * DAY_MS });
   }
   if (allBroadWindows.length > 0) {
+    const minWinStart = Math.min(...allBroadWindows.map((w) => w.start)) - 1000;
+    const maxWinEnd = Math.max(...allBroadWindows.map((w) => w.end)) + 1000;
     const calRows = db
       .prepare(
         `SELECT o.*, s.category
@@ -344,9 +371,20 @@ function prefilterRemoteFullCandidates(
          WHERE o.domain=? AND s.domain=o.domain
            AND s.category='calendar' AND s.access_tier='full' AND s.collection_state='active'
            AND o.active=1 AND o.external_object<>'' AND o.ingest_status!='system_ignored' AND o.observed_at<=?
+           AND (
+             unixepoch(json_extract(o.metadata_json,'$.calendar.start')) IS NULL
+             OR (
+               unixepoch(json_extract(o.metadata_json,'$.calendar.start')) * 1000 < ?
+               AND coalesce(
+                 unixepoch(json_extract(o.metadata_json,'$.calendar.end')) * 1000,
+                 unixepoch(json_extract(o.metadata_json,'$.calendar.start')) * 1000 + 86400000
+               ) > ?
+             )
+           )
+         ORDER BY coalesce(unixepoch(json_extract(o.metadata_json,'$.calendar.start')) * 1000, o.occurred_at) DESC
          LIMIT 256`
       )
-      .all(otherDomain, now) as unknown as Original[];
+      .all(otherDomain, now, maxWinEnd, minWinStart) as unknown as Original[];
     for (const row of calRows) {
       const parsed = parseCalendarRange(row.metadata_json);
       if (!parsed || parsed.cancelled) continue;
@@ -445,7 +483,7 @@ export async function coordinateDomains(
   }));
 
   // 1) Pure host-local SQLite time-range comparison against `mode="busy"` (`local_only`) calendars (zero LLM, zero text!)
-  const busyConflicts = detectLocalOnlyBusyConflicts(store, other, analyzedLocal);
+  const busyConflicts = detectLocalOnlyBusyConflicts(store, other, io.now, analyzedLocal);
 
   // 2) SQLite zero-LLM pre-filter for `full` cross-domain candidates; skip S2 call completely when empty!
   const remote = prefilterRemoteFullCandidates(store, other, io.now, analyzedLocal);

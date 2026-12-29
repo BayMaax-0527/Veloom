@@ -187,6 +187,7 @@ test("P3-01: Attribution gate filters info_only, unbacked owner_commitment, and 
 
   ingestMsg(s, "d-p1-im", t0 + 3 * MINUTE, "@张经理 一期采购合同审批麻烦尽快确认。", {
     source_id: "cli:feishu",
+    actor_id: "legal@corp.example",
     title: "催办一期合同",
   });
   ingestMsg(s, "d-p2-mail", t0 + 3 * MINUTE, "另外请审阅二期采购合同审批。", {

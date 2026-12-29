@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
 import {
   extractTargetHints,
+  isFactEligibleForTargetContext,
   isNotificationPreference,
   selectApplicableFacts,
 } from "./LoomContextSelection.js";
@@ -433,6 +434,7 @@ export function makeContext(
     };
     const res = searchLoomDetailed(db, question, {
       ...scope,
+      aliasIndex,
       at: io.now,
       knownAt: io.now,
       limit: 20,
@@ -475,6 +477,7 @@ export function makeContext(
       };
       const res = searchLoomDetailed(db, structuredQuery, {
         ...scope,
+        aliasIndex,
         at: io.now,
         knownAt: io.now,
         limit: 16,
@@ -586,6 +589,7 @@ export function makeContext(
 
   // Ensure active supersession_key / owner-correction anchor facts for matched topic_keys are present in `picked`
   if (exactMatchedTopics.size > 0) {
+    const expandedTargets = aliasIndex.expandVerifiedTargets(targets);
     const anchorRows = (
       db
         .prepare(
@@ -598,14 +602,24 @@ export function makeContext(
            LIMIT 16`
         )
         .all(domain, io.now, io.now, io.now, JSON.stringify([...exactMatchedTopics])) as unknown as Fact[]
-    ).filter((f) => factVisible(f) && !isPreferenceStopped(f) && !isNotificationPreference(f));
+    ).filter(
+      (f) =>
+        factVisible(f) &&
+        !isPreferenceStopped(f) &&
+        !isNotificationPreference(f) &&
+        isFactEligibleForTargetContext(f, expandedTargets, aliasIndex)
+    );
 
+    const anchorsToInsert: Fact[] = [];
     for (const anchor of anchorRows) {
       if (pickedIds.has(anchor.fact_id)) continue;
       pickedIds.add(anchor.fact_id);
-      // Insert right before fallback facts so anchor facts receive early F# slots
+      anchorsToInsert.push(anchor);
+    }
+    if (anchorsToInsert.length > 0) {
+      // Insert right before fallback facts in a single splice to preserve SQL priority order
       const insertAt = Math.min(picked.length, selectedFacts.matchedFactCount);
-      picked.splice(insertAt, 0, anchor);
+      picked.splice(insertAt, 0, ...anchorsToInsert);
     }
   }
 

@@ -151,6 +151,97 @@ function validHeaderRow(sheet: Sheet): string[] {
   return headers;
 }
 
+interface ExtendedSumEdit {
+  ownerSheet: string;
+  beforeRowNum: number;
+  afterRowNum: number;
+  colIdx: number;
+  beforeFormula: string;
+  afterFormula: string;
+  parsed: ParsedColumnSum;
+}
+
+interface SheetAppendPlan {
+  hasBottomTotalRow: boolean;
+  prevLastDetailRow: number;
+  appendedRowNum: number;
+  extendedSums: ExtendedSumEdit[];
+}
+
+function isRowInternalFormulaOnly(formula: string, rowNum: number): boolean {
+  try {
+    rewriteRowInternalFormula(formula, rowNum, rowNum);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function planAppendIntoSheet(sheets: Sheet[], sheet: Sheet): SheetAppendPlan {
+  const lastRow = sheet.rows.at(-1)!;
+  const prevRow = sheet.rows.length >= 3 ? sheet.rows.at(-2) : undefined;
+  const isVerifiableBottomSum = (v: XlsxCellScalar): boolean => {
+    if (!prevRow || lastRow.row !== prevRow.row + 1 || typeof v !== "string" || !isFormulaScalar(v)) {
+      return false;
+    }
+    const parsed = parseColumnSum(v, sheet.name);
+    return Boolean(
+      parsed &&
+        parsed.targetSheet.toLowerCase() === sheet.name.toLowerCase() &&
+        parsed.startRow >= 2 &&
+        parsed.startRow <= prevRow.row &&
+        parsed.endRow === prevRow.row
+    );
+  };
+  const hasBottomTotalRow = lastRow.values.some(isVerifiableBottomSum);
+  if (lastRow.row > 1) {
+    const hasUnverifiableBottomFormula = lastRow.values.some(
+      (v) =>
+        typeof v === "string" &&
+        isFormulaScalar(v) &&
+        !isVerifiableBottomSum(v) &&
+        !isRowInternalFormulaOnly(v, lastRow.row)
+    );
+    check(!hasUnverifiableBottomFormula, "目标工作表底部存在复杂或无法完整核验的合计公式，请在原表中核对。");
+  }
+
+  const prevLastDetailRow = hasBottomTotalRow ? prevRow!.row : lastRow.row;
+  const appendedRowNum = hasBottomTotalRow ? lastRow.row : lastRow.row + 1;
+  const extendedSums: ExtendedSumEdit[] = [];
+
+  if (prevLastDetailRow >= 2) {
+    for (const s of sheets) {
+      for (const r of s.rows) {
+        for (const [cIdx, val] of r.values.entries()) {
+          if (typeof val !== "string" || !isFormulaScalar(val)) continue;
+          const parsed = parseColumnSum(val, s.name);
+          if (!parsed || parsed.targetSheet.toLowerCase() !== sheet.name.toLowerCase()) continue;
+          if (
+            parsed.startRow >= 2 &&
+            parsed.startRow <= prevLastDetailRow &&
+            parsed.endRow === prevLastDetailRow
+          ) {
+            const afterRowNum =
+              hasBottomTotalRow && s === sheet && r.row >= appendedRowNum ? r.row + 1 : r.row;
+            const afterFormula = `=SUM(${parsed.sheetPrefix}${parsed.startColToken}${parsed.startRow}:${parsed.endColToken}${appendedRowNum})`;
+            extendedSums.push({
+              ownerSheet: s.name,
+              beforeRowNum: r.row,
+              afterRowNum,
+              colIdx: cIdx,
+              beforeFormula: val,
+              afterFormula,
+              parsed,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return { hasBottomTotalRow, prevLastDetailRow, appendedRowNum, extendedSums };
+}
+
 function locateMove(sheets: Sheet[], intent: Move) {
   const matches = sheets
     .filter((s) => !s.hidden)
@@ -169,6 +260,7 @@ function locateMove(sheets: Sheet[], intent: Move) {
     "目标工作表已存在或名称无效"
   );
   const existingDest = sheets.find((s) => s.name === destName);
+  let destPlan: SheetAppendPlan | undefined;
   if (existingDest) {
     check(!existingDest.hidden && existingDest !== sheet, "目标工作表不可为原表或隐藏表");
     const destHeaders = existingDest.rows[0]?.values ?? [];
@@ -178,6 +270,7 @@ function locateMove(sheets: Sheet[], intent: Move) {
         hash(trimTrailingNulls(destHeaders)) === hash(trimTrailingNulls(headers)),
       "目标工作表已存在但表头不一致"
     );
+    destPlan = planAppendIntoSheet(sheets, existingDest);
   } else {
     const validated = validateExcelSheetName(
       destName,
@@ -186,11 +279,11 @@ function locateMove(sheets: Sheet[], intent: Move) {
     check(validated.ok, "目标工作表已存在或名称无效");
   }
 
-  const destRowNum = existingDest ? (existingDest.rows.at(-1)?.row ?? 1) + 1 : 2;
+  const destRowNum = destPlan ? destPlan.appendedRowNum : 2;
   const movedValues = row.values.map((v) =>
     typeof v === "string" && isFormulaScalar(v) ? rewriteRowInternalFormula(v, row.row, destRowNum) : v
   );
-  return { sheet, row, headers, existingDest, destRowNum, movedValues };
+  return { sheet, row, headers, existingDest, destPlan, destRowNum, movedValues };
 }
 
 function verifyMovedSum(
@@ -202,7 +295,7 @@ function verifyMovedSum(
   movedRow: Row
 ) {
   const parsed = parseColumnSum(formula, owner);
-  if (!parsed || parsed.targetSheet !== source.name) return;
+  if (!parsed || parsed.targetSheet.toLowerCase() !== source.name.toLowerCase()) return;
   if (selected.row < parsed.startRow || selected.row > parsed.endRow) return;
   const total = sumSheetRange(source, parsed.startRow, parsed.endRow, parsed.column);
   const current = sumSheetRange(remaining, parsed.startRow, parsed.endRow - 1, parsed.column);
@@ -221,7 +314,7 @@ function verifyMovedSum(
 }
 
 export function checkMovedRows(before: Sheet[], after: Sheet[], intent: Move) {
-  const { sheet, row, headers, existingDest, destRowNum, movedValues } = locateMove(before, intent);
+  const { sheet, row, headers, existingDest, destPlan, destRowNum, movedValues } = locateMove(before, intent);
   const other = existingDest ? after.find((s) => s.name === existingDest.name) : after.at(-1);
   if (!existingDest) {
     check(
@@ -237,47 +330,80 @@ export function checkMovedRows(before: Sheet[], after: Sheet[], intent: Move) {
       "目标工作表中的明细与已选对象不一致。"
     );
   }
-  const movedRowInDest = requireItem(other?.rows.at(-1), "新工作表中的明细与已选对象不一致。");
+  const movedRowInDest = requireItem(
+    other?.rows.find((r) => r.row === destRowNum),
+    "新工作表中的明细与已选对象不一致。"
+  );
   const remaining = requireItem(after.find((s) => s.name === sheet.name));
   const totals: NonNullable<LiteFilePlan["workbook"]>["totals"] = [];
   const notes = [
     sheet.name + " 第 " + row.row + " 行 → " + other!.name,
     headers.map((label, i) => label + " " + (movedValues[i] ?? "")).join(" · "),
   ];
+  const destSumOverrideKey = (sheetName: string, rowNum: number, colIdx: number) =>
+    `${sheetName}#${rowNum}#${colIdx}`;
+  const destSumOverrides = new Map(
+    (destPlan?.extendedSums ?? []).map((item) => [
+      destSumOverrideKey(item.ownerSheet, item.afterRowNum, item.colIdx),
+      item,
+    ])
+  );
   for (const [i, source] of before.entries()) {
     const result = after[i]!;
-    const expected = source.rows
-      .filter((r) => r !== row)
-      .map((r) => {
-        const position = source === sheet && r.row > row.row ? r.row - 1 : r.row;
-        const values = r.values.map((value) => {
-          if (typeof value !== "string" || !isFormulaScalar(value)) return value;
-          const next = rewriteFormulaReferences(value, source.name, sheet.name, {
-            startRow: row.row,
+    const expected: Array<readonly [number, XlsxCellScalar[]]> = [];
+    for (const r of source.rows) {
+      if (source === sheet && r === row) continue;
+      if (existingDest && destPlan?.hasBottomTotalRow && source === existingDest && r.row === destRowNum) {
+        expected.push([destRowNum, movedValues] as const);
+      }
+      const posAfterDestInsert =
+        existingDest && destPlan?.hasBottomTotalRow && source === existingDest && r.row >= destRowNum
+          ? r.row + 1
+          : r.row;
+      const position = source === sheet && r.row > row.row ? r.row - 1 : posAfterDestInsert;
+      const values = r.values.map((rawVal, cIdx) => {
+        let value = rawVal;
+        const override = destSumOverrides.get(destSumOverrideKey(source.name, posAfterDestInsert, cIdx));
+        if (override) {
+          value = override.afterFormula;
+        } else if (
+          existingDest &&
+          destPlan?.hasBottomTotalRow &&
+          typeof value === "string" &&
+          isFormulaScalar(value)
+        ) {
+          value = rewriteFormulaReferences(value, source.name, existingDest.name, {
+            insertBeforeRow: destRowNum,
             count: 1,
           });
-          if (value !== next) {
-            const total = verifyMovedSum(value, source.name, sheet, row, remaining, movedRowInDest);
-            notes.push(source.name + " " + value + " → " + next);
-            if (total) {
-              notes.push(
-                total.label + " 独立求和 " + total.before + " = " + total.remaining + " + " + total.moved
-              );
-              if (
-                totals.length < 8 &&
-                total.label.length <= 100 &&
-                !totals.some(
-                  (t) => t.label === total.label && t.before === total.before && t.moved === total.moved
-                )
-              )
-                totals.push(total);
-            }
-          }
-          return next;
+        }
+        if (typeof value !== "string" || !isFormulaScalar(value)) return value;
+        const next = rewriteFormulaReferences(value, source.name, sheet.name, {
+          startRow: row.row,
+          count: 1,
         });
-        return [position, values] as const;
+        if (value !== next) {
+          const total = verifyMovedSum(value, source.name, sheet, row, remaining, movedRowInDest);
+          notes.push(source.name + " " + value + " → " + next);
+          if (total) {
+            notes.push(
+              total.label + " 独立求和 " + total.before + " = " + total.remaining + " + " + total.moved
+            );
+            if (
+              totals.length < 8 &&
+              total.label.length <= 100 &&
+              !totals.some(
+                (t) => t.label === total.label && t.before === total.before && t.moved === total.moved
+              )
+            )
+              totals.push(total);
+          }
+        }
+        return next;
       });
-    if (existingDest && source === existingDest) {
+      expected.push([position, values] as const);
+    }
+    if (existingDest && !destPlan?.hasBottomTotalRow && source === existingDest) {
       expected.push([destRowNum, movedValues] as const);
     }
     check(
@@ -286,6 +412,28 @@ export function checkMovedRows(before: Sheet[], after: Sheet[], intent: Move) {
           hash(result.rows.map((r) => [r.row, trimTrailingNulls(r.values)])),
       "原工作表存在其他变更，明细身份、数量或公式引用不符。"
     );
+  }
+  if (existingDest && destPlan && destPlan.extendedSums.length > 0) {
+    const afterDest = requireItem(after.find((s) => s.name === existingDest.name));
+    for (const item of destPlan.extendedSums) {
+      const destBefore = sumSheetRange(
+        existingDest,
+        item.parsed.startRow,
+        destPlan.prevLastDetailRow,
+        item.parsed.column
+      );
+      const destAfter = sumSheetRange(afterDest, item.parsed.startRow, destRowNum, item.parsed.column);
+      const movedAmt = evaluateRowNumericCell(movedRowInDest, item.parsed.column);
+      check(
+        Number.isFinite(destBefore) &&
+          Math.abs(destBefore + movedAmt - destAfter) <=
+            Number.EPSILON * Math.max(1, Math.abs(destBefore), Math.abs(destAfter)) * 8,
+        "目标工作表明细合计与修改前不符"
+      );
+      const label = String(headers[item.parsed.column] ?? item.parsed.colLetters);
+      notes.push(`${item.ownerSheet} ${item.beforeFormula} → ${item.afterFormula}`);
+      notes.push(`${existingDest.name} ${label} 独立求和 ${destBefore} + ${movedAmt} = ${destAfter}`);
+    }
   }
   const cells = headers
     .flatMap((label, index) => {
@@ -303,17 +451,28 @@ export function checkMovedRows(before: Sheet[], after: Sheet[], intent: Move) {
 
 export async function previewMove(raw: Buffer, version: string, intent: Move) {
   const before = await workbookRows(raw, version);
-  const { sheet, row, headers, existingDest, movedValues } = locateMove(before, intent);
+  const { sheet, row, headers, existingDest, destPlan, destRowNum, movedValues } = locateMove(before, intent);
   const workRaw = await materializeSharedFormulas(raw);
-  const ops: XlsxEditOp[] = existingDest
-    ? [
-        { op: "append_rows", sheet: existingDest.name, rows: [movedValues] },
-        { op: "delete_rows", sheet: sheet.name, startRow: row.row, count: 1 },
-      ]
-    : [
-        { op: "add_sheet", name: intent.destinationSheet, headers, rows: [movedValues] },
-        { op: "delete_rows", sheet: sheet.name, startRow: row.row, count: 1 },
-      ];
+  const ops: XlsxEditOp[] =
+    existingDest && destPlan
+      ? [
+          destPlan.hasBottomTotalRow
+            ? { op: "insert_rows", sheet: existingDest.name, beforeRow: destRowNum, rows: [movedValues] }
+            : { op: "append_rows", sheet: existingDest.name, rows: [movedValues] },
+          ...destPlan.extendedSums.map(
+            (item): XlsxEditOp => ({
+              op: "set_cell",
+              sheet: item.ownerSheet,
+              cell: indexToColLetters(item.colIdx + 1) + item.afterRowNum,
+              formula: item.afterFormula.slice(1),
+            })
+          ),
+          { op: "delete_rows", sheet: sheet.name, startRow: row.row, count: 1 },
+        ]
+      : [
+          { op: "add_sheet", name: intent.destinationSheet, headers, rows: [movedValues] },
+          { op: "delete_rows", sheet: sheet.name, startRow: row.row, count: 1 },
+        ];
   const { buffer } = await editXlsxBuffer(workRaw, ops);
   const after = await workbookRows(buffer, version);
   return { buffer, ...checkMovedRows(before, after, intent) };
@@ -402,7 +561,7 @@ export function checkUpdatedCells(before: Sheet[], after: Sheet[], intent: Updat
       for (const value of r.values) {
         if (typeof value !== "string" || !isFormulaScalar(value)) continue;
         const parsed = parseColumnSum(value, s.name);
-        if (!parsed || parsed.targetSheet !== sheet.name) continue;
+        if (!parsed || parsed.targetSheet.toLowerCase() !== sheet.name.toLowerCase()) continue;
         if (row.row < parsed.startRow || row.row > parsed.endRow) continue;
         const totalBefore = sumSheetRange(sheet, parsed.startRow, parsed.endRow, parsed.column);
         const totalAfter = sumSheetRange(afterSheet, parsed.startRow, parsed.endRow, parsed.column);
@@ -479,73 +638,12 @@ function locateAppendDetailRow(sheets: Sheet[], intent: AppendDetailRow) {
     if (typeof val === "string") check(!val.includes("\0") && val.length <= 2000, "追加明细行文本超出范围");
   }
 
-  const lastRow = sheet.rows.at(-1)!;
-  const prevRow = sheet.rows.length >= 3 ? sheet.rows.at(-2) : undefined;
-  const hasBottomTotalRow = Boolean(
-    prevRow &&
-      lastRow.row === prevRow.row + 1 &&
-      lastRow.values.some((v) => {
-        if (typeof v !== "string" || !isFormulaScalar(v)) return false;
-        const parsed = parseColumnSum(v, sheet.name);
-        return (
-          parsed !== undefined &&
-          parsed.targetSheet.toLowerCase() === sheet.name.toLowerCase() &&
-          parsed.endRow === prevRow.row
-        );
-      })
-  );
-
-  const prevLastDetailRow = hasBottomTotalRow ? prevRow!.row : lastRow.row;
-  const appendedRowNum = hasBottomTotalRow ? lastRow.row : lastRow.row + 1;
-
-  const extendedSums: Array<{
-    ownerSheet: string;
-    beforeRowNum: number;
-    afterRowNum: number;
-    colIdx: number;
-    beforeFormula: string;
-    afterFormula: string;
-    parsed: ParsedColumnSum;
-  }> = [];
-
-  if (prevLastDetailRow >= 2) {
-    for (const s of sheets) {
-      for (const r of s.rows) {
-        for (const [cIdx, val] of r.values.entries()) {
-          if (typeof val !== "string" || !isFormulaScalar(val)) continue;
-          const parsed = parseColumnSum(val, s.name);
-          if (!parsed || parsed.targetSheet.toLowerCase() !== sheet.name.toLowerCase()) continue;
-          if (
-            parsed.startRow >= 2 &&
-            parsed.startRow <= prevLastDetailRow &&
-            parsed.endRow === prevLastDetailRow
-          ) {
-            const afterRowNum =
-              hasBottomTotalRow && s === sheet && r.row >= appendedRowNum ? r.row + 1 : r.row;
-            const afterFormula = `=SUM(${parsed.sheetPrefix}${parsed.startColToken}${parsed.startRow}:${parsed.endColToken}${appendedRowNum})`;
-            extendedSums.push({
-              ownerSheet: s.name,
-              beforeRowNum: r.row,
-              afterRowNum,
-              colIdx: cIdx,
-              beforeFormula: val,
-              afterFormula,
-              parsed,
-            });
-          }
-        }
-      }
-    }
-  }
-
+  const plan = planAppendIntoSheet(sheets, sheet);
   return {
     sheet,
     headers,
-    hasBottomTotalRow,
-    prevLastDetailRow,
-    appendedRowNum,
+    ...plan,
     appendedValues: [...intent.values],
-    extendedSums,
   };
 }
 

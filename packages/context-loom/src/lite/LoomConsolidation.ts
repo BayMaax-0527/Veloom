@@ -3,9 +3,10 @@ import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
 import { z } from "zod";
 import { check, key } from "../core/Contracts.js";
 import { watching } from "./LoomCoordination.js";
-import { invalidateRelatedWork } from "./LoomFactMutations.js";
+import { invalidateRelatedWork, nextFactReview } from "./LoomFactMutations.js";
 import { reviewable } from "./LoomFactReview.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
+import { citedSources } from "./LoomSearch.js";
 import { ask, type Fact, type LiteIO, refsOf } from "./LoomWork.js";
 
 /**
@@ -99,6 +100,38 @@ function isImmutableFoldableEvent(db: DatabaseSync, fact: Fact, now: number): bo
   return true;
 }
 
+function hasConflictDrift(reviewJson: string | null | undefined): boolean {
+  if (!reviewJson) return false;
+  try {
+    return (JSON.parse(reviewJson) as { conflictDrift?: unknown })?.conflictDrift === true;
+  } catch {
+    return false;
+  }
+}
+
+function clearConflictDrift(reviewJson: string | null | undefined): string | null {
+  if (!reviewJson) return null;
+  try {
+    const parsed = JSON.parse(reviewJson) as Record<string, unknown>;
+    if (!("conflictDrift" in parsed)) return reviewJson;
+    const { conflictDrift: _drop, ...rest } = parsed;
+    return Object.keys(rest).length ? JSON.stringify(rest) : null;
+  } catch {
+    return reviewJson;
+  }
+}
+
+function factProjectScopeKey(db: DatabaseSync, fact: Pick<Fact, "domain" | "citations_json">): string {
+  const sources = citedSources(db, fact.citations_json, { domain: fact.domain, external: true });
+  if (!sources || !sources.length) return "__unscoped__";
+  const projects = [
+    ...new Set(
+      sources.map((s) => s.project_scope_id).filter((p): p is string => typeof p === "string" && p.length > 0)
+    ),
+  ].sort();
+  return projects.length > 0 ? projects.join("\0") : "__global__";
+}
+
 function isReconcilableDecision(db: DatabaseSync, fact: Fact, now: number): boolean {
   if (fact.fact_kind !== "decision" || fact.basis_kind === "owner" || fact.correction_note) return false;
   if (fact.recorded_until !== null || fact.valid_from > now) return false;
@@ -122,33 +155,44 @@ export function selectConsolidationClusters(
     )
     .all(domain, now, now, now) as unknown as Fact[];
 
-  const byTopic = new Map<string, { events: Fact[]; decisions: Fact[]; reviewFlagged: number }>();
+  // Partition by (topic_key, normalized project_scope_id set) so distinct projects under the same topic_key never fold or retire each other
+  const byBucket = new Map<
+    string,
+    { topicKey: string; events: Fact[]; decisions: Fact[]; reviewFlagged: number }
+  >();
 
   for (const f of activeFacts) {
     const topic = f.topic_key.trim();
     if (!topic) continue;
-    let group = byTopic.get(topic);
+    const isFoldable = isImmutableFoldableEvent(db, f, now);
+    const isDecision = !isFoldable && isReconcilableDecision(db, f, now);
+    if (!isFoldable && !isDecision) continue;
+    const scopeKey = factProjectScopeKey(db, f);
+    const bucketKey = `${topic}\0${scopeKey}`;
+    let group = byBucket.get(bucketKey);
     if (!group) {
-      group = { events: [], decisions: [], reviewFlagged: 0 };
-      byTopic.set(topic, group);
+      group = { topicKey: topic, events: [], decisions: [], reviewFlagged: 0 };
+      byBucket.set(bucketKey, group);
     }
-    if (f.review_at != null && f.review_at <= now) group.reviewFlagged += 1;
-    if (isImmutableFoldableEvent(db, f, now)) {
+    if ((f.review_at != null && f.review_at <= now) || hasConflictDrift(f.review_json)) {
+      group.reviewFlagged += 1;
+    }
+    if (isFoldable) {
       group.events.push(f);
-    } else if (isReconcilableDecision(db, f, now)) {
+    } else if (isDecision) {
       group.decisions.push(f);
     }
   }
 
   const clusters: ConsolidationCluster[] = [];
-  for (const [topicKey, group] of byTopic.entries()) {
+  for (const group of byBucket.values()) {
     const foldableEvents = group.events.length > 5 ? group.events.slice(0, 24) : [];
     const reconcilableDecisions = group.decisions.length >= 2 ? group.decisions.slice(0, 16) : [];
     if (!foldableEvents.length && !reconcilableDecisions.length) continue;
     const backlogScore =
       foldableEvents.length * 2 + reconcilableDecisions.length * 3 + group.reviewFlagged * 5;
     clusters.push({
-      topicKey,
+      topicKey: group.topicKey,
       foldableEvents,
       reconcilableDecisions,
       backlogScore,
@@ -239,6 +283,8 @@ export async function consolidateDomainMemory(
   if (!clusters.length) return result;
 
   for (const cluster of clusters) {
+    io.signal?.throwIfAborted();
+    if (io.focus?.length || watching(store, io, domain).length > 0) break;
     if ((io.remainingCalls?.() ?? Infinity) <= 0) break;
     const raw = await ask(io, "S2", CONSOLIDATION_INSTRUCTION, {
       domain,
@@ -366,6 +412,7 @@ export async function consolidateDomainMemory(
             .get(retireCandidate.fact_id) as unknown as Fact | undefined;
           if (!liveRetire || !isReconcilableDecision(db, liveRetire, io.now)) continue;
           if (liveRetire.scope_target !== liveKeep.scope_target) continue;
+          if (factProjectScopeKey(db, liveRetire) !== factProjectScopeKey(db, liveKeep)) continue;
 
           db.prepare(
             "UPDATE narrative_facts SET recorded_until=max(created_at,?), review_at=NULL, superseded_by=? WHERE fact_id=? AND recorded_until IS NULL"
@@ -378,25 +425,47 @@ export async function consolidateDomainMemory(
         }
 
         if (retiredIds.length > 0) {
-          const nextSupKey = rec.supersessionKey?.trim() || liveKeep.supersession_key || null;
+          const nextSupKey = liveKeep.supersession_key || rec.supersessionKey?.trim() || null;
+          const cleanedReviewJson = clearConflictDrift(liveKeep.review_json);
+          const nextReviewAt = nextFactReview(
+            liveKeep.valid_from,
+            liveKeep.invalid_at,
+            io.now,
+            cleanedReviewJson
+          );
           db.prepare(
-            "UPDATE narrative_facts SET supersession_key=coalesce(?,supersession_key), review_at=NULL WHERE fact_id=? AND recorded_until IS NULL"
-          ).run(nextSupKey, liveKeep.fact_id);
+            "UPDATE narrative_facts SET supersession_key=?, review_json=?, review_at=? WHERE fact_id=? AND recorded_until IS NULL"
+          ).run(nextSupKey, cleanedReviewJson, nextReviewAt, liveKeep.fact_id);
           invalidateRelatedWork(db, retiredIds, retiredOrigs, io.now);
         }
+      }
+
+      // Clear conflictDrift flag on any remaining live reviewed decisions in this cluster and recompute review_at
+      for (const dec of cluster.reconcilableDecisions) {
+        const live = db
+          .prepare("SELECT * FROM narrative_facts WHERE fact_id=? AND recorded_until IS NULL")
+          .get(dec.fact_id) as unknown as Fact | undefined;
+        if (!live || !hasConflictDrift(live.review_json)) continue;
+        const cleanedReviewJson = clearConflictDrift(live.review_json);
+        const nextReviewAt = nextFactReview(live.valid_from, live.invalid_at, io.now, cleanedReviewJson);
+        db.prepare(
+          "UPDATE narrative_facts SET review_json=?, review_at=? WHERE fact_id=? AND recorded_until IS NULL"
+        ).run(cleanedReviewJson, nextReviewAt, live.fact_id);
       }
     });
 
     result.clustersProcessed += 1;
   }
 
-  store.source({
-    source_id: `consolidate:${domain}`,
-    domain,
-    category: "agent_decision",
-    collection_state: "paused",
-    last_synced_at: io.now,
-  });
+  if (result.clustersProcessed > 0) {
+    store.source({
+      source_id: `consolidate:${domain}`,
+      domain,
+      category: "agent_decision",
+      collection_state: "paused",
+      last_synced_at: io.now,
+    });
+  }
 
   return result;
 }

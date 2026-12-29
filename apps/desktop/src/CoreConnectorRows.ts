@@ -214,7 +214,7 @@ const connectorEmailRe = /^[a-z\d.!#$%&'*+/=?^_{|}~+-]+@[a-z\d-]+(?:\.[a-z\d-]+)
 function optionalValidEmail(raw: unknown): string | undefined {
   const candidate = field(
     raw,
-    "sender.email|senderEmail|sender_email|author.email|authorEmail|actor.email|actorEmail|from.email|from.address|user.email|email"
+    "sender.email|senderEmail|sender_email|author.email|authorEmail|actor.email|actorEmail|from.email|from.address"
   );
   const clean = candidate.trim().toLowerCase();
   return clean.length >= 5 && clean.length <= 254 && connectorEmailRe.test(clean) ? clean : undefined;

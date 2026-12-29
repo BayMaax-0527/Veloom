@@ -237,6 +237,8 @@ export function findTwinActiveWork(
 ): Work | undefined {
   const candTitle = candidate.title.trim().toLowerCase();
   const candTopic = (candidate.topicKey ?? "").trim().toLowerCase();
+  const candCounterparty = (candidate.counterpartyId ?? "").trim().toLowerCase();
+  const candThread = (candidate.threadKey ?? "").trim();
   if (candTitle.length < 3) return undefined;
 
   const candQualifiers = extractQualifierTokens(`${candidate.title} ${candidate.topicKey ?? ""}`);
@@ -259,13 +261,23 @@ export function findTwinActiveWork(
 
     const rowTitle = row.title.trim().toLowerCase();
     const rowTopic = row.topic_key.trim().toLowerCase();
-    const sameTopic = Boolean(candTopic && rowTopic && candTopic === rowTopic);
-    const sameThread = Boolean(candidate.threadKey && row.thread_key === candidate.threadKey);
-    const sameCounterparty = Boolean(
-      candidate.counterpartyId && row.counterparty_id === candidate.counterpartyId
-    );
+    const rowCounterparty = row.counterparty_id.trim().toLowerCase();
+    const rowThread = row.thread_key.trim();
 
-    if (candTitle === rowTitle && (sameTopic || sameThread || sameCounterparty || candTitle.length >= 4)) {
+    if (candTopic && rowTopic && candTopic !== rowTopic) continue;
+    if (candCounterparty && rowCounterparty && candCounterparty !== rowCounterparty) continue;
+
+    const sameTopic = Boolean(candTopic && rowTopic && candTopic === rowTopic);
+    const sameThread = Boolean(candThread && rowThread && candThread === rowThread);
+    const sameCounterparty = Boolean(
+      candCounterparty && rowCounterparty && candCounterparty === rowCounterparty
+    );
+    const noMetaOnEither = !candTopic && !rowTopic && !candCounterparty && !rowCounterparty;
+
+    if (
+      candTitle === rowTitle &&
+      (sameTopic || sameThread || sameCounterparty || (noMetaOnEither && candTitle.length >= 4))
+    ) {
       return row;
     }
     if (sameTopic || sameThread) {

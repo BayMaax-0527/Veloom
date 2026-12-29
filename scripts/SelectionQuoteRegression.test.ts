@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
-import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { chat } from "@veloom/context-loom/lite/LoomConversation";
+import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { insertTurn, type LiteIO } from "@veloom/context-loom/lite/LoomWork";
 import {
   computeQuoteVersionDigest,
@@ -278,19 +278,30 @@ test("B3-02 Loomi quote follow-up keeps O1 strictly user-authored, verifies revo
     },
   } as unknown as MainRuntime;
 
-  const todoRes = await saveVerifiedSelectionQuote(fakeRt, store, {
-    requestId: "req-save-todo-1",
+  // Cross-domain save (work quote -> personal domain) must be rejected
+  const crossDomainRes = await saveVerifiedSelectionQuote(fakeRt, store, {
+    requestId: "req-save-todo-cross-domain",
     target: "todo",
     domain: "personal",
     quote,
   });
+  assert.equal(crossDomainRes.ok, false);
+  assert.equal(crossDomainRes.reason, "revoked");
+
+  // Save ONLY the selected single sentence as a same-domain work todo
+  const todoRes = await saveVerifiedSelectionQuote(fakeRt, store, {
+    requestId: "req-save-todo-1",
+    target: "todo",
+    domain: "work",
+    quote,
+  });
   assert.equal(todoRes.ok, true);
-  assert.equal(todoRes.domain, "personal");
+  assert.equal(todoRes.domain, "work");
 
   const savedWork = store.db
     .prepare("SELECT domain, title, progress_note FROM work_items WHERE work_id=?")
     .get(todoRes.id!) as { domain: string; title: string; progress_note: string };
-  assert.equal(savedWork.domain, "personal");
+  assert.equal(savedWork.domain, "work");
   assert.equal(savedWork.progress_note, selectedSentence);
   assert.ok(!savedWork.progress_note.includes("88 万元"), "must NOT save the whole message");
 

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
+import type { LiteDomain } from "@veloom/shared/LoomLite.js";
 import { isProjectVisibleSource } from "./LoomCoverageSummary.js";
+import type { LiteCitation } from "./LoomSearch.js";
 import type { Original } from "./LoomWork.js";
 
 export interface AliasResolutionScope {
@@ -172,17 +173,99 @@ class DisjointSet {
   }
 }
 
-function isExplicitAliasOwnerFact(fact: {
+const ALIAS_NEGATION_CUES = [
+  "不是",
+  "并非",
+  "非同一",
+  "不是同一",
+  "不是同一个人",
+  "不是一个人",
+  "不同的人",
+  "不同人",
+  "重名",
+  "同名不同人",
+  "不是本人",
+  "非本人",
+  "别混淆",
+  "不要混淆",
+  "切勿混淆",
+  "not the same",
+  "different person",
+  "different people",
+  "not an alias",
+  "not alias",
+  "do not confuse",
+  "separate person",
+  "unrelated",
+];
+
+function isAsciiWordOrIdChar(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 97 && code <= 122) || // a-z
+    (code >= 48 && code <= 57) || // 0-9
+    ch === "_" ||
+    ch === "-" ||
+    ch === "@"
+  );
+}
+
+function hasAsciiIdChars(s: string): boolean {
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    if ((code >= 97 && code <= 122) || (code >= 48 && code <= 57)) return true;
+  }
+  return false;
+}
+
+function findUncoveredEntitySpan(
+  haystackLower: string,
+  needleLower: string,
+  coveredSpans: ReadonlyArray<readonly [number, number]>
+): [number, number] | null {
+  if (needleLower.length < 2) return null;
+  const needsAsciiBoundary = hasAsciiIdChars(needleLower);
+  let pos = 0;
+  while (pos <= haystackLower.length - needleLower.length) {
+    const idx = haystackLower.indexOf(needleLower, pos);
+    if (idx < 0) return null;
+    const end = idx + needleLower.length;
+    const overlapsCovered = coveredSpans.some(([s, e]) => idx < e && end > s);
+    if (!overlapsCovered) {
+      if (!needsAsciiBoundary) return [idx, end];
+      const before = idx > 0 ? haystackLower[idx - 1] : undefined;
+      const after = end < haystackLower.length ? haystackLower[end] : undefined;
+      const beforeIsDotInId = before === "." && idx >= 2 && isAsciiWordOrIdChar(haystackLower[idx - 2]);
+      const afterIsDotInId =
+        after === "." && end + 1 < haystackLower.length && isAsciiWordOrIdChar(haystackLower[end + 1]);
+      if (
+        !isAsciiWordOrIdChar(before) &&
+        !beforeIsDotInId &&
+        !isAsciiWordOrIdChar(after) &&
+        !afterIsDotInId
+      ) {
+        return [idx, end];
+      }
+    }
+    pos = idx + 1;
+  }
+  return null;
+}
+
+function classifyOwnerAliasFact(fact: {
   topic_key: string;
   supersession_key: string | null;
   narrative: string;
-}): boolean {
-  const sup = normalizeEntityKey(fact.supersession_key);
-  if (sup.startsWith("alias:") || sup.startsWith("identity:")) return true;
-  const topic = normalizeEntityKey(fact.topic_key);
-  if (ALIAS_TOPIC_KEYWORDS.has(topic)) return true;
+}): "structured" | "narrative" | null {
   const lowNarrative = fact.narrative.toLowerCase();
-  return ALIAS_NARRATIVE_CUES.some((cue) => lowNarrative.includes(cue));
+  if (ALIAS_NEGATION_CUES.some((cue) => lowNarrative.includes(cue))) return null;
+  const sup = normalizeEntityKey(fact.supersession_key);
+  if (sup.startsWith("alias:") || sup.startsWith("identity:")) return "structured";
+  const topic = normalizeEntityKey(fact.topic_key);
+  if (ALIAS_TOPIC_KEYWORDS.has(topic)) return "structured";
+  if (ALIAS_NARRATIVE_CUES.some((cue) => lowNarrative.includes(cue))) return "narrative";
+  return null;
 }
 
 export function resolveEntityAliases(db: DatabaseSync, scope: AliasResolutionScope): EntityAliasIndex {
@@ -271,7 +354,6 @@ export function resolveEntityAliases(db: DatabaseSync, scope: AliasResolutionSco
     if (!category) continue;
     const actorId = normalizeEntityKey(row.actor_id);
     const actorName = normalizeEntityKey(row.actor_name);
-    if (actorId) knownActorIds.add(actorId);
 
     let meta: {
       mail?: { account?: string; senderName?: string; sentBySelf?: boolean; cc?: string[] | string };
@@ -283,6 +365,16 @@ export function resolveEntityAliases(db: DatabaseSync, scope: AliasResolutionSco
       } catch {
         meta = {};
       }
+    }
+
+    const explicitMetaActorId = normalizeEntityKey(meta.audience?.actorId);
+    const hasExplicitPlatformId =
+      Boolean(actorId) &&
+      ((Boolean(explicitMetaActorId) && explicitMetaActorId === actorId) ||
+        ((category === "cli" || category === "mcp") && Boolean(actorName) && actorId !== actorName));
+    const isKeyedActorId = Boolean(actorId) && (isValidSingleEmail(actorId) || hasExplicitPlatformId);
+    if (row.origin_class !== "owner" && isKeyedActorId) {
+      knownActorIds.add(actorId);
     }
 
     const acct = normalizeEntityKey(meta.mail?.account);
@@ -310,11 +402,16 @@ export function resolveEntityAliases(db: DatabaseSync, scope: AliasResolutionSco
       }
     }
 
-    // Rule 1: verified audience.email <-> IM actor_id
+    // Rule 1: verified audience.email <-> keyed non-owner platform actor_id
     const audEmail = normalizeEntityKey(meta.audience?.email);
-    if (actorId && isValidSingleEmail(audEmail)) {
-      dsu.union(actorId, audEmail);
+    if (row.origin_class !== "owner" && isValidSingleEmail(audEmail)) {
       knownActorIds.add(audEmail);
+      if (isKeyedActorId) {
+        dsu.union(actorId, audEmail);
+      } else if (actorName && !isValidSingleEmail(actorName)) {
+        // Track unkeyed display-name -> audience.email only for homonym collision detection (never DSU union)
+        recordNameForId(actorName, audEmail);
+      }
     }
 
     if (category === "mail" || category === "sent") {
@@ -332,7 +429,7 @@ export function resolveEntityAliases(db: DatabaseSync, scope: AliasResolutionSco
         recordNameForId(senderName, email);
       }
     } else if (category === "cli" || category === "mcp") {
-      if (actorId && actorName && !isValidSingleEmail(actorName) && row.origin_class !== "owner") {
+      if (isKeyedActorId && actorName && !isValidSingleEmail(actorName) && row.origin_class !== "owner") {
         let imIds = imNameToActorIds.get(actorName);
         if (!imIds) {
           imIds = new Set();
@@ -361,45 +458,156 @@ export function resolveEntityAliases(db: DatabaseSync, scope: AliasResolutionSco
     citations_json: string;
   }>;
 
-  const origSourceStmt = db.prepare("SELECT source_id FROM originals WHERE original_id=? AND domain=?");
+  const origSourceStmt = db.prepare(
+    "SELECT source_id FROM originals WHERE original_id=? AND domain=? AND active=1 AND external_object<>'' AND observed_at<=?"
+  );
+  const factCitesStmt = db.prepare("SELECT citations_json FROM narrative_facts WHERE fact_id=? AND domain=?");
   const factSourcesAllowed = (citationsJson: string): boolean => {
-    try {
-      const refs = JSON.parse(citationsJson) as LiteCitation[];
+    const queue = [citationsJson];
+    const seenFacts = new Set<string>();
+    const resolvedSources = new Set<string>();
+    while (queue.length > 0) {
+      let refs: LiteCitation[];
+      try {
+        refs = JSON.parse(queue.pop()!);
+      } catch {
+        return false;
+      }
       if (!Array.isArray(refs) || refs.length === 0) return false;
       for (const r of refs) {
-        if (!r.originalId) return false;
-        const orig = origSourceStmt.get(r.originalId, scope.domain) as { source_id?: string } | undefined;
-        if (!orig?.source_id || !allowedSources.has(orig.source_id)) return false;
+        if (!r || !(r.originalId || r.factId || r.sourceId)) return false;
+        if (r.factId) {
+          if (typeof r.factId !== "string") return false;
+          if (!seenFacts.has(r.factId)) {
+            const row = factCitesStmt.get(r.factId, scope.domain) as { citations_json?: unknown } | undefined;
+            if (typeof row?.citations_json !== "string") return false;
+            seenFacts.add(r.factId);
+            queue.push(row.citations_json);
+          }
+        }
+        if (r.originalId) {
+          if (typeof r.originalId !== "string") return false;
+          const orig = origSourceStmt.get(r.originalId, scope.domain, now) as
+            | { source_id?: string }
+            | undefined;
+          if (!orig?.source_id || (r.sourceId && r.sourceId !== orig.source_id)) return false;
+          if (!allowedSources.has(orig.source_id)) return false;
+          resolvedSources.add(orig.source_id);
+        } else if (r.sourceId) {
+          if (typeof r.sourceId !== "string") return false;
+          if (!allowedSources.has(r.sourceId)) return false;
+          resolvedSources.add(r.sourceId);
+        }
       }
-      return true;
-    } catch {
-      return false;
     }
+    return resolvedSources.size > 0;
   };
 
+  const trustedUniqueIdForName = (name: string): string | undefined => {
+    const allIds = knownNamesToIds.get(name);
+    if (!allIds || allIds.size !== 1) return undefined;
+    const onlyId = [...allIds][0]!;
+    const imIds = imNameToActorIds.get(name);
+    if (imIds && imIds.size === 1 && imIds.has(onlyId)) return onlyId;
+    const mailEmails = mailNameToEmails.get(name);
+    if (mailEmails && mailEmails.size === 1 && mailEmails.has(onlyId)) {
+      const dom = emailDomain(onlyId);
+      if (dom && ownerCorpDomains.has(dom) && ownerSentRecipients.has(onlyId)) return onlyId;
+    }
+    return undefined;
+  };
+
+  const sortedKnownActorIds = [...knownActorIds].sort((a, b) => b.length - a.length);
+  const sortedKnownNames = [...knownNamesToIds.keys()].sort((a, b) => b.length - a.length);
+
   for (const f of ownerFacts) {
-    if (!factSourcesAllowed(f.citations_json) || !isExplicitAliasOwnerFact(f)) continue;
-    const matchedEntities = new Set<string>();
-    const scopeTarget = normalizeEntityKey(f.scope_target);
-    if (scopeTarget && scopeTarget !== "*") matchedEntities.add(scopeTarget);
+    const aliasKind = classifyOwnerAliasFact(f);
+    if (!aliasKind || !factSourcesAllowed(f.citations_json)) continue;
+
     const combinedText = `${f.narrative} ${f.tags_text ?? ""}`;
+    const lowCombined = combinedText.toLowerCase();
+    const coveredSpans: Array<[number, number]> = [];
+    const directEntities = new Set<string>();
+    const mentionedNames = new Set<string>();
+
     for (const m of combinedText.matchAll(EXTRACT_EMAIL_RE)) {
       const em = normalizeEntityKey(m[0]);
-      if (isValidSingleEmail(em)) matchedEntities.add(em);
-    }
-    const lowCombined = combinedText.toLowerCase();
-    for (const id of knownActorIds) {
-      if (id.length >= 2 && lowCombined.includes(id)) matchedEntities.add(id);
-    }
-    for (const [name, ids] of knownNamesToIds.entries()) {
-      if (name.length >= 2 && lowCombined.includes(name)) {
-        if (ids.size === 1) {
-          for (const id of ids) matchedEntities.add(id);
+      if (isValidSingleEmail(em)) {
+        directEntities.add(em);
+        if (m.index !== undefined) {
+          coveredSpans.push([m.index, m.index + m[0].length]);
         }
-        matchedEntities.add(name);
       }
     }
+
+    for (const id of sortedKnownActorIds) {
+      if (isValidSingleEmail(id)) continue;
+      const span = findUncoveredEntitySpan(lowCombined, id, coveredSpans);
+      if (span) {
+        coveredSpans.push(span);
+        directEntities.add(id);
+      }
+    }
+
+    for (const name of sortedKnownNames) {
+      const span = findUncoveredEntitySpan(lowCombined, name, coveredSpans);
+      if (span) {
+        coveredSpans.push(span);
+        mentionedNames.add(name);
+      }
+    }
+
+    const scopeTarget = normalizeEntityKey(f.scope_target);
+    if (scopeTarget && scopeTarget !== "*") {
+      if (isValidSingleEmail(scopeTarget) || knownActorIds.has(scopeTarget)) {
+        directEntities.add(scopeTarget);
+      } else {
+        mentionedNames.add(scopeTarget);
+      }
+    }
+
+    // Group mentions into distinct logical entity units (name + its single trusted platform ID = 1 unit)
+    const units: Array<Set<string>> = [];
+    const addUnit = (members: Iterable<string>) => {
+      const unit = new Set(members);
+      if (!unit.size) return;
+      const overlapping: number[] = [];
+      for (let i = 0; i < units.length; i += 1) {
+        for (const m of unit) {
+          if (units[i]!.has(m)) {
+            overlapping.push(i);
+            break;
+          }
+        }
+      }
+      if (!overlapping.length) {
+        units.push(unit);
+        return;
+      }
+      const target = units[overlapping[0]!]!;
+      for (const m of unit) target.add(m);
+      for (let j = overlapping.length - 1; j >= 1; j -= 1) {
+        const idx = overlapping[j]!;
+        for (const m of units[idx]!) target.add(m);
+        units.splice(idx, 1);
+      }
+    };
+
+    for (const e of directEntities) addUnit([e]);
+    for (const name of mentionedNames) {
+      const trustedId = trustedUniqueIdForName(name);
+      addUnit(trustedId ? [name, trustedId] : [name]);
+    }
+
+    // Unstructured narrative alias statements require an unambiguous 2-entity binding
+    if (aliasKind === "narrative" && units.length !== 2) continue;
+
+    const matchedEntities = new Set<string>();
+    for (const u of units) {
+      for (const m of u) matchedEntities.add(m);
+    }
     const list = [...matchedEntities];
+    if (list.length < 2) continue;
     for (let i = 1; i < list.length; i += 1) {
       dsu.union(list[0]!, list[i]!);
     }
@@ -448,15 +656,31 @@ export function resolveEntityAliases(db: DatabaseSync, scope: AliasResolutionSco
     }
   }
 
-  // Also link any globally unique non-colliding display name whose known IDs already belong to a single DSU root
+  // Detect collisions across all display names and ONLY link verified/trusted single-channel display names:
+  // NEVER union bare mail `senderName` from untrusted external emails into the verified DSU!
   for (const [name, ids] of knownNamesToIds.entries()) {
     if (collidingNames.has(name) || candidateMap.has(name)) continue;
     const roots = new Set([...ids].map((id) => dsu.ensure(id)));
-    if (roots.size === 1) {
-      dsu.union(name, [...ids][0]!);
-    } else if (roots.size > 1) {
+    if (roots.size > 1) {
       collidingNames.add(name);
       for (const id of ids) addCandidate(name, id, "homonym_collision");
+      continue;
+    }
+    if (roots.size !== 1) continue;
+    const mailEmails = mailNameToEmails.get(name);
+    const imIds = imNameToActorIds.get(name);
+    if (mailEmails && mailEmails.size > 0 && (!imIds || imIds.size === 0)) {
+      const email = [...mailEmails][0]!;
+      const dom = emailDomain(email);
+      const verifiedViaCorpSent = Boolean(dom && ownerCorpDomains.has(dom) && ownerSentRecipients.has(email));
+      const verifiedViaRule2 = dsu.ensure(name) === dsu.ensure(email);
+      if (verifiedViaCorpSent || verifiedViaRule2) {
+        dsu.union(name, email);
+      } else {
+        addCandidate(name, email, "unverified_domain_or_no_sent");
+      }
+    } else if (imIds && imIds.size > 0 && (!mailEmails || mailEmails.size === 0)) {
+      dsu.union(name, [...imIds][0]!);
     }
   }
 
@@ -582,6 +806,7 @@ export function queryVerifiedVoiceSamples(
   }
 ): Original[] {
   const maxSamples = options?.maxSamples ?? 9;
+  const now = options?.now ?? Date.now();
   const aliasIndex =
     options?.aliasIndex ??
     resolveEntityAliases(db, {
@@ -589,63 +814,81 @@ export function queryVerifiedVoiceSamples(
       external: true,
       sourceIds: options?.sourceIds,
       activeSourcesOnly: true,
-      now: options?.now,
+      now,
     });
 
+  const allowedSet = options?.sourceIds ? new Set(options.sourceIds) : null;
+  const sourceFilterSql = allowedSet ? " AND o.source_id IN (SELECT value FROM json_each(?))" : "";
   const rows = db
     .prepare(
       `SELECT o.*, s.category
        FROM originals o
        JOIN sources_cursor s USING(source_id)
        WHERE o.domain=? AND o.domain=s.domain
-         AND s.access_tier='full' AND s.collection_state='active' AND s.category<>'agent_decision'
+         AND s.access_tier='full' AND s.collection_state='active'
+         AND s.category IN ('mail','sent','cli','mcp')
          AND o.origin_class='owner' AND o.active=1 AND o.external_object<>''
+         AND o.observed_at<=?${sourceFilterSql}
        ORDER BY o.occurred_at DESC
        LIMIT 160`
     )
-    .all(domain) as unknown as Original[];
+    .all(
+      ...(allowedSet ? [domain, now, JSON.stringify([...allowedSet])] : [domain, now])
+    ) as unknown as Original[];
 
-  const allowedSet = options?.sourceIds ? new Set(options.sourceIds) : null;
-  const filteredRows = allowedSet ? rows.filter((r) => allowedSet.has(r.source_id)) : rows;
-
-  const directThreadsForAliases = new Set<string>();
-  if (people.length > 0) {
-    const allTargets = new Set<string>();
-    for (const p of people) {
-      for (const id of aliasIndex.verifiedCounterpartyIdsOf(p)) allTargets.add(id);
-    }
-    if (allTargets.size > 0) {
-      const threadRows = db
-        .prepare(
-          `SELECT DISTINCT o.thread_key
-           FROM originals o
-           JOIN sources_cursor s USING(source_id)
-           WHERE o.domain=? AND o.domain=s.domain
-             AND s.access_tier='full' AND s.collection_state='active'
-             AND o.active=1 AND o.origin_class='direct' AND o.thread_key<>''
-             AND lower(o.actor_id) IN (SELECT value FROM json_each(?))`
-        )
-        .all(domain, JSON.stringify([...allTargets])) as Array<{ thread_key: string }>;
+  const uniquePeople = [...new Set(people)];
+  const directThreadsByPerson = new Map<string, Set<string>>();
+  if (uniquePeople.length > 0) {
+    const dmThreadStmt = db.prepare(
+      `SELECT DISTINCT o.thread_key
+       FROM originals o
+       JOIN sources_cursor s USING(source_id)
+       WHERE o.domain=? AND o.domain=s.domain
+         AND s.access_tier='full' AND s.collection_state='active'
+         AND s.category IN ('mail','sent','cli','mcp')
+         AND o.active=1 AND o.external_object<>'' AND o.origin_class='direct' AND o.thread_key<>''
+         AND o.observed_at<=?${sourceFilterSql}
+         AND lower(o.actor_id) IN (SELECT value FROM json_each(?))
+         AND (
+           SELECT COUNT(DISTINCT lower(o2.actor_id))
+           FROM originals o2
+           WHERE o2.domain=o.domain AND o2.thread_key=o.thread_key
+             AND o2.active=1 AND o2.external_object<>''
+             AND o2.origin_class NOT IN ('owner','system')
+             AND o2.observed_at<=?
+             AND o2.actor_id<>''
+         ) <= 1`
+    );
+    for (const who of uniquePeople) {
+      const cpIds = aliasIndex.verifiedCounterpartyIdsOf(who);
+      if (!cpIds.size) continue;
+      const args = allowedSet
+        ? [domain, now, JSON.stringify([...allowedSet]), JSON.stringify([...cpIds]), now]
+        : [domain, now, JSON.stringify([...cpIds]), now];
+      const threadRows = dmThreadStmt.all(...args) as Array<{ thread_key: string }>;
+      const threads = new Set<string>();
       for (const tr of threadRows) {
-        if (tr.thread_key) directThreadsForAliases.add(tr.thread_key);
+        if (tr.thread_key) threads.add(tr.thread_key);
       }
+      if (threads.size > 0) directThreadsByPerson.set(who, threads);
     }
   }
 
   const out: Original[] = [];
   const seen = new Set<string>();
 
-  for (const who of new Set(people)) {
+  for (const who of uniquePeople) {
     if (out.length >= maxSamples) break;
     const verifiedSet = aliasIndex.verifiedAliasesOf(who);
     if (!verifiedSet.size) continue;
+    const personThreads = directThreadsByPerson.get(who);
     let perPerson = 0;
-    for (const row of filteredRows) {
+    for (const row of rows) {
       if (out.length >= maxSamples || perPerson >= 3) break;
       if (seen.has(row.original_id)) continue;
       const rcpts = splitRecipients(row.recipient_scope);
       const rcptMatched = rcpts.some((r) => verifiedSet.has(r));
-      const threadMatched = Boolean(row.thread_key && directThreadsForAliases.has(row.thread_key));
+      const threadMatched = Boolean(row.thread_key && personThreads?.has(row.thread_key));
       if (!rcptMatched && !threadMatched) continue;
       seen.add(row.original_id);
       out.push(row);

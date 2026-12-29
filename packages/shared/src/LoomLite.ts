@@ -16,6 +16,7 @@ export interface LiteSupplementCandidate {
   projectId: string;
   projectName?: string;
   relativePath: string;
+  fileIdentity?: string;
   label: string;
   purpose: string;
   until?: string;
@@ -334,6 +335,7 @@ export interface LiteApproveSupplementRequest {
   id?: string;
   code?: string;
   candidateId?: string;
+  fileIdentity?: string;
   cardId?: string;
   projectId?: string;
   relativePath?: string;

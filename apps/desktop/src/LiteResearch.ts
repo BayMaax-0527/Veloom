@@ -1,6 +1,10 @@
 import type { PublicResearch, SearchResultItem } from "@veloom/context-loom/lite/LoomResearch";
-import { inspectOutboundResearchTarget } from "@veloom/context-loom/lite/LoomResearchFirewall";
 import {
+  buildResearchPrivateLexicon,
+  inspectOutboundResearchTarget,
+} from "@veloom/context-loom/lite/LoomResearchFirewall";
+import {
+  hasInternalSubdomainLabel,
   isAllowedPublicResearchHostname,
   publicTarget,
   targetHosts,
@@ -84,13 +88,24 @@ function isUnsafeParamValue(rawVal: string): boolean {
   return false;
 }
 
-export function sanitizeResearchResultUrl(rawUrl: string, hosts: readonly string[]): string | null {
+export function sanitizeResearchResultUrl(
+  rawUrl: string,
+  hosts: readonly string[],
+  privateDomains?: ReadonlySet<string>
+): string | null {
   const trimmed = rawUrl.trim();
   if (!trimmed || trimmed.length > 1024 || !URL.canParse(trimmed)) return null;
   const url = new URL(trimmed);
   if (url.protocol !== "https:" || url.username || url.password) return null;
   if (url.port && url.port !== "443") return null;
-  if (!isAllowedPublicResearchHostname(url.hostname, hosts)) return null;
+  const cleanHost = url.hostname.trim().toLowerCase().replace(/\.$/, "");
+  if (hasInternalSubdomainLabel(cleanHost)) return null;
+  if (!isAllowedPublicResearchHostname(cleanHost, hosts)) return null;
+  if (privateDomains?.size) {
+    for (const privDom of privateDomains) {
+      if (cleanHost === privDom || cleanHost.endsWith(`.${privDom}`)) return null;
+    }
+  }
 
   const entries = [...url.searchParams.entries()];
   if (entries.length > 8) return null;
@@ -117,7 +132,11 @@ function field(raw: string) {
 
 // Some gateways return Atom or add namespace attributes to RSS. Accept only
 // explicit item fields and sanitize all URLs against allowed hosts & query guards.
-function links(text: string, hosts: readonly string[]): SearchResultItem[] {
+function links(
+  text: string,
+  hosts: readonly string[],
+  privateDomains?: ReadonlySet<string>
+): SearchResultItem[] {
   const atom = /<feed(?:\s[^>]*)?>/i.test(text);
   if (!atom && !(/<rss(?:\s[^>]*)?>/i.test(text) && /<channel(?:\s[^>]*)?>/i.test(text)))
     throw new Error("搜索服务未返回结果列表");
@@ -131,7 +150,7 @@ function links(text: string, hosts: readonly string[]): SearchResultItem[] {
         item
       )?.[1] ?? ""
     );
-    const cleanUrl = sanitizeResearchResultUrl(rawLink, hosts);
+    const cleanUrl = sanitizeResearchResultUrl(rawLink, hosts, privateDomains);
     if (!cleanUrl || results.has(cleanUrl)) continue;
     const title = field(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i.exec(item)?.[1] ?? "");
     results.set(cleanUrl, title.slice(0, 160));
@@ -218,15 +237,17 @@ export function createPublicResearch(
       consumed = true;
 
       // Host-layer defense-in-depth firewall using all local projects, mail accounts, and owner identity.
-      const firewall = inspectOutboundResearchTarget(undefined, parsedTarget, {
+      const firewallOptions = {
         ownerName: auth.selection?.name || session.access.options?.suggestedIdentity?.name,
         projectNames: session.access.options?.projects?.map((p) => p.name),
         contactNames: session.access.options?.mail?.map((m) => m.name),
         contactEmails: session.access.options?.mail?.map((m) => m.email),
-      });
+      };
+      const firewall = inspectOutboundResearchTarget(undefined, parsedTarget, firewallOptions);
       if (!firewall.allowed) {
         throw new Error("公开求证词触及本机私有范围");
       }
+      const privateDomains = buildResearchPrivateLexicon(undefined, firewallOptions).privateDomains;
 
       const available = () =>
         valid() &&
@@ -292,7 +313,7 @@ export function createPublicResearch(
         search.searchParams.set("format", "rss");
         search.searchParams.set("q", query);
         const feed = await get(search.href, 24000);
-        const items = links(feed.text, hosts);
+        const items = links(feed.text, hosts, privateDomains);
         return makePageReader(items, feed.truncated);
       }
 
@@ -360,7 +381,7 @@ export function createPublicResearch(
       const sanitized: SearchResultItem[] = [];
       const seen = new Set<string>();
       for (const item of searchOut?.results ?? []) {
-        const cleanUrl = sanitizeResearchResultUrl(item.url, hosts);
+        const cleanUrl = sanitizeResearchResultUrl(item.url, hosts, privateDomains);
         if (!cleanUrl || seen.has(cleanUrl)) continue;
         seen.add(cleanUrl);
         sanitized.push({

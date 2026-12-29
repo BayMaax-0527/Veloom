@@ -1,6 +1,6 @@
+import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import { taskAccessSchema } from "@veloom/shared/TaskAccess.js";
 import { z } from "zod";
-import type { LiteApproveSupplementRequest, LiteRequest } from "@veloom/shared/LoomLite.js";
 
 const token = z.string().min(1).max(512);
 const title = z.string().trim().min(1).max(500);
@@ -27,10 +27,10 @@ const foregroundAttachmentSchema = z.strictObject({
   path: z.string().min(1).max(4096).optional(),
   mimeType: z.string().max(256).optional(),
   size: z.number().nonnegative().optional(),
-  dataBase64: z.string().optional(),
-  previewText: z.string().optional(),
+  dataBase64: z.string().max(21_000_000).optional(),
+  previewText: z.string().max(256_000).optional(),
   quote: selectionQuoteSchema.optional(),
-  nodeIds: z.array(token).optional(),
+  nodeIds: z.array(token).max(256).optional(),
   relativePath: z.string().max(4096).optional(),
   isExternal: z.boolean().optional(),
   isDirectory: z.boolean().optional(),
@@ -50,7 +50,7 @@ export const popupForegroundOptions = z.strictObject({
   projectId: token.optional(),
   providerId: token.optional(),
   modelId: token.optional(),
-  attachments: z.array(foregroundAttachmentSchema).optional(),
+  attachments: z.array(foregroundAttachmentSchema).max(20).optional(),
   access: taskAccessSchema.optional(),
   modeId: token.optional(),
   webSearch: webSearchTurnRequestSchema.optional(),
@@ -142,7 +142,7 @@ export const liteCommand = z.discriminatedUnion("op", [
     .strictObject({
       op: z.literal("chat"),
       domain,
-      text: z.string().trim(),
+      text: z.string().trim().max(100_000),
       ...foregroundOptions.shape,
     })
     .refine((r) => Boolean(r.text || r.attachments?.length), "消息不能为空"),
@@ -152,7 +152,7 @@ export const liteCommand = z.discriminatedUnion("op", [
     cardId: token,
     productId: token,
     revision: z.number().int().positive(),
-    bodyText: z.string(),
+    bodyText: z.string().max(30_000),
     subject: z.string().max(500).optional(),
     cc: z.array(z.string().trim().min(3).max(254)).max(10).optional(),
     attachmentRefs: z.array(token).max(4).optional(),
@@ -172,6 +172,7 @@ export const liteCommand = z.discriminatedUnion("op", [
       id: token.optional(),
       code: token.optional(),
       candidateId: token.optional(),
+      fileIdentity: token.optional(),
       cardId: token.optional(),
       projectId: token.optional(),
       relativePath: z.string().trim().min(1).max(4096).optional(),
@@ -192,6 +193,5 @@ export const liteCommand = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("stopPreference"), factId: token }),
 ]);
 
-export type ParsedLiteCommand = LiteRequest | LiteApproveSupplementRequest;
-export const parseExtendedCommand = (data: unknown): ParsedLiteCommand => liteCommand.parse(data);
+export const parseExtendedCommand = (data: unknown): LiteRequest => liteCommand.parse(data);
 export const parseCommand = (data: unknown): LiteRequest => liteCommand.parse(data);

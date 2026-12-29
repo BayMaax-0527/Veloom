@@ -117,7 +117,7 @@ export function DeliverableCard({
     <article className={cardClasses} data-deliverable-id={p.id}>
       <div className={cardStyles.head}>
         <span
-          className={`${cardStyles.icon} ${draft ? cardStyles.toneComm : cardStyles.toneSheet}`}
+          className={`${cardStyles.icon} ${draft ? cardStyles.toneComm : isSheet ? cardStyles.toneSheet : cardStyles.toneDoc}`}
           aria-hidden="true"
         >
           {draft ? <Mail size={15} /> : isSheet ? <FileSpreadsheet size={15} /> : <FileText size={15} />}
@@ -266,14 +266,14 @@ export function DeliverableCard({
                   {rewrite ? (
                     <div className={cardStyles.diffBox} role="group" aria-label={t("dr.file.diffAria")}>
                       <div className={cardStyles.diffDel}>− {rewrite.before}</div>
-                      <div className={cardStyles.diffAdd}>+ {rewrite.after}</div>
+                      {rewrite.after !== "" && <div className={cardStyles.diffAdd}>+ {rewrite.after}</div>}
                     </div>
                   ) : hunks ? (
                     <div className={cardStyles.diffBox} role="group" aria-label={t("dr.file.diffAria")}>
                       {hunks.map((h, idx) => (
                         <div key={idx}>
                           <div className={cardStyles.diffDel}>− {h.before}</div>
-                          <div className={cardStyles.diffAdd}>+ {h.after}</div>
+                          {h.after !== "" && <div className={cardStyles.diffAdd}>+ {h.after}</div>}
                         </div>
                       ))}
                     </div>

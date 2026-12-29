@@ -9,6 +9,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -54,7 +55,7 @@ if (isMainEntry) {
   const out = resolve(directory);
   mkdirSync(out, { recursive: true, mode: 0o700 });
   const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  const root = mkdtempSync("/tmp/veloom-live-");
+  const root = mkdtempSync(join(tmpdir(), "veloom-live-"));
   try {
     const entry = side === "baseline" ? "LiteBaseline" : "LiteCandidate";
     const runner = join(root, "Runner.cjs");

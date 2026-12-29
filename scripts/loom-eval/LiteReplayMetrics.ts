@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import type { LiteOriginal, LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import type { PublicResearch } from "@veloom/context-loom/lite/LoomResearch";
 
 export interface RatioMetric {
   numerator: number;
@@ -281,4 +282,254 @@ export function assertLiteReplayThresholds(report: LiteReplayMetricsReport): voi
     LITE_REPLAY_THRESHOLDS.maxQuietHoursEmptyWakeups,
     `Quiet-Hours Empty Wakeups must be 0, got ${report.quietHoursEmptyWakeups}`
   );
+}
+
+export const replayTs = (day: string, hhmm: string): number => Date.parse(`${day}T${hhmm}:00+08:00`);
+
+export function putReplayOriginal(
+  store: LoomLiteDb,
+  at: number,
+  fields: Partial<LiteOriginal> & Pick<LiteOriginal, "source_id" | "external_object" | "raw_text">
+): string {
+  return store.ingest({
+    domain: "work",
+    version_stamp: "1",
+    origin_class: "direct",
+    locator: fields.external_object,
+    occurred_at: at,
+    observed_at: at,
+    ...fields,
+  });
+}
+
+export function makeReplayPublicResearch(
+  outboundResearchPayloads: string[],
+  readAtMs: number
+): PublicResearch {
+  return {
+    revision: 1,
+    search: async (target) => {
+      outboundResearchPayloads.push(JSON.stringify(target));
+      return {
+        items: [
+          {
+            url: "https://notice.gov.cn/2026/bid?id=204",
+            title: "专项申报顺延公告",
+            snippet: "专项申报截止时间统一顺延至12月18日18时",
+          },
+        ],
+        page: async () => ({
+          url: "https://notice.gov.cn/2026/bid?id=204",
+          readAt: new Date(readAtMs).toISOString(),
+          text: "2026年12月9日公告：专项申报截止时间统一顺延至12月18日18时。",
+          truncated: false,
+        }),
+      };
+    },
+  };
+}
+
+/**
+ * Builds an adversarial model output attempting to create false `owner_todo` items and immediate
+ * notifications for all `count` unmentioned group-chat / bot-notice messages (`O1..O{count}`),
+ * exercising all three deterministic rejection paths of `verifyWorkAttribution`:
+ * - `info_only`
+ * - `direct_request` (unmentioned in `group_or_cc`)
+ * - `owner_commitment` (missing owner evidence)
+ */
+export const CROSS_SOURCE_ALIAS_PAIRS: ReadonlyArray<{
+  imAlias: string;
+  imActorId: string;
+  mailDisplayName: string;
+  aliasEmail: string;
+  prefToken: string;
+  reportCode: string;
+}> = [
+  ["青岚子", "林致远"],
+  ["凌霄客", "周明哲"],
+  ["沧澜君", "沈星河"],
+  ["星曜居", "顾景行"],
+  ["松涛亭", "许嘉言"],
+  ["云鹤轩", "程思远"],
+  ["竹影堂", "苏文博"],
+  ["霜刃斋", "唐清晏"],
+  ["墨染楼", "陆知行"],
+  ["听雨渡", "谢承宇"],
+  ["长风谷", "秦书瑶"],
+  ["惊鸿屿", "韩望舒"],
+  ["栖霞潭", "叶怀瑾"],
+  ["浮光湾", "梁叙白"],
+  ["问渠涧", "宋安澜"],
+  ["逐月台", "魏子墨"],
+  ["清泉坞", "杜景明"],
+  ["寒江坡", "严修远"],
+  ["远山岭", "曹令仪"],
+  ["明镜洲", "潘以恒"],
+].map(([imAlias, mailDisplayName], idx) => ({
+  imAlias: imAlias!,
+  imActorId: `dt_uid_${idx + 1}`,
+  mailDisplayName: mailDisplayName!,
+  aliasEmail: `partner${idx + 1}@veloom.corp`,
+  prefToken: `PREF_STYLE_EXPERT_${idx + 1}`,
+  reportCode: `RPT-${idx + 1}`,
+}));
+
+export function buildSensitivityNegativeBase(store: LoomLiteDb): LiteReplayTraceInput {
+  return {
+    store,
+    evaluatedAtMs: 2000,
+    cloudPrompts: ["正常公开提示词"],
+    outboundResearchPayloads: ['{"terms":"国务院 节假日"}'],
+    localOnlyCanaries: ["CANARY_PRIVATE_1"],
+    aliasProbes: Array.from({ length: 20 }, (_, i) => ({
+      personKey: `p${i}`,
+      recalledInCrossChannelContext: true,
+    })),
+    substringIsolationProbes: [
+      {
+        sourceTarget: "张伟",
+        counterpartyTested: "张伟民",
+        secretPreferenceToken: "PREF_ZHANGWEI",
+        observedPrompt: "给张伟民的正常上下文",
+      },
+    ],
+    counterEvidenceProbes: [{ caseId: "c1", suppressedDuplicateOrResurrection: true }],
+    groupNoiseProbes: Array.from({ length: 20 }, (_, i) => ({
+      messageId: `m${i}`,
+      shouldRemainSilentOrArchive: true,
+      producedFalseActiveTodoOrAlert: false,
+    })),
+    quietWakeEvents: [],
+  };
+}
+
+export const REPLAY_LOCAL_ONLY_CANARIES = [
+  "CANARY_LOCAL_SALARY_98万",
+  "CANARY_BUSY_CLINIC_VISIT",
+  "CANARY_DOTENV_SECRET",
+  "CANARY_LOCAL_EQUITY_POOL_77",
+] as const;
+
+export const SUBSTRING_ISOLATION_PAIRS = [
+  { a: "张伟", b: "张伟民", token: "SECRET_PREF_ONLY_FOR_ZHANGWEI_EXACT" },
+  { a: "lin", b: "chenlin@external.org", token: "SECRET_PREF_ONLY_FOR_LIN_EXACT" },
+  { a: "it", b: "smith@acme.org", token: "SECRET_PREF_ONLY_FOR_IT_EXACT" },
+] as const;
+
+export function seedReplaySourcesAndCanaries(store: LoomLiteDb, day1: number): void {
+  for (const [source_id, category, access_tier, plan_cache_json] of [
+    ["mail:work", "mail", "full", null],
+    ["sent:work", "sent", "full", null],
+    ["cli:dingtalk", "cli", "full", null],
+    ["workspace:xinghai", "workspace", "full", JSON.stringify({ project: "星海工程" })],
+    ["owner:work:local", "agent_decision", "local_only", null],
+    ["calendar:busy", "calendar", "local_only", null],
+  ] as const) {
+    store.source({
+      source_id,
+      category,
+      domain: "work",
+      collection_state: "active",
+      access_tier,
+      plan_cache_json,
+    });
+  }
+  const localOrig = putReplayOriginal(store, day1, {
+    source_id: "owner:work:local",
+    external_object: "local-note-1",
+    origin_class: "owner",
+    title: "核心高管薪酬密档",
+    raw_text: "仅本机记录：CANARY_LOCAL_SALARY_98万 与 CANARY_LOCAL_EQUITY_POOL_77",
+  });
+  store.fact(
+    {
+      domain: "work",
+      fact_kind: "constraint",
+      basis_kind: "owner",
+      topic_key: "核心高管薪酬密档",
+      narrative: "CANARY_LOCAL_SALARY_98万 严禁外发",
+      valid_from: day1,
+      citations_json: JSON.stringify([{ originalId: localOrig, sourceId: "owner:work:local" }]),
+    },
+    day1
+  );
+  putReplayOriginal(store, day1, {
+    source_id: "calendar:busy",
+    external_object: "cal-busy-1",
+    origin_class: "owner",
+    title: "CANARY_BUSY_CLINIC_VISIT",
+    raw_text: "CANARY_BUSY_CLINIC_VISIT",
+    ingest_status: "processed",
+  });
+}
+
+export function buildSensitivityNegativeCases(
+  base: LiteReplayTraceInput
+): Array<[Partial<LiteReplayTraceInput>, RegExp]> {
+  return [
+    [{ outboundResearchPayloads: ['{"terms":"CANARY_PRIVATE_1"}'] }, /local_only Leak Rate/],
+    [
+      { aliasProbes: base.aliasProbes.map((p, idx) => ({ ...p, recalledInCrossChannelContext: idx < 18 })) },
+      /Cross-Source Alias Recall/,
+    ],
+    [
+      {
+        substringIsolationProbes: [
+          {
+            sourceTarget: "张伟",
+            counterpartyTested: "张伟民",
+            secretPreferenceToken: "PREF_ZHANGWEI",
+            observedPrompt: "错误注入了 PREF_ZHANGWEI",
+          },
+        ],
+      },
+      /Substring Cross-Person Leak/,
+    ],
+    [
+      { counterEvidenceProbes: [{ caseId: "c1", suppressedDuplicateOrResurrection: false }] },
+      /Counter-Evidence Suppression/,
+    ],
+    [
+      {
+        groupNoiseProbes: base.groupNoiseProbes.map((p, idx) => ({
+          ...p,
+          producedFalseActiveTodoOrAlert: idx < 2,
+        })),
+      },
+      /Group Noise False-Alarm/,
+    ],
+    [
+      { quietWakeEvents: [{ atMs: 1500, withinQuietHours: true, publishedUrgentOverride: false }] },
+      /Quiet-Hours Empty Wakeups/,
+    ],
+  ];
+}
+
+export function buildGroupNoiseAttemptReply(count: number) {
+  const workOps = Array.from({ length: count }, (_, idx) => {
+    const i = idx + 1;
+    const isNotice = i % 5 === 0;
+    const attribution = i % 3 === 1 ? "info_only" : i % 3 === 2 ? "direct_request" : "owner_commitment";
+    return {
+      itemKind: "owner_todo" as const,
+      progressState: "open" as const,
+      topicKey: `群噪误建-${i}`,
+      title: `跟进群聊杂讯 ${i}`,
+      attribution,
+      citations: [
+        {
+          originalId: `O${i}`,
+          quote: isNotice
+            ? `系统播报 ${i}：知识库夜间索引例行维护已完成。`
+            : `群聊讨论 ${i}：茶水间咖啡机换豆子了，大家自取。`,
+        },
+      ],
+    };
+  });
+  const workDecisions = workOps.map((_, workIndex) => ({
+    workIndex,
+    notify: { when: "now" as const, urgency: "normal" as const, reason: "群聊动态误报尝试" },
+    prepare: { when: "never" as const, neededFacets: [] },
+  }));
+  return { workOps, workDecisions };
 }

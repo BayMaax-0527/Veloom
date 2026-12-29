@@ -46,6 +46,7 @@ import {
   appendReadOnlyFactInspectCards,
   enrichFactSearchHits,
   findStaleUrgentSources,
+  IDLE_CONSOLIDATION_MIN_INTERVAL_MS,
   resolveFactMutationFocusSource,
   type SleepConsolidationHook,
   searchTurnsWithFactInspect,
@@ -74,6 +75,7 @@ import { LoomiRuns } from "./LoomiRuns.js";
 import { LoomiSettings } from "./LoomiSettings.js";
 import { notifyLoomReply } from "./LoomNotification.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { isRuntimeQuiescing } from "./RuntimeQuiesceState.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 
 function action(w: Work): LoomActionItem {
@@ -619,7 +621,8 @@ export class LiteAssistant {
             this.store.db
               .prepare("SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at=?")
               .get(created)?.n
-          )
+          ),
+        { urgent, turnIds }
       );
   }
   alarms(access: Access) {
@@ -739,15 +742,20 @@ export class LiteAssistant {
         }));
       const io = this.io(session, progress);
       const batched = !clock && ["chat", "event", "capture"].includes(trigger);
+      const unfocused = !focus?.length || clock;
+      const hasActiveForeground = () =>
+        (this.runs?.list().length ?? 0) > 0 || (this.foreground?.size ?? 0) > 0;
+      const intervalElapsed = io.now - (this.lastConsolidationAt ?? 0) >= IDLE_CONSOLIDATION_MIN_INTERVAL_MS;
       const idleConsolidationDue =
-        trigger !== "periodic" &&
+        unfocused &&
         trigger !== "manual" &&
-        shouldRunIdleConsolidation({
+        (shouldRunIdleConsolidation({
           db: this.store.db,
           now: io.now,
           lastConsolidationAt: this.lastConsolidationAt ?? 0,
-          hasActiveForeground: (this.runs?.list().length ?? 0) > 0 || (this.foreground?.size ?? 0) > 0,
-        });
+          hasActiveForeground: hasActiveForeground(),
+        }) ||
+          (trigger === "periodic" && intervalElapsed && !hasActiveForeground() && this.store.db.isOpen));
       const working: LiteIO = {
         ...io,
         eventQuota: eventQuota
@@ -789,13 +797,49 @@ export class LiteAssistant {
         this.rt,
         this.access
       );
+      const maxConsolidationCursor = () =>
+        this.store.db.isOpen
+          ? Number(
+              (
+                this.store.db
+                  .prepare(
+                    "SELECT max(last_synced_at) AS t FROM sources_cursor WHERE source_id LIKE 'consolidate:%'"
+                  )
+                  .get() as { t?: number | null } | undefined
+              )?.t ?? 0
+            )
+          : 0;
+      const cursorBeforeRun = maxConsolidationCursor();
       const response = await runLoom(this.store, working);
-      if (idleConsolidationDue) {
-        this.lastConsolidationAt = Date.now();
-        if (this.sleepConsolidationHook) {
-          await this.sleepConsolidationHook(this.store, working);
-        } else {
-          await runSleepConsolidation(this.store, working, { minReviewPending: 0 });
+      const cursorAfterRun = maxConsolidationCursor();
+      const consolidatedInRunLoom = cursorAfterRun > cursorBeforeRun;
+      if (consolidatedInRunLoom) {
+        this.lastConsolidationAt = Math.max(this.lastConsolidationAt, cursorAfterRun);
+      }
+      if (
+        idleConsolidationDue &&
+        (!consolidatedInRunLoom || Boolean(this.sleepConsolidationHook)) &&
+        !isRuntimeQuiescing(this.rt) &&
+        !this.rt.isQuitting &&
+        !session.controller.signal.aborted &&
+        this.store.db.isOpen &&
+        !hasActiveForeground()
+      ) {
+        try {
+          if (this.sleepConsolidationHook) {
+            await this.sleepConsolidationHook(this.store, working);
+            if (!session.controller.signal.aborted) {
+              this.lastConsolidationAt = Date.now();
+            }
+          } else {
+            const results = await runSleepConsolidation(this.store, working, { minReviewPending: 0 });
+            if (!session.controller.signal.aborted && results.some((r) => r.clustersProcessed > 0)) {
+              this.lastConsolidationAt = Date.now();
+            }
+          }
+        } catch (err) {
+          session.controller.signal.throwIfAborted();
+          progress.issues.push(err instanceof Error ? err.message : "记忆整合未完成");
         }
       }
       response.published += temporary.published;

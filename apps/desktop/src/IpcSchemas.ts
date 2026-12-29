@@ -1,25 +1,25 @@
-import { CANVAS_NODE_PATH_LIMIT, CANVAS_SELECTION_LIMIT } from "@veloom/shared/WorkspaceTypes.js";
-import { retryAccessSchema, taskAccessSchema } from "@veloom/shared/TaskAccess.js";
-import { surfaceRequest, surfacePromotion } from "@veloom/shared/surface/SurfaceStorage.js";
 import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/LoomConversation";
 import { LOOMI_ICON_STYLES, LOOMI_MOUTH_STYLES, LOOMI_PALETTE_IDS, LOOMI_SPECIES_IDS } from "@veloom/shared";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
-import { editOfficeArgsSchema } from "./OfficeEditSchema.js";
-import { editPdfArgsSchema } from "./PdfEditSchema.js";
+import { surfacePromotion, surfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
+import { retryAccessSchema, taskAccessSchema } from "@veloom/shared/TaskAccess.js";
+import { CANVAS_NODE_PATH_LIMIT, CANVAS_SELECTION_LIMIT } from "@veloom/shared/WorkspaceTypes.js";
 import { z } from "zod";
+import { AGENT_IPC_SCHEMAS, agentRuntimePreferencesSchema } from "./IpcAgentSchemas.js";
+import { promptAttachmentSchema } from "./IpcAttachmentSchema.js";
+import { CUA_IPC_SCHEMAS } from "./IpcCuaSchemas.js";
 import {
   loomBriefExportPreviewRequestSchema,
   loomBriefExportRequestSchema,
   promptTemplateItemSchema,
   selectionQuoteSaveRequestSchema,
 } from "./IpcSchemasPhase1.js";
-import { promptAttachmentSchema } from "./IpcAttachmentSchema.js";
 import { PHASE2_IPC_SCHEMAS, webSearchTurnRequestSchema } from "./IpcSchemasPhase2.js";
 import { PHASE3_IPC_SCHEMAS } from "./IpcSchemasPhase3.js";
 import { PHASE4_IPC_SCHEMAS } from "./IpcSchemasPhase4.js";
-import { AGENT_IPC_SCHEMAS, agentRuntimePreferencesSchema } from "./IpcAgentSchemas.js";
-import { CUA_IPC_SCHEMAS } from "./IpcCuaSchemas.js";
 import { WORKBENCH_IPC_SCHEMAS } from "./IpcWorkbenchSchemas.js";
+import { editOfficeArgsSchema } from "./OfficeEditSchema.js";
+import { editPdfArgsSchema } from "./PdfEditSchema.js";
 
 function omitSchemas(
   source: Readonly<Record<string, z.ZodType>>,
@@ -794,7 +794,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:loomi:hide": emptyTuple,
   "veloom:loomi:setPinned": z.tuple([z.boolean()]),
   "veloom:loomi:context": emptyTuple,
-  "veloom:loomi:drop": z.tuple([z.array(z.string().min(1).max(4096))]),
+  "veloom:loomi:drop": z.tuple([z.array(z.string().min(1).max(4096)).max(64)]),
   "veloom:loomi:stop": z.tuple([boundedId]),
   "veloom:surface:app": z.union([
     z.tuple([
@@ -818,7 +818,11 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ]),
   "veloom:surface:promote": z.tuple([surfacePromotion]),
   "veloom:surface:state": z.tuple([surfaceRequest]),
-  "veloom:loomi:chat": z.tuple([z.string().trim(), domainScopeEnum, popupForegroundOptions.optional()]),
+  "veloom:loomi:chat": z.tuple([
+    z.string().trim().max(100_000),
+    domainScopeEnum,
+    popupForegroundOptions.optional(),
+  ]),
   "veloom:loomi:createTodo": z.tuple([
     z.strictObject({
       requestId: boundedId,

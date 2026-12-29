@@ -1,6 +1,5 @@
-import { isApiProviderId, type ApiNativeSearchTurnOptions } from "@veloom/acp-gateway";
+import { type ApiNativeSearchTurnOptions, isApiProviderId } from "@veloom/acp-gateway";
 import { permitted } from "@veloom/context-loom/lite/LoomWork";
-import { createDefaultWebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type {
   ApiProviderProfile,
   PromptAttachment,
@@ -10,13 +9,15 @@ import type {
   WebSearchStatusSnapshot,
   WebSearchTurnRequest,
 } from "@veloom/shared/Types.js";
+import { createDefaultWebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { inspectChatQuoteSources } from "./SelectionQuoteHost.js";
 import {
   buildAccountFingerprint,
   buildModelInstanceKey,
   buildWebSearchStatusSnapshot,
-  resolveWebSearchTurnPlan,
   type ResolvedWebSearchPlan,
+  resolveWebSearchTurnPlan,
   type SearchMcpServerInspection,
   type WebSearchGrantScope,
 } from "./WebSearchPolicy.js";
@@ -65,6 +66,17 @@ export async function hasLocalOnlyTurnMaterial(
     if (sources.some((s) => s.category === "workspace" && s.account === projectId && s.localOnly)) {
       return true;
     }
+    const loomDb = rt.loomCore?.loomDb;
+    if (
+      loomDb?.isOpen &&
+      loomDb
+        .prepare(
+          "SELECT 1 FROM sources_cursor WHERE collection_state!='removed' AND (access_tier='local_only' OR collection_state='restored') AND category='workspace' AND project_scope_id=? LIMIT 1"
+        )
+        .get(projectId)
+    ) {
+      return true;
+    }
     const localOnlySourceIds = new Set(sources.filter((s) => s.localOnly).map((s) => s.source));
     for (const att of attachments) {
       if (att.kind === "loom_note") {
@@ -74,15 +86,33 @@ export async function hasLocalOnlyTurnMaterial(
         if (doc?.evidence?.some((e) => localOnlySourceIds.has(e.source))) return true;
         const matter = overview?.documents?.find((d) => d.id === docId);
         if (matter?.evidence?.some((e) => localOnlySourceIds.has(e.source))) return true;
-      } else if (att.kind === "quote" && att.quote?.sourceKind === "loomi_turn" && rt.loomCore?.loomDb) {
-        const row = rt.loomCore.loomDb
+      } else if (att.kind === "quote" && att.quote?.sourceKind === "loomi_turn" && loomDb?.isOpen) {
+        const row = loomDb
           .prepare(
             "SELECT turn_id, domain, role, content_md, citations_json FROM agent_turns WHERE turn_id=?"
           )
           .get(att.quote.sourceId) as
           | { turn_id: string; domain: string; role: string; content_md: string; citations_json: string }
           | undefined;
-        if (row && !permitted(rt.loomCore.loomDb, row as Parameters<typeof permitted>[1], true)) {
+        if (!row || !permitted(loomDb, row as Parameters<typeof permitted>[1], true)) {
+          return true;
+        }
+      } else if (att.kind === "quote" && att.quote?.sourceKind === "chat_message") {
+        const sessionId = att.quote.sessionId?.trim();
+        if (!sessionId) return true;
+        const session = rt.db?.getSession?.(sessionId);
+        if (!session || session.archived) return true;
+        if (
+          sources.some(
+            (s) =>
+              s.localOnly &&
+              ((s.category === "workspace" && s.account === session.projectId) ||
+                (s.category === "chat" && s.account === session.id))
+          )
+        ) {
+          return true;
+        }
+        if (loomDb?.isOpen && inspectChatQuoteSources(loomDb, session).localOnly) {
           return true;
         }
       }

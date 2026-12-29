@@ -1,4 +1,5 @@
-import { key } from "@veloom/context-loom/core/Contracts";
+import { basename, resolve } from "node:path";
+import { hash, key } from "@veloom/context-loom/core/Contracts";
 import { createManual } from "@veloom/context-loom/lite/LoomConversation";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { permitted } from "@veloom/context-loom/lite/LoomWork";
@@ -21,16 +22,98 @@ import type { CaptureRole } from "./QuickInboxStorage.js";
 
 export interface QuoteVerificationContext {
   chatDb?: {
-    getSession(id: string): { id: string; projectId: string; archived?: boolean } | null | undefined;
+    getSession(id: string):
+      | {
+          id: string;
+          projectId: string;
+          archived?: boolean;
+          createdAt?: string;
+          loomReferenceEnabled?: boolean;
+        }
+      | null
+      | undefined;
     listMessages(sessionId: string): MessageRecord[];
+    getProject?(id: string): { id: string; path: string } | null | undefined;
   };
   loomDb?: LoomLiteDb["db"];
   /** When provided, regular chat quote attachments must belong to this active session. */
   activeSessionId?: string;
-  /** When provided, Loomi turn quotes must belong to this active domain. */
+  /** When provided, Loomi turn and chat quotes must belong to this active domain. */
   activeDomain?: LiteDomain;
+  /** Optional host-known local_only project IDs (supplements sources_cursor). */
+  localOnlyProjectIds?: ReadonlySet<string>;
+  /** Optional host-known local_only chat session IDs (supplements sources_cursor). */
+  localOnlyChatIds?: ReadonlySet<string>;
   /** True when the quote is about to leave the device to a cloud/external model. */
   externalModel: boolean;
+}
+
+export interface ChatQuoteSourceInfo {
+  localOnly: boolean;
+  chatDomains: Set<LiteDomain>;
+  projectDomains: Set<LiteDomain>;
+}
+
+function candidateChatSourceIds(session: { id: string; projectId: string; createdAt?: string }): string[] {
+  const ids = [`chat:${session.id}`, `chat:personal:${session.id}`];
+  if (session.createdAt) {
+    for (const dom of ["work", "personal"] as const) {
+      const fp = hash("manual-chat-text-v1", session.id, session.projectId, session.createdAt, dom);
+      ids.push(`chat:${key(fp)}`);
+    }
+  }
+  return ids;
+}
+
+export function inspectChatQuoteSources(
+  loomDb: LoomLiteDb["db"] | undefined,
+  session: { id: string; projectId: string; createdAt?: string }
+): ChatQuoteSourceInfo {
+  const info: ChatQuoteSourceInfo = {
+    localOnly: false,
+    chatDomains: new Set<LiteDomain>(),
+    projectDomains: new Set<LiteDomain>(),
+  };
+  if (!loomDb || !loomDb.isOpen) return info;
+  const candidateIds = candidateChatSourceIds(session);
+  const physical = key("clear-v1", "chat", key(session.id));
+  const rows = loomDb
+    .prepare(
+      `SELECT source_id, category, domain, access_tier, collection_state
+       FROM sources_cursor
+       WHERE collection_state != 'removed'
+         AND (
+           (category = 'chat' AND (
+             source_id IN (SELECT value FROM json_each(?))
+             OR json_extract(cursor_token, '$.physical') = ?
+           ))
+           OR (project_scope_id = ? AND category IN ('workspace', 'chat', 'agent_decision', 'temporary'))
+         )`
+    )
+    .all(JSON.stringify(candidateIds), physical, session.projectId) as Array<{
+    source_id: string;
+    category: string;
+    domain: LiteDomain;
+    access_tier: string;
+    collection_state: string;
+  }>;
+  for (const row of rows) {
+    if (row.access_tier === "local_only" || row.collection_state === "restored") {
+      info.localOnly = true;
+    }
+    if (row.category === "chat") {
+      info.chatDomains.add(row.domain);
+    } else if (row.category === "workspace") {
+      info.projectDomains.add(row.domain);
+    }
+  }
+  return info;
+}
+
+function isPersonalWorkspaceProjectIdOrPath(projectId: string, projectPath?: string | null): boolean {
+  if (projectId === "personal-workspace") return true;
+  if (!projectPath) return false;
+  return basename(resolve(projectPath)).toLowerCase() === "personal-workspace";
 }
 
 function normalizeQuoteCompare(raw: string): string {
@@ -77,6 +160,7 @@ export type QuoteVerificationResult =
       domain?: LiteDomain;
       sourceRole?: string;
       hasExternalCitations?: boolean;
+      localOnly?: boolean;
     }
   | { ok: false; reason: "revoked" | "version_changed" | "invalid"; message: string };
 
@@ -121,8 +205,73 @@ export function verifySelectionQuote(
       };
     }
     const session = ctx.chatDb.getSession(sessionId);
-    if (!session) {
-      return { ok: false, reason: "revoked", message: "所引用会话已删除或不可用，请移除引用后重试。" };
+    if (!session || session.archived) {
+      return {
+        ok: false,
+        reason: "revoked",
+        message: "所引用会话已归档、已删除或不可用，请移除引用后重试。",
+      };
+    }
+    const sourceInfo = inspectChatQuoteSources(ctx.loomDb, session);
+    const project = ctx.chatDb.getProject?.(session.projectId);
+    const isPersonalProject = isPersonalWorkspaceProjectIdOrPath(session.projectId, project?.path);
+    const resolvedDomain: LiteDomain | undefined =
+      sourceInfo.chatDomains.size === 1
+        ? [...sourceInfo.chatDomains][0]
+        : sourceInfo.projectDomains.size === 1
+          ? [...sourceInfo.projectDomains][0]
+          : isPersonalProject
+            ? "personal"
+            : quote.domain;
+    if (ctx.activeDomain) {
+      if (quote.domain && quote.domain !== ctx.activeDomain) {
+        return {
+          ok: false,
+          reason: "revoked",
+          message: "引用来自其他域，不能跨工作/个人域直接附带，请移除引用后重试。",
+        };
+      }
+      if (sourceInfo.chatDomains.size > 0 && !sourceInfo.chatDomains.has(ctx.activeDomain)) {
+        return {
+          ok: false,
+          reason: "revoked",
+          message: "引用来自其他域，不能跨工作/个人域直接附带，请移除引用后重试。",
+        };
+      }
+      if (
+        sourceInfo.chatDomains.size === 0 &&
+        sourceInfo.projectDomains.size > 0 &&
+        !sourceInfo.projectDomains.has(ctx.activeDomain)
+      ) {
+        return {
+          ok: false,
+          reason: "revoked",
+          message: "引用来自其他域，不能跨工作/个人域直接附带，请移除引用后重试。",
+        };
+      }
+      if (
+        sourceInfo.chatDomains.size === 0 &&
+        sourceInfo.projectDomains.size === 0 &&
+        isPersonalProject &&
+        ctx.activeDomain !== "personal"
+      ) {
+        return {
+          ok: false,
+          reason: "revoked",
+          message: "引用来自其他域，不能跨工作/个人域直接附带，请移除引用后重试。",
+        };
+      }
+    }
+    const isLocalOnly =
+      sourceInfo.localOnly ||
+      Boolean(ctx.localOnlyProjectIds?.has(session.projectId)) ||
+      Boolean(ctx.localOnlyChatIds?.has(session.id));
+    if (ctx.externalModel && isLocalOnly) {
+      return {
+        ok: false,
+        reason: "revoked",
+        message: "所引用内容仅限本机查看，无法随消息发给所选模型。",
+      };
     }
     const message = ctx.chatDb.listMessages(sessionId).find((item) => item.id === quote.sourceId);
     if (!message) {
@@ -143,7 +292,13 @@ export function verifySelectionQuote(
         message: "所引用文本与原文不匹配，请重新划词选择。",
       };
     }
-    return { ok: true, sourceText: currentText, sourceRole: message.role };
+    return {
+      ok: true,
+      sourceText: currentText,
+      domain: resolvedDomain,
+      sourceRole: message.role,
+      localOnly: isLocalOnly,
+    };
   }
 
   if (quote.sourceKind === "loomi_turn") {
@@ -170,7 +325,8 @@ export function verifySelectionQuote(
         message: "引用来自其他域，不能跨工作/个人域直接附带，请移除引用后重试。",
       };
     }
-    if (ctx.externalModel && !permitted(ctx.loomDb, row, true)) {
+    const turnLocalOnly = !permitted(ctx.loomDb, row, true);
+    if (ctx.externalModel && turnLocalOnly) {
       return {
         ok: false,
         reason: "revoked",
@@ -207,6 +363,7 @@ export function verifySelectionQuote(
       domain: row.domain,
       sourceRole: row.role,
       hasExternalCitations,
+      localOnly: turnLocalOnly,
     };
   }
 
@@ -239,6 +396,7 @@ export async function saveVerifiedSelectionQuote(
     {
       chatDb: rt.db,
       loomDb: store.db,
+      activeDomain: input.domain,
       externalModel: false,
     },
     input.quote
@@ -292,6 +450,7 @@ export async function saveVerifiedSelectionQuote(
     {
       chatDb: rt.db,
       loomDb: store.db,
+      activeDomain: input.domain,
       externalModel: true,
     },
     input.quote
@@ -299,14 +458,9 @@ export async function saveVerifiedSelectionQuote(
   const chatSessionId = input.quote.sourceKind === "chat_message" ? input.quote.sessionId?.trim() : undefined;
   const chatSession = chatSessionId ? rt.db.getSession(chatSessionId) : null;
   const localOnlyChatSource = Boolean(
-    chatSession &&
-      store.db
-        .prepare(
-          "SELECT 1 FROM sources_cursor WHERE collection_state!='removed' AND access_tier='local_only' AND (project_scope_id=? OR source_id IN (?,?)) LIMIT 1"
-        )
-        .get(chatSession.projectId, `chat:${chatSessionId}`, `chat:personal:${chatSessionId}`)
+    chatSession && inspectChatQuoteSources(store.db, chatSession).localOnly
   );
-  if (!externalVerdict.ok || localOnlyChatSource) {
+  if (!externalVerdict.ok || verdict.localOnly || localOnlyChatSource) {
     const localSourceId = `owner:${input.domain}:local`;
     const externalObject = `quote:${key(input.requestId)}`;
     const localId = store.tx(() => {

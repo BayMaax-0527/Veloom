@@ -1,7 +1,40 @@
 import { z } from "zod";
 
 const note = z.string().trim().min(1).max(320);
+const evidenceScopeNote = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .refine((s) => !/[\r\n]/.test(s), "scope must be single-line");
 const instant = z.iso.datetime({ offset: true });
+
+export const INTERNAL_SUBDOMAIN_PREFIXES = new Set([
+  "oa",
+  "intra",
+  "intranet",
+  "internal",
+  "corp",
+  "vpn",
+  "jira",
+  "confluence",
+  "gitlab",
+  "erp",
+  "hr",
+]);
+
+/**
+ * Checks every non-TLD label of a hostname against internal-only subdomain prefixes.
+ * Excludes the final TLD label (e.g. `.hr` ccTLD) so public domains like `example.hr` remain valid.
+ */
+export function hasInternalSubdomainLabel(hostname: string): boolean {
+  const labels = hostname.trim().toLowerCase().replace(/\.$/, "").split(".").filter(Boolean);
+  if (labels.length < 2) return false;
+  for (let i = 0; i < labels.length - 1; i += 1) {
+    if (INTERNAL_SUBDOMAIN_PREFIXES.has(labels[i]!)) return true;
+  }
+  return false;
+}
 
 export const publicHost = z
   .string()
@@ -45,6 +78,7 @@ export function targetHosts(target: z.infer<typeof publicTarget>): string[] {
 export function isAllowedPublicResearchHostname(hostname: string, hosts: readonly string[]): boolean {
   const clean = hostname.trim().toLowerCase().replace(/\.$/, "");
   if (!publicHost.safeParse(clean).success) return false;
+  if (hasInternalSubdomainLabel(clean)) return false;
   if (hosts.length === 0) return true;
   return hosts.some((allowed) => clean === allowed || clean.endsWith(`.${allowed}`));
 }
@@ -74,7 +108,7 @@ export const publicEvidence = z.object({
   readAt: instant,
   published: z.string().max(80).nullable(),
   quote: note,
-  scope: note,
+  scope: evidenceScopeNote,
   relation: z.enum(["supports", "contradicts", "context"]),
   question: note,
   eventQuote: note,

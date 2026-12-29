@@ -14,12 +14,12 @@ import {
   type SupplementOffer,
   safeTemporaryPath,
 } from "@veloom/context-loom/lite/LoomTemporary";
+import { isLoomExport } from "@veloom/shared/LoomExport.js";
 import type {
   LiteApproveSupplementRequest,
   LiteSupplementCandidate,
   LiteView,
 } from "@veloom/shared/LoomLite.js";
-import { isLoomExport } from "@veloom/shared/LoomExport.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "@veloom/shared/SensitivePathRules.js";
 import type { Access } from "./CoreAccess.js";
@@ -49,6 +49,7 @@ export interface SupplementCandidate {
   projectId: string;
   projectName: string;
   relativePath: string;
+  fileIdentity: string;
   label: string;
   purpose: string;
   until: string;
@@ -63,9 +64,26 @@ export interface SupplementMatchOptions {
 export interface ApproveSupplementInput {
   code: string;
   candidateId?: string;
+  fileIdentity?: string;
   projectId: string;
   relativePath: string;
   popup?: boolean;
+}
+
+function supplementFileFingerprint(stat: { ino: number; mtimeMs: number; size: number }): string {
+  return `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+}
+
+function isPersonalWorkspaceProject(
+  project: { id: string; name: string; path: string },
+  dataDir?: string | null
+): boolean {
+  if (project.id === "personal-workspace") return true;
+  const resolvedPath = resolve(project.path);
+  if (dataDir && withinPath(join(dataDir, "personal-workspace"), resolvedPath)) return true;
+  const parts = resolvedPath.split(sep).map((s) => s.toLowerCase());
+  const idx = parts.lastIndexOf("personal-workspace");
+  return idx >= 0 && (idx === parts.length - 1 || parts[idx - 1] === "veloom-data");
 }
 
 const SUPPORTED_SUPPLEMENT_FILE_RE = /\.(?:md|mdx|txt|csv|tsv|rst|json|vmap|docx|xlsx|pptx|pdf)$/i;
@@ -102,7 +120,9 @@ function isProjectEligibleForDomain(
 ): boolean {
   if (!allowedProjectRoot(project.path) || excludedLocation(project.path, access.excludedRoot)) return false;
   if (dataDir && !eligibleProjectRoot(dataDir, project.path)) return false;
+  if (isPersonalWorkspaceProject(project, dataDir) && domain !== "personal") return false;
   const selection = access.auth.selection;
+  if (selection.personalProjectIds?.includes(project.id) && domain !== "personal") return false;
   if (selection.projectIds.includes(project.id)) {
     const projectDomain = selection.personalProjectIds?.includes(project.id) ? "personal" : "work";
     if (projectDomain !== domain) return false;
@@ -179,13 +199,15 @@ async function matchSingleOffer(
       ) {
         return [];
       }
+      const fileIdentity = supplementFileFingerprint(stat);
       return [
         {
-          id: key(offer.code, project.id, relPosix),
+          id: key(offer.code, project.id, relPosix, fileIdentity),
           code: offer.code,
           projectId: project.id,
           projectName: project.name,
           relativePath: relPosix,
+          fileIdentity,
           label: `${project.name} / ${relPosix}`,
           purpose: offer.purpose,
           until: offer.until,
@@ -211,6 +233,7 @@ async function matchSingleOffer(
   const scored: Array<{
     project: { id: string; name: string; path: string };
     relPosix: string;
+    fileIdentity: string;
     matchedCount: number;
     baseMatchedCount: number;
     mtimeMs: number;
@@ -301,6 +324,7 @@ async function matchSingleOffer(
           scored.push({
             project,
             relPosix,
+            fileIdentity: supplementFileFingerprint(stat),
             matchedCount,
             baseMatchedCount,
             mtimeMs: stat.mtimeMs,
@@ -322,11 +346,12 @@ async function matchSingleOffer(
   );
 
   return scored.slice(0, MAX_CANDIDATES_PER_OFFER).map((item) => ({
-    id: key(offer.code, item.project.id, item.relPosix),
+    id: key(offer.code, item.project.id, item.relPosix, item.fileIdentity),
     code: offer.code,
     projectId: item.project.id,
     projectName: item.project.name,
     relativePath: item.relPosix,
+    fileIdentity: item.fileIdentity,
     label: `${item.project.name} / ${item.relPosix}`,
     purpose: offer.purpose,
     until: offer.until,
@@ -386,19 +411,22 @@ export async function approveSupplementCandidate(
   const relPosix = input.relativePath.replaceAll("\\", "/");
   if (end <= now || !safeTemporaryPath(relPosix)) return UNAVAILABLE_MSG;
 
+  let effectiveAccess = access;
   const live = () => {
     signal?.throwIfAborted();
-    check(access.enabled && Date.now() < end, UNAVAILABLE_MSG);
+    check(effectiveAccess.enabled && Date.now() < end, UNAVAILABLE_MSG);
   };
 
   try {
     const verifyAgainstAccess = async (currentAccess: Access) => {
+      check(currentAccess.enabled, UNAVAILABLE_MSG);
       const matched = await matchSingleOffer(offer, currentAccess, domain, options.dataDir);
       const hit = matched.find(
         (c) =>
           c.projectId === input.projectId &&
           c.relativePath === relPosix &&
-          (!input.candidateId || c.id === input.candidateId)
+          (!input.candidateId || c.id === input.candidateId) &&
+          (!input.fileIdentity || c.fileIdentity === input.fileIdentity)
       );
       check(hit, UNAVAILABLE_MSG);
       const project = currentAccess.options.projects.find((p) => p.id === input.projectId);
@@ -412,21 +440,31 @@ export async function approveSupplementCandidate(
         relPosix,
         currentAccess.excludedRoot,
         currentAccess.exportOrigins,
-        live
+        live,
+        {
+          protectedFilePatterns: currentAccess.protectedFilePatterns,
+          dataDir: options.dataDir,
+        }
       );
-      check(file.modified > lastLiteClear(store, binding), UNAVAILABLE_MSG);
+      check(
+        file.fileIdentity === hit.fileIdentity && file.modified > lastLiteClear(store, binding),
+        UNAVAILABLE_MSG
+      );
       return { project, binding, file };
     };
 
-    const initial = await verifyAgainstAccess(access);
+    const initial = await verifyAgainstAccess(effectiveAccess);
     live();
     if (refresh) {
       const latest = await refresh();
+      check(latest.enabled, UNAVAILABLE_MSG);
+      effectiveAccess = latest;
       live();
       const rechecked = await verifyAgainstAccess(latest);
       check(
         rechecked.binding.fingerprint === initial.binding.fingerprint &&
-          rechecked.file.identity === initial.file.identity,
+          rechecked.file.identity === initial.file.identity &&
+          rechecked.file.fileIdentity === initial.file.fileIdentity,
         UNAVAILABLE_MSG
       );
     }
@@ -442,7 +480,7 @@ export async function approveSupplementCandidate(
       target: relPosix,
       identity: initial.file.identity,
       fingerprint: initial.binding.fingerprint,
-      processor: key(primaryEngine(access.auth)),
+      processor: key(primaryEngine(effectiveAccess.auth)),
       domain,
       purpose: offer.purpose,
       instruction: `${offer.purpose}。仅补查本次申请的文件，汇报核实结果。`,
@@ -538,6 +576,7 @@ export async function attachSupplementCandidatesToView(
         projectId: item.projectId,
         projectName: item.projectName,
         relativePath: item.relativePath,
+        fileIdentity: item.fileIdentity,
         label: item.label,
         purpose: item.purpose,
         until: item.until,
@@ -597,6 +636,11 @@ export async function handleApproveSupplementCommand(params: {
     throw new Error("申请号或原件已失效，未新增读取。");
   }
 
+  const explicitCandidateId =
+    request.candidateId ?? (request.id && request.id !== request.code ? request.id : undefined);
+  check(Boolean(explicitCandidateId && request.projectId && request.relativePath), UNAVAILABLE_MSG);
+  const normRel = request.relativePath!.replaceAll("\\", "/");
+
   for (const domain of domains) {
     const matched = await matchSupplementCandidates(store, access, domain, {
       dataDir,
@@ -604,27 +648,25 @@ export async function handleApproveSupplementCommand(params: {
     });
     const hit = matched.find(
       (c) =>
-        (targetCandidateId && (c.id === targetCandidateId || c.code === targetCandidateId)) ||
-        (request.projectId &&
-          request.relativePath &&
-          c.projectId === request.projectId &&
-          c.relativePath === request.relativePath.replaceAll("\\", "/"))
+        c.id === explicitCandidateId &&
+        c.projectId === request.projectId &&
+        c.relativePath === normRel &&
+        (!request.code || c.code === request.code) &&
+        (!request.fileIdentity || c.fileIdentity === request.fileIdentity)
     );
-    const code = hit?.code ?? request.code ?? request.id;
-    const projectId = hit?.projectId ?? request.projectId;
-    const relativePath = hit?.relativePath ?? request.relativePath;
-    if (!code || !projectId || !relativePath) continue;
-    if (!offeredSupplementByCode(store, domain, code, Date.now())) continue;
+    if (!hit) continue;
+    if (!offeredSupplementByCode(store, domain, hit.code, Date.now())) continue;
 
     const msg = await approveSupplementCandidate(
       store,
       access,
       domain,
       {
-        code,
-        candidateId: hit?.id ?? request.candidateId,
-        projectId,
-        relativePath,
+        code: hit.code,
+        candidateId: hit.id,
+        fileIdentity: request.fileIdentity ?? hit.fileIdentity,
+        projectId: hit.projectId,
+        relativePath: hit.relativePath,
         popup,
       },
       undefined,

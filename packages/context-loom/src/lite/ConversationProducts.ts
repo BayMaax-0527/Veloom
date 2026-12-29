@@ -1,27 +1,27 @@
-import { mailAddress } from "./ActionAddress.js";
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
 import type {
-  LiteFacets,
   LiteArtifactView,
-  LiteRequest,
   LiteCitation,
   LiteDomain,
+  LiteFacets,
+  LiteRequest,
 } from "@veloom/shared/LoomLite.js";
-import { check, key, type Authorization } from "../core/Contracts.js";
+import { z } from "zod";
+import { type Authorization, check, key } from "../core/Contracts.js";
 import { mailbox, normalizeAndValidateCc, safeLine } from "../core/DeliveryPrimitives.js";
 import { ownerProhibitsMail } from "../core/Disclosure.js";
+import { mailAddress } from "./ActionAddress.js";
+import { standaloneRecipient, standaloneSender, standaloneSnapshot } from "./ActionScope.js";
 import {
-  decisions,
+  type Context,
   collectRefs,
+  decisions,
+  type Outcome,
   shownOriginalByRef,
   uniqueRefs,
-  type Context,
-  type Outcome,
 } from "./LoomDecisions.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
-import { parse, permitted, refsOf, type LiteIO, type Card, type Original } from "./LoomWork.js";
-import { standaloneSender, standaloneRecipient, standaloneSnapshot } from "./ActionScope.js";
+import { type Card, type LiteIO, type Original, parse, permitted, refsOf } from "./LoomWork.js";
 
 const title = z.string().trim().min(1),
   id = title.optional();
@@ -162,6 +162,7 @@ export interface ConversationExecution {
     references?: LiteCitation[];
     explicitCitations?: LiteCitation[];
     previous?: Card;
+    localOnly?: boolean;
   }>;
 }
 
@@ -206,6 +207,136 @@ export function collision(store: LoomLiteDb, domain: LiteDomain, start: number, 
   }
 }
 
+const QUOTED_FORWARD_HEADERS = [
+  "-----原始邮件",
+  "--- 原始邮件",
+  "发件人:",
+  "发件人：",
+  "抄送:",
+  "抄送：",
+  "收件人:",
+  "收件人：",
+  "from:",
+  "cc:",
+  "to:",
+  "-----original message",
+  "--- original message",
+  "---------- forwarded message",
+];
+const NEGATED_RECIPIENT_CUES = [
+  "不要抄送",
+  "别抄送",
+  "切勿抄送",
+  "禁止抄送",
+  "不得抄送",
+  "不准抄送",
+  "不允许抄送",
+  "不抄送",
+  "勿抄送",
+  "不要cc",
+  "别cc",
+  "切勿cc",
+  "禁止cc",
+  "不得cc",
+  "不准cc",
+  "不允许cc",
+  "不要发给",
+  "别发给",
+  "切勿发给",
+  "禁止发给",
+  "不得发给",
+  "不准发给",
+  "不允许发给",
+  "不发给",
+  "不要给",
+  "别给",
+  "切勿给",
+  "禁止给",
+  "不得给",
+  "不准给",
+  "不允许给",
+  "不要发送给",
+  "切勿发送给",
+  "禁止发送给",
+  "不得发送给",
+  "do not cc",
+  "don't cc",
+  "never cc",
+  "no cc",
+  "do not copy",
+  "don't copy",
+  "do not send to",
+  "don't send to",
+  "never send to",
+];
+
+function stripQuotedLines(raw: string): string {
+  const kept: string[] = [];
+  for (const line of raw.normalize("NFKC").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      kept.push("");
+      continue;
+    }
+    if (trimmed.startsWith(">")) continue;
+    const lower = trimmed.toLowerCase();
+    if (QUOTED_FORWARD_HEADERS.some((hdr) => lower.startsWith(hdr))) break;
+    if (/^on\s+.+\s+wrote:\s*$/i.test(trimmed)) break;
+    kept.push(line);
+  }
+  return kept.join("\n");
+}
+
+function splitDirectiveClauses(raw: string): string[] {
+  const out: string[] = [];
+  let buf = "";
+  for (const ch of raw) {
+    if (
+      ch === "\n" ||
+      ch === "。" ||
+      ch === "；" ||
+      ch === "！" ||
+      ch === ";" ||
+      ch === "!" ||
+      ch === "，" ||
+      ch === ","
+    ) {
+      const part = buf.trim();
+      if (part) out.push(part);
+      buf = "";
+    } else {
+      buf += ch;
+    }
+  }
+  const tail = buf.trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
+function isNegatedRecipientClause(clause: string): boolean {
+  const lower = clause.toLowerCase();
+  const compact = lower.replace(/\s+/g, "");
+  return NEGATED_RECIPIENT_CUES.some(
+    (cue) => lower.includes(cue) || compact.includes(cue.replace(/\s+/g, ""))
+  );
+}
+
+export function extractSanitizedOwnerDirectiveClauses(ownerTexts: readonly string[]): {
+  allowedClauses: string[];
+  negatedClauses: string[];
+} {
+  const allowedClauses: string[] = [];
+  const negatedClauses: string[] = [];
+  for (const txt of ownerTexts) {
+    const cleaned = stripQuotedLines(txt);
+    for (const clause of splitDirectiveClauses(cleaned)) {
+      if (isNegatedRecipientClause(clause)) negatedClauses.push(clause);
+      else allowedClauses.push(clause);
+    }
+  }
+  return { allowedClauses, negatedClauses };
+}
+
 export function filterAuthorizedDraftCc(opts: {
   rawCc: readonly string[] | null | undefined;
   source?: Original;
@@ -239,6 +370,7 @@ export function filterAuthorizedDraftCc(opts: {
     }
   }
   const primaryLower = opts.primaryRecipient?.trim().toLowerCase() ?? "";
+  const { allowedClauses, negatedClauses } = extractSanitizedOwnerDirectiveClauses(opts.ownerTexts);
   const authorized: string[] = [];
   for (const item of opts.rawCc) {
     const stripped =
@@ -250,8 +382,9 @@ export function filterAuthorizedDraftCc(opts: {
     const canon = mailAddress(stripped);
     const lower = canon.toLowerCase();
     if ((accountLower && lower === accountLower) || (primaryLower && lower === primaryLower)) continue;
+    if (negatedClauses.some((clause) => standaloneRecipient(clause, canon))) continue;
     const inEnvelope = envelopeAllowed.has(lower);
-    const inOwnerPrompt = opts.ownerTexts.some((txt) => standaloneRecipient(txt, canon));
+    const inOwnerPrompt = allowedClauses.some((clause) => standaloneRecipient(clause, canon));
     if (!inEnvelope && !inOwnerPrompt) continue;
     if (ownerProhibitsMail(opts.rules, canon, opts.subject, opts.bodyText)) continue;
     authorized.push(canon);
@@ -366,7 +499,7 @@ export async function present(
             rawCc: d.cc,
             source,
             ownerAccount: senderAccount,
-            primaryRecipient: address,
+            primaryRecipient: source?.category === "mail" ? source.actor_id : address,
             ownerTexts: ownerPromptTexts,
             rules: auth.selection.rules,
             subject: d.subject,
@@ -479,7 +612,9 @@ export function savePresentation(
       .prepare("SELECT * FROM work_cards WHERE card_id=?")
       .get(previous.card_id) as unknown as Card;
     check(
-      live?.card_state === "open" && live.facets_json === previous.facets_json && permitted(db, live),
+      live?.card_state === "open" &&
+        live.facets_json === previous.facets_json &&
+        permitted(db, live, !result.localOnly),
       "成果已更新，请从最新版本继续"
     );
     db.prepare("UPDATE work_cards SET card_state='superseded',updated_at=? WHERE card_id=?").run(

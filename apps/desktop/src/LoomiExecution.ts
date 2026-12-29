@@ -10,7 +10,7 @@ import {
 } from "@veloom/context-loom/lite/ConversationProducts";
 import { openLoomiTask } from "@veloom/context-loom/lite/LoomCoordination";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
-import type { LiteIO } from "@veloom/context-loom/lite/LoomWork";
+import { type LiteIO, original, permitted } from "@veloom/context-loom/lite/LoomWork";
 import { documentIdentity } from "@veloom/shared/DocumentReader.js";
 import type { LiteFacets, LiteView } from "@veloom/shared/LoomLite.js";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
@@ -244,11 +244,22 @@ export async function executeLoomi(
       check(identity.revision === p.digest, "原成果已被修改，请重新选择最新版");
     }
   };
-  await verifyCardArtifacts(context.focus);
-  assertVerifiedQuoteAttachments(
-    { chatDb: rt.db, loomDb: store.db, activeDomain: ctx.domain, externalModel: isCloudModel },
-    r.attachments
+  const localOnlyProjectIds = new Set(
+    access.auth.bindings.filter((b) => b.category === "workspace" && b.localOnly).map((b) => b.account)
   );
+  const localOnlyChatIds = new Set(
+    access.auth.bindings.filter((b) => b.category === "chat" && b.localOnly).map((b) => b.account)
+  );
+  const quoteVerifyCtx = {
+    chatDb: rt.db,
+    loomDb: store.db,
+    activeDomain: ctx.domain,
+    localOnlyProjectIds,
+    localOnlyChatIds,
+    externalModel: isCloudModel,
+  };
+  await verifyCardArtifacts(context.focus);
+  assertVerifiedQuoteAttachments(quoteVerifyCtx, r.attachments);
   if (r.attachments?.length) run.update("正在读取 " + r.attachments[0].name);
   let task: ReturnType<typeof openLoomiTask> | undefined;
   const written: string[] = [];
@@ -261,10 +272,7 @@ export async function executeLoomi(
     const settings = rt.liveSessionRevision;
     const verify = async () => {
       signal.throwIfAborted();
-      assertVerifiedQuoteAttachments(
-        { chatDb: rt.db, loomDb: store.db, activeDomain: ctx.domain, externalModel: isCloudModel },
-        r.attachments
-      );
+      assertVerifiedQuoteAttachments(quoteVerifyCtx, r.attachments);
       const current = await latest();
       check(
         current.enabled &&
@@ -335,6 +343,14 @@ export async function executeLoomi(
     const notices: string[] = [];
     task = openLoomiTask(store, ctx.domain, access.auth.revision);
     await verify();
+    const hasLocalOnlyAttachments = await hasLocalOnlyTurnMaterial(rt, project.id, safeAttachments);
+    const hasLocalOnlySelectedOrCtx = () =>
+      isLocalOnlyProject ||
+      hasLocalOnlyAttachments ||
+      context.usedLocalOnly() ||
+      input.selected.some((c) => !permitted(store.db, c, true)) ||
+      ctx.facts.some((f) => !permitted(store.db, f, true)) ||
+      ctx.os.some((o, idx) => idx > 0 && !original(store.db, o.original_id, ctx.domain, true));
     if (selectedProfile) {
       const profile = selectedProfile;
       assertApiProfileCredentialsAvailable(profile, "chat");
@@ -368,17 +384,7 @@ export async function executeLoomi(
           }
         }
       };
-      const hasLocalOnlyBinding = access.auth.bindings.some((b) => b.localOnly);
-      const localOnlySelected =
-        hasLocalOnlyBinding &&
-        (input.selected.some((c) => {
-          const src = String((c as { source?: string }).source ?? "");
-          return Boolean(
-            src &&
-              access.auth.bindings.some((b) => b.localOnly && (src === b.account || src.includes(b.account)))
-          );
-        }) ||
-          (await hasLocalOnlyTurnMaterial(rt, project.id, safeAttachments)));
+      const localOnlyTurnMaterial = hasLocalOnlySelectedOrCtx();
       const preparedWebSearch = await prepareTurnWebSearch({
         rt,
         sessionId: loomiWebScope.sessionId,
@@ -389,7 +395,7 @@ export async function executeLoomi(
         foreground: true,
         access: r.access,
         request: r.webSearch,
-        localOnlyMaterial: isLocalOnlyProject || localOnlySelected,
+        localOnlyMaterial: localOnlyTurnMaterial,
         // Loomi turns are persisted into Loom SQLite & FTS; Gemini non-persistable grounding is disabled here
         // unless display-only ephemeral surface is active (ToS compliance).
         displayCompliant: false,
@@ -697,9 +703,10 @@ export async function executeLoomi(
         )
         .run(ctx.os[0].original_id);
     }
+    const finalTurnLocalOnly = hasLocalOnlySelectedOrCtx();
     output.references.push(...context.sources);
     await verify();
-    return { ...output, outcome: raw, title: raw.title };
+    return { ...output, outcome: raw, title: raw.title, localOnly: finalTurnLocalOnly };
   } finally {
     task?.close();
     if (managed && !operated && !written.length && !retainedOutput && !context.focus?.execution) {

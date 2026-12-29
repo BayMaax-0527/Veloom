@@ -1,10 +1,11 @@
-import { normalizeRetirements } from "./LoomOriginalVersions.js";
-import { sanitizePreferenceMetaForBackup } from "./LoomPreference.js";
-import { rebuildTurnCardSearchIndex, syncTurnCardSearchIndex } from "./LoomTurnSearchIndex.js";
-import { rebuildReport } from "./LoomWork.js";
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { check, hash } from "../core/Contracts.js";
-import type { LiteCitation } from "./LoomSearch.js";
+import { normalizeRetirements } from "./LoomOriginalVersions.js";
+import { sanitizePreferenceMetaForBackup } from "./LoomPreference.js";
+import { isVisible, type LiteCitation } from "./LoomSearch.js";
+import { rebuildTurnCardSearchIndex, syncTurnCardSearchIndex } from "./LoomTurnSearchIndex.js";
+import { rebuildReport } from "./LoomWork.js";
 
 const tables = [
   "sources_cursor",
@@ -134,29 +135,12 @@ function snapshotRow(table: Table, row: RecordRow) {
     }
   }
   if (table === "work_items") {
-    const { paths, sensitive, waitingOnWorkId, waitingCondition, settling } = JSON.parse(
-      String(row.next_steps_json)
-    );
-    const safeSettling =
-      settling &&
-      typeof settling === "object" &&
-      !Array.isArray(settling) &&
-      typeof settling.source === "string" &&
-      settling.source &&
-      typeof settling.until === "number" &&
-      Number.isFinite(settling.until)
-        ? {
-            source: settling.source,
-            ...(typeof settling.thread === "string" && settling.thread ? { thread: settling.thread } : {}),
-            until: settling.until,
-          }
-        : undefined;
+    const { paths, sensitive, waitingOnWorkId, waitingCondition } = JSON.parse(String(row.next_steps_json));
     row.next_steps_json = JSON.stringify({
       paths,
       sensitive,
       ...(typeof waitingOnWorkId === "string" && waitingOnWorkId ? { waitingOnWorkId } : {}),
       ...(typeof waitingCondition === "string" && waitingCondition ? { waitingCondition } : {}),
-      ...(safeSettling ? { settling: safeSettling } : {}),
     });
     row.next_check_at = null;
   }
@@ -344,7 +328,10 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown) {
       insert.run(...values);
     }
   }
-  normalizeRetirements(db);
+  const retired = normalizeRetirements(db);
+  if (retired?.facts.length) {
+    recoverFoldedChildrenDirectly(db, retired.facts, retired.now);
+  }
   check(!db.prepare("PRAGMA foreign_key_check").get(), "备份缺少引用");
   for (const table of ["originals_fts", "facts_fts"]) {
     db.exec(
@@ -366,9 +353,115 @@ function refs(row: Record<string, unknown>): LiteCitation[] {
   return JSON.parse(String(row.citations_json));
 }
 
+function nextReviewForRecovered(
+  from: number,
+  until: number | null,
+  now: number,
+  json: string | null
+): number | null {
+  let at: unknown = null;
+  if (json) {
+    try {
+      at = (JSON.parse(json) as { verifyAt?: unknown }).verifyAt;
+    } catch {
+      at = null;
+    }
+  }
+  return (
+    [from, until, at]
+      .filter(
+        (t): t is number =>
+          typeof t === "number" && Number.isSafeInteger(t) && t > now && (until === null || t <= until)
+      )
+      .sort((a, b) => a - b)[0] ?? null
+  );
+}
+
+function recoverFoldedChildrenDirectly(
+  db: DatabaseSync,
+  retiredFactIds: readonly string[],
+  now: number,
+  excludeOriginalIds?: ReadonlySet<string>,
+  excludeFactIds?: ReadonlySet<string>
+): void {
+  if (!retiredFactIds.length) return;
+  const consolidatedParents = db
+    .prepare(
+      `SELECT fact_id FROM narrative_facts
+       WHERE fact_id IN (SELECT value FROM json_each(?))
+         AND supersession_key LIKE 'consolidated:%'`
+    )
+    .all(JSON.stringify(retiredFactIds)) as Array<{ fact_id: string }>;
+  if (!consolidatedParents.length) return;
+
+  const hasInactiveOrigStmt = db.prepare(
+    `SELECT 1 FROM json_each(?) j
+     JOIN originals o ON o.original_id=json_extract(j.value,'$.originalId')
+     WHERE o.active=0 LIMIT 1`
+  );
+  const childrenStmt = db.prepare("SELECT * FROM narrative_facts WHERE superseded_by=?");
+  const insertStmt = db.prepare(
+    `INSERT INTO narrative_facts(
+      fact_id, domain, fact_kind, basis_kind, confidence, topic_key, scope_target, supersession_key,
+      narrative, tags_text, valid_from, invalid_at, superseded_by, correction_note, citations_json,
+      created_at, recorded_until, review_at, review_json, preference_json
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,NULL,?,?,?)`
+  );
+
+  for (const parent of consolidatedParents) {
+    const children = childrenStmt.all(parent.fact_id) as Array<Record<string, unknown>>;
+    for (const child of children) {
+      const childId = String(child.fact_id);
+      if (excludeFactIds?.has(childId)) continue;
+      const citesJson = String(child.citations_json);
+      if (excludeOriginalIds && excludeOriginalIds.size > 0) {
+        const childCites = JSON.parse(citesJson) as LiteCitation[];
+        if (childCites.some((c) => c.originalId && excludeOriginalIds.has(c.originalId))) continue;
+      }
+      if (hasInactiveOrigStmt.get(citesJson)) continue;
+      const domain = String(child.domain) as "work" | "personal";
+      if (!isVisible(db, citesJson, { domain })) continue;
+      const validFrom = Number(child.valid_from);
+      const invalidAt = child.invalid_at == null ? null : Number(child.invalid_at);
+      const rawReviewJson = typeof child.review_json === "string" ? child.review_json : null;
+      let nextReviewJson = rawReviewJson;
+      if (String(child.fact_kind) === "hypothesis") {
+        const revObj = rawReviewJson ? (JSON.parse(rawReviewJson) as Record<string, unknown>) : {};
+        revObj.since ??= Number(child.created_at);
+        nextReviewJson = JSON.stringify(revObj);
+      }
+      insertStmt.run(
+        randomUUID(),
+        domain,
+        String(child.fact_kind),
+        String(child.basis_kind),
+        child.confidence == null ? null : Number(child.confidence),
+        String(child.topic_key),
+        String(child.scope_target),
+        child.supersession_key == null ? null : String(child.supersession_key),
+        String(child.narrative),
+        String(child.tags_text ?? ""),
+        validFrom,
+        invalidAt,
+        String(child.correction_note ?? ""),
+        citesJson,
+        now,
+        nextReviewForRecovered(validFrom, invalidAt, now, rawReviewJson),
+        nextReviewJson,
+        child.preference_json == null ? null : String(child.preference_json)
+      );
+    }
+  }
+}
+
 // Called only inside the clearing transaction. Incompatible mixed summaries are discarded.
 // Reprocess the surviving originals instead of trying to separate their text by guessing.
-export function clearOriginals(db: DatabaseSync, ids: string[], keepMarker: boolean) {
+export function clearOriginals(
+  db: DatabaseSync,
+  ids: string[],
+  keepMarker: boolean,
+  onRecoverFolded?: (factIds: string[], removedOriginalIds: ReadonlySet<string>, now: number) => void
+) {
   const removed = new Set(ids),
     facts = new Set<string>(),
     remaining = new Set<string>();
@@ -475,6 +568,14 @@ export function clearOriginals(db: DatabaseSync, ids: string[], keepMarker: bool
       }
     } catch {
       // ignore malformed JSON
+    }
+  }
+  if (facts.size > 0) {
+    const factIdList = [...facts];
+    if (onRecoverFolded) {
+      onRecoverFolded(factIdList, removed, now);
+    } else {
+      recoverFoldedChildrenDirectly(db, factIdList, now, removed, facts);
     }
   }
   db.prepare("DELETE FROM narrative_facts WHERE fact_id IN (SELECT value FROM json_each(?))").run(

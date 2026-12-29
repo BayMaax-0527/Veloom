@@ -254,15 +254,12 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
     const dimension =
       prev?.supersession_key || f.supersessionKey || (prev ? key("replaces", prev.fact_id) : null);
     const inferred =
-      !hasExternalClip &&
-      (f.factKind === "hypothesis" || f.basisKind === "inferred" || (f.factKind === "preference" && !owner));
-    const effectiveBasisKind: Fact["basis_kind"] = hasExternalClip
-      ? "evidence"
-      : inferred
-        ? "inferred"
-        : owner && f.basisKind === "owner"
-          ? "owner"
-          : "evidence";
+      f.factKind === "hypothesis" || f.basisKind === "inferred" || (f.factKind === "preference" && !owner);
+    const effectiveBasisKind: Fact["basis_kind"] = inferred
+      ? "inferred"
+      : owner && f.basisKind === "owner"
+        ? "owner"
+        : "evidence";
     const serialized = JSON.stringify(citations);
     const factId = key(domain, f.factKind, f.topicKey, scope, dimension, f.narrative, since, citations);
     if (f.op !== "withdraw" && !basis.some((o) => o.active)) {
@@ -275,7 +272,7 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
             fact_id: factId,
             domain,
             fact_kind: f.factKind,
-            basis_kind: hasExternalClip ? "evidence" : inferred ? "inferred" : "evidence",
+            basis_kind: inferred ? "inferred" : "evidence",
             topic_key: f.topicKey,
             scope_target: scope,
             narrative: f.narrative,
@@ -449,7 +446,7 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
              FROM narrative_facts
              WHERE domain=? AND topic_key=? AND fact_kind=? AND scope_target=?
                AND fact_id<>? AND recorded_until IS NULL
-               AND created_at<? AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?)`
+               AND created_at<=? AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?)`
           )
           .all(domain, f.topicKey, f.factKind, scope, saved, now, now, now) as Array<{
           fact_id: string;
@@ -464,9 +461,10 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
           return hasHighNarrativeSubjectOverlap(sib.narrative, f.narrative);
         });
         if (hasConflictingDrift) {
+          const driftReview = { ...review, conflictDrift: true };
           db.prepare(
-            "UPDATE narrative_facts SET review_at=coalesce(review_at,?) WHERE fact_id=? AND recorded_until IS NULL"
-          ).run(now, saved);
+            "UPDATE narrative_facts SET review_json=?, review_at=coalesce(review_at,?) WHERE fact_id=? AND recorded_until IS NULL"
+          ).run(JSON.stringify(driftReview), now, saved);
         }
       }
     }

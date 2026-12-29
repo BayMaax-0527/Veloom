@@ -40,7 +40,7 @@ function resolveViewClock(db: DatabaseSync, explicitNow?: number): number {
     )
     .get() as { maxTs?: number | null } | undefined;
   const maxTs = Number(row?.maxTs ?? 0);
-  if (maxTs > 0 && Math.abs(wall - maxTs) > 12 * 3600_000) {
+  if (maxTs > wall + 12 * 3600_000) {
     return maxTs;
   }
   return wall;

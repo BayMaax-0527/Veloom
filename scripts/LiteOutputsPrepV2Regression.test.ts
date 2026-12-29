@@ -19,8 +19,8 @@ import {
 } from "../apps/desktop/src/LiteFileWorkbook.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { hash, iso, key, type Original } from "../packages/context-loom/src/core/Contracts.js";
-import { parseCommand, parseExtendedCommand } from "../packages/context-loom/src/lite/LoomCommandSchema.js";
 import { filterAuthorizedDraftCc, present } from "../packages/context-loom/src/lite/ConversationProducts.js";
+import { parseCommand, parseExtendedCommand } from "../packages/context-loom/src/lite/LoomCommandSchema.js";
 import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
 import { liteSchema } from "../packages/context-loom/src/lite/LoomLiteSchema.js";
 import {
@@ -717,7 +717,7 @@ test("LoomPrepare & ConversationProducts: Cc anti-exfiltration, events collision
   const emailDraft = savedFacets.replyDrafts![0]!;
   assert.deepEqual(emailDraft.attachmentRefs, []);
   assert.deepEqual(emailDraft.cc, ["legal@acme.com"]);
-  assert.notEqual(emailDraft.deliveryAvailable, false);
+  assert.equal(emailDraft.deliveryAvailable, false);
 
   // Connector draft carries pluginActionName & merged taskMeta
   const pluginDraft = savedFacets.replyDrafts![1]!;
@@ -924,10 +924,6 @@ test("LoomRetention & LoomCommandSchema: backup whitelists preserve v2 metadata,
         .next_steps_json
     )
   );
-  assert.deepEqual(restoredSteps.settling, {
-    source: "cli:feishu",
-    thread: "chat_9",
-    until: 123456789,
-  });
+  assert.equal(restoredSteps.settling, undefined);
   assert.equal(restoredSteps.notifyAt, undefined);
 });

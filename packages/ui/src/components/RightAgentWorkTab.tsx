@@ -41,7 +41,7 @@ import cardStyles from "./LoomiCards.module.css";
 import { LoomiDismissActionButton } from "./LoomiDismissFeedback.js";
 import { LoomiDuePill } from "./LoomiDuePill.js";
 import { LoomiOutcomeList, VersionLinks } from "./LoomiOutcomeList.js";
-import { products } from "./LoomiProducts.js";
+import { isWorkbookPlanOp, products } from "./LoomiProducts.js";
 import { LoomiSupplementCandidates } from "./LoomiSupplementCandidates.js";
 
 const progressKeys: Record<LiteState, I18nKey> = {
@@ -98,7 +98,26 @@ function Advice({
                 }}
               >
                 <span className={cardStyles.radioDot} aria-hidden="true" />
-                <span className={cardStyles.optionTitle}>{o.title}</span>
+                <span className={styles.adviceOptionBody}>
+                  <span className={styles.adviceOptionHead}>
+                    <span className={cardStyles.optionTitle}>{o.title}</span>
+                    {o.recommended && (
+                      <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
+                        {t("lc.card.recommended")}
+                      </span>
+                    )}
+                  </span>
+                  {o.pros && (
+                    <span className={`${styles.adviceOptionDetail} ${styles.advicePros}`}>
+                      {t("dr.work.optionPros", { text: o.pros })}
+                    </span>
+                  )}
+                  {o.risk && (
+                    <span className={`${styles.adviceOptionDetail} ${styles.adviceRisk}`}>
+                      {t("dr.work.optionRisk", { text: o.risk })}
+                    </span>
+                  )}
+                </span>
                 {selected ? (
                   <Check size={15} aria-label={t("dr.work.chosen")} className={cardStyles.optionBadge} />
                 ) : (
@@ -118,6 +137,16 @@ function Advice({
             <li key={i}>{s}</li>
           ))}
         </ol>
+      )}
+      {!!advice.unknowns?.length && (
+        <div className={styles.adviceUnknowns}>
+          <div className={styles.adviceUnknownsTitle}>{t("dr.work.adviceUnknowns")}</div>
+          <ul className={styles.adviceUnknownsList}>
+            {advice.unknowns.map((item, i) => (
+              <li key={i}>{item}</li>
+            ))}
+          </ul>
+        </div>
       )}
     </>
   );
@@ -203,10 +232,12 @@ function OrchestratedDeliverables({
                   agent.focus({ workId: agent.selection?.workId, cardId: card.id, productId: p.id })
                 }
               >
-                {isDraft ? (
+                {"bodyText" in p ? (
                   <Mail size={12} className={insp.subTabIconBlue} />
-                ) : (
+                ) : isWorkbookPlanOp(p.intent.op) ? (
                   <FileSpreadsheet size={12} className={insp.subTabIconGreen} />
+                ) : (
+                  <FileText size={12} className={insp.subTabIconBlue} />
                 )}
                 <span>{label}</span>
                 {isDraft && !stale && <span className={insp.subDotBadge} aria-hidden="true" />}
@@ -269,7 +300,9 @@ function AgentDetails({
   const selectedEvent = f?.events?.find((ev) => ev.id === selection?.productId);
   const selectedArtifact = f?.artifacts?.find((a) => a.id === selection?.productId);
   const basis = Boolean(selection?.basis);
-  const stale = card?.state === "superseded" || card?.state === "dismissed";
+  const isFactInspect = Boolean(card?.id.startsWith("fact-inspect:"));
+  const stale = !isFactInspect && (card?.state === "superseded" || card?.state === "dismissed");
+  const deliveryStale = stale || isFactInspect;
   const risk = f?.sensitive || work?.sensitive;
   const citations = [
     ...(card?.citations ?? []),
@@ -300,13 +333,15 @@ function AgentDetails({
               : t("dr.work.docReader")
           : t("dr.work.matterDetail");
 
-  const status = stale
-    ? t("dr.work.historyVersion")
-    : card?.state === "handled"
-      ? t("dr.work.handled")
-      : work && !unfinished(work)
-        ? t(progressKeys[work.progress])
-        : card?.statusBadge || (work && t(progressKeys[work.progress]));
+  const status = isFactInspect
+    ? card?.statusBadge || t("dr.ev.memoryAndBasis")
+    : stale
+      ? t("dr.work.historyVersion")
+      : card?.state === "handled"
+        ? t("dr.work.handled")
+        : work && !unfinished(work)
+          ? t(progressKeys[work.progress])
+          : card?.statusBadge || (work && t(progressKeys[work.progress]));
   const due = card?.dueLabel || work?.dueLabel || (work?.dueAt ? date.format(work.dueAt) : "");
   const warning = risk ? (
     <div className={cardStyles.riskBar} role="alert">
@@ -322,21 +357,25 @@ function AgentDetails({
   const isInProgress = work?.progress === "in_progress";
   const isWaiting = work?.kind === "awaiting_other";
   const isCancelled = work?.progress === "cancelled";
-  const statusTone = isDone
-    ? cardStyles.tagSuccess
-    : isCancelled || stale
-      ? ""
-      : isInProgress || isWaiting
-        ? cardStyles.tagWarn
-        : cardStyles.tagAccent;
+  const statusTone = isFactInspect
+    ? cardStyles.tagTeal
+    : isDone
+      ? cardStyles.tagSuccess
+      : isCancelled || stale
+        ? ""
+        : isInProgress || isWaiting
+          ? cardStyles.tagWarn
+          : cardStyles.tagAccent;
   const canDismiss =
-    !stale && Boolean(card && !card.facets.execution && (card.state === "open" || card.state === "prepared"));
-  const canCancel = !stale && Boolean(work && unfinished(work));
+    !deliveryStale &&
+    Boolean(card && !card.facets.execution && (card.state === "open" || card.state === "prepared"));
+  const canCancel = !deliveryStale && Boolean(work && unfinished(work));
   const headingTitle = stale ? card?.title : work?.title || card?.title;
   const domain = card?.domain ?? work?.domain ?? "work";
   const singleProduct = allProducts.length === 1 ? allProducts[0] : undefined;
   const singleDraft = singleProduct && "bodyText" in singleProduct;
-  const singlePlan = singleProduct && !("bodyText" in singleProduct);
+  const singlePlan = singleProduct && !("bodyText" in singleProduct) ? singleProduct : undefined;
+  const singlePlanIsSheet = Boolean(singlePlan && isWorkbookPlanOp(singlePlan.intent.op));
   const cleanNote =
     !stale && work?.note && work.note !== f?.advice?.summary && work.note !== headingTitle ? work.note : "";
   const cleanPrepared =
@@ -361,15 +400,19 @@ function AgentDetails({
     ) : (
       <span
         className={`${cardStyles.icon} ${
-          f?.advice?.options?.length
-            ? cardStyles.toneDecide
-            : singleDraft
-              ? cardStyles.toneComm
-              : singlePlan
-                ? cardStyles.toneSheet
-                : isWaiting
-                  ? cardStyles.toneEvent
-                  : cardStyles.toneAction
+          isFactInspect
+            ? cardStyles.toneMemory
+            : f?.advice?.options?.length
+              ? cardStyles.toneDecide
+              : singleDraft
+                ? cardStyles.toneComm
+                : singlePlan
+                  ? singlePlanIsSheet
+                    ? cardStyles.toneSheet
+                    : cardStyles.toneDoc
+                  : isWaiting
+                    ? cardStyles.toneEvent
+                    : cardStyles.toneAction
         }`}
       >
         {f?.advice?.options?.length ? (
@@ -377,7 +420,11 @@ function AgentDetails({
         ) : singleDraft ? (
           <Mail size={15} />
         ) : singlePlan ? (
-          <FileSpreadsheet size={15} />
+          singlePlanIsSheet ? (
+            <FileSpreadsheet size={15} />
+          ) : (
+            <FileText size={15} />
+          )
         ) : isWaiting ? (
           <Clock3 size={15} />
         ) : (
@@ -543,7 +590,7 @@ function AgentDetails({
           agent={agent}
           card={card}
           originals={originals}
-          stale={stale}
+          stale={deliveryStale}
         />
       ) : selectedEvent ? (
         <EventInspector
@@ -552,7 +599,7 @@ function AgentDetails({
           agent={agent}
           card={card}
           originals={originals}
-          stale={stale}
+          stale={deliveryStale}
         />
       ) : selectedArtifact ? (
         <ArtifactInspector
@@ -562,7 +609,7 @@ function AgentDetails({
           agent={agent}
           card={card}
           originals={originals}
-          stale={stale}
+          stale={deliveryStale}
           loomiName={loomiName}
           onOpenFile={onOpenFile}
         />
@@ -581,6 +628,7 @@ function AgentDetails({
                     {propertyPills}
                   </div>
                 </div>
+                <LoomiSupplementCandidates card={card} agent={agent} />
               </article>
             ) : (
               <article
@@ -701,6 +749,7 @@ function AgentDetails({
                         {canDismiss && card && (
                           <LoomiDismissActionButton
                             card={card}
+                            workCitations={work?.citations}
                             pending={!!agent.pending}
                             run={run}
                             close={close}
@@ -742,7 +791,7 @@ function AgentDetails({
                 refreshSignal={refreshSignal}
                 editProduct={setEditingProduct}
                 syncTick={syncTick}
-                stale={stale}
+                stale={deliveryStale}
               />
             )}
 
@@ -750,12 +799,12 @@ function AgentDetails({
 
             {/* Card N: 1st-Class Collapsible Evidence & Memory Card */}
             <RightAgentWorkEvidence
-              key={`${card?.id ?? work?.id ?? "ev"}:${basis ? "open" : "closed"}`}
+              key={`${card?.id ?? work?.id ?? "ev"}:${basis || isFactInspect ? "open" : "closed"}`}
               agent={agent}
               card={card}
               originals={originals}
               stale={stale}
-              defaultOpen={basis}
+              defaultOpen={basis || isFactInspect}
             />
           </div>
         </div>

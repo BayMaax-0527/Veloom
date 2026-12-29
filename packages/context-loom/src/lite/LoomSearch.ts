@@ -4,6 +4,7 @@ import {
   isProjectVisibleSource,
   type SourceCoverageSummary,
 } from "./LoomCoverageSummary.js";
+import type { EntityAliasIndex } from "./LoomEntityAliases.js";
 import type { LiteDomain, LiteFact, LiteSource } from "./LoomLiteDb.js";
 import { buildProjectOverview, type ProjectOverviewProjection } from "./LoomProjectOverview.js";
 import {
@@ -31,6 +32,8 @@ export interface LiteScope {
   checkedSources?: readonly string[];
   /** Enable 1-hop bounded association expansion even on plain string / term queries. */
   includeRelated?: boolean;
+  /** Optional precomputed verified alias index scoped to the caller's visibility boundary. */
+  aliasIndex?: EntityAliasIndex;
 }
 export interface LiteCitation {
   originalId?: string;

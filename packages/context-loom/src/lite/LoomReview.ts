@@ -1,27 +1,27 @@
-import { key, check } from "../core/Contracts.js";
 import type { LiteDomain } from "@veloom/shared/LoomLite.js";
+import { check, key } from "../core/Contracts.js";
 import type { Context, Outcome } from "./LoomDecisions.js";
 import { collectRefs, commitDecisions } from "./LoomDecisions.js";
-import { getSettling, type SettlingSteps } from "./LoomInterruptibility.js";
-import { nextFactReview, type LoomLiteDb } from "./LoomLiteDb.js";
-import { dueWork, publishObservation } from "./LoomSchedule.js";
-import { consumeBlockedWorkSchedule, isWaitingBlocked } from "./LoomWorkWaiting.js";
-import { withSupplement } from "./LoomTemporary.js";
 import { dueFacts, reviewable } from "./LoomFactReview.js";
+import { getSettling, type SettlingSteps } from "./LoomInterruptibility.js";
+import { type LoomLiteDb, nextFactReview } from "./LoomLiteDb.js";
+import { dueWork, publishObservation } from "./LoomSchedule.js";
 import { citedSources } from "./LoomSearch.js";
+import { withSupplement } from "./LoomTemporary.js";
 import {
-  original,
+  type Fact,
   getWork,
+  type LiteIO,
+  materials,
+  type Original,
+  original,
   refsOf,
-  steps,
   saveSteps,
   scheduleDue,
-  materials,
-  type Fact,
-  type LiteIO,
-  type Original,
+  steps,
   type Work,
 } from "./LoomWork.js";
+import { consumeBlockedWorkSchedule, isWaitingBlocked } from "./LoomWorkWaiting.js";
 
 export const reviewInstructions = [
   "渠道标注只描述来路，不能单独判定营销、真伪或责任。本人明确承担、时限紧且需核实的请求，区分核实责任和执行授权，不能因存疑漏掉干预窗口。",
@@ -67,15 +67,23 @@ export const pendingWhere = ` FROM originals o JOIN sources_cursor s USING(sourc
  WHERE o.domain=? AND o.domain=s.domain AND (o.active=1 OR json_extract(o.metadata_json,'$.retiredAt') IS NOT NULL)
  AND o.ingest_status='pending' AND o.observed_at<=? AND s.collection_state='active' AND s.access_tier='full' AND o.external_object<>''`;
 
-export function pendingDirectory(store: LoomLiteDb, ctx: Context, io: LiteIO, dedicated?: string) {
+export function pendingDirectory(
+  store: LoomLiteDb,
+  ctx: Context,
+  io: LiteIO,
+  dedicated?: string | ReadonlySet<string> | readonly string[]
+) {
   const omitted = new Set(ctx.os.map((o) => o.original_id));
+  const dedicatedList =
+    dedicated == null ? null : typeof dedicated === "string" ? [dedicated] : [...dedicated];
+  const dedicatedJson = dedicatedList && dedicatedList.length > 0 ? JSON.stringify(dedicatedList) : null;
   const rows = store.db
     .prepare(
       "SELECT o.*,s.category" +
         pendingWhere +
-        " AND (coalesce(json_extract(o.metadata_json,'$.failCount'),0)=0 OR coalesce(json_extract(o.metadata_json,'$.deferredUntil'),0)<=?) AND (? IS NULL OR o.source_id=?) ORDER BY o.observed_at,o.rowid LIMIT 256"
+        " AND (coalesce(json_extract(o.metadata_json,'$.failCount'),0)=0 OR coalesce(json_extract(o.metadata_json,'$.deferredUntil'),0)<=?) AND (? IS NULL OR o.source_id IN (SELECT value FROM json_each(?))) ORDER BY o.observed_at,o.rowid LIMIT 256"
     )
-    .all(ctx.domain, io.now, io.now, dedicated ?? null, dedicated ?? null) as unknown as Original[];
+    .all(ctx.domain, io.now, io.now, dedicatedJson, dedicatedJson) as unknown as Original[];
   ctx.directory = rows.filter(
     (o) =>
       !omitted.has(o.original_id) &&
@@ -181,7 +189,7 @@ export function commitEvaluation(store: LoomLiteDb, ctx: Context, io: LiteIO, ou
   );
 }
 export function activateChanges(store: LoomLiteDb, io: LiteIO, domain: LiteDomain) {
-  if (io.focus) return [];
+  if (io.focus?.length) return [];
   return store.tx(() => {
     const facts = dueFacts(store.db, domain, io.now);
     for (const f of facts) {
@@ -276,8 +284,8 @@ export async function reviewChanges(
   const since = Number(
     db.prepare("SELECT last_synced_at FROM sources_cursor WHERE source_id=?").get(cursor)?.last_synced_at ?? 0
   );
-  const periodic = io.review && since > 0;
-  const rawDue = io.focus
+  const periodic = !io.focus?.length && Boolean(io.review) && since > 0;
+  const rawDue = io.focus?.length
     ? []
     : dueWork(db, io.now, io.digestTime).filter((w) => {
         if (

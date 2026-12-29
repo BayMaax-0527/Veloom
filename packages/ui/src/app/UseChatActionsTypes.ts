@@ -115,6 +115,7 @@ export interface UseChatActionsParams {
   focusTodoAction: (actionId: string) => void;
   focusLoomSelection?: (target?: AgentSelection) => void;
   focusLoomTurn?: (target: AgentTurnTarget) => Promise<{ found: boolean }>;
+  refreshLoom?: () => void | Promise<void>;
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
   forgetProjectDrafts: (projectId: string) => void;

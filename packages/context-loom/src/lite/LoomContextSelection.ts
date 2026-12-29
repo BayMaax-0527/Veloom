@@ -114,7 +114,7 @@ function classifyRuleTier(
   return null;
 }
 
-function isPreferenceEligibleForContext(
+export function isPreferenceEligibleForContext(
   fact: Fact,
   targetSet: ReadonlySet<string>,
   aliasIndex?: EntityAliasIndex
@@ -138,6 +138,23 @@ function isPreferenceEligibleForContext(
   }
 
   return false;
+}
+
+export function isFactEligibleForTargetContext(
+  fact: Fact,
+  targetSet: ReadonlySet<string>,
+  aliasIndex?: EntityAliasIndex
+): boolean {
+  if (!isPreferenceEligibleForContext(fact, targetSet, aliasIndex)) return false;
+  if (
+    (fact.fact_kind === "constraint" || fact.fact_kind === "preference" || fact.fact_kind === "decision") &&
+    fact.scope_target !== "*" &&
+    targetSet.size > 0 &&
+    !matchesTarget(fact.scope_target, targetSet, aliasIndex)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -218,7 +235,7 @@ export function selectApplicableFacts(db: DatabaseSync, opts: SelectFactsOptions
     if (hit.kind !== "fact" || seen.has(hit.id)) continue;
     const row = byId.get(hit.id) as unknown as Fact | undefined;
     if (!row || !visible(row) || isPreferenceStopped(row) || isNotificationPreference(row)) continue;
-    if (!isPreferenceEligibleForContext(row, targetSet, aliasIndex)) continue;
+    if (!isFactEligibleForTargetContext(row, targetSet, aliasIndex)) continue;
     selected.push(row);
     seen.add(row.fact_id);
     if (++generalAdded >= maxGeneralFacts) break;
@@ -243,7 +260,7 @@ export function selectApplicableFacts(db: DatabaseSync, opts: SelectFactsOptions
     let fallbackAdded = 0;
     for (const row of recent) {
       if (seen.has(row.fact_id)) continue;
-      if (!isPreferenceEligibleForContext(row, targetSet, aliasIndex)) continue;
+      if (!isFactEligibleForTargetContext(row, targetSet, aliasIndex)) continue;
       selected.push(row);
       seen.add(row.fact_id);
       fallbackFactIds.add(row.fact_id);

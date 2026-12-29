@@ -165,9 +165,15 @@ export function expandOneHopAssociations(
 ): void {
   const MAX_ASSOCIATED = 6;
   let added = 0;
-  const seedOriginals: Array<{ id: string; sourceId: string; actorId: string; threadKey: string }> = [];
+  const seedOriginals: Array<{
+    id: string;
+    sourceId: string;
+    actorId: string;
+    threadKey: string;
+    originClass: string;
+  }> = [];
   const origLookup = db.prepare(
-    "SELECT original_id, source_id, actor_id, thread_key FROM originals WHERE original_id=? AND domain=?"
+    "SELECT original_id, source_id, actor_id, thread_key, origin_class FROM originals WHERE original_id=? AND domain=?"
   );
 
   for (const candidate of hits.values()) {
@@ -178,12 +184,19 @@ export function expandOneHopAssociations(
         sourceId: String(candidate.rawRow.source_id ?? ""),
         actorId: String(candidate.rawRow.actor_id ?? ""),
         threadKey: String(candidate.rawRow.thread_key ?? ""),
+        originClass: String(candidate.rawRow.origin_class ?? ""),
       });
     } else if (candidate.hit.kind === "fact") {
       const firstOrig = candidate.hit.citations.find((c) => c.originalId)?.originalId;
       if (firstOrig) {
         const row = origLookup.get(firstOrig, scope.domain) as
-          | { original_id: string; source_id: string; actor_id: string; thread_key: string }
+          | {
+              original_id: string;
+              source_id: string;
+              actor_id: string;
+              thread_key: string;
+              origin_class: string;
+            }
           | undefined;
         if (row && visible(JSON.stringify([{ originalId: row.original_id }]))) {
           seedOriginals.push({
@@ -191,6 +204,7 @@ export function expandOneHopAssociations(
             sourceId: row.source_id,
             actorId: row.actor_id,
             threadKey: row.thread_key,
+            originClass: row.origin_class,
           });
         }
       }
@@ -198,13 +212,15 @@ export function expandOneHopAssociations(
   }
 
   if (!seedOriginals.length) return;
-  const aliasIndex = resolveEntityAliases(db, {
-    domain: scope.domain,
-    external: scope.external,
-    sourceIds: scope.sourceIds,
-    projectId: scope.projectId,
-    now: effectiveKnown,
-  });
+  const aliasIndex =
+    scope.aliasIndex ??
+    resolveEntityAliases(db, {
+      domain: scope.domain,
+      external: scope.external,
+      sourceIds: scope.sourceIds,
+      projectId: scope.projectId,
+      now: effectiveKnown,
+    });
 
   const { where, bound } = buildTimeClauses(false, scope, timeFilter, effectiveAt, effectiveKnown);
   const addOriginalRow = (
@@ -262,7 +278,7 @@ export function expandOneHopAssociations(
         .all(...bound, seed.threadKey, seed.id) as Record<string, unknown>[];
       for (const row of rows) addOriginalRow(row, "same_thread");
     }
-    if (added < MAX_ASSOCIATED && seed.actorId) {
+    if (added < MAX_ASSOCIATED && seed.actorId && seed.originClass !== "owner") {
       if (seed.sourceId) {
         const sameSourceRows = db
           .prepare(
@@ -274,15 +290,37 @@ export function expandOneHopAssociations(
       if (added < MAX_ASSOCIATED) {
         const verifiedIds = aliasIndex.verifiedCounterpartyIdsOf(seed.actorId);
         if (verifiedIds.size > 1 || (verifiedIds.size === 1 && isValidSingleEmail(seed.actorId))) {
-          const idJson = JSON.stringify([...verifiedIds]);
-          const crossSourceRows = db
+          const verifiedList = [...verifiedIds];
+          const idJson = JSON.stringify(verifiedList);
+          const actorMatchRows = db
             .prepare(
               `SELECT r.* FROM originals r WHERE ${where.join(" AND ")}
-               AND (lower(r.actor_id) IN (SELECT value FROM json_each(?)) OR lower(r.recipient_scope) IN (SELECT value FROM json_each(?)))
+               AND lower(r.actor_id) IN (SELECT value FROM json_each(?))
                AND r.original_id<>? ORDER BY r.occurred_at DESC LIMIT 4`
             )
-            .all(...bound, idJson, idJson, seed.id) as Record<string, unknown>[];
-          for (const row of crossSourceRows) addOriginalRow(row, "same_counterparty");
+            .all(...bound, idJson, seed.id) as Record<string, unknown>[];
+          for (const row of actorMatchRows) addOriginalRow(row, "same_counterparty");
+
+          if (added < MAX_ASSOCIATED && verifiedList.length > 0) {
+            const rcptCond = verifiedList.map(() => "instr(lower(r.recipient_scope),?)>0").join(" OR ");
+            const rcptCandidates = db
+              .prepare(
+                `SELECT r.* FROM originals r WHERE ${where.join(" AND ")}
+                 AND r.recipient_scope<>'' AND (${rcptCond})
+                 AND r.original_id<>? ORDER BY r.occurred_at DESC LIMIT 12`
+              )
+              .all(...bound, ...verifiedList, seed.id) as Record<string, unknown>[];
+            let rcptAdded = 0;
+            for (const row of rcptCandidates) {
+              if (added >= MAX_ASSOCIATED || rcptAdded >= 4) break;
+              const tokens = splitNormalizedRecipients(String(row.recipient_scope ?? ""));
+              if (tokens.some((tok) => verifiedIds.has(tok))) {
+                const before = added;
+                addOriginalRow(row, "same_counterparty");
+                if (added > before) rcptAdded += 1;
+              }
+            }
+          }
         }
       }
     }
@@ -342,6 +380,7 @@ export function queryCounterEvidenceOriginals(
   const pendingIds = new Set(pending.map((p) => p.original_id));
   const threadMinOccurred = new Map<string, number>();
   const verifiedTargets = new Set<string>();
+  const verifiedCounterpartyIds = new Set<string>();
 
   for (const p of pending) {
     if (p.thread_key && p.category !== "workspace" && p.category !== "agent_decision") {
@@ -354,6 +393,9 @@ export function queryCounterEvidenceOriginals(
       for (const alias of aliasIndex.verifiedAliasesOf(p.actor_id)) {
         verifiedTargets.add(alias);
       }
+      for (const cpId of aliasIndex.verifiedCounterpartyIdsOf(p.actor_id)) {
+        verifiedCounterpartyIds.add(cpId);
+      }
     }
   }
 
@@ -362,6 +404,10 @@ export function queryCounterEvidenceOriginals(
   const sourceStateClause = background
     ? "s.collection_state='active'"
     : "s.collection_state NOT IN ('removed','restored')";
+  const dedicatedFilterSql = allowedDedicatedSources
+    ? " AND o.source_id IN (SELECT value FROM json_each(?))"
+    : "";
+  const dedicatedJson = allowedDedicatedSources ? JSON.stringify([...allowedDedicatedSources]) : null;
   const out: Original[] = [];
   const seen = new Set<string>();
 
@@ -374,53 +420,92 @@ export function queryCounterEvidenceOriginals(
     return true;
   };
 
-  // 1) Recent 7d owner replies (Sent mail / IM replies by owner)
+  // Match 1:1 IM DM threads where a verified alias counterparty participated (excluding multi-actor group threads)
+  const verifiedDmThreads = new Set<string>();
+  if (verifiedCounterpartyIds.size > 0) {
+    const dmArgs: SQLInputValue[] = [domain, now];
+    if (dedicatedJson) dmArgs.push(dedicatedJson);
+    dmArgs.push(JSON.stringify([...verifiedCounterpartyIds]), now);
+    const dmRows = db
+      .prepare(
+        `SELECT o.thread_key
+         FROM originals o
+         JOIN sources_cursor s USING(source_id)
+         WHERE o.domain=? AND o.domain=s.domain
+           AND s.access_tier='full' AND ${sourceStateClause} AND s.category IN ('cli','mcp')
+           AND o.active=1 AND o.external_object<>'' AND o.thread_key<>''
+           AND o.origin_class='direct' AND o.observed_at<=?${dedicatedFilterSql}
+           AND lower(o.actor_id) IN (SELECT value FROM json_each(?))
+           AND (
+             SELECT COUNT(DISTINCT lower(o2.actor_id))
+             FROM originals o2
+             WHERE o2.domain=o.domain AND o2.thread_key=o.thread_key
+               AND o2.active=1 AND o2.external_object<>''
+               AND o2.origin_class NOT IN ('owner','system')
+               AND o2.observed_at<=?
+               AND o2.actor_id<>''
+           ) <= 1
+         GROUP BY o.thread_key`
+      )
+      .all(...dmArgs) as Array<{ thread_key: string }>;
+    for (const tr of dmRows) {
+      if (tr.thread_key) verifiedDmThreads.add(tr.thread_key);
+    }
+  }
+
+  // 1) Recent 7d owner replies (Sent mail / IM replies by owner, restricted to communication categories)
   const cutoff7d = now - 7 * DAY_MS;
+  const ownerArgs: SQLInputValue[] = [domain, cutoff7d, now, now];
+  if (dedicatedJson) ownerArgs.push(dedicatedJson);
   const ownerRows = db
     .prepare(
       `SELECT o.*, s.category
        FROM originals o
        JOIN sources_cursor s USING(source_id)
        WHERE o.domain=? AND o.domain=s.domain
-         AND s.access_tier='full' AND ${sourceStateClause} AND s.category<>'agent_decision'
+         AND s.access_tier='full' AND ${sourceStateClause} AND s.category IN ('mail','sent','cli','mcp')
          AND o.active=1 AND o.external_object<>''
          AND o.ingest_status NOT IN ('pending','system_ignored')
          AND o.origin_class='owner'
-         AND o.occurred_at>=? AND o.occurred_at<=? AND o.observed_at<=?
+         AND o.occurred_at>=? AND o.occurred_at<=? AND o.observed_at<=?${dedicatedFilterSql}
        ORDER BY o.occurred_at DESC
        LIMIT 64`
     )
-    .all(domain, cutoff7d, now, now) as unknown as Original[];
+    .all(...ownerArgs) as unknown as Original[];
 
   for (const row of ownerRows) {
     if (out.length >= maxResults) break;
     const sameThread = Boolean(row.thread_key && threadMinOccurred.has(row.thread_key));
+    const sameDmThread = Boolean(row.thread_key && verifiedDmThreads.has(row.thread_key));
     const rcptMatched =
       verifiedTargets.size > 0 &&
       splitNormalizedRecipients(row.recipient_scope).some((rcpt) => verifiedTargets.has(rcpt));
-    if (sameThread || rcptMatched) {
+    if (sameThread || sameDmThread || rcptMatched) {
       accept(row);
     }
   }
 
-  // 2) Latest up to 3 post-occurred_at thread replies per pending thread
+  // 2) Latest up to 3 post-occurred_at thread replies per pending thread (communication categories only)
   if (out.length < maxResults && threadMinOccurred.size > 0) {
     const threadStmt = db.prepare(
       `SELECT o.*, s.category
        FROM originals o
        JOIN sources_cursor s USING(source_id)
        WHERE o.domain=? AND o.domain=s.domain
-         AND s.access_tier='full' AND ${sourceStateClause} AND s.category<>'agent_decision'
+         AND s.access_tier='full' AND ${sourceStateClause} AND s.category IN ('mail','sent','cli','mcp')
          AND o.active=1 AND o.external_object<>''
          AND o.ingest_status NOT IN ('pending','system_ignored')
          AND o.origin_class<>'system'
-         AND o.thread_key=? AND o.occurred_at>=? AND o.occurred_at<=? AND o.observed_at<=?
+         AND o.thread_key=? AND o.occurred_at>=? AND o.occurred_at<=? AND o.observed_at<=?${dedicatedFilterSql}
        ORDER BY (o.occurred_at>?) DESC, o.occurred_at DESC
        LIMIT 4`
     );
     for (const [threadKey, minAt] of threadMinOccurred.entries()) {
       if (out.length >= maxResults) break;
-      const rows = threadStmt.all(domain, threadKey, minAt, now, now, minAt) as unknown as Original[];
+      const args: SQLInputValue[] = [domain, threadKey, minAt, now, now];
+      if (dedicatedJson) args.push(dedicatedJson);
+      args.push(minAt);
+      const rows = threadStmt.all(...args) as unknown as Original[];
       let perThread = 0;
       for (const row of rows) {
         if (out.length >= maxResults || perThread >= 3) break;

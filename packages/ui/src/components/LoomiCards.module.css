@@ -802,6 +802,44 @@
     color: var(--vl-muted);
     flex: none;
   }
+  .supplementHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 10px;
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+    background: var(--vl-subtle);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+  .supplementHeader:first-child {
+    border-top: 0;
+  }
+  .supplementRow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+    min-width: 0;
+  }
+  .supplementMain {
+    flex: 1 1 160px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .supplementActions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-left: auto;
+  }
 
   /* ── Zone 3: Unified Split Card Footer (Left Soft / Right Primary) ── */
   .foot {

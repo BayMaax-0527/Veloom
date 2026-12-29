@@ -227,8 +227,10 @@ export class LoomLiteDb {
         )
           this.db.exec("ALTER TABLE narrative_facts ADD COLUMN preference_json TEXT");
         const retired = normalizeRetirements(this.db);
-        if (retired)
+        if (retired) {
+          recoverFoldedFactsOnRetire(this.mutationHost, retired.facts, retired.now);
           invalidateRelatedWork(this.db, retired.facts, retired.originals, retired.now, undefined, true);
+        }
         this.db
           .prepare(`UPDATE work_items SET next_check_at=due_at,
           next_steps_json=json_set(next_steps_json,'$.checkAt',due_at)
@@ -238,6 +240,9 @@ export class LoomLiteDb {
           .run(Date.now());
         this.db.exec(
           "CREATE INDEX IF NOT EXISTS idx_facts_review ON narrative_facts(review_at) WHERE review_at IS NOT NULL AND recorded_until IS NULL"
+        );
+        this.db.exec(
+          "CREATE INDEX IF NOT EXISTS idx_originals_actor_lower ON originals(domain, lower(actor_id), occurred_at DESC) WHERE active=1"
         );
         this.db.exec(
           "INSERT INTO originals_fts(originals_fts,rank) VALUES('secure-delete',1); INSERT INTO facts_fts(facts_fts,rank) VALUES('secure-delete',1);"
@@ -524,7 +529,9 @@ export class LoomLiteDb {
         clearOriginals(
           this.db,
           ids.map((row) => String(row.original_id)),
-          true
+          true,
+          (factIds, removedOrigs, now) =>
+            recoverFoldedFactsOnRetire(this.mutationHost, factIds, now, removedOrigs, new Set(factIds))
         );
     });
   }
@@ -542,7 +549,9 @@ export class LoomLiteDb {
       clearOriginals(
         this.db,
         [...new Set([...ids, ...copies.map((r) => String(r.original_id))])],
-        keepMarker
+        keepMarker,
+        (factIds, removedOrigs, now) =>
+          recoverFoldedFactsOnRetire(this.mutationHost, factIds, now, removedOrigs, new Set(factIds))
       );
     });
   }

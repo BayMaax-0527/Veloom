@@ -60,7 +60,9 @@ export function sliceFactRow(
 export function recoverFoldedFactsOnRetire(
   host: FactMutationHost,
   retiredFactIds: readonly string[],
-  now: number
+  now: number,
+  excludeOriginalIds?: ReadonlySet<string>,
+  excludeFactIds?: ReadonlySet<string>
 ): void {
   if (!retiredFactIds.length) return;
   const { db } = host;
@@ -83,6 +85,11 @@ export function recoverFoldedFactsOnRetire(
   for (const parent of consolidatedParents) {
     const children = childrenStmt.all(parent.fact_id) as unknown as FactRow[];
     for (const child of children) {
+      if (excludeFactIds?.has(child.fact_id)) continue;
+      if (excludeOriginalIds && excludeOriginalIds.size > 0) {
+        const childCites = JSON.parse(child.citations_json) as LiteCitation[];
+        if (childCites.some((c) => c.originalId && excludeOriginalIds.has(c.originalId))) continue;
+      }
       if (hasInactiveOrigStmt.get(child.citations_json)) continue;
       if (!isVisible(db, child.citations_json, { domain: child.domain })) continue;
       sliceFactRow(host, child, child.valid_from, child.invalid_at, now);
@@ -90,27 +97,54 @@ export function recoverFoldedFactsOnRetire(
   }
 }
 
-function canAttachReplacementToTopicWork(
+interface TopicMutationScope {
+  localOrRestored: boolean;
+  projectScopeIds: ReadonlySet<string>;
+}
+
+function resolveFactMutationScope(
+  db: DatabaseSync,
+  domain: LiteDomain,
+  citationsJson: string,
+  addSource: { access_tier: string; collection_state: string; project_scope_id: string | null } | undefined
+): TopicMutationScope {
+  const sources = citedSources(db, citationsJson, { domain });
+  const localOrRestored =
+    !sources ||
+    sources.length === 0 ||
+    sources.some((s) => s.access_tier !== "full" || s.collection_state === "restored") ||
+    Boolean(addSource && (addSource.access_tier !== "full" || addSource.collection_state === "restored"));
+  const projectScopeIds = new Set<string>();
+  for (const s of sources ?? []) {
+    if (s.project_scope_id != null) projectScopeIds.add(s.project_scope_id);
+  }
+  if (addSource?.project_scope_id != null) {
+    projectScopeIds.add(addSource.project_scope_id);
+  }
+  return { localOrRestored, projectScopeIds };
+}
+
+function canInvalidateTopicOnlyWork(
   db: DatabaseSync,
   workRow: { domain: LiteDomain; citations_json: string },
-  addSource: { access_tier: string; collection_state: string; project_scope_id: string | null } | undefined
+  scope: TopicMutationScope
 ): boolean {
-  if (!addSource) return true;
-  const workExternalVisible = isVisible(db, workRow.citations_json, {
-    domain: workRow.domain,
-    external: true,
-  });
-  if (
-    workExternalVisible &&
-    (addSource.access_tier !== "full" || addSource.collection_state === "restored")
-  ) {
-    return false;
-  }
-  if (addSource.project_scope_id != null) {
-    return isVisible(db, workRow.citations_json, {
+  if (scope.localOrRestored) {
+    const workExternalVisible = isVisible(db, workRow.citations_json, {
       domain: workRow.domain,
-      projectId: addSource.project_scope_id,
+      external: true,
     });
+    if (workExternalVisible) return false;
+  }
+  if (scope.projectScopeIds.size > 0) {
+    const workSources = citedSources(db, workRow.citations_json, { domain: workRow.domain });
+    if (!workSources || workSources.length === 0) return false;
+    const workProjectIds = new Set(
+      workSources.map((s) => s.project_scope_id).filter((p): p is string => p != null)
+    );
+    for (const pid of scope.projectScopeIds) {
+      if (!workProjectIds.has(pid)) return false;
+    }
   }
   return true;
 }
@@ -155,38 +189,6 @@ export function invalidateRelatedWork(
   const workById = new Map<string, (typeof directWorks)[number]>();
   for (const w of directWorks) workById.set(String(w.work_id), w);
 
-  // Also cover same-domain active non-manual work items sharing a non-empty `topic_key` with any invalidated fact
-  if (factIds.length > 0) {
-    const factTopics = db
-      .prepare(
-        `SELECT DISTINCT domain, topic_key FROM narrative_facts
-         WHERE fact_id IN (SELECT value FROM json_each(?)) AND topic_key<>''`
-      )
-      .all(args[0]) as unknown as Array<{ domain: LiteDomain; topic_key: string }>;
-    if (factTopics.length > 0) {
-      const topicWorkStmt = db.prepare(
-        `SELECT work_id, domain, citations_json, next_steps_json
-         FROM work_items
-         WHERE domain=? AND progress_state NOT IN ('cancelled','done')
-           AND origin<>'manual' AND topic_key<>'' AND topic_key=?`
-      );
-      for (const ft of factTopics) {
-        const rows = topicWorkStmt.all(ft.domain, ft.topic_key) as unknown as Array<{
-          work_id: string;
-          domain: LiteDomain;
-          citations_json: string;
-          next_steps_json: string;
-        }>;
-        for (const r of rows) {
-          const id = String(r.work_id);
-          if (!workById.has(id)) {
-            workById.set(id, { ...r, matchedByTopicOnly: true });
-          }
-        }
-      }
-    }
-  }
-
   const addSource = add?.originalId
     ? (db
         .prepare(
@@ -199,6 +201,45 @@ export function invalidateRelatedWork(
         | undefined)
     : undefined;
 
+  // Also cover same-domain active non-manual work items sharing a non-empty `topic_key` with any invalidated fact,
+  // strictly respecting local_only/restored isolation and exact project_scope_id boundaries.
+  if (factIds.length > 0) {
+    const factRows = db
+      .prepare(
+        `SELECT fact_id, domain, topic_key, citations_json FROM narrative_facts
+         WHERE fact_id IN (SELECT value FROM json_each(?)) AND topic_key<>''`
+      )
+      .all(args[0]) as unknown as Array<{
+      fact_id: string;
+      domain: LiteDomain;
+      topic_key: string;
+      citations_json: string;
+    }>;
+    if (factRows.length > 0) {
+      const topicWorkStmt = db.prepare(
+        `SELECT work_id, domain, citations_json, next_steps_json
+         FROM work_items
+         WHERE domain=? AND progress_state NOT IN ('cancelled','done')
+           AND origin<>'manual' AND topic_key<>'' AND topic_key=?`
+      );
+      for (const ft of factRows) {
+        const mutScope = resolveFactMutationScope(db, ft.domain, ft.citations_json, addSource);
+        const rows = topicWorkStmt.all(ft.domain, ft.topic_key) as unknown as Array<{
+          work_id: string;
+          domain: LiteDomain;
+          citations_json: string;
+          next_steps_json: string;
+        }>;
+        for (const r of rows) {
+          const id = String(r.work_id);
+          if (workById.has(id)) continue;
+          if (!canInvalidateTopicOnlyWork(db, r, mutScope)) continue;
+          workById.set(id, { ...r, matchedByTopicOnly: true });
+        }
+      }
+    }
+  }
+
   const work = [...workById.values()];
   const update = db.prepare(
     "UPDATE work_items SET revision=revision+1,next_check_at=?,next_steps_json=json_set(json_remove(next_steps_json,'$.notifyAt','$.prepareAt','$.checkAt','$.reason','$.retry'),'$.checkAt',?,'$.invalidated',1),citations_json=?,updated_at=? WHERE work_id=?"
@@ -206,10 +247,7 @@ export function invalidateRelatedWork(
   for (const row of work) {
     const citations = String(row.citations_json);
     const plan = JSON.parse(String(row.next_steps_json));
-    const attachAdd =
-      add && (!row.matchedByTopicOnly || canAttachReplacementToTopicWork(db, row, addSource))
-        ? add
-        : undefined;
+    const attachAdd = add;
     if (!attachAdd && plan.invalidated && plan.checkAt != null && plan.checkAt <= now) continue;
     const queued =
       attachAdd &&
@@ -257,6 +295,7 @@ export function withdrawFactById(host: FactMutationHost, id: string, now: number
     .get(now, id);
   if (row) {
     host.bumpMutationVersion();
+    recoverFoldedFactsOnRetire(host, [id], now);
     invalidateRelatedWork(
       host.db,
       [id],

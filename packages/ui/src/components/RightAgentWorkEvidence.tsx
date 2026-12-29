@@ -31,6 +31,8 @@ export function RightAgentWorkEvidence({
   const [open, setOpen] = useState(defaultOpen);
   const [editingFactId, setEditingFactId] = useState<string>();
   const facts = card?.facts ?? [];
+  const isFactInspect = Boolean(card?.id.startsWith("fact-inspect:"));
+  const allowFactActions = !stale || isFactInspect;
   const standaloneOriginals = originals.filter(
     (c) =>
       !facts.some((fact) => fact.citations.some((r) => r.originalId === c.originalId && r.quote === c.quote))
@@ -109,7 +111,7 @@ export function RightAgentWorkEvidence({
                     </span>
                   </div>
                   <Sources list={fact.citations} />
-                  {!stale && !fact.recordedUntil && !fact.preferenceStopped && (
+                  {allowFactActions && !fact.recordedUntil && !fact.preferenceStopped && (
                     <div className={insp.evFactActions}>
                       <Button
                         size="sm"

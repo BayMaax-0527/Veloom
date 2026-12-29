@@ -96,9 +96,29 @@ export async function evaluate(
   const dedicatedReader = Boolean(dedicatedScope?.dedicatedSourceId && one);
   const dedicatedAllowedSources =
     (ctx as EnrichedContext).allowedDedicatedSources ?? dedicatedScope?.allowedDedicatedSources;
-  const directory = ctx.user
-    ? undefined
-    : pendingDirectory(store, ctx, io, dedicatedReader && one ? one.source_id : undefined);
+  const dedicatedSourceList =
+    dedicatedReader && one ? [...(dedicatedAllowedSources ?? [one.source_id])] : undefined;
+  const collectDedicatedGaps = (domain: LiteDomain): string[] | undefined => {
+    if (!io.gaps) return undefined;
+    if (!dedicatedSourceList || dedicatedSourceList.length === 0) {
+      return io.gaps(domain, undefined);
+    }
+    if (dedicatedSourceList.length === 1) {
+      return io.gaps(domain, dedicatedSourceList[0]);
+    }
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    for (const srcId of dedicatedSourceList) {
+      for (const note of io.gaps(domain, srcId) ?? []) {
+        if (!seen.has(note)) {
+          seen.add(note);
+          merged.push(note);
+        }
+      }
+    }
+    return merged;
+  };
+  const directory = ctx.user ? undefined : pendingDirectory(store, ctx, io, dedicatedSourceList);
   // Non-isolated batches ALWAYS run S2 for memory/work decisions; only explicit per-source dedicatedReader routes to S1.
   const light = dedicatedReader;
   const foreground = !ctx.user && ctx.pending.length > 0 && watching(store, io, ctx.domain).length > 0;
@@ -213,7 +233,7 @@ export async function evaluate(
         sourceEvents: io.sourceEvents
           ?.filter((e) => ctx.pending.some((o) => o.source_id === e.source))
           .map((e) => ({ source: key(e.source), at: e.at, kind: e.kind })),
-        gaps: io.gaps?.(ctx.domain, dedicatedReader && one ? one.source_id : undefined),
+        gaps: collectDedicatedGaps(ctx.domain),
         sourceCoverage,
         ...(omittedRulesTotal > 0
           ? {
@@ -342,7 +362,7 @@ export async function evaluate(
               materials,
               directory,
               facts: inputFacts(ctx.facts.slice(0, ctx.shownFacts)),
-              coverage: io.gaps?.(ctx.domain, dedicatedReader && one ? one.source_id : undefined),
+              coverage: collectDedicatedGaps(ctx.domain),
               reads,
               readRanges: reader.ranges,
             }
@@ -611,6 +631,8 @@ export async function runLoom(store: LoomLiteDb, io: LiteIO) {
     if (pending.length) issues.push("仍有原件待处理，已保留进度");
     if (!incomplete && !pending.length && available(io) > 0) {
       try {
+        const consolidationDueBeforeReview =
+          !io.focus?.length && available(io) > 0 && shouldRunSleepConsolidation(store, io, domain);
         const reviewIO = {
           ...io,
           sourceEvents: io.sourceEvents?.filter((e) => !reviewedSources.has(e.source)),
@@ -618,8 +640,15 @@ export async function runLoom(store: LoomLiteDb, io: LiteIO) {
         };
         const problem = await reviewChanges(store, reviewIO, domain, transitions, makeContext, evaluate);
         if (problem) issues.push(problem);
-        if (!io.review && !io.focus && available(io) > 1 && shouldRunSleepConsolidation(store, io, domain)) {
-          await runSleepConsolidation(store, io, { domains: [domain] });
+        if (
+          !io.focus?.length &&
+          available(io) > 0 &&
+          (consolidationDueBeforeReview || shouldRunSleepConsolidation(store, io, domain))
+        ) {
+          await runSleepConsolidation(store, io, {
+            domains: [domain],
+            ...(consolidationDueBeforeReview ? { minReviewPending: 0 } : {}),
+          });
         }
       } catch (err) {
         io.signal?.throwIfAborted();

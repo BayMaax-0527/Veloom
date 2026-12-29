@@ -1,5 +1,5 @@
-import { z } from "zod";
 import type { LiteFilePlan } from "@veloom/shared/LoomLite.js";
+import { z } from "zod";
 import { sensitivity } from "./LoomDecisions.js";
 
 const text = z.string().trim().min(1).max(6000);
@@ -122,6 +122,8 @@ export const proposedCardSchema = z.object({
 });
 
 const ASCII_NUMBER_RE = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
+const DATE_SPAN_RE = /\b(?:19|20)\d{2}[-/.](?:0?[1-9]|1[0-2])(?:[-/.](?:0?[1-9]|[12]\d|3[01]))?\b/g;
+const RANGE_SEP_AND_NUM_RE = /^[-~]\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)/;
 const NON_AMOUNT_SUFFIXES = [
   "年",
   "月",
@@ -156,7 +158,46 @@ const NON_AMOUNT_SUFFIXES = [
   "折",
   "倍",
 ];
-const CURRENCY_PREFIXES = ["人民币", "RMB", "CNY", "¥", "\uFFE5"];
+const CURRENCY_PREFIXES = [
+  "人民币",
+  "RMB",
+  "CNY",
+  "¥",
+  "\uFFE5",
+  "US$",
+  "HK$",
+  "USD",
+  "EUR",
+  "HKD",
+  "GBP",
+  "$",
+  "€",
+  "£",
+  "美元",
+  "美金",
+  "欧元",
+  "港币",
+  "英镑",
+];
+const NON_MONEY_AFTER_YUAN = [
+  "数据",
+  "素",
+  "旦",
+  "年",
+  "器件",
+  "件",
+  "老",
+  "气",
+  "凶",
+  "首",
+  "帅",
+  "宵",
+  "宝",
+  "音",
+  "神",
+  "勋",
+  "宇宙",
+];
 const NON_MONEY_AFTER_WAN = [
   "人",
   "名",
@@ -181,7 +222,65 @@ const NON_MONEY_AFTER_WAN = [
   "户",
   "家",
   "篇",
+  "一",
+  "分",
+  "能",
+  "岁",
+  "象",
+  "物",
+  "事",
+  "里",
+  "全",
+  "幸",
+  "般",
+  "万",
 ];
+const NON_MONEY_AFTER_YI = [
+  "人",
+  "名",
+  "位",
+  "次",
+  "台",
+  "套",
+  "件",
+  "条",
+  "字",
+  "行",
+  "个",
+  "份",
+  "张",
+  "页",
+  "米",
+  "吨",
+  "公里",
+  "户",
+  "家",
+  "篇",
+  "年",
+  "岁",
+  "倍",
+];
+const FOREIGN_UNIT_SUFFIXES: ReadonlyArray<readonly [string, number]> = [
+  ["亿美元", 100_000_000],
+  ["亿美金", 100_000_000],
+  ["亿欧元", 100_000_000],
+  ["亿港币", 100_000_000],
+  ["亿英镑", 100_000_000],
+  ["万美元", 10_000],
+  ["万美金", 10_000],
+  ["万欧元", 10_000],
+  ["万港币", 10_000],
+  ["万英镑", 10_000],
+  ["千美元", 1_000],
+  ["千欧元", 1_000],
+  ["千港币", 1_000],
+  ["美元", 1],
+  ["美金", 1],
+  ["欧元", 1],
+  ["港币", 1],
+  ["英镑", 1],
+];
+const FOREIGN_CODE_SUFFIXES = ["USD", "EUR", "HKD", "GBP", "CNY", "RMB"];
 const AMOUNT_CONTEXT_WORDS = [
   "金额",
   "合计",
@@ -211,34 +310,163 @@ const AMOUNT_CONTEXT_WORDS = [
   "付款",
   "支付",
   "元",
+  "美元",
+  "欧元",
+  "港币",
+  "USD",
+  "EUR",
+  "HKD",
+  "$",
+  "€",
   "¥",
   "\uFFE5",
 ];
+const CELL_AMOUNT_LABEL_HINTS = [
+  "金额",
+  "合计",
+  "总计",
+  "总价",
+  "单价",
+  "价格",
+  "报价",
+  "预算",
+  "费用",
+  "成本",
+  "款",
+  "价",
+  "元",
+  "万",
+  "亿",
+  "千",
+  "人民币",
+  "rmb",
+  "cny",
+  "usd",
+  "eur",
+  "hkd",
+  "$",
+  "¥",
+  "€",
+  "amount",
+  "total",
+  "price",
+  "cost",
+  "budget",
+  "fee",
+  "sum",
+];
+
+function findDateSpans(input: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  DATE_SPAN_RE.lastIndex = 0;
+  for (const m of input.matchAll(DATE_SPAN_RE)) {
+    const start = m.index ?? 0;
+    const end = start + m[0]!.length;
+    const nextCh = input[end] ?? "";
+    if (nextCh === "元" || nextCh === "万" || nextCh === "亿" || nextCh === "千") continue;
+    spans.push([start, end]);
+  }
+  return spans;
+}
+
+function matchCurrencyPrefix(prevTrim: string): string | undefined {
+  const upper = prevTrim.toUpperCase();
+  for (const pfx of CURRENCY_PREFIXES) {
+    const up = pfx.toUpperCase();
+    if (!upper.endsWith(up)) continue;
+    if (/^[A-Z]+$/.test(up)) {
+      const beforeIdx = upper.length - up.length - 1;
+      if (beforeIdx >= 0 && /[A-Z]/.test(upper[beforeIdx]!)) continue;
+    }
+    return pfx;
+  }
+  return undefined;
+}
+
+function resolveUnitMultiplier(
+  nextTrim: string,
+  hasCurrencyPrefix: boolean,
+  wideContext: string
+): number | undefined {
+  if (nextTrim.startsWith("亿元")) return 100_000_000;
+  if (nextTrim.startsWith("万元")) return 10_000;
+  if (nextTrim.startsWith("千元")) return 1_000;
+  for (const [sfx, mult] of FOREIGN_UNIT_SUFFIXES) {
+    if (nextTrim.startsWith(sfx)) return mult;
+  }
+  const upperNext = nextTrim.toUpperCase();
+  for (const code of FOREIGN_CODE_SUFFIXES) {
+    if (upperNext.startsWith(code) && !/^[A-Z]/.test(upperNext[code.length] ?? "")) {
+      return 1;
+    }
+  }
+  if (nextTrim.startsWith("€") || nextTrim.startsWith("$") || nextTrim.startsWith("£")) {
+    return 1;
+  }
+  if (hasCurrencyPrefix) {
+    if (upperNext.startsWith("B") && !/^[A-Z]/.test(upperNext[1] ?? "")) return 1_000_000_000;
+    if (upperNext.startsWith("M") && !/^[A-Z]/.test(upperNext[1] ?? "")) return 1_000_000;
+    if (upperNext.startsWith("K") && !/^[A-Z]/.test(upperNext[1] ?? "")) return 1_000;
+  }
+  if (nextTrim.startsWith("亿")) {
+    const afterYi = nextTrim.slice(1).trimStart();
+    if (
+      !NON_MONEY_AFTER_YI.some((n) => afterYi.startsWith(n)) &&
+      (hasCurrencyPrefix || AMOUNT_CONTEXT_WORDS.some((w) => wideContext.includes(w)))
+    ) {
+      return 100_000_000;
+    }
+    return undefined;
+  }
+  if (nextTrim.startsWith("万")) {
+    const afterWan = nextTrim.slice(1).trimStart();
+    if (
+      !NON_MONEY_AFTER_WAN.some((n) => afterWan.startsWith(n)) &&
+      (hasCurrencyPrefix || AMOUNT_CONTEXT_WORDS.some((w) => wideContext.includes(w)))
+    ) {
+      return 10_000;
+    }
+    return undefined;
+  }
+  if (nextTrim.startsWith("元")) {
+    const afterYuan = nextTrim.slice(1);
+    if (!NON_MONEY_AFTER_YUAN.some((n) => afterYuan.startsWith(n))) {
+      return 1;
+    }
+    return hasCurrencyPrefix ? 1 : undefined;
+  }
+  return hasCurrencyPrefix ? 1 : undefined;
+}
 
 /**
- * Extracts explicit currency amounts normalized into base `元` without using any CJK regex.
- * Ignores dates (`2026-05-12`, `5月12日`), times (`14:30`), versions (`v2.1`), percentages, and counts.
+ * Extracts explicit currency amounts normalized into base unit without using any CJK regex.
+ * Supports NFKC digit folding, negative amounts (`-50000元`), ranges (`10-50万元`),
+ * foreign currencies (`$`/`USD`/`EUR`/`€`/`HKD`/`美元`/`欧元`), bare `亿`, and filters
+ * dates, times, versions, percentages, counts, and non-currency `元`/`万` phrases.
  */
-export function extractExplicitCurrencyAmountsInYuan(input: string): number[] {
+export function extractExplicitCurrencyAmountsInYuan(rawInput: string): number[] {
+  const input = rawInput.normalize("NFKC");
+  const dateSpans = findDateSpans(input);
   const amounts: number[] = [];
   ASCII_NUMBER_RE.lastIndex = 0;
   for (const match of input.matchAll(ASCII_NUMBER_RE)) {
     const rawToken = match[0]!;
     const idx = match.index ?? 0;
     const endIdx = idx + rawToken.length;
-    const prevSlice = input.slice(Math.max(0, idx - 8), idx);
-    const nextSlice = input.slice(endIdx, Math.min(input.length, endIdx + 8));
+    if (dateSpans.some(([s, e]) => idx >= s && endIdx <= e)) continue;
+
+    const prevSlice = input.slice(Math.max(0, idx - 12), idx);
+    const nextSlice = input.slice(endIdx, Math.min(input.length, endIdx + 12));
     const prevTrim = prevSlice.trimEnd();
     const nextTrim = nextSlice.trimStart();
 
     const prevChar = input[idx - 1] ?? "";
+    const beforePrev = input[idx - 2] ?? "";
     const nextChar = input[endIdx] ?? "";
     if (
-      prevChar === "-" ||
       prevChar === "/" ||
       prevChar === ":" ||
       prevChar === "." ||
-      nextChar === "-" ||
       nextChar === "/" ||
       nextChar === ":" ||
       prevChar === "v" ||
@@ -254,35 +482,59 @@ export function extractExplicitCurrencyAmountsInYuan(input: string): number[] {
       continue;
     }
 
-    const hasCurrencyPrefix = CURRENCY_PREFIXES.some((pfx) =>
-      prevTrim.toUpperCase().endsWith(pfx.toUpperCase())
-    );
-    let multiplier: number | undefined;
-    if (nextTrim.startsWith("亿元")) {
-      multiplier = 100_000_000;
-    } else if (nextTrim.startsWith("万元")) {
-      multiplier = 10_000;
-    } else if (nextTrim.startsWith("千元")) {
-      multiplier = 1_000;
-    } else if (nextTrim.startsWith("万")) {
-      const afterWan = nextTrim.slice(1).trimStart();
-      const wideContext = input.slice(Math.max(0, idx - 24), Math.min(input.length, endIdx + 24));
-      if (
-        !NON_MONEY_AFTER_WAN.some((n) => afterWan.startsWith(n)) &&
-        (hasCurrencyPrefix || AMOUNT_CONTEXT_WORDS.some((w) => wideContext.includes(w)))
-      ) {
-        multiplier = 10_000;
+    let isNegative = false;
+    let prefixCandidate = prevTrim;
+    if (prevChar === "-" && !/[0-9A-Za-z]/.test(beforePrev)) {
+      isNegative = true;
+      prefixCandidate = prevTrim.slice(0, -1).trimEnd();
+    }
+    const matchedPrefix = matchCurrencyPrefix(prefixCandidate);
+    const hasCurrencyPrefix = Boolean(matchedPrefix);
+    if (matchedPrefix && !isNegative) {
+      const beforePfx = prefixCandidate.slice(0, -matchedPrefix.length).trimEnd();
+      if (beforePfx.endsWith("-")) {
+        const beforeSign = beforePfx[beforePfx.length - 2] ?? "";
+        if (!/[0-9A-Za-z]/.test(beforeSign)) isNegative = true;
       }
-    } else if (nextTrim.startsWith("元") || hasCurrencyPrefix) {
-      multiplier = 1;
+    }
+
+    const wideContext = input.slice(Math.max(0, idx - 24), Math.min(input.length, endIdx + 24));
+    let multiplier = resolveUnitMultiplier(nextTrim, hasCurrencyPrefix, wideContext);
+
+    if (multiplier === undefined) {
+      let rangeTail: string | undefined;
+      const asciiRange = RANGE_SEP_AND_NUM_RE.exec(nextTrim);
+      if (asciiRange) {
+        rangeTail = nextTrim.slice(asciiRange[0].length).trimStart();
+      } else if (nextTrim.startsWith("至") || nextTrim.startsWith("到")) {
+        const afterSep = nextTrim.slice(1).trimStart();
+        const numMatch = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/.exec(afterSep);
+        if (numMatch) rangeTail = afterSep.slice(numMatch[0].length).trimStart();
+      }
+      if (rangeTail !== undefined) {
+        const rangeWide = input.slice(Math.max(0, idx - 24), Math.min(input.length, endIdx + 32));
+        multiplier = resolveUnitMultiplier(rangeTail, hasCurrencyPrefix, rangeWide);
+      }
     }
 
     if (multiplier === undefined) continue;
     const numeric = Number(rawToken.replaceAll(",", ""));
-    if (!Number.isFinite(numeric) || numeric < 0) continue;
-    amounts.push(numeric * multiplier);
+    if (!Number.isFinite(numeric)) continue;
+    amounts.push((isNegative ? -numeric : numeric) * multiplier);
   }
   return amounts;
+}
+
+function labelUnitScale(label: string): number {
+  if (label.includes("亿")) return 100_000_000;
+  if (label.includes("万")) return 10_000;
+  if (label.includes("千")) return 1_000;
+  return 1;
+}
+
+function isCurrencyCellLabel(label: string): boolean {
+  const lower = label.normalize("NFKC").toLowerCase();
+  return CELL_AMOUNT_LABEL_HINTS.some((hint) => lower.includes(hint));
 }
 
 function amountMatchesAny(target: number, candidates: readonly number[]): boolean {
@@ -309,29 +561,63 @@ export function verifyDraftAmountsAgainstWorkbook(
   const draftAmounts = extractExplicitCurrencyAmountsInYuan(draftBody);
   if (!draftAmounts.length) return true;
 
-  const workbookCandidates: number[] = [];
+  const currentWorkbookCandidates: number[] = [];
+  const beforeCandidates: number[] = [];
+  const changedTotals: Array<{ beforeVals: number[]; remainingVals: number[] }> = [];
+
   for (const plan of activePlans) {
     for (const total of plan.workbook?.totals ?? []) {
-      const unitScale = total.label.includes("万") ? 10_000 : total.label.includes("亿") ? 100_000_000 : 1;
-      for (const rawNum of [total.before, total.remaining, Math.abs(total.moved)]) {
-        if (!Number.isFinite(rawNum)) continue;
-        workbookCandidates.push(rawNum * unitScale);
-        if (unitScale !== 1) workbookCandidates.push(rawNum);
+      const unitScale = labelUnitScale(total.label);
+      const scaleValues = (n: number): number[] =>
+        !Number.isFinite(n) ? [] : unitScale !== 1 ? [n * unitScale, n] : [n];
+      const beforeVals = scaleValues(total.before);
+      const remainingVals = scaleValues(total.remaining);
+      const movedVals = [...scaleValues(total.moved), ...scaleValues(Math.abs(total.moved))];
+      currentWorkbookCandidates.push(...remainingVals, ...movedVals);
+      beforeCandidates.push(...beforeVals);
+      if (
+        Number.isFinite(total.before) &&
+        Number.isFinite(total.remaining) &&
+        Math.abs(total.before - total.remaining) > 0.0001
+      ) {
+        changedTotals.push({ beforeVals, remainingVals });
       }
     }
     for (const cell of plan.workbook?.cells ?? []) {
-      const scale = cell.label.includes("万") ? 10_000 : 1;
-      for (const m of cell.value.matchAll(ASCII_NUMBER_RE)) {
+      const explicitCellAmounts = extractExplicitCurrencyAmountsInYuan(cell.value);
+      if (explicitCellAmounts.length > 0) {
+        currentWorkbookCandidates.push(...explicitCellAmounts);
+        continue;
+      }
+      if (!isCurrencyCellLabel(cell.label)) continue;
+      const scale = labelUnitScale(cell.label);
+      const normVal = cell.value.normalize("NFKC");
+      for (const m of normVal.matchAll(/-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g)) {
         const parsed = Number(m[0]!.replaceAll(",", ""));
         if (Number.isFinite(parsed)) {
-          workbookCandidates.push(parsed * scale);
-          workbookCandidates.push(parsed);
+          currentWorkbookCandidates.push(parsed * scale);
+          if (scale !== 1) currentWorkbookCandidates.push(parsed);
         }
       }
     }
   }
-  if (!workbookCandidates.length) return true;
+  if (!currentWorkbookCandidates.length && !beforeCandidates.length) return true;
 
+  // Do not let a stale `before` total pass when `remaining !== before` unless `remaining` is also present.
+  for (const changed of changedTotals) {
+    const mentionsStaleBefore = draftAmounts.some(
+      (amt) =>
+        amountMatchesAny(amt, changed.beforeVals) &&
+        !amountMatchesAny(amt, changed.remainingVals) &&
+        !amountMatchesAny(amt, currentWorkbookCandidates)
+    );
+    if (mentionsStaleBefore) {
+      const alsoMentionsRemaining = draftAmounts.some((amt) => amountMatchesAny(amt, changed.remainingVals));
+      if (!alsoMentionsRemaining) return false;
+    }
+  }
+
+  const workbookCandidates = [...currentWorkbookCandidates, ...beforeCandidates];
   const sourceCandidates = sourceTexts.flatMap(extractExplicitCurrencyAmountsInYuan);
   const allAllowed = [...workbookCandidates, ...sourceCandidates];
   const everyAmountGrounded = draftAmounts.every((amt) => amountMatchesAny(amt, allAllowed));

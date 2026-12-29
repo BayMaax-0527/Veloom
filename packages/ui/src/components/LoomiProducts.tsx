@@ -41,42 +41,86 @@ export function Risk({ risk, compact = false }: { risk?: string; compact?: boole
   ) : null;
 }
 const formatSheetNumber = (value: number) => formatLocaleNumber(value, { maximumSignificantDigits: 21 });
+const formatSheetDelta = (delta: number) =>
+  delta > 0 ? `+${formatSheetNumber(delta)}` : delta < 0 ? `−${formatSheetNumber(Math.abs(delta))}` : "0";
 export function Workbook({ plan, compact = false }: { plan: LiteFilePlan; compact?: boolean }) {
   const { t } = useT();
   const book = plan.verified && plan.workbook;
   if (!book) return null;
   const { row, source, destination, cells, totals } = book;
   const [sum] = totals;
+  const op = plan.intent.op;
+  const isMove = op === "move_detail";
+  const isAppend = op === "append_detail_row";
   return (
     <span className={styles.proof}>
       {compact ? (
-        <>
-          {sum && (
+        isMove ? (
+          <>
+            {sum && (
+              <span className={styles.line}>
+                <span>{source}</span>
+                <span>{sum.label}</span>
+                <b>{formatSheetNumber(sum.remaining)}</b>
+              </span>
+            )}
+            <span className={styles.line}>
+              <span>{destination}</span>
+              <span>{sum ? sum.label : t("lc.prod.origRow", { row })}</span>
+              <b>{sum ? formatSheetNumber(sum.moved) : cells[0]?.value}</b>
+            </span>
+          </>
+        ) : (
+          <>
             <span className={styles.line}>
               <span>{source}</span>
-              <span>{sum.label}</span>
-              <b>{formatSheetNumber(sum.remaining)}</b>
+              <span>
+                {isAppend ? t("lc.prod.rowAppendedShort", { row }) : t("lc.prod.rowUpdatedShort", { row })}
+              </span>
+              {cells[0] && <b>{cells[0].value}</b>}
             </span>
-          )}
-          <span className={styles.line}>
-            <span>{destination}</span>
-            <span>{sum ? sum.label : t("lc.prod.origRow", { row })}</span>
-            <b>{sum ? formatSheetNumber(sum.moved) : cells[0]?.value}</b>
-          </span>
-        </>
+            {sum && (
+              <span className={styles.line}>
+                <span>{sum.label}</span>
+                <b>
+                  {formatSheetNumber(sum.before)} → {formatSheetNumber(sum.remaining)} (
+                  {formatSheetDelta(sum.remaining - sum.before)})
+                </b>
+              </span>
+            )}
+          </>
+        )
       ) : (
         <>
-          <strong>{t("lc.prod.rowMove", { source, row, destination })}</strong>
-          {totals.map((item, i) => (
-            <span className={styles.total} key={i}>
-              <span>{item.label}</span>
-              <b>
-                <span>{formatSheetNumber(item.before)}</span>
-                <span>= {formatSheetNumber(item.remaining)}</span>
-                <span>+ {formatSheetNumber(item.moved)}</span>
-              </b>
-            </span>
-          ))}
+          <strong>
+            {isMove
+              ? t("lc.prod.rowMove", { source, row, destination })
+              : isAppend
+                ? t("lc.prod.rowAppend", { source, row })
+                : t("lc.prod.cellsUpdate", { source, row })}
+          </strong>
+          {totals.map((item, i) => {
+            const delta = item.remaining - item.before;
+            return (
+              <span className={styles.total} key={i}>
+                <span>{item.label}</span>
+                <b>
+                  <span>{formatSheetNumber(item.before)}</span>
+                  {isMove ? (
+                    <>
+                      <span>= {formatSheetNumber(item.remaining)}</span>
+                      <span>+ {formatSheetNumber(item.moved)}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>→ {formatSheetNumber(item.remaining)}</span>
+                      <span>({formatSheetDelta(delta)})</span>
+                    </>
+                  )}
+                </b>
+              </span>
+            );
+          })}
           {cells.map((cell, i) => (
             <span className={styles.cell} key={i}>
               <span>{cell.label}</span>

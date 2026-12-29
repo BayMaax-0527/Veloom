@@ -195,7 +195,7 @@ function host(granted = true) {
 test("只从同站检索结果读原文，网页隔离且引文逐字验证，原件保留出处和时效", async (t) => {
   assert.equal(host(false).web, undefined);
   const { web, checks, urls } = host();
-  const claim = { page: 1, scope: "当期采购", relation: "supports", published: "2026年12月11日" };
+  const claim = { page: 1, scope: "采购截止时间", relation: "supports", published: "2026年12月11日" };
   const { store, ctx, io, inputs } = fixture(t, [
     approved,
     { pages: [1] },
@@ -794,47 +794,77 @@ test("WorkspaceWebSearch 支持多主域子站与未知宿主求证，净化 URL
   assert.equal(degraded.gap, true);
 });
 
-test("judgeResearch 允许更新已关联既有工作的截止时间与提醒时机，仍禁止新建工作或外发/改文件", async (t) => {
+test("judgeResearch 仅允许补充原工作进展备注与待核实假设，禁止改截止时间/关单/紧急通知/伪造证据", async (t) => {
   const { store, io } = fixture(t, []);
-  const newDue = new Date(now + 48 * hour).toISOString();
   const o = original(store.db, "a", "work")!;
+  const cite = [{ originalId: "O1", quote }];
   const baseOp = {
     itemKind: "owner_todo" as const,
     progressState: "open" as const,
     title: "投标",
-    citations: [{ originalId: "O1", quote }],
+    citations: cite,
   };
-  commitDecisions(
-    store,
-    { domain: "work", now, os: [o], pending: [o], facts: [], works: [] },
-    decisions.parse({ workOps: [baseOp] })
-  );
+  const initCtx = { domain: "work" as const, now, os: [o], pending: [o], facts: [], works: [] };
+  commitDecisions(store, initCtx, decisions.parse({ workOps: [baseOp] }));
   const existing = store.db.prepare("SELECT * FROM work_items").get() as unknown as Context["works"][0];
-  const doneO = original(store.db, "a", "work")!;
-  const emptyCtx = { domain: "work" as const, pending: [], facts: [] };
-  const evalCtx = { ...emptyCtx, now: now + hour, os: [doneO], works: [existing] };
+  const evalCtx = {
+    domain: "work" as const,
+    pending: [],
+    facts: [],
+    now: now + hour,
+    os: [original(store.db, "a", "work")!],
+    works: [existing],
+  };
   const okPrep = { when: "now", neededFacets: ["advice"] };
-  const okDec = { workIndex: 0, notify: { when: "now", reason: "顺延" }, prepare: okPrep };
   const resolved = { status: "resolved" };
+  const w1 = { ...baseOp, existingWorkId: "W1" };
+  const hypOp = {
+    op: "add",
+    factKind: "hypothesis",
+    basisKind: "inferred",
+    topicKey: "投标截期",
+    narrative: "网页称顺延",
+    citations: cite,
+  };
   let reply: unknown = {
     researchReview: resolved,
-    workOps: [{ ...baseOp, existingWorkId: "W1", dueAt: newDue, dueText: "顺延至后天" }],
-    workDecisions: [okDec],
+    workOps: [{ ...w1, progressNote: "公开公告称可能顺延，待人工确认" }],
+    workDecisions: [
+      { workIndex: 0, notify: { when: "now", urgency: "normal", reason: "顺延" }, prepare: okPrep },
+    ],
+    memoryOps: [hypOp],
   };
   const evalIo: LiteIO = { ...io, infer: async () => JSON.stringify(reply) };
   const body = { publicResearch: { eventQuote: quote, evidence: [] } };
-  commitDecisions(store, evalCtx, await judgeResearch(store, evalIo, evalCtx, { instruction: "", body }));
-  const row = store.db.prepare("SELECT due_at, due_text FROM work_items").get() as Record<string, unknown>;
-  assert.equal(row.due_at, Date.parse(newDue));
-  assert.equal(row.due_text, "顺延至后天");
-  const badPrep = { when: "now", neededFacets: ["replyDrafts"] };
-  const badDec = { workIndex: 0, notify: { when: "now", quietOverride: true }, prepare: badPrep };
-  reply = {
-    researchReview: resolved,
-    workOps: [{ ...baseOp, existingWorkId: "W1" }],
-    workDecisions: [badDec],
+  const judged = await judgeResearch(store, evalIo, evalCtx, { instruction: "", body });
+  assert.match(judged.memoryOps[0]?.tagsText ?? "", /public_research_untrusted/);
+  commitDecisions(store, evalCtx, judged);
+  const row = store.db.prepare("SELECT progress_note, due_at FROM work_items").get() as {
+    progress_note: string;
+    due_at: unknown;
   };
-  await assert.rejects(judgeResearch(store, evalIo, evalCtx, { instruction: "", body }), /超过原问题范围/);
+  assert.equal(row.progress_note, "公开公告称可能顺延，待人工确认");
+  assert.equal(row.due_at, null);
+  const badPrep = { when: "now", neededFacets: ["replyDrafts"] };
+  const badCases = [
+    { researchReview: resolved, workOps: [{ ...w1, dueAt: new Date(now + 48 * hour).toISOString() }] },
+    { researchReview: resolved, workOps: [{ ...w1, progressState: "done" }] },
+    {
+      researchReview: resolved,
+      workOps: [w1],
+      workDecisions: [{ workIndex: 0, notify: { when: "now", urgency: "urgent" }, prepare: okPrep }],
+    },
+    {
+      researchReview: resolved,
+      workOps: [w1],
+      workDecisions: [{ workIndex: 0, notify: { when: "now", quietOverride: true }, prepare: badPrep }],
+    },
+    { researchReview: resolved, memoryOps: [{ ...hypOp, factKind: "event", basisKind: "evidence" }] },
+  ];
+  for (const badReply of badCases) {
+    reply = badReply;
+    await assert.rejects(judgeResearch(store, evalIo, evalCtx, { instruction: "", body }));
+  }
 });
 
 test("Tier-2 模糊线索补证严格过滤敏感路径，最多展示3项候选并支持免口令一键单次只读授权", async (t) => {

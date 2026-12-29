@@ -84,6 +84,39 @@ export function markDisclosures(doc: CoreDocument, rules: string) {
   doc.risk = doc.risk || risk || doc.lookback?.risk || doc.proposals.find((p) => p.risk)?.risk || "";
 }
 
+const PROHIBIT_PREFIXES = ["严禁", "禁止", "不得", "不准", "不允许", "切勿", "不要"];
+const PROHIBIT_VERBS = ["抄送给", "抄送", "发送给", "发给", "cc给", "cc", "向", "给"];
+const PROHIBIT_SUFFIXES = ["发送邮件", "发邮件", "抄送邮件", "抄送", "发信", "发送", "发", ""];
+const TARGET_MAIL_OR_DOMAIN_RE = /^(?:\*?@[a-z0-9.-]+\.[a-z]{2,}|[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)$/i;
+
+function matchesProhibitedMailTarget(rule: string, address: string): boolean {
+  const lowerRule = rule.toLowerCase();
+  const addrAt = address.lastIndexOf("@");
+  const addrDomain = addrAt >= 0 ? address.slice(addrAt + 1) : "";
+  for (const prefix of PROHIBIT_PREFIXES) {
+    if (!lowerRule.startsWith(prefix)) continue;
+    const afterPrefix = lowerRule.slice(prefix.length);
+    for (const verb of PROHIBIT_VERBS) {
+      if (!afterPrefix.startsWith(verb)) continue;
+      const afterVerb = afterPrefix.slice(verb.length);
+      for (const suffix of PROHIBIT_SUFFIXES) {
+        if (suffix && !afterVerb.endsWith(suffix)) continue;
+        const candidate = suffix ? afterVerb.slice(0, -suffix.length) : afterVerb;
+        if (!candidate || !TARGET_MAIL_OR_DOMAIN_RE.test(candidate)) continue;
+        if (candidate.startsWith("@") || candidate.startsWith("*@")) {
+          const blockedDomain = candidate.replace(/^\*?@/, "");
+          if (addrDomain && (addrDomain === blockedDomain || addrDomain.endsWith("." + blockedDomain))) {
+            return true;
+          }
+        } else if (candidate === address) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 // No model output, source text or inferred sensitivity can create an execution policy.
 // Only complete directives in the owner's own settings qualify. Keep ambiguous conditions
 // advisory, and match a quoted literal against the final subject/body, never the source.
@@ -108,10 +141,7 @@ export function ownerProhibitsMail(rules: string, recipient: string, subject: st
         )
       )
         return true;
-      const target =
-        rule.match(/^(?:严禁|禁止|不得|不准|不允许)(?:向|给)([^<>\s]+@[^<>\s]+?)(?:发邮件|发送邮件)$/i) ??
-        rule.match(/^(?:严禁|禁止|不得|不准|不允许)(?:发送给|发给)([^<>\s]+@[^<>\s]+)$/i);
-      if (target) return target[1].toLowerCase() === address;
+      if (matchesProhibitedMailTarget(rule, address)) return true;
       const quoted = clause.match(
         /^「([^「」]{2,100})」\s*(?:严禁|禁止|不得|不准|不允许)(?:外发|外传|对外发送)$/
       );

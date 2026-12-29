@@ -449,11 +449,34 @@ export function stopPreference(store: LoomLiteDb, factId: string, now = Date.now
       status: "stopped",
       stoppedAt: now,
     };
-    store.db
-      .prepare(
-        "UPDATE narrative_facts SET preference_json=?, recorded_until=max(created_at,?), review_at=NULL WHERE fact_id=? AND recorded_until IS NULL"
-      )
-      .run(JSON.stringify(nextMeta), now, factId);
+    const closeStmt = store.db.prepare(
+      "UPDATE narrative_facts SET preference_json=?, recorded_until=max(created_at,?), review_at=NULL WHERE fact_id=? AND recorded_until IS NULL"
+    );
+    closeStmt.run(JSON.stringify(nextMeta), now, factId);
+    if (existing.kind === "notification" || row.scope_target.startsWith("notify:")) {
+      const siblings = store.db
+        .prepare(
+          "SELECT * FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND recorded_until IS NULL AND fact_id<>?"
+        )
+        .all(row.domain, row.scope_target, factId) as unknown as Fact[];
+      for (const sibling of siblings) {
+        if (!isNotificationPreference(sibling) && !sibling.scope_target.startsWith("notify:")) continue;
+        const sibMeta = parsePreferenceMeta(sibling.preference_json) ?? {
+          v: 1 as const,
+          kind: "notification" as const,
+          applicability: "target" as const,
+          status: "active" as const,
+          evidenceKeys: [],
+        };
+        const stoppedSibMeta: PreferenceMeta = {
+          ...sibMeta,
+          kind: "notification",
+          status: "stopped",
+          stoppedAt: now,
+        };
+        closeStmt.run(JSON.stringify(stoppedSibMeta), now, sibling.fact_id);
+      }
+    }
   });
 }
 
@@ -615,9 +638,9 @@ export function recordNotificationAdoption(
   const scopeTarget = notificationScopeTarget(tuple);
   const activeRow = db
     .prepare(
-      "SELECT * FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND recorded_until IS NULL ORDER BY created_at DESC LIMIT 1"
+      "SELECT * FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND recorded_until IS NULL AND (invalid_at IS NULL OR invalid_at>?) ORDER BY created_at DESC, rowid DESC LIMIT 1"
     )
-    .get(tuple.domain, scopeTarget) as unknown as Fact | undefined;
+    .get(tuple.domain, scopeTarget, now) as unknown as Fact | undefined;
   if (!activeRow || !isNotificationPreference(activeRow) || isPreferenceStopped(activeRow)) return;
   // Only reset unconfirmed (< 3 strikes) streaks; once activated (>= 0.55), only explicit stopPreference revokes it.
   if (Number(activeRow.confidence ?? 0) >= 0.55) return;
@@ -659,9 +682,9 @@ export function recordNotificationDismiss(
 
     const existing = db
       .prepare(
-        "SELECT * FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND recorded_until IS NULL ORDER BY created_at DESC LIMIT 1"
+        "SELECT * FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND recorded_until IS NULL AND (invalid_at IS NULL OR invalid_at>?) ORDER BY created_at DESC, rowid DESC LIMIT 1"
       )
-      .get(tuple.domain, scopeTarget) as unknown as Fact | undefined;
+      .get(tuple.domain, scopeTarget, now) as unknown as Fact | undefined;
 
     const existingMeta = existing ? parsePreferenceMeta(existing.preference_json) : undefined;
     let priorKeys =
@@ -674,11 +697,14 @@ export function recordNotificationDismiss(
       existing && !isPreferenceStopped(existing) && Number(existing.confidence ?? 0) >= 0.55
     );
 
-    if (!opts?.muteTopic && !wasAlreadyActive) {
-      const checkSince = existing ? existing.created_at : 0;
-      if (priorCounterexamples.length > 0 || hasRecentAdoptionForTuple(db, tuple, checkSince, card.card_id)) {
-        if (checkSince > 0) priorKeys = [];
-        else return { downgraded: false, dismissCount: 0 };
+    let streakReset = false;
+    if (!opts?.muteTopic && !wasAlreadyActive && existing) {
+      if (
+        priorCounterexamples.length > 0 ||
+        hasRecentAdoptionForTuple(db, tuple, existing.created_at, card.card_id)
+      ) {
+        priorKeys = [];
+        streakReset = true;
       }
     }
 
@@ -703,6 +729,7 @@ export function recordNotificationDismiss(
     };
 
     if (
+      !streakReset &&
       existing &&
       existing.narrative === nextNarrative &&
       Number(existing.confidence ?? 0) === nextConfidence
@@ -713,9 +740,13 @@ export function recordNotificationDismiss(
       return { factId: existing.fact_id, downgraded, dismissCount: nextKeys.length };
     }
 
+    db.prepare(
+      "UPDATE narrative_facts SET recorded_until=max(created_at,?), review_at=NULL WHERE domain=? AND fact_kind='preference' AND scope_target=? AND recorded_until IS NULL"
+    ).run(now, tuple.domain, scopeTarget);
+    const nextId = randomUUID();
     const factId = store.fact(
       {
-        fact_id: randomUUID(),
+        fact_id: nextId,
         domain: tuple.domain,
         basis_kind: "inferred",
         fact_kind: "preference",
@@ -731,6 +762,9 @@ export function recordNotificationDismiss(
       now,
       { invalidate: false }
     );
+    if (existing && factId !== existing.fact_id) {
+      db.prepare("UPDATE narrative_facts SET superseded_by=? WHERE fact_id=?").run(factId, existing.fact_id);
+    }
     return { factId, downgraded, dismissCount: nextKeys.length };
   });
 }
@@ -741,15 +775,16 @@ export function recordNotificationDismiss(
  */
 export function shouldDowngradeToDigest(
   db: DatabaseSync,
-  tuple: NotificationPreferenceTuple | undefined
+  tuple: NotificationPreferenceTuple | undefined,
+  now = Date.now()
 ): { downgrade: boolean; factId?: string } {
   if (!tuple) return { downgrade: false };
   const scopeTarget = notificationScopeTarget(tuple);
   const row = db
     .prepare(
-      "SELECT * FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND recorded_until IS NULL AND confidence>=0.55 ORDER BY created_at DESC LIMIT 1"
+      "SELECT * FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND recorded_until IS NULL AND (invalid_at IS NULL OR invalid_at>?) AND confidence>=0.55 ORDER BY created_at DESC, rowid DESC LIMIT 1"
     )
-    .get(tuple.domain, scopeTarget) as unknown as Fact | undefined;
+    .get(tuple.domain, scopeTarget, now) as unknown as Fact | undefined;
   if (!row || !isNotificationPreference(row) || isPreferenceStopped(row) || !permitted(db, row, false)) {
     return { downgrade: false };
   }

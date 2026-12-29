@@ -132,3 +132,12 @@ jobs:
           scripts/ShowcaseStarterRegression.test.ts
           scripts/Wave1ReleaseHardeningRegression.test.ts
           scripts/WaveDPortableRuntimeRegression.test.ts
+          scripts/LiteCrossSliceGlueV2Regression.test.ts
+          scripts/LiteForegroundPrivacyV2Regression.test.ts
+          scripts/LiteInterruptibilityV2Regression.test.ts
+          scripts/LiteMemoryCoreV2Regression.test.ts
+          scripts/LiteOutputsPrepV2Regression.test.ts
+          scripts/LiteResearchRegression.test.ts
+          scripts/LiteAuditPrivacyResearchRegression.test.ts
+          scripts/LiteAuditMemoryCoreRegression.test.ts
+          scripts/LiteAuditVoIOperatorsRegression.test.ts

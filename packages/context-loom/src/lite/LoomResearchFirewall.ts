@@ -1,6 +1,6 @@
 import { findRedactions } from "@veloom/shared/LoomRedaction.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
-import { type ResearchTarget, targetHosts } from "./ResearchContract.js";
+import { hasInternalSubdomainLabel, type ResearchTarget, targetHosts } from "./ResearchContract.js";
 
 export interface ResearchFirewallOptions {
   ownerName?: string;
@@ -23,7 +23,9 @@ export interface ResearchFirewallVerdict {
 
 export interface ResearchPrivateLexicon {
   asciiTokens: Set<string>;
+  asciiPhrases: Set<string>;
   phrases: Set<string>;
+  privateDomains: Set<string>;
 }
 
 const GENERIC_ASCII_BOILERPLATE = new Set([
@@ -53,6 +55,128 @@ const GENERIC_ASCII_BOILERPLATE = new Set([
   "system",
   "http",
   "https",
+  "form",
+  "data",
+  "file",
+  "item",
+  "list",
+  "line",
+  "page",
+  "post",
+  "site",
+  "time",
+  "date",
+  "year",
+  "week",
+  "work",
+  "home",
+  "user",
+  "name",
+  "mail",
+  "chat",
+  "call",
+  "help",
+  "open",
+  "save",
+  "edit",
+  "view",
+  "show",
+  "read",
+  "send",
+  "copy",
+  "move",
+  "test",
+  "demo",
+  "temp",
+  "docs",
+  "spec",
+  "code",
+  "repo",
+  "base",
+  "core",
+  "util",
+  "type",
+  "text",
+  "json",
+  "yaml",
+  "html",
+  "project",
+  "series",
+  "phase",
+  "group",
+  "team",
+  "plan",
+  "meeting",
+  "update",
+  "review",
+  "budget",
+  "contract",
+  "client",
+  "vendor",
+  "policy",
+  "status",
+  "final",
+  "version",
+  "public",
+  "china",
+  "global",
+  "general",
+  "office",
+  "www",
+  "smtp",
+  "imap",
+  "corp",
+]);
+
+const PUBLIC_EMAIL_DOMAINS = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "msn.com",
+  "icloud.com",
+  "me.com",
+  "mac.com",
+  "yahoo.com",
+  "yahoo.co.jp",
+  "qq.com",
+  "foxmail.com",
+  "163.com",
+  "126.com",
+  "yeah.net",
+  "sina.com",
+  "sina.cn",
+  "sohu.com",
+  "aliyun.com",
+  "139.com",
+  "189.cn",
+  "proton.me",
+  "protonmail.com",
+  "fastmail.com",
+  "zoho.com",
+  "aol.com",
+  "mail.com",
+  "yandex.com",
+  "gmx.com",
+  "example.com",
+  "example.org",
+  "example.net",
+]);
+
+const COMMON_SLD_LABELS = new Set([
+  "com",
+  "net",
+  "org",
+  "edu",
+  "gov",
+  "mil",
+  "int",
+  "co",
+  "ac",
+  "ne",
+  "or",
+  "go",
 ]);
 
 // Plain string stopword set (zero CJK regexes) so common public policy/emergency nouns
@@ -91,23 +215,11 @@ const PUBLIC_SAFE_STOPWORDS = new Set([
 
 const DOCUMENT_EXT_RE = /\.(?:md|mdx|txt|csv|tsv|rst|json|vmap|docx?|xlsx?|pptx?|pdf|eml)$/i;
 const PURE_ASCII_RE = /^[a-z0-9._-]+$/;
+const ASCII_PHRASE_RE = /^[a-z0-9._\-\s]+$/;
 const HAN_CHAR_RE = /\p{Script=Han}/u;
 const STANDALONE_MOBILE_RE = /^(?:\+?86)?1[3-9]\d{9}$/;
 const STANDALONE_ID_CARD_RE = /^\d{17}[\dxX]$/;
 const HEX_SECRET_RE = /^(?=.*\d)(?=.*[a-f])[0-9a-f]{10,}$/i;
-const INTERNAL_SUBDOMAIN_PREFIXES = new Set([
-  "oa",
-  "intra",
-  "intranet",
-  "internal",
-  "corp",
-  "vpn",
-  "jira",
-  "confluence",
-  "gitlab",
-  "erp",
-  "hr",
-]);
 
 const wordSegmenter =
   typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
@@ -141,16 +253,17 @@ export function shannonEntropy(token: string): number {
   return entropy;
 }
 
-export function isHighEntropySecretToken(rawToken: string): boolean {
-  const token = rawToken.trim();
-  if (token.length >= 21 && /^[A-Za-z0-9_-]+$/.test(token)) return true;
+function isHighEntropySingleSpan(token: string, allowLongPureAlpha = false): boolean {
+  if (!token || !/^[A-Za-z0-9_-]+$/.test(token)) return false;
+  if (!allowLongPureAlpha && token.length >= 21) return true;
   if (/\d{5}/.test(token)) return true;
   if (HEX_SECRET_RE.test(token)) return true;
-  if (token.length < 10 || !/^[A-Za-z0-9_-]+$/.test(token)) return false;
+  if (token.length < 10) return false;
 
   const hasLower = /[a-z]/.test(token);
   const hasUpper = /[A-Z]/.test(token);
   const hasDigit = /\d/.test(token);
+  if (allowLongPureAlpha && token.length >= 21 && (hasDigit || (hasLower && hasUpper))) return true;
   const classCount = Number(hasLower) + Number(hasUpper) + Number(hasDigit);
 
   let transitions = 0;
@@ -164,17 +277,57 @@ export function isHighEntropySecretToken(rawToken: string): boolean {
   return classCount >= 3 && transitions >= 4 && shannonEntropy(token) >= 3.35;
 }
 
+export function isHighEntropySecretToken(rawToken: string): boolean {
+  const token = rawToken.trim();
+  if (!token || !/^[A-Za-z0-9_-]+$/.test(token)) return false;
+  if (!token.includes("-") && !token.includes("_")) {
+    return isHighEntropySingleSpan(token, false);
+  }
+  const stripped = token.replace(/[-_]+/g, "");
+  if (!stripped) return false;
+  if (isHighEntropySingleSpan(stripped, true)) return true;
+  const hasDigit = /\d/.test(stripped);
+  if (token.length >= 21 && hasDigit && /[A-Za-z]/.test(stripped)) return true;
+  return false;
+}
+
 function addLexiconTerm(lexicon: ResearchPrivateLexicon, raw: string | null | undefined): void {
-  const cleaned = norm(raw);
+  const cleaned = norm(raw).replace(/\s+/g, " ");
   if (!cleaned || cleaned === "*" || PUBLIC_SAFE_STOPWORDS.has(cleaned)) return;
   if (PURE_ASCII_RE.test(cleaned)) {
     if (cleaned.length >= 4 && !/^\d+$/.test(cleaned) && !GENERIC_ASCII_BOILERPLATE.has(cleaned)) {
       lexicon.asciiTokens.add(cleaned);
     }
+    for (const part of cleaned.split(/[._-]+/)) {
+      if (part.length >= 4 && !/^\d+$/.test(part) && !GENERIC_ASCII_BOILERPLATE.has(part)) {
+        lexicon.asciiTokens.add(part);
+      }
+    }
+    return;
+  }
+  if (ASCII_PHRASE_RE.test(cleaned)) {
+    if (cleaned.length >= 4 && cleaned.length <= 64 && !GENERIC_ASCII_BOILERPLATE.has(cleaned)) {
+      lexicon.asciiPhrases.add(cleaned);
+    }
+    for (const part of cleaned.split(/[\s._-]+/)) {
+      if (part.length >= 4 && !/^\d+$/.test(part) && !GENERIC_ASCII_BOILERPLATE.has(part)) {
+        lexicon.asciiTokens.add(part);
+      }
+    }
     return;
   }
   if (HAN_CHAR_RE.test(cleaned) && cleaned.length >= 2 && cleaned.length <= 48) {
     lexicon.phrases.add(cleaned);
+    for (const part of cleaned.split(/[\s._-]+/)) {
+      if (
+        PURE_ASCII_RE.test(part) &&
+        part.length >= 5 &&
+        !/^\d+$/.test(part) &&
+        !GENERIC_ASCII_BOILERPLATE.has(part)
+      ) {
+        lexicon.asciiTokens.add(part);
+      }
+    }
   }
 }
 
@@ -188,6 +341,22 @@ function addEmailIdentity(lexicon: ResearchPrivateLexicon, raw: string | null | 
     for (const part of local.split(/[._+-]+/)) {
       if (part.length >= 4 && !/^\d+$/.test(part) && !GENERIC_ASCII_BOILERPLATE.has(part)) {
         lexicon.asciiTokens.add(part);
+      }
+    }
+  }
+  const domain = value.slice(atIdx + 1).replace(/^[*.]+|[*.]+$/g, "");
+  if (domain && domain.includes(".") && !PUBLIC_EMAIL_DOMAINS.has(domain)) {
+    lexicon.privateDomains.add(domain);
+    const labels = domain.split(".").filter(Boolean);
+    for (let i = 0; i < labels.length - 1; i += 1) {
+      const lbl = labels[i]!;
+      if (
+        lbl.length >= 4 &&
+        !/^\d+$/.test(lbl) &&
+        !COMMON_SLD_LABELS.has(lbl) &&
+        !GENERIC_ASCII_BOILERPLATE.has(lbl)
+      ) {
+        lexicon.asciiTokens.add(lbl);
       }
     }
   }
@@ -216,7 +385,9 @@ export function buildResearchPrivateLexicon(
 ): ResearchPrivateLexicon {
   const lexicon: ResearchPrivateLexicon = {
     asciiTokens: new Set<string>(),
+    asciiPhrases: new Set<string>(),
     phrases: new Set<string>(),
+    privateDomains: new Set<string>(),
   };
 
   addLexiconTerm(lexicon, options.ownerName);
@@ -248,21 +419,28 @@ export function buildResearchPrivateLexicon(
     }
   }
 
-  // 2. Non-public workspace/temporary/local_only filename stems & local_only titles
+  // 2a. Non-public workspace/temporary filename stems
   for (const row of db
     .prepare(
-      "SELECT o.title, o.locator, s.category, s.access_tier FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.active=1 AND (s.category IN ('workspace','temporary') OR s.access_tier='local_only') ORDER BY o.observed_at DESC LIMIT 400"
+      "SELECT o.title, o.locator FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.active=1 AND s.category IN ('workspace','temporary') AND s.access_tier!='local_only' ORDER BY o.observed_at DESC LIMIT 400"
     )
     .all()) {
-    const title = String(row.title ?? "");
-    const locator = String(row.locator ?? "");
-    if (row.category === "workspace" || row.category === "temporary") {
-      addFilenameStem(lexicon, locator);
-      addFilenameStem(lexicon, title);
-    }
-    if (row.access_tier === "local_only") {
-      addLexiconTerm(lexicon, title);
-      addFilenameStem(lexicon, locator);
+    addFilenameStem(lexicon, String(row.locator ?? ""));
+    addFilenameStem(lexicon, String(row.title ?? ""));
+  }
+
+  // 2b. Dedicated local_only query so full workspace files can never evict local_only titles/contacts
+  for (const row of db
+    .prepare(
+      "SELECT o.title, o.locator, o.actor_id, o.actor_name FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.active=1 AND s.access_tier='local_only' ORDER BY o.observed_at DESC LIMIT 500"
+    )
+    .all()) {
+    addLexiconTerm(lexicon, String(row.title ?? ""));
+    addFilenameStem(lexicon, String(row.locator ?? ""));
+    for (const field of [row.actor_id, row.actor_name]) {
+      if (typeof field !== "string" || !field) continue;
+      if (field.includes("@")) addEmailIdentity(lexicon, field);
+      else if (field.length <= 32) addLexiconTerm(lexicon, field);
     }
   }
 
@@ -363,12 +541,12 @@ export function inspectOutboundResearchTarget(
   }
 
   for (const h of hosts) {
-    const labels = h.split(".");
-    if (labels[0] && INTERNAL_SUBDOMAIN_PREFIXES.has(labels[0])) {
+    if (hasInternalSubdomainLabel(h)) {
       return { allowed: false, reason: "private_host", matchedTerm: h };
     }
   }
 
+  const whitespaceTokens = rawTerms.split(/\s+/).filter(Boolean);
   const rawTokens = rawTerms.split(/[\s-]+/).filter(Boolean);
   const strippedDigits = rawTerms.replace(/[ -]/g, "");
   if (
@@ -377,6 +555,12 @@ export function inspectOutboundResearchTarget(
     luhnLikeCard(strippedDigits)
   ) {
     return { allowed: false, reason: "standalone_pii" };
+  }
+
+  for (const wsTok of whitespaceTokens) {
+    if (isHighEntropySecretToken(wsTok)) {
+      return { allowed: false, reason: "high_entropy_token", matchedTerm: wsTok };
+    }
   }
 
   for (const tok of rawTokens) {
@@ -394,9 +578,40 @@ export function inspectOutboundResearchTarget(
   }
 
   const lexicon = buildResearchPrivateLexicon(store, options);
+
+  // Check outbound hosts against private corporate domains & private ASCII lexicon
+  for (const h of hosts) {
+    const lowerHost = norm(h).replace(/\.$/, "");
+    for (const privDom of lexicon.privateDomains) {
+      if (lowerHost === privDom || lowerHost.endsWith(`.${privDom}`)) {
+        return { allowed: false, reason: "private_host", matchedTerm: h };
+      }
+    }
+    const labels = lowerHost.split(".").filter(Boolean);
+    const nonTldLabels = labels.slice(0, -1);
+    for (const lbl of nonTldLabels) {
+      if (COMMON_SLD_LABELS.has(lbl)) continue;
+      if (lexicon.asciiTokens.has(lbl)) {
+        return { allowed: false, reason: "private_host", matchedTerm: h };
+      }
+      for (const sub of lbl.split("-")) {
+        if (sub && lexicon.asciiTokens.has(sub)) {
+          return { allowed: false, reason: "private_host", matchedTerm: h };
+        }
+      }
+    }
+    const compactHostPrefix = nonTldLabels.join("").replace(/-/g, "");
+    for (const ap of lexicon.asciiPhrases) {
+      const compactAp = ap.replace(/[\s._-]+/g, "");
+      if (compactAp.length >= 5 && compactHostPrefix.includes(compactAp)) {
+        return { allowed: false, reason: "private_host", matchedTerm: h };
+      }
+    }
+  }
+
   const tokens = tokenizeQuery(rawTerms);
-  const normalizedTerms = norm(rawTerms);
-  const compactTerms = normalizedTerms.replace(/\s+/g, "");
+  const normalizedTerms = norm(rawTerms).replace(/\s+/g, " ");
+  const compactTerms = normalizedTerms.replace(/[\s-]+/g, "");
 
   for (const tok of tokens) {
     if (lexicon.asciiTokens.has(tok) || lexicon.phrases.has(tok)) {
@@ -404,8 +619,34 @@ export function inspectOutboundResearchTarget(
     }
   }
 
+  for (const asciiTok of lexicon.asciiTokens) {
+    if (asciiTok.length >= 5 && compactTerms.includes(asciiTok.replace(/[._-]+/g, ""))) {
+      return { allowed: false, reason: "local_private_lexicon", matchedTerm: asciiTok };
+    }
+    if (
+      asciiTok.length === 4 &&
+      tokens.some((t) => PURE_ASCII_RE.test(t) && (t.startsWith(asciiTok) || t.endsWith(asciiTok)))
+    ) {
+      return { allowed: false, reason: "local_private_lexicon", matchedTerm: asciiTok };
+    }
+  }
+
+  for (const asciiPhrase of lexicon.asciiPhrases) {
+    const compactPhrase = asciiPhrase.replace(/[\s._-]+/g, "");
+    if (
+      normalizedTerms.includes(asciiPhrase) ||
+      (compactPhrase.length >= 5 && compactTerms.includes(compactPhrase))
+    ) {
+      return { allowed: false, reason: "local_private_lexicon", matchedTerm: asciiPhrase };
+    }
+  }
+
   for (const phrase of lexicon.phrases) {
-    if (normalizedTerms.includes(phrase) || (phrase.length >= 3 && compactTerms.includes(phrase))) {
+    const compactPhrase = phrase.replace(/[\s-]+/g, "");
+    if (
+      normalizedTerms.includes(phrase) ||
+      (compactPhrase.length >= 2 && compactTerms.includes(compactPhrase))
+    ) {
       return { allowed: false, reason: "local_private_lexicon", matchedTerm: phrase };
     }
   }
