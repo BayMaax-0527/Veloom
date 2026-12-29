@@ -9,6 +9,7 @@ export const ZH_APP_HOOKS = {
   "ah.chat.pickProjectRequired": "请先选择一个本地项目文件夹后再发送",
   "ah.project.rebound": "已重新关联项目文件夹「{name}」",
   "ah.project.migrated": "已迁出 {count} 个文件并将项目绑定到新目录",
+  "ah.project.showcaseCreated": "已创建示例空间「{name}」，点开 00-从这里开始学习.md 即可上手",
   "ah.welcome.pickProject": "打开项目文件夹",
   "ah.welcome.restoreBackup": "从备份恢复",
   "ah.editAndResend": "编辑并重发",

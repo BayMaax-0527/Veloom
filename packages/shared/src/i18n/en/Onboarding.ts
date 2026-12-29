@@ -18,6 +18,9 @@ export const EN_ONBOARDING = {
   "onboarding.pickWorkspaceDesc": "Docs, mind maps, and deliverables stay local—never uploaded",
   "onboarding.changeFolder": "Change",
   "onboarding.pickFolder": "Choose Folder…",
+  "onboarding.tryShowcase": "Try Showcase",
+  "onboarding.tryShowcaseTitle":
+    "Create a sample workspace with Docs, Sheets, MindMap, and Charts in a folder you choose (never auto-created)",
   "onboarding.watchWorkspaceTitle": "Let Loomi follow this workspace",
   "onboarding.watchWorkspaceDesc": "Organizes authorized sources only; work and personal stay isolated",
   "onboarding.workspaceDomainAria": "Workspace domain scope",

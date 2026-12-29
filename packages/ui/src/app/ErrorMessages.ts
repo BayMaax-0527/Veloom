@@ -1,11 +1,58 @@
-import { t } from "@veloom/shared/I18n.js";
+import { type I18nKey, t } from "@veloom/shared/I18n.js";
 
-/** Unwrap Electron IPC remote-method prefixes so user notices stay readable. */
+const RAW_ERROR_RULES: ReadonlyArray<{ pattern: RegExp; key: I18nKey }> = [
+  {
+    pattern: /\b(?:EACCES|EPERM)\b|permission denied|operation not permitted/i,
+    key: "error.permissionDenied",
+  },
+  { pattern: /\bENOENT\b|no such file or directory/i, key: "error.notFound" },
+  { pattern: /\bENOSPC\b|no space left on device/i, key: "error.diskFull" },
+  { pattern: /\b(?:EBUSY|EMFILE|ENFILE|ETXTBSY)\b|resource busy or locked/i, key: "error.fileBusy" },
+  { pattern: /\bSQLITE_BUSY\b|database is locked/i, key: "error.dbBusy" },
+  { pattern: /\bSQLITE_CORRUPT\b|database disk image is malformed/i, key: "error.dbCorrupt" },
+  {
+    pattern:
+      /\b(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|UND_ERR_CONNECT_TIMEOUT)\b|fetch failed|network\s+error|socket hang up/i,
+    key: "error.networkUnreachable",
+  },
+  {
+    pattern:
+      /\b(?:401|Unauthorized|invalid_api_key|authentication_error)\b|incorrect api key|invalid api key/i,
+    key: "error.authUnauthorized",
+  },
+  { pattern: /\b403\b.*\bforbidden\b|\bHTTP\s*403\b/i, key: "error.authForbidden" },
+  {
+    pattern: /\b429\b|rate[_\s-]?limit|too many requests|insufficient_quota/i,
+    key: "error.rateLimited",
+  },
+  {
+    pattern: /\b(?:502|503|504)\b|service unavailable|bad gateway|gateway timeout|overloaded_error/i,
+    key: "error.upstreamUnavailable",
+  },
+  { pattern: /\bAbortError\b|the operation was aborted/i, key: "error.aborted" },
+];
+
+const CJK_CHAR_RE = /[\u3400-\u9fff]/;
+
+/**
+ * Unwrap Electron IPC remote-method prefixes and translate raw low-level OS,
+ * SQLite, network, or HTTP error strings into human-readable localized copy.
+ * Existing localized domain messages pass through intact.
+ */
 export function formatIpcError(err: unknown, fallback?: string): string {
   const raw = err instanceof Error ? err.message : String(err ?? "");
   const cleaned = raw
     .replace(/^(?:Error:\s*)?Error invoking remote method '[^']+':\s*/i, "")
-    .replace(/^Error:\s*/i, "")
+    .replace(/^(?:TypeError|RangeError|Error):\s*/i, "")
     .trim();
-  return cleaned || fallback || t("error.actionFailed");
+  if (!cleaned) return fallback || t("error.actionFailed");
+  // Preserve explicit domain-localized messages (e.g. Chinese guidance from IPC handlers)
+  if (!CJK_CHAR_RE.test(cleaned)) {
+    for (const rule of RAW_ERROR_RULES) {
+      if (rule.pattern.test(cleaned)) {
+        return t(rule.key);
+      }
+    }
+  }
+  return cleaned;
 }

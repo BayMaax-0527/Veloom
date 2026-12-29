@@ -7,6 +7,7 @@ import {
   Moon,
   Search,
   Settings,
+  Sparkles,
   SquarePen,
   Sun,
   Trash2,
@@ -57,6 +58,7 @@ export interface UnifiedSidebarProps {
   onSearchQueryChange: (q: string) => void;
   onSelectProject: (projectId: string) => void;
   onPickProject: () => void;
+  onCreateShowcase?: () => void;
   onRebindProject?: (projectId: string, options?: { migrateLegacyFiles?: boolean }) => void;
   onRemoveProject: (projectId: string) => void;
   onNewSession: () => void;
@@ -314,10 +316,23 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
         }}
       >
         {projects.length === 0 ? (
-          <button type="button" className="vl-project-empty-btn" onClick={props.onPickProject}>
-            <FolderOpen size={15} />
-            <span>{t("sidebar.openFolder")}</span>
-          </button>
+          <div className="vl-project-empty-stack">
+            <button type="button" className="vl-project-empty-btn" onClick={props.onPickProject}>
+              <FolderOpen size={15} />
+              <span>{t("sidebar.openFolder")}</span>
+            </button>
+            {props.onCreateShowcase && (
+              <button
+                type="button"
+                className="vl-project-empty-btn is-showcase"
+                title={t("sidebar.tryShowcaseTitle")}
+                onClick={props.onCreateShowcase}
+              >
+                <Sparkles size={14} />
+                <span>{t("sidebar.tryShowcase")}</span>
+              </button>
+            )}
+          </div>
         ) : (
           projects.map((proj) => {
             const isActiveProj = proj.id === activeProject?.id;

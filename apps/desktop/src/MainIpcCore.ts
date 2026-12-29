@@ -4,9 +4,9 @@ import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { dialog } from "electron";
+import { app, dialog } from "electron";
 import { assertAllowedSessionTarget } from "@veloom/shared/BlockedProviders.js";
-import { t } from "@veloom/shared/I18nRuntime.js";
+import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { z } from "zod";
 import {
@@ -49,6 +49,7 @@ import {
   isInsideAppDataDir,
   rebindProjectPath,
 } from "./UserDataIsolation.js";
+import { createShowcaseWorkspace } from "./ShowcaseStarter.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
@@ -147,6 +148,32 @@ export function registerCoreIpc(rt: MainRuntime): void {
       );
     }
     return annotateProjectPathStatus(rt.dataDir, rt.db.upsertProject(basename(folderPath), folderPath));
+  });
+
+  handle("veloom:projects:createShowcase", async (_e, parentDir?: string) => {
+    let resolvedParent = parentDir?.trim() || "";
+    if (!resolvedParent) {
+      let defaultPath: string | undefined;
+      try {
+        defaultPath = app.getPath("documents");
+      } catch {
+        defaultPath = undefined;
+      }
+      const picked = await dialog.showOpenDialog({
+        title: t("rt.dialog.pickShowcaseParentTitle"),
+        defaultPath,
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (picked.canceled || picked.filePaths.length === 0) return null;
+      resolvedParent = picked.filePaths[0]!;
+    }
+    const { targetDir } = await createShowcaseWorkspace({
+      appRoot: rt.appRoot,
+      dataDir: rt.dataDir,
+      parentDir: resolvedParent,
+      locale: getActiveLocale(),
+    });
+    return annotateProjectPathStatus(rt.dataDir, rt.db.upsertProject(basename(targetDir), targetDir));
   });
 
   handle("veloom:projects:ensureDefault", async () => {

@@ -34,6 +34,7 @@ interface OnboardingWizardProps {
   onRefreshProviders?: () => Promise<void>;
   onOpenSettingsProviders: () => void;
   onPickProject: () => Promise<void>;
+  onCreateShowcase?: () => Promise<void>;
   onComplete: () => Promise<void>;
   onFirstEnableRun?: () => void;
   onOpenLoomi?: () => void;
@@ -52,6 +53,7 @@ export function OnboardingWizard({
   onRefreshProviders,
   onOpenSettingsProviders,
   onPickProject,
+  onCreateShowcase,
   onComplete,
   onFirstEnableRun,
   onOpenLoomi,
@@ -427,6 +429,7 @@ export function OnboardingWizard({
                 effectiveFontSize={effectiveFontSize}
                 effectiveEnterMode={effectiveEnterMode}
                 onPickProject={onPickProject}
+                onCreateShowcase={onCreateShowcase}
                 onChangeWorkspaceDomain={setWorkspaceDomain}
                 onToggleWatchWorkspace={(checked) => {
                   workspaceTouchedForProjectRef.current = activeProjectId;

@@ -26,6 +26,22 @@ export const EN_COMMON = {
   "error.networkOrKey": "Connection check failed. Please verify your key or network.",
   "error.permissionSubmitFailed": "Failed to submit approval. Please try again.",
   "error.elicitationSubmitFailed": "Failed to submit response. Please try again.",
+  "error.permissionDenied": "Permission denied. Check folder permissions or OS privacy access and retry.",
+  "error.notFound": "File or folder not found. It may have been moved or trashed.",
+  "error.diskFull": "Not enough disk space. Free up storage and try again.",
+  "error.fileBusy": "File is locked by another app. Close it there and retry.",
+  "error.dbBusy": "Local database is busy. Wait a moment and try again.",
+  "error.dbCorrupt":
+    "Local database integrity check failed. Restore a backup in Settings → Storage & Backup.",
+  "error.networkUnreachable":
+    "Network or endpoint unreachable. Check your connection, OS proxy, or base URL.",
+  "error.authUnauthorized":
+    "Credentials invalid or expired. Check your API key or sign in again under Settings → Models & Usage.",
+  "error.authForbidden":
+    "Request blocked by provider permissions or policy. Check account access and model settings.",
+  "error.rateLimited": "Rate limit or quota reached. Wait briefly or switch to another model.",
+  "error.upstreamUnavailable": "Model service is temporarily unavailable. Please retry shortly.",
+  "error.aborted": "Action canceled.",
   "nav.chat": "Chat",
   "nav.todo": "To-Do",
   "nav.space": "Space",
@@ -178,6 +194,9 @@ export const EN_COMMON = {
   "sidebar.searchPlaceholder": "Filter chats in workspace…",
   "sidebar.clearSearch": "Clear search",
   "sidebar.openFolder": "Open local project folder…",
+  "sidebar.tryShowcase": "Try Starter Showcase…",
+  "sidebar.tryShowcaseTitle":
+    "Create a local interactive showcase folder wherever you choose (never created automatically)",
   "sidebar.newChatInProject": "New chat in “{name}”",
   "sidebar.hideProject": "Hide project from list",
   "sidebar.hideProjectAria": "Hide project {name}",

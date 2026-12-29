@@ -16,6 +16,9 @@ export const ZH_ONBOARDING = {
   "onboarding.pickWorkspaceDesc": "文档、导图与交付物直接存在这里，绝不静默上传",
   "onboarding.changeFolder": "更换",
   "onboarding.pickFolder": "选择文件夹…",
+  "onboarding.tryShowcase": "体验示例空间",
+  "onboarding.tryShowcaseTitle":
+    "在你选定的目录创建一份含文档、表格、脑图与图表的示例工作区（绝不自动建目录）",
   "onboarding.watchWorkspaceTitle": "让 Loomi 关注此工作区",
   "onboarding.watchWorkspaceDesc": "仅按授权梳理进展，工作与个人域严格隔离",
   "onboarding.workspaceDomainAria": "工作区归属域",

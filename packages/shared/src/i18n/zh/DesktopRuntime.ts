@@ -110,6 +110,7 @@ export const ZH_DESKTOP_RUNTIME = {
     "未能联网核实：所选模型接口不兼容原生搜索参数（{reason}）。请切换已配置的宿主搜索/搜索 MCP，或关闭本轮搜索后重试。",
   "rt.timeline.fallbackToolTitle": "执行工具",
   "rt.dialog.pickProjectTitle": "选择本地项目文件夹",
+  "rt.dialog.pickShowcaseParentTitle": "选择示例空间存放目录（将在其中新建独立示例文件夹）",
   "rt.dialog.pickCliTitle": "选择本机 CLI 可执行文件",
   "rt.dialog.pickAttachPrompt": "要添加文件还是文件夹？",
   "rt.dialog.pickAttachFiles": "选择文件",

@@ -172,7 +172,7 @@ export const bundledPlugins = [
 ].map((file) => "plugins/" + file);
 
 export const BINARY_ASSET_RE =
-  /\.(?:icns|png|ico|node|wasm|bin|pak|dat|dylib|dll|so|bcmap|pfb|ttf|otf|woff2)$/i;
+  /\.(?:icns|png|jpg|jpeg|webp|ico|node|wasm|bin|pak|dat|dylib|dll|so|bcmap|pfb|ttf|otf|woff2|pdf|docx|xlsx|pptx|wav|mp3|mp4)$/i;
 
 export const iconFile = "apps/desktop/assets/icons/icon.icns";
 const icons = [
@@ -382,15 +382,36 @@ export function checkContent(file: string, data: string) {
   }
 }
 
+function collectBundledShowcaseFiles(root: string): string[] {
+  const showcaseRoot = join(root, "examples", "showcase");
+  if (!existsSync(showcaseRoot)) return [];
+  const out: string[] = [];
+  const walk = (absDir: string, relPrefix: string) => {
+    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    )) {
+      if (entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
+      const rel = `${relPrefix}/${entry.name}`;
+      const abs = join(absDir, entry.name);
+      if (entry.isDirectory()) walk(abs, rel);
+      else if (entry.isFile()) out.push(rel);
+    }
+  };
+  walk(showcaseRoot, "examples/showcase");
+  return out;
+}
+
 export async function desktopAssets(root: string) {
   const { modules, packages } = await nodeFiles(root);
   const ui = uiFiles((path) => readFileSync(requireFile(root, path), "utf8"), root);
+  const showcase = collectBundledShowcaseFiles(root);
   const files = [
     ...desktopEntries,
     "dist/desktop/CodexEphemeral.mjs",
     ...ui,
     ...icons,
     ...bundledPlugins,
+    ...showcase,
     ...modules,
   ].sort();
   for (const file of files) requireFile(root, file);

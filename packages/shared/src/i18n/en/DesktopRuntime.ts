@@ -113,6 +113,7 @@ export const EN_DESKTOP_RUNTIME = {
     "Could not verify online: selected model endpoint does not support native search parameters ({reason}). Switch to a configured host/MCP search service or disable search for this turn.",
   "rt.timeline.fallbackToolTitle": "Run tool",
   "rt.dialog.pickProjectTitle": "Select Local Project Folder",
+  "rt.dialog.pickShowcaseParentTitle": "Choose Where to Create the Starter Showcase Folder",
   "rt.dialog.pickCliTitle": "Select Local CLI Executable",
   "rt.dialog.pickAttachPrompt": "Add files or a folder?",
   "rt.dialog.pickAttachFiles": "Choose Files",

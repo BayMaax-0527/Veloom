@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import type { LoomDomainScope, ProjectRecord, ThemePreference } from "@veloom/shared";
-import { CheckCircle2, FolderOpen } from "lucide-react";
+import { CheckCircle2, FolderOpen, Sparkles } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 
@@ -16,6 +16,7 @@ export interface OnboardingWorkspaceStepProps {
   effectiveFontSize: number;
   effectiveEnterMode: "enter" | "cmd_enter";
   onPickProject: () => Promise<void>;
+  onCreateShowcase?: () => Promise<void>;
   onChangeWorkspaceDomain: (domain: LoomDomainScope) => void;
   onToggleWatchWorkspace: (checked: boolean) => void;
   onChangeTheme: (theme: ThemePreference) => void;
@@ -34,6 +35,7 @@ export function OnboardingWorkspaceStep({
   effectiveFontSize,
   effectiveEnterMode,
   onPickProject,
+  onCreateShowcase,
   onChangeWorkspaceDomain,
   onToggleWatchWorkspace,
   onChangeTheme,
@@ -77,14 +79,27 @@ export function OnboardingWorkspaceStep({
               {activeProject ? activeProject.path : t("onboarding.pickWorkspaceDesc")}
             </p>
           </div>
-          <button
-            type="button"
-            className={`vl-modal-pill-btn vl-onboarding-row-btn${activeProject ? "" : " is-primary"}`}
-            onClick={() => void onPickProject()}
-          >
-            <FolderOpen size={13} />
-            <span>{activeProject ? t("onboarding.changeFolder") : t("onboarding.pickFolder")}</span>
-          </button>
+          <div className="vl-onboarding-inline-controls">
+            {!activeProject && onCreateShowcase && (
+              <button
+                type="button"
+                className="vl-modal-pill-btn vl-onboarding-row-btn"
+                title={t("onboarding.tryShowcaseTitle")}
+                onClick={() => void onCreateShowcase()}
+              >
+                <Sparkles size={13} />
+                <span>{t("onboarding.tryShowcase")}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={`vl-modal-pill-btn vl-onboarding-row-btn${activeProject ? "" : " is-primary"}`}
+              onClick={() => void onPickProject()}
+            >
+              <FolderOpen size={13} />
+              <span>{activeProject ? t("onboarding.changeFolder") : t("onboarding.pickFolder")}</span>
+            </button>
+          </div>
         </div>
 
         <div className={`vl-onboarding-row is-compact${activeProject ? "" : " is-disabled"}`}>

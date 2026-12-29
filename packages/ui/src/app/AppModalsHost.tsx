@@ -417,6 +417,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
           openSettings("providers", { providersTab: "api" });
         }}
         onPickProject={actions.handlePickProject}
+        onCreateShowcase={actions.handleCreateShowcase}
         onComplete={async () => {
           setResumeOnboardingAfterSettings(false);
           setOnboardingInitialStep(1);

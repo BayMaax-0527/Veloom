@@ -240,6 +240,26 @@ export function useChatActions(params: UseChatActionsParams) {
     setSearchQuery("");
   }
 
+  async function handleCreateShowcase() {
+    if (!(await saveBeforeProjectChange())) return;
+    const projectsApi = getVeloomClient().projects;
+    if (typeof projectsApi.createShowcase !== "function") return;
+    let proj: ProjectRecord | null = null;
+    try {
+      proj = await projectsApi.createShowcase();
+    } catch (err) {
+      flashSessionToast(formatIpcError(err, t("error.actionFailed")));
+      return;
+    }
+    if (!proj) return;
+    const list = await projectsApi.list();
+    if (!(await setNavTab("chat", proj.id))) return;
+    setProjects(list);
+    setActiveProjectId(proj.id);
+    setSearchQuery("");
+    flashSessionToast(t("ah.project.showcaseCreated", { name: proj.name }));
+  }
+
   async function handleRebindProject(
     projectId: string,
     options?: { folderPath?: string; migrateLegacyFiles?: boolean }
@@ -762,6 +782,7 @@ export function useChatActions(params: UseChatActionsParams) {
     refreshProviders,
     handleToggleLoomReference,
     handlePickProject,
+    handleCreateShowcase,
     handleRebindProject,
     handleRemoveProject,
     resetDraftSession,

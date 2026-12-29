@@ -120,6 +120,7 @@ export interface VeloomApi {
   projects: {
     list: () => Promise<ProjectRecord[]>;
     pickAndOpen: () => Promise<ProjectRecord | null>;
+    createShowcase?: (parentDir?: string) => Promise<ProjectRecord | null>;
     ensureDefault: () => Promise<ProjectRecord | null>;
     remove: (projectId: string) => Promise<{ ok: boolean }>;
     rebindPath?: (

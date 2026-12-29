@@ -369,6 +369,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       {
         list: async () => [],
         pickAndOpen: async () => null,
+        createShowcase: async () => null,
         ensureDefault: async () => null,
         remove: async () => ({ ok: true }),
         rebindPath: async () => ({ ok: false, canceled: true }),

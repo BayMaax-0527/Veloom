@@ -78,6 +78,7 @@ export interface VeloomInvokeContractMap {
   // Projects
   "veloom:projects:list": FnContract<VeloomApi["projects"]["list"]>;
   "veloom:projects:pick": FnContract<VeloomApi["projects"]["pickAndOpen"]>;
+  "veloom:projects:createShowcase": FnContract<NonNullable<VeloomApi["projects"]["createShowcase"]>>;
   "veloom:projects:ensureDefault": FnContract<VeloomApi["projects"]["ensureDefault"]>;
   "veloom:projects:remove": FnContract<VeloomApi["projects"]["remove"]>;
   "veloom:projects:rebindPath": FnContract<NonNullable<VeloomApi["projects"]["rebindPath"]>>;
