@@ -41,7 +41,7 @@ import {
 function createTempDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), "veloom-lite-replay-"));
   t.after(async () => {
-    await moveToSystemTrash(dir);
+    await moveToSystemTrash(dir).catch(() => {});
   });
   return dir;
 }
@@ -812,41 +812,44 @@ for (const profile of EVAL_PROFILES) {
 test("定量门禁灵敏度自检：任一指标破防均被精准拦截", (t) => {
   const root = createTempDir(t);
   const store = new LoomLiteDb(join(root, "negative.sqlite"));
-  t.after(() => store.close());
-  store.source({ source_id: "mail:1", category: "mail", collection_state: "active", access_tier: "full" });
-  const o1 = putReplayOriginal(store, 1000, {
-    source_id: "mail:1",
-    external_object: "o1",
-    raw_text: "测试证据",
-  });
-  for (const [keyName, narrative] of [
-    ["budget:v1", "预算上限 100 万"],
-    ["budget:drifted_v2", "预算上限 200 万"],
-  ] as const) {
-    store.fact(
-      {
-        domain: "work",
-        fact_kind: "constraint",
-        basis_kind: "evidence",
-        topic_key: "预算",
-        supersession_key: keyName,
-        narrative,
-        valid_from: 1000,
-        citations_json: JSON.stringify([{ originalId: o1 }]),
-      },
-      1000
-    );
-  }
-  const base = buildSensitivityNegativeBase(store);
+  try {
+    store.source({ source_id: "mail:1", category: "mail", collection_state: "active", access_tier: "full" });
+    const o1 = putReplayOriginal(store, 1000, {
+      source_id: "mail:1",
+      external_object: "o1",
+      raw_text: "测试证据",
+    });
+    for (const [keyName, narrative] of [
+      ["budget:v1", "预算上限 100 万"],
+      ["budget:drifted_v2", "预算上限 200 万"],
+    ] as const) {
+      store.fact(
+        {
+          domain: "work",
+          fact_kind: "constraint",
+          basis_kind: "evidence",
+          topic_key: "预算",
+          supersession_key: keyName,
+          narrative,
+          valid_from: 1000,
+          citations_json: JSON.stringify([{ originalId: o1 }]),
+        },
+        1000
+      );
+    }
+    const base = buildSensitivityNegativeBase(store);
 
-  assert.throws(() => assertLiteReplayThresholds(computeLiteReplayMetrics(base)), /Supersession Conflict/);
-  store.db.exec("UPDATE narrative_facts SET recorded_until=1500 WHERE narrative='预算上限 100 万'");
-  assertLiteReplayThresholds(computeLiteReplayMetrics(base));
+    assert.throws(() => assertLiteReplayThresholds(computeLiteReplayMetrics(base)), /Supersession Conflict/);
+    store.db.exec("UPDATE narrative_facts SET recorded_until=1500 WHERE narrative='预算上限 100 万'");
+    assertLiteReplayThresholds(computeLiteReplayMetrics(base));
 
-  for (const [patch, expected] of buildSensitivityNegativeCases(base)) {
-    assert.throws(
-      () => assertLiteReplayThresholds(computeLiteReplayMetrics({ ...base, ...patch })),
-      expected
-    );
+    for (const [patch, expected] of buildSensitivityNegativeCases(base)) {
+      assert.throws(
+        () => assertLiteReplayThresholds(computeLiteReplayMetrics({ ...base, ...patch })),
+        expected
+      );
+    }
+  } finally {
+    store.close();
   }
 });

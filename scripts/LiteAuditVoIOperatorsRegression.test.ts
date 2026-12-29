@@ -267,9 +267,15 @@ test("P1-9 & P3-4: LiteAssistant.banner forwards { urgent, turnIds } during acti
   const outsideFile = join(outsideDir, "secret.md");
   writeFileSync(regularFile, "regular");
   writeFileSync(outsideFile, "secret");
-  symlinkSync(outsideFile, join(projDir, "escape-link.md"));
-  symlinkSync(regularFile, join(projDir, "internal-link.md"));
-  symlinkSync(outsideDir, join(projDir, "linked-dir"));
+  const blockedPaths = ["linked-dir/secret.md", "../outside/secret.md", outsideFile];
+  symlinkSync(outsideDir, join(projDir, "linked-dir"), process.platform === "win32" ? "junction" : "dir");
+  try {
+    symlinkSync(outsideFile, join(projDir, "escape-link.md"));
+    symlinkSync(regularFile, join(projDir, "internal-link.md"));
+    blockedPaths.unshift("escape-link.md", "internal-link.md");
+  } catch (err) {
+    if (process.platform !== "win32" || (err as NodeJS.ErrnoException)?.code !== "EPERM") throw err;
+  }
 
   const fakeRt = {
     db: {
@@ -280,13 +286,7 @@ test("P1-9 & P3-4: LiteAssistant.banner forwards { urgent, turnIds } during acti
   const query = (locator: string) =>
     resolveWorkspaceFileMtimeMs(fakeRt, { projectScopeId: "p1", locator, sourceId: "ws:1" });
   assert.ok(Number.isFinite(query("budget.md")));
-  for (const blocked of [
-    "escape-link.md",
-    "internal-link.md",
-    "linked-dir/secret.md",
-    "../outside/secret.md",
-    outsideFile,
-  ]) {
+  for (const blocked of blockedPaths) {
     assert.equal(query(blocked), undefined, `must block ${blocked}`);
   }
 });

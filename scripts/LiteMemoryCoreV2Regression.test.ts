@@ -674,7 +674,10 @@ test("Phase 2: LoomCoordination zero-LLM pre-filter + busy time conflict, and Lo
     source_id: "cal:personal-busy",
     domain: "personal",
     title: "私密口腔科 TOP_SECRET_DENTIST",
-    metadata_json: calMeta("2026-12-24T14:30:00+08:00", "2026-12-24T16:00:00+08:00"),
+    metadata_json: calMeta(
+      new Date(2026, 11, 24, 14, 30, 0).toISOString(),
+      new Date(2026, 11, 24, 16, 0, 0).toISOString()
+    ),
     occurred_at: baseNow - 40 * day,
   });
   const wMeet = addOrig(s, "w-meet", "定于 2026-12-24 15:00-16:00 召开供应商终审视频会。", {
@@ -691,7 +694,10 @@ test("Phase 2: LoomCoordination zero-LLM pre-filter + busy time conflict, and Lo
     source_id: "cal:personal-full",
     domain: "personal",
     title: "孩子家长会",
-    metadata_json: calMeta("2026-12-24T14:00:00+08:00", "2026-12-24T15:30:00+08:00"),
+    metadata_json: calMeta(
+      new Date(2026, 11, 24, 14, 0, 0).toISOString(),
+      new Date(2026, 11, 24, 15, 30, 0).toISOString()
+    ),
     occurred_at: baseNow - 35 * day,
   });
   const seenPrompts: string[] = [];

@@ -12,7 +12,7 @@ import { nextWake } from "@veloom/context-loom/lite/LoomSchedule";
 import { actOnCard, chat, createManual, updateWork } from "@veloom/context-loom/lite/LoomConversation";
 import { searchLoom } from "@veloom/context-loom/lite/LoomSearch";
 import { isolatedRoot } from "./fixtures/CoreSamples.js";
-const now = Date.parse("2026-12-10T08:00:00+08:00"),
+const now = new Date(2026, 11, 10, 8, 0, 0).getTime(),
   hour = 3600000;
 const mail = "mail:in";
 const cited = [{ originalId: "O1", quote: "报价确认" }];

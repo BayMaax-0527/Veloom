@@ -16,12 +16,23 @@ const TSCONFIGS = [
   "packages/ui/tsconfig.json",
 ] as const;
 
+const MAX_CONCURRENCY = 4;
+
+function typecheckEnv(): NodeJS.ProcessEnv {
+  const existing = process.env.NODE_OPTIONS ?? "";
+  if (existing.includes("--max-old-space-size")) return process.env;
+  return {
+    ...process.env,
+    NODE_OPTIONS: [existing.trim(), "--max-old-space-size=4096"].filter(Boolean).join(" "),
+  };
+}
+
 function runTsc(configRelPath: string): Promise<void> {
   return new Promise((resolveDone, reject) => {
     execFile(
       process.execPath,
       [tscEntry, "--noEmit", "-p", join(repoRoot, configRelPath)],
-      { cwd: repoRoot, maxBuffer: 10 * 1024 * 1024 },
+      { cwd: repoRoot, env: typecheckEnv(), maxBuffer: 10 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
           reject(new Error(`[${configRelPath}]\n${stdout}${stderr}`.trim()));
@@ -33,12 +44,24 @@ function runTsc(configRelPath: string): Promise<void> {
   });
 }
 
-const results = await Promise.allSettled(TSCONFIGS.map((cfg) => runTsc(cfg)));
-const failures = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+const failures: Error[] = [];
+let cursor = 0;
+async function worker() {
+  while (cursor < TSCONFIGS.length) {
+    const cfg = TSCONFIGS[cursor++]!;
+    try {
+      await runTsc(cfg);
+    } catch (err) {
+      failures.push(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+}
+
+await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENCY, TSCONFIGS.length) }, () => worker()));
 
 if (failures.length > 0) {
   for (const f of failures) {
-    console.error(f.reason instanceof Error ? f.reason.message : String(f.reason));
+    console.error(f.message);
   }
   process.exitCode = 1;
 } else {

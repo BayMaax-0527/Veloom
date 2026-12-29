@@ -745,7 +745,7 @@ test("P2-7: precomputed aliasIndex reuse, owner skips same_counterparty, partial
 });
 
 test("P2-8: LoomCoordination date parsing (zero/space + Dec->Jan), observed_at, >256 calendar windowing", async (t) => {
-  const dec28 = +new Date("2026-12-28T10:00:00+08:00");
+  const dec28 = new Date(2026, 11, 28, 10, 0, 0).getTime();
   const parseSlot = (raw_text: string) =>
     new Date(
       extractOriginalTimeWindows({ title: "排期", raw_text, metadata_json: "{}", occurred_at: dec28 }, dec28)
@@ -774,7 +774,10 @@ test("P2-8: LoomCoordination date parsing (zero/space + Dec->Jan), observed_at, 
     const span: [string, string] = [new Date(t0).toISOString(), new Date(t0 + HOUR).toISOString()];
     addCal(`old-c-${i}`, `旧日程 ${i}`, "cal:personal-full", span, dec28 - (400 - i) * DAY, dec28 - DAY);
   }
-  const jan5: [string, string] = ["2027-01-05T10:00:00+08:00", "2027-01-05T12:00:00+08:00"];
+  const jan5: [string, string] = [
+    new Date(2027, 0, 5, 10, 0, 0).toISOString(),
+    new Date(2027, 0, 5, 12, 0, 0).toISOString(),
+  ];
   addCal("up-c", "新年家庭聚餐", "cal:personal-full", jan5, dec28 - 10 * DAY, dec28 - DAY);
   addCal("busy-fut", "私密行程", "cal:personal-busy", jan5, dec28 - DAY, dec28 + HOUR);
 

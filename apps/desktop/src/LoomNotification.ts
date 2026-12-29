@@ -24,18 +24,19 @@ export function resolveWorkspaceFileMtimeMs(
 ): number | undefined {
   const rel = query.locator.trim();
   if (!rel || isAbsolute(rel)) return undefined;
+  const normCmp = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
   const checkInsideRoot = (folderPath: string): number | undefined => {
     const root = resolve(folderPath);
     const rootPrefix = root.endsWith(sep) ? root : root + sep;
     const full = resolve(root, rel);
-    if (!full.startsWith(rootPrefix)) return undefined;
+    if (!normCmp(full).startsWith(normCmp(rootPrefix))) return undefined;
     try {
       const lst = lstatSync(full, { throwIfNoEntry: false });
       if (!lst || lst.isSymbolicLink() || !lst.isFile()) return undefined;
-      const realRoot = realpathSync(root);
+      const realRoot = realpathSync.native(root);
       const realRootPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
-      const realFull = realpathSync(full);
-      if (!realFull.startsWith(realRootPrefix)) return undefined;
+      const realFull = realpathSync.native(full);
+      if (!normCmp(realFull).startsWith(normCmp(realRootPrefix))) return undefined;
       return lst.mtimeMs;
     } catch {
       return undefined;
