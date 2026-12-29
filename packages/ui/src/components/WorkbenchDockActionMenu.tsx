@@ -266,7 +266,9 @@ export function WorkbenchDockActionMenu({
       dockContext.isSinglePreviewTab
   );
   const isMainChatOrDefault =
-    !dockContext || dockContext.mainNavTab === null || dockContext.mainNavTab === "chat";
+    !dockContext ||
+    dockContext.mainNavTab === null ||
+    (dockContext.mainNavTab === "chat" && sameOrUnknownProject);
   const isSplitMode = !isSpaceSinglePreview && !isMainChatOrDefault;
 
   useEffect(() => {

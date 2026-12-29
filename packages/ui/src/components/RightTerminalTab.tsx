@@ -25,7 +25,7 @@ interface RightTerminalTabProps {
   active: boolean;
   onTitleChange?: (title: string) => void;
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
-  onSendTerminalOutputToChat?: (prompt: string) => void;
+  onSendTerminalOutputToChat?: (prompt: string) => void | boolean | Promise<void | boolean>;
 }
 
 /**
@@ -338,7 +338,7 @@ export function RightTerminalTab({
   useEffect(() => {
     if (!onRegisterSendAction) return;
     if (active && onSendTerminalOutputToChat) {
-      onRegisterSendAction(() => {
+      onRegisterSendAction(async () => {
         const term = termRef.current;
         if (!term) return false;
         const selected = term.getSelection().trim();
@@ -355,10 +355,10 @@ export function RightTerminalTab({
           label = t("dr.term.recentOutput");
         }
         if (!output) return false;
-        onSendTerminalOutputToChat(
+        const res = await onSendTerminalOutputToChat(
           t("dr.term.promptOutput", { shell: shellName, label, output: output.slice(0, 6000) })
         );
-        return true;
+        return res !== false;
       });
     } else if (active) {
       onRegisterSendAction(null);
