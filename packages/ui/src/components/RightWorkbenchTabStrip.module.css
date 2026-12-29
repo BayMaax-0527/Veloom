@@ -1,0 +1,211 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .tabStripDropTarget {
+    background: var(--vl-accent-soft);
+    box-shadow: inset 0 0 0 1px var(--vl-accent-border);
+  }
+
+  .detachedStrip {
+    -webkit-app-region: no-drag;
+  }
+
+  .tabButton {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    text-align: left;
+    cursor: inherit;
+  }
+
+  .tabSlotDragging {
+    opacity: 0.55;
+  }
+
+  .dropIndicator {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 0;
+    height: 24px;
+    flex-shrink: 0;
+    pointer-events: none;
+    z-index: var(--vl-z-above);
+  }
+
+  .dropIndicator::before {
+    content: "";
+    position: absolute;
+    left: -1px;
+    top: 1px;
+    bottom: 1px;
+    width: 2px;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-accent);
+  }
+
+  .dropIndicator::after {
+    content: "";
+    position: absolute;
+    left: -3px;
+    top: -2px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--vl-accent);
+  }
+
+  .blankDragArea {
+    flex: 1 1 var(--vl-space-4);
+    min-width: var(--vl-space-2);
+    height: 100%;
+    -webkit-app-region: no-drag;
+    cursor: grab;
+  }
+
+  .blankDragArea:active {
+    cursor: grabbing;
+  }
+
+  .blankIdleArea {
+    flex: 1 1 var(--vl-space-4);
+    min-width: var(--vl-space-2);
+    height: 100%;
+  }
+
+  .dockMainBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    height: var(--vl-control-md);
+    padding: 0 var(--vl-space-2);
+    border: var(--vl-border-width) solid var(--vl-border-l3);
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-surface);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease),
+      border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .dockMainBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+    border-color: var(--vl-border-strong);
+  }
+
+  .dockMainBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .contextBackdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--vl-z-menu-portal);
+    background: transparent;
+  }
+
+  .contextMenu {
+    position: fixed;
+    z-index: var(--vl-z-menu-portal);
+    min-width: 196px;
+    max-width: 280px;
+    padding: var(--vl-menu-padding);
+    border: var(--vl-border-width) solid var(--vl-border-l3);
+    border-radius: var(--vl-menu-radius);
+    background: var(--vl-menu-fill);
+    box-shadow: var(--vl-elevation-prominent);
+    backdrop-filter: blur(16px);
+    display: flex;
+    flex-direction: column;
+    color: var(--vl-ink);
+    user-select: none;
+  }
+
+  .contextMenuSectionLabel {
+    padding: var(--vl-menu-label-padding);
+    font-size: var(--vl-menu-label-size);
+    line-height: var(--vl-menu-label-leading);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-muted);
+  }
+
+  .contextMenuItem {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-menu-item-gap);
+    width: 100%;
+    min-height: var(--vl-menu-item-height);
+    padding: var(--vl-menu-item-padding);
+    border: 0;
+    border-radius: var(--vl-menu-item-radius);
+    background: transparent;
+    color: var(--vl-ink);
+    font-size: var(--vl-menu-item-size);
+    line-height: var(--vl-menu-item-leading);
+    font-weight: var(--vl-menu-item-weight);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .contextMenuItem:hover:not(:disabled),
+  .contextMenuItem:focus-visible {
+    background: var(--vl-hover);
+    outline: none;
+  }
+
+  .contextMenuItem:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .contextMenuItemIcon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--vl-icon);
+  }
+
+  .contextMenuItemLabel {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .contextMenuItemDanger {
+    color: var(--vl-danger);
+  }
+
+  .contextMenuItemDanger .contextMenuItemIcon {
+    color: var(--vl-danger);
+  }
+
+  .contextMenuItemDanger:hover:not(:disabled),
+  .contextMenuItemDanger:focus-visible {
+    background: var(--vl-hover-danger);
+    color: var(--vl-danger);
+  }
+
+  .contextMenuSep {
+    height: var(--vl-border-width);
+    margin: var(--vl-menu-sep-margin);
+    background: var(--vl-border-l2);
+  }
+}
