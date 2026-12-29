@@ -11,6 +11,7 @@ export type SuiteGroup =
   | "agent_collab_ui"
   | "resilience_and_a11y"
   | "deep_runtime"
+  | "workbench_multi_window"
   | "chat"
   | "platform"
   | "recovery"
