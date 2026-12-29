@@ -19,7 +19,6 @@ import {
   FolderTree,
   GitBranch,
   Globe,
-  GripHorizontal,
   Maximize,
   MessagesSquare,
   Minimize,
@@ -708,10 +707,8 @@ export function RightWorkbenchTabStrip({
           className={styles.detachedDragHandle}
           data-testid="detached-window-drag-handle"
           data-dragging={windowDragging ? "true" : undefined}
-          data-tooltip={t("dr.wb.dockDragHandle")}
-        >
-          <GripHorizontal size={14} className={styles.detachedDragGrip} aria-hidden="true" />
-        </div>
+          aria-hidden="true"
+        />
       ) : (
         <div
           className={hasDetachableTabs ? styles.blankDragArea : styles.blankIdleArea}

@@ -89,46 +89,15 @@
   .detachedDragHandle {
     flex: 1 1 var(--vl-space-8);
     min-width: var(--vl-space-6);
-    height: var(--vl-control-md);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0 var(--vl-space-1);
-    border-radius: var(--vl-radius-sm);
+    height: 100%;
     background: transparent;
-    color: var(--vl-muted);
-    cursor: grab;
+    cursor: default;
     touch-action: none;
     -webkit-app-region: no-drag;
-    transition:
-      background-color var(--vl-duration-fast) var(--vl-ease),
-      color var(--vl-duration-fast) var(--vl-ease);
-  }
-
-  .detachedDragGrip {
-    opacity: 0.45;
-    flex-shrink: 0;
-    pointer-events: none;
-    transition: opacity var(--vl-duration-fast) var(--vl-ease);
-  }
-
-  .detachedDragHandle:hover {
-    background: var(--vl-hover);
-    color: var(--vl-ink-2);
-  }
-
-  .detachedDragHandle:hover .detachedDragGrip {
-    opacity: 0.9;
   }
 
   .detachedDragHandle[data-dragging="true"] {
     cursor: grabbing;
-    background: var(--vl-selected);
-    color: var(--vl-ink);
-  }
-
-  .detachedDragHandle[data-dragging="true"] .detachedDragGrip {
-    opacity: 1;
   }
 
   .detachedProjectBadge {
