@@ -17,7 +17,10 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
     rt,
     "veloom:workbench:getState",
     (event, requestedWindowId) => {
-      const senderWindowId = resolveIpcSenderWindowId(rt, event) ?? "main";
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (!senderWindowId) {
+        throw new Error("未授权窗口禁止读取工作台状态");
+      }
       const targetWindowId = requestedWindowId ?? senderWindowId;
       if (senderWindowId !== "main" && targetWindowId !== senderWindowId) {
         throw new Error("独立工作台窗口仅可读取自身状态");
@@ -31,7 +34,10 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
     rt,
     "veloom:workbench:syncMainGroup",
     (event, snapshot) => {
-      const senderWindowId = resolveIpcSenderWindowId(rt, event) ?? "main";
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (!senderWindowId) {
+        throw new Error("未授权窗口禁止同步工作台状态");
+      }
       if (isDetachedWorkbenchWindowId(senderWindowId)) {
         return hub.syncDetachedGroup(senderWindowId, snapshot);
       }
@@ -45,7 +51,7 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
     "veloom:workbench:detachTabs",
     (event, request) => {
       const senderWindowId = resolveIpcSenderWindowId(rt, event);
-      if (senderWindowId && senderWindowId !== "main" && request.sourceWindowId !== senderWindowId) {
+      if (!senderWindowId || (senderWindowId !== "main" && request.sourceWindowId !== senderWindowId)) {
         return {
           ok: false,
           errorCode: "invalid_request",
@@ -62,16 +68,11 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
     "veloom:workbench:mergeTabs",
     (event, request) => {
       const senderWindowId = resolveIpcSenderWindowId(rt, event);
-      if (
-        senderWindowId &&
-        senderWindowId !== "main" &&
-        request.sourceWindowId !== senderWindowId &&
-        request.targetWindowId !== senderWindowId
-      ) {
+      if (!senderWindowId || (senderWindowId !== "main" && request.sourceWindowId !== senderWindowId)) {
         return {
           ok: false,
           errorCode: "invalid_request",
-          error: "Detached window cannot merge tabs between unrelated windows",
+          error: "Detached window may only merge tabs from itself",
         };
       }
       return hub.mergeTabs(request);
@@ -100,12 +101,12 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
     "veloom:workbench:closeEmptyWindow",
     (event, request) => {
       const senderWindowId = resolveIpcSenderWindowId(rt, event);
-      if (senderWindowId && senderWindowId !== "main" && request.windowId !== senderWindowId) {
+      if (!senderWindowId || (senderWindowId !== "main" && request.windowId !== senderWindowId)) {
         return { ok: false, closed: false };
       }
       return hub.closeEmptyWindow(request, {
         allowSenderSelfEmpty: Boolean(
-          senderWindowId && isDetachedWorkbenchWindowId(senderWindowId) && request.windowId === senderWindowId
+          isDetachedWorkbenchWindowId(senderWindowId) && request.windowId === senderWindowId
         ),
       });
     },
@@ -115,7 +116,13 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
   registerTypedIpc(
     rt,
     "veloom:workbench:consumeTransfer",
-    (_event, tabId) => hub.consumeTransferSnapshot(tabId),
+    (event, tabId) => {
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (!senderWindowId) {
+        return { ok: false, snapshot: null };
+      }
+      return hub.consumeTransferSnapshot(tabId);
+    },
     { scope: "main-or-workbench" }
   );
 
@@ -140,7 +147,7 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
     "veloom:workbench:reportDropZones",
     (event, payload) => {
       const senderWindowId = resolveIpcSenderWindowId(rt, event);
-      if (senderWindowId && payload.windowId !== senderWindowId) {
+      if (!senderWindowId || payload.windowId !== senderWindowId) {
         return { ok: false };
       }
       return hub.reportDropZones(payload);
@@ -153,7 +160,7 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
     "veloom:workbench:dragStart",
     (event, request) => {
       const senderWindowId = resolveIpcSenderWindowId(rt, event);
-      if (senderWindowId && request.sourceWindowId !== senderWindowId) {
+      if (!senderWindowId || request.sourceWindowId !== senderWindowId) {
         return { ok: false, error: "Drag source mismatch" };
       }
       return hub.dragStart(request);
@@ -166,7 +173,7 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
     "veloom:workbench:dragMove",
     (event, request) => {
       const senderWindowId = resolveIpcSenderWindowId(rt, event);
-      if (senderWindowId && request.sourceWindowId !== senderWindowId) {
+      if (!senderWindowId || request.sourceWindowId !== senderWindowId) {
         return { ok: false, dropTarget: null };
       }
       return hub.dragMove(request);
@@ -179,7 +186,7 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
     "veloom:workbench:dragEnd",
     (event, request) => {
       const senderWindowId = resolveIpcSenderWindowId(rt, event);
-      if (senderWindowId && request.sourceWindowId !== senderWindowId) {
+      if (!senderWindowId || request.sourceWindowId !== senderWindowId) {
         return { ok: false, action: "noop", errorCode: "invalid_request", error: "Drag source mismatch" };
       }
       return hub.dragEnd(request);
@@ -200,11 +207,34 @@ export function registerWorkbenchWindowIpc(rt: MainRuntime): void {
     { scope: "workbench-only" }
   );
 
-  registerTypedIpc(rt, "veloom:workbench:restoreLayout", (_event, layout) => hub.restoreLayout(layout), {
-    scope: "main-only",
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:workbench:restoreLayout",
+    (event, layout) => {
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (senderWindowId !== "main") {
+        return {
+          ok: false,
+          restoredWindowIds: [],
+          skippedCount: 0,
+          error: "Only main window may restore layout",
+        };
+      }
+      return hub.restoreLayout(layout);
+    },
+    { scope: "main-only" }
+  );
 
-  registerTypedIpc(rt, "veloom:workbench:listWindows", () => hub.listWindows(), {
-    scope: "main-or-workbench",
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:workbench:listWindows",
+    (event) => {
+      const senderWindowId = resolveIpcSenderWindowId(rt, event);
+      if (!senderWindowId) {
+        throw new Error("未授权窗口禁止查询工作台窗口列表");
+      }
+      return hub.listWindows();
+    },
+    { scope: "main-or-workbench" }
+  );
 }

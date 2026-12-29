@@ -43,6 +43,11 @@ import { isWindowMainFrame } from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import {
+  canFlushDetachedWindowRenderer,
+  executeDetachedWindowUserClose,
+  hasCrossProjectTabConflict,
+} from "./WorkbenchCloseGuard.js";
+import {
   clampBoundsToWorkArea,
   createElectronDisplayResolver,
   type DisplayWorkAreaResolver,
@@ -54,7 +59,9 @@ import {
   WorkbenchDragCoordinator,
 } from "./WorkbenchDragCoordinator.js";
 import {
+  boundsEqual,
   buildGroupFromSyncRequest,
+  buildRestoredDetachedGroup,
   buildWorkbenchDropZoneCandidates,
   buildWorkbenchStatePayload,
   buildWorkbenchWindowSummaries,
@@ -88,6 +95,11 @@ export class WorkbenchWindowHub {
   private readonly dragCoordinator: WorkbenchDragCoordinator;
   private readonly transferCache: WorkbenchTransferCache;
   private readonly detached = new Map<DetachedWorkbenchWindowId, DetachedWindowRecord>();
+  private readonly closingDetachedWindows = new Set<DetachedWorkbenchWindowId>();
+  private readonly boundsBroadcastTimers = new Map<
+    DetachedWorkbenchWindowId,
+    ReturnType<typeof setTimeout>
+  >();
   private readonly trackedMainWindows = new WeakSet<BrowserWindow>();
   private readonly maxDetachedWindows: number;
   private focusOrder: WorkbenchWindowId[] = ["main"];
@@ -131,12 +143,15 @@ export class WorkbenchWindowHub {
             onUserCloseAttempt: params.onUserCloseAttempt,
             onClosed: params.onClosed,
             onFocused: params.onFocused,
+            onBoundsChanged: params.onBoundsChanged,
             onReadyToSync: params.onReadyToSync,
             onCrashCleanup: params.onCrashCleanup,
           })),
       getCursorScreenPoint: hostAdapter?.getCursorScreenPoint,
       getDisplayResolver: hostAdapter?.getDisplayResolver,
       createGhostOverlay: hostAdapter?.createGhostOverlay,
+      confirmDirtyClose: hostAdapter?.confirmDirtyClose,
+      confirmCrossProjectClose: hostAdapter?.confirmCrossProjectClose,
       isDarkTheme: hostAdapter?.isDarkTheme,
       isHeadless: hostAdapter?.isHeadless,
       focusMainWindow: hostAdapter?.focusMainWindow,
@@ -347,10 +362,11 @@ export class WorkbenchWindowHub {
       bounds: record.bounds,
       title: resolveWorkbenchWindowTitle(record.group.projectName),
       onUserCloseAttempt: () => {
-        this.dockWindowToMain(params.windowId);
+        void this.handleUserCloseDetachedWindow(params.windowId);
       },
       onClosed: () => this.handleDetachedWindowClosed(params.windowId),
       onFocused: () => this.markWindowFocused(params.windowId),
+      onBoundsChanged: (nextBounds) => this.handleDetachedWindowBoundsChanged(params.windowId, nextBounds),
       onReadyToSync: () => {
         const latest = this.detached.get(params.windowId);
         if (!latest?.win || latest.win.isDestroyed?.()) return;
@@ -365,7 +381,76 @@ export class WorkbenchWindowHub {
     return record;
   }
 
+  private clearBoundsBroadcastTimer(windowId: DetachedWorkbenchWindowId): void {
+    const timer = this.boundsBroadcastTimers.get(windowId);
+    if (timer) {
+      clearTimeout(timer);
+      this.boundsBroadcastTimers.delete(windowId);
+    }
+  }
+
+  private handleDetachedWindowBoundsChanged(
+    windowId: DetachedWorkbenchWindowId,
+    nextBounds: WorkbenchBounds
+  ): void {
+    const record = this.detached.get(windowId);
+    if (!record || boundsEqual(record.bounds, nextBounds)) return;
+    record.bounds = { ...nextBounds };
+    this.broadcastStateUpdate("sync", { excludeWindowId: windowId });
+  }
+
+  private scheduleMoveBoundsBroadcast(windowId: DetachedWorkbenchWindowId): void {
+    this.clearBoundsBroadcastTimer(windowId);
+    const timer = setTimeout(() => {
+      this.boundsBroadcastTimers.delete(windowId);
+      if (!this.disposed && this.detached.has(windowId)) {
+        this.broadcastStateUpdate("sync", { excludeWindowId: windowId });
+      }
+    }, 220);
+    timer.unref?.();
+    this.boundsBroadcastTimers.set(windowId, timer);
+  }
+
+  private async handleUserCloseDetachedWindow(windowId: DetachedWorkbenchWindowId): Promise<void> {
+    if (this.closingDetachedWindows.has(windowId)) return;
+    const record = this.detached.get(windowId);
+    if (!record) return;
+
+    const win = record.win;
+    if (!win || !canFlushDetachedWindowRenderer(win)) {
+      const res = this.dockWindowToMain(windowId);
+      if (!res.ok && win && !win.isDestroyed?.()) {
+        veloomLogger.warn("workbench-hub", "关闭独立工作台窗口时合并回主窗口被阻止", {
+          windowId,
+          error: res.error,
+        });
+      }
+      return;
+    }
+
+    this.closingDetachedWindows.add(windowId);
+    try {
+      await executeDetachedWindowUserClose({
+        windowId,
+        win,
+        getRecord: () => this.detached.get(windowId),
+        getMainProjectName: () => this.mainGroup.projectName,
+        isAborted: () => this.disposed || this.rt.isQuitting,
+        hostAdapter: this.hostAdapter,
+        dockToMain: () => this.dockWindowToMain(windowId),
+        forceDestroyWindow: () => {
+          this.destroyDetachedWindow(windowId);
+          this.broadcastStateUpdate("close");
+        },
+      });
+    } finally {
+      this.closingDetachedWindows.delete(windowId);
+    }
+  }
+
   private cleanupWindowTracking(windowId: DetachedWorkbenchWindowId): void {
+    this.clearBoundsBroadcastTimer(windowId);
+    this.closingDetachedWindows.delete(windowId);
     this.focusOrder = this.focusOrder.filter((id) => id !== windowId);
     this.dragCoordinator.removeWindowDropZones(windowId);
     const cancelledDrag = this.dragCoordinator.cancelDrag(windowId);
@@ -491,6 +576,13 @@ export class WorkbenchWindowHub {
     if (movedTabs.length === 0) {
       return { ok: false, errorCode: "no_tabs", error: "No movable tabs found" };
     }
+    if (hasCrossProjectTabConflict(sourceGroup, targetGroup, movedTabs)) {
+      return {
+        ok: false,
+        errorCode: "invalid_request",
+        error: "Cannot merge project tabs into a window bound to a different project",
+      };
+    }
 
     this.transferCache.store(request.transferSnapshots);
     const rev = this.bumpRevision();
@@ -538,8 +630,14 @@ export class WorkbenchWindowHub {
     const record = this.detached.get(windowId);
     if (!record) return { ok: false, error: "Detached workbench window not found" };
 
-    this.transferCache.store(options?.transferSnapshots);
     const movableTabs = record.group.tabs.filter(isDetachableWorkbenchTab).map(cloneWorkbenchTab);
+    if (hasCrossProjectTabConflict(record.group, this.mainGroup, movableTabs)) {
+      return {
+        ok: false,
+        error: "Cannot dock project tabs while the main window is open on a different project",
+      };
+    }
+    this.transferCache.store(options?.transferSnapshots);
     const mergedTabIds = movableTabs.map((tab) => tab.id);
 
     if (movableTabs.length > 0) {
@@ -722,6 +820,10 @@ export class WorkbenchWindowHub {
         });
         this.moveWindow({ windowId: plan.sourceWindowId, ...nextBounds });
       }
+      if (isDetachedWorkbenchWindowId(plan.sourceWindowId) && this.detached.has(plan.sourceWindowId)) {
+        this.clearBoundsBroadcastTimer(plan.sourceWindowId);
+        this.broadcastStateUpdate("sync", { excludeWindowId: plan.sourceWindowId });
+      }
       return { ok: true, action: "moved", targetWindowId: plan.sourceWindowId };
     }
 
@@ -756,6 +858,7 @@ export class WorkbenchWindowHub {
       resolver.getDisplayNearestPoint({ x: rawBounds.x + Math.round(width / 2), y: rawBounds.y + 20 }) ??
       resolver.getPrimaryWorkArea();
     const safeBounds = targetArea ? clampBoundsToWorkArea(rawBounds, targetArea) : rawBounds;
+    const changed = !boundsEqual(record.bounds, safeBounds);
     record.bounds = safeBounds;
 
     if (record.win && !record.win.isDestroyed?.()) {
@@ -765,6 +868,7 @@ export class WorkbenchWindowHub {
         // ignore transient bounds error
       }
     }
+    if (changed) this.scheduleMoveBoundsBroadcast(request.windowId);
     return { ok: true, bounds: safeBounds };
   }
 
@@ -796,16 +900,12 @@ export class WorkbenchWindowHub {
         cascadeIndex: this.detached.size,
         displayResolver: resolver,
       });
-      const group: WorkbenchGroupSnapshot = {
+      const group = buildRestoredDetachedGroup({
         windowId: candidateId,
-        projectId: entry.projectId,
-        projectRoot: entry.projectRoot,
-        projectName: entry.projectName,
-        activeSessionId: entry.activeSessionId,
+        entry,
         tabs,
-        activeTabId: tabs.some((tab) => tab.id === entry.activeTabId) ? entry.activeTabId : tabs[0]!.id,
         revision: this.bumpRevision(),
-      };
+      });
       this.spawnDetachedWindow({ windowId: candidateId, group, bounds: safeBounds });
       restoredWindowIds.push(candidateId);
     }
@@ -827,6 +927,9 @@ export class WorkbenchWindowHub {
 
   disposeAll(): void {
     this.disposed = true;
+    for (const timer of this.boundsBroadcastTimers.values()) clearTimeout(timer);
+    this.boundsBroadcastTimers.clear();
+    this.closingDetachedWindows.clear();
     this.transferCache.dispose();
     this.dragCoordinator.dispose();
     for (const windowId of Array.from(this.detached.keys())) {

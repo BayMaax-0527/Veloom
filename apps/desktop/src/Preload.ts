@@ -783,8 +783,26 @@ const { pickFiles, submit, getDroppedFilePaths } = api.quickInbox;
 const { getStatus: getWebSearchStatus } = api.webSearch;
 
 function buildDetachedWorkbenchApi() {
+  const wb = api.workbench!;
   return {
-    workbench: api.workbench,
+    workbench: {
+      getState: wb.getState,
+      syncMainGroup: wb.syncMainGroup,
+      detachTabs: wb.detachTabs,
+      mergeTabs: wb.mergeTabs,
+      dockWindow: wb.dockWindow,
+      closeEmptyWindow: wb.closeEmptyWindow,
+      consumeTransfer: wb.consumeTransfer,
+      forwardToMainChat: wb.forwardToMainChat,
+      reportDropZones: wb.reportDropZones,
+      dragStart: wb.dragStart,
+      dragMove: wb.dragMove,
+      dragEnd: wb.dragEnd,
+      moveWindow: wb.moveWindow,
+      listWindows: wb.listWindows,
+      onStateUpdated: wb.onStateUpdated,
+      onDropTargetUpdated: wb.onDropTargetUpdated,
+    },
     files: {
       list: api.files.list,
       inspectProjectFile: api.files.inspectProjectFile,

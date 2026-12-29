@@ -41,6 +41,7 @@ import {
 } from "./WorkbenchDragCoordinator.js";
 
 const MAX_TRANSFER_SNAPSHOTS = 256;
+const BOUNDS_SYNC_DEBOUNCE_MS = 220;
 
 export interface WorkbenchWindowHostAdapter {
   createDetachedWindow: (params: {
@@ -50,12 +51,25 @@ export interface WorkbenchWindowHostAdapter {
     onUserCloseAttempt: () => void;
     onClosed: () => void;
     onFocused: () => void;
+    onBoundsChanged?: (bounds: WorkbenchBounds) => void;
     onReadyToSync: () => void;
     onCrashCleanup: (reason: WorkbenchCrashCleanupReason) => void;
   }) => BrowserWindow | null;
   getCursorScreenPoint?: () => WorkbenchScreenPoint;
   getDisplayResolver?: () => DisplayWorkAreaResolver;
   createGhostOverlay?: () => WorkbenchDragGhostController | null;
+  confirmDirtyClose?: (params: {
+    windowId: DetachedWorkbenchWindowId;
+    win: BrowserWindow;
+    title: string;
+    errorMessage?: string;
+  }) => Promise<boolean>;
+  confirmCrossProjectClose?: (params: {
+    windowId: DetachedWorkbenchWindowId;
+    win: BrowserWindow;
+    sourceProjectName: string | null;
+    targetProjectName: string | null;
+  }) => Promise<boolean>;
   isDarkTheme?: () => boolean;
   isHeadless?: () => boolean;
   focusMainWindow?: () => void;
@@ -207,6 +221,7 @@ export interface CreateDetachedWorkbenchWindowParams {
   onUserCloseAttempt: () => void;
   onClosed: () => void;
   onFocused: () => void;
+  onBoundsChanged?: (bounds: WorkbenchBounds) => void;
   onReadyToSync: () => void;
   onCrashCleanup: (reason: WorkbenchCrashCleanupReason) => void;
 }
@@ -423,7 +438,28 @@ export function createDetachedWorkbenchWindow(
     revealTimer.unref?.();
   }
 
+  let boundsTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearBoundsTimer = () => {
+    if (boundsTimer) {
+      clearTimeout(boundsTimer);
+      boundsTimer = null;
+    }
+  };
+  const scheduleBoundsChanged = () => {
+    clearBoundsTimer();
+    boundsTimer = setTimeout(() => {
+      boundsTimer = null;
+      if (win.isDestroyed()) return;
+      params.onBoundsChanged?.(safeGetWindowBounds(win, params.bounds));
+    }, BOUNDS_SYNC_DEBOUNCE_MS);
+    boundsTimer.unref?.();
+  };
+
   win.on("focus", () => params.onFocused());
+  win.on("move", scheduleBoundsChanged);
+  win.on("moved", scheduleBoundsChanged);
+  win.on("resize", scheduleBoundsChanged);
+  win.on("resized", scheduleBoundsChanged);
   win.on("close", (event) => {
     if (params.rt.isQuitting || params.rt.shutdown || params.shouldAllowDestroy()) {
       return;
@@ -432,6 +468,7 @@ export function createDetachedWorkbenchWindow(
     params.onUserCloseAttempt();
   });
   win.on("closed", () => {
+    clearBoundsTimer();
     if (revealTimer) {
       clearTimeout(revealTimer);
       revealTimer = null;
@@ -618,6 +655,25 @@ export function sanitizeRestoredWindowTabs(
   });
 }
 
+export function buildRestoredDetachedGroup(params: {
+  windowId: DetachedWorkbenchWindowId;
+  entry: WorkbenchPersistedDetachedWindow;
+  tabs: WorkbenchSerializedTab[];
+  revision: number;
+}): WorkbenchGroupSnapshot {
+  const { windowId, entry, tabs, revision } = params;
+  return {
+    windowId,
+    projectId: entry.projectId,
+    projectRoot: entry.projectRoot,
+    projectName: entry.projectName,
+    activeSessionId: entry.activeSessionId,
+    tabs,
+    activeTabId: tabs.some((tab) => tab.id === entry.activeTabId) ? entry.activeTabId : tabs[0]!.id,
+    revision,
+  };
+}
+
 export function isWholeDetachedWindowTabSet(
   detached: ReadonlyMap<DetachedWorkbenchWindowId, DetachedWindowRecord>,
   sourceWindowId: WorkbenchWindowId,
@@ -687,4 +743,8 @@ export function focusBrowserWindowSafe(win: BrowserWindow | null | undefined): v
   } catch {
     // ignore
   }
+}
+
+export function boundsEqual(a: WorkbenchBounds, b: WorkbenchBounds): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }

@@ -313,11 +313,12 @@ export function hitTestWorkbenchDropTarget(params: {
       candidate.zones.tabStripRect &&
       pointInRect(localX, localY, candidate.zones.tabStripRect, slopX, slopY)
     ) {
+      const isSelfStrip = candidate.windowId === params.sourceWindowId;
       return {
         targetWindowId: candidate.windowId,
         mode: "tabstrip",
         insertIndex: computeTabInsertIndex(localX, candidate.zones.tabRects),
-        active: true,
+        active: !isSelfStrip,
         dragId: params.dragId,
         sourceWindowId: params.sourceWindowId,
         tabIds: [...params.tabIds],
@@ -529,11 +530,38 @@ export class WorkbenchDragCoordinator {
   }
 
   reportDropZones(payload: WorkbenchDropZonesPayload): void {
+    const prev = this.dropZones.get(payload.windowId);
+    const hasTabStrip = payload.tabStripRect !== null;
+    const preservePrevStrip =
+      payload.rightEdgeDockRect === null &&
+      !hasTabStrip &&
+      payload.tabRects.length === 0 &&
+      Boolean(prev?.tabStripRect);
+    const nextTabStripRect = preservePrevStrip
+      ? prev!.tabStripRect
+        ? { ...prev!.tabStripRect }
+        : null
+      : payload.tabStripRect
+        ? { ...payload.tabStripRect }
+        : null;
+    const nextTabRects = preservePrevStrip
+      ? prev!.tabRects.map((item) => ({ ...item }))
+      : payload.tabRects.map((item) => ({ ...item }));
+    const nextRightEdgeDockRect =
+      payload.rightEdgeDockRect === undefined
+        ? hasTabStrip
+          ? null
+          : prev?.rightEdgeDockRect
+            ? { ...prev.rightEdgeDockRect }
+            : null
+        : payload.rightEdgeDockRect
+          ? { ...payload.rightEdgeDockRect }
+          : null;
     this.dropZones.set(payload.windowId, {
       windowId: payload.windowId,
-      tabStripRect: payload.tabStripRect ? { ...payload.tabStripRect } : null,
-      tabRects: payload.tabRects.map((item) => ({ ...item })),
-      rightEdgeDockRect: payload.rightEdgeDockRect ? { ...payload.rightEdgeDockRect } : null,
+      tabStripRect: nextTabStripRect,
+      tabRects: nextTabRects,
+      rightEdgeDockRect: nextRightEdgeDockRect,
     });
   }
 
@@ -646,8 +674,12 @@ export class WorkbenchDragCoordinator {
     });
     this.lastDropTarget = dropTarget;
     if (params.showGhost && params.mode !== "window") {
-      this.ghostOverlay = this.createGhostOverlay();
-      this.ghostOverlay?.show(params.cursor, this.resolveGhostState(session, dropTarget, params));
+      const isSelfStripHover =
+        dropTarget.mode === "tabstrip" && dropTarget.targetWindowId === session.sourceWindowId;
+      if (!isSelfStripHover) {
+        this.ghostOverlay = this.createGhostOverlay();
+        this.ghostOverlay?.show(params.cursor, this.resolveGhostState(session, dropTarget, params));
+      }
     }
     return { session, dropTarget };
   }
@@ -677,8 +709,13 @@ export class WorkbenchDragCoordinator {
     const changed = !dropTargetsEqual(this.lastDropTarget, next);
     this.lastDropTarget = next;
     if (params.showGhost && session.mode !== "window") {
-      this.ghostOverlay ??= this.createGhostOverlay();
-      this.ghostOverlay?.update(params.cursor, this.resolveGhostState(session, next, params));
+      const isSelfStripHover = next.mode === "tabstrip" && next.targetWindowId === session.sourceWindowId;
+      if (isSelfStripHover) {
+        this.ghostOverlay?.hide();
+      } else {
+        this.ghostOverlay ??= this.createGhostOverlay();
+        this.ghostOverlay?.update(params.cursor, this.resolveGhostState(session, next, params));
+      }
     }
     return { dropTarget: next, changed };
   }
