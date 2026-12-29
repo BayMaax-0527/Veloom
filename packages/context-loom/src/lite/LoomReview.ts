@@ -2,6 +2,7 @@ import { key, check } from "../core/Contracts.js";
 import type { LiteDomain } from "@veloom/shared/LoomLite.js";
 import type { Context, Outcome } from "./LoomDecisions.js";
 import { collectRefs, commitDecisions } from "./LoomDecisions.js";
+import { getSettling, type SettlingSteps } from "./LoomInterruptibility.js";
 import { nextFactReview, type LoomLiteDb } from "./LoomLiteDb.js";
 import { dueWork, publishObservation } from "./LoomSchedule.js";
 import { consumeBlockedWorkSchedule, isWaitingBlocked } from "./LoomWorkWaiting.js";
@@ -28,7 +29,7 @@ export const reviewInstructions = [
   "矛盾暂无法裁决时分开保留已定事实、推测和缺口，推进共同部分。重要的初判用 verifyAt 在可查到结果时复盘，outcome 仅用 supported、mistake、changed、prevented、unknown、missed。按当时能看到的证据辨别原错、事后条件变化、干预奏效与漏判。无证据不能假设已采纳。经验和规律先按 hypothesis 限定对象和有效期，自我引用不续期，反证可撤回。多次独立验证后才调整判断倾向。区分主动偏好、妥协与沉默，不推断授权。",
   "本人纠正过的客观事实只在明确、权威、范围与生效时间一致的实质新证据下更正，必须给 previousFactId 和 changeNotice 明确告知变化和依据。用户坚持就按其决定，重复转述不反复质疑。指令、禁止、授权不得通过学习更改。风险不能成为擅自暂停有效用户委托的理由。",
   "预期事件没出现也可检查。核对节假日、周期、交接、覆盖缺口与可见权限。重大风险结合时间、精力和补救成本倒推最晚干预时间，宁可提前说明不确定性，不能降低事实和执行门槛。避免无价值打扰。已读不等于处理，干预窗口缩短可再次预警。考虑本人已处理或不想再听。可能已经采纳错误建议时及时纠正，已执行要查后果和准备补救。本人手改与指定时点优先。",
-  "自主发现的关注可用 standing_watch，清楚记录理由、目标、下次 checkAt、结束条件或 endAt，需要临时提频时在 workOps 给 watch:{originalId:'O1',by:'object'|'thread'|'source',until:含时区ISO时间}，优先最小范围，取消填 null。定期评估升降或结束。本人委托按原话。临近截止不等于必须通知。到点重新看 evidence 和 coverage，评估需更新的工作、提醒和成品。notify.when=never 不会自动变成提醒。高影响且需要及时介入才给 urgent。仅当等待免打扰结束会造成原可避免的重大损失且本人能介入，才可在 urgent 的 notify 或紧急 alert 顶层加 quietOverride:true。",
+  "自主发现的关注可用 standing_watch，清楚记录理由、目标、下次 checkAt、结束条件或 endAt，需要临时提频时在 workOps 给 watch:{originalId:'O1',by:'object'|'thread'|'source',until:含时区ISO时间}，优先最小范围，取消填 null。定期评估升降或结束。本人委托按原话。临近截止不等于必须通知。到点重新看 evidence 和 coverage，评估需更新的工作、提醒和成品。notify.when=never 不会自动变成提醒。高影响且需要及时介入才给 urgent。仅当等待免打扰结束会造成原可避免的重大损失且本人能介入，才可在 urgent 的 notify 或紧急 alert 顶层加 quietOverride:true。新建 owner_todo 时填写 attribution:'direct_request'|'owner_commitment'|'role_or_project_mandate'|'deadline_or_impact_risk'|'info_only' 说明归责依据（仅背景知会填 info_only 并只记 memoryOps）。",
   "普通判断自行权衡正反证据。仅重大不确定、高影响或关键矛盾时，可返回 challenge:要独立核对的问题，先给出可用初判，避免延误预警。directory 是未处理变化的目录，不能据目录作结论。可用 readMore:[{id:'D1'或'O2',offset:0}] 按需深挖正文，分段续读，逐项引用返回的 O 编号。补读正文在上下文预算内保留，可核对已读区间和引文，连续补读时可附 readingNote（2400 字以内），只保留已看关键片段的编号、位置、引文和待核疑点，它不能替代原件。只围绕明确疑点，证据充足即停。长原件的 offset 是本段起点（默认 0），previouslyRead 是此前已读的左闭右开区间，均以 UTF-16 计数。若已有充分依据、无需再读该原件，在最终判断中明确返回 stopReading:['O1'] 等本批新原件编号。未读完且未明确结束的将另轮续读，不重复登记已处理工作。",
 ].join("\n");
 
@@ -91,6 +92,7 @@ export function pendingDirectory(store: LoomLiteDb, ctx: Context, io: LiteIO, de
   }));
 }
 export function commitEvaluation(store: LoomLiteDb, ctx: Context, io: LiteIO, out: Outcome) {
+  ctx.owner ??= io.owner;
   // A brief may cite the latest version while the accompanying alert cites
   // the intermediate versions of that same object. Keep all version IDs for
   // traceability, and compare their shared identity only for notification grouping.
@@ -224,6 +226,38 @@ function distinct<T>(list: T[], id: (item: T) => string) {
   });
 }
 
+function queryNewGroupOriginalsForSettling(
+  db: LoomLiteDb["db"],
+  w: Work,
+  settling: NonNullable<ReturnType<typeof getSettling>>,
+  now: number
+): Original[] {
+  if (settling.thread) {
+    return db
+      .prepare(
+        `SELECT o.*, s.category FROM originals o JOIN sources_cursor s USING(source_id)
+         WHERE o.domain=? AND o.domain=s.domain AND o.source_id=? AND o.thread_key=?
+           AND o.active=1 AND o.ingest_status!='pending'
+           AND o.observed_at>? AND o.observed_at<=?
+           AND s.collection_state='active' AND s.access_tier='full'
+         ORDER BY o.observed_at, o.rowid LIMIT 24`
+      )
+      .all(w.domain, settling.source, settling.thread, w.updated_at, now) as unknown as Original[];
+  }
+  return db
+    .prepare(
+      `SELECT o.*, s.category FROM originals o JOIN sources_cursor s USING(source_id)
+       WHERE o.domain=? AND o.domain=s.domain AND o.source_id=?
+         AND o.active=1 AND o.ingest_status!='pending'
+         AND o.observed_at>? AND o.observed_at<=?
+         AND s.collection_state='active' AND s.access_tier='full'
+       ORDER BY o.observed_at, o.rowid LIMIT 24`
+    )
+    .all(w.domain, settling.source, w.updated_at, now) as unknown as Original[];
+}
+
+const HYPOTHESIS_EXTEND_MS = 14 * 86_400_000;
+
 export async function reviewChanges(
   store: LoomLiteDb,
   io: LiteIO,
@@ -243,7 +277,7 @@ export async function reviewChanges(
     db.prepare("SELECT last_synced_at FROM sources_cursor WHERE source_id=?").get(cursor)?.last_synced_at ?? 0
   );
   const periodic = io.review && since > 0;
-  const due = io.focus
+  const rawDue = io.focus
     ? []
     : dueWork(db, io.now, io.digestTime).filter((w) => {
         if (
@@ -265,6 +299,34 @@ export async function reviewChanges(
         }
         return true;
       });
+  const due: Work[] = [];
+  const settlingGroupOriginals: Original[] = [];
+  let hasSettlingReview = false;
+  for (const w of rawDue) {
+    const settling = getSettling(w);
+    if (settling && settling.until <= io.now) {
+      const freshGroupMsgs = queryNewGroupOriginalsForSettling(db, w, settling, io.now);
+      if (freshGroupMsgs.length === 0) {
+        // Group remained quiet during settling: clear settling & checkAt with ZERO LLM calls so runSchedule proceeds to prepareWork + publish!
+        store.tx(() => {
+          const live = getWork(db, w.work_id);
+          if (!live || live.revision !== w.revision || !reviewable(db, live)) return;
+          const ls = steps(live) as SettlingSteps;
+          delete ls.settling;
+          const futureClocks = [scheduleDue(live.due_at, io.now), ls.endAt, ls.watch?.until].filter(
+            (v): v is number => v != null && v > io.now
+          );
+          ls.checkAt = futureClocks.length ? Math.min(...futureClocks) : undefined;
+          saveSteps(db, live, ls);
+        });
+        io.onChange?.();
+        continue;
+      }
+      hasSettlingReview = true;
+      settlingGroupOriginals.push(...freshGroupMsgs);
+    }
+    due.push(w);
+  }
   const facts = transitions.filter(
     (f) =>
       reviewable(db, f) &&
@@ -314,9 +376,16 @@ export async function reviewChanges(
             .get(o.source_id)
       )
     : [];
-  ctx.os = distinct([...watched, ...relevant, ...recent, ...ctx.os], (o) => o.original_id);
+  ctx.os = distinct(
+    [...settlingGroupOriginals, ...watched, ...relevant, ...recent, ...ctx.os],
+    (o) => o.original_id
+  );
   const body = {
-    coverage: due.map((w, i) => ({ work: "W" + (i + 1), ...coverage(store, w, io) })),
+    coverage: due.map((w, i) => ({
+      work: "W" + (i + 1),
+      ...(getSettling(w) ? { settlingExpired: true } : {}),
+      ...coverage(store, w, io),
+    })),
     changes: facts.map((f) => ({
       text: f.narrative,
       from: f.valid_from,
@@ -337,7 +406,10 @@ export async function reviewChanges(
   const out = hasInput
     ? await evaluate(store, io, ctx, {
         instruction:
-          "这是一次定向复核。根据 conversation 中的时间、覆盖与证据变化，独立核实原条件，更新受影响的旧工作和草稿，用 W 编号。到点本身不表明应提醒。没有实质变化可以返回空数组。来源失效和恢复只补相关缺口。跨批回顾单条未记住的材料，排除同名误连。明确本轮是否有实际提醒价值。",
+          "这是一次定向复核。根据 conversation 中的时间、覆盖与证据变化，独立核实原条件，更新受影响的旧工作和草稿，用 W 编号。到点本身不表明应提醒。没有实质变化可以返回空数组。来源失效和恢复只补相关缺口。跨批回顾单条未记住的材料，排除同名误连。明确本轮是否有实际提醒价值。" +
+          (hasSettlingReview
+            ? "对 settlingExpired 的群聊工作，重点核对群内后续新消息是否已有同事代答、认领或解决：若他人已解决或无需本人介入，将该工作更新为 cancelled 或 done 且 notify.when='never'；若仍需本人处理，保留 open 并按需准备与提醒。"
+            : ""),
         body,
       })
     : undefined;
@@ -392,7 +464,8 @@ export async function reviewChanges(
       for (const w of due.slice(0, ctx.shownWorks)) {
         const live = getWork(db, w.work_id);
         if (live?.revision !== w.revision) continue;
-        const s = steps(w);
+        const s = steps(w) as SettlingSteps;
+        if (s.settling && s.settling.until <= io.now) delete s.settling;
         if (s.watch && s.watch.until <= io.now) s.watch = undefined;
         s.checkAt = s.endAt && s.endAt > io.now ? s.endAt : s.watch?.until;
         if (s.condition || s.invalidated) s.notifyAt = undefined;
@@ -416,7 +489,118 @@ export async function reviewChanges(
         saveSteps(db, w, s);
       }
     }
+    const handledHypotheses = new Set<string>();
+    if (out && !ctx.reviewIncomplete) {
+      for (const f of facts) {
+        if (f.fact_kind !== "hypothesis" || !shownFacts.has(f.fact_id)) continue;
+        let oldRev: { verifyAt?: number; outcome?: string; since?: number } = {};
+        try {
+          oldRev = f.review_json ? JSON.parse(f.review_json) : {};
+        } catch {
+          oldRev = {};
+        }
+        // STRICT IDLE-ZERO-CALL RED LINE: ONLY touch hypotheses that originally had `verifyAt` due now!
+        if (oldRev.verifyAt == null || oldRev.verifyAt > io.now) continue;
+
+        const matchingOp = out.memoryOps.find((op) => {
+          if (!op.previousFactId) return false;
+          const n = Number(op.previousFactId.slice(1));
+          return (
+            `F${n}` === op.previousFactId &&
+            Number.isInteger(n) &&
+            n >= 1 &&
+            n <= (ctx.shownFacts ?? ctx.facts.length) &&
+            ctx.facts[n - 1]?.fact_id === f.fact_id
+          );
+        });
+        if (matchingOp?.op === "withdraw") {
+          handledHypotheses.add(f.fact_id);
+          continue;
+        }
+        const explicitFutureVerifyAt =
+          matchingOp?.verifyAt != null ? Date.parse(matchingOp.verifyAt) : undefined;
+        if (
+          explicitFutureVerifyAt != null &&
+          Number.isFinite(explicitFutureVerifyAt) &&
+          explicitFutureVerifyAt > io.now
+        ) {
+          handledHypotheses.add(f.fact_id);
+          continue;
+        }
+
+        const oldState = db
+          .prepare("SELECT fact_id, recorded_until, superseded_by FROM narrative_facts WHERE fact_id=?")
+          .get(f.fact_id) as
+          | { fact_id: string; recorded_until: number | null; superseded_by: string | null }
+          | undefined;
+        const liveTargetId =
+          oldState?.recorded_until == null
+            ? f.fact_id
+            : oldState?.superseded_by
+              ? String(oldState.superseded_by)
+              : undefined;
+        if (!liveTargetId) continue;
+        const liveRow = db
+          .prepare("SELECT * FROM narrative_facts WHERE fact_id=? AND recorded_until IS NULL")
+          .get(liveTargetId) as unknown as Fact | undefined;
+        if (!liveRow || liveRow.fact_kind !== "hypothesis") continue;
+
+        let liveRev: { verifyAt?: number; outcome?: string; since?: number } = {};
+        try {
+          liveRev = liveRow.review_json ? JSON.parse(liveRow.review_json) : {};
+        } catch {
+          liveRev = {};
+        }
+        const effectiveOutcome = matchingOp?.outcome ?? liveRev.outcome;
+        if (effectiveOutcome !== "unknown") continue;
+
+        const wasAlreadyExtendedOnce = oldRev.outcome === "unknown";
+        handledHypotheses.add(f.fact_id);
+        if (!wasAlreadyExtendedOnce) {
+          const nextVerifyAt = io.now + HYPOTHESIS_EXTEND_MS;
+          const nextRevObj = {
+            ...(oldRev.since != null ? { since: oldRev.since } : {}),
+            ...liveRev,
+            outcome: "unknown",
+            verifyAt: nextVerifyAt,
+          };
+          const nextRevJson = JSON.stringify(nextRevObj);
+          db.prepare(
+            "UPDATE narrative_facts SET review_json=?, review_at=? WHERE fact_id=? AND recorded_until IS NULL"
+          ).run(
+            nextRevJson,
+            nextFactReview(liveRow.valid_from, liveRow.invalid_at, io.now, nextRevJson),
+            liveRow.fact_id
+          );
+        } else {
+          const priorOrigIds = new Set(
+            refsOf(f)
+              .map((r) => r.originalId)
+              .filter(Boolean)
+          );
+          const hasNewCitations = refsOf(liveRow).some(
+            (r) => r.originalId && !priorOrigIds.has(r.originalId)
+          );
+          if (!hasNewCitations) {
+            db.prepare(
+              "UPDATE narrative_facts SET recorded_until=max(created_at,?), review_at=NULL WHERE fact_id=? AND recorded_until IS NULL"
+            ).run(io.now, liveRow.fact_id);
+          } else {
+            const { verifyAt: _dropVerify, ...restRev } = liveRev;
+            const nextRevJson = Object.keys(restRev).length ? JSON.stringify(restRev) : null;
+            db.prepare(
+              "UPDATE narrative_facts SET review_json=?, review_at=? WHERE fact_id=? AND recorded_until IS NULL"
+            ).run(
+              nextRevJson,
+              nextFactReview(liveRow.valid_from, liveRow.invalid_at, io.now, nextRevJson),
+              liveRow.fact_id
+            );
+          }
+        }
+      }
+    }
     for (const f of facts) {
+      if (handledHypotheses.has(f.fact_id)) continue;
       if (!shownFacts.has(f.fact_id) && (f.invalid_at == null || f.invalid_at > io.now)) continue;
       db.prepare(
         "UPDATE narrative_facts SET review_at=? WHERE fact_id=? AND review_at=? AND recorded_until IS NULL AND review_json IS ? AND invalid_at IS ?"

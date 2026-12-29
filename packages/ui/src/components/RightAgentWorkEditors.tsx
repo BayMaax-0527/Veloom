@@ -519,20 +519,36 @@ export function WorkSources({ list }: { list: LiteCitation[] }) {
   const index = open?.quote && open.text ? open.text.indexOf(open.quote) : -1;
   return (
     <>
-      {list.map((c, i) => (
-        <blockquote key={c.originalId + ":" + i} className={styles.source}>
-          <div className={styles.meta}>
-            {c.title || t("dr.editor.originalRecord")}
-            {c.at && <time>{workDateFormatter.format(c.at)}</time>}
-          </div>
-          {c.quote && <div>{c.quote}</div>}
-          {c.text && (
-            <Button size="sm" variant="ghost" onClick={() => setOpen(c)}>
-              {t("dr.editor.viewOriginal")}
-            </Button>
-          )}
-        </blockquote>
-      ))}
+      {list.map((c, i) => {
+        const publicEvidence = (
+          c as LiteCitation & {
+            publicEvidence?: Array<{ url: string; quote: string; title?: string }>;
+          }
+        ).publicEvidence?.filter((ev) => typeof ev.url === "string" && ev.url.startsWith("https://"));
+        return (
+          <blockquote key={c.originalId + ":" + i} className={styles.source}>
+            <div className={styles.meta}>
+              {c.title || t("dr.editor.originalRecord")}
+              {c.at && <time>{workDateFormatter.format(c.at)}</time>}
+            </div>
+            {c.quote && <div>{c.quote}</div>}
+            {publicEvidence &&
+              publicEvidence.map((ev, evIdx) => (
+                <div key={ev.url + ":" + evIdx} className={styles.meta}>
+                  <a href={ev.url} target="_blank" rel="noopener noreferrer">
+                    {ev.title || t("dr.editor.publicEvidenceSource")}
+                  </a>
+                  {ev.quote && <span>{ev.quote}</span>}
+                </div>
+              ))}
+            {c.text && (
+              <Button size="sm" variant="ghost" onClick={() => setOpen(c)}>
+                {t("dr.editor.viewOriginal")}
+              </Button>
+            )}
+          </blockquote>
+        );
+      })}
       {open && (
         <Dialog open onOpenChange={() => setOpen(undefined)}>
           <DialogContent size="lg">

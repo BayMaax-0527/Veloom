@@ -38,6 +38,7 @@ import {
 import { RightAgentWorkEvidence } from "./RightAgentWorkEvidence.js";
 import insp from "./RightAgentWorkInspector.module.css";
 import cardStyles from "./LoomiCards.module.css";
+import { LoomiDismissActionButton } from "./LoomiDismissFeedback.js";
 import { LoomiDuePill } from "./LoomiDuePill.js";
 import { LoomiOutcomeList, VersionLinks } from "./LoomiOutcomeList.js";
 import { products } from "./LoomiProducts.js";
@@ -696,16 +697,12 @@ function AgentDetails({
                           </Button>
                         )}
                         {canDismiss && card && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={!!agent.pending}
-                            onClick={async () => {
-                              if (await run({ op: "dismiss", cardId: card.id })) close();
-                            }}
-                          >
-                            {card.workId ? t("dr.work.dismissMute") : t("dr.work.dismissSuggestion")}
-                          </Button>
+                          <LoomiDismissActionButton
+                            card={card}
+                            pending={!!agent.pending}
+                            run={run}
+                            close={close}
+                          />
                         )}
                       </div>
                       <div className={insp.footGroup}>

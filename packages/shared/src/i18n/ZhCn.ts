@@ -46,4 +46,8 @@ export const ZH_CN_MESSAGES = {
   ...ZH_AGENT_WORKFLOW,
   ...ZH_AGENT_POWER_TOOLS,
   ...ZH_AGENT_COLLAB,
+  "lc.card.dismissedToast": "已忽略当前卡片",
+  "lc.card.routeSimilarToDigest": "此类动态改为汇总提醒",
+  "lc.card.routedSimilarToDigest": "已将此类动态改为汇总提醒",
+  "dr.editor.publicEvidenceSource": "公开核实出处",
 } as const;

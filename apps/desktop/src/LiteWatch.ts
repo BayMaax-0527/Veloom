@@ -27,9 +27,12 @@ export function watchTargets(store: LoomLiteDb, now: number, digestTime?: string
     }
   }
   for (const w of dueWork(db, now, digestTime)) {
-    const s = steps(w);
+    const s = steps(w) as ReturnType<typeof steps> & {
+      settling?: { source: string; thread?: string; until: number };
+    };
     if ((s.checkAt ?? Infinity) > now || w.muted || !reviewable(db, w)) continue;
     if (s.watch && s.watch.until >= now) add(s.watch.source, s.watch.thread);
+    else if (s.settling && (s.checkAt ?? Infinity) <= now) add(s.settling.source, s.settling.thread);
     else if (s.condition)
       for (const ref of refsOf(w)) {
         const source = find.get(ref.originalId)?.source_id;
