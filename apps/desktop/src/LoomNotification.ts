@@ -1,3 +1,9 @@
+import { statSync } from "node:fs";
+import { isAbsolute, resolve, sep } from "node:path";
+import {
+  shouldSuppressProactiveBanner,
+  type WorkspaceFileMtimeQuery,
+} from "@veloom/context-loom/lite/LoomInterruptibility";
 import { getLoomiDisplayName } from "@veloom/shared";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import type { CoreAutomation } from "@veloom/shared/LoomCoreTypes.js";
@@ -8,7 +14,36 @@ type Report = {
   settings: Pick<CoreAutomation, "notifications" | "allowQuietOverride">;
   release: () => void;
   quietOverride: boolean;
+  urgent?: boolean;
+  turnIds?: readonly string[];
 };
+
+function resolveWorkspaceFileMtimeMs(rt: MainRuntime, query: WorkspaceFileMtimeQuery): number | undefined {
+  const rel = query.locator.trim();
+  if (!rel || isAbsolute(rel)) return undefined;
+  const checkInsideRoot = (folderPath: string): number | undefined => {
+    const root = resolve(folderPath);
+    const full = resolve(root, rel);
+    if (full !== root && !full.startsWith(root + sep)) return undefined;
+    try {
+      const st = statSync(full, { throwIfNoEntry: false });
+      return st?.isFile() ? st.mtimeMs : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  if (query.projectScopeId) {
+    const proj = rt.db?.getProject?.(query.projectScopeId, { includeHidden: true });
+    if (proj?.path) return checkInsideRoot(proj.path);
+  }
+  const allProjects = rt.db?.listProjects?.({ includeHidden: true }) ?? [];
+  for (const proj of allProjects) {
+    if (!proj?.path) continue;
+    const mtime = checkInsideRoot(proj.path);
+    if (mtime !== undefined) return mtime;
+  }
+  return undefined;
+}
 
 /** Both chat and proactive turns use the same ordinary OS notification.
  * Nothing here requests priority, critical alerts or an alternate delivery path. */
@@ -35,6 +70,22 @@ export function notifyCompletedReply(
     report?.release();
     return;
   }
+  if (report) {
+    const loomDb = rt.loomCore?.loomDb;
+    if (loomDb?.isOpen) {
+      const suppression = shouldSuppressProactiveBanner(loomDb, {
+        now: Date.now(),
+        quietOverride: Boolean(override?.authorized && override.modelDecision),
+        urgent: report.urgent,
+        turnIds: report.turnIds,
+        getWorkspaceFileMtimeMs: (info) => resolveWorkspaceFileMtimeMs(rt, info),
+      });
+      if (suppression.suppress) {
+        report.release();
+        return;
+      }
+    }
+  }
   showDesktopNotification(
     report ? getLoomiDisplayName(rt.cachedPreferences.loomiAppearance) : t("rt.notif.chatDoneTitle"),
     body,
@@ -49,7 +100,8 @@ export function notifyLoomReply(
   settings: Report["settings"],
   release: () => void,
   quietOverride = false,
-  count?: number
+  count?: number,
+  options?: { urgent?: boolean; turnIds?: readonly string[] }
 ) {
   notifyCompletedReply(
     rt,
@@ -59,6 +111,8 @@ export function notifyLoomReply(
       settings,
       release,
       quietOverride,
+      urgent: options?.urgent,
+      turnIds: options?.turnIds,
     }
   );
 }

@@ -235,7 +235,14 @@ async function loadUrl(location: string, signal: AbortSignal) {
 }
 
 type Timed = Original & {
-  calendar: { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
+  calendar: {
+    start: string;
+    end: string;
+    cancelled: boolean;
+    allDay?: boolean;
+    tentative?: boolean;
+    free?: boolean;
+  };
 };
 const localClock = new Intl.DateTimeFormat("sv-SE", {
   year: "numeric",
@@ -274,7 +281,14 @@ function original(
   const start = iso(event.start),
     end = iso(event.end);
   const state = cancelled ? "已取消" : event.free ? "不占用时间" : event.tentative ? "暂定" : "已安排";
-  const calendar = { start, end, cancelled, allDay, tentative: event.tentative || event.free };
+  const calendar = {
+    start,
+    end,
+    cancelled,
+    allDay,
+    tentative: event.tentative || event.free,
+    ...(event.free === true ? { free: true } : {}),
+  };
   const text = [
     "日程 · " + state + " · " + title,
     calendarTime(event),

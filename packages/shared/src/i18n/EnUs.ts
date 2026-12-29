@@ -62,6 +62,10 @@ export const EN_US_MESSAGES = {
   ...EN_AGENT_WORKFLOW,
   ...EN_AGENT_POWER_TOOLS,
   ...EN_AGENT_COLLAB,
+  "lc.card.dismissedToast": "Card dismissed",
+  "lc.card.routeSimilarToDigest": "Route similar updates to digest",
+  "lc.card.routedSimilarToDigest": "Similar updates routed to digest",
+  "dr.editor.publicEvidenceSource": "Verified public source",
 } as const;
 
 type VerifyNoExtraEnUsKeys =

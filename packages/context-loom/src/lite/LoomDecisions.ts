@@ -1,6 +1,15 @@
 import { commitMemory } from "./LoomMemory.js";
 export { repairMemoryEvidence } from "./LoomMemory.js";
 import type { LoomEvidenceScope } from "./LoomEvidenceScope.js";
+import {
+  computeGroupSettlingWindow,
+  findTwinActiveWork,
+  getSettling,
+  nextDigestAnchorMs,
+  verifyWorkAttribution,
+  type SettlingSteps,
+} from "./LoomInterruptibility.js";
+import { resolveNotificationTupleFromWorkInput, shouldDowngradeToDigest } from "./LoomPreference.js";
 import type { LiteSearchDetailedResult } from "./LoomSearch.js";
 import type { LoomTurnSearchCache } from "./LoomSearchQuery.js";
 import { scheduleDownstreamRecheck, validateWaitingLink } from "./LoomWorkWaiting.js";
@@ -24,7 +33,6 @@ import {
   steps,
   type Fact,
   type Original,
-  type Steps,
   type Work,
   type Card,
 } from "./LoomWork.js";
@@ -114,6 +122,15 @@ const work = z.object({
   condition: z.string().max(500).nullish(),
   waitingOnWorkId: id.nullish(),
   waitingCondition: z.string().trim().max(300).nullish(),
+  attribution: z
+    .enum([
+      "direct_request",
+      "owner_commitment",
+      "role_or_project_mandate",
+      "deadline_or_impact_risk",
+      "info_only",
+    ])
+    .nullish(),
   sensitive: sensitivity(300),
 });
 const decision = z.object({
@@ -157,6 +174,7 @@ export type Outcome = z.infer<typeof decisions>;
 export interface Context {
   domain: LiteDomain;
   now: number;
+  owner?: string;
   digestTime?: string;
   os: Original[];
   facts: Fact[];
@@ -253,23 +271,25 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
     // Snapshot user edits after checking the live revision and before memory
     // changes in this same transaction retire the old work/card.
     const cards = new Map<string, Card>();
+    const touchedWorkIds = new Set<string>();
     for (const item of out.workOps) {
       if (!item.existingWorkId) continue;
       const w = shownWorkByRef(ctx, item.existingWorkId);
       check(getWork(db, w.work_id)?.revision === w.revision, "工作在处理时已更新");
+      touchedWorkIds.add(w.work_id);
       const card = currentCard(db, w.work_id);
       if (card && card.work_revision === w.revision) cards.set(w.work_id, card);
     }
     commitMemory(store, ctx, out, collectRefs);
     for (const [i, item] of out.workOps.entries()) {
       const referenced = item.existingWorkId ? shownWorkByRef(ctx, item.existingWorkId) : undefined;
-      const old = referenced ? getWork(db, referenced.work_id) : undefined;
+      let old = referenced ? getWork(db, referenced.work_id) : undefined;
       check(!referenced || (old && permitted(db, old)), "工作已变更或超出本次授权");
-      const prev = old ? steps(old) : {};
       if (old && !ctx.user && ["done", "cancelled"].includes(old.progress_state)) continue;
       const fresh = collectRefs(ctx, item.citations, item.factRefs ?? []);
       check(fresh.length > 0, "工作缺少可核对的依据");
       const cited = ctx.os.filter((o) => fresh.some((r) => r.originalId === o.original_id));
+      const citedFacts = (item.factRefs ?? []).map((ref) => shownFactByRef(ctx, ref));
       const point = item.counterpartyRef
         ? shownOriginalByRef(ctx, item.counterpartyRef)
         : cited.find((o) => o.active && o.origin_class !== "owner" && o.category !== "workspace");
@@ -281,6 +301,38 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
           fresh.some((ref) => original(db, ref.originalId, domain)?.active),
           "不能仅根据失效版本执行工作"
         );
+      if (!old && !ctx.user && !["done", "cancelled"].includes(item.progressState)) {
+        const attributionVerdict = verifyWorkAttribution({
+          db,
+          domain,
+          attribution: item.attribution,
+          itemKind: item.itemKind,
+          isExistingWork: false,
+          isForegroundUserTurn: false,
+          ownerName: ctx.owner,
+          citedOriginals: cited,
+          citedFacts,
+        });
+        if (!attributionVerdict.allow) continue;
+        const twin = findTwinActiveWork(
+          db,
+          domain,
+          {
+            itemKind: item.itemKind,
+            title: item.title,
+            topicKey: item.topicKey,
+            counterpartyId: point?.actor_id,
+            threadKey: point?.thread_key,
+          },
+          touchedWorkIds
+        );
+        if (twin) {
+          old = twin;
+          const twinCard = currentCard(db, twin.work_id);
+          if (twinCard && twinCard.work_revision === twin.revision) cards.set(twin.work_id, twinCard);
+        }
+      }
+      const prev = (old ? steps(old) : {}) as SettlingSteps;
       const priorRefs = old
         ? refsOf(old).filter((r) => {
             const current = original(db, r.originalId, domain);
@@ -300,6 +352,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       ]);
       const id = old?.work_id ?? key(domain, "work", fresh.map((r) => r.originalId).sort(), i);
       if (!old && getWork(db, id)) continue;
+      touchedWorkIds.add(id);
       if (!old && ctx.pending.some((o) => o.category === "agent_decision" && o.ingest_status === "pending"))
         continue;
       if (!old && ["done", "cancelled"].includes(item.progressState)) continue;
@@ -332,7 +385,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         item.progressState = "done";
       const plan = time(item.checkAt);
       const checkAt = plan && plan > now ? plan : scheduleDue(due, now);
-      const s: Steps = {
+      const s: SettlingSteps = {
         ...prev,
         condition: item.condition ?? prev.condition,
         invalidated: undefined,
@@ -388,16 +441,73 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         s.reason = notify.when === "never" ? undefined : notify.reason || undefined;
         s.urgent = notify.urgency === "urgent";
         s.quietOverride = s.urgent && notify.quietOverride === true;
+        let effectiveWhen = notify.when;
+        if (!ctx.user && !s.urgent && effectiveWhen === "now") {
+          const notifTuple = resolveNotificationTupleFromWorkInput(domain, {
+            topicKey: item.topicKey || old?.topic_key,
+            title,
+            counterpartyId: point?.actor_id || old?.counterparty_id,
+            threadKey: point?.thread_key || old?.thread_key,
+            citedOriginals: cited,
+          });
+          const downgrade = shouldDowngradeToDigest(db, notifTuple?.tuple);
+          if (downgrade.downgrade) {
+            effectiveWhen = "next_digest";
+            s.preference = downgrade.factId;
+          }
+        }
         s.notifyAt =
-          notify.when === "never"
+          effectiveWhen === "never"
             ? undefined
-            : notify.when === "now" || (notify.when === "next_digest" && ctx.digestTime)
+            : effectiveWhen === "now" || (effectiveWhen === "next_digest" && ctx.digestTime)
               ? now
-              : (time(notify.at) ?? (notify.when === "next_digest" ? now + 3600000 : checkAt));
+              : (time(notify.at) ?? (effectiveWhen === "next_digest" ? nextDigestAnchorMs(now) : checkAt));
         s.prepareAt =
           prepare.when === "never" ? undefined : prepare.when === "now" ? now : (time(prepare.at) ?? checkAt);
         s.facets = prepare.neededFacets;
         s.retry = 0;
+      }
+      const prevSettling = old ? getSettling(old) : undefined;
+      if (prevSettling) {
+        if (terminal || ctx.user || prevSettling.until <= now) {
+          delete s.settling;
+        } else if (cited.some((o) => o.origin_class === "direct")) {
+          // Direct `@` mention during settling immediately clears settling and promotes notification/prep!
+          delete s.settling;
+          s.notifyAt = now;
+          s.prepareAt = now;
+        } else {
+          s.settling = prevSettling;
+          s.checkAt = Math.min(s.checkAt ?? Infinity, prevSettling.until);
+          if (s.notifyAt != null && s.notifyAt < prevSettling.until) s.notifyAt = prevSettling.until;
+          if (s.prepareAt != null && s.prepareAt < prevSettling.until) s.prepareAt = prevSettling.until;
+        }
+      } else if (
+        !old &&
+        !ctx.user &&
+        !terminal &&
+        !s.condition &&
+        !s.watch &&
+        change?.notify.when !== "never"
+      ) {
+        const settling = computeGroupSettlingWindow({
+          db,
+          domain,
+          now,
+          itemKind: item.itemKind,
+          isUrgent: Boolean(s.urgent),
+          dueAt: due,
+          title,
+          topicKey: item.topicKey || "",
+          citedOriginals: cited,
+          contextOriginals: ctx.os,
+        });
+        if (settling) {
+          s.settling = settling;
+          s.checkAt = settling.until;
+          s.notifyAt = s.notifyAt != null && s.notifyAt > settling.until ? s.notifyAt : settling.until;
+          s.prepareAt = settling.until;
+        }
       }
       if (s.condition && s.notifyAt !== undefined && s.notifyAt > now) {
         s.checkAt = Math.min(s.checkAt ?? Infinity, s.notifyAt);
@@ -420,6 +530,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       }
       if (ctx.user && s.prepareAt != null) s.requested = ctx.user;
       if (terminal) {
+        delete s.settling;
         s.alarmAt = undefined;
         s.watch = undefined;
         s.notifyAt = undefined;
@@ -446,8 +557,8 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         prev.ownerNote && !ctx.user
           ? (old?.progress_note ?? "")
           : (item.progressNote ?? old?.progress_note ?? ""),
-        same ? old.notify_count : 0,
-        same ? old.last_notified_at : null,
+        same ? (old?.notify_count ?? 0) : 0,
+        same ? (old?.last_notified_at ?? null) : null,
         JSON.stringify(refs),
         fresh[0].originalId,
         now,

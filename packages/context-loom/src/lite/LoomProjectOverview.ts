@@ -146,9 +146,20 @@ export function buildProjectOverview(
     rawWorks.length = MAX_OVERVIEW_SCAN_ROWS;
   }
 
+  const settlingWorkIds = new Set<string>();
   const visibleWorks = rawWorks.filter((w) => {
-    const s = readSteps(w);
+    const s = readSteps(w) as Steps & { settling?: { until?: number } };
     if (s.interim) return false;
+    if (
+      w.origin !== "manual" &&
+      w.progress_state !== "done" &&
+      w.progress_state !== "cancelled" &&
+      typeof s.settling?.until === "number" &&
+      s.settling.until > now
+    ) {
+      settlingWorkIds.add(w.work_id);
+      return false;
+    }
     if (!checkVisible(w.citations_json)) return false;
     return matchesTopic([w.title, w.topic_key, w.counterparty_name, w.progress_note], topic ?? "");
   });
@@ -283,6 +294,7 @@ export function buildProjectOverview(
 
   const recentDeliverables: ProjectOverviewDeliverableEntry[] = [];
   for (const c of cardRows) {
+    if (c.work_id && settlingWorkIds.has(c.work_id)) continue;
     if (!checkVisible(c.citations_json)) continue;
     if (!matchesTopic([c.title, c.prepared_summary], topic ?? "")) continue;
     let facets: LiteFacets = {};

@@ -3,6 +3,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { key } from "../core/Contracts.js";
 import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
 import {
+  activeBusyMeetingDeferUntil,
+  isTodayPriorityWork,
+  nextMorningReleaseMs,
+  nextQuietEndMs,
+} from "./LoomInterruptibility.js";
+import {
   currentCard,
   dayStart,
   getWork,
@@ -173,21 +179,20 @@ export function reserveBanner(
     };
 }
 
-function slot(db: DatabaseSync, now: number) {
+function slot(db: DatabaseSync, now: number, isTodayPriority = false, quietEnd?: string) {
   const start = dayStart(now);
   const sent = db
     .prepare(
-      "SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at>=? AND turn_id NOT GLOB 'alarm:*'"
+      "SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at>=? AND turn_id NOT GLOB 'alarm:*' AND turn_id NOT GLOB 'digest:*'"
     )
     .get(start);
-  if (Number(sent?.n) < 4) return now;
-  const next = new Date(start);
-  next.setDate(next.getDate() + 1);
-  return next.getTime();
+  const limit = isTodayPriority ? 4 : 2;
+  if (Number(sent?.n) < limit) return now;
+  return nextMorningReleaseMs(now, quietEnd);
 }
 function notify(
   db: DatabaseSync,
-  io: Pick<LiteIO, "now" | "quiet" | "allowQuietOverride" | "onUrgentPublished">,
+  io: Pick<LiteIO, "now" | "quiet" | "quietEnd" | "allowQuietOverride" | "onUrgentPublished">,
   w: Work,
   digestAt?: number
 ) {
@@ -210,14 +215,19 @@ function notify(
     s.notifyAt = undefined;
   } else if (digestAt !== undefined) {
     if (w.last_notified_at == null || dayStart(w.last_notified_at) < dayStart(digestAt)) return true;
-    const nextDay = new Date(dayStart(digestAt));
-    nextDay.setDate(nextDay.getDate() + 1);
-    s.notifyAt = nextDay.getTime();
+    s.notifyAt = nextMorningReleaseMs(digestAt, io.quietEnd);
   } else {
+    const quietDefer =
+      io.quiet && !(s.urgent && s.quietOverride && io.allowQuietOverride)
+        ? (nextQuietEndMs(io.now, io.quietEnd) ?? io.now + 15 * minute)
+        : 0;
+    const meetingDefer = s.urgent ? 0 : (activeBusyMeetingDeferUntil(db, io.now) ?? 0);
+    const todayPriority = !s.urgent && isTodayPriorityWork(db, w, io.now);
     const allowed = Math.max(
-      io.quiet && !(s.urgent && s.quietOverride && io.allowQuietOverride) ? io.now + 15 * minute : 0,
+      quietDefer,
+      meetingDefer,
       (w.last_notified_at ?? -day) + (s.urgent ? 5 * minute : day),
-      s.urgent ? 0 : slot(db, io.now)
+      s.urgent ? 0 : slot(db, io.now, todayPriority, io.quietEnd)
     );
     if (allowed <= io.now) return true;
     s.notifyAt = allowed;
@@ -246,7 +256,7 @@ function observations(db: DatabaseSync, domain: LiteDomain, at: number, digest =
 // turn. A worker crash between this commit and its clock acknowledgement is safe.
 function publishTurns(
   store: LoomLiteDb,
-  io: Pick<LiteIO, "now" | "quiet" | "allowQuietOverride" | "onUrgentPublished">,
+  io: Pick<LiteIO, "now" | "quiet" | "quietEnd" | "allowQuietOverride" | "onUrgentPublished">,
   digestAt?: number,
   alarmBatch?: Work[],
   turnIds?: string[]
@@ -444,7 +454,9 @@ export function publishObservations(store: LoomLiteDb, io: LiteIO) {
   const { db } = store;
   let n = 0;
   for (const domain of ["work", "personal"] as const) {
-    const at = io.quiet ? io.now + 15 * minute : slot(db, io.now);
+    const quietDefer = io.quiet ? (nextQuietEndMs(io.now, io.quietEnd) ?? io.now + 15 * minute) : 0;
+    const meetingDefer = activeBusyMeetingDeferUntil(db, io.now) ?? 0;
+    const at = io.quiet ? quietDefer : Math.max(slot(db, io.now, false, io.quietEnd), meetingDefer);
     if (at > io.now) {
       const exception = io.quiet
         ? "(?=1 AND json_extract(facets_json,'$.quietOverride') IS 1)"
@@ -528,6 +540,11 @@ export async function runSchedule(store: LoomLiteDb, io: LiteIO, issues: string[
       !permitted(db, w)
     )
       continue;
+    if (!s.facets?.length && !s.requested) {
+      s.prepareAt = undefined;
+      saveSteps(db, w, s);
+      continue;
+    }
     try {
       issues.push(...(await prepareWork(store, io, w)));
       io.onChange?.();
