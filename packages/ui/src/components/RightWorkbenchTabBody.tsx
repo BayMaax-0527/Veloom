@@ -76,6 +76,7 @@ interface RightWorkbenchTabBodyProps {
   onSetTabDirty: (tabId: string, dirty: boolean) => void;
   onUpdateTabTitle: (tabId: string, nextTitle: string) => void;
   onUpdateBrowserUrl: (tabId: string, nextUrl: string) => void;
+  onUpdateTerminalSessionId?: (tabId: string, ptySessionId: string) => void;
   onApplyDraft: (draft: CanvasDraftRecord) => Promise<void>;
   onRejectDraft: (draftId: string) => Promise<void>;
   onApprovePlanReview?: (sessionId: string, reviewId: string) => Promise<void> | void;
@@ -126,6 +127,7 @@ export function RightWorkbenchTabBody({
   onSetTabDirty,
   onUpdateTabTitle,
   onUpdateBrowserUrl,
+  onUpdateTerminalSessionId,
   onApplyDraft,
   onRejectDraft,
   onApprovePlanReview,
@@ -251,6 +253,11 @@ export function RightWorkbenchTabBody({
           return (
             <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title={t("dr.body.terminalError")}>
               <RightTerminalTab
+                tabId={tab.id}
+                ptySessionId={tab.ptySessionId}
+                onPtySessionIdChange={
+                  onUpdateTerminalSessionId ? (sid) => onUpdateTerminalSessionId(tab.id, sid) : undefined
+                }
                 projectRoot={projectRoot}
                 projectName={projectName}
                 active={isTabActive}

@@ -68,7 +68,7 @@ export type RightTabItem =
   | { id: string; kind: "guide"; title: string }
   | { id: "files"; kind: "files"; title: string }
   | { id: "changes"; kind: "changes"; title: string; initialSubTab?: "git" | "drafts"; subTabSeq?: number }
-  | { id: string; kind: "terminal"; title: string }
+  | { id: string; kind: "terminal"; title: string; ptySessionId?: string }
   | { id: string; kind: "browser"; title: string; initialUrl: string; currentUrl: string }
   | {
       id: string;

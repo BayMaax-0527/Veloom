@@ -1,6 +1,12 @@
+import { alignPathToRoot, isAbsoluteWorkspacePath, joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import {
+  isDetachedWorkbenchWindowId,
+  type WorkbenchPersistedDetachedWindow,
+  type WorkbenchStateUpdatePayload,
+  type WorkbenchWindowSummary,
+} from "@veloom/shared/WorkbenchWindowTypes.js";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { alignPathToRoot, isAbsoluteWorkspacePath, joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type {
   PlanReviewRequest,
   ProjectRecord,
@@ -14,9 +20,16 @@ import type {
   SubagentTabRequest,
   WorkbenchTabs,
 } from "../components/RightWorkbenchPane.js";
+import { getDetachableTabIds, reorderWorkbenchTabs } from "../components/RightWorkbenchTabActions.js";
+import type { RightTabItem } from "../components/RightWorkbenchTypes.js";
 import type { ScheduleSidebarView } from "../components/SchedulesView.js";
 import type { AppNavTab } from "./AppTypes.js";
-import { loadPersistedRightPaneScopes, savePersistedRightPaneScopes } from "./WorkspaceScenePersistence.js";
+import {
+  loadPersistedDetachedWorkbenches,
+  loadPersistedRightPaneScopes,
+  savePersistedDetachedWorkbenches,
+  savePersistedRightPaneScopes,
+} from "./WorkspaceScenePersistence.js";
 
 export interface WebUrlRequest {
   url: string;
@@ -230,6 +243,113 @@ export function useRightPaneState({
     [activeProjectId]
   );
 
+  const reorderRightTabs = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      const current = activeProjectId
+        ? rightTabsByProject.current.get(activeProjectId)
+        : noProjectRightTabsRef.current;
+      if (!current) return;
+      const nextTabs = reorderWorkbenchTabs(current.tabs, fromIndex, toIndex, activeSessionRef.current);
+      saveRightTabs({ tabs: nextTabs, activeTabId: current.activeTabId });
+    },
+    [activeProjectId, activeSessionRef, saveRightTabs]
+  );
+
+  const applyRemoteMainGroup = useCallback(
+    (payload: WorkbenchStateUpdatePayload) => {
+      if (payload.windowId !== "main") return;
+      const nextTabs = payload.group.tabs as RightTabItem[];
+      const nextState: WorkbenchTabs = {
+        tabs: nextTabs,
+        activeTabId: payload.group.activeTabId,
+      };
+      if (payload.group.projectId) {
+        rightTabsByProject.current.set(payload.group.projectId, nextState);
+      } else {
+        noProjectRightTabsRef.current = nextState;
+      }
+      setActiveRightTabId((prev) => (prev === nextState.activeTabId ? prev : nextState.activeTabId));
+      if (payload.expandMainPane) {
+        setShowRightPane(true);
+      } else if (payload.reason === "detach" && getDetachableTabIds(nextTabs).length === 0) {
+        setShowRightPane(false);
+      }
+    },
+    [setShowRightPane]
+  );
+
+  // Restore previously persisted detached workbench windows once on main-window startup
+  const restoredDetachedRef = useRef(false);
+  useEffect(() => {
+    if (restoredDetachedRef.current || typeof window === "undefined") return;
+    if (document.documentElement.dataset.workbenchWindow === "true") return;
+    const restoreLayout = window.veloom?.workbench?.restoreLayout;
+    if (typeof restoreLayout !== "function") return;
+    restoredDetachedRef.current = true;
+    const persisted = loadPersistedDetachedWorkbenches();
+    if (!persisted || persisted.windows.length === 0) return;
+    void restoreLayout(persisted).catch(() => {});
+  }, []);
+
+  // Persist active detached workbench windows whenever Hub state updates in the main window
+  const persistSeqRef = useRef(0);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (document.documentElement.dataset.workbenchWindow === "true") return;
+    const api = window.veloom?.workbench;
+    if (!api?.onStateUpdated || !api?.getState) return;
+
+    const persistSummaries = async (windows: WorkbenchWindowSummary[]) => {
+      const seq = ++persistSeqRef.current;
+      const detachedSummaries = windows.filter((w) => isDetachedWorkbenchWindowId(w.windowId));
+      if (detachedSummaries.length === 0) {
+        savePersistedDetachedWorkbenches(null);
+        return;
+      }
+      const states = await Promise.all(
+        detachedSummaries.map(async (summary) => {
+          try {
+            const detail = await api.getState(summary.windowId);
+            return { summary, detail };
+          } catch {
+            return null;
+          }
+        })
+      );
+      if (seq !== persistSeqRef.current) return;
+      const persistedWindows: WorkbenchPersistedDetachedWindow[] = [];
+      for (const entry of states) {
+        if (!entry || !entry.detail) continue;
+        const { summary, detail } = entry;
+        const winId = summary.windowId;
+        if (!isDetachedWorkbenchWindowId(winId)) continue;
+        if (!detail.group.tabs.length) continue;
+        persistedWindows.push({
+          windowId: winId,
+          projectId: detail.group.projectId,
+          projectRoot: detail.group.projectRoot,
+          projectName: detail.group.projectName,
+          activeSessionId: detail.group.activeSessionId,
+          bounds: summary.bounds ?? { x: 120, y: 120, width: 760, height: 680 },
+          tabs: detail.group.tabs,
+          activeTabId: detail.group.activeTabId,
+        });
+      }
+      savePersistedDetachedWorkbenches(
+        persistedWindows.length > 0
+          ? { version: 1, updatedAt: new Date().toISOString(), windows: persistedWindows }
+          : null
+      );
+    };
+
+    return api.onStateUpdated((payload) => {
+      if (payload.windowId !== "main" && payload.reason === "sync") return;
+      if (Array.isArray(payload.windows)) {
+        void persistSummaries(payload.windows);
+      }
+    });
+  }, []);
+
   return {
     scheduleView,
     setScheduleView,
@@ -269,6 +389,8 @@ export function useRightPaneState({
     activeRightTabId,
     rightTabsByProject,
     saveRightTabs,
+    reorderRightTabs,
+    applyRemoteMainGroup,
   };
 }
 

@@ -1,10 +1,20 @@
 import { getLoomiDisplayName } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
+import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import type { WorkbenchForwardToChatPayload } from "@veloom/shared/WorkbenchWindowTypes.js";
+import { PanelRightOpen } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { confirmAction } from "../components/ConfirmDialog.js";
+import detachedStyles from "../components/DetachedWorkbenchWindow.module.css";
+import { pushFloatingToast } from "../components/FloatingToast.js";
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { addReference } from "./AppTypes.js";
 import { RightAgentWorkTab } from "./LazyAppViews.js";
 import type { AppState } from "./UseAppState.js";
+
+const EDGE_DOCK_WIDTH_PX = 56;
+const TITLEBAR_OFFSET_PX = 40;
 
 export function AppRightPaneHost({ app }: { app: AppState }) {
   const {
@@ -54,153 +64,333 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
         seq: pendingPlanReview.createdAt,
       }
     : null;
-  return (
-    <RightWorkbenchPane
-      key={activeProjectId || "no-project"}
-      initialState={activeProjectId ? rightTabsByProject.current.get(activeProjectId) : undefined}
-      onTabsChange={saveRightTabs}
-      visible={nav.rightbarVisible}
-      projectId={activeProjectId}
-      activeSessionId={app.activeSessionId}
-      projectRoot={activeProject?.path ?? null}
-      projectName={activeProject?.name ?? null}
-      loomiAgent={agentPage ? { agent, refreshSignal: loom.loom2RefreshSignal, loomiName } : undefined}
-      agentTab={
-        agentPage && agent.selection && !agent.selection.inWorkbench
-          ? {
-              body: (
-                <RightAgentWorkTab
-                  agent={agent}
-                  refreshSignal={loom.loom2RefreshSignal}
-                  fullscreen={nav.rightbarFullscreen}
-                  onToggle={() => nav.setRightFullscreen((v) => !v)}
-                  onShowWorkbench={() => {
-                    agent.focus();
-                    setShowRightPane(true);
-                  }}
-                  project={activeProject}
-                  loomiName={loomiName}
-                  onOpenFile={(filePath) => {
-                    const normFile = filePath.replaceAll("\\", "/");
-                    const rootPrefix = activeProject?.path
-                      ? `${activeProject.path.replaceAll("\\", "/").replace(/\/+$/, "")}/`
-                      : null;
-                    if (rootPrefix && normFile.startsWith(rootPrefix)) {
-                      agent.focus(
-                        agent.selection?.productId ? { ...agent.selection, inWorkbench: true } : undefined
-                      );
-                      setShowRightPane(true);
-                      setRequestedFilePath(filePath);
-                      setRequestedFileLine(null);
-                    } else {
-                      agent.setError(t("ah.rightPane.fileOutsideProject"));
-                    }
-                  }}
-                  onRevealFile={
-                    activeProject?.path
-                      ? (filePath) => {
-                          void tryGetVeloomClient()
-                            ?.files.revealInFinder(filePath, activeProject.path)
-                            .catch(() => {});
-                        }
-                      : undefined
-                  }
-                  onClose={() => {
-                    nav.setRightFullscreen(false);
-                    agent.focus();
-                    setShowRightPane(false);
-                  }}
-                />
-              ),
-            }
-          : undefined
+
+  const [edgeDockActive, setEdgeDockActive] = useState(false);
+  const appRef = useRef(app);
+  appRef.current = app;
+  const pendingCrossProjectForwardRef = useRef<WorkbenchForwardToChatPayload | null>(null);
+
+  // Track right-edge dock target state when dragging detached tabs/windows over collapsed main right edge
+  useEffect(() => {
+    const onDropTargetUpdated = window.veloom?.workbench?.onDropTargetUpdated;
+    if (typeof onDropTargetUpdated !== "function") return;
+    return onDropTargetUpdated((state) => {
+      setEdgeDockActive(Boolean(state?.active && state.mode === "edge" && state.targetWindowId === "main"));
+    });
+  }, []);
+
+  // Report 56px right-edge dock zone when main right pane is collapsed
+  useEffect(() => {
+    const reportDropZones = window.veloom?.workbench?.reportDropZones;
+    if (typeof reportDropZones !== "function") return;
+    if (nav.rightbarVisible) {
+      setEdgeDockActive(false);
+      return;
+    }
+    const reportEdge = () => {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      void reportDropZones({
+        windowId: "main",
+        tabStripRect: null,
+        tabRects: [],
+        rightEdgeDockRect: {
+          x: Math.max(0, width - EDGE_DOCK_WIDTH_PX),
+          y: TITLEBAR_OFFSET_PX,
+          width: EDGE_DOCK_WIDTH_PX,
+          height: Math.max(0, height - TITLEBAR_OFFSET_PX),
+        },
+      }).catch(() => {});
+    };
+    reportEdge();
+    window.addEventListener("resize", reportEdge);
+    return () => {
+      window.removeEventListener("resize", reportEdge);
+    };
+  }, [nav.rightbarVisible]);
+
+  const applyForwardedToMainChat = useCallback(async (payload: WorkbenchForwardToChatPayload) => {
+    const cur = appRef.current;
+    const { action } = payload;
+    const focusComposer = () => {
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus();
+      });
+    };
+
+    if (!(await cur.nav.setNavTab("chat"))) return;
+    if (cur.nav.rightFullscreen) cur.nav.setRightFullscreen(false);
+
+    if (action.type === "send_selection") {
+      const clean = action.text.trim();
+      if (clean) {
+        cur.setInput((prev) => (prev.trim() ? `${prev}\n\n${clean}` : clean));
       }
-      requestedFilePath={requestedFilePath}
-      requestedFileLine={requestedFileLine}
-      requestedFileLocation={requestedFileLocation}
-      onConsumeRequestedFile={() => {
-        setRequestedFilePath(null);
-        setRequestedFileLine(null);
-        setRequestedFileLocation(null);
-      }}
-      requestedWebUrl={requestedWebUrl}
-      onConsumeRequestedWebUrl={(seq) => consumeRequestedWebUrl(seq)}
-      requestedArtifact={requestedArtifact}
-      onConsumeRequestedArtifact={() => setRequestedArtifact(null)}
-      requestedPlanReview={requestedPlanReview}
-      onConsumeRequestedPlanReview={() => setRequestedPlanReview(null)}
-      activePlanReview={activePlanReview}
-      resolvedPlanReview={agentWorkflow.lastResolvedPlanReview}
-      onApprovePlanReview={async (sessionId, reviewId) => {
-        await agentWorkflow.resolvePlanReview(sessionId, { reviewId, action: "approve" });
-      }}
-      requestedSidechat={requestedSidechat}
-      onConsumeRequestedSidechat={() => setRequestedSidechat(null)}
-      onOpenSidechat={(replaceGuideId) =>
-        void app.handleStartSidechat({ replaceGuideId, reuseEmpty: true, toastScope: "right" })
+      if (action.filePath) {
+        const name = action.sourceLabel || basenameWorkspacePath(action.filePath);
+        cur.setAttachments((prev) =>
+          addReference(prev, {
+            id: `file:${action.filePath}`,
+            kind: "file",
+            name,
+            path: action.filePath!,
+            relativePath: action.relativePath,
+          })
+        );
       }
-      sidechats={agentPowerTools.sidechats}
-      onSendSidechatMessage={agentPowerTools.sendSidechatMessage}
-      onStopSidechat={agentPowerTools.stopSidechat}
-      onCloseSidechat={agentPowerTools.closeSidechat}
-      onInsertSidechatReply={(replyText) => {
-        const clean = replyText.trim();
-        if (!clean) return;
-        app.setInput((prev) => (prev.trim() ? `${prev}\n\n${clean}` : clean));
-        if (nav.rightFullscreen) nav.setRightFullscreen(false);
-        requestAnimationFrame(() => {
-          document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus();
-        });
-      }}
-      subagentCollab={{
-        requestedSubagent,
-        onConsumeRequestedSubagent: () => setRequestedSubagent(null),
-        subagents: agentCollab.subagents,
-        parentSessionTitle: app.activeSession?.title,
-        onInterruptSubagent: agentCollab.interruptSubagent,
-        onSendSubagentMessage: agentCollab.sendSubagentMessage,
-      }}
-      fileChangedSignal={stream.fileChangedSignal}
-      fullscreen={nav.rightbarFullscreen}
-      onToggleFullscreen={() => nav.setRightFullscreen((v) => !v)}
-      onCollapse={() => {
-        nav.setRightFullscreen(false);
-        if (agentPage) agent.focus();
-        setShowRightPane(false);
-      }}
-      drafts={thisProjectDrafts}
-      onRefreshDrafts={refreshDrafts}
-      inlineAiStatusByFile={inlineAiStatusByFile}
-      onInlineAiRewrite={actions.handleRunInlineAiRewrite}
-      onOpenInlineAiReply={actions.handleOpenInlineAiReply}
-      allowChatTodo={loom.loomEnabled}
-      onAskAiForSelection={async (prompt, reference) => {
-        if (reference?.kind === "loom_note") {
-          const current = () =>
-            nav.displayedProjectId.current === activeProjectId &&
-            app.activeSessionRef.current === app.activeSessionId;
-          if (!current() || !(await nav.setNavTab("chat")) || !current()) return false;
-          insertChatPrompt(prompt, reference);
-        } else {
-          if (!(await nav.moveToChat(prompt))) return false;
-          setAttachments((previous) => addReference(previous, reference));
+      focusComposer();
+      return;
+    }
+
+    if (action.type === "attach_file") {
+      const att = action.attachment ?? {
+        id: `file:${action.filePath}`,
+        kind: "file" as const,
+        name: action.name || basenameWorkspacePath(action.filePath),
+        path: action.filePath,
+        relativePath: action.relativePath,
+      };
+      cur.setAttachments((prev) => addReference(prev, att));
+      if (action.prefillText?.trim()) {
+        const prefill = action.prefillText.trim();
+        cur.setInput((prev) => (prev.trim() ? `${prev}\n\n${prefill}` : prefill));
+      }
+      focusComposer();
+      return;
+    }
+
+    if (action.type === "insert_sidechat_reply") {
+      const clean = action.text.trim();
+      if (!clean) return;
+      cur.setInput((prev) => (prev.trim() ? `${prev}\n\n${clean}` : clean));
+      focusComposer();
+      return;
+    }
+
+    if (action.type === "open_session") {
+      if (action.sessionId) {
+        cur.setActiveSessionId(action.sessionId);
+      }
+      if (action.focusComposer) focusComposer();
+    }
+  }, []);
+
+  // Apply deferred cross-project forward only AFTER activeProjectId has switched cleanly
+  useEffect(() => {
+    const pending = pendingCrossProjectForwardRef.current;
+    if (!pending) return;
+    if (pending.projectId && pending.projectId !== activeProjectId) return;
+    pendingCrossProjectForwardRef.current = null;
+    void applyForwardedToMainChat(pending);
+  }, [activeProjectId, applyForwardedToMainChat]);
+
+  // Receive forwarded actions from detached workbench windows with strict cross-project confirmation
+  useEffect(() => {
+    const onForwarded = window.veloom?.workbench?.onForwardedToMainChat;
+    if (typeof onForwarded !== "function") return;
+    return onForwarded((payload) => {
+      void (async () => {
+        const cur = appRef.current;
+        const sourceProjectId = payload.projectId;
+        const currentProjectId = cur.activeProjectId;
+        const isCrossProject = Boolean(sourceProjectId && sourceProjectId !== currentProjectId);
+
+        if (isCrossProject && sourceProjectId) {
+          const sourceProjectRecord = cur.projects.find((p) => p.id === sourceProjectId) ?? null;
+          const sourceProject = payload.projectName || sourceProjectRecord?.name || sourceProjectId;
+          const targetProject = cur.activeProject?.name || t("dr.wb.noProjectBadge");
+          const confirmed = await confirmAction({
+            title: t("dr.wb.crossProjectTitle"),
+            description: t("dr.wb.crossProjectDesc", { sourceProject, targetProject }),
+            confirmLabel: t("dr.wb.crossProjectSwitchAndSend"),
+          });
+          if (!confirmed) return;
+          if (!sourceProjectRecord) {
+            pushFloatingToast(t("dr.wb.forwardFailed"), { tone: "error" });
+            return;
+          }
+          if (payload.action.type === "open_session" && payload.action.sessionId) {
+            cur.pendingJumpSessionIdRef.current = payload.action.sessionId;
+          }
+          pendingCrossProjectForwardRef.current = payload;
+          const switched = await cur.nav.selectProject(sourceProjectId);
+          if (!switched) {
+            pendingCrossProjectForwardRef.current = null;
+          }
+          return;
         }
-        if (nav.rightFullscreen) nav.setRightFullscreen(false);
-        return true;
-      }}
-      onAttachFileToChat={(att) => {
-        setAttachments((prev) => addReference(prev, att));
-        if (nav.rightFullscreen) nav.setRightFullscreen(false);
-        requestAnimationFrame(() => {
-          document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus();
-        });
-      }}
-      onAttachImageToChat={(att) => {
-        setAttachments((prev) => [...prev, att]);
-        if (nav.rightFullscreen) nav.setRightFullscreen(false);
-      }}
-      onOpenInSpace={nav.openSpaceFile}
-      onOpenGlobalSearch={(query) => app.openPaletteWith({ mode: "content", query: query ?? "" })}
-    />
+
+        await applyForwardedToMainChat(payload);
+      })();
+    });
+  }, [applyForwardedToMainChat]);
+
+  return (
+    <>
+      {!nav.rightbarVisible && edgeDockActive && (
+        <div
+          className={detachedStyles.edgeDockPreview}
+          data-testid="workbench-edge-dock-preview"
+          role="status"
+          aria-live="polite"
+        >
+          <PanelRightOpen size={16} aria-hidden="true" />
+          <span className={detachedStyles.edgeDockLabel}>{t("dr.wb.edgeDockHint")}</span>
+        </div>
+      )}
+      <RightWorkbenchPane
+        key={activeProjectId || "no-project"}
+        windowId="main"
+        initialState={activeProjectId ? rightTabsByProject.current.get(activeProjectId) : undefined}
+        onTabsChange={saveRightTabs}
+        onExpandFromHub={() => {
+          nav.setRightFullscreen(false);
+          setShowRightPane(true);
+        }}
+        onRemoteGroupApplied={app.applyRemoteMainGroup}
+        visible={nav.rightbarVisible}
+        projectId={activeProjectId}
+        activeSessionId={app.activeSessionId}
+        projectRoot={activeProject?.path ?? null}
+        projectName={activeProject?.name ?? null}
+        loomiAgent={agentPage ? { agent, refreshSignal: loom.loom2RefreshSignal, loomiName } : undefined}
+        agentTab={
+          agentPage && agent.selection && !agent.selection.inWorkbench
+            ? {
+                body: (
+                  <RightAgentWorkTab
+                    agent={agent}
+                    refreshSignal={loom.loom2RefreshSignal}
+                    fullscreen={nav.rightbarFullscreen}
+                    onToggle={() => nav.setRightFullscreen((v) => !v)}
+                    onShowWorkbench={() => {
+                      agent.focus();
+                      setShowRightPane(true);
+                    }}
+                    project={activeProject}
+                    loomiName={loomiName}
+                    onOpenFile={(filePath) => {
+                      const normFile = filePath.replaceAll("\\", "/");
+                      const rootPrefix = activeProject?.path
+                        ? `${activeProject.path.replaceAll("\\", "/").replace(/\/+$/, "")}/`
+                        : null;
+                      if (rootPrefix && normFile.startsWith(rootPrefix)) {
+                        agent.focus(
+                          agent.selection?.productId ? { ...agent.selection, inWorkbench: true } : undefined
+                        );
+                        setShowRightPane(true);
+                        setRequestedFilePath(filePath);
+                        setRequestedFileLine(null);
+                      } else {
+                        agent.setError(t("ah.rightPane.fileOutsideProject"));
+                      }
+                    }}
+                    onRevealFile={
+                      activeProject?.path
+                        ? (filePath) => {
+                            void tryGetVeloomClient()
+                              ?.files.revealInFinder(filePath, activeProject.path)
+                              .catch(() => {});
+                          }
+                        : undefined
+                    }
+                    onClose={() => {
+                      nav.setRightFullscreen(false);
+                      agent.focus();
+                      setShowRightPane(false);
+                    }}
+                  />
+                ),
+              }
+            : undefined
+        }
+        requestedFilePath={requestedFilePath}
+        requestedFileLine={requestedFileLine}
+        requestedFileLocation={requestedFileLocation}
+        onConsumeRequestedFile={() => {
+          setRequestedFilePath(null);
+          setRequestedFileLine(null);
+          setRequestedFileLocation(null);
+        }}
+        requestedWebUrl={requestedWebUrl}
+        onConsumeRequestedWebUrl={(seq) => consumeRequestedWebUrl(seq)}
+        requestedArtifact={requestedArtifact}
+        onConsumeRequestedArtifact={() => setRequestedArtifact(null)}
+        requestedPlanReview={requestedPlanReview}
+        onConsumeRequestedPlanReview={() => setRequestedPlanReview(null)}
+        activePlanReview={activePlanReview}
+        resolvedPlanReview={agentWorkflow.lastResolvedPlanReview}
+        onApprovePlanReview={async (sessionId, reviewId) => {
+          await agentWorkflow.resolvePlanReview(sessionId, { reviewId, action: "approve" });
+        }}
+        requestedSidechat={requestedSidechat}
+        onConsumeRequestedSidechat={() => setRequestedSidechat(null)}
+        onOpenSidechat={(replaceGuideId) =>
+          void app.handleStartSidechat({ replaceGuideId, reuseEmpty: true, toastScope: "right" })
+        }
+        sidechats={agentPowerTools.sidechats}
+        onSendSidechatMessage={agentPowerTools.sendSidechatMessage}
+        onStopSidechat={agentPowerTools.stopSidechat}
+        onCloseSidechat={agentPowerTools.closeSidechat}
+        onInsertSidechatReply={(replyText) => {
+          const clean = replyText.trim();
+          if (!clean) return;
+          app.setInput((prev) => (prev.trim() ? `${prev}\n\n${clean}` : clean));
+          if (nav.rightFullscreen) nav.setRightFullscreen(false);
+          requestAnimationFrame(() => {
+            document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus();
+          });
+        }}
+        subagentCollab={{
+          requestedSubagent,
+          onConsumeRequestedSubagent: () => setRequestedSubagent(null),
+          subagents: agentCollab.subagents,
+          parentSessionTitle: app.activeSession?.title,
+          onInterruptSubagent: agentCollab.interruptSubagent,
+          onSendSubagentMessage: agentCollab.sendSubagentMessage,
+        }}
+        fileChangedSignal={stream.fileChangedSignal}
+        fullscreen={nav.rightbarFullscreen}
+        onToggleFullscreen={() => nav.setRightFullscreen((v) => !v)}
+        onCollapse={() => {
+          nav.setRightFullscreen(false);
+          if (agentPage) agent.focus();
+          setShowRightPane(false);
+        }}
+        drafts={thisProjectDrafts}
+        onRefreshDrafts={refreshDrafts}
+        inlineAiStatusByFile={inlineAiStatusByFile}
+        onInlineAiRewrite={actions.handleRunInlineAiRewrite}
+        onOpenInlineAiReply={actions.handleOpenInlineAiReply}
+        allowChatTodo={loom.loomEnabled}
+        onAskAiForSelection={async (prompt, reference) => {
+          if (reference?.kind === "loom_note") {
+            const current = () =>
+              nav.displayedProjectId.current === activeProjectId &&
+              app.activeSessionRef.current === app.activeSessionId;
+            if (!current() || !(await nav.setNavTab("chat")) || !current()) return false;
+            insertChatPrompt(prompt, reference);
+          } else {
+            if (!(await nav.moveToChat(prompt))) return false;
+            setAttachments((previous) => addReference(previous, reference));
+          }
+          if (nav.rightFullscreen) nav.setRightFullscreen(false);
+          return true;
+        }}
+        onAttachFileToChat={(att) => {
+          setAttachments((prev) => addReference(prev, att));
+          if (nav.rightFullscreen) nav.setRightFullscreen(false);
+          requestAnimationFrame(() => {
+            document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus();
+          });
+        }}
+        onAttachImageToChat={(att) => {
+          setAttachments((prev) => [...prev, att]);
+          if (nav.rightFullscreen) nav.setRightFullscreen(false);
+        }}
+        onOpenInSpace={nav.openSpaceFile}
+        onOpenGlobalSearch={(query) => app.openPaletteWith({ mode: "content", query: query ?? "" })}
+      />
+    </>
   );
 }

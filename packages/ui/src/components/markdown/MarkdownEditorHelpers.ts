@@ -172,8 +172,13 @@ export async function captureSelectedTextAsTodo(text: string, sourceLabel?: stri
   const notes = sourceLabel
     ? `${t("mr.capture.excerptPrefix", { source: sourceLabel })}\n${clean.slice(0, 1500)}`
     : clean.slice(0, 1500);
+  const createManualTodo = window.veloom?.loom2?.createManualTodo;
+  if (typeof createManualTodo !== "function") {
+    pushFloatingToast(t("mr.capture.saveTodoFailed"), { tone: "error" });
+    return;
+  }
   try {
-    await window.veloom.loom2.createManualTodo({
+    await createManualTodo({
       title,
       domainScope: "work",
       notes,
@@ -198,8 +203,13 @@ export async function captureSelectedTextToLoom(text: string, sourceLabel?: stri
   const payload = sourceLabel
     ? `${t("mr.capture.excerptPrefix", { source: sourceLabel })}\n${clean.slice(0, 4000)}`
     : clean.slice(0, 4000);
+  const submitQuickInbox = window.veloom?.quickInbox?.submit;
+  if (typeof submitQuickInbox !== "function") {
+    pushFloatingToast(t("mr.capture.sendToLoomFailed"), { tone: "error" });
+    return;
+  }
   try {
-    const res = await window.veloom.quickInbox.submit({
+    const res = await submitQuickInbox({
       domainScope: "work",
       text: payload,
     });
