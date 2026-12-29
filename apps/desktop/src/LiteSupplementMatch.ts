@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { check, clearIdentity, key } from "@veloom/context-loom/core/Contracts";
 import { primaryEngine } from "@veloom/context-loom/core/ModelScope";
 import type { LiteDomain, LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
@@ -13,6 +14,11 @@ import {
   type SupplementOffer,
   safeTemporaryPath,
 } from "@veloom/context-loom/lite/LoomTemporary";
+import type {
+  LiteApproveSupplementRequest,
+  LiteSupplementCandidate,
+  LiteView,
+} from "@veloom/shared/LoomLite.js";
 import { isLoomExport } from "@veloom/shared/LoomExport.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "@veloom/shared/SensitivePathRules.js";
@@ -489,4 +495,145 @@ export function declineSupplementByCode(
   if (!offer) return "申请号或原件已失效，未新增读取。";
   dismissSupplement(store, offer.request);
   return "已拒绝，不会读取该文件或重复申请。";
+}
+
+export function hasActiveSupplementOffers(db: DatabaseSync): boolean {
+  if (!db.isOpen) return false;
+  return Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM sources_cursor WHERE category='supplement' AND plan_cache_json IS NOT NULL LIMIT 1"
+      )
+      .get()
+  );
+}
+
+export async function attachSupplementCandidatesToView(
+  store: LoomLiteDb,
+  access: Access,
+  view: LiteView,
+  options: { dataDir?: string | null; popup?: boolean } = {}
+): Promise<LiteView> {
+  if (options.popup || !access.enabled || !hasActiveSupplementOffers(store.db)) return view;
+  const now = Date.now();
+  const allCandidates: LiteSupplementCandidate[] = [];
+  const byCard = new Map<string, LiteSupplementCandidate[]>();
+
+  for (const domain of ["work", "personal"] as const) {
+    const matched = await matchSupplementCandidates(store, access, domain, {
+      dataDir: options.dataDir,
+      now,
+    });
+    for (const item of matched) {
+      const linkedCard = view.cards.find(
+        (c) =>
+          c.domain === domain &&
+          (c.state === "open" || c.state === "prepared") &&
+          (c.preparedSummary.includes(`申请号 ${item.code}`) ||
+            c.preparedSummary.includes(`允许 ${item.code}`))
+      );
+      const viewItem: LiteSupplementCandidate = {
+        id: item.id,
+        code: item.code,
+        projectId: item.projectId,
+        projectName: item.projectName,
+        relativePath: item.relativePath,
+        label: item.label,
+        purpose: item.purpose,
+        until: item.until,
+        domain,
+        ...(linkedCard ? { cardId: linkedCard.id } : {}),
+      };
+      allCandidates.push(viewItem);
+      if (linkedCard) {
+        const list = byCard.get(linkedCard.id) ?? [];
+        list.push(viewItem);
+        byCard.set(linkedCard.id, list);
+      }
+    }
+  }
+
+  if (!allCandidates.length) return view;
+  const cards = byCard.size
+    ? view.cards.map((c) => {
+        const items = byCard.get(c.id);
+        return items
+          ? {
+              ...c,
+              supplementCandidates: items,
+              facets: { ...c.facets, supplementCandidates: items },
+            }
+          : c;
+      })
+    : view.cards;
+  return { ...view, cards, supplementCandidates: allCandidates };
+}
+
+export async function handleApproveSupplementCommand(params: {
+  store: LoomLiteDb;
+  access: Access;
+  request: LiteApproveSupplementRequest;
+  popup?: boolean;
+  refresh?: () => Promise<Access>;
+  dataDir?: string | null;
+}): Promise<string> {
+  const { store, access, request, popup, refresh, dataDir } = params;
+  check(access.enabled && !popup, "请在已启用的 Loomi 主窗口中确认单次补查。");
+  const domains: readonly LiteDomain[] = request.domain ? [request.domain] : ["work", "personal"];
+  const targetCandidateId = request.candidateId ?? request.id;
+
+  if (request.decline) {
+    for (const domain of domains) {
+      const explicitCode = request.code ?? request.id;
+      if (explicitCode && offeredSupplementByCode(store, domain, explicitCode, Date.now())) {
+        return declineSupplementByCode(store, domain, explicitCode);
+      }
+      if (targetCandidateId) {
+        const matched = await matchSupplementCandidates(store, access, domain, { dataDir });
+        const hit = matched.find((c) => c.id === targetCandidateId || c.code === targetCandidateId);
+        if (hit) return declineSupplementByCode(store, domain, hit.code);
+      }
+    }
+    throw new Error("申请号或原件已失效，未新增读取。");
+  }
+
+  for (const domain of domains) {
+    const matched = await matchSupplementCandidates(store, access, domain, {
+      dataDir,
+      ...(request.code ? { offerCode: request.code } : {}),
+    });
+    const hit = matched.find(
+      (c) =>
+        (targetCandidateId && (c.id === targetCandidateId || c.code === targetCandidateId)) ||
+        (request.projectId &&
+          request.relativePath &&
+          c.projectId === request.projectId &&
+          c.relativePath === request.relativePath.replaceAll("\\", "/"))
+    );
+    const code = hit?.code ?? request.code ?? request.id;
+    const projectId = hit?.projectId ?? request.projectId;
+    const relativePath = hit?.relativePath ?? request.relativePath;
+    if (!code || !projectId || !relativePath) continue;
+    if (!offeredSupplementByCode(store, domain, code, Date.now())) continue;
+
+    const msg = await approveSupplementCandidate(
+      store,
+      access,
+      domain,
+      {
+        code,
+        candidateId: hit?.id ?? request.candidateId,
+        projectId,
+        relativePath,
+        popup,
+      },
+      undefined,
+      refresh,
+      { dataDir }
+    );
+    check(msg.startsWith("已确认单次只读补查"), msg);
+    return msg;
+  }
+
+  throw new Error(UNAVAILABLE_MSG);
 }

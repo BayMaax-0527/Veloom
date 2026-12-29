@@ -10,6 +10,7 @@ import {
 } from "@veloom/context-loom/core/Contracts";
 import { type CoreBackup, type Personal, parseSnapshot } from "@veloom/context-loom/core/SnapshotSchema";
 import { base, command, type TaskOperation } from "@veloom/context-loom/core/TaskContract";
+import { runSleepConsolidation } from "@veloom/context-loom/lite/LoomConsolidation";
 import {
   actOnCard,
   chat,
@@ -63,6 +64,7 @@ import {
   syncLiteSources,
 } from "./LiteSources.js";
 import { purgeLegacyTemporaryBuffers, releaseTemporaryBuffers } from "./LiteTemporaryBuffer.js";
+import { attachSupplementCandidatesToView, handleApproveSupplementCommand } from "./LiteSupplementMatch.js";
 import { handleTemporaryScope, nextTemporaryWake, runTemporaryScopes } from "./LiteTemporaryScope.js";
 import { collectWatched, watchTargets } from "./LiteWatch.js";
 import { extractLiteGlossaryTerms } from "./LoomGlossaryTerms.js";
@@ -330,7 +332,9 @@ export class LiteAssistant {
       quiet: isWithinQuietHours(this.rt.cachedPreferences.quietHours),
       digestTime: sel.automation?.digestTime,
       allowQuietOverride: sel.automation?.allowQuietOverride === true,
-      quietEnd: this.rt.cachedPreferences.quietHours?.end,
+      quietEnd: this.rt.cachedPreferences.quietHours?.enabled
+        ? this.rt.cachedPreferences.quietHours.end
+        : undefined,
       publicResearch: createPublicResearch(session),
       authRevision: access.auth.revision,
       crossDomain: sel.automation?.crossDomain === true,
@@ -410,20 +414,29 @@ export class LiteAssistant {
     const { store } = this;
     syncLiteSources(store, access);
     this.models = foregroundModels(access);
-    const view = (limit?: number, around?: { turnId: string; before?: number; after?: number }) => ({
-      ...(around
-        ? this.viewAroundTurn(around.turnId, access.enabled, { before: around.before, after: around.after })
-        : appendReadOnlyFactInspectCards(
-            store.db,
-            viewLoom(store.db, access.enabled, limit),
-            access.enabled,
-            this.inspectedFactIds
-          )),
-      ...(access.enabled && !popup
-        ? { grants: activeGrants(store, access.auth, this.delivery?.delegations) }
-        : {}),
-      ...this.state(popup),
-    });
+    const view = async (limit?: number, around?: { turnId: string; before?: number; after?: number }) =>
+      attachSupplementCandidatesToView(
+        store,
+        access,
+        {
+          ...(around
+            ? this.viewAroundTurn(around.turnId, access.enabled, {
+                before: around.before,
+                after: around.after,
+              })
+            : appendReadOnlyFactInspectCards(
+                store.db,
+                viewLoom(store.db, access.enabled, limit),
+                access.enabled,
+                this.inspectedFactIds
+              )),
+          ...(access.enabled && !popup
+            ? { grants: activeGrants(store, access.auth, this.delivery?.delegations) }
+            : {}),
+          ...this.state(popup),
+        },
+        { dataDir: this.rt.dataDir, popup }
+      );
     if (r.op === "search") {
       check(!popup, "请在主窗口搜索历史动态");
       const search = this.searchTurns(
@@ -444,8 +457,8 @@ export class LiteAssistant {
     }
     if (r.op === "view" || r.op === "stop" || r.op === "revokeGrant") {
       return r.op === "view" && r.aroundTurnId
-        ? view(r.limit, { turnId: r.aroundTurnId, before: r.before, after: r.after })
-        : view(r.op === "view" ? r.limit : undefined);
+        ? await view(r.limit, { turnId: r.aroundTurnId, before: r.before, after: r.after })
+        : await view(r.op === "view" ? r.limit : undefined);
     }
     if (r.op === "previewProduct") {
       check(access.enabled && !popup, "请在主窗口打开成果");
@@ -456,13 +469,23 @@ export class LiteAssistant {
     if (r.op === "openProduct" || r.op === "saveProduct") {
       check(access.enabled && !popup, "请在主窗口打开成果");
       await handleProduct(this.rt, store, r, access);
-      return view();
+      return await view();
     }
     if (r.op === "create") {
       const workId = createManual(store, r, Date.now(), { local: !access.enabled });
-      return { ...view(), workId };
+      return { ...(await view()), workId };
     } else if (r.op === "update") updateWork(store, r, Date.now(), access.enabled);
-    else {
+    else if (r.op === "approve_supplement") {
+      await handleApproveSupplementCommand({
+        store,
+        access,
+        request: r,
+        popup,
+        refresh: this.access,
+        dataDir: this.rt.dataDir,
+      });
+      this.notify("supplement");
+    } else {
       check(access.enabled, "请先开启智能体");
       if (r.op === "read")
         store.db
@@ -554,7 +577,7 @@ export class LiteAssistant {
                 })
               : await chat(store, io, r, true, configure(io.signal));
             if (changed) syncLiteSources(store, await this.access());
-            return { ...view(), replyId };
+            return { ...(await view()), replyId };
           } else await actOnCard(store, r, io);
         } finally {
           session.close();
@@ -562,7 +585,7 @@ export class LiteAssistant {
         }
       }
     }
-    return view();
+    return await view();
   }
   async preference(applied: AppliedProduct) {
     const access = await this.access();
@@ -722,8 +745,8 @@ export class LiteAssistant {
         shouldRunIdleConsolidation({
           db: this.store.db,
           now: io.now,
-          lastConsolidationAt: this.lastConsolidationAt,
-          hasActiveForeground: this.runs.list().length > 0 || this.foreground.size > 0,
+          lastConsolidationAt: this.lastConsolidationAt ?? 0,
+          hasActiveForeground: (this.runs?.list().length ?? 0) > 0 || (this.foreground?.size ?? 0) > 0,
         });
       const working: LiteIO = {
         ...io,
@@ -771,6 +794,8 @@ export class LiteAssistant {
         this.lastConsolidationAt = Date.now();
         if (this.sleepConsolidationHook) {
           await this.sleepConsolidationHook(this.store, working);
+        } else {
+          await runSleepConsolidation(this.store, working, { minReviewPending: 0 });
         }
       }
       response.published += temporary.published;

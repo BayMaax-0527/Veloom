@@ -15,9 +15,12 @@ export function productName(card: LiteCardView, product: Product) {
   const source = card.citations.find((c) => c.originalId === product.fileRef);
   return source?.title || product.title || translate("lc.prod.fileRevFallback");
 }
+export function isWorkbookPlanOp(op: LiteFilePlan["intent"]["op"]): boolean {
+  return op === "move_detail" || op === "update_cells" || op === "append_detail_row";
+}
 export function ProductIcon({ product }: { product: Product }) {
   const draft = "bodyText" in product;
-  const sheet = !draft && product.intent.op === "move_detail";
+  const sheet = !draft && isWorkbookPlanOp(product.intent.op);
   const Icon = draft ? Mail : sheet ? FileSpreadsheet : FileText;
   return (
     <span className={styles.icon} data-sheet={sheet || undefined}>

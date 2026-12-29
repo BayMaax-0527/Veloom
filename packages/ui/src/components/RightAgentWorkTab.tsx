@@ -42,6 +42,7 @@ import { LoomiDismissActionButton } from "./LoomiDismissFeedback.js";
 import { LoomiDuePill } from "./LoomiDuePill.js";
 import { LoomiOutcomeList, VersionLinks } from "./LoomiOutcomeList.js";
 import { products } from "./LoomiProducts.js";
+import { LoomiSupplementCandidates } from "./LoomiSupplementCandidates.js";
 
 const progressKeys: Record<LiteState, I18nKey> = {
   open: "dr.work.stateOpen",
@@ -681,6 +682,7 @@ function AgentDetails({
                 )}
 
                 {card && <LoomiOutcomeList agent={agent} card={card} overview />}
+                {card && <LoomiSupplementCandidates card={card} agent={agent} />}
                 {hasMasterFooter && (
                   <div className={cardStyles.foot}>
                     <div className={insp.cardFootBar}>

@@ -25,7 +25,7 @@ import { useDeliveryHistory } from "./AgentDelivery.js";
 import { canRevoke, canVerify, needsAttention, statuses, time } from "./CoreDeliveryReviewParts.js";
 import { workDateFormatter } from "./LoomDateFormat.js";
 import styles from "./LoomiMattersPanel.module.css";
-import { openCard, type Product, productName, products, Risk } from "./LoomiProducts.js";
+import { isWorkbookPlanOp, openCard, type Product, productName, products, Risk } from "./LoomiProducts.js";
 
 export interface LoomiMatterItem {
   key: string;
@@ -456,7 +456,7 @@ export function LoomiMattersPanel({
                   <div className={styles.quickChips}>
                     {deliverables.slice(0, 2).map((p) => {
                       const isDraft = "bodyText" in p;
-                      const isSheet = !isDraft && p.intent.op === "move_detail";
+                      const isSheet = !isDraft && isWorkbookPlanOp(p.intent.op);
                       const label = productName(card, p);
                       const fullLabel = isDraft && p.recipient ? `${p.recipient} · ${label}` : label;
                       return (

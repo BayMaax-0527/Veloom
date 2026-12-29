@@ -12,12 +12,15 @@ export interface LitePublicEvidenceView {
 }
 export interface LiteSupplementCandidate {
   id: string;
+  code?: string;
   projectId: string;
+  projectName?: string;
   relativePath: string;
   label: string;
   purpose: string;
   until?: string;
   cardId?: string;
+  domain?: LiteDomain;
 }
 export interface LiteFilePlan {
   id: string;
@@ -329,6 +332,7 @@ export interface LiteView {
 export interface LiteApproveSupplementRequest {
   op: "approve_supplement";
   id?: string;
+  code?: string;
   candidateId?: string;
   cardId?: string;
   projectId?: string;
@@ -398,6 +402,7 @@ export type LiteRequest =
   | { op: "correct"; factId: string; text: string; validFrom?: number }
   | { op: "undo"; factId: string }
   | { op: "stopPreference"; factId: string }
+  | LiteApproveSupplementRequest
   | {
       op: "edit";
       cardId: string;

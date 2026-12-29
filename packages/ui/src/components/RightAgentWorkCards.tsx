@@ -19,7 +19,7 @@ import { pushFloatingToast } from "./FloatingToast.js";
 import type { WorkProduct as Product, WorkProductEdit as ProductEdit } from "./RightAgentWorkEditors.js";
 import insp from "./RightAgentWorkInspector.module.css";
 import cardStyles from "./LoomiCards.module.css";
-import { openCard, productName, Workbook } from "./LoomiProducts.js";
+import { isWorkbookPlanOp, openCard, productName, Workbook } from "./LoomiProducts.js";
 
 export interface DeliverableCardProps {
   agent: AgentController;
@@ -72,9 +72,10 @@ export function DeliverableCard({
       alive = false;
     };
   }, [attachmentRefsKey, card.citations, card.domain]);
-  const isSheet = !draft && p.intent.op === "move_detail";
+  const isSheet = !draft && isWorkbookPlanOp(p.intent.op);
   const current = card.state === "open" || card.state === "prepared";
   const rewrite = !draft && p.intent.op === "replace_text" ? p.intent : undefined;
+  const hunks = !draft && p.intent.op === "replace_hunks" ? p.intent.hunks : undefined;
   const linkedOption =
     !draft && p.optionId ? card.facets.advice?.options?.find((o) => o.id === p.optionId) : undefined;
   const selectableOption =
@@ -266,6 +267,15 @@ export function DeliverableCard({
                     <div className={cardStyles.diffBox} role="group" aria-label={t("dr.file.diffAria")}>
                       <div className={cardStyles.diffDel}>− {rewrite.before}</div>
                       <div className={cardStyles.diffAdd}>+ {rewrite.after}</div>
+                    </div>
+                  ) : hunks ? (
+                    <div className={cardStyles.diffBox} role="group" aria-label={t("dr.file.diffAria")}>
+                      {hunks.map((h, idx) => (
+                        <div key={idx}>
+                          <div className={cardStyles.diffDel}>− {h.before}</div>
+                          <div className={cardStyles.diffAdd}>+ {h.after}</div>
+                        </div>
+                      ))}
                     </div>
                   ) : p.verified && p.workbook ? (
                     <>

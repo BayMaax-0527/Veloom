@@ -449,9 +449,9 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
              FROM narrative_facts
              WHERE domain=? AND topic_key=? AND fact_kind=? AND scope_target=?
                AND fact_id<>? AND recorded_until IS NULL
-               AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?)`
+               AND created_at<? AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?)`
           )
-          .all(domain, f.topicKey, f.factKind, scope, saved, now, now) as Array<{
+          .all(domain, f.topicKey, f.factKind, scope, saved, now, now, now) as Array<{
           fact_id: string;
           supersession_key: string | null;
           narrative: string;
@@ -465,8 +465,8 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
         });
         if (hasConflictingDrift) {
           db.prepare(
-            "UPDATE narrative_facts SET review_at=min(coalesce(review_at,?),?) WHERE fact_id=? AND recorded_until IS NULL"
-          ).run(now, now, saved);
+            "UPDATE narrative_facts SET review_at=coalesce(review_at,?) WHERE fact_id=? AND recorded_until IS NULL"
+          ).run(now, saved);
         }
       }
     }

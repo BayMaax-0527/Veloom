@@ -24,7 +24,15 @@ import { LoomiDismissFeedbackRow } from "./LoomiDismissFeedback.js";
 import { LoomiDuePill } from "./LoomiDuePill.js";
 import { LoomiMultiBriefCard } from "./LoomiMultiBriefCard.js";
 import { outcomeItems, LoomiOutcomeList } from "./LoomiOutcomeList.js";
-import { openCard, type Product, productName, products, Workbook } from "./LoomiProducts.js";
+import {
+  isWorkbookPlanOp,
+  openCard,
+  type Product,
+  productName,
+  products,
+  Workbook,
+} from "./LoomiProducts.js";
+import { LoomiSupplementCandidates } from "./LoomiSupplementCandidates.js";
 import {
   TablePreview,
   LoomiArtifactCard,
@@ -53,7 +61,7 @@ function DeliverableSubRow({
 }) {
   const { t } = useT();
   const isDraft = "bodyText" in product;
-  const isSheet = !isDraft && product.intent.op === "move_detail";
+  const isSheet = !isDraft && isWorkbookPlanOp(product.intent.op);
   const title = productName(card, product);
   return (
     <div className={styles.subitem}>
@@ -440,6 +448,15 @@ function SingleTurnCard({
                   <div className={styles.diffDel}>− {singlePlan.intent.before}</div>
                   <div className={styles.diffAdd}>+ {singlePlan.intent.after}</div>
                 </div>
+              ) : singlePlan.intent.op === "replace_hunks" ? (
+                <div className={styles.diffBox}>
+                  {singlePlan.intent.hunks.slice(0, 2).map((h, idx) => (
+                    <div key={idx}>
+                      <div className={styles.diffDel}>− {h.before}</div>
+                      <div className={styles.diffAdd}>+ {h.after}</div>
+                    </div>
+                  ))}
+                </div>
               ) : null)}
 
             {risk && (
@@ -464,6 +481,7 @@ function SingleTurnCard({
             ))}
           </div>
         )}
+        <LoomiSupplementCandidates card={card} agent={agent} />
 
         {/* Unified Split Footer */}
         <div className={styles.foot}>

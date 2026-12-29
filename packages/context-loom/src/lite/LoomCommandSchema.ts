@@ -170,6 +170,7 @@ export const liteCommand = z.discriminatedUnion("op", [
     .strictObject({
       op: z.literal("approve_supplement"),
       id: token.optional(),
+      code: token.optional(),
       candidateId: token.optional(),
       cardId: token.optional(),
       projectId: token.optional(),
@@ -180,7 +181,7 @@ export const liteCommand = z.discriminatedUnion("op", [
       retain: z.boolean().optional(),
       decline: z.boolean().optional(),
     })
-    .refine((r) => Boolean(r.id || r.candidateId), "缺少补证候选项标识"),
+    .refine((r) => Boolean(r.id || r.candidateId || r.code), "缺少补证候选项标识"),
   z.strictObject({
     op: z.literal("correct"),
     factId: token,
@@ -193,4 +194,4 @@ export const liteCommand = z.discriminatedUnion("op", [
 
 export type ParsedLiteCommand = LiteRequest | LiteApproveSupplementRequest;
 export const parseExtendedCommand = (data: unknown): ParsedLiteCommand => liteCommand.parse(data);
-export const parseCommand = (data: unknown): LiteRequest => liteCommand.parse(data) as LiteRequest;
+export const parseCommand = (data: unknown): LiteRequest => liteCommand.parse(data);

@@ -50,4 +50,9 @@ export const ZH_CN_MESSAGES = {
   "lc.card.routeSimilarToDigest": "此类动态改为汇总提醒",
   "lc.card.routedSimilarToDigest": "已将此类动态改为汇总提醒",
   "dr.editor.publicEvidenceSource": "公开核实出处",
+  "lc.supplement.singleReadHint": "单次只读核实 · 不留记忆",
+  "lc.supplement.approveRead": "允许单次读取",
+  "lc.supplement.declineRead": "拒绝",
+  "lc.supplement.approvedToast": "已允许单次只读补查",
+  "lc.supplement.declinedToast": "已拒绝该补查申请",
 } as const;

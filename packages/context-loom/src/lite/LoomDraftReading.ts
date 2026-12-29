@@ -53,7 +53,13 @@ export async function askDraft(
       );
       check(coverage.add(id, start, bounds.next ?? bounds.length), "文件续读未前进");
       const file = raw as Record<string, unknown>;
-      files[id] = { ...file, fileRef: id, allowedIntent: file.sheets ? "move_detail" : "replace_text" };
+      files[id] = {
+        ...file,
+        fileRef: id,
+        allowedIntent: file.sheets
+          ? ["move_detail", "update_cells", "append_detail_row"]
+          : ["replace_text", "replace_hunks"],
+      };
       advanced = true;
     }
     check(advanced, "文件续读未前进");

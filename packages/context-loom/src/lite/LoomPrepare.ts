@@ -9,6 +9,7 @@ import {
 } from "./LoomDraftAmountAudit.js";
 import { collision, filterAuthorizedDraftCc } from "./ConversationProducts.js";
 import { extractTargetHints, selectApplicableFacts, serializeBudgetedFacts } from "./LoomContextSelection.js";
+import { queryVerifiedVoiceSamples } from "./LoomEntityAliases.js";
 import { isPreferenceStopped } from "./LoomPreference.js";
 import { reviewable } from "./LoomFactReview.js";
 import { check, key } from "../core/Contracts.js";
@@ -216,15 +217,28 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
           }
         }
       } else {
-        const fallbackRows = db
-          .prepare(
-            "SELECT o.*,s.category FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.domain=? AND s.access_tier='full' AND s.collection_state='active' AND o.domain=s.domain AND o.origin_class='owner' AND o.active=1 AND (o.source_id=? OR (?<>'' AND json_extract(o.metadata_json,'$.mail.account')=?)) ORDER BY occurred_at DESC LIMIT 3"
-          )
-          .all(w.domain, person.source_id, same, same) as unknown as Original[];
-        for (const r of fallbackRows) {
-          if (!seenVoiceIds.has(r.original_id) && voiceEntries.length < 9) {
-            seenVoiceIds.add(r.original_id);
-            voiceEntries.push({ original: r, genericVoice: true });
+        const verifiedAliasRows = queryVerifiedVoiceSamples(db, w.domain, [who], {
+          maxSamples: 3,
+          now: io.now,
+        });
+        if (verifiedAliasRows.length > 0) {
+          for (const r of verifiedAliasRows) {
+            if (!seenVoiceIds.has(r.original_id) && voiceEntries.length < 9) {
+              seenVoiceIds.add(r.original_id);
+              voiceEntries.push({ original: r });
+            }
+          }
+        } else {
+          const fallbackRows = db
+            .prepare(
+              "SELECT o.*,s.category FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.domain=? AND s.access_tier='full' AND s.collection_state='active' AND o.domain=s.domain AND o.origin_class='owner' AND o.active=1 AND (o.source_id=? OR (?<>'' AND json_extract(o.metadata_json,'$.mail.account')=?)) ORDER BY occurred_at DESC LIMIT 3"
+            )
+            .all(w.domain, person.source_id, same, same) as unknown as Original[];
+          for (const r of fallbackRows) {
+            if (!seenVoiceIds.has(r.original_id) && voiceEntries.length < 9) {
+              seenVoiceIds.add(r.original_id);
+              voiceEntries.push({ original: r, genericVoice: true });
+            }
           }
         }
       }

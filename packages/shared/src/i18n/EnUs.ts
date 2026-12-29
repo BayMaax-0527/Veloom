@@ -66,6 +66,11 @@ export const EN_US_MESSAGES = {
   "lc.card.routeSimilarToDigest": "Route similar updates to digest",
   "lc.card.routedSimilarToDigest": "Similar updates routed to digest",
   "dr.editor.publicEvidenceSource": "Verified public source",
+  "lc.supplement.singleReadHint": "Single-read verification · No memory retained",
+  "lc.supplement.approveRead": "Allow single read",
+  "lc.supplement.declineRead": "Decline",
+  "lc.supplement.approvedToast": "Single-read verification allowed",
+  "lc.supplement.declinedToast": "Verification request declined",
 } as const;
 
 type VerifyNoExtraEnUsKeys =
