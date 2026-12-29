@@ -56,7 +56,7 @@ interface RightWorkbenchTabBodyProps {
   ) => void | boolean | Promise<void | boolean>;
   allowChatTodo?: boolean;
   onAttachFileToChat?: (attachment: PromptAttachment) => void;
-  onAttachImageToChat?: (attachment: PromptAttachment) => void;
+  onAttachImageToChat?: (attachment: PromptAttachment) => void | boolean | Promise<void | boolean>;
   onOpenInSpace?: (filePath: string) => void;
   onOpenFiles: (replaceGuideId?: string) => void;
   onOpenSidechat?: (replaceGuideId?: string) => void;

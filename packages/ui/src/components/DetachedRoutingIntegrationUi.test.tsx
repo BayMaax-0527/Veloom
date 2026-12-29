@@ -13,6 +13,31 @@ import { installMockVeloomClient } from "../services/VeloomClient.js";
 import { DetachedWorkbenchWindow } from "./DetachedWorkbenchWindow.js";
 import { clearAllMigratingTerminals } from "./UseWorkbenchDockSync.js";
 
+vi.mock("@xterm/xterm", () => {
+  class FakeTerminal {
+    cols = 80;
+    rows = 24;
+    options: Record<string, unknown> = {};
+    buffer = { active: { length: 0, getLine: () => undefined } };
+    write = vi.fn();
+    writeln = vi.fn();
+    clear = vi.fn();
+    focus = vi.fn();
+    dispose = vi.fn();
+    getSelection = vi.fn(() => "npm test failed: exit 1");
+    loadAddon = vi.fn();
+    open = vi.fn();
+    onData = vi.fn(() => ({ dispose: vi.fn() }));
+  }
+  return { Terminal: FakeTerminal };
+});
+
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class {
+    fit = vi.fn();
+  },
+}));
+
 const PROJECT_ID = "proj-alpha";
 const PROJECT_ROOT = "/proj/alpha";
 const PROJECT_NAME = "松塔项目";
@@ -555,5 +580,182 @@ describe("DetachedWorkbenchWindow end-to-end dock & Send-to-AI routing integrati
       expect(screen.getByText("未能转发到主窗口，请重试")).toBeTruthy();
     });
     expect(screen.queryByTestId("detached-send-ai-feedback")).toBeNull();
+  });
+
+  it("propagates forwardToMainChat failure across non-preview tabs (artifact, changes, browser, terminal) without green pill feedback or duplicate browser toasts", async () => {
+    const forwardSpy = vi
+      .fn<(payload: WorkbenchForwardToChatPayload) => Promise<{ ok: boolean; error?: string }>>()
+      .mockResolvedValueOnce({ ok: false, error: "main offline" }) // artifact failure
+      .mockResolvedValueOnce({ ok: false, error: "main offline" }) // changes summary failure
+      .mockResolvedValueOnce({ ok: false, error: "main offline" }) // changes file-diff failure
+      .mockResolvedValueOnce({ ok: false, error: "main offline" }) // browser failure
+      .mockResolvedValueOnce({ ok: true }) // browser success
+      .mockResolvedValueOnce({ ok: false, error: "main offline" }) // terminal failure
+      .mockResolvedValueOnce({ ok: true }); // terminal success
+
+    const htmlArtifactTab: WorkbenchSerializedTab = {
+      id: "artifact:html-fail",
+      kind: "artifact",
+      lang: "html",
+      code: "<section><h1>松塔故障验证</h1></section>",
+      title: "看板原型",
+    };
+    const changesTab: WorkbenchSerializedTab = {
+      id: "changes",
+      kind: "changes",
+      title: "变更",
+      initialSubTab: "git",
+    };
+    const browserTab: WorkbenchSerializedTab = {
+      id: "browser:docs-1",
+      kind: "browser",
+      title: "Docs",
+      initialUrl: "https://example.com/docs",
+      currentUrl: "https://example.com/docs",
+    };
+    const terminalTab: WorkbenchSerializedTab = {
+      id: "terminal:term-1",
+      kind: "terminal",
+      title: "终端",
+    };
+
+    const initialPayload = makeDetachedPayload({
+      windowId: "det-nonpreview-fail",
+      tabs: [htmlArtifactTab, changesTab, browserTab, terminalTab],
+      activeTabId: htmlArtifactTab.id,
+      originKind: "space",
+      mainSummary: makeMainSummary({ mainNavTab: "space", projectId: PROJECT_ID }),
+      recentSessions: RECENT_SESSIONS,
+    });
+
+    ({ restore: restoreClient } = installMockVeloomClient({
+      settings: { getPreferences: async () => makeZhPreferences() },
+      git: {
+        status: async () => ({
+          isRepo: true,
+          branch: "feat/routing",
+          ahead: 0,
+          behind: 0,
+          files: [
+            {
+              path: `${PROJECT_ROOT}/src/app.ts`,
+              relativePath: "src/app.ts",
+              status: "modified",
+              staged: false,
+              unstaged: true,
+              additions: 3,
+              deletions: 1,
+            },
+          ],
+        }),
+        diff: async () => ({
+          filePath: `${PROJECT_ROOT}/src/app.ts`,
+          relativePath: "src/app.ts",
+          staged: false,
+          isBinary: false,
+          isUntracked: false,
+          oldContent: "const ok = false;\n",
+          newContent: "const ok = true;\n",
+          patch: "@@ -1 +1 @@\n-const ok = false;\n+const ok = true;\n",
+        }),
+      },
+      terminal: {
+        create: async () => ({ id: "pty-fail-1", shell: "zsh", cwd: PROJECT_ROOT }),
+        resize: async () => ({ ok: true }),
+        write: async () => ({ ok: true }),
+        kill: async () => ({ ok: true }),
+        onEvent: () => () => {},
+      },
+      workbench: {
+        getState: async () => initialPayload,
+        forwardToMainChat: forwardSpy,
+      },
+    }));
+
+    render(<DetachedWorkbenchWindow windowId="det-nonpreview-fail" />);
+
+    // 1. Artifact tab failure: shows error toast and suppresses green inline pill feedback
+    fireEvent.click(await screen.findByTestId("detached-send-ai-btn"));
+    await waitFor(() => expect(forwardSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(screen.getByText("未能转发到主窗口，请重试")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("detached-send-ai-feedback")).toBeNull();
+
+    // 2. Changes tab (git summary + selected file diff) failures suppress green inline pill feedback
+    fireEvent.click(screen.getByRole("tab", { name: "变更审阅" }));
+    const fileRowBtn = await screen.findByRole("button", { name: /app\.ts/ });
+    fireEvent.click(await screen.findByTestId("detached-send-ai-btn"));
+    await waitFor(() => expect(forwardSpy).toHaveBeenCalledTimes(2));
+    expect(forwardSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: expect.objectContaining({
+          type: "send_selection",
+          text: expect.stringContaining("src/app.ts"),
+        }),
+      })
+    );
+    expect(screen.queryByTestId("detached-send-ai-feedback")).toBeNull();
+
+    fireEvent.click(fileRowBtn);
+    await waitFor(() => {
+      expect(screen.getByText("const ok = true;")).toBeTruthy();
+    });
+    fireEvent.click(await screen.findByTestId("detached-send-ai-btn"));
+    await waitFor(() => expect(forwardSpy).toHaveBeenCalledTimes(3));
+    expect(forwardSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: expect.objectContaining({
+          type: "send_selection",
+          text: expect.stringContaining("const ok = true;"),
+        }),
+      })
+    );
+    expect(screen.queryByTestId("detached-send-ai-feedback")).toBeNull();
+
+    // 3. Browser tab failure suppresses green pill feedback AND suppresses browser sentPage/sentSelection toast
+    fireEvent.click(screen.getByRole("tab", { name: "Docs" }));
+    fireEvent.click(await screen.findByTestId("detached-send-ai-btn"));
+    await waitFor(() => expect(forwardSpy).toHaveBeenCalledTimes(4));
+    expect(forwardSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: expect.objectContaining({
+          type: "send_selection",
+          text: expect.stringContaining("https://example.com/docs"),
+        }),
+      })
+    );
+    expect(screen.queryByTestId("detached-send-ai-feedback")).toBeNull();
+    expect(screen.queryByText("已提取网页正文发往对话")).toBeNull();
+    expect(screen.queryByText("已提取网页选区发往对话")).toBeNull();
+
+    // Browser tab success shows pill feedback WITHOUT duplicating RightBrowserTab floating toast
+    fireEvent.click(await screen.findByTestId("detached-send-ai-btn"));
+    await waitFor(() => expect(forwardSpy).toHaveBeenCalledTimes(5));
+    await waitFor(() => {
+      expect(screen.getByTestId("detached-send-ai-feedback").textContent).toBe("已发至「新对话」");
+    });
+    expect(screen.queryByText("已提取网页正文发往对话")).toBeNull();
+    expect(screen.queryByText("已提取网页选区发往对话")).toBeNull();
+
+    // 4. Terminal tab failure suppresses green pill feedback, and subsequent success flashes green feedback
+    fireEvent.click(screen.getByRole("tab", { name: /终端|zsh/ }));
+    fireEvent.click(await screen.findByTestId("detached-send-ai-btn"));
+    await waitFor(() => expect(forwardSpy).toHaveBeenCalledTimes(6));
+    expect(forwardSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: expect.objectContaining({
+          type: "send_selection",
+          text: expect.stringContaining("npm test failed: exit 1"),
+        }),
+      })
+    );
+    expect(screen.queryByTestId("detached-send-ai-feedback")).toBeNull();
+
+    fireEvent.click(await screen.findByTestId("detached-send-ai-btn"));
+    await waitFor(() => expect(forwardSpy).toHaveBeenCalledTimes(7));
+    await waitFor(() => {
+      expect(screen.getByTestId("detached-send-ai-feedback").textContent).toBe("已发至「新对话」");
+    });
   });
 });

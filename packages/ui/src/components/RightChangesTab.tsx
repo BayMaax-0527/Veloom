@@ -37,7 +37,7 @@ interface RightChangesTabProps {
   onApplyDraft: (draft: CanvasDraftRecord) => Promise<void>;
   onRejectDraft: (draftId: string) => Promise<void>;
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
-  onSendDiffToChat?: (prompt: string) => void;
+  onSendDiffToChat?: (prompt: string) => void | boolean | Promise<void | boolean>;
 }
 
 export function RightChangesTab({
@@ -154,22 +154,22 @@ export function RightChangesTab({
     if (active && onSendDiffToChat && subTab === "git" && status?.isRepo) {
       if (selectedFile) {
         if (diffData && !diffData.isBinary) {
-          onRegisterSendAction(() => {
+          onRegisterSendAction(async () => {
             const snippet = (diffData.patch || "").slice(0, 6000);
-            onSendDiffToChat(
+            const res = await onSendDiffToChat(
               t("dr.git.promptFileDiff", {
                 path: selectedFile.file.relativePath,
                 scope: selectedFile.staged ? t("dr.git.staged") : t("dr.field.workspace"),
                 snippet,
               })
             );
-            return true;
+            return res !== false;
           });
         } else {
           onRegisterSendAction(null);
         }
       } else if (status.files.length > 0) {
-        onRegisterSendAction(() => {
+        onRegisterSendAction(async () => {
           const summary = status.files
             .slice(0, 40)
             .map(
@@ -177,14 +177,14 @@ export function RightChangesTab({
                 `- [${statusBadge(f.status).letter}] \`${f.relativePath}\` (+${f.additions} / -${f.deletions})`
             )
             .join("\n");
-          onSendDiffToChat(
+          const res = await onSendDiffToChat(
             t("dr.git.promptSummary", {
               branch: status.branch ?? "HEAD",
               count: status.files.length,
               summary,
             })
           );
-          return true;
+          return res !== false;
         });
       } else {
         onRegisterSendAction(null);

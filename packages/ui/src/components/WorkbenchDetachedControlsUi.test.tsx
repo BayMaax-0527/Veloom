@@ -168,6 +168,73 @@ describe("WorkbenchDockActionMenu & RightWorkbenchTabStrip detached dock control
     );
   });
 
+  it("Case B falls back to Case C split menu on cross-project chat dock without leaking other project's active session title", () => {
+    const onDockToMain = vi.fn();
+    const { rerender } = render(
+      <WorkbenchDockActionMenu
+        dockContext={makeBaseDockContext({
+          mainNavTab: "chat",
+          mainProjectId: "proj-other",
+          mainActiveSessionId: "sess-other",
+          mainActiveSessionTitle: "Project B Secret",
+          originKind: "chat",
+          originSessionId: "sess-2",
+          recentSessions: makeRecentSessions(3),
+          activePreviewFilePath: "/proj/alpha/spec.md",
+          isSinglePreviewTab: true,
+        })}
+        projectId="proj-1"
+        onDockToMain={onDockToMain}
+      />
+    );
+
+    expect(screen.getByTestId("detached-dock-split-group")).toBeTruthy();
+    const primaryBtn = screen.getByTestId("detached-dock-to-main-btn");
+    const trigger = screen.getByTestId("detached-dock-menu-trigger");
+    expect(primaryBtn.textContent).toContain("移入对话右栏");
+    expect(primaryBtn.getAttribute("data-tooltip")).toBe("移入「会话 2」右栏");
+    expect(primaryBtn.getAttribute("title")).toBe("移入「会话 2」右栏");
+    expect(document.body.innerHTML).not.toContain("Project B Secret");
+
+    fireEvent.click(primaryBtn);
+    expect(onDockToMain).toHaveBeenCalledWith({ dockMode: "chat_pane" });
+
+    fireEvent.click(trigger);
+    expect(screen.getByTestId("detached-dock-menu")).toBeTruthy();
+    expect(screen.getByTestId("detached-dock-menu-new-chat").textContent).toContain("移入新对话右栏");
+    expect(screen.getByTestId("detached-dock-menu-session-sess-1").textContent).toContain("会话 1");
+    expect(screen.getByTestId("detached-dock-menu-open-space").textContent).toContain("仅在空间打开当前文件");
+    expect(document.body.innerHTML).not.toContain("Project B Secret");
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByTestId("detached-dock-menu")).toBeNull();
+
+    // Space-origin detached window with Main on another project's Chat also uses split mode with New Chat tooltip
+    rerender(
+      <WorkbenchDockActionMenu
+        dockContext={makeBaseDockContext({
+          mainNavTab: "chat",
+          mainProjectId: "proj-other",
+          mainActiveSessionId: "sess-other",
+          mainActiveSessionTitle: "Project B Secret",
+          originKind: "space",
+          originSessionId: null,
+          recentSessions: makeRecentSessions(3),
+          activePreviewFilePath: "/proj/alpha/spec.md",
+          isSinglePreviewTab: true,
+        })}
+        projectId="proj-1"
+        onDockToMain={onDockToMain}
+      />
+    );
+
+    expect(screen.getByTestId("detached-dock-split-group")).toBeTruthy();
+    expect(screen.getByTestId("detached-dock-menu-trigger")).toBeTruthy();
+    expect(screen.getByTestId("detached-dock-to-main-btn").getAttribute("data-tooltip")).toBe(
+      "移入「新对话」右栏"
+    );
+    expect(document.body.innerHTML).not.toContain("Project B Secret");
+  });
+
   it("Case C: renders Move to Chat Pane split button with keyboard-accessible portal menu, capped 5 recent sessions, and Open in Space item", () => {
     const onDockToMain = vi.fn();
     const sessions = makeRecentSessions(7);

@@ -61,8 +61,8 @@ interface RightBrowserTabProps {
   active: boolean;
   onTitleChange?: (title: string) => void;
   onUrlChange?: (url: string) => void;
-  onSendPageToChat?: (promptText: string) => void;
-  onAttachImageToChat?: (attachment: PromptAttachment) => void;
+  onSendPageToChat?: (promptText: string) => void | boolean | Promise<void | boolean>;
+  onAttachImageToChat?: (attachment: PromptAttachment) => void | boolean | Promise<void | boolean>;
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
 }
 
@@ -400,46 +400,51 @@ export function RightBrowserTab({
     }
   }
 
-  const handleExtractPageToChat = useCallback(async (): Promise<boolean> => {
-    if (!onSendPageToChat || !committedUrl) return false;
-    const wv = webviewRef.current;
-    let url = addressInput || committedUrl;
-    let title = pageTitle || url;
-    let excerpt = "";
-    let mode: "selection" | "page" = "page";
-    if (wv) {
-      try {
-        url = wv.getURL() || url;
-        title = wv.getTitle() || title;
-        const res = await wv.executeJavaScript<{
-          mode?: "selection" | "page";
-          text?: string;
-          tampered?: boolean;
-        }>(READABILITY_EXTRACT_SCRIPT);
-        if (res && !res.tampered && typeof res.text === "string" && res.text.trim()) {
-          excerpt = res.text.trim().slice(0, MAX_WEB_EXCERPT_CHARS);
-          mode = res.mode === "selection" ? "selection" : "page";
+  const handleExtractPageToChat = useCallback(
+    async (options?: { silentToast?: boolean }): Promise<boolean> => {
+      if (!onSendPageToChat || !committedUrl) return false;
+      const wv = webviewRef.current;
+      let url = addressInput || committedUrl;
+      let title = pageTitle || url;
+      let excerpt = "";
+      let mode: "selection" | "page" = "page";
+      if (wv) {
+        try {
+          url = wv.getURL() || url;
+          title = wv.getTitle() || title;
+          const res = await wv.executeJavaScript<{
+            mode?: "selection" | "page";
+            text?: string;
+            tampered?: boolean;
+          }>(READABILITY_EXTRACT_SCRIPT);
+          if (res && !res.tampered && typeof res.text === "string" && res.text.trim()) {
+            excerpt = res.text.trim().slice(0, MAX_WEB_EXCERPT_CHARS);
+            mode = res.mode === "selection" ? "selection" : "page";
+          }
+        } catch {
+          // fallback to title + URL only
         }
-      } catch {
-        // fallback to title + URL only
       }
-    }
-    const prompt = buildUntrustedWebExcerptPrompt({
-      mode,
-      title,
-      url,
-      excerpt,
-      translateFn: t,
-    });
-    onSendPageToChat(prompt);
-    flashToast(mode === "selection" ? t("dr.browser.sentSelection") : t("dr.browser.sentPage"));
-    return true;
-  }, [onSendPageToChat, committedUrl, addressInput, pageTitle, t]);
+      const prompt = buildUntrustedWebExcerptPrompt({
+        mode,
+        title,
+        url,
+        excerpt,
+        translateFn: t,
+      });
+      const sent = (await onSendPageToChat(prompt)) !== false;
+      if (sent && !options?.silentToast && mountedRef.current) {
+        flashToast(mode === "selection" ? t("dr.browser.sentSelection") : t("dr.browser.sentPage"));
+      }
+      return sent;
+    },
+    [onSendPageToChat, committedUrl, addressInput, pageTitle, t]
+  );
 
   useEffect(() => {
     if (!onRegisterSendAction) return;
     if (active && committedUrl && onSendPageToChat) {
-      onRegisterSendAction(handleExtractPageToChat);
+      onRegisterSendAction(() => handleExtractPageToChat({ silentToast: true }));
     } else if (active) {
       onRegisterSendAction(null);
     }
@@ -473,14 +478,16 @@ export function RightBrowserTab({
         .replace(/[\\/:*?"<>|]/g, "-")
         .slice(0, 32);
       if (!mountedRef.current) return;
-      onAttachImageToChat({
+      const attached = await onAttachImageToChat({
         id: `webcap-${Date.now().toString(36)}`,
         kind: "image",
         name: t("dr.browser.captureFilename", { title: rawTitle || "page" }),
         mimeType: "image/png",
         dataBase64,
       });
-      flashToast(t("dr.browser.capturedToast"));
+      if (mountedRef.current && attached !== false) {
+        flashToast(t("dr.browser.capturedToast"));
+      }
     } catch {
       if (mountedRef.current) flashToast(t("dr.browser.captureFailed"));
     } finally {
