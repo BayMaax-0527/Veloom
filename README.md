@@ -12,7 +12,7 @@
 
 *`Vela`（借风）+ `Loom`（编织）—— 从插件、MCP、本地文件夹、邮件与日历汇聚上下文，自动归纳关联、推演待办并预制方案与草稿*
 
-**简体中文** · [English](README_EN.md) · [更新日志](CHANGELOG.md) · [llms.txt](llms.txt)
+**简体中文** · [English](README_EN.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [llms.txt](llms.txt)
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/BayMaax-0527/Veloom?style=flat&logo=github)](https://github.com/BayMaax-0527/Veloom/stargazers)
@@ -51,7 +51,8 @@ Veloom 将 **主动式个人助理 Loomi（跨源整理、待办推演与方案/
 | **Veloom Surface（LoomSurface）** | 常规对话与 Loomi 原生内嵌声明式交互面板（`veloom-ui`：滑块/清单/参数联动图表/7 类 Loomi 建议卡）与离线 CSP 沙箱应用（`veloom-app`），交互状态落盘 SQLite、支持右栏双向同步与带权限复核的参数引用追问 |
 | **中立多引擎（不锁厂商）** | 平等接入本机官方 CLI（ACP：Antigravity / Codex / Qwen Code / Kimi Code / Copilot CLI / OpenCode）与直连 API（DeepSeek / OpenAI 兼容 / Gemini），不反代、不偷读凭证；按项目政策全面禁用 Claude CLI 与 Anthropic / Claude 模型 |
 | **可视化安全 Computer Use** | 主包 **0 MB 增量**的独立可安装插件，免装第三方桌面端即可通过后台无障碍树操控本地应用；配备实时画中画浮窗、模拟指针与点击波纹、协议层逐应用审批及 `⌘⇧Esc` 全局急停 |
-| **本地优先与安全克制** | 零云端账号托管、系统钥匙串加密、`local_only` 隐私栅栏、外发一次性 `permit()` 签发、以及 AST 强制的「仅系统废纸篓、零永久删除」铁则 |
+| **多窗口可拆卸工作台** | 右栏标签支持类似 Chrome 的单标签/整栏拖拽拆出独立窗口与跨窗口合并，支持从「空间」直接用独立窗口打开文档、Excel、脑图与浏览器，并明确路由「回到空间 / 移入对话右栏」与定向「发给 AI」 |
+| **本地优先与安全克制** | 零云端账号托管、项目目录与应用数据完全解耦（卸载不删用户文件）、标准 `.zip` 与 AES-256-GCM 加密 `.vbackup` 无损备份还原、系统钥匙串加密、`local_only` 隐私栅栏、外发一次性 `permit()` 签发，以及 AST 强制的「仅系统废纸篓、零永久删除」铁则 |
 
 ---
 
@@ -83,17 +84,27 @@ Loomi 持续只读地梳理已授权的邮件、本地工作区表格与多端�
 
 ![空间交互式思维导图画布](docs/assets/screenshots/03-space-mindmap-light.png)
 
-### 4. Computer Use 桌面自动操控：实时画中画监控与逐应用授权（深色主题）
+### 4. Chrome 式多窗口可拆卸工作台（浅色主题）
+右栏工作台与「空间」文件均支持一键或拖拽拆出为独立桌面窗口（单行顶栏自适应避让红绿灯），可自由跨显示器并排编辑思维导图、Excel、Word、PDF、终端与内置浏览器，支持多标签跨窗口拖拽合并（条外缩略图预览 ↔ 条内极简插入条）、一键「回到空间 / 移入指定对话右栏」及左下角定向「发给 AI」路由。
+
+![多窗口可拆卸工作台独立窗口](docs/assets/screenshots/07-detached-workbench-light.png)
+
+### 5. Computer Use 桌面自动操控：实时画中画监控与逐应用授权（深色主题）
 基于开源 MIT 协议的独立 `@deepseek-ai/dsh` 插件（无需安装 DSH 桌面端），默认通过后台无障碍树静默操作已授权桌面窗口、避免打断当前工作。右下角常驻紧凑实时画中画浮窗（多窗口切换、模拟指针与双环波纹、快捷键徽章、可展开步骤抽屉、一键放到台前与停止），对话流内联呈现协议层逐应用授权卡片，随时可撤销或 `⌘⇧Esc` 全局急停。
 
 ![Computer Use 实时画中画监控与协议层逐应用授权卡片（深色主题）](docs/assets/screenshots/06-computer-use-live-monitor-dark.png)
 
-### 5. 统一插件工作台与「精品推荐」生态市场（浅色主题）
+### 6. 统一插件工作台与「精品推荐」生态市场（浅色主题）
 顶部置顶「精品推荐」精选常用增强能力（本地离线语音输入 SenseVoice、Computer Use、LibreOffice 版式引擎、钉钉、飞书、企业微信），同时在一个界面内统一管理标准 Agent Skills（兼容 `~/.agents`、`~/.codex`、`~/.gemini` 与项目级目录）、本地/远程 MCP（内置 PKCE OAuth 授权窗）与开放生态市场。
 
 ![统一插件工作台与精品推荐插件市场](docs/assets/screenshots/04-plugins-workbench-light.png)
 
-### 6. 项目级 Cron 定时任务（深色主题）
+### 7. 解耦本地存储与无损加密备份还原（浅色主题）
+用户打开或创建的本地项目目录始终独立于应用数据目录保存，卸载或重装绝不删除项目文件；应用 SQLite 数据库与 Loomi 记忆支持自定义外部自动备份目录，以及全量/单项目标准无损 `.zip` 与口令加密（AES-256-GCM）`.vbackup` 导出与原子无损还原。
+
+![本地存储占用与无损加密备份还原设置](docs/assets/screenshots/08-storage-backup-light.png)
+
+### 8. 项目级 Cron 定时任务（深色主题）
 按严格 Cron 时间表运行无人值守巡检、周报汇总或文档归档任务，同时支持 ACP 与直连 API 双通道、细粒度权限授权、全局并发槽位限流、预算熔断与运行记录追溯（定时任务硬禁止调用桌面自动操控）。
 
 ![项目级 Cron 定时任务与运行状态（深色主题）](docs/assets/screenshots/05-schedules-dark.png)
@@ -141,9 +152,10 @@ flowchart LR
 - **实时可视化监控与一键接管**：内置 `312 px` 紧凑实时画中画浮窗（多窗口切换、模拟鼠标指针与双环点击波纹、快捷键徽章、可展开操作步骤抽屉、拖拽/缩放与完成自动收起）；点击「放到台前」时目标窗口呈现钴蓝发光外框，屏幕顶部常驻不抢焦点的运行授权（支持随时撤销）与急停条。
 - **四道安全护栏 + 原生 CUA 自动退让**：协议层 MCP `elicitation/create` 逐应用不可绕过审批（`仅允许本次` / `本会话记住` / `拒绝`）、防自我审批硬隔离（严禁操控 Veloom 自身）、密码管理器与 Apple 密码硬拦截、系统设置等高敏应用强制单次确认、`⌘⇧Esc` / `Ctrl+Shift+Esc` 全局急停、定时任务硬禁止，以及面向 ACP CLI 的四重原生 CUA 自动嗅探退让机制。
 
-### 5. 本地空间与办公画布（Space & Canvas）
-- **多格式预览与原地编辑**：内置项目文件树、全格式正文检索、Markdown 双态编辑与交互式思维导图（`.vmap`）、代码编辑器（CodeMirror 6）、PDF 预览，以及 `.docx` / `.xlsx` / `.pptx` 预览、定点 Diff 修订与原地无损编辑（内置 Zip Bomb 防护）。
-- **可选 LibreOffice 原版式引擎**：支持通过插件一键接入用户本机安装的官方 **LibreOffice（`soffice`）** 作为独立子进程版式引擎，为 `.pptx` / `.docx` 提供像素级原版式 PDF 预览与格式转换（Veloom 不内嵌或分发 LibreOffice 二进制）。
+### 5. 本地空间、办公画布与多窗口可拆卸工作台（Space & Detachable Workbench）
+- **多格式预览与原地编辑**：内置项目文件树、全格式正文检索、Markdown 双态编辑与交互式思维导图（`.vmap`）、代码编辑器（CodeMirror 6）、PDF 预览与编辑，以及 `.docx` / `.xlsx` / `.pptx` 预览、定点 Diff 修订与原地无损编辑（内置 Zip Bomb 防护）。
+- **Chrome 式多窗口可拆卸工作台**：任意右栏标签或「空间」文件均可拆出为独立桌面窗口并在多窗口间自由拖拽重组（外移缩略图 ↔ 进入标签栏极简标签条）；终端 PTY、内置浏览器会话与编辑器草稿无损迁移，并清晰区分「回到空间」「移入对话右栏」与定向「发给 AI」会话路由。
+- **可选 LibreOffice 原版式引擎 & 一键体验示例空间**：支持通过插件接入本机官方 **LibreOffice（`soffice`）** 提供像素级版式预览；首次启动引导与空侧栏提供克制的「体验示例空间」可选入口（绝不自动建目录），按用户选择的位置生成全格式示范项目，3 分钟上手核心能力。
 
 ### 6. 统一插件工作台（Agent Skills · MCP · 官方 CLI）
 - **「精品推荐」置顶精选**：在插件市场首页集中提供高频桌面增强能力——**本地离线语音输入（SenseVoice）**、**桌面自动操控（Computer Use）**、**LibreOffice 版式引擎**、**钉钉（`dws`）**、**飞书（`@larksuite/cli`）** 与 **企业微信（`@wecom/cli`）**，按需一键安装，保持主包精简。
@@ -152,7 +164,8 @@ flowchart LR
 
 ### 7. 定时任务与桌面基础设施
 - **Cron 定时任务（Schedules）**：项目级周期任务，支持 ACP 与直连 API 双通道、全局并发限流、完整权限策略校验与预算计费，按需检索跨源记忆最新增量素材。
-- **离线/云端语音输入与脱敏备份**：所有输入框常驻麦克风入口，未装依赖时轻量引导至「设置 → 语音输入」或插件市场一键安装开源 SenseVoice 本地离线运行时（强制 HTTPS、哈希校验与防软链接逃逸解压，零音频上传）；提供极简明暗双主题、自动继承系统网络代理与自动剥离密钥/账密的本地备份恢复。
+- **解耦存储、无损加密备份与全量双语**：项目文件夹与应用数据库彻底解耦（卸载应用不会触碰用户项目文件夹），支持自定义外部自动备份目录、标准脱敏 `.zip` 与 AES-256-GCM 口令加密 `.vbackup` 全量/单项目原子无损还原；100% 中英双语界面（`zh-CN` / `en-US`）与全栈人类可读报错提示。
+- **离线/云端语音输入与基础体验**：所有输入框常驻麦克风入口，按需一键安装开源 `sherpa-onnx`（Paraformer / SenseVoice）本地离线语音运行时（强制 HTTPS、SHA-256 校验与防软链接逃逸解压，零音频上传）；提供极简明暗双主题、左侧轻量用量卡片与自动继承系统网络代理。
 
 ---
 
@@ -264,7 +277,8 @@ npm run typecheck          # 全量及多环境隔离 tsconfig 类型检查
 npm run test:ui            # 前端组件 Vitest + Testing Library 测试
 npm run test:surface       # 真实 Electron 桌面端交互面板、离线沙箱与 Loomi 检索端到端验收
 npm run test:e2e           # 真实构建产物无头 Electron E2E（IPC / SQLite / 沙箱 / 0 CSP 违规）
-npm run visual:baseline    # 22 场景 × 亮/暗双主题 = 44 张截图真实组件溢出与 BoundingBox 几何基线校验
+npm run test:ui-flow       # 15 大套组 103 项真实桌面用户交互全链路无头验收
+npm run visual:baseline    # 26 场景 × 亮/暗双主题 = 52 张截图真实组件溢出与 BoundingBox 几何基线校验
 npm run test:loom-eval     # 脉络离线录制与历史回放评测
 npm run test:audit         # 全量自动化回归测试套件
 npm run bench:scale        # 万级消息与脉络记录 SQLite P95 延迟与内存基准压测
@@ -288,6 +302,7 @@ Veloom 现已以 **`AGPL-3.0-only`** 协议公开开源，当前版本为 **`0.2
 
 ## 深入文档
 
+- [CONTRIBUTING.md](CONTRIBUTING.md) / [SECURITY.md](SECURITY.md) — 贡献者指南与私密安全漏洞上报策略
 - [CHANGELOG.md](CHANGELOG.md) / [CHANGELOG_EN.md](CHANGELOG_EN.md) — 重大版本演进与核心能力更新日志（中 / 英）
 - [AGENTS.md](AGENTS.md) — 工程铁则（单文件 ≤ 950 行 / PascalCase 无 `-` 命名 / 仅废纸篓清理）与提交门禁
 - [llms.txt](llms.txt) — 面向 AI Agent 与检索爬虫的项目结构化摘要
@@ -308,9 +323,10 @@ Veloom 现已以 **`AGPL-3.0-only`** 协议公开开源，当前版本为 **`0.2
 
 项目已正式开源，欢迎通过 [GitHub Issues](https://github.com/BayMaax-0527/Veloom/issues) 反馈缺陷、建议新插件或分享真实工作流场景，也欢迎提交 Pull Request 参与共建：
 
-1. 请先阅读 [AGENTS.md](AGENTS.md) 了解代码铁则（单文件 ≤ 950 行、PascalCase 无连字符命名、仅使用系统废纸篓清理）与架构守卫。
-2. 基于最新 `main` 分支创建特性分支，并在提交 PR 前确保 `check:rules`、`check:supply-chain`、`format:check`、`lint`、`typecheck`、`build` 及相关回归测试全部通过。
-3. 第三方依赖须保持宽松开源协议（由 `npm run check:supply-chain` 自动校验），不引入强传染或受限第三方库。
+1. 请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [AGENTS.md](AGENTS.md) 了解代码铁则（单文件 ≤ 950 行、PascalCase 无连字符命名、仅使用系统废纸篓清理）与架构守卫。
+2. 若发现安全漏洞，请勿公开提 Issue，改按 [SECURITY.md](SECURITY.md) 通过 GitHub Security Advisories 私密上报。
+3. 基于最新 `main` 分支创建特性分支，并在提交 PR 前确保 `check:rules`、`check:supply-chain`、`format:check`、`lint`、`typecheck`、`build`、`check:bundle` 及相关回归测试全部通过。
+4. 第三方依赖须保持宽松开源协议（由 `npm run check:supply-chain` 自动校验），不引入强传染或受限第三方库。
 
 ---
 

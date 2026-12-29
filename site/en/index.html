@@ -62,6 +62,8 @@
           "Proactive Loomi assistant that infers progress, risks, and action items/todos",
           "Pre-drafted proposals, verified Markdown/Office file diffs, and reply drafts in a side-by-side inspector",
           "Veloom Surface (LoomSurface): inline declarative interactive panels, parameter-linked charts, and offline CSP sandboxed apps across Chat and Loomi",
+          "Chrome-style detachable multi-window workbench with single-tab tear-out, cross-window merge, and Space/Chat routing",
+          "Decoupled local project storage with external auto-backups and AES-256-GCM encrypted lossless restore",
           "Desktop workflow upgrades: FTS5 timeline search & positioning, selection quote follow-up, zero-LLM offline Markdown/Word/PDF export, and prompt templates",
           "Vendor-neutral multi-engine execution via ACP official CLIs and direct model APIs",
           "Standalone safe visual Computer Use plugin and project-level Cron schedules"
@@ -187,11 +189,17 @@
             <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="space">
               Space &amp; MindMap
             </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="detached">
+              Multi-Window
+            </button>
             <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cua">
               Computer Use
             </button>
             <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="plugins">
               MCP &amp; Plugins
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="backup">
+              Storage &amp; Backup
             </button>
             <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cron">
               Cron Schedules
@@ -223,6 +231,14 @@
               </figcaption>
             </figure>
 
+            <figure class="showcase-panel" data-showcase-panel="detached" data-active="false">
+              <img src="../assets/screenshots/07-detached-workbench-light.png" alt="Veloom Chrome-style detachable multi-window workbench editing Excel, Word, and MindMap side-by-side" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>Chrome-Style Detachable Multi-Window Workbench</strong>
+                <p>Tear out any right-pane tab or open Space files straight into independent desktop windows across monitors, drag tabs between windows, preserve PTYs and drafts, and route clearly between Space and Chat.</p>
+              </figcaption>
+            </figure>
+
             <figure class="showcase-panel" data-showcase-panel="cua" data-active="false">
               <img src="../assets/screenshots/06-computer-use-live-monitor-dark.png" alt="Veloom Computer Use Picture-in-Picture live monitor and per-app approval card" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
@@ -236,6 +252,14 @@
               <figcaption class="showcase-caption">
                 <strong>Unified Plugin Workbench for MCP, Agent Skills &amp; Official CLIs</strong>
                 <p>Discovers standard SKILL.md folders (~/.agents, ~/.codex, ~/.gemini), runs stdio &amp; OAuth HTTP/SSE MCP servers, and installs offline SenseVoice speech, DingTalk, Feishu, and WeCom on demand.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="backup" data-active="false">
+              <img src="../assets/screenshots/08-storage-backup-light.png" alt="Veloom Storage and Backup settings showing decoupled project paths, external auto-backups, and AES-256-GCM encrypted restore" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>Decoupled Local Storage &amp; Lossless Encrypted Backup / Restore</strong>
+                <p>Project folders stay completely independent of app data so uninstalling never deletes your files; back up SQLite databases and memory to any folder in .zip or AES-256-GCM .vbackup format for atomic lossless restore.</p>
               </figcaption>
             </figure>
 
@@ -351,11 +375,11 @@
 
           <article class="spec-row">
             <div>
-              <h3>Local-First Defense in Depth</h3>
-              <p class="spec-sub">No Cloud Lock-In · OS Trash Only</p>
+              <h3>Local-First Storage, Backup &amp; Multi-Window</h3>
+              <p class="spec-sub">Decoupled Folders · AES-256-GCM Restore · Chrome-Style Tear-Out</p>
             </div>
             <div class="spec-body">
-              <p>All workspace memory lives in local SQLite and secrets are encrypted in your OS keychain via Electron safeStorage. Sensitive sources support a <code>local_only</code> fence preventing cloud model access, every file cleanup routes strictly through OS Trash (enforced by AST static guardrails), and network/filesystem boundaries enforce SSRF pinning and root containment.</p>
+              <p>Project folders remain decoupled from app data so uninstalling never touches your files; SQLite databases and memory support external auto-backups plus lossless `.zip` and AES-256-GCM encrypted `.vbackup` restore, with OS keychain encryption via Electron safeStorage. Pair Chrome-style detachable multi-window workbenches and 100% bilingual `zh-CN` / `en-US` UI with a <code>local_only</code> privacy fence, SSRF pinning, and AST-enforced OS Trash deletion.</p>
             </div>
           </article>
         </div>

@@ -62,6 +62,8 @@
           "主动助理 Loomi 推演进展、风险并生成待办与行动建议",
           "按待办预制决策方案、Markdown/Office 原地 Diff 与外发草稿，右栏审阅签发",
           "Veloom Surface（LoomSurface）：对话与 Loomi 内嵌声明式交互面板、参数联动图表与离线 CSP 沙箱应用",
+          "Chrome 式多窗口可拆卸工作台：单标签与整栏拖出独立窗口、跨窗口拖拽合并与空间/对话路由",
+          "项目目录与应用数据完全解耦，支持外部自动备份与 AES-256-GCM 加密无损还原",
           "桌面体验升级：FTS5 历史轮次全文检索定位、划词引用追问、零 LLM 离线导出（Markdown/Word/PDF）与提示词模板",
           "中立接入 ACP 官方 CLI（Codex / Antigravity / OpenCode 等）与直连模型 API",
           "独立插件化安全 Computer Use 与项目级 Cron 定时任务"
@@ -187,11 +189,17 @@
             <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="space">
               空间与思维导图
             </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="detached">
+              独立多窗口
+            </button>
             <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cua">
               Computer Use
             </button>
             <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="plugins">
               MCP 与插件台
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="backup">
+              解耦存储与备份
             </button>
             <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cron">
               Cron 定时任务
@@ -223,6 +231,14 @@
               </figcaption>
             </figure>
 
+            <figure class="showcase-panel" data-showcase-panel="detached" data-active="false">
+              <img src="assets/screenshots/07-detached-workbench-light.png" alt="Veloom Chrome 式多窗口可拆卸工作台，多标签并排编辑 Excel、Word 与思维导图" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>Chrome 式多窗口可拆卸工作台：单标签拖出与跨屏协同</strong>
+                <p>从右栏或「空间」一键拆出独立工作台窗口，支持跨窗口拖拽合并、多显示器自由排布、终端/草稿无损迁移，以及清晰的「回到空间 / 移入对话右栏」与定向「发给 AI」路由。</p>
+              </figcaption>
+            </figure>
+
             <figure class="showcase-panel" data-showcase-panel="cua" data-active="false">
               <img src="assets/screenshots/06-computer-use-live-monitor-dark.png" alt="Veloom Computer Use 实时画中画浮窗与逐应用协议审批卡片" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
@@ -236,6 +252,14 @@
               <figcaption class="showcase-caption">
                 <strong>统一管理 MCP、Agent Skills 与办公生态 CLI</strong>
                 <p>兼容 ~/.agents / ~/.codex / ~/.gemini 技能目录与本地/远程 MCP（内置 PKCE OAuth），一键按需安装离线语音 SenseVoice、钉钉、飞书与企业微信。</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="backup" data-active="false">
+              <img src="assets/screenshots/08-storage-backup-light.png" alt="Veloom 存储与备份设置页：解耦项目存储、自定义自动备份目录与 AES-256-GCM 加密无损还原" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>项目文件夹与应用数据彻底解耦，支持无损加密备份还原</strong>
+                <p>卸载或重装绝不触碰用户本地项目文件；应用数据库与记忆支持外部自动备份目录，以及标准 .zip 与口令加密（AES-256-GCM）.vbackup 一键导出与无损还原。</p>
               </figcaption>
             </figure>
 
@@ -351,11 +375,11 @@
 
           <article class="spec-row">
             <div>
-              <h3>本地优先与纵深安全</h3>
-              <p class="spec-sub">零云端托管 · 零静默外发 · 零永久删除</p>
+              <h3>本地优先、解耦存储与多窗口工作台</h3>
+              <p class="spec-sub">零云端托管 · 无损加密备份 · Chrome 式独立窗口</p>
             </div>
             <div class="spec-body">
-              <p>所有工作记忆留存本地 SQLite，凭据使用 Electron safeStorage 系统钥匙串加密。敏感来源可启用 <code>local_only</code> 隐私栅栏阻止外部云模型读取；所有面向用户文件的清理均强制路由至系统废纸篓（由仓库 AST 守卫校验），并具备项目路径越界防护与 SSRF 钉扎防御。</p>
+              <p>所有项目目录始终独立于应用数据保存，卸载绝不删除用户文件；数据库与记忆留存本地 SQLite 并支持外部目录自动快照与 AES-256-GCM 加密无损还原，凭据使用 Electron safeStorage 加密。支持 Chrome 式多窗口可拆卸工作台与 100% 中英双语界面，敏感来源可启用 <code>local_only</code> 隐私栅栏，所有用户文件清理经由 AST 守卫强制路由至系统废纸篓。</p>
             </div>
           </article>
         </div>

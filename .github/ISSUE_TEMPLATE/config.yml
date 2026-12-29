@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Report (Private) / 安全漏洞私密上报
+    url: https://github.com/BayMaax-0527/Veloom/security/advisories/new
+    about: Please report security issues privately through GitHub Security Advisories instead of public issues.
+  - name: Documentation & Architecture / 架构与工程文档
+    url: https://github.com/BayMaax-0527/Veloom/blob/main/docs/architecture.md
+    about: Read Veloom's system architecture, security boundaries, and roadmap before opening an issue.

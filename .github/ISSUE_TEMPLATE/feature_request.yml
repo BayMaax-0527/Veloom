@@ -1,0 +1,43 @@
+name: Feature Request / 功能建议
+description: Propose a workflow enhancement, connector/plugin idea, or UX improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Veloom 坚持「本地优先、默认只读、薄本体 + 强插件」的设计原则。欢迎提出贴合真实桌面工作流的建议！
+        Veloom follows a local-first, read-only-by-default, thin-core + strong-plugin philosophy.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Workflow Problem / 真实场景与痛点
+      description: What recurring task or friction does this solve?
+      placeholder: Describe your current workflow and where friction occurs...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution / 期望的交互或能力方案
+      description: Describe how you envision this working (core workbench vs. optional plugin/skill).
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area / 所属模块
+      options:
+        - Loomi Proactive Assistant & Memory
+        - Chat / ACP / Direct API Engines
+        - Space, Office/PDF Canvas & Detachable Workbench
+        - Veloom Surface / Interactive Panels
+        - Plugins / MCP / Agent Skills
+        - Computer Use & Schedules
+        - Storage, Backup & Localization (zh-CN / en-US)
+        - Other
+    validations:
+      required: true

@@ -6,23 +6,24 @@ This file documents major releases and core capability milestones of **Veloom** 
 
 ---
 
-## [Unreleased] - 2026-12-26
+## [Unreleased] - 2026-12-29
 
-> Milestone Theme: **4-Phase Infrastructure Overhaul, Live Mid-Turn Steering & PDF / PPT Workbench Upgrade**
+> Milestone Theme: **Chrome-Style Detachable Multi-Window Workbench, Decoupled Storage & Encrypted Lossless Backup, Opt-In Starter Showcase & Release-Readiness Hardening**
 
-### 1. Deep Infrastructure Overhaul (Phases 1–4)
-- **Execution Core, Context & Light-Coding Loop**: Added streaming retry/circuit-breaker resilience, MCP tool-catalog caching with on-demand connection, smart context compaction & output windowing, a closed-loop light-coding toolset (edit / search / Git / diff), and unified task identity with crash recovery.
-- **File Checkpoints & 3-Platform OS Sandbox**: Introduced file-level snapshot/rewind checkpoints, native cross-platform sandboxing (macOS Seatbelt / Linux Bubblewrap / Windows Job Object + ConPTY) with clean process-tree teardown, SQLite WAL hot-backup hydration, and automated storage retention hygiene.
-- **Zero-Trust Security, Local FTS5 Catalog & Artifact Lineage**: Implemented prompt-injection taint tracking and outbound PII redaction shielding, a cloud-safe local FTS5 material catalog, and end-to-end version & source lineage from source materials to generated artifacts.
-- **Seamless Cross-Model Continuity, Desktop Platform & Windows Parity**: Added mid-conversation cross-provider handoff and automatic model failover routing, desktop auto-updater & `veloom://` deep links, `veloom` CLI parity, and Windows global selection & UX parity.
+### 1. Chrome-Style Detachable Multi-Window Workbench & Space Integration
+- **Single-Tab / Whole-Pane Tear-Out & Cross-Window Merge**: Introduced main-process `WorkbenchWindowHub` managing the main right pane alongside independent workbench windows with a clean single-row tab strip (adapting to macOS traffic lights), dual-mode pointer drag previews (thumbnail outside strips ↔ compact insertion tab inside strips), and lossless preservation of terminal PTYs, browser views, and editor drafts.
+- **Clear Space ↔ Chat Routing**: Open Space files directly in detached windows (with live *In Window* status badges that focus the existing window on repeat click); added explicit *Return to Space* vs. *Move to Chat Pane ▾* routing, a targeted bottom-left *Send to AI* session selector, and fail-closed project/session window pinning.
 
-### 2. Live Mid-Turn Steering & Separate Queue
-- **Live Steer Across Direct API & ACP**: Separated real-time mid-turn steering from queued follow-up messages across both Direct API and ACP runtimes, letting users redirect active long-running turns without cancelling work in progress.
+### 2. Decoupled Local Storage & AES-256-GCM Lossless Backup / Restore
+- **Project Folders Strictly Decoupled from App Data**: User project folders are never affected by app uninstall or reset. Added visual storage breakdown, configurable external auto-backup directories (or saving into the active project), and full/single-project lossless `.zip` & password-encrypted AES-256-GCM `.vbackup` atomic restore—backed by quiesced backup concurrency guards and zip-bomb archive caps.
 
-### 3. Office & PDF Document Workbench Upgrade
-- **Enhanced PDF Viewing & Editing**: Upgraded the thumbnail rail to lazy-rendered real PDF.js page previews with rotation scaling and unapplied-change exit protection; added continuous scroll / single-page reading, dual native `TextLayer` selection/copy and translucent box selection modes, an annotations review drawer with inline note editing, live watermark opacity control, keyboard/wheel navigation, and mutually exclusive narrow-pane overlay drawers.
-- **Real 16:9 PPT Thumbnails & In-Canvas WYSIWYG Editing**: Replaced text-card thumbnails with live scaled 16:9 slide canvases (with drag-and-drop reordering); upgraded PPT editing to in-canvas WYSIWYG preserving original themes, layouts, images, and tables with one-click Canvas/Outline switching, plus a dedicated non-overlapping bottom speaker-notes rail, keyboard navigation, and Focus presentation mode.
-- **Unified Cross-Format Editing Architecture**: Aligned Word, Excel, PPT, and PDF on Markdown's centered `EditorToolStrip`, nearby selection floating bar, and floating bottom `CanvasPageDock`.
+### 3. First-Run Polish, Human-Readable Errors & Release-Readiness Hardening
+- **Opt-In Starter Showcase & Bilingual Error Translation**: Added a quiet, strictly user-clicked **Try Starter Showcase** entry in Onboarding Step 2 and the empty sidebar (never auto-created), plus comprehensive bilingual error translation mapping `EACCES`, `ENOENT`, `SQLITE_BUSY`, HTTP `401`/`429`, and network errors into actionable guidance.
+- **Architecture, Startup Bundle & OSS Polish**: Burned down 631 cross-package relative imports and 81 raw `window.veloom` calls to 0 (ratcheted permanently), split 16 oversized production files and 7 test files (0 runtime cycles, 0 A11y warnings), evicted 688 KB of MDXEditor/Lexical from initial startup chunks, expanded the visual geometry baseline to 52 captures (including `en-US`), and added `CONTRIBUTING.md`, `SECURITY.md`, and GitHub issue/PR templates.
+
+### 4. Infrastructure Overhaul (Phases 1–4), Live Steer & Office / PDF Workbench
+- **Execution Core, 3-Platform OS Sandbox & Live Steer**: Landed streaming retry/circuit-breaker resilience, file checkpoints & rewind, native OS sandboxes (macOS Seatbelt / Linux Bubblewrap / Windows Job Object + ConPTY), prompt-injection taint tracking & PII shielding, local FTS5 material catalog, artifact lineage, cross-model handoff/failover, and separated mid-turn Live Steer + follow-up Queue across Direct API and ACP.
+- **PDF & PPT Workbench Upgrade**: Upgraded PDF thumbnails to lazy PDF.js page rendering with dual `TextLayer` highlight/box selection, cross-page annotations, and live watermark opacity; upgraded PPT to real 16:9 draggable thumbnails and in-canvas WYSIWYG editing, unifying all formats on `EditorToolStrip` and `CanvasPageDock`.
 
 ---
 

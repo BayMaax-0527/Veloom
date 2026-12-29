@@ -12,7 +12,7 @@
 
 *`Vela` (catch the wind) + `Loom` (weave context) — Gather context from plugins, MCP, local folders, email, and calendar to organize, connect, infer todos, and pre-draft proposals & replies locally.*
 
-[简体中文](README.md) · **English** · [Changelog](CHANGELOG_EN.md) · [llms.txt](llms.txt)
+[简体中文](README.md) · **English** · [Changelog](CHANGELOG_EN.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [llms.txt](llms.txt)
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/BayMaax-0527/Veloom?style=flat&logo=github)](https://github.com/BayMaax-0527/Veloom/stargazers)
@@ -51,7 +51,8 @@ Information is scattered across local project folders, email threads, team chats
 | **Veloom Surface (LoomSurface)** | Inline declarative interactive panels (`veloom-ui`: sliders, checklists, parameter-linked charts & 7 structured Loomi suggestion cards) plus offline CSP sandboxed apps (`veloom-app`) across Chat & Loomi, with local SQLite state persistence, bidirectional right-pane sync, and permission-checked follow-up references |
 | **Vendor-Neutral Multi-Engine** | Run official native CLIs via **ACP** (Antigravity, Codex, Qwen Code, Kimi Code, Copilot CLI, OpenCode) alongside direct **APIs** (DeepSeek, OpenAI-compatible, Gemini)—no reverse proxies, traffic sniffing, or credential scraping; Claude CLI and Anthropic / Claude models are explicitly disabled by project policy |
 | **Safe Visual Computer Use** | Standalone **0 MB core-bloat** plugin powered by open-source `@deepseek-ai/dsh` (MIT) with no desktop client prerequisite; background Accessibility/UIA first, real-time PiP live monitor, protocol-level per-app approval, and `⌘⇧Esc` instant kill switch |
-| **Local-First Restraint** | Zero cloud account lock-in, OS keychain encryption (`safeStorage`), `local_only` privacy fence, single-use `permit()` delivery gates, and AST-enforced OS-Trash-only deletion |
+| **Detachable Multi-Window Workbench** | Chrome-style single-tab or whole-pane tear-out and cross-window merge across displays; open Space files directly in independent windows with clear *Return to Space* / *Move to Chat Pane* and targeted *Send to AI* session routing |
+| **Local-First Restraint & Backup** | Zero cloud account lock-in, decoupled project folders that survive app uninstall, lossless `.zip` & AES-256-GCM encrypted `.vbackup` export/restore, OS keychain encryption (`safeStorage`), `local_only` privacy fence, single-use `permit()` delivery gates, and AST-enforced OS-Trash-only deletion |
 
 ---
 
@@ -66,7 +67,7 @@ Information is scattered across local project folders, email threads, team chats
 
 ## Screenshots
 
-All screenshots below are captured directly from the live Electron desktop build using an isolated synthetic demo workspace (UI shown in Chinese; the codebase includes a bilingual `zh-CN` / `en-US` dictionary foundation):
+All screenshots below are captured directly from the live Electron desktop build using an isolated synthetic demo workspace (screenshots shown in Chinese; Veloom supports 100% bilingual `zh-CN` and `en-US` UI switching in **Settings → General**):
 
 ### 1. Loomi Proactive Assistant: Multi-Source Correlation, Todos & Right-Pane Proposal/Draft Review (Light Mode)
 Loomi continuously monitors authorized emails, local spreadsheets, and multi-source updates in read-only mode, speaks up concisely only when meaningful changes happen, and consolidates everything around one matter into a single composite work card. Clicking a card opens the right-pane inspector with recommended options, independently verified workbook/document diffs, email reply drafts, related todos, and traceable source citations—nothing is written or sent until you approve.
@@ -83,17 +84,27 @@ Use official CLI agents over **ACP** side-by-side with direct **API** providers.
 
 ![Interactive MindMap canvas in Veloom Space](docs/assets/screenshots/03-space-mindmap-light.png)
 
-### 4. Computer Use Desktop Automation: Live PiP Monitor & Per-App Approval (Dark Mode)
+### 4. Chrome-Style Detachable Multi-Window Workbench (Light Mode)
+Tear out any right-pane tab or open Space files directly in independent desktop windows with a clean single-row tab strip (adapting to macOS traffic lights), multi-monitor layout support, dual-mode drag previews (thumbnail outside tab strips ↔ compact insertion tab inside strips), live *Return to Space* / *Move to Chat Pane* routing, and a bottom-left targeted *Send to AI* session picker.
+
+![Detachable multi-window workbench in independent window](docs/assets/screenshots/07-detached-workbench-light.png)
+
+### 5. Computer Use Desktop Automation: Live PiP Monitor & Per-App Approval (Dark Mode)
 Powered by the standalone open-source `@deepseek-ai/dsh` (MIT) plugin (no separate DSH desktop client required), Veloom prioritizes background Accessibility/UIA control so active work isn't interrupted. A compact bottom-right Picture-in-Picture monitor displays multi-window tabs, live frames, a cobalt-blue simulated cursor with dual-ring click ripples, keycap badges, an expandable step drawer, one-click *Bring to Front*, and *Stop*—paired with protocol-level per-app approval cards right inside the conversation stream.
 
 ![Computer Use live PiP monitor and protocol-level per-app authorization card in Dark Mode](docs/assets/screenshots/06-computer-use-live-monitor-dark.png)
 
-### 5. Unified Plugin Workbench & Recommended Essentials (Light Mode)
+### 6. Unified Plugin Workbench & Recommended Essentials (Light Mode)
 A dedicated **Recommended** shelf puts essential desktop capabilities up front (offline SenseVoice speech-to-text, Computer Use, LibreOffice layout engine, DingTalk, Feishu/Lark, WeCom), unified with standard **Agent Skills** (`SKILL.md`, compatible with `~/.agents`, `~/.codex`, `~/.gemini`, and project folders), local/remote **MCP** servers (with PKCE OAuth), and the curated marketplace.
 
 ![Unified Plugin Workbench and Recommended Essentials marketplace](docs/assets/screenshots/04-plugins-workbench-light.png)
 
-### 6. Project-Level Cron Schedules (Dark Mode)
+### 7. Decoupled Local Storage & Lossless Encrypted Backup / Restore (Light Mode)
+User project directories remain strictly independent of app data storage—uninstalling or reinstalling Veloom never touches your project files. Application databases and Loomi memory support configurable external auto-backup directories plus full or single-project lossless `.zip` and password-encrypted AES-256-GCM `.vbackup` export and atomic restore.
+
+![Local storage breakdown and lossless encrypted backup/restore settings](docs/assets/screenshots/08-storage-backup-light.png)
+
+### 8. Project-Level Cron Schedules (Dark Mode)
 Run unattended recurring inspections, weekly digests, or archiving jobs on strict Cron schedules across both ACP and direct API channels—backed by explicit permission policies, global concurrency limits, cost tracking, and auditable run history (unattended Computer Use is hard-blocked in schedules).
 
 ![Project-level Cron Schedules in Dark Mode](docs/assets/screenshots/05-schedules-dark.png)
@@ -141,9 +152,10 @@ flowchart LR
 - **Live Picture-in-Picture Monitor & Instant Takeover**: Compact `312 px` floating PiP monitor with multi-window switching, simulated cobalt-blue cursor & dual-ring click ripples, keycap badges, expandable step drawer, drag/resize, and auto-dismissal; *Bring to Front* highlights the target window with a cobalt-blue outer glow, accompanied by a non-focus-stealing top authorization (with live revocation) & emergency-stop bar.
 - **Four Hard Safety Guardrails + Native CUA Backoff**: Protocol-level MCP `elicitation/create` per-app approval (`Allow Once` / `Remember for Session` / `Deny`), hard self-approval immunity (never controls Veloom itself), hard blocks on password managers & Apple Passwords, once-only high-risk confirmation for System Settings/payments, `⌘⇧Esc` / `Ctrl+Shift+Esc` global kill switch, hard block in unattended Cron schedules, and 4-layer live probing that automatically yields when an ACP CLI has native Computer Use enabled.
 
-### 5. Local Space & Office Canvas
-- **High-Fidelity Multi-Format Editing**: Project file tree, full-text search across formats, dual-mode Markdown editor, interactive MindMaps (`.vmap`), CodeMirror 6 code editor, PDF viewer, and `.docx` / `.xlsx` / `.pptx` preview, targeted diffs, and safe lossless in-place editing (with Zip Bomb archive limits).
-- **Optional Local LibreOffice Engine**: Connects via plugin to a user-installed official **LibreOffice (`soffice`)** binary as an isolated child process for pixel-accurate PPTX/DOCX layout rendering and conversion (Veloom never bundles or redistributes LibreOffice binaries).
+### 5. Local Space, Office Canvas & Detachable Multi-Window Workbench
+- **High-Fidelity Multi-Format Editing**: Project file tree, full-text search across formats, dual-mode Markdown editor, interactive MindMaps (`.vmap`), CodeMirror 6 code editor, PDF viewer & editor, and `.docx` / `.xlsx` / `.pptx` preview, targeted diffs, and safe lossless in-place editing (with Zip Bomb archive limits).
+- **Chrome-Style Detachable Multi-Window Workbench**: Detach any workbench tab or open Space files straight into independent desktop windows across monitors, drag tabs between windows with dual-mode preview feedback, preserve terminal PTYs, browser sessions, and editor drafts across moves, and route files cleanly via *Return to Space*, *Move to Chat Pane*, and targeted *Send to AI*.
+- **Optional Local LibreOffice Engine & Opt-In Starter Showcase**: Connects via plugin to a user-installed official **LibreOffice (`soffice`)** binary for pixel-accurate layout rendering; first-run onboarding and the empty sidebar offer a quiet, strictly opt-in **Try Starter Showcase** entry (never auto-created) to explore multi-format workflows in three minutes.
 
 ### 6. Unified Plugin Workbench (Agent Skills · MCP · Official CLIs)
 - **Recommended Essentials Shelf**: Highlights high-impact desktop extensions right at the top of the marketplace—**Offline Speech Input (SenseVoice)**, **Computer Use**, **LibreOffice Layout Engine**, **DingTalk (`dws`)**, **Feishu/Lark (`@larksuite/cli`)**, and **WeCom (`@wecom/cli`)**—installable on demand with zero core bloat.
@@ -152,7 +164,8 @@ flowchart LR
 
 ### 7. Automation & Desktop Foundations
 - **Cron Schedules**: Project-scoped recurring automation on ACP or direct API engines with concurrency caps, permission policies, budget metering, and read-only cross-source memory retrieval.
-- **Speech Input & Redacted Local Backups**: Persistent microphone buttons across every input with lightweight setup guidance to **Settings → Voice Input** or the Marketplace to install the offline **SenseVoice** runtime on demand (enforcing HTTPS, checksum verification, and symlink-safe extraction with zero audio uploads), light/dark themes, automatic OS network proxy inheritance, and automatic secret-scrubbed local backups.
+- **Decoupled Storage, Lossless Encrypted Backups & Full Bilingual UI**: Project folders stay completely decoupled from app data (uninstalling Veloom never removes project files); back up databases and memory to any external folder or project directory in redacted `.zip` or password-encrypted AES-256-GCM `.vbackup` format with atomic lossless restore. Ships with 100% bilingual `zh-CN` / `en-US` UI and human-readable localized error guidance.
+- **Offline Speech Input & Desktop Essentials**: Persistent microphone buttons across every input with on-demand installation of the local offline **`sherpa-onnx`** (Paraformer / SenseVoice) runtime (HTTPS + SHA-256 + symlink-safe extraction, zero audio uploads), light/dark themes, compact sidebar usage popover, and automatic OS network proxy inheritance.
 
 ---
 
@@ -264,7 +277,8 @@ npm run typecheck          # Full & per-workspace isolated tsconfig typechecking
 npm run test:ui            # UI primitives & component Vitest + Testing Library suite
 npm run test:surface       # Real Electron desktop acceptance for interactive panels, offline sandbox & Loomi search
 npm run test:e2e           # Headless Electron E2E on real built bundles (IPC / SQLite / sandbox / 0 CSP violations)
-npm run visual:baseline    # 20-scene light/dark overflow, BoundingBox geometry & pixel baseline verification
+npm run test:ui-flow       # 103 real-app headless Playwright user-flow assertions across 15 suites
+npm run visual:baseline    # 26-scene × light/dark (52 captures) overflow, BoundingBox geometry & pixel baseline verification
 npm run test:loom-eval     # Context Loom offline recording & history replay evaluation
 npm run test:audit         # Full automated regression test suite
 npm run bench:scale        # 10,000-message + 2,000-Loom-record SQLite P95 latency & memory benchmark
@@ -290,6 +304,7 @@ See [docs/TODO.md](docs/TODO.md) for the full roadmap and release checklist.
 
 > Note: Most in-depth engineering design docs are currently written in Chinese.
 
+- [CONTRIBUTING.md](CONTRIBUTING.md) / [SECURITY.md](SECURITY.md) — Contributor guide & private security disclosure policy
 - [CHANGELOG_EN.md](CHANGELOG_EN.md) / [CHANGELOG.md](CHANGELOG.md) — Major releases & core capability changelog (EN / ZH)
 - [AGENTS.md](AGENTS.md) — Mandatory engineering iron rules (≤ 950 lines/file, PascalCase without `-`, OS Trash only) & pre-commit gates
 - [llms.txt](llms.txt) — Structured project overview for LLM agents and search crawlers
@@ -310,9 +325,10 @@ See [docs/TODO.md](docs/TODO.md) for the full roadmap and release checklist.
 
 Now that Veloom is open source, bug reports, workflow ideas, plugin suggestions, and pull requests are warmly welcome via [GitHub Issues](https://github.com/BayMaax-0527/Veloom/issues):
 
-1. Read [AGENTS.md](AGENTS.md) first for mandatory code & architecture rules (≤ 950 lines/file, PascalCase without `-`, OS Trash only).
-2. Branch off `main` and ensure `check:rules`, `check:supply-chain`, `format:check`, `lint`, `typecheck`, `build`, and relevant tests pass before opening a PR.
-3. Third-party dependencies must remain permissively licensed (enforced automatically by `npm run check:supply-chain`).
+1. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) first for mandatory code & architecture rules (≤ 950 lines/file, PascalCase without `-`, OS Trash only).
+2. For security vulnerabilities, please follow [SECURITY.md](SECURITY.md) to report privately via GitHub Security Advisories instead of public issues.
+3. Branch off `main` and ensure `check:rules`, `check:supply-chain`, `format:check`, `lint`, `typecheck`, `build`, `check:bundle`, and relevant tests pass before opening a PR.
+4. Third-party dependencies must remain permissively licensed (enforced automatically by `npm run check:supply-chain`).
 
 ---
 

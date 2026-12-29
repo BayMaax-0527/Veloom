@@ -1,6 +1,6 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-26 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验全阶段升级 + Computer Use Live Monitor + 通用底座（HTML 交互/浏览器 CDP/文档边录边写/便携 uv 运行时/PDF 与 Office 工作台）+ 全栈基础设施加固（Phases 1–4）`
+> **更新日期**：2026-12-29 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + Chrome 式多窗口可拆卸工作台 + 解耦本地存储与加密无损备份 + Computer Use Live Monitor + 通用底座（HTML/浏览器 CDP/文档语音/uv 运行时/PDF & Office 工作台）+ 全栈基础设施与发布级工程加固`
 > **权威文档**：[架构与安全总纲](architecture.md) · [脉络记忆升级方案（已落地）](LoomMemoryPlan.md) · [核心通用底座能力增强方案](CoreCapabilitiesPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
@@ -43,7 +43,12 @@
 
 ---
 
-## 三、Loomi 记忆可靠性、轻量检索与工作衔接升级（已落地·2026-12-26 收口）
+## 三、已落地阶段性里程碑（2026-12-26 – 2026-12-29 收口）
+
+- [x] **VEL-RELEASE-POLISH · Chrome 式多窗口可拆卸工作台、解耦存储与加密备份、可选示例空间与全仓发布级工程加固（2026-12-29 收口）**：
+  - 落地主进程 `WorkbenchWindowHub` 与 `#workbench` 多窗口架构，支持单标签/整栏 Chrome 式拖拽拆出与合并、双模式预览（条外缩略图 ↔ 条内极简标签条）、空间文件直达独立窗口与「窗口中」状态徽章、「回到空间 / 移入对话右栏」及定向「发给 AI」会话路由与窗口项目/会话强绑定。
+  - 完成用户项目文件夹与应用数据库彻底解耦、外部自动备份目录及标准 `.zip` / AES-256-GCM 加密 `.vbackup` 原子无损还原（含并发写静默互斥与 Zip Bomb 上限守卫）。
+  - 完成全仓技术债与启动瘦身棘轮（跨包相对导入 `631 → 0`、裸 `window.veloom` `81 → 0`、A11y 警告 `59 → 0`、16 个超大生产文件领域拆分、首屏抽离 688 KB MDXEditor/Lexical）、可选「体验示例空间」入口、全栈中英人话报错翻译、52 组亮/暗/英文视觉基线、全套开源社区文档（`CONTRIBUTING.md` / `SECURITY.md` / `.github` 模板）及 103 项真实桌面用户流 E2E 回归。
 
 > **完整设计方案与验收矩阵（M01–M19）**：详见 [Loomi 记忆可靠性、轻量检索与工作衔接升级方案（LoomMemoryPlan.md）](LoomMemoryPlan.md)（2026-12-26 精简定稿并完成全部三阶段实现、17 项深度审计加固与自动化回归验收，零额外本地模型/向量库部署）。
 

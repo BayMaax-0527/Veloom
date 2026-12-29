@@ -1,0 +1,65 @@
+name: Bug Report / 缺陷反馈
+description: Report a reproducible bug, crash, visual regression, or broken workflow in Veloom
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先搜索已有 Issues 确认未重复。若涉及安全漏洞，请勿公开发布，改用 [Security Advisories](https://github.com/BayMaax-0527/Veloom/security/advisories/new)。
+        Thanks for reporting! Please search existing issues first. For security vulnerabilities, use Security Advisories privately.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Problem Description / 问题描述
+      description: Clearly describe what went wrong and what you expected to happen.
+      placeholder: Expected vs. actual behavior...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / 复现步骤
+      description: Step-by-step actions to reproduce the issue.
+      placeholder: |
+        1. Open Veloom and select ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System / 操作系统
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 11 / 10
+        - Linux (Ubuntu / Debian)
+        - Linux (Other)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Veloom Version or Commit / 版本号或 Commit
+      placeholder: e.g., 0.2.0-alpha.2 or git commit hash
+    validations:
+      required: true
+
+  - type: input
+    id: engine
+    attributes:
+      label: Model / Engine (if applicable) / 模型或引擎（如相关）
+      placeholder: e.g., Codex ACP, OpenCode, DeepSeek API, Gemini API, or N/A
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or Redacted Diagnostic Report / 截图或脱敏诊断报告
+      description: You can export a secret-redacted diagnostic report from Settings → Storage & Backup → Export Diagnostic Report.
+      placeholder: Paste screenshots or redacted logs here (never paste API keys or private tokens)...
