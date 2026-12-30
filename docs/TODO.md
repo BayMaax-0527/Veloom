@@ -1,6 +1,6 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-29 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + Chrome 式多窗口可拆卸工作台 + 解耦本地存储与加密无损备份 + Computer Use Live Monitor + 通用底座（HTML/浏览器 CDP/文档语音/uv 运行时/PDF & Office 工作台）+ 全栈基础设施与发布级工程加固`
+> **更新日期**：2026-12-30 · **当前基线**：`Loomi v2 记忆与主动升级 + LDCE 声明式上下文工程 + @loomer/core (Loomer) 独立抽离 + Apache-2.0 开源 + Veloom Surface + Chrome 式多窗口可拆卸工作台 + 解耦本地存储与加密无损备份 + Computer Use Live Monitor + 通用底座 + 全栈发布级工程加固`
 > **权威文档**：[架构与安全总纲](architecture.md) · [脉络记忆升级方案（已落地）](LoomMemoryPlan.md) · [核心通用底座能力增强方案](CoreCapabilitiesPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
@@ -43,7 +43,28 @@
 
 ---
 
-## 三、已落地阶段性里程碑（2026-12-26 – 2026-12-29 收口）
+## 三、下一阶段主闭环纵深增强待办（P1 · 严守薄本体与可控原则）
+
+以下 4 项均严格服务于「多源只读采集 → 证据记忆 → 预制草稿/Diff → 人工审阅签发」主闭环，不膨胀为重型套件、不引入云端账号、零静默外发：
+
+- [ ] **VEL-DEEP-01 · 隐私源（`local_only`）多模式可控推理开关与本机模型无缝路由**
+  - **核心原则（严禁一刀切逼迫部署本地模型）**：绝不强制所有用户都必须本机跑大模型才能完整使用所有能力；默认继续守住 `local_only` 不静默发往外部云模型的安全红线，同时在设置中提供清晰的**三档可选策略开关**：
+    1. **本机模型优先（默认安全档）**：自动探测并一键挂载本机 Ollama / LM Studio / Apple Silicon MLX 等模型专攻 `local_only` 隐私源，普通源走云端强模型，依托 LDCE 声明式契约提升小模型结构化合规率；
+    2. **本机可逆脱敏后借云（用户显式开启）**：未部署本机模型的轻薄本用户可主动开启，经本机 [ReversiblePiiShield.ts](../packages/shared/src/ReversiblePiiShield.ts) 与 `@loomer/core/privacy` 脱敏护盾将姓名、个人薪酬、身份证、银行卡、手机号等高敏字段替换为占位符后再发往指定云模型，回包后本机还原；
+    3. **显式信任私有端点 / 按源放行**：允许用户将自建或企业私有兼容 API 端点标记为可信私有模型，或按单个来源显式调整权限等级，始终保持「可见、可控、可随时撤回」。
+- [ ] **VEL-DEEP-02 · 交付闭环反哺深化：外发后自然跟进追踪与《写作/汇报风格卡》**
+  - **外发后逾期跟进（零新表）**：将经 [ActionJournal.ts](../packages/context-loom/src/lite/ActionJournal.ts) 签发 `verified` 且含明确对方回复/确认预期的外发事项，自然接入 [LoomWorkWaiting.ts](../packages/context-loom/src/lite/LoomWorkWaiting.ts) 单层前置等待——对方按时回复自动销项，超期未回才温和浮出轻量跟进草稿卡；
+  - **《个人口吻与汇报风格卡》**：从用户在右栏对 Loomi 草稿反复人工修订的语气、称呼与结构差异中提炼显式风格条（按对象/场景挂载，支持随时查看、编辑与一键停用），让预制草稿越用越贴合本人表达习惯。
+- [ ] **VEL-DEEP-03 · 音视频与会议记录显式汇入 Loomi 证据链**
+  - **薄接线边界（不造重型独立会议软件、绝不静默监听系统音频）**：支持在将本地音视频（`.m4a` / `.mp3` / `.mp4`）拖入空间，或完成 Markdown「边录边写」后，由用户**显式点击「归入 Loomi 脉络」**；
+  - 经本机离线 `sherpa-onnx` 转写为带精确时间戳的原文原件（保留原音频锚点，点引文直跳原声对应时刻核实原话），使口头拍板与邮件/表格中的书面数据自动触发双时态更新与冲突核对。
+- [ ] **VEL-DEEP-04 · 「会前 30 秒人物/事项速览」与极简透明「Loomi 记忆抽屉」**
+  - **会前速览（零持久缓存表，纯按需实时投影）**：联动日历临近会议参会人或 `⌘K` 人物检索，复用 [LoomEntityAliases.ts](../packages/context-loom/src/lite/LoomEntityAliases.ts) 1-Hop 别名图实时拼出一页只读速览（未结待办、对方承诺、我方承诺、最近关键原件与适用约束）；
+  - **Loomi 记忆抽屉（不做重型星图，只做极简四列表）**：透明呈现 `硬约束与偏好`、`已沉淀关键事实`、`人物别名归并` 与 `已降噪静音项`，每条附生效时间与原文引文链接，支持一键修改（触发 Principal 纠偏锁）、撤回、解除误合并别名或取消误静音。
+
+---
+
+## 四、已落地阶段性里程碑（2026-12-26 – 2026-12-30 收口）
 
 - [x] **VEL-RELEASE-POLISH · Chrome 式多窗口可拆卸工作台、解耦存储与加密备份、可选示例空间与全仓发布级工程加固（2026-12-29 收口）**：
   - 落地主进程 `WorkbenchWindowHub` 与 `#workbench` 多窗口架构，支持单标签/整栏 Chrome 式拖拽拆出与合并、双模式预览（条外缩略图 ↔ 条内极简标签条）、空间文件直达独立窗口与「窗口中」状态徽章、「回到空间 / 移入对话右栏」及定向「发给 AI」会话路由与窗口项目/会话强绑定。
@@ -58,7 +79,7 @@
 
 ---
 
-## 四、已完成清理与视觉打磨（2026-12-25 收口）
+## 五、已完成清理与视觉打磨（2026-12-25 收口）
 
 - [x] **VEL-CLEANUP-LEGACY-LOOM · 右栏移除「内容索引」（改为 3 格）及全仓旧版脉络彻底清理**（2026-12-25 已完成收口）
   - **保留红线（完整保留）**：Loomi 前端（`ProactiveAgentView`、`LoomiDialog`、全部 `Loomi*`、`LoomiMattersPanel`、`RightAgent*`、`SettingsLoomi*`、`CoreSettings*`、`AgentDelivery`）、Loom Lite 内核（`packages/context-loom/src/lite/*`、`loom-lite.sqlite`、`actions.sqlite`、`LoomTools`）、复用的多源采集/交付底座与 `QuickInbox`；该阶段暂留的旧 `HistoryRunner.ts`、`CoreWorker` 及历史引擎表随后已彻底退役，`packages/context-loom/src/core/` 收敛为精简共享原语与单表 `meta` 状态库。
@@ -88,7 +109,7 @@
 
 ---
 
-## 五、下阶段通用底座规划（「薄本体 + 强插件 + 不限制 AI」原则，2026-12-25 定性）
+## 六、下阶段通用底座规划（「薄本体 + 强插件 + 不限制 AI」原则，2026-12-25 定性）
 
 > **完整设计方案**：详见 [核心通用底座能力增强方案（CoreCapabilitiesPlan.md）](CoreCapabilitiesPlan.md)（按 Wave A → Wave E 分波次实施）。
 >
@@ -124,7 +145,7 @@
 
 ---
 
-## 六、已完成里程碑归档
+## 七、已完成里程碑归档
 
 - [x] **VEL-UI-RIGHTPANE-CHROME & VEL-UI-BUTTON-AND-CARD-PARITY · 右栏多状态顶栏收束、全格式悬浮修订确认卡与全局 V3 按钮/卡片对齐（2026-12-23）**：
   - **顶栏骨架全格式统一与左空右挤治理**：保留全文档格式一致的顶栏骨架（不将 `编辑` / `···` 移入画布），在 `.right-pane` 隐藏重复文件名时通过 `.vl-right-header-meta` 为导图、Word、PPT、PDF、表格、Markdown、代码、图表与媒体/Artifact 补齐左侧轻量上下文或翻页控件；将 [CodeFileEditor.tsx](../packages/ui/src/components/CodeFileEditor.tsx) 的 `DocumentAiStatusCapsule` 移回右侧并补齐 `hideAiBanner` / `browseAiSignal`；将 [ChartPreviewCanvas.tsx](../packages/ui/src/components/charts/ChartPreviewCanvas.tsx) 顶栏统一对齐 `.editor-header`；[RightWorkbenchPane.tsx](../packages/ui/src/components/RightWorkbenchPane.tsx) 在当前标签已有待审草稿时自动隐藏全局 `.rp-draft-strip`。
