@@ -8,7 +8,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   buildSurfaceStateDiff,
   parseSurfaceReply,
@@ -304,7 +304,7 @@ function Panel({
   useEffect(() => {
     latest.current = bridge;
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;

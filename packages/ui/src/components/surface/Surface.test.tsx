@@ -60,7 +60,7 @@ describe("Veloom Surface", () => {
     const original = svg();
     expect(original).toBeTruthy();
     fireEvent.change(slider, { target: { value: "180" } });
-    expect(screen.getByText("360")).toBeTruthy();
+    expect(await screen.findByText("360")).toBeTruthy();
     await waitFor(() => expect(svg()).not.toBe(original));
     fireEvent.click(screen.getByLabelText("核实成本"));
     fireEvent.change(screen.getByLabelText("备注"), { target: { value: "PRIVATE_TEXT" } });
@@ -173,7 +173,7 @@ describe("Veloom Surface", () => {
       />
     );
     fireEvent.change(await screen.findByLabelText("临时输入"), { target: { value: "PRIVATE" } });
-    expect(screen.getByText("PRIVATE")).toBeTruthy();
+    expect(await screen.findByText("PRIVATE")).toBeTruthy();
     expect(screen.getByText(/LoomiEvent 的参数/)).toBeTruthy();
     expect(screen.queryByText("转为 Loomi 待办")).toBeNull();
   });

@@ -321,7 +321,12 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
             max={max}
             step={step}
             value={num}
-            onChange={(e) => update({ [field]: e.target.valueAsNumber })}
+            onChange={(e) => {
+              const next = Number.isFinite(e.target.valueAsNumber)
+                ? e.target.valueAsNumber
+                : Number(e.target.value);
+              if (Number.isFinite(next)) update({ [field]: next });
+            }}
           />
         </label>
       );
