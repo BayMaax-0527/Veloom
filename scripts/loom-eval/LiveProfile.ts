@@ -152,6 +152,9 @@ export function resolveLiveProfileSelection(input: SelectedProfileResolutionInpu
       loomBackgroundDeferred: false,
       loomBackgroundProviderId: "opencode",
       loomBackgroundModelId: model,
+      loomLightProviderId: null,
+      loomLightModelId: null,
+      loomLightThoughtLevel: null,
       ...(explicitThoughtLevel ? { loomBackgroundThoughtLevel: explicitThoughtLevel } : {}),
     };
     const plan = coreProvider(evalPrefs, apiProfiles, acpProviders);
@@ -190,8 +193,13 @@ export function resolveLiveProfileSelection(input: SelectedProfileResolutionInpu
   }
 
   const configuredModel =
-    prefs.loomBackgroundProviderId === "api:opencode" ? (prefs.loomBackgroundModelId ?? "").trim() : "";
-  if (!explicitProvider && prefs.loomBackgroundProviderId !== "api:opencode") {
+    (prefs.loomBackgroundProviderId === "api:opencode"
+      ? prefs.loomBackgroundModelId
+      : prefs.defaultProviderId === "api:opencode"
+        ? prefs.defaultModelId
+        : ""
+    )?.trim() ?? "";
+  if (!explicitProvider && prefProviderRaw !== "api:opencode") {
     throw new Error("配置与锁定的测试服务不一致");
   }
   const model = validateEvalModelId(requestedModelRaw || configuredModel);
@@ -204,6 +212,9 @@ export function resolveLiveProfileSelection(input: SelectedProfileResolutionInpu
     loomBackgroundDeferred: false,
     loomBackgroundProviderId: "api:opencode",
     loomBackgroundModelId: model,
+    loomLightProviderId: null,
+    loomLightModelId: null,
+    loomLightThoughtLevel: null,
     ...(explicitThoughtLevel ? { loomBackgroundThoughtLevel: explicitThoughtLevel } : {}),
   };
   const plan = coreProvider(evalPrefs, apiProfiles, acpProviders);
@@ -253,14 +264,16 @@ export async function selectedProfile(
     const store = new ConfigStore(configDir, join(process.cwd(), "plugins"), codec);
     prefs = await store.getAppPreferences();
     const effective =
-      explicitProvider ?? normalizeEvalProvider(prefs.loomBackgroundProviderId ?? prefs.defaultProviderId);
+      explicitProvider ??
+      normalizeEvalProvider(prefs.loomBackgroundProviderId || prefs.defaultProviderId || null);
     if (effective === "api:opencode") {
       apiProfiles = await readApiProfilesOp(join(configDir, "api-providers.json"), codec, true);
     }
   }
 
   const effectiveProvider =
-    explicitProvider ?? normalizeEvalProvider(prefs.loomBackgroundProviderId ?? prefs.defaultProviderId);
+    explicitProvider ??
+    normalizeEvalProvider(prefs.loomBackgroundProviderId || prefs.defaultProviderId || null);
   let acpProviders: ProviderInfo[] | undefined;
   if (effectiveProvider === "opencode") {
     acpProviders = options.detectAcpProviders

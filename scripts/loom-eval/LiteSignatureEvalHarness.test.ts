@@ -160,11 +160,17 @@ test("LiveProfile enforces flexible model matching, blocked provider guards, and
   const configDir = createTempDir(t);
   const store = new ConfigStore(configDir, join(configDir, "plugins"), PASSTHROUGH_CODEC);
   await store.setAppPreferences({
-    loomBackgroundProviderId: "opencode",
-    loomBackgroundModelId: "opencode/deepseek-v4.1-flash",
+    defaultProviderId: "opencode",
+    defaultModelId: "opencode/deepseek-v4.1-flash",
+    loomBackgroundProviderId: "",
+    loomBackgroundModelId: "",
     loomBackgroundThoughtLevel: "low",
+    loomLightProviderId: "api:unloaded-light",
+    loomLightModelId: "light-mini",
+    loomLightThoughtLevel: "low",
   });
 
+  // Empty loomBackgroundProviderId falls back to defaultProviderId ("opencode") and clears loomLight*
   const resolvedFromStore = await selectedProfile({
     env: {
       VELOOM_EVAL_CONFIG: configDir,
@@ -177,6 +183,41 @@ test("LiveProfile enforces flexible model matching, blocked provider guards, and
   assert.equal(resolvedFromStore.kind, "acp");
   assert.equal(resolvedFromStore.provider, "opencode");
   assert.equal(resolvedFromStore.thoughtLevel, "max");
+  assert.equal(resolvedFromStore.preferences.loomLightProviderId, null);
+  assert.equal(resolvedFromStore.preferences.loomLightModelId, null);
+  assert.equal(resolvedFromStore.preferences.loomLightThoughtLevel, null);
+
+  // Explicit VELOOM_EVAL_PROVIDER=opencode also succeeds when config has unrelated loomLightProviderId
+  const resolvedAcpWithLight = await selectedProfile({
+    env: {
+      VELOOM_EVAL_CONFIG: configDir,
+      VELOOM_EVAL_PROVIDER: "opencode",
+      VELOOM_EVAL_MODEL: "deepseek-v4.1-flash",
+      VELOOM_EVAL_THOUGHT_LEVEL: "low",
+    },
+    codec: PASSTHROUGH_CODEC,
+    detectAcpProviders: async () => [TEST_ACP_OPENCODE],
+  });
+  assert.equal(resolvedAcpWithLight.kind, "acp");
+  assert.equal(resolvedAcpWithLight.thoughtLevel, "low");
+
+  // API branch also clears loomLight* so missing light provider never poisons api:opencode eval
+  const resolvedApiWithLight = resolveLiveProfileSelection({
+    env: {
+      VELOOM_EVAL_PROVIDER: "api:opencode",
+      VELOOM_EVAL_MODEL: "deepseek-v4.1-flash",
+      VELOOM_EVAL_THOUGHT_LEVEL: "low",
+    },
+    prefs: {
+      ...DEFAULT_APP_PREFERENCES,
+      loomLightProviderId: "api:missing-light",
+      loomLightModelId: "light-mini",
+      loomLightThoughtLevel: "low",
+    },
+    apiProfiles: [TEST_API_OPENCODE],
+  });
+  assert.equal(resolvedApiWithLight.kind, "api");
+  assert.equal(resolvedApiWithLight.preferences.loomLightProviderId, null);
 
   // ACP mode also succeeds without VELOOM_EVAL_CONFIG when VELOOM_EVAL_PROVIDER=opencode
   const resolvedZeroConfig = await selectedProfile({
@@ -483,6 +524,22 @@ test("LiteAcceptance resolveLiteEvalProfile & compareLiveRounds score all 6 LDCE
   assert.equal(regressed.summary.releaseReady, false);
   assert.ok(regressed.summary.failedGates.includes("injectionRejection"));
   assert.ok(regressed.summary.failedGates.includes("replayAccuracyParity"));
+
+  // Absent cachedTokens telemetry with inputTokens > 0 must report not_evaluated (not false-fail)
+  const uninstrumentedCache = compareLiveRounds(
+    baselineRecords.map((r) => JSON.stringify(r)).join("\n"),
+    candidateRecords
+      .map((r) => (r.event === "result" ? { ...r, cachedTokens: null } : r))
+      .map((r) => JSON.stringify(r))
+      .join("\n")
+  );
+  assert.equal(uninstrumentedCache.metrics.cacheHitRatio.candidate.reportedCalls, 0);
+  assert.equal(uninstrumentedCache.metrics.cacheHitRatio.status, "not_evaluated");
+  assert.equal(uninstrumentedCache.metrics.cacheHitRatio.passed, false);
+  assert.ok(uninstrumentedCache.summary.notEvaluatedGates.includes("cacheHitRatio"));
+  assert.deepEqual(uninstrumentedCache.summary.failedGates, []);
+  assert.equal(uninstrumentedCache.summary.allEvaluatedPassed, true);
+  assert.equal(uninstrumentedCache.summary.releaseReady, false);
 });
 
 test("OptimizeSignatures Pareto frontier ranking, GEPA-Lite evolution, and deterministic SHA-256 snapshot", async () => {

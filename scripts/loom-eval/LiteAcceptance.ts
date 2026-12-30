@@ -504,7 +504,7 @@ export function compareLiveRoundRecords(
   const baseCacheRatio = base.inputTokens > 0 ? base.cachedTokens / base.inputTokens : 0;
   const candCacheRatio = cand.inputTokens > 0 ? cand.cachedTokens / cand.inputTokens : 0;
   const cacheStatus: MetricGateStatus =
-    cand.inputTokens === 0
+    cand.inputTokens === 0 || cand.cacheReportedCalls === 0
       ? "not_evaluated"
       : candCacheRatio >= LDCE_AB_RELEASE_THRESHOLDS.minCacheHitRatio
         ? "pass"
