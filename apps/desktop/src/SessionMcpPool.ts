@@ -294,11 +294,12 @@ export class SessionMcpBridgeAdapter {
       });
       toolsByServer.set(desc.serverId, list);
     }
+    const updates: Array<{ server: McpServerConfig; tools: McpLazyToolDef[] }> = [];
     for (const srv of eagerServers) {
       const listed = toolsByServer.get(srv.id);
       if (listed && listed.length > 0) {
         this.catalogCache.recordSuccess(srv.id);
-        this.catalogCache.setCachedTools(srv, listed);
+        updates.push({ server: srv, tools: listed });
       } else {
         const matchWarn = eagerResult.warnings.find(
           (w) => w.includes(srv.id) || (Boolean(srv.name?.trim()) && w.includes(srv.name.trim()))
@@ -307,6 +308,7 @@ export class SessionMcpBridgeAdapter {
       }
     }
 
+    if (updates.length) this.catalogCache.setCachedToolsBatch(updates);
     const lazyTools: ApiToolDefinition[] = [];
     for (const { server: srv, toolDefs } of lazyEntries) {
       for (const toolDef of toolDefs) {
@@ -424,7 +426,6 @@ export class SessionMcpBridgeAdapter {
           if (connected.tools.length === 0) {
             await bridge.dispose().catch(() => {});
             const errMsg = connected.warnings[0] || `MCP「${server.name || server.id}」未返回可用工具`;
-            this.catalogCache.recordFailure(server, errMsg);
             throw new Error(errMsg);
           }
           this.catalogCache.recordSuccess(server.id);
@@ -547,7 +548,7 @@ export class SessionMcpBridgeAdapter {
       if (
         !signal?.aborted &&
         result.isError &&
-        /not connected|closed|epipe|broken pipe|eof|transport/i.test(result.outputText) &&
+        result.transportClosed &&
         sessionLazyPools.get(key) === entry
       ) {
         clearIdle(entry);

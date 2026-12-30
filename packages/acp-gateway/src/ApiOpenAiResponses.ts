@@ -346,14 +346,13 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
   } else {
     for await (const ev of iterateSseEvents(res.body, signal, options.streamIdleTimeoutMs ?? 90_000)) {
       if (ev.data === "[DONE]") {
-        finished = true;
         break;
       }
       let parsed: Record<string, unknown>;
       try {
         parsed = JSON.parse(ev.data) as Record<string, unknown>;
       } catch {
-        continue;
+        throw new Error(`${profile.name} 流式响应数据损坏，回复不完整`);
       }
       const evType = String(parsed.type ?? ev.event ?? "");
       if (evType === "error" || evType === "response.failed") {

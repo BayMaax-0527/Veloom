@@ -22,7 +22,7 @@ import {
 } from "@veloom/context-loom/lite/LoomConversation";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { nextResearchCheck } from "@veloom/context-loom/lite/LoomResearch";
-import { combineHistory } from "@veloom/context-loom/lite/LoomRetention";
+import { combineHistory, restoreLite } from "@veloom/context-loom/lite/LoomRetention";
 import {
   nextWake,
   publishAlarms,
@@ -165,7 +165,7 @@ export class LiteAssistant {
       ...legacy.data,
       personal: [],
       ...(deliveryGuards.length ? { deliveryGuards } : {}),
-      lite: { ...this.store.backup() },
+      lite: { ...this.store.backup({ includePanels: true }) },
     };
     return { data, digest: hash(data) };
   }
@@ -180,10 +180,11 @@ export class LiteAssistant {
     const scratch = new LoomLiteDb(":memory:");
     try {
       scratch.restore(value.data.lite);
-      const history = combineHistory(this.store.backup(), scratch.backup());
+      const incoming = scratch.backup({ includePanels: true });
+      const history = combineHistory(this.store.backup(), incoming);
       scratch.restore(history);
       return () => {
-        this.store.restore(history);
+        this.store.tx(() => restoreLite(this.store.db, combineHistory(this.store.backup(), incoming), true));
         this.importPersonal(value.data.personal);
         this.progress = undefined;
       };

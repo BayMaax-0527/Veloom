@@ -16,6 +16,7 @@ import {
   SettingsView,
   type SettingsSection,
 } from "./SettingsView.js";
+import { getSettingsSearchIndex } from "./SettingsSectionMeta.js";
 import { SettingsModal } from "./SettingsModal.js";
 import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 
@@ -425,4 +426,14 @@ it("通知总开关沿用当前助理名称，并说明关闭对高优先级提�
   setup("notifications", undefined, "小夏");
   expect(screen.getByLabelText("后台对话完成与 小夏 提醒")).toBeTruthy();
   expect(screen.getByText(/包括已允许突破勿扰的提醒/)).toBeTruthy();
+});
+
+it("finds the web verification switch in the localized settings index", () => {
+  for (const locale of ["zh-CN", "en-US"] as const) {
+    const expected = locale === "zh-CN" ? "允许联网求证" : "Allow web verification";
+    expect(getSettingsSearchIndex(locale).find((hit) => hit.title === expected)).toMatchObject({
+      section: "loomi",
+      id: "loomi-research",
+    });
+  }
 });

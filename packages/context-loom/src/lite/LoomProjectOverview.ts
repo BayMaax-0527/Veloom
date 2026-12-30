@@ -89,7 +89,14 @@ export interface ProjectOverviewProjection {
   coverage: SourceCoverageSummary;
 }
 
-const MAX_OVERVIEW_SCAN_ROWS = 1000;
+function visibleRows<T>(rows: Iterable<T>, limit: number, visible: (row: T) => boolean) {
+  const found: T[] = [];
+  for (const row of rows) {
+    if (visible(row)) found.push(row);
+    if (found.length > limit) break;
+  }
+  return found;
+}
 
 function hasActiveCitations(db: DatabaseSync, citationsJson: string, domain: LiteDomain): boolean {
   const refs = readCitations({ citations_json: citationsJson });
@@ -137,30 +144,22 @@ export function buildProjectOverview(
     .prepare(
       `SELECT * FROM work_items
        WHERE domain=? AND progress_state NOT IN ('cancelled')
-       ORDER BY (progress_state NOT IN ('done')) DESC, updated_at DESC
-       LIMIT ${MAX_OVERVIEW_SCAN_ROWS + 1}`
+       ORDER BY (progress_state NOT IN ('done')) DESC, updated_at DESC`
     )
-    .all(domain) as unknown as Work[];
-  if (rawWorks.length > MAX_OVERVIEW_SCAN_ROWS) {
-    truncated = true;
-    rawWorks.length = MAX_OVERVIEW_SCAN_ROWS;
-  }
+    .iterate(domain) as unknown as Iterable<Work>;
 
-  const settlingWorkIds = new Set<string>();
-  const visibleWorks = rawWorks.filter((w) => {
+  const settling = (w: Work) => {
     const s = readSteps(w) as Steps & { settling?: { until?: number } };
-    if (s.interim) return false;
-    if (
+    return (
       w.origin !== "manual" &&
       w.progress_state !== "done" &&
       w.progress_state !== "cancelled" &&
       typeof s.settling?.until === "number" &&
       s.settling.until > now
-    ) {
-      settlingWorkIds.add(w.work_id);
-      return false;
-    }
-    if (!checkVisible(w.citations_json)) return false;
+    );
+  };
+  const visibleWorks = visibleRows(rawWorks, 20, (w) => {
+    if (readSteps(w).interim || settling(w) || !checkVisible(w.citations_json)) return false;
     return matchesTopic([w.title, w.topic_key, w.counterparty_name, w.progress_note], topic ?? "");
   });
   if (visibleWorks.length > 20) truncated = true;
@@ -253,16 +252,13 @@ export function buildProjectOverview(
        WHERE domain=? AND recorded_until IS NULL AND valid_from<=?
          AND (invalid_at IS NULL OR invalid_at>?)
          AND fact_kind IN ('decision','constraint')
-       ORDER BY (basis_kind='owner') DESC, created_at DESC
-       LIMIT ${MAX_OVERVIEW_SCAN_ROWS + 1}`
+       ORDER BY (basis_kind='owner') DESC, created_at DESC`
     )
-    .all(domain, now, now) as unknown as Fact[];
-  if (factRows.length > MAX_OVERVIEW_SCAN_ROWS) {
-    truncated = true;
-    factRows.length = MAX_OVERVIEW_SCAN_ROWS;
-  }
+    .iterate(domain, now, now) as unknown as Iterable<Fact>;
 
-  const matchedFacts = factRows.filter(
+  const matchedFacts = visibleRows(
+    factRows,
+    15,
     (f) =>
       checkVisible(f.citations_json) &&
       matchesTopic([f.topic_key, f.tags_text, f.narrative, f.scope_target], topic ?? "")
@@ -283,18 +279,16 @@ export function buildProjectOverview(
     .prepare(
       `SELECT * FROM work_cards
        WHERE domain=? AND card_state IN ('open','handled','prepared')
-       ORDER BY updated_at DESC
-       LIMIT ${MAX_OVERVIEW_SCAN_ROWS + 1}`
+       ORDER BY updated_at DESC`
     )
-    .all(domain) as unknown as Card[];
-  if (cardRows.length > MAX_OVERVIEW_SCAN_ROWS) {
-    truncated = true;
-    cardRows.length = MAX_OVERVIEW_SCAN_ROWS;
-  }
+    .iterate(domain) as unknown as Iterable<Card>;
 
   const recentDeliverables: ProjectOverviewDeliverableEntry[] = [];
   for (const c of cardRows) {
-    if (c.work_id && settlingWorkIds.has(c.work_id)) continue;
+    if (c.work_id) {
+      const work = upstreamStmt.get(c.work_id) as unknown as Work | undefined;
+      if (work && settling(work)) continue;
+    }
     if (!checkVisible(c.citations_json)) continue;
     if (!matchesTopic([c.title, c.prepared_summary], topic ?? "")) continue;
     let facets: LiteFacets = {};
@@ -326,6 +320,10 @@ export function buildProjectOverview(
             ? "edited_by_user"
             : "draft";
 
+    if (recentDeliverables.length === 12) {
+      truncated = true;
+      break;
+    }
     recentDeliverables.push({
       cardId: c.card_id,
       title: c.title,
@@ -335,10 +333,6 @@ export function buildProjectOverview(
       deliveryStatus,
       updatedAt: new Date(c.updated_at).toISOString(),
     });
-    if (recentDeliverables.length >= 12) {
-      truncated = true;
-      break;
-    }
   }
 
   const coverage = buildSourceCoverageSummary(db, {

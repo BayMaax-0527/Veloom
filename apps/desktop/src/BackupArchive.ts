@@ -1,3 +1,6 @@
+import { snapshotEntry, planSnapshots } from "./BackupSnapshots.js";
+import { hash } from "@veloom/context-loom/core/Contracts";
+import { redactJsonField } from "./BackupProjectScope.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
 import { basename } from "node:path";
@@ -52,6 +55,8 @@ import {
   type BackupArchiveMap,
   allowedBackupEntryName,
   compressBackupArchive,
+  splitBackupState,
+  checkArchiveLength,
   missingInboxFiles,
   readBackupArchiveZip,
 } from "./BackupZipIo.js";
@@ -154,6 +159,12 @@ async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
   const executable = new Set<string>();
   const createdAt = new Date().toISOString();
 
+  const snapshotNotice = "部分文件回退快照缺失或无法脱敏，相关版本可能无法回退。完整原件请使用加密备份";
+  function includeSnapshots(result: { blobs: Map<string, Uint8Array>; omitted: string[] }) {
+    for (const [name, value] of result.blobs)
+      archive.set(name, Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    omitted.push(...result.omitted);
+  }
   if (params.scope === "project") {
     const projectId = params.projectId?.trim();
     if (!projectId) throw new Error("单项目备份缺少项目标识");
@@ -165,13 +176,11 @@ async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
       projectId,
     });
     if (!projectBytes) throw new Error("未找到工作区数据库，无法导出项目备份");
-    const buf = Buffer.from(projectBytes.buffer, projectBytes.byteOffset, projectBytes.byteLength);
-    const meta = JSON.parse(buf.toString("utf8")) as {
-      projectId?: string;
-      projectName?: string;
-      projectPath?: string;
-    };
+    includeSnapshots(projectBytes);
+    const { meta, bytes } = projectBytes;
+    const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     archive.set(projectStateName, buf);
+    splitBackupState(archive);
     const manifest = Buffer.from(
       JSON.stringify(
         {
@@ -200,10 +209,12 @@ async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
         createdAt,
       });
     }
+    checkArchiveLength(buffer);
     return {
       buffer,
       fileCount: archive.size,
-      omittedCount: 0,
+      omittedCount: omitted.length,
+      ...(omitted.length ? { notice: snapshotNotice } : {}),
       encrypted,
       scope: "project",
       projectName: meta.projectName,
@@ -228,6 +239,14 @@ async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
   if (params.core) {
     try {
       core = parseSnapshot(await params.core.snapshot());
+      const lite = core.data.lite;
+      const history = lite?.data as Record<string, unknown> | undefined;
+      if (!encrypted && lite && history && Array.isArray(history.surface_states)) {
+        if (lite.digest !== hash(history)) throw Error("面板历史校验失败");
+        for (const panel of history.surface_states) redactJsonField(panel, "changes");
+        lite.digest = hash(history);
+        core = { data: core.data, digest: hash(core.data) };
+      }
       archive.set(snapshotName, Buffer.from(JSON.stringify(core)));
     } catch {
       // A fault is neither a clean, empty database nor permission to copy the raw SQLite file.
@@ -235,7 +254,7 @@ async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
     }
   }
   collectInboxForBackup(roots.data, archive, omitted);
-  const notice = [
+  let notice = [
     omissions(core, omitted.includes(snapshotName)),
     missingInboxFiles(omitted).size && inboxNotice,
   ]
@@ -252,11 +271,15 @@ async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
           conversationScope: scope ?? (encrypted ? "all" : undefined),
           unredacted: encrypted,
         });
-  if (workspace)
-    archive.set(
-      "state/workspace.json",
-      Buffer.from(workspace.buffer, workspace.byteOffset, workspace.byteLength)
-    );
+  if (workspace && "blobs" in workspace) {
+    includeSnapshots(workspace);
+    if (workspace.omitted.length) notice = [notice, snapshotNotice].filter(Boolean).join("。");
+  }
+  if (workspace) {
+    const bytes = "bytes" in workspace ? workspace.bytes : workspace;
+    archive.set("state/workspace.json", Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  }
+  splitBackupState(archive);
   const manifest = Buffer.from(
     JSON.stringify(
       {
@@ -279,6 +302,7 @@ async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
       createdAt,
     });
   }
+  checkArchiveLength(buffer);
   return {
     buffer,
     fileCount: archive.size,
@@ -551,6 +575,7 @@ async function restoreLockedBackup(
   const { changes } = isProjectArchive
     ? { changes: [] as ReturnType<typeof planInboxMerge>["changes"] }
     : planInboxMerge(roots.data, archive, inbox);
+  const missingSnapshots = planSnapshots(roots.data, snapshots.snapshot, archive, changes);
   const forcedDisabledPluginIds = new Set<string>();
   const modifiedPluginDirs = new Set<string>();
   const pluginDirToIds = new Map<string, Set<string>>();
@@ -558,7 +583,13 @@ async function restoreLockedBackup(
   const localPersonalSkillsBuf = readOptional(resolveUnder(roots.config, PERSONAL_SKILLS_REGISTRY_FILE));
 
   for (const [name, contents] of archive) {
-    if (name === "state/workspace.json" || name === projectStateName || inboxArchiveName(name)) continue;
+    if (
+      snapshotEntry.test(name) ||
+      name === "state/workspace.json" ||
+      name === projectStateName ||
+      inboxArchiveName(name)
+    )
+      continue;
     const config = name.startsWith("config/");
     const root = config ? roots.config : roots.data;
     const rel = config ? name.slice(7) : name;
@@ -819,6 +850,12 @@ async function restoreLockedBackup(
     restoredFiles: archive.size,
     restoredProjects,
     ...(missingCredentialHints.length > 0 ? { missingCredentialHints } : {}),
-    notice: clean ? undefined : "恢复已提交，部分暂存区未能移入废纸篓",
+    notice:
+      [
+        missingSnapshots && "部分文件回退快照缺失，相关版本无法回退",
+        !clean && "恢复已提交，部分暂存区未能移入废纸篓",
+      ]
+        .filter(Boolean)
+        .join("。") || undefined,
   };
 }

@@ -1,9 +1,10 @@
+import { surfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { check, hash } from "../core/Contracts.js";
 import { normalizeRetirements } from "./LoomOriginalVersions.js";
 import { sanitizePreferenceMetaForBackup } from "./LoomPreference.js";
-import { isVisible, type LiteCitation } from "./LoomSearch.js";
+import { isVisible, type LiteCitation, visibility } from "./LoomSearch.js";
 import { rebuildTurnCardSearchIndex, syncTurnCardSearchIndex } from "./LoomTurnSearchIndex.js";
 import { rebuildReport } from "./LoomWork.js";
 
@@ -14,13 +15,14 @@ const tables = [
   "work_items",
   "agent_turns",
   "work_cards",
+  "surface_states",
 ] as const;
 type Table = (typeof tables)[number];
 type RecordRow = Record<string, number | string | null>;
 type Payload = { [K in Table]: RecordRow[] };
 export interface LiteBackup {
   format: "veloom.loom-lite.1";
-  data: Payload;
+  data: Omit<Payload, "surface_states"> & Partial<Pick<Payload, "surface_states">>;
   digest: string;
 }
 
@@ -183,9 +185,32 @@ function snapshotRow(table: Table, row: RecordRow) {
   }
   return row;
 }
-export function backupLite(db: DatabaseSync): LiteBackup {
-  const data = {} as Payload;
+export function backupLite(db: DatabaseSync, includePanels = false): LiteBackup {
+  const data = {} as LiteBackup["data"];
   for (const table of tables) {
+    if (table === "surface_states") {
+      if (!includePanels) continue;
+      // Portable archives may include independent form fields, but a linked
+      // reply inherits every source restriction, including nested citations.
+      const allowed = new Set<string>();
+      for (const domain of ["personal", "work"] as const) {
+        const grants = visibility(db, { domain });
+        for (const turn of db
+          .prepare(
+            "SELECT turn_id,citations_json FROM agent_turns WHERE role='assistant_reply' AND domain=? AND turn_id IN (SELECT owner_id FROM surface_states)"
+          )
+          .iterate(domain)) {
+          if (grants(String(turn.citations_json))?.every((s) => s.access_tier === "full"))
+            allowed.add(String(turn.turn_id));
+        }
+      }
+      if (allowed.size)
+        data.surface_states = db
+          .prepare("SELECT * FROM surface_states ORDER BY rowid")
+          .all()
+          .filter((row) => allowed.has(String(row.owner_id))) as RecordRow[];
+      continue;
+    }
     data[table] = db
       .prepare("SELECT * FROM " + table + " ORDER BY rowid")
       .all()
@@ -204,6 +229,7 @@ export function combineHistory(current: LiteBackup, incoming: LiteBackup): LiteB
     work_items: "work_id",
     agent_turns: "turn_id",
     work_cards: "card_id",
+    surface_states: "owner_id",
   };
   const currentData: Payload = {
     sources_cursor: current.data.sources_cursor.map((r) => ({ ...r })),
@@ -212,6 +238,7 @@ export function combineHistory(current: LiteBackup, incoming: LiteBackup): LiteB
     work_items: current.data.work_items.map((r) => ({ ...r })),
     agent_turns: current.data.agent_turns.map((r) => ({ ...r })),
     work_cards: current.data.work_cards.map((r) => ({ ...r })),
+    surface_states: (current.data.surface_states ?? []).map((r) => ({ ...r })),
   };
   const incomingData: Payload = {
     sources_cursor: incoming.data.sources_cursor.map((r) => ({ ...r })),
@@ -220,6 +247,7 @@ export function combineHistory(current: LiteBackup, incoming: LiteBackup): LiteB
     work_items: incoming.data.work_items.map((r) => ({ ...r })),
     agent_turns: incoming.data.agent_turns.map((r) => ({ ...r })),
     work_cards: incoming.data.work_cards.map((r) => ({ ...r })),
+    surface_states: (incoming.data.surface_states ?? []).map((r) => ({ ...r })),
   };
   // Only incoming restored owner records move under `restored:owner:*` so they can never be
   // implicitly reactivated for external sends, while local `owner:*` stays cleanly addressable.
@@ -228,6 +256,17 @@ export function combineHistory(current: LiteBackup, incoming: LiteBackup): LiteB
   }
   const cardRemap = new Map<string, string>();
   for (const table of tables) {
+    if (table === "surface_states") {
+      const panes = new Map<string, RecordRow>();
+      for (const pane of [...currentData[table], ...incomingData[table]]) {
+        const key = JSON.stringify([pane.owner_id, pane.block_id, pane.slot]);
+        const prior = panes.get(key);
+        if (!prior || (pane.digest === prior.digest && Number(pane.revision) > Number(prior.revision)))
+          panes.set(key, pane);
+      }
+      data.surface_states = [...panes.values()];
+      continue;
+    }
     const id = ids[table];
     const keep = new Map(currentData[table].map((row) => [row[id], row]));
     if (table === "work_cards") {
@@ -274,18 +313,39 @@ export function combineHistory(current: LiteBackup, incoming: LiteBackup): LiteB
   return { format: "veloom.loom-lite.1", data, digest: hash(data) };
 }
 
-export function restoreLite(db: DatabaseSync, snapshot: unknown) {
+export function restoreLite(db: DatabaseSync, snapshot: unknown, merging = false) {
   const b = snapshot as LiteBackup;
   check(b?.format === "veloom.loom-lite.1" && b.data && b.digest === hash(b.data), "备份无效");
   // Called inside a transaction. Any malformed value rolls back both the replacement and FTS changes.
   db.exec("PRAGMA defer_foreign_keys=ON");
-  for (const table of tables.toReversed()) db.exec("DELETE FROM " + table);
+  if (!merging) for (const table of tables.toReversed()) db.exec("DELETE FROM " + table);
   for (const table of tables) {
     const columns = db.prepare("PRAGMA table_info(" + table + ")").all();
     const colNames = new Set(columns.map((c) => String(c.name)));
-    check(Array.isArray(b.data[table]), "备份无效");
-    const insert = db.prepare("INSERT INTO " + table + " VALUES(" + columns.map(() => "?").join(",") + ")");
-    for (const raw of b.data[table]) {
+    if (table === "surface_states" && !Object.hasOwn(b.data, table)) continue;
+    const rows = b.data[table];
+    check(Array.isArray(rows), "备份无效");
+    // Source selection resets on restore. Keep existing owner-created reminders,
+    // unread turns and active cards live, without reactivating any imported action.
+    const conflict = !merging
+      ? ""
+      : table === "surface_states"
+        ? " ON CONFLICT(owner_id,block_id,slot) DO UPDATE SET changes=excluded.changes,revision=excluded.revision WHERE excluded.digest=surface_states.digest AND excluded.revision>surface_states.revision"
+        : table === "sources_cursor"
+          ? ` ON CONFLICT(source_id) DO UPDATE SET collection_state=excluded.collection_state,
+            access_tier=excluded.access_tier,cursor_token=excluded.cursor_token,
+            last_synced_at=0,plan_cache_json=NULL,last_gap_note=''
+            WHERE sources_cursor.category!='agent_decision' AND sources_cursor.collection_state!='removed'`
+          : " ON CONFLICT(" +
+            columns
+              .filter((c) => c.pk)
+              .map((c) => c.name)
+              .join(",") +
+            ") DO NOTHING";
+    const insert = db.prepare(
+      "INSERT INTO " + table + " VALUES(" + columns.map(() => "?").join(",") + ")" + conflict
+    );
+    for (const raw of rows) {
       check(
         raw &&
           typeof raw === "object" &&
@@ -305,7 +365,10 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown) {
               : typeof v === "number" && Number.isFinite(v),
           "备份无效"
         );
-        if ((key.endsWith("_json") || key === "watch_keywords") && typeof v === "string") {
+        if (
+          (key.endsWith("_json") || key === "watch_keywords" || key === "changes") &&
+          typeof v === "string"
+        ) {
           let parsed: unknown;
           try {
             parsed = JSON.parse(v);
@@ -319,6 +382,19 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown) {
             "备份无效"
           );
         }
+      }
+      if (table === "surface_states") {
+        check(
+          rawRow.block_id === "" &&
+            Number(rawRow.revision) > 0 &&
+            surfaceRequest.safeParse({
+              owner: { kind: "loomi", turnId: rawRow.owner_id, domain: "work" },
+              slot: rawRow.slot,
+              digest: rawRow.digest,
+              save: { revision: rawRow.revision, changes: JSON.parse(String(rawRow.changes)) },
+            }).success,
+          "面板备份无效"
+        );
       }
       const row = snapshotRow(table, rawRow);
       const values = columns.map((c) => {

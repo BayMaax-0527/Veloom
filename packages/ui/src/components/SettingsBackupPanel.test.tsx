@@ -21,6 +21,7 @@ const BASE_STORAGE: StorageBreakdownResult & { lastBackupPartial?: boolean } = {
   totalBytes: 17408,
   sessionCount: 4,
   loomSessionCount: 2,
+  backupSessionsByProject: { "proj-alpha": { all: 3, loom: 1 } },
   scheduledRunCount: 1,
   autoBackupCount: 1,
   lastAutoBackupAt: "2026-12-28T01:00:00Z",
@@ -134,7 +135,9 @@ describe("SettingsDataStorageSection lossless backup & sovereignty UI", () => {
     );
 
     await screen.findByText("仅当前项目");
+    expect(await screen.findByText(/对话范围 全部对话（4 个会话）/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "仅当前项目" }));
+    expect(await screen.findByText(/对话范围 全部对话（3 个会话）/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /加密/ }));
 
     // Short passphrase rejected inline

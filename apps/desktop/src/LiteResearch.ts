@@ -10,11 +10,7 @@ import {
   targetHosts,
 } from "@veloom/context-loom/lite/ResearchContract";
 import { findRedactions } from "@veloom/shared/LoomRedaction.js";
-import {
-  createDefaultWebSearchStoredConfig,
-  type WebSearchProviderId,
-  type WebSearchStoredConfig,
-} from "@veloom/shared/WebSearchTypes.js";
+import type { WebSearchProviderId, WebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type { ReadSession } from "./CoreAccess.js";
 import { listHostWebSearchDescriptors } from "./WebSearchPolicy.js";
 import { fetchPublicWebPage, hasProxyEnvVars, type LookupAddressesFn } from "./WorkspaceToolsExtra.js";
@@ -176,8 +172,8 @@ export interface PublicResearchOptions {
 async function resolveSessionWebSearchConfig(
   session: ReadSession,
   options?: PublicResearchOptions
-): Promise<WebSearchStoredConfig> {
-  if (options?.getSearchConfig) return options.getSearchConfig();
+): Promise<WebSearchStoredConfig | undefined> {
+  if (options?.getSearchConfig) return options.getSearchConfig().catch(() => undefined);
   const maybeRuntime = (
     session as unknown as {
       rt?: { configStore?: { getWebSearchConfigWithSecrets?: () => Promise<WebSearchStoredConfig> } };
@@ -188,31 +184,10 @@ async function resolveSessionWebSearchConfig(
     try {
       return await loader.call(maybeRuntime?.configStore);
     } catch {
-      return createDefaultWebSearchStoredConfig();
+      return undefined;
     }
   }
-  return createDefaultWebSearchStoredConfig();
-}
-
-function selectHostProvider(
-  config: WebSearchStoredConfig,
-  proxyActive: boolean
-): { provider: WebSearchProviderId; config: WebSearchStoredConfig } {
-  const descriptors = listHostWebSearchDescriptors(config, proxyActive);
-  const ready = descriptors.find((d) => d.available);
-  if (ready) {
-    return { provider: ready.providerKey as WebSearchProviderId, config };
-  }
-  return {
-    provider: "duckduckgo",
-    config: {
-      ...config,
-      providers: {
-        ...config.providers,
-        duckduckgo: { ...config.providers.duckduckgo, enabled: true },
-      },
-    },
-  };
+  return undefined;
 }
 
 export function createPublicResearch(
@@ -323,7 +298,13 @@ export function createPublicResearch(
       if (!available()) throw new Error("求证已过期或权限已变化");
 
       const proxyActive = options?.proxyActive ?? hasProxyEnvVars();
-      const { provider, config } = selectHostProvider(storedConfig, proxyActive);
+      if (!storedConfig) return makePageReader([], true);
+      const config = storedConfig;
+      const ready = listHostWebSearchDescriptors(config, proxyActive).filter(
+        (d) => d.available && config.providers[d.providerKey as WebSearchProviderId]?.enabled
+      );
+      const provider = ready[0]?.providerKey as WebSearchProviderId | undefined;
+      if (!provider) return makePageReader([], true);
       const searchFn = options?.searchImpl ?? executeHostWebSearch;
       const callSignal = AbortSignal.any([
         interrupt,
@@ -346,17 +327,15 @@ export function createPublicResearch(
       } catch {
         interrupt.throwIfAborted();
         if (!available()) throw new Error("求证范围已变化");
-        if (storedConfig.allowControlledFallback && provider !== "duckduckgo") {
+        if (
+          storedConfig.allowControlledFallback &&
+          provider !== "duckduckgo" &&
+          ready.some((d) => d.providerKey === "duckduckgo")
+        ) {
           try {
             searchOut = await searchFn({
               provider: "duckduckgo",
-              config: {
-                ...config,
-                providers: {
-                  ...config.providers,
-                  duckduckgo: { ...config.providers.duckduckgo, enabled: true },
-                },
-              },
+              config,
               query,
               maxResults: 8,
               timeRange: "all",

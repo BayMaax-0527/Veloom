@@ -69,10 +69,18 @@ export function buildTimeClauses(
 
   if (timeFilter?.mode === "events") {
     if (facts) {
-      where.push(
-        "(r.recorded_until IS NULL OR ?<r.recorded_until) AND r.valid_from<? AND (r.invalid_at IS NULL OR r.invalid_at>?)"
-      );
-      bound.push(effectiveKnown, timeFilter.until, timeFilter.from);
+      // A stage can stand in for its events only if the window covers every member.
+      const partial = `SELECT s.fact_id FROM narrative_facts s
+        JOIN narrative_facts member ON member.superseded_by=s.fact_id
+        WHERE s.domain=? AND s.supersession_key GLOB 'consolidated:*'
+          AND s.created_at<=? AND (s.recorded_until IS NULL OR ?<s.recorded_until)
+          AND (member.valid_from<? OR member.valid_from>=?)`;
+      const params = [scope.domain, effectiveKnown, effectiveKnown, timeFilter.from, timeFilter.until];
+      where.push(`((r.recorded_until IS NULL OR ?<r.recorded_until) AND r.fact_id NOT IN (${partial})
+        OR r.superseded_by IN (${partial}))
+        AND r.valid_from<? AND (r.invalid_at IS NULL OR r.invalid_at>?)
+        AND (r.fact_kind<>'event' OR r.valid_from>=?)`);
+      bound.push(effectiveKnown, ...params, ...params, timeFilter.until, timeFilter.from, timeFilter.from);
     } else {
       where.push(
         "r.active=1 AND ((r.occurred_at>=? AND r.occurred_at<?) OR json_type(r.metadata_json,'$.calendar')='object')"

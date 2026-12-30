@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { BackupConversationScope } from "@veloom/shared/Types.js";
+import { copyProjectHistory } from "./BackupIdentity.js";
 import { redactSensitiveText } from "./BackupConfig.js";
 import { normalizeProjectPathForCompare } from "./DatabaseSchema.js";
 import { hydrateImagePayloads } from "./StorageHygiene.js";
@@ -69,14 +70,14 @@ export function serializeBackupRow(row: Record<string, unknown>): BackupRow {
 const SENSITIVE_JSON_KEY_RE =
   /(?:apikey|password|passwd|token|secret|privatekey|authorization|cookie|codeverifier|clientsecret|xgoogapikey|xapikey)/;
 
-function redactField(row: BackupRow, field: string): void {
+export function redactField(row: BackupRow, field: string): void {
   if (typeof row[field] === "string" && row[field]) {
     row[field] = redactSensitiveText(row[field] as string);
   }
 }
 
 function redactJsonValueForBackup(value: unknown, depth = 0): unknown {
-  if (depth > 24) return value;
+  if (depth > 64) return "[REDACTED]";
   if (typeof value === "string") return redactSensitiveText(value);
   if (Array.isArray(value)) return value.map((item) => redactJsonValueForBackup(item, depth + 1));
   if (value && typeof value === "object") {
@@ -94,7 +95,7 @@ function redactJsonValueForBackup(value: unknown, depth = 0): unknown {
   return value;
 }
 
-function redactJsonField(row: BackupRow, field: string): void {
+export function redactJsonField(row: BackupRow, field: string): void {
   const raw = row[field];
   if (typeof raw !== "string" || !raw) return;
   try {
@@ -172,6 +173,7 @@ export function exportSupplementaryTables(
     tables.surface_states = rawSurfaces
       .map((r) => serializeBackupRow(r as Record<string, unknown>))
       .filter((r) => typeof r.owner_id === "string" && messageIds.has(r.owner_id));
+    if (!unredacted) for (const pane of tables.surface_states) redactJsonField(pane, "changes");
   } else {
     tables.surface_states = [];
   }
@@ -185,7 +187,7 @@ export function exportSupplementaryTables(
       .map((r) => serializeBackupRow(r as Record<string, unknown>))
       .filter((r) => {
         if (!projectId) return true;
-        if (r.project_id === projectId) return true;
+        if (r.project_id === projectId && r.session_id == null) return true;
         return typeof r.session_id === "string" && sessionIds.has(r.session_id);
       });
   } else {
@@ -303,17 +305,19 @@ export function prepareProjectSnapshotForRestore(
       ? targetProjectPath.trim()
       : String(incomingProj.path ?? "");
 
-  const existingRows = db.prepare("SELECT id, path FROM projects").all() as Array<{
+  const existingRows = db.prepare("SELECT id, path, name FROM projects").all() as Array<{
     id: string;
+    name: string;
     path: string;
   }>;
   const targetKey = normalizeProjectPathForCompare(effectivePath);
   const localByPath = existingRows.find((r) => normalizeProjectPathForCompare(r.path) === targetKey);
   const resolvedPath = localByPath ? localByPath.path : effectivePath;
-  const idCollidesOnOtherPath =
-    !localByPath &&
-    existingRows.some((r) => r.id === incomingId && normalizeProjectPathForCompare(r.path) !== targetKey);
-  const targetId = localByPath ? localByPath.id : idCollidesOnOtherPath ? randomUUID() : incomingId;
+  const relocated = targetKey !== normalizeProjectPathForCompare(String(incomingProj.path ?? ""));
+  const idCollidesOnOtherPath = existingRows.some(
+    (r) => r.id === incomingId && normalizeProjectPathForCompare(r.path) !== targetKey
+  );
+  const targetId = localByPath?.id ?? (relocated || idCollidesOnOtherPath ? randomUUID() : incomingId);
 
   if (resolvedPath === incomingProj.path && targetId === incomingId) {
     return rawTables;
@@ -322,9 +326,11 @@ export function prepareProjectSnapshotForRestore(
   const remapField = (rows: BackupRow[] | undefined, field: string): BackupRow[] =>
     (rows ?? []).map((row) => (row[field] === incomingId ? { ...row, [field]: targetId } : row));
 
-  return {
+  const result: BackupTables = {
     ...rawTables,
-    projects: [{ ...incomingProj, id: targetId, path: resolvedPath }],
+    projects: [
+      { ...incomingProj, id: targetId, path: resolvedPath, name: localByPath?.name ?? incomingProj.name },
+    ],
     conversation_groups: remapField(rawTables.conversation_groups, "project_id"),
     project_org_prefs: remapField(rawTables.project_org_prefs, "project_id"),
     scheduled_tasks: remapField(rawTables.scheduled_tasks, "project_id"),
@@ -332,4 +338,9 @@ export function prepareProjectSnapshotForRestore(
     sessions: remapField(rawTables.sessions, "project_id"),
     usage_events: remapField(rawTables.usage_events, "project_id"),
   };
+  if (targetId !== incomingId || relocated) {
+    for (const table of Object.keys(result)) result[table] = result[table].map((row) => ({ ...row }));
+    copyProjectHistory(result, targetId, String(incomingProj.path ?? ""), resolvedPath, localByPath?.name);
+  }
+  return result;
 }

@@ -551,6 +551,7 @@ export interface StorageBreakdownResult {
   totalBytes: number;
   sessionCount: number;
   loomSessionCount?: number;
+  backupSessionsByProject?: Record<string, { all: number; loom: number }>;
   scheduledRunCount: number;
   autoBackupCount: number;
   lastAutoBackupAt: string | null;

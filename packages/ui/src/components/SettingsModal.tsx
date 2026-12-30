@@ -211,6 +211,11 @@ export function SettingsModal({
   };
 
   const handleJumpHit = (entry: SettingsSearchEntry) => {
+    requestAnimationFrame(() =>
+      panelRef.current
+        ?.querySelector(`[data-setting-id="${entry.id}"]`)
+        ?.scrollIntoView?.({ block: "center" })
+    );
     handleNavigate(entry.section, {
       providersTab:
         entry.modelsTab === "usage" ? "usage" : entry.modelsTab === "channels" ? "acp" : undefined,

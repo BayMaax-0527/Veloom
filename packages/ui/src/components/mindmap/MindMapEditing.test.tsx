@@ -417,4 +417,31 @@ it("aligns branch styles, TopicNode CSS variables, and SVG export with project t
   expect(svg.xml).toContain('fill="#3565d6"');
   expect(svg.xml).toContain('fill="#ebf1fd" stroke="#3565d6"');
   expect(svg.xml).toContain('fill="#e6faed" stroke="#15803d"');
+  doc.nodes.root!.marks = Array.from("Center", () => ({ color: "#3565d6" }));
+  expect(buildMindMapSvg(doc).xml).toMatch(/fill="#ffffff"\/><text [^>]*fill="#3565d6">C<\/text>/);
+  const rootBox = layoutMindMap(doc).boxes.get("root")!;
+  const canvas = render(
+    <ReactFlowProvider>
+      <CanvasApiContext.Provider value={api}>
+        <TopicNode
+          id="root"
+          type="topic"
+          data={{ box: rootBox }}
+          selected={false}
+          isConnectable={false}
+          zIndex={0}
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+          dragging={false}
+          draggable={false}
+          selectable={false}
+          deletable={false}
+        />
+      </CanvasApiContext.Provider>
+    </ReactFlowProvider>
+  );
+  const title = canvas.container.querySelector<HTMLElement>(".mm-topic.depth-0 .mm-topic-label span")!;
+  expect(title.style.backgroundColor).toBe("#ffffff");
+  expect(title.style.color).toBe("#3565d6");
+  canvas.unmount();
 });

@@ -1,0 +1,119 @@
+import { createHash } from "node:crypto";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
+import type { BackupTables } from "./BackupProjectScope.js";
+import { parseHistoryScope } from "./ConversationHistory.js";
+
+function copyId(scope: string, table: string, id: unknown) {
+  return createHash("sha256")
+    .update(JSON.stringify([scope, table, id]))
+    .digest("hex")
+    .slice(0, 32);
+}
+
+// Keep every imported child in its own identity space. Repeat restores use the
+// destination's stable ID. Branch recovery uses exactly the same dependent keys.
+export function rekeyHistory(
+  tables: BackupTables,
+  sessions: Map<string, string>,
+  messages: Map<string, string>
+) {
+  const remap = (map: Map<string, string>, id: string) => map.get(id) ?? id;
+  for (const row of tables.sessions) {
+    if (!sessions.has(String(row.id))) continue;
+    row.id = sessions.get(String(row.id))!;
+    if (typeof row.parent_session_id === "string")
+      row.parent_session_id = remap(sessions, row.parent_session_id);
+    for (const field of ["parent_message_id", "branch_origin_message_id"]) {
+      if (typeof row[field] === "string") row[field] = remap(messages, row[field]);
+    }
+    const scope = parseHistoryScope(row.history_scope_json);
+    if (scope) {
+      scope.exclude = scope.exclude.map((id) => remap(messages, id));
+      scope.materials = Object.fromEntries(
+        Object.entries(scope.materials).map(([id, v]) => [remap(messages, id), v])
+      );
+      if (scope.summary) scope.summary.through = remap(messages, scope.summary.through);
+      row.history_scope_json = JSON.stringify(scope);
+    }
+  }
+  for (const row of tables.messages) {
+    const sid = sessions.get(String(row.session_id));
+    if (!sid) continue;
+    const original = String(row.id);
+    row.id = messages.get(original)!;
+    row.session_id = sid;
+    if (Object.hasOwn(row, "origin_message_id")) row.origin_message_id ??= original;
+    if (typeof row.attachments_json === "string" && row.attachments_json !== "[]") {
+      const items = JSON.parse(row.attachments_json);
+      if (Array.isArray(items)) {
+        for (const item of items)
+          if (item && typeof item === "object") {
+            if (typeof item.sessionId === "string") item.sessionId = remap(sessions, item.sessionId);
+            if (typeof item.referenceThroughId === "string")
+              item.referenceThroughId = remap(messages, item.referenceThroughId);
+          }
+        row.attachments_json = JSON.stringify(items);
+      }
+    }
+  }
+  for (const row of tables.surface_states ?? [])
+    if (typeof row.owner_id === "string") row.owner_id = remap(messages, row.owner_id);
+  for (const table of ["turn_checkpoints", "turn_effect_receipts", "egress_ledger", "artifact_lineage"]) {
+    for (const row of tables[table] ?? []) {
+      const sid = sessions.get(String(row.session_id));
+      if (!sid) continue;
+      row.id = copyId(sid, table, row.id);
+      row.session_id = sid;
+      if (typeof row.anchor_message_id === "string")
+        row.anchor_message_id = remap(messages, row.anchor_message_id);
+      if (typeof row.turn_id === "string") row.turn_id = remap(messages, row.turn_id);
+    }
+  }
+  for (const row of tables.usage_events ?? []) {
+    if (typeof row.session_id === "string") row.session_id = remap(sessions, row.session_id);
+  }
+}
+
+export function copyProjectHistory(
+  tables: BackupTables,
+  targetId: string,
+  source: string,
+  destination: string,
+  localName?: string
+) {
+  const ids = (table: string) =>
+    new Map((tables[table] ?? []).map((row) => [String(row.id), copyId(targetId, table, row.id)]));
+  const tasks = ids("scheduled_tasks"),
+    groups = ids("conversation_groups");
+  const sessions = ids("sessions"),
+    messages = ids("messages");
+  tables.projects[0]!.name = localName ?? (basename(destination) || tables.projects[0]!.name);
+  for (const row of tables.conversation_groups) row.id = groups.get(String(row.id))!;
+  for (const row of tables.sessions) {
+    if (row.parent_session_id && !sessions.has(String(row.parent_session_id))) {
+      row.parent_session_id = null;
+      if (Object.hasOwn(row, "parent_message_id")) row.parent_message_id = null;
+    }
+    if (row.group_id) row.group_id = groups.get(String(row.group_id)) ?? null;
+    if (Object.hasOwn(row, "linked_action_id")) row.linked_action_id = null;
+  }
+  for (const row of tables.scheduled_tasks) row.id = tasks.get(String(row.id))!;
+  for (const row of tables.scheduled_task_runs) {
+    row.task_id = tasks.get(String(row.task_id))!;
+    row.id = copyId(targetId, "scheduled_task_runs", row.id);
+  }
+  // A grant on one project never authorizes reading from another.
+  tables.scheduled_mcp_read_grants = [];
+  rekeyHistory(tables, sessions, messages);
+  if (isAbsolute(source)) {
+    // Never direct an undo in the new project back into a different project.
+    tables.turn_checkpoints = (tables.turn_checkpoints ?? []).filter((row) => {
+      if (typeof row.file_path !== "string" || !isAbsolute(row.file_path)) return false;
+      const part = relative(source, row.file_path);
+      return part !== "" && part !== ".." && !part.startsWith(".." + sep) && !isAbsolute(part);
+    });
+    for (const row of tables.turn_checkpoints ?? []) {
+      row.file_path = join(destination, relative(source, String(row.file_path)));
+    }
+  }
+}

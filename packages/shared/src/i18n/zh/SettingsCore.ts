@@ -119,7 +119,7 @@ export const ZH_SETTINGS_CORE = {
   "sc.loomi.crossDomainDesc": "让整理模型核对两边的相关安排，例如出差和机票。仅本机资料除外，外发权限不变。",
   "sc.loomi.publicResearchLabel": "允许联网求证",
   "sc.loomi.publicResearchDesc":
-    "仅针对有原件依据的具体事件，向 Bing 发送经隐私复核的公开关键词并读取公开网页。未查到结果时可在限定期限内复查。",
+    "仅针对有原件依据的具体事件，将经隐私复核的公开关键词发送至联网搜索设置中已启用且可用的服务，并读取公开网页。只有允许回退且启用了 DuckDuckGo 时才会改用它。无结果时可在限定期限内复查。",
   "sc.loomi.bgLabel": "退出 Veloom 后继续运行 {name}",
   "sc.loomi.bgDesc": "独立后台按已授权的范围和模型更新，可能产生费用。开机自动启动需另行开启。",
   "sc.loomi.bgInactiveWarn": "尚未开启定期或变化更新。",
@@ -476,11 +476,12 @@ export const ZH_SETTINGS_CORE = {
   "sc.data.restoreRetry": "恢复失败，请重新选择有效的备份文件",
   "sc.data.restoreBtn": "从备份恢复",
   "sc.data.exportScopeLabel": "手动导出范围",
-  "sc.data.exportScopeGlobalDesc": "导出全部项目索引、对话、Loomi 记忆、定时规则与配置",
+  "sc.data.exportSessionCount": "（{count} 个会话）",
+  "sc.data.exportScopeGlobalDesc": "导出项目索引、Loomi 记忆、定时规则与配置。对话范围",
   "sc.data.exportScopeGlobal": "全局备份",
   "sc.data.exportScopeProject": "仅当前项目",
   "sc.data.exportModeLabel": "导出格式与加密",
-  "sc.data.exportModeStandardDesc": "包含全表数据与记忆，不含明文 API 密钥，适合日常备份",
+  "sc.data.exportModeStandardDesc": "按所选范围导出并脱敏，不含明文 API 密钥",
   "sc.data.exportModeStandard": "标准 (.zip)",
   "sc.data.exportModeEncrypted": "加密 (.vbackup)",
   "sc.data.exportPassphrasePlaceholder": "输入备份口令（至少 8 位）",
@@ -489,8 +490,7 @@ export const ZH_SETTINGS_CORE = {
   "sc.data.exportPassphraseMismatch": "两次输入的口令不一致",
   "sc.data.exportEncryptedHint":
     "AES-256-GCM 端到端加密：原样保留消息正文、API 密钥与连接器凭据，适合重装与跨机无损迁移，请牢记口令。",
-  "sc.data.exportProjectHint":
-    "仅导出当前项目的对话、面板状态、定时任务与产物溯源，默认保存到项目下的 .veloom-backups/。",
+  "sc.data.exportProjectHint": "导出当前项目的定时任务，按上方范围纳入对话及关联数据。对话范围",
   "sc.data.recentBackupsTitle": "备份目录中的最近快照",
   "sc.data.recentProjectBackupsTitle": "当前项目中的快照（.veloom-backups）",
   "sc.data.restoreThisSnapshot": "还原",

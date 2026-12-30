@@ -7,6 +7,11 @@ const OFFSET_ISO_RE = /(?:Z|[+-]\d{2}:\d{2})$/i;
 function parseOffsetTimestamp(raw: string): number | null {
   const trimmed = raw.trim();
   if (!OFFSET_ISO_RE.test(trimmed)) return null;
+  const date = /^(\d{4})-(\d{2})-(\d{2})T/i.exec(trimmed);
+  if (!date) return null;
+  const localDay = new Date(trimmed.slice(0, 10) + "T00:00:00Z");
+  if (!Number.isFinite(localDay.getTime()) || localDay.toISOString().slice(0, 10) !== trimmed.slice(0, 10))
+    return null;
   const parsed = Date.parse(trimmed);
   return Number.isFinite(parsed) ? parsed : null;
 }

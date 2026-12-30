@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 import type { BackupScope } from "@veloom/shared/CoreTypes.js";
 import { inspectEncryptedBackupHeader, isEncryptedBackupBuffer } from "./BackupCrypto.js";
-import { MAX_BACKUP_ENTRIES, readBoundedZipEntryBuffer } from "./BackupZipIo.js";
+import { checkBackupSizes, MAX_BACKUP_ENTRIES, readBoundedZipEntryBuffer } from "./BackupZipIo.js";
 
 const MAX_INSPECT_ARCHIVE_BYTES = 256 * 1024 * 1024;
 const MAX_INSPECT_MANIFEST_BYTES = 8 * 1024 * 1024;
@@ -51,6 +51,16 @@ export async function inspectBackupBuffer(buf: Buffer): Promise<InspectedBackupM
     MAX_INSPECT_MANIFEST_BYTES
   );
   const manifest = JSON.parse(manifestBuf.toString("utf8")) as Record<string, unknown>;
+  if (Array.isArray(manifest.files))
+    checkBackupSizes(
+      manifest.files.map((name) => {
+        const item = typeof name === "string" ? zip.file(name) : null;
+        const raw = item as { _data?: { uncompressedSize?: number } } | null;
+        if (!item || item.dir || item.unsafeOriginalName !== name) throw Error("备份文件清单不完整");
+        return raw?._data?.uncompressedSize ?? 0;
+      }),
+      manifestBuf.length
+    );
   const schema = typeof manifest.schema === "string" ? manifest.schema : "";
   if (
     schema !== "veloom-backup-v1" &&

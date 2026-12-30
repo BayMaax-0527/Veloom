@@ -1,3 +1,4 @@
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { basename } from "node:path";
 import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
 import { check, hash, requireItem } from "@veloom/context-loom/core/Contracts";
@@ -552,6 +553,7 @@ export async function executeLoomi(
           notices.push(refsLine);
         }
         check(result.stopReason !== "cancelled", "已停止");
+        checkTurnCompletion(result.stopReason);
       } catch (e) {
         if ((!written.length && !submitted) || signal.aborted) throw e;
         notices.push("总结未完成，已保留生成的成果");
@@ -606,6 +608,7 @@ export async function executeLoomi(
             // Ignore usage DB write errors so the foreground reply is never lost.
           }
           check(result.stopReason !== "cancelled", "已停止");
+          checkTurnCompletion(result.stopReason);
         } catch (err) {
           if (signal.aborted || !entry?.client.isConnected) {
             await closeLiveSession(rt, poolSessionKey).catch(() => {});

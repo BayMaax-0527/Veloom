@@ -561,8 +561,8 @@ export class LoomLiteDb {
       .run(sourceId);
     this._mutationVersion += 1;
   }
-  backup(): LiteBackup {
-    return this.tx(() => backupLite(this.db));
+  backup(options?: { includePanels: boolean }): LiteBackup {
+    return this.tx(() => backupLite(this.db, options?.includePanels));
   }
   restore(snapshot: unknown) {
     this.tx(() => restoreLite(this.db, snapshot));

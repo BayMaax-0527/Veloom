@@ -358,14 +358,16 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
   } else {
     for await (const ev of iterateSseEvents(res.body, signal, streamIdleTimeoutMs)) {
       if (ev.data === "[DONE]") {
-        finished = true;
+        finished ||= Boolean(
+          assistantText.trim() || [...toolCallsByIndex.values()].some((call) => call.name)
+        );
         break;
       }
       let parsed: Record<string, unknown>;
       try {
         parsed = JSON.parse(ev.data) as Record<string, unknown>;
       } catch {
-        continue;
+        throw new Error(`${profile.name} 流式响应数据损坏，回复不完整`);
       }
       if (parsed.error) {
         const errObj = parsed.error as { message?: string } | string;
@@ -658,7 +660,7 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
     try {
       parsed = JSON.parse(ev.data) as Record<string, unknown>;
     } catch {
-      continue;
+      throw new Error(`${profile.name} 流式响应数据损坏，回复不完整`);
     }
     if (parsed.error) {
       const errObj = parsed.error as { message?: string } | string;

@@ -194,6 +194,13 @@ const SETTINGS_SEARCH_SPECS: ReadonlyArray<SettingsSearchSpec> = [
     keywords: "external selection accessibility macos hotkey text 选区 划词 辅助功能 带入 外部", // i18n-allow-cjk: bilingual-search-keywords
   },
   {
+    id: "loomi-research",
+    titleKey: "sc.loomi.publicResearchLabel",
+    section: "loomi",
+    sectionLabelKey: "settings.section.loomiOverview",
+    keywords: "web verification research search 联网求证 公开关键词 求证", // i18n-allow-cjk: bilingual-search-keywords
+  },
+  {
     id: "loomi-background",
     titleKey: "settings.search.loomiBackground",
     section: "loomi",

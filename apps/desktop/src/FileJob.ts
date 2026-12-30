@@ -21,7 +21,12 @@ export type FileJob =
   | { type: "generate"; input: XlsxGenerationInput };
 
 interface Results {
-  export: Uint8Array | undefined;
+  export:
+    | ({
+        bytes: Uint8Array;
+        meta: Omit<import("./BackupProjectScope.js").BackupSnapshot, "tables">;
+      } & ReturnType<typeof import("./BackupSnapshots.js").collectSnapshots>)
+    | undefined;
   validate: ReturnType<typeof readBackupDatabases>;
   cells: { text: string; location: SpreadsheetSearchLocation }[];
   sheet: SpreadsheetPreviewData;

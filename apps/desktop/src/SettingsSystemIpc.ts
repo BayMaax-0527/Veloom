@@ -255,13 +255,22 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       const databaseBytes = dbMain + dbWal + dbShm;
       const loomBytes = loomsBytes + inboxBytes;
       const cacheAndDraftsBytes = draftsBytes + canvasBytes + previewCacheBytes;
-      const counts = rt.db
-        .getRawDatabase()
+      const db = rt.db.getRawDatabase();
+      // Use the export population, including archived conversations. The picker
+      // for live chat references intentionally has a different eligibility rule.
+      const totals = db
         .prepare(
-          "SELECT (SELECT COUNT(*) FROM sessions) AS sessions,(SELECT COUNT(*) FROM scheduled_task_runs) AS runs"
+          "SELECT project_id, COUNT(*) AS total, SUM(loom_reference_enabled=1) AS referenced FROM sessions GROUP BY project_id"
         )
-        .get()!;
-      const loomSessionCount = rt.db.matterChatOptions().length;
+        .all();
+      const backupSessionsByProject = Object.fromEntries(
+        totals.map((row) => [
+          String(row.project_id),
+          { all: Number(row.total), loom: Number(row.referenced) },
+        ])
+      );
+      const runs = db.prepare("SELECT COUNT(*) AS total FROM scheduled_task_runs").get()!;
+
       return {
         dataDir: rt.dataDir,
         databaseBytes,
@@ -269,9 +278,10 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
         cacheAndDraftsBytes,
         backupsBytes,
         totalBytes: databaseBytes + loomBytes + cacheAndDraftsBytes + backupsBytes,
-        sessionCount: Number(counts.sessions),
-        loomSessionCount,
-        scheduledRunCount: Number(counts.runs),
+        sessionCount: totals.reduce((sum, row) => sum + Number(row.total), 0),
+        loomSessionCount: totals.reduce((sum, row) => sum + Number(row.referenced), 0),
+        backupSessionsByProject,
+        scheduledRunCount: Number(runs.total),
         autoBackupCount: autoBackupFiles.count,
         lastBackupPartial: autoBackupFiles.partial,
         lastAutoBackupAt: rt.cachedPreferences.autoBackup?.lastBackupAt ?? null,

@@ -1,3 +1,4 @@
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { randomUUID } from "node:crypto";
 import {
   type ApiChatTurnMessage,
@@ -357,7 +358,7 @@ export class SidechatService {
         const usageCounter = new DirectUsageCounter();
         const priorSidechat: ApiChatTurnMessage[] = thread.messages
           .slice(0, -1)
-          .filter((m) => m.content.trim().length > 0)
+          .filter((m) => m.status === "completed" && m.content.trim().length > 0)
           .map((m) => ({ role: m.role, content: m.content }));
         try {
           const res = await this.executeDirectRunner({
@@ -434,6 +435,7 @@ export class SidechatService {
         });
         stopReason = controller.signal.aborted ? "cancelled" : res.stopReason;
       }
+      checkTurnCompletion(stopReason);
     } catch (err) {
       if (controller.signal.aborted) stopReason = "cancelled";
       else errorMessage = err instanceof Error ? err.message : String(err);

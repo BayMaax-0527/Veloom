@@ -1,3 +1,4 @@
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { AcpGatewaySession, extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
@@ -370,6 +371,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         }
       );
       if (outcome.value.stopReason === "cancelled") throw new Error("引擎已停止执行");
+      checkTurnCompletion(outcome.value.stopReason);
     } finally {
       if (turnStarted || tokensReported || accCostAmount > 0) recordScheduleApiUsage();
       await toolset.dispose();
@@ -540,6 +542,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     }
     if (blockedModelError) throw blockedModelError;
     if (promptResult.stopReason === "cancelled") throw new Error("引擎已停止执行");
+    checkTurnCompletion(promptResult.stopReason);
   } finally {
     if (acpPromptStarted || promptResult || lastUsage) {
       try {

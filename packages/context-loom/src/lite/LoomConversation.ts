@@ -166,15 +166,24 @@ export function updateWork(
       r.progress !== undefined ||
       note !== undefined ||
       waitingChanged;
+    const keepAlarm =
+      w.origin === "manual" &&
+      !s.condition &&
+      !done &&
+      w.progress_state !== "done" &&
+      w.progress_state !== "cancelled" &&
+      due === w.due_at;
     if (changed) {
       if (r.title !== undefined) s.ownerTitle = true;
       if (r.dueAt !== undefined) s.ownerDue = true;
       if (note !== undefined) s.ownerNote = true;
       if (done) s.watch = undefined;
-      s.notifyAt = undefined;
-      s.prepareAt = undefined;
-      s.checkAt = done || (w.origin === "manual" && !s.condition) ? undefined : (due ?? undefined);
-      if (!done && w.origin === "manual" && !s.condition) s.notifyAt = due ?? undefined;
+      if (!keepAlarm) {
+        s.notifyAt = undefined;
+        s.prepareAt = undefined;
+        s.checkAt = done || (w.origin === "manual" && !s.condition) ? undefined : (due ?? undefined);
+        if (!done && w.origin === "manual" && !s.condition) s.notifyAt = due ?? undefined;
+      }
       db.prepare(
         "UPDATE work_cards SET card_state=?,updated_at=? WHERE work_id=? AND card_state IN ('open','prepared')"
       ).run(done ? "handled" : "superseded", now, r.workId);
@@ -214,8 +223,8 @@ export function updateWork(
       JSON.stringify(s),
       now,
       JSON.stringify(refs),
-      changed ? 0 : w.notify_count,
-      changed ? null : w.last_notified_at,
+      changed && !keepAlarm ? 0 : w.notify_count,
+      changed && !keepAlarm ? null : w.last_notified_at,
       r.workId,
       r.revision
     );

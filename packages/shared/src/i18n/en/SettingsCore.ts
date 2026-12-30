@@ -131,7 +131,7 @@ export const EN_SETTINGS_CORE = {
     "Lets the organizing model cross-check related items across work and personal sources (e.g. business trips and flights). Local-only items remain excluded and outbound rules stay unchanged.",
   "sc.loomi.publicResearchLabel": "Allow web verification",
   "sc.loomi.publicResearchDesc":
-    "For specific source-backed events only, sends privacy-screened public queries to Bing and reads public pages. May recheck within a bounded window if no result is found.",
+    "For specific events backed by sources, sends privacy-screened public queries to an enabled, available web search service and reads public pages. Falls back to DuckDuckGo only when both fallback and DuckDuckGo are enabled. May recheck within a limited time.",
   "sc.loomi.bgLabel": "Keep {name} running after quitting Veloom",
   "sc.loomi.bgDesc":
     "Runs independently in the background using authorized sources and models (may incur usage costs). Launch at login is configured separately.",
@@ -505,11 +505,12 @@ export const EN_SETTINGS_CORE = {
   "sc.data.restoreRetry": "Restore failed. Please choose a valid backup file.",
   "sc.data.restoreBtn": "Restore Backup",
   "sc.data.exportScopeLabel": "Manual Export Scope",
-  "sc.data.exportScopeGlobalDesc": "Exports all projects, chats, Loomi memory, schedules, and settings",
+  "sc.data.exportSessionCount": " ({count} chats)",
+  "sc.data.exportScopeGlobalDesc": "Includes projects, Loomi memory, schedules and settings. Chat scope",
   "sc.data.exportScopeGlobal": "Global",
   "sc.data.exportScopeProject": "Current Project",
   "sc.data.exportModeLabel": "Export Format & Encryption",
-  "sc.data.exportModeStandardDesc": "Includes all database tables and memory without plaintext API keys",
+  "sc.data.exportModeStandardDesc": "Redacts sensitive fields and excludes plaintext API keys",
   "sc.data.exportModeStandard": "Standard (.zip)",
   "sc.data.exportModeEncrypted": "Encrypted (.vbackup)",
   "sc.data.exportPassphrasePlaceholder": "Enter passphrase (min 8 characters)",
@@ -519,7 +520,7 @@ export const EN_SETTINGS_CORE = {
   "sc.data.exportEncryptedHint":
     "AES-256-GCM end-to-end encryption preserves unredacted messages, API keys, and connector credentials for lossless reinstall or transfer. Keep your passphrase safe.",
   "sc.data.exportProjectHint":
-    "Exports only the current project's chats, surfaces, schedules, and lineage into .veloom-backups/ inside the project.",
+    "Exports schedules for this project and includes chats and related data according to the selection above. Chat scope",
   "sc.data.recentBackupsTitle": "Recent Snapshots in Backup Folder",
   "sc.data.recentProjectBackupsTitle": "Snapshots in Current Project (.veloom-backups)",
   "sc.data.restoreThisSnapshot": "Restore",

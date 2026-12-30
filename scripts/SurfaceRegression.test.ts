@@ -181,10 +181,12 @@ test("Loomi snapshots respect turn role, domain and live source grants; never gr
         "loomi"
       )
     );
+    assert.equal(store.backup({ includePanels: true }).data.surface_states?.length, 1);
     db.exec("UPDATE sources_cursor SET access_tier='local_only'");
     assert.equal(surfaceRecord(db, request, "loomi").canShare, false);
     assert.deepEqual(surfaceRecord(db, request, "loomi").changes, save.changes);
     assert.ok(!Object.hasOwn(store.backup().data, "surface_states"));
+    assert.ok(!Object.hasOwn(store.backup({ includePanels: true }).data, "surface_states"));
     db.exec("UPDATE sources_cursor SET collection_state='removed'");
     assert.throws(() => surfaceRecord(db, request, "loomi"));
   } finally {

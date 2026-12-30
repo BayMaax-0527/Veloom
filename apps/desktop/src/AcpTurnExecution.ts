@@ -1,3 +1,4 @@
+import { checkTurnCompletion, IncompleteTurnError } from "@veloom/shared/TurnCompletion.js";
 import { markCliAuthNeedsLogin } from "@veloom/acp-gateway";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
@@ -26,6 +27,7 @@ import { closeLiveSession, sendEvent, type LiveSessionEntry, type MainRuntime } 
 import type { RetryTurn } from "./MainTurnExecution.js";
 import {
   buildSessionReferenceContext,
+  buildInterruptedErrorBlocks,
   emitTurnErrorIfSessionPresent,
   isCliAuthFailureMessage,
 } from "./MainTurnHelpers.js";
@@ -186,6 +188,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     const blocks = sanitizeBlocksForPersistence(entry.currentBlocks);
     const summary = extractLegacySummaryFromBlocks(blocks);
     const wasCancelled = signal.aborted || result.stopReason === "cancelled";
+    if (!wasCancelled) checkTurnCompletion(result.stopReason);
     if (wasCancelled) {
       if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
       const isSteerInterrupt = Boolean(rt.steerInterruptSessions?.has(sessionId));
@@ -283,7 +286,20 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       markCliAuthNeedsLogin(sess.providerId, message);
       invalidateCoreAcpProviderCache(rt);
     }
-    markSavedUserTurnFailed(message);
+    if (!retry && error instanceof IncompleteTurnError && entry?.currentBlocks.length) {
+      saveCancelledAssistant({
+        rt,
+        sessionId,
+        providerId: entry.providerId,
+        rawBlocks: buildInterruptedErrorBlocks(entry.currentBlocks, message),
+        handoffNotice: getHandoffNotice(),
+        commitCancelled: () =>
+          handoff.commit({
+            unverified: Boolean(handoff.notice),
+            model: sess.modelId || entry?.configState?.currentModelId || null,
+          }),
+      });
+    } else markSavedUserTurnFailed(message);
     emitTurnErrorIfSessionPresent(rt, sessionId, message);
     return { ok: false, error: message, outcome: "error" };
   } finally {

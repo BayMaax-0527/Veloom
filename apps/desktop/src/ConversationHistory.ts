@@ -14,12 +14,24 @@ export function isFailedUserTurnMessage(message: Pick<MessageRecord, "role" | "b
 export function isCancelledAssistantMessage(message: Pick<MessageRecord, "role" | "blocks">): boolean {
   return (
     message.role === "assistant" &&
-    Boolean(message.blocks?.some((b) => b.type === "notice" && b.title === CANCELLED_ASSISTANT_NOTICE_TITLE))
+    Boolean(
+      message.blocks?.some(
+        (b) =>
+          b.type === "notice" &&
+          (b.title === CANCELLED_ASSISTANT_NOTICE_TITLE || b.id.startsWith("notice-stream-err-"))
+      )
+    )
   );
 }
 
 export function appendCancelledNoticeBlock(blocks: TimelineBlock[]): TimelineBlock[] {
-  if (blocks.some((b) => b.type === "notice" && b.title === CANCELLED_ASSISTANT_NOTICE_TITLE)) {
+  if (
+    blocks.some(
+      (b) =>
+        b.type === "notice" &&
+        (b.title === CANCELLED_ASSISTANT_NOTICE_TITLE || b.id.startsWith("notice-stream-err-"))
+    )
+  ) {
     return blocks;
   }
   return [

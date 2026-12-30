@@ -79,7 +79,7 @@ export function formatAcpSidechatTranscript(
   if (sidechatMessages.length > 1) {
     lines.push("<sidechat_history>");
     for (const msg of sidechatMessages.slice(0, -1)) {
-      if (!msg.content.trim()) continue;
+      if (msg.status !== "completed" || !msg.content.trim()) continue;
       lines.push(`[${msg.role}]: ${msg.content}`);
     }
     lines.push("</sidechat_history>");

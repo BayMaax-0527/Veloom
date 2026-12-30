@@ -71,6 +71,28 @@ export function listSessionsRows(db: DatabaseSync, projectId: string, query?: st
   return rows.map((r) => mapSessionRow(r));
 }
 
+// Message matches already have excerpts. Only supplement them with distinct title matches.
+export function searchSessionTitlesRows(
+  db: DatabaseSync,
+  projectId: string,
+  query: string,
+  seen: readonly string[]
+) {
+  const pattern = "%" + escapeLikePattern(query.trim()) + "%";
+  const rows = db
+    .prepare(`SELECT s.id,s.title,s.project_id,s.pinned FROM sessions s
+ WHERE s.project_id=? AND s.title LIKE ? ESCAPE '\\'
+ AND s.id NOT IN (SELECT value FROM json_each(?))
+ ORDER BY s.sort_order ASC,s.updated_at DESC LIMIT 8`)
+    .all(projectId, pattern, JSON.stringify(seen));
+  return rows.map((r) => ({
+    id: String(r.id),
+    title: String(r.title),
+    projectId: String(r.project_id),
+    pinned: Boolean(r.pinned),
+  }));
+}
+
 export function getSessionRow(db: DatabaseSync, sessionId: string): SessionRecord | null {
   const r = db
     .prepare(

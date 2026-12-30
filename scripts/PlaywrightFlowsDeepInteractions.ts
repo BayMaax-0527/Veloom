@@ -81,9 +81,30 @@ export async function runDeepInteractionFlows(ctx: UiFlowContext): Promise<FlowC
             .getByRole("button", { name: /^保存$/ })
             .first()
             .click();
-          await page.waitForTimeout(1300);
+          await page
+            .locator("main")
+            .getByRole("button", { name: /^(编辑|Edit)$/ })
+            .first()
+            .waitFor({ state: "visible", timeout: 15000 });
           await exitSpaceFileEditor(page);
           await openSpaceFile(page, "文档", "云帆3.0企业版项目验收与复盘报告.docx");
+          // The default layout can render a PDF text layer with individual text runs.
+          // Check the reopened Word document in the paragraph view, including off-page cells.
+          await page
+            .locator("main")
+            .getByRole("button", { name: /^(编辑|Edit)$/ })
+            .first()
+            .waitFor({ state: "visible", timeout: 15000 });
+          const paragraphs = page
+            .locator("main")
+            .getByRole("button", { name: /^(段落|Paragraphs)$/ })
+            .first();
+          if (await paragraphs.isVisible()) await paragraphs.click();
+          await page
+            .locator("main")
+            .getByText(updatedCell)
+            .first()
+            .waitFor({ state: "visible", timeout: 10000 });
           const textAfter = await page.locator("main").innerText();
           assert.ok(
             textAfter.includes(updatedCell),

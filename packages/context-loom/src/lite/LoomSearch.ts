@@ -80,12 +80,14 @@ export function sourceVisible(source: LiteSource, scope: LiteScope) {
 
 // A derived item is available only when each independent input is available.
 // Keep memoization within a read. Changing grants in the next transaction must take effect immediately.
-function visibility(db: DatabaseSync, scope: LiteScope) {
+export function visibility(db: DatabaseSync, scope: LiteScope) {
   const source = db.prepare("SELECT * FROM sources_cursor WHERE source_id=?");
   const original = db.prepare(
-    "SELECT source_id FROM originals WHERE original_id=? AND domain=? AND external_object<>''"
+    "SELECT source_id FROM originals WHERE original_id=? AND domain=? AND external_object<>'' AND observed_at<=?"
   );
-  const fact = db.prepare("SELECT citations_json FROM narrative_facts WHERE fact_id=? AND domain=?");
+  const fact = db.prepare(
+    "SELECT citations_json FROM narrative_facts WHERE fact_id=? AND domain=? AND created_at<=?"
+  );
   const grants = new Map<string, LiteSource>();
   const allowed = (id: string) => {
     if (!grants.has(id)) {
@@ -115,7 +117,7 @@ function visibility(db: DatabaseSync, scope: LiteScope) {
         if (ref.factId) {
           if (typeof ref.factId !== "string") return;
           if (!seen.has(ref.factId)) {
-            const row = fact.get(ref.factId, scope.domain);
+            const row = fact.get(ref.factId, scope.domain, scope.knownAt ?? Number.MAX_SAFE_INTEGER);
             if (typeof row?.citations_json !== "string") return;
             seen.add(ref.factId);
             queue.push(row.citations_json);
@@ -123,7 +125,11 @@ function visibility(db: DatabaseSync, scope: LiteScope) {
         }
         if (ref.originalId) {
           if (typeof ref.originalId !== "string") return;
-          const s = original.get(ref.originalId, scope.domain)?.source_id;
+          const s = original.get(
+            ref.originalId,
+            scope.domain,
+            scope.knownAt ?? Number.MAX_SAFE_INTEGER
+          )?.source_id;
           if (typeof s !== "string" || (ref.sourceId && ref.sourceId !== s)) return;
           const grant = allowed(s);
           if (!grant) return;
@@ -458,7 +464,7 @@ export function searchLoomDetailed(
     });
     return {
       hits: [],
-      truncated: false,
+      truncated: overview.truncated,
       structured: true,
       detail: "overview",
       coverage: overview.coverage,
@@ -479,9 +485,8 @@ export function searchLoomDetailed(
     parsed.time?.mode === "effective" || parsed.time?.mode === "asKnown"
       ? parsed.time.at
       : (scope.at ?? Date.now());
-  const effectiveKnown =
-    parsed.time?.mode === "asKnown" ? parsed.time.knownAt : (scope.knownAt ?? Date.now());
-  const visible = visibility(db, scope);
+  const effectiveKnown = parsed.time?.mode === "asKnown" ? Math.min(now, parsed.time.knownAt) : now;
+  const visible = visibility(db, { ...scope, knownAt: effectiveKnown });
   const hits = new Map<string, ScoredCandidate>();
   let truncated = false;
 

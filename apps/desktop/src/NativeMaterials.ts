@@ -1,3 +1,4 @@
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { ApiMaterials, type ApiMaterialProgress } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
@@ -97,6 +98,7 @@ export async function promptNative(
       return result;
     }
     materials.accept();
+    checkTurnCompletion(result.stopReason);
     if (!materials.segmented) return result;
     let selection: Record<string, unknown> | undefined;
     try {

@@ -89,6 +89,7 @@ import {
   getSessionRow,
   inheritHistoryScopeRow,
   listSessionsRows,
+  searchSessionTitlesRows,
   moveSessionToGroupRow,
   pruneDuplicateEmptySessionsRows,
   renameSessionRow,
@@ -167,6 +168,10 @@ export class VeloomDatabase {
 
   listSessions(projectId: string, query?: string): SessionRecord[] {
     return listSessionsRows(this.db, projectId, query);
+  }
+
+  searchSessionTitles(projectId: string, query: string, seen: readonly string[] = []) {
+    return searchSessionTitlesRows(this.db, projectId, query, seen);
   }
 
   getSession(sessionId: string): SessionRecord | null {

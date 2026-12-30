@@ -188,16 +188,27 @@ export class McpCatalogCache {
   }
 
   setCachedTools(srv: McpServerConfig, tools: readonly McpLazyToolDef[], now = Date.now()): void {
+    this.setCachedToolsBatch([{ server: srv, tools }], now);
+  }
+
+  setCachedToolsBatch(
+    entries: readonly { server: McpServerConfig; tools: readonly McpLazyToolDef[] }[],
+    now = Date.now()
+  ): void {
     this.ensureLoaded();
-    const clean = sanitizeCachedTools(tools);
-    if (clean.length === 0) return;
-    this.servers.set(srv.id, {
-      serverId: srv.id,
-      fingerprint: computeMcpServerFingerprint(srv),
-      updatedAt: now,
-      tools: clean,
-    });
-    this.persist();
+    let changed = false;
+    for (const { server: srv, tools } of entries) {
+      const clean = sanitizeCachedTools(tools);
+      if (!clean.length) continue;
+      changed = true;
+      this.servers.set(srv.id, {
+        serverId: srv.id,
+        fingerprint: computeMcpServerFingerprint(srv),
+        updatedAt: now,
+        tools: clean,
+      });
+    }
+    if (changed) this.persist();
   }
 
   invalidate(serverId: string): void {

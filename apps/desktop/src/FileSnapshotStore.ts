@@ -190,7 +190,7 @@ export async function restorePreEditSnapshot(
   }
   const blobInfo = await stat(blobPath).catch(() => null);
   if (!blobInfo?.isFile()) {
-    return { ok: false, error: "Snapshot blob no longer exists (evicted by LRU storage cap)." };
+    return { ok: false, error: "Snapshot blob unavailable (not backed up or no longer stored locally)." };
   }
   const bytes = await readFile(blobPath);
   const actualSha = computeBufferSha256(bytes);

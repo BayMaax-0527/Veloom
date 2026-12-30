@@ -1,3 +1,4 @@
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { randomUUID } from "node:crypto";
 import { isContextOverflowError } from "@veloom/acp-gateway";
 import type { MessageRecord, PromptAttachment, StreamEvent } from "@veloom/shared";
@@ -435,6 +436,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
     const persistedBlocks = sanitizeBlocksForPersistence(currentBlocks);
     const summary = extractLegacySummaryFromBlocks(persistedBlocks);
     const wasCancelled = signal.aborted || result.stopReason === "cancelled";
+    if (!wasCancelled) checkTurnCompletion(result.stopReason);
     if (wasCancelled) {
       recordDirectUsage();
       if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");

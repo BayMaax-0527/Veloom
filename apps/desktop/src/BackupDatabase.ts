@@ -1,3 +1,4 @@
+import { rekeyHistory } from "./BackupIdentity.js";
 import { parseHistoryScope } from "./ConversationHistory.js";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -18,6 +19,8 @@ import {
   filterScheduledTaskChildren,
   prepareProjectSnapshotForRestore,
   sanitizeMessageRowForBackup,
+  redactField,
+  redactJsonField,
   serializeBackupRow,
 } from "./BackupProjectScope.js";
 import { trashFailedDatabase } from "./BackupTrash.js";
@@ -125,6 +128,17 @@ export function exportDatabase(
     if (projectId) {
       filterScheduledTaskChildren(tables);
     }
+    if (!unredacted) {
+      for (const table of ["projects", "conversation_groups", "scheduled_tasks"])
+        for (const row of tables[table]) {
+          redactField(row, "name");
+          if (table === "scheduled_tasks") {
+            redactField(row, "prompt");
+            for (const name of ["dingtalk_json", "permissions_json", "external_paths_json"])
+              redactJsonField(row, name);
+          }
+        }
+    }
     const scope: BackupConversationScope =
       options?.conversationScope ?? (projectId || options?.includeAllConversations ? "all" : "loom_only");
     if (present.has("sessions") && scope !== "none") {
@@ -139,6 +153,10 @@ export function exportDatabase(
           : db.prepare("SELECT * FROM sessions WHERE loom_reference_enabled = 1").all();
       tables.sessions = sessionRows.map((row) => {
         const saved = serializeRow(row as Record<string, unknown>);
+        if (!unredacted) {
+          redactField(saved, "title");
+          redactJsonField(saved, "active_goal_json");
+        }
         let parsedScope: ReturnType<typeof parseHistoryScope> = null;
         try {
           parsedScope = parseHistoryScope(saved.history_scope_json);
@@ -254,6 +272,29 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
     incomingBySession.set(sid, bucket);
   }
 
+  const conflicts = new Map<string, Row[]>();
+  const surfaceLookup = tables.surface_states?.length
+    ? db.prepare(
+        "SELECT revision,digest,changes FROM surface_states WHERE owner_id=? AND block_id=? AND slot=?"
+      )
+    : null;
+  for (const pane of tables.surface_states ?? []) {
+    const prior = surfaceLookup?.get(decode(pane.owner_id), decode(pane.block_id), decode(pane.slot));
+    if (!prior) continue;
+    if (
+      prior.digest !== pane.digest ||
+      (prior.revision === pane.revision && prior.changes !== pane.changes)
+    ) {
+      const safe = serializeRow(prior);
+      redactJsonField(safe, "changes");
+      if (prior.digest !== pane.digest || safe.changes !== pane.changes) {
+        const owner = String(pane.owner_id);
+        const list = conflicts.get(owner) ?? [];
+        list.push(pane);
+        conflicts.set(owner, list);
+      }
+    }
+  }
   const divergedSessionMap = new Map<string, string>();
   for (const [sid, rows] of incomingBySession) {
     const localRows = db
@@ -268,7 +309,7 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
     const localIds = localRows.map((r) => String(r.id ?? ""));
     const incomingIds = sortedIncoming.map((r) => String(r.id ?? ""));
     const commonPrefixLen = Math.min(localIds.length, incomingIds.length);
-    let diverged = false;
+    let diverged = incomingIds.some((id) => conflicts.has(id));
     for (let i = 0; i < commonPrefixLen; i += 1) {
       if (localIds[i] !== incomingIds[i]) {
         diverged = true;
@@ -278,6 +319,12 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
     if (diverged) {
       const digest = createHash("sha256")
         .update(`backup-branch:${sid}:${incomingIds.join(",")}`)
+        .update(
+          incomingIds
+            .filter((id) => conflicts.has(id))
+            .map((id) => JSON.stringify(conflicts.get(id)))
+            .join("")
+        )
         .digest("hex")
         .slice(0, 24);
       divergedSessionMap.set(sid, `backup-${digest}`);
@@ -299,7 +346,7 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
     const baseTitle = stripBackupBranchSuffix(String(sess.title ?? "对话")) || "对话";
     const splitRow: Row = {
       ...sess,
-      id: splitSid,
+      id: sid,
       title: `${baseTitle.slice(0, 24)}（备份恢复分支）`,
     };
     if (Object.hasOwn(splitRow, "loom_reference_enabled")) splitRow.loom_reference_enabled = 0;
@@ -313,7 +360,7 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
       ? Object.keys(incomingSessions[0])
       : null;
 
-  for (const [sid, splitSid] of divergedSessionMap) {
+  for (const sid of divergedSessionMap.keys()) {
     if (handledDivergedSids.has(sid)) continue;
     const localSess = db.prepare("SELECT * FROM sessions WHERE id = ?").get(sid) as
       | Record<string, unknown>
@@ -321,7 +368,7 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
     if (!localSess) continue;
     const fullSerialized = serializeRow(localSess);
     const baseTitle = stripBackupBranchSuffix(String(fullSerialized.title ?? "对话")) || "对话";
-    fullSerialized.id = splitSid;
+    fullSerialized.id = sid;
     fullSerialized.title = `${baseTitle.slice(0, 24)}（备份恢复分支）`;
     if (Object.hasOwn(fullSerialized, "loom_reference_enabled")) fullSerialized.loom_reference_enabled = 0;
     if (Object.hasOwn(fullSerialized, "acp_session_id")) fullSerialized.acp_session_id = null;
@@ -338,47 +385,23 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
   }
 
   const remappedMessageIds = new Map<string, string>();
-  const remappedMessages: Row[] = incomingMessages.map((msg) => {
-    const sid = typeof msg.session_id === "string" ? msg.session_id : "";
-    const splitSid = divergedSessionMap.get(sid);
-    if (!splitSid) return msg;
-    const origId = String(msg.id ?? "");
-    const splitMsgId = createHash("sha256").update(`${splitSid}:${origId}`).digest("hex").slice(0, 32);
-    remappedMessageIds.set(origId, splitMsgId);
-    return {
-      ...msg,
-      id: splitMsgId,
-      session_id: splitSid,
-      ...(Object.hasOwn(msg, "origin_message_id")
-        ? { origin_message_id: msg.origin_message_id ?? origId }
-        : {}),
-    };
-  });
-
-  const remappedSurfaces: Row[] = (tables.surface_states ?? []).map((row) => {
-    const owner = typeof row.owner_id === "string" ? row.owner_id : "";
-    const nextOwner = remappedMessageIds.get(owner);
-    return nextOwner ? { ...row, owner_id: nextOwner } : row;
-  });
-
-  const remapSessionField = (rows: Row[] | undefined): Row[] =>
-    (rows ?? []).map((row) => {
-      const sid = typeof row.session_id === "string" ? row.session_id : "";
-      const splitSid = divergedSessionMap.get(sid);
-      return splitSid ? { ...row, session_id: splitSid } : row;
-    });
-
-  return {
-    ...tables,
-    sessions: remappedSessions,
-    messages: remappedMessages,
-    surface_states: remappedSurfaces,
-    usage_events: remapSessionField(tables.usage_events),
-    turn_checkpoints: remapSessionField(tables.turn_checkpoints),
-    turn_effect_receipts: remapSessionField(tables.turn_effect_receipts),
-    egress_ledger: remapSessionField(tables.egress_ledger),
-    artifact_lineage: remapSessionField(tables.artifact_lineage),
-  };
+  for (const msg of incomingMessages) {
+    const splitSid = divergedSessionMap.get(String(msg.session_id));
+    if (splitSid)
+      remappedMessageIds.set(
+        String(msg.id),
+        createHash("sha256")
+          .update(splitSid + ":" + msg.id)
+          .digest("hex")
+          .slice(0, 32)
+      );
+  }
+  const result: Tables = Object.fromEntries(
+    Object.entries(tables).map(([key, rows]) => [key, rows.map((row) => ({ ...row }))])
+  );
+  result.sessions = remappedSessions;
+  rekeyHistory(result, divergedSessionMap, remappedMessageIds);
+  return result;
 }
 
 function sameStringSet(a?: readonly string[], b?: readonly string[]): boolean {
@@ -501,6 +524,7 @@ function* applyTables(
       : snapshot.tables;
   if (Object.keys(rawTables).some((name) => !names.includes(name)))
     throw new Error("备份包含本版本不支持的数据表");
+  if (snapshot.projectId && rawTables !== snapshot.tables) snapshot.tables.projects = rawTables.projects;
   const policyTables = dataRoot ? sanitizeBlockedRowsForRestore(rawTables) : rawTables;
   const tables = dataRoot ? isolateDivergedSessionHistories(db, policyTables) : policyTables;
   const defaultPersonalWorkspacePath = dataRoot ? resolve(join(dataRoot, "personal-workspace")) : null;
@@ -529,11 +553,17 @@ function* applyTables(
     // An exported message can be redacted or have portable attachment payloads.
     // A matching ID already has its authoritative local row. Diverged branches
     // have been assigned distinct IDs before this merge.
-    const preserveLocalMessage = dataRoot && table === "messages";
+    const preserveLocalMessage = dataRoot && ["messages", "usage_events", "usage_breakdowns"].includes(table);
     if (pk.length && fields.length && !preserveLocalMessage) {
       const update = fields.map((col) => `${col} = excluded.${col}`).join(",");
       const changed = fields.map((col) => `${table}.${col} IS NOT excluded.${col}`).join(" OR ");
-      query += ` ON CONFLICT (${pk.join(",")}) DO UPDATE SET ${update} WHERE ${changed}`;
+      const mergeWhere =
+        table === "surface_states"
+          ? " AND excluded.digest=surface_states.digest AND excluded.revision>surface_states.revision"
+          : table === "scheduled_task_runs"
+            ? " AND scheduled_task_runs.status='running' AND excluded.status<>'running'"
+            : "";
+      query += ` ON CONFLICT (${pk.join(",")}) DO UPDATE SET ${update} WHERE (${changed})${mergeWhere}`;
     } else if (pk.length) {
       query += ` ON CONFLICT (${pk.join(",")}) DO NOTHING`;
     }

@@ -885,6 +885,17 @@ test("P2-6 & P3-2: amount audit false negatives/positives, stale before guard, �
     true
   );
   assert.equal(verifyDraftAmountsAgainstWorkbook("合计 95 元", [plan], undefined, []), false);
+  for (const value of ["1200元", "380元", "1200500元", "USD 1200000", "120万欧元", "999元"]) {
+    for (const separator of [":", "：", " "]) {
+      assert.equal(
+        verifyDraftAmountsAgainstWorkbook("本期合计" + separator + value, [plan], undefined, []),
+        false,
+        value
+      );
+    }
+  }
+  assert.equal(verifyDraftAmountsAgainstWorkbook("本期合计：1200000元", [plan], undefined, []), true);
+  assert.deepEqual(extractExplicitCurrencyAmountsInYuan("会议 10:30，费用:999元"), [999]);
 
   const att = (extra: Record<string, unknown>) => ({ id: "a1", name: "n", kind: "pasted_text", ...extra });
   for (const bad of [

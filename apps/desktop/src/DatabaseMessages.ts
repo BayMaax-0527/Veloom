@@ -438,10 +438,11 @@ export function searchMessagesRows(
 
   let hits: MessageSearchHit[] = [];
   let ftsHandled = false;
-  if (fts.available && (!fts.usesTrigram || trimmed.length >= 3)) {
+  const indexable = [...trimmed].length >= 3;
+  if (fts.available && (!fts.usesTrigram || indexable)) {
     try {
       hits = findMatches(true);
-      ftsHandled = fts.usesTrigram && trimmed.length >= 3;
+      ftsHandled = fts.usesTrigram && indexable;
     } catch {
       // A database without a working FTS index can still use literal substring matching.
     }

@@ -1,3 +1,4 @@
+import { incompleteTurnReason } from "@veloom/shared/TurnCompletion.js";
 import { randomUUID } from "node:crypto";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { findModelSpec, resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
@@ -614,6 +615,10 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     options.inbox?.settleClaims();
     unsettledInboxHistoryCount = 0;
     materials.accept();
+    if (incompleteTurnReason(step.stopReason)) {
+      if (raw) callbacks?.onTextDelta?.(raw);
+      return finish(step.stopReason);
+    }
 
     if (step.calls?.length) {
       if (raw) callbacks?.onTextDelta?.(raw);

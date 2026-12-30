@@ -1,3 +1,4 @@
+import { snapshotEntry } from "./BackupSnapshots.js";
 import { crc32, inflateRawSync } from "node:zlib";
 import JSZip from "jszip";
 import ZipStream from "zip-stream";
@@ -11,10 +12,64 @@ export type BackupArchiveMap = Map<string, Buffer>;
 export const SNAPSHOT_ENTRY_NAME = "state/matters.json";
 export const PROJECT_STATE_ENTRY_NAME = "state/project.json";
 
-const MAX_BACKUP_ARCHIVE_BYTES = 256 * 1024 * 1024;
+export const MAX_BACKUP_ARCHIVE_BYTES = 256 * 1024 * 1024;
 export const MAX_BACKUP_ENTRIES = 10_000;
 const MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 const MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+
+const statePart = /^(state\/(?:matters|project|workspace)\.json)\.part([1-4])of([2-4])$/;
+const stateFiles = new Set([PROJECT_STATE_ENTRY_NAME, SNAPSHOT_ENTRY_NAME, "state/workspace.json"]);
+export function splitBackupState(archive: BackupArchiveMap) {
+  for (const name of stateFiles) {
+    const bytes = archive.get(name);
+    if (!bytes || bytes.length <= MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES) continue;
+    const count = Math.ceil(bytes.length / MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES);
+    if (count > 4) throw Error("备份数据超过可恢复的总容量");
+    archive.delete(name);
+    for (let i = 0; i < count; i++)
+      archive.set(
+        name + ".part" + (i + 1) + "of" + count,
+        bytes.subarray(i * MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES, (i + 1) * MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES)
+      );
+  }
+}
+
+function combineBackupState(archive: BackupArchiveMap) {
+  const chunks = new Map<string, string[]>();
+  for (const key of archive.keys()) {
+    const match = statePart.exec(key);
+    if (!match) continue;
+    const name = match[1]!,
+      index = Number(match[2]) - 1,
+      count = Number(match[3]);
+    const keys = chunks.get(name) ?? Array<string>(count).fill("");
+    if (archive.has(name) || keys.length !== count || index >= count || keys[index])
+      throw Error("备份分块冲突");
+    keys[index] = key;
+    chunks.set(name, keys);
+  }
+  for (const [name, keys] of chunks) {
+    if (keys.some((k) => !k)) throw Error("备份分块缺失");
+    archive.set(name, Buffer.concat(keys.map((k) => archive.get(k)!)));
+    for (const key of keys) archive.delete(key);
+  }
+}
+
+export function checkBackupSizes(sizes: Iterable<number>, manifestBytes: number) {
+  let count = 1,
+    total = manifestBytes;
+  if (total > 8 * 1024 * 1024) throw Error("备份文件清单过大");
+  for (const n of sizes) {
+    if (!Number.isSafeInteger(n) || n < 0 || n > MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES)
+      throw Error("备份条目体积超过安全上限");
+    total += n;
+    if (++count > MAX_BACKUP_ENTRIES || total > MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES)
+      throw Error("备份文件的数量或展开体积超过安全上限");
+  }
+}
+export function checkArchiveLength(buffer: Buffer) {
+  if (buffer.length > MAX_BACKUP_ARCHIVE_BYTES) throw Error("备份文件体积超过 256 MB 安全上限");
+}
 
 export function isObsoleteBackupEntry(name: string): boolean {
   return (
@@ -37,6 +92,7 @@ export function allowedBackupEntryName(
 ): boolean {
   const parts = name.split("/");
   if (!parts.every(safeSegment)) return false;
+  if (!legacy && snapshotEntry.test(name)) return true;
   if (isProjectArchive) return name === PROJECT_STATE_ENTRY_NAME;
   // A recognized, safe legacy path is counted and skipped before reading its contents.
   if (isObsoleteBackupEntry(name)) return true;
@@ -66,6 +122,16 @@ export function compressBackupArchive(
   executable: Set<string>,
   manifest: Buffer
 ): Promise<Buffer> {
+  checkBackupSizes(
+    [...archive.values()].map((b) => b.length),
+    manifest.length
+  );
+  const unique = new Set<string>();
+  for (const name of archive.keys()) {
+    const identity = name.normalize("NFC").toLowerCase();
+    if (unique.has(identity)) throw Error("清单包含重名文件");
+    unique.add(identity);
+  }
   return new Promise((resolve, reject) => {
     const zip = new ZipStream({ zlib: { level: 6 } });
     const chunks: Buffer[] = [];
@@ -315,7 +381,15 @@ export async function readBackupArchiveZip(buffer: Buffer, trustedEncrypted: boo
   const normalized = new Set<string>();
   const executable = new Set<string>();
   for (const name of names) {
-    if (typeof name !== "string" || !allowedBackupEntryName(name, legacy, trustedEncrypted, isProjectArchive))
+    if (
+      typeof name !== "string" ||
+      !allowedBackupEntryName(
+        (!legacy && statePart.exec(name)?.[1]) || name,
+        legacy,
+        trustedEncrypted,
+        isProjectArchive
+      )
+    )
       throw new Error("清单包含不可恢复的目标");
     const identity = name.normalize("NFC").toLowerCase();
     if (normalized.has(identity)) throw new Error("清单包含重名文件");
@@ -341,6 +415,7 @@ export async function readBackupArchiveZip(buffer: Buffer, trustedEncrypted: boo
     totalUncompressed += entryBuf.byteLength;
     archive.set(name, entryBuf);
   }
+  combineBackupState(archive);
   const coreMissing =
     !isProjectArchive &&
     !archive.has(SNAPSHOT_ENTRY_NAME) &&

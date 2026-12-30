@@ -445,9 +445,23 @@ function resolveUnitMultiplier(
  * dates, times, versions, percentages, counts, and non-currency `元`/`万` phrases.
  */
 export function extractExplicitCurrencyAmountsInYuan(rawInput: string): number[] {
+  return currencyAmounts(rawInput).map((a) => a.value);
+}
+
+type Amount = { value: number; currency: string };
+function currencyOf(label: string) {
+  const text = label.normalize("NFKC").toUpperCase();
+  if (["HK$", "港币", "HKD"].some((s) => text.includes(s))) return "HKD";
+  if (["美元", "美金", "USD", "$"].some((s) => text.includes(s))) return "USD";
+  if (["欧元", "€", "EUR"].some((s) => text.includes(s))) return "EUR";
+  if (["英镑", "£", "GBP"].some((s) => text.includes(s))) return "GBP";
+  return "CNY";
+}
+
+function currencyAmounts(rawInput: string): Amount[] {
   const input = rawInput.normalize("NFKC");
   const dateSpans = findDateSpans(input);
-  const amounts: number[] = [];
+  const amounts: Amount[] = [];
   ASCII_NUMBER_RE.lastIndex = 0;
   for (const match of input.matchAll(ASCII_NUMBER_RE)) {
     const rawToken = match[0]!;
@@ -465,7 +479,7 @@ export function extractExplicitCurrencyAmountsInYuan(rawInput: string): number[]
     const nextChar = input[endIdx] ?? "";
     if (
       prevChar === "/" ||
-      prevChar === ":" ||
+      (prevChar === ":" && /\d/.test(beforePrev) && /^\d{2}$/.test(rawToken)) ||
       prevChar === "." ||
       nextChar === "/" ||
       nextChar === ":" ||
@@ -499,6 +513,7 @@ export function extractExplicitCurrencyAmountsInYuan(rawInput: string): number[]
     }
 
     const wideContext = input.slice(Math.max(0, idx - 24), Math.min(input.length, endIdx + 24));
+    let suffix = nextTrim;
     let multiplier = resolveUnitMultiplier(nextTrim, hasCurrencyPrefix, wideContext);
 
     if (multiplier === undefined) {
@@ -513,6 +528,7 @@ export function extractExplicitCurrencyAmountsInYuan(rawInput: string): number[]
       }
       if (rangeTail !== undefined) {
         const rangeWide = input.slice(Math.max(0, idx - 24), Math.min(input.length, endIdx + 32));
+        suffix = rangeTail;
         multiplier = resolveUnitMultiplier(rangeTail, hasCurrencyPrefix, rangeWide);
       }
     }
@@ -520,7 +536,14 @@ export function extractExplicitCurrencyAmountsInYuan(rawInput: string): number[]
     if (multiplier === undefined) continue;
     const numeric = Number(rawToken.replaceAll(",", ""));
     if (!Number.isFinite(numeric)) continue;
-    amounts.push((isNegative ? -numeric : numeric) * multiplier);
+    const unit =
+      [...FOREIGN_UNIT_SUFFIXES.map(([s]) => s), ...FOREIGN_CODE_SUFFIXES, "€", "$", "£"].find((s) =>
+        suffix.toUpperCase().startsWith(s)
+      ) ?? "";
+    amounts.push({
+      value: (isNegative ? -numeric : numeric) * multiplier,
+      currency: currencyOf(matchedPrefix ?? unit),
+    });
   }
   return amounts;
 }
@@ -537,10 +560,11 @@ function isCurrencyCellLabel(label: string): boolean {
   return CELL_AMOUNT_LABEL_HINTS.some((hint) => lower.includes(hint));
 }
 
-function amountMatchesAny(target: number, candidates: readonly number[]): boolean {
+function amountMatchesAny(target: Amount, candidates: readonly Amount[]): boolean {
   return candidates.some((cand) => {
-    const tol = Math.max(0.5, Math.abs(cand) * 0.0005);
-    return Math.abs(target - cand) <= tol;
+    // Only allow arithmetic noise from converting workbook units.
+    const tol = Math.max(1, Math.abs(cand.value)) * Number.EPSILON * 8;
+    return target.currency === cand.currency && Math.abs(target.value - cand.value) <= tol;
   });
 }
 
@@ -558,18 +582,18 @@ export function verifyDraftAmountsAgainstWorkbook(
   );
   if (!activePlans.length) return true;
 
-  const draftAmounts = extractExplicitCurrencyAmountsInYuan(draftBody);
+  const draftAmounts = currencyAmounts(draftBody);
   if (!draftAmounts.length) return true;
 
-  const currentWorkbookCandidates: number[] = [];
-  const beforeCandidates: number[] = [];
-  const changedTotals: Array<{ beforeVals: number[]; remainingVals: number[] }> = [];
+  const currentWorkbookCandidates: Amount[] = [];
+  const beforeCandidates: Amount[] = [];
+  const changedTotals: Array<{ beforeVals: Amount[]; remainingVals: Amount[] }> = [];
 
   for (const plan of activePlans) {
     for (const total of plan.workbook?.totals ?? []) {
       const unitScale = labelUnitScale(total.label);
-      const scaleValues = (n: number): number[] =>
-        !Number.isFinite(n) ? [] : unitScale !== 1 ? [n * unitScale, n] : [n];
+      const scaleValues = (n: number): Amount[] =>
+        !Number.isFinite(n) ? [] : [{ value: n * unitScale, currency: currencyOf(total.label) }];
       const beforeVals = scaleValues(total.before);
       const remainingVals = scaleValues(total.remaining);
       const movedVals = [...scaleValues(total.moved), ...scaleValues(Math.abs(total.moved))];
@@ -584,7 +608,7 @@ export function verifyDraftAmountsAgainstWorkbook(
       }
     }
     for (const cell of plan.workbook?.cells ?? []) {
-      const explicitCellAmounts = extractExplicitCurrencyAmountsInYuan(cell.value);
+      const explicitCellAmounts = currencyAmounts(cell.value);
       if (explicitCellAmounts.length > 0) {
         currentWorkbookCandidates.push(...explicitCellAmounts);
         continue;
@@ -595,8 +619,7 @@ export function verifyDraftAmountsAgainstWorkbook(
       for (const m of normVal.matchAll(/-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g)) {
         const parsed = Number(m[0]!.replaceAll(",", ""));
         if (Number.isFinite(parsed)) {
-          currentWorkbookCandidates.push(parsed * scale);
-          if (scale !== 1) currentWorkbookCandidates.push(parsed);
+          currentWorkbookCandidates.push({ value: parsed * scale, currency: currencyOf(cell.label) });
         }
       }
     }
@@ -618,7 +641,7 @@ export function verifyDraftAmountsAgainstWorkbook(
   }
 
   const workbookCandidates = [...currentWorkbookCandidates, ...beforeCandidates];
-  const sourceCandidates = sourceTexts.flatMap(extractExplicitCurrencyAmountsInYuan);
+  const sourceCandidates = sourceTexts.flatMap(currencyAmounts);
   const allAllowed = [...workbookCandidates, ...sourceCandidates];
   const everyAmountGrounded = draftAmounts.every((amt) => amountMatchesAny(amt, allAllowed));
   const mentionsWorkbookFigure = draftAmounts.some((amt) => amountMatchesAny(amt, workbookCandidates));

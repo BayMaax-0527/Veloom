@@ -3,6 +3,7 @@ import {
   rewriteFormulaReferences,
   type StructureChange,
 } from "./OfficeFormulaReferences.js";
+import { moveComments } from "./OfficeWorksheetComments.js";
 import { adjustRangeListCols } from "./OfficeWorksheetColOps.js";
 import {
   children,
@@ -413,6 +414,68 @@ function adjustPrintRanges(definition: Element, target: string, change: Structur
   else remove(definition);
 }
 
+function rewriteRuleReferences(
+  root: Element,
+  owner: SheetPart,
+  target: SheetPart,
+  change: StructureChange
+): boolean {
+  let dirty = false;
+  for (const kind of ["conditionalFormatting", "dataValidation"]) {
+    for (const rule of Array.from(root.getElementsByTagNameNS("*", kind))) {
+      const range = rule.getElementsByTagNameNS("*", "sqref").item(0);
+      const before = range?.textContent || rule.getAttribute("sqref");
+      if (owner === target && before && "count" in change) {
+        // Main-schema sqref is moved by the row/column operations. x14 has a separate child.
+        const after =
+          "startCol" in change || "insertBeforeCol" in change
+            ? adjustRangeListCols(before, change, true)
+            : before
+                .trim()
+                .split(/\s+/)
+                .map((ref) =>
+                  "startRow" in change
+                    ? remainingRange(ref, change)
+                    : shiftedRangeForInsert(ref, change, { clampFullColumn: true })
+                )
+                .filter(Boolean)
+                .join(" ");
+        if (!after) {
+          if (range) {
+            const parent = rule.parentNode as Element;
+            remove(rule);
+            if (parent.hasAttribute("count"))
+              parent.setAttribute("count", String(parent.getElementsByTagNameNS("*", kind).length));
+            dirty = true;
+          }
+          continue;
+        }
+        if (range && after !== before) {
+          range.textContent = after;
+          dirty = true;
+        }
+      }
+      for (const node of Array.from(rule.getElementsByTagNameNS("*", "*"))) {
+        const threshold =
+          node.localName === "cfvo" && node.getAttribute("type") === "formula" && node.hasAttribute("val");
+        if (
+          !threshold &&
+          (!["formula", "formula1", "formula2", "f"].includes(node.localName) ||
+            node.getElementsByTagName("*").length)
+        )
+          continue;
+        const expr = (threshold ? node.getAttribute("val") : node.textContent) ?? "";
+        const next = rewriteFormulaReferences(expr, owner.name, target.name, change);
+        if (expr === next) continue;
+        if (threshold) node.setAttribute("val", next);
+        else node.textContent = next;
+        dirty = true;
+      }
+    }
+  }
+  return dirty;
+}
+
 export async function updateStructuralFormulas(
   book: OfficeWorkbookPackage,
   target: SheetPart,
@@ -438,6 +501,8 @@ export async function updateStructuralFormulas(
   for (const sheet of book.sheets) {
     if ("deleteSheet" in change && sheet === target) continue;
     const doc = await book.xml(sheet.path);
+    if (sheet === target && "count" in change) await moveComments(book, target, change);
+    if (rewriteRuleReferences(doc, sheet, target, change)) book.changed(sheet.path);
     for (const formula of elements(doc, "f")) {
       const cell = formula.parentNode as Element;
       if (cell.localName !== "c") continue;

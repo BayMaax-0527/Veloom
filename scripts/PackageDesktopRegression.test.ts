@@ -155,7 +155,7 @@ test("packaging permits only selected runtime modules and rejects credentials wi
   assert.throws(() => checkContent("input.js", "-----BEGIN " + "PRIVATE KEY-----"));
 });
 
-test("normal launches and service restarts use a development profile, smoke demands temporary storage", () => {
+test("normal launches and service restarts use a development profile, smoke demands temporary storage", (t) => {
   assert.equal(
     profilePath(false, "", root, tmpdir()),
     join(root, "Library", "Application Support", developmentName)
@@ -165,6 +165,10 @@ test("normal launches and service restarts use a development profile, smoke dema
   assert.throws(() => profilePath(true, "relative", root, tmpdir()));
   if (process.platform === "darwin") {
     const temp = realpathSync(tmpdir());
+    const nested = isolatedRoot(t);
+    assert.throws(() => profilePath(true, nested, root, nested));
+    assert.throws(() => profilePath(true, "/tmp", root, nested));
+    assert.equal(profilePath(true, join(nested, "valid"), root, nested), join(nested, "valid"));
     assert.throws(() => profilePath(true, temp, root, temp));
     assert.throws(() => profilePath(true, "/Applications", root, temp));
     assert.equal(

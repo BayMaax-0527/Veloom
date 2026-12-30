@@ -160,6 +160,18 @@ export class OfficeWorkbookPackage {
     return this.sharedStringsCache?.[index];
   }
 
+  async sheetAnnotations(owner: string): Promise<string[]> {
+    const path = relPath(owner);
+    if (!this.zip.file(path)) return [];
+    return children(await this.xml(path), "Relationship")
+      .filter(
+        (rel) =>
+          rel.getAttribute("TargetMode") !== "External" &&
+          /\/(?:comments|threadedComments?|vmlDrawing)$/i.test(rel.getAttribute("Type") ?? "")
+      )
+      .map((rel) => targetPath(owner, rel));
+  }
+
   async relatedPart(owner: string, entry: Element): Promise<string> {
     return targetPath(owner, this.relationship(entry, await this.xml(relPath(owner))));
   }

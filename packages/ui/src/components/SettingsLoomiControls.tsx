@@ -236,7 +236,7 @@ export function LoomiCadenceRows({ loomi, status }: { loomi?: LoomiSettings; sta
           <Switch.Thumb className="switch-thumb" />
         </Switch.Root>
       </div>
-      <div className="vl-settings-row">
+      <div className="vl-settings-row" data-setting-id="loomi-research">
         <div>
           <div className="vl-setting-label">{t("sc.loomi.publicResearchLabel")}</div>
           <p>{t("sc.loomi.publicResearchDesc")}</p>

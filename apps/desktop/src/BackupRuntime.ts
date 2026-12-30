@@ -63,7 +63,7 @@ export async function runtimeArchive(rt: Runtime, options: RuntimeArchiveOptions
   return rt.configStore.withBackupLock(() =>
     exportSanitizedBackupBuffer({
       dataDir: rt.dataDir,
-      conversationScope: isProject ? "all" : (rt.cachedPreferences?.autoBackup?.conversationScope ?? "all"),
+      conversationScope: rt.cachedPreferences?.autoBackup?.conversationScope ?? "all",
       scope: options.scope ?? "global",
       projectId: options.projectId,
       encrypted: options.encrypted,

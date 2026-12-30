@@ -74,6 +74,29 @@ const MONO_BRANCH_STYLE: MindMapBranchStyle = {
   exportBorder: "#cfd3d6",
 };
 
+// Preserve the chosen foreground and the stored highlight. Resolve a contrasting
+// backing only at paint time, identically for the canvas and SVG-based exports.
+function luminance(hex: string) {
+  const channels = hex
+    .slice(1)
+    .match(/../g)
+    ?.map((part) => {
+      const v = Number.parseInt(part, 16) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+  if (!channels || channels.length !== 3) return 0;
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+}
+export function labelBacking(root: boolean, color?: string, highlight?: string) {
+  if (!color || (!root && !highlight)) return highlight;
+  const ink = luminance(color);
+  if (highlight) {
+    const surface = luminance(highlight);
+    if ((Math.max(ink, surface) + 0.05) / (Math.min(ink, surface) + 0.05) >= 4.5) return highlight;
+  }
+  return 1.05 / (ink + 0.05) >= 4.5 ? "#ffffff" : "#000000";
+}
+
 export const BRANCH_PALETTE = ["#3565d6", "#15803d", "#c81e1e", "#6d28d9", "#874507", "#0f766e"] as const;
 
 export const MINDMAP_INK_COLORS: ReadonlyArray<readonly [I18nKey, string]> = [

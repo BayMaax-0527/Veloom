@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createDefaultWebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -769,7 +770,11 @@ test("WorkspaceWebSearch 支持多主域子站与未知宿主求证，净化 URL
     { ...goodHit, fetchedAt },
   ];
   const baseSearch = { provider: "duckduckgo" as const, providerLabel: "DDG", maxResults: 8, fetchedAt };
+  const config = createDefaultWebSearchStoredConfig();
+  config.providers.duckduckgo.enabled = true;
+  const getSearchConfig = async () => config;
   const web = createPublicResearch(session, readFn, {
+    getSearchConfig,
     searchImpl: async (inArgs) => {
       assert.equal(inArgs.query, "(site:example.org OR site:gov.cn) 采购办法 补充公告");
       const flags = { timeRange: "all", timeRangeSupported: true, externalMaterial: true } as const;
@@ -787,6 +792,7 @@ test("WorkspaceWebSearch 支持多主域子站与未知宿主求证，净化 URL
   assert.doesNotMatch(inputs[1]!, /内部身份|紫星计划/);
 
   const captchaWeb = createPublicResearch(session, undefined, {
+    getSearchConfig,
     searchImpl: async () => Promise.reject(new Error("DuckDuckGo 返回验证码或反爬拦截 (HTTP 202)")),
   })!;
   const degraded = await captchaWeb.search({ terms: "台风 停航 公告" }, source, now + hour, () => true);

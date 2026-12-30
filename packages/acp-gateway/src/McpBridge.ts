@@ -738,7 +738,7 @@ export class ExternalMcpBridge {
     exposedName: string,
     args: Record<string, unknown>,
     signal?: AbortSignal
-  ): Promise<ApiToolExecResult> {
+  ): Promise<ApiToolExecResult & { transportClosed?: boolean }> {
     const route = this.routes.get(exposedName);
     if (!route) {
       return { outputText: `未找到 MCP 工具：${exposedName}`, isError: true };
@@ -760,6 +760,11 @@ export class ExternalMcpBridge {
     } catch (err) {
       if (signal?.aborted) throw err;
       return {
+        transportClosed:
+          !route.client.transport ||
+          (err instanceof Error &&
+            "code" in err &&
+            ["EPIPE", "ECONNRESET", "ENOTCONN"].includes(String(err.code))),
         outputText: `MCP 工具「${route.serverName}/${route.originalToolName}」调用失败：${err instanceof Error ? err.message : String(err)}`,
         isError: true,
       };

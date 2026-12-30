@@ -75,6 +75,14 @@ export function SettingsBackupPanel({
   const [projectBackupItems, setProjectBackupItems] = useState<BackupArchiveListItem[]>([]);
 
   const effectiveScope: BackupScope = exportScope === "project" && project ? "project" : "global";
+  const conversationScope = preferences.autoBackup?.conversationScope ?? "all";
+  const counts =
+    effectiveScope === "project" && project
+      ? storage?.backupSessionsByProject &&
+        (storage.backupSessionsByProject[project.id] ?? { all: 0, loom: 0 })
+      : storage && { all: storage.sessionCount, loom: storage.loomSessionCount };
+  const included =
+    conversationScope === "none" ? 0 : conversationScope === "loom_only" ? counts?.loom : counts?.all;
   const configuredDir = preferences.autoBackup?.backupDir ?? null;
   const resolvedBackupDir = storage?.autoBackupDir || configuredDir || "";
   const isBackupInAppData = storage?.autoBackupInAppData ?? !configuredDir;
@@ -315,7 +323,15 @@ export function SettingsBackupPanel({
           <p>
             {effectiveScope === "project"
               ? t("sc.data.exportProjectHint")
-              : t("sc.data.exportScopeGlobalDesc")}
+              : t("sc.data.exportScopeGlobalDesc")}{" "}
+            {t(
+              conversationScope === "none"
+                ? "sc.data.scopeNone"
+                : conversationScope === "loom_only"
+                  ? "sc.data.scopeLoomOnly"
+                  : "sc.data.scopeAll"
+            )}
+            {included != null && t("sc.data.exportSessionCount", { count: included })}
           </p>
         </div>
         <div className="vl-segmented" role="group" aria-label={t("sc.data.exportScopeLabel")}>

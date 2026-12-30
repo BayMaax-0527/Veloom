@@ -103,12 +103,29 @@ export async function runOfficeEditorsFlows(ctx: UiFlowContext): Promise<FlowChe
           .first();
         await saveBtn.waitFor({ state: "visible", timeout: 5_000 });
         await saveBtn.click();
-        await page.waitForTimeout(1200);
+        await page
+          .locator("main")
+          .getByRole("button", { name: /^(编辑|Edit)$/ })
+          .first()
+          .waitFor({ state: "visible", timeout: 15000 });
         await ctx.captureScreenshot("13-word-edited-saved");
 
         // Exit and reopen .docx from disk to prove binary persistence!
         await exitSpaceFileEditor(page);
         await openSpaceFile(page, "文档", "云帆3.0企业版项目验收与复盘报告.docx");
+        // The default layout can render a PDF text layer with individual text runs.
+        // Check the reopened Word document in the paragraph view, including off-page cells.
+        await page
+          .locator("main")
+          .getByRole("button", { name: /^(编辑|Edit)$/ })
+          .first()
+          .waitFor({ state: "visible", timeout: 15000 });
+        const paragraphs = page
+          .locator("main")
+          .getByRole("button", { name: /^(段落|Paragraphs)$/ })
+          .first();
+        if (await paragraphs.isVisible()) await paragraphs.click();
+        await page.locator("main").getByText(marker).first().waitFor({ state: "visible", timeout: 10000 });
         const persisted = await page.locator("main").innerText();
         assert.ok(persisted.includes(marker), `Reopened .docx must contain saved marker "${marker}"`);
         await exitSpaceFileEditor(page);

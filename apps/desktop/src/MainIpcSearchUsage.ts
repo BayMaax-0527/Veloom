@@ -67,9 +67,8 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
 
       if (projectId) {
         const project = rt.db.listProjects().find((p) => p.id === projectId);
-        const sessions = project ? rt.db.listSessions(projectId, query.trim() || undefined).slice(0, 8) : [];
+        const sessions = project ? rt.db.searchSessionTitles(projectId, query, [...seenSessionIds]) : [];
         for (const s of sessions) {
-          if (seenSessionIds.has(s.id)) continue;
           results.push({
             id: `session:${s.id}`,
             kind: "session",

@@ -9,6 +9,7 @@ import { getVeloomClient, tryGetVeloomClient } from "../../services/VeloomClient
 import {
   branchPath,
   branchStyle,
+  labelBacking,
   crossPath,
   frameBounds,
   layoutMindMap,
@@ -54,7 +55,7 @@ function renderPaintedTextSvg(node: MindMapNode, b: MindMapBox, defaultInk: stri
       ch,
       w,
       color: mark?.color,
-      highlight: mark?.highlight,
+      highlight: labelBacking(b.depth === 0, mark?.color, mark?.highlight),
     });
     curW += w;
     charIndex += ch.length;

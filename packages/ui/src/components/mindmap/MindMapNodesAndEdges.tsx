@@ -23,15 +23,15 @@ import {
   isSafeDocumentImage,
   isSafeRemoteHttpsImage,
 } from "../markdown/RichFormattingPure.js";
-import { branchStyle, pathMidpoint } from "./Layout.js";
+import { branchStyle, pathMidpoint, labelBacking } from "./Layout.js";
 import { CanvasApiContext, getNodeFileRefs, type TopicNodeData, type WireEdgeData } from "./MindMapTypes.js";
 
-function MarkedLabel({ node }: { node: MindMapNode }) {
+function MarkedLabel({ node, root }: { node: MindMapNode; root: boolean }) {
   const spans: Array<{ text: string; color?: string; highlight?: string }> = [];
   for (let i = 0; i < node.label.length; i += 1) {
     const mark = node.marks?.[i] ?? null;
     const color = mark?.color;
-    const highlight = mark?.highlight;
+    const highlight = labelBacking(root, color, mark?.highlight);
     const last = spans[spans.length - 1];
     if (last && last.color === color && last.highlight === highlight) {
       last.text += node.label[i];
@@ -256,7 +256,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
           />
         ) : (
           <span className="mm-topic-label">
-            <MarkedLabel node={n} />
+            <MarkedLabel node={n} root={box.depth === 0} />
           </span>
         )}
 

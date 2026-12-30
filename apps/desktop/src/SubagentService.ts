@@ -1,3 +1,4 @@
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { randomUUID } from "node:crypto";
 import {
   type ApiChatTurnMessage,
@@ -806,6 +807,7 @@ export class SubagentService {
             return;
           }
 
+          checkTurnCompletion(res.stopReason);
           // R1-P1-06: Drain any unconsumed queued/concurrent messages (e.g. ACP subagent follow-ups
           // or Direct subagent steers returned to nextTurn after maxRounds) in a continuation turn.
           if (
