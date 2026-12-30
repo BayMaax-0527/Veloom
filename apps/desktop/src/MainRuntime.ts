@@ -92,16 +92,20 @@ export const RUNTIME_LRU_LIMITS = {
   sessionRevisions: 4096,
 } as const;
 
+export interface LiveSessionForegroundHooks {
+  verify: () => Promise<void>;
+  loom: import("@veloom/shared/LoomTools").LoomToolCall;
+  present?: (args: unknown) => Promise<{ ok: boolean; outputText: string; isError?: boolean }>;
+  settings?: (args: unknown) => Promise<{ ok: boolean; outputText: string; isError?: boolean }>;
+}
+
 export interface LiveSessionEntry {
   authorizationFile?: string;
   activeAuthorizedPaths?: ReadonlySet<string>;
   activeTurnSkills?: readonly SkillInfo[];
   activeDocumentScopes?: ReadonlyMap<string, DocumentScope>;
   activeEventSessionId?: string;
-  foregroundHooks?: {
-    verify: () => Promise<void>;
-    loom: import("@veloom/shared/LoomTools").LoomToolCall;
-  };
+  foregroundHooks?: LiveSessionForegroundHooks;
   materialReply?: string;
   mcpHeaderKey: string;
   launchFingerprint: string;

@@ -73,6 +73,56 @@ export function createAcpHostWorkspaceToolHandler(
       }
     }
 
+    if (name === "veloom_present") {
+      if (!isLoomi || !entry.foregroundHooks?.present) {
+        return {
+          isError: true,
+          outputText: "当前会话未绑定 Loomi 成果暂存通道（veloom_present 仅限活跃 Loomi 回合调用）",
+        };
+      }
+      try {
+        await entry.foregroundHooks.verify?.();
+      } catch (err) {
+        return { isError: true, outputText: err instanceof Error ? err.message : "会话依据已变化" };
+      }
+      signal.throwIfAborted();
+      try {
+        const res = await entry.foregroundHooks.present(args);
+        return {
+          outputText: res.outputText,
+          isError: res.isError ?? !res.ok,
+        };
+      } catch (err) {
+        if (signal.aborted) throw err;
+        return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    if (name === "veloom_loomi_settings") {
+      if (!isLoomi || !entry.foregroundHooks?.settings) {
+        return {
+          isError: true,
+          outputText: "当前会话未绑定 Loomi 设置通道（veloom_loomi_settings 仅限活跃独立 Loomi 回合调用）",
+        };
+      }
+      try {
+        await entry.foregroundHooks.verify?.();
+      } catch (err) {
+        return { isError: true, outputText: err instanceof Error ? err.message : "会话依据已变化" };
+      }
+      signal.throwIfAborted();
+      try {
+        const res = await entry.foregroundHooks.settings(args);
+        return {
+          outputText: res.outputText,
+          isError: res.isError ?? !res.ok,
+        };
+      } catch (err) {
+        if (signal.aborted) throw err;
+        return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
     if (branchRestricted) {
       return {
         isError: true,
@@ -128,7 +178,7 @@ export function createAcpHostWorkspaceToolHandler(
           approvalCacheKey
         );
         if (!approved) return { isError: true, outputText: "读取 PDF 未获用户授权" };
-        await entry.foregroundHooks?.verify();
+        await entry.foregroundHooks?.verify?.();
         signal.throwIfAborted();
       }
 
@@ -155,7 +205,7 @@ export function createAcpHostWorkspaceToolHandler(
             approvalCacheKey
           );
           if (granted) {
-            await entry.foregroundHooks?.verify();
+            await entry.foregroundHooks?.verify?.();
             if (permission.file?.path) {
               await entry.activeCheckpointRecorder?.captureBeforeWrite(permission.file.path).catch(() => {});
             }

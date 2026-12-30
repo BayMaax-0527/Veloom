@@ -267,10 +267,11 @@ export function checkContractParity(repoRoot: string): ContractParityReport {
     join(repoRoot, "apps", "desktop", "src", "AcpHostWorkspaceTools.ts"),
     "utf8"
   );
-  const acpInteractionsSrc = readFileSync(
-    join(repoRoot, "apps", "desktop", "src", "AcpInteractions.ts"),
-    "utf8"
-  );
+  const acpBuiltinLabelsPath = join(repoRoot, "apps", "desktop", "src", "AcpBuiltinToolLabels.ts");
+  const acpInteractionsSrc = [
+    readFileSync(join(repoRoot, "apps", "desktop", "src", "AcpInteractions.ts"), "utf8"),
+    existsSync(acpBuiltinLabelsPath) ? readFileSync(acpBuiltinLabelsPath, "utf8") : "",
+  ].join("\n");
   const acpPromptsSrc = readFileSync(join(repoRoot, "apps", "desktop", "src", "MainAcpPrompts.ts"), "utf8");
 
   for (const toolName of HOST_WORKSPACE_TOOL_NAMES) {

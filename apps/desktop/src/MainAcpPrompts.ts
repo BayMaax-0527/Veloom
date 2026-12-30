@@ -3,7 +3,10 @@ import * as acp from "@agentclientprotocol/sdk";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { ElicitationDecisionPayload, PermissionRequestPayload } from "@veloom/shared/Types.js";
-import { HOST_WORKSPACE_READ_TOOL_NAMES } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
+import {
+  HOST_WORKSPACE_LOOMI_TOOL_NAMES,
+  HOST_WORKSPACE_READ_TOOL_NAMES,
+} from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import {
   buildAcpElicitationResponse,
   type createAcpMcpApprovalTracker,
@@ -22,8 +25,15 @@ import { sendAppNavigate } from "./MainWindow.js";
 import { type createScheduledAcpRelayGuard, matchScopedMcpPermissionRequest } from "./ScheduledAcpRelay.js";
 import { isPathInsideTrustedExternalDirs, isProtectedSensitiveFile } from "./SecurityRules.js";
 
+const LOOMI_INTERNAL_WORKSPACE_MCP_TOOLS = new Set<string>([
+  ...HOST_WORKSPACE_LOOMI_TOOL_NAMES,
+  "veloom_present",
+  "veloom_loomi_settings",
+]);
+
 const PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS = new Set<string>([
   ...HOST_WORKSPACE_READ_TOOL_NAMES,
+  ...LOOMI_INTERNAL_WORKSPACE_MCP_TOOLS,
   "veloom_read_document",
   "veloom_get_canvas_selection",
 ]);
@@ -107,7 +117,7 @@ export async function handleAcpPermissionRequest(
   };
   if (!current()) return { outcome: { outcome: "cancelled" } };
   try {
-    await entry.foregroundHooks?.verify();
+    await entry.foregroundHooks?.verify?.();
   } catch {
     return { outcome: { outcome: "cancelled" } };
   }
@@ -301,7 +311,7 @@ export async function handleAcpPermissionRequest(
     return { outcome: { outcome: "cancelled" } };
   }
   try {
-    await entry.foregroundHooks?.verify();
+    await entry.foregroundHooks?.verify?.();
   } catch {
     return { outcome: { outcome: "cancelled" } };
   }
@@ -362,7 +372,7 @@ export async function handleAcpElicitationRequest(
     return { action: "cancel" };
   }
   try {
-    await entry.foregroundHooks?.verify();
+    await entry.foregroundHooks?.verify?.();
   } catch {
     return { action: "cancel" };
   }

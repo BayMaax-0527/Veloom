@@ -56,9 +56,11 @@ export const HOST_WORKSPACE_WRITE_TOOL_NAMES = [
   "veloom_present_files",
   "veloom_update_goal",
 ] as const;
+export const HOST_WORKSPACE_LOOMI_TOOL_NAMES = ["veloom_present", "veloom_loomi_settings"] as const;
 export const HOST_WORKSPACE_TOOL_NAMES = [
   ...HOST_WORKSPACE_READ_TOOL_NAMES,
   ...HOST_WORKSPACE_WRITE_TOOL_NAMES,
+  ...HOST_WORKSPACE_LOOMI_TOOL_NAMES,
 ] as const;
 
 const HOST_WORKSPACE_TOOL_SET = new Set<string>(HOST_WORKSPACE_TOOL_NAMES);

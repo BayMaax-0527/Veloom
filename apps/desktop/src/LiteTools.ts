@@ -4,17 +4,38 @@ import { createManual } from "@veloom/context-loom/lite/LoomConversation";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { visibleWork } from "@veloom/context-loom/lite/LoomView";
 import { inputWork, steps } from "@veloom/context-loom/lite/LoomWork";
-import { loomTools } from "@veloom/shared/LoomTools";
+import {
+  type LoomSearchInput,
+  loomSearchInputSchema,
+  loomTools,
+  serializeLoomSearchInputToCanonicalQuery,
+} from "@veloom/shared/LoomTools.js";
 import type { Access } from "./CoreAccess.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { syncLiteSources } from "./LiteSources.js";
 
+export function normalizeLoomToolQuery(name: string, query: string | LoomSearchInput): string {
+  if (typeof query === "string") {
+    check(query.length <= 500, "当前工具不可用");
+    return query;
+  }
+  if (name === "veloom_loom_search" && query && typeof query === "object" && !Array.isArray(query)) {
+    const parsed = loomSearchInputSchema.safeParse(query);
+    check(parsed.success, "查询参数无效");
+    const canonical = serializeLoomSearchInputToCanonicalQuery(parsed.data);
+    check(canonical.length <= 500, "查询长度超出 500 字符上限");
+    return canonical;
+  }
+  check(false, "当前工具不可用");
+}
+
 export function scopedTools(rt: MainRuntime, projectId: string, sessionId?: string, signal?: AbortSignal) {
-  return async (name: string, query: string) => {
+  return async (name: string, query: string | LoomSearchInput) => {
     signal?.throwIfAborted();
+    const normalizedQuery = normalizeLoomToolQuery(name, query);
     const client = rt.loomCore;
     check(client && typeof client.loomTool === "function", "智能体尚未启动");
-    return client.loomTool(projectId, sessionId, name, query, signal);
+    return client.loomTool(projectId, sessionId, name, normalizedQuery, signal);
   };
 }
 
@@ -26,7 +47,7 @@ export async function loomQuery(
   projectId: string,
   sessionId: string | undefined,
   name: string,
-  query: string,
+  query: string | LoomSearchInput,
   signal?: AbortSignal
 ) {
   const a = await access();
@@ -41,17 +62,15 @@ export async function loomQuery(
     }
   };
   current();
-  check(
-    a.enabled && loomTools.some((t) => t.name === name) && typeof query === "string" && query.length <= 500,
-    "当前工具不可用"
-  );
+  check(a.enabled && loomTools.some((t) => t.name === name), "当前工具不可用");
+  const normalizedQuery = normalizeLoomToolQuery(name, query);
   syncLiteSources(store, a);
   const approved = a.auth.bindings.find((b) => b.category === "workspace" && b.account === projectId);
   check(approved && !approved.localOnly, "该项目未授权读取脉络");
   const scope = { domain: approved.domain, external: true, projectId, limit: 12 };
   const db = store.db;
   if (name === "veloom_loom_search") {
-    const result = searchLoomDetailed(db, query, scope);
+    const result = searchLoomDetailed(db, normalizedQuery, scope);
     if (result.error) return JSON.stringify({ error: result.error });
     if (result.overview) return JSON.stringify(result.overview);
     const items = result.hits.map((h) => ({
@@ -72,7 +91,7 @@ export async function loomQuery(
     return JSON.stringify(items);
   }
   if (name === "veloom_loom_work") {
-    const qLower = query.trim().toLowerCase();
+    const qLower = normalizedQuery.trim().toLowerCase();
     const matched = visibleWork(db, true).filter(
       (w) =>
         w.domain === scope.domain &&
@@ -90,14 +109,14 @@ export async function loomQuery(
     );
   }
   const win = rt.mainWindow;
-  check(sessionId && win && win.isVisible() && query.trim(), "只能在前台对话明确登记关注");
+  check(sessionId && win && win.isVisible() && normalizedQuery.trim(), "只能在前台对话明确登记关注");
   const result = await dialog.showMessageBox(win, {
     type: "question",
     buttons: ["取消", "登记关注"],
     cancelId: 0,
     defaultId: 0,
     message: "是否让智能体持续关注？",
-    detail: query,
+    detail: normalizedQuery,
     signal,
   });
   check(result.response === 1, "未登记关注");
@@ -119,7 +138,12 @@ export async function loomQuery(
   );
   createManual(
     store,
-    { op: "create", requestId: key(projectId, "watch", query), title: query, domain: approved.domain },
+    {
+      op: "create",
+      requestId: key(projectId, "watch", normalizedQuery),
+      title: normalizedQuery,
+      domain: approved.domain,
+    },
     Date.now(),
     { watch: true, projectId }
   );

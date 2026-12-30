@@ -10,6 +10,14 @@ import type {
   PermissionPolicy,
 } from "@veloom/shared";
 import {
+  BUILTIN_WORKSPACE_MCP_TOOL_LABELS,
+  clipApprovalDetail,
+  extractShellCommandText,
+  formatMcpApprovalDisplay,
+  hasShellCommandInput,
+  summarizeNativePermission,
+} from "./AcpBuiltinToolLabels.js";
+import {
   isSafeLinearRegexPattern,
   sanitizeApprovalText,
   sanitizeJsonForApprovalDisplay,
@@ -17,8 +25,9 @@ import {
 import { evaluateShellCommandPolicy } from "./SecurityRules.js";
 import { isPrivateOrReservedIp } from "./WorkspaceToolsExtra.js";
 
+export { BUILTIN_WORKSPACE_MCP_TOOL_LABELS, extractShellCommandText, summarizeNativePermission };
+
 const MAX_TRACKED_MCP_CALLS = 500;
-const MAX_APPROVAL_DETAIL_CHARS = 16_000;
 const MAX_PERM_KEY_RAW_ARGS_CHARS = 1024;
 const MAX_ELICITATION_FIELDS = 50;
 const MAX_ELICITATION_OPTIONS = 200;
@@ -27,15 +36,6 @@ const MAX_ELICITATION_URL_LEN = 2048;
 
 const STRICT_MCP_TITLE_RE = /^mcp\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_:-]+)$/;
 const UNSAFE_URL_CHARS_RE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
-const SHELL_COMMAND_INPUT_KEYS = [
-  "command",
-  "cmd",
-  "Command",
-  "Cmd",
-  "shell_command",
-  "shellCommand",
-  "ShellCommand",
-] as const;
 
 export interface TrackedMcpToolCall {
   toolCallId: string;
@@ -70,44 +70,6 @@ export type AcpPermissionEvaluation =
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function clipApprovalDetail(text: string, maxChars = MAX_APPROVAL_DETAIL_CHARS): string {
-  const clean = sanitizeApprovalText(text);
-  if (clean.length <= maxChars) return clean;
-  return `${clean.slice(0, maxChars)}\n…[已截断：原始共 ${clean.length} 字符]`;
-}
-
-function normalizeShellCommandValue(value: unknown): string {
-  if (typeof value === "string") return value.trim();
-  if (Array.isArray(value)) {
-    const parts: string[] = [];
-    for (const item of value) {
-      if (typeof item === "string") {
-        const trimmed = item.trim();
-        if (trimmed) parts.push(trimmed);
-      } else if (typeof item === "number" || typeof item === "boolean") {
-        parts.push(String(item));
-      }
-    }
-    return parts.join(" ").trim();
-  }
-  return "";
-}
-
-export function extractShellCommandText(rawInput: unknown, fallbackTitle?: string | null): string {
-  if (isRecord(rawInput)) {
-    for (const key of SHELL_COMMAND_INPUT_KEYS) {
-      if (!(key in rawInput)) continue;
-      const extracted = normalizeShellCommandValue(rawInput[key]);
-      if (extracted) return extracted;
-    }
-  }
-  return typeof fallbackTitle === "string" ? fallbackTitle.trim() : "";
-}
-
-function hasShellCommandInput(rawInput: unknown): boolean {
-  return extractShellCommandText(rawInput).length > 0;
 }
 
 function serializeArgsForApproval(raw: unknown): { preview?: string; key?: string } {
@@ -288,62 +250,22 @@ export function createAcpMcpApprovalTracker() {
       .filter(Boolean)
       .join("\n");
 
-    const isBuiltinWorkspace = server === "veloom-workspace";
-    let title: string;
-    if (isBuiltinWorkspace && tool === "veloom_get_canvas_selection") {
-      title = "读取当前工作台选区";
-    } else if (isBuiltinWorkspace && tool === "veloom_propose_mindmap_edit") {
-      title = "提交思维导图修订建议";
-    } else if (isBuiltinWorkspace && tool === "veloom_propose_edit") {
-      title = "提交修订草稿";
-    } else if (isBuiltinWorkspace && tool === "veloom_read_skill") {
-      title = "读取已启用技能规则";
-    } else if (isBuiltinWorkspace && tool === "veloom_read_pdf") {
-      title = "读取 PDF 文档";
-    } else if (isBuiltinWorkspace && tool === "veloom_edit_pdf") {
-      title = "编辑 PDF 文档";
-    } else if (isBuiltinWorkspace && tool === "veloom_present_files") {
-      title = "展示成果交付卡";
-    } else if (isBuiltinWorkspace && tool === "veloom_get_goal") {
-      title = "查看持续目标状态";
-    } else if (isBuiltinWorkspace && tool === "veloom_update_goal") {
-      title = "更新持续目标进度";
-    } else if (server && tool) {
-      title = `MCP 工具：${server} / ${tool}`;
-    } else if (server) {
-      title = `MCP 确认：${server}`;
-    } else {
-      title = sanitizeApprovalText(call?.title?.trim() || "") || "MCP 工具调用确认";
-    }
-
-    const summaryParts: string[] = [];
-    if (server && tool) {
-      summaryParts.push(
-        isBuiltinWorkspace
-          ? `工作台工具「${server} / ${tool}」请求执行操作，请确认是否允许。`
-          : `外部 MCP 工具「${server} / ${tool}」请求执行操作，请确认是否允许。`
-      );
-    } else if (server) {
-      summaryParts.push(`MCP 服务「${server}」请求执行操作，请确认是否允许。`);
-    } else {
-      summaryParts.push("AI 请求调用外部 MCP 工具，请确认是否允许。");
-    }
-    if (inline.description) {
-      summaryParts.push(inline.description);
-    } else if (readableHint) {
-      summaryParts.push(clipApprovalDetail(readableHint));
-    }
-    if (argsPreview) {
-      summaryParts.push(`参数：${argsPreview}`);
-    }
+    const display = formatMcpApprovalDisplay({
+      server,
+      tool,
+      fallbackTitle: call?.title,
+      description: inline.description,
+      readableHint,
+      argsPreview,
+    });
 
     return {
       isMcp: true,
       correlated,
       server,
       tool,
-      title: sanitizeApprovalText(title),
-      summary: sanitizeApprovalText(summaryParts.join("\n")),
+      title: display.title,
+      summary: display.summary,
       permKey: correlated
         ? JSON.stringify(argsKey ? ["acp_mcp", server, tool, argsKey] : ["acp_mcp", server, tool])
         : null,
@@ -355,70 +277,6 @@ export function createAcpMcpApprovalTracker() {
   }
 
   return { observe, getToolMeta, resolveMcpApproval, clear };
-}
-
-export function summarizeNativePermission(params: acp.RequestPermissionRequest): {
-  title: string;
-  kind: string;
-  summary: string;
-} {
-  const tc = params.toolCall;
-  const rawTitle = sanitizeApprovalText(tc?.title || tc?.kind || "执行操作").trim() || "执行操作";
-  const kind = tc?.kind || "other";
-  const isSensitiveNativeKind = kind === "execute" || kind === "edit" || kind === "delete" || kind === "move";
-
-  if (!isSensitiveNativeKind) {
-    if (
-      rawTitle === "veloom_get_canvas_selection" ||
-      rawTitle === "mcp.veloom-workspace.veloom_get_canvas_selection"
-    ) {
-      return {
-        title: "读取当前工作台选区",
-        kind,
-        summary: "允许 AI 读取你在 Veloom 中打开的文件与选中段落。",
-      };
-    }
-    if (
-      rawTitle === "veloom_propose_mindmap_edit" ||
-      rawTitle === "mcp.veloom-workspace.veloom_propose_mindmap_edit"
-    ) {
-      return {
-        title: "提交思维导图修订建议",
-        kind,
-        summary: "允许 AI 向当前思维导图提交结构化修订草稿（需你在画布中勾选确认才会写入）。",
-      };
-    }
-    if (rawTitle === "veloom_propose_edit" || rawTitle === "mcp.veloom-workspace.veloom_propose_edit") {
-      return {
-        title: "提交修订草稿",
-        kind,
-        summary: "允许 AI 向 Veloom 提交待审修订草稿（不会直接覆盖原文件）。",
-      };
-    }
-  }
-
-  if (kind === "edit" || kind === "delete" || kind === "move") {
-    const locPaths = (tc?.locations ?? [])
-      .map((l) => sanitizeApprovalText(l.path))
-      .filter(Boolean)
-      .slice(0, 12);
-    const detail = locPaths.length > 0 ? `\n目标路径：${locPaths.join("、")}` : "";
-    return {
-      title: rawTitle,
-      kind,
-      summary: `AI 请求修改、移动或删除本地文件，请确认是否放行。${detail}`,
-    };
-  }
-  if (kind === "execute") {
-    const cmdText = extractShellCommandText(tc?.rawInput, tc?.title);
-    const detail = cmdText ? `\n命令：${clipApprovalDetail(cmdText)}` : "";
-    return {
-      title: rawTitle,
-      kind,
-      summary: `AI 请求在项目目录内执行命令或工具，请确认是否放行。${detail}`,
-    };
-  }
-  return { title: rawTitle, kind, summary: `AI 请求执行「${rawTitle}」，请确认是否允许。` };
 }
 
 export function getNativePermissionKey(params: acp.RequestPermissionRequest): string | null {
