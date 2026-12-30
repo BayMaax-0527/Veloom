@@ -1,9 +1,8 @@
-import { apiSessionProfile, openAiUsage } from "@veloom/acp-gateway/ApiClientStream.js";
+import { apiSessionProfile, buildGeminiUrl, openAiUsage } from "@veloom/acp-gateway/ApiClientStream.js";
 import {
   decorateOpenAiChatRequestForSearch,
   inspectNativeSearchCapability,
 } from "@veloom/acp-gateway/ApiNativeSearch.js";
-import { geminiThinkingConfig } from "@veloom/acp-gateway/GeminiThinking.js";
 import {
   check,
   matchesReportedModel,
@@ -11,6 +10,7 @@ import {
   type Request,
 } from "@veloom/context-loom/core/Contracts.js";
 import { isHighThoughtLevel } from "@veloom/context-loom/core/PromptBudget.js";
+import type { ApiProviderProfile } from "@veloom/shared";
 import {
   CircuitOpenError,
   EndpointCircuitBreaker,
@@ -18,9 +18,7 @@ import {
   fetchWithResilience,
   isContextOverflowError,
 } from "@veloom/shared/LlmResilience.js";
-import type { ApiProviderProfile } from "@veloom/shared";
 import type { CoreAcpRunner, CoreCharge, CoreUsageReceipt } from "./CoreAcpModel.js";
-import { buildGeminiUrl } from "@veloom/acp-gateway/ApiClientStream";
 import { coreApiTarget } from "./CoreEngineEndpoint.js";
 import {
   clearLearnedModelEndpointCaps,
@@ -29,10 +27,7 @@ import {
   isGatewayTimeoutStatus,
   isNonStreamingTimeoutDrop,
   isSseContentType,
-  isStreamOptionsUnsupportedError,
   isStreamPreferredForEndpoint,
-  isStreamRequiredHttpError,
-  isStreamUnsupportedHttpError,
   looksLikeRawSsePayload,
   markStreamPreferredForEndpoint,
   parseMaxTokensLimitFromError,
@@ -40,39 +35,25 @@ import {
   readSseStreamReply,
   setLearnedMaxOutputTokens,
 } from "./CoreModelStream.js";
+import {
+  advanceOrthogonalNegotiation,
+  buildDecoratedApiPayload,
+  clearStructuredTierCache,
+  ModelRefusalError,
+  normalizeStructuredReplyText,
+  readBoundedErrorText,
+  reportedCharge,
+  resolveInitialStructuredTier,
+  STRUCTURED_NEGOTIATION_MAX_ROUNDS,
+  type TransportNegotiationState,
+  usesMaxCompletionTokens,
+} from "./CoreModelStructured.js";
 import type { CoreRoute } from "./CoreProvider.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
+export { clearStructuredTierCache, ModelRefusalError };
+
 const maxReplyBytes = 4 * 1024 * 1024;
-const maxErrorSnippetBytes = 4096;
-
-/** Read a small bounded prefix of an HTTP error body for classification only. Never persist raw bodies. */
-async function readBoundedErrorText(response: Response): Promise<string> {
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (total < maxErrorSnippetBytes) {
-      const part = await reader.read().catch(() => ({ done: true as const, value: undefined }));
-      if (part.done || !part.value) break;
-      const remain = maxErrorSnippetBytes - total;
-      const slice = part.value.byteLength > remain ? part.value.subarray(0, remain) : part.value;
-      chunks.push(slice);
-      total += slice.byteLength;
-      if (part.value.byteLength >= remain) break;
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-    try {
-      reader.releaseLock();
-    } catch {
-      // Reader already released
-    }
-  }
-  return new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(chunks));
-}
-
 const OPENAI_REACTIVE_UNLOCK_MAX_TOKENS = 32768;
 
 export interface CoreResilienceOptions {
@@ -97,6 +78,7 @@ export function resetCoreModelCircuitBreaker(endpoint?: string): void {
   coreEndpointCircuitBreaker.reset(endpoint);
   if (endpoint === undefined) {
     clearLearnedModelEndpointCaps();
+    clearStructuredTierCache();
   }
 }
 
@@ -180,65 +162,8 @@ async function readReply(
   }
 }
 
-function normalizeStructuredReplyText(rawText: string): string {
-  const trimmed = rawText.trim();
-  if (!trimmed) return rawText;
-  try {
-    JSON.parse(trimmed);
-    return rawText;
-  } catch {
-    // Attempt light structural extraction only when fenced or trailing-comma JSON is detected.
-    if (!trimmed.includes("{") && !trimmed.includes("[")) return rawText;
-    const extracted = extractStructuredJson<unknown>(trimmed);
-    if (extracted.ok) {
-      return JSON.stringify(extracted.value);
-    }
-    return rawText;
-  }
-}
-
 const count = (value?: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-
-// Direct API endpoints do not share a billing unit. Accept only an explicit
-// per-request amount AND currency in the provider's usage envelope. Never inspect
-// answer text, assume bare numbers are dollars, or derive prices from token counts.
-function reportedCharge(raw: unknown): CoreCharge | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const usage = raw as Record<string, unknown>;
-  if (usage.cumulative || usage.cost_type === "cumulative") return null;
-  const amounts: unknown[] = [],
-    currencies: unknown[] = [];
-  if ("cost_usd" in usage) {
-    amounts.push(usage.cost_usd);
-    currencies.push("USD");
-  }
-  if ("cost" in usage) {
-    const cost = usage.cost;
-    if (cost && typeof cost === "object" && !Array.isArray(cost)) {
-      const item = cost as Record<string, unknown>;
-      if (item.cumulative || item.cost_type === "cumulative") return null;
-      if ("amount" in item) amounts.push(item.amount);
-      if ("currency" in item) currencies.push(item.currency);
-    } else amounts.push(cost);
-  }
-  if ("cost_amount" in usage) amounts.push(usage.cost_amount);
-  if ("cost_currency" in usage) currencies.push(usage.cost_currency);
-  if ("currency" in usage) currencies.push(usage.currency);
-  const amount = amounts[0];
-  if (
-    typeof amount !== "number" ||
-    !Number.isFinite(amount) ||
-    amount < 0 ||
-    amounts.some((n) => n !== amount)
-  )
-    return null;
-  const normalize = (value: unknown) =>
-    typeof value === "string" && /^[a-z]{3}$/i.test(value.trim()) ? value.trim().toUpperCase() : "";
-  const currency = normalize(currencies[0]);
-  if (!currency || currencies.some((c) => normalize(c) !== currency)) return null;
-  return { amount, currency };
-}
 
 function detectBase64ImageMime(base64: string): "image/jpeg" | "image/png" | "image/webp" | null {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
@@ -246,46 +171,6 @@ function detectBase64ImageMime(base64: string): "image/jpeg" | "image/png" | "im
   if (base64.startsWith("iVBORw0KGgo")) return "image/png";
   if (base64.startsWith("UklGR")) return "image/webp";
   return null;
-}
-
-function buildApiPayload(
-  protocol: ApiProviderProfile["protocol"],
-  model: string,
-  request: Request,
-  thoughtLevel?: string | null,
-  jpeg?: string,
-  imageMime: "image/jpeg" | "image/png" | "image/webp" = "image/jpeg"
-): Record<string, unknown> {
-  if (protocol === "gemini") {
-    const parts: Array<Record<string, unknown>> = jpeg
-      ? [{ inline_data: { mime_type: imageMime, data: jpeg } }, { text: request.input }]
-      : [{ text: request.input }];
-    const thinkingConfig = geminiThinkingConfig(model, thoughtLevel ?? null);
-    return {
-      systemInstruction: { parts: [{ text: request.system }] },
-      contents: [{ role: "user", parts }],
-      ...(thinkingConfig ? { generationConfig: { thinkingConfig } } : {}),
-    };
-  }
-  const content = jpeg
-    ? [
-        { type: "text", text: request.input },
-        { type: "image_url", image_url: { url: `data:${imageMime};base64,${jpeg}` } },
-      ]
-    : request.input;
-  // OpenAI-compatible endpoints use each model's native output limit when max_tokens is omitted,
-  // avoiding artificial truncation on unregistered reasoning models (DeepSeek, Qwen, custom proxies, etc.).
-  return {
-    model,
-    stream: false,
-    messages: [
-      { role: "system", content: request.system },
-      { role: "user", content },
-    ],
-    ...(thoughtLevel && !["none", "off", "disabled"].includes(thoughtLevel.toLowerCase())
-      ? { reasoning_effort: thoughtLevel }
-      : {}),
-  };
 }
 
 interface GeminiPartPayload {
@@ -316,17 +201,22 @@ interface RawApiReplyPayload {
   }>;
 }
 
+function extractUsageRecord(raw: unknown): Record<string, unknown> | undefined {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
+}
+
 function parseApiReply(
   protocol: ApiProviderProfile["protocol"],
   model: string,
   rawData: unknown
-): { result: ModelResponse; charge: CoreCharge | null } {
+): { result: ModelResponse; charge: CoreCharge | null; refusal?: string } {
   const data = (rawData && typeof rawData === "object" ? rawData : {}) as RawApiReplyPayload;
   if (protocol === "gemini") {
     const meta = data.usageMetadata;
     const inputTokens = count(meta?.promptTokenCount);
     const candidateTokens = count(meta?.candidatesTokenCount);
     const thoughtTokens = count(meta?.thoughtsTokenCount);
+    const cachedTokens = count(meta?.cachedContentTokenCount);
     const outputTokens =
       candidateTokens != null || thoughtTokens != null
         ? (candidateTokens ?? 0) + (thoughtTokens ?? 0)
@@ -349,6 +239,8 @@ function parseApiReply(
       tokens: totalTokens,
       inputTokens,
       outputTokens,
+      ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+      ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
     };
     const finishReason = candidate?.finishReason;
     if (!matchesReportedModel(model, result.reported)) {
@@ -370,19 +262,36 @@ function parseApiReply(
     return { result, charge: reportedCharge(meta) };
   }
 
+  const promptDetails = extractUsageRecord(data?.usage?.prompt_tokens_details);
+  const completionDetails = extractUsageRecord(data?.usage?.completion_tokens_details);
+  const rawCached = count(promptDetails?.cached_tokens);
+  const rawThought = count(completionDetails?.reasoning_tokens);
   const usage = openAiUsage({
     prompt_tokens: count(data?.usage?.prompt_tokens),
     completion_tokens: count(data?.usage?.completion_tokens),
     total_tokens: count(data?.usage?.total_tokens),
+    ...(rawCached !== undefined ? { prompt_tokens_details: { cached_tokens: rawCached } } : {}),
+    ...(rawThought !== undefined ? { completion_tokens_details: { reasoning_tokens: rawThought } } : {}),
   });
+  const cachedTokens = count(usage?.cachedTokens) ?? rawCached;
+  const thoughtTokens = count(usage?.thoughtTokens) ?? rawThought;
   const choice = data?.choices?.[0];
   const rawContent = typeof choice?.message?.content === "string" ? choice.message.content : "";
+  const rawRefusal = choice?.message?.refusal;
+  const refusal =
+    typeof rawRefusal === "string"
+      ? rawRefusal.trim() || undefined
+      : rawRefusal
+        ? String(rawRefusal)
+        : undefined;
   const result: ModelResponse = {
     text: normalizeStructuredReplyText(rawContent),
     reported: typeof data?.model === "string" && data.model.length <= 256 ? data.model : "",
     tokens: count(usage?.totalTokens),
     inputTokens: count(usage?.inputTokens),
     outputTokens: count(usage?.outputTokens),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+    ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
   };
   const tools = choice?.message?.tool_calls;
   if (!matchesReportedModel(model, result.reported)) {
@@ -393,7 +302,7 @@ function parseApiReply(
     data.choices.length !== 1 ||
     !result.text.trim() ||
     (choice?.message?.role && choice.message.role !== "assistant") ||
-    choice?.message?.refusal ||
+    rawRefusal ||
     (tools != null && (!Array.isArray(tools) || tools.length)) ||
     choice?.message?.function_call ||
     choice?.finish_reason !== "stop"
@@ -404,7 +313,7 @@ function parseApiReply(
         ? "模型输出截断，请限制关系数量和摘要篇幅"
         : "模型输出不完整或附带工具调用，保留当前断点";
   }
-  return { result, charge: reportedCharge(data?.usage) };
+  return { result, charge: reportedCharge(data?.usage), ...(refusal ? { refusal } : {}) };
 }
 
 /** One logical completion, no tool loop, no redirects, no alternative provider or model. */
@@ -439,36 +348,35 @@ export async function coreCompletion(
     `后台分析模型「${model}」在服务端强制联网且无法关闭搜索，已阻止发送私有材料`
   );
   const capKey = endpointModelCacheKey(profile.baseUrl, protocol, model);
-  const payload = buildApiPayload(protocol, model, request, thoughtLevel, jpeg, imageMime);
-  if (protocol === "openai-compatible") {
-    decorateOpenAiChatRequestForSearch(payload, searchCap, { enabled: false, forceDisable: true });
-  }
   const learnedCap = resilience ? getLearnedMaxOutputTokens(capKey) : undefined;
-  if (learnedCap !== undefined && protocol === "openai-compatible" && payload.max_tokens === undefined) {
-    payload.max_tokens = learnedCap;
-  }
   const allowStreamFallback = Boolean(resilience?.allowStreamFallback);
-  const applyStreamingFields = (
-    base: Record<string, unknown>,
-    streaming: boolean,
-    includeUsageOption = true
-  ): Record<string, unknown> => {
-    if (protocol === "gemini") return { ...base };
-    const next: Record<string, unknown> = { ...base, stream: streaming };
-    if (protocol === "openai-compatible") {
-      if (streaming && includeUsageOption) {
-        next.stream_options = { include_usage: true };
-      } else {
-        delete next.stream_options;
-      }
-    }
-    return next;
+  const initialTier = resolveInitialStructuredTier(protocol, capKey);
+  const state: TransportNegotiationState = {
+    tier: initialTier.tier,
+    cacheable: initialTier.cacheable,
+    includeThinking: true,
+    useStream:
+      Boolean(resilience?.preferStream) || (allowStreamFallback && isStreamPreferredForEndpoint(capKey)),
+    includeStreamOptions: true,
   };
-  let useStream =
-    Boolean(resilience?.preferStream) || (allowStreamFallback && isStreamPreferredForEndpoint(capKey));
-  if (useStream) {
-    Object.assign(payload, applyStreamingFields(payload, true));
-  }
+  const decorateOpenAiSearch =
+    protocol === "openai-compatible"
+      ? (body: Record<string, unknown>) =>
+          decorateOpenAiChatRequestForSearch(body, searchCap, { enabled: false, forceDisable: true })
+      : undefined;
+  const buildCurrentPayload = () =>
+    buildDecoratedApiPayload({
+      protocol,
+      model,
+      request,
+      thoughtLevel,
+      jpeg,
+      imageMime,
+      state,
+      learnedMaxOutputTokens: learnedCap,
+      decorateOpenAiSearch,
+    });
+
   const streamUrlHref =
     protocol === "gemini"
       ? buildGeminiUrl(
@@ -532,20 +440,20 @@ export async function coreCompletion(
     }
   };
 
-  let activePayload: Record<string, unknown> = payload;
+  let activePayload = buildCurrentPayload();
   let response: Response;
   try {
-    response = await dispatchRequest(activePayload, useStream);
+    response = await dispatchRequest(activePayload, state.useStream);
   } catch (err) {
     if (
       allowStreamFallback &&
-      !useStream &&
+      !state.useStream &&
       !signal.aborted &&
       (err as { timeoutDrop?: boolean })?.timeoutDrop
     ) {
-      useStream = true;
+      state.useStream = true;
       markStreamPreferredForEndpoint(capKey);
-      activePayload = applyStreamingFields(activePayload, true);
+      activePayload = buildCurrentPayload();
       response = await dispatchRequest(activePayload, true);
     } else {
       throw err;
@@ -553,14 +461,14 @@ export async function coreCompletion(
   }
 
   let consumedErrorText: string | null = null;
-  for (let fallbackRound = 0; fallbackRound < 4; fallbackRound += 1) {
+  for (let fallbackRound = 0; fallbackRound < STRUCTURED_NEGOTIATION_MAX_ROUNDS; fallbackRound += 1) {
     if (response.redirected) break;
-    if (allowStreamFallback && !useStream && isGatewayTimeoutStatus(response.status)) {
+    if (allowStreamFallback && !state.useStream && isGatewayTimeoutStatus(response.status)) {
       await response.body?.cancel().catch(() => {});
       signal.throwIfAborted();
-      useStream = true;
+      state.useStream = true;
       markStreamPreferredForEndpoint(capKey);
-      activePayload = applyStreamingFields(activePayload, true);
+      activePayload = buildCurrentPayload();
       consumedErrorText = null;
       response = await dispatchRequest(activePayload, true);
       continue;
@@ -568,87 +476,60 @@ export async function coreCompletion(
     if (response.status !== 400 && response.status !== 422) break;
     consumedErrorText = await readBoundedErrorText(response);
     signal.throwIfAborted();
-    if (allowStreamFallback && !useStream && isStreamRequiredHttpError(consumedErrorText)) {
-      useStream = true;
-      markStreamPreferredForEndpoint(capKey);
-      activePayload = applyStreamingFields(activePayload, true);
-      consumedErrorText = null;
-      response = await dispatchRequest(activePayload, true);
-    } else if (
-      useStream &&
-      protocol === "openai-compatible" &&
-      "stream_options" in activePayload &&
-      isStreamOptionsUnsupportedError(consumedErrorText)
-    ) {
-      activePayload = applyStreamingFields(activePayload, true, false);
-      consumedErrorText = null;
-      response = await dispatchRequest(activePayload, true);
-    } else if (useStream && resilience?.preferStream && isStreamUnsupportedHttpError(consumedErrorText)) {
-      useStream = false;
-      activePayload = applyStreamingFields(activePayload, false);
-      consumedErrorText = null;
-      response = await dispatchRequest(activePayload, false);
-    } else if (
-      protocol === "openai-compatible" &&
-      "reasoning_effort" in activePayload &&
-      !isContextOverflowError(consumedErrorText) &&
-      (/reasoning_effort|unknown|unrecognized|unsupported|extra|invalid/i.test(consumedErrorText) ||
-        !consumedErrorText)
-    ) {
-      const fallbackPayload: Record<string, unknown> = { ...activePayload };
-      delete fallbackPayload.reasoning_effort;
-      activePayload = fallbackPayload;
-      consumedErrorText = null;
-      response = await dispatchRequest(activePayload, useStream);
-    } else if (protocol === "gemini" && activePayload.generationConfig) {
-      const genCfg = activePayload.generationConfig as Record<string, unknown>;
-      if ("thinkingConfig" in genCfg && !isContextOverflowError(consumedErrorText)) {
-        const nextGen = { ...genCfg };
-        delete nextGen.thinkingConfig;
-        const fallbackPayload: Record<string, unknown> = { ...activePayload };
-        if (Object.keys(nextGen).length > 0) fallbackPayload.generationConfig = nextGen;
-        else delete fallbackPayload.generationConfig;
-        activePayload = fallbackPayload;
-        consumedErrorText = null;
-        response = await dispatchRequest(activePayload, useStream);
-      } else {
-        break;
-      }
-    } else {
-      break;
-    }
+    const advanced = advanceOrthogonalNegotiation({
+      protocol,
+      capKey,
+      errText: consumedErrorText,
+      hasContract: Boolean(request.outputContract),
+      activePayload,
+      allowStreamFallback,
+      preferStream: Boolean(resilience?.preferStream),
+      state,
+    });
+    if (!advanced) break;
+    activePayload = buildCurrentPayload();
+    consumedErrorText = null;
+    response = await dispatchRequest(activePayload, state.useStream);
   }
 
-  const ensureOkResponse = async (res: Response, preReadErr: string | null) => {
-    if (res.redirected || !res.ok) {
-      if (res.redirected) {
-        await res.body?.cancel().catch(() => {});
-        throw new Error("模型服务发生重定向，已拒绝该响应");
-      }
-      let errSnippet = "";
-      if (preReadErr !== null) {
-        errSnippet = preReadErr;
-      } else if (res.status === 400 || res.status === 413 || res.status === 422) {
-        errSnippet = await readBoundedErrorText(res);
-      } else {
-        await res.body?.cancel().catch(() => {});
-      }
-      signal.throwIfAborted();
-      if (res.status === 413 || isContextOverflowError(errSnippet)) {
-        throw new Error("本次输入超出所选模型上下文上限");
-      }
-      throw new Error("模型请求失败，HTTP " + res.status);
+  if (response.redirected || !response.ok) {
+    if (response.redirected) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("模型服务发生重定向，已拒绝该响应");
     }
-  };
+    let errSnippet = "";
+    if (consumedErrorText !== null) {
+      errSnippet = consumedErrorText;
+    } else if (response.status === 400 || response.status === 413 || response.status === 422) {
+      errSnippet = await readBoundedErrorText(response);
+    } else {
+      await response.body?.cancel().catch(() => {});
+    }
+    signal.throwIfAborted();
+    if (response.status === 413 || isContextOverflowError(errSnippet)) {
+      throw new Error("本次输入超出所选模型上下文上限");
+    }
+    throw new Error("模型请求失败，HTTP " + response.status);
+  }
 
-  await ensureOkResponse(response, consumedErrorText);
   let data = await readReply(response, signal, protocol, model, idleMs);
   signal.throwIfAborted();
-  let { result, charge } = parseApiReply(protocol, model, data);
+  let { result, charge, refusal } = parseApiReply(protocol, model, data);
 
-  // Reactive OpenAI-compatible max_tokens unlock: if max_tokens was omitted and the server
-  // truncated output due to a low implicit server default (e.g. 4096/8192, including reasoning tokens),
-  // retry once with an explicit 32768 ceiling (and downscale if the server reports a smaller limit).
+  const finalizeResponse = (res: ModelResponse, ch: CoreCharge | null, ref?: string): ModelResponse => {
+    // Even an unusable or substituted answer may have incurred a charge. Billing
+    // metadata stays on the host and never participates in inference or caching.
+    onUsage?.(res, ch);
+    if (request.outputContract && ref && matchesReportedModel(model, res.reported)) {
+      throw new ModelRefusalError(ref, {
+        model: res.reported || model,
+        contractId: request.outputContract.id,
+      });
+    }
+    return res;
+  };
+
+  // Reactive OpenAI-compatible max_tokens / max_completion_tokens unlock for implicit low server caps.
   const firstChoice = (
     data as { choices?: Array<{ finish_reason?: string; message?: { content?: string } }> }
   )?.choices?.[0];
@@ -667,36 +548,44 @@ export async function coreCompletion(
   if (hitImplicitServerCap) {
     onUsage?.(result, charge);
     let targetMax = OPENAI_REACTIVE_UNLOCK_MAX_TOKENS;
-    let unlockPayload: Record<string, unknown> = { ...activePayload, max_tokens: targetMax };
-    let unlockRes = await dispatchRequest(unlockPayload, useStream);
-    let unlockErrText: string | null = null;
+    const expectedMaxTokensField: "max_tokens" | "max_completion_tokens" = usesMaxCompletionTokens(model)
+      ? "max_completion_tokens"
+      : "max_tokens";
+    let maxTokensField: "max_tokens" | "max_completion_tokens" = expectedMaxTokensField;
+    let unlockPayload: Record<string, unknown> = { ...activePayload, [maxTokensField]: targetMax };
+    let unlockRes = await dispatchRequest(unlockPayload, state.useStream);
     if (!unlockRes.redirected && (unlockRes.status === 400 || unlockRes.status === 422)) {
-      unlockErrText = await readBoundedErrorText(unlockRes);
+      const unlockErrText = await readBoundedErrorText(unlockRes);
       signal.throwIfAborted();
       const parsedCap = parseMaxTokensLimitFromError(unlockErrText, targetMax);
       if (parsedCap !== null && parsedCap > (result.outputTokens ?? 512)) {
         targetMax = parsedCap;
+        unlockPayload = { ...activePayload, [maxTokensField]: targetMax };
+        unlockRes = await dispatchRequest(unlockPayload, state.useStream);
+      } else if (
+        maxTokensField === "max_completion_tokens" &&
+        /\bmax_completion_tokens\b/i.test(unlockErrText) &&
+        !isContextOverflowError(unlockErrText)
+      ) {
+        maxTokensField = "max_tokens";
         unlockPayload = { ...activePayload, max_tokens: targetMax };
-        unlockErrText = null;
-        unlockRes = await dispatchRequest(unlockPayload, useStream);
+        unlockRes = await dispatchRequest(unlockPayload, state.useStream);
       }
     }
     if (!unlockRes.redirected && unlockRes.ok) {
-      setLearnedMaxOutputTokens(capKey, targetMax);
+      if (maxTokensField === expectedMaxTokensField) {
+        setLearnedMaxOutputTokens(capKey, targetMax);
+      }
       data = await readReply(unlockRes, signal, protocol, model, idleMs);
       signal.throwIfAborted();
-      ({ result, charge } = parseApiReply(protocol, model, data));
-      onUsage?.(result, charge);
-      return result;
+      ({ result, charge, refusal } = parseApiReply(protocol, model, data));
+      return finalizeResponse(result, charge, refusal);
     }
     await unlockRes.body?.cancel().catch(() => {});
     return result;
   }
 
-  // Even an unusable or substituted answer may have incurred a charge. Billing
-  // metadata stays on the host and never participates in inference or caching.
-  onUsage?.(result, charge);
-  return result;
+  return finalizeResponse(result, charge, refusal);
 }
 
 /** Dispatch only to the selected host route. A failed light stage must never be promoted. */
