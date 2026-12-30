@@ -46,7 +46,7 @@ import {
   handleApproveSupplementCommand,
   matchSupplementCandidates,
 } from "../apps/desktop/src/LiteSupplementMatch.js";
-import { conversationContext } from "../apps/desktop/src/LoomiContext.js";
+import { conversationContext, presentTool } from "../apps/desktop/src/LoomiContext.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { isolatedRoot, noon, owner as sampleOwner } from "./fixtures/CoreSamples.js";
 
@@ -330,8 +330,9 @@ test("P0-2 & P3-6: loopback-only endpoint guard, foreground local_only anti-laun
     { historyGrantScope: "scope-1", isCloudModel: false }
   );
   assert.equal(ctxForLocal.usedLocalOnly(), true);
+  const presentSchemaJson = JSON.stringify(presentTool.inputSchema);
   for (const op of ["replace_hunks", "move_detail", "update_cells", "append_detail_row", "unknowns"]) {
-    assert.ok(ctxForLocal.instructions.includes(op), `rules must mention ${op}`);
+    assert.ok(presentSchemaJson.includes(op), `presentTool schema must expose ${op}`);
   }
 });
 
