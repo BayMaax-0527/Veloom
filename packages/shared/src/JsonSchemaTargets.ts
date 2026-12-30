@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { extractStructuredJson } from "./LlmResilience.js";
 
 export const DEFAULT_RATIONALE_DESCRIPTION =
   "Brief internal step-by-step reasoning before deciding the remaining fields; null if trivial.";
@@ -737,7 +738,10 @@ export function extractJsonFromModelText(rawText: string): { ok: true; value: un
     const parsed = body ? tryParseJson(body) : null;
     if (parsed) return parsed;
   }
-  return tryParseBalancedJsonObjects(trimmed);
+  const balanced = tryParseBalancedJsonObjects(trimmed);
+  if (balanced.ok) return balanced;
+  const repaired = extractStructuredJson<unknown>(trimmed);
+  return repaired.ok ? { ok: true, value: repaired.value } : { ok: false };
 }
 
 /**

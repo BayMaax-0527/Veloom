@@ -44,7 +44,11 @@ import {
   naturalFileCollator,
 } from "./MainRuntimeEnv.js";
 import { MailOAuthCredentialManager } from "./MailOAuth.js";
-import { broadcastWorkbenchEvent, sendEvent } from "./MainRuntimeWorkspace.js";
+import {
+  broadcastWorkbenchEvent,
+  type LiveSessionForegroundHooks,
+  sendEvent,
+} from "./MainRuntimeWorkspace.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
 import { PluginIconCache } from "./PluginIconCache.js";
@@ -91,13 +95,6 @@ export const RUNTIME_LRU_LIMITS = {
   autoTitleEligibleSessions: 512,
   sessionRevisions: 4096,
 } as const;
-
-export interface LiveSessionForegroundHooks {
-  verify: () => Promise<void>;
-  loom: import("@veloom/shared/LoomTools").LoomToolCall;
-  present?: (args: unknown) => Promise<{ ok: boolean; outputText: string; isError?: boolean }>;
-  settings?: (args: unknown) => Promise<{ ok: boolean; outputText: string; isError?: boolean }>;
-}
 
 export interface LiveSessionEntry {
   authorizationFile?: string;

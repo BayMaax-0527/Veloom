@@ -38,7 +38,6 @@ import {
   createLoomiAcpForegroundHooks,
   getLoomiPersistedSuites,
   LOOMI_TOOL_STATUS,
-  type LoomiAcpForegroundHooks,
 } from "./LoomiToolHandlers.js";
 import {
   assertInside,
@@ -634,7 +633,7 @@ export async function executeLoomi(
             },
             attachUpdate,
           });
-          (entry as { foregroundHooks?: LoomiAcpForegroundHooks }).foregroundHooks = acpHooks;
+          entry.foregroundHooks = acpHooks;
           const result = await executeNative({
             ...common,
             sessionId,

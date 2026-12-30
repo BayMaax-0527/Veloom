@@ -187,6 +187,7 @@ export function buildCollectionPlanPrompt(params: {
     {
       ownerIdentityKnown: params.ownerName || null,
       window: { from: params.from, until: params.until },
+      approvedReadsHint: "Approved reads: select only listed commandIndex entries",
       approvedReads: params.reads.map(({ label, effects }, commandIndex) => ({
         commandIndex,
         label,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { hash, matchesReportedModel } from "@veloom/context-loom/core/Contracts";
+import { hash } from "@veloom/context-loom/core/Contracts";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { searchLoom } from "@veloom/context-loom/lite/LoomSearch";
 import { runLoom } from "@veloom/context-loom/lite/LoomUnderstand";
@@ -11,6 +11,7 @@ import { toLiteOriginal } from "../../apps/desktop/src/LiteSources.js";
 import { resolveLiteEvalProfile } from "./LiteAcceptance.js";
 import { bindings, headers, manager, rows, sheet } from "./LiteAcceptanceData.js";
 import { type RecordEntry, runAcceptance } from "./LiteAcceptanceLive.js";
+import { matchesEvalModelId } from "./LiveProfile.js";
 import { evaluateDatabaseSupersessionConflicts } from "./LiteReplayMetrics.js";
 
 // This fixture loads only synthetic XLSX bytes. It has no filesystem writer or message sender.
@@ -107,7 +108,7 @@ runAcceptance("lite", async ({ dir, model, infer, log, batches }) => {
             evalProfile.profile === "mixed" && req.stage === "S1" && evalProfile.lightModel
               ? evalProfile.lightModel
               : model;
-          assert.ok(matchesReportedModel(expectedModel, result.reported));
+          assert.ok(matchesEvalModelId(expectedModel, result.reported));
           assert.ok(!result.rejected);
           return result.text;
         },

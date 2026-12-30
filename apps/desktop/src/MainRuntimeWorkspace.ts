@@ -21,6 +21,13 @@ import type {
 import { canonicalPathsEqualSync, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
+export interface LiveSessionForegroundHooks {
+  verify: () => Promise<void>;
+  loom: import("@veloom/shared/LoomTools").LoomToolCall;
+  present?: (args: unknown) => Promise<{ ok: boolean; outputText: string; isError?: boolean }>;
+  settings?: (args: unknown) => Promise<{ ok: boolean; outputText: string; isError?: boolean }>;
+}
+
 const activeEventSessionByPool = new WeakMap<MainRuntime, Map<string, string>>();
 
 export function bindPoolEventSession(
