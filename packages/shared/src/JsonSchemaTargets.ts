@@ -513,6 +513,9 @@ function renderDslNode(node: unknown, indent = 0): string {
     const inner = renderDslNode(node.items, indent);
     return /^[a-z]+$/i.test(inner) ? `${inner}[]` : `Array<${inner}>`;
   }
+  if (node.type === "string" && (node.format === "date-time" || node.format === "date")) {
+    return node.format === "date-time" ? "ISODateTime" : "ISODate";
+  }
   return node.type === "integer" ? "int" : typeof node.type === "string" ? node.type : "unknown";
 }
 

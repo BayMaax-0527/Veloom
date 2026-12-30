@@ -4,7 +4,9 @@ import { z } from "zod";
 export const wireId = z.string().min(1).max(128);
 export const wireText = z.string().trim().min(1).max(3000);
 export const wireLabel = z.string().trim().min(1).max(512);
-export const wireInstant = z.iso.datetime({ offset: true });
+export const wireInstant = z.iso
+  .datetime({ offset: true })
+  .describe("ISO-8601 datetime with offset, e.g. 2026-08-01T14:00:00+08:00");
 
 export const wireRefsSchema = z
   .array(z.object({ originalId: wireId, quote: z.string().max(1000).nullish() }))

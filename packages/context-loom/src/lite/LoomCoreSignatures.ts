@@ -29,11 +29,44 @@ export {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
+function stripEmptyOptionalStrings(obj: Record<string, unknown>, keys: readonly string[]): void {
+  for (const k of keys) {
+    if (typeof obj[k] === "string" && obj[k].trim() === "") obj[k] = null;
+  }
+}
+
 function unwrapStepEnvelope(raw: unknown): unknown {
-  if (!isRecord(raw) || typeof raw.step !== "string") return raw;
-  if (raw.step === "continue_read" && isRecord(raw.readRequest)) return raw.readRequest;
-  if ((raw.step === "verdict" || raw.step === "decide") && isRecord(raw.verdict)) return raw.verdict;
-  return raw;
+  let out: unknown = raw;
+  if (isRecord(raw) && typeof raw.step === "string") {
+    if (raw.step === "continue_read" && isRecord(raw.readRequest)) out = raw.readRequest;
+    else if ((raw.step === "verdict" || raw.step === "decide") && isRecord(raw.verdict)) out = raw.verdict;
+  }
+  if (!isRecord(out)) return out;
+  const copy: Record<string, unknown> = { ...out };
+  stripEmptyOptionalStrings(copy, ["alert", "alertWindow", "challenge", "readingNote"]);
+  if (Array.isArray(copy.memoryOps)) {
+    copy.memoryOps = copy.memoryOps.map((item) => {
+      if (!isRecord(item)) return item;
+      const next = { ...item };
+      stripEmptyOptionalStrings(next, [
+        "verifyAt",
+        "validFrom",
+        "invalidAt",
+        "previousFactId",
+        "changeNotice",
+      ]);
+      return next;
+    });
+  }
+  if (Array.isArray(copy.workOps)) {
+    copy.workOps = copy.workOps.map((item) => {
+      if (!isRecord(item)) return item;
+      const next = { ...item };
+      stripEmptyOptionalStrings(next, ["dueAt", "checkAt", "endAt", "existingWorkId", "waitingOnWorkId"]);
+      return next;
+    });
+  }
+  return copy;
 }
 
 // ---------------------------------------------------------------------------
