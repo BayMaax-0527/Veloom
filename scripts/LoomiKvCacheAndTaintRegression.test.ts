@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { hash } from "@veloom/context-loom/core/Contracts";
 import { presentation } from "@veloom/context-loom/lite/ConversationProducts";
-import { settingsInstruction } from "@veloom/context-loom/lite/LoomSettings";
 import { runLoom } from "@veloom/context-loom/lite/LoomUnderstand";
 import type { Original } from "@veloom/context-loom/lite/LoomWork";
 import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
@@ -85,7 +84,10 @@ function ingestWork(
   });
 }
 
-async function setupHarness(t: TestContext, opts?: { baseUrl?: string; rememberSessionApprovals?: boolean }) {
+async function setupHarness(
+  t: TestContext,
+  opts?: { baseUrl?: string; rememberSessionApprovals?: boolean; includeLocalOnlyCalendar?: boolean }
+) {
   const { rt, selection, usage, settings } = await runtime(t, 143);
   const originalListProfiles = rt.configStore.listApiProfiles.bind(rt.configStore);
   const activeProfile = { ...profile, baseUrl: opts?.baseUrl ?? profile.baseUrl };
@@ -168,7 +170,28 @@ async function setupHarness(t: TestContext, opts?: { baseUrl?: string; rememberS
     }),
   });
   Object.assign(rt.db, { getProject: (id: string) => rt.db.listProjects().find((p) => p.id === id) });
-  const getAccess = () => findAccess(rt, currentSelection, authRevision, true);
+  const getAccess = async () => {
+    const baseAccess = await findAccess(rt, currentSelection, authRevision, true);
+    if (!opts?.includeLocalOnlyCalendar) return baseAccess;
+    return {
+      ...baseAccess,
+      auth: {
+        ...baseAccess.auth,
+        bindings: [
+          ...baseAccess.auth.bindings,
+          {
+            source: "calendar:local-private",
+            category: "calendar" as const,
+            domain: "work" as const,
+            account: "local-private",
+            fingerprint: "fp-cal-local",
+            label: "本地私密日历",
+            localOnly: true,
+          },
+        ],
+      },
+    };
+  };
   const agent = new LiteAssistant(rt, getAccess, () => {});
   t.after(() => {
     if (agent.store.db.isOpen) agent.close();
@@ -246,8 +269,9 @@ test("L2-1: foreground systemPrompt shrinks >= 75% to byte-constant micro-kernel
   assert.ok(capturedBody);
   const systemMsg = capturedBody.messages.find((m) => m.role === "system")!.content;
 
-  // Legacy standalone baseline was ~6,700+ chars (3000 rules + 2956 settingsInstruction + 750 workbench + dynamic JSON).
-  const legacyBaselineChars = 3000 + settingsInstruction.length + 750;
+  // Legacy standalone baseline was ~6,700+ chars (3000 rules + 2956 retired settingsInstruction + 750 workbench + dynamic JSON).
+  const LEGACY_SETTINGS_INSTRUCTION_CHARS = 2956;
+  const legacyBaselineChars = 3000 + LEGACY_SETTINGS_INSTRUCTION_CHARS + 750;
   const shrinkRatio = 1 - systemMsg.length / legacyBaselineChars;
   assert.ok(
     shrinkRatio >= 0.75,
@@ -358,8 +382,10 @@ test("L2-2: 5 consecutive turns keep identical systemPrompt, poolSessionKey chat
   await agent.command({ op: "chat", requestId: "kv-pdf-activate", text: "请帮我读取一份合同 PDF 文件" });
   const pdfTurnTools = captured.at(-1)!.toolNames;
   assert.equal(pdfTurnTools.includes("veloom_read_pdf"), true);
+  assert.equal(captured.at(-1)!.system, captured[0]!.system);
   await agent.command({ op: "chat", requestId: "kv-after-pdf", text: "好的，顺便总结刚才要点" });
   assert.deepEqual(captured.at(-1)!.toolNames, pdfTurnTools);
+  assert.equal(captured.at(-1)!.system, captured[0]!.system);
 });
 
 test("L2-3: CaMeL TurnTaintGuard triggers on pre-injected external originals, veloom_loom_search external hit, and external loomiChanges", async (t) => {
@@ -793,4 +819,79 @@ test("L2-6: ACP foregroundHooks wires present & settings, preserves verify/loom,
   assert.equal(acpBlockedRes.outcome.setting, undefined);
   assert.match(acpBlockedRes.outcome.answer ?? "", /没有改动设置/);
   assert.equal(warmEntry.foregroundHooks, undefined);
+});
+
+test("L2-7: local model (isCloudModel=false) can search local_only facts/originals/calendar while cloud model blocks them", async (t) => {
+  const seedLocalOnly = (store: InstanceType<typeof LiteAssistant>["store"]) => {
+    const now = Date.now() - 2000;
+    store.source({
+      source_id: "calendar:local-private",
+      domain: "work",
+      category: "calendar",
+      collection_state: "active",
+      access_tier: "local_only",
+    });
+    const origId = ingestWork(store, {
+      source_id: "calendar:local-private",
+      external_object: "evt-local-only-1",
+      title: "本地机密复盘会",
+      raw_text: "内部财务审计要点 LOCAL_ONLY_SECRET_99",
+      origin_class: "owner",
+      now,
+      metadata_json: JSON.stringify({
+        calendar: { start: "2026-12-30T14:00:00+08:00", end: "2026-12-30T15:00:00+08:00", allDay: false },
+      }),
+      ingest_status: "processed",
+    });
+    store.fact(
+      {
+        domain: "work",
+        basis_kind: "evidence",
+        fact_kind: "decision",
+        topic_key: "本地机密复盘",
+        narrative: "本地财务复盘结论 LOCAL_ONLY_SECRET_99",
+        valid_from: now,
+        citations_json: JSON.stringify([{ originalId: origId }]),
+      },
+      now
+    );
+  };
+
+  const runProbe = async (baseUrl: string, reqId: string) => {
+    const { agent } = await setupHarness(t, { baseUrl, includeLocalOnlyCalendar: true });
+    seedLocalOnly(agent.store);
+    const toolReplies: string[] = [];
+    let step = 0;
+    net.fetch = async (_, init) => {
+      step += 1;
+      const body = JSON.parse(String(init?.body)) as OpenAiReqBody;
+      const lastToolMsg = [...body.messages].reverse().find((m) => m.role === "tool")?.content ?? "";
+      if (step === 1)
+        return invokeTool("veloom_loom_search", { mode: "search", text: "LOCAL_ONLY_SECRET_99" }, "_f");
+      if (step === 2) {
+        toolReplies.push(lastToolMsg);
+        return invokeTool(
+          "veloom_loom_search",
+          {
+            mode: "calendar",
+            calendarFrom: "2026-12-30T00:00:00+08:00",
+            calendarUntil: "2026-12-31T00:00:00+08:00",
+          },
+          "_c"
+        );
+      }
+      toolReplies.push(lastToolMsg);
+      return completion("已核对。");
+    };
+    await agent.command({ op: "chat", requestId: reqId, text: "查一下本地机密复盘和今天日程" });
+    return toolReplies;
+  };
+
+  const localReplies = await runProbe("http://127.0.0.1:11434/v1", "local-only-allowed");
+  assert.match(localReplies[0] ?? "", /LOCAL_ONLY_SECRET_99/);
+  assert.match(localReplies[1] ?? "", /LOCAL_ONLY_SECRET_99/);
+
+  const cloudReplies = await runProbe("https://api.example.com/v1", "local-only-blocked");
+  assert.doesNotMatch(cloudReplies[0] ?? "", /LOCAL_ONLY_SECRET_99/);
+  assert.doesNotMatch(cloudReplies[1] ?? "", /LOCAL_ONLY_SECRET_99/);
 });

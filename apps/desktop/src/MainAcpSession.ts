@@ -80,6 +80,7 @@ import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { sanitizeAutoSessionTitle } from "./SessionAutoTitle.js";
 import { normalizeAcpPlanEntriesToTodos, parseMarkdownChecklistToTodos } from "./SessionWorkflowState.js";
 import { acpTurnEvent } from "./TurnEvents.js";
+import { isUntrustedExternalTool } from "./TurnTaintGuard.js";
 
 export { handleLiveAcpModeNotification, matchesWarmAcpSessionBase, resolveAcpWorkspaceHostTools };
 
@@ -297,9 +298,29 @@ export async function ensureLiveSession(
     cwd: project.path,
     env: preparedLaunch.env,
     onEvent: (ev, update) => {
+      const notifUpdate = update?.update;
+      const trackedMcpBefore =
+        notifUpdate &&
+        (notifUpdate.sessionUpdate === "tool_call" || notifUpdate.sessionUpdate === "tool_call_update")
+          ? mcpTracker.getToolMeta(notifUpdate.toolCallId)
+          : undefined;
       if (update) {
         officeGuard.observe(update);
         mcpTracker.observe(update, client.sessionId);
+      }
+      if (
+        entry.inTurn &&
+        entry.turnTaintGuard &&
+        (ev.type === "tool_call" || ev.type === "tool_call_update") &&
+        ev.status === "completed"
+      ) {
+        if (trackedMcpBefore?.server && trackedMcpBefore.server !== "veloom-workspace") {
+          entry.turnTaintGuard.markTainted(
+            `mcp__${trackedMcpBefore.server}__${trackedMcpBefore.tool ?? "tool"}`
+          );
+        } else if (ev.kind === "fetch" || isUntrustedExternalTool(ev.title ?? "")) {
+          entry.turnTaintGuard.markTainted(ev.title?.trim() || ev.kind || "external_tool");
+        }
       }
       if (ev.type === "config_option_update") {
         if (rejectBlockedLiveAcpConfigUpdate({ rt, sessionId, entry, configOptions: ev.configOptions })) {

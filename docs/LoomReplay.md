@@ -4,22 +4,31 @@
 
 [脉络设计总纲](LoomDesign.md) 的讨论 48、50 要求普通模型独立合格，并按连续真实历史复核。这里提供离线回归、只读副本回放和分组核验。**所有报告均为 `formalRelease: false`**。合成样例、录制响应和测试替身都不能证明真实模型的效果、实际节省的工时或已获得正式放行。
 
-## 本地运行
+## 本地运行（当前 Lite 评测套件）
 
-在仓库根目录使用项目支持的 Node.js 版本和已安装的依赖。命令行只读指定副本或运行随仓库提供的合成样本，不查找桌面用户配置，不联网取原件或使用线上模型。
+在仓库根目录使用项目支持的 Node.js 版本和已安装的依赖。以下离线套件仅运行仓库内合成样本与声明式签名验证，不读取桌面用户配置，不联网取原件或调用线上模型：
 
 ```sh
-node_modules/.bin/tsx --test scripts/loom-eval/History*.test.ts scripts/loom-eval/RecordedCore.test.ts
-node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts
-node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts --group ordinary --details
-node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts --notifications disabled --details
+npm run test:loom-eval
+node_modules/.bin/tsx --test scripts/loom-eval/LiteReplay.test.ts
+node_modules/.bin/tsx --test scripts/loom-eval/LiteSignatureEvalHarness.test.ts scripts/loom-eval/LiteSignatureParity.test.ts
 ```
 
-上述命令用固定回答模拟各档模型，检验的是处理顺序、隔离、增量、行动与提醒。各组名称只表示预定分工。整体设计与正式放行条件见[脉络设计总纲](LoomDesign.md)。
+需要针对已授权线上模型运行实测对照或离线策略帕累托校准时，请分别查看：
+- [LiteAcceptance.ts](../scripts/loom-eval/LiteAcceptance.ts)：显式线上对照验收脚本；
+- [OptimizeSignatures.ts](../scripts/loom-eval/OptimizeSignatures.ts)：离线开发用 GEPA-Lite 轨迹反思与帕累托前沿校准器（仅作研发离线校准，永不打入运行时包）。
 
-不指定 `--group` 时逐组启动互相独立的新库。`ordinary` 全程普通模型，`mixed` 的 S1 使用同一普通模型、S2 至 S4 使用高智力模型，`high` 全程高智力模型。各组单独列出失败、未验和达标状态。旧内核缺少按来源签发的模型授权时，混合组报告 `unsupported / mixed-unavailable`，不得把普通模型的回答改报成高智力型号。
+---
 
-默认 `--notifications enabled`。回放只在隔离库中模拟用户开启提醒，实际执行内核的简报生成、认领和去重，不发桌面通知。最后一条命令是关闭提醒的对照，正常情况下各组 `outcome` 为 `complete`、`check` 为 `unverified`，进程退出码为 2。关闭提醒无法验证启用后的打扰程度。脚本显式传入空目录参数时会停止，避免意外改跑合成样例。
+## 历史回放规范存档（旧引擎 `HistoryReplay.ts` 已随旧内核退役）
+
+> 下方内容为原旧内核 30 天连续回放与录制对照的历史口径存档。`HistoryReplay.ts`、`RecordedCore.test.ts`、`History*.ts` 均已退役移除，以下命令行仅作设计口径追溯，**不可直接执行**。
+
+### 历史分组、暂停续跑与退出码口径（已退役）
+
+旧回放曾提供 `--group ordinary|mixed|high`、`--notifications enabled|disabled` 与 `--stop-after` / `--resume` 断点续跑。`ordinary` 全程普通模型，`mixed` 的 S1 使用同一普通模型、S2 至 S4 使用高智力模型，`high` 全程高智力模型。各组单独列出失败、未验和达标状态。旧内核缺少按来源签发的模型授权时，混合组报告 `unsupported / mixed-unavailable`，不得把普通模型的回答改报成高智力型号。
+
+默认 `--notifications enabled`。回放只在隔离库中模拟用户开启提醒，实际执行内核的简报生成、认领和去重，不发桌面通知。关闭提醒对照下，正常情况下各组 `outcome` 为 `complete`、`check` 为 `unverified`，进程退出码为 2。
 
 |退出码|含义|
 |---|---|
@@ -27,23 +36,11 @@ node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts --notifications disable
 |1|清单、目录、命令参数、断点或评审凭证等无法校验。|
 |2|所选组至少一组失败或未验。查看该组 `outcome`、`check`、`failures` 和 `unverified`。|
 
-### 逐日暂停与续跑
+逐日暂停与续跑时，要求明确指定单一分组并核对同一临时目录、实例、分组、模型、清单、通知开关与已封存序列。通知认领和当天凭证在同一事务内写入，续跑前核对通知状态摘要，重建前序可见范围只读旧材料，调用已发出但结果未知时拒绝自动重发。
 
-```sh
-node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts --group ordinary --stop-after 15
-node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts --group ordinary --resume "$PAUSED_ROOT"
-```
+每组独立使用系统临时目录下的 `veloom-history-XXXXXX/loom-core/state.sqlite`。默认 macOS 在报告生成后将本次新建的测试库移入废纸篓，禁止传入正式库或用户工作区。
 
-将 `PAUSED_ROOT` 设为第一条输出中的 `runs[0].root`。暂停和续跑都要求明确指定一个组。使用文件副本时，两条命令都要带下节的三项目录参数。续跑只接受同一临时目录、实例、分组、模型、清单、通知开关和已封存的序列。通知认领和当天凭证在同一事务内写入。续跑前核对通知状态摘要，拒绝被改动的状态和早期没有通知凭证的断点。重建前序可见范围时只读旧材料，不重跑已封存日期。调用已发出但结果未知时拒绝自动重发。拿到可核验的迟到结果会记录消耗，丢弃内容，再次运行时只继续未封存日期。
-
-每组独立使用系统临时目录下的 `veloom-history-XXXXXX/loom-core/state.sqlite`。数据库含原件、引用、文档和建议，应按材料权限保护。默认 macOS 在报告生成后将本次新建的测试库移入废纸篓。`--keep`、`--stop-after`、`--resume` 或非 macOS 会保留目录，便于核对。结束后仅将自己的测试目录移入系统废纸篓。禁止传入正式库或用户工作区。
-
-## 准备三个互不包含的目录
-
-```sh
-node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts \
-  --archive "$ARCHIVE" --recordings "$RECORDINGS" --review "$REVIEW" --details
-```
+### 历史三目录归档格式（已退役）
 
 所有文件为 UTF-8 JSON。严格解析，拒绝未知字段、非普通文件、文件链接和超过 64 MiB 的单个文件。计划中的摘要按 [Contracts.hash](../packages/context-loom/src/core/Contracts.ts) 对单个解析值计算，递归排序对象键，保留数组顺序，计算 `SHA-256(JSON.stringify([value], canonical))`。文件缩进不影响结果。开始前由评测方固定授权副本、模型参数、预算、评审标注与阈值，区分校准和从未用于调试的留出时段。摘要用于核对一致性，材料的合法来源与真实性仍需独立确认。
 

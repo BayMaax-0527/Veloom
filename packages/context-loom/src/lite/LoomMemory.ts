@@ -544,6 +544,7 @@ export async function repairMemoryEvidence(
 export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, collect: typeof collectRefs) {
   const { db } = store;
   const { now, domain } = ctx;
+  const external = ctx.evidenceScope?.external ?? true;
   for (const f of out.memoryOps) {
     if (evidenceError(ctx, f)) {
       ctx.evidenceIssue = "部分记忆的引文或适用范围未通过核对，已保留原件和原记录";
@@ -554,7 +555,7 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
     const prev = f.previousFactId ? shown(ctx.facts, ctx.shownFacts, "F", f.previousFactId) : undefined;
     if (
       prev &&
-      (!permitted(db, prev) ||
+      (!permitted(db, prev, external) ||
         !db
           .prepare("SELECT 1 FROM narrative_facts WHERE fact_id=? AND domain=? AND recorded_until IS NULL")
           .get(prev.fact_id, domain))
@@ -625,7 +626,7 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
             row.fact_id !== prev.fact_id ||
             row.fact_kind === "preference" ||
             row.fact_kind === "decision" ||
-            !permitted(db, row)
+            !permitted(db, row, external)
         ))
     )
       continue;
@@ -774,7 +775,7 @@ export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, coll
         const hasConflictingDrift = siblings.some((sib) => {
           if ((sib.supersession_key ?? null) === (dimension ?? null)) return false;
           if (!sib.supersession_key && !dimension) return false;
-          if (!permitted(db, { domain, citations_json: sib.citations_json })) return false;
+          if (!permitted(db, { domain, citations_json: sib.citations_json }, external)) return false;
           return hasHighNarrativeSubjectOverlap(sib.narrative, f.narrative);
         });
         if (hasConflictingDrift) {

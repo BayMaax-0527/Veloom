@@ -2,18 +2,21 @@ import {
   type Authorization,
   type Binding,
   check,
-  clearIdentity,
   emptySelection,
   FORMAT,
   hash,
   iso,
-  key,
   selectionSchema,
   unique,
 } from "@veloom/context-loom/core/Contracts";
 import { CoreDatabase } from "@veloom/context-loom/core/Database";
 import { deliveryGuards, restoreDeliveryGuards } from "@veloom/context-loom/core/DeliveryGuards";
-import { forgetInTransaction, sourceImpact, type ClearImpact } from "@veloom/context-loom/core/Forget";
+import {
+  forgetInTransaction,
+  resetClearWatermark,
+  sourceImpact,
+  type ClearImpact,
+} from "@veloom/context-loom/core/Forget";
 import { verifiedModels } from "@veloom/context-loom/core/ModelScope";
 import {
   controlPulse,
@@ -265,20 +268,7 @@ export class LiteStateHost {
       case "resetClear": {
         const source = args[0] as string;
         const revision = args[1] as number;
-        this.db.tx(() => {
-          const auth = this.db.auth;
-          check(auth.revision === revision, "该来源的授权已改变，请刷新后再试");
-          const target = auth.bindings.find((b) => b.source === source);
-          check(target, "该来源尚未授权，无法重置清除记录");
-          const cid = clearIdentity(target);
-          this.db.run("DELETE FROM meta WHERE id=?", CLEAR_PREFIX + cid);
-          this.db.run("DELETE FROM meta WHERE id=?", "clearedCalendarCandidates:" + cid);
-          this.db.run("DELETE FROM meta WHERE id=?", "taskClearedAt:" + cid);
-          for (const b of auth.bindings.filter((x) => clearIdentity(x) === cid)) {
-            this.db.run("DELETE FROM meta WHERE id=?", "forget:" + key(b.source, b.fingerprint));
-            if (b.category === "capture") this.db.run("DELETE FROM meta WHERE id=?", "captureClearedAt");
-          }
-        });
+        resetClearWatermark(this.db, source, revision);
         return undefined as Awaited<ReturnType<LiteStateApi[K]>>;
       }
       case "backup":

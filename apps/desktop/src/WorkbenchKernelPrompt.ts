@@ -48,14 +48,19 @@ export interface DirectWorkbenchPromptInput {
   builtinToolsPromptHint?: string;
 }
 
+export interface DirectWorkbenchPromptOutput {
+  staticSystemParts: string[];
+  dynamicTurnParts: string[];
+}
+
 /**
- * Assembles the direct-API workbench system prompt with static micro-kernel
- * sections placed strictly first for upstream KV-Cache prefix stability and
- * dynamic per-turn state appended at the tail.
+ * Assembles the direct-API workbench prompt parts, separating byte-constant
+ * static micro-kernel sections (for upstream KV-Cache prefix stability across
+ * multi-turn history) from per-turn dynamic hints appended to the final user turn.
  */
 export async function assembleDirectWorkbenchSystemParts(
   input: DirectWorkbenchPromptInput
-): Promise<string[]> {
+): Promise<DirectWorkbenchPromptOutput> {
   const {
     rt,
     sessionId,
@@ -74,18 +79,19 @@ export async function assembleDirectWorkbenchSystemParts(
   } = input;
 
   const isManagedWorkspace = Boolean(managed || project.id.startsWith("loomi:"));
-  const systemParts: string[] = [];
+  const staticSystemParts: string[] = [];
+  const dynamicTurnParts: string[] = [];
 
   if (isLoomiTurn) {
     // Byte-constant Loomi workbench header: never embed random managed UUID paths.
-    systemParts.push(
+    staticSystemParts.push(
       isManagedWorkspace
         ? `当前工作区：${LOOMI_MANAGED_WORKSPACE_LABEL}（应用托管目录，生成的成果不冒充已保存到用户项目）。`
         : `当前工作区：${project.name}（根目录：${project.path}）。`,
       `按本轮工具清单直接调用工作台文件、Office 与 PDF 工具；权限由宿主核对，不要重复询问授权，拒绝后停止不绕过。未指定目录的新建文件默认存至「${SPACE_INBOX_DIR_NAME}/」。`
     );
   } else {
-    systemParts.push(
+    staticSystemParts.push(
       isManagedWorkspace
         ? `你是 Veloom 本地工作台中的 AI 助手。当前工作区：${LOOMI_MANAGED_WORKSPACE_LABEL}。`
         : `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
@@ -96,10 +102,10 @@ export async function assembleDirectWorkbenchSystemParts(
   }
 
   if (!isLoomiTurn && !managed && rt.sessionWorkflows) {
-    systemParts.push(buildWorkflowToolsPrompt());
+    staticSystemParts.push(buildWorkflowToolsPrompt());
   }
   if (canMountJobs) {
-    systemParts.push(buildBackgroundJobsPrompt());
+    staticSystemParts.push(buildBackgroundJobsPrompt());
   }
   const canUsePortablePy =
     !isLoomiTurn &&
@@ -112,7 +118,7 @@ export async function assembleDirectWorkbenchSystemParts(
     !webSearch?.localOnly;
   if (canUsePortablePy && rt.portableRuntimeService) {
     const pyHint = await rt.portableRuntimeService.buildSystemPromptHint().catch(() => null);
-    if (pyHint) systemParts.push(pyHint);
+    if (pyHint) staticSystemParts.push(pyHint);
   }
   const canUseBrowserBridge =
     !isLoomiTurn &&
@@ -122,11 +128,11 @@ export async function assembleDirectWorkbenchSystemParts(
     !access?.noNetwork &&
     !webSearch?.localOnly;
   if (canUseBrowserBridge && rt.browserBridge) {
-    systemParts.push(
+    staticSystemParts.push(
       `需要操作需要登录态或动态渲染的真实网页（查后台、填表、筛选导出等）时，可调用 veloom_browser_navigate / veloom_browser_snapshot / veloom_browser_act / veloom_browser_scroll_wait / veloom_browser_extract / veloom_browser_screenshot 协同操控右栏内置浏览器（复用已登录会话，下载自动落盘至「${SPACE_INBOX_DIR_NAME}/」）。遇到登录、扫码、二次验证、人机验证码或支付确认时严禁绕过，必须调用 veloom_browser_request_human 交由用户在右栏完成后继续。`
     );
   }
-  systemParts.push(...buildCollabSystemPrompts(collab));
+  staticSystemParts.push(...buildCollabSystemPrompts(collab));
 
   if (!isManagedWorkspace) {
     const workspaceInstructions = await loadWorkspaceInstructions({
@@ -134,32 +140,33 @@ export async function assembleDirectWorkbenchSystemParts(
       focusPaths: [...sessionAuthorizedPaths],
     }).catch(() => ({ prompt: "", sources: [] }));
     if (workspaceInstructions.prompt) {
-      systemParts.push(workspaceInstructions.prompt);
+      staticSystemParts.push(workspaceInstructions.prompt);
     }
   }
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   if (customInstructions) {
-    systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
+    staticSystemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
   }
-  if (skillContext.catalogPrompt) systemParts.push(skillContext.catalogPrompt);
+  if (skillContext.catalogPrompt) staticSystemParts.push(skillContext.catalogPrompt);
   const guide = buildSurfaceGuide(skillContext.skills);
-  if (guide) systemParts.push(guide);
-  if (skillContext.selectedSkillPrompt) systemParts.push(skillContext.selectedSkillPrompt);
+  if (guide) staticSystemParts.push(guide);
+  if (skillContext.selectedSkillPrompt) staticSystemParts.push(skillContext.selectedSkillPrompt);
 
-  // Dynamic per-turn tail (placed last to maximize upstream prompt prefix cache hits)
-  if (access?.readOnly) systemParts.push("本轮只读，不执行命令、修改文件或建立持续关注。");
+  // Mode & security directives stay in systemPrompt; volatile per-turn hints move to dynamicTurnParts
+  // so mid-session tool activation or disk edits never invalidate upstream system + history KV-Cache.
+  if (access?.readOnly) staticSystemParts.push("本轮只读，不执行命令、修改文件或建立持续关注。");
   if (webSearch?.plan.localOnlyGuidance) {
-    systemParts.push(webSearch.plan.localOnlyGuidance);
+    staticSystemParts.push(webSearch.plan.localOnlyGuidance);
   }
   if (!isLoomiTurn && !managed && rt.sessionWorkflows) {
     const planPrompt = buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId));
-    if (planPrompt) systemParts.push(planPrompt);
+    if (planPrompt) staticSystemParts.push(planPrompt);
   }
   if (mcpCatalogPrompt) {
-    systemParts.push(mcpCatalogPrompt);
+    staticSystemParts.push(mcpCatalogPrompt);
   }
   if (builtinToolsPromptHint) {
-    systemParts.push(builtinToolsPromptHint);
+    dynamicTurnParts.push(builtinToolsPromptHint);
   }
   if (!isLoomiTurn && typeof rt.db?.getRawDatabase === "function") {
     const stalePrompt = await buildStaleArtifactPromptSection({
@@ -168,10 +175,10 @@ export async function assembleDirectWorkbenchSystemParts(
       resolvedProjectRoot,
       sessionAuthorizedPaths,
     });
-    if (stalePrompt) systemParts.push(stalePrompt);
+    if (stalePrompt) dynamicTurnParts.push(stalePrompt);
   }
 
-  return systemParts;
+  return { staticSystemParts, dynamicTurnParts };
 }
 
 export interface AcpPromptLeadResult {

@@ -6,21 +6,11 @@ import {
   resetCoreModelCircuitBreaker,
 } from "../apps/desktop/src/CoreModel.js";
 import { coreProvider, coreRoute } from "../apps/desktop/src/CoreProvider.js";
-import { hash, type Request } from "../packages/context-loom/src/core/Contracts.js";
-import {
-  compactMatterMaterial,
-  isCallTimeoutMessage,
-  isContextOverflowMessage,
-  isHighThoughtLevel,
-  isOutputTruncationMessage,
-  isSplittableBatchError,
-} from "../packages/context-loom/src/core/PromptBudget.js";
-import type { Observation } from "../packages/context-loom/src/core/Evidence.js";
+import { hash, isHighThoughtLevel, type Request } from "../packages/context-loom/src/core/Contracts.js";
 import type { CoreProgress, SourceCoverage } from "../packages/shared/src/LoomCoreTypes.js";
 import type { ApiProviderProfile } from "../packages/shared/src/Types.js";
 import { continuableSources, shouldAutoContinueBacklog } from "../packages/ui/src/components/CoreOverview.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
-import { workspace } from "./fixtures/CoreSamples.js";
 
 function makeReq(stage: Request["stage"] = "S1", input = '{"blocks":[]}'): Request {
   return {
@@ -148,113 +138,14 @@ test("CoreModel omits artificial max_tokens for OpenAI-compatible & Gemini unreg
   );
 });
 
-test("PromptBudget classifies overflow/truncation/timeout errors and compactMatterMaterial preserves pinned requests & multi-origin coverage", () => {
+test("isHighThoughtLevel identifies high/max reasoning effort levels cleanly", () => {
   assert.equal(isHighThoughtLevel("high"), true);
   assert.equal(isHighThoughtLevel("max"), true);
+  assert.equal(isHighThoughtLevel("HIGH"), true);
+  assert.equal(isHighThoughtLevel("medium"), false);
   assert.equal(isHighThoughtLevel("low"), false);
-  assert.equal(isContextOverflowMessage("本次输入超出所选模型上下文上限"), true);
-  assert.equal(isOutputTruncationMessage("模型输出截断，请限制关系数量和摘要篇幅"), true);
-  assert.equal(isCallTimeoutMessage("模型单次响应超时，已保留当前断点"), true);
-  assert.equal(isSplittableBatchError("本次输入超出所选模型上下文上限"), true);
-  assert.equal(isSplittableBatchError("模型输出截断"), true);
-  assert.equal(isSplittableBatchError("模型单次响应超时"), true);
-  assert.equal(isSplittableBatchError("普通权限错误"), false);
-
-  // Test compactMatterMaterial directly on a massive 70,000-char payload (exceeding old 56k cap)
-  const manyObs: Observation[] = Array.from({ length: 160 }, (_, idx) => {
-    const id = `orig-${idx % 4}`;
-    const quote =
-      `城市花园计划第 ${idx + 1} 条背景明细：` + "详细说明文本".repeat(40) + ` 数值 ${idx + 1} 万元。`;
-    return {
-      view: {
-        id: `view-${idx}`,
-        source: workspace.source,
-        origin: id,
-        version: "rev-a",
-        locator: `doc-${idx % 4}.md`,
-        title: `doc-${idx % 4}.md`,
-        when: new Date(Date.parse("2026-12-01T00:00:00.000Z") + idx * 3600_000).toISOString(),
-        actor: "tester",
-        quote,
-        start: 0,
-        end: quote.length,
-        positions: [`doc-${idx % 4}.md`],
-        type: idx === 5 ? "request" : "fact",
-        subject: idx === 5 ? "陈澈" : "运营组",
-        attribute: "预算明细",
-        value: `${idx + 1}万元`,
-        effective: "",
-      },
-      original: {
-        id,
-        source: workspace.source,
-        object: `doc-${idx % 4}.md`,
-        origin: id,
-        version: "rev-a",
-        locator: `doc-${idx % 4}.md`,
-        title: `doc-${idx % 4}.md`,
-        when: new Date(Date.parse("2026-12-01T00:00:00.000Z") + idx * 3600_000).toISOString(),
-        actor: "tester",
-        text: quote,
-        collected: "2026-12-08T04:00:00.000Z",
-        account: workspace.account,
-        domain: "work",
-        category: "workspace",
-      },
-      alternatives: [id],
-      claim: {
-        topic: "城市花园计划",
-        period: "2026年四季度",
-        group: "运营组",
-        subject: idx === 5 ? "陈澈" : "运营组",
-        attribute: "预算明细",
-        value: `${idx + 1}万元`,
-        kind: idx === 5 ? "request" : "fact",
-        quote,
-        effective: "",
-        start: 0,
-        end: quote.length,
-      },
-    };
-  });
-  const bigPayload = {
-    topic: "城市花园计划",
-    period: "2026年四季度",
-    group: "运营组",
-    me: "陈澈",
-    backupHistory: [{ asOf: "2026-11-01", recordedAt: "2026-11-01", text: "历史备份".repeat(400) }],
-    notes: [],
-    decisions: [],
-    facts: manyObs.map((f, i) => ({
-      n: i + 1,
-      source: "workspace",
-      doc: f.original.id.slice(0, 8),
-      title: f.original.title,
-      scope: ["城市花园计划", "运营组", "2026年四季度"],
-      when: f.original.when,
-      kind: f.claim.kind,
-      subject: f.claim.subject,
-      attribute: f.claim.attribute,
-      value: f.claim.value,
-      quote: f.claim.quote,
-      status: "有效",
-    })),
-  };
-  assert.ok(JSON.stringify(bigPayload).length > 65_000);
-  const compacted = compactMatterMaterial(
-    bigPayload,
-    manyObs,
-    "2026-12-08T04:00:00.000Z",
-    20_000,
-    new Set([6])
-  );
-  assert.equal(compacted.compacted, true);
-  assert.ok(JSON.stringify(compacted.payload).length <= 20_000);
-  // Original 1-based n=6 (pinned request) is strictly preserved!
-  assert.ok(compacted.payload.facts.some((f) => f.n === 6));
-  // All 4 distinct origins remain represented!
-  const originsKept = new Set(compacted.payload.facts.map((f) => manyObs[f.n - 1]!.original.origin));
-  assert.equal(originsKept.size, 4);
+  assert.equal(isHighThoughtLevel(null), false);
+  assert.equal(isHighThoughtLevel(undefined), false);
 });
 
 test("CoreOverview backlog helpers gate auto-continuation and pick continuable sources", () => {

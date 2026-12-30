@@ -476,7 +476,7 @@ export async function executeLoomi(
         return electronFetch(url, init);
       };
       const persistedSuites = getLoomiPersistedSuites(rt, poolSessionKey);
-      const { toolset, systemParts, markExternalTainted } = await openDirectWorkspace({
+      const { toolset, systemParts, dynamicTurnParts, markExternalTainted } = await openDirectWorkspace({
         reviewConnection: { profile, fetchImpl: guardedFetch, onUsage: recordUsage },
         providerId: model.providerId,
         ...common,
@@ -547,10 +547,10 @@ export async function executeLoomi(
           };
         };
         const loomiExecuteTool = wrapLoomiExecuteTool(toolset.executeTool);
-        const dataMessages = context.buildDataMessages(apiPrompt(blocks));
+        const dataMessages = context.buildDataMessages(apiPrompt(blocks), dynamicTurnParts);
         const result = await executeDirect(rt, model, profile, {
           chatSessionKey: poolSessionKey,
-          systemPrompt: [...systemParts, context.instructions].join("\n\n"),
+          systemPrompt: [context.instructions, ...systemParts].join("\n\n"),
           messages: dataMessages,
           tools: [...toolset.tools, ...loomiDirectTools],
           getTools: () => [...toolset.getTools(), ...loomiDirectTools],
@@ -619,6 +619,9 @@ export async function executeLoomi(
           });
           entry.activeEventSessionId = sessionId;
           await verify();
+          activeMarkExternalTainted = (source: string) => {
+            entry?.turnTaintGuard?.markTainted(source);
+          };
           const acpHooks = createLoomiAcpForegroundHooks({
             base: entry.foregroundHooks ?? { verify, loom },
             verify,
@@ -645,6 +648,9 @@ export async function executeLoomi(
             strictProjectFiles: true,
             verifyAcp: verify,
             onMaterialProgress: run.checkpoint,
+            initialTaintSources: context.hasExternalPreinjectedOriginals
+              ? [LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE]
+              : undefined,
           }).finally(async () => {
             const paths = [...entry!.turnWrittenFiles];
             for (const path of paths) run.receipt("已写入 " + basename(path));
@@ -674,10 +680,12 @@ export async function executeLoomi(
           }
           throw err;
         } finally {
+          activeMarkExternalTainted = undefined;
           if (entry) {
             entry.activeEventSessionId = undefined;
             entry.approvedPermissionKeys.clear();
             entry.foregroundHooks = undefined;
+            entry.turnTaintGuard = undefined;
           }
           rt.apiSessionApprovedPermissions.delete(poolSessionKey);
           rt.onComputerUseTurnEnded?.(poolSessionKey);

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { check, emptySelection, FORMAT, hash, type Authorization } from "./Contracts.js";
+import { deliveryKeys } from "./DeliveryGuards.js";
 
 export { FORMAT };
 const applicationId = 0x564c4d33;
@@ -15,12 +16,71 @@ CREATE TABLE meta (id TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(val
 `;
 
 const blankAuth: Authorization = { revision: 0, selection: emptySelection, engine: "", bindings: [] };
+const ALLOWED_SIBLING_FILE_RE = /^(?:(?:loom-lite|actions)\.sqlite(?:-wal|-shm|-journal)?|\.DS_Store)$/;
+const RETAINED_EXACT_META_KEYS = new Set(["instance", "auth", "pulse:v1", "captureClearedAt"]);
+const RETAINED_META_PREFIXES = [
+  "export:v1:",
+  "deliveryGuard:v1:",
+  "clear:v1:",
+  "clearedCalendarCandidates:",
+  "taskClearedAt:",
+  "forget:",
+] as const;
+
+function isRetainedMetaKey(id: string): boolean {
+  return RETAINED_EXACT_META_KEYS.has(id) || RETAINED_META_PREFIXES.some((prefix) => id.startsWith(prefix));
+}
 
 function canSeedIntoExistingFolder(folder: string, allowEmpty = false): boolean {
   if (!existsSync(folder) || !lstatSync(folder).isDirectory()) return false;
   const entries = readdirSync(folder);
-  if (entries.length === 0) return allowEmpty;
-  return entries.every((name) => /^loom-lite\.sqlite(?:-wal|-shm|-journal)?$/.test(name));
+  const meaningful = entries.filter((name) => name !== ".DS_Store");
+  if (meaningful.length === 0) return allowEmpty;
+  return entries.every((name) => {
+    if (ALLOWED_SIBLING_FILE_RE.test(name)) return true;
+    if (name === "backups") {
+      try {
+        return lstatSync(join(folder, name)).isDirectory();
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+}
+
+function writeStagedStateDatabase(
+  root: string,
+  retainedRows?: ReadonlyArray<readonly [string, string]>
+): { stage: string; stagedFile: string } {
+  const stage = mkdtempSync(join(root, ".loom-init-"));
+  const stagedFile = join(stage, "state.sqlite");
+  const db = new DatabaseSync(stagedFile);
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    db.exec(schema);
+    db.exec("PRAGMA application_id=" + applicationId);
+    const insert = db.prepare("INSERT OR REPLACE INTO meta VALUES(?, ?)");
+    const defaults: Record<string, string> = {
+      format: JSON.stringify(FORMAT),
+      instance: JSON.stringify(randomUUID()),
+      auth: JSON.stringify(blankAuth),
+      schema: JSON.stringify(hash(schema)),
+    };
+    for (const [k, v] of Object.entries(defaults)) insert.run(k, v);
+    if (retainedRows) {
+      for (const [id, rawJson] of retainedRows) {
+        insert.run(id, rawJson);
+      }
+      // Always pin canonical format & schema digest after copying retained keys.
+      insert.run("format", defaults.format);
+      insert.run("schema", defaults.schema);
+    }
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+  return { stage, stagedFile };
 }
 
 function createCleanDatabase(root: string, allowEmptyFolder = false): string {
@@ -32,25 +92,7 @@ function createCleanDatabase(root: string, allowEmptyFolder = false): string {
   if (!existedBeforeOpen && (!folderExists || canSeedIntoExistingFolder(folder, allowEmptyFolder))) {
     // A crash before the atomic publish leaves an unreferenced staging directory,
     // never a live empty file that could be mistaken for a user's database.
-    const stage = mkdtempSync(join(root, ".loom-init-"));
-    const stagedFile = join(stage, "state.sqlite");
-    const db = new DatabaseSync(stagedFile);
-    try {
-      db.exec("BEGIN IMMEDIATE");
-      db.exec(schema);
-      db.exec("PRAGMA application_id=" + applicationId);
-      const insert = db.prepare("INSERT INTO meta VALUES(?, ?)");
-      for (const [k, v] of Object.entries({
-        format: FORMAT,
-        instance: randomUUID(),
-        auth: blankAuth,
-        schema: hash(schema),
-      }))
-        insert.run(k, JSON.stringify(v));
-      db.exec("COMMIT");
-    } finally {
-      db.close();
-    }
+    const { stage, stagedFile } = writeStagedStateDatabase(root);
     if (!existsSync(folder)) {
       renameSync(stage, folder);
     } else {
@@ -71,14 +113,74 @@ function createCleanDatabase(root: string, allowEmptyFolder = false): string {
   return file;
 }
 
-function trashOutdatedStateDatabase(root: string, file: string): void {
-  const staging = mkdtempSync(join(root, ".loom-retired-"));
+function extractRetainedMetaRows(db: DatabaseSync): Array<[string, string]> {
+  const retained = new Map<string, string>();
+  const rows = db.prepare("SELECT id, value FROM meta").all();
+  for (const row of rows) {
+    const id = String(row.id);
+    if (!isRetainedMetaKey(id)) continue;
+    retained.set(id, String(row.value));
+  }
+  // If migrating from a pre-retirement database that still held a `deliveries` table,
+  // carry forward anti-duplicate guard keys for any submitted/terminal deliveries.
+  const hasDeliveriesTable = db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='deliveries'")
+    .get();
+  if (hasDeliveriesTable) {
+    let deliveryRows: Array<Record<string, unknown>> = [];
+    try {
+      deliveryRows = db.prepare("SELECT data FROM deliveries").all();
+    } catch {
+      deliveryRows = [];
+    }
+    for (const row of deliveryRows) {
+      try {
+        const parsed = JSON.parse(String(row.data)) as {
+          submitted?: unknown;
+          status?: unknown;
+          action?: unknown;
+          output?: unknown;
+          destination?: unknown;
+        };
+        const shouldGuard =
+          parsed.submitted === true ||
+          parsed.status === "accepted" ||
+          parsed.status === "verified" ||
+          parsed.status === "unknown" ||
+          parsed.status === "attempting";
+        if (
+          shouldGuard &&
+          typeof parsed.action === "string" &&
+          typeof parsed.output === "string" &&
+          typeof parsed.destination === "string"
+        ) {
+          for (const guardKey of deliveryKeys(parsed.action, hash(parsed.output, parsed.destination))) {
+            retained.set("deliveryGuard:v1:" + guardKey, "1");
+          }
+        }
+      } catch {
+        // Malformed legacy delivery rows must not block other rows or meta preservation.
+      }
+    }
+  }
+  return [...retained.entries()];
+}
+
+function replaceOutdatedStateDatabase(
+  root: string,
+  file: string,
+  retainedRows: ReadonlyArray<readonly [string, string]>
+): void {
+  const { stage, stagedFile } = writeStagedStateDatabase(root, retainedRows);
+  const retiredStaging = mkdtempSync(join(root, ".loom-retired-"));
   for (const suffix of ["", "-journal", "-wal", "-shm"]) {
     const src = file + suffix;
     if (!existsSync(src)) continue;
-    renameSync(src, join(staging, "state.sqlite" + suffix));
+    renameSync(src, join(retiredStaging, "state.sqlite" + suffix));
   }
-  void moveToSystemTrash(staging).catch(() => {});
+  renameSync(stagedFile, file);
+  void moveToSystemTrash(stage).catch(() => {});
+  void moveToSystemTrash(retiredStaging).catch(() => {});
 }
 
 function verifyDatabaseState(db: DatabaseSync): "ok" | "outdated" {
@@ -121,11 +223,12 @@ function openVerifiedDatabase(root: string, allowRebuild: boolean): DatabaseSync
     sql.exec("PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000; PRAGMA locking_mode=EXCLUSIVE");
     sql.exec("BEGIN EXCLUSIVE");
     const status = verifyDatabaseState(sql);
+    const retainedRows = status === "outdated" ? extractRetainedMetaRows(sql) : undefined;
     sql.exec("COMMIT");
     if (status === "outdated") {
       check(allowRebuild, "脉络数据库结构重建失败");
       sql.close();
-      trashOutdatedStateDatabase(root, file);
+      replaceOutdatedStateDatabase(root, file, retainedRows ?? []);
       return openVerifiedDatabase(root, false);
     }
     return sql;

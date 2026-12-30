@@ -116,6 +116,7 @@ export interface LiveSessionEntry {
   activeSteerHandler?: (item: TurnInboxItem) => Promise<"handled" | "fallback_interrupt">;
   activeCheckpointRecorder?: { captureBeforeWrite: (filePath: string) => Promise<void> };
   inTurn: boolean;
+  turnTaintGuard?: import("./TurnTaintGuard.js").TurnTaintGuard;
   pendingCloseAfterTurn?: boolean;
   loomInjected: boolean;
   handoffInjected: boolean;

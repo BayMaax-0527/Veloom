@@ -47,14 +47,21 @@ test("CoreDatabase enforces single-table meta schema, seeds beside loom-lite, fa
   assert.deepEqual(db.meta("customKey"), { count: 1 });
   assert.throws(() => db.tx((() => Promise.resolve(1)) as unknown as () => number), /异步/);
 
-  // 2. Seeds cleanly into an existing loom-core folder containing only loom-lite.sqlite
+  // 2. Seeds cleanly into an existing loom-core folder containing co-located Lite runtime files
   const seedRoot = isolatedRoot(t);
-  mkdirSync(join(seedRoot, CORE_DIRECTORY), { recursive: true });
+  mkdirSync(join(seedRoot, CORE_DIRECTORY, "backups"), { recursive: true });
   const seedLite = join(seedRoot, CORE_DIRECTORY, "loom-lite.sqlite");
+  const seedActions = join(seedRoot, CORE_DIRECTORY, "actions.sqlite");
+  const seedBackup = join(seedRoot, CORE_DIRECTORY, "backups", "auto.zip");
   writeFileSync(seedLite, "placeholder-lite");
+  writeFileSync(seedActions, "placeholder-actions");
+  writeFileSync(seedBackup, "placeholder-backup");
+  writeFileSync(join(seedRoot, CORE_DIRECTORY, ".DS_Store"), "");
   new CoreDatabase(seedRoot).close();
   assert.equal(existsSync(databasePath(seedRoot)), true);
   assert.equal(readFileSync(seedLite, "utf8"), "placeholder-lite");
+  assert.equal(readFileSync(seedActions, "utf8"), "placeholder-actions");
+  assert.equal(readFileSync(seedBackup, "utf8"), "placeholder-backup");
 
   // 3. Symlink, hardlink, corrupted bytes, wrong application_id, and rogue extra table all fail closed
   const symlinkRoot = isolatedRoot(t);
@@ -88,23 +95,67 @@ test("CoreDatabase enforces single-table meta schema, seeds beside loom-lite, fa
   rawExtra.close();
   assert.throws(() => new CoreDatabase(extraTableRoot), /表结构异常/);
 
-  // 4. Outdated schema digest alongside loom-lite.sqlite triggers trash-and-rebuild without touching loom-lite
+  // 4. Outdated schema digest alongside co-located Lite files migrates safely: preserves active meta & legacy delivery guards while dropping obsolete tables
   const outdatedRoot = isolatedRoot(t);
   const outdatedInit = new CoreDatabase(outdatedRoot);
-  outdatedInit.set("auth", { ...outdatedInit.auth, revision: 9 });
+  const preservedAuth: Authorization = {
+    revision: 9,
+    engine: "engine-preserved",
+    bindings: [workspace],
+    selection: { ...emptySelection, ...owner, projectIds: ["one"] },
+  };
+  const existingExport = hash("export-preserved");
+  const existingGuard = hash("guard-preserved");
+  outdatedInit.set("auth", preservedAuth);
+  outdatedInit.set("clear:v1:sample", 1_765_000_000_000);
+  outdatedInit.set(`export:v1:${existingExport}`, 1);
+  outdatedInit.set(`deliveryGuard:v1:${existingGuard}`, 1);
+  outdatedInit.set("pulse:v1", { paused: false, waiting: 1 });
+  outdatedInit.set("obsolete_junk_key", { drop: true });
   outdatedInit.close();
   const siblingLite = join(outdatedRoot, CORE_DIRECTORY, "loom-lite.sqlite");
+  const siblingActions = join(outdatedRoot, CORE_DIRECTORY, "actions.sqlite");
+  mkdirSync(join(outdatedRoot, CORE_DIRECTORY, "backups"), { recursive: true });
+  const siblingBackup = join(outdatedRoot, CORE_DIRECTORY, "backups", "pre.zip");
   writeFileSync(siblingLite, "keep-lite-data");
+  writeFileSync(siblingActions, "keep-actions-data");
+  writeFileSync(siblingBackup, "keep-backup-data");
+  const legacyActionDigest = hash("legacy-delivery-action");
   const rawOutdated = new DatabaseSync(databasePath(outdatedRoot));
   rawOutdated.exec("CREATE TABLE obsolete_records (id TEXT PRIMARY KEY) STRICT");
+  rawOutdated.exec("CREATE TABLE deliveries (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT");
+  rawOutdated.prepare("INSERT INTO deliveries VALUES(?, ?)").run(
+    "legacy-d1",
+    JSON.stringify({
+      submitted: true,
+      status: "accepted",
+      action: legacyActionDigest,
+      output: "sent-body",
+      destination: "mailto:partner@example.com",
+    })
+  );
   rawOutdated.prepare("UPDATE meta SET value=? WHERE id='schema'").run(JSON.stringify("stale-schema-hash"));
   rawOutdated.close();
 
   const rebuilt = new CoreDatabase(outdatedRoot);
   t.after(() => rebuilt.close());
   assert.deepEqual(listTables(rebuilt), ["meta"]);
-  assert.equal(rebuilt.auth.revision, 0);
+  assert.deepEqual(rebuilt.auth, preservedAuth);
+  assert.equal(rebuilt.meta("clear:v1:sample"), 1_765_000_000_000);
+  assert.equal(rebuilt.meta(`export:v1:${existingExport}`), 1);
+  assert.equal(rebuilt.meta(`deliveryGuard:v1:${existingGuard}`), 1);
+  assert.deepEqual(rebuilt.meta("pulse:v1"), { paused: false, waiting: 1 });
+  assert.throws(() => rebuilt.meta("obsolete_junk_key"), /元数据缺失/);
+  assert.equal(rebuilt.meta(`deliveryGuard:v1:${hash("delivery-action-v1", legacyActionDigest)}`), 1);
+  assert.equal(
+    rebuilt.meta(
+      `deliveryGuard:v1:${hash("delivery-copy-v1", hash("sent-body", "mailto:partner@example.com"))}`
+    ),
+    1
+  );
   assert.equal(readFileSync(siblingLite, "utf8"), "keep-lite-data");
+  assert.equal(readFileSync(siblingActions, "utf8"), "keep-actions-data");
+  assert.equal(readFileSync(siblingBackup, "utf8"), "keep-backup-data");
 });
 
 test("LiteStateHost handles auth, authorize, exportOrigins, guardKeys, backup, and restore contracts", async (t) => {

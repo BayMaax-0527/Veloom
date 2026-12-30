@@ -323,9 +323,9 @@ export function createLoomiToolHandlers(deps: LoomiToolHandlerDeps) {
         .prepare(`SELECT o.original_id,json_extract(o.metadata_json,'$.calendar') AS event
         FROM originals o JOIN sources_cursor s USING(source_id)
         WHERE o.domain=? AND s.domain=o.domain AND o.active=1 AND s.collection_state='active'
-        AND s.category='calendar' AND s.access_tier='full' AND json_type(o.metadata_json,'$.calendar')='object'
+        AND s.category='calendar' AND (?=0 OR s.access_tier='full') AND json_type(o.metadata_json,'$.calendar')='object'
         ORDER BY json_extract(o.metadata_json,'$.calendar.start')`)
-        .all(domain);
+        .all(domain, Number(isCloudModel));
       const MAX_CALENDAR_EVENTS = 40;
       const MAX_CALENDAR_ITEM_CHARS = 1200;
       let truncated = false;
@@ -341,8 +341,9 @@ export function createLoomiToolHandlers(deps: LoomiToolHandlerDeps) {
         const at = Date.parse(c.start);
         const until = Date.parse(c.end);
         if (c.cancelled || !(at < end && (until > start || at >= start))) continue;
-        const item = original(db, String(row.original_id), domain);
+        const item = original(db, String(row.original_id), domain, isCloudModel);
         if (!item?.active) continue;
+        if (!original(db, item.original_id, domain, true)) onLocalOnlyTainted();
         if (events.length >= MAX_CALENDAR_EVENTS) {
           truncated = true;
           break;
@@ -400,7 +401,8 @@ export function createLoomiToolHandlers(deps: LoomiToolHandlerDeps) {
 
     if (lookup.original) {
       const o = shownOriginalByRef(ctx, lookup.original);
-      check(original(db, o.original_id, domain)?.active, "当前原件不可用");
+      check(original(db, o.original_id, domain, isCloudModel)?.active, "当前原件不可用");
+      if (!original(db, o.original_id, domain, true)) onLocalOnlyTainted();
       sources.push({ originalId: o.original_id });
       const [fresh] = (await io.lookup?.([o.original_id])) ?? [];
       const fullText = fresh?.text ?? o.raw_text;
@@ -425,11 +427,17 @@ export function createLoomiToolHandlers(deps: LoomiToolHandlerDeps) {
         const f = db.prepare("SELECT * FROM narrative_facts WHERE fact_id=?").get(hit.id) as unknown as
           | Fact
           | undefined;
-        if (f && permitted(db, f)) ctx.facts.push(f);
+        if (f && permitted(db, f, isCloudModel)) {
+          if (!permitted(db, f, true)) onLocalOnlyTainted();
+          ctx.facts.push(f);
+        }
       }
       if (!fact && !ctx.os.some((o) => o.original_id === hit.id)) {
-        const o = original(db, hit.id, domain);
-        if (o && (o.active || result.structured)) ctx.os.push(o);
+        const o = original(db, hit.id, domain, isCloudModel);
+        if (o && (o.active || result.structured)) {
+          if (!original(db, hit.id, domain, true)) onLocalOnlyTainted();
+          ctx.os.push(o);
+        }
       }
       const index = fact
         ? ctx.facts.findIndex((f) => f.fact_id === hit.id)

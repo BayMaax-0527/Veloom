@@ -487,7 +487,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       },
     };
 
-    const systemParts = await assembleDirectWorkbenchSystemParts({
+    const { staticSystemParts: systemParts, dynamicTurnParts } = await assembleDirectWorkbenchSystemParts({
       rt,
       sessionId,
       project,
@@ -507,6 +507,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
     return {
       toolset,
       systemParts,
+      dynamicTurnParts,
       taintGuard,
       markExternalTainted: (source: string) => taintGuard.markTainted(source),
       checkpointRecorder,
@@ -602,6 +603,7 @@ export async function executeNative({
   instructions,
   strictProjectFiles,
   liveSessionKey,
+  initialTaintSources,
 }: TurnInput & {
   entry: LiveSessionEntry;
   safeAttachments: PromptAttachment[];
@@ -615,8 +617,10 @@ export async function executeNative({
   instructions?: string;
   strictProjectFiles?: boolean;
   liveSessionKey?: string;
+  initialTaintSources?: readonly string[];
 }) {
   entry.inTurn = false;
+  entry.turnTaintGuard = new TurnTaintGuard(initialTaintSources);
   const connectorTurn = new AbortController();
   entry.currentBlocks = [];
   entry.turnWrittenFiles.clear();
@@ -715,6 +719,7 @@ export async function executeNative({
     entry.connectorTurn = undefined;
     await entry.mediaWorkQueue.catch(() => {});
     entry.inTurn = false;
+    entry.turnTaintGuard = undefined;
     entry.activeDocumentScopes = undefined;
     entry.activeAuthorizedPaths = undefined;
     entry.activeTurnSkills = undefined;

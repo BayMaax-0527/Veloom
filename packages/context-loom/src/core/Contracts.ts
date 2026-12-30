@@ -418,6 +418,13 @@ export const PIPELINE_MAX_CALLS = 40;
 export const blockSize = 2800;
 export const lookupLimit = 3;
 
+const HIGH_THOUGHT_LEVEL_RE = /^(?:high|max|xhigh|extra[_-]?high|very[_-]?high|extended)$/i;
+
+export function isHighThoughtLevel(level?: string | null): boolean {
+  if (!level) return false;
+  return HIGH_THOUGHT_LEVEL_RE.test(level.trim());
+}
+
 export const recheckSchema = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{32}$/),
   revision: z.number().int().positive(),

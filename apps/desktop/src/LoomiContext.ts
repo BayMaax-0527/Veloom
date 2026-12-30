@@ -21,6 +21,7 @@ import {
   inputOriginal,
   inputWork,
   type LiteIO,
+  original,
   parse,
   permitted,
   refsOf,
@@ -125,7 +126,8 @@ function serializeDynamicTurnTail(dataPlane: LoomiDataPlane): string {
  */
 export function buildLoomiDataMessages(
   dataPlane: LoomiDataPlane,
-  currentUserMessage: ApiChatTurnMessage
+  currentUserMessage: ApiChatTurnMessage,
+  dynamicTurnParts?: readonly string[]
 ): ApiChatTurnMessage[] {
   const messages: ApiChatTurnMessage[] = [
     {
@@ -140,7 +142,9 @@ export function buildLoomiDataMessages(
     });
   }
   const dynamicTail = serializeDynamicTurnTail(dataPlane);
-  const combinedContent = [dynamicTail, currentUserMessage.content].filter(Boolean).join("\n\n");
+  const combinedContent = [dynamicTail, ...(dynamicTurnParts ?? []), currentUserMessage.content]
+    .filter(Boolean)
+    .join("\n\n");
   messages.push({
     role: "user",
     content: combinedContent,
@@ -249,7 +253,7 @@ export function conversationContext(
   }
 
   let current = previous;
-  const evidenceScope = (ctx.evidenceScope = new LoomEvidenceScope(domain, true));
+  const evidenceScope = (ctx.evidenceScope = new LoomEvidenceScope(domain, isCloudModel));
   if (ctx.os[0]) {
     evidenceScope.markOriginalShown("O1", 0, ctx.os[0], ctx.os[0].raw_text);
   }
@@ -258,7 +262,7 @@ export function conversationContext(
     const cacheKey = {
       query: q,
       domain,
-      external: true,
+      external: isCloudModel,
       at: io.now,
       knownAt: io.now,
       dataVersion: String(store.mutationVersion),
@@ -267,7 +271,7 @@ export function conversationContext(
     if (hit) return hit;
     const fresh = searchLoomDetailed(db, q, {
       domain,
-      external: true,
+      external: isCloudModel,
       at: io.now,
       knownAt: io.now,
       limit,
@@ -366,6 +370,7 @@ export function conversationContext(
   for (const item of budgeted.items) {
     const origIdx = candidateFactEntries[item.index]!.idx;
     const factRow = ctx.facts[origIdx]!;
+    if (!permitted(db, factRow, true)) taintedLocalOnly = true;
     const refId = `F${origIdx + 1}`;
     evidenceScope.markFactShown(refId, origIdx, factRow);
     const payload = { ...item.payload, id: refId };
@@ -385,6 +390,7 @@ export function conversationContext(
       (related.has(o.original_id) ||
         selected.some((c) => refsOf(c).some((ref) => ref.originalId === o.original_id)))
     ) {
+      if (!original(db, o.original_id, domain, true)) taintedLocalOnly = true;
       const refId = `O${i + 1}`;
       const serialized = inputOriginal(o, refId);
       evidenceScope.markOriginalShown(refId, i, o, serialized.text);
@@ -408,7 +414,7 @@ export function conversationContext(
   const shownWorks = shownWorkEntries.map((entry) => inputWork(entry.w, entry.refId, shownWorkRefMap));
   const coverage = buildSourceCoverageSummary(db, {
     domain,
-    external: true,
+    external: isCloudModel,
     now: io.now,
     checkedSources: io.checkedSources,
   });
@@ -517,7 +523,8 @@ export function conversationContext(
     instructions: LOOMI_SYSTEM_KERNEL,
     acpInstructions,
     dataPlane,
-    buildDataMessages: (userMessage: ApiChatTurnMessage) => buildLoomiDataMessages(dataPlane, userMessage),
+    buildDataMessages: (userMessage: ApiChatTurnMessage, dynamicTurnParts?: readonly string[]) =>
+      buildLoomiDataMessages(dataPlane, userMessage, dynamicTurnParts),
     background,
     loom: handlers.loom,
     executeLoomTool: handlers.executeLoomTool,

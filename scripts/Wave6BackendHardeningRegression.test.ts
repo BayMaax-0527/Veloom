@@ -375,7 +375,7 @@ CREATE TABLE personal (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
     seed.exec("COMMIT");
     seed.close();
 
-    // Opening via CoreDatabase trashes the outdated file and rebuilds a clean single-table meta store
+    // Opening via CoreDatabase migrates the outdated multi-table file to single-table meta while preserving active metadata
     const rebuilt = new CoreDatabase(root);
     try {
       const tables = rebuilt.sql
@@ -384,8 +384,8 @@ CREATE TABLE personal (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
         .map((row) => String(row.name));
       assert.deepEqual(tables, ["meta"]);
       assert.equal(rebuilt.meta<string>("format"), FORMAT);
-      assert.notEqual(rebuilt.meta<string>("instance"), "inst-outdated-test");
-      assert.equal(rebuilt.auth.revision, 0);
+      assert.equal(rebuilt.meta<string>("instance"), "inst-outdated-test");
+      assert.equal(rebuilt.auth.revision, 3);
       assert.equal(rebuilt.sql.prepare("PRAGMA quick_check").get()?.quick_check, "ok");
     } finally {
       rebuilt.close();

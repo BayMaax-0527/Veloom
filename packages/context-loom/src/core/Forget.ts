@@ -1,13 +1,4 @@
-import {
-  check,
-  clearIdentity,
-  date,
-  hash,
-  key,
-  type Authorization,
-  type Binding,
-  type Original,
-} from "./Contracts.js";
+import { check, clearIdentity, hash, key, type Binding } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 
 export type ClearImpact = {
@@ -15,12 +6,6 @@ export type ClearImpact = {
   sources: string[];
   seal: string;
 };
-
-export interface ForgetWire {
-  impact(sources: string[], revision: number): Promise<ClearImpact>;
-  forget(authorization: Authorization, impact: ClearImpact): Promise<void>;
-  resetClear(source: string, revision: number): Promise<void>;
-}
 
 const prefix = "clear:v1:";
 const recentCalendar = "clearedCalendarCandidates:";
@@ -31,18 +16,11 @@ type Watermark = { at: number; until: number; events?: EventMarker[] };
 
 const watermark = (db: CoreDatabase, b: Binding) =>
   db.get<Watermark>("SELECT value data FROM meta WHERE id=?", prefix + clearIdentity(b));
-const busy = (b: Binding) => b.localOnly ?? b.domain === "personal";
-const signature = (o: Original) => key(o.object, o.calendar, o.stamp?.split(":")[1]);
 const calendarCandidates = (db: CoreDatabase, b: Binding) =>
   db.get<{ events: EventMarker[] }>(
     "SELECT value data FROM meta WHERE id=?",
     recentCalendar + clearIdentity(b)
   )?.events ?? [];
-
-export function trimWatermarks(db: CoreDatabase, now: number) {
-  for (const name of [prefix, recentCalendar])
-    db.run("DELETE FROM meta WHERE id GLOB ? AND json_extract(value,'$.until')<?", name + "*", now);
-}
 
 function validateScope(db: CoreDatabase, sources: string[], revision: number) {
   const auth = db.auth;
@@ -88,16 +66,6 @@ function saveWatermark(db: CoreDatabase, bindings: Binding[], now: number) {
   db.set(prefix + clearIdentity(first), next);
 }
 
-export function clearWatermarkAt(db: CoreDatabase, b: Binding): number | undefined {
-  const saved = watermark(db, b);
-  if (saved?.at) return saved.at;
-  const fallback = db.get<number>(
-    "SELECT value AS data FROM meta WHERE id=?",
-    "forget:" + key(b.source, b.fingerprint)
-  );
-  return typeof fallback === "number" && Number.isFinite(fallback) ? fallback : undefined;
-}
-
 export function resetClearWatermark(db: CoreDatabase, source: string, revision: number) {
   db.tx(() => {
     const auth = db.auth;
@@ -114,31 +82,6 @@ export function resetClearWatermark(db: CoreDatabase, source: string, revision: 
       if (b.category === "capture") db.run("DELETE FROM meta WHERE id=?", "captureClearedAt");
     }
   });
-}
-
-export function clearedInput(db: CoreDatabase, b: Binding) {
-  const saved = watermark(db, b);
-  const cutoff =
-    saved?.at ??
-    db.get<number>("SELECT value AS data FROM meta WHERE id=?", "forget:" + key(b.source, b.fingerprint)) ??
-    -Infinity;
-  const events = new Map((saved?.events ?? []).map((e) => [e[0], e]));
-  const tasks = db.get<number>(
-    "SELECT value AS data FROM meta WHERE id=?",
-    "taskClearedAt:" + clearIdentity(b)
-  );
-  return (o: Original) => {
-    if (
-      date(o.when) <= cutoff ||
-      (o.taskState && tasks && (!o.taskState.updated || date(o.taskState.updated) <= tasks))
-    )
-      return true;
-    if (!saved || !o.calendar) return false;
-    const earlier = events.get(signature(o));
-    if (earlier && (earlier[2] !== busy(b) || earlier[1] === key(o.text))) return true;
-    const modified = Number(o.stamp?.match(/^ics2:\d+:(\d+):/)?.[1]);
-    return modified > 0 && modified <= cutoff;
-  };
 }
 
 export function forgetInTransaction(

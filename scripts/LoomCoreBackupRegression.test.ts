@@ -153,6 +153,68 @@ test("T7 snapshot schema validation enforces bounds and digest while backup/rest
   assert.match(liteNotice, /记忆/);
   assert.deepEqual(await targetWithLite.call("guardKeys"), [guardKey]);
   assert.equal((await targetWithLite.call("auth")).selection.name, "林青");
+
+  // Pre-retirement backup archives carrying retired v1 keys verify original digest, strip retired fields, and restore cleanly
+  const legacyData = {
+    format: FORMAT,
+    takenAt: iso(Date.now()),
+    entries: [{ id: "legacy-entry-1", text: "old v1 record" }],
+    personal: { notes: ["legacy note"] },
+    library: [{ id: "legacy-doc-1" }],
+    archivedEntries: [{ id: "legacy-arch-1" }],
+    withheld: [{ id: "legacy-withheld-1" }],
+    deliveryGuards: [guardKey],
+    profile: { name: "周林", role: "顾问", rules: "不外发草稿" },
+    lite: { version: 1 },
+  };
+  const legacyEnvelope = { data: legacyData, digest: hash(legacyData) };
+  const parsedLegacy = parseSnapshot(legacyEnvelope);
+  assert.equal("entries" in parsedLegacy.data, false);
+  assert.equal("personal" in parsedLegacy.data, false);
+  assert.equal("library" in parsedLegacy.data, false);
+  assert.equal("archivedEntries" in parsedLegacy.data, false);
+  assert.equal("withheld" in parsedLegacy.data, false);
+  assert.equal(parsedLegacy.digest, hash(parsedLegacy.data));
+  assert.deepEqual(parsedLegacy.data.deliveryGuards, [guardKey]);
+  assert.equal(parsedLegacy.data.profile.name, "周林");
+
+  // Tampering a retired field after digest seal still fails closed, and unknown non-retired keys fail closed
+  assert.throws(() =>
+    parseSnapshot({
+      data: { ...legacyData, entries: [{ id: "tampered" }] },
+      digest: legacyEnvelope.digest,
+    })
+  );
+  const rogueData = { ...legacyData, rogueField: true };
+  assert.throws(() => parseSnapshot({ data: rogueData, digest: hash(rogueData) }));
+
+  // End-to-end zip restore with a pre-retirement state/matters.json archive succeeds cleanly
+  const legacyZip = new JSZip();
+  legacyZip.file("config/preferences.json", JSON.stringify({ theme: "light" }));
+  legacyZip.file(entry, JSON.stringify(legacyEnvelope));
+  legacyZip.file(
+    "manifest.json",
+    JSON.stringify({
+      schema: "veloom-backup-v3",
+      scope: "global",
+      createdAt: iso(Date.now()),
+      sanitized: true,
+      files: ["config/preferences.json", entry],
+      fileCount: 2,
+      omitted: [],
+    })
+  );
+  const legacyBuf = await legacyZip.generateAsync({ type: "nodebuffer" });
+  const { root: legacyTarget, host: legacyHost } = openHost(t);
+  const legacyRestore = await restoreSanitizedBackupBuffer({
+    dataDir: legacyTarget,
+    zipBuffer: legacyBuf,
+    core: archivePort(legacyHost),
+  });
+  assert.equal(legacyRestore.ok, true, legacyRestore.error);
+  assert.equal((await readPrefs(legacyTarget)).theme, "light");
+  assert.deepEqual(await legacyHost.call("guardKeys"), [guardKey]);
+  assert.equal((await legacyHost.call("auth")).selection.name, "周林");
 });
 
 test("T7 host authorization check never reenters the config lock, bind changes and failed cancellation isolate the core", async (t) => {

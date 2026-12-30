@@ -253,10 +253,11 @@ const time = (s?: string | null) => (s == null ? undefined : Date.parse(s));
 export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
   const { db } = store;
   const { now, domain } = ctx;
+  const external = ctx.evidenceScope?.external ?? true;
   const changes: string[] = [];
   store.tx(() => {
     for (const o of ctx.pending) {
-      const live = original(db, o.original_id, domain);
+      const live = original(db, o.original_id, domain, external);
       check(
         live &&
           live.active === o.active &&
@@ -266,7 +267,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       );
     }
     for (const o of ctx.os)
-      check(original(db, o.original_id, domain)?.active === o.active, "原件已变化或读取授权已失效");
+      check(original(db, o.original_id, domain, external)?.active === o.active, "原件已变化或读取授权已失效");
     for (const d of out.workDecisions) check(d.workIndex < out.workOps.length, "准备或提醒指向不存在的工作");
     // Snapshot user edits after checking the live revision and before memory
     // changes in this same transaction retire the old work/card.
@@ -284,7 +285,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
     for (const [i, item] of out.workOps.entries()) {
       const referenced = item.existingWorkId ? shownWorkByRef(ctx, item.existingWorkId) : undefined;
       let old = referenced ? getWork(db, referenced.work_id) : undefined;
-      check(!referenced || (old && permitted(db, old)), "工作已变更或超出本次授权");
+      check(!referenced || (old && permitted(db, old, external)), "工作已变更或超出本次授权");
       if (old && !ctx.user && ["done", "cancelled"].includes(old.progress_state)) continue;
       const fresh = collectRefs(ctx, item.citations, item.factRefs ?? []);
       check(fresh.length > 0, "工作缺少可核对的依据");
@@ -298,7 +299,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       if (item.counterpartyRef) check(point?.active, "沟通对象的依据已失效");
       if (!["done", "cancelled"].includes(item.progressState))
         check(
-          fresh.some((ref) => original(db, ref.originalId, domain)?.active),
+          fresh.some((ref) => original(db, ref.originalId, domain, external)?.active),
           "不能仅根据失效版本执行工作"
         );
       if (!old && !ctx.user && !["done", "cancelled"].includes(item.progressState)) {
@@ -335,7 +336,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       const prev = (old ? steps(old) : {}) as SettlingSteps;
       const priorRefs = old
         ? refsOf(old).filter((r) => {
-            const current = original(db, r.originalId, domain);
+            const current = original(db, r.originalId, domain, external);
             if (!current?.active) return false;
             if (!r.factId) return true;
             return !!db

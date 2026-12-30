@@ -224,9 +224,13 @@ export function checkContractParity(repoRoot: string): ContractParityReport {
   const apiTools = collectRegisteredApiTools(repoRoot);
   const pluginMcpTools = collectBundledPluginMcpTools(repoRoot);
 
-  // Rule A: ACP guidance & Goal round prompt tool references must exist in ACP workspace-mcp or plugin MCPs
+  // Rule A: ACP guidance, Loomi kernel & Goal round prompt tool references must exist in ACP workspace-mcp or plugin MCPs
   const acpAvailable = new Set<string>([...acpTools, ...pluginMcpTools]);
-  for (const relFile of ["apps/desktop/src/WorkbenchGuidance.ts", "apps/desktop/src/GoalDriverHelpers.ts"]) {
+  for (const relFile of [
+    "apps/desktop/src/WorkbenchGuidance.ts",
+    "apps/desktop/src/GoalDriverHelpers.ts",
+    "apps/desktop/src/LoomiContext.ts",
+  ]) {
     const abs = join(repoRoot, relFile);
     if (!existsSync(abs)) continue;
     const refs = extractStringLiteralsWithToolNames(readFileSync(abs, "utf8"));
@@ -241,9 +245,14 @@ export function checkContractParity(repoRoot: string): ContractParityReport {
     }
   }
 
-  // Rule B: API system prompt & Goal round prompt tool references must exist in API tools or plugin MCPs
+  // Rule B: API system prompt, workbench kernel, Loomi kernel & Goal round prompt tool references must exist in API tools or plugin MCPs
   const apiAvailable = new Set<string>([...apiTools, ...pluginMcpTools]);
-  for (const relFile of ["apps/desktop/src/SharedTurn.ts", "apps/desktop/src/GoalDriverHelpers.ts"]) {
+  for (const relFile of [
+    "apps/desktop/src/SharedTurn.ts",
+    "apps/desktop/src/WorkbenchKernelPrompt.ts",
+    "apps/desktop/src/LoomiContext.ts",
+    "apps/desktop/src/GoalDriverHelpers.ts",
+  ]) {
     const abs = join(repoRoot, relFile);
     if (!existsSync(abs)) continue;
     const refs = extractStringLiteralsWithToolNames(readFileSync(abs, "utf8"));

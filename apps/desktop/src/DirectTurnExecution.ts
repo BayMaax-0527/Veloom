@@ -196,6 +196,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
     let markExternalTainted: ((source: string) => void) | undefined;
     let checkpointRecorder: { setAnchorMessageId?: (id: string | null) => void } | null = null;
     const systemParts: string[] = [];
+    const dynamicTurnParts: string[] = [];
     const guardedFetch = matters
       ? matters.guard(electronFetch)
       : (destination?.guard(electronFetch) ?? electronFetch);
@@ -262,6 +263,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       }
 
       systemParts.push(...workspace.systemParts);
+      dynamicTurnParts.push(...workspace.dynamicTurnParts);
       const sessionRefCtx = buildSessionReferenceContext(rt, sessionId, trimmed);
       if (sessionRefCtx) systemParts.push(sessionRefCtx);
       if (safeAttachments.some((a) => a.kind === "loom_note" && a.library)) {
@@ -288,6 +290,9 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       authorizedLocalPaths: sessionAuthorizedPaths,
     });
     const current = apiPrompt(promptBlocks);
+    if (dynamicTurnParts.length > 0) {
+      current.content = [...dynamicTurnParts, current.content].filter(Boolean).join("\n\n");
+    }
     history.push(current);
     const egressCtx = prepareTurnEgressContext({
       db: typeof rt.db?.getRawDatabase === "function" ? rt.db.getRawDatabase() : null,

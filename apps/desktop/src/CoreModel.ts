@@ -5,11 +5,11 @@ import {
 } from "@veloom/acp-gateway/ApiNativeSearch.js";
 import {
   check,
+  isHighThoughtLevel,
   matchesReportedModel,
   type ModelResponse,
   type Request,
 } from "@veloom/context-loom/core/Contracts.js";
-import { isHighThoughtLevel } from "@veloom/context-loom/core/PromptBudget.js";
 import type { ApiProviderProfile } from "@veloom/shared";
 import {
   CircuitOpenError,

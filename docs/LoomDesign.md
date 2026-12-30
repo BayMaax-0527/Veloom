@@ -188,8 +188,8 @@
 ```bash
 npm run check:rules     # 工程铁则守卫（单文件 ≤ 950 行 + PascalCase 无 "-" + 禁止永久删除）
 npm run typecheck       # 全仓 TypeScript 类型检查
-npm run build           # 后端 6 产物与前端 Vite 构建
-npm run test:loom-eval  # 脉络 30 天真实 SQLite 离线回放、提醒去重与宿主授权隔离评测（22 项）
+npm run build           # 后端与 Worker/MCP 产物（已移除旧 CoreWorker.js）与前端 Vite 构建
+npm run test:loom-eval  # 脉络 Lite 离线回放、声明式签名评测与奇偶校验（14 项）
 npm run test:audit      # 全量安全、连接器、多引擎、LLM-Native 管线、受控交付与桌面回归测试
 ```
 

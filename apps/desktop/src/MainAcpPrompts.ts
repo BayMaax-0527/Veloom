@@ -24,6 +24,7 @@ import {
 import { sendAppNavigate } from "./MainWindow.js";
 import { type createScheduledAcpRelayGuard, matchScopedMcpPermissionRequest } from "./ScheduledAcpRelay.js";
 import { isPathInsideTrustedExternalDirs, isProtectedSensitiveFile } from "./SecurityRules.js";
+import { isHighRiskExportAction } from "./TurnTaintGuard.js";
 
 const LOOMI_INTERNAL_WORKSPACE_MCP_TOOLS = new Set<string>([
   ...HOST_WORKSPACE_LOOMI_TOOL_NAMES,
@@ -186,11 +187,29 @@ export async function handleAcpPermissionRequest(
     }
   };
 
+  const toolKind = params.toolCall.kind ?? "other";
+  const isOutsideProjectEdit =
+    (toolKind === "edit" || toolKind === "delete" || toolKind === "move") &&
+    scoped.length > 0 &&
+    !scoped.every(Boolean);
+  const isExternalMcp = Boolean(mcpApproval && mcpApproval.server !== "veloom-workspace");
+  const isTaintedHighRisk = Boolean(
+    entry.turnTaintGuard?.isTainted() &&
+      (toolKind === "execute" ||
+        isExternalMcp ||
+        isOutsideProjectEdit ||
+        isHighRiskExportAction(
+          mcpApproval?.tool ?? params.toolCall.title ?? "",
+          toolKind,
+          isOutsideProjectEdit
+        ))
+  );
+
   const verdict = evaluateInteractiveAcpPermission({
     params,
     policy,
     mcpApproval,
-    approvedPermissionKeys: entry.approvedPermissionKeys,
+    approvedPermissionKeys: isTaintedHighRisk ? new Set<string>() : entry.approvedPermissionKeys,
     scoped,
     hasProtectedFile,
     allowOpt,
@@ -205,7 +224,8 @@ export async function handleAcpPermissionRequest(
     return { outcome: { outcome: "cancelled" } };
   }
 
-  const permitRemember = Boolean(verdict.allowRemember && policy.rememberSessionApprovals);
+  const permitRemember =
+    !isTaintedHighRisk && Boolean(verdict.allowRemember && policy.rememberSessionApprovals);
   const visibleOptions = permitRemember
     ? params.options
     : params.options.filter((o) => o.kind !== "allow_always");
@@ -215,13 +235,20 @@ export async function handleAcpPermissionRequest(
   if (!effectiveOptions.some((o) => o.kind === "allow_once" || o.kind === "allow_always"))
     return { outcome: { outcome: "cancelled" } };
 
+  const taintSummaryNote = isTaintedHighRisk
+    ? `[Taint Gate: this turn read external untrusted input (${entry.turnTaintGuard!.getTaintedSources().slice(0, 4).join(", ")}); single-use confirmation required]`
+    : "";
   const requestId = randomUUID();
   const payload: PermissionRequestPayload = {
     requestId,
     sessionId: eventSessionId,
     title: verdict.title,
     kind: verdict.kind,
-    summary: verdict.summary,
+    summary: taintSummaryNote
+      ? verdict.summary
+        ? `${verdict.summary}\n${taintSummaryNote}`
+        : taintSummaryNote
+      : verdict.summary,
     options: effectiveOptions.map((o) => ({
       optionId: o.optionId,
       name:

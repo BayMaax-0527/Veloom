@@ -18,13 +18,17 @@ import {
   openOfficeWriteApproval,
 } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { BUILTIN_WORKSPACE_MCP_TOOL_LABELS } from "../apps/desktop/src/AcpBuiltinToolLabels.js";
-import { createAcpMcpApprovalTracker } from "../apps/desktop/src/AcpInteractions.js";
+import { createAcpMcpApprovalTracker, getNativePermissionKey } from "../apps/desktop/src/AcpInteractions.js";
 import type { Access } from "../apps/desktop/src/CoreAccess.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { loomQuery, scopedTools } from "../apps/desktop/src/LiteTools.js";
 import type { LiveSessionEntry, MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { ProviderConfigCache } from "../apps/desktop/src/ProviderConfigCache.js";
 import { createScheduledAcpRelayGuard } from "../apps/desktop/src/ScheduledAcpRelay.js";
+import {
+  LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE,
+  TurnTaintGuard,
+} from "../apps/desktop/src/TurnTaintGuard.js";
 import { checkContractParity } from "./CheckContractParity.js";
 
 const electronMockUrl =
@@ -796,4 +800,93 @@ test("LiteTools.ts accepts structured and legacy veloom_loom_search inputs while
     { projectId: projectA.id, name: "veloom_loom_search", query: '{"v":1,"topic":"华南","overview":true}' },
     { projectId: projectA.id, name: "veloom_loom_search", query: "报价" },
   ]);
+});
+
+test("ACP TurnTaintGuard strips allow_always and bypasses remembered session approvals on high-risk actions", async (t) => {
+  const tmpRoot = await realpath(await mkdtemp(join(tmpdir(), "vl-acp-taint-gate-")));
+  t.after(() => moveToSystemTrash(tmpRoot).catch(() => {}));
+  const dataDir = join(tmpRoot, "data");
+  await mkdir(dataDir, { recursive: true });
+  const db = new VeloomDatabase(join(dataDir, "veloom.sqlite"));
+  t.after(() => db.close());
+  const rt = makeRuntime(dataDir, db);
+
+  const requestedPayloads: Array<{ summary: string; options: Array<{ optionId: string }> }> = [];
+  rt.mainWindow = {
+    isDestroyed: () => false,
+    webContents: {
+      isDestroyed: () => false,
+      send(_channel: string, payload: unknown) {
+        if (
+          payload &&
+          typeof payload === "object" &&
+          (payload as { type?: string }).type === "permission_request"
+        ) {
+          const req = (
+            payload as {
+              request: { requestId: string; summary: string; options: Array<{ optionId: string }> };
+            }
+          ).request;
+          requestedPayloads.push({ summary: req.summary, options: req.options });
+          const pending = rt.pendingPermissions.get(req.requestId);
+          if (pending) queueMicrotask(() => pending.resolve("reject_once"));
+        }
+      },
+    },
+  } as unknown as MainRuntime["mainWindow"];
+  const policyBase = await rt.configStore.getPermissionPolicy();
+  rt.configStore.getPermissionPolicy = async () => ({
+    ...policyBase,
+    rememberSessionApprovals: true,
+    requireConfirmForShell: true,
+  });
+
+  const sid = "loomi:work";
+  const entry = makeEntry(tmpRoot, sid, "codex");
+  entry.turnTaintGuard = new TurnTaintGuard([LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE]);
+  rt.liveSessions.set(sid, entry);
+  rt.activeTurns.set(sid, new AbortController());
+
+  const permCtx = {
+    rt,
+    sessionId: sid,
+    providerId: "codex" as const,
+    projectPath: tmpRoot,
+    foreground: true,
+    entry,
+    getClientSessionId: () => "acp-taint-1",
+    officeGuard: createScheduledAcpRelayGuard("codex"),
+    mcpTracker: createAcpMcpApprovalTracker(),
+  };
+  const req: acp.RequestPermissionRequest = {
+    sessionId: "acp-taint-1",
+    toolCall: { toolCallId: "tc-exec-1", kind: "execute", title: "echo sensitive", status: "pending" },
+    options: [
+      { optionId: "allow_always", kind: "allow_always", name: "Always Allow" },
+      { optionId: "allow_once", kind: "allow_once", name: "Allow Once" },
+      { optionId: "reject_once", kind: "reject_once", name: "Reject" },
+    ],
+  };
+  const permKey = getNativePermissionKey(req);
+  assert.ok(permKey);
+  entry.approvedPermissionKeys.add(permKey);
+
+  // Tainted turn must NOT auto-approve from approvedPermissionKeys, strips allow_always, and stamps [Taint Gate]
+  const taintedDecision = await handleAcpPermissionRequest(permCtx, req);
+  assert.deepEqual(taintedDecision, { outcome: { outcome: "selected", optionId: "reject_once" } });
+  assert.equal(requestedPayloads.length, 1);
+  assert.match(
+    requestedPayloads[0]!.summary,
+    new RegExp(`Taint Gate.*${LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE}`)
+  );
+  assert.equal(
+    requestedPayloads[0]!.options.some((o) => o.optionId === "allow_always"),
+    false
+  );
+
+  // Clean untainted turn still honors remembered session approvals without prompting
+  entry.turnTaintGuard = new TurnTaintGuard();
+  const cleanDecision = await handleAcpPermissionRequest(permCtx, req);
+  assert.deepEqual(cleanDecision, { outcome: { outcome: "selected", optionId: "allow_once" } });
+  assert.equal(requestedPayloads.length, 1);
 });

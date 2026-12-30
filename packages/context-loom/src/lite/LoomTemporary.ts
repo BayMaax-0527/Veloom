@@ -24,9 +24,6 @@ export const temporarySetting = z.strictObject({
 });
 export type TemporarySetting = z.infer<typeof temporarySetting>;
 
-export const temporaryInstruction =
-  "限期关注单个对象用 setting:{op:'temporary',action:'grant',kind:'file'|'chat',project:原话项目名,target:项目内相对路径或已开启脉络的本机对话名,purpose:逐字引用关注目的,deadline:逐字引用期限,until:换算为带时区的ISO截止时刻,retain:是否允许保留记忆}。仅当本轮本人明确授权，且项目、对象、目的及期限均唯一才可登记，有歧义先澄清。临时使用、不留记忆必须 retain:false，默认 true。文件和本机对话只读指定单文件或本机单对话中本人新输入。还可指定收件邮箱或已授权插件账号，用 account:本人原话账户 替代 project。kind:sender 时 target 为唯一发件地址，thread 时 target 为带尖括号的完整根 Message-ID，仅限新收件。kind:plugin 时另给 tool:已授权只读工具编号，target 为唯一对象编号。缺参数或只能整组枚举时先澄清，不得转为更宽的项目、插件或邮箱授权。停止处理或撤权用 {op:'temporary',action:'revoke',code:关注号}，明确清除用 clear。没有关注号可用原话中的 target 和 project，收件或插件用 account，必要时同时给出 kind 和 tool。明确同意或拒绝补充申请用 {op:'temporary',action:'accept'|'decline',code:本次原话申请号}。";
-
 const exactProposal = z.strictObject({
   project: label,
   target: label,
@@ -60,9 +57,6 @@ export type FuzzySupplementOffer = z.infer<typeof fuzzyProposal> & {
 };
 
 export type SupplementOffer = ExactSupplementOffer | FuzzySupplementOffer;
-
-export const supplementInstruction =
-  "仅当授权原件有明确线索、补查可能实质改变重要判断时，可以随 alert 附 supplement：若原件已给出精确项目名与相对路径，用 {project:项目名称,target:单个项目内相对文件路径,purpose:需要核实什么及具体影响,until:最短必要截止时间(含时区ISO),originalId:'O1',quote:逐字包含项目名与文件路径的原话}；若原件仅提及项目线索与文档名关键词，用 {projectHint?:原话中的项目线索,fileKeywords:[原话逐字出现的1至4个文件名关键词],purpose:需要核实什么及具体影响,until:最短必要截止时间(含时区ISO),originalId:'O1',quote:逐字包含这些关键词的原话}，同一原件列入顶层 citations。仅申请一次只读，不得探查。不得在 alert 正文催促授权，不为申请创建工作或搁置其他工作。";
 
 export function safeTemporaryPath(target: string) {
   return !/[\\:*?"<>|\x00-\x1f]/.test(target) && target.split("/").every((s) => s && !s.startsWith("."));
