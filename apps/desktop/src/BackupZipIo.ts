@@ -34,22 +34,37 @@ export function splitBackupState(archive: BackupArchiveMap) {
   }
 }
 
-function combineBackupState(archive: BackupArchiveMap) {
+export function checkBackupStateParts(names: Iterable<string>) {
+  const unique = new Set<string>();
+  const present = new Set<string>();
   const chunks = new Map<string, string[]>();
-  for (const key of archive.keys()) {
+  for (const key of names) {
+    const identity = key.normalize("NFC").toLowerCase();
+    if (unique.has(identity)) throw Error("清单包含重名文件");
+    unique.add(identity);
+    present.add(key);
+  }
+  for (const key of present) {
     const match = statePart.exec(key);
     if (!match) continue;
     const name = match[1]!,
       index = Number(match[2]) - 1,
       count = Number(match[3]);
     const keys = chunks.get(name) ?? Array<string>(count).fill("");
-    if (archive.has(name) || keys.length !== count || index >= count || keys[index])
+    if (present.has(name) || keys.length !== count || index >= count || keys[index])
       throw Error("备份分块冲突");
     keys[index] = key;
     chunks.set(name, keys);
   }
-  for (const [name, keys] of chunks) {
+  for (const keys of chunks.values()) {
     if (keys.some((k) => !k)) throw Error("备份分块缺失");
+  }
+  return chunks;
+}
+
+function combineBackupState(archive: BackupArchiveMap) {
+  const chunks = checkBackupStateParts(archive.keys());
+  for (const [name, keys] of chunks) {
     archive.set(name, Buffer.concat(keys.map((k) => archive.get(k)!)));
     for (const key of keys) archive.delete(key);
   }

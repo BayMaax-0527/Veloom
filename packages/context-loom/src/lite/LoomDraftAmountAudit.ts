@@ -123,6 +123,7 @@ export const proposedCardSchema = z.object({
 
 const ASCII_NUMBER_RE = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
 const DATE_SPAN_RE = /\b(?:19|20)\d{2}[-/.](?:0?[1-9]|1[0-2])(?:[-/.](?:0?[1-9]|[12]\d|3[01]))?\b/g;
+const TIME_SPAN_RE = /(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?!\d)/g;
 const RANGE_SEP_AND_NUM_RE = /^[-~]\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)/;
 const NON_AMOUNT_SUFFIXES = [
   "年",
@@ -272,8 +273,10 @@ const FOREIGN_UNIT_SUFFIXES: ReadonlyArray<readonly [string, number]> = [
   ["万港币", 10_000],
   ["万英镑", 10_000],
   ["千美元", 1_000],
+  ["千美金", 1_000],
   ["千欧元", 1_000],
   ["千港币", 1_000],
+  ["千英镑", 1_000],
   ["美元", 1],
   ["美金", 1],
   ["欧元", 1],
@@ -458,9 +461,38 @@ function currencyOf(label: string) {
   return "CNY";
 }
 
+function findTimeSpans(input: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  TIME_SPAN_RE.lastIndex = 0;
+  for (const m of input.matchAll(TIME_SPAN_RE)) {
+    const start = m.index ?? 0;
+    const end = start + m[0]!.length;
+    const prevTrim = input.slice(Math.max(0, start - 12), start).trimEnd();
+    const nextTrim = input.slice(end, Math.min(input.length, end + 12)).trimStart();
+    if (matchCurrencyPrefix(prevTrim)) continue;
+    const upperNext = nextTrim.toUpperCase();
+    const hasExplicitCurrencyUnit =
+      nextTrim.startsWith("元") ||
+      nextTrim.startsWith("万元") ||
+      nextTrim.startsWith("千元") ||
+      nextTrim.startsWith("亿元") ||
+      FOREIGN_UNIT_SUFFIXES.some(([sfx]) => nextTrim.startsWith(sfx)) ||
+      FOREIGN_CODE_SUFFIXES.some(
+        (code) => upperNext.startsWith(code) && !/^[A-Z]/.test(upperNext[code.length] ?? "")
+      ) ||
+      nextTrim.startsWith("€") ||
+      nextTrim.startsWith("$") ||
+      nextTrim.startsWith("£");
+    if (hasExplicitCurrencyUnit) continue;
+    spans.push([start, end]);
+  }
+  return spans;
+}
+
 function currencyAmounts(rawInput: string): Amount[] {
   const input = rawInput.normalize("NFKC");
   const dateSpans = findDateSpans(input);
+  const timeSpans = findTimeSpans(input);
   const amounts: Amount[] = [];
   ASCII_NUMBER_RE.lastIndex = 0;
   for (const match of input.matchAll(ASCII_NUMBER_RE)) {
@@ -468,6 +500,7 @@ function currencyAmounts(rawInput: string): Amount[] {
     const idx = match.index ?? 0;
     const endIdx = idx + rawToken.length;
     if (dateSpans.some(([s, e]) => idx >= s && endIdx <= e)) continue;
+    if (timeSpans.some(([s, e]) => idx >= s && endIdx <= e)) continue;
 
     const prevSlice = input.slice(Math.max(0, idx - 12), idx);
     const nextSlice = input.slice(endIdx, Math.min(input.length, endIdx + 12));
@@ -479,10 +512,8 @@ function currencyAmounts(rawInput: string): Amount[] {
     const nextChar = input[endIdx] ?? "";
     if (
       prevChar === "/" ||
-      (prevChar === ":" && /\d/.test(beforePrev) && /^\d{2}$/.test(rawToken)) ||
       prevChar === "." ||
       nextChar === "/" ||
-      nextChar === ":" ||
       prevChar === "v" ||
       prevChar === "V" ||
       (nextChar === "." && /^\.\d+\./.test(nextSlice)) ||

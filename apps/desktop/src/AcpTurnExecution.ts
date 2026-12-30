@@ -188,7 +188,26 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     const blocks = sanitizeBlocksForPersistence(entry.currentBlocks);
     const summary = extractLegacySummaryFromBlocks(blocks);
     const wasCancelled = signal.aborted || result.stopReason === "cancelled";
-    if (!wasCancelled) checkTurnCompletion(result.stopReason);
+    const liveEntry = entry;
+    const recordUsage = () =>
+      recordAcpTurnUsage(rt, {
+        sessionId,
+        projectId: project.id,
+        providerId: liveEntry.providerId,
+        modelId: sess.modelId || liveEntry.configState?.currentModelId || null,
+        result,
+        lastTurnUsage: liveEntry.lastTurnUsage,
+        acpSessionId: liveEntry.client.sessionId,
+        startedAt: turnStartedAt,
+      });
+    if (!wasCancelled) {
+      try {
+        checkTurnCompletion(result.stopReason);
+      } catch (err) {
+        recordUsage();
+        throw err;
+      }
+    }
     if (wasCancelled) {
       if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
       const isSteerInterrupt = Boolean(rt.steerInterruptSessions?.has(sessionId));
@@ -232,16 +251,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       entry.client.sessionId ?? undefined
     );
     if (entry.handoffInjected || prior.length === 0) handoff.commit({ model: confirmedAcpModel });
-    recordAcpTurnUsage(rt, {
-      sessionId,
-      projectId: project.id,
-      providerId: entry.providerId,
-      modelId: sess.modelId || entry.configState?.currentModelId || null,
-      result,
-      lastTurnUsage: entry.lastTurnUsage,
-      acpSessionId: entry.client.sessionId,
-      startedAt: turnStartedAt,
-    });
+    recordUsage();
     sendEvent(rt, {
       type: "turn_completed",
       sessionId,

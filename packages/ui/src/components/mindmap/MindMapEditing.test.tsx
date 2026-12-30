@@ -16,7 +16,7 @@ import { FollowToolbarOverlay } from "./MindMapOverlays.js";
 import { TopicNode } from "./MindMapNodesAndEdges.js";
 import { CanvasApiContext, type CanvasApi } from "./MindMapTypes.js";
 import { buildMindMapSvg } from "./Export.js";
-import { branchStyle, layoutMindMap } from "./Layout.js";
+import { branchStyle, labelBacking, layoutMindMap } from "./Layout.js";
 import { useMindMapDocument } from "./UseMindMapDocument.js";
 
 vi.mock("../EditorDrafts.js", () => ({
@@ -443,5 +443,8 @@ it("aligns branch styles, TopicNode CSS variables, and SVG export with project t
   const title = canvas.container.querySelector<HTMLElement>(".mm-topic.depth-0 .mm-topic-label span")!;
   expect(title.style.backgroundColor).toBe("#ffffff");
   expect(title.style.color).toBe("#3565d6");
+  expect(labelBacking(true, "#fff")).toBe("#000000");
+  expect(labelBacking(true, "#000")).toBe("#ffffff");
+  expect(labelBacking(true, "invalid-color", "#ffedaa")).toBe("#ffedaa");
   canvas.unmount();
 });

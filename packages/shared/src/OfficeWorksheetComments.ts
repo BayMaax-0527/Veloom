@@ -36,19 +36,25 @@ export async function moveComments(
         const next = shift(old);
         if (next === old) continue;
         if (next === undefined) remove(node);
-        else node.setAttribute("ref", rows ? match[1] + String(next) : indexToColLetters(next) + match[2]);
+        else
+          node.setAttribute(
+            "ref",
+            rows ? match[1]!.toUpperCase() + String(next) : indexToColLetters(next) + match[2]
+          );
         book.changed(path);
       }
     }
     for (const data of Array.from(root.getElementsByTagNameNS("*", "ClientData"))) {
       if (data.getAttribute("ObjectType") !== "Note") continue;
       const pos = data.getElementsByTagNameNS("*", rows ? "Row" : "Column").item(0);
-      if (!pos) continue;
-      const old = Number(pos.textContent) + 1;
+      const rawPos = pos?.textContent?.trim() ?? "";
+      if (!pos || !/^\d+$/.test(rawPos)) continue;
+      const old = Number(rawPos) + 1;
       const next = shift(old);
       if (next === old) continue;
-      if (next === undefined) remove(data.parentNode!);
-      else {
+      if (next === undefined) {
+        if (data.parentNode) remove(data.parentNode);
+      } else {
         pos.textContent = String(next - 1);
         const anchor = data.getElementsByTagNameNS("*", "Anchor").item(0);
         if (anchor?.textContent) {

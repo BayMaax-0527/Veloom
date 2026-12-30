@@ -273,7 +273,11 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
   }
 
   const conflicts = new Map<string, Row[]>();
-  const surfaceLookup = tables.surface_states?.length
+  const hasLocalSurfaces = Boolean(
+    tables.surface_states?.length &&
+      db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'surface_states'").get()
+  );
+  const surfaceLookup = hasLocalSurfaces
     ? db.prepare(
         "SELECT revision,digest,changes FROM surface_states WHERE owner_id=? AND block_id=? AND slot=?"
       )

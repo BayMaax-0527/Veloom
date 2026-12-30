@@ -282,6 +282,8 @@ function mergeUniqueCitations(facts: readonly Fact[]): LiteCitation[] {
 
 // Capture all inputs used for one inference, including indirect dependencies and source grants.
 function clusterVersion(db: DatabaseSync, cluster: ConsolidationCluster, now: number) {
+  const foldableIds = new Set(cluster.foldableEvents.map((e) => e.fact_id));
+  const decisionIds = new Set(cluster.reconcilableDecisions.map((d) => d.fact_id));
   const facts = [...cluster.foldableEvents, ...cluster.reconcilableDecisions];
   const current = db.prepare("SELECT * FROM narrative_facts WHERE fact_id=? AND recorded_until IS NULL");
   const original = db.prepare(
@@ -294,8 +296,9 @@ function clusterVersion(db: DatabaseSync, cluster: ConsolidationCluster, now: nu
     seen.add(f.fact_id);
     const live = current.get(f.fact_id) as unknown as Fact | undefined;
     if (!live || JSON.stringify(live) !== JSON.stringify(f)) return;
-    if (!reviewable(db, live) || (live.fact_kind === "event" && !isImmutableFoldableEvent(db, live, now)))
-      return;
+    if (!reviewable(db, live)) return;
+    if (foldableIds.has(f.fact_id) && !isImmutableFoldableEvent(db, live, now)) return;
+    if (decisionIds.has(f.fact_id) && !isReconcilableDecision(db, live, now)) return;
     versions.push(live);
     for (const ref of refsOf(live)) {
       if (ref.originalId) versions.push(original.get(ref.originalId, live.domain));

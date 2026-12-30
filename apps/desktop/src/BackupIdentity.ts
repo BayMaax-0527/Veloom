@@ -43,16 +43,24 @@ export function rekeyHistory(
     row.id = messages.get(original)!;
     row.session_id = sid;
     if (Object.hasOwn(row, "origin_message_id")) row.origin_message_id ??= original;
-    if (typeof row.attachments_json === "string" && row.attachments_json !== "[]") {
-      const items = JSON.parse(row.attachments_json);
-      if (Array.isArray(items)) {
-        for (const item of items)
-          if (item && typeof item === "object") {
-            if (typeof item.sessionId === "string") item.sessionId = remap(sessions, item.sessionId);
-            if (typeof item.referenceThroughId === "string")
-              item.referenceThroughId = remap(messages, item.referenceThroughId);
-          }
-        row.attachments_json = JSON.stringify(items);
+    if (
+      typeof row.attachments_json === "string" &&
+      row.attachments_json.trim() &&
+      row.attachments_json !== "[]"
+    ) {
+      try {
+        const items = JSON.parse(row.attachments_json);
+        if (Array.isArray(items)) {
+          for (const item of items)
+            if (item && typeof item === "object") {
+              if (typeof item.sessionId === "string") item.sessionId = remap(sessions, item.sessionId);
+              if (typeof item.referenceThroughId === "string")
+                item.referenceThroughId = remap(messages, item.referenceThroughId);
+            }
+          row.attachments_json = JSON.stringify(items);
+        }
+      } catch {
+        // Keep malformed legacy JSON untouched rather than aborting the entire restore.
       }
     }
   }
@@ -115,5 +123,7 @@ export function copyProjectHistory(
     for (const row of tables.turn_checkpoints ?? []) {
       row.file_path = join(destination, relative(source, String(row.file_path)));
     }
+  } else {
+    tables.turn_checkpoints = [];
   }
 }

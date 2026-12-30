@@ -5,6 +5,7 @@ import test from "node:test";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { runApiTurn } from "@veloom/acp-gateway";
+import { requestOpenAiResponses } from "../packages/acp-gateway/src/ApiOpenAiResponses.js";
 import { editXlsxBuffer } from "@veloom/shared/OfficeInPlaceEditor.js";
 import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { createDefaultWebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
@@ -266,4 +267,58 @@ test("F30 one cold catalog batch survives a new cache reader without losing any 
   const reader = new McpCatalogCache(root);
   for (const entry of entries)
     assert.equal(reader.getCachedTools(entry.server)?.[0]?.name, entry.tools[0]!.name);
+});
+
+test("audit follow-up: OpenAI Responses incomplete_details maps content_filter accurately and malformed VML note rows stay intact", async () => {
+  const sseFilter =
+    'event: response.incomplete\ndata: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}}\n\n';
+  const filtered = await requestOpenAiResponses({
+    profile,
+    modelId: "gpt-5",
+    thoughtLevel: null,
+    systemPrompt: "",
+    messages: [{ role: "user", content: "hello" }],
+    wireMessages: [{ role: "user", content: "hello" }],
+    nativeWebSearch: false,
+    fetchImpl: async () => new Response(sseFilter, { headers: { "content-type": "text/event-stream" } }),
+  });
+  assert.equal(filtered.stopReason, "content_filter");
+
+  const jsonFilter = JSON.stringify({
+    status: "incomplete",
+    incomplete_details: { reason: "content_filter" },
+    output: [],
+  });
+  const filteredNonStream = await requestOpenAiResponses({
+    profile,
+    modelId: "gpt-5",
+    thoughtLevel: null,
+    systemPrompt: "",
+    messages: [{ role: "user", content: "hello" }],
+    wireMessages: [{ role: "user", content: "hello" }],
+    nativeWebSearch: false,
+    fetchImpl: async () => new Response(jsonFilter, { headers: { "content-type": "application/json" } }),
+  });
+  assert.equal(filteredNonStream.stopReason, "content_filter");
+
+  const book = new ExcelJS.Workbook();
+  const s = book.addWorksheet("Data");
+  s.getCell("A2").value = 45;
+  s.getCell("A2").note = "正常批注";
+  const baseZip = await JSZip.loadAsync(Buffer.from(await book.xlsx.writeBuffer()));
+  const vmlName = baseZip.file(/\.vml$/)[0]!.name;
+  const vmlRaw = await baseZip.file(vmlName)!.async("text");
+  baseZip.file(
+    vmlName,
+    vmlRaw.replace(
+      "</xml>",
+      '<v:shape><x:ClientData ObjectType="Note"><x:Row>bad</x:Row><x:Column>0</x:Column></x:ClientData></v:shape></xml>'
+    )
+  );
+  const moved = await editXlsxBuffer(await baseZip.generateAsync({ type: "nodebuffer" }), [
+    { op: "insert_rows", sheet: "Data", beforeRow: 2, count: 1 },
+  ]);
+  const outVml = await (await JSZip.loadAsync(moved.buffer)).file(vmlName)!.async("text");
+  assert.doesNotMatch(outVml, /<x:Row>NaN<\/x:Row>/);
+  assert.match(outVml, /<x:Row>2<\/x:Row>/);
 });

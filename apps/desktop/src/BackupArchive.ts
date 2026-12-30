@@ -143,8 +143,8 @@ export async function exportSanitizedBackupBuffer(params: Locations): Promise<Sa
 
 export const exportBackupBuffer = exportSanitizedBackupBuffer;
 
-function serializeMetadata(root: string) {
-  const snapshot = exportDatabase(root, { conversationScope: "none" });
+function serializeMetadata(root: string, unredacted = false) {
+  const snapshot = exportDatabase(root, { conversationScope: "none", unredacted });
   return snapshot && Buffer.from(JSON.stringify(snapshot));
 }
 
@@ -264,7 +264,7 @@ async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
   const scope = params.conversationScope;
   const workspace =
     scope === "none"
-      ? serializeMetadata(roots.data)
+      ? serializeMetadata(roots.data, encrypted)
       : await runFileJob({
           type: "export",
           root: roots.data,

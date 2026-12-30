@@ -442,10 +442,19 @@ function rewriteRuleReferences(
                 .join(" ");
         if (!after) {
           if (range) {
-            const parent = rule.parentNode as Element;
+            const parent = rule.parentNode as Element | null;
             remove(rule);
-            if (parent.hasAttribute("count"))
-              parent.setAttribute("count", String(parent.getElementsByTagNameNS("*", kind).length));
+            if (parent) {
+              const remaining = parent.getElementsByTagNameNS("*", kind).length;
+              if (
+                remaining === 0 &&
+                (parent.localName === "dataValidations" || parent.localName === "conditionalFormattings")
+              ) {
+                remove(parent);
+              } else if (parent.hasAttribute("count")) {
+                parent.setAttribute("count", String(remaining));
+              }
+            }
             dirty = true;
           }
           continue;

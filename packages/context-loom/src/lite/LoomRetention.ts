@@ -331,17 +331,24 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown, merging = false
       ? ""
       : table === "surface_states"
         ? " ON CONFLICT(owner_id,block_id,slot) DO UPDATE SET changes=excluded.changes,revision=excluded.revision WHERE excluded.digest=surface_states.digest AND excluded.revision>surface_states.revision"
-        : table === "sources_cursor"
-          ? ` ON CONFLICT(source_id) DO UPDATE SET collection_state=excluded.collection_state,
-            access_tier=excluded.access_tier,cursor_token=excluded.cursor_token,
-            last_synced_at=0,plan_cache_json=NULL,last_gap_note=''
-            WHERE sources_cursor.category!='agent_decision' AND sources_cursor.collection_state!='removed'`
-          : " ON CONFLICT(" +
+        : table === "originals"
+          ? " ON CONFLICT(original_id) DO UPDATE SET " +
             columns
-              .filter((c) => c.pk)
-              .map((c) => c.name)
+              .filter((c) => !c.pk)
+              .map((c) => `${String(c.name)}=excluded.${String(c.name)}`)
               .join(",") +
-            ") DO NOTHING";
+            " WHERE originals.external_object='' AND excluded.external_object<>''"
+          : table === "sources_cursor"
+            ? ` ON CONFLICT(source_id) DO UPDATE SET collection_state=excluded.collection_state,
+              access_tier=excluded.access_tier,cursor_token=excluded.cursor_token,
+              last_synced_at=0,plan_cache_json=NULL,last_gap_note=''
+              WHERE sources_cursor.category!='agent_decision' AND sources_cursor.collection_state!='removed'`
+            : " ON CONFLICT(" +
+              columns
+                .filter((c) => c.pk)
+                .map((c) => c.name)
+                .join(",") +
+              ") DO NOTHING";
     const insert = db.prepare(
       "INSERT INTO " + table + " VALUES(" + columns.map(() => "?").join(",") + ")" + conflict
     );

@@ -3,7 +3,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import JSZip from "jszip";
-import { exportBackupBuffer, restoreBackupBuffer } from "../apps/desktop/src/BackupArchive.js";
+import {
+  exportBackupBuffer,
+  inspectBackupBuffer,
+  restoreBackupBuffer,
+} from "../apps/desktop/src/BackupArchive.js";
+import { copyProjectHistory } from "../apps/desktop/src/BackupIdentity.js";
 import { runtimeArchive } from "../apps/desktop/src/BackupRuntime.js";
 import { checkBackupSizes, readBackupArchiveZip } from "../apps/desktop/src/BackupZipIo.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
@@ -271,8 +276,19 @@ test("F03 F09 split project data is reassembled before import, missing parts or 
   manifest.fileCount = manifest.files.length;
   const entry = zip.file("manifest.json", JSON.stringify(manifest)).file(parts[0]!, data.subarray(0, 100));
   const encode = () => entry.generateAsync({ type: "nodebuffer" });
+  await assert.rejects(async () => inspectBackupBuffer(await encode()), /清单不完整/);
   await assert.rejects(async () => readBackupArchiveZip(await encode(), false));
+  const missingPartZip = await JSZip.loadAsync(await encode());
+  missingPartZip.file(
+    "manifest.json",
+    JSON.stringify({ ...manifest, files: [parts[0]!, blob], fileCount: 2 })
+  );
+  await assert.rejects(
+    async () => inspectBackupBuffer(await missingPartZip.generateAsync({ type: "nodebuffer" })),
+    /分块缺失/
+  );
   entry.file(parts[1]!, data.subarray(100));
+  assert.equal((await inspectBackupBuffer(await encode())).scope, "project");
   const combined = await readBackupArchiveZip(await encode(), false);
   assert.ok(combined.archive.get(state)!.equals(data));
   entry.file(blob, "modified");
@@ -281,4 +297,45 @@ test("F03 F09 split project data is reassembled before import, missing parts or 
   assert.equal(readFileSync(x.file, "utf8"), "second");
   assert.throws(() => checkBackupSizes([128 * 1024 * 1024 + 1], 10));
   assert.throws(() => checkBackupSizes(Array(5).fill(128 * 1024 * 1024), 10));
+});
+
+test("audit follow-up: encrypted global metadata-only backup stays unredacted and copyProjectHistory handles edge cases", async (t) => {
+  const x = await createExample(t);
+  const encryptedMeta = await exportBackupBuffer({
+    dataDir: x.dataDir,
+    scope: "global",
+    conversationScope: "none",
+    encrypted: true,
+    passphrase: "archive-demo-pass",
+  });
+  const fresh = join(x.root, "fresh-meta");
+  const restored = await restoreBackupBuffer({
+    dataDir: fresh,
+    zipBuffer: encryptedMeta.buffer,
+    passphrase: "archive-demo-pass",
+  });
+  assert.equal(restored.ok, true, restored.error);
+  const db = new VeloomDatabase(join(fresh, "veloom.sqlite"));
+  try {
+    const tasks = db.listScheduledTasks(x.projectId);
+    assert.equal(tasks.length, 1);
+    assert.ok(tasks[0]!.prompt.includes(privateMarker));
+    assert.equal(db.listSessions(x.projectId).length, 0);
+  } finally {
+    db.close();
+  }
+
+  const tables = {
+    projects: [{ id: "p1", name: "orig", path: "" }],
+    conversation_groups: [],
+    sessions: [{ id: "s1", project_id: "p1", title: "t", history_scope_json: null }],
+    messages: [{ id: "m1", session_id: "s1", attachments_json: "{malformed" }],
+    scheduled_tasks: [],
+    scheduled_task_runs: [],
+    scheduled_mcp_read_grants: [],
+    turn_checkpoints: [{ id: "c1", session_id: "s1", file_path: "/etc/passwd" }],
+  };
+  copyProjectHistory(tables, "p2", "", x.target);
+  assert.deepEqual(tables.turn_checkpoints, []);
+  assert.equal(tables.messages[0]!.attachments_json, "{malformed");
 });

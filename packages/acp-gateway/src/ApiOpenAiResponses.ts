@@ -341,7 +341,15 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
     }
     const searchCount = Math.max(seenSearchIds.size, completedSearchIds.size);
     roundUsage = responsesUsage(json.usage as Record<string, unknown> | undefined, model, searchCount);
-    stopReason = typeof json.status === "string" && json.status === "incomplete" ? "length" : "end_turn";
+    const incompleteReason = String(
+      (json.incomplete_details as { reason?: unknown } | undefined)?.reason ?? ""
+    ).toLowerCase();
+    stopReason =
+      typeof json.status === "string" && json.status === "incomplete"
+        ? incompleteReason === "content_filter"
+          ? "content_filter"
+          : "length"
+        : "end_turn";
     finished = true;
   } else {
     for await (const ev of iterateSseEvents(res.body, signal, options.streamIdleTimeoutMs ?? 90_000)) {
@@ -434,8 +442,16 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
         }
       } else if (evType === "response.completed" || evType === "response.incomplete") {
         finished = true;
-        stopReason = evType === "response.incomplete" ? "length" : "end_turn";
         const resp = parsed.response as Record<string, unknown> | undefined;
+        const incompleteReason = String(
+          (resp?.incomplete_details as { reason?: unknown } | undefined)?.reason ?? ""
+        ).toLowerCase();
+        stopReason =
+          evType === "response.incomplete"
+            ? incompleteReason === "content_filter"
+              ? "content_filter"
+              : "length"
+            : "end_turn";
         if (resp && Array.isArray(resp.output)) {
           readCompletedOutput(resp.output);
         }

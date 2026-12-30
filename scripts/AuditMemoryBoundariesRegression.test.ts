@@ -8,6 +8,10 @@ import {
   shouldRunSleepConsolidation,
 } from "@veloom/context-loom/lite/LoomConsolidation";
 import { createManual, updateWork } from "@veloom/context-loom/lite/LoomConversation";
+import {
+  extractExplicitCurrencyAmountsInYuan,
+  verifyDraftAmountsAgainstWorkbook,
+} from "@veloom/context-loom/lite/LoomDraftAmountAudit";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { combineHistory, restoreLite } from "@veloom/context-loom/lite/LoomRetention";
 import { publishAlarms } from "@veloom/context-loom/lite/LoomSchedule";
@@ -342,4 +346,164 @@ test("F29 cluster candidates use bounded statements per read and observe grant c
   assert.ok(shouldRunSleepConsolidation(s, io, "work", { force: true }));
   s.db.prepare("UPDATE sources_cursor SET collection_state='paused'").run();
   assert.equal(shouldRunSleepConsolidation(s, io, "work", { force: true }), false);
+});
+
+test("audit follow-up: merge hydrates original tombstones, consolidation allows nested owner facts, multi-day events and colon amounts work", async (t) => {
+  // 1. Tombstone hydration during merge restoreLite(..., true)
+  const local = new LoomLiteDb(":memory:"),
+    incoming = new LoomLiteDb(":memory:");
+  t.after(() => {
+    local.close();
+    incoming.close();
+  });
+  for (const db of [local, incoming]) {
+    db.source({
+      source_id: "mail:s",
+      domain: "work",
+      category: "mail",
+      collection_state: "active",
+      access_tier: "full",
+    });
+  }
+  local.ingest({
+    original_id: "o-tomb",
+    source_id: "mail:s",
+    domain: "work",
+    external_object: "msg-1",
+    version_stamp: "v0",
+    origin_class: "direct",
+    actor_name: "",
+    title: "",
+    raw_text: "",
+    locator: "loc",
+    occurred_at: start,
+    observed_at: start,
+    ingest_status: "processed",
+  });
+  local.db
+    .prepare("UPDATE originals SET external_object='', raw_text='', active=0 WHERE original_id='o-tomb'")
+    .run();
+  incoming.ingest({
+    original_id: "o-tomb",
+    source_id: "mail:s",
+    domain: "work",
+    external_object: "msg-1",
+    version_stamp: "v1",
+    origin_class: "direct",
+    actor_name: "甲",
+    title: "完整邮件",
+    raw_text: "完整内容",
+    locator: "loc",
+    occurred_at: start,
+    observed_at: start,
+    ingest_status: "processed",
+  });
+  local.tx(() => restoreLite(local.db, combineHistory(local.backup(), incoming.backup()), true));
+  const hydrated = local.db
+    .prepare("SELECT external_object, raw_text FROM originals WHERE original_id='o-tomb'")
+    .get() as { external_object: string; raw_text: string };
+  assert.equal(hydrated.external_object, "msg-1");
+  assert.equal(hydrated.raw_text, "完整内容");
+
+  // 2. Consolidation of reconcilable decisions citing a nested owner event
+  const cdb = week(t, 1);
+  cdb.fact(
+    {
+      fact_id: "owner-ev",
+      domain: "work",
+      fact_kind: "event",
+      basis_kind: "owner",
+      topic_key: "审批",
+      scope_target: "*",
+      supersession_key: null,
+      narrative: "老板发起讨论",
+      valid_from: start + day,
+      invalid_at: null,
+      citations_json: JSON.stringify([{ originalId: "o1" }]),
+    },
+    start + day,
+    { invalidate: false }
+  );
+  for (const idx of [1, 2]) {
+    cdb.fact(
+      {
+        fact_id: "dec-" + idx,
+        domain: "work",
+        fact_kind: "decision",
+        basis_kind: "evidence",
+        topic_key: "审批",
+        scope_target: "*",
+        supersession_key: null,
+        narrative: "审批方案" + idx,
+        valid_from: start + (idx + 1) * day,
+        invalid_at: null,
+        citations_json: JSON.stringify([{ originalId: "o1" }, { factId: "owner-ev" }]),
+      },
+      start + (idx + 1) * day,
+      { invalidate: false }
+    );
+  }
+  const cons = await consolidateDomainMemory(
+    cdb,
+    {
+      ...io,
+      infer: async () =>
+        JSON.stringify({
+          reconciledDecisions: [{ keepFactId: "D2", retireFactIds: ["D1"] }],
+        }),
+    },
+    "work"
+  );
+  assert.equal(cons.clustersProcessed, 1);
+  assert.equal(cons.reconciledDecisionCount, 1);
+
+  // 3. Multi-day interval event remains visible on middle days of events query
+  cdb.fact(
+    {
+      fact_id: "trip-3day",
+      domain: "work",
+      fact_kind: "event",
+      basis_kind: "evidence",
+      topic_key: "差旅",
+      scope_target: "*",
+      supersession_key: null,
+      narrative: "三日出差",
+      valid_from: start + day,
+      invalid_at: start + 4 * day,
+      citations_json: JSON.stringify([{ originalId: "o1" }]),
+    },
+    start + day,
+    { invalidate: false }
+  );
+  const midDayHits = searchLoomDetailed(
+    cdb.db,
+    JSON.stringify({ v: 1, time: { mode: "events", from: date(2), until: date(3) }, related: false }),
+    { domain: "work", knownAt: now, limit: 20 }
+  ).hits;
+  assert.ok(midDayHits.some((h) => h.id === "trip-3day"));
+
+  // 4. Colon-adjacent amounts (digit:2-digit+unit and currency+number:label) are extracted while clock times stay ignored
+  assert.deepEqual(
+    extractExplicitCurrencyAmountsInYuan("会议 10:30:45，方案2：99万元，Q1:50元"),
+    [990_000, 50]
+  );
+  assert.deepEqual(extractExplicitCurrencyAmountsInYuan("合计 ¥999：待付，预算 10:30 开会"), [999]);
+  assert.deepEqual(extractExplicitCurrencyAmountsInYuan("Total $1200: pending at 09:15"), [1200]);
+  const plan = {
+    id: "p1",
+    fileRef: "f1",
+    revision: 1,
+    verified: true,
+    intent: { op: "move_detail" as const, rowRef: "r1", destinationSheet: "Done" },
+    workbook: {
+      source: "Active",
+      row: 2,
+      destination: "Done",
+      totals: [{ label: "金额(千元)", before: 1580, moved: 380, remaining: 1200 }],
+      cells: [],
+    },
+  };
+  assert.equal(verifyDraftAmountsAgainstWorkbook("方案2：99万元", [plan], undefined, []), false);
+  assert.equal(verifyDraftAmountsAgainstWorkbook("合计 ¥999：待付", [plan], undefined, []), false);
+  assert.equal(verifyDraftAmountsAgainstWorkbook("方案2：120万元", [plan], undefined, []), true);
 });

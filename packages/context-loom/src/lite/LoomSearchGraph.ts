@@ -79,7 +79,7 @@ export function buildTimeClauses(
       where.push(`((r.recorded_until IS NULL OR ?<r.recorded_until) AND r.fact_id NOT IN (${partial})
         OR r.superseded_by IN (${partial}))
         AND r.valid_from<? AND (r.invalid_at IS NULL OR r.invalid_at>?)
-        AND (r.fact_kind<>'event' OR r.valid_from>=?)`);
+        AND (r.fact_kind<>'event' OR r.invalid_at IS NOT NULL OR r.valid_from>=?)`);
       bound.push(effectiveKnown, ...params, ...params, timeFilter.until, timeFilter.from, timeFilter.from);
     } else {
       where.push(
