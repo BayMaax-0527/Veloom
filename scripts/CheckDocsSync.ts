@@ -84,7 +84,7 @@ export function checkReleaseVersions(repoRoot: string): DocsSyncViolation[] {
     if (file.startsWith("CHANGELOG")) {
       currentVersion(file, "最近发布版本", /^## \[v([^\]]+)\]/m.exec(raw)?.[1]);
     } else if (file.startsWith("site/")) {
-      const release = raw.split("\n").find((line) => line.includes("<code>AGPL-3.0-only</code>"));
+      const release = raw.split("\n").find((line) => line.includes("<code>Apache-2.0</code>"));
       currentVersion(file, "页面版本", release?.match(/<code>([0-9][^<]*)<\/code>/)?.[1]);
       currentVersion(file, "softwareVersion", /"softwareVersion"\s*:\s*"([^"]+)"/.exec(raw)?.[1]);
     } else {

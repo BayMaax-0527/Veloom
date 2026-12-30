@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { check } from "../core/Contracts.js";
+import { createVeloomFileDisposalPort } from "../veloom/VeloomStoragePorts.js";
 import {
   activateFactTransition,
   correctFactByOwner,
@@ -180,9 +180,10 @@ export class LoomLiteDb {
             const oldBaks = readdirSync(backupDir)
               .filter((n) => /^loom-lite-pre-v\d+-.+\.sqlite$/.test(n))
               .sort();
+            const fileDisposal = createVeloomFileDisposalPort();
             while (oldBaks.length > 3) {
               const drop = oldBaks.shift()!;
-              void moveToSystemTrash(join(backupDir, drop)).catch(() => {});
+              void fileDisposal.dispose(join(backupDir, drop)).catch(() => {});
             }
           } catch {
             // Non-fatal if VACUUM INTO unavailable

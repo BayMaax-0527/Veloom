@@ -14,7 +14,7 @@
 
 [简体中文](README.md) · **English** · [Changelog](CHANGELOG_EN.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [llms.txt](llms.txt)
 
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/BayMaax-0527/Veloom?style=flat&logo=github)](https://github.com/BayMaax-0527/Veloom/stargazers)
 [![GitHub Issues](https://img.shields.io/github/issues/BayMaax-0527/Veloom?style=flat)](https://github.com/BayMaax-0527/Veloom/issues)
 ![Node.js >= 24](https://img.shields.io/badge/Node.js-%3E%3D24.0-339933.svg)
@@ -289,7 +289,7 @@ npm run check:bundle       # Main process & UI bundle size budget gate
 
 ## Project Status
 
-Veloom is now publicly open-sourced under **`AGPL-3.0-only`** at version **`0.2.0-alpha.2`**.
+Veloom is now publicly open-sourced under **`Apache-2.0`** at version **`0.2.0-alpha.2`**.
 
 The core Sense → Synthesize → Prepare → Deliver loop, Loomi ↔ Chat capability parity, **Veloom Surface (LoomSurface) inline interactive panels & offline sandboxed apps**, **Phase-1 Desktop Experience Upgrades (FTS5 timeline search, selection quote follow-up, zero-LLM offline Markdown/Word/PDF export, prompt templates)**, standalone Computer Use with live PiP monitoring, full security hardening, and automated quality gates are complete. Pre-release milestones ahead of packaged builds include:
 - Upgrading the Computer Use PiP frame source to a native **15 fps live window video stream** (ScreenCaptureKit / WGC, requesting Screen Recording permission strictly during Computer Use plugin setup)
@@ -336,8 +336,8 @@ Now that Veloom is open source, bug reports, workflow ideas, plugin suggestions,
 
 Copyright © 2026 [BayMaax-0527](https://github.com/BayMaax-0527)
 
-Veloom's source code is licensed under the **[GNU Affero General Public License v3.0 (`AGPL-3.0-only`)](LICENSE)**:
+Veloom's source code is licensed under the **[Apache License 2.0 (`Apache-2.0`)](LICENSE)**:
 
-- **Free to Use & Independent Plugins**: Individuals and organizations may freely download and use Veloom. External tools, MCP servers, CLIs, and Agent Skills communicating over standard open protocols (including independently installed `@deepseek-ai/dsh`, `soffice`, etc.) do not become derivative works of Veloom.
-- **Copyleft & Network Use**: If you modify Veloom and distribute it—or offer a modified version as a network service—you must make your corresponding source code available under AGPL-3.0.
-- **Commercial Licensing & Trademarks**: If you need a commercial license (dual licensing) to use Veloom in closed-source products or proprietary enterprise deployments without AGPL-3.0 obligations, or require trademark permission for the `Veloom` / `Loomi` names and visual brand assets, please contact [@BayMaax-0527](https://github.com/BayMaax-0527) via GitHub.
+- **Permissive Use & Modification**: Individuals and organizations may freely use, modify, and distribute Veloom (including in commercial products), provided you retain copyright notices, a copy of the license, and the [NOTICE](NOTICE) file. External tools, MCP servers, CLIs, and Agent Skills communicating over standard open protocols remain independent.
+- **Patents & Trademarks**: Apache-2.0 includes an express patent grant from contributors and does not grant trademark permission for the `Veloom` / `Loomi` names or visual brand assets; please contact [@BayMaax-0527](https://github.com/BayMaax-0527) via GitHub for trademark inquiries.
+- **Project Provider Policy**: Repository access rules in [CLAUDE.md](CLAUDE.md) and runtime provider blocks in [BlockedProviders.ts](packages/shared/src/BlockedProviders.ts) remain strictly enforced.

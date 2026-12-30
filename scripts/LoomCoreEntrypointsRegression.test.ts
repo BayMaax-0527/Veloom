@@ -49,7 +49,7 @@ test("T7 production entry graphs exclude the old store, collectors, transport an
   );
   const old = files.filter(
     (f) =>
-      /packages\/context-loom\/src\/(?!(?:core|lite)\/)/.test(f) ||
+      /packages\/context-loom\/src\/(?!(?:core|lite|veloom)\/)/.test(f) ||
       /apps\/desktop\/src\/(?:LoomRunner|LoomExternalSense|LoomStartup|LoomIpc.*|LoomDeliverableOps|LoomAutoCadence|DeclarativeCliSense|WelcomeGreetingService)\.ts$/.test(
         f
       )

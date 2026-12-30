@@ -1,53 +1,33 @@
-import { check } from "../core/Contracts.js";
+import {
+  EvidenceScope,
+  type ShownFactEntry,
+  type ShownOriginalEntry as LoomerShownOriginalEntry,
+  type ShownWorkEntry,
+} from "@loomer/core/memory";
 import type { LiteDomain } from "@veloom/shared/LoomLite.js";
 import type { Fact, Original, Work } from "./LoomWork.js";
 
-export interface ShownOriginalEntry {
-  ref: string;
-  index: number;
-  originalId: string;
-  versionStamp: string;
-  title: string;
-  snippets: string[];
-  directoryOnly: boolean;
-}
-
-export interface ShownFactEntry {
-  ref: string;
-  index: number;
-  factId: string;
-  createdAt: number;
-  recordedUntil: number | null;
-}
-
-export interface ShownWorkEntry {
-  ref: string;
-  index: number;
-  workId: string;
-  revision: number;
-}
-
+export type ShownOriginalEntry = Omit<LoomerShownOriginalEntry, "tainted"> & { tainted?: boolean };
 export interface EvidenceScopeStats {
   shownOriginals: number;
   shownFacts: number;
   shownWorks: number;
 }
+export type { ShownFactEntry, ShownWorkEntry };
 
 /**
- * Per-turn, per-attempt, per-audience ledger of materials that were ACTUALLY
- * delivered to the model (prompt body or tool output). Candidate pools alone
- * never authorize citations or edits.
+ * Veloom thin adapter backed by `@loomer/core/memory`'s `EvidenceScope`, preserving
+ * `zh-CN` diagnostics, `LiteDomain` typing, and exact `EvidenceScopeStats` shape.
  */
 export class LoomEvidenceScope {
   readonly domain: LiteDomain;
   readonly external: boolean;
-  private readonly originals = new Map<string, ShownOriginalEntry>();
-  private readonly facts = new Map<string, ShownFactEntry>();
-  private readonly works = new Map<string, ShownWorkEntry>();
+  private readonly inner: EvidenceScope;
 
   constructor(domain: LiteDomain, external = true) {
     this.domain = domain;
     this.external = external;
+    this.inner = new EvidenceScope(domain, external, { locale: "zh-CN" });
   }
 
   markOriginalShown(
@@ -57,114 +37,55 @@ export class LoomEvidenceScope {
     displayedText?: string,
     options?: { directoryOnly?: boolean }
   ): void {
-    const existing = this.originals.get(ref);
-    const directoryOnly = options?.directoryOnly === true;
-    if (existing && existing.originalId === o.original_id && existing.versionStamp === o.version_stamp) {
-      if (!directoryOnly) existing.directoryOnly = false;
-      if (displayedText && !existing.snippets.includes(displayedText)) {
-        existing.snippets.push(displayedText);
-      }
-      return;
-    }
-    this.originals.set(ref, {
-      ref,
-      index,
-      originalId: o.original_id,
-      versionStamp: o.version_stamp,
-      title: o.title,
-      snippets: displayedText ? [displayedText] : [],
-      directoryOnly,
-    });
+    this.inner.markOriginalShown(ref, index, o, displayedText, options);
   }
 
   markFactShown(ref: string, index: number, f: Fact): void {
-    this.facts.set(ref, {
-      ref,
-      index,
-      factId: f.fact_id,
-      createdAt: f.created_at,
-      recordedUntil: f.recorded_until ?? null,
-    });
+    this.inner.markFactShown(ref, index, f);
   }
 
   markWorkShown(ref: string, index: number, w: Work): void {
-    this.works.set(ref, {
-      ref,
-      index,
-      workId: w.work_id,
-      revision: w.revision,
-    });
+    this.inner.markWorkShown(ref, index, w);
   }
 
   hasOriginal(ref: string): boolean {
-    const entry = this.originals.get(ref);
-    return Boolean(entry && !entry.directoryOnly);
+    return this.inner.hasOriginal(ref);
   }
 
   hasFact(ref: string): boolean {
-    return this.facts.has(ref);
+    return this.inner.hasFact(ref);
   }
 
   hasWork(ref: string): boolean {
-    return this.works.has(ref);
+    return this.inner.hasWork(ref);
   }
 
   assertOriginalShown(ref: string, o: Original): ShownOriginalEntry {
-    const entry = this.originals.get(ref);
-    check(
-      entry &&
-        !entry.directoryOnly &&
-        entry.originalId === o.original_id &&
-        entry.versionStamp === o.version_stamp,
-      "模型引用的原件未在本轮实际展示或版本已变化"
-    );
-    return entry;
+    return this.inner.assertOriginalShown(ref, o);
   }
 
   isQuoteInShownOriginal(ref: string, o: Original, quote: string): boolean {
-    const entry = this.originals.get(ref);
-    if (!entry || entry.directoryOnly || entry.originalId !== o.original_id) return false;
-    if (entry.title.includes(quote)) return true;
-    if (entry.snippets.length > 0) {
-      return entry.snippets.some((snippet) => snippet.includes(quote));
-    }
-    return o.raw_text.includes(quote);
+    return this.inner.isQuoteInShownOriginal(ref, o, quote);
   }
 
   assertFactShown(ref: string, f: Fact): ShownFactEntry {
-    const entry = this.facts.get(ref);
-    check(entry && entry.factId === f.fact_id, "模型引用的记忆未在本轮实际展示");
-    return entry;
+    return this.inner.assertFactShown(ref, f);
   }
 
   assertWorkShown(ref: string, w: Work): ShownWorkEntry {
-    const entry = this.works.get(ref);
-    check(
-      entry && entry.workId === w.work_id && entry.revision === w.revision,
-      "模型引用的工作未在本轮实际展示或版本已变化"
-    );
-    return entry;
+    return this.inner.assertWorkShown(ref, w);
   }
 
-  /**
-   * Reset all displayed entries when a retry or compacted re-send rebuilds the
-   * prompt from scratch, ensuring dropped materials do not leak across attempts.
-   */
   resetForRetry(): void {
-    this.originals.clear();
-    this.facts.clear();
-    this.works.clear();
+    this.inner.resetForRetry();
   }
 
   stats(): EvidenceScopeStats {
-    let shownOriginals = 0;
-    for (const entry of this.originals.values()) {
-      if (!entry.directoryOnly) shownOriginals += 1;
-    }
+    const s = this.inner.stats();
     return {
-      shownOriginals,
-      shownFacts: this.facts.size,
-      shownWorks: this.works.size,
+      shownOriginals: s.shownOriginals,
+      shownFacts: s.shownFacts,
+      shownWorks: s.shownWorks,
     };
   }
 }

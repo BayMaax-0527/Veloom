@@ -81,4 +81,4 @@ npm run visual:baseline    # Light & dark geometry/overflow visual baseline (52 
 
 ## 5. License / 开源协议
 
-Veloom is licensed under **[AGPL-3.0-only](LICENSE)**. By submitting a contribution, you agree that your work will be licensed under the same `AGPL-3.0-only` license.
+Veloom is licensed under **[Apache-2.0](LICENSE)**. By submitting a contribution, you agree that your work will be licensed under the same `Apache-2.0` license.

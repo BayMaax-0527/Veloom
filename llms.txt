@@ -4,7 +4,7 @@
 
 - Repository: https://github.com/BayMaax-0527/Veloom
 - Website: https://baymaax-0527.github.io/Veloom/
-- License: AGPL-3.0-only
+- License: Apache-2.0
 - Runtime: Electron + Node.js >= 24 (`node:sqlite`), React 19, 100% TypeScript (ESM)
 - Primary Platforms: macOS, Windows, Linux
 

@@ -14,7 +14,7 @@
 
 **简体中文** · [English](README_EN.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [llms.txt](llms.txt)
 
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/BayMaax-0527/Veloom?style=flat&logo=github)](https://github.com/BayMaax-0527/Veloom/stargazers)
 [![GitHub Issues](https://img.shields.io/github/issues/BayMaax-0527/Veloom?style=flat)](https://github.com/BayMaax-0527/Veloom/issues)
 ![Node.js >= 24](https://img.shields.io/badge/Node.js-%3E%3D24.0-339933.svg)
@@ -289,7 +289,7 @@ npm run check:bundle       # 主进程/前端产物包体积预算检查
 
 ## 项目状态
 
-Veloom 现已以 **`AGPL-3.0-only`** 协议公开开源，当前版本为 **`0.2.0-alpha.2`**。
+Veloom 现已以 **`Apache-2.0`** 协议公开开源，当前版本为 **`0.2.0-alpha.2`**。
 
 核心多源整理与脉络闭环、Loomi 与常规对话能力全互通、**Veloom Surface（LoomSurface）交互面板与离线沙箱应用**、**桌面体验一阶段升级（FTS5 历史检索定位 / 划词追问与转存 / 零 LLM 离线多格式导出 / 提示词模板）**、独立 Computer Use 插件与实时画中画监控、全套安全审计加固及自动化工程门禁均已落地。正式封包发布前的重点里程碑包括：
 - 面向正式签名封包版本的 **15 fps 原生窗口实时视频流**（ScreenCaptureKit / WGC，仅安装 Computer Use 插件时引导录屏授权）
@@ -334,8 +334,8 @@ Veloom 现已以 **`AGPL-3.0-only`** 协议公开开源，当前版本为 **`0.2
 
 Copyright © 2026 [BayMaax-0527](https://github.com/BayMaax-0527)
 
-本项目源码采用 **[GNU Affero General Public License v3.0 (`AGPL-3.0-only`)](LICENSE)** 协议开源：
+本项目源码采用 **[Apache License 2.0 (`Apache-2.0`)](LICENSE)** 协议开源：
 
-- **自由使用与独立插件**：个人与企业均可免费下载使用 Veloom；通过标准开放协议（ACP / MCP / CLI / Agent Skills）独立运行的外部工具与插件（包括按需独立安装的 `@deepseek-ai/dsh`、`soffice` 等）不构成对本项目的派生作品。
-- **修改与网络服务开源义务**：如果你修改了本项目源码并向外分发，或基于修改后的代码通过网络向第三方提供服务，须按照 AGPL-3.0 协议公开相应源代码。
-- **商业双许可与品牌声明**：如需在闭源商业产品或企业私有定制中获得免除 AGPL-3.0 开源义务的商业授权，或需使用 `Veloom` / `Loomi` 品牌名称与图标资产，请通过 GitHub 联系版权方 [@BayMaax-0527](https://github.com/BayMaax-0527)。
+- **宽松商用与自由修改**：个人与企业均可免费下载、使用、修改与分发 Veloom（含商业场景），须保留原版权声明、许可证副本与 [NOTICE](NOTICE) 声明；通过标准开放协议（ACP / MCP / CLI / Agent Skills）独立运行的外部工具与插件均保持松耦合独立。
+- **专利授权与品牌声明**：Apache-2.0 协议包含明确贡献者专利授权条款，但不授予 `Veloom` / `Loomi` 品牌名称与图标资产的商标使用权；如需品牌授权请通过 GitHub 联系版权方 [@BayMaax-0527](https://github.com/BayMaax-0527)。
+- **项目合规与访问边界**：本仓库继续严格执行 [CLAUDE.md](CLAUDE.md) 与 [BlockedProviders.ts](packages/shared/src/BlockedProviders.ts) 中的 Claude / Anthropic 禁用策略。

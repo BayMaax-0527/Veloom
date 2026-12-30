@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { safeSupplementKeyword, safeTemporaryPath } from "@loomer/core/proactive";
 import { z } from "zod";
 import { key } from "../core/Contracts.js";
 import type { LiteDomain, LoomLiteDb } from "./LoomLiteDb.js";
 import type { LiteCitation } from "./LoomSearch.js";
 import { type Original, original } from "./LoomWork.js";
+
+export { safeSupplementKeyword, safeTemporaryPath };
 
 const label = z.string().trim().min(1).max(512);
 const keyword = z.string().trim().min(2).max(120);
@@ -57,20 +60,6 @@ export type FuzzySupplementOffer = z.infer<typeof fuzzyProposal> & {
 };
 
 export type SupplementOffer = ExactSupplementOffer | FuzzySupplementOffer;
-
-export function safeTemporaryPath(target: string) {
-  return !/[\\:*?"<>|\x00-\x1f]/.test(target) && target.split("/").every((s) => s && !s.startsWith("."));
-}
-
-export function safeSupplementKeyword(kw: string) {
-  const clean = kw.trim();
-  return (
-    clean.length >= 2 &&
-    !/[/\\:*?"<>|\x00-\x1f]/.test(clean) &&
-    !clean.startsWith(".") &&
-    !clean.includes("..")
-  );
-}
 
 function normHint(value: string): string {
   return value.normalize("NFKC").toLowerCase().trim();

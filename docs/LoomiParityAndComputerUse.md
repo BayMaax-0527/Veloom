@@ -7,12 +7,12 @@
 
 在实际桌面协作场景中，用户不会机械区分「常规对话能做什么」与「Loomi 能做什么」——用户期望在主界面或 `⌥Space` 快捷小窗唤起 Loomi 时，能够直接调用常规对话拥有的全部工作台能力（多格式文档与图片直读、右栏活跃画布协同、代码与 Office/脑图生成修订、Skills、MCP/CLI 连接器以及桌面应用自动操控），同时依然获得 Loomi 标志性的**低打扰微状态、精炼简报结论、结构化交互卡片与脉络记忆沉淀**。
 
-与此同时，随着多模态模型（如 `DeepSeek-V4.1-Flash-1214` / `deepseek-flash`、GPT-5 / 4.1、Gemini 2.5 / 3 / 4、Qwen-VL 等）与本地无障碍树桌面驱动成熟，引入 **Computer Use（桌面自动操控）** 成为打通无 API 本地软件协同的关键能力；但该能力涉及高敏系统级权限（macOS 辅助功能与屏幕录制、Windows UIA）、高风险操作安全边界、AGPL-3.0 开源分发合规，以及不同 ACP CLI 引擎（Codex、OpenCode、Antigravity `agy` 等）原生支持进度不一的动态适配问题。
+与此同时，随着多模态模型（如 `DeepSeek-V4.1-Flash-1214` / `deepseek-flash`、GPT-5 / 4.1、Gemini 2.5 / 3 / 4、Qwen-VL 等）与本地无障碍树桌面驱动成熟，引入 **Computer Use（桌面自动操控）** 成为打通无 API 本地软件协同的关键能力；但该能力涉及高敏系统级权限（macOS 辅助功能与屏幕录制、Windows UIA）、高风险操作安全边界、Apache-2.0 开源分发合规，以及不同 ACP CLI 引擎（Codex、OpenCode、Antigravity `agy` 等）原生支持进度不一的动态适配问题。
 
 本方案确立三条核心架构原则：
 
 1. **同一能力内核，双轨交互人格**：Loomi 与常规对话在底层 100% 共用 [SharedTurn.ts](../apps/desktop/src/SharedTurn.ts) 执行引擎、[WorkspaceTools.ts](../apps/desktop/src/WorkspaceTools.ts) 工具集、多模态附件编译器与插件网关；两者的差异严格收敛在**过程展示密度、正文篇幅契约、卡片收纳方式与脉络记忆写入规则**。
-2. **高敏能力独立插件化、免装桌面客户端、后端可插拔与主包零体积增量**：将 Computer Use 设计为主安装包 **0 MB 增量**的独立可安装插件（`veloom.tool.computer-use`），严格遵守 [AGPL-3.0-only](../LICENSE) 协议，不在 Veloom 主包内打包第三方二进制；优先复用本机已有的官方 `dsh`，在未安装 DeepSeek Harness 桌面客户端的机器上则直接托管安装开源 MIT 协议的独立 `@deepseek-ai/dsh@latest`（内含 `@deepseek-ai/dsh-cua-mcp` 与预签名 macOS/Windows 原生 Helper）到 Veloom 隔离目录，并通过 Veloom 自带 Electron Node（`24.22.3`）启动；协议审批桥与权限引导与底层引擎解耦，预留未来接入其它开源 AX/UIA 后端的扩展位。
+2. **高敏能力独立插件化、免装桌面客户端、后端可插拔与主包零体积增量**：将 Computer Use 设计为主安装包 **0 MB 增量**的独立可安装插件（`veloom.tool.computer-use`），严格遵守 [Apache-2.0](../LICENSE) 协议，不在 Veloom 主包内打包第三方二进制；优先复用本机已有的官方 `dsh`，在未安装 DeepSeek Harness 桌面客户端的机器上则直接托管安装开源 MIT 协议的独立 `@deepseek-ai/dsh@latest`（内含 `@deepseek-ai/dsh-cua-mcp` 与预签名 macOS/Windows 原生 Helper）到 Veloom 隔离目录，并通过 Veloom 自带 Electron Node（`24.22.3`）启动；协议审批桥与权限引导与底层引擎解耦，预留未来接入其它开源 AX/UIA 后端的扩展位。
 3. **官方原生能力动态优先，默认最小权限与随时急停**：向上统一赋能所有具备视觉能力的 Direct API 模型及缺失原生桌面控制的 ACP CLI；通过四重活探测退让机制，一旦检测到宿主 CLI 已激活原生 Computer Use，自动退让避免双驱动争抢；所有桌面操作必须在**逐应用不可绕过审批、防自我审批硬隔离、全局急停热键与无人值守禁令**四道护栏下执行。
 
 ## 2. Phase 1：Loomi 与常规对话「能力全互通 × 输出强分野」方案
