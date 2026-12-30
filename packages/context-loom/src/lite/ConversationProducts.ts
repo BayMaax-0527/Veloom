@@ -6,6 +6,7 @@ import type {
   LiteFacets,
   LiteRequest,
 } from "@veloom/shared/LoomLite.js";
+import { normalizePresentTables } from "@veloom/shared/LoomTools.js";
 import { z } from "zod";
 import { type Authorization, check, key } from "../core/Contracts.js";
 import { mailbox, normalizeAndValidateCc, safeLine } from "../core/DeliveryPrimitives.js";
@@ -126,8 +127,15 @@ const change = z.object({
     }),
   ]),
 });
+const normalizedTables = z.preprocess((value) => {
+  try {
+    return normalizePresentTables(value);
+  } catch {
+    return value;
+  }
+}, z.array(table));
 const products = z.object({
-  tables: z.array(table).optional(),
+  tables: normalizedTables.optional(),
   artifacts: z.array(document).optional(),
   replyDrafts: z.array(reply).optional(),
   events: z.array(event).optional(),

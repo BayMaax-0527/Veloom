@@ -28,6 +28,27 @@ const TAINT_GATED_BROWSER_ACTIONS = new Set([
 
 const activeTaintGuardStorage = new AsyncLocalStorage<TurnTaintGuard>();
 
+export const LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE = "loom:preinjected_external_original";
+export const LOOM_SEARCH_EXTERNAL_TAINT_SOURCE = "loom:search_external_original";
+
+/**
+ * Classifies whether a Loom original contains untrusted external content
+ * (any non-owner original or an owner-saved external clip).
+ */
+export function isExternalLoomOriginal(original: {
+  origin_class?: string | null;
+  metadata_json?: string | null;
+}): boolean {
+  if (original.origin_class !== "owner") return true;
+  if (!original.metadata_json) return false;
+  try {
+    const meta = JSON.parse(original.metadata_json) as { captureRole?: unknown };
+    return meta.captureRole === "external_clip";
+  } catch {
+    return false;
+  }
+}
+
 export function runWithActiveTaintGuard<T>(guard: TurnTaintGuard, fn: () => T): T {
   return activeTaintGuardStorage.run(guard, fn);
 }

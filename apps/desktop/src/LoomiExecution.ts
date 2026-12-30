@@ -14,13 +14,32 @@ import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { type LiteIO, original, permitted } from "@veloom/context-loom/lite/LoomWork";
 import { documentIdentity } from "@veloom/shared/DocumentReader.js";
 import type { LiteFacets, LiteView } from "@veloom/shared/LoomLite.js";
+import {
+  LOOM_SEARCH_TOOL_NAME,
+  LOOM_WATCH_TOOL_NAME,
+  LOOM_WORK_TOOL_NAME,
+  LOOMI_PRESENT_TOOL_NAME,
+  LOOMI_SETTINGS_TOOL_NAME,
+  type LoomiSettingsAction,
+} from "@veloom/shared/LoomTools.js";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
 import { extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
 import { isSafeCitationHttpUrl } from "@veloom/shared/WebSearchTypes.js";
 import type { Access } from "./CoreAccess.js";
-import { conversationContext, presentTool, takeResponse } from "./LoomiContext.js";
+import {
+  buildLoomiDirectTools,
+  conversationContext,
+  isLoomiControlOnlyToolCall,
+  takeResponse,
+} from "./LoomiContext.js";
+import {
+  createLoomiAcpForegroundHooks,
+  getLoomiPersistedSuites,
+  LOOMI_TOOL_STATUS,
+  type LoomiAcpForegroundHooks,
+} from "./LoomiToolHandlers.js";
 import {
   assertInside,
   parseManagedLoomiWorkspaceId,
@@ -49,6 +68,11 @@ import {
   openDirectWorkspace,
   type TurnModel,
 } from "./SharedTurn.js";
+import {
+  isExternalLoomOriginal,
+  LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE,
+  LOOM_SEARCH_EXTERNAL_TAINT_SOURCE,
+} from "./TurnTaintGuard.js";
 import {
   canonicalLoomiWebSearchScope,
   hasLocalOnlyTurnMaterial,
@@ -92,27 +116,6 @@ export function foregroundModel(rt: MainRuntime, r: ChatInput, access: Access): 
         : null,
   };
 }
-const status: Record<string, string> = {
-  veloom_read_document: "正在读取材料",
-  read_project_file: "正在读取文件",
-  search_project_files: "正在检索项目",
-  web_search: "正在搜索公开网页",
-  web_fetch: "正在查阅网页",
-  veloom_run_command: "正在执行命令",
-  veloom_loom_search: "正在查阅记忆",
-  veloom_loom_work: "正在核对进展",
-  veloom_present: "正在整理成果",
-  veloom_generate_docx: "正在撰写文档",
-  veloom_generate_xlsx: "正在生成表格",
-  veloom_generate_pptx: "正在制作演示文稿",
-  veloom_edit_xlsx: "正在修订表格",
-  veloom_edit_docx: "正在修订文档",
-  edit_project_file: "正在修改文件",
-  write_project_file: "正在写入文件",
-  veloom_read_skill: "正在查阅技能",
-  veloom_read_pdf: "正在读取 PDF",
-};
-
 export function computeLoomiExecutionScopes(params: {
   providerId: string;
   modelId: string | null | undefined;
@@ -183,12 +186,14 @@ export async function executeLoomi(
   const signal = io.signal ?? run.signal;
   const { ctx } = input;
   const focus = verifyFocus(input.selected.length === 1 ? input.selected[0] : undefined, r);
-  const project = await turnProject(rt, r, focus, popup);
-  const managedWorkspace = parseManagedLoomiWorkspaceId(project.id);
-  const managed = Boolean(managedWorkspace);
+  const explicitProjectId =
+    focus?.execution?.projectId ?? (focus?.execution?.workspace ? undefined : r.projectId);
+  const explicitProject = explicitProjectId ? await turnProject(rt, r, focus, popup) : undefined;
   const isLocalOnlyProject =
-    !managed &&
-    access.auth.bindings.some((b) => b.category === "workspace" && b.account === project.id && b.localOnly);
+    Boolean(explicitProject) &&
+    access.auth.bindings.some(
+      (b) => b.category === "workspace" && b.account === explicitProject!.id && b.localOnly
+    );
   const profileId = isApiProviderId(model.providerId) ? extractApiProfileId(model.providerId) : undefined;
   const selectedProfile = profileId
     ? requireItem(
@@ -197,16 +202,16 @@ export async function executeLoomi(
       )
     : undefined;
   const isCloudModel = selectedProfile ? !isLocalOnlyModelEndpoint(selectedProfile.baseUrl) : true;
-  if (isLocalOnlyProject && isCloudModel) {
+  if (isLocalOnlyProject && isCloudModel && explicitProject) {
     const allowedLocalOnly = await requestDirectPermission(
       rt,
       sessionId,
       {
         kind: "read",
         title: "允许云端模型访问仅本机项目",
-        summary: `项目「${project.name}」在视野设置中标记为「仅本机」。允许后仅本轮前台对话可由云端模型读取，不会加入后台定期巡检。`,
+        summary: `项目「${explicitProject.name}」在视野设置中标记为「仅本机」。允许后仅本轮前台对话可由云端模型读取，不会加入后台定期巡检。`,
         onceOnly: true,
-        permKey: `local_only_cloud::${project.id}`,
+        permKey: `local_only_cloud::${explicitProject.id}`,
       },
       signal
     );
@@ -222,12 +227,15 @@ export async function executeLoomi(
     thoughtLevel: model.thoughtLevel,
     modeId: model.modeId ?? null,
     credentialFingerprint,
-    projectScope: managed ? null : [project.id, project.path],
+    projectScope: explicitProject ? [explicitProject.id, explicitProject.path] : null,
     domain: ctx.domain,
     ownerName: access.auth.selection.name,
     bindings: access.auth.bindings,
     paused: access.auth.selection.paused,
   });
+  const project = explicitProject ?? (await turnProject(rt, r, focus, popup, historyGrantScope));
+  const managedWorkspace = parseManagedLoomiWorkspaceId(project.id);
+  const managed = Boolean(managedWorkspace);
   run.bind(historyGrantScope, project.id);
   const context = conversationContext(
     store,
@@ -293,9 +301,7 @@ export async function executeLoomi(
       }
       signal.throwIfAborted();
     };
-    const instructions =
-      context.instructions +
-      (managed ? "\n当前是应用托管的临时目录。成果可直接在此生成，不冒充已保存到用户项目。" : "");
+    let activeMarkExternalTainted: ((source: string) => void) | undefined;
     let changedAfterStaging = false;
     const updates = (includeStaged = false, deliveredToModel = false) => {
       const changes = task?.take(ctx, includeStaged);
@@ -309,6 +315,9 @@ export async function executeLoomi(
             if (!context.sources.some((s) => s.originalId === item.original_id)) {
               context.sources.push({ originalId: item.original_id });
             }
+            if (isExternalLoomOriginal(item)) {
+              activeMarkExternalTainted?.(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
+            }
           }
         }
       return changes;
@@ -320,7 +329,11 @@ export async function executeLoomi(
     };
     const loom = async (name: string, query: string) => {
       await verify();
-      return attachUpdate(await context.loom(name, query));
+      const res = await context.executeLoomTool(name, { query });
+      if (res.hasExternalOriginals) {
+        activeMarkExternalTainted?.(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
+      }
+      return attachUpdate(res.outputText);
     };
     const common = {
       rt,
@@ -340,7 +353,8 @@ export async function executeLoomi(
       projectId: managed ? null : project.id,
     };
     let text = "",
-      submitted: Presentation | undefined;
+      submitted: Presentation | undefined,
+      stagedSetting: LoomiSettingsAction | undefined;
     const notices: string[] = [];
     task = openLoomiTask(store, ctx.domain, access.auth.revision);
     await verify();
@@ -409,7 +423,7 @@ export async function executeLoomi(
         text: r.text,
         projectRoot: project.path,
         projectId: project.id,
-        attachments: safeAttachments,
+        attachments: files.safeAttachments,
         authorizedLocalPaths: sessionAuthorizedPaths,
         signal,
         protectedFilePatterns: files.protectedFilePatterns,
@@ -462,7 +476,8 @@ export async function executeLoomi(
         await verify();
         return electronFetch(url, init);
       };
-      const { toolset, systemParts } = await openDirectWorkspace({
+      const persistedSuites = getLoomiPersistedSuites(rt, poolSessionKey);
+      const { toolset, systemParts, markExternalTainted } = await openDirectWorkspace({
         reviewConnection: { profile, fetchImpl: guardedFetch, onUsage: recordUsage },
         providerId: model.providerId,
         ...common,
@@ -471,10 +486,20 @@ export async function executeLoomi(
         modelId,
         verify,
         turnWrittenFiles: written,
-        loom,
         managed: managed && !context.focus?.execution,
         webSearch: preparedWebSearch.workspaceBinding,
+        persistedSuites,
+        deferBuiltinToolSuites: true,
       });
+      activeMarkExternalTainted = markExternalTainted;
+      if (context.hasExternalPreinjectedOriginals) {
+        markExternalTainted(LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE);
+      }
+      const loomiDirectTools = buildLoomiDirectTools({
+        standalone: input.standalone,
+        readOnly: r.access?.readOnly,
+      });
+      const loomiDirectToolNames = new Set(loomiDirectTools.map((toolDef) => toolDef.name));
       try {
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
         const panel = surfaceProgress();
@@ -483,16 +508,34 @@ export async function executeLoomi(
         ): typeof toolset.executeTool => {
           return async (name, args) => {
             await verify();
-            run.update(status[name] ?? "正在调用已授权工具");
-            if (name === presentTool.name) {
-              try {
-                submitted = context.validate(args);
-                return {
-                  outputText: attachUpdate("已暂存。请简短总结，不要重复列出成果。尚未执行任何交付或外发。"),
-                };
-              } catch (e) {
-                return { isError: true, outputText: e instanceof Error ? e.message : "成果格式无效" };
+            run.update(LOOMI_TOOL_STATUS[name] ?? "正在调用已授权工具");
+            if (name === LOOMI_PRESENT_TOOL_NAME) {
+              const res = context.present(args);
+              if (!res.ok) return { isError: true, outputText: res.outputText };
+              submitted = res.presentation;
+              return { outputText: attachUpdate(res.outputText) };
+            }
+            if (name === LOOMI_SETTINGS_TOOL_NAME) {
+              const res = context.stageSettings(args);
+              if (!res.ok) return { isError: true, outputText: res.outputText };
+              stagedSetting = res.setting;
+              return { outputText: attachUpdate(res.outputText) };
+            }
+            if (
+              loomiDirectToolNames.has(name) &&
+              (name === LOOM_SEARCH_TOOL_NAME ||
+                name === LOOM_WORK_TOOL_NAME ||
+                name === LOOM_WATCH_TOOL_NAME)
+            ) {
+              operated = true;
+              const res = await context.executeLoomTool(name, args);
+              if (res.hasExternalOriginals) {
+                markExternalTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
               }
+              return {
+                ...(res.isError ? { isError: true } : {}),
+                outputText: attachUpdate(res.outputText),
+              };
             }
             operated = true;
             const before = written.length;
@@ -505,18 +548,20 @@ export async function executeLoomi(
           };
         };
         const loomiExecuteTool = wrapLoomiExecuteTool(toolset.executeTool);
+        const dataMessages = context.buildDataMessages(apiPrompt(blocks));
         const result = await executeDirect(rt, model, profile, {
-          chatSessionKey: run.sessionId,
-          systemPrompt: [...systemParts, instructions].join("\n\n"),
-          messages: [apiPrompt(blocks)],
-          tools: [...toolset.tools, presentTool],
-          getTools: () => [...toolset.getTools(), presentTool],
+          chatSessionKey: poolSessionKey,
+          systemPrompt: [...systemParts, context.instructions].join("\n\n"),
+          messages: dataMessages,
+          tools: [...toolset.tools, ...loomiDirectTools],
+          getTools: () => [...toolset.getTools(), ...loomiDirectTools],
+          resolveDeferredTool: toolset.resolveDeferredTool,
           nativeSearch: preparedWebSearch.nativeSearchOptions(async (svc) => {
             const rebuilt = await toolset.activateFallbackSearch(svc);
             if (!rebuilt) return null;
             return {
               ...rebuilt,
-              tools: [...rebuilt.tools, presentTool],
+              tools: [...rebuilt.tools, ...loomiDirectTools],
               executeTool: wrapLoomiExecuteTool(rebuilt.executeTool),
             };
           }),
@@ -575,6 +620,21 @@ export async function executeLoomi(
           });
           entry.activeEventSessionId = sessionId;
           await verify();
+          const acpHooks = createLoomiAcpForegroundHooks({
+            base: entry.foregroundHooks ?? { verify, loom },
+            verify,
+            onStatus: (label) => run.update(label),
+            present: context.present,
+            stageSettings: context.stageSettings,
+            onPresent: (p) => {
+              submitted = p;
+            },
+            onSetting: (s) => {
+              stagedSetting = s;
+            },
+            attachUpdate,
+          });
+          (entry as { foregroundHooks?: LoomiAcpForegroundHooks }).foregroundHooks = acpHooks;
           const result = await executeNative({
             ...common,
             sessionId,
@@ -582,7 +642,7 @@ export async function executeLoomi(
             entry,
             safeAttachments,
             prior: [],
-            instructions,
+            instructions: context.acpInstructions,
             strictProjectFiles: true,
             verifyAcp: verify,
             onMaterialProgress: run.checkpoint,
@@ -594,7 +654,7 @@ export async function executeLoomi(
           });
           const summary = extractLegacySummaryFromBlocks(entry.currentBlocks);
           text = summary.content;
-          operated = Boolean(summary.toolCalls?.length);
+          operated = Boolean(summary.toolCalls?.some((tc) => !isLoomiControlOnlyToolCall(tc)));
           written.push(...entry.turnWrittenFiles);
           try {
             rt.db.recordUsageEvent({
@@ -618,6 +678,7 @@ export async function executeLoomi(
           if (entry) {
             entry.activeEventSessionId = undefined;
             entry.approvedPermissionKeys.clear();
+            entry.foregroundHooks = undefined;
           }
           rt.apiSessionApprovedPermissions.delete(poolSessionKey);
           rt.onComputerUseTurnEnded?.(poolSessionKey);
@@ -635,7 +696,20 @@ export async function executeLoomi(
     }
     const artifacts = await writtenProducts(rt, project, written);
     let raw = takeResponse(text, submitted, context.validate);
-    if (raw.setting && (raw.facets || operated || written.length || !input.standalone)) {
+    if (stagedSetting) {
+      const mixed = Boolean(
+        raw.facets ||
+          raw.memoryOps.length ||
+          raw.workOps.length ||
+          raw.workDecisions.length ||
+          operated ||
+          written.length ||
+          !input.standalone
+      );
+      raw = mixed
+        ? presentation.parse({ answer: "请单独告诉我需要调整的设置。本次没有改动设置。" })
+        : presentation.parse({ setting: stagedSetting, answer: raw.answer || "" });
+    } else if (raw.setting && (raw.facets || operated || written.length || !input.standalone)) {
       raw = presentation.parse({ answer: "请单独告诉我需要调整的设置。本次没有改动设置。" });
     }
     if (!raw.answer && !raw.setting) raw.answer = raw.facets || artifacts.length ? "成果已整理好。" : "";

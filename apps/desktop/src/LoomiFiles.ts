@@ -56,24 +56,80 @@ export function parseManagedLoomiWorkspaceId(workspace?: string | null): string 
   return undefined;
 }
 
+const MAX_SCOPE_WORKSPACES_PER_RUNTIME = 64;
 const idle = new WeakMap<MainRuntime, string[]>();
+const scopeWorkspaces = new WeakMap<MainRuntime, Map<string, string>>();
+
+function getScopeWorkspaces(rt: MainRuntime): Map<string, string> {
+  let map = scopeWorkspaces.get(rt);
+  if (!map) {
+    map = new Map();
+    scopeWorkspaces.set(rt, map);
+  }
+  return map;
+}
+
+function isBoundToAnyScope(rt: MainRuntime, workspaceId: string): boolean {
+  const map = scopeWorkspaces.get(rt);
+  if (!map) return false;
+  for (const bound of map.values()) {
+    if (bound === workspaceId) return true;
+  }
+  return false;
+}
+
+function rememberScopeWorkspace(rt: MainRuntime, scopeKey: string, workspaceId: string): void {
+  const map = getScopeWorkspaces(rt);
+  map.delete(scopeKey);
+  map.set(scopeKey, workspaceId);
+  while (map.size > MAX_SCOPE_WORKSPACES_PER_RUNTIME) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 export function releaseEmptyWorkspace(rt: MainRuntime, project: Project) {
   const workspaceId = parseManagedLoomiWorkspaceId(project.id);
   if (!workspaceId) return;
+  if (isBoundToAnyScope(rt, workspaceId)) return;
   const ids = idle.get(rt) ?? [];
-  ids.push(workspaceId);
+  if (!ids.includes(workspaceId)) ids.push(workspaceId);
   idle.set(rt, ids);
 }
-async function managed(rt: MainRuntime, id?: string) {
+
+async function resolveExistingManagedDir(
+  rt: MainRuntime,
+  folder: string,
+  id: string
+): Promise<string | null> {
+  const currentDir = join(folder, id);
+  if ((await lstat(currentDir).catch(() => null))?.isDirectory()) return currentDir;
+  const legacyDir = join(rt.dataDir, "velo-products", id);
+  if ((await lstat(legacyDir).catch(() => null))?.isDirectory()) return legacyDir;
+  return null;
+}
+
+async function managed(rt: MainRuntime, id?: string, scopeKey?: string) {
   const folder = join(rt.dataDir, "loomi-products");
   await mkdir(folder, { recursive: true, mode: 0o700 });
   check((await lstat(folder)).isDirectory(), "成果目录不可用");
+  if (!id && scopeKey) {
+    const bound = scopeWorkspaces.get(rt)?.get(scopeKey);
+    if (bound && (await resolveExistingManagedDir(rt, folder, bound))) {
+      id = bound;
+    }
+  }
   if (!id) {
-    const available = idle.get(rt)?.pop();
-    if (available) {
+    const pool = idle.get(rt);
+    while (pool?.length) {
+      const available = pool.pop();
+      if (!available || isBoundToAnyScope(rt, available)) continue;
       const path = join(folder, available);
-      if ((await lstat(path).catch(() => null))?.isDirectory() && (await readdir(path)).length === 0)
+      if ((await lstat(path).catch(() => null))?.isDirectory() && (await readdir(path)).length === 0) {
         id = available;
+        break;
+      }
     }
   }
   if (!id) {
@@ -81,21 +137,21 @@ async function managed(rt: MainRuntime, id?: string) {
     await mkdir(join(folder, id), { mode: 0o700 });
   }
   check(/^[a-f0-9-]{36}$/.test(id), "原成果目录不存在");
-  let targetDir = join(folder, id);
-  const currentExists = (await lstat(targetDir).catch(() => null))?.isDirectory();
-  if (!currentExists) {
-    const legacyDir = join(rt.dataDir, "velo-products", id);
-    if ((await lstat(legacyDir).catch(() => null))?.isDirectory()) {
-      targetDir = legacyDir;
-    }
-  }
-  check((await lstat(targetDir).catch(() => null))?.isDirectory(), "原成果目录不存在");
+  const targetDir = await resolveExistingManagedDir(rt, folder, id);
+  check(targetDir, "原成果目录不存在");
+  if (scopeKey) rememberScopeWorkspace(rt, scopeKey, id);
   return { id: LOOMI_WORKSPACE_PREFIX + id, name: "临时成果", path: await realpath(targetDir) };
 }
-export async function turnProject(rt: MainRuntime, r: ChatInput, prior?: LiteFacets, _popup = false) {
+export async function turnProject(
+  rt: MainRuntime,
+  r: ChatInput,
+  prior?: LiteFacets,
+  _popup = false,
+  scopeKey?: string
+) {
   const execution = prior?.execution;
   const projectId = execution?.projectId ?? (execution?.workspace ? undefined : r.projectId);
-  if (!projectId) return managed(rt, execution?.workspace);
+  if (!projectId) return managed(rt, execution?.workspace, scopeKey);
   const project = requireItem(
     rt.db.listProjects().find((p) => p.id === projectId),
     "原项目不可用，未访问其他同名项目"

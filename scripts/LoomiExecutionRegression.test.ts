@@ -325,9 +325,11 @@ test("a brief skips only a concurrently revised item and replays neither updates
   let calls = 0;
   net.fetch = async (_, init) => {
     calls++;
-    const messages = JSON.parse(String(init?.body)).messages;
-    const instructions = messages.find((m: { role: string }) => m.role === "system").content;
-    const { links } = JSON.parse(instructions.split("\n").find((s: string) => s.startsWith('{"now":')));
+    const messages = JSON.parse(String(init?.body)).messages as Array<{ role: string; content: string }>;
+    const lastUser = messages.findLast((m) => m.role === "user")?.content ?? "";
+    const stateMatch = lastUser.match(/<loomi_working_state>\s*([\s\S]*?)\s*<\/loomi_working_state>/);
+    assert.ok(stateMatch, "expected <loomi_working_state> in data plane user message");
+    const { links } = JSON.parse(stateMatch[1]!);
     if (calls === 1)
       await agent.command({
         op: "update",
