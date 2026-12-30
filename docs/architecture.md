@@ -1,6 +1,6 @@
 # Veloom 架构与产品边界总纲
 
-> **更新日期**：2026-12-22 · 脉络入口与存储已更新至 v2，并落地 Veloom Surface（LoomSurface）交互面板与桌面体验一阶段升级
+> **更新日期**：2026-12-30 · 已完成 LDCE 去 Prompt 化改造、旧版 v1 记忆内核与 `CoreWorker` 彻底退役及三库解耦收口（详见 §3.0 完整架构图）
 > **关联文档**：[主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络记忆升级方案（已落地）](LoomMemoryPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [脉络历史设计与迁移](LoomDesign.md) · [脉络连续历史回放规范](LoomReplay.md) · [前端工程与设计系统约定](FrontendConventions.md) · [开发待办与路线清单](TODO.md) · [工程铁则](../AGENTS.md)
 
 > **Veloom**（`Vela` 借风 + `Loom` 编织）：以「脉络」为核心的本地优先个人工作代理台。
@@ -69,6 +69,12 @@ flowchart LR
 
 ## 3. 总体架构与安全纵深防御
 
+### 3.0 记忆系统与 LDCE 使用框架完整架构图
+
+![Veloom 记忆系统与 LDCE 使用框架完整架构图](assets/VeloomMemoryFrameworkArchitecture.svg)
+
+> 高清矢量源文件：[VeloomMemoryFrameworkArchitecture.svg](assets/VeloomMemoryFrameworkArchitecture.svg)（自适应明暗双主题）。完整覆盖 L1 交互入口、L2 主进程总控与多源只读采集、L3 LDCE 前台双通道（Direct API ⇄ ACP）与后台 17 签名执行平面、L4 Loom Lite 记忆与零向量检索内核、L5 CaMeL/隐私/受控外发纵深安全防线，以及 L6 三库解耦存储（`loom-lite.sqlite` / `state.sqlite` / `actions.sqlite`）与跨版本备份恢复。
+
 ```mermaid
 flowchart TB
   UI["表现层 (packages/ui)<br/>React 19 + Radix UI<br/>对话 · Loomi · 空间 · 定时任务 · 插件 · 设置"]
@@ -113,6 +119,7 @@ Veloom/
 ├── README.md                                    # 仓库总览与文档入口
 ├── docs/
 │   ├── architecture.md                          # 本架构与安全边界总纲（唯一架构真源）
+│   ├── assets/VeloomMemoryFrameworkArchitecture.svg # 记忆系统与 LDCE 使用框架完整矢量架构图
 │   ├── LoomProactiveArchitecture.md             # 主动式轻量脉络定稿
 │   ├── LoomMemoryPlan.md                        # Loomi 记忆可靠性、工作衔接、轻量检索与个人技能升级方案（已落地）
 │   ├── DesktopExperienceRoadmap.md              # 桌面体验升级路线图（历史检索、划词追问、离线导出与模板）

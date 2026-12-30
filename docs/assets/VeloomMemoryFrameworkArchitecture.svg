@@ -1,0 +1,392 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1076" width="1440" height="1076" role="img" aria-label="Veloom 记忆系统与 LDCE 使用框架完整架构图">
+  <style>
+    :root {
+      --bg: #ffffff;
+      --card: #f8fafc;
+      --card-border: #cbd5e1;
+      --border: #cbd5e1;
+      --fg: #0f172a;
+      --muted: #475569;
+      --code: #1e293b;
+      --primary: #2563eb;
+      --sec-bg: #e2e8f0;
+      --sec-fg: #1e293b;
+      --c1-bg: #eff6ff; --c1-bd: #93c5fd; --c1-bar: #2563eb;
+      --c2-bg: #ecfeff; --c2-bd: #67e8f9; --c2-bar: #0891b2;
+      --c3-bg: #f5f3ff; --c3-bd: #c4b5fd; --c3-bar: #7c3aed;
+      --c4-bg: #ecfdf5; --c4-bd: #6ee7b7; --c4-bar: #059669;
+      --c5-bg: #fff7ed; --c5-bd: #fdba74; --c5-bar: #ea580c;
+      --c6-bg: #f0f9ff; --c6-bd: #7dd3fc; --c6-bar: #0284c7;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #162033;
+        --card-border: #334155;
+        --border: #334155;
+        --fg: #f1f5f9;
+        --muted: #94a3b8;
+        --code: #e2e8f0;
+        --primary: #60a5fa;
+        --sec-bg: #1e293b;
+        --sec-fg: #cbd5e1;
+        --c1-bg: #172554; --c1-bd: #3b82f6; --c1-bar: #60a5fa;
+        --c2-bg: #164e63; --c2-bd: #22d3ee; --c2-bar: #22d3ee;
+        --c3-bg: #2e1065; --c3-bd: #a78bfa; --c3-bar: #a78bfa;
+        --c4-bg: #064e3b; --c4-bd: #34d399; --c4-bar: #34d399;
+        --c5-bg: #431407; --c5-bd: #fb923c; --c5-bar: #fb923c;
+        --c6-bg: #0c4a6e; --c6-bd: #38bdf8; --c6-bar: #38bdf8;
+      }
+    }
+    text {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    .canvas-bg { fill: var(--bg); }
+    .zone-frame { fill: var(--card); stroke: var(--card-border); stroke-width: 1.4; }
+    .subzone-frame { fill: var(--bg); stroke: var(--border); stroke-width: 1.2; stroke-dasharray: 5 3; }
+    .card-base { fill: var(--bg); stroke: var(--border); stroke-width: 1.15; }
+    .tint-1 { fill: var(--c1-bg); stroke: var(--c1-bd); stroke-width: 1.2; }
+    .tint-2 { fill: var(--c2-bg); stroke: var(--c2-bd); stroke-width: 1.2; }
+    .tint-3 { fill: var(--c3-bg); stroke: var(--c3-bd); stroke-width: 1.2; }
+    .tint-4 { fill: var(--c4-bg); stroke: var(--c4-bd); stroke-width: 1.2; }
+    .tint-5 { fill: var(--c5-bg); stroke: var(--c5-bd); stroke-width: 1.4; }
+    .tint-6 { fill: var(--c6-bg); stroke: var(--c6-bd); stroke-width: 1.2; }
+    .retire-strip { fill: var(--card); stroke: var(--border); stroke-width: 1.2; stroke-dasharray: 6 4; }
+
+    .t-main { fill: var(--fg); font-size: 19px; font-weight: 700; }
+    .t-subtitle { fill: var(--muted); font-size: 12.5px; }
+    .t-zone { fill: var(--fg); font-size: 13.5px; font-weight: 700; }
+    .t-zone-tag { fill: var(--muted); font-size: 12px; font-weight: 500; }
+    .t-subzone { fill: var(--fg); font-size: 12.5px; font-weight: 700; }
+    .t-box-title { fill: var(--fg); font-size: 13px; font-weight: 700; }
+    .t-body { fill: var(--muted); font-size: 12px; }
+    .t-code { fill: var(--code); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 600; }
+    .t-edge { fill: var(--muted); font-size: 12px; font-weight: 500; }
+    .t-edge-bg { fill: var(--bg); opacity: 0.94; }
+
+    .arr-data { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+    .arr-infer { stroke: var(--primary); stroke-width: 1.7; fill: none; }
+    .arr-sec { stroke: var(--c5-bar); stroke-width: 1.5; stroke-dasharray: 5 3; fill: none; }
+    .badge-pill { fill: var(--sec-bg); stroke: var(--border); stroke-width: 1; }
+    .badge-txt { fill: var(--sec-fg); font-size: 12px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  </style>
+
+  <defs>
+    <marker id="ah-data" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--muted)" />
+    </marker>
+    <marker id="ah-infer" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--primary)" />
+    </marker>
+    <marker id="ah-sec" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--c5-bar)" />
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1440" height="1076" rx="14" class="canvas-bg" />
+
+  <!-- ==================== HEADER & LEGEND ==================== -->
+  <text x="20" y="34" class="t-main">Veloom 记忆系统与 LDCE 使用框架 · 完整架构图</text>
+  <text x="20" y="56" class="t-subtitle">Loom Lite 单一记忆真源 · LDCE 去 Prompt 化声明式引擎 · Direct API ⇄ ACP 双通道对等 · 三库物理隔离 · CaMeL 纵深防御</text>
+
+  <g transform="translate(888, 18)">
+    <rect x="0" y="0" width="532" height="40" rx="8" class="zone-frame" />
+    <line x1="16" y1="20" x2="48" y2="20" class="arr-data" marker-end="url(#ah-data)" />
+    <text x="56" y="24" class="t-body">控制 / 存储数据流</text>
+    <line x1="184" y1="20" x2="216" y2="20" class="arr-infer" marker-end="url(#ah-infer)" />
+    <text x="224" y="24" class="t-body">模型推理 / 工具调用</text>
+    <line x1="364" y1="20" x2="396" y2="20" class="arr-sec" marker-end="url(#ah-sec)" />
+    <text x="404" y="24" class="t-body">安全拦截 / 权限边界</text>
+  </g>
+
+  <!-- ==================== ZONE A: 交互入口与工作台层 ==================== -->
+  <rect x="20" y="76" width="1120" height="114" rx="12" class="zone-frame" />
+  <rect x="20" y="76" width="5" height="114" rx="2.5" fill="var(--c1-bar)" />
+  <rect x="36" y="86" width="28" height="20" rx="4" class="badge-pill" />
+  <text x="50" y="100" text-anchor="middle" class="badge-txt">L1</text>
+  <text x="72" y="101" class="t-zone">交互入口与多端消费层</text>
+  <text x="234" y="101" class="t-zone-tag">packages/ui · 所有记忆展示与操作经显式确认或结构化视图承载</text>
+
+  <rect x="36" y="114" width="265" height="64" rx="8" class="tint-1" />
+  <text x="48" y="133" class="t-box-title">Loomi 主对话 / 弹卡 / 事项面板</text>
+  <text x="48" y="151" class="t-code">ProactiveAgentView · LoomiPopup</text>
+  <text x="48" y="168" class="t-body">主动简报 · 审批卡片 · 待办与状态同源</text>
+
+  <rect x="315" y="114" width="255" height="64" rx="8" class="tint-1" />
+  <text x="327" y="133" class="t-box-title">速记收集箱 &amp; 划词引用</text>
+  <text x="327" y="151" class="t-code">QuickInbox · SelectionQuoteHost</text>
+  <text x="327" y="168" class="t-body">图文/PDF 速记 · external_clip 标记隔离</text>
+
+  <rect x="584" y="114" width="260" height="64" rx="8" class="tint-1" />
+  <text x="596" y="133" class="t-box-title">普通对话按需引用 &amp; 面板</text>
+  <text x="596" y="151" class="t-code">LiteTools · SurfaceStorage</text>
+  <text x="596" y="168" class="t-body">显式开启后按 projectId 严格隔离检索</text>
+
+  <rect x="858" y="114" width="266" height="64" rx="8" class="tint-1" />
+  <text x="870" y="133" class="t-box-title">视野授权 &amp; 设置双重核验</text>
+  <text x="870" y="151" class="t-code">SettingsLoomi* · LoomiSettings</text>
+  <text x="870" y="168" class="t-body">来源暂停/移除/清除解耦 · 对话改设置复核</text>
+
+  <!-- ==================== ZONE B: 调度、宿主与多源采集层 ==================== -->
+  <rect x="20" y="216" width="1120" height="132" rx="12" class="zone-frame" />
+  <rect x="20" y="216" width="5" height="132" rx="2.5" fill="var(--c2-bar)" />
+  <rect x="36" y="226" width="28" height="20" rx="4" class="badge-pill" />
+  <text x="50" y="240" text-anchor="middle" class="badge-txt">L2</text>
+  <text x="72" y="241" class="t-zone">主进程总控、状态宿主与多源只读采集层</text>
+  <text x="352" y="241" class="t-zone-tag">apps/desktop · 已移除 CoreWorker 子进程，进程内直连调度</text>
+
+  <rect x="36" y="254" width="330" height="82" rx="8" class="tint-2" />
+  <text x="48" y="274" class="t-box-title">LiteAssistant 总控中枢 &amp; 运行队列</text>
+  <text x="48" y="293" class="t-code">LiteAssistant · LoomiRuns · LoomRunQueue</text>
+  <text x="48" y="311" class="t-body">统筹前台回合 · 后台巡检 · 睡眠整理 · 备份还原</text>
+  <text x="48" y="327" class="t-body">CoreLoomIpc 安全通道 · LoomNotification 提醒</text>
+
+  <rect x="380" y="254" width="320" height="82" rx="8" class="tint-2" />
+  <text x="392" y="274" class="t-box-title">LiteStateHost 控制面宿主（替代 Worker）</text>
+  <text x="392" y="293" class="t-code">LiteStateHost · Pulse · Forget</text>
+  <text x="392" y="311" class="t-body">授权版本 CAS (authorize) · 脉冲排队</text>
+  <text x="392" y="327" class="t-body">清除水位 (impact/forget/resetClear) · 防重</text>
+
+  <rect x="714" y="254" width="410" height="82" rx="8" class="tint-2" />
+  <text x="726" y="274" class="t-box-title">统一多源只读连接器与来源同步底座</text>
+  <text x="726" y="293" class="t-code">CoreAccess · CoreReadSession · AutonomousSensor</text>
+  <text x="726" y="311" class="t-body">文件 · 邮件/已发 · macOS 日历/.ics · 聊天 · CLI/MCP 自主采集</text>
+  <text x="726" y="327" class="t-body">LiteSources / LiteWatch / LiteTemporaryScope 增量游标与临时缓冲</text>
+
+  <!-- ==================== ZONE C: LDCE 去 Prompt 化执行平面 ==================== -->
+  <rect x="20" y="376" width="1120" height="212" rx="12" class="zone-frame" />
+  <rect x="20" y="376" width="5" height="212" rx="2.5" fill="var(--c3-bar)" />
+  <rect x="36" y="386" width="28" height="20" rx="4" class="badge-pill" />
+  <text x="50" y="400" text-anchor="middle" class="badge-txt">L3</text>
+  <text x="72" y="401" class="t-zone">LDCE 去 Prompt 化执行平面（指令与数据彻底物理分离）</text>
+  <text x="458" y="401" class="t-zone-tag">shared + context-loom + desktop · 前台微内核稳缓存 / 后台签名强约束</text>
+
+  <rect x="36" y="412" width="560" height="164" rx="9" class="subzone-frame" />
+  <text x="48" y="430" class="t-subzone">前台双通道执行平面（Direct API ⇄ ACP 工具与安全完全对等）</text>
+
+  <rect x="48" y="438" width="536" height="58" rx="7" class="tint-3" />
+  <text x="60" y="456" class="t-box-title">微内核 &amp; KV-Cache 稳定控制面</text>
+  <text x="572" y="456" text-anchor="end" class="t-code">LoomiContext · WorkbenchKernel · Pool</text>
+  <text x="60" y="474" class="t-body">静态前缀：LOOMI_SYSTEM_KERNEL (≤500字，压缩≥75%) + 静态规范，零动态漂移</text>
+  <text x="60" y="490" class="t-body">动态尾部：时钟 / 工作态 / 外部原件 / dynamicTurnParts 置末轮，开工具不破缓存</text>
+
+  <rect x="48" y="504" width="262" height="62" rx="7" class="card-base" />
+  <text x="60" y="523" class="t-box-title">Direct API 直连通道</text>
+  <text x="60" y="540" class="t-code">LoomiExecution → DirectTurn</text>
+  <text x="60" y="557" class="t-body">LoomiToolHandlers · LoomiRecheck</text>
+
+  <rect x="322" y="504" width="262" height="62" rx="7" class="card-base" />
+  <text x="334" y="523" class="t-box-title">ACP 桥接 (Codex/AGY/OpenCode)</text>
+  <text x="334" y="540" class="t-code">SharedTurn · MainAcpSession</text>
+  <text x="334" y="557" class="t-body">AcpHostTools ⇄ workspace-mcp (5工具)</text>
+
+  <line x1="310" y1="535" x2="322" y2="535" class="arr-infer" />
+
+  <rect x="612" y="412" width="512" height="164" rx="9" class="subzone-frame" />
+  <text x="624" y="430" class="t-subzone">后台 LDCE 声明式签名与结构化传输平面</text>
+
+  <rect x="624" y="438" width="488" height="58" rx="7" class="tint-3" />
+  <text x="636" y="456" class="t-box-title">LoomSignature 签名引擎</text>
+  <text x="1100" y="456" text-anchor="end" class="t-code">LoomSignature · CompiledPolicies</text>
+  <text x="636" y="474" class="t-body">全量覆盖 17 处后台推理：Core · Prepare · Research · Mandate · Auxiliary</text>
+  <text x="636" y="490" class="t-body">按谓词动态裁剪规则条款 + 统一 1-shot 结构化自愈修复（清零 ask()）</text>
+
+  <rect x="624" y="504" width="488" height="62" rx="7" class="card-base" />
+  <text x="636" y="523" class="t-box-title">三目标 Schema &amp; 6 轮正交传输</text>
+  <text x="1100" y="523" text-anchor="end" class="t-code">JsonSchemaTargets · CoreModel</text>
+  <text x="636" y="540" class="t-body">Zod 4 → OpenAI Strict / Gemini / 通用 Schema（保 ISODateTime 格式）</text>
+  <text x="636" y="557" class="t-body">CoreModelStructured 6 轮降级 · SSE 高思考 · cached/thought · 禁 Claude</text>
+
+  <!-- ==================== ZONE D: Loom Lite 记忆内核层 ==================== -->
+  <rect x="20" y="616" width="1120" height="152" rx="12" class="zone-frame" />
+  <rect x="20" y="616" width="5" height="152" rx="2.5" fill="var(--c4-bar)" />
+  <rect x="36" y="626" width="28" height="20" rx="4" class="badge-pill" />
+  <text x="50" y="640" text-anchor="middle" class="badge-txt">L4</text>
+  <text x="72" y="641" class="t-zone">Loom Lite 记忆内核、零向量检索与主动推理层</text>
+  <text x="380" y="641" class="t-zone-tag">packages/context-loom/src/lite · 零额外本地模型/向量库 · 全程双时态可审计</text>
+
+  <rect x="36" y="654" width="266" height="102" rx="8" class="tint-4" />
+  <text x="48" y="674" class="t-box-title">双时态事实记忆 &amp; 睡眠整理</text>
+  <text x="48" y="693" class="t-code">LoomUnderstand · LoomMemory</text>
+  <text x="48" y="710" class="t-code">Consolidation · Preference</text>
+  <text x="48" y="728" class="t-body">5 类事实 × 3 来源 × 有效/记录双时态</text>
+  <text x="48" y="745" class="t-body">LoomEntityAliases 别名 · 冲突漂移标检</text>
+
+  <rect x="314" y="654" width="266" height="102" rx="8" class="tint-4" />
+  <text x="326" y="674" class="t-box-title">零向量 FTS5 检索 &amp; 按需综述</text>
+  <text x="326" y="693" class="t-code">LoomSearch · LoomShortFts</text>
+  <text x="326" y="710" class="t-code">SearchGraph · ProjectOverview</text>
+  <text x="326" y="728" class="t-body">FTS5 Trigram rank + 2字短词 O(1) 索引</text>
+  <text x="326" y="745" class="t-body">1-hop 线程/人/工作关联 · 零缓存实时综述</text>
+
+  <rect x="592" y="654" width="266" height="102" rx="8" class="tint-4" />
+  <text x="604" y="674" class="t-box-title">工作流衔接 &amp; 主动预制调度</text>
+  <text x="604" y="693" class="t-code">LoomDecisions · WorkWaiting</text>
+  <text x="604" y="710" class="t-code">Prepare · Interruptibility</text>
+  <text x="604" y="728" class="t-body">乐观锁落盘 · 单层前置等待防空转催办</text>
+  <text x="604" y="745" class="t-body">VoI 打扰门控 · LoomSchedule 简报/闹钟</text>
+
+  <rect x="870" y="654" width="254" height="102" rx="8" class="tint-4" />
+  <text x="882" y="674" class="t-box-title">双层空气间隙公开查证</text>
+  <text x="882" y="693" class="t-code">LoomResearch · LiteResearch</text>
+  <text x="882" y="710" class="t-code">LoomResearchFirewall</text>
+  <text x="882" y="728" class="t-body">出站查询脱敏防火墙禁携私域信息</text>
+  <text x="882" y="745" class="t-body">结果标明外部出处，不覆盖内部决定</text>
+
+  <!-- ==================== RIGHT PILLAR: 纵深安全、隐私与守卫防线 ==================== -->
+  <rect x="1164" y="76" width="256" height="692" rx="12" class="tint-5" />
+  <rect x="1178" y="88" width="28" height="20" rx="4" class="badge-pill" />
+  <text x="1192" y="102" text-anchor="middle" class="badge-txt">L5</text>
+  <text x="1214" y="103" class="t-zone">纵深安全与工程守卫</text>
+  <text x="1178" y="121" class="t-zone-tag">全链路 Fail-Closed · 外部绝非指令</text>
+
+  <rect x="1178" y="132" width="228" height="114" rx="8" class="card-base" />
+  <text x="1190" y="152" class="t-box-title">CaMeL 污点守卫</text>
+  <text x="1190" y="170" class="t-code">TurnTaintGuard</text>
+  <text x="1190" y="189" class="t-body">Direct API + ACP 双通道覆盖</text>
+  <text x="1190" y="206" class="t-body">读外部原件/检索/外部 MCP 染污</text>
+  <text x="1190" y="223" class="t-body">高危动作禁记住、剥 allow_always</text>
+  <text x="1190" y="239" class="t-body">强制单次人工确认并加警示标注</text>
+
+  <rect x="1178" y="258" width="228" height="114" rx="8" class="card-base" />
+  <text x="1190" y="278" class="t-box-title">仅本机隐私隔离</text>
+  <text x="1190" y="296" class="t-code">isCloudModel 全贯通</text>
+  <text x="1190" y="315" class="t-body">回环端点判定本地 vs 云端模型</text>
+  <text x="1190" y="332" class="t-body">云端严格阻断 local_only 资料</text>
+  <text x="1190" y="349" class="t-body">本地模型检索/日程/提交全放行</text>
+  <text x="1190" y="365" class="t-body">触及后染标写入本地隔离源</text>
+
+  <rect x="1178" y="384" width="228" height="114" rx="8" class="card-base" />
+  <text x="1190" y="404" class="t-box-title">展示即引用 &amp; 盲区诚实</text>
+  <text x="1190" y="422" class="t-code">EvidenceScope · Coverage</text>
+  <text x="1190" y="441" class="t-body">逐轮登记实际展示 O/F/W 编号</text>
+  <text x="1190" y="458" class="t-body">候选池未展示项严禁引用或修改</text>
+  <text x="1190" y="475" class="t-body">覆盖不全或超预算禁全称否定</text>
+  <text x="1190" y="491" class="t-body">本人硬约束前置选材防静默截断</text>
+
+  <rect x="1178" y="510" width="228" height="114" rx="8" class="card-base" />
+  <text x="1190" y="530" class="t-box-title">受控外发与常驻委托</text>
+  <text x="1190" y="548" class="t-code">ActionDelivery · Guards</text>
+  <text x="1190" y="567" class="t-body">预览无执行权；签发绑内容哈希</text>
+  <text x="1190" y="584" class="t-body">ActionDelegation 独立语义核验</text>
+  <text x="1190" y="601" class="t-body">提交后未知结果绝不自动重发</text>
+  <text x="1190" y="617" class="t-body">仅存单向哈希防重，不存凭据</text>
+
+  <rect x="1178" y="636" width="228" height="118" rx="8" class="card-base" />
+  <text x="1190" y="656" class="t-box-title">自动化静态守卫棘轮</text>
+  <text x="1190" y="674" class="t-code">CheckRules · ContractParity</text>
+  <text x="1190" y="693" class="t-body">Direct/ACP 契约一致性 0 违规</text>
+  <text x="1190" y="710" class="t-body">中文启发式正则燃尽：55 ≤ 60</text>
+  <text x="1190" y="727" class="t-body">架构单向依赖 0 环 · 单文件 ≤950行</text>
+  <text x="1190" y="744" class="t-body">全部删除走系统废纸篓禁 rm</text>
+
+  <!-- ==================== ZONE E: 三库解耦存储与备份恢复层 ==================== -->
+  <rect x="20" y="798" width="1400" height="192" rx="12" class="zone-frame" />
+  <rect x="20" y="798" width="5" height="192" rx="2.5" fill="var(--c6-bar)" />
+  <rect x="36" y="808" width="28" height="20" rx="4" class="badge-pill" />
+  <text x="50" y="822" text-anchor="middle" class="badge-txt">L6</text>
+  <text x="72" y="823" class="t-zone">三库物理隔离存储、精简共享原语与跨版本备份恢复层</text>
+  <text x="458" y="823" class="t-zone-tag">loom-core/ (SQLite WAL) + packages/context-loom/src/core (13 原语)</text>
+
+  <rect x="36" y="838" width="468" height="138" rx="8" class="tint-6" />
+  <text x="48" y="858" class="t-code">loom-lite.sqlite</text>
+  <text x="172" y="858" class="t-box-title">· 唯一记忆真源</text>
+  <text x="48" y="880" class="t-body">• 6 核心主表：sources_cursor · originals · narrative_facts ·</text>
+  <text x="58" y="898" class="t-body">work_items · agent_turns · work_cards（+ surface_states）</text>
+  <text x="48" y="918" class="t-body">• 6 FTS5 索引：originals_fts · facts_fts · turns_fts · cards_fts ·</text>
+  <text x="58" y="936" class="t-body">turns_short_fts · cards_short_fts（+ lite_search_dirty 触发器）</text>
+  <text x="48" y="958" class="t-body">• 10,000 消息 + 2,000 脉络压测通过 · 存储层 CHECK 强约束</text>
+
+  <rect x="518" y="838" width="300" height="138" rx="8" class="tint-6" />
+  <text x="530" y="858" class="t-code">state.sqlite</text>
+  <text x="624" y="858" class="t-box-title">· 单表 meta 控制面</text>
+  <text x="530" y="880" class="t-body">• CoreDatabase STRICT 单表 meta(id, value)</text>
+  <text x="530" y="900" class="t-body">• 存：instance · auth · pulse:v1 · clear:v1:*</text>
+  <text x="540" y="918" class="t-body">export:v1:* · deliveryGuard:v1:* · forget:*</text>
+  <text x="530" y="938" class="t-body">• 允许与 Lite 库及 backups/ 共存初始化</text>
+  <text x="530" y="958" class="t-body">• 旧多表原子迁移保留元数据与旧交付防重键</text>
+
+  <rect x="832" y="838" width="280" height="138" rx="8" class="tint-6" />
+  <text x="844" y="858" class="t-code">actions.sqlite</text>
+  <text x="954" y="858" class="t-box-title">· 物理隔离交付账本</text>
+  <text x="844" y="880" class="t-body">• ActionJournal &amp; ActionMandates</text>
+  <text x="844" y="900" class="t-body">• 独立记录工单回执、审批窗口与重放围栏</text>
+  <text x="844" y="920" class="t-body">• 与记忆历史 6 表物理分库隔离</text>
+  <text x="844" y="940" class="t-body">• 编辑/删卡/还原备份永不复活旧外发批准</text>
+  <text x="844" y="958" class="t-body">• 校验 nlink===1 防链接篡改</text>
+
+  <rect x="1126" y="838" width="278" height="138" rx="8" class="tint-6" />
+  <text x="1138" y="858" class="t-box-title">core/ 13 原语 &amp; 跨版本备份</text>
+  <text x="1138" y="880" class="t-code">Contracts · DeliveryPrimitives</text>
+  <text x="1138" y="898" class="t-code">BackupArchive · SnapshotSchema</text>
+  <text x="1138" y="918" class="t-body">• 脱敏 .zip / AES-256-GCM 加密 .vbackup</text>
+  <text x="1138" y="938" class="t-body">• 历史快照先验原始摘要再剥退役 v1 键重签</text>
+  <text x="1138" y="958" class="t-body">• 还原仅恢复记忆/偏好/防重，不含凭据</text>
+
+  <!-- ==================== BOTTOM RETIREMENT STRIP ==================== -->
+  <rect x="20" y="1008" width="1400" height="50" rx="10" class="retire-strip" />
+  <text x="36" y="1038" class="t-box-title">已彻底退役归零（net -12,700+ LOC）：</text>
+  <text x="304" y="1038" class="t-body">
+    ✗ 旧版 v1 Core 记忆引擎 (~30 模块)   ·   ✗ CoreWorker.js 独立子进程打包体   ·   ✗ PromptBudget / Evidence / HistoryReplay   ·   ✗ 4 个旧 *Instruction 巨型模板 &amp; ask()
+  </text>
+
+  <!-- ==================== ORTHOGONAL CONNECTING ARROWS ==================== -->
+  <path d="M 168 190 L 168 216" class="arr-data" marker-start="url(#ah-data)" marker-end="url(#ah-data)" />
+  <rect x="174" y="194" width="96" height="17" rx="3" class="t-edge-bg" />
+  <text x="178" y="207" class="t-edge">IPC / 实时推送</text>
+
+  <path d="M 520 190 L 520 216" class="arr-data" marker-end="url(#ah-data)" />
+  <rect x="526" y="194" width="112" height="17" rx="3" class="t-edge-bg" />
+  <text x="530" y="207" class="t-edge">速记 / 项目级检索</text>
+
+  <path d="M 960 190 L 960 216" class="arr-data" marker-end="url(#ah-data)" />
+  <rect x="820" y="194" width="134" height="17" rx="3" class="t-edge-bg" />
+  <text x="824" y="207" class="t-edge">视野授权 / 清除指令</text>
+
+  <path d="M 200 348 L 200 376" class="arr-infer" marker-start="url(#ah-infer)" marker-end="url(#ah-infer)" />
+  <rect x="206" y="353" width="118" height="17" rx="3" class="t-edge-bg" />
+  <text x="210" y="366" class="t-edge">前台回合 / 流式回复</text>
+
+  <path d="M 540 348 L 540 376" class="arr-data" marker-end="url(#ah-data)" />
+  <rect x="546" y="353" width="118" height="17" rx="3" class="t-edge-bg" />
+  <text x="550" y="366" class="t-edge">授权快照 / 脉冲触发</text>
+
+  <path d="M 888 348 L 888 376" class="arr-infer" marker-end="url(#ah-infer)" />
+  <rect x="894" y="353" width="130" height="17" rx="3" class="t-edge-bg" />
+  <text x="898" y="366" class="t-edge">增量原件 → 签名归纳</text>
+
+  <path d="M 180 588 L 180 616" class="arr-infer" marker-start="url(#ah-infer)" marker-end="url(#ah-infer)" />
+  <rect x="186" y="593" width="136" height="17" rx="3" class="t-edge-bg" />
+  <text x="190" y="606" class="t-edge">5 强类型工具读写记忆</text>
+
+  <path d="M 452 588 L 452 616" class="arr-infer" marker-start="url(#ah-infer)" marker-end="url(#ah-infer)" />
+  <rect x="458" y="593" width="128" height="17" rx="3" class="t-edge-bg" />
+  <text x="462" y="606" class="t-edge">ACP MCP 同构查/写</text>
+
+  <path d="M 736 588 L 736 616" class="arr-infer" marker-end="url(#ah-infer)" />
+  <rect x="742" y="593" width="132" height="17" rx="3" class="t-edge-bg" />
+  <text x="746" y="606" class="t-edge">memoryOps / workOps</text>
+
+  <path d="M 1002 588 L 1002 616" class="arr-infer" marker-start="url(#ah-infer)" marker-end="url(#ah-infer)" />
+  <rect x="1008" y="593" width="110" height="17" rx="3" class="t-edge-bg" />
+  <text x="1012" y="606" class="t-edge">隔离公开查证闭环</text>
+
+  <path d="M 270 768 L 270 798" class="arr-data" marker-start="url(#ah-data)" marker-end="url(#ah-data)" />
+  <rect x="276" y="774" width="126" height="17" rx="3" class="t-edge-bg" />
+  <text x="280" y="787" class="t-edge">WAL 事务 / FTS5 查询</text>
+
+  <path d="M 668 768 L 668 798" class="arr-data" marker-start="url(#ah-data)" marker-end="url(#ah-data)" />
+  <rect x="674" y="774" width="116" height="17" rx="3" class="t-edge-bg" />
+  <text x="678" y="787" class="t-edge">meta 状态 / 水位线</text>
+
+  <path d="M 972 768 L 972 798" class="arr-data" marker-end="url(#ah-data)" />
+  <rect x="978" y="774" width="112" height="17" rx="3" class="t-edge-bg" />
+  <text x="982" y="787" class="t-edge">外发签发 / 委托回执</text>
+
+  <!-- Right Security Pillar (L5) -> Zones B, C, D & L6 -->
+  <path d="M 1164 282 L 1142 282" class="arr-sec" marker-end="url(#ah-sec)" />
+  <path d="M 1164 480 L 1142 480" class="arr-sec" marker-end="url(#ah-sec)" />
+  <path d="M 1164 686 L 1142 686" class="arr-sec" marker-end="url(#ah-sec)" />
+  <path d="M 1272 768 L 1272 798" class="arr-sec" marker-end="url(#ah-sec)" />
+  <path d="M 1164 748 L 1152 748 L 1152 784 L 1094 784 L 1094 798" class="arr-sec" marker-end="url(#ah-sec)" />
+</svg>

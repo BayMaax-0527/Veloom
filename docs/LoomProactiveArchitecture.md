@@ -6,6 +6,10 @@
 >
 > **独立智能体、简短汇报、一事一主卡**。通过验收后退役封闭百科库、前台星图、双层事项台与独立待办页。右栏复用现有工作台，普通对话与定时任务按权限共享记忆。脉络核心采用 **6 张普通表和 2 张 `trigram` FTS5 表**。多动作的授权与回执由通用交付服务持久化，独立于卡片生命周期。
 
+> **2026-12-30 落地现状**：LDCE 去 Prompt 化改造、旧版 v1 Core 记忆引擎与 `CoreWorker.js` 彻底退役已全部合入 `main`。最新整顿完成后的完整架构图见下方（矢量源文件：[VeloomMemoryFrameworkArchitecture.svg](assets/VeloomMemoryFrameworkArchitecture.svg)）：
+>
+> ![Veloom 记忆系统与 LDCE 使用框架完整架构图](assets/VeloomMemoryFrameworkArchitecture.svg)
+
 ---
 
 ## 1. 产品定位、边界划分与五条工程原则
