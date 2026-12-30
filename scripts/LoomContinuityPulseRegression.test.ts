@@ -6,12 +6,24 @@ import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { createManual } from "@veloom/context-loom/lite/LoomConversation";
 import { nextAlarm, publishAlarms } from "@veloom/context-loom/lite/LoomSchedule";
-import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
-import { controlPulse, type PulseCommand } from "../packages/context-loom/src/core/Pulse.js";
-import type { Binding } from "../packages/context-loom/src/core/Contracts.js";
+import {
+  controlPulse,
+  pulseCursor,
+  resetPulse,
+  settlePulse,
+  type PulseCommand,
+} from "../packages/context-loom/src/core/Pulse.js";
+import {
+  hash,
+  iso,
+  selectionSchema,
+  type Authorization,
+  type Binding,
+} from "../packages/context-loom/src/core/Contracts.js";
+import type { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
+import type { CoreProgress } from "../packages/shared/src/LoomCoreTypes.js";
 import { setUp } from "./fixtures/CoreHarness.js";
 import { capture } from "./fixtures/CoreSamples.js";
-import { fixtureModel } from "./fixtures/CoreReplay.js";
 
 // The desktop timer and the storage queue are real. No Electron application, host account or network.
 async function loadContinuity() {
@@ -42,10 +54,31 @@ const chat: Binding = {
   fingerprint: "bound-chat",
 };
 
+function applyAuth(db: CoreDatabase, next: Authorization, now: number): Authorization {
+  const selection = selectionSchema.parse(next.selection);
+  const bindings = [...next.bindings].sort((a, b) => a.source.localeCompare(b.source));
+  return db.tx(() => {
+    const old = db.auth;
+    const candidate: Authorization = {
+      selection,
+      ...(next.models ? { models: next.models } : {}),
+      engine: next.engine,
+      revision: old.revision,
+      bindings,
+      ...(next.automaticEngine ? { automaticEngine: next.automaticEngine } : {}),
+    };
+    if (hash(old) === hash(candidate)) return old;
+    db.set("auth", { ...candidate, revision: old.revision + 1 });
+    resetPulse(db, now, old);
+    return db.auth;
+  });
+}
+
 async function setup(t: TestContext) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const h = setUp(t, [capture, chat]);
-  const { db, journal } = h;
+  const { db, pulseHost } = h;
+  const setAuth = (next: Authorization) => applyAuth(db, next, h.now());
   const selection = {
     ...db.auth.selection,
     automation: {
@@ -55,9 +88,10 @@ async function setup(t: TestContext) {
       independent: false,
     },
   };
-  journal.configure({ ...db.auth, selection, automaticEngine: db.auth.engine }, db.auth.revision);
+  setAuth({ ...db.auth, selection, automaticEngine: db.auth.engine });
   let enabled = true,
     cost = 0;
+  let lastRun: CoreProgress | undefined;
   const rt = {
     cachedPreferences: { budget: { dailyLimitUsd: 1, pauseBackgroundOnLimit: true } },
     db: { getUsageStats: () => ({ totals: { costsByCurrency: { USD: cost } } }) },
@@ -75,12 +109,34 @@ async function setup(t: TestContext) {
     },
     async pulse(command) {
       commands.push(command);
-      return controlPulse(journal, command);
+      return controlPulse(pulseHost, command);
     },
     async run(trigger, focus, revision) {
-      const grant = journal.start(fixtureModel, revision, undefined, { trigger, focus });
+      assert.equal(revision, db.auth.revision);
+      const now = h.now();
+      const startedAt = iso(now);
+      const cursor = pulseCursor(db);
+      const targets = focus ?? db.auth.bindings.map((b) => b.source);
       runs.push(focus ?? []);
-      return new Pipeline(journal, grant, h.service, new AbortController().signal).execute();
+      const progress: CoreProgress = {
+        runId: `run-${runs.length}`,
+        startedAt,
+        scopeRevision: revision,
+        trigger,
+        stage: "S4",
+        status: "completed",
+        issues: [],
+        calls: [],
+        sources: targets.map((source) => ({
+          source,
+          status: "complete" as const,
+          enqueuedAt: startedAt,
+          pages: 1,
+        })),
+      };
+      db.tx(() => settlePulse(db, { trigger, focus, pulseCursor: cursor }, progress, now));
+      lastRun = progress;
+      return progress;
     },
   });
   const record = async () => {
@@ -97,9 +153,22 @@ async function setup(t: TestContext) {
   const budget = (used: number) => {
     cost = used;
   };
-  const view = () => controlPulse(journal, { op: "view", revision: db.auth.revision });
+  const view = () => controlPulse(pulseHost, { op: "view", revision: db.auth.revision });
   await sync();
-  return { ...h, continuity, tick, sync, disable, commands, record, runs, budget, view };
+  return {
+    ...h,
+    continuity,
+    tick,
+    sync,
+    disable,
+    commands,
+    record,
+    runs,
+    budget,
+    view,
+    setAuth,
+    lastRun: () => lastRun,
+  };
 }
 
 for (const mode of ["pause", "budget"] as const) {
@@ -119,7 +188,7 @@ for (const mode of ["pause", "budget"] as const) {
         await h.record();
         h.advance(minute);
         await h.tick();
-        assert.equal(h.journal.latest(), undefined);
+        assert.equal(h.lastRun(), undefined);
         assert.deepEqual(h.runs, []);
         assert.equal(h.view().batch, undefined);
         assert.equal(h.view().status.waiting, 2);
@@ -135,7 +204,7 @@ for (const mode of ["pause", "budget"] as const) {
         }
         await h.tick();
         assert.deepEqual(h.runs, [[capture.source, chat.source]]);
-        assert.equal(h.journal.latest()?.status, "completed");
+        assert.equal(h.lastRun()?.status, "completed");
         assert.equal(h.view().status.waiting, 0);
         await h.record();
         h.advance(10 * minute);
@@ -154,19 +223,16 @@ test("a held wake cannot survive a source pause, even when the same chat returns
     await h.continuity.control("pause");
     await h.record();
     const original = h.db.auth;
-    const paused = h.journal.configure(
-      {
-        ...original,
-        selection: { ...original.selection, paused: [chat.source] },
-      },
-      original.revision
-    );
+    const paused = h.setAuth({
+      ...original,
+      selection: { ...original.selection, paused: [chat.source] },
+    });
     await h.sync();
     assert.equal(h.view().status.waiting, 1);
     const count = h.commands.length;
     h.continuity.record("chat", chat.account, "while-source-paused");
     assert.equal(h.commands.length, count);
-    h.journal.configure({ ...paused, selection: original.selection }, paused.revision);
+    h.setAuth({ ...paused, selection: original.selection });
     await h.sync();
     assert.equal(h.view().status.running, false);
     h.advance(minute);
@@ -187,10 +253,7 @@ test("a late resume rechecks account identity before running a held event", asyn
     await Promise.resolve();
     assert.equal(h.view().status.waiting, 1);
     const auth = h.db.auth;
-    h.journal.configure(
-      { ...auth, bindings: [capture, { ...chat, fingerprint: "replacement" }] },
-      auth.revision
-    );
+    h.setAuth({ ...auth, bindings: [capture, { ...chat, fingerprint: "replacement" }] });
     // Let the hold expire with no earlier UI refresh. The timer observes the
     // new grant first, and no subsequent wake may replay that old note.
     h.advance(60 * minute);
@@ -214,7 +277,7 @@ for (const mode of ["disabled", "stop", "close", "events-off"] as const) {
       else {
         const auth = h.db.auth;
         const automation = { ...auth.selection.automation!, events: false, cadence: "weekly" as const };
-        h.journal.configure({ ...auth, selection: { ...auth.selection, automation } }, auth.revision);
+        h.setAuth({ ...auth, selection: { ...auth.selection, automation } });
         await h.sync();
       }
       const before = h.db.meta("pulse:v1");
@@ -223,7 +286,7 @@ for (const mode of ["disabled", "stop", "close", "events-off"] as const) {
       assert.equal(h.commands.length, count);
       assert.deepEqual(h.db.meta("pulse:v1"), before);
       assert.equal(h.view().status.waiting, 0);
-      assert.equal(h.journal.latest(), undefined);
+      assert.equal(h.lastRun(), undefined);
     } finally {
       await h.continuity.close();
     }
@@ -234,7 +297,7 @@ test("quiet hours keep the real background queue running and manual pause still 
   const h = await setup(t);
   try {
     const rt = h.continuity["rt"];
-    t.mock.method(Date, "now", () => h.journal.now());
+    t.mock.method(Date, "now", () => h.now());
     const hour = new Date().getHours();
     rt.cachedPreferences.quietHours = { enabled: true, start: hour + ":00", end: ((hour + 1) % 24) + ":00" };
     await h.record();
@@ -267,7 +330,7 @@ test("an explicitly authorized, temporary-only clock can run during quiet hours,
       digestTime: "09:00",
     },
   };
-  h.journal.configure({ ...auth, selection, bindings: [] }, auth.revision);
+  h.setAuth({ ...auth, selection, bindings: [] });
   let checks = 0,
     active = true;
   port.temporaryWake = () => (active ? 0 : Infinity);
@@ -305,7 +368,7 @@ for (const mode of ["unavailable", "budget", "busy", "paused", "stopped", "engin
       await h.continuity.close();
       store.close();
     });
-    t.mock.method(Date, "now", () => h.journal.now());
+    t.mock.method(Date, "now", () => h.now());
     const port = h.continuity["port"];
     const access = port.access;
     if (mode === "unavailable")
@@ -317,7 +380,7 @@ for (const mode of ["unavailable", "budget", "busy", "paused", "stopped", "engin
     if (mode === "busy") port.busy = () => true;
     if (mode === "engine-change") {
       const auth = h.db.auth;
-      h.journal.configure({ ...auth, automaticEngine: "replaced", bindings: [] }, auth.revision);
+      h.setAuth({ ...auth, automaticEngine: "replaced", bindings: [] });
     }
     let deliveries = 0;
     port.alarmWake = () => nextAlarm(store.db);

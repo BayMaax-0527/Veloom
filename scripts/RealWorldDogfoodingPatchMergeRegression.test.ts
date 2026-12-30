@@ -1,38 +1,37 @@
 import assert from "node:assert/strict";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { emptySelection, type ReadPage } from "../packages/context-loom/src/core/Contracts.js";
-import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
-import { DeliveryJournal } from "../packages/context-loom/src/core/Delivery.js";
-import { deliveryMaterial, fileTarget } from "../packages/context-loom/src/core/DeliveryMaterial.js";
-import { projectActivePreviews } from "../packages/context-loom/src/core/DeliveryProjection.js";
-import { outputProof } from "../packages/context-loom/src/core/Duties.js";
-import { Documents } from "../packages/context-loom/src/core/Documents.js";
-import { Journal } from "../packages/context-loom/src/core/Journal.js";
-import { Pipeline, PIPELINE_MAX_CALLS } from "../packages/context-loom/src/core/Pipeline.js";
+import {
+  emptySelection,
+  PIPELINE_MAX_CALLS,
+  type Authorization,
+  type ReadPage,
+} from "../packages/context-loom/src/core/Contracts.js";
+import { fileTarget } from "../packages/context-loom/src/core/DeliveryPrimitives.js";
+import { actionMaterial } from "../packages/context-loom/src/lite/ActionMaterial.js";
+import { verifyDraftAmountsAgainstWorkbook } from "../packages/context-loom/src/lite/LoomDraftAmountAudit.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import type { LiteFacets } from "../packages/shared/src/LoomLite.js";
+import { ActionDelivery } from "../apps/desktop/src/ActionDelivery.js";
 import { matchesSafePattern } from "../apps/desktop/src/CoreConnectorSession.js";
-import { DesktopDelivery } from "../apps/desktop/src/CoreDelivery.js";
+import type { DeliveryAccess } from "../apps/desktop/src/CoreDelivery.js";
 import { projectBinding, readProject } from "../apps/desktop/src/CoreSources.js";
+import { verifyLitePlan } from "../apps/desktop/src/LiteFile.js";
+import { toLiteOriginal } from "../apps/desktop/src/LiteSources.js";
+import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
 import { noon, owner } from "./fixtures/CoreSamples.js";
 
 function makeTempDir(t: TestContext, prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    await moveToSystemTrash(dir).catch(() => {});
+  });
   return dir;
 }
-
-const _BUNDLED_PLUGINS_DIR = resolve(process.cwd(), "plugins");
 
 test("Barrier 4: Grounded workspace content patch succeeds end-to-end while ungrounded numbers and format-only content mutations fail closed", async (t) => {
   // 1-arg fileTarget keeps strict format-only guard
@@ -45,10 +44,8 @@ test("Barrier 4: Grounded workspace content patch succeeds end-to-end while ungr
   const parentDir = makeTempDir(t, "veloom-dogfood-b4-");
   const projDir = join(parentDir, "workspace");
   const excludedRoot = join(parentDir, "excluded");
-  const dbDir = join(parentDir, "db");
   mkdirSync(projDir, { recursive: true });
   mkdirSync(excludedRoot, { recursive: true });
-  mkdirSync(dbDir, { recursive: true });
 
   const fileMtime = new Date("2026-12-07T04:00:00.000Z");
   const budgetFile = join(projDir, "预算表.md");
@@ -79,245 +76,162 @@ test("Barrier 4: Grounded workspace content patch succeeds end-to-end while ungr
   )) {
     readPages.push(pg);
   }
-  assert.equal(readPages[0].items.length, 2);
+  assert.equal(readPages[0]!.items.length, 2);
 
-  const db = new CoreDatabase(dbDir);
-  t.after(() => db.close());
   const clock = Date.parse(noon);
-  const journal = new Journal(db, () => clock);
+  const store = new LoomLiteDb(join(parentDir, "loom-lite.sqlite"));
+  t.after(() => store.close());
   const selection = { ...emptySelection, ...owner, projectIds: [project.id] };
-  journal.configure(
-    {
-      bindings: [wsBinding],
-      engine: fixtureModel,
-      revision: db.auth.revision,
-      selection,
+  const auth: Authorization = {
+    bindings: [wsBinding],
+    engine: fixtureModel,
+    revision: 1,
+    selection,
+  };
+  const access: DeliveryAccess = {
+    enabled: true,
+    auth,
+    options: { projects: [project], selection },
+    excludedRoot,
+  };
+
+  store.source({
+    source_id: wsBinding.source,
+    category: "workspace",
+    domain: "work",
+    collection_state: "active",
+    access_tier: "full",
+    last_synced_at: clock,
+    cursor_token: JSON.stringify({ at: clock, fingerprint: wsBinding.fingerprint }),
+  });
+  let budgetOrigId = "";
+  let memoOrigId = "";
+  for (const item of readPages[0]!.items) {
+    const id = store.ingest(toLiteOriginal(wsBinding, item, clock));
+    if (item.title.includes("预算表")) budgetOrigId = id;
+    else memoOrigId = id;
+  }
+  assert.ok(budgetOrigId && memoOrigId);
+
+  const verifiedPlan = await verifyLitePlan(access, store.db, {
+    id: "patch-b4",
+    revision: 1,
+    title: "将预算表中的预算总额更新为980万元",
+    fileRef: budgetOrigId,
+    intent: {
+      op: "replace_text",
+      before: "当前预算总额为1200万元。",
+      after: "当前预算总额为980万元。",
     },
-    db.auth.revision
+    dependencies: [{ originalId: budgetOrigId }, { originalId: memoOrigId }],
+  });
+  assert.equal(verifiedPlan.verified, true);
+  assert.equal(verifiedPlan.preview, "− 当前预算总额为1200万元。\n+ 当前预算总额为980万元。");
+  assert.ok(verifiedPlan.seal && /^[a-f0-9]{64}$/.test(verifiedPlan.seal));
+
+  const facets: LiteFacets = {
+    sensitive: "将修改原文件实质内容，请核对新旧金额。",
+    filePlans: [verifiedPlan],
+  };
+  store.db
+    .prepare(
+      "INSERT INTO work_items(work_id,domain,item_kind,title,citations_json,created_at,updated_at) VALUES('work-b4','work','owner_todo','基础架构组 · 容灾演练',?,?,?)"
+    )
+    .run(JSON.stringify([{ originalId: budgetOrigId }, { originalId: memoOrigId }]), clock, clock);
+  const cardId = store.card(
+    {
+      card_id: "card-b4",
+      work_id: "work-b4",
+      work_revision: 1,
+      domain: "work",
+      dedupe_key: "dedupe-b4",
+      title: "基础架构组 · 容灾演练",
+      prepared_summary: "财务已更正预算为980万元，需更新预算表。",
+      citations_json: JSON.stringify([{ originalId: budgetOrigId }, { originalId: memoOrigId }]),
+      facets_json: JSON.stringify(facets),
+      card_state: "open",
+    },
+    clock
   );
 
-  const grant = journal.start(fixtureModel, db.auth.revision);
-  const pipeline = new Pipeline(
-    journal,
-    grant,
-    {
-      async *read() {
-        yield readPages[0];
-      },
-      async infer(req) {
-        if (req.stage === "S1") {
-          const parsed = JSON.parse(req.input) as {
-            origins: Array<{ id: string; title: string; content: string }>;
-          };
-          const budgetOrig = parsed.origins.find((o) => o.title.includes("预算表"))!;
-          const memoOrig = parsed.origins.find((o) => !o.title.includes("预算表"))!;
-          return {
-            reported: fixtureModel,
-            text: JSON.stringify({
-              documents: [
-                {
-                  title: "基础架构组 · 容灾演练",
-                  topic: "容灾演练",
-                  group: "基础架构组",
-                  role: "matter",
-                  paragraphs: [
-                    {
-                      text: "预算表当前载明2026年四季度容灾演练预算总额为1200万元。",
-                      kind: "fact",
-                      originIds: [budgetOrig.id],
-                      quote: "当前预算总额为1200万元。",
-                      subject: "",
-                      attribute: "预算总额",
-                      value: "1200万元",
-                      effective: "",
-                    },
-                    {
-                      text: "财务核定同期重复统计，原预算总额1200万元应更正为980万元。",
-                      kind: "correction",
-                      originIds: [memoOrig.id],
-                      quote: "财务核定同期重复统计，原预算总额1200万元应更正为980万元。",
-                      subject: "财务",
-                      attribute: "预算总额",
-                      value: "980万元",
-                      effective: "",
-                    },
-                    {
-                      text: "通知请陈澈将预算表中的预算总额更新为980万元。",
-                      kind: "request",
-                      originIds: [memoOrig.id],
-                      quote: "陈澈，请将预算表中的预算总额更新为980万元。",
-                      subject: "陈澈",
-                      attribute: "文件更新",
-                      value: "980万元",
-                      effective: "",
-                    },
-                  ],
-                },
-              ],
-              matters: [
-                {
-                  topic: "容灾演练",
-                  title: "基础架构组 · 容灾演练",
-                  summary: "财务核定预算总额更正为980万元，需更新预算表。",
-                  status: "active",
-                  participants: ["陈澈", "财务"],
-                  originIds: [budgetOrig.id, memoOrig.id],
-                },
-              ],
-              ignoredOrigins: [],
-            }),
-          };
-        }
-        if (req.stage === "S2") {
-          const parsed = JSON.parse(req.input) as {
-            documents: Array<{ paragraphs: Array<{ id: string; text: string }> }>;
-          };
-          const paras = parsed.documents.flatMap((d) => d.paragraphs);
-          const pids = paras.map((p) => p.id);
-          return {
-            reported: fixtureModel,
-            text: JSON.stringify({
-              matters: [
-                {
-                  topic: "容灾演练",
-                  title: "基础架构组 · 容灾演练",
-                  group: "基础架构组",
-                  period: "2026年四季度",
-                  summary: "财务核定原预算总额1200万元有误，更正为980万元，待更新预算表。",
-                  conclusion: "财务已更正预算为980万元，需更新预算表。",
-                  status: "active",
-                  participants: ["陈澈", "财务"],
-                  paragraphIds: pids,
-                  links:
-                    pids.length >= 3
-                      ? [
-                          {
-                            left: pids[0]!,
-                            right: pids[1]!,
-                            relation: "correction",
-                            why: "财务核定原值重复统计，更正为980万元",
-                          },
-                          {
-                            left: pids[1]!,
-                            right: pids[2]!,
-                            relation: "sequence",
-                            why: "按核定值更新预算表",
-                          },
-                        ]
-                      : [],
-                  unknowns: [],
-                  risk: "",
-                  insights: [],
-                  proposals: [
-                    {
-                      kind: "patch",
-                      title: "将预算表中的预算总额更新为980万元",
-                      why: "财务已核定更正为980万元",
-                      due: "",
-                      priority: "high",
-                      paragraphIds: pids,
-                      target: "预算表.md",
-                      risk: "将修改原文件实质内容，请核对新旧金额。",
-                      options: [],
-                      body: "",
-                      before: "当前预算总额为1200万元。",
-                      after: "当前预算总额为980万元。",
-                    },
-                  ],
-                },
-              ],
-            }),
-          };
-        }
-        throw new Error(`Unexpected stage ${req.stage}`);
-      },
-      async check() {},
-      progress() {},
+  const mat = actionMaterial(store.db, auth, { id: cardId, revision: 1, proposal: verifiedPlan.id }, clock);
+  assert.equal(mat.patch?.before, "当前预算总额为1200万元。");
+  assert.equal(mat.patch?.after, "当前预算总额为980万元。");
+  assert.match(mat.risk, /实质内容/);
+
+  // Execute patch delivery end-to-end onto disk via ActionDelivery
+  const runtime = {
+    dataDir: parentDir,
+    configStore: {
+      listMailAccountsWithSecrets: async () => [],
     },
-    new AbortController().signal
-  );
-
-  const progress = await pipeline.execute();
-  assert.equal(progress.status, "completed", `Pipeline issues: ${progress.issues.join("; ")}`);
-
-  const docs = new Documents(journal).list();
-  assert.equal(docs.length, 1);
-  const patchProp = docs[0].proposals.find((p) => p.kind === "patch")!;
-  assert.ok(patchProp, "Grounded workspace content patch proposal must be generated");
-  assert.equal(patchProp.state, "preview");
-  assert.equal(patchProp.body, "− 当前预算总额为1200万元。\n+ 当前预算总额为980万元。");
-  assert.match(patchProp.risk, /实质内容/);
-
-  const mat = deliveryMaterial(journal, {
-    id: docs[0].id,
-    revision: docs[0].revision,
-    proposal: patchProp.id,
-  });
-  assert.deepEqual(mat.patch, {
-    before: "当前预算总额为1200万元。",
-    after: "当前预算总额为980万元。",
-  });
-
-  // Execute patch delivery end-to-end onto disk
-  const deliveryJournal = new DeliveryJournal(journal);
-  const desktopDelivery = new DesktopDelivery(
-    {
-      dataDir: parentDir,
-      configStore: {
-        listMailAccountsWithSecrets: async () => [],
-      },
-    },
-    { call: async (_op, cmd) => deliveryJournal.handle(cmd) },
-    async () => ({
-      enabled: true,
-      auth: db.auth,
-      options: { projects: [project], selection },
-      excludedRoot,
-    }),
-    async () => true,
+  } as unknown as MainRuntime;
+  const delivery = new ActionDelivery(
+    runtime,
+    store.db,
+    async () => access,
     () => {},
     {
       now: () => clock,
-      trash: async (p) => rmSync(p, { recursive: true, force: true }),
+      confirm: async () => true,
+      trash: async (p) => {
+        await moveToSystemTrash(p).catch(() => {});
+      },
     }
   );
-  t.after(() => desktopDelivery.close());
+  t.after(() => delivery.close());
 
-  const review = await desktopDelivery.deliveryReview({
-    id: docs[0].id,
-    revision: docs[0].revision,
-    proposal: patchProp.id,
-  });
-  const receipt = await desktopDelivery.deliveryIssue({ reviewId: review.reviewId });
+  const review = await delivery.deliveryReview({ id: cardId, revision: 1, proposal: verifiedPlan.id });
+  assert.equal(review.channel, "file_patch");
+  const receipt = await delivery.deliveryIssue({ reviewId: review.reviewId });
   assert.equal(receipt.status, "verified");
   assert.equal(
     readFileSync(budgetFile, "utf8"),
     "# 年度预算\n\n基础架构组 2026年四季度 容灾演练。当前预算总额为980万元。\n"
   );
-  assert.equal(projectActivePreviews(db, docs)[0].proposals.length, 0);
-
-  // Also verify deliveryMaterial fails closed if a content patch introduces an ungrounded number (850万元)
-  const badBody = "− 当前预算总额为1200万元。\n+ 当前预算总额为850万元。";
-  const badDoc = {
-    ...docs[0],
-    proposals: docs[0].proposals.map((p) => (p.id === patchProp.id ? { ...p, body: badBody } : p)),
-  };
-  db.run("UPDATE matters SET data=? WHERE id=?", JSON.stringify(badDoc), docs[0].id);
-  const badProp = badDoc.proposals.find((p) => p.id === patchProp.id)!;
-  db.run(
-    "UPDATE duty_outputs SET data=?, proof=? WHERE id=?",
-    JSON.stringify(badProp),
-    outputProof(badProp),
-    patchProp.id
+  await assert.rejects(
+    delivery.deliveryReview({ id: cardId, revision: 1, proposal: verifiedPlan.id }),
+    /重复/
   );
+
+  // Tampered preview introducing ungrounded amount (850万元) without matching intent fails closed
+  const tamperedFacets: LiteFacets = {
+    ...facets,
+    filePlans: [
+      {
+        ...verifiedPlan,
+        preview: "− 当前预算总额为1200万元。\n+ 当前预算总额为850万元。",
+      },
+    ],
+  };
+  store.db
+    .prepare("UPDATE work_cards SET facets_json=? WHERE card_id=?")
+    .run(JSON.stringify(tamperedFacets), cardId);
   assert.throws(
-    () =>
-      deliveryMaterial(journal, {
-        id: docs[0].id,
-        revision: docs[0].revision,
-        proposal: patchProp.id,
-      }),
-    /依据|数字|数量|850/
+    () => actionMaterial(store.db, auth, { id: cardId, revision: 1, proposal: verifiedPlan.id }, clock),
+    /已变化/
+  );
+
+  // Workbook amount audit rejects ungrounded 850万元 figure against verified totals
+  assert.equal(
+    verifyDraftAmountsAgainstWorkbook(
+      "财务已确认按850万元更新预算。",
+      [
+        {
+          ...verifiedPlan,
+          workbook: {
+            source: "预算表",
+            destination: "",
+            row: 2,
+            totals: [{ label: "预算总额(万元)", before: 1200, remaining: 980, moved: 220 }],
+            cells: [],
+          },
+        },
+      ],
+      undefined,
+      ["原预算总额1200万元应更正为980万元。"]
+    ),
+    false
   );
 });
 

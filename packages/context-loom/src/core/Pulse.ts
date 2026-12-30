@@ -10,7 +10,11 @@ import type {
 import type { ConnectorChangeSet } from "@veloom/shared/ConnectorReadTypes.js";
 import { check, date, hash, iso, key, type Authorization, type Grant } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
-import type { Journal } from "./Journal.js";
+
+export interface PulseHost {
+  readonly db: CoreDatabase;
+  now(): number;
+}
 
 const minute = 60000;
 const day = 1440 * minute;
@@ -504,7 +508,7 @@ export function pulsePlan(
   return { ...wake, ...(Object.keys(from).length ? { from } : {}) };
 }
 
-export function controlPulse(journal: Journal, input: PulseCommand): WakePlan {
+export function controlPulse(journal: PulseHost, input: PulseCommand): WakePlan {
   const { db } = journal;
   const auth = db.auth;
   check(input.revision === auth.revision, "后台范围已改变");

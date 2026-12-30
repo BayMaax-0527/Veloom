@@ -4,55 +4,86 @@
  */
 import assert from "node:assert/strict";
 import { realpath } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { app } from "electron";
+import { LoomLiteDb } from "../../packages/context-loom/src/lite/LoomLiteDb.js";
+import { runLoom } from "../../packages/context-loom/src/lite/LoomUnderstand.js";
+import type { LiteIO } from "../../packages/context-loom/src/lite/LoomWork.js";
 import { coreCompletion } from "../../apps/desktop/src/CoreModel.js";
+import { toLiteOriginal } from "../../apps/desktop/src/LiteSources.js";
 import { electronFetch } from "../../apps/desktop/src/MainRuntime.js";
-import { selectedProfile } from "./LiveProfile.js";
-import { runScenario } from "./CoreScenario.js";
+import { bindings, manager, streams } from "./LiteAcceptanceData.js";
+import { matchesEvalModelId, selectedProfile } from "./LiveProfile.js";
 
 async function acceptance(root: string) {
   const isolated = await realpath(root);
   assert.equal(dirname(isolated), await realpath("/tmp"));
   assert.match(basename(isolated), /^veloom-live-[a-zA-Z0-9]+$/);
   const { profile, model, thoughtLevel } = await selectedProfile();
-  console.log(JSON.stringify({ model, thoughtLevel, suite: process.argv.at(-1) }));
-  await runScenario(
-    root,
-    process.argv.at(-1) ?? "",
-    profile.id,
-    model,
-    async (req, signal) => {
-      const facts = JSON.parse(req.input).facts ?? [];
-      const aliases = Object.fromEntries(
-        facts
-          .filter((f: { doc?: string }) => f.doc)
-          .map((f: { when: string; title: string; doc: string }) => [f.when + " " + f.title, f.doc])
-      );
-      const result = await coreCompletion(
-        profile,
-        model,
-        req,
+  const arg = process.argv.at(-1) ?? "";
+  const suite = Object.hasOwn(streams, arg) ? arg : Object.keys(streams)[0]!;
+  console.log(JSON.stringify({ model, thoughtLevel, suite }));
+
+  const store = new LoomLiteDb(join(isolated, "loom-lite.sqlite"));
+  const observed = new Map<string, string>();
+  try {
+    for (const [index, batch] of streams[suite]!.entries()) {
+      const now = Date.parse(batch.at);
+      for (const b of bindings) {
+        store.source({
+          source_id: b.source,
+          domain: b.domain,
+          category: b.category,
+          collection_state: "active",
+          access_tier: "full",
+          last_synced_at: now,
+          last_gap_note: b.category === "cli" ? (batch.gap ?? "") : "",
+        });
+      }
+      for (const observation of batch.input) {
+        const b = bindings.find((x) => x.source === observation.source)!;
+        const id = store.ingest(toLiteOriginal(b, observation.original, now));
+        observed.set(id, observation.original.text);
+      }
+      const signal = new AbortController().signal;
+      const io: LiteIO = {
+        now,
+        owner: manager.name,
+        role: manager.role,
+        rules: manager.rules,
         signal,
-        electronFetch,
-        undefined,
-        thoughtLevel
-      );
-      console.log(
-        JSON.stringify({
-          response: req.stage,
-          hash: req.hash,
-          reported: result.reported,
-          tokens: result.tokens,
-          error: result.rejected,
-          ...(process.env.VELOOM_EVAL_DEBUG === "1" ? { output: result.text, aliases } : {}),
-        })
-      );
-      assert.equal(result.reported, model);
-      return result;
-    },
-    (entry) => console.log(JSON.stringify(entry))
-  );
+        infer: async (req) => {
+          const result = await coreCompletion(
+            profile,
+            model,
+            req,
+            signal,
+            electronFetch,
+            undefined,
+            thoughtLevel
+          );
+          console.log(
+            JSON.stringify({
+              response: req.stage,
+              hash: req.hash,
+              reported: result.reported,
+              tokens: result.tokens,
+              error: result.rejected,
+              ...(process.env.VELOOM_EVAL_DEBUG === "1" ? { output: result.text } : {}),
+            })
+          );
+          assert.ok(matchesEvalModelId(model, result.reported));
+          assert.ok(!result.rejected, result.rejected);
+          return result.text;
+        },
+        lookup: async (ids) => ids.map((originalId) => ({ originalId, text: observed.get(originalId) })),
+      };
+      const outcome = await runLoom(store, io);
+      console.log(JSON.stringify({ batch: index, at: batch.at, ...outcome }));
+    }
+  } finally {
+    store.close();
+  }
 }
 
 app.setName("veloom");

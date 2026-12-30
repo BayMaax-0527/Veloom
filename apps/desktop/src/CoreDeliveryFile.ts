@@ -23,8 +23,8 @@ import {
   ticketId,
   type DeliveryMaterial,
   type SourceCheck,
+  type Verification,
 } from "@veloom/context-loom/core/DeliveryPrimitives.js";
-import type { Verification } from "@veloom/context-loom/core/Delivery.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";

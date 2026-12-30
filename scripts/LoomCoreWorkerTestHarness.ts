@@ -2,7 +2,7 @@ import { mkdir, utimes, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import type { HostQuery } from "../apps/desktop/src/CoreWire.js";
+import type { HostQuery } from "../apps/desktop/src/CoreReadSession.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { hash, type Request } from "../packages/context-loom/src/core/Contracts.js";
 import type { ApiProviderProfile, MailAccountConfig } from "../packages/shared/src/Types.js";

@@ -6,16 +6,11 @@ import test from "node:test";
 import { chatBinding, readChat } from "../apps/desktop/src/CoreChatSource.js";
 import { projectBinding, readProject } from "../apps/desktop/src/CoreSources.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
-import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
-import { Documents } from "../packages/context-loom/src/core/Documents.js";
-import { Journal } from "../packages/context-loom/src/core/Journal.js";
-import { changeTask, listTasks } from "../packages/context-loom/src/core/Tasks.js";
 import {
   extractPureUserChatTextForLoom,
   VELOOM_CANVAS_CONTEXT_CLOSE,
   VELOOM_CANVAS_CONTEXT_OPEN,
 } from "../packages/shared/src/ChatUserTextFilter.js";
-import type { CoreDocument, CoreProposal } from "../packages/shared/src/LoomCoreTypes.js";
 import { formatUserFacingLoomIssue } from "../packages/shared/src/LoomIssueFormatter.js";
 
 test("P0-7: extractPureUserChatTextForLoom & CoreChatSource strip auto-injected workspace/mindmap excerpts while preserving user-typed statements", async () => {
@@ -122,8 +117,7 @@ test("P1-8: skipped Office files surface setting hint", async () => {
   }
 });
 
-test("P1-19, P2-7 & P2-8: cross-matter self-commitment dedup, pure AI reminder completion loop, and friendly issue formatting", async () => {
-  // P2-8 friendly issue formatting
+test("P2-8: friendly issue formatting hides internal stage prompts and raw error strings", () => {
   const formatted = formatUserFacingLoomIssue("文档未写入 · 工作日历 · 请归纳意义，不能直接照搬原句");
   assert.ok(formatted.includes("文档未写入"));
   assert.ok(!formatted.includes("请归纳意义"));
@@ -132,150 +126,4 @@ test("P1-19, P2-7 & P2-8: cross-matter self-commitment dedup, pure AI reminder c
   const stageFormatted = formatUserFacingLoomIssue("S1 · 2 块尚未归纳 · 模型没有返回完整对象");
   assert.ok(stageFormatted.startsWith("片段提取 · "));
   assert.ok(!stageFormatted.includes("模型没有返回完整对象"));
-
-  // P1-19 & P2-7 in CoreDatabase + Tasks
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "vl-b5-tasks-")));
-  try {
-    const coreDb = new CoreDatabase(dir);
-    try {
-      const clock = Date.parse("2026-12-14T04:00:00.000Z");
-      const journal = new Journal(coreDb, () => clock);
-
-      const sharedCommitmentEvidence = {
-        id: "ev-commit-1",
-        source: "chat:c1",
-        origin: "orig-chat-1",
-        version: "ver-1",
-        locator: "本人对话",
-        title: "本人对话记录",
-        when: "2026-12-14T02:00:00.000Z",
-        actor: "本人输入，未经事实核验",
-        quote: "我会在周五前提交容灾复盘报告。",
-        start: 0,
-        end: 15,
-        positions: ["本人对话"],
-        type: "request",
-        attribute: "本人承诺",
-        value: "在周五前提交容灾复盘报告",
-        subject: "我",
-        effective: "",
-      };
-
-      const makeDoc = (docId: string, propId: string, kind: CoreProposal["kind"] = "todo"): CoreDocument => ({
-        id: docId,
-        title: "事项 " + docId,
-        topic: "容灾复盘",
-        group: "架构组",
-        period: "2026Q4",
-        domain: "work",
-        status: "current",
-        revision: 1,
-        author: "model",
-        createdAt: "2026-12-14T03:00:00.000Z",
-        note: "",
-        body: "正文",
-        conclusion: "需跟进承诺。",
-        proposals: [
-          {
-            id: propId,
-            kind,
-            state: "preview",
-            title: "周五前提交容灾复盘报告",
-            why: "本人承诺跟进",
-            target: "",
-            body: "",
-            due: "周五前",
-            priority: "high",
-            options: [],
-            refs: ["ev-commit-1"],
-            risk: "",
-            edited: false,
-            request: "",
-          },
-        ],
-        links: [],
-        evidence: [sharedCommitmentEvidence],
-        unknowns: [],
-        reasons: [],
-        decisions: [],
-      });
-
-      const doc1 = makeDoc("matter-a", "prop-commit-a", "todo");
-      const doc2 = makeDoc("matter-b", "prop-commit-b", "todo");
-
-      // P1-19: Identical self-commitment referenced in two active matters deduplicates to 1 card
-      const deduped = listTasks(journal, [doc1, doc2]);
-      assert.equal(deduped.length, 1);
-      assert.equal(deduped[0]?.actionId, "prop-commit-a");
-
-      // Seed a published matter in coreDb so changeTask resolves Documents(journal).list()
-      const liveDoc: CoreDocument = {
-        ...doc1,
-        id: "matter-live",
-        proposals: [
-          {
-            id: "ai-reminder-1",
-            kind: "todo",
-            state: "preview",
-            title: "周五前提交容灾复盘报告",
-            why: "本人承诺",
-            target: "",
-            body: "",
-            due: "周五前",
-            priority: "high",
-            options: [],
-            refs: ["ev-commit-1"],
-            risk: "",
-            edited: false,
-            request: "",
-          },
-          {
-            id: "ai-draft-1",
-            kind: "draft",
-            state: "changed",
-            title: "邮件回复草稿",
-            why: "测试草稿不可直接标记完成",
-            target: "a@b.com",
-            body: "草稿正文",
-            due: "",
-            priority: "normal",
-            options: [],
-            refs: ["ev-commit-1"],
-            risk: "",
-            edited: false,
-            request: "",
-          },
-        ],
-      };
-      coreDb.run(
-        "INSERT INTO matters(id,revision,state,basis,data) VALUES(?,?,?,?,?)",
-        liveDoc.id,
-        liveDoc.revision,
-        "current",
-        "",
-        JSON.stringify(liveDoc)
-      );
-      const docsStore = new Documents(journal);
-
-      // Pure AI reminder todo ("ai-reminder-1") can be completed & reopened!
-      const completed = changeTask(journal, { op: "complete", actionId: "ai-reminder-1" });
-      assert.equal(completed.status, "completed_manually");
-      assert.equal(completed.origin, "ai");
-      const listedAfterComplete = listTasks(journal, docsStore.list());
-      assert.equal(
-        listedAfterComplete.find((t) => t.actionId === "ai-reminder-1")?.status,
-        "completed_manually"
-      );
-
-      const reopened = changeTask(journal, { op: "reopen", actionId: "ai-reminder-1" });
-      assert.equal(reopened.status, "pending");
-
-      // AI draft ("ai-draft-1") still rejects manual completion!
-      assert.throws(() => changeTask(journal, { op: "complete", actionId: "ai-draft-1" }), /手动/);
-    } finally {
-      coreDb.close();
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
 });

@@ -3,12 +3,12 @@ import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import { findAccess, type Access } from "./CoreAccess.js";
 import { inspectConnectorReads } from "./CoreConnectors.js";
 import { approvedTool, checkRetainedSources, preserveChoices, reviewAutomation } from "./CoreScope.js";
-import type { CoreWorkerClient } from "./CoreWorkerClient.js";
+import type { LiteStateClient } from "./LiteStateHost.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
 export async function resolveDesktopLoomAccess(params: {
   rt: MainRuntime;
-  client: CoreWorkerClient;
+  client: LiteStateClient;
   exportOrigins: Set<string>;
   onBindingsChanged: () => void;
   onReaderIds: (ids: Set<string>) => void;
@@ -33,7 +33,7 @@ export async function resolveDesktopLoomAccess(params: {
 
 export async function configureDesktopLoomScope(params: {
   rt: MainRuntime;
-  client: CoreWorkerClient;
+  client: LiteStateClient;
   input: CoreSelection;
   revision: number;
   approvedPlan?: string;

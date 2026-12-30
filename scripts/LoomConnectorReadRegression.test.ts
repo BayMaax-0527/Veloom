@@ -12,8 +12,13 @@ import {
 } from "../apps/desktop/src/CoreConnectors.js";
 import { Session, type ConnectorHost } from "../apps/desktop/src/CoreConnectorSession.js";
 import { program } from "../apps/desktop/src/CoreConnectorProcess.js";
-import { isolatedRoot, noon } from "./fixtures/CoreSamples.js";
-import { setUp } from "./fixtures/CoreHarness.js";
+import type { ReadPage } from "../packages/context-loom/src/core/Contracts.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import { runLoom } from "../packages/context-loom/src/lite/LoomUnderstand.js";
+import type { Access, ReadSession } from "../apps/desktop/src/CoreAccess.js";
+import type { HostJob } from "../apps/desktop/src/CoreReadSession.js";
+import { collectLiteSources, readingsLite } from "../apps/desktop/src/LiteSources.js";
+import { isolatedRoot, noon, owner } from "./fixtures/CoreSamples.js";
 
 const live = () => new AbortController().signal;
 const fixture = resolve("scripts/fixtures/ConnectorReadServer.mjs");
@@ -97,24 +102,98 @@ test("C stdio grants bind the original tool to one instance, give opaque changes
   assert.equal(hints.status, "complete", hints.reason);
   assert.equal(hints.changes.length, 1);
   assert.doesNotMatch(JSON.stringify(hints), /roster|名单|周南|fixture-user/);
-  const h = setUp(t, bindings);
-  const run = () =>
-    h.run({
-      ...h.service,
-      read(b, { until, signal, known }) {
-        return readConnector(runtime, b, grantForBinding(b, [first]), until, signal, known);
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const access = {
+    enabled: true,
+    auth: { revision: 1, engine: "test", selection: owner, bindings },
+    options: { projects: [], chats: [] },
+  } as unknown as Access;
+  let inferCalls = 0;
+  const run = async () => {
+    const controller = new AbortController();
+    const streams = new Map<string, AsyncIterator<ReadPage>>();
+    const session = {
+      token: "stdio-test",
+      access,
+      controller,
+      async handle(job: HostJob) {
+        const q = job.query;
+        if (q.kind === "check") return;
+        if (q.kind === "release") {
+          const it = streams.get(q.source);
+          streams.delete(q.source);
+          await it?.return?.(undefined);
+          return;
+        }
+        if (q.kind === "pull") {
+          let it = streams.get(q.binding.source);
+          if (!it) {
+            it = readConnector(
+              runtime,
+              q.binding,
+              grantForBinding(q.binding, [first]),
+              q.until,
+              controller.signal,
+              q.known ?? []
+            )[Symbol.asyncIterator]();
+            streams.set(q.binding.source, it);
+          }
+          const next = await it.next();
+          if (next.done) {
+            streams.delete(q.binding.source);
+            return null;
+          }
+          if (!next.value.next) {
+            streams.delete(q.binding.source);
+            await it.return?.(undefined);
+          }
+          return next.value;
+        }
+        return undefined;
+      },
+    } as unknown as ReadSession;
+    const collected = await collectLiteSources(store, session);
+    const before = inferCalls;
+    const understood = await runLoom(store, {
+      now,
+      owner: owner.name,
+      role: owner.role,
+      rules: owner.rules,
+      infer: async (req) => {
+        inferCalls += 1;
+        const m = JSON.parse(req.input).context.materials[0] as { id: string; text: string };
+        return JSON.stringify({
+          memoryOps: [
+            {
+              factKind: "decision",
+              topicKey: "人才盘点",
+              narrative: m.text,
+              citations: [{ originalId: m.id }],
+            },
+          ],
+          workOps: [],
+        });
       },
     });
-  assert.equal((await run()).status, "completed");
-  const source = h.journal.coverage()[0];
+    assert.deepEqual(understood.issues, []);
+    return { collected, calls: inferCalls - before };
+  };
+  const firstRun = await run();
+  assert.deepEqual(firstRun.collected.gaps, []);
+  const source = readingsLite(store, access)[0]!;
   assert.equal(source.status, "complete", source.gaps.join());
   assert.equal(source.received, 1);
-  assert.ok(source.fingerprint);
-  const docs = h.docs.list();
-  assert.equal(docs.length, 1);
-  assert.match(docs[0].body, /正式12人/);
-  assert.match(docs[0].evidence[0].locator, /first.*records.list.*roster/);
-  assert.equal((await run()).calls.length, 0);
+  const stored = store.db.prepare("SELECT raw_text, locator FROM originals WHERE active=1").all() as Array<{
+    raw_text: string;
+    locator: string;
+  }>;
+  assert.equal(stored.length, 1);
+  assert.match(stored[0]!.raw_text, /正式12人/);
+  assert.match(stored[0]!.locator, /first.*records.list.*roster/);
+  assert.equal((await run()).calls, 0);
   assert.deepEqual(await connectorChanges(runtime, binding, first, noon, live()), hints);
   servers[0].env!.VELOOM_FIXTURE_AT = "2026-12-08T02:00:00.000Z";
   assert.equal((await listConnectorReads(runtime, [first])).bindings.length, 0);

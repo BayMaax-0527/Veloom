@@ -9,7 +9,7 @@ import {
   type Original,
   type ReadPage,
 } from "../../packages/context-loom/src/core/Contracts.js";
-import { windowStart } from "../../packages/context-loom/src/core/Journal.js";
+import { windowStart } from "../../packages/context-loom/src/core/WindowAging.js";
 import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 
 export function isolatedRoot(t: TestContext) {

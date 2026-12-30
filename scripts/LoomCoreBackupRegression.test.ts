@@ -15,32 +15,29 @@ import {
   saveAutoArchive,
   saveUserArchive,
 } from "../apps/desktop/src/BackupRuntime.js";
+import { LiteStateHost } from "../apps/desktop/src/LiteStateHost.js";
 import { saveQuickInboxCapture } from "../apps/desktop/src/QuickInbox.js";
 import { GLOBAL_LOOM_ID } from "../packages/shared/src/LoomTypes.js";
-import { hash } from "../packages/context-loom/src/core/Contracts.js";
-import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
+import { FORMAT, hash, iso } from "../packages/context-loom/src/core/Contracts.js";
+import { restoreDeliveryGuards } from "../packages/context-loom/src/core/DeliveryGuards.js";
 import {
-  makeSnapshot,
   parseSnapshot,
-  recoverable,
-  restoreSnapshot,
-  sealedItems,
   type CoreBackup,
   type SnapshotPort,
-} from "../packages/context-loom/src/core/Snapshot.js";
-import { changeTask } from "../packages/context-loom/src/core/Tasks.js";
-import { setUp, task } from "./fixtures/CoreHarness.js";
-import { isolatedRoot, workspace } from "./fixtures/CoreSamples.js";
+} from "../packages/context-loom/src/core/SnapshotSchema.js";
+import { isolatedRoot, owner } from "./fixtures/CoreSamples.js";
 
 const entry = "state/matters.json";
-const archivePort = (db: CoreDatabase): SnapshotPort => ({
-  async snapshot() {
-    return makeSnapshot(db);
-  },
-  async restore(x) {
-    return restoreSnapshot(db, x);
-  },
+const archivePort = (host: LiteStateHost): SnapshotPort => ({
+  snapshot: () => host.call("backup"),
+  restore: (x) => host.call("restore", x),
 });
+function openHost(t: test.TestContext) {
+  const root = isolatedRoot(t);
+  const host = new LiteStateHost(root);
+  t.after(() => host.close());
+  return { root, host };
+}
 const outage = async (): Promise<never> => {
   throw new Error("worker unavailable · private-placeholder");
 };
@@ -53,12 +50,12 @@ const readPrefs = async (root: string) =>
   JSON.parse(await readFile(join(root, "config", "preferences.json"), "utf8"));
 
 test("T7 a failed or unverifiable worker snapshot is omitted explicitly and unrelated preferences remain portable", async (t) => {
-  const h = setUp(t);
-  await preferences(h.root);
-  const damaged = makeSnapshot(h.db);
+  const { root, host } = openHost(t);
+  await preferences(root);
+  const damaged = await host.call("backup");
   damaged.digest = "invalid";
   for (const core of [offline, { ...offline, snapshot: async () => damaged }]) {
-    const saved = await exportSanitizedBackupBuffer({ dataDir: h.root, core });
+    const saved = await exportSanitizedBackupBuffer({ dataDir: root, core });
     assert.match(saved.notice!, /未.*脉络/);
     assert.equal(saved.omittedCount, 1);
     assert.equal(saved.fileCount, 1);
@@ -81,11 +78,9 @@ test("T7 a failed or unverifiable worker snapshot is omitted explicitly and unre
 });
 
 test("T7 unavailable writer during restore cannot claim success for Loom or block unrelated restore", async (t) => {
-  const h = setUp(t);
-  h.seed();
-  await h.run();
-  await preferences(h.root);
-  const saved = await exportSanitizedBackupBuffer({ dataDir: h.root, core: archivePort(h.db) });
+  const { root, host } = openHost(t);
+  await preferences(root);
+  const saved = await exportSanitizedBackupBuffer({ dataDir: root, core: archivePort(host) });
   assert.ok(!saved.notice);
   assert.equal(saved.fileCount, 2);
   for (const core of [offline, undefined]) {
@@ -99,117 +94,84 @@ test("T7 unavailable writer during restore cannot claim success for Loom or bloc
   }
 });
 
-test("T7 restricted revisions, deleted personal notes and still sealed histories are omitted on subsequent exports", async (t) => {
-  const h = setUp(t);
-  h.seed();
-  await h.run();
-  const [d] = h.docs.list();
-  h.docs.change("edit", {
-    ...task(d.id, d.revision),
-    title: d.title,
-    body: d.body + "\n\n原授权范围内的手动批注",
-  });
-  const taskItem = changeTask(h.journal, { op: "create", domainScope: "personal", title: "私密的临时待办" });
-  changeTask(h.journal, { op: "delete", actionId: taskItem.actionId });
-  const raw = makeSnapshot(h.db);
-  assert.equal(raw.data.personal.length, 0);
-  assert.ok(!JSON.stringify(raw).includes("私密的临时待办"));
-  const freshRoot = isolatedRoot(t);
-  const fresh = new CoreDatabase(freshRoot);
-  t.after(() => fresh.close());
-  restoreSnapshot(fresh, raw);
-  const sealed = await exportSanitizedBackupBuffer({ dataDir: freshRoot, core: archivePort(fresh) });
-  assert.match(sealed.notice!, /未解锁/);
-  const zip = await JSZip.loadAsync(sealed.buffer);
-  const portable = await zip.file(entry)!.async("string");
-  assert.doesNotMatch(portable, /原授权范围内的手动批注|私密的临时待办/);
-  assert.ok(!parseSnapshot(JSON.parse(portable)).data.entries.length);
-  assert.equal(sealedItems(fresh).length, 1);
-  h.configure([workspace]);
-  for (let i = 0; i < 2; i++) {
-    const out = await exportSanitizedBackupBuffer({ dataDir: h.root, core: archivePort(h.db) });
-    assert.match(out.notice!, /未授权|撤权/);
-    const data = await (await JSZip.loadAsync(out.buffer)).file(entry)!.async("string");
-    assert.doesNotMatch(data, /原授权范围内的手动批注|私密的临时待办/);
-    assert.equal(parseSnapshot(JSON.parse(data)).data.entries.length, i);
-    if (i === 0) await h.run();
-  }
-});
+test("T7 snapshot schema validation enforces bounds and digest while backup/restore preserves delivery guards and profile", async (t) => {
+  const { host } = openHost(t);
+  const guardKey = hash("delivery-action-sample");
+  const auth = await host.call("auth");
+  await host.call(
+    "authorize",
+    { ...auth, selection: { ...owner, name: "林青", role: "项目负责人", rules: "保持简洁" } },
+    auth.revision
+  );
+  host.db.tx(() => restoreDeliveryGuards(host.db, [guardKey]));
 
-test("T7 edited preview history survives validation, foreign source, oversized identity or bogus reference cannot unlock records", async (t) => {
-  const h = setUp(t);
-  h.seed();
-  await h.run();
-  h.decision();
-  await h.run();
-  const [d] = h.docs.list();
-  const [proposal] = d.proposals;
-  h.docs.change("preview", { ...task(d.id, d.revision), proposal: proposal.id, body: "本人修改" });
-  const backup = makeSnapshot(h.db);
-  const edit = backup.data.entries[0].history.at(-1)!.editedPreview!;
-  Object.assign(edit, { before: proposal.body });
-  backup.digest = hash(backup.data);
+  const backup = await host.call("backup");
   const parsed = parseSnapshot(backup);
-  assert.deepEqual(parsed.data.entries[0].history.at(-1)?.editedPreview, edit);
-  const changed = (fn: (b: CoreBackup) => void) => {
+  assert.equal(parsed.data.format, FORMAT);
+  assert.deepEqual(parsed.data.deliveryGuards, [guardKey]);
+  assert.equal(parsed.data.profile.name, "林青");
+
+  const mutated = (fn: (b: CoreBackup) => void) => {
     const next = structuredClone(parsed);
     fn(next);
     next.digest = hash(next.data);
     return next;
   };
   for (const invalid of [
-    changed((b) => {
+    { ...structuredClone(parsed), digest: "0".repeat(64) },
+    mutated((b) => {
       b.data.profile.name = "A".repeat(81);
     }),
-    changed((b) => {
-      b.data.entries[0].references[0].source = "other";
+    mutated((b) => {
+      b.data.profile.role = "R".repeat(181);
     }),
-    changed((b) => {
-      b.data.entries[0].references[0].end = 999999;
+    mutated((b) => {
+      b.data.deliveryGuards = ["not-a-sha256-digest"];
     }),
-    changed((b) => {
-      b.data.entries[0].edits[0].body = "和最终手动修订不符的文字";
+    mutated((b) => {
+      (b.data as Record<string, unknown>).unexpected = true;
     }),
-    changed((b) => {
-      b.data.entries[0].history[0].author = "decision";
+    mutated((b) => {
+      (b.data as Record<string, unknown>).format = "wrong.format";
     }),
-  ])
+  ]) {
     assert.throws(() => parseSnapshot(invalid));
+  }
 
-  const root = isolatedRoot(t);
-  const db = new CoreDatabase(root);
-  t.after(() => db.close());
-  restoreSnapshot(db, parsed);
-  db.set("auth", h.db.auth);
-  const stale = d.evidence.map((e) => ({ ...e, version: e.version + "-expired" }));
-  assert.ok(!recoverable(db, d.id, stale));
-  assert.ok(
-    !recoverable(
-      db,
-      d.id,
-      d.evidence.map((e) => ({ ...e, locator: "swapped" }))
-    )
-  );
-  assert.ok(recoverable(db, d.id, d.evidence));
+  // Restore without lite payload keeps current auth intact while restoring deliveryGuards
+  const { host: targetGuardOnly } = openHost(t);
+  const guardNotice = await targetGuardOnly.call("restore", parsed);
+  assert.match(guardNotice, /防重/);
+  assert.deepEqual(await targetGuardOnly.call("guardKeys"), [guardKey]);
+  assert.equal((await targetGuardOnly.call("auth")).selection.name, "");
+
+  // Restore with lite payload restores both deliveryGuards and profile selection
+  const { host: targetWithLite } = openHost(t);
+  const withLiteData = { ...parsed.data, takenAt: iso(Date.now()), lite: { version: 1 } };
+  const withLite = parseSnapshot({ data: withLiteData, digest: hash(withLiteData) });
+  const liteNotice = await targetWithLite.call("restore", withLite);
+  assert.match(liteNotice, /记忆/);
+  assert.deepEqual(await targetWithLite.call("guardKeys"), [guardKey]);
+  assert.equal((await targetWithLite.call("auth")).selection.name, "林青");
 });
 
 test("T7 host authorization check never reenters the config lock, bind changes and failed cancellation isolate the core", async (t) => {
-  const h = setUp(t);
-  await preferences(h.root);
+  const { root, host: stateHost } = openHost(t);
+  await preferences(root);
   const events: string[] = [];
   let lock = false;
   let changeBinding = false;
   let coreUp = true;
   const projects: Array<{ id: string; path: string }> = [];
   const host = {
-    dataDir: h.root,
+    dataDir: root,
     db: { listProjects: () => projects },
     configStore: {
       async withBackupLock<T>(fn: () => Promise<T>) {
         assert.equal(lock, false);
         lock = true;
         events.push("lock");
-        if (changeBinding) projects.push({ id: "fresh", path: h.root });
+        if (changeBinding) projects.push({ id: "fresh", path: root });
         try {
           return await fn();
         } finally {
@@ -219,7 +181,7 @@ test("T7 host authorization check never reenters the config lock, bind changes a
       },
     },
     loomCore: {
-      ...archivePort(h.db),
+      ...archivePort(stateHost),
       async refresh() {
         assert.equal(lock, false);
         events.push("refresh");
@@ -228,7 +190,7 @@ test("T7 host authorization check never reenters the config lock, bind changes a
       async snapshot() {
         events.push("snapshot");
         assert.equal(lock, true);
-        return makeSnapshot(h.db);
+        return stateHost.call("backup");
       },
       async cancel() {
         events.push("cancel");
@@ -269,11 +231,11 @@ test("T7 host authorization check never reenters the config lock, bind changes a
 });
 
 test("T7 partial manual and automatic archives preserve the latest complete archive and ignore unrelated files", async (t) => {
-  const h = setUp(t);
-  await preferences(h.root);
-  const full = await exportSanitizedBackupBuffer({ dataDir: h.root, core: archivePort(h.db) });
-  const partial = await exportSanitizedBackupBuffer({ dataDir: h.root, core: offline });
-  const file = join(h.root, "portable.zip");
+  const { root, host } = openHost(t);
+  await preferences(root);
+  const full = await exportSanitizedBackupBuffer({ dataDir: root, core: archivePort(host) });
+  const partial = await exportSanitizedBackupBuffer({ dataDir: root, core: offline });
+  const file = join(root, "portable.zip");
   await saveUserArchive(file, full);
   const second = await saveUserArchive(file, partial);
   assert.notEqual(file, second.savedPath);
@@ -281,28 +243,28 @@ test("T7 partial manual and automatic archives preserve the latest complete arch
   assert.ok((await readFile(file)).equals(full.buffer));
   assert.ok((await readFile(second.savedPath)).equals(partial.buffer));
   assert.equal((await lstat(second.savedPath)).nlink, 1);
-  const first = await saveAutoArchive(h.root, full, 3);
-  const unrelated = join(h.root, "auto-backups", "veloom-auto-user.zip");
-  const borrowed = join(h.root, "auto-backups", "veloom-auto-2000-01-01T00-00-00-000Z-000000.zip");
+  const first = await saveAutoArchive(root, full, 3);
+  const unrelated = join(root, "auto-backups", "veloom-auto-user.zip");
+  const borrowed = join(root, "auto-backups", "veloom-auto-2000-01-01T00-00-00-000Z-000000.zip");
   await writeFile(unrelated, "leave untouched");
   await symlink(file, borrowed);
-  for (let i = 0; i < 5; ++i) await saveAutoArchive(h.root, partial, 3);
+  for (let i = 0; i < 5; ++i) await saveAutoArchive(root, partial, 3);
   assert.ok((await readFile(first.savedPath)).equals(full.buffer));
-  assert.deepEqual(await backupSummary(h.root), { count: 3, partial: true });
+  assert.deepEqual(await backupSummary(root), { count: 3, partial: true });
   assert.equal(await readFile(unrelated, "utf8"), "leave untouched");
   assert.ok((await lstat(borrowed)).isSymbolicLink());
-  const next = await saveAutoArchive(h.root, full, 1);
+  const next = await saveAutoArchive(root, full, 1);
   assert.equal(next.totalCopies, 1);
-  assert.deepEqual(await backupSummary(h.root), { count: 1, partial: false });
+  assert.deepEqual(await backupSummary(root), { count: 1, partial: false });
   assert.ok((await readFile(file)).equals(full.buffer));
 });
 
 for (const mode of ["manual", "auto"] as const) {
   test(`T7 incomplete inbox originals protect the last complete ${mode} archive even with a healthy worker`, async (t) => {
-    const h = setUp(t);
-    const context = { dataDir: h.root, core: archivePort(h.db) };
+    const { root, host } = openHost(t);
+    const context = { dataDir: root, core: archivePort(host) };
     const capture = await saveQuickInboxCapture({
-      dataDir: h.root,
+      dataDir: root,
       projectId: GLOBAL_LOOM_ID,
       now: new Date(2026, 11, 8, 9, 30),
       input: { images: [{ fileName: "sample.png", mimeType: "image/png", dataBase64: "AQI=" }] },
@@ -311,11 +273,11 @@ for (const mode of ["manual", "auto"] as const) {
     assert.ok(!full.notice);
     const save = (source: typeof full) =>
       mode === "manual"
-        ? saveUserArchive(join(h.root, "original.zip"), source)
-        : saveAutoArchive(h.root, source, 1);
+        ? saveUserArchive(join(root, "original.zip"), source)
+        : saveAutoArchive(root, source, 1);
     const first = await save(full);
-    const image = join(h.root, capture.receipt.imagePaths[0]);
-    await rename(image, join(h.root, "moved.png"));
+    const image = join(root, capture.receipt.imagePaths[0]);
+    await rename(image, join(root, "moved.png"));
     if (mode === "auto") await writeFile(image, "modified");
     const partial = await exportSanitizedBackupBuffer(context);
     assert.equal(partial.omittedCount, 1);
@@ -329,18 +291,18 @@ for (const mode of ["manual", "auto"] as const) {
     const restored = await restoreSanitizedBackupBuffer({ dataDir: target, zipBuffer: partial.buffer });
     assert.ok(restored.ok, restored.error);
     assert.match(restored.notice!, /收集箱/);
-    const combined = await exportSanitizedBackupBuffer({ dataDir: h.root, core: offline });
+    const combined = await exportSanitizedBackupBuffer({ dataDir: root, core: offline });
     assert.match(combined.notice!, /收集箱/);
     assert.match(combined.notice!, /未包含脉络/);
   });
 }
 
 test("T7 intentional configuration exclusions do not mark an inbox backup incomplete", async (t) => {
-  const h = setUp(t);
-  const folder = join(h.root, "config", "skills", "sample");
+  const { root, host } = openHost(t);
+  const folder = join(root, "config", "skills", "sample");
   await mkdir(folder, { recursive: true });
   await writeFile(join(folder, ".env"), "synthetic");
-  const saved = await exportSanitizedBackupBuffer({ dataDir: h.root, core: archivePort(h.db) });
+  const saved = await exportSanitizedBackupBuffer({ dataDir: root, core: archivePort(host) });
   assert.equal(saved.omittedCount, 1);
   assert.equal(saved.notice, undefined);
   const zip = await JSZip.loadAsync(saved.buffer);

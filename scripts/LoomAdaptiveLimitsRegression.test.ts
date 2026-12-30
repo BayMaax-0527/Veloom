@@ -6,16 +6,21 @@ import {
   resetCoreModelCircuitBreaker,
 } from "../apps/desktop/src/CoreModel.js";
 import { coreProvider, coreRoute } from "../apps/desktop/src/CoreProvider.js";
-import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
-import { hash, type Request, type Services } from "../packages/context-loom/src/core/Contracts.js";
-import { compactMatterMaterial } from "../packages/context-loom/src/core/PromptBudget.js";
+import { hash, type Request } from "../packages/context-loom/src/core/Contracts.js";
+import {
+  compactMatterMaterial,
+  isCallTimeoutMessage,
+  isContextOverflowMessage,
+  isHighThoughtLevel,
+  isOutputTruncationMessage,
+  isSplittableBatchError,
+} from "../packages/context-loom/src/core/PromptBudget.js";
 import type { Observation } from "../packages/context-loom/src/core/Evidence.js";
 import type { CoreProgress, SourceCoverage } from "../packages/shared/src/LoomCoreTypes.js";
 import type { ApiProviderProfile } from "../packages/shared/src/Types.js";
 import { continuableSources, shouldAutoContinueBacklog } from "../packages/ui/src/components/CoreOverview.js";
-import { setUp } from "./fixtures/CoreHarness.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
-import { original, samples, workspace } from "./fixtures/CoreSamples.js";
+import { workspace } from "./fixtures/CoreSamples.js";
 
 function makeReq(stage: Request["stage"] = "S1", input = '{"blocks":[]}'): Request {
   return {
@@ -29,27 +34,27 @@ function makeReq(stage: Request["stage"] = "S1", input = '{"blocks":[]}'): Reque
 test("CoreModel omits artificial max_tokens for OpenAI-compatible & Gemini unregistered models, blocks Anthropic/Claude, and detects context overflow", async () => {
   resetCoreModelCircuitBreaker();
 
-  // 1. OpenAI-compatible unregistered reasoning model (e.g. deepseek-v4.1-flash): no max_tokens / max_completion_tokens
+  // 1. OpenAI-compatible unregistered reasoning model: no max_tokens / max_completion_tokens
   const openAiProfile: ApiProviderProfile = {
     id: "opencode-test",
     name: "OpenCode",
     protocol: "openai-compatible",
     baseUrl: "https://opencode.example.test/v1",
     apiKey: "sk-test",
-    models: ["deepseek-v4.1-flash"],
-    defaultModel: "deepseek-v4.1-flash",
+    models: ["deepseek-reasoning-flash"],
+    defaultModel: "deepseek-reasoning-flash",
     enabled: true,
   };
   let seenOpenAiBody: Record<string, unknown> = {};
   const openAiReply = await coreCompletion(
     openAiProfile,
-    "deepseek-v4.1-flash",
+    "deepseek-reasoning-flash",
     makeReq(),
     new AbortController().signal,
     async (_url, init) => {
       seenOpenAiBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return Response.json({
-        model: "deepseek-v4.1-flash",
+        model: "deepseek-reasoning-flash",
         choices: [{ finish_reason: "stop", message: { role: "assistant", content: '{"ok":true}' } }],
         usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
       });
@@ -115,7 +120,7 @@ test("CoreModel omits artificial max_tokens for OpenAI-compatible & Gemini unreg
   await assert.rejects(
     coreCompletion(
       openAiProfile,
-      "deepseek-v4.1-flash",
+      "deepseek-reasoning-flash",
       makeReq(),
       new AbortController().signal,
       async () =>
@@ -134,7 +139,7 @@ test("CoreModel omits artificial max_tokens for OpenAI-compatible & Gemini unreg
   await assert.rejects(
     coreCompletion(
       openAiProfile,
-      "deepseek-v4.1-flash",
+      "deepseek-reasoning-flash",
       makeReq(),
       new AbortController().signal,
       async () => new Response("payload too large", { status: 413 })
@@ -143,73 +148,29 @@ test("CoreModel omits artificial max_tokens for OpenAI-compatible & Gemini unreg
   );
 });
 
-test("S1 adaptively splits batches on output truncation and context overflow, extracting all 6 blocks in one run", async (t) => {
-  const h = setUp(t, [workspace]);
-  const docs = Array.from({ length: 6 }, (_, i) =>
-    original(
-      `运营组 2026年四季度 城市花园样本${i + 1}。当前进度为第${i + 1}阶段，预算为${(i + 1) * 10}万元。`,
-      `f${i + 1}.md`
-    )
-  );
-  h.set(workspace, ...docs);
+test("PromptBudget classifies overflow/truncation/timeout errors and compactMatterMaterial preserves pinned requests & multi-origin coverage", () => {
+  assert.equal(isHighThoughtLevel("high"), true);
+  assert.equal(isHighThoughtLevel("max"), true);
+  assert.equal(isHighThoughtLevel("low"), false);
+  assert.equal(isContextOverflowMessage("本次输入超出所选模型上下文上限"), true);
+  assert.equal(isOutputTruncationMessage("模型输出截断，请限制关系数量和摘要篇幅"), true);
+  assert.equal(isCallTimeoutMessage("模型单次响应超时，已保留当前断点"), true);
+  assert.equal(isSplittableBatchError("本次输入超出所选模型上下文上限"), true);
+  assert.equal(isSplittableBatchError("模型输出截断"), true);
+  assert.equal(isSplittableBatchError("模型单次响应超时"), true);
+  assert.equal(isSplittableBatchError("普通权限错误"), false);
 
-  const observedBatchSizes: number[] = [];
-  const truncatingService: Services = {
-    ...h.service,
-    async infer(req, signal) {
-      if (req.stage !== "S1") return h.service.infer(req, signal);
-      const parsed = JSON.parse(req.input) as { origins: unknown[] };
-      observedBatchSizes.push(parsed.origins.length);
-      // Simulate a model that truncates whenever more than 2 origins are sent in a single S1 prompt.
-      if (parsed.origins.length > 2) {
-        return {
-          reported: fixtureModel,
-          text: "",
-          rejected: "模型输出截断，请限制关系数量和摘要篇幅",
-        };
-      }
-      return h.service.infer(req, signal);
-    },
-  };
-
-  const result = await h.run(truncatingService);
-  assert.equal(result.status, "completed", JSON.stringify(result.issues));
-  assert.equal(h.journal.coverage()[0]?.processed, 6);
-  assert.equal(h.journal.coverage()[0]?.blocks, 6);
-  // First batch of 6 splits -> 3 (truncates -> 2 + 1) + 3 (capped to 2 + 1 or split)
-  assert.equal(observedBatchSizes[0], 6);
-  assert.ok(observedBatchSizes.includes(3));
-  assert.ok(observedBatchSizes.includes(2));
-});
-
-test("S2/S3 lifts the old 56k char wall and reactively compacts oversized matters when a small model overflows", async (t) => {
-  const h = setUp(t, [workspace]);
-  // Create a matter with many background facts across 4 files so S2 analyzeRequest exceeds 10k chars.
-  const files = Array.from({ length: 12 }, (_, idx) => {
-    const day = String(1 + (idx % 7)).padStart(2, "0");
-    return original(
-      `运营组 2026年四季度 城市花园计划。第${idx + 1}号排查记录：` +
-        `场地与管网方案背景补充说明。`.repeat(14) +
-        (idx === 0
-          ? "陈澈，请你周五前确认是否按120万元上报预算。"
-          : `分项${idx + 1}预算测算为${10 + idx}万元。`),
-      `garden-${String(idx + 1).padStart(2, "0")}.md`,
-      { when: `2026-12-${day}T02:00:00.000Z` }
-    );
-  });
-  h.set(workspace, ...files);
-
-  // Also test compactMatterMaterial directly on a massive 70,000-char payload (exceeding old 56k cap)
+  // Test compactMatterMaterial directly on a massive 70,000-char payload (exceeding old 56k cap)
   const manyObs: Observation[] = Array.from({ length: 160 }, (_, idx) => {
     const id = `orig-${idx % 4}`;
     const quote =
       `城市花园计划第 ${idx + 1} 条背景明细：` + "详细说明文本".repeat(40) + ` 数值 ${idx + 1} 万元。`;
     return {
       view: {
-        id: `v-${idx}`,
+        id: `view-${idx}`,
         source: workspace.source,
         origin: id,
-        version: "v1",
+        version: "rev-a",
         locator: `doc-${idx % 4}.md`,
         title: `doc-${idx % 4}.md`,
         when: new Date(Date.parse("2026-12-01T00:00:00.000Z") + idx * 3600_000).toISOString(),
@@ -229,7 +190,7 @@ test("S2/S3 lifts the old 56k char wall and reactively compacts oversized matter
         source: workspace.source,
         object: `doc-${idx % 4}.md`,
         origin: id,
-        version: "v1",
+        version: "rev-a",
         locator: `doc-${idx % 4}.md`,
         title: `doc-${idx % 4}.md`,
         when: new Date(Date.parse("2026-12-01T00:00:00.000Z") + idx * 3600_000).toISOString(),
@@ -294,72 +255,9 @@ test("S2/S3 lifts the old 56k char wall and reactively compacts oversized matter
   // All 4 distinct origins remain represented!
   const originsKept = new Set(compacted.payload.facts.map((f) => manyObs[f.n - 1]!.original.origin));
   assert.equal(originsKept.size, 4);
-
-  // End-to-end: test S2 consolidated reasoning reactive shrink when small model overflows
-  const analyzeInputSizes: number[] = [];
-  const tightContextService: Services = {
-    ...h.service,
-    async infer(req, signal) {
-      if (req.stage === "S2") {
-        const parsed = JSON.parse(req.input) as { documents?: unknown[] };
-        if (Array.isArray(parsed.documents)) {
-          analyzeInputSizes.push(req.input.length);
-          if (analyzeInputSizes.length === 1) {
-            throw new Error("本次输入超出所选模型上下文上限");
-          }
-        }
-      }
-      return h.service.infer(req, signal);
-    },
-  };
-  const runResult = await h.run(tightContextService);
-  assert.equal(runResult.status, "completed", JSON.stringify(runResult.issues));
-  assert.ok(
-    analyzeInputSizes.length >= 2 && analyzeInputSizes[1]! < analyzeInputSizes[0]!,
-    `Expected S2 reasoning payload to shrink reactively, saw: ${JSON.stringify(analyzeInputSizes)}`
-  );
 });
 
-test("Journal.visibleProgress retains same-scope previousIssues across zero-call manual cancel and backlog helpers gate auto-continuation", async (t) => {
-  const h = setUp(t, [workspace]);
-  h.set(workspace, original(samples.role, "a"));
-
-  // Run 1 fails S1 with truncation
-  const failRun = await h.run({
-    ...h.service,
-    async infer(req, signal) {
-      if (req.stage === "S1") {
-        return { reported: fixtureModel, text: "", rejected: "模型输出截断，请限制关系数量和摘要篇幅" };
-      }
-      return h.service.infer(req, signal);
-    },
-  });
-  assert.equal(failRun.status, "partial");
-
-  // Run 2 starts and is cancelled before any model call completes
-  const grant = h.journal.start(fixtureModel, h.db.auth.revision, "2026-12-16T01:00:00.000Z", {
-    trigger: "retry",
-  });
-  assert.ok(grant.runId);
-  h.journal.cancel(true);
-
-  const visible = h.journal.visibleProgress();
-  assert.equal(visible?.status, "cancelled");
-  assert.equal(visible?.calls.length, 0);
-  assert.ok(
-    visible?.previousIssues?.some((m) => m.includes("模型输出截断")),
-    JSON.stringify(visible)
-  );
-
-  // Scope revision change must never leak previousIssues from old scope
-  h.journal.configure(
-    { ...h.db.auth, selection: { ...h.db.auth.selection, role: "新角色" } },
-    h.db.auth.revision
-  );
-  const afterScopeChange = h.journal.visibleProgress();
-  assert.equal(afterScopeChange?.previousIssues, undefined);
-
-  // Backlog continuation helpers
+test("CoreOverview backlog helpers gate auto-continuation and pick continuable sources", () => {
   const baseProgress: CoreProgress = {
     runId: "r1",
     stage: "S4",
@@ -419,7 +317,7 @@ test("Journal.visibleProgress retains same-scope previousIssues across zero-call
   assert.deepEqual(continuableSources({ coverage: cov }), ["workspace:a"]);
 });
 
-test("High thoughtLevel streams SSE by default, rejects truncated SSE streams without finish_reason, unlocks reasoning-only caps, and S1 batches/splits cleanly on high effort & timeout", async (t) => {
+test("High thoughtLevel streams SSE by default, rejects truncated SSE streams without finish_reason, and unlocks reasoning-only caps", async () => {
   resetCoreModelCircuitBreaker();
   const profile: ApiProviderProfile = {
     id: "opencode-high",
@@ -427,14 +325,14 @@ test("High thoughtLevel streams SSE by default, rejects truncated SSE streams wi
     protocol: "openai-compatible",
     baseUrl: "https://opencode.example.test/v1",
     apiKey: "sk-high",
-    models: ["deepseek-v4.1-flash"],
-    defaultModel: "deepseek-v4.1-flash",
+    models: ["deepseek-reasoning-flash"],
+    defaultModel: "deepseek-reasoning-flash",
     enabled: true,
   };
   const plan = coreProvider(
     {
       defaultProviderId: "api:opencode-high",
-      defaultModelId: "deepseek-v4.1-flash",
+      defaultModelId: "deepseek-reasoning-flash",
       defaultThoughtLevel: "high",
     },
     [profile]
@@ -460,12 +358,12 @@ test("High thoughtLevel streams SSE by default, rejects truncated SSE streams wi
       const sse = [
         "data: " +
           JSON.stringify({
-            model: "deepseek-v4.1-flash",
+            model: "deepseek-reasoning-flash",
             choices: [{ delta: { role: "assistant", reasoning_content: "deep thought..." } }],
           }),
         "data: " +
           JSON.stringify({
-            model: "deepseek-v4.1-flash",
+            model: "deepseek-reasoning-flash",
             choices: [{ delta: { content: '{"results":[]}' }, finish_reason: "stop" }],
             usage: { prompt_tokens: 100, completion_tokens: 2400, total_tokens: 2500 },
           }),
@@ -493,7 +391,7 @@ test("High thoughtLevel streams SSE by default, rejects truncated SSE streams wi
       const partialSse =
         "data: " +
         JSON.stringify({
-          model: "deepseek-v4.1-flash",
+          model: "deepseek-reasoning-flash",
           choices: [{ delta: { role: "assistant", content: '{"results":[]}' } }],
         }) +
         "\n\n";
@@ -520,13 +418,13 @@ test("High thoughtLevel streams SSE by default, rejects truncated SSE streams wi
       unlockMaxSeen.push(body.max_tokens);
       if (body.max_tokens === undefined) {
         return Response.json({
-          model: "deepseek-v4.1-flash",
+          model: "deepseek-reasoning-flash",
           choices: [{ finish_reason: "length", message: { role: "assistant", content: "" } }],
           usage: { prompt_tokens: 2000, completion_tokens: 8192, total_tokens: 10192 },
         });
       }
       return Response.json({
-        model: "deepseek-v4.1-flash",
+        model: "deepseek-reasoning-flash",
         choices: [{ finish_reason: "stop", message: { role: "assistant", content: '{"ok":true}' } }],
         usage: { prompt_tokens: 2000, completion_tokens: 11200, total_tokens: 13200 },
       });
@@ -539,53 +437,4 @@ test("High thoughtLevel streams SSE by default, rejects truncated SSE streams wi
   );
   assert.deepEqual(unlockMaxSeen, [undefined, 32768]);
   assert.equal(unlockedReasoning.text, '{"ok":true}');
-
-  // 4. High thoughtLevel S1 splits 6 rich files into <=2-origin batches proactively AND splits 2->1+1 on call timeout
-  const h = setUp(t, [workspace]);
-  const sixDocs = Array.from({ length: 6 }, (_, i) =>
-    original(
-      `运营组 2026年四季度 华东高思考专项。第${i + 1}号排查记录：` +
-        `场地与管网方案背景补充说明。`.repeat(450) +
-        `分项${i + 1}预算测算为${(i + 1) * 10}万元。`,
-      `h${i + 1}.md`
-    )
-  );
-  h.set(workspace, ...sixDocs);
-
-  const highBatchSizes: number[] = [];
-  let timedOutOnce = false;
-  const grant = h.journal.start(fixtureModel, h.db.auth.revision, undefined, {
-    trigger: "manual",
-    thoughtLevel: "high",
-    readers: {
-      [workspace.source]: { provider: "api:opencode-high", model: fixtureModel, thoughtLevel: "high" },
-    },
-  });
-  const highRes = await new Pipeline(
-    h.journal,
-    grant,
-    {
-      ...h.service,
-      async infer(req, signal) {
-        if (req.stage === "S1") {
-          const parsed = JSON.parse(req.input) as { origins: unknown[] };
-          highBatchSizes.push(parsed.origins.length);
-          if (!timedOutOnce && parsed.origins.length === 2) {
-            timedOutOnce = true;
-            throw new Error("模型单次响应超时，已保留当前断点");
-          }
-        }
-        return h.service.infer(req, signal);
-      },
-    },
-    new AbortController().signal
-  ).execute();
-  assert.equal(highRes.status, "completed", JSON.stringify(highRes.issues));
-  assert.equal(h.journal.coverage()[0]?.processed, h.journal.coverage()[0]?.blocks);
-  assert.ok((h.journal.coverage()[0]?.blocks ?? 0) >= 6);
-  assert.ok(
-    highBatchSizes.every((n) => n <= 2),
-    `Expected <=2 origins for high thinking: ${highBatchSizes}`
-  );
-  assert.ok(highBatchSizes.includes(1), `Expected 2->1+1 split after timeout: ${highBatchSizes}`);
 });

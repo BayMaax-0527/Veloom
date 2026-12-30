@@ -19,7 +19,7 @@ import type { LiteOriginal, LoomLiteDb } from "@veloom/context-loom/lite/LoomLit
 import { validLiteOriginalId } from "@veloom/context-loom/lite/LoomOriginalVersions";
 import type { CoreCall } from "@veloom/shared/LoomCoreTypes.js";
 import type { ReadSession } from "./CoreAccess.js";
-import type { HostQuery } from "./CoreWire.js";
+import type { HostQuery } from "./CoreReadSession.js";
 import { type SourceCursor, skippedAfterClear, sourceCursor, syncLiteSources } from "./LiteSourcesScope.js";
 
 export { importLiteClear, readingsLite, syncLiteSources } from "./LiteSourcesScope.js";

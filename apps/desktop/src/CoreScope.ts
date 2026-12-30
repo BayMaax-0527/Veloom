@@ -1,8 +1,6 @@
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { clearLiteScope, clearLiteImpact, syncLiteSources } from "./LiteSourcesScope.js";
-import { dialog, shell } from "electron";
-import { mkdtemp } from "node:fs/promises";
-import { join } from "node:path";
+import { dialog } from "electron";
 import type { CoreOptions, CoreSelection, SourceOption } from "@veloom/shared/LoomCoreTypes.js";
 import type { ConnectorReadGrant } from "@veloom/shared/ConnectorReadTypes.js";
 import {
@@ -13,9 +11,8 @@ import {
   type Binding,
   type Authorization,
 } from "@veloom/context-loom/core/Contracts.js";
-import type { ClearImpact } from "@veloom/context-loom/core/Forget.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import type { CoreWorkerClient } from "./CoreWorkerClient.js";
+import type { LiteStateClient } from "./LiteStateHost.js";
 import { findAccess, type Access } from "./CoreAccess.js";
 
 const same = (a: SourceOption, b: SourceOption) =>
@@ -157,7 +154,7 @@ export function withoutSource(options: CoreOptions, id: string, bindings?: Bindi
 
 export async function removeSource(
   rt: MainRuntime,
-  client: CoreWorkerClient,
+  client: LiteStateClient,
   access: Access,
   source: string,
   revision: number,
@@ -181,7 +178,6 @@ export async function removeSource(
   if (store) syncLiteSources(store, access);
   const before = store ? clearLiteImpact(store, binding) : undefined;
   const impact = await client.call("impact", sources, revision);
-  const { library } = impact;
   const answer = await dialog.showMessageBox(win, {
     type: "warning",
     message: "清除这些来源在 Loomi 中的记录？",
@@ -191,35 +187,7 @@ export async function removeSource(
         "将清除 Loomi 中的 " +
           before.count +
           " 条来源记录及仅依赖这些记录的内容。保留其他独立依据和本人手改。清除后仅能通过先前备份恢复。",
-      (!before || impact.originals || impact.matters || impact.notes) &&
-        "将移除 " +
-          impact.originals +
-          " 条原件摘录、" +
-          impact.notes +
-          " 条记忆和 " +
-          impact.matters +
-          " 个事项的 " +
-          impact.versions +
-          " 个相关版本。",
-      library.versions &&
-        "将核对 " +
-          library.documents +
-          " 份记忆文档，共 " +
-          library.versions +
-          " 个版本，保留由其他来源独立支持的段落及手改。混合结论和无法独立核对的批注会移除。",
       "清除范围包括同一来源的其他名称。重新选择来源也不会重新导入已清除的旧记录。",
-      (!before || impact.originals || impact.matters || impact.notes || library.versions) &&
-        (before
-          ? "仅旧版脉络可读记录将另存至系统废纸篓。"
-          : "清除前会将当前可读资料存入系统废纸篓内的独立数据库。其余来源下次更新时重新整理。"),
-      impact.withheld &&
-        "有 " + impact.withheld + " 个事项版本已撤权或尚未解锁，无法复制，清除后无法从废纸篓找回。",
-      library.withheld.versions &&
-        "其中 " +
-          library.withheld.documents +
-          " 份记忆文档的 " +
-          library.withheld.versions +
-          " 个版本已撤权或尚未解锁，无法复制，清除后无法从废纸篓找回。",
       "同时停止这次读取与未发出的授权。外部原件、已经发送的内容、其他设备、既有备份或导出文件不受影响。",
     ]
       .filter(Boolean)
@@ -229,22 +197,12 @@ export async function removeSource(
     cancelId: 0,
     noLink: true,
   });
-  if (answer.response !== 1) return { cleared: false, matters: impact.matters };
+  if (answer.response !== 1) return { cleared: false, matters: 0 };
   check(!win.isDestroyed() && !rt.isQuitting && rt.mainWindow === win, "窗口已改变");
   await stop();
   const current = await findAccess(rt, access.auth.selection, revision, false, access.auth);
   check(current.enabled && hash(current.auth) === hash(access.auth), "授权已改变，请重新核对");
-  let copy: ClearImpact;
-  if (impact.originals || impact.matters || impact.notes || impact.library.versions) {
-    const dest = await mkdtemp(join(rt.dataDir, ".loom-clear-"));
-    try {
-      copy = await client.call("impact", sources, revision, join(dest, "恢复记录.sqlite"), impact.seal);
-    } finally {
-      await shell.trashItem(dest);
-    }
-  } else {
-    copy = await client.call("impact", sources, revision);
-  }
+  const copy = await client.call("impact", sources, revision);
   check(impact.seal === copy.seal, "确认期间内容有变化，请重新核对");
   const remaining = await findAccess(rt, next, revision, false, access.auth);
   const verified = await findAccess(rt, access.auth.selection, revision, false, access.auth);
@@ -264,12 +222,12 @@ export async function removeSource(
     check(clearLiteImpact(store, binding).seal === before.seal, "确认期间来源内容已变化，请重新核对");
   if (store) clearLiteScope(store, binding);
   await client.call("forget", remaining.auth, impact);
-  return { cleared: true, matters: impact.matters };
+  return { cleared: true, matters: 0 };
 }
 
 export async function allowClearedSource(
   rt: MainRuntime,
-  client: CoreWorkerClient,
+  client: LiteStateClient,
   access: Access,
   source: string,
   revision: number,

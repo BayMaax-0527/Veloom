@@ -11,11 +11,7 @@ import { fetchPublicImageDataUrl } from "../apps/desktop/src/RemoteImagePrefetch
 import { buildScheduledPrompt } from "../apps/desktop/src/ScheduledContext.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { prepareMessagesForModelVision } from "../packages/acp-gateway/src/ApiClientProviders.js";
-import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
-import { Journal } from "../packages/context-loom/src/core/Journal.js";
-import { changeTask, listTasks } from "../packages/context-loom/src/core/Tasks.js";
 import { extractPureUserChatTextForLoom } from "../packages/shared/src/ChatUserTextFilter.js";
-import type { CoreDocument } from "../packages/shared/src/LoomCoreTypes.js";
 import { createDefaultMindMap } from "../packages/shared/src/Mindmap.js";
 import { buildMindMapDocument } from "../packages/shared/src/MindmapGenerator.js";
 import { modelSupportsVision } from "../packages/shared/src/ModelRegistry.js";
@@ -255,7 +251,7 @@ test("P0-9, P0-10 & P0-11: glossary filters non-current/localReadingOnly docs, c
   }
 });
 
-test("P1 fixes: vision guard handles doc images & vl models, runtime guidance ignores file open ENOENT, Loom core edge guards", async () => {
+test("P1 fixes: vision guard handles doc images & vl models, runtime guidance ignores file open ENOENT", () => {
   // Vision guard: vl/omni models support vision; document-extracted images degrade on text-only models without aborting
   assert.equal(modelSupportsVision("qwen-vl-max"), true);
   assert.equal(modelSupportsVision("deepseek-vl2"), true);
@@ -279,101 +275,4 @@ test("P1 fixes: vision guard handles doc images & vl models, runtime guidance ig
     ),
     null
   );
-
-  // Tasks: proposal-backed AI duty (todo + draft in same group) cannot be manually completed
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "vl-audit-tasks-")));
-  try {
-    const coreDb = new CoreDatabase(dir);
-    try {
-      const journal = new Journal(coreDb, () => Date.parse("2026-12-15T00:00:00.000Z"));
-      const ev = {
-        id: "ev1",
-        source: "mail:m1",
-        origin: "o1",
-        version: "v1",
-        locator: "mail",
-        title: "来信",
-        when: "2026-12-14T00:00:00.000Z",
-        actor: "对方",
-        quote: "请确认",
-        start: 0,
-        end: 3,
-        positions: ["mail"],
-        type: "request",
-        attribute: "确认",
-        value: "确认",
-        subject: "我",
-        effective: "",
-      };
-      const proposalBackedDoc: CoreDocument = {
-        id: "m-backed",
-        title: "含草稿事项",
-        topic: "审批",
-        group: "法务",
-        period: "2026Q4",
-        domain: "work",
-        status: "current",
-        revision: 1,
-        author: "model",
-        createdAt: "2026-12-14T00:00:00.000Z",
-        note: "",
-        body: "正文",
-        conclusion: "需回复",
-        proposals: [
-          {
-            id: "duty-todo",
-            kind: "todo",
-            state: "preview",
-            title: "处理法务审批",
-            why: "对方来信",
-            target: "",
-            body: "",
-            due: "",
-            priority: "high",
-            options: [],
-            refs: ["ev1"],
-            risk: "",
-            edited: false,
-            request: "ev1",
-          },
-          {
-            id: "duty-draft",
-            kind: "draft",
-            state: "preview",
-            title: "回复法务审批邮件",
-            why: "对方来信",
-            target: "a@b.com",
-            body: "已确认",
-            due: "",
-            priority: "high",
-            options: [],
-            refs: ["ev1"],
-            risk: "",
-            edited: false,
-            request: "ev1",
-          },
-        ],
-        links: [],
-        evidence: [ev],
-        unknowns: [],
-        reasons: [],
-        decisions: [],
-      };
-      coreDb.run(
-        "INSERT INTO matters(id,revision,state,basis,data) VALUES(?,?,?,?,?)",
-        proposalBackedDoc.id,
-        1,
-        "current",
-        "",
-        JSON.stringify(proposalBackedDoc)
-      );
-      const tasks = listTasks(journal, [proposalBackedDoc]);
-      assert.equal(tasks.length, 1);
-      assert.throws(() => changeTask(journal, { op: "complete", actionId: tasks[0]!.actionId }), /手动/);
-    } finally {
-      coreDb.close();
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
 });

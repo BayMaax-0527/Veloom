@@ -6,7 +6,6 @@ import { build } from "esbuild";
 export const desktopEntries = [
   "dist/desktop/main.js",
   "dist/desktop/preload.cjs",
-  "dist/desktop/CoreWorker.cjs",
   "dist/desktop/CoreOfficeWorker.js",
   "dist/desktop/BackupWorker.js",
   "dist/desktop/SheetWorker.js",

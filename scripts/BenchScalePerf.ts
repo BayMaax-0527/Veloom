@@ -133,7 +133,7 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
       desktopDb.close();
     }
 
-    // 2. Context-Loom CoreDatabase scale benchmark (2,000 Loom records + indexed retrieval)
+    // 2. Context-Loom CoreDatabase state meta scale benchmark (2,000 meta entries + GLOB lookup)
     const loomRoot = join(scratchRoot, "loom-host");
     const coreDb = new CoreDatabase(loomRoot);
     let seedLoomMs = 0;
@@ -143,49 +143,38 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
       const loomSeedStart = performance.now();
       const half = Math.max(1, Math.floor(loomRecordCount / 2));
       coreDb.tx(() => {
-        const insertOrig = coreDb.sql.prepare(
-          "INSERT INTO originals (id, source, object, version, active, seen, occurred, identity, data) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)"
-        );
-        const insertMatter = coreDb.sql.prepare(
-          "INSERT INTO matters (id, revision, state, basis, data) VALUES (?, 1, 'current', 'basis-v1', ?)"
-        );
+        const insertMeta = coreDb.sql.prepare("INSERT OR REPLACE INTO meta (id, value) VALUES (?, ?)");
         for (let i = 0; i < half; i++) {
-          const source = `project:bench-${i % 8}`;
-          insertOrig.run(
-            `orig-${i}`,
-            source,
-            `docs/Spec${i}.md`,
-            `v1-${i}`,
-            1_765_000_000 + i,
-            1_765_000_000 + i,
-            `ident-${i % 120}`,
-            JSON.stringify({ id: `orig-${i}`, title: `Evidence ${i}`, summary: `Paragraph evidence ${i}` })
+          const bucket = i % 8;
+          insertMeta.run(
+            `bench:bucket:${bucket}:item:${String(i).padStart(6, "0")}`,
+            JSON.stringify({ id: `item-${i}`, at: 1_765_000_000 + i })
           );
-          insertMatter.run(
-            `matter-${i}`,
-            JSON.stringify({ id: `matter-${i}`, title: `Matter ${i}`, priority: i % 3 })
+          insertMeta.run(
+            `bench:guard:${bucket}:item:${String(i).padStart(6, "0")}`,
+            JSON.stringify({ hash: `digest-${i}`, sealed: true })
           );
         }
       });
       seedLoomMs = Math.round((performance.now() - loomSeedStart) * 100) / 100;
 
+      const lookupStmt = coreDb.sql.prepare(
+        "SELECT id, value FROM meta WHERE id GLOB ? ORDER BY id DESC LIMIT 40"
+      );
       for (let k = 0; k < listIterations; k++) {
-        const source = `project:bench-${k % 8}`;
+        const bucket = k % 8;
         const t0 = performance.now();
-        const recent = coreDb.items<{ id: string }>(
-          "SELECT data FROM originals WHERE source=? AND active=1 ORDER BY seen DESC LIMIT 40",
-          source
-        );
+        const recent = lookupStmt.all(`bench:bucket:${bucket}:*`);
         loomSamples.push(performance.now() - t0);
         if (recent.length === 0) {
-          throw new Error(`Expected Loom originals for ${source}`);
+          throw new Error(`Expected Loom state meta records for bucket ${bucket}`);
         }
       }
     } finally {
       coreDb.close();
     }
 
-    // 3. Active LoomLiteDb v2 scale benchmark (originals + narrative_facts + FTS5 trigram lookup)
+    // 3. Active LoomLiteDb scale benchmark (originals + narrative_facts + FTS5 trigram lookup)
     const liteDb = new LoomLiteDb(join(scratchRoot, "loom-lite.sqlite"));
     let seedLoomLiteMs = 0;
     const loomLiteSamples: number[] = [];
@@ -212,10 +201,10 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
             `lite-orig-${i}`,
             source,
             `docs/LiteSpec${i}.md`,
-            `v1-${i}`,
+            `rev-${i}`,
             `Lite Spec ${i}`,
             `${source}/docs/LiteSpec${i}.md`,
-            `Original record #${i} [${marker}] verifying Loom Lite v2 FTS5 trigram throughput.`,
+            `Original record #${i} [${marker}] verifying Loom Lite FTS5 trigram throughput.`,
             ts,
             ts
           );

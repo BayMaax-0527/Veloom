@@ -13,7 +13,7 @@ import {
 } from "../apps/desktop/src/CoreSources.js";
 import { maxOfficeBytes, readOfficeText } from "../apps/desktop/src/CoreOffice.js";
 import type { ReadIndex, ReadPage } from "../packages/context-loom/src/core/Contracts.js";
-import { dayMs } from "../packages/context-loom/src/core/Journal.js";
+import { dayMs } from "../packages/context-loom/src/core/WindowAging.js";
 import { isolatedRoot, noon } from "./fixtures/CoreSamples.js";
 
 const signal = new AbortController().signal;

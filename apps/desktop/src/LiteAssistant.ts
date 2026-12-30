@@ -8,7 +8,7 @@ import {
   matchesReportedModel,
   requireItem,
 } from "@veloom/context-loom/core/Contracts";
-import { type CoreBackup, type Personal, parseSnapshot } from "@veloom/context-loom/core/SnapshotSchema";
+import { type CoreBackup, parseSnapshot } from "@veloom/context-loom/core/SnapshotSchema";
 import { base, command, type TaskOperation } from "@veloom/context-loom/core/TaskContract";
 import { runSleepConsolidation } from "@veloom/context-loom/lite/LoomConsolidation";
 import {
@@ -41,7 +41,7 @@ import { isWithinQuietHours } from "./BackupDiagnostics.js";
 import { type Access, ReadSession } from "./CoreAccess.js";
 import { coreRoute } from "./CoreProvider.js";
 import { pairedReaderSources, primaryLaneReaderSources, selectedReader } from "./CoreRoutes.js";
-import type { CoreWorkerClient } from "./CoreWorkerClient.js";
+import type { LiteStateClient } from "./LiteStateHost.js";
 import {
   appendReadOnlyFactInspectCards,
   enrichFactSearchHits,
@@ -131,39 +131,13 @@ export class LiteAssistant {
     purgeLegacyTemporaryBuffers(this.store);
     this.runs = new LoomiRuns(rt, this.store, () => this.notify("execution"));
   }
-  async open(worker: CoreWorkerClient) {
+  async open(worker: LiteStateClient) {
     importLiteClear(this.store, await worker.call("clearWatermarks"));
-    this.importPersonal(await worker.call("handover"));
   }
-  private importPersonal(items: Personal[]) {
-    this.store.tx(() => {
-      for (const item of items) {
-        if (item.status === "deleted") continue;
-        createManual(
-          this.store,
-          {
-            op: "create",
-            requestId: item.id,
-            title: item.title,
-            domain: item.domain,
-            dueAt: item.dueAt ? Date.parse(item.dueAt) : undefined,
-          },
-          Date.parse(item.createdAt),
-          {
-            id: item.id,
-            local: true,
-            note: item.notes,
-            state: item.status === "done" ? "done" : item.status === "dismissed" ? "cancelled" : "open",
-          }
-        );
-      }
-    });
-  }
-  snapshot(legacy: CoreBackup, guards: string[] = []): CoreBackup {
-    const deliveryGuards = [...new Set([...(legacy.data.deliveryGuards ?? []), ...guards])].sort();
+  snapshot(baseSnapshot: CoreBackup, guards: string[] = []): CoreBackup {
+    const deliveryGuards = [...new Set([...(baseSnapshot.data.deliveryGuards ?? []), ...guards])].sort();
     const data = {
-      ...legacy.data,
-      personal: [],
+      ...baseSnapshot.data,
       ...(deliveryGuards.length ? { deliveryGuards } : {}),
       lite: { ...this.store.backup({ includePanels: true }) },
     };
@@ -173,7 +147,6 @@ export class LiteAssistant {
     parseSnapshot(value);
     if (!value.data.lite) {
       return () => {
-        this.importPersonal(value.data.personal);
         this.progress = undefined;
       };
     }
@@ -185,7 +158,6 @@ export class LiteAssistant {
       scratch.restore(history);
       return () => {
         this.store.tx(() => restoreLite(this.store.db, combineHistory(this.store.backup(), incoming), true));
-        this.importPersonal(value.data.personal);
         this.progress = undefined;
       };
     } finally {
@@ -683,7 +655,7 @@ export class LiteAssistant {
   async run(
     session: ReadSession,
     trigger: RunTrigger,
-    worker: CoreWorkerClient,
+    worker: LiteStateClient,
     focus?: string[],
     clock = false,
     targets = focus

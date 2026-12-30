@@ -27,7 +27,7 @@ import {
   veloomLogger,
 } from "../apps/desktop/src/VeloomLogger.js";
 import { isFatalWorkerFault, WorkerSupervisor } from "../apps/desktop/src/WorkerSupervisor.js";
-import { CoreDatabase, LATEST_CORE_SCHEMA_VERSION } from "../packages/context-loom/src/core/Database.js";
+import { CoreDatabase, databasePath, FORMAT } from "../packages/context-loom/src/core/Database.js";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 
 function makeTempDir(t: test.TestContext, prefix: string): string {
@@ -357,17 +357,42 @@ test("DatabaseMigrations upgrades fresh and legacy DBs with hot-backup, checksum
   assert.equal(readdirSync(backupDir).filter((f) => f.endsWith(".sqlite")).length, 3);
 });
 
-test("CoreDatabase table-driven migration registry upgrades a freshly initialized store to latest version", (t) => {
+test("CoreDatabase initializes single-table meta store cleanly and fails closed on schema tampering or corruption", (t) => {
   const root = makeTempDir(t, "veloom-core-db-");
   const coreDb = new CoreDatabase(root);
   try {
-    const version = Number(
-      (coreDb.sql.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
+    const tables = coreDb.sql
+      .prepare("SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name")
+      .all()
+      .map((row) => String(row.name));
+    assert.deepEqual(tables, ["meta"]);
+    assert.equal(
+      (coreDb.sql.prepare("PRAGMA quick_check").get() as { quick_check: string }).quick_check,
+      "ok"
     );
-    assert.equal(version, LATEST_CORE_SCHEMA_VERSION);
+    assert.equal(coreDb.meta<string>("format"), FORMAT);
+    assert.equal(coreDb.auth.revision, 0);
+    coreDb.tx(() => coreDb.set("probe", { ok: true }));
+    assert.deepEqual(coreDb.meta<{ ok: boolean }>("probe"), { ok: true });
   } finally {
     coreDb.close();
   }
+
+  // Tampering with an unauthorized table while keeping meta.schema unchanged fails closed
+  const raw = new DatabaseSync(databasePath(root));
+  try {
+    raw.exec("CREATE TABLE rogue (id TEXT PRIMARY KEY) STRICT");
+  } finally {
+    raw.close();
+  }
+  assert.throws(() => new CoreDatabase(root), /表结构异常/);
+
+  // Corrupted SQLite bytes fail closed without rebuilding
+  const corruptRoot = makeTempDir(t, "veloom-core-db-corrupt-");
+  const corruptFile = databasePath(corruptRoot);
+  mkdirSync(join(corruptRoot, "loom-core"), { recursive: true });
+  writeFileSync(corruptFile, "not-a-valid-sqlite-database", "utf8");
+  assert.throws(() => new CoreDatabase(corruptRoot));
 });
 
 test("WorkerSupervisor auto-recovers transient crashes with backoff, fails closed on fatal faults, and trips circuit breaker", async () => {

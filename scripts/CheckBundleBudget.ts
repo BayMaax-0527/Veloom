@@ -7,7 +7,6 @@ const KIB = 1024;
 
 export const DESKTOP_BUNDLE_BUDGETS_BYTES: Record<string, number> = {
   "dist/desktop/main.js": 5 * MIB,
-  "dist/desktop/CoreWorker.cjs": 4 * MIB,
   "dist/desktop/CoreOfficeWorker.js": 2 * MIB,
   "dist/desktop/BackupWorker.js": 2 * MIB,
   "dist/desktop/SheetWorker.js": 2 * MIB,
@@ -255,9 +254,6 @@ if (isMainEntry) {
         desktopBundleCount: report.desktopBundles.length,
         mainJsKiB: Math.round(
           (report.desktopBundles.find((b) => b.file.endsWith("main.js"))?.bytes ?? 0) / KIB
-        ),
-        coreWorkerKiB: Math.round(
-          (report.desktopBundles.find((b) => b.file.endsWith("CoreWorker.cjs"))?.bytes ?? 0) / KIB
         ),
         uiTotalKiB: Math.round(report.uiTotalBytes / KIB),
         largestUiJs: report.uiLargestJs

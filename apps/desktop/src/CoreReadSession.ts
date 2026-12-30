@@ -7,6 +7,9 @@ import {
   requireItem,
   type Authorization,
   type Binding,
+  type LookbackReply,
+  type LookbackTarget,
+  type ModelResponse,
   type ReadIndex,
   type ReadPage,
   type Request,
@@ -28,7 +31,15 @@ import { coreEngineCompletion } from "./CoreModel.js";
 import { coreRoute } from "./CoreProvider.js";
 import { sameReaders, selectedReader } from "./CoreRoutes.js";
 import { readProject } from "./CoreSources.js";
-import type { HostJob, HostResult } from "./CoreWire.js";
+
+export type HostQuery =
+  | { kind: "lookback"; binding: Binding; target: LookbackTarget; until: string }
+  | { kind: "check" }
+  | { kind: "infer"; request: Request }
+  | { kind: "pull"; binding: Binding; until: string; cursor: string; known?: ReadIndex; priority?: string[] }
+  | { kind: "release"; source: string };
+export type HostResult = ReadPage | LookbackReply | ModelResponse | null | void;
+export type HostJob = { type: "request"; id: number; token: string; query: HostQuery };
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { isBackgroundPausedByBudget } from "./SecurityRules.js";
 import { computeBudgetStatus } from "./SettingsSystemIpc.js";

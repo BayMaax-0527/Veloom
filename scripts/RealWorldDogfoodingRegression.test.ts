@@ -1,13 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,21 +12,22 @@ import {
 import {
   emptySelection,
   key,
+  type Authorization,
   type Binding,
   type ReadPage,
 } from "../packages/context-loom/src/core/Contracts.js";
-import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
-import { DeliveryJournal } from "../packages/context-loom/src/core/Delivery.js";
-import { projectActivePreviews } from "../packages/context-loom/src/core/DeliveryProjection.js";
-import { Documents } from "../packages/context-loom/src/core/Documents.js";
-import { Journal } from "../packages/context-loom/src/core/Journal.js";
-import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import type { LiteFacets } from "../packages/shared/src/LoomLite.js";
+import type { PluginManifest } from "../packages/shared/src/PluginMarketplaceTypes.js";
+import { ActionDelivery } from "../apps/desktop/src/ActionDelivery.js";
 import { openCli, prepareCli } from "../apps/desktop/src/CoreConnectorCli.js";
 import { cliOutput, program, safeConnectorCustomEnv } from "../apps/desktop/src/CoreConnectorProcess.js";
 import { readRows } from "../apps/desktop/src/CoreConnectorRows.js";
 import { bindingFor, Session } from "../apps/desktop/src/CoreConnectorSession.js";
-import { DesktopDelivery } from "../apps/desktop/src/CoreDelivery.js";
-import type { PluginManifest } from "../packages/shared/src/PluginMarketplaceTypes.js";
+import type { DeliveryAccess } from "../apps/desktop/src/CoreDelivery.js";
+import { toLiteOriginal } from "../apps/desktop/src/LiteSources.js";
+import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
 import { noon, owner } from "./fixtures/CoreSamples.js";
 
@@ -55,7 +48,9 @@ const { cachedSuggestedIdentity } = await import("../apps/desktop/src/CoreAccess
 
 function makeTempDir(t: TestContext, prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    await moveToSystemTrash(dir).catch(() => {});
+  });
   return dir;
 }
 
@@ -171,7 +166,7 @@ test("Barrier 2: StoreConnectors persists XOAUTH2 tokens (hasPassword=true witho
     session.close();
   }
 
-  // Verify cold-start identity discovery finds "陈澈" via autoDetectedLocalDwsPlugin even when listPlugins() & listSkills() are empty
+  // Verify cold-start identity discovery finds "陈澈" via autoDetectedLocalCliPlugins even when listPlugins() & listSkills() are empty
   const identityRt = {
     dataDir: dir,
     bundledPluginsDir: BUNDLED_PLUGINS_DIR,
@@ -189,7 +184,7 @@ test("Barrier 2: StoreConnectors persists XOAUTH2 tokens (hasPassword=true witho
   assert.equal(suggested?.name, "陈澈");
 });
 
-test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> S1..S4 sanitizes real LLM polite salutation -> DesktopDelivery executes dws send_group_message to verified receipt", async (t) => {
+test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> ActionDelivery executes dws send_group_message to accepted receipt with replay guard", async (t) => {
   const dir = makeTempDir(t, "veloom-dogfood-b13-");
   const sentLogPath = join(dir, "dws-sent.json");
   const mockDws = join(dir, "dws");
@@ -290,8 +285,8 @@ test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> S1..
   }
 
   assert.equal(s0Pages.length, 1);
-  assert.equal(s0Pages[0].items.length, 1);
-  const ingestedItem = s0Pages[0].items[0];
+  assert.equal(s0Pages[0]!.items.length, 1);
+  const ingestedItem = s0Pages[0]!.items[0]!;
   assert.deepEqual(ingestedItem.dispatch, {
     pluginId: "veloom.connector.dingtalk",
     actionName: "send_group_message",
@@ -303,192 +298,104 @@ test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> S1..
     },
   });
 
-  // Run full S0 -> S4 Pipeline with realistic LLM output (including polite salutation & sign-off)
-  const dbDir = makeTempDir(t, "veloom-dogfood-b13-db-");
-  const db = new CoreDatabase(dbDir);
-  t.after(() => db.close());
+  // Persist ingested group chat into LoomLiteDb and deliver via ActionDelivery
   const clock = Date.parse(noon);
-  const journal = new Journal(db, () => clock);
+  const store = new LoomLiteDb(join(dir, "loom-lite.sqlite"));
+  t.after(() => store.close());
   const selection = {
     ...emptySelection,
     ...owner,
     connectors: [chatCap.option.grant!],
   };
-  journal.configure(
-    {
-      bindings: [cliBinding],
-      engine: fixtureModel,
-      revision: db.auth.revision,
-      selection,
-    },
-    db.auth.revision
-  );
+  const auth: Authorization = {
+    bindings: [cliBinding],
+    engine: fixtureModel,
+    revision: 1,
+    selection,
+  };
+  const access: DeliveryAccess = {
+    enabled: true,
+    auth,
+    options: { projects: [], selection },
+    excludedRoot: join(dir, "excluded"),
+  };
 
-  const grant = journal.start(fixtureModel, db.auth.revision);
-  const pipeline = new Pipeline(
-    journal,
-    grant,
-    {
-      async *read() {
-        yield s0Pages[0];
-      },
-      async infer(req) {
-        if (req.stage === "S1") {
-          const parsed = JSON.parse(req.input) as { origins: Array<{ id: string }> };
-          const oid = parsed.origins[0]!.id;
-          return {
-            reported: fixtureModel,
-            text: JSON.stringify({
-              documents: [
-                {
-                  title: "容灾演练",
-                  topic: "容灾演练",
-                  group: "",
-                  role: "matter",
-                  paragraphs: [
-                    {
-                      text: "王明在群里请陈澈确认容灾演练压测并发并回复。",
-                      kind: "request",
-                      originIds: [oid],
-                      quote: "@陈澈 请确认容灾演练压测并发并在群里回复。",
-                      subject: "@陈澈",
-                      attribute: "群聊确认",
-                      value: "群里回复",
-                      effective: "",
-                    },
-                    {
-                      text: "评审委员会已批准本批压测并发按120组上报。",
-                      kind: "decision",
-                      originIds: [oid],
-                      quote: "评审委员会已批准，本批压测并发按120组上报。",
-                      subject: "评审委员会",
-                      attribute: "批准并发",
-                      value: "120组",
-                      effective: "",
-                    },
-                  ],
-                },
-              ],
-              matters: [
-                {
-                  topic: "容灾演练",
-                  title: "容灾演练",
-                  summary: "评审委员会已批准压测并发按120组上报，待本人在群里回复确认。",
-                  status: "active",
-                  participants: ["陈澈", "王明"],
-                  originIds: [oid],
-                },
-              ],
-              ignoredOrigins: [],
-            }),
-          };
-        }
-        if (req.stage === "S2") {
-          const parsed = JSON.parse(req.input) as {
-            documents: Array<{ paragraphs: Array<{ id: string }> }>;
-          };
-          const pids = parsed.documents.flatMap((d) => d.paragraphs.map((p) => p.id));
-          return {
-            reported: fixtureModel,
-            text: JSON.stringify({
-              matters: [
-                {
-                  topic: "容灾演练",
-                  title: "容灾演练",
-                  group: "",
-                  period: "",
-                  summary: "评审委员会已批准压测并发按120组上报，待本人在群里回复确认。",
-                  conclusion: "压测并发120组已获批准，可在群内直接回复确认。",
-                  status: "active",
-                  participants: ["陈澈", "王明"],
-                  paragraphIds: pids,
-                  links:
-                    pids.length >= 2
-                      ? [
-                          {
-                            left: pids[0]!,
-                            right: pids[1]!,
-                            relation: "support",
-                            why: "同一事项的群内请求与已批准口径",
-                          },
-                        ]
-                      : [],
-                  unknowns: [],
-                  risk: "",
-                  insights: [],
-                  proposals: [
-                    {
-                      kind: "draft",
-                      title: "在群里回复确认压测并发",
-                      why: "评审委员会已批准120组口径",
-                      due: "",
-                      priority: "high",
-                      paragraphIds: pids,
-                      target: cliBinding.label,
-                      risk: "",
-                      options: [],
-                      body: "收到，按本批压测并发120组上报。",
-                    },
-                  ],
-                },
-              ],
-            }),
-          };
-        }
-        throw new Error(`Unexpected stage ${req.stage}`);
-      },
-      async check() {},
-      progress() {},
-    },
-    new AbortController().signal
-  );
-
-  const runProgress = await pipeline.execute();
-  assert.equal(runProgress.status, "completed", `Pipeline issues: ${runProgress.issues.join("; ")}`);
-
-  const docs = new Documents(journal).list();
-  assert.equal(docs.length, 1);
-  const draftProp = docs[0].proposals.find((p) => p.kind === "draft");
-  assert.ok(draftProp, "DingTalk group reply must produce a draft proposal");
-  assert.equal(draftProp.state, "preview");
-  assert.equal(draftProp.body, "收到，按本批压测并发120组上报。");
-
-  // Execute approval-gated delivery end-to-end via DesktopDelivery + DeliveryJournal
-  const deliveryJournal = new DeliveryJournal(journal);
-  let approvedViews = 0;
-  const desktopDelivery = new DesktopDelivery(
-    {
-      dataDir: dir,
-      bundledPluginsDir: BUNDLED_PLUGINS_DIR,
-      configStore: {
-        listMailAccountsWithSecrets: async () => [],
-        listPlugins: async () => [plugin],
-        listMcpServers: async () => [],
-      },
-    },
-    { call: async (_op, cmd) => deliveryJournal.handle(cmd) },
-    async () => ({
-      enabled: true,
-      auth: db.auth,
-      options: { projects: [], selection },
-      excludedRoot: join(dir, "excluded"),
-    }),
-    async (view) => {
-      approvedViews += 1;
-      assert.equal(view.body, "收到，按本批压测并发120组上报。");
-      return true;
-    },
-    () => {},
-    { now: () => clock }
-  );
-  t.after(() => desktopDelivery.close());
-
-  const review = await desktopDelivery.deliveryReview({
-    id: docs[0].id,
-    revision: docs[0].revision,
-    proposal: draftProp.id,
+  store.source({
+    source_id: cliBinding.source,
+    category: "cli",
+    domain: "work",
+    collection_state: "active",
+    access_tier: "full",
+    last_synced_at: clock,
+    cursor_token: JSON.stringify({ at: clock, fingerprint: cliBinding.fingerprint }),
   });
-  const receipt = await desktopDelivery.deliveryIssue({ reviewId: review.reviewId });
+  const origId = store.ingest(toLiteOriginal(cliBinding, ingestedItem, clock));
+
+  const replyBody = "收到，按本批压测并发120组上报。";
+  const facets: LiteFacets = {
+    replyDrafts: [
+      {
+        id: "draft-b13",
+        revision: 1,
+        sourceRef: origId,
+        channel: "plugin",
+        recipient: cliBinding.label,
+        subject: "容灾演练",
+        bodyText: replyBody,
+        dependencies: [{ originalId: origId }],
+      },
+    ],
+  };
+  store.db
+    .prepare(
+      "INSERT INTO work_items(work_id,domain,item_kind,title,citations_json,created_at,updated_at) VALUES('work-b13','work','owner_todo','容灾演练',?,?,?)"
+    )
+    .run(JSON.stringify([{ originalId: origId }]), clock, clock);
+  const cardId = store.card(
+    {
+      card_id: "card-b13",
+      work_id: "work-b13",
+      work_revision: 1,
+      domain: "work",
+      dedupe_key: "dedupe-b13",
+      title: "容灾演练",
+      prepared_summary: "压测并发120组已获批准，可在群内直接回复确认。",
+      citations_json: JSON.stringify([{ originalId: origId }]),
+      facets_json: JSON.stringify(facets),
+      card_state: "open",
+    },
+    clock
+  );
+
+  let approvedViews = 0;
+  const runtime = {
+    dataDir: dir,
+    bundledPluginsDir: BUNDLED_PLUGINS_DIR,
+    configStore: {
+      listMailAccountsWithSecrets: async () => [],
+      listPlugins: async () => [plugin],
+      listMcpServers: async () => [],
+    },
+  } as unknown as MainRuntime;
+  const delivery = new ActionDelivery(
+    runtime,
+    store.db,
+    async () => access,
+    () => {},
+    {
+      now: () => clock,
+      confirm: async (view) => {
+        approvedViews += 1;
+        assert.equal(view.channel, "plugin_cli");
+        assert.equal(view.body, replyBody);
+        return true;
+      },
+    }
+  );
+  t.after(() => delivery.close());
+
+  const review = await delivery.deliveryReview({ id: cardId, revision: 1, proposal: "draft-b13" });
+  const receipt = await delivery.deliveryIssue({ reviewId: review.reviewId });
   assert.equal(approvedViews, 1);
   assert.equal(receipt.status, "accepted");
   assert.equal(receipt.readback, "manual");
@@ -504,7 +411,7 @@ test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> S1..
     "--chat-id",
     "cid_drill_group",
     "--text",
-    "收到，按本批压测并发120组上报。",
+    replyBody,
     "--profile",
     "work_org",
     "--wait-delivery",
@@ -513,16 +420,7 @@ test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> S1..
     "json",
   ]);
 
-  // Plugin dispatch without remote readback must never fabricate verifiedActions, and replay guard blocks duplicate review
-  const projected = projectActivePreviews(db, docs);
-  assert.equal(projected[0].verifiedActions, undefined);
-  await assert.rejects(
-    desktopDelivery.deliveryReview({
-      id: docs[0].id,
-      revision: docs[0].revision,
-      proposal: draftProp.id,
-    }),
-    /重复/
-  );
-  await assert.rejects(desktopDelivery.deliveryVerify(receipt.ticket), /不需要复查/);
+  // Replay guard blocks duplicate review, and manual-readback plugin receipt refuses remote deliveryVerify
+  await assert.rejects(delivery.deliveryReview({ id: cardId, revision: 1, proposal: "draft-b13" }), /重复/);
+  await assert.rejects(delivery.deliveryVerify(receipt.ticket), /原位置核对/);
 });

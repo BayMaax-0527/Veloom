@@ -4,8 +4,8 @@ import { iso, type Binding, type Request } from "@veloom/context-loom/core/Contr
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { runLoom } from "@veloom/context-loom/lite/LoomUnderstand";
 import { collectLiteSources, syncLiteSources } from "../apps/desktop/src/LiteSources.js";
-import type { CoreWorkerClient } from "../apps/desktop/src/CoreWorkerClient.js";
-import type { HostJob } from "../apps/desktop/src/CoreWire.js";
+import type { LiteStateClient } from "../apps/desktop/src/LiteStateHost.js";
+import type { HostJob } from "../apps/desktop/src/CoreReadSession.js";
 import type { ReadSession as Session } from "../apps/desktop/src/CoreAccess.js";
 import { mailboxServer } from "./fixtures/CoreMailbox.js";
 import { owner, workspace, page, original } from "./fixtures/CoreSamples.js";
@@ -229,7 +229,7 @@ for (const mode of ["thread", "source", "sent", "paused", "gap"] as const)
       const result = await assistant.run(
         session,
         "event",
-        { call: async () => ({ cursor: 0 }) } as unknown as CoreWorkerClient,
+        { call: async () => ({ cursor: 0 }) } as unknown as LiteStateClient,
         focus,
         true
       );

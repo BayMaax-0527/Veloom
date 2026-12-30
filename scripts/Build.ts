@@ -36,16 +36,6 @@ await Promise.all([
     sourcemap: true,
   }),
   build({
-    entryPoints: [join(root, "apps/desktop/src/CoreWorker.ts")],
-    outfile: join(root, "dist/desktop/CoreWorker.cjs"),
-    bundle: true,
-    minifySyntax: true,
-    platform: "node",
-    format: "cjs",
-    target: "node24",
-    sourcemap: true,
-  }),
-  build({
     entryPoints: [join(root, "apps/desktop/src/Main.ts")],
     outfile: join(root, "dist/desktop/main.js"),
     bundle: true,
@@ -129,5 +119,5 @@ await Promise.all([
 ]);
 
 console.log(
-  "Built Veloom backend bundles (main.js, CoreWorker.cjs, CoreOfficeWorker.js, BackupWorker.js, SheetWorker.js, preload.cjs, speech-worker.cjs, cua-proxy.js, cua-observer.mjs, workspace-mcp/server.js)"
+  "Built Veloom backend bundles (main.js, CoreOfficeWorker.js, BackupWorker.js, SheetWorker.js, preload.cjs, speech-worker.cjs, cua-proxy.js, cua-observer.mjs, workspace-mcp/server.js)"
 );

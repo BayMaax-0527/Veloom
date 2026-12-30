@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Access, ReadSession } from "../apps/desktop/src/CoreAccess.js";
 import { mailBinding, readMailbox } from "../apps/desktop/src/CoreMail.js";
+import type { HostJob } from "../apps/desktop/src/CoreReadSession.js";
+import {
+  collectLiteSources,
+  readingsLite,
+  syncLiteSources,
+  toLiteOriginal,
+} from "../apps/desktop/src/LiteSources.js";
 import { parseRawMimeMessage } from "../apps/desktop/src/MailClient.js";
-import { hash, type ReadPage, type StoredOriginal } from "../packages/context-loom/src/core/Contracts.js";
-import { setUp } from "./fixtures/CoreHarness.js";
+import { hash, type Binding, type ReadPage } from "../packages/context-loom/src/core/Contracts.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
 import { mailboxServer, type MailSample } from "./fixtures/CoreMailbox.js";
-import { noon, original } from "./fixtures/CoreSamples.js";
+import { noon, original, owner } from "./fixtures/CoreSamples.js";
 
 const plain = "Content-Type: text/plain; charset=utf-8";
 const html = "Content-Type: text/html; charset=utf-8";
@@ -104,18 +112,60 @@ test("T7 a malformed nested MIME tree or truncated aggregate prevents a complete
       read.gaps.some((g) => g.startsWith("UID " + id + " ")),
       "UID " + id
     );
-  const h = setUp(t, [mailBinding(server.account, "mail")]);
-  const run = () =>
-    h.run({
-      ...h.service,
-      read(b, options) {
-        return readMailbox(server.account, b, options.until, options.signal, options.known);
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
+  const binding = mailBinding(server.account, "mail");
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const access = {
+    enabled: true,
+    auth: { revision: 1, engine: "test", selection: owner, bindings: [binding] },
+    options: { projects: [], chats: [] },
+  } as unknown as Access;
+  const run = async () => {
+    const controller = new AbortController();
+    const streams = new Map<string, AsyncIterator<ReadPage>>();
+    const session = {
+      token: "mime-partial",
+      access,
+      controller,
+      async handle(job: HostJob) {
+        const q = job.query;
+        if (q.kind === "check") return;
+        if (q.kind === "release") {
+          const it = streams.get(q.source);
+          streams.delete(q.source);
+          await it?.return?.(undefined);
+          return;
+        }
+        if (q.kind === "pull") {
+          let it = streams.get(q.binding.source);
+          if (!it) {
+            it = readMailbox(server.account, q.binding, q.until, controller.signal, q.known ?? [])[
+              Symbol.asyncIterator
+            ]();
+            streams.set(q.binding.source, it);
+          }
+          const next = await it.next();
+          if (next.done) {
+            streams.delete(q.binding.source);
+            return null;
+          }
+          if (!next.value.next) {
+            streams.delete(q.binding.source);
+            await it.return?.(undefined);
+          }
+          return next.value;
+        }
+        return undefined;
       },
-    });
-  assert.equal((await run()).status, "partial");
-  const [state] = h.journal.coverage();
-  assert.equal(state.status, "partial");
-  assert.equal(state.received, 8);
+    } as unknown as ReadSession;
+    await collectLiteSources(store, session);
+    return readingsLite(store, access)[0]!;
+  };
+  const first = await run();
+  assert.equal(first.status, "partial");
+  assert.equal(first.received, 8);
   const start = server.commands.length;
   assert.equal((await run()).status, "partial");
   assert.deepEqual(
@@ -125,40 +175,92 @@ test("T7 a malformed nested MIME tree or truncated aggregate prevents a complete
 });
 
 test("T7 pre-fix UID is fetched once under the same binding, then verified mail skips body download without mutating bytes", async (t) => {
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
   const server = await mailboxServer();
   t.after(() => server.close());
-  const binding = mailBinding(server.account, "mail");
-  const h = setUp(t, [binding]);
+  const binding: Binding = mailBinding(server.account, "mail");
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const access = {
+    enabled: true,
+    auth: { revision: 1, engine: "test", selection: owner, bindings: [binding] },
+    options: { projects: [], chats: [] },
+  } as unknown as Access;
+  syncLiteSources(store, access);
   const body = multi("m+1", part("周报已收", plain), part("请周五前回复", plain));
   server.inbox.push(sample("old", body, mixed), sample("current", "普通正文", plain));
   const bytes = () => server.inbox.map((m) => Buffer.from(server.render(m, false)));
   const before = bytes();
   const old = original("周报已收", "99/1", { version: hash(before[0].toString()) });
-  h.set(binding, old);
-  assert.equal((await h.run()).status, "completed");
-  const run = () =>
-    h.run({
-      ...h.service,
-      read(b, options) {
-        return readMailbox(server.account, b, options.until, options.signal, options.known);
+  store.ingestVersion(toLiteOriginal(binding, old, now), "direct");
+  const run = async () => {
+    const controller = new AbortController();
+    const streams = new Map<string, AsyncIterator<ReadPage>>();
+    const session = {
+      token: "mime-upgrade",
+      access,
+      controller,
+      async handle(job: HostJob) {
+        const q = job.query;
+        if (q.kind === "check") return;
+        if (q.kind === "release") {
+          const it = streams.get(q.source);
+          streams.delete(q.source);
+          await it?.return?.(undefined);
+          return;
+        }
+        if (q.kind === "pull") {
+          let it = streams.get(q.binding.source);
+          if (!it) {
+            it = readMailbox(server.account, q.binding, q.until, controller.signal, q.known ?? [])[
+              Symbol.asyncIterator
+            ]();
+            streams.set(q.binding.source, it);
+          }
+          const next = await it.next();
+          if (next.done) {
+            streams.delete(q.binding.source);
+            return null;
+          }
+          if (!next.value.next) {
+            streams.delete(q.binding.source);
+            await it.return?.(undefined);
+          }
+          return next.value;
+        }
+        return undefined;
       },
-    });
+    } as unknown as ReadSession;
+    const collected = await collectLiteSources(store, session);
+    return { collected, coverage: readingsLite(store, access)[0]! };
+  };
   const fetched = () => server.commands.filter((c) => c.endsWith("BODY.PEEK[])"));
-  assert.equal((await run()).status, "completed");
+  const first = await run();
+  assert.equal(first.coverage.status, "complete", first.collected.gaps.join());
   assert.deepEqual(fetched(), ["UID FETCH 2 (UID BODY.PEEK[])", "UID FETCH 1 (UID BODY.PEEK[])"]);
   const active = () =>
-    h.db.items<StoredOriginal>("SELECT data FROM originals WHERE active=1 ORDER BY object");
+    store.db
+      .prepare(
+        "SELECT source_id, external_object, version_stamp, raw_text FROM originals WHERE active=1 ORDER BY external_object"
+      )
+      .all() as Array<{
+      source_id: string;
+      external_object: string;
+      version_stamp: string;
+      raw_text: string;
+    }>;
   const current = active();
   assert.deepEqual(
-    current.map((o) => o.text),
+    current.map((o) => o.raw_text),
     ["周报已收\n\n请周五前回复", "普通正文"]
   );
-  assert.notEqual(current[0].version, old.version);
-  assert.ok(current.every((o) => o.source === binding.source));
+  assert.notEqual(current[0]!.version_stamp, old.version);
+  assert.ok(current.every((o) => o.source_id === binding.source));
   const index = server.commands.length;
   const again = await run();
-  assert.equal(again.status, "completed");
-  assert.equal(again.calls.length, 0);
+  assert.equal(again.coverage.status, "complete");
+  assert.equal(again.collected.added, 0);
   assert.deepEqual(
     server.commands.slice(index).map((c) => c.split(" ")[0]),
     ["LOGIN", "EXAMINE", "UID"]

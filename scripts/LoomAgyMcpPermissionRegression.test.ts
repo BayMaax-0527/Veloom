@@ -311,7 +311,8 @@ test("createAcpMcpApprovalTracker resolves Antigravity PascalCase ServerName/Too
 
 test("Product code contains zero occurrences of internal metaphor 蒸馏", async () => {
   const files = [
-    "packages/context-loom/src/core/Pipeline.ts",
+    "packages/context-loom/src/lite/LoomUnderstand.ts",
+    "packages/context-loom/src/core/Database.ts",
     "apps/desktop/src/MainScheduledRuns.ts",
     "packages/ui/src/components/UsageStatsDetails.tsx",
   ];

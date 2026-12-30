@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { lstat, mkdir, readFile, readdir, rename, utimes, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import { build } from "esbuild";
 import {
   openOfficeWriteApproval,
   queryDesktopLoom,
@@ -29,24 +27,32 @@ import {
   verifyWorkspaceVersion,
 } from "../apps/desktop/src/CoreSources.js";
 import { verifyFileSource } from "../apps/desktop/src/CoreDeliveryFile.js";
+import { LiteStateHost } from "../apps/desktop/src/LiteStateHost.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { hash, type Original, type ReadIndex } from "../packages/context-loom/src/core/Contracts.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
-import { makeSnapshot, parseSnapshot } from "../packages/context-loom/src/core/Snapshot.js";
+import { parseSnapshot } from "../packages/context-loom/src/core/SnapshotSchema.js";
 import { exportMarkdown, exportPrefix } from "../packages/shared/src/LoomExport.js";
 import { isolatedRoot, owner, samples } from "./fixtures/CoreSamples.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
 
 const signal = new AbortController().signal;
 
+async function portableBackup(host: LiteStateHost) {
+  const { data } = await host.call("backup");
+  const { takenAt: _takenAt, ...rest } = data;
+  return rest;
+}
+
 test("D only the actual local export is excluded before reads, cache reuse, signals and version checks", async (t) => {
   const project = { id: "test", name: "项目", path: isolatedRoot(t) };
   const binding = await projectBinding(project);
   const root = isolatedRoot(t);
-  const db = new CoreDatabase(root);
-  t.after(() => db.close());
-  const initial = makeSnapshot(db);
-  const index = new Set(exportOrigins(db));
+  const host = new LiteStateHost(root);
+  t.after(() => host.close());
+  const db = host.db;
+  const initial = await portableBackup(host);
+  const index = new Set(await host.call("exportOrigins"));
   const original = "独立原件.md";
   const markdown = exportMarkdown({ title: "保留正文", body: "项目材料\n\n包含原始空行。" });
   await writeFile(join(project.path, original), markdown);
@@ -71,7 +77,7 @@ test("D only the actual local export is excluded before reads, cache reuse, sign
     markdown,
     () => true,
     async (digest) => {
-      recordExportOrigin(db, digest);
+      await host.call("recordExportOrigin", digest);
       retainExportOrigin(index, digest);
     }
   );
@@ -81,7 +87,12 @@ test("D only the actual local export is excluded before reads, cache reuse, sign
   assert.equal(await readFile(file, "utf8"), markdown);
   const digest = exportOrigin(await lstat(file));
   assert.deepEqual(exportOrigins(db), [digest]);
-  assert.deepEqual(initial, makeSnapshot(db), "the device-local exclusion cannot travel in a backup");
+  assert.deepEqual(await host.call("exportOrigins"), [digest]);
+  assert.deepEqual(
+    initial,
+    await portableBackup(host),
+    "the device-local exclusion cannot travel in a backup"
+  );
   assert.deepEqual(
     (await list(index)).items.map((o) => o.object),
     [original]
@@ -212,20 +223,22 @@ test("D failed or revoked registration writes no document bytes, and a concurren
   assert.equal(await readFile(moved, "utf8"), "");
 });
 
-test("D bounded opaque origins distinguish inode reuse, reject bad keys, and survive restart without touching grants", (t) => {
+test("D bounded opaque origins distinguish inode reuse, reject bad keys, and survive restart without touching grants", async (t) => {
   const root = isolatedRoot(t);
-  const db = new CoreDatabase(root);
+  const host = new LiteStateHost(root);
+  const db = host.db;
   const first = exportOrigin({ dev: 1, ino: 42, birthtimeMs: 10 });
   const last = exportOrigin({ dev: 1, ino: 42, birthtimeMs: 20 });
   assert.notEqual(first, last);
   const index = new Set<string>();
   try {
     const auth = db.auth;
-    const snapshot = makeSnapshot(db);
+    const snapshot = await portableBackup(host);
     assert.throws(() => recordExportOrigin(db, "private/path.md"), /标识/);
     assert.throws(() => recordExportOrigin(db, "a".repeat(65)), /标识/);
-    assert.deepEqual(exportOrigins(db), []);
-    recordExportOrigin(db, first);
+    await assert.rejects(host.call("recordExportOrigin", "private/path.md"), /标识/);
+    assert.deepEqual(await host.call("exportOrigins"), []);
+    await host.call("recordExportOrigin", first);
     retainExportOrigin(index, first);
     db.tx(() => {
       for (let n = 1; n < maxExportOrigins; n++) {
@@ -234,61 +247,41 @@ test("D bounded opaque origins distinguish inode reuse, reject bad keys, and sur
         retainExportOrigin(index, digest);
       }
     });
-    recordExportOrigin(db, last);
-    recordExportOrigin(db, last);
+    await host.call("recordExportOrigin", last);
+    await host.call("recordExportOrigin", last);
     retainExportOrigin(index, last);
     retainExportOrigin(index, last);
     assert.equal(index.size, maxExportOrigins);
     assert.ok(!index.has(first) && index.has(last));
     assert.deepEqual(exportOrigins(db), [...index]);
+    assert.deepEqual(await host.call("exportOrigins"), [...index]);
     const rows = db.sql.prepare("SELECT id,value FROM meta WHERE id GLOB 'export:*'").all();
     assert.equal(rows.length, maxExportOrigins);
     assert.ok(rows.every((r) => /^export:v1:[a-f0-9]{64}$/.test(String(r.id)) && r.value === "true"));
     assert.deepEqual(db.auth, auth);
-    assert.deepEqual(makeSnapshot(db), snapshot);
+    assert.deepEqual(await portableBackup(host), snapshot);
   } finally {
-    db.close();
+    await host.close();
   }
-  const restart = new CoreDatabase(root);
+  const restart = new LiteStateHost(root);
   try {
-    assert.deepEqual(exportOrigins(restart), [...index]);
+    assert.deepEqual(exportOrigins(restart.db), [...index]);
+    assert.deepEqual(await restart.call("exportOrigins"), [...index]);
   } finally {
-    restart.close();
+    await restart.close();
   }
 });
 
-// Build the real client and worker side by side in a disposable directory, so its
-// import.meta.url lookup never needs to write generated files into the source tree.
-async function desktop(root: string) {
+async function desktop() {
   const api =
     "data:text/javascript," +
     encodeURIComponent(
       "export const net={},app={},BrowserWindow={},Menu={},Tray={},ipcMain={},shell={},dialog={},globalShortcut={}," +
         "nativeTheme={},Notification={},session={},safeStorage={},screen={},nativeImage={},protocol={};"
     );
-  const entry = (name: string) =>
-    fileURLToPath(new URL("../apps/desktop/src/" + name + ".ts", import.meta.url));
-  const client = join(root, "CoreWorkerClient.mjs");
-  await Promise.all([
-    build({
-      entryPoints: [entry("CoreWorkerClient")],
-      bundle: true,
-      platform: "node",
-      format: "esm",
-      outfile: client,
-    }),
-    build({
-      entryPoints: [entry("CoreWorker")],
-      bundle: true,
-      platform: "node",
-      format: "cjs",
-      outfile: join(root, "CoreWorker.cjs"),
-    }),
-  ]);
   const hooks = registerHooks({
     resolve(name, context, next) {
       if (name === "electron") return { shortCircuit: true, url: api };
-      if (name === "./CoreWorkerClient.js") return { shortCircuit: true, url: pathToFileURL(client).href };
       return next(name, context);
     },
   });
@@ -306,7 +299,7 @@ async function desktop(root: string) {
 
 test("D desktop single writer reloads exclusions before scanning, with no changes to credentials or exported state", async (t) => {
   const root = isolatedRoot(t);
-  const { DesktopLoom, net, dialog } = await desktop(root);
+  const { DesktopLoom, net, dialog } = await desktop();
   const project = { id: "demo", name: "测试工作区", path: join(root, "workspace") };
   await mkdir(project.path);
   const path = join(project.path, "原始记录.md");
@@ -349,6 +342,8 @@ test("D desktop single writer reloads exclusions before scanning, with no change
     configStore: {
       listApiProfiles: async () => [profile],
       listMailAccounts: async () => [],
+      listPlugins: async () => [],
+      listMcpServers: async () => [],
       loomSwitches: async () => ({
         enabled: true,
         mailEnabled: false,
@@ -404,7 +399,7 @@ test("D desktop single writer reloads exclusions before scanning, with no change
       doc.title,
       exportMarkdown(doc),
       () => true,
-      loom["recordOrigin"]
+      loom.recordExportOrigin
     );
     assert.equal(item.status, "written");
     const exported = join(project.path, item.file);

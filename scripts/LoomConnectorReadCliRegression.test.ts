@@ -15,8 +15,11 @@ import {
 } from "../apps/desktop/src/CoreConnectors.js";
 import { trustedIdentityPlugins } from "../apps/desktop/src/CoreConnectorCli.js";
 import type { ConnectorHost } from "../apps/desktop/src/CoreConnectorSession.js";
-import { isolatedRoot, noon } from "./fixtures/CoreSamples.js";
-import { setUp } from "./fixtures/CoreHarness.js";
+import type { Access, ReadSession } from "../apps/desktop/src/CoreAccess.js";
+import type { HostJob } from "../apps/desktop/src/CoreReadSession.js";
+import { collectLiteSources, readingsLite } from "../apps/desktop/src/LiteSources.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import { isolatedRoot, noon, owner } from "./fixtures/CoreSamples.js";
 
 const live = () => new AbortController().signal;
 type Trace = { args: string[]; leaked: boolean; pid: number };
@@ -303,30 +306,76 @@ test("C CLI cancellation tears down the active child, and a rejected budget cann
 });
 
 test("C a big CLI detail batch retains the verified subset, resumes by version and re-reads a changed detail", async (t) => {
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
   const h = await setup(t);
   const scope = await h.grant("minutes_mine");
-  const core = setUp(t, [scope.binding]);
-  const run = () =>
-    core.run({
-      ...core.service,
-      read(b, { signal, until, known }) {
-        return readConnector(h.runtime, b, scope.selected, until, signal, known);
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const access = {
+    enabled: true,
+    auth: { revision: 1, engine: "test", selection: owner, bindings: [scope.binding] },
+    options: { projects: [], chats: [] },
+  } as unknown as Access;
+  const run = async () => {
+    const controller = new AbortController();
+    const streams = new Map<string, AsyncIterator<ReadPage>>();
+    const session = {
+      token: "cli-batch",
+      access,
+      controller,
+      async handle(job: HostJob) {
+        const q = job.query;
+        if (q.kind === "check") return;
+        if (q.kind === "release") {
+          const it = streams.get(q.source);
+          streams.delete(q.source);
+          await it?.return?.(undefined);
+          return;
+        }
+        if (q.kind === "pull") {
+          let it = streams.get(q.binding.source);
+          if (!it) {
+            it = readConnector(
+              h.runtime,
+              q.binding,
+              scope.selected,
+              q.until,
+              controller.signal,
+              q.known ?? []
+            )[Symbol.asyncIterator]();
+            streams.set(q.binding.source, it);
+          }
+          const next = await it.next();
+          if (next.done) {
+            streams.delete(q.binding.source);
+            return null;
+          }
+          if (!next.value.next) {
+            streams.delete(q.binding.source);
+            await it.return?.(undefined);
+          }
+          return next.value;
+        }
+        return undefined;
       },
-    });
+    } as unknown as ReadSession;
+    await collectLiteSources(store, session);
+    return readingsLite(store, access)[0]!;
+  };
   await h.configure({ minutes: 21 });
-  await run();
-  const first = core.journal.coverage()[0];
+  const first = await run();
   assert.equal(first.status, "partial", JSON.stringify(first));
   assert.ok(first.received > 0 && first.received < 21);
   const details = async () => (await h.trace()).filter((r) => r.args[0] === "minutes" && r.args[1] === "get");
   assert.equal((await details()).length, first.received);
-  await run();
-  const second = core.journal.coverage()[0];
+  const second = await run();
   assert.equal(second.status, "complete", JSON.stringify(second));
   assert.equal(second.received, 21);
   assert.equal((await details()).length, 21);
   await h.configure({ minutes: 21, replace: "task-2" });
-  await run();
+  const third = await run();
+  assert.equal(third.status, "complete", JSON.stringify(third));
   const calls = await details();
   assert.equal(calls.length, 22);
   assert.ok(calls.at(-1)?.args.includes("task-2"));

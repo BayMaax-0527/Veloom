@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { ConfigStore, type SecretCodec } from "../packages/config-store/src/Store.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { parseEnabledCodexPluginNamesFromOutput } from "../apps/desktop/src/AcpProviderLaunchRegistry.js";
 import { createScheduledAcpRelayGuard } from "../apps/desktop/src/ScheduledAcpRelay.js";
 import { coreCompletion, coreEngineCompletion } from "../apps/desktop/src/CoreModel.js";
@@ -27,9 +28,7 @@ import {
   type Request,
 } from "../packages/context-loom/src/core/Contracts.js";
 import { runLanes } from "../packages/context-loom/src/core/ReadPlan.js";
-import { checkDeliveryAccess, fileTarget } from "../packages/context-loom/src/core/DeliveryMaterial.js";
-import { pendingSubmission } from "../packages/context-loom/src/core/DeliveryCondition.js";
-import { matchesOwnerKey, ownerKey } from "../packages/context-loom/src/core/MemoryStore.js";
+import { checkDeliveryAccess, fileTarget } from "../packages/context-loom/src/core/DeliveryPrimitives.js";
 import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/StoreHelpers.js";
 import type { ApiProviderProfile, PluginManifest, ProviderInfo } from "../packages/shared/src/Types.js";
 
@@ -45,7 +44,9 @@ function makeRequest(stage: Request["stage"] = "S1"): Request {
 
 test("Stage 1: StoreMcp preserves display name and Codex plugin parser reads object JSON", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "veloom-stage1-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    await moveToSystemTrash(dir).catch(() => {});
+  });
   const store = new ConfigStore(dir, join(dir, "builtin"), codec);
   await store.upsertMcpServer({
     id: "notion-workspace",
@@ -125,23 +126,6 @@ test("Stage 2: matchesReportedModel handles snapshots/prefixes while blocking do
     3
   );
   assert.deepEqual(seen.sort(), ["a1", "a2", "a3", "b1"]);
-
-  // Owner identity survives role title edits while isolating different people
-  const baseAuth = {
-    selection: { name: "张明", role: "项目经理", projectIds: [], mailIds: [], captures: false, rules: "" },
-    revision: 1,
-    engine: "e",
-    bindings: [],
-  } as Authorization;
-  const storedOwner = ownerKey(baseAuth);
-  assert.equal(
-    matchesOwnerKey(storedOwner, { ...baseAuth, selection: { ...baseAuth.selection, role: "高级总监" } }),
-    true
-  );
-  assert.equal(
-    matchesOwnerKey(storedOwner, { ...baseAuth, selection: { ...baseAuth.selection, name: "李华" } }),
-    false
-  );
 });
 
 test("Stage 3A: OpenAI-compatible, Gemini, and ready ACP CLI engines work equally with parallel lanes while Anthropic/Claude is blocked", async () => {
@@ -349,7 +333,9 @@ test("Stage 3A: Skill-aware autonomous sensor blocks mutating CLI args, executes
 
   // Create a mock executable `dws` script inside temp dir
   const dir = await mkdtemp(join(tmpdir(), "veloom-dws-mock-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    await moveToSystemTrash(dir).catch(() => {});
+  });
   const mockDws = join(dir, "dws");
   await writeFile(
     mockDws,
@@ -506,62 +492,11 @@ test("Stage 3B: cross-source delivery unblocked, Markdown patch aligned, XOAUTH2
     "user=user@gmail.com\x01auth=Bearer ya29.access\x01\x01"
   );
 
-  // Pending submission matches roster table row with leading name/dept columns
-  const targetOrig = {
-    id: "o1",
-    source: "mail:m1",
-    category: "mail",
-    account: "me@corp.test",
-    domain: "work",
-    object: "1",
-    origin: "orig1",
-    version: "v1",
-    title: "月报",
-    actor: "zhang@corp.test",
-    locator: "INBOX#1",
-    text: "请确认",
-    when: "2026-12-10T00:00:00.000Z",
-    collected: "2026-12-10T00:00:00.000Z",
-    mail: {
-      direct: true,
-      sentBySelf: false,
-      recipient: "me@corp.test",
-      message: "<m1@corp.test>",
-      replyTo: "",
-    },
-  } as never;
-  const rosterOrig = {
-    id: "o2",
-    source: "workspace:w1",
-    category: "workspace",
-    account: "p1",
-    domain: "work",
-    object: "roster.md",
-    origin: "orig2",
-    version: "v2",
-    title: "roster.md",
-    actor: "",
-    locator: "roster.md",
-    text: "2026年12月 研发中心 月报进度\n| 张三 | 研发部 | zhang@corp.test | 未提交研发月报 |",
-    when: "2026-12-10T00:00:00.000Z",
-    collected: "2026-12-10T00:00:00.000Z",
-  } as never;
-  const pending = pendingSubmission(
-    {
-      period: "2026年12月",
-      group: "研发中心",
-      topic: "月报",
-      evidence: [{ id: "e1", origin: "o2", quote: "| 张三 | 研发部 | zhang@corp.test | 未提交研发月报 |" }],
-    } as never,
-    { kind: "draft", body: "请尽快提交研发月报。", refs: ["e1"] } as never,
-    targetOrig,
-    [targetOrig, rosterOrig]
-  );
-  assert.equal(pending, "研发月报");
-
   // Approval-gated CLI dispatch invokes permit() before execution and verifies receipt
   const dir = await mkdtemp(join(tmpdir(), "veloom-dispatch-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    await moveToSystemTrash(dir).catch(() => {});
+  });
   const mockCli = join(dir, "notify-cli");
   await writeFile(
     mockCli,

@@ -1,6 +1,6 @@
 # 脉络连续历史回放
 
-> 历史回放按当时的判断和行动建议评分。它不验证记忆正文的归纳质量、段落身份、星图定位或真实模型的持续表现。完整架构与定型见[脉络设计总纲](LoomDesign.md)。
+> **当前评测入口**：原 `HistoryReplay` 离线旧内核回放套件已随旧引擎一并退役。当前 `npm run test:loom-eval` 直接执行 [LiteReplay.test.ts](../scripts/loom-eval/LiteReplay.test.ts)、[LiteSignatureEvalHarness.test.ts](../scripts/loom-eval/LiteSignatureEvalHarness.test.ts) 与 [LiteSignatureParity.test.ts](../scripts/loom-eval/LiteSignatureParity.test.ts)，显式在线对照见 [LiteAcceptance.ts](../scripts/loom-eval/LiteAcceptance.ts)。下方保留历史回放规范供口径核对，完整架构见[脉络设计总纲](LoomDesign.md)。
 
 [脉络设计总纲](LoomDesign.md) 的讨论 48、50 要求普通模型独立合格，并按连续真实历史复核。这里提供离线回归、只读副本回放和分组核验。**所有报告均为 `formalRelease: false`**。合成样例、录制响应和测试替身都不能证明真实模型的效果、实际节省的工时或已获得正式放行。
 
@@ -49,13 +49,13 @@ node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts \
 
 |目录|文件|内容|
 |---|---|---|
-|原件 `ARCHIVE`|`Plan.json`|见 [HistoryInput.ts](../scripts/loom-eval/HistoryInput.ts) 的 `planSchema`。固定格式 `veloom-history-1`、材料类型 `synthetic` 或 `authorized-copy`、用途 `calibration` 或 `holdout`、授权编号、时区、本人、来源、每日截止时点和摘要、两套型号与版本、推理强度、预算及 `reviewHash`。|
+|原件 `ARCHIVE`|`Plan.json`|见 `HistoryInput.ts`（已退役）的 `planSchema`。固定格式 `veloom-history-1`、材料类型 `synthetic` 或 `authorized-copy`、用途 `calibration` 或 `holdout`、授权编号、时区、本人、来源、每日截止时点和摘要、两套型号与版本、推理强度、预算及 `reviewHash`。|
 |原件 `ARCHIVE`|`Day0001.json` 至最后一天|每日 `{ until, sources }`。每个预定来源恰好一张 `{ source, state, events }` 凭证，零事件也要报。|
 |录制 `RECORDINGS`|`<group>/Plan.json`|`{ archive: hash(plan), group, days }`，`days` 逐日存放该组录制数组的摘要。每组独立。|
-|录制 `RECORDINGS`|`<group>/Day0001.json` 等|按请求发出顺序存放数组，没有调用时为 `[]`。每项有 `requestHash`、`stage`、`routeHash`、可选 `source` 和 `response`。请求摘要按 `hash(stage, system, input)` 生成，来源另核。响应保留服务实际回报型号、正文和确有凭证的用量，详见 [HistoryModels.ts](../scripts/loom-eval/HistoryModels.ts)。|
-|评审 `REVIEW`|`Answers.json`|见 [HistoryReview.ts](../scripts/loom-eval/HistoryReview.ts) 的 `sheet`。含 `items`、应无调用且无新打扰的 `quiet` 日期、`minimumRecall` 和 `minimumPrecision`。`hash(answers)` 必须等于 `plan.reviewHash`。|
+|录制 `RECORDINGS`|`<group>/Day0001.json` 等|按请求发出顺序存放数组，没有调用时为 `[]`。每项有 `requestHash`、`stage`、`routeHash`、可选 `source` 和 `response`。请求摘要按 `hash(stage, system, input)` 生成，来源另核。响应保留服务实际回报型号、正文和确有凭证的用量，详见 `HistoryModels.ts`（已退役）。|
+|评审 `REVIEW`|`Answers.json`|见 `HistoryReview.ts`（已退役）的 `sheet`。含 `items`、应无调用且无新打扰的 `quiet` 日期、`minimumRecall` 和 `minimumPrecision`。`hash(answers)` 必须等于 `plan.reviewHash`。|
 
-[HistoryHost.test.ts](../scripts/loom-eval/HistoryHost.test.ts) 提供完整的文件构造、录制、暂停与续跑示例。第一阶段结束时，后半个月的日文件和答案文件尚未创建。仓库内的[合成原件](../scripts/fixtures/HistorySamples.ts)和[评审标注](../scripts/fixtures/HistoryAnswers.ts)分开维护。真实原件、录制正文、答案、凭据和测试库均不应提交到仓库。
+`HistoryHost.test.ts`（已退役）曾提供完整的文件构造、录制、暂停与续跑示例。第一阶段结束时，后半个月的日文件和答案文件尚未创建。历史合成原件 `HistorySamples.ts` 与评审标注 `HistoryAnswers.ts`（均已退役）曾分开维护。真实原件、录制正文、答案、凭据和测试库均不应提交到仓库。
 
 ### 可见时点与缺口
 
@@ -76,7 +76,7 @@ node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts \
 
 ### 提醒与打扰
 
-每天在回放截止时刻调用 [briefProjection 和 claimNotice](../packages/context-loom/src/core/Brief.ts)，用同一版本立即再认领一次，然后核对状态。每天的 `notice` 包含候选项摘要、授权、是否拟发、认领项数、重复认领结果及状态摘要。可选的 `ReplayOptions.brief` 只提供对照投影，省略时 `brief` 为 `null`，认领测试照常运行。对照投影与内核的拟发决定不一致时，该日记为异常。
+每天在回放截止时刻调用 `briefProjection` 和 `claimNotice`（原 `Brief.ts`，已退役），用同一版本立即再认领一次，然后核对状态。每天的 `notice` 包含候选项摘要、授权、是否拟发、认领项数、重复认领结果及状态摘要。可选的 `ReplayOptions.brief` 只提供对照投影，省略时 `brief` 为 `null`，认领测试照常运行。对照投影与内核的拟发决定不一致时，该日记为异常。
 
 |组内 `notifications` 字段|计算口径|
 |---|---|
@@ -86,7 +86,7 @@ node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts \
 |`noChanges`|同一观测范围内，分母为输入无新增或变更的天数，分子要求无新动作和无提醒。第 22 日旧材料出窗会重算，计在此项内，合成样例为 18/18。|
 |`violations`|投影、权限、认领数、重放、状态或无变化日提醒异常的日期。关闭对照若认领任何提醒，同样判失败。|
 
-每日间隔 24 小时，不能据此判断同一天的冷却效果。[日内独立测试](../scripts/loom-eval/HistoryNotices.test.ts) 使用隔离库和可控时钟，检查 3 小时间隔、滚动 24 小时至多 2 批的边界及重启、关停、撤权和封存失败。日内探测不计入 30 天的分子或分母。
+每日间隔 24 小时，不能据此判断同一天的冷却效果。原日内独立测试 `HistoryNotices.test.ts`（已退役）曾使用隔离库和可控时钟，检查 3 小时间隔、滚动 24 小时至多 2 批的边界及重启、关停、撤权和封存失败。日内探测不计入 30 天的分子或分母。
 
 ## 受权模型的宿主入口
 

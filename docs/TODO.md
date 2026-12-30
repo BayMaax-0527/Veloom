@@ -61,7 +61,7 @@
 ## 四、已完成清理与视觉打磨（2026-12-25 收口）
 
 - [x] **VEL-CLEANUP-LEGACY-LOOM · 右栏移除「内容索引」（改为 3 格）及全仓旧版脉络彻底清理**（2026-12-25 已完成收口）
-  - **保留红线（完整保留）**：Loomi 前端（`ProactiveAgentView`、`LoomiDialog`、全部 `Loomi*`、`LoomiMattersPanel`、`RightAgent*`、`SettingsLoomi*`、`CoreSettings*`、`AgentDelivery`）、Loom Lite v2 内核（`packages/context-loom/src/lite/*`、`loom-lite.sqlite`、`actions.sqlite`、`LoomTools`）、复用的多源采集/交付底座与 `QuickInbox`；继续保留被 `npm run test:loom-eval`（[HistoryRunner.ts](../scripts/loom-eval/HistoryRunner.ts)）依赖的 `packages/context-loom/src/core/` 引擎与 `state.sqlite` `meta` 表，待 `loom-eval` 迁移至 Lite v2 后再拆。
+  - **保留红线（完整保留）**：Loomi 前端（`ProactiveAgentView`、`LoomiDialog`、全部 `Loomi*`、`LoomiMattersPanel`、`RightAgent*`、`SettingsLoomi*`、`CoreSettings*`、`AgentDelivery`）、Loom Lite 内核（`packages/context-loom/src/lite/*`、`loom-lite.sqlite`、`actions.sqlite`、`LoomTools`）、复用的多源采集/交付底座与 `QuickInbox`；该阶段暂留的旧 `HistoryRunner.ts`、`CoreWorker` 及历史引擎表随后已彻底退役，`packages/context-loom/src/core/` 收敛为精简共享原语与单表 `meta` 状态库。
   - **1. 右栏方案 B（移除「内容索引」与空壳旧标签，改为 3 格）**：
     - [x] 右栏新标签页启动页（[RightWorkbenchGuide.tsx](../packages/ui/src/components/RightWorkbenchGuide.tsx) 与 [RightWorkbenchTabBody.tsx](../packages/ui/src/components/RightWorkbenchTabBody.tsx)）收口为 3 格「本地文件 / 变更 / 终端」；
     - [x] 已移入废纸篓删除 `RightContentCatalog.tsx`（536 行）及 `.rcat-*` 样式（[ThemeRightWorkbench.css](../packages/ui/src/styles/theme/ThemeRightWorkbench.css)），移除 [DocumentPreviewHeader.tsx](../packages/ui/src/components/DocumentPreviewHeader.tsx) / [RightWorkbenchArtifacts.tsx](../packages/ui/src/components/RightWorkbenchArtifacts.tsx) 旧入口，以及 `loom_note` / `loom2_doc` / `loom2_action` 右栏标签、`LoomCatalog.ts`、`LoomRoleLabels.ts`。

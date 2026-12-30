@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { check } from "@veloom/context-loom/core/Contracts.js";
-import type { DeliveryCommand, DeliveryResult } from "@veloom/context-loom/core/Delivery.js";
+import type { DeliveryCommand, DeliveryResult } from "@veloom/context-loom/core/DeliveryPrimitives.js";
 import { ActionJournal } from "@veloom/context-loom/lite/ActionJournal.js";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { actionMaterial } from "@veloom/context-loom/lite/ActionMaterial.js";

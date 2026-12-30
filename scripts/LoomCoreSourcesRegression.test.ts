@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import { link, mkdir, readFile, rename, symlink, utimes, writeFile } from "node:fs/promises";
 import { linkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Access, ReadSession } from "../apps/desktop/src/CoreAccess.js";
 import {
   projectBinding,
   readProject,
@@ -10,23 +11,23 @@ import {
   captureBinding,
   verifyWorkspaceVersion,
 } from "../apps/desktop/src/CoreSources.js";
+import type { HostJob } from "../apps/desktop/src/CoreReadSession.js";
+import {
+  collectLiteSources,
+  readingsLite,
+  syncLiteSources,
+  toLiteOriginal,
+} from "../apps/desktop/src/LiteSources.js";
 import { saveQuickInboxCapture } from "../apps/desktop/src/QuickInbox.js";
 import { mailBinding, readMailbox } from "../apps/desktop/src/CoreMail.js";
 import { GLOBAL_LOOM_ID } from "../packages/shared/src/LoomTypes.js";
-import type {
-  Services,
-  ReadPage,
-  ReadIndex,
-  StoredOriginal,
-  Request,
-} from "../packages/context-loom/src/core/Contracts.js";
-import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
-import { dayMs, Journal } from "../packages/context-loom/src/core/Journal.js";
-import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
-import { names, setUp } from "./fixtures/CoreHarness.js";
-import { fixtureModel } from "./fixtures/CoreReplay.js";
+import type { Binding, ReadPage, ReadIndex } from "../packages/context-loom/src/core/Contracts.js";
+import { dayMs } from "../packages/context-loom/src/core/WindowAging.js";
+import { buildSourceCoverageSummary } from "../packages/context-loom/src/lite/LoomContextSelection.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import { names } from "./fixtures/CoreHarness.js";
 import { mailboxServer } from "./fixtures/CoreMailbox.js";
-import { noon, samples, isolatedRoot, workspace, original, page } from "./fixtures/CoreSamples.js";
+import { noon, owner, samples, isolatedRoot, workspace, original } from "./fixtures/CoreSamples.js";
 
 const live = () => new AbortController().signal;
 const when = (age: number) => new Date(Date.parse(noon) - age * dayMs);
@@ -47,76 +48,142 @@ async function list(stream: AsyncIterable<ReadPage>) {
   for await (const p of stream) pages.push(p);
   return { items: pages.flatMap((p) => p.items), gaps: pages.flatMap((p) => p.gaps), pages };
 }
-function irrelevant(req: Request) {
-  assert.equal(req.stage, "S1");
-  const { origins } = JSON.parse(req.input) as { origins: Array<{ id: string }> };
-  return {
-    reported: fixtureModel,
-    text: JSON.stringify({
-      documents: [],
-      matters: [],
-      ignoredOrigins: origins.map((o) => ({ originId: o.id, reason: "无业务信息" })),
-    }),
+type ActiveRow = {
+  original_id: string;
+  external_object: string;
+  version_stamp: string;
+  raw_text: string;
+  source_id: string;
+};
+const active = (store: LoomLiteDb) =>
+  store.db
+    .prepare(
+      "SELECT original_id, external_object, version_stamp, raw_text, source_id FROM originals WHERE active=1"
+    )
+    .all() as ActiveRow[];
+
+function makeCollector(
+  bindings: Binding[],
+  read: (
+    binding: Binding,
+    opts: { until: string; signal: AbortSignal; known: ReadIndex; cursor: string }
+  ) => AsyncIterable<ReadPage>,
+  maxPagesPerSource?: number
+) {
+  const access = {
+    enabled: true,
+    auth: { revision: 1, engine: "test", selection: owner, bindings },
+    options: { projects: [], chats: [] },
+  } as unknown as Access;
+  const makeSession = () => {
+    const controller = new AbortController();
+    const streams = new Map<string, AsyncIterator<ReadPage>>();
+    const yielded = new Map<string, number>();
+    return {
+      token: "sources-test",
+      access,
+      controller,
+      async handle(job: HostJob) {
+        const q = job.query;
+        if (q.kind === "check") return;
+        if (q.kind === "release") {
+          const it = streams.get(q.source);
+          streams.delete(q.source);
+          await it?.return?.(undefined);
+          return;
+        }
+        if (q.kind === "pull") {
+          const count = yielded.get(q.binding.source) ?? 0;
+          if (maxPagesPerSource !== undefined && count >= maxPagesPerSource) {
+            const it = streams.get(q.binding.source);
+            streams.delete(q.binding.source);
+            await it?.return?.(undefined);
+            return null;
+          }
+          let it = streams.get(q.binding.source);
+          if (!it) {
+            it = read(q.binding, {
+              until: q.until,
+              signal: controller.signal,
+              known: q.known ?? [],
+              cursor: q.cursor,
+            })[Symbol.asyncIterator]();
+            streams.set(q.binding.source, it);
+          }
+          const next = await it.next();
+          if (next.done) {
+            streams.delete(q.binding.source);
+            return null;
+          }
+          yielded.set(q.binding.source, count + 1);
+          if (!next.value.next) {
+            streams.delete(q.binding.source);
+            await it.return?.(undefined);
+          }
+          return next.value;
+        }
+        return undefined;
+      },
+    } as unknown as ReadSession;
   };
+  return { access, makeSession };
 }
-const active = (db: CoreDatabase) => db.items<StoredOriginal>("SELECT data FROM originals WHERE active=1");
 
 test("T7 project crosses multiple runs, restart, no-op, same size and mtime change, insertion, removal and old baseline", async (t) => {
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
   const { item, binding, file, path } = await project(t);
   for (let n = 0; n < 247; ++n) await file("item" + n + ".md", "word" + n);
-  const h = setUp(t, [binding]);
-  const seen: string[] = [],
-    inputs: ReadIndex[] = [];
-  const services: Services = {
-    ...h.service,
-    async infer(req) {
-      return irrelevant(req);
-    },
-    async *read(b, { until, signal, known }) {
-      inputs.push(known);
-      for await (const p of readProject(b, item, until, signal, known)) {
-        seen.push(...p.items.map((i) => i.object));
-        yield p;
-      }
-    },
+  const dbPath = join(isolatedRoot(t), "loom-lite.sqlite");
+  const store = new LoomLiteDb(dbPath);
+  t.after(() => store.close());
+  const seen: string[] = [];
+  const inputs: ReadIndex[] = [];
+  const readFn = async function* (
+    b: Binding,
+    { until, signal, known }: { until: string; signal: AbortSignal; known: ReadIndex }
+  ) {
+    inputs.push(known);
+    for await (const p of readProject(b, item, until, signal, known)) {
+      seen.push(...p.items.map((i) => i.object));
+      yield p;
+    }
   };
-  const first = await h.run(services);
-  assert.equal(first.status, "partial");
-  assert.ok(first.issues.some((x) => x.includes("分页")));
-  assert.equal(first.calls.length, 15);
+  const partial = makeCollector([binding], readFn, 15);
+  await collectLiteSources(store, partial.makeSession());
   assert.equal(seen.length, 240);
-  const [progress] = h.journal.coverage();
+  const [progress] = readingsLite(store, partial.access);
   assert.equal(progress.status, "partial");
-  assert.ok(progress.next && progress.fingerprint);
+  assert.ok(progress.next);
   assert.equal(progress.received, 240);
-  assert.equal(progress.processed, 240);
-  h.db.close();
-  const db = new CoreDatabase(h.root);
-  t.after(() => db.close());
-  const journal = new Journal(db, () => Date.parse(noon));
-  const run = () =>
-    new Pipeline(journal, journal.start(fixtureModel, db.auth.revision), services, live()).execute();
+  store.close();
+
+  const restarted = new LoomLiteDb(dbPath);
+  t.after(() => restarted.close());
+  const full = makeCollector([binding], readFn);
   await file("new.md", "new", 0.05);
-  const next = await run();
-  assert.equal(next.status, "completed", next.issues.join());
-  assert.equal(inputs[1].length, 240);
+  const next = await collectLiteSources(restarted, full.makeSession());
+  assert.deepEqual(next.gaps, []);
+  assert.equal(inputs[1]!.length, 240);
   assert.equal(seen.length, 248);
   assert.equal(new Set(seen).size, seen.length);
-  assert.equal(journal.coverage()[0].received, 248);
-  assert.equal(journal.coverage()[0].processed, 248);
-  assert.equal((await run()).calls.length, 0);
+  assert.equal(readingsLite(restarted, full.access)[0]!.status, "complete");
+  assert.equal(readingsLite(restarted, full.access)[0]!.received, 248);
+  assert.equal((await collectLiteSources(restarted, full.makeSession())).added, 0);
   assert.equal(seen.length, 248);
-  const old = active(db).find((i) => i.object === "item0.md")!;
-  assert.ok(await verifyWorkspaceVersion(item, binding.source, old.object, old.version));
-  await file(old.object, "wordZ");
+  const old = active(restarted).find((i) => i.external_object === "item0.md")!;
+  assert.ok(await verifyWorkspaceVersion(item, binding.source, old.external_object, old.version_stamp));
+  await file(old.external_object, "wordZ");
   await rename(join(path, "item1.md"), join(path, "item1.old"));
-  assert.ok(!(await verifyWorkspaceVersion(item, binding.source, old.object, old.version)));
-  const changed = await run();
-  assert.equal(changed.calls.length, 1);
+  assert.ok(!(await verifyWorkspaceVersion(item, binding.source, old.external_object, old.version_stamp)));
+  const changed = await collectLiteSources(restarted, full.makeSession());
+  assert.equal(changed.added, 1);
   assert.equal(seen.length, 249);
-  assert.equal(active(db).length, 247);
-  assert.ok(!active(db).some((o) => o.object === "item1.md" || o.version === old.version));
-  assert.equal(await readFile(join(path, old.object), "utf8"), "wordZ");
+  assert.equal(active(restarted).length, 247);
+  assert.ok(
+    !active(restarted).some((o) => o.external_object === "item1.md" || o.version_stamp === old.version_stamp)
+  );
+  assert.equal(await readFile(join(path, old.external_object), "utf8"), "wordZ");
 });
 
 test("T7 real, hidden, backup and legacy roots, symlinks, hard links, unsupported documents, truncation and time windows", async (t) => {
@@ -167,66 +234,71 @@ test("T7 real, hidden, backup and legacy roots, symlinks, hard links, unsupporte
 });
 
 test("T7 no fresh credits on missing stream and failed listing keeps previous membership", async (t) => {
-  const h = setUp(t, [workspace]);
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const empty = makeCollector([workspace], async function* () {});
+  syncLiteSources(store, empty.access);
   const items = [7, 30, 0, 2, 6.99].map((age, i) =>
     original("work" + i, String(i), { when: when(age).toISOString() })
   );
-  const grant = h.journal.start(fixtureModel, h.db.auth.revision);
-  h.journal.receive(grant, page(workspace, items), new Set(), "");
-  h.journal.cancel();
-  const result = await h.run({ ...h.service, async *read() {} });
-  assert.equal(result.status, "partial");
-  assert.equal(result.calls.length, 0);
-  const [status] = h.journal.coverage();
+  for (const item of items) store.ingestVersion(toLiteOriginal(workspace, item, now), "current");
+  const result = await collectLiteSources(store, empty.makeSession());
+  assert.equal(result.added, 0);
+  assert.ok(result.gaps.length > 0);
+  const [status] = readingsLite(store, empty.access);
   assert.equal(status.status, "failed");
   assert.equal(status.received, 0);
-  assert.equal(status.blocks, 0);
-  assert.ok(!status.next && !status.fingerprint);
-  assert.equal(active(h.db).length, items.length, "failed listing does not erase previous membership");
+  assert.ok(!status.next);
+  assert.equal(active(store).length, items.length, "failed listing does not erase previous membership");
 });
 test("T7 read-only IMAP sessions use EXAMINE and PEEK, resume after 240, check membership and reset on UIDVALIDITY", async (t) => {
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
   const service = await mailboxServer();
   t.after(() => service.close());
   const b = mailBinding(service.account, "mail");
-  const h = setUp(t, [b]);
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
   for (let i = 0; i < 247; i++)
     service.inbox.push({ id: String(i), body: "第" + i + "封", title: "newsletter" });
-  const run = () =>
-    h.run({
-      ...h.service,
-      async infer(req) {
-        return irrelevant(req);
-      },
-      read(binding, { until, signal, known }) {
-        return readMailbox(service.account, binding, until, signal, known);
-      },
-    });
+  const readFn = (
+    binding: Binding,
+    { until, signal, known }: { until: string; signal: AbortSignal; known: ReadIndex }
+  ) => readMailbox(service.account, binding, until, signal, known);
+  const partial = makeCollector([b], readFn, 15);
+  const full = makeCollector([b], readFn);
+  const run = async (collector = full) => {
+    const collected = await collectLiteSources(store, collector.makeSession());
+    return { collected, coverage: readingsLite(store, collector.access)[0]! };
+  };
   const count = () => service.commands.filter((c) => c.includes("BODY.PEEK[]")).length;
   const sizes = () => service.commands.filter((c) => c.includes("RFC822.SIZE")).length;
-  assert.equal((await run()).status, "partial");
+  assert.equal((await run(partial)).coverage.status, "partial");
   assert.equal(count(), 240);
   assert.equal(sizes(), 15);
-  assert.ok(h.journal.coverage()[0].next);
-  assert.equal((await run()).status, "completed");
+  assert.ok(readingsLite(store, full.access)[0]!.next);
+  assert.equal((await run()).coverage.status, "complete");
   assert.equal(count(), 247);
   assert.equal(sizes(), 16);
-  assert.equal((await run()).calls.length, 0);
+  assert.equal((await run()).collected.added, 0);
   assert.equal(count(), 247);
   assert.equal(sizes(), 16);
   service.inbox.push({ id: "direct", body: "新的", title: "关键邮件" });
   service.gone.add(7);
-  assert.equal((await run()).status, "completed");
-  assert.equal(active(h.db).length, 247);
-  assert.ok(!active(h.db).some((i) => i.object === "99/7"));
+  assert.equal((await run()).coverage.status, "complete");
+  assert.equal(active(store).length, 247);
+  assert.ok(!active(store).some((i) => i.external_object === "99/7"));
   assert.equal(count(), 248);
   assert.equal(sizes(), 17);
   service.bumpValidity();
   service.inbox.splice(3);
-  assert.equal((await run()).status, "completed");
+  assert.equal((await run()).coverage.status, "complete");
   assert.equal(count(), 251);
   assert.equal(sizes(), 18);
-  assert.ok(active(h.db).every((i) => i.object.startsWith("100/")));
-  assert.equal(h.journal.coverage()[0].received, 3);
+  assert.ok(active(store).every((i) => i.external_object.startsWith("100/")));
+  assert.equal(readingsLite(store, full.access)[0]!.received, 3);
   assert.ok(
     service.commands.every((c) =>
       /^(LOGIN$|EXAMINE "INBOX"$|UID SEARCH SINCE |UID FETCH \d+ \(UID BODY\.PEEK\[\]\)$|UID FETCH \d+(?:,\d+){0,15} \(UID RFC822\.SIZE BODY\.PEEK\[HEADER\.FIELDS \(DATE\)\] INTERNALDATE\)$)/.test(
@@ -354,38 +426,41 @@ test("T7 unrelated workspace entries never displace the last document, while rea
 });
 
 test("T7 a 33 MiB literal cannot interrupt its page or force repeated transfers of adjacent inbox mail", async (t) => {
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
   const server = await mailboxServer();
   t.after(() => server.close());
   const inbox = mailBinding(server.account, "mail");
-  const h = setUp(t, [inbox]);
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
   const sample = { title: "月刊", body: "本期摘要" };
   server.inbox.push(
     { ...sample, id: "one" },
     { ...sample, id: "big", literalBytes: 33 * 1024 * 1024 },
     { ...sample, id: "three" }
   );
-  const run = () =>
-    h.run({
-      ...h.service,
-      read(b, { until, signal, known }) {
-        return readMailbox(server.account, b, until, signal, known);
-      },
-    });
-  assert.equal((await run()).status, "partial");
-  const [state] = h.journal.coverage();
+  const collector = makeCollector([inbox], (b, { until, signal, known }) =>
+    readMailbox(server.account, b, until, signal, known)
+  );
+  const run = async () => {
+    const collected = await collectLiteSources(store, collector.makeSession());
+    return { collected, coverage: readingsLite(store, collector.access)[0]! };
+  };
+  const first = await run();
+  const state = first.coverage;
   assert.equal(state.received, 2, state.gaps.join());
   assert.equal(state.status, "partial");
   assert.ok(state.gaps.some((g) => /UID 2.*过大/.test(g)));
   assert.deepEqual(
-    active(h.db)
-      .map((i) => i.object)
+    active(store)
+      .map((i) => i.external_object)
       .sort(),
     ["99/1", "99/3"]
   );
   const next = await run();
-  assert.equal(next.status, "partial");
-  assert.equal(next.calls.length, 0);
-  assert.equal(h.journal.coverage()[0].received, 2);
+  assert.equal(next.coverage.status, "partial");
+  assert.equal(next.collected.added, 0);
+  assert.equal(next.coverage.received, 2);
   assert.deepEqual(
     server.commands.filter((c) => c.startsWith("UID FETCH")),
     [
@@ -429,109 +504,132 @@ test("T7 missing, ambiguous or invalid size data leaves only the corresponding U
   assert.equal(mismatch.pages[0].complete, false);
 });
 
-test("T3 an oversized sent item prevents unverified reply suggestions without fetching its body", async (t) => {
+test("T3 an oversized sent item leaves sent coverage incomplete without fetching its body until removed", async (t) => {
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
   const server = await mailboxServer();
   t.after(() => server.close());
   const mail = mailBinding(server.account, "mail"),
     sent = mailBinding(server.account, "sent");
-  const h = setUp(t, [mail, sent, workspace]);
-  h.set(workspace, ...names());
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
   server.inbox.push({ id: "ask", body: samples.ask, title: "请确认" });
   server.sent.push(
     { id: "first", body: "收到周报", title: "周报" },
     { id: "response", body: samples.answer + "x".repeat(600 * 1024), title: "答复", reply: "ask" },
     { id: "last", body: "已签到", title: "例会" }
   );
-  const run = () =>
-    h.run({
-      ...h.service,
-      read(b, opts) {
-        return b.category === "workspace"
-          ? h.service.read(b, opts)
-          : readMailbox(server.account, b, opts.until, opts.signal, opts.known);
-      },
-    });
-  assert.equal((await run()).status, "partial");
-  const state = h.journal.coverage().find((c) => c.source === sent.source)!;
+  const collector = makeCollector([mail, sent, workspace], (b, opts) =>
+    b.category === "workspace"
+      ? (async function* () {
+          yield {
+            source: b.source,
+            fingerprint: b.fingerprint,
+            from: when(30).toISOString(),
+            until: opts.until,
+            items: names(),
+            gaps: [],
+            cursor: "",
+            next: "",
+            complete: true,
+          };
+        })()
+      : readMailbox(server.account, b, opts.until, opts.signal, opts.known)
+  );
+  const run = async () => {
+    await collectLiteSources(store, collector.makeSession());
+    return readingsLite(store, collector.access);
+  };
+  const firstCoverage = await run();
+  const state = firstCoverage.find((c) => c.source === sent.source)!;
   assert.equal(state.status, "partial");
   assert.equal(state.received, 2);
   assert.ok(state.gaps.some((g) => g.includes("UID 2")));
-  const pending = h.docs.list()[0];
-  assert.deepEqual(pending.proposals, []);
-  assert.match(pending.conclusion, /已发送.*无法确认是否已回复/);
+  const summaryBefore = buildSourceCoverageSummary(store.db, { domain: "work", external: true, now });
+  const sentBefore = summaryBefore.categories.find((entry) => entry.category === "sent")!;
+  assert.equal(summaryBefore.complete, false);
+  assert.equal(sentBefore.state, "sync_gap");
+  assert.equal(sentBefore.hasGap, true);
   assert.ok(!server.commands.some((c) => c === "UID FETCH 2 (UID BODY.PEEK[])"));
   server.gone.add(2);
-  assert.equal((await run()).status, "completed");
-  assert.equal(h.docs.list()[0].proposals[0].kind, "decision");
+  const secondCoverage = await run();
+  const resolved = secondCoverage.find((c) => c.source === sent.source)!;
+  assert.equal(resolved.status, "complete");
+  assert.equal(resolved.received, 2);
+  assert.deepEqual(resolved.gaps, []);
+  const summaryAfter = buildSourceCoverageSummary(store.db, { domain: "work", external: true, now });
+  const sentAfter = summaryAfter.categories.find((entry) => entry.category === "sent")!;
+  assert.equal(sentAfter.hasGap, false);
+  assert.notEqual(sentAfter.state, "sync_gap");
 });
 test("T7 cutoff reports a candidate changed between project pages and reads it in the next window", async (t) => {
+  let now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
   const { item, binding, file, path } = await project(t);
   for (let i = 0; i < 16; ++i) await file("a" + i + ".md");
   await file("z.md", "旧版本", 2);
-  const h = setUp(t, [binding]);
-  const run = (touch = false) =>
-    h.run({
-      ...h.service,
-      async infer(req) {
-        return irrelevant(req);
-      },
-      async *read(b, { until, signal, known }) {
-        for await (const p of readProject(b, item, until, signal, known)) {
-          yield p;
-          if (touch && p.next) await utimes(join(path, "z.md"), when(-0.05), when(-0.05));
-        }
-      },
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const run = async (touch = false) => {
+    const collector = makeCollector([binding], async function* (b, { until, signal, known }) {
+      for await (const p of readProject(b, item, until, signal, known)) {
+        yield p;
+        if (touch && p.next) await utimes(join(path, "z.md"), when(-0.05), when(-0.05));
+      }
     });
-  assert.equal((await run()).status, "completed");
-  const previous = active(h.db).find((o) => o.object === "z.md")!;
-  assert.equal((await run(true)).status, "partial");
-  const [state] = h.journal.coverage();
+    await collectLiteSources(store, collector.makeSession());
+    return readingsLite(store, collector.access)[0]!;
+  };
+  assert.equal((await run()).status, "complete");
+  const previous = active(store).find((o) => o.external_object === "z.md")!;
+  const state = await run(true);
   assert.equal(state.received, 16);
   assert.equal(state.status, "partial");
   assert.ok(state.gaps.some((g) => g.includes("z.md")));
-  assert.ok(active(h.db).some((o) => o.id === previous.id));
-  h.advance(dayMs);
-  assert.equal((await run()).status, "completed");
-  assert.equal(h.journal.coverage()[0].received, 17);
-  assert.ok(!active(h.db).some((o) => o.id === previous.id));
-  assert.equal(active(h.db).length, 17);
+  assert.ok(active(store).some((o) => o.original_id === previous.original_id));
+  now += dayMs;
+  const completed = await run();
+  assert.equal(completed.status, "complete");
+  assert.equal(completed.received, 17);
+  assert.ok(!active(store).some((o) => o.original_id === previous.original_id));
+  assert.equal(active(store).length, 17);
 });
 
 test("T7 cutoff skips an imported archive before body download while admitting future mail once due", async (t) => {
+  let now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
   const server = await mailboxServer();
   t.after(() => server.close());
   const inbox = mailBinding(server.account, "mail");
-  const h = setUp(t, [inbox]);
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
   const sample = { title: "周报", body: "已收悉" };
   // UID SEARCH SINCE selects by INTERNALDATE. Imported messages can have much older Date headers.
   server.inbox.push({ ...sample, id: "present" });
   for (let i = 0; i < 500; ++i)
     server.inbox.push({ ...sample, id: "archive" + i, when: when(31).toISOString() });
   server.inbox.push({ ...sample, id: "later", when: new Date(Date.parse(noon) + 60000).toISOString() });
-  const run = () =>
-    h.run({
-      ...h.service,
-      async infer(req) {
-        return irrelevant(req);
-      },
-      read(b, { until, signal, known }) {
-        return readMailbox(server.account, b, until, signal, known);
-      },
-    });
+  const collector = makeCollector([inbox], (b, { until, signal, known }) =>
+    readMailbox(server.account, b, until, signal, known)
+  );
+  const run = async () => {
+    const collected = await collectLiteSources(store, collector.makeSession());
+    return { collected, coverage: readingsLite(store, collector.access)[0]! };
+  };
   const bodies = () => server.commands.filter((c) => c.includes("BODY.PEEK[]"));
-  assert.equal((await run()).status, "completed");
+  assert.equal((await run()).coverage.status, "complete");
   assert.deepEqual(
-    active(h.db).map((o) => o.object),
+    active(store).map((o) => o.external_object),
     ["99/1"]
   );
   assert.equal(bodies().length, 1);
-  assert.equal((await run()).calls.length, 0);
+  assert.equal((await run()).collected.added, 0);
   assert.deepEqual(bodies(), ["UID FETCH 1 (UID BODY.PEEK[])"]);
-  h.advance(60000);
-  assert.equal((await run()).status, "completed");
+  now += 60000;
+  assert.equal((await run()).coverage.status, "complete");
   assert.deepEqual(
-    active(h.db)
-      .map((o) => o.object)
+    active(store)
+      .map((o) => o.external_object)
       .sort(),
     ["99/1", "99/502"]
   );

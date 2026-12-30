@@ -21,7 +21,6 @@ test("T7 production entry graphs exclude the old store, collectors, transport an
     entryPoints: [
       "apps/desktop/src/Main.ts",
       "apps/desktop/src/Preload.ts",
-      "apps/desktop/src/CoreWorker.ts",
       "packages/workspace-mcp/src/Server.ts",
     ],
     bundle: true,
@@ -35,8 +34,19 @@ test("T7 production entry graphs exclude the old store, collectors, transport an
   });
   const files = Object.keys(metafile.inputs).map((file) => file.replaceAll("\\", "/"));
   assert.ok(files.includes("apps/desktop/src/CoreLoomIpc.ts"));
-  assert.ok(files.includes("packages/context-loom/src/core/Pipeline.ts"));
   assert.ok(files.includes("packages/context-loom/src/lite/LoomUnderstand.ts"));
+  assert.ok(
+    !files.some((f) =>
+      /apps\/desktop\/src\/(?:CoreWorker|CoreWorkerClient|CoreWire|CorePlanJournal)\.ts$/.test(f)
+    )
+  );
+  assert.ok(
+    !files.some((f) =>
+      /packages\/context-loom\/src\/core\/(?:Journal|Pipeline|Documents|Brief|Delivery|NativeStore|NativeSynthesis|NativeReasoning|LibraryStorage|LibraryBackup|Memory|Tasks|Snapshot)\.ts$/.test(
+        f
+      )
+    )
+  );
   const old = files.filter(
     (f) =>
       /packages\/context-loom\/src\/(?!(?:core|lite)\/)/.test(f) ||

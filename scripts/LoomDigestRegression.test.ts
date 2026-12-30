@@ -3,10 +3,15 @@ import test from "node:test";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { insertTurn } from "@veloom/context-loom/lite/LoomWork";
-import { selectionSchema, iso } from "@veloom/context-loom/core/Contracts";
-import { controlPulse, backgroundAllowed, type PulseCommand } from "@veloom/context-loom/core/Pulse";
+import { hash, iso, selectionSchema, type Authorization } from "@veloom/context-loom/core/Contracts";
+import {
+  backgroundAllowed,
+  controlPulse,
+  resetPulse,
+  type PulseCommand,
+  type PulseHost,
+} from "@veloom/context-loom/core/Pulse";
 import { CoreDatabase } from "@veloom/context-loom/core/Database";
-import { Journal } from "@veloom/context-loom/core/Journal";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { runLoom, type LiteIO } from "@veloom/context-loom/lite/LoomUnderstand";
 import {
@@ -29,6 +34,26 @@ const now = at - 15 * minute;
 const automation = { cadence: "manual" as const, independent: false, notifications: false, events: false };
 const digestTime = "09:00";
 
+function applyAuth(db: CoreDatabase, next: Authorization, nowMs: number): Authorization {
+  const selection = selectionSchema.parse(next.selection);
+  const bindings = [...next.bindings].sort((a, b) => a.source.localeCompare(b.source));
+  return db.tx(() => {
+    const old = db.auth;
+    const candidate: Authorization = {
+      selection,
+      ...(next.models ? { models: next.models } : {}),
+      engine: next.engine,
+      revision: old.revision,
+      bindings,
+      ...(next.automaticEngine ? { automaticEngine: next.automaticEngine } : {}),
+    };
+    if (hash(old) === hash(candidate)) return old;
+    db.set("auth", { ...candidate, revision: old.revision + 1 });
+    resetPulse(db, nowMs, old);
+    return db.auth;
+  });
+}
+
 test("strict local report times round-trip without changing old selections or granting reads", async (t) => {
   const legacy = { ...owner, automation };
   assert.deepEqual(selectionSchema.parse(legacy), legacy);
@@ -41,16 +66,16 @@ test("strict local report times round-trip without changing old selections or gr
   const { rt, selection } = await runtime(t);
   const db = new CoreDatabase(isolatedRoot(t));
   t.after(() => db.close());
-  const journal = new Journal(db, () => now);
+  const pulseHost: PulseHost = { db, now: () => now };
   for (const time of ["00:00", "23:59", "09:00"]) {
     const input = { ...selection, automation: { ...automation, digestTime: time } };
     const access = await findAccess(rt, input, db.auth.revision, true);
-    const grant = journal.configure(access.auth, db.auth.revision);
+    const grant = applyAuth(db, access.auth, now);
     assert.equal(backgroundAllowed(grant), true);
     assert.deepEqual(db.auth.selection, input);
     assert.equal(backgroundAllowed({ ...grant, engine: "replaced" }), false);
     assert.equal(backgroundAllowed({ ...grant, bindings: [] }), false);
-    const wake = controlPulse(journal, { op: "view", revision: grant.revision });
+    const wake = controlPulse(pulseHost, { op: "view", revision: grant.revision });
     assert.equal(wake.batch, undefined);
     assert.equal(wake.digestAt, undefined);
     assert.deepEqual(wake.poll, []);
@@ -64,34 +89,31 @@ test("a local digest survives sleep, quiet hours and restart independently of pe
     automation: { ...automation, events: true, cadence: "daily" as const, digestTime: "09:15" },
   };
   const auth = h.db.auth;
-  const { revision } = h.journal.configure(
-    { ...auth, selection, automaticEngine: auth.engine },
-    auth.revision
-  );
-  const view = () => controlPulse(h.journal, { op: "view", revision });
+  const { revision } = applyAuth(h.db, { ...auth, selection, automaticEngine: auth.engine }, h.now());
+  const view = () => controlPulse(h.pulseHost, { op: "view", revision });
   assert.equal(view().status.nextUpdate, iso(at));
   h.advance(15 * minute);
   assert.equal(view().batch?.trigger, "periodic");
   assert.equal(view().digestAt, undefined);
-  const pause = controlPulse(h.journal, { op: "pause", revision }).status;
+  const pause = controlPulse(h.pulseHost, { op: "pause", revision }).status;
   assert.equal(pause.userPaused, true);
   h.advance(15 * minute);
   assert.equal(view().digestAt, undefined);
   h.advance(45 * minute);
   assert.equal(view().digestAt, at + 15 * minute);
-  controlPulse(h.journal, { op: "digested", at: at + 15 * minute, revision });
+  controlPulse(h.pulseHost, { op: "digested", at: at + 15 * minute, revision });
   assert.equal(view().digestAt, undefined);
   assert.equal(view().batch?.trigger, "periodic");
   h.db.close();
   const db = new CoreDatabase(h.root);
   t.after(() => db.close());
-  const journal = new Journal(db, h.journal.now);
-  const after = () => controlPulse(journal, { op: "view", revision });
+  const reopenedHost: PulseHost = { db, now: h.now };
+  const after = () => controlPulse(reopenedHost, { op: "view", revision });
   assert.equal(after().digestAt, undefined);
   h.advance(2 * day);
   assert.equal(after().digestAt, at + 2 * day + 15 * minute);
-  controlPulse(journal, { op: "stop", revision });
-  assert.throws(() => controlPulse(journal, { op: "digested", at, revision }), /改变/);
+  controlPulse(reopenedHost, { op: "stop", revision });
+  assert.throws(() => controlPulse(reopenedHost, { op: "digested", at, revision }), /改变/);
 });
 
 test("real Lite work, urgent reminders and independent alerts produce one ordered unread digest per domain", async (t) => {
@@ -172,14 +194,14 @@ for (const notifications of [false, true])
     const { rt, selection, usage } = await runtime(t);
     t.mock.timers.enable({ apis: ["Date"], now });
     const db = new CoreDatabase(isolatedRoot(t));
-    const journal = new Journal(db);
+    const pulseHost: PulseHost = { db, now: () => Date.now() };
     const access = await findAccess(
       rt,
       { ...selection, automation: { ...automation, digestTime, notifications } },
       db.auth.revision,
       true
     );
-    access.auth = journal.configure(access.auth, db.auth.revision);
+    access.auth = applyAuth(db, access.auth, Date.now());
     access.options.revision = access.auth.revision;
     const loom = new DesktopLoom(rt);
     const updates: string[] = [];
@@ -202,7 +224,7 @@ for (const notifications of [false, true])
         call: async (name: string, command: PulseCommand) => {
           commands.push(name);
           assert.equal(name, "pulse");
-          return controlPulse(journal, command);
+          return controlPulse(pulseHost, command);
         },
         close: async () => {},
       },
@@ -308,10 +330,10 @@ test("changing only digest time keeps overdue periodic and event work and reject
       ...owner,
       automation: { ...automation, cadence: "daily" as const, events: true, digestTime: time },
     };
-    return h.journal.configure({ ...auth, selection, automaticEngine: auth.engine }, auth.revision).revision;
+    return applyAuth(h.db, { ...auth, selection, automaticEngine: auth.engine }, h.now()).revision;
   };
   const first = configure("09:00");
-  controlPulse(h.journal, {
+  controlPulse(h.pulseHost, {
     op: "note",
     revision: first,
     source: capture.source,
@@ -320,15 +342,15 @@ test("changing only digest time keeps overdue periodic and event work and reject
     version: "v1",
   });
   h.advance(16 * minute);
-  assert.equal(controlPulse(h.journal, { op: "view", revision: first }).digestAt, at);
+  assert.equal(controlPulse(h.pulseHost, { op: "view", revision: first }).digestAt, at);
   const revision = configure("09:15");
-  const plan = controlPulse(h.journal, { op: "view", revision });
+  const plan = controlPulse(h.pulseHost, { op: "view", revision });
   assert.equal(plan.batch?.trigger, "periodic");
   assert.equal(plan.status.waiting, 1);
   assert.equal(plan.digestAt, undefined);
-  assert.throws(() => controlPulse(h.journal, { op: "digested", at, revision: first }), /改变/);
+  assert.throws(() => controlPulse(h.pulseHost, { op: "digested", at, revision: first }), /改变/);
   h.advance(14 * minute);
-  assert.equal(controlPulse(h.journal, { op: "view", revision }).digestAt, at + 15 * minute);
+  assert.equal(controlPulse(h.pulseHost, { op: "view", revision }).digestAt, at + 15 * minute);
 });
 
 test("desktop banners share a rolling limit across restarts, old databases and both domains", (t) => {

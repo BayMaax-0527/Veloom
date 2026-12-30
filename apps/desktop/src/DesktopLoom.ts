@@ -16,9 +16,7 @@ import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import type { CaptureIndex } from "./CoreCaptures.js";
 import { CoreContinuity } from "./CoreContinuity.js";
 import { retainExportOrigin } from "./CoreExportOrigins.js";
-import { routeReceipt } from "./CoreRoutes.js";
 import { allowClearedSource, removeSource } from "./CoreScope.js";
-import type { CoreWorkerClient } from "./CoreWorkerClient.js";
 import {
   configureDesktopLoomScope,
   inspectDesktopLoomConnector,
@@ -26,7 +24,7 @@ import {
 } from "./DesktopLoomScopeOps.js";
 import { LiteAssistant } from "./LiteAssistant.js";
 import { recordDeliveryFeedback } from "./LiteDeliveryFeedback.js";
-import { LiteStateHost } from "./LiteStateHost.js";
+import { LiteStateHost, type LiteStateClient } from "./LiteStateHost.js";
 import { interruptTemporaryMail, nextTemporaryWake } from "./LiteTemporaryScope.js";
 import { loomQuery } from "./LiteTools.js";
 import { LoomRunQueue, resolveRunFocus } from "./LoomRunQueue.js";
@@ -47,7 +45,7 @@ const HOST_STORAGE_FAULT_RE =
 export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private readonly captureIndex: CaptureIndex = new Map();
   private exportOrigins = new Set<string>();
-  private connection?: CoreWorkerClient;
+  private connection?: LiteStateClient;
   private current?: ReadSession;
   private delivery?: ActionDelivery;
   private assistant?: LiteAssistant;
@@ -182,7 +180,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       throw error;
     }
     const rawCall = rawHost.call.bind(rawHost);
-    const supervisedCall: CoreWorkerClient["call"] = async (method, ...args) => {
+    const supervisedCall: LiteStateClient["call"] = async (method, ...args) => {
       try {
         return await (rawCall as (m: string, ...a: unknown[]) => Promise<never>)(method, ...args);
       } catch (error) {
@@ -192,8 +190,10 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         throw error;
       }
     };
-    const worker = rawHost as unknown as CoreWorkerClient;
-    worker.call = supervisedCall;
+    const worker: LiteStateClient = {
+      call: supervisedCall,
+      close: () => rawHost.close(),
+    };
     this.connection = worker;
     try {
       this.exportOrigins = new Set(await worker.call("exportOrigins"));
@@ -564,25 +564,15 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     check(!this.closing, "脉络正在关闭");
     this.readsRecords = Boolean(access.options.selection.captures);
     this.modelUnavailable = Boolean(access.options.unavailable);
-    if (this.assistant) {
-      const view = this.assistant.project(access);
-      this.authorized = access.enabled;
-      this.glossaryTerms = access.enabled ? this.assistant.glossaryTerms() : [];
-      await this.continuity.sync(access);
-      check(!this.closing, "脉络正在关闭");
-      this.syncDelivery();
-      this.cachedActions = view.actions;
-      return { ...view, background: this.background };
-    }
-    const view = await this.client.call("view");
-    check(!this.closing, "脉络正在关闭");
+    const assistant = requireItem(this.assistant, "智能体未启动");
+    const view = assistant.project(access);
     this.authorized = access.enabled;
-    this.glossaryTerms = [];
+    this.glossaryTerms = access.enabled ? assistant.glossaryTerms() : [];
     await this.continuity.sync(access);
     check(!this.closing, "脉络正在关闭");
     this.syncDelivery();
     this.cachedActions = view.actions;
-    return { ...view, options: access.options, background: this.background };
+    return { ...view, background: this.background };
   }
   async overview(): Promise<CoreState> {
     // A final window focus can arrive after quit-time edits have flushed. Never reopen
@@ -651,9 +641,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     this.notify(reason);
   }
   async update(task: TaskOperation) {
-    const item = this.assistant
-      ? this.assistant.legacy(task, (await this.access()).enabled)
-      : await this.client.call("update", task);
+    const item = requireItem(this.assistant, "智能体未启动").legacy(task, (await this.access()).enabled);
     await this.changed("manual");
     return item;
   }
@@ -674,14 +662,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
   async deliveryVerify(ticket: string) {
     await this.canRead();
-    const legacy = await this.client.call("delivery", { op: "list" });
-    const archived = legacy.list?.find((r) => r.ticket === ticket);
-    if (!archived) return this.sender.deliveryVerify(ticket);
-    check(
-      archived.status === "verified" || archived.status === "accepted" || archived.status === "revoked",
-      "旧版执行记录已归档，请直接核对目标邮箱或文件"
-    );
-    return archived;
+    return this.sender.deliveryVerify(ticket);
   }
   async deliveryList() {
     if (this.closing) return [];
@@ -689,14 +670,6 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       await this.canRead();
       if (this.closing) return [];
       const receipts = await this.sender.deliveryList();
-      if (this.assistant) {
-        const retired = await this.client.call("delivery", { op: "list" });
-        receipts.push(
-          ...(retired.list ?? []).filter(
-            (r) => r.status === "unknown" || r.status === "accepted" || r.status === "revoked"
-          )
-        );
-      }
       return this.closing ? [] : receipts;
     } catch (error) {
       if (!this.closing) throw error;
@@ -783,13 +756,14 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       const session = new ReadSession(this.rt, access, this.captureIndex, focus, trigger);
       this.current = session;
       try {
-        if (this.assistant)
-          return await this.assistant.run(session, trigger, this.client, focus, false, targets);
-        return await this.client.call("begin", session.token, access.options.model, access.auth.revision, {
-          ...routeReceipt(access.routes, access.auth.bindings),
+        return await requireItem(this.assistant, "智能体未启动").run(
+          session,
           trigger,
+          this.client,
           focus,
-        });
+          false,
+          targets
+        );
       } finally {
         session.close();
         this.current = undefined;

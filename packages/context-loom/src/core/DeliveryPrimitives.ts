@@ -1,14 +1,61 @@
 import { z } from "zod";
-import type { DeliveryReview } from "@veloom/shared/LoomDelivery.js";
+import type { DeliveryReceipt, DeliveryReview, DeliverySelection } from "@veloom/shared/LoomDelivery.js";
 import {
   applyTolerantTextHunks,
   formatTextHunksPreview,
   type TextPatchHunk,
 } from "@veloom/shared/TolerantTextPatch.js";
-import { check, date, hash, requireItem, unique, type Authorization } from "./Contracts.js";
+import { check, date, hash, iso, requireItem, unique, type Authorization } from "./Contracts.js";
 import { dayMs } from "./WindowAging.js";
 
 export { applyTolerantTextHunks, formatTextHunksPreview, type TextPatchHunk };
+
+export const receiptCutoff = (now: number) => iso(now - 31 * dayMs);
+
+export type DeliveryOutcome = "accepted" | "verified" | "unknown" | "rejected";
+export type DeliveryCommand =
+  | { op: "review"; item: DeliverySelection }
+  | { op: "authorize"; item: DeliverySelection; seal: string; route: string; window: WindowSpec }
+  | { op: "claim"; ticket: string; seal: string; route: string }
+  | { op: "permit"; ticket: string; nonce: string; seal: string; route: string }
+  | {
+      op: "finish";
+      ticket: string;
+      nonce: string;
+      status: DeliveryOutcome;
+      result?: string;
+      calendarEventId?: string;
+    }
+  | { op: "verified"; ticket: string; route: string; result: string }
+  | { op: "prepare"; ticket: string }
+  | { op: "changed"; ticket: string }
+  | { op: "revoke"; ticket: string }
+  | { op: "verification"; ticket: string }
+  | { op: "list" | "invalidate" };
+
+export type Verification = {
+  ticket: string;
+  source: string;
+  sources: string[];
+  kind: DeliveryReceipt["kind"];
+  route: string;
+  output: string;
+  locator?: string;
+  calendar?: boolean;
+  calendarIdentifier?: string;
+  calendarEventId?: string;
+  calendarTimezone?: string;
+  calendarRange?: { startIso: string; endIso: string };
+};
+
+export interface DeliveryResult {
+  material?: DeliveryMaterial;
+  receipt?: DeliveryReceipt;
+  list?: DeliveryReceipt[];
+  verification?: Verification;
+  nonce?: string;
+  route?: string;
+}
 
 const opaque = z.string().regex(/^[a-f0-9]{32}$/);
 export const deliverySelection = z.strictObject({

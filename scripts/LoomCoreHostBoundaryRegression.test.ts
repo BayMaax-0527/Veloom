@@ -3,7 +3,7 @@ import { utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { coreCompletion } from "../apps/desktop/src/CoreModel.js";
-import type { HostQuery } from "../apps/desktop/src/CoreWire.js";
+import type { HostQuery } from "../apps/desktop/src/CoreReadSession.js";
 import type { ModelResponse } from "../packages/context-loom/src/core/Contracts.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
 import { workspace } from "./fixtures/CoreSamples.js";

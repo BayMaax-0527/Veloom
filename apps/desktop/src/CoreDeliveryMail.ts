@@ -14,9 +14,10 @@ import {
   mailOutput,
   normalizeAndValidateCc,
   type DeliveryMaterial,
+  type DeliveryOutcome,
   type SourceCheck,
+  type Verification,
 } from "@veloom/context-loom/core/DeliveryPrimitives.js";
-import type { DeliveryOutcome, Verification } from "@veloom/context-loom/core/Delivery.js";
 import { normalizeMailConnection, type MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import { mailBinding, parseOriginal, sentMailbox } from "./CoreMail.js";
 import {

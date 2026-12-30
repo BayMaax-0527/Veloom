@@ -73,7 +73,7 @@ flowchart LR
 flowchart TB
   UI["表现层 (packages/ui)<br/>React 19 + Radix UI<br/>对话 · Loomi · 空间 · 定时任务 · 插件 · 设置"]
   DESKTOP["Electron 主进程 (apps/desktop)<br/>IPC 帧校验 · 安全工具集 · 连接器与受控交付 · 调度与预算熔断"]
-  STATE["LiteStateHost (进程内)<br/>维护 loom-core/state.sqlite (v3)<br/>范围授权 · 事件调度 · 导出防重"]
+  STATE["LiteStateHost (进程内)<br/>维护 loom-core/state.sqlite (meta 单表)<br/>范围授权 · 事件调度 · 导出防重"]
   LITE["LiteAssistant · ActionDelivery<br/>loom-lite.sqlite · actions.sqlite"]
   OFFICE["独立子进程 Worker<br/>CoreOfficeWorker · SpeechWorker"]
   DESKTOP <--> LITE
@@ -101,7 +101,7 @@ flowchart TB
 - **全栈工程与契约基础设施（Wave 1–6）**：
   - **编译期 + 运行时双重 IPC 单一真源**：`IpcContract.ts` 从 `BridgeTypes.ts`（`VeloomApi`）自动推导全部 Invoke/Push 通道契约，`SecureIpc.ts` + `IpcSchemas.ts`（100% 实名 Zod Schema，0 空壳 `z.looseObject({})`）统一拦截未授权帧与原型链污染，`SecureIpcPush.ts` 提供窗口销毁守卫与高频事件节流背压；
   - **跨层韧性、可观测性与进程监督**：`LlmResilience.ts` + `ModelRegistry.ts` 同时支撑 `acp-gateway` 与脉络 `CoreModel.ts` 的指数退避重试、端点熔断与结构化 JSON 提取；`StructuredLogger.ts`（零 `node:*` 跨包脱敏日志门面）对接主进程 `VeloomLogger.ts` JSONL 轮转落盘；`WorkerSupervisor.ts` 统一托管 Office 解析与离线语音子进程重启退避；
-  - **双数据库迁移前热备份与无损隔离清理**：主库 `DatabaseMigrations.ts` 与脉络库 `packages/context-loom/src/core/Database.ts` 均在 Schema 升级前执行 `VACUUM INTO` 热备份与布局哈希审计；`SafeTrash.ts` 在跨平台桌面、无头 Linux CI 与自动化测试沙箱中统一提供零永久删除与零系统弹窗的隔离回收站回退；`I18n.ts` 提供跨包零依赖中英双语类型安全词典。
+  - **数据库迁移前热备份与无损隔离清理**：主库 `DatabaseMigrations.ts` 在 Schema 升级前执行 `VACUUM INTO` 热备份；脉络状态库 `packages/context-loom/src/core/Database.ts` 保持唯一 `meta` 单表结构并在发现旧结构或结构不一致时经系统废纸篓无损隔离重建；`SafeTrash.ts` 在跨平台桌面、无头 Linux CI 与自动化测试沙箱中统一提供零永久删除与零系统弹窗的隔离回收站回退；`I18n.ts` 提供跨包零依赖中英双语类型安全词典。
 
 ---
 
@@ -131,7 +131,7 @@ Veloom/
 │       ├── CoreAccess.ts / CoreProvider.ts / CoreRoutes.ts / CoreModel.ts / CoreAcpModel.ts / CoreEngineEndpoint.ts
 │       ├── CoreConnectors.ts / CoreConnectorCli.ts / CoreConnectorMcp.ts / CoreAutonomousSensor.ts / CoreConnectorProcess.ts
 │       ├── CoreSources.ts / CoreOfficeWorker.ts / CoreMail.ts / CoreCalendar.ts / CoreCaptures.ts / CoreCaptureVision.ts
-│       ├── CoreDelivery.ts / CoreDeliveryFile.ts / CoreDeliveryMail.ts / CoreDeliveryPlugin.ts / CoreConfirm.ts / CorePlanHost.ts
+│       ├── CoreDelivery.ts / CoreDeliveryFile.ts / CoreDeliveryMail.ts / CoreDeliveryPlugin.ts / CoreConfirm.ts
 │       ├── MainAcpSession.ts / MainAcpPrompts.ts / MainTurnExecution.ts / AcpProviderLaunchRegistry.ts / ScheduledAcpRelay.ts
 │       ├── Scheduler.ts / Cron.ts / MainScheduledRuns.ts / TaskPermissions.ts / SecurityRules.ts
 │       ├── WorkspaceTools.ts / WorkspaceToolsCommand.ts / WorkspaceToolsExtra.ts / SafeOfficeZip.ts / OfficeInPlaceEditor.ts / Spreadsheet.ts
@@ -142,7 +142,7 @@ Veloom/
 │       └── QuickInbox.ts / CliToolMediaStore.ts / BackupArchive.ts / BackupConfig.ts / BackupDatabase.ts
 ├── packages/
 │   ├── context-loom/src/lite/                   # 检索、综合理解、时钟、准备与动作日志
-│   ├── context-loom/src/core/                   # 脉络历史存储、回放与迁移兼容内核
+│   ├── context-loom/src/core/                   # 脉络共享原语、契约、预算、交付护栏与 state.sqlite meta 状态库
 │   ├── acp-gateway/src/                         # ACP Client（进程组清理）、官方 CLI 探测、直连 API 流式与外部 MCP 桥
 │   ├── config-store/src/                        # 原子串行配置、钥匙串加密、偏好设置与统一插件/技能/MCP 存储（含 StorePlugins/StorePluginFs）
 │   ├── shared/src/                              # 共享契约类型、安全路径、目录锁、SafeTrash、SurfaceProtocol/Catalog/Chart、CompactTables、MindmapCore/Diff、时间线与脉络引用协议

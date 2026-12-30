@@ -11,7 +11,6 @@ import type {
 } from "@veloom/shared/LoomDelivery.js";
 import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import { check, date, iso, requireItem } from "@veloom/context-loom/core/Contracts.js";
-import type { DeliveryCommand, DeliveryResult } from "@veloom/context-loom/core/Delivery.js";
 import {
   checkDeliveryAccess,
   checkWindow,
@@ -20,7 +19,9 @@ import {
   deliverySelection,
   maxWindow,
   ticketId,
+  type DeliveryCommand,
   type DeliveryMaterial,
+  type DeliveryResult,
   type WindowSpec,
 } from "@veloom/context-loom/core/DeliveryPrimitives.js";
 import {

@@ -2,19 +2,23 @@ import assert from "node:assert/strict";
 import { link, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import type { Access, ReadSession } from "../apps/desktop/src/CoreAccess.js";
 import type { CaptureOptions } from "../apps/desktop/src/CoreCaptureAttachments.js";
 import { captureBinding, readCaptures } from "../apps/desktop/src/CoreCaptures.js";
 import { visionRequest, visionText } from "../apps/desktop/src/CoreCaptureVision.js";
 import { exportOrigin } from "../apps/desktop/src/CoreExportOrigins.js";
 import { coreCompletion } from "../apps/desktop/src/CoreModel.js";
+import type { HostJob } from "../apps/desktop/src/CoreReadSession.js";
+import { collectLiteSources } from "../apps/desktop/src/LiteSources.js";
 import { saveQuickInboxCapture } from "../apps/desktop/src/QuickInbox.js";
 import { collectInboxForBackup, planInboxMerge } from "../apps/desktop/src/QuickInboxMigration.js";
 import { commitInboxFiles } from "../apps/desktop/src/QuickInboxStorage.js";
-import type { ReadIndex, ReadPage, Services } from "../packages/context-loom/src/core/Contracts.js";
-import { dayMs, historicalCapture } from "../packages/context-loom/src/core/WindowAging.js";
+import type { ReadIndex, ReadPage } from "../packages/context-loom/src/core/Contracts.js";
+import { dayMs } from "../packages/context-loom/src/core/WindowAging.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import { runLoom } from "../packages/context-loom/src/lite/LoomUnderstand.js";
 import { GLOBAL_LOOM_ID } from "../packages/shared/src/LoomTypes.js";
 import { generateDocxBuffer } from "../packages/shared/src/OfficeDeliverables.js";
-import { setUp } from "./fixtures/CoreHarness.js";
 import { isolatedRoot, noon, owner, samples } from "./fixtures/CoreSamples.js";
 
 const projectId = GLOBAL_LOOM_ID;
@@ -214,39 +218,114 @@ test("Capture clearing bounds precede image decoding, and old days are caught up
   );
 });
 
-test("Capture old records retain their real date through actual S1 and memory writing; no repeated import", async (t) => {
+test("Capture old records retain their real date through ingestion and memory writing; no repeated import", async (t) => {
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
+  const dataDir = isolatedRoot(t);
   const b = captureBinding("work");
-  const h = setUp(t, [b]);
-  h.configure([b], { ...owner, captures: true });
-  await saveQuickInboxCapture({ dataDir: h.root, projectId, now: at(45), input: { text: samples.role } });
-  const service: Services = {
-    ...h.service,
-    read: (binding, { until, signal, known }) => readCaptures(binding, h.root, until, signal, known),
-  };
-  const first = await h.run(service);
-  assert.equal(first.status, "completed", JSON.stringify(first.issues));
-  const evidence = h.docs.library().flatMap((d) => d.evidence);
-  assert.ok(evidence.some((e) => e.when === at(45).toISOString() && e.quote.includes("张总")));
-  assert.ok(
-    historicalCapture(
-      {
-        ...b,
-        id: "1",
-        actor: "本人记录",
-        title: "",
-        locator: "",
-        origin: "1",
-        version: "1",
-        object: "1",
-        text: samples.role,
-        when: evidence[0].when,
-        collected: noon,
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  await saveQuickInboxCapture({ dataDir, projectId, now: at(45), input: { text: samples.role } });
+
+  const access = {
+    enabled: true,
+    auth: { revision: 1, engine: "test", selection: { ...owner, captures: true }, bindings: [b] },
+    options: { projects: [], chats: [] },
+  } as unknown as Access;
+  const makeSession = () => {
+    const controller = new AbortController();
+    const streams = new Map<string, AsyncIterator<ReadPage>>();
+    return {
+      token: "capture-test",
+      access,
+      controller,
+      async handle(job: HostJob) {
+        const q = job.query;
+        if (q.kind === "check") return;
+        if (q.kind === "release") {
+          const it = streams.get(q.source);
+          streams.delete(q.source);
+          await it?.return?.(undefined);
+          return;
+        }
+        if (q.kind === "pull") {
+          let it = streams.get(q.binding.source);
+          if (!it) {
+            it = readCaptures(q.binding, dataDir, q.until, controller.signal, q.known ?? [])[
+              Symbol.asyncIterator
+            ]();
+            streams.set(q.binding.source, it);
+          }
+          const next = await it.next();
+          if (next.done) {
+            streams.delete(q.binding.source);
+            return null;
+          }
+          if (!next.value.next) {
+            streams.delete(q.binding.source);
+            await it.return?.(undefined);
+          }
+          return next.value;
+        }
+        return undefined;
       },
-      noon
-    )
+    } as unknown as ReadSession;
+  };
+
+  let inferCalls = 0;
+  const seenAt: number[] = [];
+  const runOnce = async () => {
+    const collected = await collectLiteSources(store, makeSession());
+    assert.deepEqual(collected.gaps, []);
+    const result = await runLoom(store, {
+      now,
+      owner: owner.name,
+      role: owner.role,
+      rules: owner.rules,
+      infer: async (req) => {
+        inferCalls += 1;
+        const materials = JSON.parse(req.input).context.materials as Array<{
+          id: string;
+          at?: string;
+          text: string;
+        }>;
+        for (const m of materials) if (m.at) seenAt.push(Date.parse(m.at));
+        return JSON.stringify({
+          memoryOps: [
+            {
+              factKind: "decision",
+              topicKey: "北辰试点负责人",
+              narrative: "张总负责项目",
+              citations: [{ originalId: materials[0]!.id, quote: "张总负责项目" }],
+            },
+          ],
+          workOps: [],
+        });
+      },
+    });
+    assert.deepEqual(result.issues, []);
+    return collected;
+  };
+
+  const first = await runOnce();
+  assert.equal(first.added, 1);
+  assert.equal(inferCalls, 1);
+  const stored = store.db
+    .prepare("SELECT original_id, occurred_at, raw_text, ingest_status FROM originals WHERE active=1")
+    .all() as Array<{ original_id: string; occurred_at: number; raw_text: string; ingest_status: string }>;
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0]!.occurred_at, at(45).getTime());
+  assert.ok(stored[0]!.raw_text.includes("张总"));
+  assert.equal(stored[0]!.ingest_status, "processed");
+  const facts = store.db
+    .prepare("SELECT narrative, citations_json FROM narrative_facts WHERE recorded_until IS NULL")
+    .all() as Array<{ narrative: string; citations_json: string }>;
+  assert.ok(
+    facts.some((f) => f.narrative.includes("张总") && f.citations_json.includes(stored[0]!.original_id))
   );
-  assert.equal(h.db.sql.prepare("SELECT count(*) n FROM originals").get()?.n, 0);
-  const count = h.service.calls.filter((c) => c.stage === "S1").length;
-  assert.equal((await h.run(service)).status, "completed");
-  assert.equal(h.service.calls.filter((c) => c.stage === "S1").length, count);
+  assert.ok(seenAt.includes(at(45).getTime()));
+
+  const second = await runOnce();
+  assert.equal(second.added, 0);
+  assert.equal(inferCalls, 1);
 });

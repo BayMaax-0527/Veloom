@@ -2,7 +2,7 @@ import { check, hash } from "@veloom/context-loom/core/Contracts";
 import { pairedTargets } from "@veloom/context-loom/core/ReadPlan";
 import type { CoreProgress, MatterRecheck, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type { Access } from "./CoreAccess.js";
-import type { CoreWorkerClient } from "./CoreWorkerClient.js";
+import type { LiteStateClient } from "./LiteStateHost.js";
 import { LoomBatchChanged } from "./CoreContinuity.js";
 
 /** Serialize source reads, sharing a result only for the same request and authorization epoch. */
@@ -40,7 +40,7 @@ export class LoomRunQueue {
 
 /** Re-read the live grant and the actual event batch before widening paired mailbox reads. */
 export async function resolveRunFocus(
-  client: CoreWorkerClient,
+  client: LiteStateClient,
   access: Access,
   quitting: boolean,
   trigger: RunTrigger,

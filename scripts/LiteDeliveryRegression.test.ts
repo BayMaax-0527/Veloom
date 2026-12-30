@@ -403,7 +403,7 @@ for (const backgroundOnly of [false, true])
     async (t) => {
       const { DesktopLoom } = await import("./LoomCoreWorkerTestHarness.js");
       const { setUp } = await import("./fixtures/CoreHarness.js");
-      const { controlPulse } = await import("../packages/context-loom/src/core/Pulse.js");
+      const { controlPulse, resetPulse } = await import("../packages/context-loom/src/core/Pulse.js");
       const clock = setUp(t);
       const original = clock.db.auth;
       const selection = {
@@ -415,10 +415,16 @@ for (const backgroundOnly of [false, true])
           independent: backgroundOnly,
         },
       };
-      clock.journal.configure(
-        { ...original, selection, automaticEngine: original.engine },
-        original.revision
-      );
+      clock.db.tx(() => {
+        const old = clock.db.auth;
+        clock.db.set("auth", {
+          ...old,
+          selection,
+          automaticEngine: old.engine,
+          revision: old.revision + 1,
+        });
+        resetPulse(clock.db, clock.now(), old);
+      });
       t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
       const h = await sample(t);
       const rt = { dataDir: h.root, cachedPreferences: {} } as unknown as MainRuntime;
@@ -449,7 +455,7 @@ for (const backgroundOnly of [false, true])
             command: import("../packages/context-loom/src/core/Pulse.js").PulseCommand
           ) => {
             calls.push(op);
-            if (op === "pulse") return controlPulse(clock.journal, command);
+            if (op === "pulse") return controlPulse(clock.pulseHost, command);
             assert.ok(op === "interruptRun" || op === "cancel");
           },
         },

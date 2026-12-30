@@ -5,9 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
 import test, { type TestContext } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { build } from "esbuild";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import { extractStructuredJson } from "../packages/shared/src/LlmResilience.js";
 import { geminiThinkingConfig } from "../packages/acp-gateway/src/GeminiThinking.js";
 import {
   emptySelection,
@@ -15,14 +14,17 @@ import {
   iso,
   matchesReportedModel,
   type Request,
-  type Services,
 } from "../packages/context-loom/src/core/Contracts.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
-import { Journal } from "../packages/context-loom/src/core/Journal.js";
-import { anchorQuote } from "../packages/context-loom/src/core/NativeAnchor.js";
-import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
-import { controlPulse } from "../packages/context-loom/src/core/Pulse.js";
-import { makeSnapshot } from "../packages/context-loom/src/core/Snapshot.js";
+import {
+  controlPulse,
+  pulseCursor,
+  resetPulse,
+  settlePulse,
+  type PulseHost,
+} from "../packages/context-loom/src/core/Pulse.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import { runLoom } from "../packages/context-loom/src/lite/LoomUnderstand.js";
 import { coreApiTarget, isTrustedLocalOrLanHttpHost } from "../apps/desktop/src/CoreEngineEndpoint.js";
 import {
   coreCompletion,
@@ -32,15 +34,15 @@ import {
 import { mailBinding, readMailbox } from "../apps/desktop/src/CoreMail.js";
 import { coreProvider, coreRoute } from "../apps/desktop/src/CoreProvider.js";
 import { projectBinding, readProject, workspaceFileStamp } from "../apps/desktop/src/CoreSources.js";
-import { CoreWorkerClient } from "../apps/desktop/src/CoreWorkerClient.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
+import { LiteStateHost } from "../apps/desktop/src/LiteStateHost.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import type { ApiProviderProfile, UsageBudgetConfig } from "../packages/shared/src/CoreTypes.js";
+import type { CoreProgress } from "../packages/shared/src/LoomCoreTypes.js";
 import type { MailAccountConfig } from "../packages/shared/src/OfficeConnectorTypes.js";
 import { shouldAutoContinueBacklog } from "../packages/ui/src/components/CoreOverview.js";
-import { setUp } from "./fixtures/CoreHarness.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
-import { capture, noon, original, owner, page, workspace } from "./fixtures/CoreSamples.js";
+import { capture, noon, owner, workspace } from "./fixtures/CoreSamples.js";
 
 const HTTP_SCHEME = "http://";
 const HTTPS_SCHEME = "https://";
@@ -100,7 +102,7 @@ function createInMemorySocketPair(): [net.Socket, Duplex] {
   return [peerA as unknown as net.Socket, peerB];
 }
 
-test("1. Zero-whitelist model verification accepts custom endpoint IDs, aliases & arbitrary suffixes while blocking downgrades, and Pipeline parses prose-wrapped JSON", async (t) => {
+test("1. Zero-whitelist model verification accepts custom endpoint IDs, aliases & arbitrary suffixes while blocking downgrades, and structured JSON parser handles prose-wrapped JSON", async (t) => {
   assert.equal(matchesReportedModel("ep-20260315120000-abcde", "doubao-seed-1-6-250615"), true);
   assert.equal(matchesReportedModel("ep-m-20260501-xyz987", "deepseek-v3-250324"), true);
   assert.equal(matchesReportedModel("deployment:prod-reasoning", "o4-mini-2025-04-16"), true);
@@ -123,25 +125,55 @@ test("1. Zero-whitelist model verification accepts custom endpoint IDs, aliases 
   assert.equal(matchesReportedModel("claude-3-7-sonnet", "claude-3-5-haiku-20241022"), false);
   assert.equal(matchesReportedModel("gemini-2.5-pro", "gemini-2.5-pro-flash"), false);
 
-  const h = setUp(t, [workspace]);
-  h.set(workspace, original(owner.name + "，请周五前确认城市花园120万元预算方案。", "budget.md"));
-  const proseWrappedService: Services = {
-    ...h.service,
-    async infer(req, signal) {
-      const base = await h.service.infer(req, signal);
-      if (req.stage === "S1") {
-        const withTrailingComma = base.text.replace(/\}\s*$/, ", }");
-        return {
-          ...base,
-          text:
-            "好的，以下是为您提取的结构化 JSON 结果：\n```json\n" + withTrailingComma + "\n```\n已完成提取。",
-        };
-      }
-      return base;
-    },
-  };
-  const runRes = await h.run(proseWrappedService);
-  assert.equal(runRes.status, "completed", JSON.stringify(runRes.issues));
+  const proseWrapped =
+    "好的，以下是为您提取的结构化 JSON 结果：\n```json\n" + '{"workOps":[],"facts":[], }\n```\n已完成提取。';
+  const extracted = extractStructuredJson<{ workOps: unknown[]; facts: unknown[] }>(proseWrapped);
+  assert.equal(extracted.ok, true);
+  if (extracted.ok) {
+    assert.deepEqual(extracted.value, { workOps: [], facts: [] });
+    assert.equal(extracted.repaired, true);
+  }
+
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const now = Date.parse(noon);
+  store.source({
+    source_id: workspace.source,
+    category: workspace.category,
+    domain: workspace.domain,
+    collection_state: "active",
+    access_tier: "full",
+    last_synced_at: now,
+  });
+  store.ingest({
+    original_id: "orig-budget",
+    source_id: workspace.source,
+    domain: workspace.domain,
+    external_object: "budget.md",
+    version_stamp: "rev-budget",
+    origin_class: "direct",
+    title: "budget.md",
+    locator: "budget.md",
+    raw_text: owner.name + "，请周五前确认城市花园120万元预算方案。",
+    occurred_at: now - 3600_000,
+    observed_at: now,
+  });
+  const outcome = await runLoom(store, {
+    now,
+    owner: owner.name,
+    role: owner.role,
+    rules: owner.rules,
+    infer: async () =>
+      "好的，以下是为您提取的结构化 JSON 结果：\n```json\n" +
+      '{"memoryOps":[{"op":"add","factKind":"event","basisKind":"evidence","topicKey":"城市花园","narrative":"请周五前确认城市花园120万元预算方案","citations":[{"originalId":"O1",}],}],}\n```\n已完成提取。',
+  });
+  assert.deepEqual(outcome.issues, []);
+  assert.equal(
+    store.db.prepare("SELECT ingest_status FROM originals WHERE original_id='orig-budget'").get()
+      ?.ingest_status,
+    "processed"
+  );
+  assert.equal(store.db.prepare("SELECT count(*) AS n FROM narrative_facts").get()?.n, 1);
 });
 
 test("2. Reactive OpenAI max_tokens unlock, SSE stream aggregation & 504 stream fallback, Gemini unknown model thinking fallback, and LAN HTTP allowlist", async () => {
@@ -378,109 +410,66 @@ test("3. allowUnpricedBackground unblocks unpriced automatic Loom runs while kee
   }
 });
 
-test("4. NativeAnchor whitespace-normalized quote snapping & exact slice invariant, plus S2 reactive compaction on output truncation", async (t) => {
-  const tableDoc = [
-    "运营组 2026年四季度 园区改造台账",
-    "【东区管网项目】负责人：李明。预算状态：50万元待复核。",
-    "【西区绿化项目】负责人：王芳。预算状态：50万元待复核。",
-  ].join("\r\n");
-
-  const snapped = anchorQuote(tableDoc, "运营组  2026年四季度\n园区改造台账\n【东区管网项目】负责人：李明。");
-  assert.equal(tableDoc.slice(snapped.start, snapped.end), snapped.quote);
-  assert.ok(snapped.quote.includes("\r\n"));
-
-  const paraphrased = anchorQuote(tableDoc, "西区绿化项目的王芳负责50万元预算复核");
-  assert.equal(tableDoc.slice(paraphrased.start, paraphrased.end), paraphrased.quote);
-  assert.ok(paraphrased.start >= tableDoc.indexOf("【西区绿化项目】"));
-
-  // S2 consolidated reasoning compacts reactively when output truncates ("模型输出截断")
-  const hCompact = setUp(t, [workspace]);
-  const bigDocs = Array.from({ length: 12 }, (_, idx) => {
-    const day = String(1 + (idx % 7)).padStart(2, "0");
-    return original(
-      `运营组 2026年四季度 城市花园计划。第${idx + 1}号排查记录：` +
-        "场地与管网方案背景补充说明。".repeat(14) +
-        (idx === 0
-          ? "陈澈，请你周五前确认是否按120万元上报预算。"
-          : `分项${idx + 1}预算测算为${10 + idx}万元。`),
-      `garden-${String(idx + 1).padStart(2, "0")}.md`,
-      { when: `2026-12-${day}T02:00:00.000Z` }
-    );
-  });
-  hCompact.set(workspace, ...bigDocs);
-  const s2Lengths: number[] = [];
-  const compactRun = await hCompact.run({
-    ...hCompact.service,
-    async infer(req, sig) {
-      if (
-        req.stage === "S2" &&
-        Array.isArray((JSON.parse(req.input) as { documents?: unknown[] }).documents)
-      ) {
-        s2Lengths.push(req.input.length);
-        if (s2Lengths.length === 1) {
-          return { reported: fixtureModel, text: "", rejected: "模型输出截断，请限制关系数量和摘要篇幅" };
-        }
-      }
-      return hCompact.service.infer(req, sig);
-    },
-  });
-  assert.equal(compactRun.status, "completed", JSON.stringify(compactRun.issues));
-  assert.ok(s2Lengths.length >= 2 && s2Lengths[1]! < s2Lengths[0]!);
-});
-
-test("5. Soft lease checkpointing + Pulse background backlog continuation + strict Sent/256KB/active-run fail-closed contracts", async (t) => {
+test("4. Pulse background backlog continuation + strict Sent/256KB/LiteStateHost backup-restore fail-closed contracts", async (t) => {
   const root = makeTempDir(t, "veloom-soft-lease-");
   const db = new CoreDatabase(root);
   t.after(() => db.close());
   let clock = Date.parse(noon);
-  const journal = new Journal(db, () => clock);
+  const pulseHost: PulseHost = { db, now: () => clock };
   const automatic = { events: true, notifications: false, independent: true, cadence: "manual" as const };
-  const auth = journal.configure(
-    {
+  const auth = db.tx(() => {
+    const old = db.auth;
+    const next = {
       bindings: [capture],
       engine: fixtureModel,
       automaticEngine: fixtureModel,
-      revision: db.auth.revision,
+      revision: old.revision + 1,
       selection: { ...emptySelection, ...owner, captures: true, automation: automatic },
-    },
-    db.auth.revision
-  );
-  controlPulse(journal, {
+    };
+    db.set("auth", next);
+    resetPulse(db, clock, old);
+    return db.auth;
+  });
+
+  controlPulse(pulseHost, {
     revision: auth.revision,
     op: "note",
     source: capture.source,
     reason: "capture",
     object: "cap-1",
-    version: "v1",
+    version: "rev-a",
   });
   clock += 21_000;
-  const grant = journal.start(fixtureModel, auth.revision, iso(clock), {
-    trigger: "capture",
-    focus: [capture.source],
-  });
-  const docItem = original("运营组 2026年四季度 城市花园。陈澈，请周五前确认120万元预算。", "cap-1");
-  const progress = await new Pipeline(
-    journal,
-    grant,
-    {
-      async *read(b, { until }) {
-        yield page(b, [docItem], until);
-        clock = grant.expires - 30_000;
-      },
-      async infer() {
-        assert.fail("Soft lease guard should checkpoint before starting S1 inference");
-      },
-      async check() {},
-      progress() {},
-    },
-    new AbortController().signal
-  ).execute();
-  assert.equal(progress.status, "partial");
-  assert.ok(progress.issues.some((i) => i.includes("达到本轮时间上限")));
-  assert.equal(shouldAutoContinueBacklog(progress), true);
+  const cursor = pulseCursor(db);
+  const firstWake = controlPulse(pulseHost, { op: "view", revision: auth.revision });
+  assert.deepEqual(firstWake.batch, { trigger: "capture", targets: [capture.source] });
 
+  const progress: CoreProgress = {
+    runId: "run-soft-lease",
+    stage: "S1",
+    status: "partial",
+    trigger: "capture",
+    scopeRevision: auth.revision,
+    startedAt: iso(clock),
+    finishedAt: iso(clock + 1000),
+    issues: ["达到本轮时间上限，已保留未完成断点"],
+    calls: [],
+    sources: [
+      {
+        source: capture.source,
+        enqueuedAt: iso(clock),
+        pages: 1,
+        status: "partial",
+      },
+    ],
+  };
+  assert.equal(shouldAutoContinueBacklog(progress), true);
+  clock += 1000;
+  db.tx(() => {
+    settlePulse(db, { trigger: "capture", focus: [capture.source], pulseCursor: cursor }, progress, clock);
+  });
   clock += 21_000;
-  const nextWake = controlPulse(journal, { op: "view", revision: auth.revision });
+  const nextWake = controlPulse(pulseHost, { op: "view", revision: auth.revision });
   assert.deepEqual(nextWake.batch, { trigger: "capture", targets: [capture.source] });
 
   const origConnect = net.connect;
@@ -596,39 +585,10 @@ test("5. Soft lease checkpointing + Pulse background backlog continuation + stri
     workspaceFileStamp({ dev: 1, ino: 2, size: 100, mtimeMs: 1000, ctimeMs: 2000 })
   );
 
-  const workerDir = makeTempDir(t, "veloom-worker-failclosed-");
-  const outfile = join(workerDir, "CoreWorker.cjs");
-  await build({
-    entryPoints: [fileURLToPath(new URL("../apps/desktop/src/CoreWorker.ts", import.meta.url))],
-    bundle: true,
-    platform: "node",
-    target: "node24",
-    format: "cjs",
-    outfile,
-  });
-  let releaseReadGate: (() => void) | undefined;
-  const readStarted = new Promise<void>((resolve) => {
-    releaseReadGate = resolve;
-  });
-  const client = new CoreWorkerClient(
-    join(workerDir, "db"),
-    async (job, sig) => {
-      if (job.query.kind === "check" || job.query.kind === "release") return;
-      if (job.query.kind === "pull") {
-        releaseReadGate?.();
-        await new Promise<void>((_, reject) => {
-          sig.addEventListener("abort", () => reject(sig.reason ?? new Error("aborted")), { once: true });
-        });
-      }
-      return null;
-    },
-    () => {},
-    (msg) => assert.fail("Unexpected worker fault: " + msg),
-    pathToFileURL(outfile)
-  );
-  t.after(() => client.close());
-
-  const authed = await client.call(
+  const hostDir = makeTempDir(t, "veloom-state-host-");
+  const host = new LiteStateHost(hostDir);
+  t.after(() => host.close());
+  const authed = await host.call(
     "authorize",
     {
       bindings: [workspace],
@@ -639,15 +599,16 @@ test("5. Soft lease checkpointing + Pulse background backlog continuation + stri
     },
     0
   );
-  const backupSnap = makeSnapshot(db, noon);
-  const activeBegin = client.call("begin", "tok-1", fixtureModel, authed.revision, { trigger: "manual" });
-  await readStarted;
-
-  // Strict fail-closed contract: restore while a run is active refuses until explicitly cancelled.
-  await assert.rejects(client.call("restore", backupSnap), /停止/);
-  await client.call("cancel");
-  const finishedBegin = await activeBegin;
-  assert.equal(finishedBegin.status, "cancelled");
-  const restoreMsg = await client.call("restore", backupSnap);
+  const backupSnap = await host.call("backup");
+  await assert.rejects(host.call("restore", { ...backupSnap, digest: "0".repeat(64) }), /校验失败/);
+  await host.call("priorities", {
+    runId: "tok-1",
+    revision: authed.revision,
+    trigger: "manual",
+    targets: [workspace.source],
+    clock: false,
+  });
+  await host.call("cancel");
+  const restoreMsg = await host.call("restore", backupSnap, true);
   assert.match(restoreMsg, /已恢复备份中的记忆/);
 });

@@ -12,8 +12,12 @@ import {
 } from "../apps/desktop/src/CoreConnectors.js";
 import { validateMcp } from "../apps/desktop/src/CoreConnectorMcp.js";
 import type { ConnectorHost } from "../apps/desktop/src/CoreConnectorSession.js";
-import { isolatedRoot, noon } from "./fixtures/CoreSamples.js";
-import { setUp } from "./fixtures/CoreHarness.js";
+import type { ReadPage } from "../packages/context-loom/src/core/Contracts.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import type { Access, ReadSession } from "../apps/desktop/src/CoreAccess.js";
+import type { HostJob } from "../apps/desktop/src/CoreReadSession.js";
+import { collectLiteSources, readingsLite } from "../apps/desktop/src/LiteSources.js";
+import { isolatedRoot, noon, owner } from "./fixtures/CoreSamples.js";
 
 const live = () => new AbortController().signal;
 const tool = (name: string) => ({
@@ -388,10 +392,18 @@ test("C ambiguous input branches and optional operation selectors are not read c
   assert.equal(h.calls.length, 0);
 });
 
-test("C actual HTTP pages stop at the fresh-read budget, retain an unread tail and use the journal index on replay", async (t) => {
+test("C actual HTTP pages stop at the fresh-read budget, retain an unread tail and use the durable index on replay", async (t) => {
+  const now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
   const h = await serve(t);
   const scope = await h.authorize();
-  const journal = setUp(t, [scope.binding]);
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const access = {
+    enabled: true,
+    auth: { revision: 1, engine: "test", selection: owner, bindings: [scope.binding] },
+    options: { projects: [], chats: [] },
+  } as unknown as Access;
   h.config.response = (args) => {
     const page = Number(args.cursor ?? 1);
     const metadata = { ...row, id: "item-" + page };
@@ -401,29 +413,64 @@ test("C actual HTTP pages stop at the fresh-read budget, retain an unread tail a
       total: 10,
     };
   };
-  const run = () =>
-    journal.run({
-      ...journal.service,
-      read(b, { signal, until, known }) {
-        return readConnector(h.runtime, b, scope.grant, until, signal, known);
+  const run = async () => {
+    const controller = new AbortController();
+    const streams = new Map<string, AsyncIterator<ReadPage>>();
+    const session = {
+      token: "http-budget",
+      access,
+      controller,
+      async handle(job: HostJob) {
+        const q = job.query;
+        if (q.kind === "check") return;
+        if (q.kind === "release") {
+          const it = streams.get(q.source);
+          streams.delete(q.source);
+          await it?.return?.(undefined);
+          return;
+        }
+        if (q.kind === "pull") {
+          let it = streams.get(q.binding.source);
+          if (!it) {
+            it = readConnector(h.runtime, q.binding, scope.grant, q.until, controller.signal, q.known ?? [])[
+              Symbol.asyncIterator
+            ]();
+            streams.set(q.binding.source, it);
+          }
+          const next = await it.next();
+          if (next.done) {
+            streams.delete(q.binding.source);
+            return null;
+          }
+          if (!next.value.next) {
+            streams.delete(q.binding.source);
+            await it.return?.(undefined);
+          }
+          return next.value;
+        }
+        return undefined;
       },
-    });
+    } as unknown as ReadSession;
+    const collected = await collectLiteSources(store, session);
+    return { collected, coverage: readingsLite(store, access)[0]! };
+  };
   const limited = await scope.events();
   assert.equal(limited.status, "limited");
   assert.equal(limited.changes.length, 0);
   assert.equal(h.calls.length, 2);
-  await run();
-  const first = journal.journal.coverage()[0];
+  const { coverage: first } = await run();
   assert.equal(first.status, "partial", JSON.stringify(first));
   assert.ok(first.next);
   assert.equal(first.received, 8);
   assert.equal(h.calls.length, 10);
-  await run();
-  const second = journal.journal.coverage()[0];
+  const { coverage: second } = await run();
   assert.equal(second.status, "complete", JSON.stringify(second));
   assert.equal(second.received, 10);
   assert.equal(h.calls.length, 20);
-  assert.equal((await run()).calls.length, 0);
+  const third = await run();
+  assert.equal(third.collected.added, 0);
+  assert.equal(third.coverage.status, "complete");
+  assert.equal(third.coverage.received, 10);
 });
 
 test("C disconnection, response 401 and tool announcements abort without retry, subsequent independent reads recover", async (t) => {

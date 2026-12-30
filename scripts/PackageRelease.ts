@@ -181,7 +181,6 @@ export function shouldUnpackFromAsar(relPath: string): boolean {
   if (norm.startsWith("examples/showcase/")) return true;
   if (norm.startsWith("apps/desktop/assets/icons/")) return true;
   if (
-    norm === "dist/desktop/CoreWorker.cjs" ||
     norm === "dist/desktop/CoreOfficeWorker.js" ||
     norm === "dist/desktop/BackupWorker.js" ||
     norm === "dist/desktop/SheetWorker.js" ||

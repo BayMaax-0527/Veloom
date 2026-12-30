@@ -400,7 +400,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_one_current ON work_cards(work_id)
 **每个实际动作独立核验授权、记录结果。** 普通发送与预约沿用实际内容审阅。本人另行明确授权持续动态撰写并发送时，按指定账号、对象、内容范围、触发条件和期限逐次核实，可免预审模板与逐期审稿。越界先问。商业风险可提醒，不能擅停仍符合授权的决定。仅关注、起草或发送已审内容的许可不包含动态外发。具体支持范围见[本轮实施核对](LoomEventVerification.md)。
 
 1. **准备与确认**。通用服务在脉络六表之外复用现有持久化日志，按动作记录 ID、工作与产物版本、内容摘要、来源依赖、账号、目标、附件版本、执行条件、许可与回执。批量审核时逐项列明范围。预约只允许在已审条件下执行。文件、收件人、附件、依据或权限发生相关变化时，旧许可失效，先重新预览和确认。
-2. **提交前复核**。复用 [CoreDelivery.ts](../apps/desktop/src/CoreDelivery.ts) 的调度、认领请求与复核流程，以及[内核 Delivery.ts](../packages/context-loom/src/core/Delivery.ts) 中的一次性凭证、原子认领、`permit()` 提交标记和中断恢复。按动作同时核对版本和条件，避免并发重发。条件催交逐个对象核对补交证据，缺页或目标不可核实时暂停相关动作。
+2. **提交前复核**。复用 [CoreDelivery.ts](../apps/desktop/src/CoreDelivery.ts) 的调度、认领请求与复核流程，以及 [ActionJournal.ts](../packages/context-loom/src/lite/ActionJournal.ts) 与 [DeliveryPrimitives.ts](../packages/context-loom/src/core/DeliveryPrimitives.ts) 中的一次性凭证、原子认领、`permit()` 提交标记和中断恢复。按动作同时核对版本和条件，避免并发重发。条件催交逐个对象核对补交证据，缺页或目标不可核实时暂停相关动作。
 3. **执行与回执**。保留 [邮件](../apps/desktop/src/CoreDeliveryMail.ts)的账号、原线程、地址与已发箱核验，[文件](../apps/desktop/src/CoreDeliveryFile.ts)的版本比对、冲突保护与系统废纸篓恢复，以及 [CLI / MCP](../apps/desktop/src/CoreDeliveryPlugin.ts) 的目标和回执检查。分别记录受理、已核实、拒绝、条件变化或结果未知。已受理仍须按业务要求判断是否完成。
 4. **撤销与恢复**。撤销与提交在同一动作上互斥，以 `permit()` 的持久化提交标记为界。提交后如实展示结果，重启时把中断的 `attempting` 转为 `unknown`，先查已发箱、目标文件或服务回执，无法核实就保留未知，禁止盲重试。替换、忽略或清理卡片不删除防重依据。迁移通过中断与重放验证后，才解除原有业务依赖。
 
@@ -421,7 +421,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_one_current ON work_cards(work_id)
 | 处置类别 | 对应现有目录 / 模块 | 处置策略与工程理由 |
 | :--- | :--- | :--- |
 | **保留并适配** | [CoreSources.ts](../apps/desktop/src/CoreSources.ts)、[CoreChatSource.ts](../apps/desktop/src/CoreChatSource.ts)、[CoreScope.ts](../apps/desktop/src/CoreScope.ts)、[CoreAccess.ts](../apps/desktop/src/CoreAccess.ts)、[CoreMail.ts](../apps/desktop/src/CoreMail.ts)、[CoreCalendar.ts](../apps/desktop/src/CoreCalendar.ts)、[CoreCaptures.ts](../apps/desktop/src/CoreCaptures.ts)、`CoreOffice*`、[CoreAutonomousSensor.ts](../apps/desktop/src/CoreAutonomousSensor.ts)、`CoreConnectors*`、`CoreModel*` | 复用现有增量采集、权限、Office 解析、模型路由和调度能力，验证新路径上的覆盖与隔离。 |
-| **先保留再解耦** | 桌面端 `CoreDelivery*` 与内核 [Delivery.ts](../packages/context-loom/src/core/Delivery.ts) 及相关条件、核验和日志代码 | 按 §4.4 逐项迁移和验证执行行为。旧的事项与提案依赖在替换完成后再清理。 |
+| **已解耦并保留** | 桌面端 `CoreDelivery*` 与内核 [DeliveryPrimitives.ts](../packages/context-loom/src/core/DeliveryPrimitives.ts)、[DeliveryGuards.ts](../packages/context-loom/src/core/DeliveryGuards.ts)、[ActionJournal.ts](../packages/context-loom/src/lite/ActionJournal.ts) 及相关条件、核验和日志代码（旧 `Delivery.ts` 已退役） | 按 §4.4 逐项迁移和验证执行行为，旧事项与提案依赖已完成清理。 |
 | **新建轻量内核** | `packages/context-loom/src/lite/` 下的 `LoomLiteDb.ts`、`LoomSearch.ts`、`LoomUnderstand.ts`、`LoomPrepare.ts`，以及 `ProactiveAgentView`、`RightAgentWorkTab` 和三个 `veloom_loom_*` 工具 | 六表存储、混合检索、一次综合理解与按需准备。复用右栏和编辑器。 |
 | **延后验证** | 多跳图游走（PPR）、实体摘要缓存、自动归纳方案骨架 | 只针对连续语料实测暴露且简化方案无法解决的缺口评估。 |
 | **切换后退役** | 旧百科库与推演层（`Documents.ts`、`Library*`、`NativeSynthesis/Reasoning/Store*`）、前台星图、封闭文档阅读器、重事项页与独立待办页 | 先核对剩余调用方，保留仍被其他功能使用的编辑、快速记录、附件处理和受控执行能力。 |

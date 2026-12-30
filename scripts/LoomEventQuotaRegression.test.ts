@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { controlPulse, pulseContext, pulseCursor, settlePulse } from "@veloom/context-loom/core/Pulse";
-import { iso, type Binding } from "@veloom/context-loom/core/Contracts";
-import { Journal } from "@veloom/context-loom/core/Journal";
+import {
+  controlPulse,
+  pulseContext,
+  pulseCursor,
+  resetPulse,
+  settlePulse,
+  type PulseHost,
+} from "@veloom/context-loom/core/Pulse";
+import {
+  hash,
+  iso,
+  selectionSchema,
+  type Authorization,
+  type Binding,
+} from "@veloom/context-loom/core/Contracts";
 import { CoreDatabase } from "@veloom/context-loom/core/Database";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import type { EventBatchLimit, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
@@ -17,9 +29,29 @@ const { syncLiteSources } = await import("../apps/desktop/src/LiteSourcesScope.j
 const minute = 60000;
 const day = 1440 * minute;
 const connector: Binding = { ...workspace, category: "cli", source: "cli:demo", signals: false };
+function applyAuth(db: CoreDatabase, next: Authorization, now: number): Authorization {
+  const selection = selectionSchema.parse(next.selection);
+  const bindings = [...next.bindings].sort((a, b) => a.source.localeCompare(b.source));
+  return db.tx(() => {
+    const old = db.auth;
+    const candidate: Authorization = {
+      selection,
+      ...(next.models ? { models: next.models } : {}),
+      engine: next.engine,
+      revision: old.revision,
+      bindings,
+      ...(next.automaticEngine ? { automaticEngine: next.automaticEngine } : {}),
+    };
+    if (hash(old) === hash(candidate)) return old;
+    db.set("auth", { ...candidate, revision: old.revision + 1 });
+    resetPulse(db, now, old);
+    return db.auth;
+  });
+}
+
 function setup(t: TestContext, limit?: EventBatchLimit) {
   const h = setUp(t, [capture, connector]);
-  const { journal, db } = h;
+  const { pulseHost, db, now } = h;
   const configure = (eventBatchLimit?: EventBatchLimit, events = true) => {
     const automation = {
       events,
@@ -29,14 +61,15 @@ function setup(t: TestContext, limit?: EventBatchLimit) {
       independent: false,
     };
     const { auth } = db;
-    return journal.configure(
+    return applyAuth(
+      db,
       { ...auth, automaticEngine: auth.engine, selection: { ...auth.selection, automation } },
-      auth.revision
+      now()
     );
   };
   configure(limit);
   const note = (id: string) =>
-    controlPulse(journal, {
+    controlPulse(pulseHost, {
       op: "note",
       source: capture.source,
       object: id,
@@ -44,10 +77,10 @@ function setup(t: TestContext, limit?: EventBatchLimit) {
       revision: db.auth.revision,
       reason: "capture",
     });
-  const view = () => controlPulse(journal, { op: "view", revision: db.auth.revision });
+  const view = () => controlPulse(pulseHost, { op: "view", revision: db.auth.revision });
   const finish = (trigger: RunTrigger, source = capture.source) => {
-    const now = journal.now();
-    const startedAt = iso(now);
+    const current = now();
+    const startedAt = iso(current);
     settlePulse(
       db,
       { trigger, pulseCursor: pulseCursor(db) },
@@ -60,7 +93,7 @@ function setup(t: TestContext, limit?: EventBatchLimit) {
         calls: [],
         sources: [{ source, status: "complete", enqueuedAt: startedAt, pages: 1 }],
       },
-      now
+      current
     );
   };
   return { ...h, configure, note, view, finish };
@@ -79,7 +112,7 @@ for (const limit of [8, undefined, 48] as const) {
         assert.equal(h.view().batch, undefined);
         h.advance(1);
         assert.equal(h.view().batch?.trigger, "capture");
-        if (!i) first = h.journal.now();
+        if (!i) first = h.now();
         h.finish("capture");
         assert.equal(h.view().status.eventQuota?.remaining, total - i - 1);
       }
@@ -93,10 +126,10 @@ for (const limit of [8, undefined, 48] as const) {
       h.db.close();
       const db = new CoreDatabase(h.root);
       t.after(() => db.close());
-      const journal = new Journal(db, h.journal.now);
-      const view = () => controlPulse(journal, { op: "view", revision });
+      const reopenedHost: PulseHost = { db, now: h.now };
+      const view = () => controlPulse(reopenedHost, { op: "view", revision });
       assert.deepEqual(view(), before);
-      h.advance(first + day - journal.now() - 1);
+      h.advance(first + day - h.now() - 1);
       assert.equal(view().batch, undefined);
       h.advance(1);
       assert.equal(view().batch?.trigger, "capture");
@@ -121,7 +154,7 @@ test("changing tiers and disabling event reads never reset rolling spend; period
   assert.equal(h.view().status.eventQuota, undefined);
   h.configure(24);
   assert.equal(h.view().status.eventQuota?.remaining, 15);
-  assert.equal(pulseContext(h.db, h.journal.now()).eventQuota?.remaining, 15);
+  assert.equal(pulseContext(h.db, h.now()).eventQuota?.remaining, 15);
 });
 
 test("failed and recovered probes are deduplicated; a plan deadline never advances the read watermark", (t) => {
@@ -131,29 +164,29 @@ test("failed and recovered probes are deduplicated; a plan deadline never advanc
   assert.ok(h.view().poll.includes(source));
   const from = h.view().from?.[source];
   h.advance(10 * minute);
-  controlPulse(h.journal, {
+  controlPulse(h.pulseHost, {
     op: "probe",
     revision,
     source,
-    set: { review: "due", status: "complete", changes: [], nextProbeAt: iso(h.journal.now() + 1) },
+    set: { review: "due", status: "complete", changes: [], nextProbeAt: iso(h.now() + 1) },
   });
   h.advance(21000);
   assert.equal(h.view().batch?.trigger, "event");
-  assert.equal(pulseContext(h.db, h.journal.now()).sourceEvents?.[0]?.kind, "due");
+  assert.equal(pulseContext(h.db, h.now()).sourceEvents?.[0]?.kind, "due");
   h.finish("event", source);
   assert.equal(h.view().poll.length, 0);
   h.advance(9000);
   assert.equal(h.view().from?.[source], from);
-  for (let i = 0; i < 2; i++) controlPulse(h.journal, { op: "failure", source, revision, review: true });
+  for (let i = 0; i < 2; i++) controlPulse(h.pulseHost, { op: "failure", source, revision, review: true });
   for (let i = 0; i < 2; i++)
-    controlPulse(h.journal, { op: "probe", source, revision, set: { status: "complete", changes: [] } });
+    controlPulse(h.pulseHost, { op: "probe", source, revision, set: { status: "complete", changes: [] } });
   assert.deepEqual(
-    pulseContext(h.db, h.journal.now()).sourceEvents?.map((e) => e.kind),
+    pulseContext(h.db, h.now()).sourceEvents?.map((e) => e.kind),
     ["failed", "recovered"]
   );
   h.advance(5 * minute);
   h.finish("event", source);
-  assert.equal(pulseContext(h.db, h.journal.now()).sourceEvents, undefined);
+  assert.equal(pulseContext(h.db, h.now()).sourceEvents, undefined);
 });
 
 test("ten authorized version snapshots stay in Lite, cost one merged batch and stop on revocation", (t) => {
@@ -166,14 +199,14 @@ test("ten authorized version snapshots stay in Lite, cost one merged batch and s
     source = connector.source;
   for (let i = 0; i < 10; i++) {
     h.advance(1000);
-    const when = iso(h.journal.now()),
+    const when = iso(h.now()),
       item = original("private-body-" + i, "doc", { version: "v" + i, when });
     const set = {
       status: "complete" as const,
       changes: [{ object: item.object, version: item.version, when }],
     };
-    captureConnectorVersions(store, access, connector, { ...set, capture: [item] }, h.journal.now());
-    controlPulse(h.journal, { op: "probe", source, revision, set, push: true });
+    captureConnectorVersions(store, access, connector, { ...set, capture: [item] }, h.now());
+    controlPulse(h.pulseHost, { op: "probe", source, revision, set, push: true });
   }
   const versions = store.db.prepare("SELECT version_stamp, active FROM originals ORDER BY observed_at").all();
   assert.equal(versions.length, 10);
@@ -239,7 +272,7 @@ test("a live subscription reconnects on restart while ordinary probe cadence is 
   const h = setup(t);
   const source = connector.source,
     revision = h.db.auth.revision;
-  controlPulse(h.journal, {
+  controlPulse(h.pulseHost, {
     op: "probe",
     revision,
     source,
@@ -247,17 +280,17 @@ test("a live subscription reconnects on restart while ordinary probe cadence is 
       listening: true,
       status: "complete",
       changes: [],
-      nextProbeAt: iso(h.journal.now() + day),
+      nextProbeAt: iso(h.now() + day),
     },
   });
-  const view = (connected: string[]) => controlPulse(h.journal, { op: "view", revision, connected });
+  const view = (connected: string[]) => controlPulse(h.pulseHost, { op: "view", revision, connected });
   assert.deepEqual(view([source]).poll, []);
   assert.deepEqual(view([]).poll, [source]);
-  controlPulse(h.journal, { op: "pause", revision });
+  controlPulse(h.pulseHost, { op: "pause", revision });
   assert.deepEqual(view([]).poll, []);
-  controlPulse(h.journal, { op: "resume", revision });
+  controlPulse(h.pulseHost, { op: "resume", revision });
   assert.deepEqual(view([]).poll, [source]);
-  controlPulse(h.journal, {
+  controlPulse(h.pulseHost, {
     op: "probe",
     revision,
     source,
@@ -300,15 +333,15 @@ test("内容版本复现取得新引用，旧触发重放及迟到版本不改�
   t.after(() => store.close());
   const access = { auth: h.db.auth, enabled: true } as Access;
   syncLiteSources(store, access);
-  const start = h.journal.now(),
+  const start = h.now(),
     source = connector.source;
   const push = (text: string, seconds: number) => {
     h.advance(1000);
     const when = iso(start + seconds * 1000);
     const item = original(text, "payee", { version: text, when });
     const set = { status: "complete" as const, changes: [{ object: item.object, version: text, when }] };
-    captureConnectorVersions(store, access, connector, { ...set, capture: [item] }, h.journal.now());
-    controlPulse(h.journal, { op: "probe", source, revision: h.db.auth.revision, set, push: true });
+    captureConnectorVersions(store, access, connector, { ...set, capture: [item] }, h.now());
+    controlPulse(h.pulseHost, { op: "probe", source, revision: h.db.auth.revision, set, push: true });
   };
   push("A", 1);
   push("B", 2);
@@ -337,7 +370,7 @@ test("内容版本复现取得新引用，旧触发重放及迟到版本不改�
   h.advance(5 * minute);
   const values: unknown[] = [];
   const result = await runLoom(store, {
-    now: h.journal.now(),
+    now: h.now(),
     owner: "",
     role: "",
     infer: async (req) => {
@@ -386,7 +419,7 @@ test("同一时点冲突须回读，迟到列表不回滚，撤回和本人清�
   t.after(() => store.close());
   const access = { auth: h.db.auth, enabled: true } as Access;
   syncLiteSources(store, access);
-  const start = h.journal.now();
+  const start = h.now();
   const push = (text: string, when = iso(start)) => {
     h.advance(1000);
     const item = original(text, "doc", { version: text, when });
@@ -399,9 +432,9 @@ test("同一时点冲突须回读，迟到列表不回滚，撤回和本人清�
         changes: [{ object: item.object, version: text, when }],
         capture: [item],
       },
-      h.journal.now()
+      h.now()
     );
-    return toLiteOriginal(connector, item, h.journal.now());
+    return toLiteOriginal(connector, item, h.now());
   };
   const a = push("A");
   const b = push("B");
@@ -419,11 +452,9 @@ test("同一时点冲突须回读，迟到列表不回滚，撤回和本人清�
   assert.ok(fresh.added && !fresh.gap);
   assert.equal(current(), fresh.id);
   assert.equal(store.ingestVersion(b, "current").added, false);
-  assert.ok(
-    store.ingestVersion({ ...a, occurred_at: start - 1, observed_at: h.journal.now() }, "current").gap
-  );
+  assert.ok(store.ingestVersion({ ...a, occurred_at: start - 1, observed_at: h.now() }, "current").gap);
   assert.equal(current(), fresh.id);
-  store.retire(fresh.id, h.journal.now(), "withdrawn");
+  store.retire(fresh.id, h.now(), "withdrawn");
   const newer = push("B", iso(start + 2000));
   assert.ok(store.ingestVersion(newer, "current").gap);
   assert.equal(current(), undefined);

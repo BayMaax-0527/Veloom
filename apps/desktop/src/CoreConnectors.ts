@@ -688,7 +688,7 @@ export async function historicalConnector(
   rt: ConnectorHost,
   binding: Binding,
   grant: ConnectorReadGrant,
-  target: import("../../../packages/context-loom/src/core/Lookback.js").LookbackTarget,
+  target: import("@veloom/context-loom/core/Contracts.js").LookbackTarget,
   until: string,
   signal: AbortSignal,
   guard?: ConnectorGuard

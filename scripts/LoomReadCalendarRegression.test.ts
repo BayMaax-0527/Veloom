@@ -5,20 +5,22 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import type { Access, ReadSession } from "../apps/desktop/src/CoreAccess.js";
 import { calendarBinding, readCalendar } from "../apps/desktop/src/CoreCalendar.js";
 import { eventKitReader, macSnapshot } from "../apps/desktop/src/CoreCalendarMac.js";
 import { parseCalendar } from "../apps/desktop/src/CoreCalendarIcs.js";
+import type { HostJob } from "../apps/desktop/src/CoreReadSession.js";
+import { collectLiteSources } from "../apps/desktop/src/LiteSources.js";
 import type { CalendarFeedConfig } from "../packages/shared/src/OfficeConnectorTypes.js";
 import {
   type Original,
   type ReadIndex,
   type ReadPage,
-  type StoredOriginal,
   iso,
 } from "../packages/context-loom/src/core/Contracts.js";
-import { dayMs } from "../packages/context-loom/src/core/Journal.js";
-import { setUp } from "./fixtures/CoreHarness.js";
-import { isolatedRoot, noon } from "./fixtures/CoreSamples.js";
+import { dayMs } from "../packages/context-loom/src/core/WindowAging.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import { isolatedRoot, noon, owner } from "./fixtures/CoreSamples.js";
 
 type WithEvent = Original & {
   calendar: { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
@@ -107,19 +109,63 @@ test("C calendar signed pages preserve recurring occurrence identity through mov
   );
   const raw = wrap(master, change(), old, cancel);
   await writeFile(config.location, raw);
-  const h = setUp(t, [binding]);
+  let now = Date.parse(noon);
+  t.mock.method(Date, "now", () => now);
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const access = {
+    enabled: true,
+    auth: { revision: 1, engine: "test", selection: owner, bindings: [binding] },
+    options: { projects: [], chats: [] },
+  } as unknown as Access;
   const run = async (asOf = noon) => {
-    const g = h.journal.start("isolated", h.db.auth.revision, asOf);
-    const prior = h.journal.index(g, binding.source);
-    const res = await list(config, prior, binding, asOf);
-    const seen = new Set<string>();
-    let cursor = "";
-    for (const page of res.pages) {
-      h.journal.receive(g, page, seen, cursor);
-      cursor = page.next;
-    }
-    h.journal.cancel();
-    return res;
+    now = Date.parse(asOf);
+    const pages: ReadPage[] = [];
+    const controller = new AbortController();
+    const streams = new Map<string, AsyncIterator<ReadPage>>();
+    const session = {
+      token: "calendar-test",
+      access,
+      controller,
+      async handle(job: HostJob) {
+        const q = job.query;
+        if (q.kind === "check") return;
+        if (q.kind === "release") {
+          const it = streams.get(q.source);
+          streams.delete(q.source);
+          await it?.return?.(undefined);
+          return;
+        }
+        if (q.kind === "pull") {
+          let it = streams.get(q.binding.source);
+          if (!it) {
+            it = readCalendar(config, q.binding, q.until, controller.signal, q.known ?? [])[
+              Symbol.asyncIterator
+            ]();
+            streams.set(q.binding.source, it);
+          }
+          const next = await it.next();
+          if (next.done) {
+            streams.delete(q.binding.source);
+            return null;
+          }
+          pages.push(next.value);
+          if (!next.value.next) {
+            streams.delete(q.binding.source);
+            await it.return?.(undefined);
+          }
+          return next.value;
+        }
+        return undefined;
+      },
+    } as unknown as ReadSession;
+    await collectLiteSources(store, session);
+    return {
+      pages,
+      items: pages.flatMap((p) => p.items) as WithEvent[],
+      unchanged: pages.flatMap((p) => p.unchanged ?? []),
+      gaps: pages.flatMap((p) => p.gaps),
+    };
   };
   const first = await run();
   assert.equal(await readFile(config.location, "utf8"), raw);
@@ -177,7 +223,7 @@ test("C calendar signed pages preserve recurring occurrence identity through mov
   const empty = await run();
   assert.equal(empty.pages[0].complete, true);
   assert.equal(empty.items.length, 0);
-  assert.equal(h.db.items<StoredOriginal>("SELECT data FROM originals WHERE active=1").length, 0);
+  assert.equal(store.db.prepare("SELECT count(*) n FROM originals WHERE active=1").get()?.n, 0);
 });
 
 test("C recurrence honors DST, month end, weekly expansion, UNTIL, embedded timezone, all-day boundaries and finite COUNT", () => {

@@ -2,13 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { markDisclosures, ownerProhibitsMail } from "../packages/context-loom/src/core/Disclosure.js";
-import { listTasks } from "../packages/context-loom/src/core/Tasks.js";
+import {
+  bodyWarning,
+  markDisclosures,
+  ownerProhibitsMail,
+} from "../packages/context-loom/src/core/Disclosure.js";
+import { actOnCard } from "../packages/context-loom/src/lite/LoomCardActions.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import type { LiteIO } from "../packages/context-loom/src/lite/LoomWork.js";
+import type { CoreDocument } from "../packages/shared/src/LoomCoreTypes.js";
+import type { LiteFacets } from "../packages/shared/src/LoomLite.js";
 import { findRedactions, redactionPreview } from "../packages/shared/src/LoomRedaction.js";
 import { CoreRedaction } from "../packages/ui/src/components/CoreRedaction.js";
-import { setUp, task } from "./fixtures/CoreHarness.js";
 
-const mailbox = "ops.review+v2@east.example.test";
+const mailbox = "ops.review+tag@east.example.test";
 const original =
   "📌 周报 · 2026/12/12\r\n联系 " +
   mailbox +
@@ -98,28 +105,78 @@ test("D15 the closed editor offers a local review without exposing body text or 
   assert.equal(render(masked), "");
 });
 
-test("D15 only body text adds contact warnings. Envelopes stay quiet and model and owner policies remain authoritative", async (t) => {
-  const h = setUp(t);
-  h.seed();
-  await h.run();
-  h.decision();
-  await h.run();
+function sampleDocument(): CoreDocument {
+  return {
+    id: "doc-redaction",
+    title: "人才盘点复盘",
+    topic: "人才盘点",
+    group: "运营组",
+    period: "2026Q4",
+    domain: "work",
+    status: "current",
+    revision: 1,
+    author: "model",
+    createdAt: "2026-12-08T04:00:00.000Z",
+    note: "",
+    body: "本批确认按 15 人上报。",
+    conclusion: "按最新核准口径回复。",
+    risk: "",
+    proposals: [
+      {
+        id: "prop-reply",
+        kind: "draft",
+        state: "preview",
+        title: "回复复盘邮件",
+        why: "对方来信询问人数",
+        target: "sender@example.test · 复盘 · <message@example.test>",
+        body: "已核对，按 15 人上报。",
+        due: "",
+        priority: "normal",
+        options: [],
+        refs: ["ev-1"],
+        risk: "",
+        edited: false,
+        request: "ev-1",
+      },
+    ],
+    links: [],
+    evidence: [
+      {
+        id: "ev-1",
+        source: "mail:m1",
+        origin: "orig-1",
+        version: "ver-1",
+        locator: "<message@example.test>",
+        title: "复盘来信",
+        when: "2026-12-07T05:00:00.000Z",
+        actor: "sender@example.test",
+        quote: "请确认本批上报人数。",
+        start: 0,
+        end: 10,
+        positions: ["archive@example.test"],
+        type: "request",
+        attribute: "人数",
+        value: "15人",
+        subject: "本批上报",
+        effective: "",
+      },
+    ],
+    unknowns: [],
+    reasons: [],
+    decisions: [],
+  };
+}
+
+test("D15 only body text adds contact warnings. Envelopes stay quiet and model and owner policies remain authoritative", () => {
   const clean = () => {
-    const [doc] = h.docs.list();
-    const p = doc.proposals[0];
-    doc.risk = p.risk = "";
-    p.target = "sender@example.test · 复盘 · <message@example.test>";
-    for (const e of doc.evidence) {
-      e.actor = "sender@example.test";
-      e.locator = "<message@example.test>";
-      e.positions = ["archive@example.test"];
-    }
-    return { doc, p };
+    const doc = sampleDocument();
+    return { doc, p: doc.proposals[0]! };
   };
   const row = clean();
   markDisclosures(row.doc, "");
   assert.equal(row.doc.risk, "");
   assert.equal(row.p.risk, "");
+  assert.equal(bodyWarning("常规回复内容，不含联系方式。"), "");
   for (const kind of ["proposal", "document"] as const) {
     const { doc, p } = clean();
     if (kind === "proposal") {
@@ -133,7 +190,8 @@ test("D15 only body text adds contact warnings. Envelopes stay quiet and model a
     assert.match(p.risk, /邮箱/);
     assert.match(doc.risk!, /邮箱/);
     assert.doesNotMatch(p.risk, /ops|example/);
-    assert.ok(listTasks(h.journal, [doc])[0].reasoningView.risks.includes(p.risk));
+    assert.match(bodyWarning(mailbox), /邮箱/);
+    assert.doesNotMatch(bodyWarning(mailbox), /ops|example/);
   }
   const warned = clean();
   warned.doc.risk = "原有事项风险";
@@ -147,28 +205,80 @@ test("D15 only body text adds contact warnings. Envelopes stay quiet and model a
 });
 
 test("D15 choosing the preview is a normal edit. Its previous version can be restored exactly without model calls", async (t) => {
-  const h = setUp(t);
-  h.seed();
-  await h.run();
-  h.decision();
-  await h.run();
-  const calls = h.service.calls.length;
-  const read = () => h.docs.list()[0];
-  const save = (body: string) => {
-    const d = read();
-    return h.docs.change("preview", { ...task(d.id, d.revision), proposal: d.proposals[0].id, body });
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const now = Date.parse("2026-12-08T04:00:00.000Z");
+  let inferCalls = 0;
+  const io: LiteIO = {
+    now,
+    owner: "陈澈",
+    role: "项目负责人",
+    infer: async () => {
+      inferCalls++;
+      return "";
+    },
   };
-  const hand = save(original);
-  const before = read();
-  const proposed = redactionPreview(before.proposals[0].body);
+  const initialFacets: LiteFacets = {
+    replyDrafts: [
+      {
+        id: "reply-1",
+        revision: 1,
+        sourceRef: "",
+        channel: "email",
+        recipient: "lead@example.test",
+        subject: "周报",
+        bodyText: "初始草稿",
+      },
+    ],
+  };
+  store.db
+    .prepare(
+      "INSERT INTO work_items(work_id,item_kind,progress_state,title,created_at,updated_at) VALUES('w1','owner_todo','open','周报回复',?,?)"
+    )
+    .run(now, now);
+  store.card(
+    {
+      card_id: "card-1",
+      work_id: "w1",
+      work_revision: 1,
+      domain: "work",
+      dedupe_key: "redaction-edit-test",
+      title: "周报回复",
+      prepared_summary: "已备好回信",
+      card_state: "open",
+      citations_json: "[]",
+      facets_json: JSON.stringify(initialFacets),
+      initial_snap_json: "{}",
+    },
+    now
+  );
+  const readDraft = () => {
+    const row = store.db.prepare("SELECT facets_json FROM work_cards WHERE card_id='card-1'").get() as {
+      facets_json: string;
+    };
+    return (JSON.parse(row.facets_json) as LiteFacets).replyDrafts![0]!;
+  };
+  const save = async (bodyText: string) => {
+    const current = readDraft();
+    await actOnCard(
+      store,
+      { op: "edit", cardId: "card-1", productId: "reply-1", revision: current.revision, bodyText },
+      io
+    );
+    return readDraft();
+  };
+
+  const hand = await save(original);
+  const before = readDraft();
+  const proposed = redactionPreview(before.bodyText);
   assert.ok(proposed);
-  assert.deepEqual(read(), before);
-  assert.equal(h.docs.history(before.id).at(-1)?.revision, hand.revision);
-  const next = save(proposed.masked);
-  assert.equal(next.editedPreview?.before, original);
-  assert.equal(next.editedPreview?.body, masked);
-  const restored = save(next.editedPreview!.before);
-  assert.equal(read().proposals[0].body, original);
+  assert.deepEqual(readDraft(), before);
+  const next = await save(proposed.masked);
+  assert.equal(next.bodyText, masked);
+  assert.equal(next.edited, true);
+  assert.equal(next.revision, hand.revision + 1);
+  const restored = await save(before.bodyText);
+  assert.equal(restored.bodyText, original);
   assert.equal(restored.revision, hand.revision + 2);
-  assert.equal(h.service.calls.length, calls);
+  assert.equal(inferCalls, 0);
 });

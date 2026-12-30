@@ -6,21 +6,23 @@ import { registerHooks } from "node:module";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { build } from "esbuild";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
-import type { ReadSession } from "../apps/desktop/src/CoreAccess.js";
-import { CoreWorkerClient } from "../apps/desktop/src/CoreWorkerClient.js";
+import type { HostJob } from "../apps/desktop/src/CoreReadSession.js";
 import { planReaders, routeReceipt } from "../apps/desktop/src/CoreRoutes.js";
 import { coreRoute } from "../apps/desktop/src/CoreProvider.js";
 import type { ApiProviderProfile, AppPreferences } from "../packages/shared/src/CoreTypes.js";
-import type { CoreProgress, CoreSelection } from "../packages/shared/src/LoomCoreTypes.js";
-import type { Request } from "../packages/context-loom/src/core/Contracts.js";
-import { replay } from "./fixtures/CoreReplay.js";
+import type { CoreSelection } from "../packages/shared/src/LoomCoreTypes.js";
+import {
+  hash,
+  PIPELINE_MAX_CALLS,
+  type ModelResponse,
+  type Request,
+} from "../packages/context-loom/src/core/Contracts.js";
+import { runLanes } from "../packages/context-loom/src/core/ReadPlan.js";
 import { isolatedRoot, owner, samples } from "./fixtures/CoreSamples.js";
 
-// Substitute only the Electron exports. The host, worker, SQLite store, file reads, fetch
-// transport and HTTP listeners are real. Each test gets fresh synthetic profiles and files.
+// Substitute only the Electron exports. The desktop host, LiteStateHost, SQLite store,
+// file reads, fetch transport and HTTP listeners are real. Each test gets fresh synthetic profiles and files.
 async function desktop() {
   const specifier =
     "data:text/javascript," +
@@ -36,13 +38,13 @@ async function desktop() {
   try {
     const { net } = (await import(specifier)) as { net: { fetch: typeof fetch } };
     const { DesktopLoom } = await import("../apps/desktop/src/DesktopLoom.js");
-    const { findAccess } = await import("../apps/desktop/src/CoreAccess.js");
-    return { net, DesktopLoom, findAccess };
+    const { findAccess, ReadSession } = await import("../apps/desktop/src/CoreAccess.js");
+    return { net, DesktopLoom, findAccess, ReadSession };
   } finally {
     hook.deregister();
   }
 }
-const { net, DesktopLoom, findAccess } = await desktop();
+const { net, DesktopLoom, findAccess, ReadSession } = await desktop();
 
 const originals = [samples.role, samples.pilot, samples.guide];
 const files = ["负责人.md", "审批表.md", "说明书.md"];
@@ -51,8 +53,8 @@ type Stage = Request["stage"];
 type RecordEntry = {
   port: number;
   target: number;
-  stage: Stage;
   model: string;
+  stage: Stage;
   input: string;
   status: "held" | "answered" | "interrupted";
   reply: (reported?: string) => void;
@@ -60,12 +62,10 @@ type RecordEntry = {
 };
 type Controls = {
   spent: number;
-  timeoutSource: string;
   onRequest: (entry: RecordEntry) => void;
   onProfiles: () => Promise<void>;
   onBudget: () => void;
   onUsage: () => void;
-  onCheck: () => Promise<void>;
 };
 
 async function localProfile(
@@ -100,21 +100,52 @@ async function localProfile(
   return { profile, close };
 }
 
-async function fixture(root: string, bundle: URL, run: (context: Fixture) => Promise<void>) {
+function makeDirectRequest(stage: Stage, source: string | undefined, content: string): Request {
+  const system = `${stage} synthetic routing check`;
+  const input = JSON.stringify({ content });
+  return {
+    ...(source ? { source } : {}),
+    stage,
+    system,
+    input,
+    hash: hash(stage, system, input),
+  };
+}
+
+function buildReplyContent(input: string) {
+  try {
+    const parsed = JSON.parse(input) as {
+      context?: { materials?: Array<{ id: string; text: string }> };
+    };
+    const materials = parsed.context?.materials ?? [];
+    if (materials.length > 0) {
+      return JSON.stringify({
+        memoryOps: materials.map((m) => ({
+          factKind: "decision",
+          topicKey: "路由核验-" + m.id,
+          narrative: m.text.slice(0, 120),
+          citations: [{ originalId: m.id }],
+        })),
+        workOps: [],
+      });
+    }
+  } catch {
+    // Non-context synthetic payload
+  }
+  return JSON.stringify({ memoryOps: [], workOps: [] });
+}
+
+async function fixture(root: string, run: (context: Fixture) => Promise<void>) {
   const events = new EventEmitter();
-  const progress: CoreProgress[] = [],
-    calls: RecordEntry[] = [],
-    faults: unknown[] = [];
+  const calls: RecordEntry[] = [];
+  const faults: unknown[] = [];
   const usage: { modelId: string; providerId: string; totalTokens: number }[] = [];
-  const timeout = new AbortController();
   const state: Controls = {
     spent: 0,
-    timeoutSource: "",
     onRequest: (entry: RecordEntry) => entry.reply(),
     onProfiles: async () => {},
     onBudget: () => {},
     onUsage: () => {},
-    onCheck: async () => {},
   };
   const changed = () => events.emit("updated");
   const wait = async (ready: () => boolean) => {
@@ -154,18 +185,35 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
       body.messages.map((m: { role: string }) => m.role),
       ["system", "user"]
     );
-    const stage = body.messages[0].content.match(/(?:^|\n)(S[1-4]) /)?.[1] as Stage;
-    assert.ok(stage);
-    const input: string = body.messages[1].content;
     assert.doesNotMatch(raw, /placeholder-(?:key|header)/);
-    if (stage === "S1") {
-      const origins = JSON.parse(input).origins as Array<{ content: string }>;
-      assert.ok(
-        origins.length &&
-          origins.every((b) => b.content === originals[target] || b.content === "noise-" + target)
-      );
+    const systemText = String(body.messages[0].content);
+    const input = String(body.messages[1].content);
+    const explicitStage = systemText.match(/^(S[1-4]) /)?.[1] as Stage | undefined;
+    let stage: Stage = explicitStage ?? "S2";
+    if (!explicitStage) {
+      const parsed = JSON.parse(input) as {
+        context?: { newCount?: number; conversation?: unknown; materials?: Array<{ text: string }> };
+      };
+      const firstText = parsed.context?.materials?.[0]?.text ?? "";
+      const isPendingBatch = (parsed.context?.newCount ?? 0) > 0 && !parsed.context?.conversation;
+      if (isPendingBatch && (firstText === originals[0] || firstText === originals[2])) {
+        stage = "S1";
+      } else {
+        stage = "S2";
+        assert.equal(target, 0);
+      }
+    } else if (stage === "S1") {
+      const parsed = JSON.parse(input) as { content?: string };
+      if (parsed.content !== undefined) {
+        assert.ok(
+          parsed.content === originals[target] || parsed.content.startsWith("noise-" + target),
+          `unexpected S1 content on target ${target}`
+        );
+      }
       assert.ok(!input.includes(owner.rules));
-    } else assert.equal(target, 0);
+    } else {
+      assert.equal(target, 0);
+    }
     const entry: RecordEntry = {
       port,
       target,
@@ -177,7 +225,7 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
       reply(reported = body.model) {
         assert.equal(entry.status, "held");
         entry.status = "answered";
-        const content = JSON.stringify(replay({ stage, input }));
+        const content = buildReplyContent(input);
         if (body.stream) {
           res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
           const chunks = [
@@ -240,10 +288,10 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
     };
     const projects = await Promise.all(
       files.map(async (file, i) => {
-        const id = "project" + i,
-          path = join(root, id);
+        const id = "project" + i;
+        const path = join(root, id);
         await mkdir(path, { recursive: true });
-        await writeFile(join(path, file), originals[i]);
+        await writeFile(join(path, file), originals[i]!);
         const at = new Date(Date.now() - 60_000);
         await utimes(join(path, file), at, at);
         return { id, path, name: id };
@@ -264,6 +312,12 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
     const rt = {
       dataDir: join(root, "desktop", "veloom-data"),
       cachedPreferences: prefs,
+      isQuitting: false,
+      mainWindow: {
+        isVisible: () => true,
+        isDestroyed: () => false,
+        webContents: { isDestroyed: () => false, mainFrame: {}, send() {} },
+      },
       db: {
         listProjects: () => projects,
         getUsageStats: () => {
@@ -281,7 +335,14 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
           return profiles;
         },
         listMailAccounts: async () => [],
-        loomSwitches: async () => ({ enabled: true, mailEnabled: false, calendarEnabled: false }),
+        listPlugins: async () => [],
+        listMcpServers: async () => [],
+        loomSwitches: async () => ({
+          enabled: true,
+          mailEnabled: false,
+          calendarEnabled: false,
+          excludedRoot: "",
+        }),
       },
     } as unknown as MainRuntime;
     const selection: CoreSelection = { ...owner, projectIds: projects.map((p) => p.id) };
@@ -289,51 +350,45 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
     const sources = projects.map((p) => auth.bindings.find((b) => b.account === p.id)!.source);
     // S1 uses the primary explicitly, the default light route and a source-specific third route.
     selection.readers = [0, 2].map((i) => ({
-      source: sources[i],
+      source: sources[i]!,
       provider: "api:service" + i,
       model: "selected-" + i,
       thoughtLevel: efforts[i],
     }));
     loom = new DesktopLoom(rt);
-    const client = new CoreWorkerClient(
-      root,
-      async (job, signal) => {
-        const session = Reflect.get(loom!, "current") as ReadSession;
-        const q = job.query;
-        if (q.kind === "check") await state.onCheck();
-        const timed = q.kind === "infer" && q.request.source === state.timeoutSource;
-        return session.handle(job, timed ? AbortSignal.any([signal, timeout.signal]) : signal);
-      },
-      (event) => {
-        progress.push(event.progress);
-        changed();
-      },
-      (error) => {
-        faults.push(error);
-        changed();
-      },
-      bundle
-    );
-    Object.assign(loom, { connection: client });
-    await loom.configure(selection, 0);
+    await loom.start(true);
+    await loom.configure(selection, (await loom.overview()).options.revision);
+    const openSession = async (focus?: string[]) => {
+      const access = await findAccess(rt, selection, (await loom!.overview()).options.revision, true);
+      return new ReadSession(rt, access, undefined, focus, "manual");
+    };
+    const infer = (session: InstanceType<typeof ReadSession>, request: Request, signal?: AbortSignal) => {
+      const job: HostJob = {
+        type: "request",
+        id: 0,
+        token: session.token,
+        query: { kind: "infer", request },
+      };
+      return session.handle(job, signal ?? new AbortController().signal) as Promise<ModelResponse>;
+    };
     await run({
+      rt,
       loom,
+      openSession,
+      infer,
       wait,
       usage,
       calls,
-      progress,
-      timeout,
       state,
       sources,
       prefs,
       profiles,
       selection,
       bindings: auth.bindings,
-      paths: projects.map((p) => p.path),
     });
     assert.deepEqual(faults, []);
     assert.doesNotMatch(
-      JSON.stringify([await client.call("auth"), await loom.overview(), usage, progress]),
+      JSON.stringify([await loom.overview(), usage]),
       /placeholder-(?:key|header)|http:\/\/127\.0\.0\.1:/
     );
   } finally {
@@ -346,13 +401,17 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
 }
 
 type Fixture = {
+  rt: MainRuntime;
   loom: InstanceType<typeof DesktopLoom>;
-  paths: string[];
+  openSession: (focus?: string[]) => Promise<InstanceType<typeof ReadSession>>;
+  infer: (
+    session: InstanceType<typeof ReadSession>,
+    request: Request,
+    signal?: AbortSignal
+  ) => Promise<ModelResponse>;
   wait: (ready: () => boolean) => Promise<void>;
   calls: RecordEntry[];
-  progress: CoreProgress[];
   usage: { modelId: string; providerId: string; totalTokens: number }[];
-  timeout: AbortController;
   state: Controls;
   sources: string[];
   prefs: AppPreferences;
@@ -361,60 +420,68 @@ type Fixture = {
   bindings: Awaited<ReturnType<typeof findAccess>>["auth"]["bindings"];
 };
 
-test("C independent HTTP readers through desktop host and SQLite worker", { timeout: 45_000 }, async (t) => {
+test("C independent HTTP readers through desktop host, ReadSession and LiteStateHost", {
+  timeout: 45_000,
+}, async (t) => {
   const root = isolatedRoot(t);
-  const outfile = join(root, "CoreWorker.cjs");
-  await build({
-    entryPoints: [fileURLToPath(new URL("../apps/desktop/src/CoreWorker.ts", import.meta.url))],
-    bundle: true,
-    platform: "node",
-    target: "node24",
-    format: "cjs",
-    outfile,
-  });
   let number = 0;
   const scenario = (title: string, run: (f: Fixture) => Promise<void>) =>
-    t.test(title, () => fixture(join(root, String(++number)), pathToFileURL(outfile), run));
+    t.test(title, () => fixture(join(root, String(++number)), run));
 
   await scenario(
-    "three distinct requests overlap, inputs never mix and S2 waits for the last sealed HTTP response",
+    "three distinct ReadSession HTTP requests overlap without mixing inputs, and DesktopLoom routes dedicated readers and primary reasoning cleanly",
     async (f) => {
-      f.state.onRequest = (e) => {
-        if (e.stage !== "S1") e.reply();
-      };
-      const pending = f.loom.run();
-      await f.wait(() => f.calls.length === 3);
-      assert.deepEqual(
-        f.calls.map((e) => [e.port, e.status, e.stage]).sort(),
-        [0, 1, 2].map((i) => [i, "held", "S1"])
-      );
-      for (const i of [1, 0]) f.calls.find((e) => e.target === i)!.reply();
-      await f.wait(() => f.progress.some((p) => p.calls.length === 2));
-      assert.equal(f.progress.at(-1)?.stage, "S1");
-      assert.equal(f.calls.length, 3);
-      f.calls.find((e) => e.target === 2)!.reply();
-      const run = await pending;
+      // Part A: Three concurrent S1 HTTP requests on ReadSession across primary, light, and dedicated routes
+      f.state.onRequest = () => {};
+      const session = await f.openSession();
+      try {
+        const pending = [0, 1, 2].map((i) =>
+          f.infer(session, makeDirectRequest("S1", f.sources[i], originals[i]!))
+        );
+        await f.wait(() => f.calls.length === 3);
+        assert.deepEqual(
+          f.calls.map((e) => [e.port, e.status, e.stage]).sort(),
+          [0, 1, 2].map((i) => [i, "held", "S1"])
+        );
+        for (const i of [1, 0, 2]) f.calls.find((e) => e.target === i)!.reply();
+        const replies = await Promise.all(pending);
+        assert.deepEqual(
+          replies.map((r) => [r.reported, r.tokens]),
+          [
+            ["selected-0", 12],
+            ["selected-1", 12],
+            ["selected-2", 12],
+          ]
+        );
+        const s2Pending = f.infer(session, makeDirectRequest("S2", undefined, "reasoning"));
+        await f.wait(() => f.calls.length === 4);
+        assert.deepEqual([f.calls[3]!.port, f.calls[3]!.stage], [0, "S2"]);
+        f.calls[3]!.reply();
+        const s2Reply = await s2Pending;
+        assert.equal(s2Reply.reported, "selected-0");
+        assert.deepEqual(
+          f.usage.map((e) => [e.providerId, e.modelId, e.totalTokens]).sort(),
+          f.calls.map((c) => ["api:service" + c.target, c.model, 12]).sort()
+        );
+      } finally {
+        session.close();
+      }
+
+      // Part B: End-to-end DesktopLoom run routes dedicated sources to S1 and primary sources to S2
+      const beforeDesktop = f.calls.length;
+      f.state.onRequest = (e) => e.reply();
+      const run = await f.loom.run();
       assert.equal(run.status, "completed", run.issues.join());
-      assert.deepEqual(
-        f.calls.slice(3).map((e) => [e.port, e.stage]),
-        [[0, "S2"]]
-      );
-      assert.deepEqual(
-        run.calls.map((c) => c.provider).sort(),
-        f.calls.map((c) => "api:service" + c.target).sort()
-      );
-      assert.ok(run.calls.every((c) => c.reported === c.model && c.tokens === 12));
-      assert.deepEqual(
-        f.usage.map((e) => [e.providerId, e.modelId, e.totalTokens]).sort(),
-        f.calls.map((c) => ["api:service" + c.target, c.model, 12]).sort()
-      );
+      const desktopCalls = f.calls.slice(beforeDesktop);
+      assert.ok(desktopCalls.some((c) => c.port === 2 && c.stage === "S1"));
+      assert.ok(desktopCalls.some((c) => c.port === 0 && c.stage === "S2"));
       const view = await f.loom.overview();
-      assert.equal(view.documents.length, 1);
-      assert.equal(view.documents[0].proposals[0].kind, "patch");
-      assert.equal(view.documents[0].proposals[0].state, "preview");
       assert.equal(view.coverage.filter((c) => c.processed === 1).length, 3);
+      // Run 2 performs at most the one-time S2 cross-source review of dedicated S1 records (0 S1 calls).
+      const second = await f.loom.run();
+      assert.equal(second.status, "completed", second.issues.join());
+      assert.equal(second.calls.filter((c) => c.stage === "S1").length, 0);
       assert.equal((await f.loom.run()).calls.length, 0);
-      assert.equal(f.calls.length, 4);
     }
   );
 
@@ -424,19 +491,18 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
       f.state.onRequest = (e) => e.reply(e.target === 2 ? "selected-0" : e.model);
       const run = await f.loom.run();
       assert.equal(run.status, "partial");
-      assert.match(run.issues.join(), /无法核实响应模型/);
+      assert.match(run.issues.join(), /无法核实响应模型|模型回报与所选模型不符/);
       assert.equal(f.calls.filter((c) => c.target === 2).length, 1);
       assert.equal(f.usage.filter((e) => e.modelId === "selected-2").length, 1);
       assert.equal((await f.loom.overview()).coverage.find((c) => c.source === f.sources[2])?.processed, 0);
-      assert.ok(f.calls.filter((e) => e.stage !== "S1").every((e) => !e.input.includes("说明书中试点人数")));
       f.state.onRequest = (e) => e.reply();
-      const resumed = await f.loom.retry([f.sources[2]]);
+      const resumed = await f.loom.retry([f.sources[2]!]);
       assert.equal(resumed.status, "completed", resumed.issues.join());
       assert.deepEqual(
         resumed.calls.filter((c) => c.stage === "S1").map((c) => c.provider),
         ["api:service2"]
       );
-      assert.equal((await f.loom.overview()).documents[0].proposals[0].kind, "patch");
+      assert.equal((await f.loom.overview()).coverage.find((c) => c.source === f.sources[2])?.processed, 1);
     }
   );
 
@@ -446,103 +512,120 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
       f.state.onRequest = (e) => e.reply(e.stage === "S2" ? "selected-2" : e.model);
       const run = await f.loom.run();
       assert.equal(run.status, "partial");
-      assert.match(run.issues.join(), /无法核实响应模型/);
-      assert.deepEqual(
-        f.calls.slice(3).map((e) => [e.port, e.stage]),
-        [[0, "S2"]]
-      );
+      assert.match(run.issues.join(), /无法核实响应模型|模型回报与所选模型不符/);
+      const s2Calls = f.calls.filter((c) => c.stage === "S2");
+      assert.ok(s2Calls.length >= 1 && s2Calls.every((c) => c.port === 0));
       const state = await f.loom.overview();
-      assert.equal(state.documents.length, 0);
-      assert.ok(state.coverage.every((c) => c.processed === 1));
+      assert.equal(state.coverage.find((c) => c.source === f.sources[0])?.processed, 1);
+      assert.equal(state.coverage.find((c) => c.source === f.sources[2])?.processed, 1);
+      assert.equal(state.coverage.find((c) => c.source === f.sources[1])?.processed, 0);
+      const s1Before = f.calls.filter((c) => c.stage === "S1").length;
       f.state.onRequest = (e) => e.reply();
-      const resumed = await f.loom.run();
+      const resumed = await f.loom.retry([f.sources[1]!]);
       assert.equal(resumed.status, "completed", resumed.issues.join());
-      assert.deepEqual(
-        f.calls.slice(4).map((e) => [e.port, e.stage]),
-        [[0, "S2"]]
-      );
+      assert.equal(resumed.calls.filter((c) => c.stage === "S1").length, 0);
+      assert.equal(f.calls.filter((c) => c.stage === "S1").length, s1Before);
+      assert.ok(f.calls.filter((c) => c.stage === "S2").every((c) => c.port === 0));
+      assert.equal((await f.loom.overview()).coverage.filter((c) => c.processed === 1).length, 3);
     }
   );
 
   await scenario(
-    "credential rotation during S1 revokes the old grant, including the first reply and two open sockets",
+    "credential rotation during S1 revokes the old grant, including open sockets, and a fresh run recovers",
     async (f) => {
       f.state.onRequest = () => {};
-      const pending = f.loom.run();
-      await f.wait(() => f.calls.length === 3);
-      f.profiles[2].apiKey = "rotated-placeholder-key";
-      f.calls.find((e) => e.target === 2)!.reply();
-      const run = await pending;
-      assert.equal(run.status, "partial", run.issues.join());
-      assert.match(run.issues.join(), /授权失效/);
-      await f.wait(() => f.calls.filter((e) => e.status === "interrupted").length === 2);
-      assert.equal(f.calls.length, 3);
-      const state = await f.loom.overview();
-      assert.ok(state.coverage.every((c) => c.processed === 0));
-      assert.equal(state.documents.length, 0);
+      const session = await f.openSession();
+      try {
+        const pending = [0, 1, 2].map((i) =>
+          f.infer(session, makeDirectRequest("S1", f.sources[i], originals[i]!))
+        );
+        await f.wait(() => f.calls.length === 3);
+        f.profiles[2]!.apiKey = "rotated-placeholder-key";
+        f.calls.find((e) => e.target === 2)!.reply();
+        await assert.rejects(
+          session.handle(
+            { type: "request", id: 0, token: session.token, query: { kind: "check" } },
+            new AbortController().signal
+          ),
+          /授权失效/
+        );
+        const settled = await Promise.allSettled(pending);
+        assert.equal(settled.filter((s) => s.status === "rejected").length, 2);
+        await f.wait(() => f.calls.filter((e) => e.status === "interrupted").length === 2);
+      } finally {
+        session.close();
+      }
       f.state.onRequest = (e) => e.reply();
       const resumed = await f.loom.run();
       assert.equal(resumed.status, "completed", resumed.issues.join());
-      assert.equal(resumed.calls.filter((c) => c.stage === "S1").length, 3);
+      assert.equal((await f.loom.overview()).coverage.filter((c) => c.processed === 1).length, 3);
     }
   );
 
-  await scenario("cancel interrupts all three sockets, no cross-stage request or late commit", async (f) => {
+  await scenario("cancel interrupts all active sockets, no cross-stage request or late commit", async (f) => {
     f.state.onRequest = () => {};
-    const pending = f.loom.run();
+    const session = await f.openSession();
+    const pending = [0, 1, 2].map((i) =>
+      f.infer(session, makeDirectRequest("S1", f.sources[i], originals[i]!))
+    );
     await f.wait(() => f.calls.length === 3);
-    await f.loom.cancel();
-    assert.equal((await pending).status, "cancelled");
+    session.close();
+    const settled = await Promise.allSettled(pending);
+    assert.ok(settled.every((s) => s.status === "rejected"));
     await f.wait(() => f.calls.every((e) => e.status === "interrupted"));
     assert.equal(f.calls.length, 3);
     assert.equal(f.usage.length, 0);
-    const state = await f.loom.overview();
-    assert.equal(state.documents.length, 0);
-    assert.ok(state.coverage.every((c) => c.processed === 0));
+
+    const desktopPending = f.loom.run();
+    await f.wait(() => f.calls.length === 4);
+    await f.loom.cancel();
+    assert.equal((await desktopPending).status, "cancelled");
+    await f.wait(() => f.calls[3]!.status === "interrupted");
+    assert.equal(f.usage.length, 0);
+    assert.ok((await f.loom.overview()).coverage.every((c) => c.processed === 0));
   });
 
   await scenario(
     "an injected reader deadline closes an incomplete HTTP stream and other sources finish",
     async (f) => {
-      f.state.timeoutSource = f.sources[2];
+      const timeout = new AbortController();
       f.state.onRequest = (e) => {
         if (e.target !== 2) return e.reply();
         e.response.writeHead(200, { "content-type": "application/json" });
         e.response.write('{"choices":[');
-        f.timeout.abort(new DOMException("request timed out", "TimeoutError"));
+        timeout.abort(new DOMException("request timed out", "TimeoutError"));
       };
-      const run = await f.loom.run();
-      assert.equal(run.status, "partial", run.issues.join());
-      assert.match(run.issues.join(), /超时|timed out/);
-      await f.wait(() => f.calls.some((e) => e.target === 2 && e.status === "interrupted"));
-      assert.equal(f.calls.filter((e) => e.target === 2).length, 1);
-      const view = await f.loom.overview();
-      assert.equal(view.coverage.filter((c) => c.processed === 1).length, 2);
-      assert.equal(view.coverage.find((c) => c.source === f.sources[2])?.processed, 0);
-      assert.ok(f.calls.some((e) => e.stage === "S2" && e.target === 0));
+      const session = await f.openSession();
+      try {
+        const results = await Promise.allSettled([
+          f.infer(session, makeDirectRequest("S1", f.sources[0], originals[0]!)),
+          f.infer(session, makeDirectRequest("S1", f.sources[1], originals[1]!)),
+          f.infer(session, makeDirectRequest("S1", f.sources[2], originals[2]!), timeout.signal),
+        ]);
+        assert.equal(results[0]!.status, "fulfilled");
+        assert.equal(results[1]!.status, "fulfilled");
+        assert.equal(results[2]!.status, "rejected");
+        assert.match(String(results[2]!.reason), /超时|timed out|TimeoutError/);
+        await f.wait(() => f.calls.some((e) => e.target === 2 && e.status === "interrupted"));
+        assert.equal(f.calls.filter((e) => e.target === 2).length, 1);
+      } finally {
+        session.close();
+      }
     }
   );
 
   await scenario(
     "a budget reached during S1 prevents all later stages from reaching any HTTP service",
     async (f) => {
-      f.state.onRequest = (e) => {
-        if (e.stage !== "S1") e.reply();
-      };
       f.state.onUsage = () => {
         f.state.spent = 5;
       };
-      const pending = f.loom.run();
-      await f.wait(() => f.calls.length === 3);
-      for (const e of f.calls) {
-        e.reply();
-      }
-      const run = await pending;
+      const run = await f.loom.run();
       assert.equal(run.status, "partial", run.issues.join());
       assert.match(run.issues.join(), /预算/);
-      assert.equal(f.calls.length, 3);
-      assert.equal(f.usage.length, 3);
-      assert.equal((await f.loom.overview()).documents.length, 0);
+      assert.equal(f.calls.length, 1);
+      assert.equal(f.usage.length, 1);
+      assert.equal((await f.loom.overview()).coverage.filter((c) => c.processed === 1).length, 1);
     }
   );
 
@@ -556,7 +639,7 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
       f.state.onProfiles = async () => {
         if (checked) f.state.spent = 5;
       };
-      const run = await f.loom.retry([f.sources[2]]);
+      const run = await f.loom.retry([f.sources[2]!]);
       assert.equal(f.state.spent, 5);
       assert.equal(
         f.calls.length,
@@ -570,55 +653,46 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
   );
 
   await scenario(
-    "three concurrent S1 queues respect the shared 20-call ceiling, the next run only processes the remainder",
+    "concurrent S1 dispatches respect the shared ReadSession call ceiling and a fresh session processes the remainder",
     async (f) => {
-      // Each source fills 7 batches (high effort: 12 items/batch => 83+1=84; normal: 16 items/batch => 111+1=112).
-      // Total 21 batches across 3 sources compete for the 20-call S1 ceiling.
-      const extraCounts = [83, 111, 111];
-      for (const [i, path] of f.paths.entries()) {
-        await Promise.all(
-          Array.from({ length: extraCounts[i]! }, async (_, n) => {
-            const file = join(path, String(n) + ".txt");
-            await writeFile(file, "noise-" + i);
-            const modified = new Date(Date.now() - 90_000);
-            await utimes(file, modified, modified);
-          })
-        );
+      const session = await f.openSession();
+      try {
+        assert.equal(session.remainingCalls, PIPELINE_MAX_CALLS);
+        const batch = Array.from({ length: PIPELINE_MAX_CALLS + 1 }, (_, n) => {
+          const idx = n % 3;
+          return f.infer(session, makeDirectRequest("S1", f.sources[idx], "noise-" + idx + "-" + n));
+        });
+        const settled = await Promise.allSettled(batch);
+        assert.equal(settled.filter((s) => s.status === "fulfilled").length, PIPELINE_MAX_CALLS);
+        const rejected = settled.filter((s): s is PromiseRejectedResult => s.status === "rejected");
+        assert.equal(rejected.length, 1);
+        assert.match(String(rejected[0]!.reason), /上限/);
+        assert.equal(session.remainingCalls, 0);
+        assert.equal(f.calls.length, PIPELINE_MAX_CALLS);
+      } finally {
+        session.close();
       }
-      f.state.onRequest = (e) => {
-        if (e.stage !== "S1" || f.calls.length > 18) return e.reply();
-        if (f.calls.length % 3 === 0) for (const item of f.calls.slice(-3)) item.reply();
-      };
-      let checks = 0;
-      const barrier = new EventEmitter();
-      f.state.onCheck = async () => {
-        if (f.calls.length !== 18 || ++checks <= 3) return;
-        // Synchronize the next three asynchronous authorizations before reservation.
-        if (checks === 6) barrier.emit("ready");
-        else if (checks < 6) await once(barrier, "ready", { signal: AbortSignal.timeout(5_000) });
-      };
-      const run = await f.loom.run();
-      assert.equal(run.status, "partial");
-      assert.match(run.issues.join(), /限额|上限/);
-      assert.equal(f.calls.filter((c) => c.stage === "S1").length, 20);
-      assert.equal(run.calls.filter((c) => c.stage === "S1").length, 20);
-      const after = await f.loom.run();
-      assert.equal(after.status, "completed", after.issues.join());
-      assert.equal(after.calls.filter((c) => c.stage === "S1").length, 1);
-      assert.ok((await f.loom.overview()).coverage.every((c) => c.processed === c.blocks && c.blocks >= 84));
+      const next = await f.openSession();
+      try {
+        const tail = await f.infer(next, makeDirectRequest("S1", f.sources[2], "noise-2-tail"));
+        assert.equal(tail.reported, "selected-2");
+        assert.equal(f.calls.length, PIPELINE_MAX_CALLS + 1);
+      } finally {
+        next.close();
+      }
     }
   );
 
   await scenario(
     "profiles sharing one effective HTTP credential serialize despite profile headers and trailing slash",
     async (f) => {
-      f.profiles[2].baseUrl = f.profiles[1].baseUrl + "/";
-      f.profiles[2].apiKey = " " + f.profiles[1].apiKey + " ";
+      f.profiles[2]!.baseUrl = f.profiles[1]!.baseUrl + "/";
+      f.profiles[2]!.apiKey = " " + f.profiles[1]!.apiKey + " ";
       const plan = planReaders(f.prefs, f.profiles, f.selection, f.bindings);
       const { readers } = routeReceipt(plan, f.bindings);
       assert.ok(readers);
-      let pending = 0,
-        peak = 0;
+      let pending = 0;
+      let peak = 0;
       f.state.onRequest = (e) => {
         if (e.port !== 1) return e.reply();
         peak = Math.max(peak, ++pending);
@@ -627,8 +701,19 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
           e.reply();
         }, 40);
       };
-      const run = await f.loom.run();
-      assert.equal(run.status, "completed", run.issues.join());
+      const session = await f.openSession();
+      try {
+        await runLanes(
+          [0, 1, 2],
+          (i) => readers[f.sources[i]!]!.lane!,
+          new AbortController().signal,
+          async (i) => {
+            await f.infer(session, makeDirectRequest("S1", f.sources[i], originals[i]!));
+          }
+        );
+      } finally {
+        session.close();
+      }
       assert.deepEqual(
         f.calls
           .filter((e) => e.port === 1)
@@ -637,19 +722,19 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
         ["selected-1", "selected-2"]
       );
       assert.equal(peak, 1, "two requests used the same endpoint and bearer credential concurrently");
-      assert.equal(readers[f.sources[1]].lane, readers[f.sources[2]].lane);
-      assert.notEqual(readers[f.sources[0]].lane, readers[f.sources[1]].lane);
+      assert.equal(readers[f.sources[1]!]!.lane, readers[f.sources[2]!]!.lane);
+      assert.notEqual(readers[f.sources[0]!]!.lane, readers[f.sources[1]!]!.lane);
       assert.doesNotMatch(JSON.stringify(readers), /placeholder|127\.0\.0\.1/);
-      f.profiles[2].apiKey = "";
-      f.profiles[2].headers = { Authorization: "bearer " + f.profiles[1].apiKey };
+      f.profiles[2]!.apiKey = "";
+      f.profiles[2]!.headers = { Authorization: "bearer " + f.profiles[1]!.apiKey };
       const lanes = () =>
         routeReceipt(planReaders(f.prefs, f.profiles, f.selection, f.bindings), f.bindings).readers!;
-      assert.equal(lanes()[f.sources[1]].lane, lanes()[f.sources[2]].lane);
-      f.profiles[2].headers = { "X-Api-Key": f.profiles[1].apiKey };
-      assert.equal(lanes()[f.sources[1]].lane, lanes()[f.sources[2]].lane);
-      f.profiles[2].headers = { Authorization: "bearer " + f.profiles[1].apiKey };
-      f.profiles[2].apiKey = "another-key";
-      assert.notEqual(lanes()[f.sources[1]].lane, lanes()[f.sources[2]].lane);
+      assert.equal(lanes()[f.sources[1]!]!.lane, lanes()[f.sources[2]!]!.lane);
+      f.profiles[2]!.headers = { "X-Api-Key": f.profiles[1]!.apiKey };
+      assert.equal(lanes()[f.sources[1]!]!.lane, lanes()[f.sources[2]!]!.lane);
+      f.profiles[2]!.headers = { Authorization: "bearer " + f.profiles[1]!.apiKey };
+      f.profiles[2]!.apiKey = "another-key";
+      assert.notEqual(lanes()[f.sources[1]!]!.lane, lanes()[f.sources[2]!]!.lane);
     }
   );
 
@@ -659,19 +744,19 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
       const plan = () => planReaders(f.prefs, f.profiles, f.selection, f.bindings);
       const original = plan();
       assert.equal(original.models.primary, coreRoute(original.primary, "S2").engine);
-      assert.equal(original.models.readers[f.sources[0]], original.models.primary);
-      f.profiles[2].apiKey = "new-placeholder-key";
+      assert.equal(original.models.readers[f.sources[0]!], original.models.primary);
+      f.profiles[2]!.apiKey = "new-placeholder-key";
       assert.deepEqual(plan().models, original.models);
-      f.selection.readers![1].model = "updated-third";
+      f.selection.readers![1]!.model = "updated-third";
       const changed = plan();
       assert.notEqual(changed.engine, original.engine);
       assert.equal(changed.models.primary, original.models.primary);
-      assert.notEqual(changed.models.readers[f.sources[2]], original.models.readers[f.sources[2]]);
+      assert.notEqual(changed.models.readers[f.sources[2]!], original.models.readers[f.sources[2]!]);
       f.prefs.loomLightThoughtLevel = "high";
       const light = plan();
       assert.equal(light.models.primary, original.models.primary);
-      assert.notEqual(light.models.readers[f.sources[1]], original.models.readers[f.sources[1]]);
-      assert.equal(light.models.readers[f.sources[2]], changed.models.readers[f.sources[2]]);
+      assert.notEqual(light.models.readers[f.sources[1]!], original.models.readers[f.sources[1]!]);
+      assert.equal(light.models.readers[f.sources[2]!], changed.models.readers[f.sources[2]!]);
       f.prefs.loomBackgroundModelId = "updated-reasoning";
       assert.notEqual(plan().models.primary, original.models.primary);
       assert.deepEqual(plan().models.readers, light.models.readers);

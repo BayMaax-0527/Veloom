@@ -17,18 +17,12 @@ import test, { type TestContext } from "node:test";
 import JSZip from "jszip";
 import {
   date,
-  emptySelection,
   hash,
   matchesReportedModel,
+  PIPELINE_MAX_CALLS,
   type Binding,
-  type Services,
-  type StoredOriginal,
 } from "../packages/context-loom/src/core/Contracts.js";
-import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
-import { pendingSubmission } from "../packages/context-loom/src/core/DeliveryCondition.js";
-import { Journal } from "../packages/context-loom/src/core/Journal.js";
-import { Pipeline, PIPELINE_MAX_CALLS } from "../packages/context-loom/src/core/Pipeline.js";
-import { sourceRead } from "../packages/context-loom/src/core/SourceVerification.js";
+import { allowsIsolatedNonTargetGaps } from "../packages/context-loom/src/core/SourceVerification.js";
 import { evaluateShellCommandPolicy } from "../apps/desktop/src/SecurityRules.js";
 import { parseCalendar } from "../apps/desktop/src/CoreCalendarIcs.js";
 import { submitPatch } from "../apps/desktop/src/CoreDeliveryFile.js";
@@ -56,41 +50,12 @@ import type {
   PluginDispatchActionSpec,
   PluginManifest,
 } from "../packages/shared/src/PluginMarketplaceTypes.js";
-import { fixtureModel, replay } from "./fixtures/CoreReplay.js";
-import { noon, original, owner, page, workspace } from "./fixtures/CoreSamples.js";
+import { mailbox, workspace } from "./fixtures/CoreSamples.js";
 
 function makeTempDir(t: TestContext, prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
-}
-
-function makeTestHarness(t: TestContext, bindings: Binding[] = [workspace]) {
-  const root = makeTempDir(t, "veloom-audit-db-");
-  const db = new CoreDatabase(root);
-  t.after(() => db.close());
-  const clock = Date.parse(noon);
-  const journal = new Journal(db, () => clock);
-  journal.configure(
-    {
-      bindings,
-      engine: fixtureModel,
-      revision: db.auth.revision,
-      selection: { ...emptySelection, ...owner },
-    },
-    db.auth.revision
-  );
-  const baseService: Services = {
-    async *read(b, { until }) {
-      yield page(b, [], until);
-    },
-    async infer(req) {
-      return { reported: fixtureModel, text: JSON.stringify(replay(req)) };
-    },
-    async check() {},
-    progress() {},
-  };
-  return { root, db, journal, baseService };
 }
 
 function createInMemorySocketPair(): [net.Socket, Duplex] {
@@ -455,89 +420,32 @@ test("P0-12, P0-13 & P0-15: singleAddress RFC 5322 parsing, XOAUTH2 + >512KB IMA
   assert.match(verifiedHash, /^[a-f0-9]{64}$/);
 });
 
-test("P0-13 & P0-19: sourceRead isolates non-target gaps while failing closed on target/sent gaps, and Pipeline counts S0 page.calls", async (t) => {
+test("P0-13 & P0-19: allowsIsolatedNonTargetGaps isolates non-target gaps while failing closed on target and sent gaps", () => {
   assert.equal(PIPELINE_MAX_CALLS, 40);
-  const h = makeTestHarness(t, [workspace]);
-  const cleanItem = original("预算人数确认为40人。", "说明.md");
-  const grant = h.journal.start(fixtureModel, h.db.auth.revision);
-  const p = new Pipeline(
-    h.journal,
-    grant,
-    {
-      ...h.baseService,
-      async *read(b, { until }) {
-        yield {
-          ...page(b, [cleanItem], until, {
-            complete: false,
-            gaps: ["archive.doc · 此格式暂未读取"],
-          }),
-          calls: [
-            {
-              stage: "S0",
-              model: "vision-model",
-              inputHash: "f".repeat(64),
-              reported: "vision-model",
-              elapsedMs: 120,
-              attempt: 1,
-              tokens: 88,
-            },
-          ],
-        };
-      },
-      async infer() {
-        return {
-          reported: fixtureModel,
-          text: JSON.stringify({
-            documents: [],
-            matters: [],
-            ignoredOrigins: [{ originId: "O1", reason: "无需归纳" }],
-          }),
-        };
-      },
-    },
-    new AbortController().signal
-  );
-  const progress = await p.execute();
-  assert.equal(progress.status, "partial");
-  assert.ok(
-    progress.calls.some((c) => c.stage === "S0" && c.tokens === 88),
-    "S0 host calls must enter journal call budget"
-  );
 
-  const verified = sourceRead(h.journal, h.db.auth.revision, workspace, new Set(["说明.md"]));
-  assert.ok(verified.generation > 0);
-
-  assert.throws(
-    () => sourceRead(h.journal, h.db.auth.revision, workspace, new Set(["archive.doc"])),
-    /未完整读取/
+  // Workspace isolated non-target gap is allowed, while a gap on a cited object fails closed.
+  assert.equal(
+    allowsIsolatedNonTargetGaps(workspace, ["archive.doc · 此格式暂未读取"], new Set(["说明.md"])),
+    true
   );
-
-  const sentBinding: Binding = { ...workspace, source: "sent:" + "a".repeat(32), category: "sent" };
-  h.journal.configure(
-    {
-      bindings: [workspace, sentBinding],
-      engine: fixtureModel,
-      revision: h.db.auth.revision,
-      selection: h.db.auth.selection,
-    },
-    h.db.auth.revision
+  assert.equal(
+    allowsIsolatedNonTargetGaps(workspace, ["archive.doc · 此格式暂未读取"], new Set(["archive.doc"])),
+    false
   );
-  const g2 = h.journal.start(fixtureModel, h.db.auth.revision);
-  await new Pipeline(
-    h.journal,
-    g2,
-    {
-      ...h.baseService,
-      async *read(b, { until }) {
-        yield page(b, [], until, { complete: false, gaps: ["UID 9 邮件过大，正文未读取"] });
-      },
-    },
-    new AbortController().signal
-  ).execute();
-  assert.throws(() => sourceRead(h.journal, h.db.auth.revision, sentBinding), /未完整读取/);
+  assert.equal(allowsIsolatedNonTargetGaps(workspace, [], new Set(["说明.md"])), false);
+  assert.equal(allowsIsolatedNonTargetGaps(workspace, ["目录读取异常"], new Set(["说明.md"])), false);
+
+  // Mail isolated non-target gap is allowed, while cited UID or sent-folder gaps fail closed.
+  assert.equal(allowsIsolatedNonTargetGaps(mailbox, ["UID 9 邮件过大，正文未读取"], new Set(["99/1"])), true);
+  assert.equal(
+    allowsIsolatedNonTargetGaps(mailbox, ["UID 9 邮件过大，正文未读取"], new Set(["99/9"])),
+    false
+  );
+  const sentBinding: Binding = { ...mailbox, source: "sent:" + "a".repeat(32), category: "sent" };
+  assert.equal(allowsIsolatedNonTargetGaps(sentBinding, ["UID 9 邮件过大，正文未读取"]), false);
 });
 
-test("P0-14 & P1-5: submitPatch restores live original file on concurrent modification race, allows +x text files, and DeliveryCondition isolates recipients", async (t) => {
+test("P0-14 & P1-5: submitPatch restores live original file on concurrent modification race and allows +x text files", async (t) => {
   const parentDir = makeTempDir(t, "veloom-patch-race-");
   const projDir = join(parentDir, "project");
   const excludedRoot = join(parentDir, "data");
@@ -669,61 +577,6 @@ test("P0-14 & P1-5: submitPatch restores live original file on concurrent modifi
   assert.equal(abortedOut.status, "rejected");
   assert.equal(existsSync(targetPath), true);
   assert.equal(readFileSync(targetPath, "utf8"), initialText);
-
-  const bobMail = {
-    id: "m-bob",
-    source: "mail:m1",
-    category: "mail",
-    account: "me@corp.test",
-    domain: "work",
-    object: "1",
-    origin: "orig-bob",
-    version: "v1",
-    title: "周报",
-    actor: "bob@corp.test",
-    locator: "INBOX#1",
-    text: "收到",
-    when: noon,
-    collected: noon,
-    mail: {
-      direct: true,
-      sentBySelf: false,
-      recipient: "me@corp.test",
-      message: "<bob@corp.test>",
-      replyTo: "",
-    },
-  } as unknown as StoredOriginal;
-  const roster = {
-    id: "o-roster",
-    source: workspace.source,
-    category: "workspace",
-    account: workspace.account,
-    domain: "work",
-    object: "roster.md",
-    origin: "orig-r",
-    version: "v2",
-    title: "roster.md",
-    actor: "",
-    locator: "roster.md",
-    text: "2026年12月 平台部 安全自查表\nbob@corp.test 未提交安全自查表。\nalice@corp.test 已提交安全自查表。",
-    when: noon,
-    collected: noon,
-  } as unknown as StoredOriginal;
-  const subj = pendingSubmission(
-    {
-      period: "2026年12月",
-      group: "平台部",
-      topic: "安全自查表",
-      evidence: [
-        { id: "e-bob", origin: "o-roster", quote: "bob@corp.test 未提交安全自查表。" },
-        { id: "e-alice", origin: "o-roster", quote: "alice@corp.test 已提交安全自查表。" },
-      ],
-    } as never,
-    { kind: "draft", body: "请补交安全自查表。", refs: ["e-bob"] } as never,
-    bobMail,
-    [bobMail, roster]
-  );
-  assert.equal(subj, "安全自查表");
 });
 
 test("P0-16: ICS prefers LAST-MODIFIED over dynamic DTSTAMP", () => {

@@ -24,13 +24,9 @@ import {
 import { emptySelection, hash, type Request } from "../packages/context-loom/src/core/Contracts.js";
 import {
   CORE_DIRECTORY,
-  CORE_MIGRATION_META_KEY,
   CoreDatabase,
-  coreBackupsPath,
-  type CoreMigrationRecord,
+  databasePath,
   FORMAT,
-  LATEST_CORE_SCHEMA_VERSION,
-  pruneCoreMigrationBackups,
 } from "../packages/context-loom/src/core/Database.js";
 import { CircuitOpenError, EndpointCircuitBreaker } from "../packages/shared/src/LlmResilience.js";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
@@ -347,107 +343,95 @@ test("CoreModel integrates LlmResilience retry/circuit-breaker, ModelRegistry re
   );
 });
 
-test("CoreDatabase creates pre-migration VACUUM INTO hot backup and records SHA-256 migration audit trail when upgrading v1 -> v3", async () => {
+test("CoreDatabase trashes and rebuilds outdated schemas into single-table meta while failing closed on corruption", async () => {
   const root = mkdtempSync(join(tmpdir(), "veloom-wave6-loomdb-"));
   try {
-    // Seed a genuine v1 state.sqlite by initializing once and downgrading a clean v1 layout
     const folder = join(root, CORE_DIRECTORY);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const dbFile = join(folder, "state.sqlite");
-    const v1Schema = `
+    const liteFile = join(folder, "loom-lite.sqlite");
+    const liteDb = new DatabaseSync(liteFile);
+    liteDb.exec("CREATE TABLE sentinel (id TEXT PRIMARY KEY); INSERT INTO sentinel VALUES ('keep');");
+    liteDb.close();
+
+    // Seed an outdated multi-table state.sqlite with a retired schema hash
+    const dbFile = databasePath(root);
+    const outdatedSchema = `
 CREATE TABLE meta (id TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value))) STRICT;
-CREATE TABLE runs (id TEXT PRIMARY KEY, generation INTEGER NOT NULL UNIQUE, data TEXT NOT NULL) STRICT;
-CREATE TABLE receipts (id TEXT PRIMARY KEY, source TEXT NOT NULL, data TEXT NOT NULL) STRICT;
-CREATE TABLE coverage (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
-CREATE TABLE originals (
-  id TEXT PRIMARY KEY, source TEXT NOT NULL, object TEXT NOT NULL, version TEXT NOT NULL,
-  active INTEGER NOT NULL CHECK(active IN (0,1)), seen INTEGER NOT NULL, occurred INTEGER NOT NULL,
-  identity TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(source,object,version)
-) STRICT;
-CREATE INDEX recent_receipts ON originals(source,seen,active);
-CREATE INDEX mirror_identity ON originals(identity,active);
-CREATE UNIQUE INDEX active_origin ON originals(source,object) WHERE active=1;
-CREATE TABLE blocks (
-  id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES originals(id), offset INTEGER NOT NULL,
-  result TEXT, attempted INTEGER NOT NULL DEFAULT 0, UNIQUE(parent,offset)
-) STRICT;
-CREATE TABLE matters (
-  id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL,
-  basis TEXT NOT NULL, data TEXT NOT NULL
-) STRICT;
-CREATE TABLE revisions (
-  matter TEXT NOT NULL REFERENCES matters(id), revision INTEGER NOT NULL, data TEXT NOT NULL,
-  PRIMARY KEY(matter,revision)
-) STRICT;
-CREATE TABLE dependencies (
-  matter TEXT NOT NULL REFERENCES matters(id), origin TEXT NOT NULL REFERENCES originals(id),
-  PRIMARY KEY(matter,origin)
-) STRICT;
-CREATE INDEX reverse_dependency ON dependencies(origin);
-CREATE TABLE work (
-  stage TEXT NOT NULL, subject TEXT NOT NULL, hash TEXT NOT NULL, result TEXT NOT NULL, generation INTEGER NOT NULL,
-  PRIMARY KEY(stage,subject)
-) STRICT;
-CREATE TABLE requests (
-  id TEXT PRIMARY KEY, hash TEXT NOT NULL, matter TEXT NOT NULL, revision INTEGER NOT NULL,
-  FOREIGN KEY(matter,revision) REFERENCES revisions(matter,revision)
-) STRICT;
+CREATE TABLE matters (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
 CREATE TABLE personal (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
 `;
     const seed = new DatabaseSync(dbFile);
     seed.exec("BEGIN IMMEDIATE");
-    seed.exec(v1Schema);
-    seed.exec("PRAGMA application_id=1447841075; PRAGMA user_version=1");
+    seed.exec(outdatedSchema);
+    seed.exec("PRAGMA application_id=1447841075");
     const ins = seed.prepare("INSERT INTO meta VALUES(?, ?)");
     ins.run("format", JSON.stringify(FORMAT));
-    ins.run("instance", JSON.stringify("inst-v1-test"));
-    ins.run("auth", JSON.stringify({ revision: 0, selection: emptySelection, engine: "", bindings: [] }));
-    ins.run("generation", JSON.stringify(0));
-    ins.run("schema", JSON.stringify(hash(v1Schema)));
+    ins.run("instance", JSON.stringify("inst-outdated-test"));
+    ins.run("auth", JSON.stringify({ revision: 3, selection: emptySelection, engine: "", bindings: [] }));
+    ins.run("schema", JSON.stringify(hash(outdatedSchema)));
     seed
       .prepare("INSERT INTO personal VALUES(?, ?)")
-      .run("task-1", JSON.stringify({ id: "task-1", title: "保留升级前手工待办" }));
+      .run("task-1", JSON.stringify({ id: "task-1", title: "旧结构记录" }));
     seed.exec("COMMIT");
     seed.close();
 
-    // Open via CoreDatabase -> triggers automatic VACUUM INTO backup + v1->v2->v3 migration
-    const upgraded = new CoreDatabase(root);
+    // Opening via CoreDatabase trashes the outdated file and rebuilds a clean single-table meta store
+    const rebuilt = new CoreDatabase(root);
     try {
-      const ver = upgraded.sql.prepare("PRAGMA user_version").get()?.user_version;
-      assert.equal(ver, LATEST_CORE_SCHEMA_VERSION);
-
-      const history = upgraded.meta<CoreMigrationRecord[]>(CORE_MIGRATION_META_KEY);
-      assert.equal(history.length, 2);
-      assert.equal(history[0]?.fromVersion, 1);
-      assert.equal(history[0]?.toVersion, 2);
-      assert.equal(history[1]?.fromVersion, 2);
-      assert.equal(history[1]?.toVersion, 3);
-      assert.ok(history[0]?.backupFile && history[0].checksum.length > 16);
-
-      const backupsDir = coreBackupsPath(root);
-      assert.equal(existsSync(backupsDir), true);
-      const backupFiles = readdirSync(backupsDir).filter((f) => f.endsWith(".sqlite.bak"));
-      assert.equal(backupFiles.length, 1);
-
-      // Verify pre-migration hot backup is a valid standalone v1 SQLite snapshot with user data intact
-      const snap = new DatabaseSync(join(backupsDir, backupFiles[0]!), { readOnly: true });
-      try {
-        assert.equal(snap.prepare("PRAGMA quick_check").get()?.quick_check, "ok");
-        assert.equal(snap.prepare("PRAGMA user_version").get()?.user_version, 1);
-        const row = snap.prepare("SELECT data FROM personal WHERE id='task-1'").get();
-        assert.ok(String(row?.data).includes("保留升级前手工待办"));
-      } finally {
-        snap.close();
-      }
-
-      // Verify pruneCoreMigrationBackups moves excess backups to Trash
-      writeFileSync(join(backupsDir, "state.pre-v1-to-v2-2025-01-01T00-00-00-000Z.sqlite.bak"), "old-1");
-      writeFileSync(join(backupsDir, "state.pre-v1-to-v2-2025-01-02T00-00-00-000Z.sqlite.bak"), "old-2");
-      const kept = await pruneCoreMigrationBackups(root, 1);
-      assert.equal(kept.length, 1);
-      assert.equal(kept[0], backupFiles[0]);
+      const tables = rebuilt.sql
+        .prepare("SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name")
+        .all()
+        .map((row) => String(row.name));
+      assert.deepEqual(tables, ["meta"]);
+      assert.equal(rebuilt.meta<string>("format"), FORMAT);
+      assert.notEqual(rebuilt.meta<string>("instance"), "inst-outdated-test");
+      assert.equal(rebuilt.auth.revision, 0);
+      assert.equal(rebuilt.sql.prepare("PRAGMA quick_check").get()?.quick_check, "ok");
     } finally {
-      upgraded.close();
+      rebuilt.close();
+    }
+
+    // Sibling loom-lite.sqlite remains intact alongside the rebuilt state.sqlite
+    assert.equal(existsSync(liteFile), true);
+    const verifyLite = new DatabaseSync(liteFile, { readOnly: true });
+    try {
+      assert.equal(verifyLite.prepare("SELECT id FROM sentinel").get()?.id, "keep");
+    } finally {
+      verifyLite.close();
+    }
+    const coreEntries = readdirSync(folder);
+    assert.ok(coreEntries.includes("state.sqlite"));
+    assert.ok(coreEntries.includes("loom-lite.sqlite"));
+
+    // Corruption and tampering must fail closed rather than silently rebuilding
+    const badAppRoot = mkdtempSync(join(tmpdir(), "veloom-wave6-badapp-"));
+    try {
+      mkdirSync(join(badAppRoot, CORE_DIRECTORY), { recursive: true, mode: 0o700 });
+      const wrongApp = new DatabaseSync(databasePath(badAppRoot));
+      wrongApp.exec(
+        "CREATE TABLE meta (id TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT; PRAGMA application_id=1;"
+      );
+      wrongApp.close();
+      assert.throws(() => new CoreDatabase(badAppRoot), /标识不受支持/);
+    } finally {
+      await moveToSystemTrash(badAppRoot).catch(() => {});
+    }
+
+    const tampered = new DatabaseSync(dbFile);
+    try {
+      tampered.exec("CREATE TABLE unauthorized_extra (id TEXT PRIMARY KEY) STRICT");
+    } finally {
+      tampered.close();
+    }
+    assert.throws(() => new CoreDatabase(root), /表结构异常/);
+
+    const corruptRoot = mkdtempSync(join(tmpdir(), "veloom-wave6-corrupt-"));
+    try {
+      mkdirSync(join(corruptRoot, CORE_DIRECTORY), { recursive: true, mode: 0o700 });
+      writeFileSync(databasePath(corruptRoot), "corrupted-binary-payload", "utf8");
+      assert.throws(() => new CoreDatabase(corruptRoot));
+    } finally {
+      await moveToSystemTrash(corruptRoot).catch(() => {});
     }
   } finally {
     await moveToSystemTrash(root).catch(() => {});

@@ -37,7 +37,6 @@ async function main() {
   const requiredBundles = [
     join(repoRoot, "dist", "desktop", "main.js"),
     join(repoRoot, "dist", "desktop", "preload.cjs"),
-    join(repoRoot, "dist", "desktop", "CoreWorker.cjs"),
     join(repoRoot, "dist", "desktop", "CoreOfficeWorker.js"),
     join(repoRoot, "dist", "desktop", "BackupWorker.js"),
     join(repoRoot, "dist", "desktop", "SheetWorker.js"),

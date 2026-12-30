@@ -585,7 +585,7 @@ test("P2-2 + P2-4: chat leaves no orphan original on error/settings, supports En
   assert.equal(Number(s.db.prepare("SELECT count(*) n FROM originals").get()?.n ?? 0), beforeCount);
 });
 
-test("P2-1 + P1-9: CoreModel blocks legacy Anthropic/Claude profiles, and LiteStateHost.handover retires active legacy deliveries", async (t) => {
+test("P2-1 + P1-9: CoreModel blocks legacy Anthropic/Claude profiles, and CoreDatabase/LiteStateHost enforce single-schema state store", async (t) => {
   let calls = 0;
   await assert.rejects(
     () =>
@@ -614,27 +614,17 @@ test("P2-1 + P1-9: CoreModel blocks legacy Anthropic/Claude profiles, and LiteSt
   );
   assert.equal(calls, 0);
 
-  // P1-9: LiteStateHost.handover retires legacy authorized/attempting deliveries
+  // Outdated schema metadata triggers clean trash-and-rebuild without losing write integrity
   const root = isolatedRoot(t);
   const seed = new CoreDatabase(root);
-  seed.set("delivery:legacy-1", {
-    ticket: "legacy-1",
-    status: "authorized",
-    submitted: false,
-    updatedAt: iso(baseNow),
-  });
-  seed.set("delivery:legacy-2", {
-    ticket: "legacy-2",
-    status: "attempting",
-    submitted: true,
-    updatedAt: iso(baseNow),
-  });
+  seed.set("schema", "outdated-schema-digest");
   seed.close();
 
   const host = new LiteStateHost(root);
   t.after(() => host.close());
-  await host.call("handover");
-  const { list } = await host.call("delivery", { op: "list" });
-  assert.equal(list?.find((r) => r.ticket === "legacy-1")?.status, "revoked");
-  assert.equal(list?.find((r) => r.ticket === "legacy-2")?.status, "unknown");
+  const auth = await host.call("auth");
+  assert.equal(auth.revision, 0);
+  const backup = await host.call("backup");
+  assert.equal(backup.data.format, "veloom.matter-store.1");
+  assert.deepEqual(await host.call("guardKeys"), []);
 });

@@ -8,8 +8,7 @@ import { nextWake, publishDigest, reserveBanner } from "@veloom/context-loom/lit
 import { capture, workspace, owner, isolatedRoot, noon } from "./fixtures/CoreSamples.js";
 import { deferred, runtime, DesktopLoom } from "./LoomCoreWorkerTestHarness.js";
 import type { Access } from "../apps/desktop/src/CoreAccess.js";
-import type { CoreWorkerClient } from "../apps/desktop/src/CoreWorkerClient.js";
-import { LiteStateHost } from "../apps/desktop/src/LiteStateHost.js";
+import { LiteStateHost, type LiteStateClient } from "../apps/desktop/src/LiteStateHost.js";
 const { LiteAssistant } = await import("../apps/desktop/src/LiteAssistant.js");
 const { CoreContinuity } = await import("../apps/desktop/src/CoreContinuity.js");
 const { resolveRunFocus } = await import("../apps/desktop/src/LoomRunQueue.js");
@@ -296,7 +295,7 @@ for (const mode of ["merged", "fault"] as const)
     const { rt } = await runtime(t);
     const h = await setup(t);
     const access = { auth: h.auth, enabled: true, options: {} } as Access;
-    const worker = h.host as unknown as CoreWorkerClient;
+    const worker: LiteStateClient = h.host;
     const service = new CoreContinuity(rt, {
       access: async () => access,
       busy: () => false,
@@ -424,7 +423,7 @@ for (const op of ["cancel", "interruptRun", "failure"] as const)
     } as unknown as import("../apps/desktop/src/CoreAccess.js").ReadSession;
     Object.assign(loom, { connection: h.host, assistant, current: session });
     t.after(() => loom.close());
-    const run = assistant.run(session, "event", h.host as unknown as CoreWorkerClient, [source]);
+    const run = assistant.run(session, "event", h.host, [source]);
     await Promise.race([entered.ready, run.then(() => assert.fail("missing initial check"))]);
     if (op === "cancel") await loom.cancel();
     else if (op === "interruptRun") await loom["stopRun"]("interruptRun");

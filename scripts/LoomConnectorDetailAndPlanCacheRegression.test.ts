@@ -3,7 +3,7 @@ import { chmod, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { join } from "node:path";
 import type { Binding, ReadPage } from "../packages/context-loom/src/core/Contracts.js";
-import { windowStart } from "../packages/context-loom/src/core/Journal.js";
+import { windowStart } from "../packages/context-loom/src/core/WindowAging.js";
 import {
   runAutonomousCliCollection,
   type AutonomousPlanCacheEntry,
