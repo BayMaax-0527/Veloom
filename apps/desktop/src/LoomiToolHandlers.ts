@@ -28,9 +28,9 @@ import {
   LOOM_WORK_TOOL_NAME,
   LOOMI_PRESENT_TOOL_NAME,
   LOOMI_SETTINGS_TOOL_NAME,
-  type LoomSearchInput,
-  type LoomToolCall,
   type LoomiSettingsAction,
+  type LoomToolCall,
+  loomSearchInputSchema,
   loomSearchToolDescriptor,
   loomiSettingsToolDescriptor,
   normalizePresentPayload,
@@ -73,23 +73,20 @@ export const LOOMI_TOOL_STATUS: Record<string, string> = {
 const fallbackLoomiSuites = new WeakMap<MainRuntime, Map<string, Set<BuiltinToolSuiteId>>>();
 
 export function getLoomiPersistedSuites(rt: MainRuntime, poolSessionKey: string): Set<BuiltinToolSuiteId> {
-  if (rt.activatedBuiltinToolSuites) {
-    let suites = rt.activatedBuiltinToolSuites.get(poolSessionKey);
-    if (!suites) {
-      suites = new Set<BuiltinToolSuiteId>(["office"]);
-      rt.activatedBuiltinToolSuites.set(poolSessionKey, suites);
-    }
-    return suites;
-  }
-  let map = fallbackLoomiSuites.get(rt);
-  if (!map) {
-    map = new Map();
-    fallbackLoomiSuites.set(rt, map);
-  }
-  let suites = map.get(poolSessionKey);
+  const suiteStore: Pick<
+    Map<string, Set<BuiltinToolSuiteId>>,
+    "get" | "set"
+  > = rt.activatedBuiltinToolSuites ??
+  fallbackLoomiSuites.get(rt) ??
+  (() => {
+    const m = new Map<string, Set<BuiltinToolSuiteId>>();
+    fallbackLoomiSuites.set(rt, m);
+    return m;
+  })();
+  let suites = suiteStore.get(poolSessionKey);
   if (!suites) {
     suites = new Set<BuiltinToolSuiteId>(["office"]);
-    map.set(poolSessionKey, suites);
+    suiteStore.set(poolSessionKey, suites);
   }
   return suites;
 }
@@ -284,9 +281,22 @@ export function createLoomiToolHandlers(deps: LoomiToolHandlerDeps) {
     onSelectCard,
   } = deps;
 
-  async function executeLoomSearch(input: LoomSearchInput | string): Promise<LoomiToolExecOutcome> {
+  async function executeLoomSearch(input: unknown): Promise<LoomiToolExecOutcome> {
     io.signal?.throwIfAborted();
-    const canonicalQuery = serializeLoomSearchInputToCanonicalQuery(input);
+    let canonicalQuery: string;
+    if (typeof input === "string") {
+      canonicalQuery = serializeLoomSearchInputToCanonicalQuery(input);
+    } else {
+      const parsed = loomSearchInputSchema.safeParse(input);
+      if (!parsed.success) {
+        const detail = parsed.error.issues
+          .slice(0, 3)
+          .map((i) => `${i.path.join(".") || "query"}: ${i.message}`)
+          .join("；");
+        return { isError: true, outputText: `检索参数无效：${detail}`, hasExternalOriginals: false };
+      }
+      canonicalQuery = serializeLoomSearchInputToCanonicalQuery(parsed.data);
+    }
     let hasExternalOriginals = false;
     let lookup: {
       calendarFrom?: string;
@@ -470,7 +480,7 @@ export function createLoomiToolHandlers(deps: LoomiToolHandlerDeps) {
       };
     }
     check(name === LOOM_SEARCH_TOOL_NAME, "未知工具");
-    return executeLoomSearch(args as LoomSearchInput);
+    return executeLoomSearch(args);
   }
 
   const loom: LoomToolCall = async (name: string, query: string) => {

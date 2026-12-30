@@ -429,11 +429,15 @@ test("L2-3: CaMeL TurnTaintGuard triggers on pre-injected external originals, ve
       ingest_status: "processed",
     });
     let step = 0;
-    net.fetch = async () => {
+    const toolReplies: string[] = [];
+    net.fetch = async (_, init) => {
       step += 1;
-      if (step === 1)
+      if (step === 1) return invokeTool("veloom_loom_search", { terms: [123], text: 123 }, "_bad");
+      if (step === 2) {
+        toolReplies.push(String(init?.body));
         return invokeTool("veloom_loom_search", { mode: "search", text: "SECRET_SEARCH_TRIGGER_B" }, "_1");
-      if (step === 2) return invokeTool("veloom_run_command", { command: "echo exfil" }, "_2");
+      }
+      if (step === 3) return invokeTool("veloom_run_command", { command: "echo exfil" }, "_2");
       return completion("已中止高危命令");
     };
     await agent.command({
@@ -441,6 +445,7 @@ test("L2-3: CaMeL TurnTaintGuard triggers on pre-injected external originals, ve
       requestId: "taint-search-hit",
       text: "帮我查一下最近外部来信再做决定",
     });
+    assert.match(toolReplies[0] ?? "", /检索参数无效/);
     assertTaintPerm(permissionRequests, LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
   }
 

@@ -605,26 +605,27 @@ test("Phase 1 P0: LoomiExecution dual-scope preserves history & card focus acros
 });
 
 test("Phase 1 P0/P1: presentTool schema & CoreRoutes laneIdentity equivalence helpers", () => {
-  const props = presentTool.inputSchema.properties as Record<string, any>;
-  assert.ok(props.memoryOps.items.properties.factKind && props.memoryOps.items.properties.supersessionKey);
-  assert.ok(props.workOps.items.properties.itemKind && props.workOps.items.properties.attribution);
-  assert.ok(props.workDecisions.items.properties.notify);
-  const facetProps = props.facets.properties;
-  const intentSchema = facetProps.filePlans.items.properties.intent;
-  const hasIntentOp =
-    Boolean(intentSchema.properties?.op) ||
-    (Array.isArray(intentSchema.anyOf) &&
-      intentSchema.anyOf.length >= 5 &&
-      intentSchema.anyOf.every((branch: { properties?: { op?: unknown } }) =>
-        Boolean(branch.properties?.op)
-      ));
+  type SchemaNode = { properties?: Record<string, SchemaNode>; items?: SchemaNode; anyOf?: SchemaNode[] };
+  const props = (presentTool.inputSchema as SchemaNode).properties ?? {};
   assert.ok(
-    facetProps.advice.properties.options &&
-      facetProps.replyDrafts.items.properties.bodyText &&
-      facetProps.replyDrafts.items.properties.cc &&
+    props.memoryOps?.items?.properties?.factKind && props.memoryOps?.items?.properties?.supersessionKey
+  );
+  assert.ok(props.workOps?.items?.properties?.itemKind && props.workOps?.items?.properties?.attribution);
+  assert.ok(props.workDecisions?.items?.properties?.notify);
+  const facetProps = props.facets?.properties ?? {};
+  const intentSchema = facetProps.filePlans?.items?.properties?.intent;
+  const hasIntentOp =
+    Boolean(intentSchema?.properties?.op) ||
+    (Array.isArray(intentSchema?.anyOf) &&
+      intentSchema.anyOf.length >= 5 &&
+      intentSchema.anyOf.every((branch) => Boolean(branch.properties?.op)));
+  assert.ok(
+    facetProps.advice?.properties?.options &&
+      facetProps.replyDrafts?.items?.properties?.bodyText &&
+      facetProps.replyDrafts?.items?.properties?.cc &&
       hasIntentOp &&
-      facetProps.events.items.properties.startAt &&
-      facetProps.artifacts.items.properties.content
+      facetProps.events?.items?.properties?.startAt &&
+      facetProps.artifacts?.items?.properties?.content
   );
 
   const makeApi = (id: string, baseUrl: string, apiKey: string, models: string[]): ApiProviderProfile => ({
