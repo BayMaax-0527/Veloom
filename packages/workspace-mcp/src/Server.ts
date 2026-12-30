@@ -8,7 +8,6 @@ import {
   guardDocumentEdit,
   readDocumentTool,
 } from "@veloom/shared/DocumentReader.js";
-import { loomTools } from "@veloom/shared/LoomTools";
 import { z } from "zod";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
 import { generateMindMapJson, type MindMapGenerationInput } from "@veloom/shared/MindmapGenerator.js";
@@ -33,12 +32,12 @@ import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import type { CanvasDraftRecord } from "@veloom/shared";
-import { parseEnabledHostToolCaps, registerHostWorkspaceTools } from "./HostToolsRegistration.js";
 import {
-  notifyOfficeFileWritten,
-  queryDesktopLoom,
-  requestOfficeWriteApproval,
-} from "./OfficeWriteApproval.js";
+  parseEnabledHostToolCaps,
+  registerHostWorkspaceTools,
+  registerLoomWorkspaceTools,
+} from "./HostToolsRegistration.js";
+import { notifyOfficeFileWritten, requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
 
 const stateFile = process.env.VELOOM_MCP_STATE_FILE;
 const draftsDir = process.env.VELOOM_DRAFTS_DIR;
@@ -331,19 +330,12 @@ const officeMode = process.env.VELOOM_OFFICE_WRITE_MODE;
 const approvalEndpoint = process.env.VELOOM_OFFICE_APPROVAL_SOCKET;
 const loomMode = process.env.VELOOM_LOOM_TOOLS;
 if (approvalEndpoint && projectRoot && !rawPhase && (loomMode === "read" || loomMode === "chat")) {
-  for (const t of loomTools) {
-    if (loomMode === "read" && t.name === "veloom_loom_watch") continue;
-    server.registerTool(
-      t.name,
-      { description: t.description, inputSchema: { query: z.string().max(500).default("") } },
-      async ({ query }) => {
-        await assertNoBranchRestriction();
-        return {
-          content: [{ type: "text" as const, text: await queryDesktopLoom(approvalEndpoint, t.name, query) }],
-        };
-      }
-    );
-  }
+  registerLoomWorkspaceTools({
+    server,
+    approvalEndpoint,
+    loomMode,
+    assertNoBranchRestriction,
+  });
 }
 const hostToolCaps = parseEnabledHostToolCaps(process.env.VELOOM_HOST_TOOLS);
 if (approvalEndpoint && projectRoot && !rawPhase && hostToolCaps.size > 0) {

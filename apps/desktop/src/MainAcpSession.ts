@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { dirname, join, relative } from "node:path";
+import { join } from "node:path";
 import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
@@ -7,7 +7,6 @@ import { AcpGatewaySession, detectAcpSteerStrategy, extractProviderConfigState }
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { applyStreamEventToBlocks, MutableTimelineAccumulator } from "@veloom/shared/Timeline.js";
 import { evictIdleAcpSessions, touchAcpSessionActivity } from "./AcpSessionPool.js";
-import { scopedTools } from "./LiteTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import {
   applyAcpMode,
@@ -47,23 +46,18 @@ import {
   materializeToolImagesToCliDir,
 } from "./CliToolMediaStore.js";
 import { requestDirectPermission } from "./DirectPermission.js";
-import { attachInteractiveMcp } from "./InteractiveMcp.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
 
 export { requestDirectPermission };
 
-import {
-  HOST_WORKSPACE_TOOL_NAMES,
-  OFFICE_TOOL_NAMES,
-  openOfficeWriteApproval,
-} from "@veloom/workspace-mcp/OfficeWriteApproval.js";
-import { createAcpHostWorkspaceToolHandler } from "./AcpHostWorkspaceTools.js";
-import {
-  handleLiveAcpModeNotification,
-  rejectBlockedLiveAcpConfigUpdate,
-  syncInitialAcpModelWithPolicy,
-} from "./MainAcpGuards.js";
+import { handleLiveAcpModeNotification, rejectBlockedLiveAcpConfigUpdate } from "./MainAcpGuards.js";
 import { handleAcpElicitationRequest, handleAcpPermissionRequest } from "./MainAcpPrompts.js";
+import {
+  matchesWarmAcpSessionBase,
+  openAcpWorkspaceBridge,
+  resolveAcpWorkspaceHostTools,
+  syncInitialAcpSessionPreferences,
+} from "./MainAcpWorkspaceBridge.js";
 import {
   closeLiveSession,
   emitStage,
@@ -72,6 +66,7 @@ import {
   findActiveRunningTool,
   invalidateSessionApprovals,
   type LiveSessionEntry,
+  type LiveSessionForegroundHooks,
   type MainRuntime,
   markAppWritten,
   resolveElicitationByProtocolId,
@@ -80,17 +75,13 @@ import {
 } from "./MainRuntime.js";
 import { pushSessionInboxSnapshot } from "./MainRuntimeAgent.js";
 import { nativeMcpHeaderKey } from "./MarketplaceActions.js";
-import {
-  detectNativeCuaFromHandshake,
-  recordNativeCuaSignal,
-  resolveAcpExtraMcpServersWithCua,
-} from "./NativeCuaDetector.js";
+import { detectNativeCuaFromHandshake, recordNativeCuaSignal } from "./NativeCuaDetector.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { sanitizeAutoSessionTitle } from "./SessionAutoTitle.js";
 import { normalizeAcpPlanEntriesToTodos, parseMarkdownChecklistToTodos } from "./SessionWorkflowState.js";
 import { acpTurnEvent } from "./TurnEvents.js";
 
-export { handleLiveAcpModeNotification };
+export { handleLiveAcpModeNotification, matchesWarmAcpSessionBase, resolveAcpWorkspaceHostTools };
 
 export async function ensureLiveSession(
   rt: MainRuntime,
@@ -103,6 +94,8 @@ export async function ensureLiveSession(
     project: { id: string; path: string; name: string };
     loom: import("@veloom/shared/LoomTools").LoomToolCall;
     verify: () => Promise<void>;
+    present?: LiveSessionForegroundHooks["present"];
+    settings?: LiveSessionForegroundHooks["settings"];
   },
   sessionOverride?: {
     providerId: import("@veloom/shared/Types.js").ProviderId;
@@ -151,23 +144,31 @@ export async function ensureLiveSession(
       if (refreshed) sess.modeId = refreshed.modeId;
     }
   }
+  const nextForegroundHooks: LiveSessionForegroundHooks | undefined = foreground
+    ? {
+        verify: foreground.verify,
+        loom: foreground.loom,
+        ...(foreground.present ? { present: foreground.present } : {}),
+        ...(foreground.settings ? { settings: foreground.settings } : {}),
+      }
+    : undefined;
   const existing = rt.liveSessions.get(sessionId);
   const effectiveWantedMode = planModeActive && isPermissiveAcpMode(sess.modeId) ? null : sess.modeId;
-  const baseMatch = Boolean(
-    existing &&
-      !deferredReload &&
-      existing.providerId === sess.providerId &&
-      (!sess.modelId || sess.modelId === "default" || existing.configState.currentModelId === sess.modelId) &&
-      (!foreground || (existing.requestedForegroundMode ?? null) === (sess.modeId ?? null)) &&
-      (!effectiveWantedMode || existing.configState.currentModeId === effectiveWantedMode) &&
-      !(planModeActive && isPermissiveAcpMode(existing.configState.currentModeId)) &&
-      existing.client.isConnected &&
-      existing.mcpHeaderKey === mcpHeaderKey &&
-      (!existing.mcpRelayAlive || existing.mcpRelayAlive())
-  );
+  const baseMatch = matchesWarmAcpSessionBase({
+    existing,
+    deferredReload,
+    providerId: sess.providerId,
+    projectPath: project.path,
+    modelId: sess.modelId,
+    requestedForegroundMode: sess.modeId ?? null,
+    isForeground: Boolean(foreground),
+    effectiveWantedMode,
+    planModeActive,
+    mcpHeaderKey,
+  });
   if (baseMatch && existing!.launchFingerprint === currentLaunchFingerprint) {
-    if (foreground) {
-      existing!.foregroundHooks = { verify: foreground.verify, loom: foreground.loom };
+    if (nextForegroundHooks) {
+      existing!.foregroundHooks = nextForegroundHooks;
     }
     touchAcpSessionActivity(sessionId);
     return existing!;
@@ -209,8 +210,8 @@ export async function ensureLiveSession(
   // only restart when the effective launch payload actually changed.
   if (baseMatch && existing!.effectiveLaunchSignature === preparedLaunch.effectiveSignature) {
     existing!.launchFingerprint = preparedLaunch.fingerprint || currentLaunchFingerprint;
-    if (foreground) {
-      existing!.foregroundHooks = { verify: foreground.verify, loom: foreground.loom };
+    if (nextForegroundHooks) {
+      existing!.foregroundHooks = nextForegroundHooks;
     }
     touchAcpSessionActivity(sessionId);
     return existing!;
@@ -245,7 +246,7 @@ export async function ensureLiveSession(
     providerId: sess.providerId,
     providerLabel: provider.label,
     projectPath: project.path,
-    foregroundHooks: foreground ? { verify: foreground.verify, loom: foreground.loom } : undefined,
+    foregroundHooks: nextForegroundHooks,
     client: null as unknown as AcpGatewaySession,
     configState: { ...emptyProviderConfig(sess.providerId), commands: undefined },
     inTurn: false,
@@ -619,163 +620,29 @@ export async function ensureLiveSession(
     if (emitStartupStages) {
       emitStage(rt, sessionId, entry, "creating_session", t("rt.stage.creatingAcpSession"));
     }
-    const extraMcpWithCua = await resolveAcpExtraMcpServersWithCua({
+    const persistedAcpId =
+      "acpSessionId" in sess && typeof sess.acpSessionId === "string" ? sess.acpSessionId.trim() : "";
+    const created = await openAcpWorkspaceBridge({
       rt,
+      sessionId,
       providerId: sess.providerId,
       cliPath: provider.cliPath,
-      sessionId,
       modelId: sess.modelId,
-      agentCapabilities: initialized.agentCapabilities,
+      project,
+      entry,
+      client,
+      initialized,
       extraMcpServers: preparedLaunch.extraMcpServers,
       env: preparedLaunch.env,
-    });
-    const isLoomiAcp = Boolean(foreground || isLoomiSessionId(sessionId) || project.id.startsWith("loomi:"));
-    const approval = await openOfficeWriteApproval(
-      async (target, disconnected, summary) => {
-        const eventSessionId = entry.activeEventSessionId ?? sessionId;
-        if (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
-          return false;
-        }
-        const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
-        if (!turn || !entry.inTurn || turn.signal.aborted) return false;
-        const path = await resolveProjectPath(project.path, target, true);
-        const signal = AbortSignal.any([turn.signal, disconnected]);
-        const relTarget = relative(project.path, path);
-        const granted = await requestDirectPermission(
-          rt,
-          eventSessionId,
-          {
-            kind: "edit",
-            title: "写入 Office 文件",
-            onceOnly: true,
-            summary: [relTarget, summary].filter(Boolean).join("\n"),
-            permKey: `office_edit::${relTarget}`,
-          },
-          signal
-        );
-        if (granted) {
-          await entry.foregroundHooks?.verify();
-          await entry.activeCheckpointRecorder?.captureBeforeWrite(path).catch(() => {});
-        }
-        return granted;
-      },
-      (writtenPath) => {
-        markAppWritten(rt, writtenPath);
-        rt.loomCore?.workspaceSaved?.(writtenPath);
-        const rel = toProjectRelativePosixPath(project.path, writtenPath);
-        if (rel) entry.turnWrittenFiles.add(rel);
-      },
-      async (name, query) => {
-        const eventSessionId = entry.activeEventSessionId ?? sessionId;
-        const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
-        if (!entry.inTurn || !turn || rt.liveSessions.get(sessionId) !== entry)
-          throw new Error("当前会话不可用");
-        if (
-          name === "veloom_loom_watch" &&
-          !isLoomiSessionId(eventSessionId) &&
-          !isLoomiSessionId(sessionId) &&
-          (rt.sessionWorkflows?.getPlanMode(eventSessionId) || rt.sessionWorkflows?.getPlanMode(sessionId))
-        ) {
-          throw new Error("计划模式下禁止创建或修改脉络关注（veloom_loom_watch），请先退出计划模式。");
-        }
-        return (entry.foregroundHooks?.loom ?? scopedTools(rt, project.id, sessionId, turn.signal))(
-          name,
-          query
-        );
-      },
-      createAcpHostWorkspaceToolHandler({ rt, sessionId, project, entry, isLoomi: isLoomiAcp })
-    );
-    entry.closeSessionBridges = approval.close;
-    const hostTools = isLoomiAcp ? "skill,pdf_read" : "skill,pdf_read,pdf_edit,present_files,goal";
-    const mcpServers = await buildMcpServersForSession(rt, project, undefined, approval.endpoint, {
-      authorizationFile: entry.authorizationFile,
-      extraMcpServers: extraMcpWithCua,
-      hostTools,
-    });
-    const relay = await attachInteractiveMcp(
-      rt,
-      sessionId,
-      entry,
       configuredServers,
       extensionSignal,
-      turnSignal
-    );
-    if (relay?.toolNames.length) mcpServers.push(relay.definition);
-    const installedSkills = await rt.configStore.listSkills(project.path, sess.providerId);
-    const additionalDirectories = [...new Set(installedSkills.map((skill) => dirname(skill.path)))];
-    const capabilities = initialized.agentCapabilities?.mcpCapabilities;
-    const unsupported: string[] = [];
-    const supportedServers = mcpServers.filter((server) => {
-      if (!("type" in server)) return true;
-      if (capabilities?.[server.type]) return true;
-      unsupported.push(`${server.name}（${server.type}）`);
-      return false;
+      turnSignal,
+      officeGuard,
+      isForeground: Boolean(foreground),
+      staged,
+      hasSessionOverride: Boolean(sessionOverride),
+      persistedAcpId,
     });
-    if (unsupported.length) {
-      sendEvent(rt, {
-        type: "notice",
-        sessionId,
-        severity: "warning",
-        title: "引擎不支持部分 MCP 传输方式",
-        description: unsupported.join("、"),
-      });
-    }
-    const persistedAcpId =
-      !foreground &&
-      !staged &&
-      !sessionOverride &&
-      "acpSessionId" in sess &&
-      typeof sess.acpSessionId === "string"
-        ? sess.acpSessionId.trim()
-        : "";
-    let created: {
-      sessionId: string;
-      configOptions?: import("@agentclientprotocol/sdk").SessionConfigOption[] | null;
-      modes?: import("@agentclientprotocol/sdk").SessionModeState | null;
-    } | null = null;
-    if (persistedAcpId && initialized.agentCapabilities?.loadSession === true) {
-      try {
-        const loaded = await client.loadSession({
-          sessionId: persistedAcpId,
-          cwd: project.path,
-          mcpServers: supportedServers,
-        });
-        created = {
-          sessionId: persistedAcpId,
-          configOptions: loaded.configOptions,
-          modes: loaded.modes,
-        };
-        entry.handoffInjected = true;
-      } catch {
-        created = null;
-      }
-    }
-    if (!created) {
-      created = await client.createSession({
-        cwd: project.path,
-        mcpServers: supportedServers,
-        additionalDirectories,
-      });
-    }
-    const sessionCua = detectNativeCuaFromHandshake({
-      agentCapabilities: initialized.agentCapabilities,
-      configOptions: created.configOptions,
-      modes: created.modes,
-    });
-    if (sessionCua.detected) {
-      void recordNativeCuaSignal({
-        dataDir: rt.dataDir,
-        providerId: sess.providerId,
-        cliPath: provider.cliPath,
-        hasNativeCua: true,
-        source: sessionCua.source ?? "handshake",
-      });
-    }
-    const boundWorkspaceTools = isLoomiAcp
-      ? [...OFFICE_TOOL_NAMES, "veloom_read_skill", "veloom_read_pdf"]
-      : [...OFFICE_TOOL_NAMES, ...HOST_WORKSPACE_TOOL_NAMES];
-    officeGuard.bind(created.sessionId, "veloom-workspace", boundWorkspaceTools);
-    if (relay) officeGuard.bind(created.sessionId, relay.definition.name, relay.toolNames);
     entry.configState = extractProviderConfigState(sess.providerId, created.configOptions, created.modes, {
       ...entry.configState,
       commands: entry.configState.commands ?? scope.state?.commands,
@@ -787,57 +654,19 @@ export async function ensureLiveSession(
     }
 
     // Sync persisted model, thinking level, and official ACP authorization mode into the newly launched session
-    await syncInitialAcpModelWithPolicy({
+    await syncInitialAcpSessionPreferences({
+      rt,
+      sessionId,
       providerId: sess.providerId,
-      requestedModelId: sess.modelId,
+      modelId: sess.modelId,
+      thoughtLevel: sess.thoughtLevel,
+      modeId: sess.modeId,
+      isForeground: Boolean(foreground),
+      planModeActive,
       initialConfigOptions: created.configOptions,
       entry,
+      client,
     });
-    if (
-      sess.thoughtLevel &&
-      entry.configState.thoughtConfigId &&
-      sess.thoughtLevel !== entry.configState.currentThoughtLevel
-    ) {
-      try {
-        const updated = await client.setConfigOption(entry.configState.thoughtConfigId, sess.thoughtLevel);
-        entry.configState = extractProviderConfigState(
-          sess.providerId,
-          updated.configOptions,
-          undefined,
-          entry.configState
-        );
-      } catch {
-        // keep default if thought level not valid for selected model
-      }
-    }
-    const desiredModeId = foreground
-      ? (sess.modeId ?? null)
-      : (sess.modeId ?? rt.cachedPreferences.defaultModesByProvider?.[sess.providerId] ?? null);
-    if (planModeActive) {
-      rememberPrePlanAcpMode(
-        rt,
-        sessionId,
-        desiredModeId ?? entry.configState.currentModeId,
-        sess.providerId
-      );
-      const safeMode = selectPlanSafeAcpMode(entry.configState.modes, entry.configState.currentModeId);
-      const candidateMode = desiredModeId && !isPermissiveAcpMode(desiredModeId) ? desiredModeId : safeMode;
-      if (
-        candidateMode &&
-        candidateMode !== entry.configState.currentModeId &&
-        entry.configState.modes?.some((option) => option.value === candidateMode)
-      ) {
-        await applyAcpMode(entry, candidateMode);
-      }
-      if (isPermissiveAcpMode(entry.configState.currentModeId)) {
-        throw new Error("计划模式下禁止使用自动或完全访问授权模式，请先关闭计划模式或切换为只读/询问模式。");
-      }
-    } else if (
-      desiredModeId &&
-      (sess.modeId || entry.configState.modes?.some((option) => option.value === desiredModeId))
-    ) {
-      await applyAcpMode(entry, desiredModeId);
-    }
 
     if (turnSignal?.aborted) throw new Error("已手动停止生成");
     if (revision !== rt.liveSessionRevision || sessionRev !== (rt.sessionRevisions.get(sessionId) ?? 0)) {

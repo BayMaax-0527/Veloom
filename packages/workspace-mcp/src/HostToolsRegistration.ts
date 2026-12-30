@@ -1,6 +1,23 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  loomSearchInputSchema,
+  loomSearchToolDescriptor,
+  loomiSettingsToolDescriptor,
+  loomiSettingsToolInputSchema,
+  loomTools,
+  presentToolDescriptor,
+  presentToolWireSchema,
+  serializeLoomSearchInputToCanonicalQuery,
+} from "@veloom/shared/LoomTools.js";
 import { z } from "zod";
-import { invokeDesktopWorkspaceTool } from "./OfficeWriteApproval.js";
+import { invokeDesktopWorkspaceTool, queryDesktopLoom } from "./OfficeWriteApproval.js";
+
+export interface RegisterLoomWorkspaceToolsOptions {
+  server: McpServer;
+  approvalEndpoint: string;
+  loomMode: "read" | "chat";
+  assertNoBranchRestriction: () => Promise<void>;
+}
 
 export interface RegisterHostWorkspaceToolsOptions {
   server: McpServer;
@@ -24,6 +41,53 @@ export function parseEnabledHostToolCaps(raw: string | undefined): Set<string> {
     if (trimmed) out.add(trimmed);
   }
   return out;
+}
+
+export function registerLoomWorkspaceTools(options: RegisterLoomWorkspaceToolsOptions): void {
+  const { server, approvalEndpoint, loomMode, assertNoBranchRestriction } = options;
+
+  server.registerTool(
+    "veloom_loom_search",
+    {
+      title: "Search Authorized Loom Memory and Deliverables",
+      description: loomSearchToolDescriptor.description,
+      annotations: { readOnlyHint: true, destructiveHint: false },
+      inputSchema: loomSearchInputSchema.shape,
+    },
+    async (input) => {
+      await assertNoBranchRestriction();
+      const canonicalQuery = serializeLoomSearchInputToCanonicalQuery(input);
+      if (canonicalQuery.length > 500) {
+        return formatHostToolResult({
+          isError: true,
+          outputText: "查询条件序列化后超出 500 字符上限，请精简检索条件",
+        });
+      }
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: await queryDesktopLoom(approvalEndpoint, "veloom_loom_search", canonicalQuery),
+          },
+        ],
+      };
+    }
+  );
+
+  for (const t of loomTools) {
+    if (t.name === "veloom_loom_search") continue;
+    if (loomMode === "read" && t.name === "veloom_loom_watch") continue;
+    server.registerTool(
+      t.name,
+      { description: t.description, inputSchema: { query: z.string().max(500).default("") } },
+      async ({ query }) => {
+        await assertNoBranchRestriction();
+        return {
+          content: [{ type: "text" as const, text: await queryDesktopLoom(approvalEndpoint, t.name, query) }],
+        };
+      }
+    );
+  }
 }
 
 export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOptions): void {
@@ -279,6 +343,48 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
         const res = await invokeDesktopWorkspaceTool(
           approvalEndpoint,
           "veloom_update_goal",
+          input as Record<string, unknown>,
+          { signal: extra.signal }
+        );
+        return formatHostToolResult(res);
+      }
+    );
+  }
+
+  if (enabledCaps.has("loomi_present")) {
+    server.registerTool(
+      "veloom_present",
+      {
+        title: "Stage Loomi Deliverable and State Updates",
+        description: presentToolDescriptor.description,
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: presentToolWireSchema.shape,
+      },
+      async (input, extra) => {
+        const res = await invokeDesktopWorkspaceTool(
+          approvalEndpoint,
+          "veloom_present",
+          input as Record<string, unknown>,
+          { signal: extra.signal }
+        );
+        return formatHostToolResult(res);
+      }
+    );
+  }
+
+  if (enabledCaps.has("loomi_settings")) {
+    server.registerTool(
+      "veloom_loomi_settings",
+      {
+        title: "Inspect or Update Loomi Settings",
+        description: loomiSettingsToolDescriptor.description,
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: loomiSettingsToolInputSchema.shape,
+      },
+      async (input, extra) => {
+        const res = await invokeDesktopWorkspaceTool(
+          approvalEndpoint,
+          "veloom_loomi_settings",
           input as Record<string, unknown>,
           { signal: extra.signal }
         );

@@ -15,7 +15,10 @@ import { VELOOM_CHARTS_MARKETPLACE_ITEM_ID } from "@veloom/shared/PluginMarketpl
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { ScheduledTaskRecord, SessionDeliverableItem } from "@veloom/shared/Types.js";
 import {
+  HOST_WORKSPACE_LOOMI_TOOL_NAMES,
+  HOST_WORKSPACE_READ_TOOL_NAMES,
   HOST_WORKSPACE_TOOL_NAMES,
+  HOST_WORKSPACE_WRITE_TOOL_NAMES,
   OFFICE_TOOL_NAMES,
   openOfficeWriteApproval,
 } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
@@ -351,8 +354,11 @@ test("workspace-mcp exposes veloom_read_skill, veloom_read_pdf, veloom_edit_pdf,
 
   const listed = await client.listTools();
   const names = new Set(listed.tools.map((tool) => tool.name));
-  for (const expected of HOST_WORKSPACE_TOOL_NAMES) {
+  for (const expected of [...HOST_WORKSPACE_READ_TOOL_NAMES, ...HOST_WORKSPACE_WRITE_TOOL_NAMES]) {
     assert.ok(names.has(expected), `workspace-mcp must expose ${expected}`);
+  }
+  for (const loomiOnly of HOST_WORKSPACE_LOOMI_TOOL_NAMES) {
+    assert.equal(names.has(loomiOnly), false, `non-Loomi workspace-mcp must not expose ${loomiOnly}`);
   }
 
   // 1. veloom_read_skill reads enabled skill cleanly without cross-dir path friction
