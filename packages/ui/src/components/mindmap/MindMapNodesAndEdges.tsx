@@ -23,7 +23,7 @@ import {
   isSafeDocumentImage,
   isSafeRemoteHttpsImage,
 } from "../markdown/RichFormattingPure.js";
-import { branchColor, pathMidpoint } from "./Layout.js";
+import { branchStyle, pathMidpoint } from "./Layout.js";
 import { CanvasApiContext, getNodeFileRefs, type TopicNodeData, type WireEdgeData } from "./MindMapTypes.js";
 
 function MarkedLabel({ node }: { node: MindMapNode }) {
@@ -116,7 +116,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
   if (!api) return null;
 
   const foldDir = box.direction === "catalog" ? "down" : box.direction;
-  const bColor = branchColor(api.doc, box.branch);
+  const bStyle = branchStyle(api.doc, box.branch);
   const directImageSrc = n.image ? api.resolveImageSrc(n.image) : "";
   const remoteImageUrl = n.image && !directImageSrc ? isRemoteDocumentImage(n.image) : null;
   const safeHttpsRemoteImage = remoteImageUrl ? isSafeRemoteHttpsImage(remoteImageUrl) : null;
@@ -171,7 +171,9 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
         {
           width: box.w,
           height: box.h,
-          "--mm-branch-ink": bColor,
+          "--mm-branch-ink": bStyle.ink,
+          "--mm-branch-bg": bStyle.bg,
+          "--mm-branch-border": bStyle.border,
         } as React.CSSProperties
       }
       title={n.label}

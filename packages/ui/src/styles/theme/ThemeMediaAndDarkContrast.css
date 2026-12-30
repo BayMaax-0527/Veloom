@@ -283,42 +283,67 @@
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #3466a4"]:not([style*="background"]),
+.mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #3565d6"]:not([style*="background"]),
 .mm-canvas
   .mm-topic:not(.depth-0)
   .mm-topic-label
-  span[style*="color: rgb(52, 102, 164)"]:not([style*="background"]) {
+  span[style*="color: rgb(52, 102, 164)"]:not([style*="background"]),
+.mm-canvas
+  .mm-topic:not(.depth-0)
+  .mm-topic-label
+  span[style*="color: rgb(53, 101, 214)"]:not([style*="background"]) {
   color: var(--vl-mm-ink-blue) !important;
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #246951"]:not([style*="background"]),
+.mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #15803d"]:not([style*="background"]),
 .mm-canvas
   .mm-topic:not(.depth-0)
   .mm-topic-label
-  span[style*="color: rgb(36, 105, 81)"]:not([style*="background"]) {
+  span[style*="color: rgb(36, 105, 81)"]:not([style*="background"]),
+.mm-canvas
+  .mm-topic:not(.depth-0)
+  .mm-topic-label
+  span[style*="color: rgb(21, 128, 61)"]:not([style*="background"]) {
   color: var(--vl-mm-ink-green) !important;
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #7553a1"]:not([style*="background"]),
+.mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #6d28d9"]:not([style*="background"]),
 .mm-canvas
   .mm-topic:not(.depth-0)
   .mm-topic-label
-  span[style*="color: rgb(117, 83, 161)"]:not([style*="background"]) {
+  span[style*="color: rgb(117, 83, 161)"]:not([style*="background"]),
+.mm-canvas
+  .mm-topic:not(.depth-0)
+  .mm-topic-label
+  span[style*="color: rgb(109, 40, 217)"]:not([style*="background"]) {
   color: var(--vl-mm-ink-purple) !important;
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #b3423a"]:not([style*="background"]),
+.mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #c81e1e"]:not([style*="background"]),
 .mm-canvas
   .mm-topic:not(.depth-0)
   .mm-topic-label
-  span[style*="color: rgb(179, 66, 58)"]:not([style*="background"]) {
+  span[style*="color: rgb(179, 66, 58)"]:not([style*="background"]),
+.mm-canvas
+  .mm-topic:not(.depth-0)
+  .mm-topic-label
+  span[style*="color: rgb(200, 30, 30)"]:not([style*="background"]) {
   color: var(--vl-mm-ink-red) !important;
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #98551e"]:not([style*="background"]),
+.mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #874507"]:not([style*="background"]),
 .mm-canvas
   .mm-topic:not(.depth-0)
   .mm-topic-label
-  span[style*="color: rgb(152, 85, 30)"]:not([style*="background"]) {
+  span[style*="color: rgb(152, 85, 30)"]:not([style*="background"]),
+.mm-canvas
+  .mm-topic:not(.depth-0)
+  .mm-topic-label
+  span[style*="color: rgb(135, 69, 7)"]:not([style*="background"]) {
   color: var(--vl-mm-ink-orange) !important;
 }
 

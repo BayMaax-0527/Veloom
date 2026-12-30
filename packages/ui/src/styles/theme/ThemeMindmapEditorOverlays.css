@@ -18,14 +18,14 @@
 }
 
 .mm-frame-outline {
-  fill: color-mix(in srgb, var(--vl-ink) 3.5%, transparent);
-  stroke: var(--vl-border-strong);
+  fill: color-mix(in srgb, var(--vl-accent-soft) 55%, transparent);
+  stroke: var(--vl-accent-border);
   stroke-width: 1.25;
   stroke-dasharray: 5 4;
 }
 
 .mm-frame-group.selected .mm-frame-outline {
-  stroke: var(--vl-ink);
+  stroke: var(--vl-accent);
   stroke-width: 2;
 }
 
@@ -43,11 +43,11 @@
 }
 
 .mm-frame-label rect {
-  fill: var(--vl-bg);
+  fill: var(--vl-accent-soft);
 }
 
 .mm-frame-label text {
-  fill: var(--vl-muted);
+  fill: var(--vl-accent);
   font-size: var(--vl-text-2xs);
   font-weight: 500;
   user-select: none;

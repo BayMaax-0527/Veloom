@@ -15,7 +15,7 @@ import { getVeloomClient } from "../services/VeloomClient.js";
 import { DocumentAiStatusCapsule } from "./DocumentAiStatusCapsule.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { InlineAiRewritePopover } from "./InlineAiRewritePopover.js";
-import { frameBounds, pathMidpoint } from "./mindmap/Layout.js";
+import { branchStyle, frameBounds, pathMidpoint } from "./mindmap/Layout.js";
 import { MindMapAiReviewBar } from "./mindmap/MindMapAiReviewBar.js";
 import { useLiveMindMap } from "./mindmap/MindMapBranchSelection.js";
 import { MindMapFollowToolbar } from "./mindmap/MindMapFollowToolbar.js";
@@ -653,11 +653,11 @@ function MindMapInner({
                 pannable
                 zoomable
                 nodeStrokeWidth={2}
-                nodeColor={(n) =>
-                  (n.data as TopicNodeData | undefined)?.box?.depth === 0
-                    ? "var(--vl-ink)"
-                    : "var(--vl-border-strong)"
-                }
+                nodeColor={(n) => {
+                  const box = (n.data as TopicNodeData | undefined)?.box;
+                  if (!box) return "var(--vl-border-strong)";
+                  return box.depth === 0 ? "var(--vl-accent)" : branchStyle(doc, box.branch).ink;
+                }}
                 maskColor="var(--vl-minimap-mask)"
                 className="mm-minimap"
               />

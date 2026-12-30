@@ -150,13 +150,13 @@
   --vl-search-hit-bg: #745525;
   --vl-search-hit-ink: #fef3c7;
 
-  /* ── MindMap Node Ink Adaptations (Dark) ── */
+  /* ── MindMap Node Ink Adaptations (Dark — Aligned with Project Tag Tokens) ── */
   --vl-mm-ink-base: #1a1d21;
-  --vl-mm-ink-blue: #8bb9f2;
-  --vl-mm-ink-green: #86cfa8;
-  --vl-mm-ink-purple: #caa1e5;
-  --vl-mm-ink-red: #f2948d;
-  --vl-mm-ink-orange: #efb176;
+  --vl-mm-ink-blue: var(--vl-loomi-blue-ink);
+  --vl-mm-ink-green: var(--vl-loomi-green-ink);
+  --vl-mm-ink-purple: var(--vl-loomi-purple-ink);
+  --vl-mm-ink-red: var(--vl-loomi-red-ink);
+  --vl-mm-ink-orange: var(--vl-loomi-amber-ink);
 
   /* ── Overlays, Menus, Scrollbars, Tooltip ── */
   --vl-menu-fill: rgba(48, 49, 54, 0.94);

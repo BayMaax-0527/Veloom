@@ -5,7 +5,7 @@ import { Map as MapIcon, Minus, Plus, Scan, Sparkles, X } from "lucide-react";
 import type { MindMapDocument, MindMapEdgeStyle } from "@veloom/shared/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
 import { FloatingSelectionBar } from "../FloatingSelectionBar.js";
-import { branchColor, crossPath, frameBounds, type MindMapBox, type MindMapGeometry } from "./Layout.js";
+import { branchStyle, crossPath, frameBounds, type MindMapBox, type MindMapGeometry } from "./Layout.js";
 import type { CanvasApi } from "./MindMapTypes.js";
 
 export function LinkPreviewOverlay({
@@ -119,17 +119,20 @@ export function FramesAndTimelineOverlay({
         {decorations.length > 0 && (
           <g className="mm-timeline-spine">
             <path d={`M${root.x + root.w / 2},0 H${decorations[decorations.length - 1].x + 24}`} />
-            {decorations.map((dec) => (
-              <circle
-                key={dec.id}
-                cx={dec.x}
-                cy={0}
-                r={4}
-                fill="var(--vl-bg)"
-                stroke={branchColor(doc, dec.branch)}
-                strokeWidth={2}
-              />
-            ))}
+            {decorations.map((dec) => {
+              const decStyle = branchStyle(doc, dec.branch);
+              return (
+                <circle
+                  key={dec.id}
+                  cx={dec.x}
+                  cy={0}
+                  r={4}
+                  fill={decStyle.bg}
+                  stroke={decStyle.ink}
+                  strokeWidth={2}
+                />
+              );
+            })}
           </g>
         )}
       </svg>

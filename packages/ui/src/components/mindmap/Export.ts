@@ -7,8 +7,8 @@ import {
 } from "@veloom/shared/Mindmap.js";
 import { getVeloomClient, tryGetVeloomClient } from "../../services/VeloomClient.js";
 import {
-  branchColor,
   branchPath,
+  branchStyle,
   crossPath,
   frameBounds,
   layoutMindMap,
@@ -150,11 +150,11 @@ export function buildMindMapSvg(
       );
     }
     parts.push(
-      `<rect x="${b.x - 16}" y="${b.y - 14}" width="${b.w + 32}" height="${b.h + 28}" rx="12" fill="#f7f8fa" stroke="#abb0b7" stroke-dasharray="5 4"/>`
+      `<rect x="${b.x - 16}" y="${b.y - 14}" width="${b.w + 32}" height="${b.h + 28}" rx="12" fill="#f4f7fe" stroke="#b9ccf6" stroke-dasharray="5 4"/>`
     );
     if (frame.name) {
       parts.push(
-        `<text x="${b.x + 2}" y="${b.y - 18}" fill="#525963" font-size="11">${escapeXml(frame.name)}</text>`
+        `<text x="${b.x + 2}" y="${b.y - 18}" fill="#3565d6" font-size="11">${escapeXml(frame.name)}</text>`
       );
     }
   }
@@ -162,17 +162,18 @@ export function buildMindMapSvg(
   // Branches
   for (const edge of geo.branches) {
     const d = branchPath(edge, doc.edgeStyle);
-    parts.push(drawPath(d, branchColor(doc, edge.b.branch), edge.b.depth === 1 ? 2.2 : 1.6));
+    parts.push(drawPath(d, branchStyle(doc, edge.b.branch).exportInk, edge.b.depth === 1 ? 2.2 : 1.6));
     addLabel(d, edge.b.node.branchLabel);
   }
 
   // Timeline spine
   if (geo.decorations.length > 0) {
     const last = geo.decorations[geo.decorations.length - 1];
-    parts.push(drawPath(`M${geo.root.w / 2},0 H${last.x + 20}`, "#777d84", 2));
+    parts.push(drawPath(`M${geo.root.w / 2},0 H${last.x + 20}`, "#94a3b8", 2));
     for (const dec of geo.decorations) {
+      const decStyle = branchStyle(doc, dec.branch);
       parts.push(
-        `<circle cx="${dec.x}" cy="0" r="4" fill="white" stroke="${branchColor(doc, dec.branch)}" stroke-width="2"/>`
+        `<circle cx="${dec.x}" cy="0" r="4" fill="${decStyle.exportBg}" stroke="${decStyle.exportInk}" stroke-width="2"/>`
       );
     }
   }
@@ -202,10 +203,11 @@ export function buildMindMapSvg(
     const left = b.x - b.w / 2;
     const top = b.y - b.h / 2;
     const isRoot = b.depth === 0;
-    const fill = isRoot ? "#18181b" : b.depth === 1 || n.image ? "#fcfcfd" : "#ffffff";
-    const stroke = isRoot ? "#18181b" : b.depth === 1 ? branchColor(doc, b.branch) : "#d4d4d8";
+    const style = branchStyle(doc, b.branch);
+    const fill = isRoot ? "#3565d6" : b.depth === 1 ? style.exportBg : "#ffffff";
+    const stroke = isRoot ? "#3565d6" : b.depth === 1 ? style.exportInk : style.exportBorder;
     parts.push(
-      `<rect x="${left}" y="${top}" width="${b.w}" height="${b.h}" rx="${isRoot ? 14 : b.depth === 1 ? 10 : 7}" fill="${fill}" stroke="${stroke}" stroke-width="${b.depth === 1 ? 1.5 : 1}"/>`
+      `<rect x="${left}" y="${top}" width="${b.w}" height="${b.h}" rx="${isRoot ? 14 : b.depth === 1 ? 10 : 7}" fill="${fill}" stroke="${stroke}" stroke-width="${b.depth === 1 ? 1.5 : 1.1}"/>`
     );
     if (n.image) {
       const href = (resolvedImages?.get(n.image) ?? n.image).trim();
@@ -218,7 +220,7 @@ export function buildMindMapSvg(
         );
       }
     }
-    parts.push(renderPaintedTextSvg(n, b, isRoot ? "#ffffff" : "#18181b"));
+    parts.push(renderPaintedTextSvg(n, b, isRoot ? "#ffffff" : b.depth === 1 ? style.exportInk : "#0f1115"));
     if (n.collapsed && b.count > 0) {
       parts.push(
         `<text x="${left + b.w - 8}" y="${top + 11}" font-size="10" fill="#646970">${b.count}</text>`

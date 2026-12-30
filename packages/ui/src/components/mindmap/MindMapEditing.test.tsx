@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   createDefaultMindMap,
   MIND_MAP_BRANCH_ERROR,
+  type MindMapDocument,
   parseMindMapJson,
 } from "../../../../shared/src/Mindmap.js";
 import { useChatActions, type UseChatActionsParams } from "../../app/UseChatActions.js";
@@ -14,7 +15,8 @@ import { MindMapBranchLabel, useLiveMindMap } from "./MindMapBranchSelection.js"
 import { FollowToolbarOverlay } from "./MindMapOverlays.js";
 import { TopicNode } from "./MindMapNodesAndEdges.js";
 import { CanvasApiContext, type CanvasApi } from "./MindMapTypes.js";
-import { layoutMindMap } from "./Layout.js";
+import { buildMindMapSvg } from "./Export.js";
+import { branchStyle, layoutMindMap } from "./Layout.js";
 import { useMindMapDocument } from "./UseMindMapDocument.js";
 
 vi.mock("../EditorDrafts.js", () => ({
@@ -311,4 +313,108 @@ it("renders cached remote node images on frame 1 after viewport cull remount wit
   } finally {
     restore();
   }
+});
+
+it("aligns branch styles, TopicNode CSS variables, and SVG export with project tag color tokens", () => {
+  const doc: MindMapDocument = {
+    version: 1,
+    title: "Tag Palette Map",
+    layout: "mind",
+    edgeStyle: "curve",
+    rainbow: true,
+    rootId: "root",
+    updatedAt: "2026-12-30T00:00:00.000Z",
+    nodes: {
+      root: {
+        id: "root",
+        parentId: null,
+        label: "Center",
+        children: ["b0", "b1", "b2", "b3", "b4", "b5"],
+        note: "root note",
+      },
+      b0: { id: "b0", parentId: "root", label: "Blue Branch", children: ["c0"], note: "b0 note" },
+      c0: { id: "c0", parentId: "b0", label: "Child Leaf", children: [] },
+      b1: { id: "b1", parentId: "root", label: "Green Branch", children: [] },
+      b2: { id: "b2", parentId: "root", label: "Red Branch", children: [] },
+      b3: { id: "b3", parentId: "root", label: "Purple Branch", children: [] },
+      b4: { id: "b4", parentId: "root", label: "Amber Branch", children: [] },
+      b5: { id: "b5", parentId: "root", label: "Teal Branch", children: [] },
+    },
+    links: [],
+    frames: [],
+  };
+
+  expect(branchStyle(doc, 0)).toMatchObject({
+    ink: "var(--vl-loomi-blue-ink)",
+    bg: "var(--vl-loomi-blue-soft)",
+    border: "var(--vl-loomi-blue-border)",
+  });
+  expect(branchStyle(doc, 1)).toMatchObject({
+    ink: "var(--vl-loomi-green-ink)",
+    bg: "var(--vl-loomi-green-soft)",
+  });
+  expect(branchStyle({ ...doc, rainbow: false }, 0)).toMatchObject({
+    ink: "var(--vl-ink-2)",
+    bg: "var(--vl-subtle)",
+  });
+
+  const geo = layoutMindMap(doc);
+  const b0Box = geo.boxes.get("b0")!;
+  const api: CanvasApi = {
+    remoteImages: new Map(),
+    editing: false,
+    doc,
+    selected: [],
+    typing: null,
+    noteId: null,
+    relation: null,
+    mode: null,
+    recordRange: () => {},
+    setTypingText: () => {},
+    finishTyping: () => {},
+    cancelTyping: () => {},
+    startRename: () => {},
+    toggleFold: () => {},
+    openNote: () => {},
+    closeNote: () => {},
+    changeNote: () => {},
+    changeCaption: () => {},
+    finishCaption: () => {},
+    resolveImageSrc: () => "",
+    openUrl: () => {},
+    openFileRef: () => {},
+    saveNow: () => {},
+  };
+
+  const view = render(
+    <ReactFlowProvider>
+      <CanvasApiContext.Provider value={api}>
+        <TopicNode
+          id="b0"
+          type="topic"
+          data={{ box: b0Box }}
+          selected={false}
+          isConnectable={false}
+          zIndex={0}
+          positionAbsoluteX={b0Box.x}
+          positionAbsoluteY={b0Box.y}
+          dragging={false}
+          draggable={false}
+          selectable={false}
+          deletable={false}
+        />
+      </CanvasApiContext.Provider>
+    </ReactFlowProvider>
+  );
+  const topicEl = view.container.querySelector(".mm-topic.depth-1") as HTMLElement | null;
+  expect(topicEl?.style.getPropertyValue("--mm-branch-ink")).toBe("var(--vl-loomi-blue-ink)");
+  expect(topicEl?.style.getPropertyValue("--mm-branch-bg")).toBe("var(--vl-loomi-blue-soft)");
+  expect(topicEl?.style.getPropertyValue("--mm-branch-border")).toBe("var(--vl-loomi-blue-border)");
+  expect(view.container.querySelector("button.mm-note-trigger.has-note")).not.toBeNull();
+  view.unmount();
+
+  const svg = buildMindMapSvg(doc);
+  expect(svg.xml).toContain('fill="#3565d6"');
+  expect(svg.xml).toContain('fill="#ebf1fd" stroke="#3565d6"');
+  expect(svg.xml).toContain('fill="#e6faed" stroke="#15803d"');
 });

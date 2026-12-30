@@ -1,23 +1,88 @@
 import { t, type I18nKey } from "@veloom/shared/I18n.js";
 import type { MindMapDocument, MindMapEdgeStyle, MindMapNode } from "@veloom/shared/Mindmap.js";
 
-export const BRANCH_PALETTE = [
-  "#3466a4",
-  "#246951",
-  "#b3423a",
-  "#7553a1",
-  "#98551e",
-  "#2f7d8a",
-  "#64748b",
+export interface MindMapBranchStyle {
+  /** Tag text color CSS token (branch lines, borders, depth-1 title, note icons) */
+  ink: string;
+  /** Tag background color CSS token (node fills & note icon fills) */
+  bg: string;
+  /** Tag border CSS token (softer secondary borders) */
+  border: string;
+  /** Static Light-mode hex values for standalone SVG / PNG / PDF export */
+  exportInk: string;
+  exportBg: string;
+  exportBorder: string;
+}
+
+export const BRANCH_STYLES: readonly MindMapBranchStyle[] = [
+  {
+    ink: "var(--vl-loomi-blue-ink)",
+    bg: "var(--vl-loomi-blue-soft)",
+    border: "var(--vl-loomi-blue-border)",
+    exportInk: "#3565d6",
+    exportBg: "#ebf1fd",
+    exportBorder: "#b9ccf6",
+  },
+  {
+    ink: "var(--vl-loomi-green-ink)",
+    bg: "var(--vl-loomi-green-soft)",
+    border: "var(--vl-loomi-green-border)",
+    exportInk: "#15803d",
+    exportBg: "#e6faed",
+    exportBorder: "#a9dfb9",
+  },
+  {
+    ink: "var(--vl-loomi-red-ink)",
+    bg: "var(--vl-loomi-red-soft)",
+    border: "var(--vl-loomi-red-border)",
+    exportInk: "#c81e1e",
+    exportBg: "#faebeb",
+    exportBorder: "#ecb8b8",
+  },
+  {
+    ink: "var(--vl-loomi-purple-ink)",
+    bg: "var(--vl-loomi-purple-soft)",
+    border: "var(--vl-loomi-purple-border)",
+    exportInk: "#6d28d9",
+    exportBg: "#f0eafb",
+    exportBorder: "#ccb6f3",
+  },
+  {
+    ink: "var(--vl-loomi-amber-ink)",
+    bg: "var(--vl-loomi-amber-soft)",
+    border: "var(--vl-loomi-amber-border)",
+    exportInk: "#874507",
+    exportBg: "#fef5e7",
+    exportBorder: "#f3d3a5",
+  },
+  {
+    ink: "var(--vl-loomi-teal-ink)",
+    bg: "var(--vl-loomi-teal-soft)",
+    border: "var(--vl-loomi-teal-border)",
+    exportInk: "#0f766e",
+    exportBg: "#e7f1f0",
+    exportBorder: "#a7d5d0",
+  },
 ] as const;
+
+const MONO_BRANCH_STYLE: MindMapBranchStyle = {
+  ink: "var(--vl-ink-2)",
+  bg: "var(--vl-subtle)",
+  border: "var(--vl-border-strong)",
+  exportInk: "#61666b",
+  exportBg: "#f5f6f7",
+  exportBorder: "#cfd3d6",
+};
+
+export const BRANCH_PALETTE = ["#3565d6", "#15803d", "#c81e1e", "#6d28d9", "#874507", "#0f766e"] as const;
 
 export const MINDMAP_INK_COLORS: ReadonlyArray<readonly [I18nKey, string]> = [
   ["ms.mm.color.default", ""],
-  ["ms.mm.color.crimson", "#b3423a"],
-  ["ms.mm.color.amber", "#98551e"],
-  ["ms.mm.color.forest", "#246951"],
-  ["ms.mm.color.blue", "#3466a4"],
-  ["ms.mm.color.purple", "#7553a1"],
+  ["ms.mm.color.crimson", "#c81e1e"],
+  ["ms.mm.color.amber", "#874507"],
+  ["ms.mm.color.forest", "#15803d"],
+  ["ms.mm.color.blue", "#3565d6"],
+  ["ms.mm.color.purple", "#6d28d9"],
 ];
 
 export const MINDMAP_HIGHLIGHTS: ReadonlyArray<readonly [I18nKey, string]> = [
@@ -333,6 +398,12 @@ export function pathMidpoint(d: string): { x: number; y: number } {
   }
 }
 
+export function branchStyle(doc: MindMapDocument, branchIndex: number): MindMapBranchStyle {
+  if (!doc.rainbow) return MONO_BRANCH_STYLE;
+  const idx = ((branchIndex % BRANCH_STYLES.length) + BRANCH_STYLES.length) % BRANCH_STYLES.length;
+  return BRANCH_STYLES[idx]!;
+}
+
 export function branchColor(doc: MindMapDocument, branchIndex: number): string {
-  return doc.rainbow ? BRANCH_PALETTE[branchIndex % BRANCH_PALETTE.length] : "#8b9095";
+  return branchStyle(doc, branchIndex).ink;
 }
