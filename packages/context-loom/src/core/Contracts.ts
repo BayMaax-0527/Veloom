@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isBlockedModelId } from "@veloom/shared/BlockedProviders.js";
 import { connectorReadGrantSchema } from "@veloom/shared/ConnectorReadTypes.js";
+import type { CompiledOutputContract } from "@veloom/shared/JsonSchemaTargets.js";
 import type {
   CoreProgress,
   CoreRevision,
@@ -208,6 +209,7 @@ export interface Request {
   system: string;
   input: string;
   hash: string;
+  outputContract?: CompiledOutputContract;
 }
 export interface ModelResponse {
   text: string;
@@ -216,6 +218,8 @@ export interface ModelResponse {
   tokens?: number;
   inputTokens?: number;
   outputTokens?: number;
+  cachedTokens?: number;
+  thoughtTokens?: number;
 }
 export interface Services {
   lookback?(
