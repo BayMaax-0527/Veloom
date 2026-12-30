@@ -2,7 +2,7 @@
   "name": "veloom",
   "version": "0.2.0-alpha.2",
   "private": true,
-  "license": "AGPL-3.0-only",
+  "license": "Apache-2.0",
   "author": "BayMaax-0527",
   "description": "Open-source local-first desktop AI Agent workbench that gathers multi-source context (local folders, MCP, plugins, email, calendar), synthesizes & connects information, infers todos, and pre-drafts proposals, file diffs, and replies.",
   "keywords": [
@@ -76,7 +76,8 @@
     "m0:all": "npm run build:backend && node --import tsx scripts/M0Verify.ts --provider all",
     "check:bundle": "node --import tsx scripts/CheckBundleBudget.ts",
     "check:supply-chain": "node --import tsx scripts/CheckSupplyChain.ts",
-    "bench:scale": "node --import tsx scripts/BenchScalePerf.ts"
+    "bench:scale": "node --import tsx scripts/BenchScalePerf.ts",
+    "loomer:sync": "node --import tsx scripts/SyncLoomerOss.ts"
   },
   "dependencies": {
     "@agentclientprotocol/codex-acp": "^2.12.1",

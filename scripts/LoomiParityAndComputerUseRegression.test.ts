@@ -770,7 +770,7 @@ process.stdin.on("data", (chunk) => {
   assert.ok(bridgeEvents.some((e) => e.type === "activity" && e.state === "end"));
 });
 
-test("Standalone Computer Use plugin template and marketplace card satisfy AGPL-3.0 zero-binary distribution", async () => {
+test("Standalone Computer Use plugin template and marketplace card satisfy Apache-2.0 zero-binary distribution", async () => {
   const manifestRaw = await readFile(join(rootDir, "plugins/templates/computeruse/plugin.json"), "utf8");
   const manifest = JSON.parse(manifestRaw) as {
     id: string;

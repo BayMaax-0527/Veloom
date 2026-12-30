@@ -59,6 +59,8 @@ jobs:
       - run: npm run visual:baseline
       - run: npm run test:loom-eval
       - run: npm run test:audit
+      - run: node --import tsx --test packages/loomer/tests/*.test.ts
+      - run: npm run loomer:sync -- --verify
 
   verify-cross-platform:
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos'
@@ -97,6 +99,8 @@ jobs:
         run: node --import tsx scripts/PackageRelease.ts --dry-run
       - name: Loom offline replay evaluation
         run: npm run test:loom-eval
+      - name: Loomer standalone tests & clean-room verification
+        run: node --import tsx --test packages/loomer/tests/*.test.ts && npm run loomer:sync -- --verify
       - name: Full audit regression suite (Linux)
         if: runner.os != 'Windows'
         run: npm run test:audit

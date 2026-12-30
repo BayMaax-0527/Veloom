@@ -15,7 +15,8 @@ export interface ArchRuleViolation {
     | "no-raw-ipc-handle"
     | "no-lazy-global-css"
     | "raw-window-veloom-ceiling"
-    | "deep-relative-cross-pkg-ceiling";
+    | "deep-relative-cross-pkg-ceiling"
+    | "loomer-purity";
   detail: string;
 }
 
@@ -32,13 +33,15 @@ export interface ArchRulesReport {
  * Lower-layer packages must never depend on upper-layer applications or sibling domains.
  */
 export const ALLOWED_PACKAGE_DEPS: Record<string, ReadonlySet<string>> = {
-  "packages/shared": new Set(),
+  "packages/loomer": new Set(),
+  "packages/shared": new Set(["packages/loomer"]),
   "packages/config-store": new Set(["packages/shared"]),
   "packages/acp-gateway": new Set(["packages/shared"]),
-  "packages/context-loom": new Set(["packages/shared"]),
-  "packages/workspace-mcp": new Set(["packages/shared"]),
+  "packages/context-loom": new Set(["packages/loomer", "packages/shared"]),
+  "packages/workspace-mcp": new Set(["packages/loomer", "packages/shared"]),
   "packages/ui": new Set(["packages/shared"]),
   "apps/desktop": new Set([
+    "packages/loomer",
     "packages/shared",
     "packages/config-store",
     "packages/acp-gateway",
@@ -89,6 +92,7 @@ const NODE_OR_ELECTRON_SPECIFIER_RE =
   /^(?:node:|electron(?:\/|$)|(?:fs|path|child_process|os|crypto|url|util|http|https|http2|net|tls|dns|dgram|stream|events|buffer|zlib|worker_threads|process|module|sqlite|vm|perf_hooks|readline|cluster|v8|inspector|assert|querystring|string_decoder|timers|tty|async_hooks|diagnostics_channel)(?:\/|$))/;
 
 const WORKSPACE_PACKAGE_ALIAS_MAP: Record<string, { pkgPath: string; rootEntry: string }> = {
+  "@loomer/core": { pkgPath: "packages/loomer", rootEntry: "src/Index" },
   "@veloom/shared": { pkgPath: "packages/shared", rootEntry: "src/Types" },
   "@veloom/config-store": { pkgPath: "packages/config-store", rootEntry: "src/Store" },
   "@veloom/acp-gateway": { pkgPath: "packages/acp-gateway", rootEntry: "src/Index" },
@@ -139,7 +143,7 @@ function resolveSpecifierTarget(
       const base = subpath
         ? `${meta.pkgPath}/src/${subpath.replace(/\.(?:js|ts|tsx)$/, "")}`
         : `${meta.pkgPath}/${meta.rootEntry}`;
-      for (const cand of [`${base}.ts`, `${base}.tsx`]) {
+      for (const cand of [`${base}.ts`, `${base}.tsx`, `${base}/Index.ts`, `${base}/Index.tsx`]) {
         if (existsSync(join(repoRoot, cand))) return { targetPkg: meta.pkgPath, targetFile: cand };
       }
       return { targetPkg: meta.pkgPath, targetFile: null };
@@ -452,6 +456,116 @@ export function findStronglyConnectedCycles(graph: Map<string, string[]>): strin
   return sccs;
 }
 
+const LOOMER_FORBIDDEN_IMPORT_RE = /^(?:@veloom(?:\/|$)|electron(?:\/|$))/;
+const LOOMER_FORBIDDEN_TOKENS: ReadonlyArray<{ pattern: RegExp; label: string }> = [
+  { pattern: /@veloom\//, label: "@veloom/*" },
+  { pattern: /\bsurface_states\b/, label: "surface_states" },
+  { pattern: /\bBlockedProviders\b/, label: "BlockedProviders" },
+  { pattern: /\bSafeTrash\b/, label: "SafeTrash" },
+];
+
+function checkLoomerPurity(repoRoot: string): ArchRuleViolation[] {
+  const violations: ArchRuleViolation[] = [];
+  const loomerExts = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
+  const loomerFiles = [
+    ...walkFiles(join(repoRoot, "packages/loomer/src"), loomerExts),
+    ...walkFiles(join(repoRoot, "packages/loomer/tests"), loomerExts),
+  ];
+
+  for (const file of loomerFiles) {
+    const rel = relative(repoRoot, file).replaceAll("\\", "/");
+    const content = readFileSync(file, "utf8");
+    const { imports } = analyzeSourceFile(rel, content);
+
+    for (const imp of imports) {
+      if (LOOMER_FORBIDDEN_IMPORT_RE.test(imp.specifier)) {
+        violations.push({
+          file: rel,
+          rule: "loomer-purity",
+          detail: `packages/loomer/{src,tests} 严禁导入 "${imp.specifier}"（独立开源包须保持零 @veloom/* 与零 electron 依赖）`,
+        });
+      }
+    }
+
+    const kind = rel.endsWith(".tsx") || rel.endsWith(".jsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const sf = ts.createSourceFile(rel, content, ts.ScriptTarget.ES2023, false, kind);
+    const scanRequire = (node: ts.Node): void => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "require" &&
+        node.arguments.length === 1 &&
+        ts.isStringLiteralLike(node.arguments[0]!) &&
+        LOOMER_FORBIDDEN_IMPORT_RE.test(node.arguments[0]!.text)
+      ) {
+        violations.push({
+          file: rel,
+          rule: "loomer-purity",
+          detail: `packages/loomer/{src,tests} 严禁通过 require() 导入 "${node.arguments[0]!.text}"`,
+        });
+      }
+      ts.forEachChild(node, scanRequire);
+    };
+    scanRequire(sf);
+
+    for (const { pattern, label } of LOOMER_FORBIDDEN_TOKENS) {
+      if (pattern.test(content)) {
+        violations.push({
+          file: rel,
+          rule: "loomer-purity",
+          detail: `packages/loomer/{src,tests} 严禁出现宿主耦合引用 "${label}"`,
+        });
+      }
+    }
+  }
+
+  const loomerPkgPath = join(repoRoot, "packages/loomer/package.json");
+  if (existsSync(loomerPkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(loomerPkgPath, "utf8")) as {
+        license?: string;
+        dependencies?: Record<string, string>;
+        optionalDependencies?: Record<string, string>;
+        peerDependencies?: Record<string, string>;
+      };
+      if (pkg.license !== "Apache-2.0") {
+        violations.push({
+          file: "packages/loomer/package.json",
+          rule: "loomer-purity",
+          detail: `packages/loomer/package.json 的 license 必须为 "Apache-2.0"（实际: "${String(pkg.license ?? "")}"）`,
+        });
+      }
+      const depNames = Object.keys(pkg.dependencies ?? {}).sort();
+      if (depNames.length !== 1 || depNames[0] !== "zod") {
+        violations.push({
+          file: "packages/loomer/package.json",
+          rule: "loomer-purity",
+          detail: `packages/loomer/package.json 的 dependencies 必须且仅能包含 "zod"（实际: [${depNames.join(", ")}]）`,
+        });
+      }
+      for (const field of ["optionalDependencies", "peerDependencies"] as const) {
+        for (const dep of Object.keys(pkg[field] ?? {})) {
+          if (LOOMER_FORBIDDEN_IMPORT_RE.test(dep)) {
+            violations.push({
+              file: "packages/loomer/package.json",
+              rule: "loomer-purity",
+              detail: `packages/loomer/package.json 的 ${field} 严禁声明 "${dep}"`,
+            });
+          }
+        }
+      }
+    } catch (err) {
+      violations.push({
+        file: "packages/loomer/package.json",
+        rule: "loomer-purity",
+        detail: `无法解析 packages/loomer/package.json: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+
+  return violations;
+}
+
 export function checkArchRules(
   repoRoot: string,
   legacyCycleBaseline: ReadonlySet<string> = LEGACY_RUNTIME_CYCLE_MEMBERS
@@ -615,6 +729,9 @@ export function checkArchRules(
       }
     }
   }
+
+  // 4. Standalone @loomer/core OSS purity guard
+  violations.push(...checkLoomerPurity(repoRoot));
 
   return {
     scannedFiles: tsFiles.length + cssFiles.length,

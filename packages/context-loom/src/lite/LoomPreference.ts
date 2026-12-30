@@ -1,148 +1,98 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { z } from "zod";
+import {
+  extractDiffWindow,
+  isNotificationPreference,
+  isPreferenceStopped,
+  NOTIFICATION_DISMISS_STRIKE_THRESHOLD,
+  type NotificationPreferenceTuple as LoomerNotificationTuple,
+  normalizeFilePreferenceTarget,
+  notificationScopeTarget,
+  type PreferenceMeta,
+  parsePreferenceMeta,
+  preferenceEvidenceCount,
+  resolveNotificationTupleFromInput,
+  sanitizePreferenceMetaForBackup,
+  shouldDowngradeToDigest as loomerShouldDowngradeToDigest,
+  stopPreference as loomerStopPreference,
+} from "@loomer/core/memory";
 import type { LiteCitation, LiteDomain, LiteFacets } from "@veloom/shared/LoomLite.js";
-import { check, hash, key } from "../core/Contracts.js";
+import { hash, key } from "../core/Contracts.js";
 import { type StylePreferenceOutcome, stylePreferenceSignature } from "./LoomCoreSignatures.js";
-import type { LoomLiteDb } from "./LoomLiteDb.js";
+import type { LiteFact, LoomLiteDb } from "./LoomLiteDb.js";
 import { citedSources } from "./LoomSearch.js";
+import { cachedNodeSqliteDriver } from "./LoomShortFts.js";
 import { runSignature, SignatureExecutionError } from "./LoomSignature.js";
 import {
+  type Card,
+  type Fact,
   getWork,
+  type LiteIO,
+  type Original,
   original,
   parse,
   permitted,
   refsOf,
-  type Card,
-  type Fact,
-  type LiteIO,
-  type Original,
   type Work,
 } from "./LoomWork.js";
 
-export interface PreferenceMeta {
-  v: 1;
-  kind?: "style" | "notification";
-  applicability: "target" | "global" | "unknown";
-  status: "active" | "stopped";
-  /** Irreversible SHA-256 hashes of independent adoption/dismiss events (never raw addresses/permits/text). */
-  evidenceKeys: string[];
-  counterexampleKeys?: string[];
-  counterexampleAt?: number;
-  stoppedAt?: number;
+export {
+  extractDiffWindow,
+  isNotificationPreference,
+  isPreferenceStopped,
+  NOTIFICATION_DISMISS_STRIKE_THRESHOLD,
+  normalizeFilePreferenceTarget,
+  notificationScopeTarget,
+  parsePreferenceMeta,
+  type PreferenceMeta,
+  preferenceEvidenceCount,
+  sanitizePreferenceMetaForBackup,
+};
+
+export interface NotificationPreferenceTuple extends Omit<LoomerNotificationTuple, "domain"> {
+  domain: LiteDomain;
 }
 
-const preferenceMetaSchema = z.object({
-  v: z.literal(1),
-  kind: z.enum(["style", "notification"]).optional(),
-  applicability: z.enum(["target", "global", "unknown"]).default("unknown"),
-  status: z.enum(["active", "stopped"]).default("active"),
-  evidenceKeys: z.array(z.string().min(8).max(128)).max(64).default([]),
-  counterexampleKeys: z.array(z.string().min(8).max(128)).max(32).optional(),
-  counterexampleAt: z.number().int().nonnegative().optional(),
-  stoppedAt: z.number().int().nonnegative().optional(),
-});
-
-export function parsePreferenceMeta(raw: string | null | undefined): PreferenceMeta | undefined {
-  if (!raw) return undefined;
-  try {
-    const parsed = preferenceMetaSchema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : undefined;
-  } catch {
-    return undefined;
+export function resolveNotificationTupleFromWorkInput(
+  domain: LiteDomain,
+  input: {
+    topicKey?: string | null;
+    title?: string | null;
+    counterpartyId?: string | null;
+    threadKey?: string | null;
+    citedOriginals: ReadonlyArray<
+      Pick<
+        Original,
+        "source_id" | "origin_class" | "category" | "thread_key" | "recipient_scope" | "actor_id"
+      >
+    >;
   }
+): { tuple: NotificationPreferenceTuple; displayTopic: string } | undefined {
+  return resolveNotificationTupleFromInput(domain, { ...input, locale: "zh-CN" }) as
+    | { tuple: NotificationPreferenceTuple; displayTopic: string }
+    | undefined;
 }
 
-export function sanitizePreferenceMetaForBackup(raw: string | null | undefined): string | null {
-  const meta = parsePreferenceMeta(raw);
-  if (!meta) return null;
-  const clean: PreferenceMeta = {
-    v: 1,
-    ...(meta.kind ? { kind: meta.kind } : {}),
-    applicability: meta.applicability,
-    status: meta.status,
-    evidenceKeys: meta.evidenceKeys.filter((k) => /^[a-f0-9]{16,128}$/i.test(k)).slice(0, 64),
-    ...(meta.counterexampleKeys?.length
-      ? {
-          counterexampleKeys: meta.counterexampleKeys
-            .filter((k) => /^[a-f0-9]{16,128}$/i.test(k))
-            .slice(0, 32),
-        }
-      : {}),
-    ...(meta.counterexampleAt != null && Number.isSafeInteger(meta.counterexampleAt)
-      ? { counterexampleAt: meta.counterexampleAt }
-      : {}),
-    ...(meta.stoppedAt != null && Number.isSafeInteger(meta.stoppedAt) ? { stoppedAt: meta.stoppedAt } : {}),
-  };
-  return JSON.stringify(clean);
+export function stopPreference(store: LoomLiteDb, factId: string, now = Date.now()): void {
+  loomerStopPreference(
+    {
+      driver: cachedNodeSqliteDriver(store.db),
+      shortFtsOptions: { namespace: "veloom" },
+      locale: "zh-CN",
+      tx: (fn) => store.tx(fn),
+      fact: (input, ts, opts) => store.fact(input as LiteFact, ts, opts),
+    },
+    factId,
+    now
+  );
 }
 
-export function isPreferenceStopped(fact: Pick<Fact, "preference_json">): boolean {
-  return parsePreferenceMeta(fact.preference_json)?.status === "stopped";
-}
-
-export function isNotificationPreference(fact: Pick<Fact, "preference_json">): boolean {
-  return parsePreferenceMeta(fact.preference_json)?.kind === "notification";
-}
-
-/**
- * Normalize a workspace file path, locator, or artifact title into `file:<ext>:<basename>`
- * (lowercase extension without leading dot, lowercase filename stem without trailing `.ext`)
- * so file-editing preferences match `extractTargetHints` deterministically.
- */
-export function normalizeFilePreferenceTarget(
-  rawPathOrTitle: string | undefined | null,
-  fallbackExt = "txt"
-): string | undefined {
-  const cleaned = (rawPathOrTitle ?? "").trim().replaceAll("\\", "/");
-  if (!cleaned) return undefined;
-  const leaf = cleaned.split("/").filter(Boolean).pop()?.trim().toLowerCase();
-  if (!leaf) return undefined;
-  const extMatch = /\.([a-z0-9]{1,12})$/.exec(leaf);
-  const cleanFallback = fallbackExt.trim().replace(/^\.+/, "").toLowerCase() || "txt";
-  const ext = extMatch ? extMatch[1]! : cleanFallback;
-  const stem = (extMatch ? leaf.slice(0, -extMatch[0].length) : leaf).trim();
-  if (!stem) return undefined;
-  return `file:${ext}:${stem}`;
-}
-
-export function preferenceEvidenceCount(fact: Pick<Fact, "preference_json" | "confidence">): number {
-  const meta = parsePreferenceMeta(fact.preference_json);
-  if (meta) return meta.evidenceKeys.length;
-  return Number(fact.confidence ?? 0) >= 0.55 ? 2 : 1;
-}
-
-/**
- * Extract a diff-centered window around the actual user edit so changes deep inside
- * long documents/drafts are never truncated away by a fixed leading slice.
- */
-export function extractDiffWindow(
-  before: string,
-  after: string,
-  contextPadding = 1200,
-  maxWindow = 6000
-): { beforeExcerpt: string; afterExcerpt: string; diffChars: number } {
-  let first = 0;
-  let tail = 0;
-  const minLen = Math.min(before.length, after.length);
-  while (first < minLen && before[first] === after[first]) first += 1;
-  while (tail < minLen - first && before.at(-tail - 1) === after.at(-tail - 1)) tail += 1;
-  const diffChars = Math.max(before.length, after.length) - first - tail;
-
-  const sliceAround = (text: string): string => {
-    if (text.length <= maxWindow) return text;
-    const changeEnd = Math.max(first, text.length - tail);
-    const start = Math.max(0, first - contextPadding);
-    const end = Math.min(text.length, Math.max(changeEnd + contextPadding, start + maxWindow));
-    const boundedEnd = Math.min(end, start + maxWindow);
-    return (start > 0 ? "…" : "") + text.slice(start, boundedEnd) + (boundedEnd < text.length ? "…" : "");
-  };
-
-  return {
-    beforeExcerpt: sliceAround(before),
-    afterExcerpt: sliceAround(after),
-    diffChars,
-  };
+export function shouldDowngradeToDigest(
+  db: DatabaseSync,
+  tuple: NotificationPreferenceTuple | undefined,
+  now = Date.now()
+): { downgrade: boolean; factId?: string } {
+  return loomerShouldDowngradeToDigest(cachedNodeSqliteDriver(db), tuple, now);
 }
 
 function mergeCitationsJson(leftJson: string, rightJson: string): string {
@@ -178,7 +128,6 @@ export interface AppliedPreferenceInput {
   cardId: string;
   productId: string;
   revision: number;
-  /** Optional delivery/receipt event key; hashed irreversibly before persistence. */
   eventKey?: string;
 }
 
@@ -368,7 +317,6 @@ export async function learnPreference(
       return;
     }
 
-    // action === "support"
     const nextEvidenceKeys = [...priorMeta.evidenceKeys, dedupKey].slice(-64);
     const hasCounterexamples = (priorMeta.counterexampleKeys?.length ?? 0) > 0;
     const nextConfidence = nextEvidenceKeys.length >= 2 && !hasCounterexamples ? 0.55 : 0.25;
@@ -417,124 +365,6 @@ export async function learnPreference(
         .run(nextId, livePrior.fact_id);
     }
   });
-}
-
-/**
- * Explicitly stop adopting an inferred (or active) preference fact.
- * Marks preference_json.status = 'stopped' and closes its active recording interval
- * without mutating historical delivery receipts.
- */
-export function stopPreference(store: LoomLiteDb, factId: string, now = Date.now()): void {
-  store.tx(() => {
-    const row = store.db
-      .prepare("SELECT * FROM narrative_facts WHERE fact_id=? AND recorded_until IS NULL")
-      .get(factId) as unknown as Fact | undefined;
-    check(row && row.fact_kind === "preference", "该偏好记录不存在或已停用");
-    const existing = parsePreferenceMeta(row.preference_json) ?? {
-      v: 1 as const,
-      applicability: row.scope_target === "*" ? ("unknown" as const) : ("target" as const),
-      status: "active" as const,
-      evidenceKeys: [],
-    };
-    const nextMeta: PreferenceMeta = {
-      ...existing,
-      status: "stopped",
-      stoppedAt: now,
-    };
-    const closeStmt = store.db.prepare(
-      "UPDATE narrative_facts SET preference_json=?, recorded_until=max(created_at,?), review_at=NULL WHERE fact_id=? AND recorded_until IS NULL"
-    );
-    closeStmt.run(JSON.stringify(nextMeta), now, factId);
-    if (existing.kind === "notification" || row.scope_target.startsWith("notify:")) {
-      const siblings = store.db
-        .prepare(
-          "SELECT * FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND recorded_until IS NULL AND fact_id<>?"
-        )
-        .all(row.domain, row.scope_target, factId) as unknown as Fact[];
-      for (const sibling of siblings) {
-        if (!isNotificationPreference(sibling) && !sibling.scope_target.startsWith("notify:")) continue;
-        const sibMeta = parsePreferenceMeta(sibling.preference_json) ?? {
-          v: 1 as const,
-          kind: "notification" as const,
-          applicability: "target" as const,
-          status: "active" as const,
-          evidenceKeys: [],
-        };
-        const stoppedSibMeta: PreferenceMeta = {
-          ...sibMeta,
-          kind: "notification",
-          status: "stopped",
-          stoppedAt: now,
-        };
-        closeStmt.run(JSON.stringify(stoppedSibMeta), now, sibling.fact_id);
-      }
-    }
-  });
-}
-
-export interface NotificationPreferenceTuple {
-  domain: LiteDomain;
-  sourceId: string;
-  threadOrCounterparty: string;
-  topicKey: string;
-}
-
-export const NOTIFICATION_DISMISS_STRIKE_THRESHOLD = 3;
-
-export function notificationScopeTarget(tuple: NotificationPreferenceTuple): string {
-  const digest = hash(
-    "notify-scope-v1",
-    tuple.domain,
-    tuple.sourceId.trim().toLowerCase(),
-    tuple.threadOrCounterparty.trim().toLowerCase(),
-    tuple.topicKey.trim().toLowerCase()
-  ).slice(0, 32);
-  return `notify:${digest}`;
-}
-
-export function resolveNotificationTupleFromWorkInput(
-  domain: LiteDomain,
-  input: {
-    topicKey?: string | null;
-    title?: string | null;
-    counterpartyId?: string | null;
-    threadKey?: string | null;
-    citedOriginals: ReadonlyArray<
-      Pick<
-        Original,
-        "source_id" | "origin_class" | "category" | "thread_key" | "recipient_scope" | "actor_id"
-      >
-    >;
-  }
-): { tuple: NotificationPreferenceTuple; displayTopic: string } | undefined {
-  const primary =
-    input.citedOriginals.find((o) => o.origin_class !== "owner" && o.category !== "agent_decision") ??
-    input.citedOriginals[0];
-  const sourceId = (primary?.source_id ?? "").trim().toLowerCase();
-  const threadOrCounterparty = (
-    primary?.origin_class === "group_or_cc"
-      ? input.threadKey ||
-        primary.thread_key ||
-        primary.recipient_scope ||
-        input.counterpartyId ||
-        primary.actor_id ||
-        ""
-      : input.counterpartyId ||
-        primary?.actor_id ||
-        input.threadKey ||
-        primary?.thread_key ||
-        primary?.recipient_scope ||
-        ""
-  )
-    .trim()
-    .toLowerCase();
-  const rawTopic = (input.topicKey || input.title || "").trim();
-  const topicKey = rawTopic.toLowerCase();
-  if (!sourceId && !threadOrCounterparty && !topicKey) return undefined;
-  return {
-    tuple: { domain, sourceId, threadOrCounterparty, topicKey },
-    displayTopic: rawTopic || "相关动态",
-  };
 }
 
 export function resolveNotificationTupleFromCard(
@@ -598,10 +428,6 @@ function hasRecentAdoptionForTuple(
   return false;
 }
 
-/**
- * Reset any unconfirmed (< 3 strikes) consecutive notification-dismiss counter when
- * the user adopts, edits, chooses an option on, or completes an item of the same tuple.
- */
 export function recordNotificationAdoption(
   store: LoomLiteDb,
   targetCardOrWork: Pick<Card, "card_id" | "work_id" | "domain" | "title" | "citations_json"> | Work,
@@ -634,7 +460,6 @@ export function recordNotificationAdoption(
     )
     .get(tuple.domain, scopeTarget, now) as unknown as Fact | undefined;
   if (!activeRow || !isNotificationPreference(activeRow) || isPreferenceStopped(activeRow)) return;
-  // Only reset unconfirmed (< 3 strikes) streaks; once activated (>= 0.55), only explicit stopPreference revokes it.
   if (Number(activeRow.confidence ?? 0) >= 0.55) return;
   const meta = parsePreferenceMeta(activeRow.preference_json);
   if (!meta) return;
@@ -651,12 +476,6 @@ export function recordNotificationAdoption(
   ).run(JSON.stringify(nextMeta), now, activeRow.fact_id);
 }
 
-/**
- * Record a card `dismiss` signal under `kind: "notification"`.
- * Activates digest downgrade (`confidence = 0.75 >= 0.55`) after 3 consecutive ignores
- * of the same `(domain, sourceId, threadOrCounterparty, topicKey)` with 0 adoptions,
- * OR immediately when `opts.muteTopic === true`.
- */
 export function recordNotificationDismiss(
   store: LoomLiteDb,
   card: Pick<Card, "card_id" | "work_id" | "domain" | "title" | "citations_json">,
@@ -759,26 +578,4 @@ export function recordNotificationDismiss(
     }
     return { factId, downgraded, dismissCount: nextKeys.length };
   });
-}
-
-/**
- * Check whether an active, non-stopped notification-downgrade preference applies
- * to the given `(domain, sourceId, threadOrCounterparty, topicKey)` tuple.
- */
-export function shouldDowngradeToDigest(
-  db: DatabaseSync,
-  tuple: NotificationPreferenceTuple | undefined,
-  now = Date.now()
-): { downgrade: boolean; factId?: string } {
-  if (!tuple) return { downgrade: false };
-  const scopeTarget = notificationScopeTarget(tuple);
-  const row = db
-    .prepare(
-      "SELECT * FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND recorded_until IS NULL AND (invalid_at IS NULL OR invalid_at>?) AND confidence>=0.55 ORDER BY created_at DESC, rowid DESC LIMIT 1"
-    )
-    .get(tuple.domain, scopeTarget, now) as unknown as Fact | undefined;
-  if (!row || !isNotificationPreference(row) || isPreferenceStopped(row) || !permitted(db, row, false)) {
-    return { downgrade: false };
-  }
-  return { downgrade: true, factId: row.fact_id };
 }

@@ -1,3 +1,8 @@
+import {
+  normalizeStagedPayload,
+  normalizeStagedTables,
+  serializeSearchInputToCanonicalQuery,
+} from "@loomer/core/proactive";
 import { z } from "zod";
 import { toOpenAiStrictSchema, toStandardToolJsonSchema } from "./JsonSchemaTargets.js";
 import { eventBatchLimits } from "./LoomCoreTypes.js";
@@ -75,63 +80,7 @@ export type LoomSearchInput = z.infer<typeof loomSearchInputSchema>;
  * `LoomiContext.ts`, and `LiteTools.ts`.
  */
 export function serializeLoomSearchInputToCanonicalQuery(input: LoomSearchInput | string): string {
-  if (typeof input === "string") return input.trim();
-
-  if (
-    input.mode === "calendar" ||
-    typeof input.calendarFrom === "string" ||
-    typeof input.calendarUntil === "string"
-  ) {
-    return JSON.stringify({
-      calendarFrom: input.calendarFrom ?? "",
-      calendarUntil: input.calendarUntil ?? "",
-    });
-  }
-
-  if (input.mode === "card" || (typeof input.card === "string" && input.card.trim())) {
-    return JSON.stringify({ card: (input.card ?? "").trim() });
-  }
-
-  if (input.mode === "original" || (typeof input.original === "string" && input.original.trim())) {
-    return JSON.stringify({ original: (input.original ?? "").trim() });
-  }
-
-  if (input.mode === "products" || typeof input.productSearch === "string") {
-    return JSON.stringify({ productSearch: input.productSearch ?? "" });
-  }
-
-  const trimmedText = input.text?.trim() || undefined;
-  const trimmedTerms = input.terms?.map((s) => s.trim()).filter(Boolean);
-  const trimmedTopic = input.topic?.trim() || undefined;
-  const hasStructuredV1Fields =
-    input.mode === "overview" ||
-    Boolean(trimmedTerms?.length) ||
-    Boolean(input.time) ||
-    Boolean(trimmedTopic) ||
-    input.detail !== undefined ||
-    input.related !== undefined;
-
-  if (hasStructuredV1Fields) {
-    const fallbackText =
-      !trimmedText && input.query && !input.query.trim().startsWith("{") ? input.query.trim() : undefined;
-    const resolvedText = trimmedText ?? fallbackText;
-    const needsOverviewFlag =
-      input.mode === "overview" ||
-      (!resolvedText && !(trimmedTerms && trimmedTerms.length > 0) && !input.time);
-    const payload: Record<string, unknown> = { v: 1 };
-    if (resolvedText) payload.text = resolvedText;
-    if (trimmedTerms?.length) payload.terms = trimmedTerms;
-    if (input.time) payload.time = input.time;
-    if (trimmedTopic) payload.topic = trimmedTopic;
-    if (input.detail) payload.detail = input.detail;
-    if (needsOverviewFlag) payload.overview = true;
-    if (input.related !== undefined) payload.related = input.related;
-    return JSON.stringify(payload);
-  }
-
-  if (trimmedText) return trimmedText;
-  if (typeof input.query === "string") return input.query.trim();
-  return "";
+  return serializeSearchInputToCanonicalQuery(input);
 }
 
 export const loomSearchToolDescriptor = {
@@ -635,46 +584,7 @@ export interface NormalizedPresentTable {
  * `tables[].rows` inputs without loss.
  */
 export function normalizePresentTables(rawTables: unknown): unknown {
-  if (!Array.isArray(rawTables)) return rawTables;
-  return rawTables.map((entry) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
-    const table = entry as Record<string, unknown>;
-    if (Array.isArray(table.rows)) {
-      if ("cells" in table) {
-        const { cells: _unusedCells, ...rest } = table;
-        return rest;
-      }
-      return table;
-    }
-    if (!Array.isArray(table.cells) || !Array.isArray(table.columns)) {
-      return table;
-    }
-    const cols = table.columns.filter(
-      (c): c is { key: string } =>
-        Boolean(c) && typeof c === "object" && typeof (c as { key?: unknown }).key === "string"
-    );
-    if (cols.length !== table.columns.length) return table;
-    const rows: Array<Record<string, string | number>> = [];
-    for (const rawRow of table.cells) {
-      if (!Array.isArray(rawRow)) {
-        throw new Error("表格 cells 每行必须是单元格数组");
-      }
-      if (rawRow.length !== cols.length) {
-        throw new Error(`表格行单元格数（${rawRow.length}）与列数（${cols.length}）不一致`);
-      }
-      const record: Record<string, string | number> = {};
-      for (let i = 0; i < cols.length; i += 1) {
-        const cell = rawRow[i];
-        if (typeof cell !== "string" && (typeof cell !== "number" || !Number.isFinite(cell))) {
-          throw new Error(`表格第 ${i + 1} 列单元格必须为字符串或有限数字`);
-        }
-        record[cols[i]!.key] = cell;
-      }
-      rows.push(record);
-    }
-    const { cells: _convertedCells, ...rest } = table;
-    return { ...rest, rows };
-  });
+  return normalizeStagedTables(rawTables, { locale: "zh-CN" });
 }
 
 /**
@@ -682,20 +592,7 @@ export function normalizePresentTables(rawTables: unknown): unknown {
  * to `rows` while keeping legacy `rows` and all other fields intact).
  */
 export function normalizePresentPayload(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-  const obj = raw as Record<string, unknown>;
-  if (!obj.facets || typeof obj.facets !== "object" || Array.isArray(obj.facets)) {
-    return obj;
-  }
-  const facets = obj.facets as Record<string, unknown>;
-  if (!Array.isArray(facets.tables)) return obj;
-  return {
-    ...obj,
-    facets: {
-      ...facets,
-      tables: normalizePresentTables(facets.tables),
-    },
-  };
+  return normalizeStagedPayload(raw, { locale: "zh-CN" });
 }
 
 export const presentToolStrictSchema = toOpenAiStrictSchema(LOOMI_PRESENT_TOOL_NAME, presentToolWireSchema);

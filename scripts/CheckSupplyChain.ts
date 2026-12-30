@@ -311,7 +311,7 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
   let checkedPackages = 0;
   for (const [pkgKey, meta] of Object.entries(packages)) {
     // Audit all third-party packages, both hoisted (`node_modules/*`) and nested (`packages/*/node_modules/*`);
-    // skip root, workspace symlinks, and first-party workspace directories (Veloom's own AGPL-3.0-only).
+    // skip root, workspace symlinks, and first-party workspace directories (Veloom's own Apache-2.0).
     const isThirdParty = pkgKey.startsWith("node_modules/") || pkgKey.includes("/node_modules/");
     if (!pkgKey || meta.link || !isThirdParty) continue;
     checkedPackages++;

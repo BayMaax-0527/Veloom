@@ -1,0 +1,87 @@
+{
+  "name": "@loomer/core",
+  "version": "0.1.0",
+  "description": "Local-first evidence memory, declarative structured cognition (LDCE), proactive triage, and safe action ledger engine for any AI agent.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "main": "./src/Index.ts",
+  "types": "./src/Index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/Index.ts",
+      "import": "./src/Index.ts",
+      "default": "./src/Index.ts"
+    },
+    "./ldce": {
+      "types": "./src/ldce/Index.ts",
+      "import": "./src/ldce/Index.ts",
+      "default": "./src/ldce/Index.ts"
+    },
+    "./memory": {
+      "types": "./src/memory/Index.ts",
+      "import": "./src/memory/Index.ts",
+      "default": "./src/memory/Index.ts"
+    },
+    "./proactive": {
+      "types": "./src/proactive/Index.ts",
+      "import": "./src/proactive/Index.ts",
+      "default": "./src/proactive/Index.ts"
+    },
+    "./delivery": {
+      "types": "./src/delivery/Index.ts",
+      "import": "./src/delivery/Index.ts",
+      "default": "./src/delivery/Index.ts"
+    },
+    "./mcp": {
+      "types": "./src/mcp/Index.ts",
+      "import": "./src/mcp/Index.ts",
+      "default": "./src/mcp/Index.ts"
+    },
+    "./eval": {
+      "types": "./src/eval/Index.ts",
+      "import": "./src/eval/Index.ts",
+      "default": "./src/eval/Index.ts"
+    },
+    "./storage": {
+      "types": "./src/storage/Index.ts",
+      "import": "./src/storage/Index.ts",
+      "default": "./src/storage/Index.ts"
+    },
+    "./privacy": {
+      "types": "./src/privacy/Index.ts",
+      "import": "./src/privacy/Index.ts",
+      "default": "./src/privacy/Index.ts"
+    }
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "ai-agent",
+    "agent-memory",
+    "bi-temporal",
+    "structured-outputs",
+    "zod",
+    "json-schema",
+    "proactive-agent",
+    "mcp",
+    "sqlite",
+    "local-first",
+    "typescript"
+  ],
+  "author": "BayMaax-0527 & Loomer Contributors",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BayMaax-0527/loomer.git"
+  },
+  "dependencies": {
+    "zod": "^4.0.0"
+  }
+}

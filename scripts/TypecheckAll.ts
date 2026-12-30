@@ -7,6 +7,7 @@ const tscEntry = join(repoRoot, "node_modules", "typescript", "bin", "tsc");
 
 const TSCONFIGS = [
   "tsconfig.json",
+  "packages/loomer/tsconfig.json",
   "packages/shared/tsconfig.json",
   "packages/config-store/tsconfig.json",
   "packages/acp-gateway/tsconfig.json",
