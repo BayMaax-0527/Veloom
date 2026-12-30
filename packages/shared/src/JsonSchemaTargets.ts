@@ -47,32 +47,16 @@ export class ForcedBooleanGateError extends Error {
 }
 
 type JsonSchemaNode = Record<string, unknown>;
-type TransformMode = "openai" | "gemini";
+type TransformMode = "openai" | "gemini" | "standard";
 
-const GEMINI_STRIPPED = new Set([
-  "$schema",
-  "$id",
-  "$comment",
-  "$defs",
-  "definitions",
-  "examples",
-  "default",
-  "minLength",
-  "maxLength",
-  "pattern",
-  "format",
-  "propertyNames",
-]);
+const GEMINI_STRIPPED = new Set(
+  "$schema $id $comment $defs definitions examples default minLength maxLength pattern format propertyNames".split(
+    " "
+  )
+);
 const OPENAI_STRIPPED = new Set([
   ...GEMINI_STRIPPED,
-  "minItems",
-  "maxItems",
-  "uniqueItems",
-  "minimum",
-  "maximum",
-  "exclusiveMinimum",
-  "exclusiveMaximum",
-  "multipleOf",
+  ..."minItems maxItems uniqueItems minimum maximum exclusiveMinimum exclusiveMaximum multipleOf".split(" "),
 ]);
 const STRICT_SCALAR_FALLBACK: JsonSchemaNode = {
   anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }, { type: "null" }],
@@ -109,6 +93,26 @@ function toBaseJsonSchema(wireSchema: z.ZodType): JsonSchemaNode {
   return raw;
 }
 
+function extractDefs(root: JsonSchemaNode): Record<string, JsonSchemaNode> {
+  const defs: Record<string, JsonSchemaNode> = {};
+  for (const key of ["$defs", "definitions"] as const) {
+    const box = root[key];
+    if (!isObj(box)) continue;
+    for (const [k, v] of Object.entries(box)) if (isObj(v)) defs[k] = v;
+  }
+  return defs;
+}
+
+function lookupRefTarget(
+  ref: string,
+  root: JsonSchemaNode,
+  defs: Record<string, JsonSchemaNode>
+): JsonSchemaNode | null {
+  if (ref === "#") return root;
+  const match = /^#\/(?:\$defs|definitions)\/(.+)$/.exec(ref);
+  return match ? (defs[decodeURIComponent(match[1]!.replace(/~1/g, "/").replace(/~0/g, "~"))] ?? null) : null;
+}
+
 function inlineSchemaRefs(
   node: unknown,
   root: JsonSchemaNode,
@@ -120,13 +124,7 @@ function inlineSchemaRefs(
   if (typeof node.$ref === "string") {
     const ref = node.$ref;
     if (resolving.has(ref)) return { ...STRICT_SCALAR_FALLBACK };
-    const match = /^#\/(?:\$defs|definitions)\/(.+)$/.exec(ref);
-    const target =
-      ref === "#"
-        ? root
-        : match
-          ? (defs[decodeURIComponent(match[1]!.replace(/~1/g, "/").replace(/~0/g, "~"))] ?? null)
-          : null;
+    const target = lookupRefTarget(ref, root, defs);
     if (target) {
       const nextResolving = new Set(resolving).add(ref);
       const { $ref: _ignored, ...siblings } = node;
@@ -144,13 +142,7 @@ function inlineSchemaRefs(
 }
 
 function resolveAndInlineRoot(rawSchema: JsonSchemaNode): JsonSchemaNode {
-  const defs: Record<string, JsonSchemaNode> = {};
-  for (const key of ["$defs", "definitions"] as const) {
-    const box = rawSchema[key];
-    if (!isObj(box)) continue;
-    for (const [k, v] of Object.entries(box)) if (isObj(v)) defs[k] = v;
-  }
-  const inlined = inlineSchemaRefs(rawSchema, rawSchema, defs);
+  const inlined = inlineSchemaRefs(rawSchema, rawSchema, extractDefs(rawSchema));
   if (!isObj(inlined)) throw new Error("Resolved JSON Schema root must be an object");
   return inlined;
 }
@@ -162,18 +154,17 @@ function isForcedTrueBooleanSchema(node: JsonSchemaNode): boolean {
     const branches = node[unionKey];
     if (!Array.isArray(branches) || branches.length === 0) continue;
     const nonNull = branches.filter((b) => !(isObj(b) && b.type === "null"));
-    if (nonNull.length === 1 && isObj(nonNull[0]) && isForcedTrueBooleanSchema(nonNull[0])) return true;
+    if (nonNull.length > 0 && nonNull.every((b) => isObj(b) && isForcedTrueBooleanSchema(b))) return true;
   }
-  return false;
+  return Array.isArray(node.allOf) && node.allOf.some((b) => isObj(b) && isForcedTrueBooleanSchema(b));
 }
 
 function getBooleanLiteral(node: unknown): boolean | null {
   if (!isObj(node)) return null;
   if (typeof node.const === "boolean") return node.const;
-  if (Array.isArray(node.enum) && node.enum.length === 1 && typeof node.enum[0] === "boolean") {
-    return node.enum[0];
-  }
-  return null;
+  return Array.isArray(node.enum) && node.enum.length === 1 && typeof node.enum[0] === "boolean"
+    ? node.enum[0]
+    : null;
 }
 
 function findBalancedBooleanDiscriminants(variants: readonly unknown[]): Set<string> {
@@ -193,13 +184,15 @@ export function assertNoForcedBooleanGate(
   rawSchema: unknown,
   discriminantKeys?: ReadonlySet<string> | readonly string[]
 ): void {
+  if (!isObj(rawSchema)) return;
+  const target =
+    "$defs" in rawSchema || "definitions" in rawSchema ? resolveAndInlineRoot(rawSchema) : rawSchema;
   const explicit = toKeySet(discriminantKeys);
   const visited = new WeakSet<object>();
 
   const walk = (node: unknown, path: string, activeDisc: ReadonlySet<string>): void => {
     if (!isObj(node) || visited.has(node)) return;
     visited.add(node);
-
     if (isObj(node.properties)) {
       for (const [propName, propSchema] of Object.entries(node.properties)) {
         const propPath = path ? `${path}.${propName}` : propName;
@@ -228,12 +221,8 @@ export function assertNoForcedBooleanGate(
         walk(node.prefixItems[i], `${path}[${i}]`, explicit);
     }
     if (isObj(node.additionalProperties)) walk(node.additionalProperties, `${path}.*`, explicit);
-    for (const defKey of ["$defs", "definitions"] as const) {
-      const defs = node[defKey];
-      if (isObj(defs)) for (const [k, v] of Object.entries(defs)) walk(v, `${defKey}.${k}`, explicit);
-    }
   };
-  walk(rawSchema, "", explicit);
+  walk(target, "", explicit);
 }
 
 const inferJsonType = (v: unknown): string =>
@@ -317,9 +306,15 @@ function transformSchemaNode(rawNode: JsonSchemaNode, mode: TransformMode): Json
   if ("const" in node) {
     const val = node.const;
     delete node.const;
-    if (!("type" in node)) node.type = inferJsonType(val);
-    node.enum = [val];
+    if (val === null) {
+      node.type = "null";
+      delete node.enum;
+    } else {
+      if (!("type" in node)) node.type = inferJsonType(val);
+      node.enum = [val];
+    }
   }
+  if (node.type === "null") delete node.enum;
   if (Array.isArray(node.type)) {
     const types = node.type.filter((t): t is string => typeof t === "string");
     if (types.length === 1) node.type = types[0];
@@ -329,7 +324,7 @@ function transformSchemaNode(rawNode: JsonSchemaNode, mode: TransformMode): Json
     const rawBranches = node[unionKey];
     if (!Array.isArray(rawBranches)) continue;
     delete node[unionKey];
-    if (mode === "gemini") {
+    if (mode !== "openai") {
       const branches = rawBranches.map((b) =>
         isObj(b) ? transformSchemaNode(b, mode) : { ...STRICT_SCALAR_FALLBACK }
       );
@@ -393,7 +388,7 @@ function transformSchemaNode(rawNode: JsonSchemaNode, mode: TransformMode): Json
         nextProps[k] = isObj(v) ? transformSchemaNode(v, mode) : { ...STRICT_SCALAR_FALLBACK };
       }
       out.properties = nextProps;
-      out.propertyOrdering = Object.keys(nextProps);
+      if (mode === "gemini") out.propertyOrdering = Object.keys(nextProps);
       if (Array.isArray(node.required)) {
         const req = node.required.filter(
           (r): r is string => typeof r === "string" && Object.hasOwn(nextProps, r)
@@ -405,7 +400,7 @@ function transformSchemaNode(rawNode: JsonSchemaNode, mode: TransformMode): Json
       out.additionalProperties = transformSchemaNode(node.additionalProperties, mode);
     } else {
       out.properties = {};
-      out.propertyOrdering = [];
+      if (mode === "gemini") out.propertyOrdering = [];
       out.additionalProperties = false;
     }
     return out;
@@ -417,15 +412,38 @@ function transformSchemaNode(rawNode: JsonSchemaNode, mode: TransformMode): Json
   return node;
 }
 
+function compileAndGuardRoot(wireSchema: z.ZodType, options: TargetCompileOptions): JsonSchemaNode {
+  const inlined = resolveAndInlineRoot(toBaseJsonSchema(wireSchema));
+  assertNoForcedBooleanGate(inlined, options.discriminantKeys);
+  return inlined;
+}
+
+function injectRationaleOnRoot(
+  root: JsonSchemaNode,
+  rationaleDescription: string | undefined,
+  mode: "openai" | "gemini" | "dsl"
+): void {
+  if (!isObj(root.properties)) return;
+  const nextProps = prependRationaleProperty(root.properties, rationaleDescription);
+  root.properties = nextProps;
+  if (mode === "openai") {
+    root.required = Object.keys(nextProps);
+  } else {
+    if (mode === "gemini") root.propertyOrdering = Object.keys(nextProps);
+    const prevReq = Array.isArray(root.required)
+      ? root.required.filter((r): r is string => typeof r === "string" && r !== "rationale")
+      : [];
+    root.required = ["rationale", ...prevReq];
+  }
+}
+
 /** Compile a Zod wire schema into an OpenAI Strict `json_schema` payload (`{ name, strict: true, schema }`). */
 export function toOpenAiStrictSchema(
   name: string,
   wireSchema: z.ZodType,
   options: TargetCompileOptions = {}
 ): OpenAiStrictJsonSchemaPayload {
-  const base = toBaseJsonSchema(wireSchema);
-  assertNoForcedBooleanGate(base, options.discriminantKeys);
-  const inlined = resolveAndInlineRoot(base);
+  const inlined = compileAndGuardRoot(wireSchema, options);
   if (inlined.type !== "object" || "anyOf" in inlined || "oneOf" in inlined) {
     throw new Error(
       `OpenAI strict schema "${name}" requires a root object schema (found "${String(inlined.type ?? "union")}")`
@@ -435,11 +453,16 @@ export function toOpenAiStrictSchema(
   if (strictRoot.type !== "object" || !isObj(strictRoot.properties)) {
     throw new Error(`OpenAI strict schema "${name}" failed to compile to a root object`);
   }
-  if (options.injectRationale) {
-    strictRoot.properties = prependRationaleProperty(strictRoot.properties, options.rationaleDescription);
-    strictRoot.required = Object.keys(strictRoot.properties as JsonSchemaNode);
-  }
+  if (options.injectRationale) injectRationaleOnRoot(strictRoot, options.rationaleDescription, "openai");
   return { name: sanitizeOpenAiSchemaName(name), strict: true, schema: strictRoot };
+}
+
+/** Compile a Zod wire schema into standard JSON Schema for OpenAI/MCP tools (without Gemini `propertyOrdering`). */
+export function toStandardToolJsonSchema(
+  wireSchema: z.ZodType,
+  options: TargetCompileOptions = {}
+): Record<string, unknown> {
+  return transformSchemaNode(compileAndGuardRoot(wireSchema, options), "standard");
 }
 
 /** Compile a Zod wire schema into Gemini `generationConfig.responseJsonSchema` with `propertyOrdering`. */
@@ -447,17 +470,9 @@ export function toGeminiJsonSchema(
   wireSchema: z.ZodType,
   options: TargetCompileOptions = {}
 ): Record<string, unknown> {
-  const base = toBaseJsonSchema(wireSchema);
-  assertNoForcedBooleanGate(base, options.discriminantKeys);
-  const geminiRoot = transformSchemaNode(resolveAndInlineRoot(base), "gemini");
-  if (options.injectRationale && geminiRoot.type === "object" && isObj(geminiRoot.properties)) {
-    const nextProps = prependRationaleProperty(geminiRoot.properties, options.rationaleDescription);
-    geminiRoot.properties = nextProps;
-    geminiRoot.propertyOrdering = Object.keys(nextProps);
-    const prevReq = Array.isArray(geminiRoot.required)
-      ? geminiRoot.required.filter((r): r is string => typeof r === "string" && r !== "rationale")
-      : [];
-    geminiRoot.required = ["rationale", ...prevReq];
+  const geminiRoot = transformSchemaNode(compileAndGuardRoot(wireSchema, options), "gemini");
+  if (options.injectRationale && geminiRoot.type === "object") {
+    injectRationaleOnRoot(geminiRoot, options.rationaleDescription, "gemini");
   }
   return geminiRoot;
 }
@@ -502,12 +517,8 @@ function renderDslNode(node: unknown, indent = 0): string {
 
 /** Compile a Zod wire schema into an ultra-compact TypeScript/BAML-style type DSL. */
 export function toCompactTypeDsl(wireSchema: z.ZodType, options: TargetCompileOptions = {}): string {
-  const base = toBaseJsonSchema(wireSchema);
-  assertNoForcedBooleanGate(base, options.discriminantKeys);
-  const inlined = resolveAndInlineRoot(base);
-  if (options.injectRationale && isObj(inlined.properties)) {
-    inlined.properties = prependRationaleProperty(inlined.properties, options.rationaleDescription);
-  }
+  const inlined = compileAndGuardRoot(wireSchema, options);
+  if (options.injectRationale) injectRationaleOnRoot(inlined, options.rationaleDescription, "dsl");
   return renderDslNode(inlined, 0);
 }
 
@@ -522,38 +533,24 @@ export function compileOutputContract(
     discriminantKeys: options.discriminantKeys,
     rationaleDescription: options.rationaleDescription,
   };
-  const openAiStrict = toOpenAiStrictSchema(id, wireSchema, baseOpts);
-  const geminiJsonSchema = toGeminiJsonSchema(wireSchema, baseOpts);
-  const compactDsl = toCompactTypeDsl(wireSchema, baseOpts);
   const ratOpts: TargetCompileOptions | undefined = options.complexReasoning
     ? { ...baseOpts, injectRationale: true }
     : undefined;
-  const openAiStrictWithRationale = ratOpts ? toOpenAiStrictSchema(id, wireSchema, ratOpts) : undefined;
-  const geminiJsonSchemaWithRationale = ratOpts ? toGeminiJsonSchema(wireSchema, ratOpts) : undefined;
-  const compactDslWithRationale = ratOpts ? toCompactTypeDsl(wireSchema, ratOpts) : undefined;
-
-  const schemaDigest = sha256Canonical({
+  const payload = {
     id,
     complexReasoning: options.complexReasoning,
-    openAiStrict,
-    openAiStrictWithRationale,
-    geminiJsonSchema,
-    geminiJsonSchemaWithRationale,
-    compactDsl,
-    compactDslWithRationale,
-  });
-
-  return {
-    id,
-    schemaDigest,
-    openAiStrict,
-    ...(openAiStrictWithRationale ? { openAiStrictWithRationale } : {}),
-    geminiJsonSchema,
-    ...(geminiJsonSchemaWithRationale ? { geminiJsonSchemaWithRationale } : {}),
-    compactDsl,
-    ...(compactDslWithRationale ? { compactDslWithRationale } : {}),
-    complexReasoning: options.complexReasoning,
+    openAiStrict: toOpenAiStrictSchema(id, wireSchema, baseOpts),
+    geminiJsonSchema: toGeminiJsonSchema(wireSchema, baseOpts),
+    compactDsl: toCompactTypeDsl(wireSchema, baseOpts),
+    ...(ratOpts
+      ? {
+          openAiStrictWithRationale: toOpenAiStrictSchema(id, wireSchema, ratOpts),
+          geminiJsonSchemaWithRationale: toGeminiJsonSchema(wireSchema, ratOpts),
+          compactDslWithRationale: toCompactTypeDsl(wireSchema, ratOpts),
+        }
+      : {}),
   };
+  return { ...payload, schemaDigest: sha256Canonical(payload) };
 }
 
 interface ZodDefLike {
@@ -573,26 +570,19 @@ interface ZodDefLike {
   entries?: Record<string, unknown>;
 }
 
+const INNER_WRAPPERS = new Set(["optional", "nullable", "default", "prefault", "catch", "readonly"]);
 const getZodDef = (schema: z.ZodType): ZodDefLike => {
   const internal = schema as unknown as { _zod?: { def?: ZodDefLike }; def?: ZodDefLike };
   return internal._zod?.def ?? internal.def ?? {};
 };
-
-function unwrapZodInner(def: ZodDefLike): z.ZodType | undefined {
-  if (def.type === "pipe") return def.in;
-  if (def.type === "lazy") return def.getter?.();
-  if (
-    def.type === "optional" ||
-    def.type === "nullable" ||
-    def.type === "default" ||
-    def.type === "prefault" ||
-    def.type === "catch" ||
-    def.type === "readonly"
-  ) {
-    return def.innerType;
-  }
-  return undefined;
-}
+const unwrapZodInner = (def: ZodDefLike): z.ZodType | undefined =>
+  def.type === "pipe"
+    ? def.in
+    : def.type === "lazy"
+      ? def.getter?.()
+      : def.type && INNER_WRAPPERS.has(def.type)
+        ? def.innerType
+        : undefined;
 
 function schemaAcceptsNull(schema: z.ZodType, seen: WeakSet<object> = new WeakSet()): boolean {
   if (seen.has(schema)) return false;
@@ -701,47 +691,53 @@ function restoreNullsForSchema(schema: z.ZodType, value: unknown): unknown {
   return value;
 }
 
-function extractBalancedJsonObject(text: string): string | null {
-  let start = -1;
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]!;
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') inString = true;
-    else if (ch === "{") {
-      if (depth === 0) start = i;
-      depth += 1;
-    } else if (ch === "}" && depth > 0) {
-      depth -= 1;
-      if (depth === 0 && start >= 0) return text.slice(start, i + 1);
+function tryParseJson(raw: string): { ok: true; value: unknown } | null {
+  try {
+    return { ok: true, value: JSON.parse(raw) };
+  } catch {
+    return null;
+  }
+}
+
+function tryParseBalancedJsonObjects(text: string): { ok: true; value: unknown } | { ok: false } {
+  let attempts = 0;
+  for (let i = 0; i < text.length && attempts < 64; i += 1) {
+    if (text[i] !== "{") continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < text.length; j += 1) {
+      const ch = text[j]!;
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === "{") depth += 1;
+      else if (ch === "}" && --depth === 0) {
+        attempts += 1;
+        const parsed = tryParseJson(text.slice(i, j + 1));
+        if (parsed) return parsed;
+        break;
+      }
     }
   }
-  return null;
+  return { ok: false };
 }
 
 export function extractJsonFromModelText(rawText: string): { ok: true; value: unknown } | { ok: false } {
   const trimmed = rawText.trim();
   if (!trimmed) return { ok: false };
-  for (const candidate of [
-    trimmed,
-    /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)?.[1]?.trim(),
-    extractBalancedJsonObject(trimmed),
-  ]) {
-    if (!candidate) continue;
-    try {
-      return { ok: true, value: JSON.parse(candidate) };
-    } catch {
-      // Try next extraction strategy.
-    }
+  const direct = tryParseJson(trimmed);
+  if (direct) return direct;
+  for (const match of trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    const body = match[1]?.trim();
+    const parsed = body ? tryParseJson(body) : null;
+    if (parsed) return parsed;
   }
-  return { ok: false };
+  return tryParseBalancedJsonObjects(trimmed);
 }
 
 /**

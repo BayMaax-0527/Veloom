@@ -10,6 +10,7 @@ import {
   verifyCompiledPolicySnapshot,
 } from "@veloom/context-loom/lite/LoomCompiledPolicies";
 import { parseLoomSearchQuery } from "@veloom/context-loom/lite/LoomSearchQuery";
+import type { LoomiSetting } from "@veloom/context-loom/lite/LoomSettings";
 import {
   compileSignatureRequest,
   type LoomSignature,
@@ -21,11 +22,13 @@ import {
 import {
   assertNoForcedBooleanGate,
   compileOutputContract,
+  extractJsonFromModelText,
   ForcedBooleanGateError,
   parseWithCompiledSchema,
   toCompactTypeDsl,
   toGeminiJsonSchema,
   toOpenAiStrictSchema,
+  toStandardToolJsonSchema,
 } from "@veloom/shared/JsonSchemaTargets.js";
 import {
   LOOMI_PRESENT_TOOL_NAME,
@@ -186,10 +189,17 @@ test("JsonSchemaTargets compiles Zod 4 .transform() schemas via io:input and pro
     "rationale"
   );
 
-  // Compact DSL includes rationale first when enabled
+  // Compact DSL renders rationale as required first field when enabled
   const dslLines = contract.compactDslWithRationale!.split("\n");
-  assert.ok(dslLines[1]?.trim().startsWith("rationale"));
+  assert.ok(dslLines[1]?.trim().startsWith("rationale: string | null;"));
   assert.ok(contract.compactDsl.length < JSON.stringify(contract.openAiStrict).length);
+
+  // const: null compiles cleanly to { type: "null" } without invalid enum: [null]
+  const nullLitSchema = z.object({ cleared: z.literal(null) });
+  const nullOpenAi = toOpenAiStrictSchema("NullLit", nullLitSchema);
+  const nullGemini = toGeminiJsonSchema(nullLitSchema);
+  assert.deepEqual((nullOpenAi.schema.properties as Record<string, unknown>).cleared, { type: "null" });
+  assert.deepEqual((nullGemini.properties as Record<string, unknown>).cleared, { type: "null" });
 });
 
 test("OpenAI Strict rejects non-object roots and dynamic z.record, and omits rationale variants when complexReasoning is false", () => {
@@ -267,23 +277,29 @@ test("assertNoForcedBooleanGate rejects non-discriminant literal true across all
     ForcedBooleanGateError
   );
 
-  // Raw JSON Schema with single-value enum: [true] or nullable const: true
-  assert.throws(
-    () =>
-      assertNoForcedBooleanGate({
-        type: "object",
-        properties: { ok: { type: "boolean", enum: [true] } },
-      }),
-    ForcedBooleanGateError
-  );
-  assert.throws(
-    () =>
-      assertNoForcedBooleanGate({
-        type: "object",
-        properties: { ok: { anyOf: [{ type: "boolean", const: true }, { type: "null" }] } },
-      }),
-    ForcedBooleanGateError
-  );
+  // Raw JSON Schema with single-value enum: [true], nullable const: true, $ref indirection, or multi-true anyOf
+  const badRawSchemas = [
+    { type: "object", properties: { ok: { type: "boolean", enum: [true] } } },
+    { type: "object", properties: { ok: { anyOf: [{ type: "boolean", const: true }, { type: "null" }] } } },
+    {
+      type: "object",
+      properties: { approved: { $ref: "#/$defs/gate" } },
+      $defs: { gate: { type: "boolean", const: true } },
+    },
+    {
+      type: "object",
+      properties: {
+        approved: {
+          anyOf: [
+            { type: "boolean", const: true },
+            { type: "boolean", enum: [true] },
+          ],
+        },
+      },
+    },
+  ];
+  for (const raw of badRawSchemas)
+    assert.throws(() => assertNoForcedBooleanGate(raw), ForcedBooleanGateError);
 
   // Safe boolean wire schema passes
   const safeGate = z.strictObject({
@@ -372,6 +388,15 @@ test("parseWithCompiledSchema restores strict null -> undefined, preserves nulla
     assert.equal(res2.data.assessment, "旧桩直接返回 {含大括号}");
     assert.deepEqual(res2.data.readMore, []);
   }
+  // 3. Leading prose braces and invalid earlier fenced blocks do not break JSON extraction
+  assert.deepEqual(extractJsonFromModelText('Note: {not json} -> {"ok": true}'), {
+    ok: true,
+    value: { ok: true },
+  });
+  assert.deepEqual(
+    extractJsonFromModelText('```text\n{bad}\n```\n```json\n{"step":"verdict","assessment":"ok"}\n```'),
+    { ok: true, value: { step: "verdict", assessment: "ok" } }
+  );
 });
 
 test("LoomTools preserves legacy loomTools and provides structured search serialization, settings validation, and strict-safe table cells normalization", () => {
@@ -383,15 +408,22 @@ test("LoomTools preserves legacy loomTools and provides structured search serial
   assert.equal(loomiSettingsToolDescriptor.name, LOOMI_SETTINGS_TOOL_NAME);
   assert.equal(presentToolDescriptor.name, LOOMI_PRESENT_TOOL_NAME);
 
-  // All 3 tool schemas compile cleanly to OpenAI Strict & Gemini with 0 violations
+  // All 3 tool schemas compile cleanly to OpenAI Strict & Gemini, while generic descriptors omit Gemini-only propertyOrdering
   assertValidOpenAiStrictTree(toOpenAiStrictSchema("veloom_loom_search", loomSearchInputSchema).schema);
   assertValidOpenAiStrictTree(
     toOpenAiStrictSchema("veloom_loomi_settings", loomiSettingsToolInputSchema).schema
   );
   assertValidOpenAiStrictTree(presentToolStrictSchema.schema);
-  assertValidGeminiTree(loomSearchToolDescriptor.inputSchema);
-  assertValidGeminiTree(loomiSettingsToolDescriptor.inputSchema);
-  assertValidGeminiTree(presentToolDescriptor.inputSchema);
+  for (const desc of [loomSearchToolDescriptor, loomiSettingsToolDescriptor, presentToolDescriptor]) {
+    assert.equal(JSON.stringify(desc.inputSchema).includes("propertyOrdering"), false);
+  }
+  assertValidGeminiTree(toGeminiJsonSchema(loomSearchInputSchema));
+  assertValidGeminiTree(toGeminiJsonSchema(loomiSettingsToolInputSchema));
+  assertValidGeminiTree(toGeminiJsonSchema(presentToolWireSchema));
+  assert.equal(
+    JSON.stringify(toStandardToolJsonSchema(presentToolWireSchema)).includes("propertyOrdering"),
+    false
+  );
 
   // Search serializer -> LoomSearchQuery roundtrip
   assert.equal(serializeLoomSearchInputToCanonicalQuery({ query: "张总 报价" }), "张总 报价");
@@ -460,6 +492,32 @@ test("LoomTools preserves legacy loomTools and provides structured search serial
 
   const validProfileBlock = parseLoomiSettingsToolInput({ op: "profile", blockOutbound: true });
   assert.equal(validProfileBlock.success, true);
+  if (validProfileBlock.success) {
+    // Compile-time proof that LoomiSettingsAction is assignable to LoomSettings.LoomiSetting
+    const asCoreSetting: LoomiSetting = validProfileBlock.data;
+    assert.equal(asCoreSetting.op, "profile");
+  }
+  const validDelegationQuiet = parseLoomiSettingsToolInput({
+    op: "delegation",
+    action: "grant",
+    grant: {
+      operation: "replace_file_text",
+      project: "云帆",
+      path: "notes.md",
+      quiet: true,
+      scope: "更新进度",
+      condition: "每周五",
+      startsAt: "2026-06-01T00:00:00+08:00",
+      expiresAt: "2026-07-01T00:00:00+08:00",
+      trigger: "time",
+      windows: [{ start: "2026-06-05T09:00:00+08:00", end: "2026-06-05T18:00:00+08:00" }],
+    },
+  });
+  assert.equal(validDelegationQuiet.success, true);
+  if (validDelegationQuiet.success) {
+    const asCoreDelegation: LoomiSetting = validDelegationQuiet.data;
+    assert.equal(asCoreDelegation.op, "delegation");
+  }
 
   // Present table normalization: { columns, cells } -> { columns, rows } & legacy rows passthrough
   const normalizedCells = normalizePresentPayload({
@@ -705,51 +763,33 @@ test("LoomCompiledPolicies SHA-256 snapshot integrity and LoomSignature hash inv
   assert.equal(gateCalls, 1, "retryable: false must strictly execute 0 retries");
 
   // 5. Strictly 0 retries when budget exhausted (remainingCalls <= reserve)
-  let exhaustedCalls = 0;
-  let budgetB = 1;
-  await assert.rejects(
-    () =>
-      runSignature(
-        {
-          ...baseIo,
-          remainingCalls: () => budgetB,
-          infer: async () => {
-            budgetB -= 1;
-            exhaustedCalls += 1;
-            return JSON.stringify({ ref: "O99", summary: "bad" });
+  for (const [startBudget, reserve] of [
+    [1, 0],
+    [2, 1],
+  ] as const) {
+    let calls = 0;
+    let remaining = startBudget;
+    await assert.rejects(
+      () =>
+        runSignature(
+          {
+            ...baseIo,
+            remainingCalls: () => remaining,
+            infer: async () => {
+              remaining -= 1;
+              calls += 1;
+              return JSON.stringify({ ref: "O99", summary: "bad" });
+            },
           },
-        },
-        makeDemoSignature(schemaV1, true),
-        { hasDirectory: false, allowedRefs: new Set(["O1"]) },
-        { items: ["O1"] },
-        { reserve: 0 }
-      ),
-    SignatureExecutionError
-  );
-  assert.equal(exhaustedCalls, 1, "0 remaining calls after attempt 1 must trigger 0 retries");
-
-  let reserveCalls = 0;
-  let budgetC = 2;
-  await assert.rejects(
-    () =>
-      runSignature(
-        {
-          ...baseIo,
-          remainingCalls: () => budgetC,
-          infer: async () => {
-            budgetC -= 1;
-            reserveCalls += 1;
-            return JSON.stringify({ ref: "O99", summary: "bad" });
-          },
-        },
-        makeDemoSignature(schemaV1, true),
-        { hasDirectory: false, allowedRefs: new Set(["O1"]) },
-        { items: ["O1"] },
-        { reserve: 1 }
-      ),
-    SignatureExecutionError
-  );
-  assert.equal(reserveCalls, 1, "remainingCalls <= reserve must trigger 0 retries");
+          makeDemoSignature(schemaV1, true),
+          { hasDirectory: false, allowedRefs: new Set(["O1"]) },
+          { items: ["O1"] },
+          { reserve }
+        ),
+      SignatureExecutionError
+    );
+    assert.equal(calls, 1, `startBudget=${startBudget}, reserve=${reserve} must trigger 0 retries`);
+  }
 });
 
 test("JsonSchemaTargets is never exported from packages/shared/src/Types.ts (0-byte UI bundle guard)", () => {
