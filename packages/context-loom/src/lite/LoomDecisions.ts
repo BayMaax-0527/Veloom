@@ -1,5 +1,5 @@
 import { commitMemory } from "./LoomMemory.js";
-export { repairMemoryEvidence } from "./LoomMemory.js";
+export { repairBatchAssertions, repairMemoryEvidence } from "./LoomMemory.js";
 import type { LoomEvidenceScope } from "./LoomEvidenceScope.js";
 import {
   computeGroupSettlingWindow,

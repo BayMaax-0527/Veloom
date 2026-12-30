@@ -1,7 +1,7 @@
-import { z } from "zod";
-import { refreshMandateFile } from "./ActionFileCoverage.js";
-import { ask } from "@veloom/context-loom/lite/LoomWork";
+import { missedMandateNoticeSignature } from "@veloom/context-loom/lite/LoomMandateSignatures";
 import { originalEvent } from "@veloom/context-loom/lite/LoomOriginalVersions";
+import { runSignature } from "@veloom/context-loom/lite/LoomSignature";
+import { refreshMandateFile } from "./ActionFileCoverage.js";
 import { MailCoverageChanged, MailCoverageGap, type MailCheck } from "./ActionMailCoverage.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -567,16 +567,7 @@ export class ActionDelegations {
         const missed = this.records.results(domain, now);
         if (!missed.length) continue;
         try {
-          const result = z
-            .strictObject({ notice: z.string().trim().max(600).nullish() })
-            .parse(
-              await ask(
-                io,
-                "S2",
-                "已结束的委托时段不会补执行。只按这些实际结果判断是否值得打扰本人。仅返回 {notice:一句合并说明或null}，不推测内容，不创建任务。",
-                { missed }
-              )
-            );
+          const { value: result } = await runSignature(io, missedMandateNoticeSignature, {}, { missed });
           io.signal?.throwIfAborted();
           const live = this.records.results(domain, now);
           if (hash(live) !== hash(missed)) continue;
