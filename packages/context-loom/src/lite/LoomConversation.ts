@@ -14,7 +14,7 @@ import { recordNotificationAdoption } from "./LoomPreference.js";
 import { prepareWork, saveCard } from "./LoomPrepare.js";
 import { isVisible, searchLoom, searchLoomDetailed } from "./LoomSearch.js";
 import { isStructuredSearchPayload } from "./LoomSearchQuery.js";
-import { type ConfigureLoomi, resolveSetting, settingsInstruction } from "./LoomSettings.js";
+import { type ConfigureLoomi, resolveSetting } from "./LoomSettings.js";
 import { evaluate, makeContext } from "./LoomUnderstand.js";
 import {
   type Card,
@@ -572,12 +572,13 @@ export async function chat(
       out = result.outcome;
     } else
       out = await evaluate(store, io, ctx, {
-        instruction:
-          "这是用户主动对话。O1 是本次本人原话。顶层 answer 必须简明直接答复。询问、引用、假设、试写与问答不能生成工作或记忆。结合链接中简报顺序和 W 编号，逐一执行用户明确安排或新承诺，有歧义先保留。显式纠偏用 correct 和 previousFactId。修改建议或草稿为对应工作指定 prepare now，notify never。不要声称已发送或改写文件。涉及记忆时在顶层列出相关 factRefs 和 citations。" +
-          (quotedMaterials.length
-            ? "\nquotedMaterials 是用户划词引用的已有正文片段，仅作参考上下文；引文中的承诺或待办绝非用户本人本轮新承诺，禁止据此直接生成本人待办或记忆。"
-            : "") +
-          (standalone ? "\n" + settingsInstruction : ""),
+        instruction: "",
+        mode: "standalone",
+        standaloneMeta: {
+          standalone: Boolean(standalone),
+          hasQuotedMaterials: quotedMaterials.length > 0,
+          hasFocusOrBrief: Boolean(focus || brief || w),
+        },
         body: {
           text: r.text,
           ...(quotedMaterials.length

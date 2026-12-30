@@ -1,19 +1,25 @@
-import { z } from "zod";
-import type { DatabaseSync } from "node:sqlite";
+import { parseWithCompiledSchema } from "@veloom/shared/JsonSchemaTargets.js";
 import type { LiteDomain } from "@veloom/shared/LoomLite.js";
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 import { check, hash, key, requireItem, type Authorization } from "../core/Contracts.js";
 import { hiddenDeliveryChars } from "../core/DeliveryPrimitives.js";
-import { actionInputs, type ActionMaterial } from "./ActionMaterial.js";
 import type { FileMandate } from "./ActionDelegation.js";
-import type { Mandate } from "./ActionMandates.js";
 import {
   assessment,
-  waitDecision,
-  guidance,
   mandateRequest,
   type MandateReader,
   type Occurrence,
+  waitDecision,
 } from "./ActionDelegationReview.js";
+import type { Mandate } from "./ActionMandates.js";
+import { actionInputs, type ActionMaterial } from "./ActionMaterial.js";
+import {
+  mandateAskDecisionSchema,
+  mandateFileAuditSignature,
+  mandateFilePatchSignature,
+  mandateFileReplaceSchema,
+} from "./LoomMandateSignatures.js";
 import type { LiteIO, Original } from "./LoomWork.js";
 
 const changed = "委托的项目、文件或版本已变化，请核对。";
@@ -42,17 +48,9 @@ export function mandateFile(
 }
 
 const answer = z.discriminatedUnion("decision", [
-  z.strictObject({
-    decision: z.literal("replace"),
-    project: z.string(),
-    path: z.string(),
-    before: z.string().min(1).max(4000),
-    after: z.string().min(1).max(4000),
-    evidence: z.array(z.string()).max(255),
-    risk: z.string().max(512).nullish(),
-  }),
+  mandateFileReplaceSchema,
   waitDecision,
-  z.strictObject({ decision: z.literal("ask"), reason: z.string().min(1).max(512) }),
+  mandateAskDecisionSchema,
 ]);
 
 export async function reviewFile(
@@ -73,17 +71,8 @@ export async function reviewFile(
     currentWindowEnd: new Date(occurrence.until).toISOString(),
     gaps: io.gaps?.(m.domain),
   };
-  const fileGuide =
-    "file 仅为目标的当前分段。按需返回 {fileOffset:从零开始的UTF16字符位置,readingNote?:本轮疑点} 获取其他段，可直接跳到文末，next 指向下一段，partial 表示原件未完整解码。未看到必要内容时等待证据。";
-  const out = answer.safeParse(
-    await reader.judge(
-      guidance +
-        fileGuide +
-        "只对指定文件提出本期授权范围内的一处文本替换，保留用户手改和无关内容，不修改权限或指令。只返回 {decision:'replace',project,path,before:唯一原文,after:新文本,evidence:[所用全部O编号],risk?}，纯事件须引用O1。条件未到或证据不足用 {decision:'wait',reason:'condition'|'evidence',nextCheckAt?:带时区ISO}，越界用 {decision:'ask',reason}。",
-      context,
-      file.original_id
-    )
-  );
+  const rawPatch = await reader.judge(mandateFilePatchSignature, context, file.original_id);
+  const out = parseWithCompiledSchema(answer, rawPatch);
   if (!out.success) return outside;
   const p = out.data;
   if (p.decision !== "replace") return p;
@@ -107,18 +96,17 @@ export async function reviewFile(
     intent: { op: "replace_text", before: p.before, after: p.after },
   });
   check(plan.verified && plan.preview && plan.seal && plan.fileRef === file.original_id, changed);
-  const review = assessment.parse(
-    await reader.judge(
-      guidance +
-        fileGuide +
-        "独立对照本人委托与原件核验实际替换。只有明确委托持续自动修改该项目的此文件，且修改没有超出授权内容、影响无关部分、覆盖用户手改或引入外部动作才合规。输出 {authorized:boolean,withinScope:boolean,conditionMet:boolean,missingEvidence?:boolean,nextCheckAt?:带时区ISO,risk?:string}。禁止改写方案。",
-      {
-        ...context,
-        actual: { project: p.project, path: p.path, preview: plan.preview, evidence: p.evidence },
-      },
-      file.original_id
-    )
+  const rawAudit = await reader.judge(
+    mandateFileAuditSignature,
+    {
+      ...context,
+      actual: { project: p.project, path: p.path, preview: plan.preview, evidence: p.evidence },
+    },
+    file.original_id
   );
+  const parsedAudit = parseWithCompiledSchema(assessment, rawAudit);
+  if (!parsedAudit.success) throw new Error(parsedAudit.error);
+  const review = parsedAudit.data;
   if (!review.authorized || (!review.withinScope && !review.missingEvidence)) return outside;
   if (!review.conditionMet || review.missingEvidence)
     return {

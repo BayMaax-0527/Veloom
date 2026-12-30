@@ -1,13 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
-import { z } from "zod";
 import { check, key } from "../core/Contracts.js";
 import { watching } from "./LoomCoordination.js";
+import { sleepConsolidationSignature } from "./LoomCoreSignatures.js";
 import { invalidateRelatedWork, nextFactReview } from "./LoomFactMutations.js";
 import { reviewable } from "./LoomFactReview.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { citedSources, visibility } from "./LoomSearch.js";
-import { ask, type Fact, type LiteIO, refsOf } from "./LoomWork.js";
+import { runSignature, SignatureExecutionError } from "./LoomSignature.js";
+import { type Fact, type LiteIO, refsOf } from "./LoomWork.js";
 
 /**
  * Stage folding is strictly restricted to immutable communication/record sources.
@@ -41,35 +42,6 @@ export interface DomainConsolidationResult {
   summaryFactIds: string[];
   reconciledDecisionCount: number;
 }
-
-const consolidationSchema = z.object({
-  foldedSummary: z
-    .object({
-      narrative: z.string().trim().min(1).max(2400),
-      tagsText: z.string().max(400).nullish(),
-    })
-    .nullish(),
-  reconciledDecisions: z
-    .array(
-      z.object({
-        keepFactId: z.string().regex(/^D[1-9]\d*$/),
-        retireFactIds: z
-          .array(z.string().regex(/^D[1-9]\d*$/))
-          .min(1)
-          .max(24),
-        supersessionKey: z.string().trim().min(1).max(200).nullish(),
-      })
-    )
-    .max(12)
-    .default([]),
-});
-
-const CONSOLIDATION_INSTRUCTION = [
-  "执行睡眠期主题记忆整合。只根据本次提供的不可变沟通事件 events 与同主题决策 decisions 汇总，严禁编造未出现的事实、数字、承诺或时间。",
-  "1) 若提供 events（超过 5 条的同主题沟通流水），在 foldedSummary 返回 {narrative:'按时间脉络浓缩的阶段性事实摘要（保留关键节点、结论与数字，不含内部编号）',tagsText?}。",
-  "2) 若提供 decisions（同主题多条非本人纠偏的生效决策），识别重复表述或已被新拍板替代的旧决策，在 reconciledDecisions 返回 [{keepFactId:'D2',retireFactIds:['D1'],supersessionKey?:'统一维度键'}]；若各决策属于独立共存的不同维度则留空数组。",
-  "只输出 JSON {foldedSummary?:{narrative,tagsText?},reconciledDecisions?:[{keepFactId,retireFactIds,supersessionKey?}]}。",
-].join("\n");
 
 function eventOriginals(db: DatabaseSync) {
   return db.prepare(`SELECT o.active, s.category, s.access_tier, s.collection_state
@@ -335,25 +307,44 @@ export async function consolidateDomainMemory(
     if ((io.remainingCalls?.() ?? Infinity) <= 0) break;
     const version = clusterVersion(db, cluster, io.now);
     if (!version) continue;
-    const raw = await ask(io, "S2", CONSOLIDATION_INSTRUCTION, {
-      domain,
-      topicKey: cluster.topicKey,
-      events: cluster.foldableEvents.map((e, i) => ({
-        id: `E${i + 1}`,
-        from: new Date(e.valid_from).toISOString(),
-        text: e.narrative,
-      })),
-      decisions: cluster.reconcilableDecisions.map((d, i) => ({
-        id: `D${i + 1}`,
-        from: new Date(d.valid_from).toISOString(),
-        target: d.scope_target,
-        dimension: d.supersession_key,
-        text: d.narrative,
-      })),
-    });
-    const parsed = consolidationSchema.safeParse(raw);
-    if (!parsed.success) continue;
-    const out = parsed.data;
+    let out: Awaited<ReturnType<typeof runSignature>>["value"] & {
+      foldedSummary?: { narrative: string; tagsText?: string | null } | null;
+      reconciledDecisions: Array<{
+        keepFactId: string;
+        retireFactIds: string[];
+        supersessionKey?: string | null;
+      }>;
+    };
+    try {
+      const sigRes = await runSignature(
+        io,
+        sleepConsolidationSignature,
+        {
+          hasEvents: cluster.foldableEvents.length > 5,
+          hasDecisions: cluster.reconcilableDecisions.length >= 2,
+        },
+        {
+          domain,
+          topicKey: cluster.topicKey,
+          events: cluster.foldableEvents.map((e, i) => ({
+            id: `E${i + 1}`,
+            from: new Date(e.valid_from).toISOString(),
+            text: e.narrative,
+          })),
+          decisions: cluster.reconcilableDecisions.map((d, i) => ({
+            id: `D${i + 1}`,
+            from: new Date(d.valid_from).toISOString(),
+            target: d.scope_target,
+            dimension: d.supersession_key,
+            text: d.narrative,
+          })),
+        }
+      );
+      out = sigRes.value;
+    } catch (err) {
+      if (err instanceof SignatureExecutionError) continue;
+      throw err;
+    }
 
     store.tx(() => {
       if (clusterVersion(db, cluster, io.now) !== version) return;

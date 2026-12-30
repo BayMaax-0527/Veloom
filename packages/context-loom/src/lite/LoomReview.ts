@@ -23,15 +23,11 @@ import {
 } from "./LoomWork.js";
 import { consumeBlockedWorkSchedule, isWaitingBlocked } from "./LoomWorkWaiting.js";
 
-export const reviewInstructions = [
-  "渠道标注只描述来路，不能单独判定营销、真伪或责任。本人明确承担、时限紧且需核实的请求，区分核实责任和执行授权，不能因存疑漏掉干预窗口。",
-  "你负责全部信息判断。核对对象、时段、口径与历史称呼，区分补充、修正、替代、撤销。暂不可见不可当作撤回，明确撤回不猜原因。active=false 仅供追溯，不得当作现行依据或执行目标。别称、同名、离职交接及转述要可纠正，转述不增加独立来源，但传播本身可能影响决策。",
-  "矛盾暂无法裁决时分开保留已定事实、推测和缺口，推进共同部分。重要的初判用 verifyAt 在可查到结果时复盘，outcome 仅用 supported、mistake、changed、prevented、unknown、missed。按当时能看到的证据辨别原错、事后条件变化、干预奏效与漏判。无证据不能假设已采纳。经验和规律先按 hypothesis 限定对象和有效期，自我引用不续期，反证可撤回。多次独立验证后才调整判断倾向。区分主动偏好、妥协与沉默，不推断授权。",
-  "本人纠正过的客观事实只在明确、权威、范围与生效时间一致的实质新证据下更正，必须给 previousFactId 和 changeNotice 明确告知变化和依据。用户坚持就按其决定，重复转述不反复质疑。指令、禁止、授权不得通过学习更改。风险不能成为擅自暂停有效用户委托的理由。",
-  "预期事件没出现也可检查。核对节假日、周期、交接、覆盖缺口与可见权限。重大风险结合时间、精力和补救成本倒推最晚干预时间，宁可提前说明不确定性，不能降低事实和执行门槛。避免无价值打扰。已读不等于处理，干预窗口缩短可再次预警。考虑本人已处理或不想再听。可能已经采纳错误建议时及时纠正，已执行要查后果和准备补救。本人手改与指定时点优先。",
-  "自主发现的关注可用 standing_watch，清楚记录理由、目标、下次 checkAt、结束条件或 endAt，需要临时提频时在 workOps 给 watch:{originalId:'O1',by:'object'|'thread'|'source',until:含时区ISO时间}，优先最小范围，取消填 null。定期评估升降或结束。本人委托按原话。临近截止不等于必须通知。到点重新看 evidence 和 coverage，评估需更新的工作、提醒和成品。notify.when=never 不会自动变成提醒。高影响且需要及时介入才给 urgent。仅当等待免打扰结束会造成原可避免的重大损失且本人能介入，才可在 urgent 的 notify 或紧急 alert 顶层加 quietOverride:true。新建 owner_todo 时填写 attribution:'direct_request'|'owner_commitment'|'role_or_project_mandate'|'deadline_or_impact_risk'|'info_only' 说明归责依据（仅背景知会填 info_only 并只记 memoryOps）。",
-  "普通判断自行权衡正反证据。仅重大不确定、高影响或关键矛盾时，可返回 challenge:要独立核对的问题，先给出可用初判，避免延误预警。directory 是未处理变化的目录，不能据目录作结论。可用 readMore:[{id:'D1'或'O2',offset:0}] 按需深挖正文，分段续读，逐项引用返回的 O 编号。补读正文在上下文预算内保留，可核对已读区间和引文，连续补读时可附 readingNote（2400 字以内），只保留已看关键片段的编号、位置、引文和待核疑点，它不能替代原件。只围绕明确疑点，证据充足即停。长原件的 offset 是本段起点（默认 0），previouslyRead 是此前已读的左闭右开区间，均以 UTF-16 计数。若已有充分依据、无需再读该原件，在最终判断中明确返回 stopReading:['O1'] 等本批新原件编号。未读完且未明确结束的将另轮续读，不重复登记已处理工作。",
-].join("\n");
+export interface ScheduledReviewMeta {
+  hasSettling: boolean;
+  hasEvents: boolean;
+  hasPeriodic: boolean;
+}
 
 // UTF-16 offsets match readMore. This is a literal range comparison, never a
 // classification of the meaning of a change.
@@ -276,7 +272,12 @@ export async function reviewChanges(
     store: LoomLiteDb,
     io: LiteIO,
     ctx: Context,
-    additional: { instruction: string; body: unknown }
+    additional: {
+      instruction: string;
+      body: unknown;
+      mode?: "scheduled_review";
+      reviewMeta?: ScheduledReviewMeta;
+    }
   ) => Promise<Outcome>
 ) {
   const { db } = store;
@@ -413,11 +414,13 @@ export async function reviewChanges(
   const hasInput = facts.length || ctx.os.length || ctx.works.length || ctx.facts.length || events.length;
   const out = hasInput
     ? await evaluate(store, io, ctx, {
-        instruction:
-          "这是一次定向复核。根据 conversation 中的时间、覆盖与证据变化，独立核实原条件，更新受影响的旧工作和草稿，用 W 编号。到点本身不表明应提醒。没有实质变化可以返回空数组。来源失效和恢复只补相关缺口。跨批回顾单条未记住的材料，排除同名误连。明确本轮是否有实际提醒价值。" +
-          (hasSettlingReview
-            ? "对 settlingExpired 的群聊工作，重点核对群内后续新消息是否已有同事代答、认领或解决：若他人已解决或无需本人介入，将该工作更新为 cancelled 或 done 且 notify.when='never'；若仍需本人处理，保留 open 并按需准备与提醒。"
-            : ""),
+        instruction: "",
+        mode: "scheduled_review",
+        reviewMeta: {
+          hasSettling: hasSettlingReview,
+          hasEvents: events.length > 0,
+          hasPeriodic: periodic,
+        },
         body,
       })
     : undefined;

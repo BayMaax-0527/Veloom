@@ -351,6 +351,7 @@ export function productSnapshot(facets: LiteFacets) {
     ...(facets.artifacts ? { artifacts: facets.artifacts } : {}),
   };
 }
+/** @deprecated Use `runSignature` / `compileSignatureRequest` from `./LoomSignature.js` instead. */
 export async function ask(
   io: LiteIO,
   stage: Request["stage"],

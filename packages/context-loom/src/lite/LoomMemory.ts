@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { check, key } from "../core/Contracts.js";
 import type { Context, collectRefs, Outcome } from "./LoomDecisions.js";
 import { type LoomLiteDb, nextFactReview } from "./LoomLiteDb.js";
-import { type Fact, type Original, original, permitted, refsOf } from "./LoomWork.js";
+import { type Fact, getWork, type Original, original, permitted, refsOf } from "./LoomWork.js";
+import { validateWaitingLink } from "./LoomWorkWaiting.js";
 
 type Memory = Outcome["memoryOps"][number];
 const time = (s?: string | null) => (s == null ? undefined : Date.parse(s));
@@ -137,68 +138,368 @@ function evidenceError(ctx: Context, f: Memory) {
     return "变更本人记录需要本次展示的有效新原件和逐字引文";
 }
 
-// A bounded, memory-only retry. The model may retract the change by returning
-// no replacement. Never replay unrelated work, alerts or commands on retry.
-export async function repairMemoryEvidence(
+export interface RepairCandidateKey {
+  factId: string;
+  topicKey: string;
+  supersessionKey: string | null;
+  scopeTarget: string;
+  hasOwnerCorrection: boolean;
+}
+
+export interface RepairBatchOptions {
+  reserve?: number;
+  remainingCalls?: () => number;
+  candidateKeys?: readonly RepairCandidateKey[];
+  signal?: AbortSignal;
+}
+
+type WorkOp = Outcome["workOps"][number];
+type WorkDecision = Outcome["workDecisions"][number];
+
+interface MemoryFailure {
+  kind: "memory";
+  code: string;
+  item: Memory;
+  reason: string;
+  expectedPreviousFactId?: string;
+  expectedSupersessionKey?: string | null;
+  silentOnExhausted?: boolean;
+}
+
+interface WorkFailure {
+  kind: "work";
+  code: string;
+  origIndex: number;
+  item: WorkOp;
+  reason: string;
+}
+
+interface DecisionFailure {
+  kind: "workDecision";
+  code: string;
+  item: WorkDecision;
+  reason: string;
+}
+
+function shownOrig(ctx: Context, ref: string): Original | undefined {
+  return !ctx.evidenceScope || ctx.evidenceScope.hasOriginal(ref)
+    ? shown(ctx.os, ctx.shownOriginals, "O", ref)
+    : undefined;
+}
+function shownFact(ctx: Context, ref: string): Fact | undefined {
+  return !ctx.evidenceScope || ctx.evidenceScope.hasFact(ref)
+    ? shown(ctx.facts, ctx.shownFacts, "F", ref)
+    : undefined;
+}
+function shownWork(ctx: Context, ref: string) {
+  return !ctx.evidenceScope || ctx.evidenceScope.hasWork(ref)
+    ? shown(ctx.works, ctx.shownWorks, "W", ref)
+    : undefined;
+}
+
+function ownerCorrectionError(
+  ctx: Context,
+  f: Memory,
+  candidateKeys: readonly RepairCandidateKey[] | undefined
+): Omit<MemoryFailure, "kind" | "item"> | undefined {
+  if (
+    ctx.user ||
+    !candidateKeys?.length ||
+    f.op === "withdraw" ||
+    f.basisKind === "inferred" ||
+    f.factKind === "hypothesis"
+  )
+    return undefined;
+  const itemScope = f.scopeTarget || "*";
+  for (const ck of candidateKeys) {
+    if (!ck.hasOwnerCorrection || (ck.scopeTarget || "*") !== itemScope) continue;
+    const ckFact = shownFact(ctx, ck.factId);
+    if (!ckFact || ckFact.fact_kind === "preference" || ckFact.fact_kind === "decision") continue;
+    const matches =
+      f.previousFactId === ck.factId ||
+      Boolean(ck.supersessionKey && f.supersessionKey && f.supersessionKey === ck.supersessionKey) ||
+      (f.topicKey === ck.topicKey && hasHighNarrativeSubjectOverlap(f.narrative, ckFact.narrative));
+    if (!matches) continue;
+    if (!f.previousFactId || f.previousFactId !== ck.factId) {
+      return {
+        code: "missing_owner_correction_prev_id",
+        reason: `更新本人纠正记录必须填写 previousFactId=${ck.factId}${ck.supersessionKey ? ` 并复用 supersessionKey=${ck.supersessionKey}` : ""}，且提供 changeNotice 与本轮新原件逐字引文`,
+        expectedPreviousFactId: ck.factId,
+        expectedSupersessionKey: ck.supersessionKey,
+        silentOnExhausted: true,
+      };
+    }
+    if (!f.changeNotice) {
+      return {
+        code: "missing_owner_correction_notice",
+        reason: `更新本人纠正记录 ${ck.factId} 必须提供 changeNotice 与新原件逐字引文`,
+        expectedPreviousFactId: ck.factId,
+        expectedSupersessionKey: ck.supersessionKey,
+        silentOnExhausted: true,
+      };
+    }
+  }
+  return undefined;
+}
+
+function workOpError(
+  store: LoomLiteDb,
+  ctx: Context,
+  item: WorkOp,
+  slotIndex: number
+): { code: string; reason: string } | undefined {
+  let referencedWork: ReturnType<typeof getWork>;
+  if (item.existingWorkId) {
+    const w = shownWork(ctx, item.existingWorkId);
+    if (!w) return { code: "invalid_work_ref", reason: "模型引用的编号不在本次材料中" };
+    const live = getWork(store.db, w.work_id);
+    if (!live || !permitted(store.db, live))
+      return { code: "stale_work_ref", reason: "工作已变更或超出本次授权" };
+    referencedWork = live;
+  }
+  const citedOrigIds: string[] = [];
+  for (const r of item.citations) {
+    const o = shownOrig(ctx, r.originalId);
+    if (!o) return { code: "invalid_work_original_ref", reason: "模型引用的编号不在本次材料中" };
+    citedOrigIds.push(o.original_id);
+  }
+  for (const fRef of item.factRefs ?? []) {
+    const f = shownFact(ctx, fRef);
+    if (!f) return { code: "invalid_work_fact_ref", reason: "模型引用的编号不在本次材料中" };
+    for (const r of refsOf(f)) if (r.originalId) citedOrigIds.push(r.originalId);
+  }
+  if (!citedOrigIds.length) return { code: "missing_work_evidence", reason: "工作缺少可核对的依据" };
+  if (
+    !["done", "cancelled"].includes(item.progressState) &&
+    !citedOrigIds.some((oid) => original(store.db, oid, ctx.domain)?.active)
+  )
+    return { code: "inactive_work_evidence", reason: "不能仅根据失效版本执行工作" };
+  if (item.counterpartyRef && !shownOrig(ctx, item.counterpartyRef)?.active)
+    return { code: "invalid_counterparty_ref", reason: "沟通对象的依据已失效" };
+  if (item.fileRef) {
+    const file = shownOrig(ctx, item.fileRef);
+    if (!file?.active || file.category !== "workspace")
+      return { code: "invalid_file_ref", reason: "文件版本已失效" };
+  }
+  if (item.watch && !shownOrig(ctx, item.watch.originalId))
+    return { code: "invalid_watch_ref", reason: "模型引用的编号不在本次材料中" };
+  if (typeof item.waitingOnWorkId === "string") {
+    const upstream = shownWork(ctx, item.waitingOnWorkId);
+    if (!upstream) return { code: "invalid_waiting_on_work_id", reason: "模型引用的编号不在本次材料中" };
+    const candidateWorkId =
+      referencedWork?.work_id ?? key(ctx.domain, "work", [...new Set(citedOrigIds)].sort(), slotIndex);
+    try {
+      validateWaitingLink(store.db, { work_id: candidateWorkId, domain: ctx.domain }, upstream.work_id, true);
+    } catch (err) {
+      return {
+        code: "invalid_waiting_on_work_id",
+        reason: err instanceof Error ? err.message : "waitingOnWorkId 引用的前置工作无效",
+      };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Unified budget-guarded 1-shot diagnostic self-healing for `memoryOps`, `workOps`,
+ * and `workDecisions`. Isolates unfixed bad items without rolling back valid sibling ops,
+ * and spends strictly 0 calls when `(remainingCalls?.() ?? Infinity) <= reserve`.
+ */
+export async function repairBatchAssertions(
   store: LoomLiteDb,
   ctx: Context,
   out: Outcome,
   request: (extra: unknown) => Promise<Outcome>,
-  signal?: AbortSignal
+  opts: RepairBatchOptions = {}
 ) {
-  const failures = out.memoryOps.flatMap((item) => {
-    const reason = evidenceError(ctx, item);
-    return reason ? [{ item, reason }] : [];
-  });
-  if (!failures.length) return;
-  out.memoryOps = out.memoryOps.filter((item) => !failures.some((f) => f.item === item));
-  const valid =
-    ctx.os.every((o) => {
-      const live = original(store.db, o.original_id, ctx.domain);
-      return live && live.active === o.active && live.version_stamp === o.version_stamp;
-    }) && [...ctx.facts, ...ctx.works].every((row) => permitted(store.db, row));
-  check(valid, "核对引文时材料或授权已变化");
-  const remaining = [...failures];
-  try {
-    const retry = await request({
-      instruction:
-        "只核对以下未通过的记忆，按原件逐字引用。适用对象、维度和原记录编号须一致。变更本人纠正时引用可唯一定位的完整新依据，逐项核对权威性、生效时间和反证。证据不足则放弃该项。仅返回 memoryOps，不重复工作和提醒。",
-      failures,
-    });
-    for (const item of retry.memoryOps) {
-      const index = remaining.findIndex(
-        ({ item: old }) =>
-          old.previousFactId === item.previousFactId &&
-          old.factKind === item.factKind &&
-          old.topicKey === item.topicKey &&
-          old.op === item.op &&
-          old.scopeTarget === item.scopeTarget &&
-          old.supersessionKey === item.supersessionKey
-      );
-      if (
-        index >= 0 &&
-        item.citations.length &&
-        item.citations.some((r) => r.quote?.trim()) &&
-        !evidenceError(ctx, item)
-      ) {
-        out.memoryOps.push(item);
-        const failed = remaining[index].item;
-        if (out.alert && failed.narrative === item.narrative) {
-          const refersToFailure = (r: Outcome["citations"][number]) =>
-            failed.citations.some(
-              (bad) => r.originalId === bad.originalId && (!r.quote || r.quote === bad.quote)
-            );
-          if (out.citations.some(refersToFailure))
-            out.citations = [...out.citations.filter((r) => !refersToFailure(r)), ...item.citations];
-        }
-        remaining.splice(index, 1);
-      }
+  const memoryFailures: MemoryFailure[] = [];
+  const survivingMemoryOps: Memory[] = [];
+  for (const item of out.memoryOps) {
+    const baseErr = evidenceError(ctx, item);
+    if (baseErr) {
+      memoryFailures.push({ kind: "memory", code: "memory_evidence_error", item, reason: baseErr });
+      continue;
     }
-  } catch {
-    signal?.throwIfAborted();
+    if (!item.citations.length) {
+      memoryFailures.push({ kind: "memory", code: "missing_memory_citations", item, reason: "缺少记忆原件" });
+      continue;
+    }
+    const ownerErr = ownerCorrectionError(ctx, item, opts.candidateKeys);
+    if (ownerErr) {
+      memoryFailures.push({ kind: "memory", item, ...ownerErr });
+      continue;
+    }
+    survivingMemoryOps.push(item);
   }
-  if (remaining.length) {
-    const dependent = remaining.some(
+  const workFailures: WorkFailure[] = [];
+  const survivingWorkOps: WorkOp[] = [];
+  const oldToNewWorkIndex = new Map<number, number>();
+  for (const [idx, item] of out.workOps.entries()) {
+    const err = workOpError(store, ctx, item, idx);
+    if (err) {
+      workFailures.push({ kind: "work", origIndex: idx, item, ...err });
+      continue;
+    }
+    oldToNewWorkIndex.set(idx, survivingWorkOps.length);
+    survivingWorkOps.push(item);
+  }
+  const decisionFailures: DecisionFailure[] = [];
+  const survivingDecisions: WorkDecision[] = [];
+  const failedWorkDecisionsByOrigIdx = new Map<number, WorkDecision[]>();
+  for (const d of out.workDecisions) {
+    if (d.workIndex < 0 || d.workIndex >= out.workOps.length) {
+      decisionFailures.push({
+        kind: "workDecision",
+        code: "invalid_work_decision_index",
+        item: d,
+        reason: "准备或提醒指向不存在的工作",
+      });
+      continue;
+    }
+    const mapped = oldToNewWorkIndex.get(d.workIndex);
+    if (mapped !== undefined) survivingDecisions.push({ ...d, workIndex: mapped });
+    else {
+      const list = failedWorkDecisionsByOrigIdx.get(d.workIndex) ?? [];
+      list.push(d);
+      failedWorkDecisionsByOrigIdx.set(d.workIndex, list);
+    }
+  }
+  if (!memoryFailures.length && !workFailures.length && !decisionFailures.length) return;
+  out.memoryOps = survivingMemoryOps;
+  out.workOps = survivingWorkOps;
+  out.workDecisions = survivingDecisions;
+
+  const remainingMemory = [...memoryFailures];
+  const remainingWork = [...workFailures];
+  const remainingDecisions = [...decisionFailures];
+  let retryThrew = false;
+
+  if ((opts.remainingCalls?.() ?? Infinity) > (opts.reserve ?? 0)) {
+    const valid =
+      ctx.os.every((o) => {
+        const live = original(store.db, o.original_id, ctx.domain);
+        return live && live.active === o.active && live.version_stamp === o.version_stamp;
+      }) && [...ctx.facts, ...ctx.works].every((row) => permitted(store.db, row));
+    check(valid, "核对引文时材料或授权已变化");
+    const failures = [
+      ...memoryFailures.map(
+        ({ kind, code, item, reason, expectedPreviousFactId, expectedSupersessionKey }) => ({
+          kind,
+          code,
+          item,
+          reason,
+          ...(expectedPreviousFactId ? { expectedPreviousFactId } : {}),
+          ...(expectedSupersessionKey !== undefined ? { expectedSupersessionKey } : {}),
+        })
+      ),
+      ...workFailures.map(({ kind, code, origIndex, item, reason }) => ({
+        kind,
+        code,
+        origIndex,
+        item,
+        reason,
+      })),
+      ...decisionFailures.map(({ kind, code, item, reason }) => ({ kind, code, item, reason })),
+    ];
+    const scopeParts = [
+      ...(memoryFailures.length
+        ? [
+            "未通过的 memoryOps 按已展示原件逐字引用，适用对象、维度和 previousFactId 须一致，变更本人纠正须附 changeNotice 与可唯一定位新依据",
+          ]
+        : []),
+      ...(workFailures.length || decisionFailures.length
+        ? ["未通过的 workOps/workDecisions 仅用已展示 O/F/W 编号，修正无效 waitingOnWorkId 或 workIndex"]
+        : []),
+    ];
+    const returnHint =
+      memoryFailures.length && !workFailures.length && !decisionFailures.length
+        ? "仅返回 memoryOps，不重复工作和提醒。"
+        : !memoryFailures.length
+          ? "仅返回修正后的 workOps 与对应 workDecisions，不重复记忆和提醒。"
+          : "仅返回需修正项，不重复已通过项或新增提醒。";
+    try {
+      const retry = await request({
+        instruction: `只定向修正以下未通过核验项：${scopeParts.join("；")}。证据不足则放弃该项。${returnHint}`,
+        failures,
+      });
+      if (memoryFailures.length > 0) {
+        for (const item of retry.memoryOps) {
+          const index = remainingMemory.findIndex(
+            (f) =>
+              (f.item.previousFactId === item.previousFactId ||
+                (f.expectedPreviousFactId != null && f.expectedPreviousFactId === item.previousFactId)) &&
+              f.item.factKind === item.factKind &&
+              f.item.topicKey === item.topicKey &&
+              f.item.op === item.op &&
+              f.item.scopeTarget === item.scopeTarget &&
+              (f.item.supersessionKey === item.supersessionKey ||
+                (f.expectedSupersessionKey != null && f.expectedSupersessionKey === item.supersessionKey))
+          );
+          if (
+            index >= 0 &&
+            item.citations.length &&
+            item.citations.some((r) => r.quote?.trim()) &&
+            !evidenceError(ctx, item) &&
+            !ownerCorrectionError(ctx, item, opts.candidateKeys)
+          ) {
+            out.memoryOps.push(item);
+            const failed = remainingMemory[index]!.item;
+            if (out.alert && failed.narrative === item.narrative) {
+              const refersToFailure = (r: Outcome["citations"][number]) =>
+                failed.citations.some(
+                  (bad) => r.originalId === bad.originalId && (!r.quote || r.quote === bad.quote)
+                );
+              if (out.citations.some(refersToFailure)) {
+                out.citations = [...out.citations.filter((r) => !refersToFailure(r)), ...item.citations];
+              }
+            }
+            remainingMemory.splice(index, 1);
+          }
+        }
+      }
+      if (workFailures.length > 0) {
+        for (const [retryIdx, item] of retry.workOps.entries()) {
+          if (!remainingWork.length) break;
+          let matchIdx = remainingWork.findIndex(
+            (f) =>
+              (f.item.existingWorkId && f.item.existingWorkId === item.existingWorkId) ||
+              f.item.title === item.title
+          );
+          if (matchIdx < 0) matchIdx = 0;
+          const newSlot = out.workOps.length;
+          if (workOpError(store, ctx, item, newSlot)) continue;
+          const [resolved] = remainingWork.splice(matchIdx, 1);
+          out.workOps.push(item);
+          const repairedDecisions = retry.workDecisions.filter((d) => d.workIndex === retryIdx);
+          for (const d of repairedDecisions.length
+            ? repairedDecisions
+            : (failedWorkDecisionsByOrigIdx.get(resolved!.origIndex) ?? [])) {
+            out.workDecisions.push({ ...d, workIndex: newSlot });
+          }
+        }
+      }
+      if (decisionFailures.length > 0 && remainingDecisions.length > 0) {
+        for (const d of retry.workDecisions) {
+          if (
+            d.workIndex >= 0 &&
+            d.workIndex < out.workOps.length &&
+            !out.workDecisions.some((existing) => existing.workIndex === d.workIndex)
+          ) {
+            out.workDecisions.push(d);
+          }
+        }
+        remainingDecisions.length = 0;
+      }
+    } catch {
+      opts.signal?.throwIfAborted();
+      retryThrew = true;
+    }
+  }
+  if (retryThrew && remainingWork.length > 0 && survivingWorkOps.length === 0) {
+    throw new Error(remainingWork[0]!.reason);
+  }
+  if (remainingMemory.length) {
+    const dependent = remainingMemory.some(
       ({ item }) =>
         (item.changeNotice && out.alert?.includes(item.changeNotice)) ||
         out.citations.some((r) =>
@@ -219,9 +520,25 @@ export async function repairMemoryEvidence(
       out.factRefs = [];
       out.quietOverride = false;
     }
-    ctx.evidenceIssue = "部分记忆的引文或适用范围未通过核对，已保留原件和原记录";
+  }
+  const nonSilentMemoryRemaining = remainingMemory.some((f) => !f.silentOnExhausted);
+  if (nonSilentMemoryRemaining || remainingWork.length > 0 || remainingDecisions.length > 0) {
+    ctx.evidenceIssue = nonSilentMemoryRemaining
+      ? "部分记忆的引文或适用范围未通过核对，已保留原件和原记录"
+      : "部分工作的引用编号未通过核对，已隔离异常项并保留其余有效产出";
     if (ctx.user) out.answer = ctx.evidenceIssue;
   }
+}
+
+// Backward-compatible wrapper preserving the legacy 5-argument export signature.
+export async function repairMemoryEvidence(
+  store: LoomLiteDb,
+  ctx: Context,
+  out: Outcome,
+  request: (extra: unknown) => Promise<Outcome>,
+  signal?: AbortSignal
+) {
+  await repairBatchAssertions(store, ctx, out, request, { signal });
 }
 
 export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, collect: typeof collectRefs) {

@@ -3,10 +3,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { LiteCitation, LiteDomain, LiteFacets } from "@veloom/shared/LoomLite.js";
 import { check, hash, key } from "../core/Contracts.js";
+import { type StylePreferenceOutcome, stylePreferenceSignature } from "./LoomCoreSignatures.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { citedSources } from "./LoomSearch.js";
+import { runSignature, SignatureExecutionError } from "./LoomSignature.js";
 import {
-  ask,
   getWork,
   original,
   parse,
@@ -40,12 +41,6 @@ const preferenceMetaSchema = z.object({
   counterexampleKeys: z.array(z.string().min(8).max(128)).max(32).optional(),
   counterexampleAt: z.number().int().nonnegative().optional(),
   stoppedAt: z.number().int().nonnegative().optional(),
-});
-
-const prefDecisionSchema = z.object({
-  action: z.enum(["new", "support", "counterexample", "uncertain", "ignore"]).optional(),
-  targetId: z.string().trim().max(16).nullish(),
-  preference: z.string().trim().max(240).nullish(),
 });
 
 export function parsePreferenceMeta(raw: string | null | undefined): PreferenceMeta | undefined {
@@ -270,35 +265,32 @@ export async function learnPreference(
     text: row.narrative,
   }));
 
-  const raw = await ask(
-    io,
-    "S2",
-    "对照用户实际应用的修改，仅提炼可复用的沟通语气或格式偏好。修改数字、事实、姓名、价格或临时让步必须忽略。若已有候选偏好列表 existingPreferences 中存在语义相同（表述可不同）的项，返回 {action:'support',targetId:'P1',preference:'合并后的简短表述'}；若为明显反例返回 {action:'counterexample',targetId:'P1'}；若为新偏好返回 {action:'new',preference:'简短偏好'}；否则返回 {action:'ignore'}。targetId 只能使用本次提供的 P 编号。",
-    {
-      before: beforeExcerpt,
-      after: afterExcerpt,
-      subject,
-      ...(candidatePrompt.length ? { existingPreferences: candidatePrompt } : {}),
-    }
-  );
-  const parsed = prefDecisionSchema.safeParse(raw);
-  if (!parsed.success) return;
-
-  let action = parsed.data.action;
-  let targetId = parsed.data.targetId ?? undefined;
-  const preference = parsed.data.preference?.trim() || undefined;
-
-  // Backward-compatible fallback for responses returning only { preference }
-  if (!action) {
-    if (!preference) return;
-    const exactMatchIdx = candidates.findIndex((c) => c.narrative === preference);
-    if (exactMatchIdx >= 0) {
-      action = "support";
-      targetId = `P${exactMatchIdx + 1}`;
-    } else {
-      action = "new";
-    }
+  let decision: StylePreferenceOutcome;
+  try {
+    decision = (
+      await runSignature(
+        io,
+        stylePreferenceSignature,
+        {
+          hasExistingPreferences: candidatePrompt.length > 0,
+          existingNarratives: candidates.map((c) => c.narrative),
+        },
+        {
+          before: beforeExcerpt,
+          after: afterExcerpt,
+          subject,
+          ...(candidatePrompt.length ? { existingPreferences: candidatePrompt } : {}),
+        }
+      )
+    ).value;
+  } catch (err) {
+    if (err instanceof SignatureExecutionError) return;
+    throw err;
   }
+
+  const action = decision.action;
+  const targetId = decision.targetId ?? undefined;
+  const preference = decision.preference?.trim() || undefined;
   if (action === "ignore" || action === "uncertain") return;
 
   let matchedCandidate: Fact | undefined;

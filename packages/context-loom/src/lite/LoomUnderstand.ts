@@ -1,5 +1,5 @@
+import { extractJsonFromModelText, parseWithCompiledSchema } from "@veloom/shared/JsonSchemaTargets.js";
 import type { LiteDomain } from "@veloom/shared/LoomLite.js";
-import { z } from "zod";
 import { check, key } from "../core/Contracts.js";
 import { runSleepConsolidation, shouldRunSleepConsolidation } from "./LoomConsolidation.js";
 import {
@@ -10,41 +10,66 @@ import {
 } from "./LoomContextBuilder.js";
 import { buildSourceCoverageSummary, serializeBudgetedFacts } from "./LoomContextSelection.js";
 import { coordinateDomains, queueUpdates, watching } from "./LoomCoordination.js";
-import { type Context, decisions, repairMemoryEvidence } from "./LoomDecisions.js";
+import {
+  independentChallengeSignature,
+  type ScheduledReviewContext,
+  scheduledReviewSignature,
+  type StandaloneTurnContext,
+  standaloneTurnSignature,
+  type UnderstandBatchContext,
+  understandBatchSignature,
+} from "./LoomCoreSignatures.js";
+import { type Context, decisions, repairBatchAssertions } from "./LoomDecisions.js";
 import { LoomEvidenceScope } from "./LoomEvidenceScope.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
+import type { RepairCandidateKey } from "./LoomMemory.js";
 import { EvidenceReader, ReadingProgress, ReadingStalled, readingFields } from "./LoomReading.js";
-import { judgeResearch, researchEvent, researchInstruction, runResearchChecks } from "./LoomResearch.js";
+import { judgeResearch, researchEvent, runResearchChecks } from "./LoomResearch.js";
 import {
   activateChanges,
   commitEvaluation,
   pendingDirectory,
   pendingWhere,
   reviewChanges,
-  reviewInstructions,
+  type ScheduledReviewMeta,
   versionChanges,
 } from "./LoomReview.js";
 import { runSchedule } from "./LoomSchedule.js";
-import { supplementInstruction } from "./LoomTemporary.js";
-import { ask, inputFacts, inputOriginal, inputWork, type LiteIO, type Original } from "./LoomWork.js";
+import { setting } from "./LoomSettings.js";
+import { compileSignatureRequest, runSignature, SignatureExecutionError } from "./LoomSignature.js";
+import { inputFacts, inputOriginal, inputWork, type LiteIO, type Original } from "./LoomWork.js";
 
 export type { LiteIO } from "./LoomWork.js";
 export { makeContext };
 
 const judgment = decisions.extend(readingFields);
-const reviewAnswer = judgment.pick({ lookup: true, readMore: true, readingNote: true }).extend({
-  assessment: z.string().trim().min(1).max(6000).optional(),
-});
 class ReadingBudget extends Error {}
 const available = (io: LiteIO) => io.remainingCalls?.() ?? Infinity;
-const understand = [
-  "同一证据出现实质不同的干预时机时，alert 可附 alertWindow（新阶段开始时刻，带时区 ISO）。同一阶段复用相同时刻，不能跟着检查时间变更。用户已处理或明确不再提醒时停止。推翻用户纠正必须引用本轮可见的新原件原文。",
-  "读完这批新增资料，结合背景独立判断要记住什么、判断有何改变、推进哪些具体工作、何时告知、可提前准备什么。默认静默。所有承诺分开判断，群发要求结合本人角色，办公通知看实质。核对同一组织、职责、生效时点、反证和本人纠偏。核实完成要求，知悉、准备、已提交、对方签收不能混淆。一个线程可有多项独立责任，更新原工作用 W 编号，避免重复登记。同主题不等于同责任。仅有制度、背景或旁观信息时只记忆，禁止给用户编造检查制度、确认信息或跟进他人的责任。工作变为等对方时改为 awaiting_other。非本人责任或假设不凭空创建工作。发现切实重大风险可只给 alert。偏好限对象和场景。时间按资料时点和时区理解，只有日期保留 dueText，不推测具体时刻。涉及潜在泄密时，sensitive 填写给本人的简短外发范围提示，不涉及则省略。",
-  "原件、事实和工作的内部编号只放在引用字段中，不写入提醒和记忆正文。同一份材料不同版本的风险用一条通知说清，已在工作中通知的内容不重复发 alert。只返回有实质增量的 JSON，格式 {memoryOps:[],workOps:[],workDecisions:[],alert?:string,citations?:[],factRefs?:[],lookup?:[] }。资料编号仅用本次 O1 等，citations 必须为 [{originalId:'O1',quote:'逐字原文短句'}]。如有结论需核实、且可能改变本轮判断，lookup 可填明确的 O 编号请求补原文，否则省略。",
-  "memoryOps 各项 {op:'add'|'update'|'correct'|'withdraw',factKind:'event'|'decision'|'constraint'|'preference'|'hypothesis',basisKind:'evidence'|'owner'|'inferred',topicKey,narrative,tagsText,scopeTarget?,supersessionKey?,previousFactId?,validFrom?,invalidAt?,citations}。factRefs 和 previousFactId 只能引用输入 facts 中已有的 F 编号，没有输入事实就留空，不能引用本次新建记忆。若更新 candidateKeys 中同主题既有维度或触及 hasOwnerCorrection:true 的记录，必须复用对应 supersessionKey 并填写 previousFactId 为对应 F 编号。同一维度在不同时段生效的制度要分别输出为独立事实并使用相同 supersessionKey，不能合写。区分申请与批复。只有真正替代的同一维度使用同一 supersessionKey。validFrom 为实际生效时间。撤销旧推测用 withdraw 指明 previousFactId:'F1' 和新证据。保留值得跟进的进展，聚合重复信息。",
-  "workOps 各项 {existingWorkId:'W1'或null,itemKind:'owner_todo'|'awaiting_other'|'standing_watch',progressState:'open'|'acknowledged'|'in_progress'|'done'|'cancelled',title,topicKey,progressNote,dueText?,dueAt?,timeZone?,checkAt?,condition?,waitingOnWorkId?:'W1'|null,waitingCondition?,counterpartyRef?,fileRef?,sensitive?,citations,factRefs?:['F1']}。counterpartyRef 指明对方发来的 O 编号，fileRef 指工作区文件的 O 编号。不要填地址或路径。单层前置等待填本轮已展示的同域 W 编号及简明 waitingCondition，解除填 null。条件提醒给出 condition 和 checkAt。所有时间为含时区的 ISO 8601，timeZone 用 IANA。记忆和工作分别提供原件引用。引用制度、职责判断时添加 factRefs，只能使用输入 facts 已列出的 F 编号。新提取的记忆尚无编号，直接引用原件。",
-  "每个需准备或提醒的工作给一条 workDecisions {workIndex:从0开始的workOps下标,notify:{when:'now'|'next_digest'|'later'|'never',at?,urgency:'urgent'|'normal',reason:给本人看的简明变化和需要决定的内容},prepare:{when:'now'|'later'|'never',at?,neededFacets:['advice','filePlans','replyDrafts']}}。按实际需要选择切面。当有真实文件且能低成本具体修订时，主动选 filePlans 和 fileRef，为每个可行方向做可核实的隔离预览，尚未拍板也可准备，不代表应用。later 必须含 at。准备与告知独立。紧急缺件先通知，常规材料可静默先做。不要为展示通知制造工作。alert 时附顶层 citations 或 factRefs。",
-].join("\n");
+
+export interface EvaluateAdditional {
+  instruction: string;
+  body: unknown;
+  mode?: "understand" | "scheduled_review" | "standalone" | "correction";
+  reviewMeta?: ScheduledReviewMeta;
+  standaloneMeta?: {
+    standalone: boolean;
+    hasQuotedMaterials: boolean;
+    hasFocusOrBrief: boolean;
+  };
+}
+
+function normalizeSettingInbound(raw: Record<string, unknown>): Record<string, unknown> {
+  if (!raw.setting || typeof raw.setting !== "object" || Array.isArray(raw.setting)) return raw;
+  const s = raw.setting as Record<string, unknown>;
+  if (s.op === "delegation" && s.grant && typeof s.grant === "object" && !Array.isArray(s.grant)) {
+    const g = s.grant as Record<string, unknown>;
+    if (g.quiet === false) {
+      const { quiet: _dropQuiet, ...restGrant } = g;
+      return { ...raw, setting: { ...s, grant: restGrant } };
+    }
+  }
+  return raw;
+}
 
 function isOverflowError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? "");
@@ -87,10 +112,13 @@ export async function evaluate(
   store: LoomLiteDb,
   io: LiteIO,
   ctx: Context,
-  additional?: { instruction: string; body: unknown },
+  additional?: EvaluateAdditional,
   progress?: ReadingProgress,
   reserve = 0
 ) {
+  const effectiveMode =
+    additional?.mode ??
+    (additional?.reviewMeta ? "scheduled_review" : additional?.standaloneMeta ? "standalone" : "understand");
   const one = ctx.pending[0];
   const dedicatedScope = !additional ? resolveDedicatedReaderScope(ctx.pending, io) : undefined;
   const dedicatedReader = Boolean(dedicatedScope?.dedicatedSourceId && one);
@@ -100,23 +128,9 @@ export async function evaluate(
     dedicatedReader && one ? [...(dedicatedAllowedSources ?? [one.source_id])] : undefined;
   const collectDedicatedGaps = (domain: LiteDomain): string[] | undefined => {
     if (!io.gaps) return undefined;
-    if (!dedicatedSourceList || dedicatedSourceList.length === 0) {
-      return io.gaps(domain, undefined);
-    }
-    if (dedicatedSourceList.length === 1) {
-      return io.gaps(domain, dedicatedSourceList[0]);
-    }
-    const merged: string[] = [];
-    const seen = new Set<string>();
-    for (const srcId of dedicatedSourceList) {
-      for (const note of io.gaps(domain, srcId) ?? []) {
-        if (!seen.has(note)) {
-          seen.add(note);
-          merged.push(note);
-        }
-      }
-    }
-    return merged;
+    if (!dedicatedSourceList?.length) return io.gaps(domain, undefined);
+    if (dedicatedSourceList.length === 1) return io.gaps(domain, dedicatedSourceList[0]);
+    return [...new Set(dedicatedSourceList.flatMap((srcId) => io.gaps?.(domain, srcId) ?? []))];
   };
   const directory = ctx.user ? undefined : pendingDirectory(store, ctx, io, dedicatedSourceList);
   // Non-isolated batches ALWAYS run S2 for memory/work decisions; only explicit per-source dedicatedReader routes to S1.
@@ -130,6 +144,7 @@ export async function evaluate(
         })
       : undefined;
   const reader = new EvidenceReader(ctx, io, progress);
+  let lastCandidateKeys: RepairCandidateKey[] = [];
   const validateScope = () => {
     const current = store.db.prepare(`SELECT 1 FROM originals o JOIN sources_cursor s USING(source_id)
       WHERE o.original_id=? AND o.domain=? AND o.domain=s.domain AND o.source_id=? AND o.version_stamp=?
@@ -152,7 +167,7 @@ export async function evaluate(
   const budget = () => {
     if (available(io) <= reserve) throw new ReadingBudget("本次判断预算不足，已保留待处理材料");
   };
-  const request = async (extra?: unknown, compact = false) => {
+  const request = async (extra?: unknown, compact = false, allowChallenge = !ctx.user) => {
     budget();
     if (reader.note || ctx.shownOriginals != null) validateScope();
     const fetched = reader.visible(compact);
@@ -182,6 +197,7 @@ export async function evaluate(
         hasOwnerCorrection,
       })
     );
+    lastCandidateKeys = candidateKeys;
     const worksSlice = compact ? ctx.works.slice(0, 20) : ctx.works;
     const workRefMap = new Map(worksSlice.map((w, i) => [w.work_id, "W" + (i + 1)]));
     const sourceCoverage = buildSourceCoverageSummary(store.db, {
@@ -198,70 +214,140 @@ export async function evaluate(
         : inputOriginal(o, "O" + (i + 1), i < ctx.pending.length ? previewLength : contextCap)
     );
     const changes = versionChanges(osSlice.slice(0, ctx.pending.length));
-    const result = await ask(
-      io,
-      light ? "S1" : "S2",
-      understand +
-        "\n" +
-        reviewInstructions +
-        "\nreadRanges 为本次已见区间。resume 是上次中断的请求位置和已展示的补读区间，尚未完成判断。继续按疑点核实，勿将位置记录当作原文。仅当 sourceCoverage.complete 为 true 时才可下全称否定结论，若存在暂停、积压、缺口或 ruleBudgetGap，必须如实说明范围限制并暂停受未读约束影响的交付。" +
-        (foreground
-          ? "\n有同域 Loomi 任务正在进行。只在出现可能实质影响当前成果的重大新变化时，将相应新增原件编号放入 foregroundRefs 数组，供前台自行判断。"
-          : "") +
-        (coordination
-          ? "\ncoordination 是另一个范围内的关联线索，仅供本人协调时间、精力或查找同次活动资料。不能用于确认事实、扩权、外发或将私事写入工作成果。"
-          : "") +
-        "\n" +
-        supplementInstruction +
-        "\n" +
-        (!additional && io.publicResearch ? researchInstruction + "\n" : "") +
-        (additional?.instruction ?? "") +
-        (io.review && !dedicatedReader
-          ? "\n合并回顾近期不同主题的变化。检查跨来源累积的机会、风险和反证，避免跨部门误连。证据不足只保留假设。"
-          : ""),
-      {
-        newCount: ctx.pending.length,
-        directory,
-        versionChanges: changes,
-        remainingCalls: io.remainingCalls ? Math.max(0, available(io) - reserve) : undefined,
-        readRanges: reader.ranges,
-        coordination,
-        remainingBudget: io.eventQuota,
-        quiet: io.quiet,
-        quietEnd: io.quietEnd,
-        allowQuietOverride: io.allowQuietOverride === true,
-        sourceEvents: io.sourceEvents
-          ?.filter((e) => ctx.pending.some((o) => o.source_id === e.source))
-          .map((e) => ({ source: key(e.source), at: e.at, kind: e.kind })),
-        gaps: collectDedicatedGaps(ctx.domain),
-        sourceCoverage,
-        ...(omittedRulesTotal > 0
-          ? {
-              ruleBudgetGap: {
-                omittedCount: omittedRulesTotal,
-                topics: ctx.omittedRuleTopics ?? [],
-                note: "存在超出当前上下文预算的本人硬约束，涉及该范围的交付须先核实或暂停。",
-              },
-            }
-          : {}),
-        ...(candidateKeys.length ? { candidateKeys } : {}),
-        materials: shown,
-        facts: factsSlice,
-        works: worksSlice.map((w, i) => inputWork(w, "W" + (i + 1), workRefMap)),
-        conversation: additional?.body,
-        readingNote: reader.note,
-        extra: extra ?? (fetched.length ? fetched : undefined),
-        relatedReads: extra && fetched.length ? fetched : undefined,
-      },
-      light && one ? one.source_id : undefined
+    const hasDirectory = Boolean(directory?.length);
+    const hasTruncatedOrResume = shown.some(
+      (m) =>
+        m.truncated ||
+        ("resume" in m && Boolean(m.resume)) ||
+        ("previouslyRead" in m && Boolean(m.previouslyRead))
     );
+    const hasColdLookup = Boolean(io.lookup);
+    const hasOwnerCorrection = candidateKeys.some((ck) => ck.hasOwnerCorrection);
+    const dedicatedGaps = collectDedicatedGaps(ctx.domain);
+    const hasRuleBudgetGapOrIncompleteCoverage =
+      omittedRulesTotal > 0 || !sourceCoverage.complete || Boolean(dedicatedGaps?.length);
+    const hasPublicResearch = !additional && Boolean(io.publicResearch);
+    const hasPeriodicReview = Boolean(io.review && !dedicatedReader);
+    const inputBody = {
+      newCount: ctx.pending.length,
+      directory,
+      versionChanges: changes,
+      remainingCalls: io.remainingCalls ? Math.max(0, available(io) - reserve) : undefined,
+      readRanges: reader.ranges,
+      coordination,
+      remainingBudget: io.eventQuota,
+      quiet: io.quiet,
+      quietEnd: io.quietEnd,
+      allowQuietOverride: io.allowQuietOverride === true,
+      sourceEvents: io.sourceEvents
+        ?.filter((e) => ctx.pending.some((o) => o.source_id === e.source))
+        .map((e) => ({ source: key(e.source), at: e.at, kind: e.kind })),
+      gaps: dedicatedGaps,
+      sourceCoverage,
+      ...(omittedRulesTotal > 0
+        ? {
+            ruleBudgetGap: {
+              omittedCount: omittedRulesTotal,
+              topics: ctx.omittedRuleTopics ?? [],
+              note: "存在超出当前上下文预算的本人硬约束，涉及该范围的交付须先核实或暂停。",
+            },
+          }
+        : {}),
+      ...(candidateKeys.length ? { candidateKeys } : {}),
+      materials: shown,
+      facts: factsSlice,
+      works: worksSlice.map((w, i) => inputWork(w, "W" + (i + 1), workRefMap)),
+      conversation: additional?.body,
+      readingNote: reader.note,
+      extra: extra ?? (fetched.length ? fetched : undefined),
+      relatedReads: extra && fetched.length ? fetched : undefined,
+    };
+
+    const source = light && one ? one.source_id : undefined;
+    const extraInstruction =
+      additional?.instruction?.trim() && effectiveMode === "understand"
+        ? additional.instruction.trim()
+        : undefined;
+    const compiled =
+      effectiveMode === "scheduled_review"
+        ? compileSignatureRequest(
+            io,
+            scheduledReviewSignature,
+            {
+              hasSettling: Boolean(additional?.reviewMeta?.hasSettling),
+              hasEvents: Boolean(additional?.reviewMeta?.hasEvents),
+              hasPeriodic: Boolean(additional?.reviewMeta?.hasPeriodic),
+              hasDirectory,
+              hasTruncatedOrResume,
+              hasColdLookup,
+              hasOwnerCorrection,
+              hasRuleBudgetGapOrIncompleteCoverage,
+              allowChallenge,
+            } satisfies ScheduledReviewContext,
+            inputBody,
+            { source }
+          )
+        : effectiveMode === "standalone"
+          ? compileSignatureRequest(
+              io,
+              standaloneTurnSignature,
+              {
+                hasQuotedMaterials: Boolean(additional?.standaloneMeta?.hasQuotedMaterials),
+                standalone: Boolean(additional?.standaloneMeta?.standalone),
+                hasFocusOrBrief: Boolean(additional?.standaloneMeta?.hasFocusOrBrief),
+                hasOwnerCorrection,
+                hasDirectoryOrTruncated: hasDirectory || hasTruncatedOrResume,
+                hasColdLookup,
+                hasRuleBudgetGapOrIncompleteCoverage,
+              } satisfies StandaloneTurnContext,
+              inputBody,
+              { source }
+            )
+          : compileSignatureRequest(
+              io,
+              understandBatchSignature,
+              {
+                stage: light ? "S1" : "S2",
+                hasDirectory,
+                hasTruncatedOrResume,
+                hasColdLookup,
+                hasOwnerCorrection,
+                hasRuleBudgetGapOrIncompleteCoverage,
+                hasForeground: foreground,
+                hasCoordination: Boolean(coordination?.length),
+                hasPublicResearch,
+                hasPeriodicReview,
+                allowSupplement: !additional,
+                allowChallenge,
+                correctionMode: effectiveMode === "correction",
+              } satisfies UnderstandBatchContext,
+              inputBody,
+              { source, extraInstruction }
+            );
+    io.signal?.throwIfAborted();
+    const rawText = await io.infer(compiled.request);
+    io.signal?.throwIfAborted();
+    const extracted = extractJsonFromModelText(rawText);
+    if (!extracted.ok) throw new Error("模型未返回完整 JSON，已保留待处理输入");
+    const rawVal = extracted.value;
+    const unwrapped =
+      rawVal &&
+      typeof rawVal === "object" &&
+      !Array.isArray(rawVal) &&
+      typeof (rawVal as Record<string, unknown>).step === "string"
+        ? (understandBatchSignature.normalizeInbound?.(rawVal, {} as UnderstandBatchContext) ?? rawVal)
+        : rawVal;
+    const result =
+      unwrapped && typeof unwrapped === "object" && !Array.isArray(unwrapped)
+        ? normalizeSettingInbound(unwrapped as Record<string, unknown>)
+        : unwrapped;
     const emptyNoop =
       !extra &&
       !additional &&
       result &&
       typeof result === "object" &&
       !Array.isArray(result) &&
-      Object.keys(result).length === 0;
+      Object.keys(result).filter((k) => k !== "rationale").length === 0;
     check(
       emptyNoop ||
         (result &&
@@ -279,15 +365,31 @@ export async function evaluate(
             (additional && ("answer" in result || "setting" in result)))),
       "模型没有返回判断，原件保留待处理"
     );
-    const checked = judgment.safeParse(result);
-    if (!checked.success)
-      throw new Error(
-        "模型输出不符合约定 " +
-          checked.error.issues
+    const checked = parseWithCompiledSchema(judgment, result);
+    if (!checked.success) {
+      const detail = checked.zodError
+        ? checked.zodError.issues
             .slice(0, 3)
-            .map((i) => i.path.join(".") + " " + i.message)
+            .map((i) => `${i.path.join(".")} ${i.message}`)
             .join("，")
-      );
+        : checked.error;
+      throw new Error(`模型输出不符合约定 ${detail}`);
+    }
+    if (checked.data.setting != null) {
+      const strictSetting = setting.safeParse(checked.data.setting);
+      if (!strictSetting.success) {
+        const detail = strictSetting.error.issues
+          .slice(0, 3)
+          .map((i) => `${i.path.join(".")} ${i.message}`)
+          .join("，");
+        throw new Error(`模型输出不符合约定 ${detail}`);
+      }
+      checked.data.setting = strictSetting.data;
+    }
+    if (!hasPublicResearch) {
+      checked.data.research = undefined;
+      checked.data.researchReview = undefined;
+    }
     ctx.shownFacts = factsPool.length;
     ctx.shownWorks = worksSlice.length;
     ctx.shownOriginals = osSlice.length;
@@ -326,12 +428,12 @@ export async function evaluate(
     compact = true;
     outcome = await request(undefined, true);
   }
-  const complete = async (initial: typeof outcome, extra?: unknown) => {
+  const complete = async (initial: typeof outcome, extra?: unknown, allowChallenge = !ctx.user) => {
     let out = initial;
     while (out.lookup.length || out.readMore.length) {
       validateScope();
       await reader.read(out, compact);
-      out = await request(extra, compact);
+      out = await request(extra, compact, allowChallenge);
     }
     return out;
   };
@@ -352,36 +454,43 @@ export async function evaluate(
             : inputOriginal(o, "O" + (i + 1), compact ? 500 : 1000)
         );
         const reads = reader.visible(compact);
-        const answer = reviewAnswer.parse(
-          await ask(
-            io,
-            "S2",
-            "独立核对这个问题，先看原始证据，给出最有力的反例、可能误连和关键缺口。可按疑点返回 {readMore:[{id:'O1'或'D1',offset:UTF16位置}]}，最后必须返回 {assessment:非空字符串}，不要下指令或提出执行动作。",
-            {
-              challenge,
-              materials,
-              directory,
-              facts: inputFacts(ctx.facts.slice(0, ctx.shownFacts)),
-              coverage: collectDedicatedGaps(ctx.domain),
-              reads,
-              readRanges: reader.ranges,
-            }
-          )
+        const challengeResult = await runSignature(
+          io,
+          independentChallengeSignature,
+          {
+            hasDirectoryOrTruncated: Boolean(directory?.length) || materials.some((m) => m.truncated),
+          },
+          {
+            challenge,
+            materials,
+            directory,
+            facts: inputFacts(ctx.facts.slice(0, ctx.shownFacts)),
+            coverage: collectDedicatedGaps(ctx.domain),
+            reads,
+            readRanges: reader.ranges,
+          }
         );
         validateScope();
         ctx.shownOriginals = materials.length;
         reader.displayed(materials, reads);
-        if (answer.lookup.length || answer.readMore.length) await reader.read(answer, compact);
-        else {
-          check(answer.assessment, "独立复核未完成");
-          assessment = answer.assessment;
+        if (challengeResult.value.step === "continue_read") {
+          await reader.read(
+            {
+              lookup: challengeResult.value.lookup,
+              readMore: challengeResult.value.readMore,
+              readingNote: challengeResult.value.readingNote,
+            },
+            compact
+          );
+        } else {
+          assessment = challengeResult.value.assessment;
         }
       }
       const extra = {
         independentAssessment: assessment,
         instruction: "请权衡独立反证后给出最终判断，不再请求复核。",
       };
-      const verdict = await complete(await request(extra, compact), extra);
+      const verdict = await complete(await request(extra, compact, false), extra, false);
       check(verdict.challenge == null, "独立复核未完成");
       outcome = verdict;
     } catch (error) {
@@ -392,7 +501,11 @@ export async function evaluate(
       const work = urgent && outcome.workOps[urgent.workIndex];
       if (!outcome.alert && !work) {
         if (error instanceof ReadingBudget) throw error;
-        throw new Error("独立复核未完成，保留判断进度");
+        throw new Error(
+          error instanceof SignatureExecutionError
+            ? "独立复核未完成，保留判断进度"
+            : "独立复核未完成，保留判断进度"
+        );
       }
       ctx.reviewIncomplete = true;
       ctx.evidenceIssue = "独立复核未完成，已保留原件待核对";
@@ -405,25 +518,28 @@ export async function evaluate(
       });
     }
   }
-  await repairMemoryEvidence(
+  await repairBatchAssertions(
     store,
     ctx,
     outcome,
-    async (extra) => complete(await request(extra, compact), extra),
-    io.signal
+    async (extra) => complete(await request(extra, compact, false), extra, false),
+    {
+      reserve,
+      remainingCalls: io.remainingCalls,
+      candidateKeys: lastCandidateKeys,
+      signal: io.signal,
+    }
   );
   let finishResearch: (() => void) | undefined;
   if (!additional && outcome.research) {
-    const request = outcome.research;
+    const req = outcome.research;
     outcome = await researchEvent(
       store,
       io,
       ctx,
       outcome,
       async (extra) =>
-        judgment.parse(
-          await judgeResearch(store, io, ctx, { instruction: "", body: extra }, request.originalId)
-        ),
+        judgment.parse(await judgeResearch(store, io, ctx, { instruction: "", body: extra }, req.originalId)),
       (finish) => {
         finishResearch = finish;
       }
@@ -543,13 +659,7 @@ export async function runLoom(store: LoomLiteDb, io: LiteIO) {
           store,
           { ...io, sourceEvents: io.sourceEvents?.filter((e) => !reviewedSources.has(e.source)) },
           ctx,
-          correction
-            ? {
-                instruction:
-                  "本人已更正记忆或撤销更正，依据当前有效记录只重核关联工作。不要再提取记忆、创建其他工作或重复提醒。",
-                body: {},
-              }
-            : undefined,
+          correction ? { instruction: "", mode: "correction", body: {} } : undefined,
           progress,
           (pending.length || take.length > 1) && available(io) > 1 ? 1 : 0
         );
