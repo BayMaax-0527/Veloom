@@ -1,4 +1,5 @@
 import type { PdfRegionRect } from "./WorkspaceTypes.js";
+export type { PdfRegionRect };
 
 export type PdfAnnotationColor = "yellow" | "green" | "red" | "blue";
 export type PdfMarkupKind = "highlight" | "underline" | "strikeout" | "note";

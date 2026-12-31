@@ -231,7 +231,12 @@ export async function prepareFiles(
       });
       const file = requireItem(intake.attachments[0], intake.warnings[0] ?? "无法读取附件");
       check(file.path === item.real && !file.isDirectory, "请选择单个文件");
-      items.push({ ...file, id: raw.id, nodeIds: raw.nodeIds });
+      items.push({
+        ...file,
+        id: raw.id,
+        nodeIds: raw.nodeIds,
+        ...(raw.docScope ? { docScope: raw.docScope } : {}),
+      });
     } else if (raw.kind === "image" && raw.dataBase64) {
       items.push({
         id: raw.id,

@@ -308,6 +308,22 @@ export type TurnStage =
   | "waiting_permission"
   | "compacting";
 
+export interface PromptAttachmentDocScope {
+  kind: "pdf" | "word" | "ppt" | "spreadsheet" | "text";
+  startPage?: number;
+  endPage?: number;
+  pages?: number[];
+  sheet?: string;
+  range?: string;
+  startParagraph?: number;
+  endParagraph?: number;
+  startLine?: number;
+  endLine?: number;
+  regionRect?: import("./WorkspaceTypes.js").PdfRegionRect;
+  excerpt?: string;
+  label: string;
+}
+
 export interface PromptAttachment {
   /** Host-observed source version for replay. Never grants access to a file or branch. */
   documentRef?: { sourceId: string; revision: string; imageRevisions?: Record<string, string> };
@@ -319,6 +335,8 @@ export interface PromptAttachment {
   library?: { revision: number; anchor?: string; paragraphRevision?: number; digest?: string };
   /** Explicit user-selected quote metadata for B3-02 follow-up without mixing into handwritten text. */
   quote?: import("./SelectionQuote.js").SelectionQuotePayload;
+  /** Optional structured local scope for document viewers (pages, spreadsheet range, paragraphs, lines, or PDF region). */
+  docScope?: PromptAttachmentDocScope;
   id: string;
   kind:
     | "image"
