@@ -26,8 +26,8 @@ const fixture =
       rt.liveSessions.delete(id);
       transport.afterClose?.();
     };
-    export const loadSkillContext = async () => {
-      transport.loadSkills?.();
+    export const loadSkillContext = async (_store,_project,_text,options) => {
+      transport.loadSkills?.(options);
       return { skills: [], prompt: "" };
     };
     export const buildApiWorkspaceToolset = async () => {
@@ -88,7 +88,7 @@ const { executeChatTurn } = await import("../../apps/desktop/src/MainTurnExecuti
 const { transport } = (await import(fixture)) as {
   transport: {
     send: typeof fetch;
-    loadSkills?: () => void;
+    loadSkills?: (options: { selectedSkillId?: string }) => void;
     buildTools?: () => void;
     afterClose?: () => void;
   };

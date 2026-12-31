@@ -1,3 +1,5 @@
+import { GoalDriver } from "../apps/desktop/src/GoalDriver.js";
+import { startReplicationGoal } from "../apps/desktop/src/ReplicationPrompt.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { TurnInbox } from "../packages/acp-gateway/src/TurnInbox.js";
@@ -90,3 +92,101 @@ for (const mode of ["retry", "branch", "stop", "error", "changed"]) {
     for (const code of ["BAY-3802", "BAY-5901"]) assert.equal(requests.at(-1)!.split(code).length, 2);
   });
 }
+
+const monthly = { name: "集团 月报", selectedSkillId: "beforeRename" };
+const text = "/replay 集团 月报 按本期计算";
+for (const acp of [false, true]) {
+  test(`${acp ? "ACP" : "Direct"} replay retains its selected identity through SQLite retries until the skill name is edited`, async (t) => {
+    const { session, db, runtime, requests, entry } = setup(t, acp);
+    if (acp) {
+      const send = entry.client.prompt;
+      entry.client.prompt = async (blocks) => {
+        Object.assign(entry, { currentBlocks: [{ id: "reply", type: "text", text: "本期汇总" }] });
+        return send(blocks);
+      };
+    }
+    const rt = runtime as unknown as Parameters<typeof executeChatTurn>[0];
+    Object.assign(runtime.configStore, {
+      listSkills: async () =>
+        ["集团 月报", "季度 统计"].map((name) => ({
+          name,
+          kind: "replication",
+          managedPersonalId: "replacement-" + name,
+        })),
+    });
+    const seen: (string | undefined)[] = [];
+    transport.loadSkills = (options) => seen.push(options.selectedSkillId);
+    const sent = await executeChatTurn(rt, session.id, text, [], undefined, undefined, undefined, undefined, {
+      replay: monthly,
+    });
+    assert.equal(sent.ok, true, sent.error);
+    assert.deepEqual(seen, ["beforeRename"]);
+    for (const edit of [text + "，改为万元", "/replay 季度 统计 按本期计算", "普通消息"]) {
+      const messages = db.listMessages(session.id);
+      const result = await executeChatTurn(rt, session.id, edit, [], { messages, fromIndex: 0 });
+      assert.equal(result.ok, true, result.error);
+    }
+    assert.deepEqual(seen, ["beforeRename", "beforeRename", "replacement-季度 统计", undefined]);
+    for (const req of requests) assert.doesNotMatch(req.body, /beforeRename/);
+  });
+}
+
+test("the queued command starts once with its original ID and the prior unfinished goal survives", async (t) => {
+  const { session, db, runtime } = setup(t);
+  const rt = runtime as unknown as Parameters<typeof executeChatTurn>[0];
+  const sid = session.id;
+  const inbox = new TurnInbox();
+  runtime.turnInboxes.set(sid, inbox);
+  const driver = new GoalDriver({
+    getInbox: () => inbox,
+    getPersistedGoal: () => null,
+    setPersistedGoal: () => {},
+  });
+  t.after(() => driver.disposeAll());
+  Object.assign(runtime, { goalDriver: driver });
+  const original = driver.createGoal(sid, "Original task", 10, { initialRoundCount: 1 }).goal!;
+  const item = inbox.followup(text, "user", undefined, monthly);
+  assert.equal(inbox.hasNextStep, false);
+  const updated = text + "，同时分析环比";
+  inbox.replace(item.id, updated);
+  const seen: (string | undefined)[] = [];
+  transport.loadSkills = ({ selectedSkillId }) => {
+    seen.push(selectedSkillId);
+    const task = startReplicationGoal(driver, sid, updated, { mode: "replay", skillId: selectedSkillId });
+    assert.ok(task && task.id !== original.id);
+    assert.equal(driver.updateGoal(sid, { status: "complete", expectedRevision: task.revision }).ok, true);
+  };
+  const { queuedFollowupRunner } = await import("../apps/desktop/src/MainTurnExecution.js");
+  const drain = queuedFollowupRunner(rt, sid);
+  const { handleTurnSettledAutomation } = await import("../apps/desktop/src/MainTurnHelpers.js");
+  const result = await new Promise<{ ok: boolean; error?: string }>((resolve, reject) => {
+    const drained = handleTurnSettledAutomation(rt, sid, "completed", false, (message, attachments, opts) => {
+      const run = drain(message, attachments, opts);
+      run.then(resolve, reject);
+      return run;
+    });
+    assert.equal(drained, true);
+  });
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(seen, ["beforeRename"]);
+  assert.equal(db.listMessages(sid)[0]?.content, updated);
+  assert.equal(inbox.hasPending, false);
+  assert.equal(driver.getGoal(sid)?.id, original.id);
+  assert.equal(driver.getGoal(sid)?.activation, "disarmed");
+  const next = inbox.followup(text, "user", undefined, monthly);
+  assert.equal(inbox.replace(next.id, "/replay 新技能")?.replay, undefined);
+});
+
+test("strict IPC parsing preserves replay IDs through both composer surfaces and the queue", async () => {
+  const { DEFAULT_IPC_ARGS_SCHEMAS: schemas } = await import("../apps/desktop/src/IpcSchemas.js");
+  for (const [channel, args] of [
+    [
+      "veloom:chat:send",
+      ["s", text, undefined, undefined, undefined, undefined, { privacyProtected: true, replay: monthly }],
+    ],
+    ["veloom:agent:queueFollowup", ["s", text, undefined, monthly]],
+    ["veloom:loomi:chat", [text, "work", { selectedSkillId: "beforeRename" }]],
+  ] as const) {
+    assert.deepEqual(schemas[channel].parse(args), args);
+  }
+});

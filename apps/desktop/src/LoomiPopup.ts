@@ -1,24 +1,24 @@
-import { guardSurfaceNavigation } from "./SurfaceSandbox.js";
-import type { ExternalSelectionEvent } from "@veloom/shared/ExternalSelectionTypes.js";
-import { getLoomiDisplayName } from "@veloom/shared";
-import { getActiveLocale } from "@veloom/shared/I18nRuntime.js";
-import { selectFiles } from "./LoomiFiles.js";
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { getLoomiDisplayName } from "@veloom/shared";
+import type { ExternalSelectionEvent } from "@veloom/shared/ExternalSelectionTypes.js";
+import { getActiveLocale } from "@veloom/shared/I18nRuntime.js";
 import { app, BrowserWindow, nativeTheme, screen } from "electron";
 import { readComputerUsePolicy } from "./ComputerUseRuntime.js";
 import { attachWindowResilience } from "./CrashGuard.js";
 import { resolveTrustedDevUrl } from "./CrashGuardPolicy.js";
+import { selectFiles } from "./LoomiFiles.js";
+import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
 import { ExternalSelectionEpochGate, readMacExternalSelection } from "./MacExternalSelection.js";
-import { readWinExternalSelection } from "./WinExternalSelection.js";
-import { sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { type MainRuntime, sendEvent } from "./MainRuntime.js";
 import { resolvePoolEventSession } from "./MainRuntimeWorkspace.js";
 import { headlessSmoke, installHostSessionCsp } from "./MainWindow.js";
 import { registerTypedIpc } from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
-import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
 import { cancelLoomiPopupSpeechSession } from "./SpeechIpc.js";
+import { guardSurfaceNavigation } from "./SurfaceSandbox.js";
+import { readWinExternalSelection } from "./WinExternalSelection.js";
 
 interface PopupSelectionState {
   gate: ExternalSelectionEpochGate;
@@ -124,7 +124,17 @@ export function registerLoomiPopup(
       const skills = await rt.configStore
         .listSkills(project?.path)
         .then((list) =>
-          list.map((s) => ({ name: s.name, description: s.description, engineScope: s.engineScope }))
+          list.map((s) => ({
+            name: s.name,
+            description: s.description,
+            engineScope: s.engineScope,
+            managedPersonalId: s.managedPersonalId,
+            kind: s.kind,
+            targetFormat: s.targetFormat,
+            enabled: s.enabled,
+            externallyModified: s.externallyModified,
+            pendingRestoreApproval: s.pendingRestoreApproval,
+          }))
         )
         .catch(() => []);
       const theme =
@@ -172,6 +182,7 @@ export function registerLoomiPopup(
       const safeOptions = options
         ? {
             requestId: options.requestId,
+            selectedSkillId: options.selectedSkillId,
             projectId: options.projectId,
             providerId: options.providerId,
             modelId: options.modelId,
@@ -344,7 +355,13 @@ function createPopup(rt: MainRuntime) {
     void cancelLoomiPopupSpeechSession(rt).catch(() => {});
   };
   win.on("blur", () => {
-    if (!rt.pickingLoomiFile && !rt.loomiPopupPinned && !rt.loomiPopupRecording && !win.isDestroyed()) {
+    if (
+      !rt.pickingLoomiFile &&
+      !rt.loomiPopupPinned &&
+      !rt.loomiPopupRecording &&
+      !rt.loomiSkillReviewOpen &&
+      !win.isDestroyed()
+    ) {
       win.hide();
     }
   });

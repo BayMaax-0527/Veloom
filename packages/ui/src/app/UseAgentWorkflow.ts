@@ -8,6 +8,7 @@ import type {
   TurnInboxSnapshot,
   UserQuestionSubmitInput,
 } from "@veloom/shared";
+import type { ReplaySelection } from "@veloom/shared/Replication.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useOptionalVeloomClient } from "../services/VeloomClient.js";
 
@@ -61,7 +62,8 @@ export interface AgentWorkflowController {
   queueFollowup: (
     sessionId: string,
     text: string,
-    attachments?: PromptAttachment[]
+    attachments?: PromptAttachment[],
+    replay?: ReplaySelection
   ) => Promise<{ ok: boolean; error?: string }>;
   editQueued: (sessionId: string, itemId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   promoteQueued: (sessionId: string, itemId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -373,11 +375,13 @@ export function useAgentWorkflow(
   );
 
   const queueFollowup = useCallback(
-    async (sessionId: string, text: string, attachments?: PromptAttachment[]) => {
+    async (sessionId: string, text: string, attachments?: PromptAttachment[], replay?: ReplaySelection) => {
       if (!agent || typeof agent.queueFollowup !== "function") return { ok: false, error: "unavailable" };
-      const res = attachments?.length
-        ? await agent.queueFollowup(sessionId, text, attachments)
-        : await agent.queueFollowup(sessionId, text);
+      const res = replay
+        ? await agent.queueFollowup(sessionId, text, attachments, replay)
+        : attachments?.length
+          ? await agent.queueFollowup(sessionId, text, attachments)
+          : await agent.queueFollowup(sessionId, text);
       if (res?.snapshot) applyQueueResult(sessionId, res.snapshot);
       return { ok: Boolean(res?.ok), error: res?.error };
     },

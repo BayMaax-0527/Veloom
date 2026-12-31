@@ -57,6 +57,7 @@ import {
   approveRestoredPersonalSkillOp,
   listManagedPersonalSkillsOp,
   readPersonalSkillOp,
+  readPersonalSkillShard,
   removePersonalSkillOp,
   savePersonalSkillOp,
   togglePersonalSkillOp,
@@ -106,6 +107,7 @@ export {
   maskApiProfileForIpc,
   maskAppPreferencesForIpc,
   maskCalendarFeedForIpc,
+  readPersonalSkillShard,
   type McpAuthBinding,
   type McpOAuthGrant,
   type SecretCodec,
@@ -352,6 +354,10 @@ export class ConfigStore {
 
   readPersonalSkill(id: string): Promise<ReadPersonalSkillResult> {
     return readPersonalSkillOp(this.configDir, id);
+  }
+
+  readPersonalSkillShard(id: string, shard: string): Promise<string> {
+    return readPersonalSkillShard(this.configDir, id, shard);
   }
 
   savePersonalSkill(input: SavePersonalSkillInput): Promise<ManagedPersonalSkill> {

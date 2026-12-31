@@ -1,77 +1,57 @@
 @layer tokens, base, vendor, components, themes, overrides;
 
 @layer components {
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--vl-z-modal);
-    display: flex;
+  .editor .header {
     align-items: center;
-    justify-content: center;
-    padding: var(--vl-space-6);
-    background: var(--vl-mask);
-    backdrop-filter: blur(8px);
   }
 
-  .dialog {
-    width: min(560px, 100%);
-    max-height: 86vh;
-    display: flex;
-    flex-direction: column;
-    background: var(--vl-surface);
-    border: 1px solid var(--vl-border-l2);
-    border-radius: var(--vl-radius-xl);
-    box-shadow: var(--vl-modal-shadow);
-    overflow: hidden;
-  }
-
-  .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--vl-space-3);
-    padding: var(--vl-space-4) var(--vl-space-5);
-    border-bottom: 1px solid var(--vl-border-l1);
-  }
-
-  .title {
-    margin: 0;
-    font-size: var(--vl-text-md);
-    font-weight: var(--vl-weight-semibold);
-    color: var(--vl-ink);
-  }
-
-  .closeBtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--vl-control-md);
-    height: var(--vl-control-md);
-    border: 1px solid transparent;
-    border-radius: var(--vl-radius-pill);
-    background: transparent;
+  .editor .hint {
+    margin: var(--vl-space-1) 0 0;
     color: var(--vl-muted);
-    cursor: pointer;
-  }
-
-  .closeBtn:hover {
-    background: var(--vl-subtle);
-    color: var(--vl-ink);
   }
 
   .body {
     display: flex;
     flex-direction: column;
-    gap: var(--vl-space-4);
-    padding: var(--vl-space-5);
+    min-height: 0;
+    gap: var(--vl-space-3);
+    padding: var(--vl-space-4) var(--vl-space-5);
     overflow-y: auto;
   }
 
-  .hint {
-    margin: 0;
-    font-size: var(--vl-text-xs);
-    line-height: var(--vl-leading-snug);
-    color: var(--vl-muted);
+  .body > * {
+    flex-shrink: 0;
+  }
+
+  .metadata {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: var(--vl-space-3);
+  }
+
+  .editor .sections {
+    overflow-x: auto;
+    scrollbar-width: thin;
+    width: fit-content;
+    height: auto;
+    border-radius: var(--vl-radius-lg);
+  }
+
+  .editor .section {
+    flex: none;
+    min-height: var(--vl-control-md);
+  }
+
+  .caption {
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .changed {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-accent);
+    font-weight: var(--vl-weight-medium);
   }
 
   .warnBanner {
@@ -84,6 +64,10 @@
   }
 
   .errorBanner {
+    margin: 0 var(--vl-space-5) var(--vl-space-2);
+    max-height: 20vh;
+    overflow: auto;
+    overflow-wrap: anywhere;
     padding: var(--vl-space-2) var(--vl-space-3);
     border-radius: var(--vl-radius-md);
     background: var(--vl-danger-soft);
@@ -119,6 +103,7 @@
 
   .textarea {
     min-height: 180px;
+    height: min(36vh, 420px);
     resize: vertical;
     line-height: var(--vl-leading-snug);
     font-family: var(--mono);
@@ -170,6 +155,27 @@
     cursor: not-allowed;
   }
 
+  @media (max-width: 480px) {
+    .metadata {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-height: 540px) {
+    .editor .header,
+    .body,
+    .footer {
+      padding: var(--vl-space-2) var(--vl-space-4);
+    }
+    .body {
+      gap: var(--vl-space-2);
+    }
+    .textarea {
+      min-height: 100px;
+      height: 28vh;
+    }
+  }
+
   .managedRow {
     display: flex;
     flex-wrap: wrap;
@@ -194,6 +200,8 @@
   }
 
   .managedActionBtn {
+    /* Keep actions above the title's full-card file reveal target. */
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: var(--vl-space-1);

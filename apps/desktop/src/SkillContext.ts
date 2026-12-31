@@ -1,14 +1,44 @@
 import { extname } from "node:path";
 import type { ConfigStore } from "@veloom/config-store";
 import { isPluginCompatibleWithEngine, type PluginManifest, type SkillInfo } from "@veloom/shared";
+import { SKILL_SHARD_NAME } from "@veloom/shared/PersonalSkillShards.js";
 import { readEditableText } from "@veloom/shared/ProjectFiles.js";
+import { parseReplicationCommand } from "@veloom/shared/Replication.js";
 import type { SessionGoalState } from "@veloom/shared/Types.js";
 import { replicationPrompt, resolveReplication } from "./ReplicationPrompt.js";
 
-export async function readSkillInstructions(skills: SkillInfo[], name: string): Promise<string> {
-  const skill = skills.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
-  if (!skill) throw new Error(`未找到已启用的技能「${name}」`);
-  return (await readEditableText(skill.path)).content;
+export type SkillShardStore = Pick<ConfigStore, "readPersonalSkillShard">;
+
+function shardIndex(skill: SkillInfo) {
+  if (!skill.shards?.length) return "";
+  const index = skill.shards.map(({ name, title, sizeBytes }) => ({ name, title, sizeBytes }));
+  return [
+    "分片目录（按需读取）。调用 veloom_read_skill，name 传技能名称，shard 传目录中的标识，不含扩展名。",
+    JSON.stringify(index),
+  ].join("\n");
+}
+
+export async function readSkillInstructions(
+  skills: readonly SkillInfo[],
+  name: string,
+  options: { store?: SkillShardStore; selectedSkillId?: string; shard?: unknown } = {}
+): Promise<string> {
+  const requested = name.trim().toLowerCase();
+  const matches = skills.filter((entry) => entry.name.toLowerCase() === requested);
+  const { selectedSkillId, shard, store } = options;
+  const skill =
+    (selectedSkillId && matches.find((s) => s.managedPersonalId === selectedSkillId)) || matches[0];
+  if (!skill || skill.enabled === false || skill.externallyModified || skill.pendingRestoreApproval)
+    throw new Error(`未找到已启用的技能「${name}」`);
+  if (shard !== undefined) {
+    if (typeof shard !== "string" || !SKILL_SHARD_NAME.test(shard))
+      throw new Error("请使用分片目录中的标识，不带扩展名或路径。");
+    if (!skill.managedPersonalId || !skill.shards?.some((s) => s.name === shard))
+      throw new Error("此技能没有该分片。");
+    if (!store) throw new Error("当前会话无法读取技能分片。");
+    return store.readPersonalSkillShard(skill.managedPersonalId, shard);
+  }
+  return [(await readEditableText(skill.path)).content, shardIndex(skill)].filter(Boolean).join("\n\n");
 }
 
 export async function loadSkillContext(
@@ -24,6 +54,7 @@ export async function loadSkillContext(
     hasReadSkillTool?: boolean;
     attachmentPaths?: readonly string[];
     continuation?: SessionGoalState["replication"];
+    selectedSkillId?: string;
   }
 ): Promise<{
   skills: SkillInfo[];
@@ -49,7 +80,7 @@ export async function loadSkillContext(
     if (!plugin.enabled || !isPluginCompatibleWithEngine(plugin.engineScope, options.providerId) || !usable)
       for (const skill of plugin.skills ?? []) unavailable.add(skill.path);
   }
-  const replication = resolveReplication(text, available, options.continuation);
+  const replication = resolveReplication(text, available, options.continuation, options.selectedSkillId);
   const seen = new Set<string>();
   const skills = [...available]
     .sort((a, b) => scopeOrder[a.scope] - scopeOrder[b.scope])
@@ -80,9 +111,9 @@ export async function loadSkillContext(
     lines.push(
       options.native
         ? options.hasReadSkillTool
-          ? "优先调用工作台 MCP 工具 veloom_read_skill 按名称读取下列已启用技能的完整规则（免跨目录路径审批）；若不可用再按所列路径读取。"
+          ? "优先调用工作台 MCP 工具 veloom_read_skill 按名称读取下列已启用技能的总纲和目录，按需指定 shard 读取分片（免跨目录路径审批）；若不可用再按所列路径读取。"
           : "下列已启用技能可按所列路径读取规则。"
-        : "使用 veloom_read_skill 按名称读取对应的完整规则。当用户明确要求将当前做法整理保存为个人技能时，可调用 veloom_save_personal_skill 提交去敏草稿供用户审阅确认（切勿未经用户要求主动调用）。"
+        : "使用 veloom_read_skill 按名称读取总纲和目录，按需指定 shard 读取分片。当用户明确要求将当前做法整理保存为个人技能时，可调用 veloom_save_personal_skill 提交去敏草稿供用户审阅确认（切勿未经用户要求主动调用）。"
     );
     const attachedExts = new Set(
       (options.attachmentPaths ?? []).map((p) => extname(p).toLowerCase().replace(/^\./, "")).filter(Boolean)
@@ -109,9 +140,20 @@ export async function loadSkillContext(
       ? replication.skill
       : selectedName && skills.find((skill) => skill.name.toLowerCase() === selectedName.toLowerCase());
     if (selected) {
+      const continuing = replication?.skill && !parseReplicationCommand(text);
+      const instructions = continuing
+        ? [
+            "接续已选技能，沿用已核对的进度。需要总纲时用 veloom_read_skill 按名称读取。",
+            shardIndex(selected),
+          ]
+            .filter(Boolean)
+            .join("\n")
+        : await readSkillInstructions(skills, selected.name, {
+            selectedSkillId: replication?.binding.skillId,
+          });
       selectedSkillPrompt = [
         `<veloom_selected_skill name="${selected.name}">`,
-        await readSkillInstructions(skills, selected.name),
+        instructions,
         "</veloom_selected_skill>",
       ].join("\n");
     }

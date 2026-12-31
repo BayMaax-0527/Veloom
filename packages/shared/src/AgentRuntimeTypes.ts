@@ -14,6 +14,7 @@ export function inferDefaultSteerMode(providerId?: string | null): TurnSteerMode
 }
 
 export interface TurnInboxItem {
+  replay?: import("./Replication.js").ReplaySelection;
   id: string;
   kind: TurnInboxItemKind;
   text: string;

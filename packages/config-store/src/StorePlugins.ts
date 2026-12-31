@@ -37,7 +37,7 @@ import {
   readJson,
 } from "./StoreHelpers.js";
 import { invalidateMcpGrants, readMcpFile } from "./StoreMcp.js";
-import { listManagedPersonalSkillsOp } from "./StorePersonalSkills.js";
+import { listManagedPersonalSkillsOp, readPersonalSkillsRegistry } from "./StorePersonalSkills.js";
 import {
   assertNoSymlinksUnder,
   findPluginJsonFiles,
@@ -478,8 +478,13 @@ export async function listSkillsOp(
     { dir: join(home, ".gemini", "skills"), scope: "global" }
   );
   const plugins = await ctx.listPlugins();
-  const managedPersonal = await listManagedPersonalSkillsOp(ctx.configDir);
-  const managedByPath = new Map(managedPersonal.map((item) => [item.path, item]));
+  const registry = await readPersonalSkillsRegistry(ctx.configDir);
+  const managedPersonal = await listManagedPersonalSkillsOp(ctx.configDir, registry.skills);
+  // Match the original directory as scanned even if the profile path has a realpath alias.
+  const managedByPath = new Map(
+    registry.skills.map((item) => [join(ctx.configDir, "skills", item.slug, "SKILL.md"), item.id])
+  );
+  const managedById = new Map(managedPersonal.map((item) => [item.id, item]));
   const lists = await Promise.all(dirs.map(({ dir, scope }) => scanSkillsDir(dir, scope)));
   lists.push(
     ...plugins
@@ -490,13 +495,15 @@ export async function listSkillsOp(
   const merged: SkillInfo[] = [];
   for (const list of lists) {
     for (const skill of list) {
-      const managed = managedByPath.get(skill.path);
-      if (managed) {
-        if (!managed.enabled || managed.pendingRestoreApproval || managed.externallyModified) {
+      const managedId = managedByPath.get(skill.path);
+      if (managedId) {
+        const managed = managedById.get(managedId);
+        if (!managed?.enabled || managed.pendingRestoreApproval || managed.externallyModified) {
           continue;
         }
         skill.managedPersonalId = managed.id;
         if (managed.kind) skill.kind = managed.kind;
+        if (managed.shards) skill.shards = managed.shards;
         if (managed.targetFormat) skill.targetFormat = managed.targetFormat;
         skill.enabled = managed.enabled;
         skill.externallyModified = managed.externallyModified;

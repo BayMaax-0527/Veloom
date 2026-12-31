@@ -24,6 +24,7 @@ import type {
   UserQuestionSubmitInput,
 } from "./AgentRuntimeTypes.js";
 import type { PromptAttachment } from "./CoreTypes.js";
+import type { ReplaySelection } from "./Replication.js";
 
 export interface VeloomAgentBridge {
   steer: (
@@ -39,7 +40,8 @@ export interface VeloomAgentBridge {
   queueFollowup: (
     sessionId: string,
     text: string,
-    attachments?: PromptAttachment[]
+    attachments?: PromptAttachment[],
+    replay?: ReplaySelection
   ) => Promise<{
     ok: boolean;
     item?: TurnInboxItem;

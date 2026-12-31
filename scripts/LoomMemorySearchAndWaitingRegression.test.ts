@@ -560,6 +560,7 @@ test("M15 + M16 + M18: explicit personal skill atomic save, idempotency, conflic
   });
   assert.equal(updated.id, saved.id);
   assert.equal(updated.externallyModified, false);
+  assert.equal(updated.enabled, true);
 
   // Backup restore isolation marks restored skills disabled & retains local disabled records
   const restoredReg = sanitizePersonalSkillsRegistryForRestore(

@@ -1,8 +1,12 @@
+import { renderAppComposer } from "../app/AppComposerAndChat.js";
+import type { AppState } from "../app/UseAppState.js";
+import { useChatText } from "../app/UseChatSessionMemory.js";
+import { clearSessionDraft } from "../app/WorkspaceSessionStorage.js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PromptAttachment, SkillInfo } from "@veloom/shared/Types.js";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { installMockVeloomClient } from "../services/VeloomClient.js";
+import { MOCK_DEFAULT_PREFERENCES, installMockVeloomClient } from "../services/VeloomClient.js";
 import { Composer } from "./Composer.js";
 import { buildLoomiComposerMenuItems } from "./LoomiComposerMenu.js";
 
@@ -221,4 +225,86 @@ it("replication: Loomi uses the same saved skill selection", () => {
     conflictKeys: new Set(),
   });
   expect(items.map((s) => s.insertText)).toEqual(["/replay 集团 月报 "]);
+});
+
+it("draft selection survives a rename and restart, including busy Enter, and releases on an edited skill name", async () => {
+  const queueFollowup = vi.fn(async () => ({ ok: true }));
+  const steer = vi.fn(async () => ({ ok: true }));
+  const handleSend = vi.fn();
+  function Chat({ busy = false, renamed = false }: { busy?: boolean; renamed?: boolean }) {
+    const { input, edit, selectReplay, replay } = useChatText("test-project", "selection-session");
+    const app = {
+      input,
+      setInput: edit,
+      selectReplay,
+      replay,
+      prefs: { preferences: MOCK_DEFAULT_PREFERENCES },
+      ext: {
+        skills: renamed
+          ? [
+              { ...skills[0], name: "已改名" },
+              { ...skills[0], managedPersonalId: "reused" },
+              { ...skills[0], name: "季报", managedPersonalId: "quarterly" },
+            ]
+          : skills,
+      },
+      loom: { loomEnabled: false, loom2Snapshot: null },
+      stream: { commandsBySession: {} },
+      nav: {},
+      actions: { handleSend },
+      chatMemory: { activeQueuedItems: [] },
+      agentWorkflow: { queueFollowup, steer, queue: { nextStep: [], nextTurn: [] } },
+      activeSessionId: "selection-session",
+      activeProjectId: "test-project",
+      currentProviderId: "api:default",
+      activeProject: null,
+      providers: [],
+      sessions: [],
+      attachments: [],
+      setAttachments: nothing,
+      isStreaming: busy,
+    } as unknown as AppState;
+    return renderAppComposer(app, false);
+  }
+  const write = (value: string) =>
+    fireEvent.change(screen.getByRole("textbox"), { target: { value, selectionStart: value.length } });
+  const enter = () => fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  try {
+    const first = render(<Chat />);
+    write("/replay ");
+    fireEvent.mouseDown(screen.getByRole("option"));
+    first.unmount();
+    const second = render(<Chat renamed />);
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("/replay 集团 月报 ");
+    write("/replay 集团 月报 换算为万元");
+    enter();
+    expect(handleSend).toHaveBeenCalledWith(false, {
+      replay: { name: "集团 月报", selectedSkillId: "monthly" },
+    });
+    second.rerender(<Chat renamed busy />);
+    enter();
+    expect(queueFollowup).toHaveBeenCalledWith(
+      "selection-session",
+      "/replay 集团 月报 换算为万元",
+      undefined,
+      { name: "集团 月报", selectedSkillId: "monthly" }
+    );
+    await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(""));
+    write("/replicate 本期");
+    enter();
+    expect(queueFollowup).toHaveBeenCalledWith("selection-session", "/replicate 本期");
+    await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(""));
+    expect(steer).not.toHaveBeenCalled();
+    second.rerender(<Chat renamed />);
+    write("/replay 已改名");
+    fireEvent.mouseDown(screen.getByRole("option"));
+    write("/replay 季报 检查环比");
+    enter();
+    expect(handleSend).toHaveBeenLastCalledWith(false, {
+      replay: { name: "季报", selectedSkillId: "quarterly" },
+    });
+    second.unmount();
+  } finally {
+    clearSessionDraft("test-project", "selection-session");
+  }
 });

@@ -500,6 +500,7 @@ export function useChatInputBindings({
 }
 
 type RejectedDraft = {
+  replay?: import("@veloom/shared/Replication.js").ReplaySelection;
   access: MatterAccess;
   expected?: MatterTurnTarget;
   projectId: string | null;

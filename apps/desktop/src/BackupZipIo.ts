@@ -1,10 +1,11 @@
-import { snapshotEntry } from "./BackupSnapshots.js";
 import { crc32, inflateRawSync } from "node:zlib";
 import JSZip from "jszip";
 import ZipStream from "zip-stream";
 import { backupConfigFiles, excludedBackupPart } from "./BackupConfig.js";
 import { ENCRYPTED_EXTRA_CONFIG_FILES } from "./BackupEncryptedConfig.js";
 import { safeSegment } from "./BackupFiles.js";
+import { backupShardEntries, skillRegistryEntry, verifyBackupShards } from "./BackupPersonalSkills.js";
+import { snapshotEntry } from "./BackupSnapshots.js";
 import { inboxArchiveName } from "./QuickInboxStorage.js";
 
 export type BackupArchiveMap = Map<string, Buffer>;
@@ -103,7 +104,8 @@ export function allowedBackupEntryName(
   name: string,
   legacy: boolean,
   trustedEncrypted = false,
-  isProjectArchive = false
+  isProjectArchive = false,
+  shards?: Set<string>
 ): boolean {
   const parts = name.split("/");
   if (!parts.every(safeSegment)) return false;
@@ -120,7 +122,7 @@ export function allowedBackupEntryName(
     return (
       (parts[1] === "skills" || parts[1] === "plugins") &&
       parts.length >= 4 &&
-      !parts.slice(2).some(excludedBackupPart)
+      (!parts.slice(2).some(excludedBackupPart) || (!!shards?.has(name) && !excludedBackupPart(parts[2])))
     );
   }
   return (
@@ -395,6 +397,10 @@ export async function readBackupArchiveZip(buffer: Buffer, trustedEncrypted: boo
   let totalUncompressed = manifestBuf.byteLength;
   const normalized = new Set<string>();
   const executable = new Set<string>();
+  // Read the registry first, independent of the ZIP manifest's file order.
+  const index = names.indexOf(skillRegistryEntry);
+  if (index > 0) names.unshift(...names.splice(index, 1));
+  let shards = new Set<string>();
   for (const name of names) {
     if (
       typeof name !== "string" ||
@@ -402,7 +408,8 @@ export async function readBackupArchiveZip(buffer: Buffer, trustedEncrypted: boo
         (!legacy && statePart.exec(name)?.[1]) || name,
         legacy,
         trustedEncrypted,
-        isProjectArchive
+        isProjectArchive,
+        shards
       )
     )
       throw new Error("清单包含不可恢复的目标");
@@ -429,7 +436,9 @@ export async function readBackupArchiveZip(buffer: Buffer, trustedEncrypted: boo
     const entryBuf = await readBoundedZipEntryBuffer(item, MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES, remaining);
     totalUncompressed += entryBuf.byteLength;
     archive.set(name, entryBuf);
+    if (name === skillRegistryEntry) shards = backupShardEntries(entryBuf);
   }
+  verifyBackupShards(shards, archive);
   combineBackupState(archive);
   const coreMissing =
     !isProjectArchive &&
@@ -440,5 +449,5 @@ export async function readBackupArchiveZip(buffer: Buffer, trustedEncrypted: boo
   for (const name of inboxMissing) {
     if (zip.file(name)) throw new Error("收集箱原件同时列为已备份和未备份");
   }
-  return { archive, executable, skipped, coreMissing, inboxMissing, isProjectArchive };
+  return { archive, executable, skipped, coreMissing, inboxMissing, isProjectArchive, shards };
 }

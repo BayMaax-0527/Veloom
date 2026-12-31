@@ -1,4 +1,4 @@
-import type { ManagedPersonalSkill, SkillInfo } from "@veloom/shared";
+import type { ManagedPersonalSkill, ReadPersonalSkillResult, SkillInfo } from "@veloom/shared";
 import { getActiveLocale, t as translate } from "@veloom/shared/I18n.js";
 import {
   Check,
@@ -344,8 +344,7 @@ export function PluginsSkillsDirectory({
   const { t, locale } = useT();
   const [managedPersonal, setManagedPersonal] = useState<ManagedPersonalSkill[]>([]);
   const [editorOpen, setEditorOpen] = useState(false);
-  const [editingSkill, setEditingSkill] = useState<ManagedPersonalSkill | undefined>(undefined);
-  const [editingBody, setEditingBody] = useState("");
+  const [editingSkill, setEditingSkill] = useState<ReadPersonalSkillResult>();
 
   const refreshManagedPersonal = useCallback(async () => {
     const fn = tryGetVeloomClient()?.extensions?.listPersonalSkills;
@@ -481,8 +480,7 @@ export function PluginsSkillsDirectory({
                   void runAction(`ps-edit:${target.id}`, async () => {
                     const res = await getVeloomClient().extensions.readPersonalSkill?.(target.id);
                     if (res?.ok && res.data) {
-                      setEditingSkill(res.data.skill);
-                      setEditingBody(res.data.body);
+                      setEditingSkill(res.data);
                       setEditorOpen(true);
                     } else if (res?.error) {
                       showNotice(res.error, "error");
@@ -620,7 +618,6 @@ export function PluginsSkillsDirectory({
               className="vl-capsule-pill"
               onClick={() => {
                 setEditingSkill(undefined);
-                setEditingBody("");
                 setEditorOpen(true);
               }}
             >
@@ -742,13 +739,15 @@ export function PluginsSkillsDirectory({
 
       <PersonalSkillEditorModal
         open={editorOpen}
-        editingSkill={editingSkill}
-        initialBody={editingBody}
+        editingSkill={editingSkill?.skill}
+        initialBody={editingSkill?.body}
+        initialShards={editingSkill?.shards}
+        changedShards={editingSkill?.changedShards}
+        bodyChanged={editingSkill?.bodyChanged}
         onClose={() => setEditorOpen(false)}
         onSubmit={async (input) => {
           const res = await getVeloomClient().extensions.savePersonalSkill?.(input);
-          if (!res) return "Unavailable";
-          if (!res.ok) return res.error ?? "Failed";
+          if (!res?.ok) return res?.error ?? t("pc.skills.saveFailed");
           await refreshManagedPersonal();
           await onReloadExtensions();
           showNotice(t("pc.skills.savedNotice", { name: input.name }));

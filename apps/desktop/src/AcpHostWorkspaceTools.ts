@@ -62,12 +62,17 @@ export function createAcpHostWorkspaceToolHandler(
       name === "veloom_job_kill" ||
       name === "veloom_job_list"
     ) {
-      if (isLoomi || branchRestricted || isPlanMode)
+      // A warm Loomi CLI keeps the same catalog across turns. Check the current binding on each call.
+      const replica = entry.activeReplication;
+      if ((isLoomi && !replica && name !== "veloom_save_personal_skill") || branchRestricted || isPlanMode)
         return { isError: true, outputText: "当前受限会话不可执行该工具。" };
       await entry.foregroundHooks?.verify?.();
-      const replica = entry.activeReplication;
       if (name === "veloom_save_personal_skill")
-        return executeSavePersonalSkillTool(rt, args, signal, replica?.binding, replica?.onReviewed);
+        return executeSavePersonalSkillTool(rt, args, signal, replica?.binding, replica?.onReviewed, {
+          sessionId: eventSessionId,
+          runId: replica?.runId ?? entry.activePythonRunId,
+          loomi: isLoomi,
+        });
       if (name !== "veloom_run_python")
         return executeJobTool(name, args, { sessionId: eventSessionId, registry: rt.jobRegistry }, signal);
       return executePortablePythonTool(
@@ -76,7 +81,7 @@ export function createAcpHostWorkspaceToolHandler(
           projectRoot: project.path,
           dataDir: rt.dataDir,
           sessionId: eventSessionId,
-          runId: entry.activePythonRunId,
+          runId: replica?.runId ?? entry.activePythonRunId,
           authorizedLocalPaths: replica?.paths ?? entry.activeAuthorizedPaths,
           replication: Boolean(replica),
           rehearsal: replica?.binding.mode === "replicate",
@@ -103,24 +108,28 @@ export function createAcpHostWorkspaceToolHandler(
       );
     }
     if (name === "veloom_read_skill") {
-      if (args.shard !== undefined) return { isError: true, outputText: "此技能没有该分片。" };
       const skillName = typeof args.name === "string" ? args.name.trim() : "";
       if (!skillName) {
         return { isError: true, outputText: "veloom_read_skill 需要提供技能名称 name" };
       }
-      const skills =
-        entry.activeTurnSkills && entry.activeTurnSkills.length > 0
-          ? [...entry.activeTurnSkills]
-          : (
-              await loadSkillContext(rt.configStore, project.path, "", {
-                allowCommands: true,
-                providerId: entry.providerId,
-                native: true,
-                hasReadSkillTool: true,
-              })
-            ).skills;
       try {
-        const content = await readSkillInstructions(skills, skillName);
+        const skills =
+          entry.activeTurnSkills && entry.activeTurnSkills.length > 0
+            ? entry.activeTurnSkills
+            : (
+                await loadSkillContext(rt.configStore, project.path, "", {
+                  allowCommands: true,
+                  providerId: entry.providerId,
+                  native: true,
+                  hasReadSkillTool: true,
+                  continuation: entry.activeReplication?.binding,
+                })
+              ).skills;
+        const content = await readSkillInstructions(skills, skillName, {
+          store: rt.configStore,
+          selectedSkillId: entry.activeReplication?.binding.skillId,
+          shard: args.shard,
+        });
         return { outputText: content };
       } catch (err) {
         return { isError: true, outputText: err instanceof Error ? err.message : String(err) };

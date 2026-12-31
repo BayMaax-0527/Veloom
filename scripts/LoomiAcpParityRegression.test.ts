@@ -160,12 +160,25 @@ test("CheckContractParity reports 0 violations, AcpBuiltinToolLabels covers Loom
   }
 
   const loomiCfg = resolveAcpWorkspaceHostTools(true);
-  assert.deepEqual(loomiCfg.hostTools.split(","), ["skill", "pdf_read", "loomi_present", "loomi_settings"]);
+  assert.deepEqual(loomiCfg.hostTools.split(","), [
+    "skill",
+    "pdf_read",
+    "loomi_present",
+    "loomi_settings",
+    "skill_save",
+    "python",
+    "jobs",
+  ]);
   const requiredLoomiTools = [
     "veloom_loom_search",
     "veloom_loom_work",
     "veloom_loom_watch",
     "veloom_read_skill",
+    "veloom_save_personal_skill",
+    "veloom_run_python",
+    "veloom_job_list",
+    "veloom_job_output",
+    "veloom_job_kill",
     "veloom_read_pdf",
     "veloom_present",
     "veloom_loomi_settings",
@@ -252,7 +265,7 @@ test("Loomi ACP bridge handles 4KB veloom_present, veloom_loomi_settings forward
   const wsServer = mcpServers.find((s) => s.name === "veloom-workspace");
   assert.ok(wsServer && "command" in wsServer);
   const wsEnv = Object.fromEntries(wsServer.env.map((e) => [e.name, e.value]));
-  assert.equal(wsEnv.VELOOM_HOST_TOOLS, "skill,pdf_read,loomi_present,loomi_settings");
+  assert.equal(wsEnv.VELOOM_HOST_TOOLS, "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs");
 
   const client = new McpClient({ name: "loomi-acp-parity-client", version: "1.0.0" });
   await client.connect(
@@ -270,6 +283,13 @@ test("Loomi ACP bridge handles 4KB veloom_present, veloom_loomi_settings forward
   );
   assert.equal(byName.has("veloom_present_files"), false);
   assert.equal(byName.has("veloom_update_goal"), false);
+  for (const name of ["veloom_run_python", "veloom_job_list", "veloom_job_output", "veloom_job_kill"]) {
+    assert.match(byName.get(name)?.description ?? "", /\/replicate/);
+    const args = name === "veloom_run_python" ? { code: "print(42)" } : { jobId: "test" };
+    const blocked = await client.callTool({ name, arguments: args });
+    assert.equal(blocked.isError, true);
+    assert.match(firstText(blocked), /受限会话/);
+  }
 
   const searchProps = Object.keys(
     (byName.get("veloom_loom_search")!.inputSchema as { properties?: Record<string, unknown> }).properties ??

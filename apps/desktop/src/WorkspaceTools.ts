@@ -4,6 +4,7 @@ import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { type LoomToolCall, loomTools } from "@veloom/shared/LoomTools";
 import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
+import { SKILL_SHARD_NAME } from "@veloom/shared/PersonalSkillShards.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import type {
@@ -64,7 +65,7 @@ import {
   PDF_DOCUMENT_TOOL_DEFINITIONS,
 } from "./PdfDocumentTools.js";
 import { readExternalReference } from "./ScheduledContext.js";
-import { readSkillInstructions } from "./SkillContext.js";
+import { readSkillInstructions, type SkillShardStore } from "./SkillContext.js";
 import type { ReviewResult, ToolReview } from "./TaskAutoReview.js";
 import { allowsScheduledTool } from "./TaskPermissions.js";
 import { isSearchEngineSerpUrl } from "./WebSearchPolicy.js";
@@ -142,6 +143,8 @@ interface WorkspaceToolsInput {
   deferBuiltinToolSuites?: boolean;
   builtinToolHints?: BuiltinToolHints;
   skills?: SkillInfo[];
+  skillStore?: SkillShardStore;
+  selectedSkillId?: string;
   task?: ScheduledTaskRecord;
   signal?: AbortSignal;
   onMcpConnectDuration?: (ms: number) => void;
@@ -230,8 +233,24 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     tools.push({
       name: "veloom_read_skill",
       kind: "read",
-      description: "Read the instructions of an enabled skill by its catalog name.",
-      inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+      description:
+        "Read an enabled skill by catalog name. Omit shard for the outline and index. Supply one shard ID to read just that section.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          ...(input.skillStore
+            ? {
+                shard: {
+                  type: "string",
+                  pattern: SKILL_SHARD_NAME.source,
+                  description: "Shard ID from the index without .md",
+                },
+              }
+            : {}),
+        },
+        required: ["name"],
+      },
     });
   if (task?.externalPaths.length) {
     tools.push({
@@ -550,7 +569,13 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         });
       }
       if (name === "veloom_read_skill") {
-        return { outputText: await readSkillInstructions(input.skills ?? [], String(args.name ?? "")) };
+        return {
+          outputText: await readSkillInstructions(input.skills ?? [], String(args.name ?? ""), {
+            store: input.skillStore,
+            selectedSkillId: input.selectedSkillId,
+            shard: args.shard,
+          }),
+        };
       }
       if (name === "list_project_files") {
         const sub = await resolveProjectTarget(typeof args.subdir === "string" ? args.subdir : ".");

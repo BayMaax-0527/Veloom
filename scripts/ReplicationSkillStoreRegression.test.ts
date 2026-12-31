@@ -1,0 +1,367 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import fs, {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import os from "node:os";
+import { dirname, join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { ConfigStore } from "@veloom/config-store";
+import {
+  personalSkillsRegistryPath,
+  readPersonalSkillShard,
+  readPersonalSkillsRegistry,
+  sanitizePersonalSkillsRegistryForRestore,
+} from "@veloom/config-store/StorePersonalSkills.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+
+async function fixture(t: TestContext) {
+  const root = await realpath(await mkdtemp(join(os.tmpdir(), "ReplicationStore")));
+  const home = t.mock.method(os, "homedir", () => root);
+  syncBuiltinESMExports();
+  t.after(async () => {
+    home.mock.restore();
+    syncBuiltinESMExports();
+    await moveToSystemTrash(root);
+  });
+  const config = join(root, "config");
+  const reopen = () => new ConfigStore(config, join(root, "bundled"));
+  return { root, config, reopen, store: reopen() };
+}
+
+const brief = {
+  name: "华北 Q1",
+  description: "核对各部门损益和合计",
+  body: "按期读取明细，核对本期与上期差额。",
+};
+const shards = [
+  { name: "dept", title: "部门", contentMarkdown: "财务部、研发部、运营部" },
+  { name: "dept_pnl", title: "损益", contentMarkdown: "  科目 6602\r\n税率 13%，折算系数 1.1。\n" },
+  { name: "checks", title: "检查", contentMarkdown: "分部合计等于合并结果" },
+  { name: "palette", title: "配色", contentMarkdown: "主色 #163143" },
+];
+const draft = { ...brief, kind: "replication" as const, targetFormat: "xlsx" as const, shards };
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+
+test("replication store: the catalog has only digests, a fresh session reads one exact shard, renames keep identity", async (t) => {
+  const { root, config, store, reopen } = await fixture(t);
+  const project = join(root, "project");
+  const local = join(project, ".agents", "skills", "other");
+  await mkdir(local, { recursive: true });
+  await writeFile(join(local, "SKILL.md"), "---\nname: " + brief.name + "\n---\nproject-only");
+  const saved = await store.savePersonalSkill(draft);
+  const expected = shards.map(({ name, title, contentMarkdown }) => ({
+    name,
+    title,
+    sizeBytes: Buffer.byteLength(contentMarkdown),
+    sha256: digest(contentMarkdown),
+  }));
+  assert.deepEqual(saved.shards, expected);
+  assert.equal(saved.contentSha256, digest(await readFile(saved.path, "utf8")));
+  assert.equal((await store.savePersonalSkill(draft)).id, saved.id);
+  await assert.rejects(store.savePersonalSkill({ ...draft, shards: shards.slice(1) }), /同名/);
+  const next = reopen();
+  t.mock.method(next, "listPlugins", async () => [
+    {
+      enabled: true,
+      skills: [
+        { name: brief.name, description: "other", scope: "plugin", path: join(root, "plugin", "SKILL.md") },
+      ],
+    },
+  ]);
+  const list = (await next.listSkills(project)).filter((s) => s.name === brief.name);
+  assert.ok(list.some((s) => s.scope === "project" && !s.managedPersonalId));
+  assert.ok(list.some((s) => s.scope === "plugin" && !s.managedPersonalId));
+  const skill = list.find((s) => s.managedPersonalId === saved.id)!;
+  assert.equal(skill.kind, "replication");
+  assert.equal(skill.targetFormat, "xlsx");
+  assert.deepEqual(skill.shards, expected);
+  assert.equal(await readPersonalSkillShard(config, saved.id, "dept_pnl"), shards[1].contentMarkdown);
+  assert.deepEqual((await next.readPersonalSkill(saved.id)).shards, shards);
+
+  const edit = { ...brief, overwriteManagedId: saved.id };
+  const updated = await next.savePersonalSkill({
+    ...edit,
+    shards: [{ name: "dept_pnl", contentMarkdown: "改用税率 9%" }],
+  });
+  assert.equal(updated.contentSha256, saved.contentSha256);
+  assert.equal(updated.shards?.[1].title, "损益");
+  const renamed = await next.savePersonalSkill({ ...edit, name: "华北一季度 汇总", description: "修订版" });
+  assert.equal(renamed.id, saved.id);
+  assert.equal(renamed.path, saved.path);
+  assert.equal(renamed.kind, "replication");
+  assert.equal(renamed.targetFormat, "xlsx");
+  for (const item of shards) {
+    assert.equal(
+      await store.readPersonalSkillShard(saved.id, item.name),
+      item.name === "dept_pnl" ? "改用税率 9%" : item.contentMarkdown
+    );
+  }
+  const south = await store.savePersonalSkill({ ...draft, name: "华南 Q1" });
+  assert.notEqual(south.path, saved.path);
+  await assert.rejects(store.savePersonalSkill({ ...edit, name: south.name }), /同名/);
+  await store.savePersonalSkill({ ...edit, removeShards: ["checks"] });
+  assert.deepEqual(
+    (await store.readPersonalSkill(saved.id)).shards?.map((s) => s.name),
+    ["dept", "dept_pnl", "palette"]
+  );
+  await assert.rejects(store.readPersonalSkillShard(saved.id, "checks"));
+  await assert.rejects(readFile(join(dirname(saved.path), "shards", "checks.md")), { code: "ENOENT" });
+  await store.savePersonalSkill({ ...edit, removeShards: ["dept", "dept_pnl", "palette"] });
+  assert.deepEqual(await readdir(dirname(saved.path)), ["SKILL.md"]);
+  assert.equal((await store.readPersonalSkill(saved.id)).shards, undefined);
+});
+
+test("replication store: any changed byte suspends the package until reviewed, unsubmitted edits stay unapproved", async (t) => {
+  const { store, config } = await fixture(t);
+  const { id, path } = await store.savePersonalSkill(draft);
+  const oldRegistry = await readPersonalSkillsRegistry(config);
+  const dir = join(dirname(path), "shards");
+  for (const shard of shards) {
+    const part = join(dir, shard.name + ".md");
+    const original = await readFile(part);
+    const changed = Buffer.from(original);
+    changed[changed.length - 1] ^= 1;
+    await writeFile(part, changed);
+    assert.equal((await store.listManagedPersonalSkills())[0].externallyModified, true);
+    assert.ok(!(await store.listSkills()).some((s) => s.path === path));
+    await assert.rejects(store.readPersonalSkillShard(id, "dept_pnl"), /外部修改/);
+    await assert.rejects(store.togglePersonalSkill(id, true), /外部修改/);
+    await writeFile(part, original);
+  }
+  const part = join(dir, "palette.md");
+  await writeFile(part, "新色板");
+  const edited = await store.readPersonalSkill(id);
+  assert.equal(edited.shards?.at(-1)?.contentMarkdown, "新色板");
+  assert.deepEqual(edited.changedShards, ["palette"]);
+  await assert.rejects(store.savePersonalSkill({ ...brief, overwriteManagedId: id }), /外部修改/);
+  await store.savePersonalSkill({
+    ...brief,
+    overwriteManagedId: id,
+    shards: edited.shards?.filter((part) => edited.changedShards?.includes(part.name)),
+  });
+  assert.equal(await store.readPersonalSkillShard(id, "palette"), "新色板");
+  const recent = await readPersonalSkillsRegistry(config);
+  assert.equal(
+    sanitizePersonalSkillsRegistryForRestore(recent, oldRegistry).skills[0].pendingRestoreApproval,
+    true
+  );
+  assert.equal(sanitizePersonalSkillsRegistryForRestore(recent, recent).skills[0].enabled, true);
+  await store.togglePersonalSkill(id, false);
+  await assert.rejects(store.readPersonalSkillShard(id, "palette"));
+  await store.togglePersonalSkill(id, true);
+  await writeFile(part, "再次核对");
+  await store.approveRestoredPersonalSkill(id);
+  assert.equal(await store.readPersonalSkillShard(id, "palette"), "再次核对");
+  const handEdited = (await readFile(path, "utf8")).replace("---\n", "---\n# reviewed header\n");
+  await writeFile(path, handEdited);
+  await assert.rejects(store.readPersonalSkillShard(id, "palette"), /外部修改/);
+  await store.approveRestoredPersonalSkill(id);
+  await store.savePersonalSkill({ ...brief, overwriteManagedId: id, shards: [shards[1]] });
+  assert.equal(await readFile(path, "utf8"), handEdited);
+  await rename(part, join(dir, "renamed.md"));
+  assert.equal((await store.listManagedPersonalSkills())[0].externallyModified, true);
+  await assert.rejects(store.approveRestoredPersonalSkill(id));
+});
+
+test("replication store: enforce UTF-8 capacity across incremental saves with a full 1,216 KiB package", async (t) => {
+  const { store } = await fixture(t);
+  const contentMarkdown = "文".repeat(16384);
+  const body = "字".repeat(21845) + "!";
+  const all = Array.from({ length: 24 }, (_, i) => ({ name: "part_" + i, contentMarkdown }));
+  const base = { ...draft, body };
+  const { id } = await store.savePersonalSkill({ ...base, shards: all.slice(0, 22) });
+  const edit = { ...base, overwriteManagedId: id };
+  await store.savePersonalSkill({ ...edit, shards: all.slice(22) });
+  assert.deepEqual((await store.readPersonalSkill(id)).shards, all);
+  await assert.rejects(store.savePersonalSkill({ ...edit, body: body + "a" }), /64 KiB/);
+  await assert.rejects(
+    store.savePersonalSkill({
+      ...edit,
+      shards: [{ name: "part_0", contentMarkdown: contentMarkdown + "a" }],
+    }),
+    /48 KiB/
+  );
+  await assert.rejects(
+    store.savePersonalSkill({ ...edit, shards: [{ name: "extra", contentMarkdown }] }),
+    /24/
+  );
+  assert.deepEqual((await store.readPersonalSkill(id)).shards, all);
+});
+
+test("replication store: reject credentials and local paths in every save path, retain ordinary skills", async (t) => {
+  const { store } = await fixture(t);
+  const { id, path } = await store.savePersonalSkill(draft);
+  const edit = { ...brief, overwriteManagedId: id };
+  for (const value of [
+    "sk-1234567890abcdef0000",
+    '{"token":"fixture"}',
+    "Cookie: sid=demo",
+    "SERVICE_API_KEY=fixture",
+    "password=demo",
+    "/Users/demo/work",
+    "/home/demo/data",
+    "C:\\Users\\demo\\data",
+    "-----BEGIN PRIVATE KEY-----",
+  ]) {
+    await assert.rejects(store.savePersonalSkill({ ...edit, body: value }), /凭证/);
+    await assert.rejects(
+      store.savePersonalSkill({ ...edit, shards: [{ name: "dept", contentMarkdown: value }] }),
+      /凭证/
+    );
+  }
+  await assert.rejects(store.savePersonalSkill({ ...edit, description: '{"token":"fixture"}' }), /凭证/);
+  await writeFile(join(dirname(path), "shards", "dept.md"), "Token=example");
+  await assert.rejects(store.approveRestoredPersonalSkill(id), /凭证/);
+  await store.savePersonalSkill({
+    ...draft,
+    name: "操作目录",
+    body: "参考 https://example.invalid/home/report 和 https://example.invalid/users/team",
+  });
+  const general = await store.savePersonalSkill({ ...brief, name: "一般操作说明", body: "/Users/demo/data" });
+  assert.equal((await store.readPersonalSkill(general.id)).body, "/Users/demo/data");
+  assert.equal(general.kind, undefined);
+  assert.equal(general.shards, undefined);
+});
+
+test("replication store: traversal, unmanaged files, duplicate names and symbolic links cannot be used as shards", async (t) => {
+  const { store } = await fixture(t);
+  const { id, path } = await store.savePersonalSkill(draft);
+  const dir = join(dirname(path), "shards");
+  const edit = { ...brief, overwriteManagedId: id };
+  await writeFile(join(dir, "notes.md"), "not a managed shard");
+  await assert.rejects(store.readPersonalSkillShard(id, "notes"));
+  for (const name of ["../evil.md", "..", "a/b", "dept.md", "x".repeat(49)]) {
+    await assert.rejects(store.readPersonalSkillShard(id, name));
+    await assert.rejects(store.savePersonalSkill({ ...edit, removeShards: [name] }));
+    await assert.rejects(store.savePersonalSkill({ ...edit, shards: [{ name, contentMarkdown: "x" }] }));
+  }
+  await assert.rejects(store.savePersonalSkill({ ...edit, shards: [shards[0], shards[0]] }));
+  await assert.rejects(store.savePersonalSkill({ ...edit, shards, removeShards: ["dept"] }));
+  const alt = join(dirname(path), "alt");
+  await rename(dir, alt);
+  await symlink(alt, dir, process.platform === "win32" ? "junction" : "dir");
+  await assert.rejects(store.readPersonalSkillShard(id, "dept"));
+  await assert.rejects(store.savePersonalSkill(edit));
+  assert.equal((await store.listManagedPersonalSkills())[0].externallyModified, true);
+  assert.ok(!(await store.listSkills()).some((s) => s.path === path));
+});
+
+test("replication store: a failed registry commit restores the original package and allows retry", async (t) => {
+  const { store, config } = await fixture(t);
+  const { id, path } = await store.savePersonalSkill(draft);
+  const before = await store.readPersonalSkill(id);
+  const registry = personalSkillsRegistryPath(config);
+  const previous = await readFile(registry);
+  const update = {
+    ...brief,
+    overwriteManagedId: id,
+    shards: [{ name: "dept", contentMarkdown: "changed" }],
+    removeShards: ["palette"],
+  };
+  const original = fs.rename;
+  const fault = t.mock.method(fs, "rename", async (...[src, dest]: Parameters<typeof fs.rename>) => {
+    if (dest === registry) {
+      assert.equal(await readFile(join(dirname(path), "shards", "dept.md"), "utf8"), "changed");
+      throw new Error("simulated registry failure");
+    }
+    return original(src, dest);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(store.savePersonalSkill(update), /simulated registry failure/);
+  } finally {
+    fault.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(await readFile(registry), previous);
+  assert.deepEqual(await store.readPersonalSkill(id), before);
+  await store.savePersonalSkill(update);
+  assert.equal(await store.readPersonalSkillShard(id, "dept"), "changed");
+});
+
+test("replication store: verify every staged part before replacing a working skill", async (t) => {
+  const { store } = await fixture(t);
+  const { id } = await store.savePersonalSkill(draft);
+  const before = await store.readPersonalSkill(id);
+  const original = fs.writeFile;
+  const fault = t.mock.method(fs, "writeFile", async (...args: Parameters<typeof fs.writeFile>) => {
+    await original(...args);
+    if (String(args[0]).endsWith("palette.md")) await original(args[0], "incomplete");
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      store.savePersonalSkill({ ...brief, overwriteManagedId: id, body: "changed" }),
+      /分片/
+    );
+  } finally {
+    fault.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(await store.readPersonalSkill(id), before);
+});
+
+test("replication store: a legacy single-file record remains editable with no replication fields", async (t) => {
+  const { store, config } = await fixture(t);
+  const dir = join(config, "skills", "legacy");
+  const raw = "---\nname: old\ndescription: guide\n---\n\nOlder steps\n";
+  const id = "ps:legacy";
+  const record = {
+    id,
+    slug: "legacy",
+    name: "old",
+    description: "guide",
+    enabled: true,
+    createdAt: "2026-01-01",
+    updatedAt: "2026-01-01",
+    contentSha256: digest(raw),
+  };
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "SKILL.md"), raw);
+  await writeFile(personalSkillsRegistryPath(config), JSON.stringify({ version: 1, skills: [record] }));
+  assert.equal((await store.readPersonalSkill(id)).body, "Older steps");
+  const updated = await store.savePersonalSkill({
+    name: "old",
+    description: "revised",
+    body: "New steps",
+    overwriteManagedId: id,
+  });
+  assert.equal(updated.kind, undefined);
+  assert.equal(updated.id, id);
+  assert.equal((await store.readPersonalSkill(id)).shards, undefined);
+  assert.deepEqual(await readdir(dir), ["SKILL.md"]);
+});
+
+test("updating the description of a disabled skill does not enable it", async (t) => {
+  const { store } = await fixture(t);
+  const { id, path } = await store.savePersonalSkill(draft);
+  await store.togglePersonalSkill(id, false);
+  const disabled = await store.savePersonalSkill({
+    ...brief,
+    overwriteManagedId: id,
+    description: "仅改简介",
+  });
+  assert.equal(disabled.enabled, false);
+  assert.ok(!(await store.listSkills()).some((s) => s.path === path));
+  assert.equal((await store.readPersonalSkill(id)).skill.description, "仅改简介");
+  await assert.rejects(store.readPersonalSkillShard(id, "palette"));
+  await writeFile(join(dirname(path), "shards", "palette.md"), "外部更新色板");
+  const preview = await store.readPersonalSkill(id);
+  assert.deepEqual(preview.changedShards, ["palette"]);
+  const reviewed = await store.savePersonalSkill({
+    ...brief,
+    overwriteManagedId: id,
+    shards: preview.shards?.filter((part) => part.name === "palette"),
+  });
+  assert.equal(reviewed.enabled, true);
+  assert.equal(await store.readPersonalSkillShard(id, "palette"), "外部更新色板");
+});

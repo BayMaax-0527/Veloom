@@ -4,7 +4,7 @@ import {
   normalizePromptTemplateTrigger,
   type PromptTemplateItem,
 } from "@veloom/shared/PromptTemplates.js";
-import type { SkillInfo } from "@veloom/shared/Types.js";
+import type { ReplayItem } from "@veloom/shared/Replication.js";
 import { FileText, Sparkles } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 import { normalizeSlashCommandKey, replayChoices } from "./ComposerHelpers.js";
@@ -18,6 +18,7 @@ export interface LoomiComposerMenuItem {
   insertText: string;
   sourceLabel?: string;
   hasConflict?: boolean;
+  replay?: import("@veloom/shared/Replication.js").ReplaySelection;
   template?: PromptTemplateItem;
 }
 
@@ -25,7 +26,7 @@ export function buildLoomiComposerMenuItems(params: {
   atTrigger: { start: number; query: string } | null;
   slashTrigger: { query: string } | null;
   projectFiles: ReadonlyArray<{ name: string; relativePath: string }>;
-  compatibleSkills: ReadonlyArray<Pick<SkillInfo, "name" | "description" | "engineScope">>;
+  compatibleSkills: readonly ReplayItem[];
   promptTemplates: readonly PromptTemplateItem[];
   conflictKeys: ReadonlySet<string>;
   locale?: VeloomLocale;
@@ -56,6 +57,7 @@ export function buildLoomiComposerMenuItems(params: {
       subtitle: skill.description,
       insertText: "/replay " + skill.name + " ",
       sourceLabel: skill.targetFormat?.toUpperCase(),
+      replay: { selectedSkillId: skill.managedPersonalId!, name: skill.name },
     }));
   const commands: LoomiComposerMenuItem[] = ["replicate", "replay"]
     .filter((name) => name.startsWith(q))

@@ -18,7 +18,7 @@ import type {
   TurnStage,
   UsageInfo,
 } from "./CoreTypes.js";
-import type { PluginAuthProbeResult } from "./PluginMarketplaceTypes.js";
+import type { PersonalSkillReviewDraft, PluginAuthProbeResult } from "./PluginMarketplaceTypes.js";
 
 export interface FileEntry {
   name: string;
@@ -695,9 +695,10 @@ export type StreamEvent =
   | {
       type: "personal_skill_review_request";
       requestId: string;
-      draft: { name: string; description: string; body: string; risks: string[] };
+      loomi?: boolean;
+      draft: PersonalSkillReviewDraft;
     }
-  | { type: "personal_skill_review_resolved"; requestId: string }
+  | { type: "personal_skill_review_resolved"; requestId: string; loomi?: boolean; saved?: boolean }
   | {
       type: "browser_download_updated";
       id: string;

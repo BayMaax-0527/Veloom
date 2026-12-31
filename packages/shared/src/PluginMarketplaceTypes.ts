@@ -124,7 +124,36 @@ export interface PersonalSkillMetadata {
   targetFormat?: "xlsx" | "xlsm" | "pptx" | "docx";
 }
 
+export interface PersonalSkillShard {
+  name: string;
+  title?: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
+export interface PersonalSkillShardInput {
+  name: string;
+  title?: string;
+  contentMarkdown: string;
+}
+
+export interface PersonalSkillReviewDraft extends SavePersonalSkillInput {
+  risks: string[];
+  changedShards?: string[];
+  bodyChanged?: boolean;
+}
+
+export interface PersonalSkillReviewDecision {
+  approved: boolean;
+  name?: string;
+  description?: string;
+  body?: string;
+  shards?: PersonalSkillShardInput[];
+  removeShards?: string[];
+}
+
 export interface SkillInfo extends PersonalSkillMetadata {
+  shards?: PersonalSkillShard[];
   engineScope?: PluginEngineScope;
   name: string;
   description: string;
@@ -138,6 +167,7 @@ export interface SkillInfo extends PersonalSkillMetadata {
 }
 
 export interface ManagedPersonalSkill extends PersonalSkillMetadata {
+  shards?: PersonalSkillShard[];
   id: string;
   slug: string;
   name: string;
@@ -152,6 +182,8 @@ export interface ManagedPersonalSkill extends PersonalSkillMetadata {
 }
 
 export interface SavePersonalSkillInput extends PersonalSkillMetadata {
+  shards?: PersonalSkillShardInput[];
+  removeShards?: string[];
   name: string;
   description: string;
   body: string;
@@ -159,6 +191,9 @@ export interface SavePersonalSkillInput extends PersonalSkillMetadata {
 }
 
 export interface ReadPersonalSkillResult {
+  changedShards?: string[];
+  bodyChanged?: boolean;
+  shards?: PersonalSkillShardInput[];
   skill: ManagedPersonalSkill;
   body: string;
   rawMarkdown: string;

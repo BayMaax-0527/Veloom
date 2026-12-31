@@ -385,7 +385,11 @@ export function invokeDesktopWorkspaceTool(
     }
     const body = Buffer.from(JSON.stringify({ name, args }), "utf8");
     if (body.byteLength > MAX_HOST_TOOL_REQUEST_BYTES) {
-      fail("请求参数体积超出限制");
+      fail(
+        name === "veloom_save_personal_skill"
+          ? "单次请求超过 512 KiB。将分片分批提交，中间各批使用 stageOnly=true，最后一批省略该字段，一次审阅。"
+          : "请求参数体积超出限制"
+      );
       return;
     }
     let settled = false;

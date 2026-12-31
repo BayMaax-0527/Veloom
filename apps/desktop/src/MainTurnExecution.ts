@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
 import type { PromptAttachment, StreamEvent } from "@veloom/shared";
+import type { ChatTurnFlags } from "@veloom/shared/CoreTypes.js";
 import {
   briefTurnIssue,
   hasBrief,
@@ -8,6 +9,7 @@ import {
   matterAttachmentHandle,
   matterSelectionKey,
 } from "@veloom/shared/MatterAttachment.js";
+import { parseReplicationCommand, replaySelection } from "@veloom/shared/Replication.js";
 import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { MutableTimelineAccumulator } from "@veloom/shared/Timeline.js";
 import type { WebSearchTurnRequest } from "@veloom/shared/WebSearchTypes.js";
@@ -40,6 +42,7 @@ import {
   handleTurnSlashCommands,
   isRuntimeQuiescing,
   isSessionTearingDown,
+  type QueuedFollowupRunner,
   scheduleQueuedFollowupTurn,
   trackActiveTurn,
   validateDirectProfileForTurn,
@@ -54,6 +57,12 @@ import {
 } from "./TurnPrivacyRouter.js";
 import { hasLocalOnlyTurnMaterial, prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 
+/** The queue can also be drained by a job, a question or a goal waking an idle session. */
+export function queuedFollowupRunner(rt: MainRuntime, sessionId: string): QueuedFollowupRunner {
+  return (text, attachments, options) =>
+    executeChatTurn(rt, sessionId, text, attachments, undefined, undefined, undefined, undefined, options);
+}
+
 export type { RetryTurn } from "./DirectTurnExecution.js";
 export { drainAllActiveTurns, waitForActiveTurn } from "./MainTurnHelpers.js";
 
@@ -66,7 +75,7 @@ export async function executeChatTurn(
   expected?: MatterTurnTarget,
   webSearchRequest?: WebSearchTurnRequest,
   access?: TaskAccess,
-  turnOptions?: { isSteer?: boolean; privacyProtected?: boolean }
+  turnOptions?: ChatTurnFlags & { isSteer?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   if (rt.isQuitting || isRuntimeQuiescing(rt)) {
     return { ok: false, error: "当前正在恢复备份或退出，请稍候再试" };
@@ -94,19 +103,7 @@ export async function executeChatTurn(
       releaseTrackedTurn();
     }
     if (!controller.signal.aborted) {
-      scheduleQueuedFollowupTurn(rt, sessionId, (followupText, followupAttachments, followupOpts) =>
-        executeChatTurn(
-          rt,
-          sessionId,
-          followupText,
-          followupAttachments,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          followupOpts
-        )
-      );
+      scheduleQueuedFollowupTurn(rt, sessionId, queuedFollowupRunner(rt, sessionId));
     }
     return { ok: true };
   }
@@ -205,18 +202,7 @@ export async function executeChatTurn(
           sessionId,
           turnOutcome,
           controller.signal.aborted,
-          (followupText, followupAttachments, followupOpts) =>
-            executeChatTurn(
-              rt,
-              sessionId,
-              followupText,
-              followupAttachments,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              followupOpts
-            ),
+          queuedFollowupRunner(rt, sessionId),
           { isSteerInterrupt }
         );
         if (
@@ -249,7 +235,7 @@ async function executeReservedChatTurn(
   webSearchRequest?: WebSearchTurnRequest,
   access?: TaskAccess,
   onMarkStarted?: () => void,
-  turnOptions?: { isSteer?: boolean; privacyProtected?: boolean }
+  turnOptions?: ChatTurnFlags & { isSteer?: boolean }
 ): Promise<{
   ok: boolean;
   error?: string;
@@ -389,12 +375,27 @@ async function executeReservedChatTurn(
     const label = matters?.briefLabel(matterSelectionKey(a));
     return label || brief ? { ...a, sourceLabel: label ?? "可能含敏感信息" } : a;
   });
+  const original = retry?.messages[retry.fromIndex]?.blocks?.find(
+    (block) => block.id === "user-replay-marker"
+  );
+  const selected = original?.type === "notice" ? original.replay : turnOptions?.replay;
+  let replay = replaySelection(trimmed, selected);
+  if (!replay && parseReplicationCommand(trimmed)?.mode === "replay") {
+    replay = replaySelection(
+      trimmed,
+      undefined,
+      await rt.configStore.listSkills(project.path, sess.providerId)
+    );
+  }
+  const markers = turnOptions?.isSteer ? buildUserSteerMarkerBlocks() : [];
+  if (replay)
+    markers.push({ id: "user-replay-marker", type: "notice", title: replay.name, severity: "info", replay });
   const user: MessageInput = {
     sessionId,
     role: "user",
     content: trimmed,
     attachments: recorded.length > 0 ? recorded : undefined,
-    ...(turnOptions?.isSteer ? { blocks: buildUserSteerMarkerBlocks() } : {}),
+    ...(markers.length ? { blocks: markers } : {}),
     providerId: sess.providerId,
   };
   let savedUserMessageId: string | null = null;
@@ -404,7 +405,8 @@ async function executeReservedChatTurn(
       sessionId,
       savedUserMessageId,
       errorMessage,
-      !brief && Boolean(sess.loomReferenceEnabled)
+      !brief && Boolean(sess.loomReferenceEnabled),
+      markers
     );
   const blockAccumulator = new MutableTimelineAccumulator();
   let accToolSearchCount = 0;
@@ -558,6 +560,7 @@ async function executeReservedChatTurn(
       sess: effectiveSess,
       profile: effectiveProfile,
       trimmed,
+      selectedSkillId: replay?.selectedSkillId,
       brief,
       isLikelyNativeCommand,
       signal,
@@ -606,6 +609,7 @@ async function executeReservedChatTurn(
     project,
     sess: effectiveSess,
     trimmed,
+    selectedSkillId: replay?.selectedSkillId,
     signal,
     retry,
     handoff,

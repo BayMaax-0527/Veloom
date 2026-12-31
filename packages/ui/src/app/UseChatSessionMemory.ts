@@ -1,6 +1,7 @@
 import type { PromptAttachment, SessionRecord } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
 import { hasBrief, type MatterTurnTarget, matterAttachmentHandle } from "@veloom/shared/MatterAttachment.js";
+import { type ReplaySelection, replaySelection } from "@veloom/shared/Replication.js";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { QueuedFollowUpItem } from "../components/ComposerFollowUpQueue.js";
@@ -17,46 +18,61 @@ import {
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { movedAttachment, movedPrompt, useProjectPathChange } from "./ProjectPathChanges.js";
 import type { MatterAccess, SetChatAttachments } from "./UseMatterDrafts.js";
-import { loadSessionDraft, saveSessionDraft } from "./WorkspaceSessionStorage.js";
+import { type ChatDraftText, readSessionDraft, saveSessionDraft } from "./WorkspaceSessionStorage.js";
 
-type Owner = { projectId: string | null; sessionId: string | null };
+type Owner = { projectId: string | null; sessionId: string | null; replay?: ReplaySelection };
 const scope = ({ projectId, sessionId }: Owner) => JSON.stringify([projectId, sessionId]);
 
 /** Bind text edits to their owner at the time of the edit, including while the first IPC call
  * creates a session. Quick chat remains memory-only. No matter handles or suggestions enter here. */
 export function useChatText(projectId: string | null, sessionId: string | null, inline = false) {
-  const [drafts, setDrafts] = useState(() => new Map<string, string>());
+  const [drafts, setDrafts] = useState(() => new Map<string, ChatDraftText>());
   const latest = useRef(drafts);
   const key = scope({ projectId, sessionId });
   const active = useRef(key);
   useLayoutEffect(() => {
     active.current = key;
     return () => {
-      const text = latest.current.get(key);
-      if (!inline && text !== undefined) saveSessionDraft(projectId, sessionId, text);
+      const draft = latest.current.get(key);
+      if (!inline && draft) saveSessionDraft(projectId, sessionId, draft.text, draft.replay);
     };
   }, [inline, key, projectId, sessionId]);
   const read = useCallback(
-    (source: Map<string, string>, owner: Owner) =>
-      source.get(scope(owner)) ?? (inline ? "" : loadSessionDraft(owner.projectId, owner.sessionId)),
+    (source: Map<string, ChatDraftText>, owner: Owner): ChatDraftText =>
+      source.get(scope(owner)) ??
+      (inline ? { text: "" } : readSessionDraft(owner.projectId, owner.sessionId)),
     [inline]
   );
-  const input = useMemo(() => read(drafts, { projectId, sessionId }), [read, drafts, projectId, sessionId]);
+  const { text: input, replay } = useMemo(
+    () => read(drafts, { projectId, sessionId }),
+    [read, drafts, projectId, sessionId]
+  );
 
-  const write = useCallback((owner: Owner, text: string) => {
-    const next = new Map(latest.current);
-    next.delete(scope(owner));
-    next.set(scope(owner), text);
-    if (next.size > 40) next.delete(next.keys().next().value!);
-    latest.current = next;
-    setDrafts(next);
-  }, []);
+  const write = useCallback(
+    (owner: Owner, text: string) => {
+      const previous = read(latest.current, owner);
+      const next = new Map(latest.current);
+      next.delete(scope(owner));
+      next.set(scope(owner), { text, replay: replaySelection(text, owner.replay ?? previous.replay) });
+      if (next.size > 40) next.delete(next.keys().next().value!);
+      latest.current = next;
+      setDrafts(next);
+    },
+    [read]
+  );
+
+  const selectReplay = useCallback(
+    (text: string, selection: ReplaySelection) => {
+      if (active.current === key) write({ projectId, sessionId, replay: selection }, text);
+    },
+    [key, projectId, sessionId, write]
+  );
 
   const edit = useCallback<React.Dispatch<React.SetStateAction<string>>>(
     (change) => {
       if (active.current !== key) return;
       const owner = { projectId, sessionId };
-      const previous = read(latest.current, owner);
+      const previous = read(latest.current, owner).text;
       const text = typeof change === "function" ? change(previous) : change;
       if (previous !== text) write(owner, text);
     },
@@ -65,17 +81,17 @@ export function useChatText(projectId: string | null, sessionId: string | null, 
 
   useEffect(() => {
     if (inline || !drafts.has(key)) return;
-    const timer = window.setTimeout(() => saveSessionDraft(projectId, sessionId, input), 250);
+    const timer = window.setTimeout(() => saveSessionDraft(projectId, sessionId, input, replay), 250);
     return () => window.clearTimeout(timer);
-  }, [inline, input, key, projectId, sessionId, drafts]);
+  }, [inline, input, key, projectId, sessionId, drafts, replay]);
 
   const readByScope = useCallback(
     (scopeKey: string): string => {
       try {
         const parsed = JSON.parse(scopeKey) as [string | null, string | null];
-        return read(latest.current, { projectId: parsed[0] ?? null, sessionId: parsed[1] ?? null });
+        return read(latest.current, { projectId: parsed[0] ?? null, sessionId: parsed[1] ?? null }).text;
       } catch {
-        return latest.current.get(scopeKey) ?? "";
+        return latest.current.get(scopeKey)?.text ?? "";
       }
     },
     [read]
@@ -87,7 +103,8 @@ export function useChatText(projectId: string | null, sessionId: string | null, 
         const parsed = JSON.parse(scopeKey) as [string | null, string | null];
         const owner = { projectId: parsed[0] ?? null, sessionId: parsed[1] ?? null };
         write(owner, text);
-        if (!inline) saveSessionDraft(owner.projectId, owner.sessionId, text);
+        if (!inline)
+          saveSessionDraft(owner.projectId, owner.sessionId, text, latest.current.get(scope(owner))?.replay);
       } catch {
         // ignore malformed scopeKey
       }
@@ -97,17 +114,18 @@ export function useChatText(projectId: string | null, sessionId: string | null, 
 
   const restore = useCallback(
     (owner: Owner, text: string) => {
-      if (read(latest.current, owner)) return false;
+      if (read(latest.current, owner).text) return false;
       if (text) {
         write(owner, text);
-        if (!inline) saveSessionDraft(owner.projectId, owner.sessionId, text);
+        if (!inline)
+          saveSessionDraft(owner.projectId, owner.sessionId, text, latest.current.get(scope(owner))?.replay);
       }
       return true;
     },
     [inline, read, write]
   );
 
-  return { input, edit, restore, scopeKey: key, readByScope, writeByScope };
+  return { input, edit, replay, selectReplay, restore, scopeKey: key, readByScope, writeByScope };
 }
 
 type FollowUp = QueuedFollowUpItem & {
@@ -140,6 +158,10 @@ function queuedAccess(saved: TaskAccess, live?: TaskAccess): TaskAccess {
 
 function sendQueued(sessionId: string, item: FollowUp) {
   const chat = getVeloomClient().chat;
+  if (item.replay)
+    return chat.send(sessionId, item.text.trim(), item.attachments, item.expected, undefined, item.task, {
+      replay: item.replay,
+    });
   if (item.task)
     return chat.send(sessionId, item.text.trim(), item.attachments, item.expected, undefined, item.task);
   return item.expected
@@ -153,11 +175,13 @@ function pause(item: FollowUp): FollowUp {
     review: "reselect",
     panels: item.panels,
     text: item.suggested ? "" : item.text,
+    replay: item.replay,
     attachments: item.attachments.filter((a) => a.kind !== "loom_note"),
   };
 }
 
 export interface UseChatSessionMemoryParams {
+  selectReplay?: (text: string, selection: ReplaySelection) => void;
   choiceFor?: (projectId: string, id: string) => TaskAccess | undefined;
   task?: TaskAccess;
   activeProjectId: string | null;
@@ -176,6 +200,7 @@ export interface UseChatSessionMemoryParams {
 const nextId = () => `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
 export function useChatSessionMemory({
+  selectReplay,
   task,
   choiceFor,
   activeProjectId,
@@ -381,78 +406,82 @@ export function useChatSessionMemory({
     ? (queuedBySession[activeSessionId]?.filter((item) => item.projectId === activeProjectId) ?? [])
     : [];
 
-  const enqueueFollowUp = useCallback(() => {
-    const text = input || matterSuggestion || "";
-    const owner = current.current.activeSession;
-    if (
-      !activeProjectId ||
-      !activeSessionId ||
-      current.current.key !== key ||
-      owner !== activeSession ||
-      owner?.projectId !== activeProjectId ||
-      !hasChatPayload(text.trim(), attachments)
-    )
-      return;
-    if (attachments.some((a) => a.fileIdentity === "pending")) {
-      pushFloatingToast(t("ah.queue.verifyingAttachments"));
-      return;
-    }
-    if (hasBrief(attachments)) {
-      pushFloatingToast(t("ah.queue.briefNeedsNewChat"));
-      return;
-    }
-    const item: FollowUp = {
-      id: nextId(),
-      projectId: activeProjectId,
-      text,
-      route: JSON.stringify([
-        owner.projectId,
-        owner.providerId,
-        owner.modelId,
-        access.instances?.[owner.providerId],
-      ]),
-      task: task?.providerId.startsWith("api:") && task.providerId === owner.providerId ? task : undefined,
-      suggested: Boolean(matterSuggestion),
-      attachments: attachments.map(matterAttachmentHandle),
-    };
-    if (attachments.some((a) => a.kind === "loom_note")) {
-      if (access.revision === undefined || !access.allows(attachments)) return;
-      item.configuredModel = owner.modelId;
-      const instanceId = access.instances?.[owner.providerId];
-      item.expected = {
+  const enqueueFollowUp = useCallback(
+    (replay?: ReplaySelection) => {
+      const text = input || matterSuggestion || "";
+      const owner = current.current.activeSession;
+      if (
+        !activeProjectId ||
+        !activeSessionId ||
+        current.current.key !== key ||
+        owner !== activeSession ||
+        owner?.projectId !== activeProjectId ||
+        !hasChatPayload(text.trim(), attachments)
+      )
+        return;
+      if (attachments.some((a) => a.fileIdentity === "pending")) {
+        pushFloatingToast(t("ah.queue.verifyingAttachments"));
+        return;
+      }
+      if (hasBrief(attachments)) {
+        pushFloatingToast(t("ah.queue.briefNeedsNewChat"));
+        return;
+      }
+      const item: FollowUp = {
+        id: nextId(),
         projectId: activeProjectId,
-        providerId: owner.providerId,
-        modelId: visibleModelId,
-        scopeRevision: access.revision,
-        ...(instanceId && { instanceId }),
+        text,
+        replay,
+        route: JSON.stringify([
+          owner.projectId,
+          owner.providerId,
+          owner.modelId,
+          access.instances?.[owner.providerId],
+        ]),
+        task: task?.providerId.startsWith("api:") && task.providerId === owner.providerId ? task : undefined,
+        suggested: Boolean(matterSuggestion),
+        attachments: attachments.map(matterAttachmentHandle),
       };
-    }
-    const scope = chatScope(activeSessionId);
-    if (!text.trim().startsWith("/") && references(scope).length) {
-      item.panels = references(scope);
-      removeReferences(scope, item.panels);
-    }
-    replaceQueue(activeSessionId, [...(queuedRef.current[activeSessionId] ?? []), item]);
-    disposeImageAnnotateDrafts(attachments.flatMap((att) => (att.kind === "image" ? [att.id] : [])));
-    setInput("");
-    setAttachments([]);
-    saveSessionDraft(activeProjectId, activeSessionId, "");
-    pushFloatingToast(t("ah.queue.enqueued"));
-  }, [
-    activeProjectId,
-    activeSessionId,
-    activeSession,
-    visibleModelId,
-    task,
-    access,
-    key,
-    attachments,
-    input,
-    matterSuggestion,
-    replaceQueue,
-    setAttachments,
-    setInput,
-  ]);
+      if (attachments.some((a) => a.kind === "loom_note")) {
+        if (access.revision === undefined || !access.allows(attachments)) return;
+        item.configuredModel = owner.modelId;
+        const instanceId = access.instances?.[owner.providerId];
+        item.expected = {
+          projectId: activeProjectId,
+          providerId: owner.providerId,
+          modelId: visibleModelId,
+          scopeRevision: access.revision,
+          ...(instanceId && { instanceId }),
+        };
+      }
+      const scope = chatScope(activeSessionId);
+      if (!text.trim().startsWith("/") && references(scope).length) {
+        item.panels = references(scope);
+        removeReferences(scope, item.panels);
+      }
+      replaceQueue(activeSessionId, [...(queuedRef.current[activeSessionId] ?? []), item]);
+      disposeImageAnnotateDrafts(attachments.flatMap((att) => (att.kind === "image" ? [att.id] : [])));
+      setInput("");
+      setAttachments([]);
+      saveSessionDraft(activeProjectId, activeSessionId, "");
+      pushFloatingToast(t("ah.queue.enqueued"));
+    },
+    [
+      activeProjectId,
+      activeSessionId,
+      activeSession,
+      visibleModelId,
+      task,
+      access,
+      key,
+      attachments,
+      input,
+      matterSuggestion,
+      replaceQueue,
+      setAttachments,
+      setInput,
+    ]
+  );
 
   const retainUnsent = useCallback(
     (owner: Owner, text: string, attachments: PromptAttachment[], reselect: boolean) => {
@@ -464,6 +493,7 @@ export function useChatSessionMemory({
         text,
         attachments,
         review: reselect ? "reselect" : "draft",
+        replay: owner.replay,
       };
       replaceQueue(sessionId, [...(queuedRef.current[sessionId] ?? []), item]);
       pushFloatingToast(t("ah.queue.retainedUnsent"));
@@ -494,13 +524,23 @@ export function useChatSessionMemory({
         return;
       removeQueuedFollowUp(item.id);
       if (item.panels) restoreReferences(chatScope(activeSessionId), item.panels);
-      if (!item.suggested && item.text) setInput((prev) => (prev ? `${prev}\n${item.text}` : item.text));
+      if (!input && item.replay && selectReplay && !item.suggested) selectReplay(item.text, item.replay);
+      else if (!item.suggested && item.text) setInput((prev) => (prev ? `${prev}\n${item.text}` : item.text));
       if (item.attachments.length > 0) {
         setAttachments((prev) => [...prev, ...item.attachments], item.suggested ? item.text : undefined);
       }
       if (item.review === "reselect") pushFloatingToast(t("ah.queue.reselectMatter"));
     },
-    [activeSessionId, activeProjectId, key, removeQueuedFollowUp, setAttachments, setInput]
+    [
+      activeSessionId,
+      activeProjectId,
+      key,
+      removeQueuedFollowUp,
+      setAttachments,
+      setInput,
+      input,
+      selectReplay,
+    ]
   );
 
   return { activeQueuedItems, enqueueFollowUp, editQueuedFollowUp, removeQueuedFollowUp, retainUnsent };

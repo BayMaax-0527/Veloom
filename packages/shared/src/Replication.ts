@@ -14,6 +14,7 @@ export type ReplayItem = Pick<
   | "kind"
   | "managedPersonalId"
   | "targetFormat"
+  | "engineScope"
   | "enabled"
   | "externallyModified"
   | "pendingRestoreApproval"
@@ -28,15 +29,40 @@ export function canReplay(skill: ReplayItem) {
   );
 }
 
+/** Keep the displayed token with its identity so editing the request does not rebind it after a rename. */
+export interface ReplaySelection {
+  selectedSkillId: string;
+  name: string;
+}
+
+function startsWithSkill(query: string, name: string) {
+  return query.startsWith(name) && (query.length === name.length || /\s/u.test(query[name.length]));
+}
+
+export function replaySelection(
+  text: string,
+  previous?: ReplaySelection,
+  skills: readonly ReplayItem[] = []
+): ReplaySelection | undefined {
+  const command = parseReplicationCommand(text);
+  if (command?.mode !== "replay") return;
+  if (
+    previous &&
+    typeof previous.name === "string" &&
+    typeof previous.selectedSkillId === "string" &&
+    startsWithSkill(command.args.toLowerCase(), previous.name.toLowerCase())
+  )
+    return previous;
+  const item = matchReplaySkill(command.args, skills);
+  return item?.managedPersonalId ? { selectedSkillId: item.managedPersonalId, name: item.name } : undefined;
+}
+
 export function matchReplaySkill<T extends ReplayItem>(args: string, skills: readonly T[]) {
   const query = args.toLowerCase();
   return skills
     .filter(canReplay)
     .sort((a, b) => b.name.length - a.name.length)
-    .find((skill) => {
-      const name = skill.name.toLowerCase();
-      return query.startsWith(name) && (query.length === name.length || /\s/u.test(query[name.length]));
-    });
+    .find((skill) => startsWithSkill(query, skill.name.toLowerCase()));
 }
 
 function reportFamily(name: string) {

@@ -1,3 +1,4 @@
+import type { ReplaySelection } from "@veloom/shared/Replication.js";
 import type {
   PlanReviewDecisionInput,
   PromptAttachment,
@@ -10,7 +11,7 @@ import { registerAgentCollabIpc } from "./MainIpcAgentCollab.js";
 import { registerAgentPowerIpc } from "./MainIpcAgentPower.js";
 import { getOrCreateTurnInbox, type MainRuntime, sendEvent } from "./MainRuntime.js";
 import { enrichInboxSnapshot } from "./MainRuntimeAgent.js";
-import { executeChatTurn } from "./MainTurnExecution.js";
+import { executeChatTurn, queuedFollowupRunner } from "./MainTurnExecution.js";
 import { scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
@@ -20,24 +21,6 @@ export function registerAgentIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
   const snapshotFor = (sessionId: string): TurnInboxSnapshot =>
     enrichInboxSnapshot(rt, sessionId, rt.turnInboxes.get(sessionId)?.snapshot() ?? EMPTY_SNAPSHOT);
-  const runFollowup = (
-    sessionId: string,
-    followupText: string,
-    followupAttachments?: PromptAttachment[],
-    followupOpts?: { isSteer?: boolean }
-  ) =>
-    executeChatTurn(
-      rt,
-      sessionId,
-      followupText,
-      followupAttachments,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      followupOpts
-    );
-
   handle(
     "veloom:agent:steer",
     (_event, sessionId: string, text: string, attachments?: PromptAttachment[]) => {
@@ -61,7 +44,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
       if (goal?.replication && goal.status === "waiting_user")
         rt.sessionWorkflows.yieldQuestionForSteer(sessionId);
       if (!rt.activeTurns.has(sessionId)) {
-        scheduleQueuedFollowupTurn(rt, sessionId, (t, a, o) => runFollowup(sessionId, t, a, o));
+        scheduleQueuedFollowupTurn(rt, sessionId, queuedFollowupRunner(rt, sessionId));
       } else {
         void dispatchLiveAcpSteer(rt, sessionId, item);
       }
@@ -71,7 +54,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
 
   handle(
     "veloom:agent:queueFollowup",
-    (_event, sessionId: string, text: string, attachments?: PromptAttachment[]) => {
+    (_event, sessionId: string, text: string, attachments?: PromptAttachment[], replay?: ReplaySelection) => {
       if (!rt.db.getSession(sessionId)) {
         return { ok: false, snapshot: EMPTY_SNAPSHOT, error: "会话不存在" };
       }
@@ -87,9 +70,9 @@ export function registerAgentIpc(rt: MainRuntime): void {
       const inbox = getOrCreateTurnInbox(rt, sessionId);
       rt.jobRegistry?.resetWakeCounter(sessionId);
       rt.crossSessionGuard?.onHumanTurn(sessionId);
-      const item = inbox.followup(trimmed, "user", validAttachments);
+      const item = inbox.followup(trimmed, "user", validAttachments, replay);
       if (!rt.activeTurns.has(sessionId)) {
-        scheduleQueuedFollowupTurn(rt, sessionId, (t, a, o) => runFollowup(sessionId, t, a, o));
+        scheduleQueuedFollowupTurn(rt, sessionId, queuedFollowupRunner(rt, sessionId));
       }
       return { ok: true, item, snapshot: snapshotFor(sessionId) };
     }
@@ -115,7 +98,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
     rt.jobRegistry?.resetWakeCounter(sessionId);
     rt.crossSessionGuard?.onHumanTurn(sessionId);
     if (!rt.activeTurns.has(sessionId)) {
-      scheduleQueuedFollowupTurn(rt, sessionId, (t, a, o) => runFollowup(sessionId, t, a, o));
+      scheduleQueuedFollowupTurn(rt, sessionId, queuedFollowupRunner(rt, sessionId));
     } else {
       void dispatchLiveAcpSteer(rt, sessionId, promoted);
     }
@@ -169,9 +152,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
   handle("veloom:agent:answerQuestion", (_event, sessionId: string, answer: UserQuestionSubmitInput) => {
     const res = rt.sessionWorkflows.answerQuestion(sessionId, answer);
     if (res.ok && res.deliveredMode === "followup" && !rt.activeTurns.has(sessionId)) {
-      scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
-        executeChatTurn(rt, sessionId, followupText)
-      );
+      scheduleQueuedFollowupTurn(rt, sessionId, queuedFollowupRunner(rt, sessionId));
     } else if (res.ok && res.deliveredMode === "steer" && rt.activeTurns.has(sessionId)) {
       void dispatchLiveAcpSteer(rt, sessionId);
     }

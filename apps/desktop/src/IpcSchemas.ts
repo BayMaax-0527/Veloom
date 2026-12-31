@@ -1,11 +1,16 @@
 import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/LoomConversation";
 import { LOOMI_ICON_STYLES, LOOMI_MOUTH_STYLES, LOOMI_PALETTE_IDS, LOOMI_SPECIES_IDS } from "@veloom/shared";
+import { personalSkillSave } from "@veloom/shared/PersonalSkillSchemas.js";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
 import { surfacePromotion, surfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { retryAccessSchema, taskAccessSchema } from "@veloom/shared/TaskAccess.js";
 import { CANVAS_NODE_PATH_LIMIT, CANVAS_SELECTION_LIMIT } from "@veloom/shared/WorkspaceTypes.js";
 import { z } from "zod";
-import { AGENT_IPC_SCHEMAS, agentRuntimePreferencesSchema } from "./IpcAgentSchemas.js";
+import {
+  AGENT_IPC_SCHEMAS,
+  agentRuntimePreferencesSchema,
+  replaySelectionSchema,
+} from "./IpcAgentSchemas.js";
 import { promptAttachmentSchema } from "./IpcAttachmentSchema.js";
 import { CUA_IPC_SCHEMAS } from "./IpcCuaSchemas.js";
 import { OFFICE_FOUNDATIONS_IPC_SCHEMAS } from "./IpcOfficeFoundationsSchemas.js";
@@ -642,7 +647,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     matterTurnTargetSchema,
     webSearchTurnRequestSchema,
     taskAccessSchema.optional(),
-    z.strictObject({ privacyProtected: z.boolean().optional() }).optional(),
+    z.strictObject({ privacyProtected: z.boolean().optional(), replay: replaySelectionSchema }).optional(),
   ]),
   "veloom:chat:retryFromMessage": z.tuple([
     nonEmptyStr,
@@ -665,14 +670,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:ext:importSkill": emptyTuple,
   "veloom:ext:listPersonalSkills": emptyTuple,
   "veloom:ext:readPersonalSkill": z.tuple([nonEmptyStr]),
-  "veloom:ext:savePersonalSkill": z.tuple([
-    z.strictObject({
-      name: z.string().trim().min(1).max(64),
-      description: z.string().trim().min(1).max(220),
-      body: z.string().trim().min(1).max(65536),
-      overwriteManagedId: nonEmptyStr.optional(),
-    }),
-  ]),
+  "veloom:ext:savePersonalSkill": z.tuple([personalSkillSave]),
   "veloom:ext:togglePersonalSkill": z.tuple([nonEmptyStr, z.boolean()]),
   "veloom:ext:approveRestoredPersonalSkill": z.tuple([nonEmptyStr]),
   "veloom:ext:removePersonalSkill": z.tuple([nonEmptyStr]),

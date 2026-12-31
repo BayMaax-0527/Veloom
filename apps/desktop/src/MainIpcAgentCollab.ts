@@ -1,6 +1,6 @@
 import type { SessionGoalUpdatePatch } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { executeChatTurn } from "./MainTurnExecution.js";
+import { queuedFollowupRunner } from "./MainTurnExecution.js";
 import { scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
 import { assertDetachedWindowSessionScope, registerTypedIpc } from "./SecureIpc.js";
 import { listSessionCandidates } from "./SessionReferenceService.js";
@@ -10,7 +10,7 @@ import { runDesktopDirectSubagent } from "./SubagentDesktopRunner.js";
 export function registerAgentCollabIpc(rt: MainRuntime): void {
   rt.dispatchIdleSessionTurn = (sessionId: string) => {
     if (rt.isQuitting || rt.activeTurns.has(sessionId)) return;
-    scheduleQueuedFollowupTurn(rt, sessionId, (followupText) => executeChatTurn(rt, sessionId, followupText));
+    scheduleQueuedFollowupTurn(rt, sessionId, queuedFollowupRunner(rt, sessionId));
   };
   rt.runSubagentDirect = (params) => runDesktopDirectSubagent(rt, params);
   rt.runSubagentAcp = (params) => runDesktopAcpSubagent(rt, params);

@@ -74,6 +74,8 @@ export function useAppState() {
   const {
     input,
     edit: setInput,
+    replay,
+    selectReplay,
     restore: restoreText,
     scopeKey: draftScopeKey,
     readByScope: readScopedDraft,
@@ -82,6 +84,8 @@ export function useAppState() {
   const {
     input: actualQuickInput,
     edit: updateQuickInput,
+    replay: quickReplay,
+    selectReplay: selectQuickReplay,
     restore: restoreQuickText,
     scopeKey: quickDraftScopeKey,
     readByScope: readQuickScopedDraft,
@@ -341,6 +345,7 @@ export function useAppState() {
   const route = { session: activeSessionId ?? "draft", provider: currentProviderId, model: visibleModelId };
   const taskMenu = useComposerAccess(route, activeProject, access.instances?.[route.provider], prefs);
   const chatMemory = useChatSessionMemory({
+    selectReplay,
     task: taskMenu.value,
     choiceFor: taskMenu.choiceFor,
     visibleModelId,
@@ -598,6 +603,10 @@ export function useAppState() {
     input: input || matterSuggestion || "",
     setInput: editInput,
     draftScopeKey,
+    replay,
+    selectReplay,
+    quickReplay,
+    selectQuickReplay,
     readScopedDraft,
     writeScopedDraft,
     insertChatPrompt,

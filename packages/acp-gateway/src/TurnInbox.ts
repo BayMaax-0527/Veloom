@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { type ReplaySelection, replaySelection } from "@veloom/shared/Replication.js";
 import type {
   PromptAttachment,
   TurnInboxItem,
@@ -58,8 +59,13 @@ export class TurnInbox {
     return this.enqueue("nextStep", "steer", text, source, attachments);
   }
 
-  followup(text: string, source?: string, attachments?: readonly PromptAttachment[]): TurnInboxItem {
-    return this.enqueue("nextTurn", "followup", text, source, attachments);
+  followup(
+    text: string,
+    source?: string,
+    attachments?: readonly PromptAttachment[],
+    replay?: ReplaySelection
+  ): TurnInboxItem {
+    return this.enqueue("nextTurn", "followup", text, source, attachments, replay);
   }
 
   inject(text: string, source?: string): TurnInboxItem {
@@ -172,6 +178,7 @@ export class TurnInbox {
         throw new Error("TurnInbox item text must not be empty");
       }
       const updated: TurnInboxItem = { ...existing, text };
+      if (existing.replay && !replaySelection(text, existing.replay)) delete updated.replay;
       queue[idx] = updated;
       this.notify();
       return { ...updated, ...(updated.attachments ? { attachments: [...updated.attachments] } : {}) };
@@ -239,7 +246,8 @@ export class TurnInbox {
     kind: TurnInboxItemKind,
     rawText: string,
     source?: string,
-    attachments?: readonly PromptAttachment[]
+    attachments?: readonly PromptAttachment[],
+    replay?: ReplaySelection
   ): TurnInboxItem {
     const text = rawText.trim();
     const validAttachments = attachments && attachments.length > 0 ? [...attachments] : undefined;
@@ -251,6 +259,7 @@ export class TurnInbox {
       kind,
       text,
       ...(validAttachments ? { attachments: validAttachments } : {}),
+      ...(replay && replaySelection(text, replay) ? { replay } : {}),
       createdAt: Date.now(),
       ...(source ? { source } : {}),
     };

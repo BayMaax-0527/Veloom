@@ -85,6 +85,7 @@ export interface RunDirectTurnBranchParams {
   sess: SessionRecord;
   profile: ApiProviderProfile;
   trimmed: string;
+  selectedSkillId?: string;
   brief: boolean;
   isLikelyNativeCommand: boolean;
   signal: AbortSignal;
@@ -239,6 +240,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
         project,
         trimmed,
+        selectedSkillId: params.selectedSkillId,
         signal,
         sessionAuthorizedPaths,
         replicationInputs: (id, supplements) =>

@@ -1,18 +1,18 @@
 import { getLoomiDisplayName } from "@veloom/shared";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { PaletteAction } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { ImageAnnotateLightbox } from "../components/ImageAnnotateLightbox.js";
 import { buildAnnotatedFollowUpAttachment } from "../components/ImageAnnotateTypes.js";
 import { openLoomiBriefInChat, requestExpandLoomiMemorySection } from "../components/LoomiBriefEvents.js";
-import type { PersonalSkillDraftPreview } from "../components/PersonalSkillEditorModal.js";
-import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
-import { CommandPalette, OnboardingWizard, PersonalSkillEditorModal, SettingsModal } from "./LazyAppViews.js";
+import { CommandPalette, OnboardingWizard, SettingsModal } from "./LazyAppViews.js";
 import type { AppState } from "./UseAppState.js";
 import { useT } from "./UseLocale.js";
+import { usePersonalSkillReview } from "./UsePersonalSkillReview.js";
 import {
   loadRecentPaletteItems,
   type RecentPaletteRecord,
@@ -63,23 +63,8 @@ export function AppModalsHost({ app }: { app: AppState }) {
   } = app;
 
   const [recentItems, setRecentItems] = useState<RecentPaletteRecord[]>([]);
-  const [pendingSkillReview, setPendingSkillReview] = useState<{
-    requestId: string;
-    draft: PersonalSkillDraftPreview;
-  } | null>(null);
-  const submittedSkillReviewRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    const onEvent = tryGetVeloomClient()?.chat?.onEvent;
-    if (!onEvent) return;
-    return onEvent((ev) => {
-      if (ev.type === "personal_skill_review_request") {
-        setPendingSkillReview({ requestId: ev.requestId, draft: ev.draft });
-      } else if (ev.type === "personal_skill_review_resolved") {
-        setPendingSkillReview((cur) => (cur?.requestId === ev.requestId ? null : cur));
-      }
-    });
-  }, []);
+  const { onSkillEvent, editor: skillReview } = usePersonalSkillReview(app.ext.reloadExtensions);
+  useEffect(() => tryGetVeloomClient()?.chat?.onEvent?.(onSkillEvent), [onSkillEvent]);
 
   // Record recently opened session automatically for Cmd+K Recent Visits
   useEffect(() => {
@@ -513,39 +498,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
 
       <ConfirmDialogHost />
 
-      <PersonalSkillEditorModal
-        open={Boolean(pendingSkillReview)}
-        initialDraft={pendingSkillReview?.draft}
-        onClose={() => {
-          const req = pendingSkillReview;
-          setPendingSkillReview(null);
-          if (req && submittedSkillReviewRef.current !== req.requestId) {
-            void getVeloomClient().extensions.resolvePersonalSkillReview?.(req.requestId, {
-              approved: false,
-            });
-          }
-          if (req && submittedSkillReviewRef.current === req.requestId) {
-            submittedSkillReviewRef.current = null;
-          }
-        }}
-        onSubmit={async (input) => {
-          if (!pendingSkillReview) return null;
-          const reqId = pendingSkillReview.requestId;
-          const res = await getVeloomClient().extensions.resolvePersonalSkillReview?.(reqId, {
-            approved: true,
-            name: input.name,
-            description: input.description,
-            body: input.body,
-          });
-          if (res?.ok) {
-            void app.ext.reloadExtensions().catch(() => {});
-            submittedSkillReviewRef.current = reqId;
-            setPendingSkillReview(null);
-            return null;
-          }
-          return res?.error ?? t("pc.skills.saveFailed");
-        }}
-      />
+      {skillReview}
 
       {previewMessageImage && (
         <ImageAnnotateLightbox

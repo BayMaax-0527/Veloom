@@ -218,6 +218,7 @@ export interface MainRuntime {
   pickingLoomiFile: boolean;
   loomiPopupPinned: boolean;
   loomiPopupRecording: boolean;
+  loomiSkillReviewOpen?: boolean;
   activeProjectId: string | null;
   pluginAuthManager: PluginAuthWindowManager | null;
   tray: Tray | null;

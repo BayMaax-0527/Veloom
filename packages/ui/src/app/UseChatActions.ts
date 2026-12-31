@@ -384,15 +384,12 @@ export function useChatActions(params: UseChatActionsParams) {
     }
   }
 
-  async function handleSelectModel(modelId: string) {
-    if (isStreaming) return;
-    if (!activeSessionId) {
-      setDraftModelId(modelId);
-      return;
-    }
-    const targetSessionId = activeSessionId;
+  async function updateSessionChoice(
+    targetSessionId: string,
+    patch: { modelId: string } | { thoughtLevel: string } | { modeId: string }
+  ) {
     try {
-      const res = await getVeloomClient().sessions.updateConfig(targetSessionId, { modelId });
+      const res = await getVeloomClient().sessions.updateConfig(targetSessionId, patch);
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
@@ -402,46 +399,24 @@ export function useChatActions(params: UseChatActionsParams) {
         flashSessionToast(error instanceof Error ? error.message : String(error));
       }
     }
+  }
+
+  async function handleSelectModel(modelId: string) {
+    if (isStreaming) return;
+    if (!activeSessionId) return setDraftModelId(modelId);
+    await updateSessionChoice(activeSessionId, { modelId });
   }
 
   async function handleSelectThoughtLevel(thoughtLevel: string) {
     if (isStreaming) return;
-    if (!activeSessionId) {
-      setDraftThoughtLevel(thoughtLevel);
-      return;
-    }
-    const targetSessionId = activeSessionId;
-    try {
-      const res = await getVeloomClient().sessions.updateConfig(targetSessionId, { thoughtLevel });
-      setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
-      if (res.config && activeSessionRef.current === targetSessionId) {
-        setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
-      }
-    } catch (error) {
-      if (activeSessionRef.current === targetSessionId) {
-        flashSessionToast(error instanceof Error ? error.message : String(error));
-      }
-    }
+    if (!activeSessionId) return setDraftThoughtLevel(thoughtLevel);
+    await updateSessionChoice(activeSessionId, { thoughtLevel });
   }
 
   async function handleSelectMode(modeId: string) {
     if (isStreaming) return;
-    if (!activeSessionId) {
-      setDraftModeId(modeId);
-      return;
-    }
-    const targetSessionId = activeSessionId;
-    try {
-      const res = await getVeloomClient().sessions.updateConfig(targetSessionId, { modeId });
-      setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
-      if (res.config && activeSessionRef.current === targetSessionId) {
-        setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
-      }
-    } catch (error) {
-      if (activeSessionRef.current === targetSessionId) {
-        flashSessionToast(error instanceof Error ? error.message : String(error));
-      }
-    }
+    if (!activeSessionId) return setDraftModeId(modeId);
+    await updateSessionChoice(activeSessionId, { modeId });
   }
 
   async function handleSend(inline = false, turnFlags?: import("@veloom/shared/CoreTypes.js").ChatTurnFlags) {
@@ -695,6 +670,7 @@ export function useChatActions(params: UseChatActionsParams) {
         // The desktop may discover a revoked grant before the UI receives its change event.
         if (expected && activeSessionRef.current === sessionId) await params.refreshMatterAccess();
         recoverChatDraft({
+          replay: turnFlags?.replay,
           projectId,
           sessionId,
           inline,

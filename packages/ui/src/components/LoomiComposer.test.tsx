@@ -248,6 +248,41 @@ describe("Loomi 的草稿与提交回执", () => {
     );
     expect(lite.mock.calls.at(-1)?.[0]).not.toHaveProperty("attachments");
   });
+  it("Loomi 在 /replay 菜单选中含空格的个人技能，追加要求时发送其受管 ID", async () => {
+    const lite = vi.fn(async (_request: LiteRequest) => view);
+    restore = installMockVeloomClient({
+      loom2: { core: { lite } },
+      extensions: {
+        listSkills: async () => [
+          { scope: "project", name: "集团 月报", description: "普通技能", path: "/project/other" },
+          {
+            scope: "global",
+            name: "集团 月报",
+            description: "按部门核对",
+            path: "/personal",
+            kind: "replication",
+            managedPersonalId: "monthly",
+          },
+        ],
+      },
+    }).restore;
+    render(<Host />);
+    await screen.findByText("整理今天工作区的重点进展");
+    write("/replay ");
+    fireEvent.mouseDown(await screen.findByText("集团 月报"));
+    expect(input().value).toBe("/replay 集团 月报 ");
+    write(input().value + "核对本期");
+    click("发送给 Loomi");
+    await waitFor(() =>
+      expect(lite).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "chat",
+          text: "/replay 集团 月报 核对本期",
+          selectedSkillId: "monthly",
+        })
+      )
+    );
+  });
   it("混合粘贴工作簿、无 MIME 的 HEIC 和普通截图时全部送达同一条复刻消息", async () => {
     const lite = vi.fn(async (_request: LiteRequest) => view);
     const getDroppedFilePaths = vi.fn((files: File[]) => files.map((file) => "/private/" + file.name));
