@@ -207,6 +207,19 @@ export const liteCommand = z.discriminatedUnion("op", [
     meetingOriginalId: token.optional(),
     personQuery: z.string().trim().max(256).optional(),
   }),
+  z.strictObject({
+    op: z.literal("addStyleRule"),
+    domain: domain.optional(),
+    scopeTarget: z.string().trim().max(256).optional(),
+    styleCategory: z.enum(["tone", "salutation", "structure", "reporting"]).optional(),
+    text: z.string().trim().min(2).max(2000),
+  }),
+  z.strictObject({
+    op: z.literal("recordDraftAdopted"),
+    cardId: token,
+    productId: token,
+    revision: z.number().int().positive(),
+  }),
 ]);
 
 export const parseExtendedCommand = (data: unknown): LiteRequest => liteCommand.parse(data);

@@ -93,6 +93,14 @@ export function DeliverableCard({
     try {
       await navigator.clipboard.writeText(content);
       pushFloatingToast(t("dr.card.draftCopied"), { tone: "success" });
+      if (p.edited) {
+        void agent.run({
+          op: "recordDraftAdopted",
+          cardId: card.id,
+          productId: p.id,
+          revision: p.revision,
+        });
+      }
     } catch {
       pushFloatingToast(t("dr.card.copyFailedManual"), { tone: "error" });
     }

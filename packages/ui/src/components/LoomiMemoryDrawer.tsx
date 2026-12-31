@@ -1,5 +1,5 @@
 import type { LiteDomain, LiteFactView, LiteMemoryDrawerView } from "@veloom/shared/LoomLite.js";
-import { Lock } from "lucide-react";
+import { Lock, Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
@@ -47,6 +47,12 @@ export function LoomiMemoryDrawer({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState("");
+  const [addingStyle, setAddingStyle] = useState(false);
+  const [styleScope, setStyleScope] = useState("");
+  const [styleCategory, setStyleCategory] = useState<"tone" | "salutation" | "structure" | "reporting">(
+    "tone"
+  );
+  const [styleText, setStyleText] = useState("");
 
   const load = useCallback(
     async (targetDomain: LiteDomain) => {
@@ -168,6 +174,17 @@ export function LoomiMemoryDrawer({
               ) : (
                 <span className={styles.badgeNeutral}>{t("lt.mem.inferredBadge")}</span>
               )}
+              {item.styleCategory && (
+                <span className={styles.badgeNeutral}>
+                  {item.styleCategory === "salutation"
+                    ? t("lt.style.catSalutation")
+                    : item.styleCategory === "structure"
+                      ? t("lt.style.catStructure")
+                      : item.styleCategory === "reporting"
+                        ? t("lt.style.catReporting")
+                        : t("lt.style.catTone")}
+                </span>
+              )}
               {item.scopeTarget && item.scopeTarget !== "*" && (
                 <span>{t("lt.mem.scopeLabel", { scope: item.scopeTarget })}</span>
               )}
@@ -228,6 +245,76 @@ export function LoomiMemoryDrawer({
           ) : (
             <>
               <TabsContent value="rules" className={styles.listScroll}>
+                <div className={styles.styleToolbar}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busyId !== null}
+                    onClick={() => setAddingStyle((v) => !v)}
+                  >
+                    <Plus size={12} />
+                    {t("lt.style.addBtn")}
+                  </Button>
+                </div>
+                {addingStyle && (
+                  <div className={styles.styleForm}>
+                    <div className={styles.styleRow}>
+                      <input
+                        type="text"
+                        className={styles.styleInput}
+                        placeholder={t("lt.style.scopePlaceholder")}
+                        value={styleScope}
+                        onChange={(e) => setStyleScope(e.target.value)}
+                      />
+                      <select
+                        className={styles.styleSelect}
+                        value={styleCategory}
+                        onChange={(e) =>
+                          setStyleCategory(
+                            e.target.value as "tone" | "salutation" | "structure" | "reporting"
+                          )
+                        }
+                      >
+                        <option value="tone">{t("lt.style.catTone")}</option>
+                        <option value="salutation">{t("lt.style.catSalutation")}</option>
+                        <option value="structure">{t("lt.style.catStructure")}</option>
+                        <option value="reporting">{t("lt.style.catReporting")}</option>
+                      </select>
+                    </div>
+                    <textarea
+                      className={styles.editArea}
+                      placeholder={t("lt.style.textPlaceholder")}
+                      value={styleText}
+                      onChange={(e) => setStyleText(e.target.value)}
+                    />
+                    <div className={styles.actions}>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={busyId !== null || styleText.trim().length < 2}
+                        onClick={() =>
+                          void mutate("add-style", async () => {
+                            await client.loom2.core.lite({
+                              op: "addStyleRule",
+                              domain,
+                              scopeTarget: styleScope.trim() || undefined,
+                              styleCategory,
+                              text: styleText.trim(),
+                            });
+                            setStyleScope("");
+                            setStyleText("");
+                            setAddingStyle(false);
+                          })
+                        }
+                      >
+                        {t("lt.style.saveBtn")}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setAddingStyle(false)}>
+                        {t("lt.mem.cancelAction")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 {data && data.rulesAndPreferences.length > 0 ? (
                   data.rulesAndPreferences.map((f) => renderFactCard(f, true))
                 ) : (

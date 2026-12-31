@@ -190,4 +190,46 @@
     font-size: var(--vl-text-sm);
     color: var(--vl-muted);
   }
+
+  .styleToolbar {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .styleForm {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-subtle);
+  }
+
+  .styleRow {
+    display: flex;
+    gap: var(--vl-space-2);
+  }
+
+  .styleInput {
+    flex: 1;
+    min-width: 0;
+    height: var(--vl-control-sm);
+    padding: 0 var(--vl-space-2);
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border);
+    background: var(--vl-bg);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+  }
+
+  .styleSelect {
+    height: var(--vl-control-sm);
+    padding: 0 var(--vl-space-2);
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border);
+    background: var(--vl-bg);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+  }
 }

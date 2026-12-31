@@ -117,6 +117,21 @@ export interface Steps {
   waitingOnWorkId?: string;
   waitingCondition?: string;
   waitingRef?: LiteCitation;
+  outboundFollowUp?: {
+    cardId: string;
+    productId: string;
+    revision: number;
+    channel: "email" | "plugin";
+    recipient?: string;
+    subject?: string;
+    sentAt: number;
+    expectedBy: number;
+    sourceId?: string;
+    threadKey?: string;
+    sourceRef?: string;
+    resolvedOriginalId?: string;
+    overdueCardId?: string;
+  };
 }
 export const parse = <T>(s: string): T => JSON.parse(s);
 export const steps = (w: Work) => parse<Steps>(w.next_steps_json);

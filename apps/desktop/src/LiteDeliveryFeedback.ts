@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { type Binding, key } from "@veloom/context-loom/core/Contracts";
 import { pairedTargets } from "@veloom/context-loom/core/ReadPlan";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { registerOutboundFollowUp } from "@veloom/context-loom/lite/LoomOutboundFollowUp";
 import { isPreferenceStopped, preferenceEvidenceCount } from "@veloom/context-loom/lite/LoomPreference";
 import { type LiteTurnSearchQuery, searchLoomHistory } from "@veloom/context-loom/lite/LoomTurnSearch";
 import {
@@ -155,6 +156,15 @@ export function recordDeliveryFeedback(
         ingest_status: shouldQueueFollowUpReview ? "pending" : "processed",
         fast_wake: shouldQueueFollowUpReview && plan && !draft ? 1 : 0,
       });
+
+    if (draft) {
+      registerOutboundFollowUp(store, {
+        card,
+        draft,
+        receiptOriginalId,
+        now,
+      });
+    }
 
     if (card.work_id) {
       const w = getWork(db, card.work_id);

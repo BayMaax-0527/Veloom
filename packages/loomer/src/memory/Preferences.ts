@@ -22,9 +22,12 @@ import {
 import type { SyncSqliteDriver } from "../storage/SyncSqliteDriver.js";
 import { isVisible } from "./EvidenceScope.js";
 
+export type StylePreferenceCategory = "tone" | "salutation" | "structure" | "reporting";
+
 export interface PreferenceMeta {
   v: 1;
   kind?: "style" | "notification";
+  styleCategory?: StylePreferenceCategory;
   applicability: "target" | "global" | "unknown";
   status: "active" | "stopped";
   /** Irreversible SHA-256 hashes of independent adoption/dismiss events (never raw addresses/permits/text). */
@@ -37,6 +40,7 @@ export interface PreferenceMeta {
 const preferenceMetaSchema = z.object({
   v: z.literal(1),
   kind: z.enum(["style", "notification"]).optional(),
+  styleCategory: z.enum(["tone", "salutation", "structure", "reporting"]).optional(),
   applicability: z.enum(["target", "global", "unknown"]).default("unknown"),
   status: z.enum(["active", "stopped"]).default("active"),
   evidenceKeys: z.array(z.string().min(8).max(128)).max(64).default([]),
@@ -61,6 +65,7 @@ export function sanitizePreferenceMetaForBackup(raw: string | null | undefined):
   const clean: PreferenceMeta = {
     v: 1,
     ...(meta.kind ? { kind: meta.kind } : {}),
+    ...(meta.styleCategory ? { styleCategory: meta.styleCategory } : {}),
     applicability: meta.applicability,
     status: meta.status,
     evidenceKeys: meta.evidenceKeys.filter((k) => /^[a-f0-9]{16,128}$/i.test(k)).slice(0, 64),
