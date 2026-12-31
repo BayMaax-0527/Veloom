@@ -73,7 +73,7 @@
 - [x] **VEL-OFFICE-FORMATS（Wave 4）· 四大真实收件盲区格式直通（`.xls` / `.heic` / `.zip` / `.eml`）**（2026-12-31 已合入，详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.4）
   - **真假 `.xls` 双路解析与 `.heic` 视觉入栈**：先将 [SpaceViewEditorStage.tsx](../packages/ui/src/components/SpaceViewEditorStage.tsx)（~944 行）子分支抽离降行；嗅探伪装成 `.xls` 的 HTML/XML/CSV（含 `gb18030`）纯 TS 直解，真实 OLE2 `.xls` 走轻量 BIFF8 只读提取或无头 `soffice` 回退（同步覆盖旧版 `.ppt`）；主进程将 iPhone `.heic`/`.heif` 隔离转码为标准 JPEG 字节流打通多模态识图与发前打码；
   - **`.zip` 免解压透视与 `.eml` 原件只读预览**：复用 [SafeArchiveExtract.ts](../apps/desktop/src/SafeArchiveExtract.ts) 防炸弹/防穿越守卫实现 `.zip` 树状目录只读透视与一键安全解压；纯 TS 解析 `.eml` 信头、正文与内嵌附件提取，离线沙箱 100% 阻断外链追踪像素。
-- [ ] **VEL-OFFICE-COMPARE（Wave 5）· 非 Git 任意双文档确定性对比（合同/报价单红线核对）**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.5）
+- [x] **VEL-OFFICE-COMPARE（Wave 5）· 非 Git 任意双文档确定性对比（合同/报价单红线核对）**（2026-12-31 已合入，详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.5）
   - **零 Token 段落与单元格级精确 Diff**：新建独立面板挂载至 [RightChangesTab.tsx](../packages/ui/src/components/RightChangesTab.tsx) 并列「文档对比」子标签（非 Git 办公文件夹默认选中）及空间文件右键菜单；复用 `DocumentReader.ts` + `diff` 对任意两份 `.docx` / `.pdf` / `.xlsx` / `.csv` / `.md` 执行确定性段落词级或表格单元格级对比，并支持一键将真实差异块送交 AI 评估风险。
 - [ ] **VEL-OFFICE-BATCH-PACK（Wave 6）· 空间文件树多选零 Token 快捷合件与干净打包**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.6）
   - **独立菜单子模块挂载**（不膨胀 ~908 行的 [WorkspaceFileTree.tsx](../packages/ui/src/components/WorkspaceFileTree.tsx)）：多选 PDF + 图片（发票/凭证）调用 `pdf-lib` 按序自适应拼合单份 A4 PDF；多选文件/目录调用 `zip-stream` 流式输出干净 `.zip`（自动过滤 `.DS_Store`、`Thumbs.db`、`.assets` 等系统杂项）。
