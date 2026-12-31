@@ -4,7 +4,13 @@ export const DEFAULT_GOAL_MAX_ROUNDS = 10;
 export const MAX_GOAL_ROUNDS_CAP = 50;
 export const BLOCKED_CHECK_FLOOR = 2;
 
-export const VALID_GOAL_STATUSES = new Set<SessionGoalStatus>(["active", "paused", "blocked", "complete"]);
+export const VALID_GOAL_STATUSES = new Set<SessionGoalStatus>([
+  "active",
+  "paused",
+  "waiting_user",
+  "blocked",
+  "complete",
+]);
 
 export type GoalSlashParseResult =
   | { matched: false }
@@ -65,6 +71,29 @@ export function parsePersistedGoal(
     id,
     sessionId,
     objective,
+    ...(raw.replication &&
+    typeof raw.replication === "object" &&
+    "mode" in raw.replication &&
+    (raw.replication.mode === "replicate" || raw.replication.mode === "replay")
+      ? {
+          replication: {
+            mode: raw.replication.mode,
+            ...("skillId" in raw.replication && typeof raw.replication.skillId === "string"
+              ? { skillId: raw.replication.skillId }
+              : {}),
+            ...("inputMessageId" in raw.replication && typeof raw.replication.inputMessageId === "string"
+              ? { inputMessageId: raw.replication.inputMessageId }
+              : {}),
+            ...("supplementIds" in raw.replication && Array.isArray(raw.replication.supplementIds)
+              ? {
+                  supplementIds: raw.replication.supplementIds.filter(
+                    (id): id is string => typeof id === "string"
+                  ),
+                }
+              : {}),
+          },
+        }
+      : {}),
     status,
     // Restart safety invariant: goals loaded from SQLite ALWAYS start disarmed!
     activation: "disarmed",
@@ -82,11 +111,32 @@ export function parsePersistedGoal(
   };
 }
 
-export function serializeGoalForDb(goal: SessionGoalState): Record<string, unknown> {
+function suspendedRows(raw: Record<string, unknown> | null | undefined): Record<string, unknown>[] {
+  return Array.isArray(raw?.suspendedGoals)
+    ? raw.suspendedGoals.filter((row) => row && typeof row === "object")
+    : [];
+}
+
+export function parseSuspendedGoals(sessionId: string, raw: Record<string, unknown> | null | undefined) {
+  return suspendedRows(raw)
+    .map((row) => parsePersistedGoal(sessionId, row))
+    .filter((goal): goal is SessionGoalState => goal !== null && goal.status !== "complete");
+}
+
+export function hasPendingGoalRun(raw: Record<string, unknown> | null | undefined, runId: string) {
+  return [raw, ...suspendedRows(raw)].some((goal) => goal?.id === runId && goal.status !== "complete");
+}
+
+export function serializeGoalForDb(
+  goal: SessionGoalState,
+  suspended?: SessionGoalState[]
+): Record<string, unknown> {
   return {
+    ...(suspended?.length ? { suspendedGoals: suspended.map((item) => serializeGoalForDb(item)) } : {}),
     id: goal.id,
     sessionId: goal.sessionId,
     objective: goal.objective,
+    ...(goal.replication ? { replication: goal.replication } : {}),
     status: goal.status,
     revision: goal.revision,
     roundCount: goal.roundCount,

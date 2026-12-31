@@ -2,19 +2,20 @@ import { randomUUID } from "node:crypto";
 import type { FSWatcher } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { app, type BrowserWindow, type Tray } from "electron";
 import {
   type AcpGatewaySession,
   type AcpSteerStrategy,
   EndpointCircuitBreaker,
-  type TurnInbox,
   expandSearchBinDirs,
+  type TurnInbox,
 } from "@veloom/acp-gateway";
 import { toUnpackedAsarPath } from "@veloom/shared/AsarPath.js";
 import { BoundedLruMap, BoundedLruSet } from "@veloom/shared/LlmResilience.js";
+import { app, type BrowserWindow, type Tray } from "electron";
+
 export { BoundedLruMap, BoundedLruSet };
+
 import { type ConfigStore, DEFAULT_APP_PREFERENCES } from "@veloom/config-store";
-import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import type {
   AppPreferences,
   CliProbeResult,
@@ -28,14 +29,25 @@ import type {
   TurnStage,
   UsageInfo,
 } from "@veloom/shared";
-import type { BuiltinToolSuiteId } from "./BuiltinToolCatalog.js";
+import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
+import type { AgentTeamBoard } from "./AgentTeamBoard.js";
+import type { BrowserBridge } from "./BrowserBridge.js";
+import type { BuiltinToolSuiteId } from "./BuiltinToolCatalog.js";
 import { CliAgentAuthManager } from "./CliAgentAuth.js";
 import { CliAgentInstaller } from "./CliAgentInstaller.js";
 import type { TurnScreenshotBudget } from "./CliToolMediaStore.js";
+import type { CrossSessionDispatchGuard } from "./CrossSessionTools.js";
 import type { VeloomDatabase } from "./Database.js";
+import type { GoalDriver } from "./GoalDriver.js";
+import type { JobRegistry } from "./JobRegistry.js";
+import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
+import { MailOAuthCredentialManager } from "./MailOAuth.js";
+import { getOrCreateTurnInbox, initAgentRuntimeServices } from "./MainRuntimeAgent.js";
 import {
   buildCliSpawnEnv,
+  buildNormalizedPathEnv,
+  buildProbeExecSpec,
   clearTurnPermissions,
   closeLiveSession,
   electronFetch,
@@ -43,7 +55,6 @@ import {
   execFileAsync,
   naturalFileCollator,
 } from "./MainRuntimeEnv.js";
-import { MailOAuthCredentialManager } from "./MailOAuth.js";
 import {
   broadcastWorkbenchEvent,
   type LiveSessionForegroundHooks,
@@ -52,6 +63,7 @@ import {
 import { platformAdapter } from "./PlatformAdapter.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
 import { PluginIconCache } from "./PluginIconCache.js";
+import type { PortableRuntimeService } from "./PortableRuntimeService.js";
 import { TerminalSessionManager } from "./ProjectDevtools.js";
 import { ProviderConfigCache } from "./ProviderConfigCache.js";
 import type { TaskScheduler } from "./Scheduler.js";
@@ -60,23 +72,19 @@ import { validateCliProbeRequest } from "./SecurityRules.js";
 import { disposeAllSessionMcpPools } from "./SessionMcpPool.js";
 import type { SessionRecoveryManager } from "./SessionRecovery.js";
 import type { SessionWorkflowManager } from "./SessionWorkflowState.js";
-import type { JobRegistry } from "./JobRegistry.js";
 import type { SidechatService } from "./SidechatService.js";
-import type { AgentTeamBoard } from "./AgentTeamBoard.js";
-import type { CrossSessionDispatchGuard } from "./CrossSessionTools.js";
-import type { GoalDriver } from "./GoalDriver.js";
-import type { SubagentService } from "./SubagentService.js";
-import { getOrCreateTurnInbox, initAgentRuntimeServices } from "./MainRuntimeAgent.js";
-import type { BrowserBridge } from "./BrowserBridge.js";
-import type { PortableRuntimeService } from "./PortableRuntimeService.js";
 import type { SpeechService } from "./SpeechService.js";
-import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
+import type { SubagentService } from "./SubagentService.js";
 import { WebSearchSessionGrantRegistry } from "./WebSearchPolicy.js";
 import type { WorkbenchWindowHub } from "./WorkbenchWindowHub.js";
 
 export { extractAcpPromptUsage } from "./AcpPromptUsage.js";
+export * from "./MainRuntimeSystem.js";
+export * from "./MainRuntimeWorkspace.js";
 export {
   buildCliSpawnEnv,
+  buildNormalizedPathEnv,
+  buildProbeExecSpec,
   clearTurnPermissions,
   closeLiveSession,
   electronFetch,
@@ -85,8 +93,6 @@ export {
   getOrCreateTurnInbox,
   naturalFileCollator,
 };
-export * from "./MainRuntimeSystem.js";
-export * from "./MainRuntimeWorkspace.js";
 
 export const RUNTIME_LRU_LIMITS = {
   selectedExternalPaths: 512,
@@ -100,6 +106,8 @@ export interface LiveSessionEntry {
   authorizationFile?: string;
   activeAuthorizedPaths?: ReadonlySet<string>;
   activeTurnSkills?: readonly SkillInfo[];
+  activeReplication?: Awaited<ReturnType<typeof import("./ReplicationTurn.js").prepareReplicationTurn>>;
+  activePythonRunId?: string;
   activeDocumentScopes?: ReadonlyMap<string, DocumentScope>;
   activeEventSessionId?: string;
   foregroundHooks?: LiveSessionForegroundHooks;
@@ -472,43 +480,6 @@ export async function revokeExtensionConnections(
   rt.extensionConnections = new AbortController();
   await disposeAllSessionMcpPools().catch(() => {});
   await closeAllLiveSessions(rt, options);
-}
-
-const WIN_CMD_META_RE = /[\r\n\0&|<>^%!"]/;
-
-export function buildNormalizedPathEnv(
-  baseEnv: NodeJS.ProcessEnv,
-  prependDirs: readonly string[],
-  platform: NodeJS.Platform = process.platform
-): NodeJS.ProcessEnv {
-  const isWin = platform === "win32";
-  const sep = isWin ? ";" : ":";
-  const out: NodeJS.ProcessEnv = {};
-  const existing: string[] = [];
-  let pathKey = isWin ? "Path" : "PATH";
-  for (const [key, value] of Object.entries(baseEnv)) {
-    if (isWin ? key.toLowerCase() === "path" : key === "PATH") {
-      if (isWin && key !== "PATH") pathKey = key;
-      if (typeof value === "string" && value.trim()) existing.push(value);
-      continue;
-    }
-    out[key] = value;
-  }
-  out[pathKey] = Array.from(
-    new Set([...prependDirs.filter(Boolean), ...existing.flatMap((v) => v.split(sep)).filter(Boolean)])
-  ).join(sep);
-  return out;
-}
-
-export function buildProbeExecSpec(
-  cliPath: string,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform
-): { file: string; args: string[] } | null {
-  if (platform !== "win32" || !/\.(?:cmd|bat)$/i.test(cliPath)) return { file: cliPath, args: [...args] };
-  if (WIN_CMD_META_RE.test(cliPath) || args.some((arg) => WIN_CMD_META_RE.test(arg))) return null;
-  return { file: env.ComSpec || env.COMSPEC || "cmd.exe", args: ["/d", "/c", cliPath, ...args] };
 }
 
 export async function probeLocalCliCommand(

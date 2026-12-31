@@ -7,7 +7,7 @@ import {
 import type { SkillInfo } from "@veloom/shared/Types.js";
 import { FileText, Sparkles } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
-import { normalizeSlashCommandKey } from "./ComposerHelpers.js";
+import { normalizeSlashCommandKey, replayChoices } from "./ComposerHelpers.js";
 import styles from "./LoomiComposerMenu.module.css";
 
 export interface LoomiComposerMenuItem {
@@ -47,6 +47,29 @@ export function buildLoomiComposerMenuItems(params: {
   }
   if (!slashTrigger) return [];
   const q = slashTrigger.query.trim().toLowerCase();
+  const choices = replayChoices(slashTrigger.query, compatibleSkills);
+  if (choices)
+    return choices.map((skill) => ({
+      id: "replay:" + skill.managedPersonalId,
+      kind: "skill",
+      label: skill.name,
+      subtitle: skill.description,
+      insertText: "/replay " + skill.name + " ",
+      sourceLabel: skill.targetFormat?.toUpperCase(),
+    }));
+  const commands: LoomiComposerMenuItem[] = ["replicate", "replay"]
+    .filter((name) => name.startsWith(q))
+    .map((name) => ({
+      id: "command:" + name,
+      kind: "skill",
+      label: "/" + name,
+      insertText: "/" + name + " ",
+      subtitle: translate(
+        name === "replicate" ? "ac.replicate.description" : "ac.replay.description",
+        undefined,
+        locale
+      ),
+    }));
   const conflictBadge = translate("template.conflictBadge", undefined, locale);
   const skillTag = translate("loomi.menu.tagSkill", undefined, locale);
   const templateTriggers = new Set(
@@ -96,7 +119,11 @@ export function buildLoomiComposerMenuItems(params: {
         template: tpl,
       };
     });
-  return [...skillEntries, ...templateEntries].slice(0, 12);
+  return [
+    ...commands,
+    ...skillEntries.filter((item) => item.label !== "/replay" && item.label !== "/replicate"),
+    ...templateEntries,
+  ].slice(0, 12);
 }
 
 export interface LoomiComposerMenuProps {

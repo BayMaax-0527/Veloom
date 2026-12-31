@@ -1,16 +1,16 @@
-import type { RetryTurn } from "./MainTurnExecution.js";
-import type { MessageInput } from "./Database.js";
+import { inspectNativeSearchCapability } from "@veloom/acp-gateway/ApiNativeSearch.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
+import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
 import type {
   ApiProviderProfile,
   PromptAttachment,
   ProviderId,
   TimelineBlock,
 } from "@veloom/shared/Types.js";
-import { inspectNativeSearchCapability } from "@veloom/acp-gateway/ApiNativeSearch.js";
-import { t } from "@veloom/shared/I18nRuntime.js";
-import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
-import { FAILED_USER_TURN_BLOCK_ID, appendCancelledNoticeBlock } from "./ConversationHistory.js";
-import { electronFetch, extractAcpPromptUsage, sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { appendCancelledNoticeBlock, FAILED_USER_TURN_BLOCK_ID } from "./ConversationHistory.js";
+import type { MessageInput } from "./Database.js";
+import { electronFetch, extractAcpPromptUsage, type MainRuntime, sendEvent } from "./MainRuntime.js";
+import type { RetryTurn } from "./MainTurnExecution.js";
 import { isSessionDeleting } from "./MainTurnHelpers.js";
 import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
 
@@ -21,7 +21,7 @@ export function isLikelyNativeSlashCommand(
   trimmed: string
 ): boolean {
   const slashCmd = /^\/([^\s/]+)/u.exec(trimmed)?.[1]?.toLowerCase();
-  if (!slashCmd) return false;
+  if (!slashCmd || slashCmd === "replicate" || slashCmd === "replay") return false;
   if (rt.liveSessions.get(sessionId)?.nativeCommands.has(slashCmd)) return true;
   const cachedCmds = rt.providerConfigCache?.anyState?.(providerId)?.commands;
   return Boolean(cachedCmds?.some((c) => c.name.trim().replace(/^\/+/, "").toLowerCase() === slashCmd));
@@ -167,7 +167,7 @@ export function saveTurnAssistant(
   return saved;
 }
 
-export { recordDirectTurnUsage, type DirectUsageTotals } from "./DirectUsageCounter.js";
+export { type DirectUsageTotals, recordDirectTurnUsage } from "./DirectUsageCounter.js";
 
 export function markUserTurnMessageFailed(
   rt: MainRuntime,

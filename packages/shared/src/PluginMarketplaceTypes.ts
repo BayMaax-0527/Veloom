@@ -119,7 +119,12 @@ export function resolvedMcpHttpMode(server: Pick<McpServerConfig, "httpMode" | "
   return server.httpMode ?? (tencentLocationEndpoint(server.url) ? "sse" : "streamable");
 }
 
-export interface SkillInfo {
+export interface PersonalSkillMetadata {
+  kind?: "general" | "replication";
+  targetFormat?: "xlsx" | "xlsm" | "pptx" | "docx";
+}
+
+export interface SkillInfo extends PersonalSkillMetadata {
   engineScope?: PluginEngineScope;
   name: string;
   description: string;
@@ -132,7 +137,7 @@ export interface SkillInfo {
   pendingRestoreApproval?: boolean;
 }
 
-export interface ManagedPersonalSkill {
+export interface ManagedPersonalSkill extends PersonalSkillMetadata {
   id: string;
   slug: string;
   name: string;
@@ -146,7 +151,7 @@ export interface ManagedPersonalSkill {
   updatedAt: string;
 }
 
-export interface SavePersonalSkillInput {
+export interface SavePersonalSkillInput extends PersonalSkillMetadata {
   name: string;
   description: string;
   body: string;

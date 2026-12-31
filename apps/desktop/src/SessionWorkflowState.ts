@@ -11,37 +11,37 @@ import type {
 import {
   type AskUserInput,
   type AskUserOutcome,
-  MAX_ACTION_CARDS_PER_SESSION,
-  MAX_PRESENTED_FILES_PER_SESSION,
-  type PlanReviewOutcome,
-  type PlanReviewWaiter,
-  type QuestionWaiter,
-  STALE_TODO_REMINDER_STEPS,
-  type SessionWorkflowDeps,
-  type SessionWorkflowRecord,
-  TIMED_QUESTION_PENDING_MESSAGE,
   buildStaleTodoReminder,
   cloneWorkflowSnapshot,
   computeWorkflowStatus,
   createSessionWorkflowRecord,
   formatLateQuestionAnswer,
   hasOpenTodos,
+  MAX_ACTION_CARDS_PER_SESSION,
+  MAX_PRESENTED_FILES_PER_SESSION,
+  type PlanReviewOutcome,
+  type PlanReviewWaiter,
+  type QuestionWaiter,
+  type SessionWorkflowDeps,
+  type SessionWorkflowRecord,
+  STALE_TODO_REMINDER_STEPS,
+  TIMED_QUESTION_PENDING_MESSAGE,
 } from "./SessionWorkflowHelpers.js";
 
 export {
   type AskUserInput,
   type AskUserOutcome,
+  buildStaleTodoReminder,
   DEFAULT_ASK_TIMEOUT_SEC,
+  formatLateQuestionAnswer,
   MAX_ASK_TIMEOUT_SEC,
   MIN_ASK_TIMEOUT_SEC,
-  type PlanReviewOutcome,
-  STALE_TODO_REMINDER_STEPS,
-  type SessionWorkflowDeps,
-  TIMED_QUESTION_PENDING_MESSAGE,
-  buildStaleTodoReminder,
-  formatLateQuestionAnswer,
   normalizeAcpPlanEntriesToTodos,
+  type PlanReviewOutcome,
   parseMarkdownChecklistToTodos,
+  type SessionWorkflowDeps,
+  STALE_TODO_REMINDER_STEPS,
+  TIMED_QUESTION_PENDING_MESSAGE,
 } from "./SessionWorkflowHelpers.js";
 
 export class SessionWorkflowManager {
@@ -140,6 +140,7 @@ export class SessionWorkflowManager {
 
   setTodos(sessionId: string, todos: SessionTodoItem[]): SessionWorkflowSnapshot {
     const rec = this.getOrCreate(sessionId);
+    rec.todoRunId = this.deps.replicationRunId?.(sessionId);
     rec.todos = todos.map((item) => ({ ...item }));
     rec.stepsSinceTodoUpdate = 0;
     return this.emitWorkflow(sessionId, false);
@@ -272,6 +273,26 @@ export class SessionWorkflowManager {
       rec.questionWaiter = waiter;
       this.emitWorkflow(sessionId, true);
     });
+  }
+
+  // A free-form steer must reach the model before the user answers the card.
+  // Reuse late-answer delivery without treating the steer as an answer or timeout.
+  yieldQuestionForSteer(sessionId: string): void {
+    const rec = this.sessions.get(sessionId);
+    if (!rec?.questionWaiter || !rec.pendingQuestion) return;
+    this.clearQuestionWaiter(rec, {
+      kind: "pending",
+      questionId: rec.pendingQuestion.id,
+      message:
+        "User interjected. Address the new message. Leave the existing question pending unless resolved.",
+    });
+  }
+
+  retireDeferredQuestion(sessionId: string): void {
+    const rec = this.sessions.get(sessionId);
+    if (!rec?.pendingQuestion || rec.questionWaiter || rec.pendingQuestion.timedOut) return;
+    rec.pendingQuestion = null;
+    this.emitWorkflow(sessionId, true);
   }
 
   answerQuestion(
@@ -440,12 +461,32 @@ export class SessionWorkflowManager {
     return { ok: true, card: updated, snapshot: this.emitWorkflow(sessionId, false) };
   }
 
+  replicationDeliveries(sessionId: string, runId: string) {
+    return (
+      this.sessions
+        .get(sessionId)
+        ?.presentedFiles.filter((f) => f.runId === runId)
+        .map((f) => f.relativePath) ?? []
+    );
+  }
+
+  retireReplicationTodos(sessionId: string, runId: string) {
+    const rec = this.sessions.get(sessionId);
+    if (!rec || rec.todoRunId !== runId) return;
+    rec.todoRunId = undefined;
+    rec.todos = [];
+    rec.stepsSinceTodoUpdate = 0;
+    this.emitWorkflow(sessionId, false);
+  }
+
   addPresentedFiles(sessionId: string, files: readonly SessionDeliverableItem[]): SessionDeliverableItem[] {
     const rec = this.getOrCreate(sessionId);
+    const runId = this.deps.replicationRunId?.(sessionId);
     for (const file of files) {
+      const item = runId ? { ...file, runId } : { ...file };
       const idx = rec.presentedFiles.findIndex((item) => item.path === file.path);
-      if (idx !== -1) rec.presentedFiles[idx] = { ...file };
-      else rec.presentedFiles.push({ ...file });
+      if (idx !== -1) rec.presentedFiles[idx] = item;
+      else rec.presentedFiles.push(item);
     }
     if (rec.presentedFiles.length > MAX_PRESENTED_FILES_PER_SESSION) {
       rec.presentedFiles = rec.presentedFiles.slice(-MAX_PRESENTED_FILES_PER_SESSION);

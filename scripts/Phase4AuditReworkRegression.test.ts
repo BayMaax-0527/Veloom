@@ -397,7 +397,14 @@ test("BE-P2-2 / BE-P2-3 / BE-P2-4: JobRegistry lossless non-duplicate spill, Ses
   const spillDir = mkdtempSync(join(tmpdir(), "veloom-be-p2-2-"));
   try {
     const registry = new JobRegistry({ spillDir, liveRingCapBytes: 256, settledTailCapBytes: 128 });
-    let finishTask!: () => void;
+    let signalStarted!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const completed = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     const summary = registry.registerTaskJob({
       sessionId: "s-spill",
       label: "Spill check",
@@ -405,14 +412,14 @@ test("BE-P2-2 / BE-P2-3 / BE-P2-4: JobRegistry lossless non-duplicate spill, Ses
         appendOutput("A".repeat(200));
         appendOutput("B".repeat(100)); // crosses 256B threshold
         appendOutput("C".repeat(50));
-        await new Promise<void>((r) => {
-          finishTask = r;
-        });
+        signalStarted();
+        await completed;
       },
     });
-    await new Promise((r) => setTimeout(r, 25));
-    finishTask();
-    await new Promise((r) => setTimeout(r, 40));
+    await started;
+    const output = registry.readOutput(summary.id, { wait: true, offset: 350 });
+    finish();
+    assert.equal((await output)?.done, true);
     const settled = registry.getJob(summary.id);
     assert.equal(settled?.spilled, true);
     assert.ok(settled?.spillPath);

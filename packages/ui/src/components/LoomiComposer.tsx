@@ -1,7 +1,9 @@
-import { SurfaceReferenceBar } from "./surface/SurfaceReferenceBar.js";
-import { loomiScope, references, removeReferences, withReferences } from "./surface/SurfaceReferences.js";
-import { isPluginCompatibleWithEngine, type SkillInfo } from "@veloom/shared/Types.js";
 import { getLoomiDisplayName, modelSupportsVision } from "@veloom/shared";
+import type { LiteView } from "@veloom/shared/LoomLite";
+import { expandPromptTemplate, type PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
+import { parseReplicationCommand, replicationRoles } from "@veloom/shared/Replication.js";
+import type { ExternalSelectionSnapshot } from "@veloom/shared/Types.js";
+import { isPluginCompatibleWithEngine, type SkillInfo } from "@veloom/shared/Types.js";
 import {
   ArrowUp,
   Check,
@@ -15,10 +17,8 @@ import {
 import { type MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
-import type { AgentController } from "../app/UseProactiveAgent.js";
-import type { LiteView } from "@veloom/shared/LoomLite";
 import type { LoomiAttachment } from "../app/UseLoomiDrafts.js";
-import { expandPromptTemplate, type PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
+import type { AgentController } from "../app/UseProactiveAgent.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import {
   computeNextQuickBarExpanded,
@@ -29,32 +29,36 @@ import {
   resolveDirectTemplateEnter,
   type TemplateUndoSnapshot,
 } from "./ComposerHelpers.js";
+import {
+  buildExternalSelectionChatAttachment,
+  buildExternalSelectionRecordText,
+  buildExternalSelectionTodoTitle,
+} from "./ExternalSelectionCard.js";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
-import type { LoomiProps } from "./ProactiveAgentView.js";
-import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
-import { useSpeechRecorder } from "./UseSpeechRecorder.js";
+import { disposeImageAnnotateDraft } from "./ImageAnnotateTypes.js";
 import styles from "./LoomiComposer.module.css";
+import {
+  attachFiles,
+  type LoomiComposerDrafts,
+  readLoomiPastedImage as readImage,
+  setFileRole,
+} from "./LoomiComposerAttachments.js";
+import { LoomiComposerImageChip } from "./LoomiComposerImageChip.js";
 import {
   buildLoomiComposerMenuItems,
   LoomiComposerMenu,
   type LoomiComposerMenuItem,
 } from "./LoomiComposerMenu.js";
 import { useLoomiModel } from "./LoomiModelChoice.js";
-import {
-  buildExternalSelectionChatAttachment,
-  buildExternalSelectionRecordText,
-  buildExternalSelectionTodoTitle,
-} from "./ExternalSelectionCard.js";
+import type { LoomiProps } from "./ProactiveAgentView.js";
+import replicationStyles from "./ReplicationComposer.module.css";
+import { ReplicationRole } from "./ReplicationRole.js";
 import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
-import {
-  attachFiles,
-  type LoomiComposerDrafts,
-  readLoomiPastedImage as readImage,
-} from "./LoomiComposerAttachments.js";
-import { LoomiComposerImageChip } from "./LoomiComposerImageChip.js";
-import { disposeImageAnnotateDraft } from "./ImageAnnotateTypes.js";
-import type { ExternalSelectionSnapshot } from "@veloom/shared/Types.js";
+import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
+import { SurfaceReferenceBar } from "./surface/SurfaceReferenceBar.js";
+import { loomiScope, references, removeReferences, withReferences } from "./surface/SurfaceReferences.js";
+import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 
 export { attachFiles };
 
@@ -147,6 +151,10 @@ export function LoomiComposer({
   const { mode: current, key, draft } = agent.current(enabled);
   const submittingChat = submittingChatKey === key;
   const { text: input, attachments, copies } = draft;
+  const roles =
+    current === "chat" && parseReplicationCommand(input)?.mode === "replicate"
+      ? replicationRoles(attachments)
+      : undefined;
   const paths = attachments.flatMap((item) => (item.kind === "file" ? [item.path] : []));
   const images = attachments.filter((item) => item.kind === "image");
   const chat = current === "chat",
@@ -208,10 +216,17 @@ export function LoomiComposer({
     () => (chat && !menuDismissed && project ? detectAtTrigger(input, caretPos) : null),
     [chat, menuDismissed, project, input, caretPos]
   );
-  const slashTrigger = useMemo(
-    () => (chat && !menuDismissed && !atTrigger ? detectSlashTrigger(input, caretPos) : null),
-    [chat, menuDismissed, atTrigger, input, caretPos]
-  );
+  const compatibleSkills = useMemo(() => {
+    const source = propSkills ?? loadedSkills;
+    return source.filter((skill) =>
+      isPluginCompatibleWithEngine(
+        skill.engineScope,
+        model.choice?.providerId || defaultProviderId || "unknown"
+      )
+    );
+  }, [propSkills, loadedSkills, model.choice?.providerId, defaultProviderId]);
+  const slashTrigger =
+    chat && !menuDismissed && !atTrigger ? detectSlashTrigger(input, caretPos, compatibleSkills) : null;
   const atMenuOpen = Boolean(atTrigger);
   const slashMenuOpen = Boolean(slashTrigger);
   useEffect(() => {
@@ -259,16 +274,6 @@ export function LoomiComposer({
       active = false;
     };
   }, [slashMenuOpen, propSkills, project?.path, client.extensions]);
-  const compatibleSkills = useMemo(() => {
-    const source = propSkills ?? loadedSkills;
-    return source.filter((skill) =>
-      isPluginCompatibleWithEngine(
-        skill.engineScope,
-        model.choice?.providerId || defaultProviderId || "unknown"
-      )
-    );
-  }, [propSkills, loadedSkills, model.choice?.providerId, defaultProviderId]);
-
   const loomiConflictKeys = useMemo(() => {
     const keys = new Set<string>();
     for (const sk of compatibleSkills) {
@@ -340,7 +345,7 @@ export function LoomiComposer({
     }
     setInput(nextText);
     setCaretPos(nextCaret);
-    setMenuDismissed(true);
+    setMenuDismissed(item.id !== "command:replay");
     requestAnimationFrame(() => {
       const el = area.current;
       if (el) {
@@ -572,6 +577,7 @@ export function LoomiComposer({
   const scope = domain === "personal" ? t("common.personal") : t("common.work");
   return (
     <footer className={styles.wrap}>
+      {roles && <span className={replicationStyles.mode}>{t("ac.replicate.label")}</span>}
       <SpeechInlineOverlays speech={speech} compact />
       <div
         className={`${styles.box}${expanded ? ` ${styles.boxExpanded}` : ""}${dragActive ? ` ${styles.dragActive}` : ""}`}
@@ -687,6 +693,14 @@ export function LoomiComposer({
                 <div className={styles.file} key={path}>
                   <FileText size={14} />
                   <span title={path}>{path.split(/[\\/]/).at(-1)}</span>
+                  {roles && (
+                    <ReplicationRole
+                      name={item.name}
+                      role={roles.get(item.id)}
+                      disabled={busy}
+                      onChange={(role) => setFileRole(agent, key, item.id, role)}
+                    />
+                  )}
                   {record && project && !inside && (
                     <button
                       type="button"

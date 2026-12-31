@@ -1,14 +1,3 @@
-import { t, type I18nKey } from "@veloom/shared/I18n.js";
-import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
-import {
-  KNOWN_BUILTIN_SLASH_COMMANDS,
-  normalizePromptTemplateTrigger,
-  parseLeadingSlashCommand,
-  type PromptTemplateItem,
-} from "@veloom/shared/PromptTemplates.js";
-import type { QuickSourceItem } from "../app/AppTypes.js";
-import { accessibleLibrary, libraryAttachment, librarySensitive } from "@veloom/shared/LibraryAccess.js";
-import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   AvailableCommandItem,
   FileEntry,
@@ -19,6 +8,18 @@ import type {
   SessionReferenceCandidate,
   SkillInfo,
 } from "@veloom/shared";
+import { type I18nKey, t } from "@veloom/shared/I18n.js";
+import { accessibleLibrary, libraryAttachment, librarySensitive } from "@veloom/shared/LibraryAccess.js";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
+import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
+import {
+  KNOWN_BUILTIN_SLASH_COMMANDS,
+  normalizePromptTemplateTrigger,
+  type PromptTemplateItem,
+  parseLeadingSlashCommand,
+} from "@veloom/shared/PromptTemplates.js";
+import { canReplay, matchReplaySkill, type ReplayItem } from "@veloom/shared/Replication.js";
+import type { QuickSourceItem } from "../app/AppTypes.js";
 
 export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
@@ -276,8 +277,18 @@ export function detectAtTrigger(text: string, caretPos: number): { start: number
   return { start, query };
 }
 
-export function detectSlashTrigger(text: string, caretPos: number): { query: string } | null {
+export function detectSlashTrigger(
+  text: string,
+  caretPos: number,
+  skills: readonly ReplayItem[] = []
+): { query: string } | null {
   const before = text.slice(0, caretPos);
+  if (/^\/replay[ \t][^\n]*$/i.test(before)) {
+    const args = before.slice(8).trimStart();
+    const selected = matchReplaySkill(args, skills);
+    if (selected && args.length > selected.name.length) return null;
+    return { query: before.slice(1) };
+  }
   const match = /^\/([^\s/]*)$/.exec(before);
   if (!match) return null;
   return { query: match[1] ?? "" };
@@ -488,6 +499,14 @@ export function buildMentionOptions(rawQuery: string, groups: MentionCandidateGr
   );
 }
 
+export function replayChoices(query: string, skills: readonly ReplayItem[]) {
+  if (!/^replay[ \t]/i.test(query)) return null;
+  const q = query.slice(7).trim().toLowerCase();
+  return skills.filter(
+    (s) => canReplay(s) && (!q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
+  );
+}
+
 export function buildSlashOptions(
   rawQuery: string,
   availableCommands: AvailableCommandItem[],
@@ -495,6 +514,16 @@ export function buildSlashOptions(
   providerPluginSkillNames: string[] = [],
   promptTemplates: readonly PromptTemplateItem[] = []
 ): SlashOption[] {
+  const choices = replayChoices(rawQuery, skills);
+  if (choices)
+    return choices.map((skill) => ({
+      name: "replay " + skill.name,
+      displayName: skill.name,
+      category: "skill",
+      source: "skill",
+      description: skill.description,
+      sourceLabel: skill.targetFormat?.toUpperCase(),
+    }));
   const q = rawQuery.trim().toLowerCase();
   const qNorm = q.replace(/^[/$]+/, "");
 
@@ -577,6 +606,17 @@ export function buildSlashOptions(
       displayName: "goal",
       description: t("ac.goal.slashDesc"),
       hint: t("ac.goal.slashHint"),
+      category: "command",
+      source: "acp",
+      sourceLabel: t("cc.composer.builtinBadge"),
+    });
+  }
+
+  for (const name of ["replicate", "replay"] as const) {
+    dedup.set(name, {
+      name,
+      displayName: name,
+      description: name === "replicate" ? t("ac.replicate.description") : t("ac.replay.description"),
       category: "command",
       source: "acp",
       sourceLabel: t("cc.composer.builtinBadge"),
@@ -702,6 +742,15 @@ export function mergePromptAttachments(
     added.push(att);
   }
 
+  if (
+    incoming.length === 1 &&
+    added.length === 1 &&
+    added[0].kind === "file" &&
+    !added[0].isDirectory &&
+    current.some((item) => item.kind === "file" && item.path)
+  ) {
+    added[0] = { ...added[0], replicationSingle: true };
+  }
   return {
     added,
     nextAttachments: added.length > 0 ? [...current, ...added] : current,

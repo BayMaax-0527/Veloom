@@ -1,7 +1,7 @@
 # Veloom 开发待办与路线清单（TODO）
 
 > **更新日期**：2026-12-30 · **当前基线**：`Loomi v2 记忆与主动升级 + LDCE 声明式上下文工程 + @loomer/core (Loomer) 独立抽离 + Apache-2.0 开源 + Veloom Surface + Chrome 式多窗口可拆卸工作台 + 解耦本地存储与加密无损备份 + Computer Use Live Monitor + 通用底座 + 全栈发布级工程加固`
-> **权威文档**：[架构与安全总纲](architecture.md) · [脉络记忆升级方案（已落地）](LoomMemoryPlan.md) · [核心通用底座能力增强方案](CoreCapabilitiesPlan.md) · [通用办公基础能力补齐方案](OfficeFoundationsPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
+> **权威文档**：[架构与安全总纲](architecture.md) · [脉络记忆升级方案（已落地）](LoomMemoryPlan.md) · [核心通用底座能力增强方案](CoreCapabilitiesPlan.md) · [通用办公基础能力补齐方案](OfficeFoundationsPlan.md) · [周期办公复刻模式实施方案](ReplicationModePlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
 
@@ -77,6 +77,9 @@
   - **零 Token 段落与单元格级精确 Diff**：新建独立面板挂载至 [RightChangesTab.tsx](../packages/ui/src/components/RightChangesTab.tsx) 并列「文档对比」子标签（非 Git 办公文件夹默认选中）及空间文件右键菜单；复用 `DocumentReader.ts` + `diff` 对任意两份 `.docx` / `.pdf` / `.xlsx` / `.csv` / `.md` 执行确定性段落词级或表格单元格级对比，并支持一键将真实差异块送交 AI 评估风险。
 - [x] **VEL-OFFICE-BATCH-PACK（Wave 6）· 空间文件树多选零 Token 快捷合件与干净打包**（2026-12-31 已合入，详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.6）
   - **独立菜单子模块挂载**（不膨胀 ~908 行的 [WorkspaceFileTree.tsx](../packages/ui/src/components/WorkspaceFileTree.tsx)）：多选 PDF + 图片（发票/凭证）调用 `pdf-lib` 按序自适应拼合单份 A4 PDF；多选文件/目录调用 `zip-stream` 流式输出干净 `.zip`（自动过滤 `.DS_Store`、`Thumbs.db`、`.assets` 等系统杂项）。
+- [ ] **VEL-DEEP-06（Wave R1–R5）· 周期办公「复刻模式」（Excel / PPT / Word 纯血缘逻辑提炼、拓扑分片接力与全局对账闭环）**（详见 [ReplicationModePlan.md](ReplicationModePlan.md)）
+  - **只通物理管道、零私有配置 DSL 与流程状态机枷锁（Wave R1–R3）**：为 [PortableRuntimeTools.ts](../apps/desktop/src/PortableRuntimeTools.ts) / [PortableRuntimeService.ts](../apps/desktop/src/PortableRuntimeService.ts) 补齐无外网沙盒会话级执行租约、20s 前台等待窗口、外部拖入路径只读穿透与 `VELOOM_SCRATCH_DIR` 隔离草稿黑板（`SafeTrash` 回收）；扩展 [StorePersonalSkills.ts](../packages/config-store/src/StorePersonalSkills.ts) / [PersonalSkillTool.ts](../apps/desktop/src/PersonalSkillTool.ts) 支持 `kind: "replication"`、`shards/*.md` 拓扑分片按需读取、原地增量演进与 API / ACP CLI 双引擎对等暴露；为 [GoalDriver.ts](../apps/desktop/src/GoalDriver.ts) 新增 `waiting_user` 一次性答疑停表与回话自动唤醒离合器，并基于离屏窗口补齐零外部 Office 依赖的 `veloom_render_office_snapshot` 页面视觉快照工具；
+  - **纯机械 OOXML 原子库、`/replicate` & `/replay` 双斜杠与全局对账终审（Wave R4–R5）**：便携 Python 预置 `veloom_office_kit`（攻克 Excel 合并表头/隐藏行列解剖与 `target_census.json` 普查、动态扩行平移合并格/条件格式、活公式 `<f>` + `<v>` 缓存值双写防预览空白、透视表 ZIP 级无损换底表、图表 `Series` 包边体检，以及 PPT 参考参数提取与 `<p:timing>` 动效注入）；输入框支持文件夹拖入展开、`[源]/[目标]` 胶囊秒切与已复刻项二级选择，驱动「Python AST 三级折叠 → 顺拓扑实算记账 → 根因归并一次性提问 → 净室彩排 `0.00` 误差入库 → `DuckDB` 分段接力 + 四层全局终审与《全局对账回执》」完整闭环。
 ---
 
 ## 四、已落地阶段性里程碑（2026-12-26 – 2026-12-30 收口）

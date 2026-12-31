@@ -325,6 +325,11 @@ export interface PromptAttachmentDocScope {
 }
 
 export interface PromptAttachment {
+  replicationRole?: "source" | "target";
+  /** Selected by itself after another file. Directory enumeration never sets this. */
+  replicationSingle?: boolean;
+  /** Workbook or report structure used only to suggest a role. Null when not available. */
+  replicationStructure?: { linkedSheets: boolean; reportObjects: boolean; multipleSheets: boolean } | null;
   /** Host-observed source version for replay. Never grants access to a file or branch. */
   documentRef?: { sourceId: string; revision: string; imageRevisions?: Record<string, string> };
   /** Opaque identity of a project file selected in an unsent draft. Never grants read access. */

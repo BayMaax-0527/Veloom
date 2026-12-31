@@ -5,12 +5,16 @@ import type { HostWorkspaceToolHandler } from "@veloom/workspace-mcp/OfficeWrite
 import { executeAgentWorkflowTool, PRESENT_FILES_TOOL_NAME } from "./AgentWorkflowTools.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { executeGoalTool, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
+import { executeJobTool } from "./JobTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
-import { markAppWritten, type LiveSessionEntry, type MainRuntime } from "./MainRuntime.js";
+import { type LiveSessionEntry, type MainRuntime, markAppWritten } from "./MainRuntime.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
 import { executePdfDocumentTool, PDF_EDIT_TOOL_NAME, PDF_READ_TOOL_NAME } from "./PdfDocumentTools.js";
+import { executeSavePersonalSkillTool } from "./PersonalSkillTool.js";
+import { executePortablePythonTool } from "./PortableRuntimeTools.js";
 import { normalizeMountTable } from "./ProjectMountTable.js";
 import { loadSkillContext, readSkillInstructions } from "./SkillContext.js";
+import { applyTaintGateToPermission } from "./TurnTaintGuard.js";
 
 export interface AcpHostWorkspaceToolsInput {
   rt: MainRuntime;
@@ -49,7 +53,52 @@ export function createAcpHostWorkspaceToolHandler(
     );
     const approvalCacheKey = eventSessionId.startsWith("loomi:") ? eventSessionId : sessionId;
 
+    if (
+      name === "veloom_run_python" ||
+      name === "veloom_save_personal_skill" ||
+      name === "veloom_job_output" ||
+      name === "veloom_job_kill" ||
+      name === "veloom_job_list"
+    ) {
+      if (isLoomi || branchRestricted || isPlanMode)
+        return { isError: true, outputText: "当前受限会话不可执行该工具。" };
+      await entry.foregroundHooks?.verify?.();
+      const replica = entry.activeReplication;
+      if (name === "veloom_save_personal_skill")
+        return executeSavePersonalSkillTool(rt, args, signal, replica?.binding, replica?.onReviewed);
+      if (name !== "veloom_run_python")
+        return executeJobTool(name, args, { sessionId: eventSessionId, registry: rt.jobRegistry }, signal);
+      return executePortablePythonTool(args, {
+        projectRoot: project.path,
+        dataDir: rt.dataDir,
+        sessionId: eventSessionId,
+        runId: entry.activePythonRunId,
+        authorizedLocalPaths: replica?.paths ?? entry.activeAuthorizedPaths,
+        replication: Boolean(replica),
+        rehearsal: replica?.binding.mode === "replicate",
+        jobRegistry: rt.jobRegistry,
+        runtimeService: rt.portableRuntimeService,
+        permissionPolicy: await rt.configStore.getPermissionPolicy(),
+        signal,
+        permit: (permission) =>
+          requestDirectPermission(
+            rt,
+            eventSessionId,
+            applyTaintGateToPermission(entry.turnTaintGuard, name, permission),
+            signal,
+            approvalCacheKey
+          ),
+        denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
+        onWrite: (writtenPath) => {
+          markAppWritten(rt, writtenPath);
+          rt.loomCore?.workspaceSaved?.(writtenPath);
+          const rel = toProjectRelativePosixPath(project.path, writtenPath);
+          if (rel) entry.turnWrittenFiles.add(rel);
+        },
+      });
+    }
     if (name === "veloom_read_skill") {
+      if (args.shard !== undefined) return { isError: true, outputText: "此技能没有该分片。" };
       const skillName = typeof args.name === "string" ? args.name.trim() : "";
       if (!skillName) {
         return { isError: true, outputText: "veloom_read_skill 需要提供技能名称 name" };

@@ -15,6 +15,7 @@ import {
   MAX_GOAL_ROUNDS_CAP,
   parseGoalSlashCommand,
   parsePersistedGoal,
+  parseSuspendedGoals,
   serializeGoalForDb,
   VALID_GOAL_STATUSES,
 } from "./GoalDriverHelpers.js";
@@ -38,6 +39,7 @@ export interface GoalDriverOptions {
   checkBudget?: (sessionId: string) => string | null;
   waitForTreeWork?: (sessionId: string, signal?: AbortSignal) => Promise<void>;
   launchFullTurn?: (sessionId: string) => void;
+  onGoalRetired?: (sessionId: string, runId: string) => void;
   onGoalUpdated?: (payload: { sessionId: string; goal: SessionGoalState | null }) => void;
 }
 
@@ -68,6 +70,8 @@ const MAX_GOAL_ARMED_MS = 4 * 60 * 60 * 1000;
 
 export class GoalDriver {
   private readonly cache = new Map<string, SessionGoalState | null>();
+  // Only the foreground goal is visible to tools, prompts and the automatic round driver.
+  private readonly suspended = new Map<string, SessionGoalState[]>();
   private readonly armedSessions = new Set<string>();
   private readonly armedSince = new Map<string, number>();
   private readonly pendingWaits = new Map<string, AbortController>();
@@ -94,6 +98,17 @@ export class GoalDriver {
     return hydrated ? { ...hydrated } : null;
   }
 
+  // Attachments can arrive after another goal or a repeated command. Remember
+  // their message-local identities without changing the model's goal revision.
+  rememberReplicationInputs(sessionId: string, runId: string, ids: string[]) {
+    const goal = this.loadGoal(sessionId);
+    if (goal?.id !== runId || !goal.replication || goal.status === "complete") return;
+    const current = goal.replication.supplementIds ?? [];
+    const supplementIds = [...new Set([...current, ...ids])];
+    if (supplementIds.length !== current.length)
+      this.saveGoal(sessionId, { ...goal, replication: { ...goal.replication, supplementIds } });
+  }
+
   hasArmedGoal(sessionId: string): boolean {
     if (!this.armedSessions.has(sessionId)) return false;
     const goal = this.loadGoal(sessionId);
@@ -104,14 +119,45 @@ export class GoalDriver {
     sessionId: string,
     rawObjective: string,
     maxRounds?: number,
-    options?: { initialRoundCount?: number }
+    options?: { initialRoundCount?: number; replication?: SessionGoalState["replication"] }
   ): GoalMutationResult {
     if (this.opts.sessionExists && !this.opts.sessionExists(sessionId)) {
       return { ok: false, error: `Session "${sessionId}" not found.` };
     }
     const objective = rawObjective.trim();
     if (!objective) return { ok: false, error: "Goal objective must not be empty." };
+    // Cancel before taking the snapshot: the queued round may not have run yet.
     this.cancelPendingRound(sessionId);
+    const previous = this.loadGoal(sessionId);
+    const pending = this.suspended.get(sessionId) ?? [];
+    const binding = options?.replication;
+    const related = (goal: SessionGoalState) =>
+      binding &&
+      goal.status === "waiting_user" &&
+      goal.replication?.mode === binding.mode &&
+      goal.replication.skillId === binding.skillId;
+    if (previous && related(previous)) return { ok: true, goal: previous };
+    const index = pending.findLastIndex(related);
+    const returning = index >= 0 ? pending.splice(index, 1)[0] : undefined;
+    // Ordinary /goal replacements retain their existing behavior. A replication
+    // command can temporarily take over without destroying an unfinished goal.
+    if (previous && previous.status !== "complete" && (binding || previous.replication)) {
+      pending.push({
+        ...previous,
+        activation: "disarmed",
+        status: previous.status === "active" ? "paused" : previous.status,
+      });
+      this.suspended.set(sessionId, pending);
+    }
+    // The update tool carries a revision but no goal ID. Stale updates from a
+    // displaced goal must never apply to the new foreground task.
+    const revision = previous && pending.length ? previous.revision + 1 : 1;
+    if (returning) {
+      this.disarmSession(sessionId);
+      const goal = { ...returning, revision, updatedAt: Date.now() };
+      this.saveGoal(sessionId, goal);
+      return { ok: true, goal };
+    }
     const clampedMaxRounds = clampGoalMaxRounds(maxRounds);
     const initialRoundCount =
       typeof options?.initialRoundCount === "number" && Number.isInteger(options.initialRoundCount)
@@ -121,9 +167,10 @@ export class GoalDriver {
       id: `goal_${randomUUID().slice(0, 10)}`,
       sessionId,
       objective: objective.slice(0, 4000),
+      ...(options?.replication ? { replication: options.replication } : {}),
       status: "active",
       activation: "armed",
-      revision: 1,
+      revision,
       roundCount: initialRoundCount,
       maxRounds: clampedMaxRounds,
       consecutiveBlockedChecks: 0,
@@ -131,7 +178,16 @@ export class GoalDriver {
     };
     this.armSession(sessionId);
     this.saveGoal(sessionId, goal);
+    if (previous?.replication && previous.status === "complete")
+      this.opts.onGoalRetired?.(sessionId, previous.id);
     return { ok: true, goal: { ...goal } };
+  }
+
+  private restoreSuspended(sessionId: string, finished: SessionGoalState): boolean {
+    const previous = this.suspended.get(sessionId)?.pop();
+    if (!previous) return false;
+    this.saveGoal(sessionId, { ...previous, revision: finished.revision + 1, updatedAt: Date.now() });
+    return true;
   }
 
   updateGoal(
@@ -190,8 +246,12 @@ export class GoalDriver {
         nextBlockedReason = undefined;
         this.disarmSession(sessionId);
         this.cancelPendingRound(sessionId);
-      } else if (patch.status === "paused") {
-        nextStatus = "paused";
+      } else if (patch.status === "paused" || patch.status === "waiting_user") {
+        nextStatus = patch.status;
+        if (patch.status === "waiting_user") {
+          nextBlockedChecks = 0;
+          nextBlockedReason = undefined;
+        }
         nextActivation = "disarmed";
         this.disarmSession(sessionId);
         this.cancelPendingRound(sessionId);
@@ -244,7 +304,9 @@ export class GoalDriver {
     if (!nextProgressSummary) delete updated.lastProgressSummary;
     if (!nextBlockedReason) delete updated.blockedReason;
 
-    this.saveGoal(sessionId, updated);
+    if (updated.status !== "complete" || !this.restoreSuspended(sessionId, updated)) {
+      this.saveGoal(sessionId, updated);
+    }
     return {
       ok: true,
       goal: { ...updated },
@@ -301,11 +363,14 @@ export class GoalDriver {
   clearGoal(sessionId: string): { ok: boolean; cleared: boolean } {
     this.cancelPendingRound(sessionId);
     this.disarmSession(sessionId);
-    const hadGoal = this.loadGoal(sessionId) !== null;
-    this.cache.set(sessionId, null);
-    this.opts.setPersistedGoal(sessionId, null);
-    this.emit(sessionId, null);
-    return { ok: true, cleared: hadGoal };
+    const previous = this.loadGoal(sessionId);
+    if (!previous || !this.restoreSuspended(sessionId, previous)) {
+      this.cache.set(sessionId, null);
+      this.opts.setPersistedGoal(sessionId, null);
+      this.emit(sessionId, null);
+    }
+    if (previous?.replication) this.opts.onGoalRetired?.(sessionId, previous.id);
+    return { ok: true, cleared: previous !== null };
   }
 
   cancelPendingRound(sessionId: string, options?: { replayNotices?: boolean }): void {
@@ -392,6 +457,7 @@ export class GoalDriver {
     this.cancelPendingRound(sessionId, { replayNotices: false });
     this.disarmSession(sessionId);
     this.cache.delete(sessionId);
+    this.suspended.delete(sessionId);
   }
 
   disposeAll(): void {
@@ -400,6 +466,7 @@ export class GoalDriver {
     this.armedSessions.clear();
     this.armedSince.clear();
     this.cache.clear();
+    this.suspended.clear();
     this.cancelledRoundItemIds.clear();
   }
 
@@ -521,7 +588,10 @@ export class GoalDriver {
         ? { ...cached, activation: this.armedSessions.has(sessionId) ? "armed" : "disarmed" }
         : null;
     }
-    const parsed = parsePersistedGoal(sessionId, this.opts.getPersistedGoal(sessionId));
+    const raw = this.opts.getPersistedGoal(sessionId);
+    const parsed = parsePersistedGoal(sessionId, raw);
+    const pending = parseSuspendedGoals(sessionId, raw);
+    if (pending.length) this.suspended.set(sessionId, pending);
     this.cache.set(sessionId, parsed);
     return parsed
       ? { ...parsed, activation: this.armedSessions.has(sessionId) ? "armed" : "disarmed" }
@@ -530,7 +600,7 @@ export class GoalDriver {
 
   private saveGoal(sessionId: string, goal: SessionGoalState): void {
     this.cache.set(sessionId, { ...goal });
-    this.opts.setPersistedGoal(sessionId, serializeGoalForDb(goal));
+    this.opts.setPersistedGoal(sessionId, serializeGoalForDb(goal, this.suspended.get(sessionId)));
     this.emit(sessionId, { ...goal });
   }
 

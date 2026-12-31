@@ -1,8 +1,8 @@
-import { checkTurnCompletion, IncompleteTurnError } from "@veloom/shared/TurnCompletion.js";
 import { markCliAuthNeedsLogin } from "@veloom/acp-gateway";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
+import { checkTurnCompletion, IncompleteTurnError } from "@veloom/shared/TurnCompletion.js";
 import type {
   MessageRecord,
   ProjectRecord,
@@ -23,11 +23,11 @@ import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import type { MessageInput } from "./Database.js";
 import { notifyCompletedReply } from "./LoomNotification.js";
 import { ensureLiveSession } from "./MainAcpSession.js";
-import { closeLiveSession, sendEvent, type LiveSessionEntry, type MainRuntime } from "./MainRuntime.js";
+import { closeLiveSession, type LiveSessionEntry, type MainRuntime, sendEvent } from "./MainRuntime.js";
 import type { RetryTurn } from "./MainTurnExecution.js";
 import {
-  buildSessionReferenceContext,
   buildInterruptedErrorBlocks,
+  buildSessionReferenceContext,
   emitTurnErrorIfSessionPresent,
   isCliAuthFailureMessage,
 } from "./MainTurnHelpers.js";
@@ -167,6 +167,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       entry,
       safeAttachments,
       matters,
+      anchorMessageId,
       prior,
       requireFullHistory: !!handoff.notice,
       verifyAcp,

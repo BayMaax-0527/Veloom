@@ -299,8 +299,15 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       if (!agent || typeof agent.createGoal !== "function") {
         return { ok: false, error: "unavailable" };
       }
+      const before = goalSeqRef.current;
       const res = await agent.createGoal(sessionId, objective, maxRounds);
-      if (mountedRef.current && res?.ok && res.goal && res.goal.sessionId === activeSessionIdRef.current) {
+      if (
+        goalSeqRef.current === before &&
+        mountedRef.current &&
+        res?.ok &&
+        res.goal &&
+        res.goal.sessionId === activeSessionIdRef.current
+      ) {
         goalSeqRef.current += 1;
         setGoal(res.goal);
       }
@@ -317,8 +324,15 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       if (!agent || typeof agent.updateGoal !== "function") {
         return { ok: false, error: "unavailable" };
       }
+      const before = goalSeqRef.current;
       const res = await agent.updateGoal(sessionId, patch);
-      if (mountedRef.current && res?.ok && res.goal && res.goal.sessionId === activeSessionIdRef.current) {
+      if (
+        goalSeqRef.current === before &&
+        mountedRef.current &&
+        res?.ok &&
+        res.goal &&
+        res.goal.sessionId === activeSessionIdRef.current
+      ) {
         goalSeqRef.current += 1;
         setGoal(res.goal);
       }
@@ -332,8 +346,15 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       if (!agent || typeof agent.pauseGoal !== "function") {
         return { ok: false, error: "unavailable" };
       }
+      const before = goalSeqRef.current;
       const res = await agent.pauseGoal(sessionId);
-      if (mountedRef.current && res?.ok && res.goal && res.goal.sessionId === activeSessionIdRef.current) {
+      if (
+        goalSeqRef.current === before &&
+        mountedRef.current &&
+        res?.ok &&
+        res.goal &&
+        res.goal.sessionId === activeSessionIdRef.current
+      ) {
         goalSeqRef.current += 1;
         setGoal(res.goal);
       }
@@ -347,8 +368,15 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       if (!agent || typeof agent.resumeGoal !== "function") {
         return { ok: false, error: "unavailable" };
       }
+      const before = goalSeqRef.current;
       const res = await agent.resumeGoal(sessionId);
-      if (mountedRef.current && res?.ok && res.goal && res.goal.sessionId === activeSessionIdRef.current) {
+      if (
+        goalSeqRef.current === before &&
+        mountedRef.current &&
+        res?.ok &&
+        res.goal &&
+        res.goal.sessionId === activeSessionIdRef.current
+      ) {
         goalSeqRef.current += 1;
         setGoal(res.goal);
       }
@@ -362,8 +390,14 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       if (!agent || typeof agent.clearGoal !== "function") {
         return { ok: false, cleared: false };
       }
+      const before = goalSeqRef.current;
       const res = await agent.clearGoal(sessionId);
-      if (mountedRef.current && res?.ok && activeSessionIdRef.current === sessionId) {
+      if (
+        goalSeqRef.current === before &&
+        mountedRef.current &&
+        res?.ok &&
+        activeSessionIdRef.current === sessionId
+      ) {
         goalSeqRef.current += 1;
         setGoal(null);
       }

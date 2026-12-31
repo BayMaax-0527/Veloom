@@ -1,14 +1,12 @@
-import { mixedPdf } from "./DocumentReaderFixtures.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { type TestContext, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import ExcelJS from "exceljs";
 import {
   documentIdentity,
   readStructuredDocument as read,
@@ -17,7 +15,9 @@ import {
 import { generateDocxBuffer, generatePptxBuffer } from "@veloom/shared/OfficeDeliverables.js";
 import { editPptxBuffer } from "@veloom/shared/PptxInPlaceEditor.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import ExcelJS from "exceljs";
 import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
+import { mixedPdf } from "./DocumentReaderFixtures.js";
 
 async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "veloom-reader-")));
@@ -48,6 +48,9 @@ test("R03 workbook ranges, cursor traversal, aggregate and missing formula cache
   await wb.xlsx.writeFile(filePath);
   const source = new ExcelJS.Workbook();
   await source.xlsx.readFile(filePath);
+  const catalog = await read({ filePath, mode: "catalog", layer: "auto" });
+  assert.deepEqual(catalog.sheets, ["数据", "复核"]);
+  await assert.rejects(read({ filePath, mode: "catalog", layer: "image" }), /mode=read/);
   const data = source.getWorksheet("数据")!;
   for (const cell of ["BH1", "BI1", "A4001"]) {
     const selected = await read({ filePath, range: "数据!" + cell });

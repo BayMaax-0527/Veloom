@@ -58,3 +58,16 @@ export function readLoomiPastedImage(file: File): Promise<LoomiAttachment> {
     reader.readAsDataURL(file);
   });
 }
+
+export function setFileRole(
+  agent: LoomiComposerDrafts,
+  key: string,
+  id: string,
+  replicationRole: "target" | "source"
+) {
+  agent.edit(key, (prev) => ({
+    attachments: prev.attachments.map((a) =>
+      a.id === id && a.kind === "file" ? { ...a, replicationRole } : a
+    ),
+  }));
+}

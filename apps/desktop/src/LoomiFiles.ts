@@ -1,25 +1,29 @@
-import { readOfficePreviewData } from "./OfficePreview.js";
-import { readSpreadsheetPreview } from "./Spreadsheet.js";
-import { parseMindMapJson, serializeMindMapToPlaybook } from "@veloom/shared/Mindmap.js";
-import type { LiteProductPreview } from "@veloom/shared/LoomLite.js";
-import { basename, extname, join, relative, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
-import { dialog, shell } from "electron";
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { basename, extname, join, relative, resolve } from "node:path";
 import { check, requireItem } from "@veloom/context-loom/core/Contracts";
-import { permitted, parse, type Card } from "@veloom/context-loom/lite/LoomWork";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
-import type { LiteRequest, LiteFacets, LiteArtifactView } from "@veloom/shared/LoomLite.js";
+import { type Card, parse, permitted } from "@veloom/context-loom/lite/LoomWork";
 import type { PromptAttachment } from "@veloom/shared/CoreTypes.js";
-import { readEditableText, resolveProjectPath, projectFileIdentity } from "@veloom/shared/ProjectFiles.js";
 import { documentIdentity } from "@veloom/shared/DocumentReader.js";
+import type {
+  LiteArtifactView,
+  LiteFacets,
+  LiteProductPreview,
+  LiteRequest,
+} from "@veloom/shared/LoomLite.js";
+import { parseMindMapJson, serializeMindMapToPlaybook } from "@veloom/shared/Mindmap.js";
+import { projectFileIdentity, readEditableText, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { dialog, shell } from "electron";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
-import { restoreChatImageAttachments, bindDocumentScopes } from "./ChatImageHistory.js";
-import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
-import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
+import { bindDocumentScopes, restoreChatImageAttachments } from "./ChatImageHistory.js";
 import type { Access } from "./CoreAccess.js";
-import type { MainRuntime } from "./MainRuntime.js";
+import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
 import type { ChatInput } from "./LoomiRuns.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { readOfficePreviewData } from "./OfficePreview.js";
+import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
+import { readSpreadsheetPreview } from "./Spreadsheet.js";
 
 type Selected = { identity: string; real: string; selectedAt: number };
 const SELECTION_TTL_MS = 30 * 60 * 1000;
@@ -234,6 +238,7 @@ export async function prepareFiles(
       items.push({
         ...file,
         id: raw.id,
+        replicationRole: raw.replicationRole,
         nodeIds: raw.nodeIds,
         ...(raw.docScope ? { docScope: raw.docScope } : {}),
       });

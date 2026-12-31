@@ -2,22 +2,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { constants } from "node:fs";
 import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { dialog, type IpcMainInvokeEvent, shell } from "electron";
-import { z } from "zod";
-import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
-import { isHeicImageExt } from "@veloom/shared/AttachmentTypes.js";
-import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
-import {
-  createTextFile,
-  isExistingFile,
-  readEditableText,
-  projectFileIdentity,
-  renameProjectItem,
-  resolveProjectPath,
-  saveEditableText,
-} from "@veloom/shared/ProjectFiles.js";
-import { writeStateJson } from "@veloom/shared/StateFiles.js";
-import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
 import type {
   ActiveCanvasState,
   DraftResolutionInput,
@@ -27,17 +11,33 @@ import type {
   ProjectContentSearchOptions,
   SpreadsheetSearchLocation,
 } from "@veloom/shared";
+import { isHeicImageExt } from "@veloom/shared/AttachmentTypes.js";
+import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
+import {
+  createTextFile,
+  isExistingFile,
+  projectFileIdentity,
+  readEditableText,
+  renameProjectItem,
+  resolveProjectPath,
+  saveEditableText,
+} from "@veloom/shared/ProjectFiles.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
+import { dialog, type IpcMainInvokeEvent, shell } from "electron";
+import { z } from "zod";
+import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
 import { exportMarkdownTableXlsx } from "./ChatTableExportXlsx.js";
-import { MAX_HEIC_SOURCE_BYTES, transcodeHeicFileToJpegBuffer } from "./HeicImageIntake.js";
-import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
 import {
   extractCliScreenshotSessionId,
   isPathInsideCliScreenshotRoots,
   promoteCliScreenshotToProject,
   readCliScreenshotDataUrl,
 } from "./CliToolMediaStore.js";
+import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
+import { MAX_HEIC_SOURCE_BYTES, transcodeHeicFileToJpegBuffer } from "./HeicImageIntake.js";
 import {
   assertInsideProject,
   draftProjectRoot,
@@ -53,12 +53,11 @@ import {
   watchProjectFile,
 } from "./MainRuntime.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
-import { fetchPublicImageDataUrl } from "./RemoteImagePrefetch.js";
-import { readOfficePreviewData } from "./OfficePreview.js";
 import { registerOfficeEditIpc } from "./OfficeEditIpc.js";
 import { registerOfficeFormatsIpc } from "./OfficeFormatsIpc.js";
+import { readOfficePreviewData } from "./OfficePreview.js";
+import { type GenerateOfficeRequest, writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
 import { registerPdfWorkbenchIpc } from "./PdfWorkbenchIpc.js";
-import { writeOfficeDeliverableToProject, type GenerateOfficeRequest } from "./OfficeWorkspaceOps.js";
 import {
   applyGitHunk,
   commitGitChanges,
@@ -70,9 +69,7 @@ import {
   unstageGitFile,
 } from "./ProjectDevtools.js";
 import { moveProjectItems } from "./ProjectMoves.js";
-import { readSpreadsheetPreview } from "./Spreadsheet.js";
-import { walkProjectFiles } from "./WorkspaceTools.js";
-import { getSharedWorkspaceCatalogDb, scheduleBackgroundCatalogRefresh } from "./WorkspaceCatalogDb.js";
+import { fetchPublicImageDataUrl } from "./RemoteImagePrefetch.js";
 import {
   assertDetachedWindowProjectRoot,
   assertDetachedWindowSessionScope,
@@ -80,6 +77,9 @@ import {
   registerTypedIpc,
   resolveIpcSenderWindowId,
 } from "./SecureIpc.js";
+import { readSpreadsheetPreview } from "./Spreadsheet.js";
+import { getSharedWorkspaceCatalogDb, scheduleBackgroundCatalogRefresh } from "./WorkspaceCatalogDb.js";
+import { walkProjectFiles } from "./WorkspaceTools.js";
 
 export function registerWorkspaceIpc(rt: MainRuntime): void {
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
@@ -672,7 +672,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
 
   handleMain(
     "veloom:files:inspectLocalPaths",
-    async (_e, rawPaths: string[], projectRoot?: string | null) => {
+    async (_e, rawPaths: string[], projectRoot?: string | null, purpose?: "replicate" | "replay") => {
       if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
         return { attachments: [], warnings: [] };
       }
@@ -712,6 +712,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
       const inspected = await inspectHostPathsForChat({
         rawPaths: allowedPaths,
+        purpose,
         projectRoot: safeProjectRoot,
         authorizedLocalPaths: rt.authorizedChatLocalPaths,
         dataDir: rt.dataDir,

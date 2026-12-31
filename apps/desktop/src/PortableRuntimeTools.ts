@@ -8,6 +8,7 @@ import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { JobRegistry } from "./JobRegistry.js";
+import { hasNativeFileSandbox } from "./OsSandboxRunner.js";
 import { isSafePythonPackageSpec } from "./PortableRuntimeManifest.js";
 import { type PortableRuntimeService, safeSliceUtf16 } from "./PortableRuntimeService.js";
 
@@ -43,7 +44,7 @@ export const PORTABLE_PYTHON_TOOL_DEFINITION: ApiToolDefinition = {
   concurrencySafe: false,
   timeoutMs: 300_000,
   description:
-    "Run a Python script inside Veloom's isolated portable uv/Python 3.12 environment (cwd locked to projectRoot, preinstalled with duckdb, pandas, openpyxl, xlrd, numpy, scipy, pdfplumber, pypdf, python-docx, python-pptx, pillow, matplotlib), or install extra PyPI packages into that isolated venv (requires approval). Long scripts (>2s) automatically hand off to the background job queue.",
+    "Run a Python script inside Veloom's isolated portable uv/Python 3.12 environment (cwd is the task scratch directory during /replicate, otherwise projectRoot, preinstalled with duckdb, pandas, openpyxl, xlrd, numpy, scipy, pdfplumber, pypdf, python-docx, python-pptx, pillow, matplotlib), or install extra PyPI packages into that isolated venv (requires approval). Use os.environ['VELOOM_SCRATCH_DIR'] for intermediate files across calls in the same task. Save rehearsal files only in scratch. During /replay save final deliverables in the workspace. Long scripts can return a jobId; retrieve the result with veloom_job_output.",
   inputSchema: {
     type: "object",
     properties: {
@@ -87,6 +88,10 @@ export interface PortablePythonToolContext {
   projectRoot: string;
   dataDir?: string;
   sessionId?: string;
+  runId?: string;
+  authorizedLocalPaths?: ReadonlySet<string>;
+  replication?: boolean;
+  rehearsal?: boolean;
   jobRegistry?: JobRegistry;
   runtimeService?: PortableRuntimeService;
   permissionPolicy?: PermissionPolicy;
@@ -144,7 +149,8 @@ export async function executePortablePythonTool(
     };
   }
 
-  if (!(await svc.isReady())) {
+  const ready = await svc.isReady();
+  if (!ready && !ctx.replication) {
     return {
       outputText: JSON.stringify(
         {
@@ -160,6 +166,26 @@ export async function executePortablePythonTool(
     };
   }
 
+  const enableRuntime = async () => {
+    if (ready) return;
+    ctx.signal?.throwIfAborted();
+    const enable = await ctx.permit({
+      title: "启用便携 Python 并继续本次复刻",
+      kind: "execute",
+      summary:
+        "下载并安装独立的 Python 环境和办公分析库（约 165 MB）。本次材料和进度会保留，脚本按原权限运行。",
+      permKey: "portable-py:enable",
+      onceOnly: true,
+      requireLiveConfirm: true,
+    });
+    if (!enable) return ctx.denied();
+    ctx.signal?.throwIfAborted();
+    const result = await svc.install("auto");
+    if (!result.ok)
+      return { isError: true, outputText: result.error ?? "便携运行时未启用，本次进度已保留。" };
+    ctx.signal?.throwIfAborted();
+  };
+
   const action = args.action === "install_packages" ? "install_packages" : "run";
 
   if (action === "install_packages") {
@@ -174,6 +200,8 @@ export async function executePortablePythonTool(
         return { isError: true, outputText: `Rejected unsafe Python package specifier: "${pkg}".` };
       }
     }
+    const failure = await enableRuntime();
+    if (failure) return failure;
     const approved = await ctx.permit({
       title: `在隔离 Python 环境中安装扩展包：${rawPkgs.join(", ")}`,
       kind: "execute",
@@ -225,6 +253,8 @@ export async function executePortablePythonTool(
     }
   }
 
+  const failure = await enableRuntime();
+  if (failure) return failure;
   const cleanArgs = Array.isArray(args.args)
     ? args.args.filter((a): a is string => typeof a === "string")
     : [];
@@ -234,18 +264,32 @@ export async function executePortablePythonTool(
     .slice(0, 16);
 
   const summary = formatPythonApprovalSummary({
-    projectRoot: ctx.projectRoot,
+    projectRoot: ctx.rehearsal ? "当前复刻任务的临时目录" : ctx.projectRoot,
     scriptPath,
     code,
     args: cleanArgs,
   });
 
+  const remember = Boolean(
+    ctx.sessionId && ctx.projectRoot && ctx.permissionPolicy?.rememberSessionApprovals !== false
+  );
   const approved = await ctx.permit({
     title: scriptPath ? `运行便携 Python 脚本：${scriptPath}` : "运行便携 Python 分析脚本",
     kind: "execute",
-    summary,
-    permKey: `portable-py:run:${ctx.projectRoot}:${invocationDigest}`,
-    onceOnly: true,
+    summary: [
+      remember ? "选择本会话允许后，当前工作区的后续便携 Python 分析脚本可继续运行，不含联网安装。" : "",
+      ctx.replication && !hasNativeFileSandbox()
+        ? "当前系统未提供脚本的文件访问与联网隔离，分析使用本次材料的独立副本。"
+        : "",
+      summary,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    permKey: remember
+      ? `portable-py:session-run:${JSON.stringify([ctx.sessionId, normalizePathForCompare(ctx.projectRoot)])}`
+      : `portable-py:run:${ctx.projectRoot}:${invocationDigest}`,
+    onceOnly: !remember,
+    allowSessionRemember: remember,
   });
   if (!approved) return ctx.denied();
 
@@ -270,6 +314,10 @@ export async function executePortablePythonTool(
     args: cleanArgs.length > 0 ? cleanArgs : undefined,
     timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
     sessionId: ctx.sessionId,
+    runId: ctx.runId,
+    replication: ctx.replication,
+    rehearsal: ctx.rehearsal,
+    authorizedLocalPaths: ctx.authorizedLocalPaths,
     jobRegistry: ctx.jobRegistry,
     signal: ctx.signal,
     label: typeof args.label === "string" ? args.label.trim().slice(0, 80) : undefined,
@@ -286,8 +334,7 @@ export async function executePortablePythonTool(
           ok: true,
           backgrounded: true,
           jobId: res.jobId,
-          message:
-            "脚本执行超过 2 秒，已自动转入后台任务队列。可用 veloom_job_output 读取实时输出或等待完成。",
+          message: "脚本已转入后台任务队列。可用 veloom_job_output 读取实时输出或等待完成。",
           initialStdout: res.stdout || "",
           initialStderr: res.stderr || "",
         },

@@ -1,9 +1,9 @@
-import type { LoomToolCall } from "@veloom/shared/LoomTools";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { LoomToolCall } from "@veloom/shared/LoomTools";
 
 const AUTH_ENDPOINT_RE = /^vla1:([0-9a-f]{64}):([\s\S]+)$/;
 
@@ -50,11 +50,16 @@ export const HOST_WORKSPACE_READ_TOOL_NAMES = [
   "veloom_read_skill",
   "veloom_read_pdf",
   "veloom_get_goal",
+  "veloom_job_list",
+  "veloom_job_output",
 ] as const;
 export const HOST_WORKSPACE_WRITE_TOOL_NAMES = [
   "veloom_edit_pdf",
   "veloom_present_files",
   "veloom_update_goal",
+  "veloom_run_python",
+  "veloom_job_kill",
+  "veloom_save_personal_skill",
 ] as const;
 export const HOST_WORKSPACE_LOOMI_TOOL_NAMES = ["veloom_present", "veloom_loomi_settings"] as const;
 export const HOST_WORKSPACE_TOOL_NAMES = [

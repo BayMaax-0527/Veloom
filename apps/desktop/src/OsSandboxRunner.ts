@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { findExecutable } from "./ProjectTerminalManager.js";
 
@@ -130,6 +130,8 @@ export interface BwrapMountSpec {
  */
 export function buildBwrapMountSpecs(params: {
   extraReadDirs: readonly string[];
+  readOnlyFiles?: readonly string[];
+  selectedInputRoot?: string;
   baseWriteRoots: readonly string[];
   explicitWriteDirs: readonly string[];
   dataDenyDirs: readonly string[];
@@ -170,6 +172,21 @@ export function buildBwrapMountSpecs(params: {
     if (insideSensitive(p)) continue;
     put(p, "bind");
   }
+  // The default / mount is readable. Mask only the external parents that
+  // contain selected files and re-expose each approved file individually.
+  for (const file of params.readOnlyFiles ?? []) {
+    const p = norm(file);
+    if (
+      insideSensitive(p) ||
+      (insideDataDeny(p) &&
+        !(params.selectedInputRoot && isContainedOrEqualPosix(params.selectedInputRoot, p)))
+    )
+      continue;
+    const parent = p.slice(0, p.lastIndexOf("/")) || "/";
+    if (params.selectedInputRoot && !isContainedOrEqualPosix(params.selectedInputRoot, p))
+      put(parent, "tmpfs");
+    put(p, "ro-bind");
+  }
   for (const dir of dataDeny) {
     put(dir, "tmpfs");
   }
@@ -187,13 +204,7 @@ export function buildBwrapMountSpecs(params: {
     );
 }
 
-export function buildBwrapMountArgs(params: {
-  extraReadDirs: readonly string[];
-  baseWriteRoots: readonly string[];
-  explicitWriteDirs: readonly string[];
-  dataDenyDirs: readonly string[];
-  sensitiveDirs: readonly string[];
-}): string[] {
+export function buildBwrapMountArgs(params: Parameters<typeof buildBwrapMountSpecs>[0]): string[] {
   const args: string[] = [];
   for (const spec of buildBwrapMountSpecs(params)) {
     if (spec.kind === "ro-bind") {
@@ -213,13 +224,30 @@ function buildSeatbeltProfile(params: {
   dataDenyDirs: string[];
   sensitiveDirs: string[];
   extraReadDirs: string[];
+  readOnlyFiles: string[];
+  selectedInputRoot?: string;
   allowNetwork: boolean;
 }): string {
   const insideSensitive = (p: string) => params.sensitiveDirs.some((s) => isContainedOrEqual(s, p));
   const safeExtraReadDirs = params.extraReadDirs.filter((d) => !insideSensitive(d));
   const safeExplicitWriteDirs = params.explicitWriteDirs.filter((d) => !insideSensitive(d));
+  const inputParents = new Set<string>();
 
   const lines: string[] = ["(version 1)", "(allow default)"];
+  // Seatbelt normally allows ambient reads. Selecting a monthly input must not
+  // expose sibling reports in the same external folder to the analysis script.
+  if (params.selectedInputRoot && params.readOnlyFiles.length) {
+    for (const parent of new Set(params.readOnlyFiles.map((file) => dirname(file)))) {
+      if (parent !== sep && !isContainedOrEqual(params.selectedInputRoot, parent)) {
+        inputParents.add(parent);
+        lines.push(`(deny file-read* (subpath "${escapeSbplString(parent)}"))`);
+        lines.push(`(allow file-read-metadata (subpath "${escapeSbplString(parent)}"))`);
+      }
+    }
+    lines.push(`(allow file-read* (subpath "${escapeSbplString(params.selectedInputRoot)}"))`);
+    for (const file of params.readOnlyFiles)
+      lines.push(`(allow file-read* (literal "${escapeSbplString(file)}"))`);
+  }
   for (const denyDir of params.dataDenyDirs) {
     lines.push(`(deny file-read* (subpath "${escapeSbplString(denyDir)}"))`);
   }
@@ -247,11 +275,22 @@ function buildSeatbeltProfile(params: {
   for (const root of params.baseWriteRoots) {
     lines.push(`(allow file-write* (subpath "${escapeSbplString(root)}"))`);
   }
+  // An attachment exported to TMPDIR can have writable siblings even if their
+  // contents are unreadable. Preserve the workspace if it shares that parent.
+  for (const parent of inputParents) {
+    lines.push(`(deny file-write* (subpath "${escapeSbplString(parent)}"))`);
+  }
+  if (inputParents.size && params.selectedInputRoot) {
+    lines.push(`(allow file-write* (subpath "${escapeSbplString(params.selectedInputRoot)}"))`);
+  }
   for (const denyDir of params.dataDenyDirs) {
     lines.push(`(deny file-write* (subpath "${escapeSbplString(denyDir)}"))`);
   }
   for (const dir of safeExplicitWriteDirs) {
     lines.push(`(allow file-write* (subpath "${escapeSbplString(dir)}"))`);
+  }
+  for (const file of params.readOnlyFiles) {
+    lines.push(`(deny file-write* (literal "${escapeSbplString(file)}"))`);
   }
   // Re-deny writes on sensitive dirs LAST so projectRoot === $HOME cannot write ~/.ssh, etc.
   for (const sensitiveDir of params.sensitiveDirs) {
@@ -421,6 +460,14 @@ function probeBwrapUsable(bwrapBin: string): boolean {
   }
 }
 
+export function hasNativeFileSandbox(): boolean {
+  if (process.env.VELOOM_DISABLE_OS_SANDBOX === "1") return false;
+  if (process.platform === "darwin") return existsSync("/usr/bin/sandbox-exec");
+  if (process.platform !== "linux") return false;
+  const bwrap = findExecutable("bwrap", ["/usr/bin/bwrap", "/usr/local/bin/bwrap"]);
+  return Boolean(bwrap && probeBwrapUsable(bwrap));
+}
+
 /**
  * Wraps a subprocess command in a platform-native OS sandbox when available:
  * - macOS: Seatbelt (`/usr/bin/sandbox-exec`)
@@ -438,6 +485,8 @@ export function prepareSandboxedCommand(params: {
   allowNetwork?: boolean;
   extraAllowedEnvKeys?: ReadonlySet<string>;
   extraReadDirs?: string[];
+  readOnlyFiles?: string[];
+  isolateSelectedInputs?: boolean;
   extraWriteDirs?: string[];
   platform?: NodeJS.Platform;
 }): PreparedSandboxedCommand {
@@ -461,6 +510,7 @@ export function prepareSandboxedCommand(params: {
   })();
   const sensitiveDirs = canonicalizePaths(sensitiveUserDirs(home));
   const dataDenyRaw: string[] = [];
+  let nestedProject = false;
   if (params.dataDir?.trim() && existsSync(params.dataDir)) {
     const dataReal = (() => {
       try {
@@ -469,12 +519,29 @@ export function prepareSandboxedCommand(params: {
         return resolve(params.dataDir);
       }
     })();
-    if (!isContainedOrEqual(projectReal, dataReal) && !isContainedOrEqual(dataReal, projectReal)) {
+    if (params.isolateSelectedInputs && dataReal !== projectReal) {
+      // A managed workspace can be below the app data directory. Keep
+      // sibling workspaces and other runs private, then bind only this one.
+      nestedProject = isContainedOrEqual(dataReal, projectReal);
+      dataDenyRaw.push(params.dataDir);
+    } else if (!isContainedOrEqual(projectReal, dataReal) && !isContainedOrEqual(dataReal, projectReal)) {
       dataDenyRaw.push(params.dataDir);
     }
   }
   const dataDenyDirs = canonicalizePaths(dataDenyRaw);
   const extraReadDirs = canonicalizePaths((params.extraReadDirs ?? []).filter((d) => existsSync(d)));
+  const readOnlyFiles = canonicalizePaths(params.readOnlyFiles ?? []).filter((file) => {
+    try {
+      return (
+        lstatSync(file).isFile() &&
+        !sensitiveDirs.some((d) => isContainedOrEqual(d, file)) &&
+        ((nestedProject && isContainedOrEqual(projectReal, file)) ||
+          !dataDenyDirs.some((d) => isContainedOrEqual(d, file)))
+      );
+    } catch {
+      return false;
+    }
+  });
   const baseWriteRoots = canonicalizePaths([
     params.projectRoot,
     params.cwd,
@@ -483,6 +550,10 @@ export function prepareSandboxedCommand(params: {
     ...(cleanEnv.TMPDIR ? [cleanEnv.TMPDIR] : []),
   ]);
   const explicitWriteDirs = canonicalizePaths((params.extraWriteDirs ?? []).filter((d) => existsSync(d)));
+  if (nestedProject) {
+    extraReadDirs.push(projectReal);
+    explicitWriteDirs.push(projectReal);
+  }
 
   if (platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
     const profile = buildSeatbeltProfile({
@@ -491,6 +562,8 @@ export function prepareSandboxedCommand(params: {
       dataDenyDirs,
       sensitiveDirs,
       extraReadDirs,
+      readOnlyFiles,
+      selectedInputRoot: params.isolateSelectedInputs ? projectReal : undefined,
       allowNetwork,
     });
     return {
@@ -523,6 +596,8 @@ export function prepareSandboxedCommand(params: {
       bwrapArgs.push(
         ...buildBwrapMountArgs({
           extraReadDirs: realNonSymlinkDirs(extraReadDirs),
+          readOnlyFiles,
+          selectedInputRoot: params.isolateSelectedInputs ? projectReal : undefined,
           baseWriteRoots: realNonSymlinkDirs(baseWriteRoots),
           explicitWriteDirs: realNonSymlinkDirs(explicitWriteDirs),
           dataDenyDirs: realNonSymlinkDirs(dataDenyDirs),

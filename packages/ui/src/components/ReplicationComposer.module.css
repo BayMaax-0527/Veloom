@@ -1,0 +1,39 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .mode,
+  .role {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--vl-space-1);
+    color: var(--vl-accent);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+  }
+  .mode {
+    margin: var(--vl-space-2) var(--vl-space-3) 0;
+  }
+  .role {
+    align-self: flex-start;
+    margin-top: var(--vl-space-2);
+    margin-inline-end: var(--vl-space-4);
+    padding: var(--vl-space-1) var(--vl-space-2);
+    border-radius: var(--vl-radius-pill);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-card-fill);
+    cursor: pointer;
+    color: var(--vl-ink);
+  }
+  .role[aria-pressed="true"] {
+    color: var(--vl-accent);
+    background: var(--vl-accent-soft);
+    border-color: var(--vl-accent-border);
+  }
+  .role:hover {
+    background: var(--vl-hover);
+  }
+  .role:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+  }
+}

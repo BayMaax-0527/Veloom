@@ -59,6 +59,7 @@ export function classifyBuiltinToolSuite(toolName: string): BuiltinToolSuiteId |
 }
 
 export interface BuiltinToolHints {
+  replication?: boolean;
   text?: string;
   filePaths?: readonly string[];
   activeCanvasPath?: string | null;
@@ -130,6 +131,10 @@ function addSuitesForPath(rawPath: string, active: Set<BuiltinToolSuiteId>): voi
 
 export function detectAutoActivatedSuites(params: BuiltinToolHints): Set<BuiltinToolSuiteId> {
   const active = new Set<BuiltinToolSuiteId>(params.persistedSuites ?? []);
+  if (params.replication) {
+    active.add("collab");
+    active.add("office");
+  }
   for (const p of params.filePaths ?? []) {
     addSuitesForPath(p, active);
   }

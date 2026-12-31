@@ -43,12 +43,12 @@ export const GOAL_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
     kind: "other",
     concurrencySafe: false,
     description:
-      "Update the current session's continuous goal using compare-and-swap expectedRevision. Note: marking status='blocked' requires two consecutive blocked checks before pausing execution.",
+      "Update the current session's continuous goal using compare-and-swap expectedRevision. Use waiting_user to stop immediately for a user answer; resume with active only when the reply resolves the question. Marking status='blocked' requires two consecutive blocked checks before pausing execution.",
     inputSchema: {
       type: "object",
       properties: {
         expectedRevision: { type: "number", description: "Current goal revision for CAS safety" },
-        status: { type: "string", enum: ["active", "paused", "blocked", "complete"] },
+        status: { type: "string", enum: ["active", "paused", "waiting_user", "blocked", "complete"] },
         objective: { type: "string" },
         progressSummary: { type: "string", description: "Concise summary of verified progress so far" },
         blockedReason: { type: "string", description: "Reason when reporting a blocker" },

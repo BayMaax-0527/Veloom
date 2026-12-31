@@ -32,6 +32,8 @@ import type {
   ThemePreference,
 } from "./CoreTypes.js";
 import type { MatterTurnTarget } from "./MatterAttachment.js";
+import type { OfficeWorkbenchEditInput, OfficeWorkbenchEditResult } from "./OfficeEditTypes.js";
+import type { PdfInspectResult, PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "./PdfTypes.js";
 import type {
   CliPluginCreateInput,
   CliProbeResult,
@@ -50,8 +52,6 @@ import type {
   SkillInfo,
 } from "./PluginMarketplaceTypes.js";
 import type { OfficialCliUsageProbe, UsageRange, UsageStatsSummary } from "./UsageTypes.js";
-import type { OfficeWorkbenchEditInput, OfficeWorkbenchEditResult } from "./OfficeEditTypes.js";
-import type { PdfInspectResult, PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "./PdfTypes.js";
 import type { TerminalAttachResult, WorkbenchWindowApi, WorkbenchWindowId } from "./WorkbenchWindowTypes.js";
 import type {
   ActiveCanvasState,
@@ -257,7 +257,8 @@ export interface VeloomApi {
     pickLocalAttachments: (projectRoot?: string | null) => Promise<LocalAttachmentIntakeResult>;
     inspectLocalPaths: (
       rawPaths: string[],
-      projectRoot?: string | null
+      projectRoot?: string | null,
+      purpose?: "replicate" | "replay"
     ) => Promise<LocalAttachmentIntakeResult>;
     resolveDroppedFiles: (
       files: File[],

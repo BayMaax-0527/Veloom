@@ -669,7 +669,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     z.strictObject({
       name: z.string().trim().min(1).max(64),
       description: z.string().trim().min(1).max(220),
-      body: z.string().trim().min(1).max(32768),
+      body: z.string().trim().min(1).max(65536),
       overwriteManagedId: nonEmptyStr.optional(),
     }),
   ]),
@@ -782,7 +782,11 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     }),
   ]),
   "veloom:files:pickLocalAttachments": z.tuple([nullableStr]),
-  "veloom:files:inspectLocalPaths": z.tuple([z.array(z.string().max(4096)).max(64), nullableStr]),
+  "veloom:files:inspectLocalPaths": z.tuple([
+    z.array(z.string().max(4096)).max(64),
+    nullableStr,
+    z.enum(["replicate", "replay"]).optional(),
+  ]),
   "veloom:files:inspectNativeDrop": z.tuple([z.array(z.string().max(4096)).max(64), nullableStr]),
   "veloom:files:searchContent": z.tuple([nonEmptyStr, z.string(), contentSearchOptsSchema]),
   "veloom:files:generateOffice": z.tuple([generateOfficeSchema]),

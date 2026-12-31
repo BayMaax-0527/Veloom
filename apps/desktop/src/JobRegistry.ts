@@ -5,8 +5,8 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { TurnInbox } from "@veloom/acp-gateway";
-import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import type {
   BackgroundJobKind,
   BackgroundJobOutputChannel,
@@ -96,6 +96,8 @@ export interface AttachProcessJobInput {
   child: ChildProcess;
   initialStdout?: string;
   initialStderr?: string;
+  /** The launcher may enforce a deadline even if the process exits cleanly on SIGTERM. */
+  getFailureReason?: () => string | undefined;
   onCleanup?: () => void;
 }
 
@@ -239,12 +241,9 @@ export class JobRegistry {
     input.child.once("close", (code, sig) => {
       flushDecoders();
       if (job.status !== "running") return;
-      const nextStatus: BackgroundJobStatus = code === 0 ? "completed" : "failed";
-      this.settleJob(job, nextStatus, {
-        exitCode: code,
-        signal: sig,
-        ...(code !== 0 ? { error: sig ? `Terminated by signal ${sig}` : `Exited with code ${code}` } : {}),
-      });
+      let error = input.getFailureReason?.();
+      if (!error && code !== 0) error = sig ? `Terminated by signal ${sig}` : `Exited with code ${code}`;
+      this.settleJob(job, error ? "failed" : "completed", { exitCode: code, signal: sig, error });
     });
 
     if (this.maxShellJobTtlMs > 0) {
@@ -363,6 +362,9 @@ export class JobRegistry {
       interrupted = outcome === "interrupted";
     }
 
+    // A terminal result can hand the consumer a spill path. Wait for the
+    // existing close operation so the consumer sees the tail as well.
+    if (job.status !== "running" && job.spillClosePromise) await job.spillClosePromise;
     const read = job.ring.readFrom(requestedOffset, maxBytes);
     if (options.consumeCursor) {
       job.modelCursor = Math.max(job.modelCursor, read.nextOffset);

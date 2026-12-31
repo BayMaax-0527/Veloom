@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import type * as acp from "@agentclientprotocol/sdk";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { PDFDocument, StandardFonts } from "pdf-lib";
 import { ConfigStore } from "@veloom/config-store";
 import { DEFAULT_PERMISSION_POLICY } from "@veloom/config-store/StoreHelpers.js";
 import { VELOOM_CHARTS_MARKETPLACE_ITEM_ID } from "@veloom/shared/PluginMarketplaceTypes.js";
@@ -22,6 +21,7 @@ import {
   OFFICE_TOOL_NAMES,
   openOfficeWriteApproval,
 } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import { createAcpMcpApprovalTracker } from "../apps/desktop/src/AcpInteractions.js";
 import {
   BuiltinToolCatalog,
@@ -341,7 +341,7 @@ test("workspace-mcp exposes veloom_read_skill, veloom_read_pdf, veloom_edit_pdf,
   const wsServer = mcpServers.find((s) => s.name === "veloom-workspace");
   assert.ok(wsServer && "command" in wsServer);
   const wsEnv = Object.fromEntries(wsServer.env.map((e) => [e.name, e.value]));
-  assert.equal(wsEnv.VELOOM_HOST_TOOLS, "skill,pdf_read,pdf_edit,present_files,goal");
+  assert.equal(wsEnv.VELOOM_HOST_TOOLS, "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save");
 
   const client = new McpClient({ name: "acp-host-tools-test", version: "1.0.0" });
   const transport = new StdioClientTransport({

@@ -1,16 +1,20 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
-  loomSearchInputSchema,
-  loomSearchToolDescriptor,
   loomiSettingsToolDescriptor,
   loomiSettingsToolInputSchema,
+  loomSearchInputSchema,
+  loomSearchToolDescriptor,
   loomTools,
   presentToolDescriptor,
   presentToolWireSchema,
   serializeLoomSearchInputToCanonicalQuery,
 } from "@veloom/shared/LoomTools.js";
 import { z } from "zod";
-import { invokeDesktopWorkspaceTool, queryDesktopLoom } from "./OfficeWriteApproval.js";
+import {
+  type HOST_WORKSPACE_TOOL_NAMES,
+  invokeDesktopWorkspaceTool,
+  queryDesktopLoom,
+} from "./OfficeWriteApproval.js";
 
 export interface RegisterLoomWorkspaceToolsOptions {
   server: McpServer;
@@ -93,30 +97,134 @@ export function registerLoomWorkspaceTools(options: RegisterLoomWorkspaceToolsOp
 export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOptions): void {
   const { server, approvalEndpoint, enabledCaps, assertNoBranchRestriction } = options;
 
+  const forward =
+    (name: (typeof HOST_WORKSPACE_TOOL_NAMES)[number]) =>
+    async (input: Record<string, unknown>, extra: { signal: AbortSignal }) => {
+      await assertNoBranchRestriction();
+      return formatHostToolResult(
+        await invokeDesktopWorkspaceTool(approvalEndpoint, name, input, { signal: extra.signal })
+      );
+    };
+
   if (enabledCaps.has("skill")) {
     server.registerTool(
       "veloom_read_skill",
       {
         title: "Read Enabled Veloom Skill Instructions",
         description:
-          "Read the full SKILL.md rules of an enabled Veloom skill by its catalog name from <veloom_active_skills> (works cleanly across sandbox boundaries without needing direct filesystem access outside the workspace).",
+          "Read an enabled Veloom skill by its catalog name from <veloom_active_skills>. Omit shard for SKILL.md and the index, or request one named shard from the index.",
         annotations: { readOnlyHint: true, destructiveHint: false },
         inputSchema: {
           name: z
             .string()
             .min(1)
             .describe("Catalog name of the enabled skill (e.g. veloom-intelligent-ui, veloom-charts)"),
+          shard: z
+            .string()
+            .regex(/^[a-z0-9][a-z0-9_-]{0,47}$/)
+            .optional()
+            .describe("Shard ID without .md"),
         },
       },
-      async ({ name }, extra) => {
-        const res = await invokeDesktopWorkspaceTool(
-          approvalEndpoint,
-          "veloom_read_skill",
-          { name },
-          { signal: extra.signal }
-        );
+      async (input, extra) => {
+        const res = await invokeDesktopWorkspaceTool(approvalEndpoint, "veloom_read_skill", input, {
+          signal: extra.signal,
+        });
         return formatHostToolResult(res);
       }
+    );
+  }
+
+  if (enabledCaps.has("skill_save")) {
+    server.registerTool(
+      "veloom_save_personal_skill",
+      {
+        title: "Review and Save a Personal Skill",
+        description:
+          "Submit a user-requested skill to Veloom for one editable review. For /replicate, first independently regenerate and verify the deliverable. Keep reusable rules and dimensions, remove credentials and local home paths. Use update only for a requested lasting change to the selected replay skill.",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          name: z.string().min(1).max(64),
+          description: z.string().min(1).max(220),
+          stepsMarkdown: z
+            .string()
+            .min(1)
+            .describe("Reusable Markdown instructions, checks and expected outputs"),
+          targetFormat: z.enum(["xlsx", "xlsm", "docx", "pptx"]).optional(),
+          mode: z.enum(["create", "update"]).optional(),
+        },
+      },
+      forward("veloom_save_personal_skill")
+    );
+  }
+
+  if (enabledCaps.has("python")) {
+    server.registerTool(
+      "veloom_run_python",
+      {
+        title: "Run Portable Python",
+        description:
+          "Run Python in Veloom's isolated offline environment with DuckDB, openpyxl, xlrd, pandas, python-docx and python-pptx. Provide inline code or a scriptPath. Use os.environ['VELOOM_SCRATCH_DIR'] for task intermediates across calls. Save deliverables in the workspace. If a jobId is returned, wait with veloom_job_output. Package installation requires separate approval.",
+        annotations: { readOnlyHint: false, destructiveHint: true },
+        inputSchema: {
+          action: z.enum(["run", "install_packages"]).optional().describe("Defaults to run"),
+          code: z.string().optional().describe("Inline Python 3 script"),
+          scriptPath: z.string().optional().describe("Existing script relative to the project root"),
+          args: z.array(z.string()).optional().describe("Arguments passed to the script"),
+          packages: z.array(z.string()).optional().describe("PyPI package names for install_packages"),
+          label: z.string().optional().describe("Short job label"),
+          timeoutMs: z
+            .number()
+            .optional()
+            .describe("Execution timeout in milliseconds (default 60000, max 300000)"),
+        },
+      },
+      forward("veloom_run_python")
+    );
+  }
+
+  if (enabledCaps.has("jobs")) {
+    server.registerTool(
+      "veloom_job_list",
+      {
+        title: "List Session Jobs",
+        description: "List this session's background jobs, their IDs, statuses and output sizes.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {},
+      },
+      forward("veloom_job_list")
+    );
+    server.registerTool(
+      "veloom_job_output",
+      {
+        title: "Read Session Job Output",
+        description:
+          "Read output from a background job in this session. Omit offset to continue from the previous read. Use wait=true for new output or completion before consuming generated files.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          jobId: z.string().min(1),
+          offset: z.number().int().nonnegative().optional().describe("Zero-based byte offset"),
+          maxBytes: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe("Maximum bytes to return (default 32768)"),
+          wait: z.boolean().optional(),
+          timeoutSec: z.number().optional().describe("Wait timeout in seconds (1..60, default 15)"),
+        },
+      },
+      forward("veloom_job_output")
+    );
+    server.registerTool(
+      "veloom_job_kill",
+      {
+        title: "Stop a Session Job",
+        description: "Stop a running background job and its process group in the current session.",
+        annotations: { readOnlyHint: false, destructiveHint: true },
+        inputSchema: { jobId: z.string().min(1) },
+      },
+      forward("veloom_job_kill")
     );
   }
 
@@ -328,11 +436,11 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
       {
         title: "Update Current Session Goal",
         description:
-          "Update the current session's continuous goal using compare-and-swap expectedRevision. Note: marking status='blocked' requires two consecutive blocked checks before pausing execution.",
+          "Update the current session's continuous goal using compare-and-swap expectedRevision. Use waiting_user to stop immediately for a user answer; resume with active only when the reply resolves the question. Marking status='blocked' requires two consecutive blocked checks before pausing execution.",
         annotations: { readOnlyHint: false, destructiveHint: false },
         inputSchema: {
           expectedRevision: z.number().describe("Current goal revision for CAS safety"),
-          status: z.enum(["active", "paused", "blocked", "complete"]).optional(),
+          status: z.enum(["active", "paused", "waiting_user", "blocked", "complete"]).optional(),
           objective: z.string().optional(),
           progressSummary: z.string().optional().describe("Concise summary of verified progress so far"),
           blockedReason: z.string().optional().describe("Reason when reporting a blocker"),

@@ -49,6 +49,8 @@ import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { promptNative } from "./NativeMaterials.js";
 import { executeSavePersonalSkillTool } from "./PersonalSkillTool.js";
 import { normalizeMountTable } from "./ProjectMountTable.js";
+import { continuingReplication, currentReplicationInputs } from "./ReplicationPrompt.js";
+import { prepareReplicationTurn } from "./ReplicationTurn.js";
 import { computeSyncFileRevision, recordDirectTurnArtifactLineage } from "./SharedTurnLineage.js";
 import { loadSkillContext } from "./SkillContext.js";
 import { taskAuthorization } from "./TaskAuthorization.js";
@@ -84,6 +86,10 @@ type TurnInput = {
 export type OpenDirectWorkspaceParams = TurnInput & {
   providerId: string;
   approvalCacheKey?: string;
+  replicationInputs?: (
+    inputMessageId?: string,
+    supplements?: string[]
+  ) => ReadonlyMap<string, PromptAttachment>;
   reviewConnection: ReviewConnection;
   modelId?: string | null;
   verify?: () => Promise<void>;
@@ -142,6 +148,8 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   );
   const skillContext = await loadSkillContext(rt.configStore, project.path, trimmed, {
     allowCommands: !restrictedTurn,
+    continuation:
+      !managed && !restrictedTurn ? continuingReplication(rt.goalDriver?.getGoal?.(sessionId)) : undefined,
     providerId,
     attachmentPaths: [...sessionAuthorizedPaths],
   });
@@ -167,6 +175,26 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   });
   const isLoomiTurn =
     project.id.startsWith("loomi:") || sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:");
+  const replication =
+    !managed && !restrictedTurn && !rt.sessionWorkflows?.getPlanMode?.(sessionId)
+      ? skillContext.replication
+      : undefined;
+  const replica =
+    replication && current()
+      ? await prepareReplicationTurn(
+          rt,
+          sessionId,
+          project.path,
+          trimmed,
+          replication,
+          params.replicationInputs ?? (() => new Map()),
+          permissionPolicy.protectedFilePatterns,
+          signal,
+          !isLoomiTurn,
+          anchorMessageId
+        )
+      : undefined;
+  const pythonRunId = replica?.runId ?? turnId ?? randomUUID();
   const hasSessionDb = typeof rt.db?.getSession === "function" && typeof rt.db?.listSessions === "function";
   const canMountCrossSession = Boolean(
     hasSessionDb &&
@@ -184,7 +212,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   );
   const canMountGoal = Boolean(!isLoomiTurn && !managed && !restrictedTurn && rt.goalDriver);
   const canMountJobs = Boolean(
-    !isLoomiTurn &&
+    (!isLoomiTurn || replication) &&
       !managed &&
       !access?.readOnly &&
       !access?.noCommands &&
@@ -304,9 +332,15 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       jobs: canMountJobs ? { sessionId, registry: rt.jobRegistry } : undefined,
       collab,
       capabilities: {
-        sessionId: !isLoomiTurn && !managed ? sessionId : undefined,
-        jobRegistry: !isLoomiTurn && !managed ? rt.jobRegistry : undefined,
-        portableRuntime: !isLoomiTurn && !managed && !restrictedTurn ? rt.portableRuntimeService : undefined,
+        sessionId: (!isLoomiTurn || replication) && !managed ? sessionId : undefined,
+        jobRegistry: canMountJobs ? rt.jobRegistry : undefined,
+        pythonRunId,
+        pythonInputPaths: replica?.paths,
+        replication: replication?.mode,
+        portableRuntime:
+          (!isLoomiTurn || replication) && !managed && !restrictedTurn
+            ? rt.portableRuntimeService
+            : undefined,
         browserBridge:
           !isLoomiTurn &&
           !managed &&
@@ -319,7 +353,8 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
         transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
         savePersonalSkill:
           !access?.readOnly && !access?.noExtensions
-            ? (args, toolSignal) => executeSavePersonalSkillTool(rt, args, toolSignal)
+            ? (args, toolSignal) =>
+                executeSavePersonalSkillTool(rt, args, toolSignal, replication, replica?.onReviewed)
             : undefined,
       },
       mcpLoadedTools: rt.mcpLoadedTools,
@@ -332,6 +367,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
           rt.browserBridge && rt.browserBridge.getState().tabWebContentsId !== null
         ),
         persistedSuites,
+        replication: Boolean(replication),
       },
       review:
         access?.preset === "assist" && modelId
@@ -488,6 +524,8 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       dispose: async () => {
         releaseBindings();
         await rawToolset.dispose();
+        if (replica) await replica.finish();
+        else await rt.portableRuntimeService?.scratch?.finish(sessionId, pythonRunId).catch(() => {});
       },
     };
 
@@ -508,10 +546,12 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       builtinToolsPromptHint: toolset.builtinToolsPromptHint,
     });
 
+    if (replica) dynamicTurnParts.push(replica.prompt);
     return {
       toolset,
       systemParts,
       dynamicTurnParts,
+      supplement: replica?.supplement,
       taintGuard,
       markExternalTainted: (source: string) => taintGuard.markTainted(source),
       checkpointRecorder,
@@ -598,6 +638,7 @@ export async function executeNative({
   entry,
   safeAttachments,
   matters,
+  anchorMessageId,
   prior,
   requireFullHistory,
   verifyAcp,
@@ -612,6 +653,7 @@ export async function executeNative({
 }: TurnInput & {
   entry: LiveSessionEntry;
   safeAttachments: PromptAttachment[];
+  anchorMessageId?: string | null;
   prior: MessageRecord[];
   requireFullHistory?: boolean;
   matters?: ChatMatterReferences;
@@ -637,7 +679,12 @@ export async function executeNative({
   emitStage(rt, sessionId, entry, "waiting_response", t("rt.stage.waitingResponse"));
 
   const commandName = /^\/([^\s/]+)/u.exec(trimmed)?.[1].toLowerCase();
-  const nativeCommand = Boolean(commandName && entry.nativeCommands.has(commandName));
+  const nativeCommand = Boolean(
+    commandName &&
+      commandName !== "replicate" &&
+      commandName !== "replay" &&
+      entry.nativeCommands.has(commandName)
+  );
   entry.loomInjected = true;
 
   const skillContext = nativeCommand
@@ -647,10 +694,34 @@ export async function executeNative({
         providerId: entry.providerId,
         native: true,
         hasReadSkillTool: true,
+        continuation: continuingReplication(rt.goalDriver?.getGoal?.(sessionId)),
         attachmentPaths: [...sessionAuthorizedPaths],
       });
   const isLoomiSession =
     project.id.startsWith("loomi:") || sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:");
+  const replica =
+    skillContext?.replication && !isLoomiSession && !rt.sessionWorkflows?.getPlanMode(sessionId)
+      ? await prepareReplicationTurn(
+          rt,
+          sessionId,
+          project.path,
+          trimmed,
+          skillContext.replication,
+          (id, supplements) =>
+            currentReplicationInputs(
+              trimmed,
+              safeAttachments,
+              prior,
+              sessionAuthorizedPaths,
+              id,
+              supplements
+            ),
+          (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
+          signal,
+          true,
+          anchorMessageId
+        )
+      : undefined;
   const {
     injectedLead,
     customPrefix,
@@ -676,7 +747,7 @@ export async function executeNative({
     projectRoot: project.path,
     projectId: project.id,
     model: entry.configState?.currentModelId ?? undefined,
-    loomInjection: [instructions, injectedLead].filter(Boolean).join("\n\n"),
+    loomInjection: [instructions, injectedLead, replica?.prompt].filter(Boolean).join("\n\n"),
     signal,
     authorizedLocalPaths: sessionAuthorizedPaths,
     requireFullHistory,
@@ -709,6 +780,8 @@ export async function executeNative({
   entry.activeDocumentScopes = documentScopes;
   entry.activeAuthorizedPaths = sessionAuthorizedPaths;
   entry.activeTurnSkills = skillContext?.skills;
+  entry.activeReplication = replica;
+  entry.activePythonRunId = replica?.runId ?? randomUUID();
   if (file)
     await writeStateJson(file, {
       paths: [...sessionAuthorizedPaths],
@@ -766,6 +839,11 @@ export async function executeNative({
     entry.activeDocumentScopes = undefined;
     entry.activeAuthorizedPaths = undefined;
     entry.activeTurnSkills = undefined;
+    entry.activeReplication = undefined;
+    if (replica) await replica.finish();
+    else if (entry.activePythonRunId)
+      await rt.portableRuntimeService?.scratch?.finish(sessionId, entry.activePythonRunId).catch(() => {});
+    entry.activePythonRunId = undefined;
     if (file) await writeStateJson(file, { paths: [], scopes: {} }).catch(() => entry.client.close());
     if (entry.pendingCloseAfterTurn) {
       entry.pendingCloseAfterTurn = false;

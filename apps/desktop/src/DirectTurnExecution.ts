@@ -1,4 +1,3 @@
-import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { randomUUID } from "node:crypto";
 import { isContextOverflowError } from "@veloom/acp-gateway";
 import type { MessageRecord, PromptAttachment, StreamEvent } from "@veloom/shared";
@@ -10,6 +9,7 @@ import {
   type MutableTimelineAccumulator,
   sanitizeBlocksForPersistence,
 } from "@veloom/shared/Timeline.js";
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import type {
   ApiProviderProfile,
   ProjectRecord,
@@ -51,6 +51,7 @@ import {
   recoverContextOverflowHistory,
 } from "./MainTurnHelpers.js";
 import { sendAppNavigate } from "./MainWindow.js";
+import { currentReplicationInputs } from "./ReplicationPrompt.js";
 import { apiPrompt, executeDirect, openDirectWorkspace } from "./SharedTurn.js";
 import { apiTurnEvents } from "./TurnEvents.js";
 import type { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
@@ -195,6 +196,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
   try {
     const turnWrittenFiles: string[] = [];
     let toolset: Awaited<ReturnType<typeof buildApiWorkspaceToolset>> | undefined;
+    let supplement: Awaited<ReturnType<typeof openDirectWorkspace>>["supplement"];
     let markExternalTainted: ((source: string) => void) | undefined;
     let checkpointRecorder: { setAnchorMessageId?: (id: string | null) => void } | null = null;
     const systemParts: string[] = [];
@@ -232,6 +234,8 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         trimmed,
         signal,
         sessionAuthorizedPaths,
+        replicationInputs: (id, supplements) =>
+          currentReplicationInputs(trimmed, safeAttachments, prior, sessionAuthorizedPaths, id, supplements),
         documentScopes,
         turnWrittenFiles,
         turnId,
@@ -248,6 +252,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         verify: destination?.assertCurrent,
         loom: sess.loomReferenceEnabled ? scopedTools(rt, project.id, sessionId, signal) : undefined,
       });
+      supplement = workspace.supplement;
       toolset = workspace.toolset;
       markExternalTainted = workspace.markExternalTainted;
       checkpointRecorder = workspace.checkpointRecorder;
@@ -326,6 +331,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
 
     const confirmRecipient = captureApiRecipient(rt, sess, profile);
     const directSteer = createDirectSteerHandlers({
+      supplement,
       rt,
       sessionId,
       projectId: project.id,

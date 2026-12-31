@@ -1,11 +1,11 @@
 import { getLoomiDisplayName } from "@veloom/shared";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ImageAnnotateLightbox } from "../components/ImageAnnotateLightbox.js";
-import { buildAnnotatedFollowUpAttachment } from "../components/ImageAnnotateTypes.js";
 import type { PaletteAction } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { ImageAnnotateLightbox } from "../components/ImageAnnotateLightbox.js";
+import { buildAnnotatedFollowUpAttachment } from "../components/ImageAnnotateTypes.js";
 import type { PersonalSkillDraftPreview } from "../components/PersonalSkillEditorModal.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
@@ -538,6 +538,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
             body: input.body,
           });
           if (res?.ok) {
+            void app.ext.reloadExtensions().catch(() => {});
             submittedSkillReviewRef.current = reqId;
             setPendingSkillReview(null);
             return null;

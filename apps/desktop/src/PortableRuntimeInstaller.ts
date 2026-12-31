@@ -11,6 +11,7 @@ import type {
   PortableRuntimeStatus,
 } from "@veloom/shared/Types.js";
 import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
+import { syncPortableOfficeKit } from "./PortableOfficeKit.js";
 import {
   buildIsolatedPythonEnv,
   buildPinnedCoreConstraintsText,
@@ -558,6 +559,7 @@ export class PortableRuntimeInstaller {
         });
         await this.installPackagesIntoVenv([...PORTABLE_CORE_PACKAGES], source, baseEnv, controller.signal);
 
+        await syncPortableOfficeKit(paths, this.platform);
         // Step 4: Self-verify isolated Python imports
         emit({
           state: "verifying",
@@ -569,7 +571,7 @@ export class PortableRuntimeInstaller {
           paths.venvPythonPath,
           [
             "-c",
-            "import duckdb, pandas, openpyxl, pdfplumber, pypdf, docx, pptx, PIL, matplotlib; print('VELOOM_PY_OK')",
+            "import veloom_office_kit, duckdb, pandas, openpyxl, pdfplumber, pypdf, docx, pptx, PIL, matplotlib; print('VELOOM_PY_OK')",
           ],
           baseEnv,
           controller.signal

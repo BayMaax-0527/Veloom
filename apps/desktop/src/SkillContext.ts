@@ -2,6 +2,8 @@ import { extname } from "node:path";
 import type { ConfigStore } from "@veloom/config-store";
 import { isPluginCompatibleWithEngine, type PluginManifest, type SkillInfo } from "@veloom/shared";
 import { readEditableText } from "@veloom/shared/ProjectFiles.js";
+import type { SessionGoalState } from "@veloom/shared/Types.js";
+import { replicationPrompt, resolveReplication } from "./ReplicationPrompt.js";
 
 export async function readSkillInstructions(skills: SkillInfo[], name: string): Promise<string> {
   const skill = skills.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
@@ -21,6 +23,7 @@ export async function loadSkillContext(
     native?: boolean;
     hasReadSkillTool?: boolean;
     attachmentPaths?: readonly string[];
+    continuation?: SessionGoalState["replication"];
   }
 ): Promise<{
   skills: SkillInfo[];
@@ -28,6 +31,7 @@ export async function loadSkillContext(
   prompt: string | null;
   catalogPrompt: string | null;
   selectedSkillPrompt: string | null;
+  replication?: SessionGoalState["replication"];
 }> {
   const [available, plugins] = await Promise.all([
     store.listSkills(projectRoot, options.providerId),
@@ -45,11 +49,14 @@ export async function loadSkillContext(
     if (!plugin.enabled || !isPluginCompatibleWithEngine(plugin.engineScope, options.providerId) || !usable)
       for (const skill of plugin.skills ?? []) unavailable.add(skill.path);
   }
+  const replication = resolveReplication(text, available, options.continuation);
   const seen = new Set<string>();
   const skills = [...available]
     .sort((a, b) => scopeOrder[a.scope] - scopeOrder[b.scope])
     .filter((skill) => {
       const name = skill.name.toLowerCase();
+      if (replication?.skill && name === replication.skill.name.toLowerCase() && skill !== replication.skill)
+        return false;
       if (unavailable.has(skill.path) || seen.has(name)) return false;
       seen.add(name);
       return true;
@@ -62,7 +69,7 @@ export async function loadSkillContext(
           plugin.cli?.command
       )
     : [];
-  if (!skills.length && !cli.length) {
+  if (!skills.length && !cli.length && !replication) {
     return { skills, cli, prompt: null, catalogPrompt: null, selectedSkillPrompt: null };
   }
   const lines = ["<veloom_active_skills>"];
@@ -98,8 +105,9 @@ export async function loadSkillContext(
     for (const skill of skills)
       lines.push(`- ${skill.name} · ${skill.description}${options.native ? ` · ${skill.path}` : ""}`);
     const selectedName = /^\s*\/([^\s/]+)/u.exec(text)?.[1];
-    const selected =
-      selectedName && skills.find((skill) => skill.name.toLowerCase() === selectedName.toLowerCase());
+    const selected = replication
+      ? replication.skill
+      : selectedName && skills.find((skill) => skill.name.toLowerCase() === selectedName.toLowerCase());
     if (selected) {
       selectedSkillPrompt = [
         `<veloom_selected_skill name="${selected.name}">`,
@@ -109,7 +117,18 @@ export async function loadSkillContext(
     }
   }
   lines.push("</veloom_active_skills>");
+  if (replication)
+    selectedSkillPrompt = [replicationPrompt(replication.binding), selectedSkillPrompt]
+      .filter(Boolean)
+      .join("\n");
   const catalogPrompt = lines.join("\n");
   const prompt = selectedSkillPrompt ? `${catalogPrompt}\n\n${selectedSkillPrompt}` : catalogPrompt;
-  return { skills, cli, prompt, catalogPrompt, selectedSkillPrompt };
+  return {
+    skills,
+    cli,
+    prompt,
+    catalogPrompt,
+    selectedSkillPrompt,
+    ...(replication ? { replication: replication.binding } : {}),
+  };
 }

@@ -1,4 +1,3 @@
-import { z } from "zod";
 import {
   MAX_SCOPED_ATTACHMENT_EXCERPT_CHARS,
   MAX_SCOPED_ATTACHMENT_LABEL_CHARS,
@@ -6,6 +5,7 @@ import {
   MAX_SCOPED_ATTACHMENT_RANGE_CHARS,
   MAX_SCOPED_ATTACHMENT_SHEET_CHARS,
 } from "@veloom/shared/ScopedAttachmentHelpers.js";
+import { z } from "zod";
 import { selectionQuoteSchema } from "./IpcSchemasPhase1.js";
 
 const boundedId = z.string().min(1).max(512);
@@ -60,6 +60,11 @@ export const promptAttachmentDocScopeSchema = z
   });
 
 export const promptAttachmentSchema = z.looseObject({
+  replicationRole: z.enum(["source", "target"]).optional(),
+  replicationSingle: z.boolean().optional(),
+  replicationStructure: z
+    .object({ linkedSheets: z.boolean(), reportObjects: z.boolean(), multipleSheets: z.boolean() })
+    .nullish(),
   fileIdentity: z.string().max(64).optional(),
   id: boundedId,
   kind: z.enum([

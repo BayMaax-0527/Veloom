@@ -50,7 +50,7 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
     };
   }
   return {
-    hostTools: "skill,pdf_read,pdf_edit,present_files,goal",
+    hostTools: "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save",
     boundWorkspaceTools: [
       ...OFFICE_TOOL_NAMES,
       ...HOST_WORKSPACE_READ_TOOL_NAMES,

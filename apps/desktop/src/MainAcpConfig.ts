@@ -14,9 +14,9 @@ import {
   closeLiveSession,
   emptyProviderConfig,
   engineSpawnEnv,
-  sendEvent,
   type LiveSessionEntry,
   type MainRuntime,
+  sendEvent,
 } from "./MainRuntime.js";
 import { detectNativeCuaFromHandshake, recordNativeCuaSignal } from "./NativeCuaDetector.js";
 import { mergeInteractiveMcpServersWithOfficialPrecedence } from "./StdioMcpPathResolver.js";
@@ -45,7 +45,7 @@ export async function buildMcpServersForSession(
     !task && officeApprovalEndpoint
       ? isLoomiProject
         ? "skill,pdf_read"
-        : "skill,pdf_read,pdf_edit,present_files,goal"
+        : "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save"
       : "";
   const effectiveHostTools = task ? "" : (vendorLaunch?.hostTools ?? defaultHostTools);
   const policy = await rt.configStore.getPermissionPolicy().catch(() => null);

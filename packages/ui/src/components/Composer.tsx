@@ -16,18 +16,17 @@ import type {
 import { convertClipboardHtmlToMarkdown } from "@veloom/shared/HtmlToMarkdownPaste.js";
 import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
 import type { PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
+import {
+  needsReplicationStructure,
+  parseReplicationCommand,
+  replicationRoles,
+} from "@veloom/shared/Replication.js";
 import type React from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { QuickSourceItem } from "../app/AppTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient, tryGetVeloomClient, useOptionalVeloomClient } from "../services/VeloomClient.js";
-import {
-  ChatDropOverlay,
-  ComposerAttachmentRail,
-  extractDroppedPayload,
-  installDocumentDropEvents,
-  isOsPathDropTransfer,
-} from "./ChatAttachments.js";
+import { ChatDropOverlay, ComposerAttachmentRail } from "./ChatAttachments.js";
 import {
   buildFileMentionCandidates,
   buildLoomMentionCandidates,
@@ -36,9 +35,7 @@ import {
   computeNextQuickBarExpanded,
   getVisionIncompatibleNotice,
   hasChatPayload,
-  MAX_IMAGE_BYTES,
   mergePromptAttachments,
-  readFileAsImageAttachment,
 } from "./ComposerHelpers.js";
 import {
   type ComposerInputAreaProps,
@@ -47,9 +44,11 @@ import {
 } from "./ComposerInputFooter.js";
 import { ComposerAutocompletePopover, ComposerContextBar } from "./ComposerMenus.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import replicationStyles from "./ReplicationComposer.module.css";
 import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
 import { SpeechInlineOverlays } from "./SpeechVoiceBar.js";
 import { useComposerAutocomplete } from "./UseComposerAutocomplete.js";
+import { useComposerFileIntake } from "./UseComposerFileIntake.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 
 interface ComposerProps {
@@ -186,10 +185,11 @@ export function Composer({
   steerMode,
 }: ComposerProps) {
   const { t } = useT();
+  const replicationMode = parseReplicationCommand(value)?.mode;
+  const replicating = replicationMode === "replicate";
   const client = useOptionalVeloomClient();
   const floatingToast = useFloatingToast();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isQuickBar = quickMode === "bar";
   const isQuickPanel = quickMode === "panel";
   const [quickBarExpanded, setQuickBarExpanded] = useState(false);
@@ -269,7 +269,6 @@ export function Composer({
   const [mentionContext, setMentionContext] = useState<ProviderMentionContext | null>(null);
   const [sessionRefCandidates, setSessionRefCandidates] = useState<SessionReferenceCandidate[]>([]);
   const sessionRefSeqRef = useRef(0);
-  const [dragActive, setDragActive] = useState(false);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [addOpen, setAddOpen] = useState(false);
@@ -457,6 +456,55 @@ export function Composer({
     [floatingToast]
   );
 
+  const applyPreview = useEffectEvent(
+    (original: PromptAttachment[], next: PromptAttachment[], warnings: string[]) => {
+      if (attachmentsRef.current !== original) return;
+      attachmentsRef.current = next;
+      onChangeAttachments(next);
+      if (warnings.length) showToast(warnings.join("\n"));
+    }
+  );
+  const inspect = client?.files?.inspectLocalPaths;
+  useEffect(() => {
+    if (!replicationMode || !inspect) return;
+    const pending = attachments.filter(
+      (item) =>
+        item.kind === "file" &&
+        item.path &&
+        (item.isDirectory || (replicationMode === "replicate" && needsReplicationStructure(item)))
+    );
+    if (!pending.length) return;
+    let active = true;
+    void inspect(
+      pending.map((item) => item.path!),
+      projectRoot,
+      replicationMode
+    )
+      .then(({ attachments: inspected, warnings }) => {
+        if (!active) return;
+        const results = new Map(inspected.map((item) => [item.path, item]));
+        const previous = new Set(attachments.map((item) => item.path));
+        const requested = new Set(pending);
+        const next = attachments.flatMap((item) => {
+          if (!requested.has(item)) return [item];
+          if (item.isDirectory) return [];
+          return [{ ...item, replicationStructure: results.get(item.path)?.replicationStructure ?? null }];
+        });
+        for (const item of inspected) {
+          if (!item.path || previous.has(item.path)) continue;
+          previous.add(item.path);
+          next.push(item);
+        }
+        applyPreview(attachments, next, warnings);
+      })
+      .catch((err) => {
+        if (active) showToast(err instanceof Error ? err.message : t("cc.composer.attachFailed"));
+      });
+    return () => {
+      active = false;
+    };
+  }, [replicationMode, inspect, attachments, projectRoot, showToast, t]);
+
   const canAcceptDrop = (!isStreaming || Boolean(onQueueSend)) && !sending;
 
   const activeEffectiveModelId = selectedModelId || config?.currentModelId || null;
@@ -474,92 +522,27 @@ export function Composer({
         warnings
       );
       if (added.length > 0) {
+        attachmentsRef.current = nextAttachments;
         onChangeAttachments(nextAttachments);
         requestAnimationFrame(() => textareaRef.current?.focus());
         const notice = getVisionIncompatibleNotice(providerId, activeEffectiveModelId, added);
         if (notice) showToast(notice);
       }
       if (warning) {
-        showToast(warning);
+        showToast(warnings.join("\n"));
       }
     },
     [activeEffectiveModelId, onChangeAttachments, providerId, showToast]
   );
 
-  const intakeFiles = useCallback(
-    async (files: FileList | File[], extraPaths: string[] = []) => {
-      const arr = Array.from(files ?? []);
-      if (arr.length === 0 && extraPaths.length === 0) return;
-      if (!canAcceptDrop) {
-        showToast(t("cc.composer.cannotAttachNow"));
-        return;
-      }
-
-      const resolveDroppedFiles = tryGetVeloomClient()?.files?.resolveDroppedFiles;
-      if (typeof resolveDroppedFiles === "function") {
-        try {
-          const res = await resolveDroppedFiles(arr, projectRoot, extraPaths);
-          mergeIncomingAttachments(res.attachments ?? [], res.warnings ?? []);
-          return;
-        } catch (err) {
-          showToast(err instanceof Error ? err.message : t("cc.composer.attachFailed"));
-          return;
-        }
-      }
-
-      // Fallback when running outside Electron preload
-      const added: PromptAttachment[] = [];
-      const warnings: string[] = [];
-      for (const file of arr) {
-        if (file.type.startsWith("image/")) {
-          if (file.size > MAX_IMAGE_BYTES) {
-            warnings.push(t("cc.composer.imageTooLarge", { name: file.name }));
-            continue;
-          }
-          const att = await readFileAsImageAttachment(file);
-          if (att) added.push(att);
-        } else {
-          warnings.push(
-            t("cc.composer.missingLocalPath", { name: file.name || t("cc.composer.genericFile") })
-          );
-        }
-      }
-      mergeIncomingAttachments(added, warnings);
-    },
-    [canAcceptDrop, mergeIncomingAttachments, projectRoot, showToast, t]
-  );
-
-  const handlePickLocalFiles = useCallback(async () => {
-    if (!canAcceptDrop) {
-      showToast(t("cc.composer.cannotAttachNow"));
-      return;
-    }
-    const pickLocalAttachments = tryGetVeloomClient()?.files?.pickLocalAttachments;
-    if (typeof pickLocalAttachments === "function") {
-      try {
-        const res = await pickLocalAttachments(projectRoot);
-        if (res && (res.attachments.length > 0 || res.warnings.length > 0)) {
-          mergeIncomingAttachments(res.attachments, res.warnings);
-        }
-        return;
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : t("cc.composer.pickFilesFailed"));
-        return;
-      }
-    }
-    fileInputRef.current?.click();
-  }, [canAcceptDrop, mergeIncomingAttachments, projectRoot, showToast, t]);
-
-  useEffect(() => {
-    return installDocumentDropEvents({
-      enabled: acceptDocumentDrop,
+  const { dragActive, boxDropHandlers, intakeFiles, handlePickLocalFiles, fileInputRef } =
+    useComposerFileIntake({
+      acceptDocumentDrop,
       canAcceptDrop,
-      onDropFiles: (files, extraPaths) => {
-        void intakeFiles(files, extraPaths);
-      },
-      setDragActive,
+      projectRoot,
+      mergeIncomingAttachments,
+      showToast,
     });
-  }, [acceptDocumentDrop, canAcceptDrop, intakeFiles]);
 
   function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
     const items = e.clipboardData?.items;
@@ -619,17 +602,6 @@ export function Composer({
       requestAnimationFrame(() => {
         textareaRef.current?.setSelectionRange(nextCaret, nextCaret);
       });
-    }
-  }
-
-  function handleBoxDrop(e: React.DragEvent<HTMLDivElement>) {
-    if (acceptDocumentDrop) return;
-    if (!isOsPathDropTransfer(e.dataTransfer)) return;
-    e.preventDefault();
-    setDragActive(false);
-    const { files, extraPaths } = extractDroppedPayload(e.dataTransfer);
-    if (files.length > 0 || extraPaths.length > 0) {
-      void intakeFiles(files, extraPaths);
     }
   }
 
@@ -721,18 +693,7 @@ export function Composer({
 
       <div
         className={`composer-box${isQuickBar ? " is-quick-bar" : ""}${isQuickBar && quickBarExpanded ? " is-expanded" : ""}${isQuickPanel ? " is-quick-panel" : ""}${!acceptDocumentDrop && dragActive ? " drag-active" : ""}`}
-        onDragOver={(e) => {
-          if (acceptDocumentDrop) return;
-          if (!isOsPathDropTransfer(e.dataTransfer)) return;
-          e.preventDefault();
-          if (!dragActive) setDragActive(true);
-        }}
-        onDragLeave={(e) => {
-          if (acceptDocumentDrop) return;
-          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-          setDragActive(false);
-        }}
-        onDrop={handleBoxDrop}
+        {...boxDropHandlers}
       >
         {autocomplete.activePopoverMode && (
           <ComposerAutocompletePopover
@@ -747,6 +708,7 @@ export function Composer({
         )}
 
         {quickSourcesSlot}
+        {replicating && <span className={replicationStyles.mode}>{t("ac.replicate.label")}</span>}
 
         <SelectionQuoteBar
           items={attachments.flatMap((a) =>
@@ -757,6 +719,8 @@ export function Composer({
         />
 
         <ComposerAttachmentRail
+          distinguishFiles={Boolean(replicationMode)}
+          roles={replicating ? replicationRoles(attachments) : undefined}
           allowCorrection={loomEnabled && loomReferenceEnabled}
           attachments={attachments.filter((a) => a.kind !== "quote")}
           onRemove={(id) => onChangeAttachments(attachments.filter((a) => matterSelectionKey(a) !== id))}

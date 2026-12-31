@@ -1,4 +1,3 @@
-import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { basename } from "node:path";
 import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
 import { check, hash, requireItem } from "@veloom/context-loom/core/Contracts";
@@ -28,6 +27,7 @@ import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js
 import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
 import { extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { isSafeCitationHttpUrl } from "@veloom/shared/WebSearchTypes.js";
 import type { Access } from "./CoreAccess.js";
 import {
@@ -36,11 +36,6 @@ import {
   isLoomiControlOnlyToolCall,
   takeResponse,
 } from "./LoomiContext.js";
-import {
-  createLoomiAcpForegroundHooks,
-  getLoomiPersistedSuites,
-  LOOMI_TOOL_STATUS,
-} from "./LoomiToolHandlers.js";
 import {
   assertInside,
   parseManagedLoomiWorkspaceId,
@@ -57,12 +52,17 @@ import {
   runInLoomiScopePool,
   touchLoomiApiScope,
 } from "./LoomiSessionPool.js";
+import {
+  createLoomiAcpForegroundHooks,
+  getLoomiPersistedSuites,
+  LOOMI_TOOL_STATUS,
+} from "./LoomiToolHandlers.js";
 import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import { closeLiveSession, electronFetch, extractAcpPromptUsage, type MainRuntime } from "./MainRuntime.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
+import { currentReplicationInputs } from "./ReplicationPrompt.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
-import { resolveConfiguredPrivacyTarget } from "./TurnPrivacyRouter.js";
 import {
   apiPrompt,
   executeDirect,
@@ -70,6 +70,7 @@ import {
   openDirectWorkspace,
   type TurnModel,
 } from "./SharedTurn.js";
+import { resolveConfiguredPrivacyTarget } from "./TurnPrivacyRouter.js";
 import {
   isExternalLoomOriginal,
   LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE,
@@ -518,6 +519,8 @@ export async function executeLoomi(
         reviewConnection: { profile, fetchImpl: guardedFetch, onUsage: recordUsage },
         providerId: model.providerId,
         ...common,
+        replicationInputs: () =>
+          currentReplicationInputs(r.text, files.safeAttachments, [], sessionAuthorizedPaths),
         approvalCacheKey: sessionId,
         access: r.access,
         modelId,

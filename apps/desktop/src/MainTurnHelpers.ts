@@ -16,8 +16,8 @@ import type { MainRuntime } from "./MainRuntime.js";
 import { getOrCreateTurnInbox, sendEvent } from "./MainRuntime.js";
 import { isRuntimeQuiescing, setRuntimeQuiescing } from "./RuntimeQuiesceState.js";
 
-export { isRuntimeQuiescing, setRuntimeQuiescing };
 export { type PlanSlashParseResult, parsePlanSlashCommand } from "./AgentWorkflowSchemas.js";
+export { isRuntimeQuiescing, setRuntimeQuiescing };
 
 import { applyGoalSlashCommand } from "./GoalDriverHelpers.js";
 
@@ -511,6 +511,7 @@ export async function clearSessionTurnState(rt: MainRuntime, sessionId: string):
   rt.activatedBuiltinToolSuites?.delete(sessionId);
   await Promise.allSettled([
     Promise.resolve(rt.jobRegistry?.disposeSession(sessionId)),
+    Promise.resolve(rt.portableRuntimeService?.scratch?.clearSession(sessionId)),
     Promise.resolve(rt.sidechatService?.disposeSession(sessionId)),
     Promise.resolve(rt.subagents?.disposeSession(sessionId)),
   ]);

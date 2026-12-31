@@ -1,0 +1,717 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { ConfigStore } from "@veloom/config-store";
+import { DEFAULT_PERMISSION_POLICY } from "@veloom/config-store/StoreHelpers.js";
+import { parseReplicationCommand } from "@veloom/shared/Replication.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import type { PermissionRequestPayload, PromptAttachment } from "@veloom/shared/Types.js";
+import { GoalDriver } from "../apps/desktop/src/GoalDriver.js";
+import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import { PORTABLE_CORE_PACKAGES } from "../apps/desktop/src/PortableRuntimeManifest.js";
+import { PortableRuntimeService } from "../apps/desktop/src/PortableRuntimeService.js";
+import { currentReplicationInputs } from "../apps/desktop/src/ReplicationPrompt.js";
+import { SessionScratchWorkspace } from "../apps/desktop/src/SessionScratchWorkspace.js";
+import { loadSkillContext } from "../apps/desktop/src/SkillContext.js";
+
+const hook = registerHooks({
+  resolve(specifier, ctx, next) {
+    if (specifier !== "electron") return next(specifier, ctx);
+    return {
+      shortCircuit: true,
+      url:
+        "data:text/javascript," +
+        encodeURIComponent(
+          "export const net={},app={isReady:()=>false,getLocale:()=> 'zh-CN'},BrowserWindow={},Menu={},Tray={},ipcMain={},shell={},dialog={},globalShortcut={},nativeTheme={},session={},safeStorage={},screen={},nativeImage={},protocol={};export class Notification{static isSupported(){return false;}}"
+        ),
+    };
+  },
+});
+const { expandReplicationInputs } = await import("../apps/desktop/src/ChatAttachments.js");
+const { openDirectWorkspace } = await import("../apps/desktop/src/SharedTurn.js");
+const { resolvePendingPersonalSkillReview } = await import("../apps/desktop/src/PersonalSkillTool.js");
+hook.deregister();
+
+async function fixture(t: TestContext, python?: string) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "VeloomReplication")));
+  t.after(async () => {
+    await moveToSystemTrash(home);
+  });
+  const project = { id: "monthly", name: "Operations", path: join(home, "project") };
+  const dataDir = join(home, "data");
+  await mkdir(project.path);
+  const configStore = new ConfigStore(join(home, "settings"), join(home, "bundled"));
+  const policy = {
+    ...DEFAULT_PERMISSION_POLICY,
+    rememberSessionApprovals: true,
+    requireConfirmForShell: true,
+  };
+  configStore.getPermissionPolicy = async () => policy;
+  configStore.listPlugins = async () => [];
+  configStore.listMcpServersWithAuth = async () => [];
+  const persisted = new Map<string, Record<string, unknown> | null>();
+  const goalDriver = new GoalDriver({
+    getPersistedGoal: (id) => persisted.get(id),
+    setPersistedGoal: (id, g) => {
+      persisted.set(id, g);
+    },
+  });
+  const site = join(
+    dataDir,
+    "runtime",
+    "portable-py",
+    "venv",
+    process.platform === "win32" ? "Lib" : "lib/python3.12",
+    "site-packages"
+  );
+  const service = new PortableRuntimeService({
+    dataDir,
+    fetchImpl: fetch,
+    emitInstallProgress: () => {},
+    resolvePythonLaunch: (_, args) =>
+      python
+        ? {
+            command: python,
+            args: [
+              args[0],
+              "-c",
+              "import sys,runpy;sys.path.insert(0,sys.argv.pop(1));sys.argv.pop(0);runpy.run_path(sys.argv[0],run_name='__main__')",
+              site,
+              ...args.slice(1),
+            ],
+          }
+        : {
+            command: process.execPath,
+            args: [
+              "-e",
+              "const fs=require('node:fs'); console.log(process.env.VELOOM_SCRATCH_DIR,fs.readFileSync(process.argv[1],'utf8'))",
+              args[1],
+            ],
+          },
+  });
+  const paths = service.installer.getPaths();
+  await mkdir(paths.venvBinDir, { recursive: true });
+  await mkdir(paths.uvBinDir, { recursive: true });
+  await writeFile(paths.venvPythonPath, "use test launcher");
+  await writeFile(paths.uvBinaryPath, "unused");
+  await writeFile(
+    paths.manifestPath,
+    JSON.stringify({ version: 1, status: "ready", packages: PORTABLE_CORE_PACKAGES })
+  );
+  const cards: PermissionRequestPayload[] = [];
+  const decision = { choice: "allow_always" };
+  const saved: string[] = [];
+  const rt = {
+    configStore,
+    dataDir,
+    goalDriver,
+    portableRuntimeService: service,
+    extensionConnections: new AbortController(),
+    canvasRuntimeDir: join(home, "canvas"),
+    draftsDir: join(home, "drafts"),
+    cachedPreferences: { agent: {}, runtimeEnv: {}, notifications: {} },
+    db: { getSession: () => null },
+    activeTurns: new Map(),
+    liveSessions: new Map(),
+    pendingPermissions: new Map(),
+    apiSessionApprovedPermissions: new Map(),
+    liveSessionRevision: 1,
+    sessionRevisions: new Map(),
+    mcpLoadedTools: new Map(),
+    mainWindow: {
+      isDestroyed: () => false,
+      isVisible: () => true,
+      isFocused: () => true,
+      on: () => {},
+      once: () => {},
+      off: () => {},
+      webContents: {
+        isDestroyed: () => false,
+        send: (
+          _c: string,
+          event: {
+            type: string;
+            request: PermissionRequestPayload;
+            requestId: string;
+            draft: { name: string; description: string; body: string };
+          }
+        ) => {
+          if (event.type === "permission_request") {
+            cards.push(event.request);
+            const id = event.request.requestId;
+            const item = rt.pendingPermissions.get(id);
+            assert.ok(item);
+            rt.pendingPermissions.delete(id);
+            item.resolve(decision.choice);
+          }
+          if (event.type === "personal_skill_review_request") {
+            saved.push(event.draft.name);
+            void resolvePendingPersonalSkillReview(rt, event.requestId, {
+              approved: true,
+              ...event.draft,
+            }).then((res) => assert.ok(res.ok, res.error));
+          }
+        },
+      },
+    },
+  } as unknown as MainRuntime;
+  t.after(() => {
+    goalDriver.disposeAll();
+    service.dispose();
+  });
+  const messages = new Map<string, { role: string; content: string; attachments: PromptAttachment[] }[]>();
+  const open = async (sessionId: string, trimmed: string, files: string[] = [], path = project.path) => {
+    const prior = messages.get(sessionId) ?? [];
+    const attachments = files.map((path): PromptAttachment => ({ id: path, path, kind: "file", name: path }));
+    const authorized = new Set([...files, ...prior.flatMap((m) => m.attachments.map((item) => item.path!))]);
+    const signal = AbortSignal.timeout(30000);
+    const ws = await openDirectWorkspace({
+      rt,
+      sessionId,
+      trimmed,
+      signal,
+      project: { ...project, path },
+      providerId: "api:fixture",
+      reviewConnection: {
+        profile: {
+          id: "fixture",
+          name: "Fixture",
+          protocol: "openai-compatible",
+          baseUrl: "https://example.invalid",
+          apiKey: "unused",
+          enabled: true,
+          defaultModel: "test",
+          models: ["test"],
+        },
+        fetchImpl: fetch,
+        onUsage: () => {},
+      },
+      sessionAuthorizedPaths: authorized,
+      replicationInputs: () => currentReplicationInputs(trimmed, attachments, prior, authorized),
+      documentScopes: new Map(),
+      turnWrittenFiles: [],
+      deferBuiltinToolSuites: true,
+    });
+    messages.set(sessionId, [...prior, { role: "user", content: trimmed, attachments }]);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await ws.toolset.executeTool(name, args, signal);
+      assert.ok(!result.isError, result.outputText);
+      return JSON.parse(result.outputText);
+    };
+    return {
+      ...ws,
+      call,
+      python: async (code: string, args: string[] = []) => call("veloom_run_python", { code, args }),
+    };
+  };
+  return { home, site, project, rt, service, configStore, policy, decision, cards, saved, goalDriver, open };
+}
+
+test("replication: five scripts share one explicit scope, one-shot and taint do not change it", async (t) => {
+  const { open, home, decision, cards, policy } = await fixture(t);
+  const ws = await open("a", "/replicate monthly");
+  assert.ok(ws.toolset.tools.some((item) => item.name === "veloom_update_goal"));
+  let scratch = "";
+  for (let i = 0; i < 5; i++) {
+    const { stdout } = await ws.python("step" + i);
+    const path = stdout.split(" step")[0];
+    assert.ok(path.includes("scratch-sessions"));
+    if (i) assert.equal(path, scratch);
+    scratch = path;
+  }
+  assert.equal(cards.length, 1);
+  assert.ok(cards[0].options.some((opt) => opt.optionId === "allow_always"));
+  decision.choice = "allow_once";
+  ws.markExternalTainted("web_fetch");
+  await ws.python("tainted");
+  assert.equal(cards.length, 2);
+  assert.ok(!cards[1].options.some((opt) => opt.optionId === "allow_always"));
+  await ws.toolset.dispose();
+  const next = await open("a", "/replicate another");
+  assert.ok(!(await next.python("new-task")).stdout.startsWith(scratch + " "));
+  assert.equal(cards.length, 2);
+  await next.toolset.dispose();
+  const other = await open("b", "/replicate");
+  await other.python("single1");
+  await other.python("single2");
+  assert.equal(cards.length, 4);
+  await other.toolset.dispose();
+  const path = join(home, "second");
+  await mkdir(path);
+  const second = await open("a", "/replicate", [], path);
+  await second.python("other-workspace");
+  assert.equal(cards.length, 5);
+  await second.toolset.dispose();
+  policy.rememberSessionApprovals = false;
+  const disabled = await open("a", "/replicate");
+  await disabled.python("no-memory");
+  assert.equal(cards.length, 6);
+  assert.ok(!cards[5].options.some((opt) => opt.optionId === "allow_always"));
+  await disabled.toolset.dispose();
+});
+
+test("replication: one waiting goal, CAS resume, reviewed save and independent replay by managed identity", async (t) => {
+  const { open, goalDriver, configStore, saved } = await fixture(t);
+  const start = await open("one", "/replicate");
+  assert.match(start.systemParts.join("\n"), /<veloom_replication>/);
+  const goal = goalDriver.getGoal("one")!;
+  assert.equal(goal.maxRounds, 30);
+  const waiting = await start.call("veloom_update_goal", {
+    status: "waiting_user",
+    expectedRevision: goal.revision,
+    progressSummary: "抵销规则和期别？",
+  });
+  assert.equal(waiting.goal.activation, "disarmed");
+  assert.equal(goalDriver.onTurnSettled("one", "completed"), false);
+  await start.toolset.dispose();
+  const interlude = await open("one", "先给我看差异");
+  assert.equal(goalDriver.getGoal("one")?.status, "waiting_user");
+  await interlude.toolset.dispose();
+  const answer = await open("one", "按明细逐笔抵销，当月入账");
+  const active = await answer.call("veloom_update_goal", {
+    status: "active",
+    expectedRevision: waiting.goal.revision,
+  });
+  assert.equal(active.goal.id, goal.id);
+  assert.equal(
+    goalDriver.updateGoal("one", { status: "active", expectedRevision: waiting.goal.revision }).ok,
+    false
+  );
+  const stored = await answer.call("veloom_save_personal_skill", {
+    name: "集团 经营表",
+    description: "每月净额",
+    targetFormat: "xlsx",
+    stepsMarkdown: "按部门认领明细。按当月内部交易标记逐笔抵销，按分部和总表双向核对。",
+  });
+  assert.deepEqual(saved, ["集团 经营表"]);
+  await answer.call("veloom_update_goal", { status: "complete", expectedRevision: active.goal.revision });
+  await answer.toolset.dispose();
+  const afterSave = await open("one", "帮我读一下另一张表");
+  assert.doesNotMatch(afterSave.systemParts.join(""), /<veloom_replication>/);
+  await afterSave.toolset.dispose();
+  const skill = await configStore.readPersonalSkill(stored.id);
+  assert.equal(skill.skill.kind, "replication");
+  assert.equal(skill.skill.targetFormat, "xlsx");
+  const fresh = await open("two", "/replay 集团 经营表 本月金额为万元");
+  assert.match(fresh.systemParts.join("\n"), /按当月内部交易标记逐笔抵销/);
+  assert.equal(goalDriver.getGoal("two")?.replication?.skillId, stored.id);
+  await fresh.toolset.dispose();
+  const ordinary = await open("three", "复刻一下");
+  assert.doesNotMatch(ordinary.systemParts.join("\n"), /<veloom_replication>/);
+  assert.equal(goalDriver.getGoal("three"), null);
+  await ordinary.toolset.dispose();
+  await configStore.togglePersonalSkill(stored.id, false);
+  await assert.rejects(
+    loadSkillContext(configStore, "", "/replay 集团 经营表", { allowCommands: true }),
+    /未找到/
+  );
+});
+
+test("replication: a review decision ends learning even if the model omits its last goal update", async (t) => {
+  const { open, goalDriver, saved } = await fixture(t);
+  const task = await open("save", "/replicate monthly");
+  await task.call("veloom_save_personal_skill", {
+    name: "月度汇总",
+    description: "按月按部门核对",
+    targetFormat: "xlsx",
+    stepsMarkdown: "标记每条收入所归属的部门，逐笔核实当期金额后再分部门汇总，复核部门和集团的勾稽关系。",
+  });
+  await task.toolset.dispose();
+  assert.deepEqual(saved, ["月度汇总"]);
+  assert.equal(goalDriver.getGoal("save")?.status, "complete");
+  assert.equal(goalDriver.onTurnSettled("save", "completed"), false);
+});
+
+test("replication: attachment scope starts at the latest explicit command and includes authorized supplements", () => {
+  const file = (path: string): PromptAttachment => ({ id: path, kind: "file", name: path, path });
+  const history = [
+    { role: "user", content: "/replicate", attachments: [file("/old")] },
+    { role: "user", content: "/replay report", attachments: [file("/current")] },
+  ];
+  const allowed = new Set(["/old", "/current", "/supplement"]);
+  assert.deepEqual(
+    [
+      ...currentReplicationInputs("补件", [file("/supplement"), file("/removed")], history, allowed).keys(),
+    ].sort(),
+    ["/current", "/supplement"]
+  );
+  assert.deepEqual(
+    [...currentReplicationInputs("/replicate", [file("/supplement")], history, allowed).keys()],
+    ["/supplement"]
+  );
+  const stacked = history.map((m, i) => ({ ...m, id: String(i) }));
+  assert.deepEqual(
+    [...currentReplicationInputs("补件", [file("/supplement")], stacked, allowed, "0").keys()],
+    ["/old", "/supplement"]
+  );
+  assert.deepEqual([...currentReplicationInputs("继续", [], stacked, allowed, "missing").keys()], []);
+  const resumed = [
+    ...stacked,
+    { id: "2", role: "user", content: "/replicate", attachments: [file("/supplement")] },
+  ];
+  assert.deepEqual(
+    [...currentReplicationInputs("继续", [], resumed, allowed, "0", ["/supplement"]).keys()],
+    ["/old", "/supplement"]
+  );
+  assert.deepEqual(
+    [...currentReplicationInputs("继续", [], resumed, new Set(["/old"]), "0", ["/supplement"]).keys()],
+    ["/old"]
+  );
+  assert.equal(parseReplicationCommand("/replayx"), null);
+});
+
+test("replication: stale cleanup protects waiting tasks and releases finished background runs", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "VeloomScratch")));
+  t.after(async () => {
+    await moveToSystemTrash(root);
+  });
+  const scratch = new SessionScratchWorkspace(root);
+  const a = await scratch.acquire("../one", "waiting");
+  const b = await scratch.acquire("../one", "expired");
+  const c = await scratch.acquire("../one", "job");
+  for (const x of [a, b, c]) await utimes(x.dir, 0, 0);
+  a.release();
+  b.release();
+  await scratch.collectExpired((sid, run) => sid === "../one" && run === "waiting");
+  await assert.rejects(readdir(b.dir), { code: "ENOENT" });
+  await readdir(a.dir);
+  await scratch.finish("../one", "job");
+  await readdir(c.dir);
+  c.release();
+  for (let i = 0; i < 50; i++) {
+    if (!(await readdir(c.dir).catch(() => null))) break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  await assert.rejects(readdir(c.dir), { code: "ENOENT" });
+});
+
+const probe = spawnSync(
+  "python3",
+  ["-B", "-c", "import sys,duckdb,openpyxl,xlrd,lxml;print(sys.executable)"],
+  { encoding: "utf8" }
+);
+test("replication: real Python reads two same-name attachments and reopens DuckDB across an answer", {
+  skip: probe.status === 0 ? false : "Python with openpyxl, xlrd, lxml and duckdb not installed",
+}, async (t) => {
+  const py = probe.stdout.trim();
+  const { home, project, open, cards } = await fixture(t, py);
+  const files = ["east", "west"].map((d) => join(home, d, "input.xlsx"));
+  const setup = spawnSync(
+    py,
+    [
+      "-B",
+      "-c",
+      `from pathlib import Path
+import sys,openpyxl
+for path,values in zip(sys.argv[1:],[[1000,100],[1500,260]]):
+    p=Path(path)
+    p.parent.mkdir()
+    w=openpyxl.Workbook()
+    w.active.append(values)
+    w.save(path)`,
+      ...files,
+    ],
+    { encoding: "utf8" }
+  );
+  assert.equal(setup.status, 0, setup.stderr);
+  const before = await Promise.all(files.map((f) => readFile(f)));
+  const first = await open("s", "/replicate", files);
+  if (process.platform === "darwin" && process.env.VELOOM_DISABLE_OS_SANDBOX !== "1") {
+    const other = join(home, "east", "not-selected.xlsx");
+    await writeFile(other, "sibling");
+    const check = await first.python(
+      `import sys
+for path,mode in [(sys.argv[1],"r+b"),(sys.argv[2],"rb")]:
+    try:
+        with open(path,mode): pass
+    except PermissionError: continue
+    raise RuntimeError("unexpected access")
+print("protected")`,
+      [files[0], other]
+    );
+    assert.equal(check.stdout.trim(), "protected");
+  }
+  const supplement = join(home, "supplement.csv");
+  await writeFile(supplement, "name,value\ncredit,3");
+  const manifest = await first.supplement?.([
+    { kind: "file", path: supplement, id: "extra", name: "supplement.csv" },
+  ]);
+  assert.ok(manifest?.includes(supplement));
+  assert.equal(
+    (await first.python("import sys;print(open(sys.argv[1]).read())", [supplement])).stdout.trim(),
+    "name,value\ncredit,3"
+  );
+  const load = await first.python(
+    `import os,sys,duckdb,openpyxl
+db=duckdb.connect(os.path.join(os.environ['VELOOM_SCRATCH_DIR'],'relay.duckdb'))
+db.execute('create table source(gross integer, internal integer)')
+for p in sys.argv[1:]:
+    db.execute('insert into source values(?,?)',next(openpyxl.load_workbook(p,read_only=True).active.values))
+db.close()
+print("ready")`,
+    files
+  );
+  assert.equal(load.stdout.trim(), "ready");
+  await first.call("veloom_update_goal", {
+    expectedRevision: 1,
+    status: "waiting_user",
+    progressSummary: "抵销？",
+  });
+  await first.toolset.dispose();
+  const next = await open("s", "逐笔抵销");
+  assert.ok(files.every((file) => next.dynamicTurnParts.join("").includes(file)));
+  await next.call("veloom_update_goal", { expectedRevision: 2, status: "active" });
+  const data = await next.python(
+    `import sys,os,duckdb,openpyxl
+from veloom_office_kit import write_dual_formula,finalize_xlsx_dual_cache
+db=duckdb.connect(os.path.join(os.environ['VELOOM_SCRATCH_DIR'],'relay.duckdb'))
+w=openpyxl.Workbook()
+s=w.active
+values={}
+for i,(g,t,n) in enumerate(db.execute('select gross,internal,gross-internal from source order by gross').fetchall(),1):
+    s.append([g,t])
+    values.update(write_dual_formula(s,f'C{i}',f'=A{i}-B{i}',n))
+w.save(sys.argv[1])
+finalize_xlsx_dual_cache(sys.argv[1],values)
+db.close()`,
+    [join(project.path, "Net.xlsx")]
+  );
+  assert.equal(data.ok, true);
+  const check = spawnSync(
+    py,
+    [
+      "-B",
+      "-c",
+      `import openpyxl,sys
+for cached in [True,False]:
+    ws=openpyxl.load_workbook(sys.argv[1],data_only=cached).active
+    print(ws['C1'].value,ws['C2'].value)`,
+      join(project.path, "Net.xlsx"),
+    ],
+    { encoding: "utf8" }
+  );
+  assert.equal(check.stdout.trim(), "900 1240\n=A1-B1 =A2-B2");
+  assert.deepEqual(await readdir(project.path), ["Net.xlsx"]);
+  assert.deepEqual(await Promise.all(files.map((f) => readFile(f))), before);
+  assert.equal(cards.length, 1);
+  await next.call("veloom_update_goal", { expectedRevision: 3, status: "complete" });
+  await next.toolset.dispose();
+  const later = await open("s", "/replicate", files);
+  assert.equal(
+    (await later.python("import os; print(os.listdir(os.environ['VELOOM_SCRATCH_DIR']))")).stdout.trim(),
+    "[]"
+  );
+  await later.toolset.dispose();
+});
+
+test("replication: single click enables the runtime, and each extra installation is separately confirmed", async (t) => {
+  const { open, service, cards, decision } = await fixture(t);
+  let ready = false;
+  let installs = 0;
+  service.isReady = async () => ready;
+  service.install = async () => {
+    ready = true;
+    installs++;
+    return { ok: true, status: await service.getStatus() };
+  };
+  service.installPackages = async (packages) => ({ ok: true, installed: [...packages] });
+  const ordinary = await open("o", "normal");
+  assert.equal((await ordinary.python("anything")).actionRequired, "enable_portable_runtime");
+  await ordinary.toolset.dispose();
+  const declined = await open("m", "/replicate");
+  decision.choice = "reject";
+  const denied = await declined.toolset.executeTool(
+    "veloom_run_python",
+    { code: "a" },
+    AbortSignal.timeout(5000)
+  );
+  assert.ok(denied.isError);
+  assert.equal(installs, 0);
+  await declined.toolset.dispose();
+  const ws = await open("m", "继续启用并计算");
+  decision.choice = "allow_once";
+  assert.match((await ws.python("first script")).stdout, /first script/);
+  assert.equal(installs, 1);
+  assert.equal(cards.length, 3);
+  for (let i = 0; i < 2; i++)
+    await ws.call("veloom_run_python", { action: "install_packages", packages: ["pytest"] });
+  assert.equal(cards.length, 5);
+  for (const i of [0, 1, 3, 4]) assert.ok(!cards[i].options.some((x) => x.optionId === "allow_always"));
+  await ws.toolset.dispose();
+});
+
+test("replication: folders preserve nested names, role changes and omissions without treating enumeration order as a target", async (t) => {
+  const { home, project, rt } = await fixture(t);
+  const folder = join(home, "selected");
+  const inputs = Array.from({ length: 34 }, (_, i) => join(folder, String(i), "部门.xls"));
+  for (const path of [...inputs, join(folder, ".hidden", "hidden.xlsx"), join(folder, "0", "~$lock.xls")]) {
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(path, "");
+  }
+  const pick: PromptAttachment = {
+    kind: "file",
+    id: "folder",
+    name: "selected",
+    path: folder,
+    isDirectory: true,
+  };
+  const target: PromptAttachment = {
+    kind: "file",
+    id: "a",
+    path: inputs[0],
+    name: "部门.xls",
+    replicationRole: "target",
+  };
+  const missing: PromptAttachment = {
+    kind: "file",
+    id: "b",
+    path: join(home, "lost.xlsx"),
+    name: "lost.xlsx",
+  };
+  const authorized = new Set([folder, inputs[0], missing.path!]);
+  const selected = currentReplicationInputs(
+    "答疑",
+    [{ ...target, replicationRole: undefined }, missing],
+    [{ role: "user", content: "/replicate", attachments: [pick, target] }],
+    authorized
+  );
+  const expanded = await expandReplicationInputs(
+    selected,
+    project.path,
+    rt.dataDir,
+    [],
+    AbortSignal.timeout(5000)
+  );
+  assert.deepEqual(expanded.paths, new Set(inputs));
+  const { files, unreadable } = JSON.parse(expanded.prompt);
+  assert.deepEqual(
+    files.filter((f: { role?: string }) => f.role),
+    [{ path: inputs[0], role: "target" }]
+  );
+  assert.deepEqual(unreadable, ["lost.xlsx"]);
+});
+
+test("replication: independent three-department reference and next month replay retain formula, period values and chart", {
+  skip: probe.status === 0 ? false : "Python Office packages unavailable",
+}, async (t) => {
+  const py = probe.stdout.trim();
+  const { open, home, project, site } = await fixture(t, py);
+  const files = (period: string) => ["A", "B", "C"].map((unit) => join(home, period, unit, "明细.xlsx"));
+  const reference = join(home, "reference.xlsx");
+  const setup = spawnSync(
+    py,
+    [
+      "-B",
+      "-c",
+      `from pathlib import Path
+import sys,openpyxl
+from openpyxl.chart import BarChart,Reference
+for path,values in zip(sys.argv[1:7],[(300,60),(200,40),(500,0),(450,100),(550,60),(500,100)]):
+    p=Path(path)
+    p.parent.mkdir(parents=True)
+    book=openpyxl.Workbook()
+    book.active.append(["金额","内部交易"])
+    book.active.append(values)
+    book.save(path)
+w=openpyxl.Workbook()
+s=w.active
+s.title="部门"
+for i,net in enumerate([240,160,500],1): s.append([i,net])
+total=w.create_sheet("汇总")
+total["A1"]="=SUM('部门'!B1:B3)"
+chart=BarChart()
+chart.add_data(Reference(s,min_col=2,min_row=1,max_row=3))
+total.add_chart(chart,"B2")
+w.save(sys.argv[7])`,
+      ...files("one"),
+      ...files("two"),
+      reference,
+    ],
+    { encoding: "utf8" }
+  );
+  assert.equal(setup.status, 0, setup.stderr);
+  const initial = await open("jan", "/replicate", [...files("one"), reference]);
+  assert.ok(initial.dynamicTurnParts.join("").includes('"role":"target"'));
+  await initial.call("veloom_update_goal", {
+    status: "waiting_user",
+    expectedRevision: 1,
+    progressSummary: "抵销依据是什么？",
+  });
+  await initial.toolset.dispose();
+  const confirm = await open("jan", "按内部交易实际金额抵销");
+  assert.ok([...files("one"), reference].every((file) => confirm.dynamicTurnParts.join("").includes(file)));
+  await confirm.call("veloom_update_goal", { status: "active", expectedRevision: 2 });
+  // Simulate the model's tool calls. The generator sees only its input rows, never the target or expected totals.
+  const generate = `import openpyxl,sys,os
+from decimal import Decimal
+from openpyxl.chart import BarChart,Reference
+from veloom_office_kit import write_dual_formula,finalize_xlsx_dual_cache
+w=openpyxl.Workbook()
+s=w.active
+s.title="部门"
+tot=Decimal(0)
+for i,path in enumerate(sys.argv[2:],1):
+    source=openpyxl.load_workbook(path,read_only=True).active
+    gross,internal=next(source.iter_rows(min_row=2,values_only=True))
+    net=Decimal(str(gross))-Decimal(str(internal))
+    tot+=net
+    s.append([i,net])
+total=w.create_sheet("汇总")
+cache=write_dual_formula(total,"A1",f"=SUM('部门'!B1:B{i})",tot,"#,##0.00")
+cache.update(write_dual_formula(total,"A2","=A1>0",tot>0))
+cache.update(write_dual_formula(total,"A3",'="核对"',"核对"))
+chart=BarChart()
+chart.add_data(Reference(s,min_col=2,min_row=1,max_row=i))
+total.add_chart(chart,"B2")
+w.save(sys.argv[1])
+finalize_xlsx_dual_cache(sys.argv[1],cache)`;
+  const rehearsalDir = (await confirm.python("import os; print(os.getcwd())")).stdout.trim();
+  assert.match(rehearsalDir, /scratch-sessions/);
+  const jan = join(rehearsalDir, "Jan.xlsx");
+  const feb = join(project.path, "Feb.xlsx");
+  const verify = (path: string, expected: number[], overall: number) => {
+    const check = spawnSync(
+      py,
+      [
+        "-B",
+        "-c",
+        `import sys,openpyxl,json
+def read(path):
+    w=openpyxl.load_workbook(path)
+    s=w["汇总"]
+    return [s["A1"].value,s._charts[0].series[0].val.numRef.f]
+assert read(sys.argv[1])==read(sys.argv[2])
+w=openpyxl.load_workbook(sys.argv[1],data_only=True)
+print(json.dumps([list(row[1] for row in w["部门"].values),[row[0] for row in w["汇总"].values]]))`,
+        path,
+        reference,
+      ],
+      { encoding: "utf8" }
+    );
+    assert.equal(check.status, 0, check.stderr);
+    assert.deepEqual(JSON.parse(check.stdout), [expected, [overall, true, "核对"]]);
+  };
+  await confirm.python(generate, ["Jan.xlsx", ...files("one")]);
+  assert.ok(!(await readdir(project.path)).includes("Jan.xlsx"));
+  verify(jan, [240, 160, 500], 900);
+  await confirm.call("veloom_save_personal_skill", {
+    name: "合并净额",
+    description: "按月汇总",
+    targetFormat: "xlsx",
+    stepsMarkdown: "对每个部门逐笔抵销实际内部交易，合计净额，保留跨表求和与柱状图。",
+  });
+  await confirm.call("veloom_update_goal", { status: "complete", expectedRevision: 3 });
+  await confirm.toolset.dispose();
+  await writeFile(join(site, "veloom_office_kit.py"), "raise RuntimeError('obsolete kit')");
+  const replay = await open("feb", "/replay 合并净额", files("two"));
+  assert.match(replay.systemParts.join(""), /逐笔抵销实际内部交易/);
+  assert.ok(!replay.dynamicTurnParts.join("").includes(reference));
+  await replay.python(generate, ["Feb.xlsx", ...files("two")]);
+  verify(feb, [350, 490, 400], 1240);
+  await replay.call("veloom_update_goal", { status: "complete", expectedRevision: 1 });
+  await replay.toolset.dispose();
+});

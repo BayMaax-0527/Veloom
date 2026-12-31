@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
-import type { ManagedPersonalSkill } from "@veloom/shared/Types.js";
 import { detectPersonalSkillSensitiveRisks } from "@veloom/config-store/StorePersonalSkills.js";
+import type { ManagedPersonalSkill, SavePersonalSkillInput, SessionGoalState } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
+
 export { SAVE_PERSONAL_SKILL_TOOL_DEF, SAVE_PERSONAL_SKILL_TOOL_NAME } from "./BaseCapabilityTools.js";
 
-const MAX_PERSONAL_SKILL_BODY_BYTES = 32 * 1024;
+const MAX_PERSONAL_SKILL_BODY_BYTES = 64 * 1024;
 
 export interface PersonalSkillReviewDecision {
   approved: boolean;
@@ -16,6 +17,8 @@ export interface PersonalSkillReviewDecision {
 
 interface PendingPersonalSkillReview {
   rt: MainRuntime;
+  onReviewed?: () => void;
+  metadata: Pick<SavePersonalSkillInput, "kind" | "targetFormat" | "overwriteManagedId">;
   finish: (result: ApiToolExecResult) => void;
   cleanup: () => void;
 }
@@ -33,6 +36,7 @@ export async function resolvePendingPersonalSkillReview(
   }
   const runtimeMod = await import("./MainRuntime.js");
   if (!decision.approved) {
+    pending.onReviewed?.();
     pending.cleanup();
     runtimeMod.sendEvent?.(rt, { type: "personal_skill_review_resolved", requestId });
     pending.finish({ outputText: "用户已取消保存该个人技能，未写入任何文件。" });
@@ -43,9 +47,13 @@ export async function resolvePendingPersonalSkillReview(
   const description = (decision.description ?? "").trim();
   const body = (decision.body ?? "").trim();
   try {
-    const saved = await rt.configStore.savePersonalSkill({ name, description, body });
+    const saved = await rt.configStore.savePersonalSkill({ name, description, body, ...pending.metadata });
     await rt.loomCore?.sourceChanged?.("plugin");
-    await runtimeMod.closeAllLiveSessions?.(rt, { preserveActiveTurns: true });
+    // Replay resolves the managed item on each turn. Reloading every session here
+    // would revoke unrelated grants and invalidate the current goal's final update.
+    if (saved.kind !== "replication")
+      await runtimeMod.closeAllLiveSessions?.(rt, { preserveActiveTurns: true });
+    pending.onReviewed?.();
     pending.cleanup();
     runtimeMod.sendEvent?.(rt, { type: "personal_skill_review_resolved", requestId });
     pending.finish({
@@ -54,7 +62,10 @@ export async function resolvePendingPersonalSkillReview(
         id: saved.id,
         name: saved.name,
         description: saved.description,
-        usage: `可在后续对话中通过 /${saved.name} 或按需调用该个人技能，也可在「插件 → 技能」中编辑、停用或移入废纸篓。`,
+        usage:
+          saved.kind === "replication"
+            ? `/replay ${saved.name}`
+            : `可在后续对话中通过 /${saved.name} 或按需调用该个人技能，也可在「插件 → 技能」中编辑、停用或移入废纸篓。`,
       }),
     });
     return { ok: true, skill: saved };
@@ -70,7 +81,9 @@ export async function resolvePendingPersonalSkillReview(
 export async function executeSavePersonalSkillTool(
   rt: MainRuntime,
   args: Record<string, unknown>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  replication?: SessionGoalState["replication"],
+  onReviewed?: () => void
 ): Promise<ApiToolExecResult> {
   signal?.throwIfAborted();
   const name = typeof args.name === "string" ? args.name.trim() : "";
@@ -87,11 +100,22 @@ export async function executeSavePersonalSkillTool(
   }
   if (Buffer.byteLength(body, "utf8") > MAX_PERSONAL_SKILL_BODY_BYTES) {
     return {
-      outputText: "保存失败：技能步骤正文超过 32 KiB 上限，请精简为可复用步骤后再保存。",
+      outputText: "保存失败：技能步骤正文超过 64 KiB 上限，请精简为可复用步骤后再保存。",
       isError: true,
     };
   }
 
+  const metadata: PendingPersonalSkillReview["metadata"] = {};
+  if (args.mode === "update") {
+    if (!replication?.skillId) return { isError: true, outputText: "没有选中的复刻技能，无法原地更新。" };
+    metadata.overwriteManagedId = replication.skillId;
+  }
+  if (replication) {
+    metadata.kind = "replication";
+    const format = args.targetFormat;
+    if (format === "xlsx" || format === "xlsm" || format === "pptx" || format === "docx")
+      metadata.targetFormat = format;
+  }
   const win = rt.mainWindow;
   if (!win || win.isDestroyed() || !win.isVisible()) {
     return {
@@ -126,7 +150,7 @@ export async function executeSavePersonalSkillTool(
       resolve(result);
     };
 
-    pendingReviews.set(requestId, { rt, finish, cleanup });
+    pendingReviews.set(requestId, { rt, finish, cleanup, metadata, onReviewed });
     signal?.addEventListener("abort", onAbort, { once: true });
     win.once("closed", onWindowClosed);
 

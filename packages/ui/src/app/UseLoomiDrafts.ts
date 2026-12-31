@@ -1,12 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
 import type { LiteDomain } from "@veloom/shared/LoomLite";
 import type { SelectionQuotePayload } from "@veloom/shared/SelectionQuote.js";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
 
 type Mode = "chat" | "record" | "todo";
 type Destination = Exclude<Mode, "chat">;
 export type LoomiAttachment =
-  | { id: string; kind: "file"; name: string; path: string; isExternal: true }
+  | {
+      id: string;
+      kind: "file";
+      name: string;
+      path: string;
+      isExternal: true;
+      replicationRole?: "source" | "target";
+    }
   | { id: string; kind: "image"; name: string; mimeType: string; dataBase64: string; size: number }
   | { id: string; kind: "quote"; name: string; quote: SelectionQuotePayload };
 interface Draft {

@@ -1,7 +1,3 @@
-import { WORKBENCH_WINDOW_ARG_FLAG, type WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
-import { contextBridge, ipcRenderer, webUtils } from "electron";
-import { buildDetachedWorkbenchApi } from "./PreloadDetachedWorkbench.js";
-import type { MatterTurnTarget } from "@veloom/shared/MatterAttachment.js";
 import type {
   AcpProviderId,
   ActiveCanvasState,
@@ -24,6 +20,10 @@ import type {
   VeloomPushEventMap,
   VeloomTypedInvokeChannel,
 } from "@veloom/shared";
+import type { MatterTurnTarget } from "@veloom/shared/MatterAttachment.js";
+import { WORKBENCH_WINDOW_ARG_FLAG, type WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
+import { buildDetachedWorkbenchApi } from "./PreloadDetachedWorkbench.js";
 
 export function invokeContract<C extends VeloomTypedInvokeChannel>(
   channel: C,
@@ -39,6 +39,19 @@ function subscribePushEvent<C extends VeloomPushChannel>(
   const wrapped = (_event: Electron.IpcRendererEvent, payload: VeloomPushEventMap[C]) => listener(payload);
   ipcRenderer.on(channel, wrapped);
   return () => ipcRenderer.removeListener(channel, wrapped);
+}
+
+async function inspectPathBatches(
+  paths: string[],
+  inspect: (batch: string[]) => Promise<LocalAttachmentIntakeResult>
+) {
+  const result: LocalAttachmentIntakeResult = { attachments: [], warnings: [] };
+  for (let start = 0; start < paths.length; start += 64) {
+    const batch = await inspect(paths.slice(start, start + 64));
+    result.attachments.push(...batch.attachments);
+    result.warnings.push(...batch.warnings);
+  }
+  return result;
 }
 
 const api: VeloomApi = {
@@ -167,8 +180,10 @@ const api: VeloomApi = {
     pickExternalPaths: () => ipcRenderer.invoke("veloom:files:pickExternalPaths"),
     pickLocalAttachments: (projectRoot?: string | null) =>
       ipcRenderer.invoke("veloom:files:pickLocalAttachments", projectRoot ?? null),
-    inspectLocalPaths: (rawPaths: string[], projectRoot?: string | null) =>
-      ipcRenderer.invoke("veloom:files:inspectLocalPaths", rawPaths, projectRoot ?? null),
+    inspectLocalPaths: (rawPaths, projectRoot, purpose) =>
+      inspectPathBatches(rawPaths, (batch) =>
+        ipcRenderer.invoke("veloom:files:inspectLocalPaths", batch, projectRoot ?? null, purpose)
+      ),
     resolveDroppedFiles: async (files: File[], projectRoot?: string | null, extraPaths?: string[]) => {
       const nativePathSet = new Set<string>();
       const extraPathSet = new Set<string>();
@@ -223,21 +238,15 @@ const api: VeloomApi = {
       const attachments: PromptAttachment[] = [];
       const nativePaths = Array.from(nativePathSet);
       if (nativePaths.length > 0) {
-        const inspectedNative = (await ipcRenderer.invoke(
-          "veloom:files:inspectNativeDrop",
-          nativePaths,
-          projectRoot ?? null
-        )) as LocalAttachmentIntakeResult;
+        const inspectedNative = await inspectPathBatches(nativePaths, (batch) =>
+          ipcRenderer.invoke("veloom:files:inspectNativeDrop", batch, projectRoot ?? null)
+        );
         attachments.push(...inspectedNative.attachments);
         warnings.push(...inspectedNative.warnings);
       }
       const projectPaths = Array.from(extraPathSet);
       if (projectPaths.length > 0) {
-        const inspectedProject = (await ipcRenderer.invoke(
-          "veloom:files:inspectLocalPaths",
-          projectPaths,
-          projectRoot ?? null
-        )) as LocalAttachmentIntakeResult;
+        const inspectedProject = await api.files.inspectLocalPaths(projectPaths, projectRoot);
         attachments.push(...inspectedProject.attachments);
         warnings.push(...inspectedProject.warnings);
       }

@@ -159,9 +159,11 @@ export function useAppAgentRuntime({
               ? "ac.goal.statusActive"
               : g.status === "paused"
                 ? "ac.goal.statusPaused"
-                : g.status === "blocked"
-                  ? "ac.goal.statusBlocked"
-                  : "ac.goal.statusComplete";
+                : g.status === "waiting_user"
+                  ? "ac.goal.statusWaitingUser"
+                  : g.status === "blocked"
+                    ? "ac.goal.statusBlocked"
+                    : "ac.goal.statusComplete";
           pushFloatingToast(
             t("ac.goal.statusToast", {
               round: g.roundCount,

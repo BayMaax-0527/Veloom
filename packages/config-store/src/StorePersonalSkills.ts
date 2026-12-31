@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import { moveProjectEntryExclusive } from "@veloom/shared/ProjectFiles.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import type {
   ManagedPersonalSkill,
@@ -14,9 +14,9 @@ import { readJson } from "./StoreHelpers.js";
 import { assertNoSymlinksUnder, parseSkillFrontmatter, scanSkillsDir } from "./StorePluginFs.js";
 
 export const PERSONAL_SKILLS_REGISTRY_FILE = "personal-skills.json";
-const MAX_SKILL_BODY_BYTES = 32 * 1024;
+const MAX_SKILL_BODY_BYTES = 64 * 1024;
 
-export interface PersistedPersonalSkillRecord {
+export interface PersistedPersonalSkillRecord extends Pick<ManagedPersonalSkill, "kind" | "targetFormat"> {
   id: string;
   slug: string;
   name: string;
@@ -26,6 +26,15 @@ export interface PersistedPersonalSkillRecord {
   pendingRestoreApproval?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+function personalSkillMetadata(input: Pick<ManagedPersonalSkill, "kind" | "targetFormat">) {
+  if (input.kind !== "replication") return {};
+  const format = input.targetFormat;
+  return {
+    kind: "replication" as const,
+    ...(format && ["xlsx", "xlsm", "pptx", "docx"].includes(format) ? { targetFormat: format } : {}),
+  };
 }
 
 export interface PersistedPersonalSkillsRegistry {
@@ -77,15 +86,27 @@ export function extractPersonalSkillBody(markdown: string): string {
  * Pure ASCII heuristic check for obvious private identifiers that should not be
  * persisted into a cross-project personal skill without explicit user review.
  */
+const localUserPath = /(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s"'`]+/;
+const credential = /\b(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/-]{16,}|ghp_[A-Za-z0-9]{20,})\b/;
+function assertReplicationContent(text: string): void {
+  if (
+    localUserPath.test(text) ||
+    credential.test(text) ||
+    /(?:^|\s)(?:cookie|set-cookie|password|api[_-]?key|access[_-]?token)\s*[:=]\s*[^\s]+/im.test(text)
+  ) {
+    throw new Error("请移除复刻技能中的凭证或本机用户路径。");
+  }
+}
+
 export function detectPersonalSkillSensitiveRisks(text: string): string[] {
   const warnings: string[] = [];
   if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(text)) {
     warnings.push("包含疑似邮箱地址");
   }
-  if (/(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s"'`]+/.test(text)) {
+  if (localUserPath.test(text)) {
     warnings.push("包含疑似本机绝对文件路径");
   }
-  if (/\b(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/-]{16,}|ghp_[A-Za-z0-9]{20,})\b/.test(text)) {
+  if (credential.test(text)) {
     warnings.push("包含疑似令牌或密钥");
   }
   return warnings;
@@ -161,6 +182,7 @@ export function sanitizePersonalSkillsRegistryForRestore(
     result.push({
       id: item.id,
       slug,
+      ...personalSkillMetadata(item),
       name: item.name.trim(),
       description: typeof item.description === "string" ? item.description.trim() : "",
       enabled: Boolean(sameApprovedLocal),
@@ -242,6 +264,7 @@ async function hydrateRecord(
     return null;
   }
   return {
+    ...personalSkillMetadata(rec),
     id: rec.id,
     slug: rec.slug,
     name: rec.name,
@@ -291,7 +314,7 @@ export function savePersonalSkillOp(
     if (!name || name.length > 64) throw new Error("技能名称不能为空且不超过 64 个字符");
     if (!description || description.length > 220) throw new Error("技能简介不能为空且不超过 220 个字符");
     if (!body || Buffer.byteLength(body, "utf8") > MAX_SKILL_BODY_BYTES) {
-      throw new Error("技能正文不能为空且不能超过 32 KiB");
+      throw new Error("技能正文不能为空且不能超过 64 KiB");
     }
 
     const markdown = buildPersonalSkillMarkdown(name, description, body);
@@ -302,7 +325,11 @@ export function savePersonalSkillOp(
     // Idempotent duplicate submission returns existing verified record
     if (!input.overwriteManagedId) {
       const exactSame = registry.skills.find(
-        (s) => normalizeSkillName(s.name) === normName && s.contentSha256 === contentSha256
+        (s) =>
+          normalizeSkillName(s.name) === normName &&
+          s.contentSha256 === contentSha256 &&
+          (s.kind ?? "general") === (input.kind ?? "general") &&
+          s.targetFormat === input.targetFormat
       );
       if (exactSame) {
         const hydrated = await hydrateRecord(ctx.configDir, exactSame);
@@ -315,6 +342,10 @@ export function savePersonalSkillOp(
       : undefined;
     if (input.overwriteManagedId && !editingRecord) {
       throw new Error("只能更新由 Veloom 管理的个人技能，不可修改第三方或项目技能");
+    }
+
+    if (input.kind === "replication" || editingRecord?.kind === "replication") {
+      assertReplicationContent([name, description, body].join("\n"));
     }
 
     // Check name collisions with other managed or unmanaged personal skills
@@ -385,6 +416,7 @@ export function savePersonalSkillOp(
             updatedAt: nowIso,
           };
 
+      Object.assign(record, personalSkillMetadata(input));
       const nextSkills = editingRecord
         ? registry.skills.map((s) => (s.id === editingRecord.id ? record : s))
         : [...registry.skills, record];
@@ -396,6 +428,7 @@ export function savePersonalSkillOp(
       }
 
       return {
+        ...personalSkillMetadata(record),
         id: record.id,
         slug: record.slug,
         name: record.name,

@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { t } from "@veloom/shared/I18n.js";
 import {
   BarChart3,
   ChevronLeft,
@@ -19,7 +18,8 @@ import {
   ScrollText,
   X,
 } from "lucide-react";
-import { t } from "@veloom/shared/I18n.js";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import {
@@ -31,7 +31,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../primitives/Dialog.js";
-import { MindMapBranchLabel } from "./mindmap/MindMapBranchSelection.js";
 import { matterCaption } from "./CoreOverview.js";
 import { AttachmentImageLightbox, ImageAnnotateLightbox } from "./ImageAnnotateLightbox.js";
 import {
@@ -40,12 +39,15 @@ import {
   revokeTempAttachmentPathsSafe,
 } from "./ImageAnnotateTypes.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
+import { MindMapBranchLabel } from "./mindmap/MindMapBranchSelection.js";
+import { ReplicationRole } from "./ReplicationRole.js";
 import { getAttachmentDocScope } from "./ScopedPreviewSelection.js";
 
 export { AttachmentImageLightbox };
+
+import type { MessageRecord, PromptAttachment } from "@veloom/shared";
 import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
 import { matterAttachmentHandle, matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
-import type { MessageRecord, PromptAttachment } from "@veloom/shared";
 
 const WHEEL_LINE_PX = 16;
 
@@ -507,8 +509,37 @@ function UploadDisabledIllustration() {
   );
 }
 
+// Two workbooks in different departments often share both a filename and a size.
+// Include enough parent folders to tell them apart on the existing second line.
+function duplicateFileFolders(attachments: PromptAttachment[]) {
+  const groups = new Map<string, PromptAttachment[]>();
+  for (const item of attachments) {
+    if (item.kind !== "file" || !item.path || item.isDirectory) continue;
+    const group = groups.get(item.name) ?? [];
+    group.push(item);
+    groups.set(item.name, group);
+  }
+  const labels = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const folders = group.map((item) => item.path!.split(/[\\/]/).slice(0, -1));
+    for (let depth = 1; ; depth++) {
+      const tails = folders.map((parts) => parts.slice(-depth).join("/") || "/");
+      if (new Set(tails).size === group.length || folders.every((parts) => parts.length <= depth)) {
+        group.forEach((item, index) => {
+          labels.set(item.id, tails[index]);
+        });
+        break;
+      }
+    }
+  }
+  return labels;
+}
+
 /** DSH horizontal attachment rail inside the composer card. */
 export function ComposerAttachmentRail({
+  roles,
+  distinguishFiles,
   attachments,
   onRemove,
   onUpdateAttachment,
@@ -516,6 +547,8 @@ export function ComposerAttachmentRail({
   allowCorrection,
 }: {
   attachments: PromptAttachment[];
+  roles?: ReadonlyMap<string, "source" | "target">;
+  distinguishFiles?: boolean;
   allowCorrection?: boolean;
   onRemove: (id: string) => void;
   onUpdateAttachment?: (id: string, next: PromptAttachment) => void;
@@ -591,6 +624,7 @@ export function ComposerAttachmentRail({
   };
 
   if (attachments.length === 0) return null;
+  const folders = distinguishFiles ? duplicateFileFolders(attachments) : undefined;
 
   return (
     <>
@@ -662,7 +696,11 @@ export function ComposerAttachmentRail({
                 : att.isDirectory
                   ? tr("cm.att.typeFolder")
                   : tr("cm.att.typeFile");
-            const removeLabel = tr("cm.att.removeTyped", { type: removeType, name: att.name });
+            const folder = folders?.get(att.id);
+            const fileLabel = folder ? `${folder}/${att.name}` : att.name;
+            const removeLabel = tr("cm.att.removeTyped", { type: removeType, name: fileLabel });
+            const role = roles?.get(att.id);
+
             const cardContent = (
               <>
                 <span className={`vl-att-file-icon is-${cat}`} aria-hidden="true">
@@ -681,6 +719,8 @@ export function ComposerAttachmentRail({
                   >
                     {att.nodeIds ? (
                       <MindMapBranchLabel reference={att} label={attachmentMetaText(att)} />
+                    ) : folder ? (
+                      `${folder} · ${attachmentMetaText(att)}`
                     ) : (
                       attachmentMetaText(att)
                     )}
@@ -714,6 +754,13 @@ export function ComposerAttachmentRail({
                   </button>
                 ) : (
                   cardContent
+                )}
+                {role && onUpdateAttachment && (
+                  <ReplicationRole
+                    name={fileLabel}
+                    role={role}
+                    onChange={(replicationRole) => onUpdateAttachment(att.id, { ...att, replicationRole })}
+                  />
                 )}
                 <button
                   type="button"

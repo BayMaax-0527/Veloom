@@ -550,3 +550,40 @@ export async function closeLiveSession(rt: MainRuntime, sessionId: string): Prom
     await moveToSystemTrash(existing.authorizationFile).catch(() => {});
   }
 }
+
+const WIN_CMD_META_RE = /[\r\n\0&|<>^%!"]/;
+
+export function buildNormalizedPathEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  prependDirs: readonly string[],
+  platform: NodeJS.Platform = process.platform
+): NodeJS.ProcessEnv {
+  const isWin = platform === "win32";
+  const sep = isWin ? ";" : ":";
+  const out: NodeJS.ProcessEnv = {};
+  const existing: string[] = [];
+  let pathKey = isWin ? "Path" : "PATH";
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (isWin ? key.toLowerCase() === "path" : key === "PATH") {
+      if (isWin && key !== "PATH") pathKey = key;
+      if (typeof value === "string" && value.trim()) existing.push(value);
+      continue;
+    }
+    out[key] = value;
+  }
+  out[pathKey] = Array.from(
+    new Set([...prependDirs.filter(Boolean), ...existing.flatMap((v) => v.split(sep)).filter(Boolean)])
+  ).join(sep);
+  return out;
+}
+
+export function buildProbeExecSpec(
+  cliPath: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): { file: string; args: string[] } | null {
+  if (platform !== "win32" || !/\.(?:cmd|bat)$/i.test(cliPath)) return { file: cliPath, args: [...args] };
+  if (WIN_CMD_META_RE.test(cliPath) || args.some((arg) => WIN_CMD_META_RE.test(arg))) return null;
+  return { file: env.ComSpec || env.COMSPEC || "cmd.exe", args: ["/d", "/c", cliPath, ...args] };
+}

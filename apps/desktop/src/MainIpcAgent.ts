@@ -57,6 +57,9 @@ export function registerAgentIpc(rt: MainRuntime): void {
       rt.jobRegistry?.resetWakeCounter(sessionId);
       rt.crossSessionGuard?.onHumanTurn(sessionId);
       const item = inbox.steer(trimmed, "user", validAttachments);
+      const goal = rt.goalDriver?.getGoal?.(sessionId);
+      if (goal?.replication && goal.status === "waiting_user")
+        rt.sessionWorkflows.yieldQuestionForSteer(sessionId);
       if (!rt.activeTurns.has(sessionId)) {
         scheduleQueuedFollowupTurn(rt, sessionId, (t, a, o) => runFollowup(sessionId, t, a, o));
       } else {

@@ -2,28 +2,23 @@ import { createHash } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
+import { isChartFileName } from "./AttachmentTypes.js";
 import { documentIdentity, documentStamp } from "./DocumentIdentity.js";
+import { readOffice } from "./DocumentOffice.js";
 import {
-  documentReadSchema,
   type DocumentContent,
   type DocumentImage,
   type DocumentReadOptions,
   type DocumentScope,
+  documentReadSchema,
 } from "./DocumentReadContract.js";
-import { readOffice } from "./DocumentOffice.js";
 import { readSpreadsheet } from "./DocumentSpreadsheet.js";
-import { isChartFileName } from "./AttachmentTypes.js";
 import { readChart, readMap, readText } from "./DocumentText.js";
 import { loadImageFile, readPdf, selectImages } from "./DocumentVisual.js";
 import { formatEmlForDocumentReader, parseEmlFile } from "./EmlDocumentReader.js";
 import { safeSliceUtf16 } from "./OfficeXmlHelpers.js";
-import { MAX_OFFICE_ARCHIVE_BYTES } from "./SafeOfficeZip.js";
-import {
-  formatZipManifestForDocumentReader,
-  inspectZipBuffer,
-  MAX_ZIP_INSPECT_FILE_BYTES,
-} from "./ZipArchiveInspect.js";
 import { resolveProjectPath } from "./ProjectFiles.js";
+import { MAX_OFFICE_ARCHIVE_BYTES } from "./SafeOfficeZip.js";
 import {
   isBlockedSensitiveHostPath,
   isProtectedSensitiveFile,
@@ -35,6 +30,11 @@ import {
   isDirectCanonicalMatchAsync,
   pathsEqual,
 } from "./WinFsHelpers.js";
+import {
+  formatZipManifestForDocumentReader,
+  inspectZipBuffer,
+  MAX_ZIP_INSPECT_FILE_BYTES,
+} from "./ZipArchiveInspect.js";
 
 export { documentIdentity, guardDocumentEdit } from "./DocumentIdentity.js";
 export { safeSliceUtf16 } from "./OfficeXmlHelpers.js";
@@ -42,10 +42,10 @@ export const MAX_WHOLE_DOCUMENT_BYTES = 40 * 1024 * 1024;
 export const MAX_DELIMITED_DOCUMENT_BYTES = 100 * 1024 * 1024;
 export const MAX_PDF_DOCUMENT_BYTES = 120 * 1024 * 1024;
 export {
+  type DocumentReadOptions,
+  type DocumentScope,
   documentReadSchema,
   documentToolDescription,
-  type DocumentScope,
-  type DocumentReadOptions,
 } from "./DocumentReadContract.js";
 
 function expandTildePath(rawPath: string): string {
@@ -245,8 +245,10 @@ export async function readStructuredDocument(
   const image = [".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext);
   const mode = selectors.mode ?? (selectors.query ? "search" : "read");
   const layer =
-    selectors.layer ??
-    (mode === "read" && (image || selectors.imageNumbers || selectors.region) ? "image" : "text");
+    mode !== "read" && selectors.layer === "auto"
+      ? "text"
+      : (selectors.layer ??
+        (mode === "read" && (image || selectors.imageNumbers || selectors.region) ? "image" : "text"));
   const opts: DocumentReadOptions = {
     ...selectors,
     filePath: path,

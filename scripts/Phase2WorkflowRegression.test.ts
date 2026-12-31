@@ -11,25 +11,25 @@ import type { SessionStatusInfo, SessionWorkflowSnapshot, TimelineBlock } from "
 import {
   ACTION_CARD_TOOL_NAME,
   ASK_USER_TOOL_NAME,
-  EXIT_PLAN_MODE_TOOL_NAME,
-  PRESENT_FILES_TOOL_NAME,
-  TODO_WRITE_TOOL_NAME,
   buildDeliverableReferencePrompt,
   buildPlanModeSystemPrompt,
   clampAskUserTimeoutMs,
+  EXIT_PLAN_MODE_TOOL_NAME,
   executeAgentWorkflowTool,
   getWorkflowToolDefinitions,
   isPlanModeBlockedMutation,
+  PRESENT_FILES_TOOL_NAME,
   parsePlanSlashCommand,
+  TODO_WRITE_TOOL_NAME,
 } from "../apps/desktop/src/AgentWorkflowTools.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "../apps/desktop/src/IpcSchemas.js";
 import {
-  STALE_TODO_REMINDER_STEPS,
-  SessionWorkflowManager,
-  TIMED_QUESTION_PENDING_MESSAGE,
   normalizeAcpPlanEntriesToTodos,
   parseMarkdownChecklistToTodos,
+  SessionWorkflowManager,
+  STALE_TODO_REMINDER_STEPS,
+  TIMED_QUESTION_PENDING_MESSAGE,
 } from "../apps/desktop/src/SessionWorkflowState.js";
 import { WebSearchSessionGrantRegistry } from "../apps/desktop/src/WebSearchPolicy.js";
 import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
@@ -218,6 +218,24 @@ test("F04 AskUser: open-ended, blocking, timed non-hang + late steer/followup, a
     };
     assert.equal(openToolResult.answered, true);
     assert.equal(openToolResult.customText, "feat/workflows");
+
+    const interrupt = h.manager.askUser(h.session.id, { question: "Period?", mode: "blocking" });
+    const before = h.manager.getSnapshot(h.session.id).pendingQuestion!;
+    h.manager.yieldQuestionForSteer(h.session.id);
+    assert.equal((await interrupt).kind, "pending");
+    assert.deepEqual(h.manager.getSnapshot(h.session.id).pendingQuestion, before);
+    const later = h.manager.answerQuestion(h.session.id, { requestId: before.id, customText: "April" });
+    assert.equal(later.ok, true);
+    assert.equal(
+      h.manager.answerQuestion(h.session.id, { requestId: before.id, customText: "May" }).ok,
+      false
+    );
+    h.getInbox(h.session.id).clear();
+    const second = h.manager.askUser(h.session.id, { question: "Period?", mode: "blocking" });
+    h.manager.yieldQuestionForSteer(h.session.id);
+    assert.equal((await second).kind, "pending");
+    h.manager.retireDeferredQuestion(h.session.id);
+    assert.equal(h.manager.getSnapshot(h.session.id).pendingQuestion, null);
 
     // 2) Timed mode non-hang + late steer when turn is active.
     const fastTimedBinding = {

@@ -41,6 +41,7 @@ export interface DirectSteerPersistenceContext {
     strict?: boolean
   ) => Promise<PromptAttachment[]>;
   sessionAuthorizedPaths: Set<string>;
+  supplement?: (attachments: readonly PromptAttachment[]) => Promise<string>;
   onUserMessageSaved: (messageId: string) => void;
   checkpointRecorder?: { setAnchorMessageId?: (id: string | null) => void } | null;
 }
@@ -179,7 +180,9 @@ export function createDirectSteerHandlers(ctx: DirectSteerPersistenceContext): {
       if (att.path) ctx.sessionAuthorizedPaths.add(att.path);
     }
     const promptBlocks = await buildPromptBlocks(ctx.rt, {
-      text: formatTurnInboxItemsForModel(items),
+      text: [await ctx.supplement?.(safeAttachments), formatTurnInboxItemsForModel(items)]
+        .filter(Boolean)
+        .join("\n\n"),
       attachments: safeAttachments,
       projectRoot: ctx.projectRoot,
       projectId: ctx.projectId,

@@ -496,6 +496,8 @@ export async function listSkillsOp(
           continue;
         }
         skill.managedPersonalId = managed.id;
+        if (managed.kind) skill.kind = managed.kind;
+        if (managed.targetFormat) skill.targetFormat = managed.targetFormat;
         skill.enabled = managed.enabled;
         skill.externallyModified = managed.externallyModified;
         skill.pendingRestoreApproval = managed.pendingRestoreApproval;

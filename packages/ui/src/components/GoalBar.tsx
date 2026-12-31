@@ -73,7 +73,8 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
 
   if (!goal) return null;
 
-  const isDisarmed = goal.activation === "disarmed" && goal.status !== "complete";
+  const isDisarmed =
+    goal.activation === "disarmed" && goal.status !== "complete" && goal.status !== "waiting_user";
   const isArmedActive = goal.status === "active" && goal.activation === "armed";
   const showResume =
     goal.status !== "complete" && (isDisarmed || goal.status === "paused" || goal.status === "blocked");
@@ -82,6 +83,8 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
     switch (goal.status) {
       case "active":
         return t("ac.goal.statusActive");
+      case "waiting_user":
+        return t("ac.goal.statusWaitingUser");
       case "paused":
         return t("ac.goal.statusPaused");
       case "blocked":

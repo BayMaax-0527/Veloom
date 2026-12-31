@@ -26,7 +26,7 @@ export const SAVE_PERSONAL_SKILL_TOOL_DEF: ApiToolDefinition = {
   name: SAVE_PERSONAL_SKILL_TOOL_NAME,
   kind: "edit",
   description:
-    "Save a user-requested reusable workflow as a Veloom-managed personal skill (SKILL.md). Only call this when the user explicitly asks to save a workflow as a personal skill. Strip all private names, prices, emails, local paths, tokens, and one-off approvals before calling; host confirmation is always required.",
+    "Save a user-requested reusable workflow as a Veloom-managed personal skill (SKILL.md). Only call on explicit request, including /replicate after independent verification. Strip credentials and absolute home paths; retain reusable business rules and dimensions for replication. For ordinary skills also remove private names, prices, emails, and one-off approvals. Host review is required.",
   inputSchema: {
     type: "object",
     properties: {
@@ -37,6 +37,17 @@ export const SAVE_PERSONAL_SKILL_TOOL_DEF: ApiToolDefinition = {
       description: {
         type: "string",
         description: "One-line summary of when to use this skill (max 220 chars)",
+      },
+      targetFormat: {
+        type: "string",
+        enum: ["xlsx", "xlsm", "docx", "pptx"],
+        description: "Main output format for replication skills.",
+      },
+      mode: {
+        type: "string",
+        enum: ["create", "update"],
+        description:
+          "Use update only when applying a user-requested lasting change to the selected replay skill.",
       },
       stepsMarkdown: {
         type: "string",
@@ -57,6 +68,9 @@ export interface BaseCapabilityBindings {
   sessionId?: string;
   jobRegistry?: JobRegistry;
   portableRuntime?: PortableRuntimeService;
+  pythonRunId?: string;
+  pythonInputPaths?: ReadonlySet<string>;
+  replication?: "replicate" | "replay";
   browserBridge?: BrowserBridge;
   transcribeAudioFile?: (
     filePath: string,
@@ -120,6 +134,10 @@ export async function executeBaseCapabilityTool(
       sessionId: ctx.bindings?.sessionId,
       jobRegistry: ctx.bindings?.jobRegistry,
       runtimeService: ctx.bindings?.portableRuntime,
+      runId: ctx.bindings?.pythonRunId,
+      replication: Boolean(ctx.bindings?.replication),
+      rehearsal: ctx.bindings?.replication === "replicate",
+      authorizedLocalPaths: ctx.bindings?.pythonInputPaths ?? ctx.authorizedLocalPaths,
       permissionPolicy: ctx.permissionPolicy,
       signal: ctx.signal,
       permit: ctx.permit,

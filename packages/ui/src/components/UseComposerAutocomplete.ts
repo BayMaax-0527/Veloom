@@ -80,8 +80,8 @@ export function useComposerAutocomplete({
     [value, caretPos, popoverDismissed]
   );
   const slashTrigger = useMemo(
-    () => (popoverDismissed || atTrigger ? null : detectSlashTrigger(value, caretPos)),
-    [value, caretPos, popoverDismissed, atTrigger]
+    () => (popoverDismissed || atTrigger ? null : detectSlashTrigger(value, caretPos, skills)),
+    [value, caretPos, popoverDismissed, atTrigger, skills]
   );
 
   const mentionOptions = useMemo<MentionOption[]>(
@@ -217,7 +217,7 @@ export function useComposerAutocomplete({
     const nextCaret = `/${opt.name} `.length;
     onChange(nextText);
     setCaretPos(nextCaret);
-    setPopoverDismissed(true);
+    setPopoverDismissed(opt.name !== "replay");
     requestAnimationFrame(() => {
       textareaRef.current?.focus();
       textareaRef.current?.setSelectionRange(nextCaret, nextCaret);

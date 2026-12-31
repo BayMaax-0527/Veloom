@@ -1,6 +1,7 @@
+import type { PortableRuntimeProgress, PortableRuntimeSource } from "@veloom/shared/Types.js";
 import { session } from "electron";
 import { z } from "zod";
-import type { PortableRuntimeProgress, PortableRuntimeSource } from "@veloom/shared/Types.js";
+import { hasPendingGoalRun } from "./GoalDriverHelpers.js";
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { PortableRuntimeService } from "./PortableRuntimeService.js";
@@ -21,7 +22,7 @@ async function resolveSystemProxyEnvForUrl(targetUrl: string): Promise<Record<st
 }
 
 export function createPortableRuntimeService(rt: MainRuntime): PortableRuntimeService {
-  return new PortableRuntimeService({
+  const service = new PortableRuntimeService({
     dataDir: rt.dataDir,
     fetchImpl: electronFetch,
     resolveProxyEnv: resolveSystemProxyEnvForUrl,
@@ -29,6 +30,13 @@ export function createPortableRuntimeService(rt: MainRuntime): PortableRuntimeSe
       sendTypedRendererEvent(rt.mainWindow, "veloom:runtime:installProgress", progress);
     },
   });
+  void service.scratch
+    .collectExpired((sessionId, runId) => {
+      const goal = rt.db?.getSessionActiveGoal?.(sessionId);
+      return hasPendingGoalRun(goal, runId);
+    })
+    .catch(() => {});
+  return service;
 }
 
 export function registerPortableRuntimeIpc(rt: MainRuntime): void {

@@ -3,20 +3,20 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { extractProviderConfigState } from "../packages/acp-gateway/src/Client.js";
 import {
   collectProviderRules,
   dedupeMentionPlugins,
   findProviderRule,
   normalizePluginDedupKey,
 } from "../apps/desktop/src/ProviderMentionHelpers.js";
+import { extractProviderConfigState } from "../packages/acp-gateway/src/Client.js";
+import type { AvailableCommandItem, PromptAttachment, SkillInfo } from "../packages/shared/src/Types.js";
 import {
   buildMentionOptions,
   buildSlashOptions,
   mergePromptAttachments,
   normalizeSlashCommandKey,
 } from "../packages/ui/src/components/ComposerHelpers.js";
-import type { AvailableCommandItem, PromptAttachment, SkillInfo } from "../packages/shared/src/Types.js";
 
 test("buildSlashOptions separates CLI built-in commands from skills and deduplicates Codex $/namespace variants", () => {
   const acpCommands: AvailableCommandItem[] = [
@@ -52,7 +52,7 @@ test("buildSlashOptions separates CLI built-in commands from skills and deduplic
   // Built-in commands appear first in CLI order, skills follow with zero duplicates
   assert.deepEqual(
     options.filter((o) => o.category === "command").map((o) => o.displayName),
-    ["plan", "mcp", "compact", "side", "goal"]
+    ["plan", "mcp", "compact", "side", "goal", "replicate", "replay"]
   );
   assert.equal(options.find((o) => o.displayName === "mcp")?.hint, "[reconnect]");
 
@@ -64,11 +64,20 @@ test("buildSlashOptions separates CLI built-in commands from skills and deduplic
   assert.equal(options.find((o) => o.displayName === "impeccable")?.name, "$impeccable");
   assert.equal(options.find((o) => o.displayName === "pdf")?.name, "$pdf:pdf");
 
-  // Built-in /plan, /compact, /side, /goal are always injected even when ACP commands list is empty
+  // Preserve the existing command order and append the two Veloom replication commands.
   const standaloneBuiltins = buildSlashOptions("", [], [])
     .filter((o) => o.category === "command")
     .map((o) => o.displayName);
-  assert.deepEqual(standaloneBuiltins, ["plan", "compact", "side", "goal"]);
+  assert.deepEqual(standaloneBuiltins, ["plan", "compact", "side", "goal", "replicate", "replay"]);
+  const collision = buildSlashOptions(
+    "replay",
+    [{ name: "$replay", description: "native skill" }],
+    [{ ...localSkills[0], name: "replay" }]
+  );
+  assert.deepEqual(
+    collision.map(({ category, name }) => [category, name]),
+    [["command", "replay"]]
+  );
 });
 
 test("buildMentionOptions aggregates 5 groups cleanly and removes workspace files already listed as rules", () => {

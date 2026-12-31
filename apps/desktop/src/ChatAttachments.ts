@@ -1,15 +1,17 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { randomUUID } from "node:crypto";
-import type { LocalAttachmentIntakeResult, PromptAttachment } from "@veloom/shared/Types.js";
 import { isHeicImageExt } from "@veloom/shared/AttachmentTypes.js";
 import { readStructuredDocument } from "@veloom/shared/DocumentReader.js";
 import { detectImageMime } from "@veloom/shared/DocumentVisual.js";
+import { needsReplicationStructure, replicationRoles } from "@veloom/shared/Replication.js";
 import { formatDocScopeFallbackLabel } from "@veloom/shared/ScopedAttachmentHelpers.js";
+import type { LocalAttachmentIntakeResult, PromptAttachment } from "@veloom/shared/Types.js";
 import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
-import { type DocumentAccess, blockedPath, resolveAttachmentPath } from "./DocumentPromptAccess.js";
+import { blockedPath, type DocumentAccess, resolveAttachmentPath } from "./DocumentPromptAccess.js";
 import { MAX_HEIC_SOURCE_BYTES, transcodeHeicFileToJpegBuffer } from "./HeicImageIntake.js";
+import { readReplicationStructure } from "./ReplicationIntake.js";
 import { readScopedStructuredDocument } from "./ScopedDocumentRead.js";
 import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
 
@@ -152,6 +154,7 @@ export function inferImageMimeType(filePath: string): string | null {
 
 export async function inspectHostPathsForChat(params: {
   rawPaths: string[];
+  purpose?: "replicate" | "replay";
   projectRoot?: string | null;
   authorizedLocalPaths: Set<string>;
   dataDir?: string | null;
@@ -171,7 +174,8 @@ export async function inspectHostPathsForChat(params: {
     }
   }
 
-  for (const raw of params.rawPaths) {
+  const pending = [...params.rawPaths];
+  for (const raw of pending) {
     if (typeof raw !== "string" || !raw.trim()) continue;
     let realTarget: string;
     let info: Awaited<ReturnType<typeof stat>>;
@@ -203,6 +207,23 @@ export async function inspectHostPathsForChat(params: {
       continue;
     }
 
+    if (params.purpose && isDirectory) {
+      const { files, unreadable } = await collectReplicationFiles(
+        new Map([
+          [
+            realTarget,
+            { id: realTarget, name: basename(realTarget), kind: "file", path: realTarget, isDirectory: true },
+          ],
+        ]),
+        params.dataDir,
+        params.allowedDataSubdirs,
+        params.protectedFilePatterns
+      );
+      for (const path of files.keys()) pending.push(path);
+      if (!files.size && !unreadable.length) warnings.push(`「${basename(realTarget)}」中没有可用的办公文档`);
+      for (const missing of unreadable) warnings.push(`未能读取本地材料：${missing}`);
+      continue;
+    }
     params.authorizedLocalPaths.add(realTarget);
 
     const insideProject = Boolean(realProjectRoot && isWithinRoot(realTarget, realProjectRoot));
@@ -273,7 +294,7 @@ export async function inspectHostPathsForChat(params: {
       }
     }
 
-    attachments.push({
+    const attachment: PromptAttachment = {
       id: `${isDirectory ? "dir" : "file"}:${realTarget}`,
       kind: "file",
       name,
@@ -282,7 +303,11 @@ export async function inspectHostPathsForChat(params: {
       size: isDirectory ? undefined : info.size,
       isDirectory,
       isExternal,
-    });
+    };
+    if (params.purpose === "replicate" && needsReplicationStructure(attachment)) {
+      attachment.replicationStructure = await readReplicationStructure(realTarget, info.size);
+    }
+    attachments.push(attachment);
   }
 
   return { attachments, warnings };
@@ -363,4 +388,97 @@ export async function formatFileAttachmentPromptRef(
     if (att.nodeIds !== undefined) throw error;
     return `${header}\n读取失败：${error instanceof Error ? error.message : "无法解析附件"}`;
   }
+}
+
+// Expand only folders selected for this run. Directory order conveys no business role.
+async function collectReplicationFiles(
+  selected: ReadonlyMap<string, PromptAttachment>,
+  dataDir: string | null | undefined,
+  allowedDataSubdirs: string[] | undefined,
+  protectedFilePatterns: string[] | undefined,
+  signal?: AbortSignal
+) {
+  const files = new Map<string, PromptAttachment>();
+  const unreadable: string[] = [];
+  const visited = new Set<string>();
+  const visit = async (path: string, item?: PromptAttachment) => {
+    signal?.throwIfAborted();
+    if (
+      isBlockedSensitiveHostPath({
+        realTargetPath: path,
+        dataDir,
+        allowedDataSubdirs,
+        protectedFilePatterns,
+      }).blocked
+    ) {
+      unreadable.push(item?.name ?? path);
+      return;
+    }
+    const info = await lstat(path).catch(() => null);
+    if (!info || info.isSymbolicLink() || (item && Boolean(item.isDirectory) !== info.isDirectory())) {
+      unreadable.push(item?.name ?? path);
+      return;
+    }
+    if (info.isFile()) {
+      if (item || !files.has(path))
+        files.set(
+          path,
+          item
+            ? { ...item, size: info.size }
+            : { kind: "file", id: "file:" + path, path, name: basename(path), size: info.size }
+        );
+      return;
+    }
+    if (!info.isDirectory() || visited.has(path)) return;
+    visited.add(path);
+    const entries = await readdir(path, { withFileTypes: true }).catch(() => null);
+    if (!entries) {
+      unreadable.push(path);
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.name.startsWith("~$") || entry.isSymbolicLink()) continue;
+      if (
+        entry.isDirectory() ||
+        (entry.isFile() &&
+          /\.(?:xlsx?|xlsm|xlsb|csv|tsv|ods|pptx?|pptm|docx?|docm|pdf|odt|odp)$/i.test(entry.name))
+      )
+        await visit(join(path, entry.name));
+    }
+  };
+  for (const [path, item] of selected) await visit(path, item);
+  return { files, unreadable };
+}
+
+export async function expandReplicationInputs(
+  selected: ReadonlyMap<string, PromptAttachment>,
+  projectRoot: string,
+  dataDir: string,
+  protectedFilePatterns: string[] | undefined,
+  signal: AbortSignal,
+  learn = false
+) {
+  const { files, unreadable } = await collectReplicationFiles(
+    selected,
+    dataDir,
+    [projectRoot],
+    protectedFilePatterns,
+    signal
+  );
+  // Input may have been sent before the composer completed its preview.
+  if (learn) {
+    for (const [path, item] of files) {
+      signal.throwIfAborted();
+      if (!needsReplicationStructure(item)) continue;
+      files.set(path, { ...item, replicationStructure: await readReplicationStructure(path, item.size!) });
+    }
+  }
+  const roles = learn ? replicationRoles([...files.values()]) : undefined;
+  return {
+    paths: new Set(files.keys()),
+    prompt: JSON.stringify({
+      files: [...files].map(([path, item]) => ({ path, role: item.replicationRole ?? roles?.get(item.id) })),
+      unreadable,
+    }),
+  };
 }

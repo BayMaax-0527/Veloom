@@ -54,11 +54,17 @@ export interface SessionReferenceCandidate {
   messageCount: number;
 }
 
-export type SessionGoalStatus = "active" | "paused" | "blocked" | "complete";
+export type SessionGoalStatus = "active" | "paused" | "waiting_user" | "blocked" | "complete";
 
 export type SessionGoalActivation = "armed" | "disarmed";
 
 export interface SessionGoalState {
+  replication?: {
+    mode: "replicate" | "replay";
+    skillId?: string;
+    inputMessageId?: string;
+    supplementIds?: string[];
+  };
   id: string;
   sessionId: string;
   objective: string;

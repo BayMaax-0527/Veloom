@@ -90,6 +90,10 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     },
   });
   (rt as { sessionWorkflows: SessionWorkflowManager }).sessionWorkflows = new SessionWorkflowManager({
+    replicationRunId: (sessionId) => {
+      const goal = rt.goalDriver?.getGoal(sessionId);
+      if (goal?.replication && goal.status === "active" && goal.activation === "armed") return goal.id;
+    },
     getPlanMode: (sessionId) => rt.db?.getSessionPlanMode?.(sessionId) ?? false,
     setPlanMode: (sessionId, enabled) => {
       rt.db?.setSessionPlanMode?.(sessionId, enabled);
@@ -284,6 +288,10 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
   });
   rt.subagents.hydrateFromSnapshot(persistedAgentState.subagents);
   (rt as { goalDriver: GoalDriver }).goalDriver = new GoalDriver({
+    onGoalRetired: (sessionId, runId) => {
+      rt.sessionWorkflows.retireReplicationTodos(sessionId, runId);
+      void rt.portableRuntimeService?.scratch.finish(sessionId, runId).catch(() => {});
+    },
     getPersistedGoal: (sessionId) => rt.db?.getSessionActiveGoal?.(sessionId) ?? null,
     setPersistedGoal: (sessionId, goal) => {
       rt.db?.setSessionActiveGoal?.(sessionId, goal);
@@ -319,6 +327,8 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       return null;
     },
     onGoalUpdated: (payload) => {
+      if (!payload.goal || (payload.goal.replication && payload.goal.status !== "waiting_user"))
+        rt.sessionWorkflows.retireDeferredQuestion(payload.sessionId);
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:goalUpdated", payload);
     },
   });

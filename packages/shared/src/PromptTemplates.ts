@@ -41,6 +41,8 @@ export const KNOWN_BUILTIN_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   "plan",
   "compact",
   "goal",
+  "replicate",
+  "replay",
   "schedule",
   "browser",
   "grill-me",

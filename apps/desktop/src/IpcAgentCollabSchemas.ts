@@ -5,7 +5,7 @@ const optionalBoundedId = z.string().min(1).max(512).optional();
 const boundedText = z.string().trim().min(1).max(200_000);
 const optionalQuery = z.string().max(512).optional();
 
-const goalStatusSchema = z.enum(["active", "paused", "blocked", "complete"]);
+const goalStatusSchema = z.enum(["active", "paused", "waiting_user", "blocked", "complete"]);
 
 const goalUpdatePatchSchema = z.strictObject({
   expectedRevision: z.number().int().min(1).optional(),

@@ -1,10 +1,10 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { stripAnsiAndControls } from "@veloom/shared/OutputWindowing.js";
 import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
+import { stripAnsiAndControls } from "@veloom/shared/OutputWindowing.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
@@ -17,12 +17,15 @@ import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
 import type { JobRegistry } from "./JobRegistry.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
 import { prepareSandboxedCommand } from "./OsSandboxRunner.js";
+import { syncPortableOfficeKit } from "./PortableOfficeKit.js";
 import { PortableRuntimeInstaller } from "./PortableRuntimeInstaller.js";
 import {
   buildIsolatedPythonEnv,
   PORTABLE_CORE_PACKAGES,
   PORTABLE_PYTHON_VERSION,
 } from "./PortableRuntimeManifest.js";
+
+import { pythonReadOnlyInputs, SessionScratchWorkspace } from "./SessionScratchWorkspace.js";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 300_000;
@@ -46,6 +49,10 @@ export interface RunPortablePythonInput {
   args?: string[];
   timeoutMs?: number;
   sessionId?: string;
+  runId?: string;
+  replication?: boolean;
+  rehearsal?: boolean;
+  authorizedLocalPaths?: ReadonlySet<string>;
   jobRegistry?: JobRegistry;
   signal?: AbortSignal;
   label?: string;
@@ -66,23 +73,31 @@ export interface RunPortablePythonResult {
 
 export class PortableRuntimeService {
   private readonly host: PortableRuntimeServiceHost;
+  readonly scratch: SessionScratchWorkspace;
   readonly installer: PortableRuntimeInstaller;
-  private readonly activeForegroundRuns = new Set<{ abort: () => void }>();
+  private readonly activeRuns = new Map<ChildProcess, () => void>();
   private disposed = false;
+  private removing = false;
 
   constructor(host: PortableRuntimeServiceHost) {
     this.host = host;
+    this.scratch = new SessionScratchWorkspace(host.dataDir);
     this.installer = new PortableRuntimeInstaller(host.dataDir, {
       fetchImpl: host.fetchImpl,
       resolveProxyEnv: host.resolveProxyEnv,
     });
   }
 
-  private terminateForegroundRuns(): void {
-    for (const run of Array.from(this.activeForegroundRuns)) {
-      this.activeForegroundRuns.delete(run);
-      run.abort();
-    }
+  private terminateRuns() {
+    return Promise.all(
+      [...this.activeRuns].map(
+        ([child, stop]) =>
+          new Promise<void>((resolve) => {
+            child.once("close", () => resolve());
+            stop();
+          })
+      )
+    );
   }
 
   getDataDir(): string {
@@ -110,10 +125,15 @@ export class PortableRuntimeService {
   }
 
   async uninstall() {
-    this.terminateForegroundRuns();
-    const res = await this.installer.uninstall();
-    const status = await this.getStatus();
-    return { ...res, status };
+    this.removing = true;
+    try {
+      await this.terminateRuns();
+      const res = await this.installer.uninstall();
+      const status = await this.getStatus();
+      return { ...res, status };
+    } finally {
+      this.removing = false;
+    }
   }
 
   async installPackages(
@@ -130,12 +150,13 @@ export class PortableRuntimeService {
     const pkgs = status.installedPackages.length > 0 ? status.installedPackages : [...PORTABLE_CORE_PACKAGES];
     return [
       `本机便携隔离 Python ${PORTABLE_PYTHON_VERSION} 分析运行时已就绪（工具：veloom_run_python，隔离 venv，预装：${pkgs.join("、")}）。`,
+      "同一任务的多次调用可通过 os.environ['VELOOM_SCRATCH_DIR'] 读写中间表、DuckDB、普查与差异记录。交付文件写入工作区。后台脚本先用 veloom_job_output 确认完成，再读取产物。",
       `需要大表清洗/多表对账/统计绘图、复杂 PDF 跨页抽表、图片批量脱敏压缩或批量文件整理时，优先调用 veloom_run_python 现场编写一次性脚本执行，产物保存到新文件或「${SPACE_INBOX_DIR_NAME}/」后用 veloom_present_files 交付。`,
     ].join("\n");
   }
 
   async runPython(input: RunPortablePythonInput): Promise<RunPortablePythonResult> {
-    if (this.disposed) {
+    if (this.disposed || this.removing) {
       return { ok: false, ready: true, error: "Portable runtime service has been disposed." };
     }
     if (input.signal?.aborted) {
@@ -150,18 +171,57 @@ export class PortableRuntimeService {
       };
     }
 
+    const scratch =
+      input.sessionId && input.runId ? await this.scratch.acquire(input.sessionId, input.runId) : null;
+    let deferred = false;
+    try {
+      const result = await this.executeScript(
+        {
+          ...input,
+          onComplete: (background) => {
+            if (background) scratch?.release();
+            input.onComplete?.(background);
+          },
+        },
+        scratch?.dir
+      );
+      deferred = Boolean(result.backgrounded);
+      return result;
+    } finally {
+      if (!deferred) scratch?.release();
+    }
+  }
+
+  private async executeScript(
+    input: RunPortablePythonInput,
+    scratchDir?: string
+  ): Promise<RunPortablePythonResult> {
+    const readOnlyFiles = await pythonReadOnlyInputs(
+      input.authorizedLocalPaths,
+      input.projectRoot,
+      this.host.dataDir,
+      input.protectedFilePatterns,
+      input.replication
+    );
     const paths = this.installer.getPaths();
-    const proxyEnv = this.host.resolveProxyEnv
-      ? await this.host.resolveProxyEnv("https://pypi.org/simple").catch(() => ({}))
-      : {};
-    const env = buildIsolatedPythonEnv(paths, process.env, proxyEnv);
+    await syncPortableOfficeKit(paths);
+    const env = buildIsolatedPythonEnv(paths);
+    if (scratchDir) {
+      env.VELOOM_SCRATCH_DIR = scratchDir;
+      if (input.replication) env.TMPDIR = env.TMP = env.TEMP = scratchDir;
+    }
+    const handoffMs = input.replication ? 20_000 : BACKGROUND_HANDOFF_MS;
     const timeoutMs = Math.max(
       2_000,
       Math.min(MAX_TIMEOUT_MS, Math.floor(Number(input.timeoutMs) || DEFAULT_TIMEOUT_MS))
     );
-    const extraArgs = Array.isArray(input.args)
-      ? input.args.filter((a): a is string => typeof a === "string").slice(0, 64)
+    const args = Array.isArray(input.args)
+      ? input.args.filter((a): a is string => typeof a === "string")
       : [];
+    const extraArgs =
+      input.replication && input.sessionId && input.runId
+        ? this.scratch.inputArguments(input.sessionId, input.runId, args)
+        : args;
 
     let scriptFile: string;
     let tempScriptPath: string | null = null;
@@ -203,29 +263,35 @@ export class PortableRuntimeService {
       }
     };
 
-    if (this.disposed || input.signal?.aborted) {
+    if (this.disposed || this.removing || input.signal?.aborted) {
       cleanupTemp();
       return {
         ok: false,
         ready: true,
-        error: this.disposed
-          ? "Portable runtime service has been disposed."
-          : "Python execution aborted by user.",
+        error:
+          this.disposed || this.removing
+            ? "Portable runtime service has been disposed."
+            : "Python execution aborted by user.",
       };
     }
 
     const pythonLaunch = this.host.resolvePythonLaunch
       ? this.host.resolvePythonLaunch(paths.venvPythonPath, ["-Pu", scriptFile, ...extraArgs])
       : { command: paths.venvPythonPath, args: ["-Pu", scriptFile, ...extraArgs] };
+    const cwd = input.rehearsal && scratchDir ? scratchDir : input.projectRoot;
     const sandboxed = prepareSandboxedCommand({
       command: pythonLaunch.command,
       args: pythonLaunch.args,
-      cwd: input.projectRoot,
+      cwd,
       projectRoot: input.projectRoot,
       dataDir: this.host.dataDir,
       env,
       allowNetwork: false,
-      extraReadDirs: [paths.rootDir],
+      readOnlyFiles,
+      isolateSelectedInputs: input.replication,
+      extraReadDirs: scratchDir ? [paths.rootDir, scratchDir] : [paths.rootDir],
+      extraWriteDirs: scratchDir ? [scratchDir] : [],
+      extraAllowedEnvKeys: scratchDir ? new Set(["VELOOM_SCRATCH_DIR"]) : undefined,
     });
     const cleanupAll = () => {
       cleanupTemp();
@@ -235,13 +301,19 @@ export class PortableRuntimeService {
     return await new Promise<RunPortablePythonResult>((resolvePromise) => {
       // `-Pu` enables BOTH `-P` (safe sys.path, prevents workspace `.py` modules from shadowing stdlib/venv)
       // and `-u` (unbuffered stdio) as a single flag token.
-      const child = spawn(sandboxed.command, sandboxed.args, {
-        cwd: input.projectRoot,
-        env: sandboxed.env,
-        detached: process.platform !== "win32",
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      let child: ChildProcess;
+      try {
+        child = spawn(sandboxed.command, sandboxed.args, {
+          cwd,
+          env: sandboxed.env,
+          detached: process.platform !== "win32",
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+      } catch (err) {
+        cleanupAll();
+        throw err;
+      }
 
       const stdoutDecoder = new StringDecoder("utf8");
       const stderrDecoder = new StringDecoder("utf8");
@@ -267,57 +339,42 @@ export class PortableRuntimeService {
       child.stdout?.on("data", onStdout);
       child.stderr?.on("data", onStderr);
 
-      // Keep hard execution timeout alive even after background JobRegistry handoff
-      const hardTimeoutTimer = setTimeout(() => {
-        if (handedToJob && attachedJobId && input.jobRegistry) {
-          input.jobRegistry.killJob(attachedJobId);
-          return;
-        }
-        if (settled) return;
+      // A handoff settles the tool call, not the process. Hold the run and
+      // scratch until close, including the SIGTERM grace period.
+      let stopReason: string | undefined;
+      const stop = (reason: string) => {
+        if (stopReason) return;
+        stopReason = reason;
         killProcessTree(child);
-        cleanupAll();
-        finish({
-          ok: false,
-          ready: true,
-          stdout: trimAppend(stdout, stdoutDecoder.end()),
-          stderr: trimAppend(stderr, stderrDecoder.end()),
-          error: `Python execution timed out after ${Math.round(timeoutMs / 1000)}s.`,
-        });
-      }, timeoutMs);
-      hardTimeoutTimer.unref();
-
-      const foregroundHandle = {
-        abort: () => {
-          killProcessTree(child);
-          cleanupAll();
-          finish({ ok: false, ready: true, error: "Portable runtime service disposed." });
-        },
       };
-      this.activeForegroundRuns.add(foregroundHandle);
+      const hardTimeoutTimer = setTimeout(
+        () => stop(`Python execution timed out after ${Math.round(timeoutMs / 1000)}s.`),
+        timeoutMs
+      );
+      hardTimeoutTimer.unref();
+      this.activeRuns.set(child, () => {
+        if (stopReason) return;
+        if (attachedJobId && input.jobRegistry) input.jobRegistry.killJob(attachedJobId);
+        else stop("Portable runtime service disposed.");
+      });
 
       const finish = (result: RunPortablePythonResult) => {
         if (settled) return;
         settled = true;
-        this.activeForegroundRuns.delete(foregroundHandle);
         if (!handedToJob) clearTimeout(hardTimeoutTimer);
         if (handoffTimer) clearTimeout(handoffTimer);
         input.signal?.removeEventListener("abort", onAbort);
         resolvePromise(result);
       };
 
-      const onAbort = () => {
-        killProcessTree(child);
-        cleanupAll();
-        finish({ ok: false, ready: true, error: "Python execution aborted by user." });
-      };
+      const onAbort = () => stop("Python execution aborted by user.");
       input.signal?.addEventListener("abort", onAbort, { once: true });
 
       const handoffTimer =
-        input.jobRegistry && input.sessionId && timeoutMs > BACKGROUND_HANDOFF_MS
+        input.jobRegistry && input.sessionId && timeoutMs > handoffMs
           ? setTimeout(() => {
-              if (settled || child.exitCode !== null || child.killed) return;
+              if (settled || stopReason || child.exitCode !== null || child.killed) return;
               handedToJob = true;
-              this.activeForegroundRuns.delete(foregroundHandle);
               child.stdout?.off("data", onStdout);
               child.stderr?.off("data", onStderr);
               const initOut = trimAppend(stdout, stdoutDecoder.end());
@@ -326,10 +383,11 @@ export class PortableRuntimeService {
                 sessionId: input.sessionId!,
                 label: input.label || "Python 数据分析脚本",
                 command: `python ${input.scriptPath?.trim() || "<inline-script>"}`,
-                cwd: input.projectRoot,
+                cwd,
                 child,
                 initialStdout: initOut,
                 initialStderr: initErr,
+                getFailureReason: () => stopReason,
               });
               attachedJobId = job.id;
               finish({
@@ -340,16 +398,15 @@ export class PortableRuntimeService {
                 stdout: initOut,
                 stderr: initErr,
               });
-            }, BACKGROUND_HANDOFF_MS)
+            }, handoffMs)
           : null;
 
       child.once("error", (err) => {
-        clearTimeout(hardTimeoutTimer);
-        cleanupAll();
-        finish({ ok: false, ready: true, stdout, stderr, error: err.message });
+        stopReason ??= err.message;
       });
 
       child.once("close", (code) => {
+        this.activeRuns.delete(child);
         clearTimeout(hardTimeoutTimer);
         cleanupAll();
         input.onComplete?.(handedToJob);
@@ -357,12 +414,14 @@ export class PortableRuntimeService {
         const finalOut = stripAnsiAndControls(trimAppend(stdout, stdoutDecoder.end()));
         const finalErr = stripAnsiAndControls(trimAppend(stderr, stderrDecoder.end()));
         finish({
-          ok: code === 0,
+          ok: !stopReason && code === 0,
           ready: true,
           exitCode: code,
           stdout: finalOut,
           stderr: finalErr,
-          ...(code !== 0 ? { error: finalErr.trim() || `Python exited with code ${code ?? "unknown"}` } : {}),
+          ...(stopReason || code !== 0
+            ? { error: stopReason || finalErr.trim() || `Python exited with code ${code ?? "unknown"}` }
+            : {}),
         });
       });
     });
@@ -371,6 +430,6 @@ export class PortableRuntimeService {
   dispose(): void {
     this.disposed = true;
     this.installer.cancel();
-    this.terminateForegroundRuns();
+    void this.terminateRuns();
   }
 }
