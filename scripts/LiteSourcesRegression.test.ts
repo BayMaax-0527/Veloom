@@ -1,30 +1,35 @@
 import assert from "node:assert/strict";
-import test, { type TestContext } from "node:test";
 import { chmod, copyFile, mkdir, readFile, rename, stat, utimes, writeFile } from "node:fs/promises";
-import { join, dirname, resolve } from "node:path";
-import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
-import { clearIdentity, hash, iso, key, type Binding } from "@veloom/context-loom/core/Contracts";
+import { dirname, join, resolve } from "node:path";
+import test, { type TestContext } from "node:test";
+import { type Binding, clearIdentity, hash, iso, key } from "@veloom/context-loom/core/Contracts";
 import { dayMs } from "@veloom/context-loom/core/WindowAging";
-import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
-import { searchLoom } from "../packages/context-loom/src/lite/LoomSearch.js";
+import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import type { Access } from "../apps/desktop/src/CoreAccess.js";
-import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
-import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { inspectConnectorReads, listConnectorReads } from "../apps/desktop/src/CoreConnectors.js";
 import { workspaceFileStamp } from "../apps/desktop/src/CoreSources.js";
-import { saveQuickInboxCapture } from "../apps/desktop/src/QuickInbox.js";
-import { clearLiteScope } from "../apps/desktop/src/LiteSourcesScope.js";
+import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import {
   collectLiteSources,
-  readingsLite,
-  syncLiteSources,
+  importLiteClear,
   lookupLiteOriginals,
   lookupRequestedOriginals,
+  readingsLite,
+  syncLiteSources,
   toLiteOriginal,
-  importLiteClear,
 } from "../apps/desktop/src/LiteSources.js";
+import { clearLiteScope } from "../apps/desktop/src/LiteSourcesScope.js";
+import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import { saveQuickInboxCapture } from "../apps/desktop/src/QuickInbox.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
+import {
+  buildMemoryDrawerView,
+  unbindEntityAlias,
+} from "../packages/context-loom/src/lite/LoomMemoryDrawer.js";
+import { createManualStylePreference } from "../packages/context-loom/src/lite/LoomOutboundFollowUp.js";
+import { searchLoom } from "../packages/context-loom/src/lite/LoomSearch.js";
 import { mailboxServer } from "./fixtures/CoreMailbox.js";
-import { isolatedRoot, workspace, original } from "./fixtures/CoreSamples.js";
+import { isolatedRoot, original, workspace } from "./fixtures/CoreSamples.js";
 import { findAccess, ReadSession, runtime } from "./LoomCoreWorkerTestHarness.js";
 
 function memory(t: TestContext) {
@@ -642,4 +647,36 @@ test("复现原件跨重启保持顺序，原有卡片和事实不会复活", as
   const corrupt = store.ingestVersion({ ...input("A", 7), raw_text: "矛盾正文" }, "current");
   assert.ok(corrupt.gap && !corrupt.added);
   assert.equal(store.db.prepare("SELECT original_id FROM originals WHERE active=1").get()?.original_id, last);
+});
+
+test("syncLiteSources preserves owner_override sources for manual style rules and alias unbinds", (t) => {
+  const store = memory(t);
+  const access = { enabled: true, auth: { bindings: [], selection: {} } } as unknown as Access;
+  const now = Date.now();
+
+  const styleFactId = createManualStylePreference(store, {
+    domain: "work",
+    text: "对外报价隐藏内部采购底价，向陈总汇报先说结论",
+    now,
+  });
+  const unbindFactId = unbindEntityAlias(store, "work", "陈明远", "陈总", now);
+
+  // Subsequent syncLiteSources must never mark synthetic owner_override sources as removed.
+  syncLiteSources(store, access);
+
+  const states = store.db
+    .prepare("SELECT source_id, collection_state FROM sources_cursor WHERE category='owner_override'")
+    .all() as Array<{ source_id: string; collection_state: string }>;
+  assert.equal(states.length, 2);
+  assert.ok(states.every((s) => s.collection_state === "active"));
+
+  const drawer = buildMemoryDrawerView(store, "work", now);
+  assert.ok(
+    drawer.rulesAndPreferences.some((r) => r.id === styleFactId),
+    "manually added style rule must remain visible in memory drawer after syncLiteSources"
+  );
+  assert.ok(
+    drawer.unboundAliases.some((u) => u.factId === unbindFactId),
+    "owner alias unbind must remain visible after syncLiteSources"
+  );
 });
