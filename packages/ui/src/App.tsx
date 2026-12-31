@@ -375,6 +375,21 @@ export function App() {
                     setShowRightPane(true);
                   }
                 }}
+                onPreviewArtifact={(lang, code, title, location) => {
+                  nav.setRightFullscreen(false);
+                  agent.focus();
+                  setShowRightPane(true);
+                  const normalizedLocation = location
+                    ? { owner: location.owner, slot: location.slot }
+                    : undefined;
+                  app.setRequestedArtifact({
+                    lang,
+                    code,
+                    title,
+                    location: normalizedLocation,
+                    seq: Date.now(),
+                  });
+                }}
                 onRefresh={loom.refreshLoom2State}
                 onRun={loom.handleRunLoom2FastCycle}
                 scopeRequest={app.scopeRequest}

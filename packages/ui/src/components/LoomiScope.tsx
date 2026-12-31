@@ -59,7 +59,6 @@ type ScopeProps = {
   run: (op?: "pause" | "resume") => void;
   onRefresh: Refresh;
   onSettings: (tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins") => void;
-  onOpenPreMeetingBrief?: () => void;
   request?: number;
   buttonClassName: string;
   labelClassName?: string;
@@ -90,7 +89,6 @@ export function LoomiScope({
   run,
   onRefresh,
   onSettings,
-  onOpenPreMeetingBrief,
   request,
   buttonClassName,
   loomiName = "Loomi",
@@ -768,20 +766,6 @@ export function LoomiScope({
               <ArrowUpRight size={13} aria-hidden />
             </button>
           </div>
-          {enabled && onOpenPreMeetingBrief && (
-            <div className={styles.footer}>
-              <button
-                type="button"
-                className={styles.footerLink}
-                onClick={() => {
-                  setOpen(false);
-                  onOpenPreMeetingBrief();
-                }}
-              >
-                <span>{t("lt.brief.btn")}</span>
-              </button>
-            </div>
-          )}
         </>
       )}
     </Popover>
