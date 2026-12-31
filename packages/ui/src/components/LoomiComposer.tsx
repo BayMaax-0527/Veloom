@@ -1,9 +1,14 @@
 import { getLoomiDisplayName, modelSupportsVision } from "@veloom/shared";
 import type { LiteView } from "@veloom/shared/LoomLite";
 import { expandPromptTemplate, type PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
-import { parseReplicationCommand, replicationRoles } from "@veloom/shared/Replication.js";
+import {
+  parseReplicationCommand,
+  type ReplayItem,
+  replaySelection,
+  replicationRoles,
+} from "@veloom/shared/Replication.js";
 import type { ExternalSelectionSnapshot } from "@veloom/shared/Types.js";
-import { isPluginCompatibleWithEngine, type SkillInfo } from "@veloom/shared/Types.js";
+import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import {
   ArrowUp,
   Check,
@@ -90,7 +95,7 @@ type ComposerProps = Pick<
   models?: LiteView["models"];
   defaultProviderId?: string | null;
   defaultModelId?: string | null;
-  skills?: Array<Pick<SkillInfo, "name" | "description" | "engineScope">>;
+  skills?: ReplayItem[];
   listProjectFiles?: () => Promise<Array<{ name: string; relativePath: string }>>;
   unavailable?: boolean;
   onSpeechActiveChange?: (active: boolean) => void;
@@ -141,9 +146,7 @@ export function LoomiComposer({
   const [menuDismissed, setMenuDismissed] = useState(false);
   const [menuIndex, setMenuIndex] = useState(0);
   const [projectFiles, setProjectFiles] = useState<Array<{ name: string; relativePath: string }>>([]);
-  const [loadedSkills, setLoadedSkills] = useState<
-    Array<Pick<SkillInfo, "name" | "description" | "engineScope">>
-  >([]);
+  const [loadedSkills, setLoadedSkills] = useState<ReplayItem[]>([]);
   const filesLoadedForRef = useRef<string | null>(null);
   const skillsLoadedForRef = useRef<string | null>(null);
   const collapsedWidthRef = useRef<number>(0);
@@ -344,7 +347,8 @@ export function LoomiComposer({
       nextText = item.insertText + input.slice(caretPos);
       nextCaret = item.insertText.length;
     }
-    setInput(nextText);
+    if (item.replay) agent.edit(key, { text: nextText, domain, replay: item.replay });
+    else setInput(nextText);
     setCaretPos(nextCaret);
     setMenuDismissed(item.id !== "command:replay");
     requestAnimationFrame(() => {
@@ -521,7 +525,9 @@ export function LoomiComposer({
           ? [...attachments, buildExternalSelectionChatAttachment(externalSelection)]
           : attachments;
         if (!model.accessUnchanged()) throw new Error(t("ah.send.targetChanged"));
+        const replay = replaySelection(text, draft.replay, compatibleSkills);
         const ok = await agent.run({
+          ...(replay ? { selectedSkillId: replay.selectedSkillId } : {}),
           op: "chat",
           requestId: crypto.randomUUID(),
           text,

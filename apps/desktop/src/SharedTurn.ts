@@ -78,6 +78,7 @@ import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./Work
 type Workspace = Pick<ProjectRecord, "id" | "name" | "path">;
 export type TurnModel = Pick<SessionRecord, "providerId" | "modelId" | "thoughtLevel" | "modeId">;
 type TurnInput = {
+  selectedSkillId?: string;
   rt: MainRuntime;
   sessionId: string;
   project: Workspace;
@@ -144,6 +145,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   const taskRestricted = hasTaskRestrictions(access);
   const restrictedTurn = taskRestricted || localOnlyTurn;
   const skillContext = await loadSkillContext(rt.configStore, project.path, trimmed, {
+    selectedSkillId: params.selectedSkillId,
     allowCommands: !restrictedTurn,
     continuation:
       !managed && !taskRestricted ? continuingReplication(rt.goalDriver?.getGoal?.(sessionId)) : undefined,
@@ -356,7 +358,11 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
         savePersonalSkill:
           !access?.readOnly && !access?.noExtensions
             ? (args, toolSignal) =>
-                executeSavePersonalSkillTool(rt, args, toolSignal, replication, replica?.onReviewed)
+                executeSavePersonalSkillTool(rt, args, toolSignal, replication, replica?.onReviewed, {
+                  sessionId,
+                  runId: pythonRunId,
+                  loomi: isLoomiTurn,
+                })
             : undefined,
       },
       mcpLoadedTools: rt.mcpLoadedTools,
@@ -404,6 +410,8 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       },
       onMcpConnectDuration: (ms) => telemetry?.addMcpConnect(ms),
       skills: skillContext.skills,
+      skillStore: rt.configStore,
+      selectedSkillId: skillContext.replication?.skillId,
       cliPlugins: skillContext.cli,
       listMcpServers: () =>
         listDirectMcpServersWithCua({
@@ -638,6 +646,7 @@ export function executeDirect(
 }
 
 export async function executeNative({
+  selectedSkillId,
   rt,
   sessionId,
   project,
@@ -700,6 +709,7 @@ export async function executeNative({
   const skillContext = nativeCommand
     ? null
     : await loadSkillContext(rt.configStore, project.path, trimmed, {
+        selectedSkillId,
         allowCommands: true,
         providerId: entry.providerId,
         native: true,
@@ -710,7 +720,7 @@ export async function executeNative({
   const isLoomiSession =
     project.id.startsWith("loomi:") || sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:");
   const replica =
-    skillContext?.replication && !isLoomiSession && !rt.sessionWorkflows?.getPlanMode(sessionId)
+    skillContext?.replication && !rt.sessionWorkflows?.getPlanMode(sessionId)
       ? await prepareReplicationTurn(
           rt,
           sessionId,
@@ -728,7 +738,7 @@ export async function executeNative({
             ),
           (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
           signal,
-          true,
+          !isLoomiSession,
           anchorMessageId
         )
       : undefined;

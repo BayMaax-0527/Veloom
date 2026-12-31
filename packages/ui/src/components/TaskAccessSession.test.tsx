@@ -168,3 +168,28 @@ for (const [initial, live, expected] of [
     expect(send.mock.calls[0][5]).toMatchObject({ providerId, modelId, preset: expected, noDesktop: true });
   });
 }
+
+it("local follow-up dispatch preserves the original replay selection with the session's access choice", async () => {
+  const send = bridge();
+  const replay = { name: "集团 月报", selectedSkillId: "monthly" };
+  const { result } = renderHook(() =>
+    useChatSessionMemory({
+      activeSessionId: session.id,
+      activeSession: session,
+      activeProjectId: "p",
+      sessions: [session],
+      visibleModelId: modelId,
+      task: { providerId, modelId, preset: "ask" },
+      access: { allows: () => true, instances: {}, grants: new Map(), signals: new Map() },
+      input: "/replay 集团 月报 追加环比",
+      attachments: [],
+      setInput: noop,
+      setAttachments: noop,
+    })
+  );
+  act(() => result.current.enqueueFollowUp(replay));
+  act(() => emit({ type: "turn_released", sessionId: session.id, outcome: "completed" }));
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  expect(send.mock.calls[0][5]).toMatchObject({ providerId, modelId, preset: "ask" });
+  expect(send.mock.calls[0][6]).toEqual({ replay });
+});

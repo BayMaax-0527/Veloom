@@ -1,5 +1,7 @@
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
+import { personalSkillToolInput } from "@veloom/shared/PersonalSkillSchemas.js";
 import type { PermissionPolicy, SpeechLanguage, SpeechTranscribeFileResult } from "@veloom/shared/Types.js";
+import { z } from "zod";
 import {
   AUDIO_TRANSCRIBE_TOOL_DEFINITION,
   AUDIO_TRANSCRIBE_TOOL_NAME,
@@ -25,38 +27,14 @@ export const SAVE_PERSONAL_SKILL_TOOL_NAME = "veloom_save_personal_skill";
 export const SAVE_PERSONAL_SKILL_TOOL_DEF: ApiToolDefinition = {
   name: SAVE_PERSONAL_SKILL_TOOL_NAME,
   kind: "edit",
-  description:
-    "Save a user-requested reusable workflow as a Veloom-managed personal skill (SKILL.md). Only call on explicit request, including /replicate after independent verification. Strip credentials and absolute home paths; retain reusable business rules and dimensions for replication. For ordinary skills also remove private names, prices, emails, and one-off approvals. Host review is required.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      name: {
-        type: "string",
-        description: "Short skill name (2-64 chars, e.g. 'vendor-quote-comparison' or '供应商比价流程')",
-      },
-      description: {
-        type: "string",
-        description: "One-line summary of when to use this skill (max 220 chars)",
-      },
-      targetFormat: {
-        type: "string",
-        enum: ["xlsx", "xlsm", "docx", "pptx"],
-        description: "Main output format for replication skills.",
-      },
-      mode: {
-        type: "string",
-        enum: ["create", "update"],
-        description:
-          "Use update only when applying a user-requested lasting change to the selected replay skill.",
-      },
-      stepsMarkdown: {
-        type: "string",
-        description:
-          "Declarative Markdown instructions (applicable conditions, replaceable inputs, reusable steps, expected output, and actions that always require user confirmation)",
-      },
-    },
-    required: ["name", "description", "stepsMarkdown"],
-  },
+  description: [
+    "Save a user-requested reusable workflow as a personal skill. For /replicate, independently verify the deliverable first.",
+    "Remove credentials and absolute home paths. Keep reusable business rules and dimensions for replication. For ordinary skills also remove private names, prices, emails and one-off approvals.",
+    "For create provide name, description and stepsMarkdown (outline up to 64 KiB UTF-8). Optional shards contain up to 48 KiB each, at most 24.",
+    "Use mode=update for a requested lasting change to the selected skill or overwriteManagedId. Send only changes. Only removeShards deletes sections.",
+    "Use stageOnly=true for intermediate batches. Omit it on the final call for one editable review of the whole draft.",
+  ].join(" "),
+  inputSchema: z.toJSONSchema(personalSkillToolInput, { target: "draft-7" }),
 };
 
 /**

@@ -174,12 +174,14 @@ export function markUserTurnMessageFailed(
   sessionId: string,
   savedUserMessageId: string | null,
   errorMessage: string,
-  notifyLoom: boolean
+  notifyLoom: boolean,
+  markers: TimelineBlock[] = []
 ): void {
   if (!savedUserMessageId) return;
   try {
     if (!rt.db?.getSession?.(sessionId)) return;
     rt.db.markMessageBlocks(savedUserMessageId, [
+      ...markers,
       {
         id: FAILED_USER_TURN_BLOCK_ID,
         type: "notice",

@@ -64,7 +64,7 @@ interface ComposerProps {
   showContextBar?: boolean;
   acceptDocumentDrop?: boolean;
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, replay?: import("@veloom/shared/Replication.js").ReplaySelection) => void;
   draftScopeKey?: string;
   readScopedDraft?: (scopeKey: string) => string;
   onChangeScopedDraft?: (scopeKey: string, value: string) => void;

@@ -1,15 +1,7 @@
-import type { VeloomPushChannel, VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
-import { isDetachedWorkbenchWindowId, type WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
-import { type SendRendererEventOptions, sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
-import {
-  emitFileChangedDebounced,
-  stopAllPooledFileWatchers,
-  unwatchPooledProjectFile,
-  watchPooledProjectFile,
-} from "./FileWatcherPool.js";
 import { readCanvasDrafts, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
+import type { VeloomPushChannel, VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
 import { readEditableText, resolveProjectPath, saveEditableText } from "@veloom/shared/ProjectFiles.js";
 import { applyTextReplacement } from "@veloom/shared/TextDrafts.js";
 import type {
@@ -19,7 +11,15 @@ import type {
   StreamEvent,
 } from "@veloom/shared/Types.js";
 import { canonicalPathsEqualSync, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
+import { isDetachedWorkbenchWindowId, type WorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
+import {
+  emitFileChangedDebounced,
+  stopAllPooledFileWatchers,
+  unwatchPooledProjectFile,
+  watchPooledProjectFile,
+} from "./FileWatcherPool.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { type SendRendererEventOptions, sendTypedRendererEvent } from "./SecureIpcPush.js";
 
 export interface LiveSessionForegroundHooks {
   verify: () => Promise<void>;
@@ -140,6 +140,15 @@ export function broadcastWorkbenchEvent<C extends VeloomPushChannel>(
 }
 
 export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
+  if (
+    (event.type === "personal_skill_review_request" || event.type === "personal_skill_review_resolved") &&
+    event.loomi
+  ) {
+    sendTypedRendererEvent(rt.loomiPopup, "veloom:event", event);
+    if (event.type === "personal_skill_review_resolved" && event.saved)
+      sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
+    return;
+  }
   if (
     "sessionId" in event &&
     (event.sessionId?.startsWith("loomi:") || event.sessionId?.startsWith("loomi-scope:"))

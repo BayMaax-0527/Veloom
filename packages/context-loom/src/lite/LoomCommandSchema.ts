@@ -92,6 +92,7 @@ const webSearchTurnRequestSchema = z.strictObject({
 });
 
 export const popupForegroundOptions = z.strictObject({
+  selectedSkillId: token.optional(),
   requestId: token.optional(),
   projectId: token.optional(),
   providerId: token.optional(),

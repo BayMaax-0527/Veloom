@@ -77,6 +77,11 @@ test("ACP replication: desktop bridge forwards typed tool parameters only for de
         description: "部门月报",
         stepsMarkdown: "按用户指定口径进行抵销并汇总形成月报。",
         mode: "update",
+        kind: "replication",
+        overwriteManagedId: "managed",
+        shards: [{ name: "dept_pnl", title: "分部收支", contentMarkdown: "内部交易逐笔抵销。" }],
+        removeShards: ["legacy"],
+        stageOnly: true,
         targetFormat: "xlsx",
       },
     },
@@ -91,6 +96,44 @@ test("ACP replication: desktop bridge forwards typed tool parameters only for de
     assert.deepEqual(calls.at(-1), { name: req.name, args: req.arguments });
     assert.deepEqual(result.content, [{ type: "text", text: JSON.stringify(calls.at(-1)) }]);
   }
+  // A complete 1,216 KiB draft cannot fit the 512 KiB socket request. Each
+  // staged call must arrive unaltered, including multibyte content at the limit.
+  const save = (args: Record<string, unknown>) =>
+    client.callTool({ name: "veloom_save_personal_skill", arguments: args });
+  const outline = "A".repeat(64 * 1024);
+  const shards = Array.from({ length: 24 }, (_, i) => ({
+    name: "section_" + i,
+    contentMarkdown: "财".repeat(16 * 1024),
+  }));
+  const count = calls.length;
+  for (const invalid of [
+    { stepsMarkdown: outline + "x" },
+    { shards: [{ name: "dept", contentMarkdown: shards[0].contentMarkdown + "x" }] },
+    { shards: [{ name: "../dept", contentMarkdown: "test" }] },
+    { removeShards: ["../dept"] },
+    { removeShards: Array.from({ length: 25 }, (_, i) => "section_" + i) },
+  ])
+    assert.equal((await save(invalid)).isError, true);
+  const oversized = await save({ stageOnly: true, shards });
+  assert.equal(oversized.isError, true);
+  assert.match(JSON.stringify(oversized.content), /stageOnly/);
+  assert.equal(calls.length, count);
+  const first = {
+    name: "Annual",
+    description: "Annual consolidation",
+    stepsMarkdown: outline,
+    mode: "create",
+    stageOnly: true,
+  };
+  assert.ok(!(await save(first)).isError);
+  assert.deepEqual(calls.at(-1)?.args, first);
+  for (let i = 0; i < shards.length; i += 6) {
+    const batch = { shards: shards.slice(i, i + 6), stageOnly: true };
+    assert.ok(!(await save(batch)).isError);
+    assert.deepEqual(calls.at(-1)?.args, batch);
+  }
+  assert.ok(!(await save({})).isError);
+  assert.deepEqual(calls.at(-1)?.args, {});
   // A denied host response must remain an MCP error, never a successful text result.
   const expired = await client.callTool({ name: "veloom_job_output", arguments: { jobId: "expired" } });
   assert.equal(expired.isError, true);

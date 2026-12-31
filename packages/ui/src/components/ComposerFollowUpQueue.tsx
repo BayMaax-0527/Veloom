@@ -4,6 +4,7 @@ import { useT } from "../app/UseLocale.js";
 import type { PromptAttachment } from "@veloom/shared";
 
 export interface QueuedFollowUpItem {
+  replay?: import("@veloom/shared/Replication.js").ReplaySelection;
   id: string;
   text: string;
   suggested?: boolean;

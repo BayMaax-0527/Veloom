@@ -10,6 +10,7 @@ import type {
   MarketplaceSourceKind,
   McpServerConfig,
   McpTestResult,
+  PersonalSkillReviewDecision,
   PluginAuthProbeResult,
   PluginManifest,
   SavePersonalSkillInput,
@@ -25,10 +26,10 @@ import {
 } from "./LibreOfficeRuntime.js";
 import { registerComputerUseIpc } from "./MainIpcComputerUse.js";
 import {
+  type PluginAuthProbeInput,
   probePluginAuthStateForRuntime,
   resolveOfficialPluginCli,
   runOfficialPluginAction,
-  type PluginAuthProbeInput,
 } from "./MainIpcPluginAuth.js";
 import { registerPluginConnectorAuthIpc } from "./MainIpcPluginConnectors.js";
 import {
@@ -277,21 +278,17 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     try {
       const skill = await rt.configStore.savePersonalSkill(input);
       await rt.loomCore?.sourceChanged?.("plugin");
-      await closeAllLiveSessions(rt, { preserveActiveTurns: true });
+      if (skill.kind !== "replication") await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, skill };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-  handle(
+  createScopedIpcRegistrar(rt, "main-or-loomi")(
     "veloom:ext:resolvePersonalSkillReview",
-    async (
-      _e,
-      requestId: string,
-      decision: { approved: boolean; name?: string; description?: string; body?: string }
-    ) => {
+    async (_e, requestId: string, decision: PersonalSkillReviewDecision) => {
       const { resolvePendingPersonalSkillReview } = await import("./PersonalSkillTool.js");
-      return resolvePendingPersonalSkillReview(rt, requestId, decision);
+      return resolvePendingPersonalSkillReview(rt, requestId, decision, _e.sender);
     }
   );
   handle(

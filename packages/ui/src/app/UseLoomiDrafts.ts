@@ -1,4 +1,5 @@
 import type { LiteDomain } from "@veloom/shared/LoomLite";
+import { type ReplaySelection, replaySelection } from "@veloom/shared/Replication.js";
 import type { SelectionQuotePayload } from "@veloom/shared/SelectionQuote.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
@@ -17,6 +18,7 @@ export type LoomiAttachment =
   | { id: string; kind: "image"; name: string; mimeType: string; dataBase64: string; size: number }
   | { id: string; kind: "quote"; name: string; quote: SelectionQuotePayload };
 interface Draft {
+  replay?: ReplaySelection;
   text: string;
   domain?: LiteDomain;
   attachments: LoomiAttachment[];
@@ -88,7 +90,9 @@ export function useLoomiDrafts(projectId?: string | null, focus = "chat") {
     setDrafts((all) => {
       const previous = all[key] ?? (key.endsWith(":chat") ? all.chat : undefined) ?? empty;
       const changes = typeof patch === "function" ? patch(previous) : patch;
-      const next: Drafts = { ...all, [key]: { ...previous, legacy: undefined, ...changes } };
+      const draft = { ...previous, legacy: undefined, ...changes };
+      if (draft.replay) draft.replay = replaySelection(draft.text, draft.replay);
+      const next: Drafts = { ...all, [key]: draft };
       if (key.endsWith(":chat") && next.chat) delete next.chat;
       return next;
     });
@@ -132,7 +136,13 @@ export function useLoomiDrafts(projectId?: string | null, focus = "chat") {
         const attachments = source.attachments.filter((item) => !submitted.has(item.id));
         const text = sent.text === source.text ? "" : source.text;
         if (attachments.length || text || origin.endsWith(":chat")) {
-          next[origin] = { ...empty, domain: source.domain, text, attachments };
+          next[origin] = {
+            ...empty,
+            domain: source.domain,
+            text,
+            attachments,
+            replay: replaySelection(text, source.replay),
+          };
         } else delete next[origin];
         delete next["record:" + origin];
         delete next["todo:" + origin];

@@ -39,11 +39,16 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
 } {
   if (isLoomiAcp) {
     return {
-      hostTools: "skill,pdf_read,loomi_present,loomi_settings",
+      hostTools: "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs",
       boundWorkspaceTools: [
         ...OFFICE_TOOL_NAMES,
         ...loomTools.map((tool) => tool.name),
         "veloom_read_skill",
+        "veloom_save_personal_skill",
+        "veloom_run_python",
+        "veloom_job_list",
+        "veloom_job_output",
+        "veloom_job_kill",
         "veloom_read_pdf",
         ...HOST_WORKSPACE_LOOMI_TOOL_NAMES,
       ],

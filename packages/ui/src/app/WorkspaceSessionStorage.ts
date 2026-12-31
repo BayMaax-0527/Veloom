@@ -1,6 +1,7 @@
 import { t } from "@veloom/shared/I18n.js";
-import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import { accessibleLibrary, accessibleMatters, safeCaption } from "@veloom/shared/LibraryAccess.js";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
+import type { ReplaySelection } from "@veloom/shared/Replication.js";
 import type { AppNavTab } from "./AppTypes.js";
 
 const LAYOUT_KEY = "veloom:ui:layout:v1";
@@ -110,7 +111,8 @@ export function patchPersistedWorkspace(patch: {
 export const SESSION_DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 export const MAX_SESSION_DRAFTS = 40;
 
-type StoredSessionDraftMap = Record<string, { text: string; updatedAt: number; projectId?: string | null }>;
+export type ChatDraftText = { text: string; replay?: ReplaySelection };
+type StoredSessionDraftMap = Record<string, ChatDraftText & { updatedAt: number; projectId?: string | null }>;
 
 function pruneSessionDraftMap(
   raw: StoredSessionDraftMap | null,
@@ -150,16 +152,25 @@ export function makeSessionDraftKey(projectId: string | null, sessionId: string 
   return `p:${projectId ?? "none"}`;
 }
 
-export function loadSessionDraft(projectId: string | null, sessionId: string | null): string {
+export function readSessionDraft(projectId: string | null, sessionId: string | null): ChatDraftText {
   const raw = readJson<StoredSessionDraftMap>(SESSION_DRAFTS_KEY);
   const { map, changed } = pruneSessionDraftMap(raw);
   if (changed) writeJson(SESSION_DRAFTS_KEY, map);
   const entry = map[makeSessionDraftKey(projectId, sessionId)];
-  if (entry?.projectId !== undefined && entry.projectId !== projectId) return "";
-  return typeof entry?.text === "string" ? entry.text : "";
+  if (!entry || (entry.projectId !== undefined && entry.projectId !== projectId)) return { text: "" };
+  return { text: entry.text, replay: entry.replay };
 }
 
-export function saveSessionDraft(projectId: string | null, sessionId: string | null, text: string): void {
+export function loadSessionDraft(projectId: string | null, sessionId: string | null): string {
+  return readSessionDraft(projectId, sessionId).text;
+}
+
+export function saveSessionDraft(
+  projectId: string | null,
+  sessionId: string | null,
+  text: string,
+  replay?: ReplaySelection
+): void {
   const now = Date.now();
   const raw = readJson<StoredSessionDraftMap>(SESSION_DRAFTS_KEY);
   const { map, changed } = pruneSessionDraftMap(raw, now);
@@ -171,7 +182,7 @@ export function saveSessionDraft(projectId: string | null, sessionId: string | n
     }
     return;
   }
-  map[key] = { text: text.slice(0, 40_000), updatedAt: now, projectId };
+  map[key] = { text: text.slice(0, 40_000), updatedAt: now, projectId, replay };
   const pruned = pruneSessionDraftMap(map, now);
   writeJson(SESSION_DRAFTS_KEY, pruned.map);
 }

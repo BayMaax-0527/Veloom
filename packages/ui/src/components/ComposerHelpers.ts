@@ -187,6 +187,7 @@ export interface SlashOption {
   sourceLabel?: string;
   template?: PromptTemplateItem;
   hasConflict?: boolean;
+  replay?: import("@veloom/shared/Replication.js").ReplaySelection;
 }
 
 export interface TemplateUndoSnapshot {
@@ -523,6 +524,7 @@ export function buildSlashOptions(
       source: "skill",
       description: skill.description,
       sourceLabel: skill.targetFormat?.toUpperCase(),
+      replay: { selectedSkillId: skill.managedPersonalId!, name: skill.name },
     }));
   const q = rawQuery.trim().toLowerCase();
   const qNorm = q.replace(/^[/$]+/, "");

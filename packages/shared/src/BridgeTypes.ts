@@ -44,6 +44,7 @@ import type {
   MarketplaceSourceKind,
   McpServerConfig,
   McpTestResult,
+  PersonalSkillReviewDecision,
   PluginAuthProbeResult,
   PluginAuthWindowOpenInput,
   PluginManifest,
@@ -470,7 +471,7 @@ export interface VeloomApi {
     ) => Promise<{ ok: boolean; skill?: ManagedPersonalSkill; error?: string }>;
     resolvePersonalSkillReview?: (
       requestId: string,
-      decision: { approved: boolean; name?: string; description?: string; body?: string }
+      decision: PersonalSkillReviewDecision
     ) => Promise<{ ok: boolean; skill?: ManagedPersonalSkill; error?: string }>;
     togglePersonalSkill?: (
       id: string,
@@ -733,7 +734,7 @@ export interface VeloomApi {
       models?: import("./LoomLite.js").LiteView["models"];
       pendingPermissions?: PermissionRequestPayload[];
       pendingElicitations?: ElicitationRequestPayload[];
-      skills?: Array<Pick<SkillInfo, "name" | "description" | "engineScope">>;
+      skills?: import("./Replication.js").ReplayItem[];
       promptTemplates?: import("./PromptTemplates.js").PromptTemplateItem[];
       defaultProviderId?: string | null;
       defaultModelId?: string | null;

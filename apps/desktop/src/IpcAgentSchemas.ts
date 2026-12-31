@@ -7,12 +7,13 @@ const boundedId = z.string().min(1).max(512);
 const boundedPromptText = z.string().trim().min(1).max(200_000);
 const optionalPromptText = z.string().max(200_000);
 const optionalPromptAttachments = z.array(promptAttachmentSchema).max(64).optional();
-const busySubmitArgsSchema = z
-  .tuple([boundedId, optionalPromptText, optionalPromptAttachments])
-  .refine(
-    ([, text, attachments]) => text.trim().length > 0 || Boolean(attachments && attachments.length > 0),
-    { message: "消息内容或附件不能同时为空" }
-  );
+export const replaySelectionSchema = z
+  .strictObject({ selectedSkillId: boundedId, name: boundedId })
+  .optional();
+const busySubmitFields = [boundedId, optionalPromptText, optionalPromptAttachments] as const;
+const hasInput = ([, text, attachments]: [string, string, unknown[]?, unknown?]) =>
+  text.trim().length > 0 || Boolean(attachments?.length);
+const missingInput = { message: "消息内容或附件不能同时为空" };
 const emptyTuple = z.tuple([]);
 
 const userQuestionSubmitSchema = z.strictObject({
@@ -44,8 +45,10 @@ export const agentRuntimePreferencesSchema = z
   .optional();
 
 export const AGENT_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
-  "veloom:agent:steer": busySubmitArgsSchema,
-  "veloom:agent:queueFollowup": busySubmitArgsSchema,
+  "veloom:agent:steer": z.tuple(busySubmitFields).refine(hasInput, missingInput),
+  "veloom:agent:queueFollowup": z
+    .tuple([...busySubmitFields, replaySelectionSchema])
+    .refine(hasInput, missingInput),
   "veloom:agent:editQueued": z.tuple([boundedId, boundedId, boundedPromptText]),
   "veloom:agent:promoteQueued": z.tuple([boundedId, boundedId]),
   "veloom:agent:removeQueued": z.tuple([boundedId, boundedId]),

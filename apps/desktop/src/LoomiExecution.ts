@@ -401,6 +401,7 @@ export async function executeLoomi(
       sessionId,
       project,
       trimmed: r.text,
+      selectedSkillId: r.selectedSkillId,
       signal,
       sessionAuthorizedPaths,
       documentScopes,

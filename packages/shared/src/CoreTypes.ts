@@ -266,6 +266,7 @@ export type TimelineBlock =
   | {
       id: string;
       type: "notice";
+      replay?: import("./Replication.js").ReplaySelection;
       severity: string;
       title: string;
       description?: string;
@@ -684,6 +685,7 @@ export interface ModelRoutingConfig {
 }
 
 export interface ChatTurnFlags {
+  replay?: import("./Replication.js").ReplaySelection;
   /** Explicitly marks this turn as privacy-sensitive (Layer 3 user signal). */
   privacyProtected?: boolean;
 }

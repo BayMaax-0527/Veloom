@@ -1,17 +1,13 @@
-import { snapshotEntry, planSnapshots } from "./BackupSnapshots.js";
-import { hash } from "@veloom/context-loom/core/Contracts";
-import { redactJsonField } from "./BackupProjectScope.js";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
 import { basename } from "node:path";
 import type { SecretCodec } from "@veloom/config-store/StoreHelpers.js";
+import { hash } from "@veloom/context-loom/core/Contracts";
 import {
-  PERSONAL_SKILLS_REGISTRY_FILE,
-  sanitizePersonalSkillSlug,
-  type PersistedPersonalSkillRecord,
-  type PersistedPersonalSkillsRegistry,
-} from "@veloom/config-store/StorePersonalSkills.js";
-import { parseSkillFrontmatter } from "@veloom/config-store/StorePluginFs.js";
+  type CoreBackup,
+  parseSnapshot,
+  type SnapshotPort,
+} from "@veloom/context-loom/core/SnapshotSchema.js";
 import {
   getBlockedClaudePolicyReason,
   isBlockedCliCommand,
@@ -33,14 +29,13 @@ import {
   inspectEncryptedBackupHeader,
   isEncryptedBackupBuffer,
 } from "./BackupCrypto.js";
+import { BackupDatabaseTransaction, exportDatabase, readBackupDatabases } from "./BackupDatabase.js";
 import {
-  ENCRYPTED_EXTRA_CONFIG_FILES,
   collectMissingCredentialHints,
+  ENCRYPTED_EXTRA_CONFIG_FILES,
   exportEncryptedConfig,
   restoreEncryptedConfig,
 } from "./BackupEncryptedConfig.js";
-import { runFileJob } from "./FileJob.js";
-import { BackupDatabaseTransaction, exportDatabase, readBackupDatabases } from "./BackupDatabase.js";
 import {
   BackupFileTransaction,
   backupRoots,
@@ -50,25 +45,27 @@ import {
   safeSegment,
 } from "./BackupFiles.js";
 import {
-  PROJECT_STATE_ENTRY_NAME,
-  SNAPSHOT_ENTRY_NAME,
-  type BackupArchiveMap,
+  backupShardEntries,
+  planRestoredPersonalSkills,
+  skillRegistryEntry,
+  verifyBackupShards,
+} from "./BackupPersonalSkills.js";
+import { redactJsonField } from "./BackupProjectScope.js";
+import { planSnapshots, snapshotEntry } from "./BackupSnapshots.js";
+import {
   allowedBackupEntryName,
-  compressBackupArchive,
-  splitBackupState,
+  type BackupArchiveMap,
   checkArchiveLength,
+  compressBackupArchive,
   missingInboxFiles,
+  PROJECT_STATE_ENTRY_NAME,
   readBackupArchiveZip,
+  SNAPSHOT_ENTRY_NAME,
+  splitBackupState,
 } from "./BackupZipIo.js";
-
+import { runFileJob } from "./FileJob.js";
 import { collectInboxForBackup, planInboxMerge, readInboxArchive } from "./QuickInboxMigration.js";
 import { inboxArchiveName, withInboxLock } from "./QuickInboxStorage.js";
-
-import {
-  parseSnapshot,
-  type CoreBackup,
-  type SnapshotPort,
-} from "@veloom/context-loom/core/SnapshotSchema.js";
 
 export { inspectBackupBuffer } from "./BackupInspect.js";
 
@@ -94,17 +91,22 @@ function collectSkills(
   rel: string,
   omitted: string[],
   executable: Set<string>,
-  rawForEncrypted = false
+  rawForEncrypted = false,
+  shards?: Set<string>
 ): void {
   const dir = resolveUnder(root, rel, true);
   for (const entry of readDirectory(dir)) {
     const path = rel + "/" + entry.name;
     const name = "config/" + path;
-    if (!safeSegment(entry.name) || entry.isSymbolicLink() || excludedBackupPart(entry.name)) {
+    if (
+      !safeSegment(entry.name) ||
+      entry.isSymbolicLink() ||
+      (excludedBackupPart(entry.name) && !shards?.has(name))
+    ) {
       omitted.push(name);
     } else if (entry.isDirectory()) {
-      collectSkills(archive, root, path, omitted, executable, rawForEncrypted);
-    } else if (entry.isFile() && allowedBackupEntryName(name, false, rawForEncrypted, false)) {
+      collectSkills(archive, root, path, omitted, executable, rawForEncrypted, shards);
+    } else if (entry.isFile() && allowedBackupEntryName(name, false, rawForEncrypted, false, shards)) {
       const source = resolveUnder(root, path);
       const data = readOptional(source);
       if (!data) throw new Error("备份期间文件已变更 " + name);
@@ -227,7 +229,9 @@ async function exportLockedBackup(params: Locations): Promise<SavedArchive> {
       : sanitizeConfig(name, parsed);
     archive.set(`config/${name}`, Buffer.from(JSON.stringify(serialized, null, 2)));
   }
-  collectSkills(archive, roots.config, "skills", omitted, executable, encrypted);
+  const shards = backupShardEntries(archive.get(skillRegistryEntry));
+  collectSkills(archive, roots.config, "skills", omitted, executable, encrypted, shards);
+  verifyBackupShards(shards, archive);
   collectSkills(archive, roots.config, "plugins", omitted, executable, encrypted);
   let core: CoreBackup | undefined;
   if (params.core) {
@@ -343,7 +347,7 @@ export async function restoreSanitizedBackupBuffer(
       rawZipBuffer = decrypted.zipBuffer;
       trustedEncrypted = true;
     }
-    const { archive, executable, skipped, coreMissing, inboxMissing, isProjectArchive } =
+    const { archive, executable, skipped, coreMissing, inboxMissing, isProjectArchive, shards } =
       await readBackupArchiveZip(rawZipBuffer, trustedEncrypted);
     const core =
       !isProjectArchive && archive.has(snapshotName)
@@ -385,7 +389,8 @@ export async function restoreSanitizedBackupBuffer(
           snapshots,
           inbox,
           trustedEncrypted,
-          isProjectArchive
+          isProjectArchive,
+          shards
         );
         if (result.notice) notices.push(result.notice);
         if (!isProjectArchive) {
@@ -563,7 +568,8 @@ async function restoreLockedBackup(
   snapshots: ReturnType<typeof readBackupDatabases>,
   inbox: ReturnType<typeof readInboxArchive>,
   trustedEncrypted: boolean,
-  isProjectArchive: boolean
+  isProjectArchive: boolean,
+  shards: Set<string>
 ): Promise<RestoreResult> {
   const roots = backupRoots(params.dataDir, params.configDir);
   const { changes } = isProjectArchive
@@ -573,8 +579,6 @@ async function restoreLockedBackup(
   const forcedDisabledPluginIds = new Set<string>();
   const modifiedPluginDirs = new Set<string>();
   const pluginDirToIds = new Map<string, Set<string>>();
-  const restoredSkillFiles = new Map<string, { contents: Buffer; localBuf?: Buffer }>();
-  const localPersonalSkillsBuf = readOptional(resolveUnder(roots.config, PERSONAL_SKILLS_REGISTRY_FILE));
 
   for (const [name, contents] of archive) {
     if (
@@ -608,7 +612,7 @@ async function restoreLockedBackup(
     } else if (config) {
       const local = readOptional(dest);
       restored = trustedEncrypted ? contents : sanitizeSkill(basename(dest), contents);
-      if (rel.startsWith("skills/") && basename(rel).toLowerCase() === "skill.md") {
+      if (rel.startsWith("skills/") && !shards.has(name) && basename(rel).toLowerCase() === "skill.md") {
         const skillMatch = /^skills\/([^/]+)\/skill\.md$/i.exec(rel);
         if (!skillMatch?.[1]) {
           if (!trustedEncrypted) {
@@ -621,10 +625,6 @@ async function restoreLockedBackup(
             throw new Error(`备份包含非规范大小写技能文件：${rel}`);
           }
           targetRel = canonicalRel;
-          if (!trustedEncrypted) {
-            const canonicalLocal = readOptional(resolveUnder(root, canonicalRel));
-            restoredSkillFiles.set(slug, { contents: restored, localBuf: canonicalLocal });
-          }
         }
       }
       if (rel.startsWith("plugins/")) {
@@ -659,103 +659,7 @@ async function restoreLockedBackup(
     changes.push({ root, rel: targetRel, contents: restored, executable: executable.has(name) });
   }
 
-  // Quarantine any restored config/skills/<slug>/SKILL.md unless identical bytes were already locally approved,
-  // and verify every registry entry's SHA-256 against the actual bytes on disk after restore.
-  const existingPsIdx = changes.findIndex(
-    (c) => c.root === roots.config && c.rel === PERSONAL_SKILLS_REGISTRY_FILE
-  );
-  if (!trustedEncrypted && (restoredSkillFiles.size > 0 || existingPsIdx >= 0)) {
-    const parseRegistry = (buf?: Buffer): PersistedPersonalSkillRecord[] => {
-      if (!buf) return [];
-      try {
-        const parsed = JSON.parse(buf.toString("utf8")) as Partial<PersistedPersonalSkillsRegistry>;
-        return Array.isArray(parsed?.skills)
-          ? parsed.skills.filter(
-              (item): item is PersistedPersonalSkillRecord =>
-                Boolean(item) &&
-                typeof item.id === "string" &&
-                typeof item.slug === "string" &&
-                typeof item.name === "string" &&
-                typeof item.contentSha256 === "string"
-            )
-          : [];
-      } catch {
-        return [];
-      }
-    };
-    const localSkills = parseRegistry(localPersonalSkillsBuf);
-    const localBySlug = new Map(localSkills.map((s) => [s.slug, s]));
-    const plannedSkills = parseRegistry(
-      existingPsIdx >= 0 ? changes[existingPsIdx]!.contents : localPersonalSkillsBuf
-    );
-    const bySlug = new Map<string, PersistedPersonalSkillRecord>(plannedSkills.map((s) => [s.slug, s]));
-    let registryMutated = false;
-
-    for (const [slug, info] of restoredSkillFiles) {
-      const actualSha = createHash("sha256").update(info.contents).digest("hex");
-      const localDiskSha = info.localBuf ? createHash("sha256").update(info.localBuf).digest("hex") : null;
-      const localRec = localBySlug.get(slug);
-      const alreadyApprovedLocal = localRec
-        ? localRec.enabled === true &&
-          !localRec.pendingRestoreApproval &&
-          localRec.contentSha256 === actualSha &&
-          localDiskSha === actualSha
-        : localDiskSha === actualSha;
-      const existing = bySlug.get(slug);
-      if (!alreadyApprovedLocal) {
-        const meta = parseSkillFrontmatter(info.contents.toString("utf8"), slug);
-        const nowIso = new Date().toISOString();
-        bySlug.set(slug, {
-          id: existing?.id ?? `ps:${sanitizePersonalSkillSlug(slug)}:${randomUUID().slice(0, 8)}`,
-          slug,
-          name: meta.name || existing?.name || slug,
-          description: meta.description || existing?.description || "",
-          enabled: false,
-          pendingRestoreApproval: true,
-          contentSha256: actualSha,
-          createdAt: existing?.createdAt ?? nowIso,
-          updatedAt: nowIso,
-        });
-        registryMutated = true;
-      } else if (existing && existing.contentSha256 !== actualSha) {
-        bySlug.set(slug, {
-          ...existing,
-          enabled: false,
-          pendingRestoreApproval: true,
-          contentSha256: actualSha,
-        });
-        registryMutated = true;
-      }
-    }
-
-    // Verify any remaining enabled registry records against actual disk bytes so a forged SHA-256 cannot activate
-    for (const [slug, rec] of bySlug) {
-      if (restoredSkillFiles.has(slug)) continue;
-      if (!rec.enabled || rec.pendingRestoreApproval) continue;
-      const diskBuf = readOptional(resolveUnder(roots.config, `skills/${slug}/SKILL.md`));
-      const diskSha = diskBuf ? createHash("sha256").update(diskBuf).digest("hex") : null;
-      if (!diskSha || diskSha !== rec.contentSha256) {
-        bySlug.set(slug, { ...rec, enabled: false, pendingRestoreApproval: true });
-        registryMutated = true;
-      }
-    }
-
-    if (registryMutated || existingPsIdx >= 0) {
-      const updatedRegistryBuf = Buffer.from(
-        JSON.stringify({ version: 1, skills: [...bySlug.values()] }, null, 2)
-      );
-      if (existingPsIdx >= 0) {
-        changes[existingPsIdx]!.contents = updatedRegistryBuf;
-      } else {
-        changes.push({
-          root: roots.config,
-          rel: PERSONAL_SKILLS_REGISTRY_FILE,
-          contents: updatedRegistryBuf,
-          executable: false,
-        });
-      }
-    }
-  }
+  if (!isProjectArchive) planRestoredPersonalSkills(roots.config, changes, trustedEncrypted);
 
   // If any file inside a plugin directory was added/modified, force-disable all plugins in that subtree in plugins.state.json
   for (const pluginDir of modifiedPluginDirs) {

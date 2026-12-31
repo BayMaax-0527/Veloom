@@ -41,6 +41,7 @@ export interface RunAcpTurnBranchParams {
   project: ProjectRecord;
   sess: SessionRecord;
   trimmed: string;
+  selectedSkillId?: string;
   signal: AbortSignal;
   retry?: RetryTurn;
   handoff: Awaited<ReturnType<typeof prepareHandoff>>;
@@ -161,6 +162,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       sessionId,
       project,
       trimmed,
+      selectedSkillId: params.selectedSkillId,
       signal,
       sessionAuthorizedPaths,
       documentScopes,

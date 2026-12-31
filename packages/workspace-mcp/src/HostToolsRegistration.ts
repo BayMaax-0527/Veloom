@@ -9,6 +9,8 @@ import {
   presentToolWireSchema,
   serializeLoomSearchInputToCanonicalQuery,
 } from "@veloom/shared/LoomTools.js";
+import { personalSkillToolInput } from "@veloom/shared/PersonalSkillSchemas.js";
+import { SKILL_SHARD_NAME } from "@veloom/shared/PersonalSkillShards.js";
 import { z } from "zod";
 import {
   type HOST_WORKSPACE_TOOL_NAMES,
@@ -119,11 +121,7 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
             .string()
             .min(1)
             .describe("Catalog name of the enabled skill (e.g. veloom-intelligent-ui, veloom-charts)"),
-          shard: z
-            .string()
-            .regex(/^[a-z0-9][a-z0-9_-]{0,47}$/)
-            .optional()
-            .describe("Shard ID without .md"),
+          shard: z.string().regex(SKILL_SHARD_NAME).optional().describe("Shard ID without .md"),
         },
       },
       async (input, extra) => {
@@ -140,30 +138,29 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
       "veloom_save_personal_skill",
       {
         title: "Review and Save a Personal Skill",
-        description:
-          "Submit a user-requested skill to Veloom for one editable review. For /replicate, first independently regenerate and verify the deliverable. Keep reusable rules and dimensions, remove credentials and local home paths. Use update only for a requested lasting change to the selected replay skill.",
+        description: [
+          "Submit a user-requested personal skill to Veloom. For /replicate, independently regenerate and verify the deliverable first. Keep reusable rules and dimensions, remove credentials and local home paths.",
+          "For create provide name, description and stepsMarkdown (outline up to 64 KiB UTF-8). Optional shards contain up to 48 KiB each, at most 24.",
+          "Use mode=update for a requested lasting change to the selected skill or overwriteManagedId. Send only changes. Only removeShards deletes sections.",
+          "Keep each call under 512 KiB including JSON. Use stageOnly=true for intermediate batches. Omit it on the final call for one editable review of the whole draft.",
+        ].join(" "),
         annotations: { readOnlyHint: false, destructiveHint: false },
-        inputSchema: {
-          name: z.string().min(1).max(64),
-          description: z.string().min(1).max(220),
-          stepsMarkdown: z
-            .string()
-            .min(1)
-            .describe("Reusable Markdown instructions, checks and expected outputs"),
-          targetFormat: z.enum(["xlsx", "xlsm", "docx", "pptx"]).optional(),
-          mode: z.enum(["create", "update"]).optional(),
-        },
+        inputSchema: personalSkillToolInput.shape,
       },
       forward("veloom_save_personal_skill")
     );
   }
 
+  const taskScope = enabledCaps.has("loomi_present")
+    ? "Only during an active /replicate or /replay task. "
+    : "";
   if (enabledCaps.has("python")) {
     server.registerTool(
       "veloom_run_python",
       {
         title: "Run Portable Python",
         description:
+          taskScope +
           "Run Python in Veloom's isolated offline environment with DuckDB, openpyxl, xlrd, pandas, python-docx and python-pptx. Provide inline code or a scriptPath. Use os.environ['VELOOM_SCRATCH_DIR'] for task intermediates across calls. Save deliverables in the workspace. If a jobId is returned, wait with veloom_job_output. Package installation requires separate approval.",
         annotations: { readOnlyHint: false, destructiveHint: true },
         inputSchema: {
@@ -188,7 +185,7 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
       "veloom_job_list",
       {
         title: "List Session Jobs",
-        description: "List this session's background jobs, their IDs, statuses and output sizes.",
+        description: taskScope + "List this session's background jobs, their IDs, statuses and output sizes.",
         annotations: { readOnlyHint: true, destructiveHint: false },
         inputSchema: {},
       },
@@ -199,6 +196,7 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
       {
         title: "Read Session Job Output",
         description:
+          taskScope +
           "Read output from a background job in this session. Omit offset to continue from the previous read. Use wait=true for new output or completion before consuming generated files.",
         annotations: { readOnlyHint: true, destructiveHint: false },
         inputSchema: {
@@ -220,7 +218,8 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
       "veloom_job_kill",
       {
         title: "Stop a Session Job",
-        description: "Stop a running background job and its process group in the current session.",
+        description:
+          taskScope + "Stop a running background job and its process group in the current session.",
         annotations: { readOnlyHint: false, destructiveHint: true },
         inputSchema: { jobId: z.string().min(1) },
       },

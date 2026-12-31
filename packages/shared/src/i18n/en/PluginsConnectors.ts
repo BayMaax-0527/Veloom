@@ -199,8 +199,16 @@ export const EN_PLUGINS_CONNECTORS = {
   "pc.skills.modalEditTitle": "Edit Personal Skill",
   "pc.skills.modalScopeHint":
     "Saved to Veloom's managed personal skills directory (visible across projects). External sends, file writes, and commands still require per-action approval. Do not include client names, prices, emails, or secrets.",
+  "pc.skills.modalUpdateTitle": "Review skill update",
+  "pc.skills.replicationHint": "Replication skill {format} · Available in other chats after saving.",
+  "pc.skills.overview": "Overview",
+  "pc.skills.skillSections": "Overview and sections",
+  "pc.skills.partBody": "Section {name} (Markdown)",
+  "pc.skills.changedPart": "Changed",
+  "pc.skills.removedParts": "Saving will remove {names}.",
+  "pc.skills.sectionTooLong": "Shorten “{section}” to {limit} KiB or less.",
   "pc.skills.modalModifiedWarn":
-    "This SKILL.md was modified externally. Review the contents below before saving to re-enable.",
+    "This skill was edited outside Veloom. Review its contents before saving to re-enable it.",
   "pc.skills.fieldName": "Skill Name",
   "pc.skills.fieldNamePlaceholder": "e.g. vendor-quote-review",
   "pc.skills.fieldDesc": "Short Description",

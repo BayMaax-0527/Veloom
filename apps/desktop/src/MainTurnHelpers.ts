@@ -215,7 +215,7 @@ export function formatTurnInboxItemsForStandaloneTurn(items: readonly TurnInboxI
 export type QueuedFollowupRunner = (
   text: string,
   attachments?: PromptAttachment[],
-  options?: { isSteer?: boolean }
+  options?: { isSteer?: boolean; replay?: TurnInboxItem["replay"] }
 ) => Promise<{ ok: boolean; error?: string }>;
 
 /**
@@ -262,7 +262,9 @@ export function scheduleQueuedFollowupTurn(
         const runPromise = runFollowup(
           combinedText,
           combinedAttachments.length > 0 ? combinedAttachments : undefined,
-          isSteer ? { isSteer: true } : undefined
+          isSteer
+            ? { isSteer: true, ...(stepItems[0]?.replay ? { replay: stepItems[0].replay } : {}) }
+            : undefined
         );
         const reserved = rt.activeTurns.has(sessionId);
         if (reserved) inbox.settleClaims(claimedIds);
@@ -336,7 +338,9 @@ export function scheduleQueuedFollowupTurn(
         return;
       }
       const nextAttachments = nextItem.attachments?.length ? nextItem.attachments : undefined;
-      const runPromise = runFollowup(nextItem.text, nextAttachments);
+      const runPromise = nextItem.replay
+        ? runFollowup(nextItem.text, nextAttachments, { replay: nextItem.replay })
+        : runFollowup(nextItem.text, nextAttachments);
       const reserved = rt.activeTurns.has(sessionId);
       if (reserved) inbox.settleClaims([nextItem.id]);
       void runPromise.then(

@@ -1,6 +1,7 @@
 import { t } from "@veloom/shared/I18n.js";
 import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
 import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
+import { parseReplicationCommand, replaySelection } from "@veloom/shared/Replication.js";
 import {
   inferDefaultSteerMode,
   isPluginCompatibleWithEngine,
@@ -22,8 +23,8 @@ import {
 } from "../components/ComposerInteractionTakeover.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
-import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
 import { GoalBar } from "../components/GoalBar.js";
+import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
 import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
 import { SessionActivityPanel } from "../components/SessionActivityPanel.js";
 import { normalizeSettingsTarget } from "../components/SettingsSectionMeta.js";
@@ -95,6 +96,10 @@ function AppChatComposerSeat({
     navTab,
   } = app;
 
+  const skills = ext.skills.filter((skill) =>
+    isPluginCompatibleWithEngine(skill.engineScope, currentProviderId)
+  );
+  const replay = replaySelection(inline ? quickInput : input, inline ? app.quickReplay : app.replay, skills);
   const workflow = agentWorkflow?.workflow;
   const pendingQuestion = workflow?.pendingQuestion ?? null;
   const pendingPlanReview = workflow?.pendingPlanReview ?? null;
@@ -275,13 +280,14 @@ function AppChatComposerSeat({
           (trimmed.length > 0 || attachments.length > 0)
       );
       if (!canRouteNativeInbox || !agentWorkflow) {
-        chatMemory.enqueueFollowUp();
+        chatMemory.enqueueFollowUp(replay);
         return;
       }
       const targetProjectId = activeProjectId;
       const sid = activeSessionId!;
       if (busySubmittingSessionsRef.current.has(sid)) return;
-      const mode = modeOverride ?? effectiveBusyMode;
+      // A new replication command needs its own skill context, never a mid-turn injection.
+      const mode = parseReplicationCommand(trimmed) ? "queue" : (modeOverride ?? effectiveBusyMode);
       const planPromptCmd = parsePlanPromptSlashCommand(trimmed);
       const outgoingText = planPromptCmd ? planPromptCmd.prompt : trimmed;
       const outgoingAttachments = attachments.length > 0 ? [...attachments] : undefined;
@@ -291,13 +297,11 @@ function AppChatComposerSeat({
           const planRes = await agentWorkflow.setPlanMode(sid, true);
           if (!planRes.ok) return planRes;
         }
-        return mode === "queue"
-          ? outgoingAttachments
-            ? agentWorkflow.queueFollowup(sid, outgoingText, outgoingAttachments)
-            : agentWorkflow.queueFollowup(sid, outgoingText)
-          : outgoingAttachments
-            ? agentWorkflow.steer(sid, outgoingText, outgoingAttachments)
-            : agentWorkflow.steer(sid, outgoingText);
+        if (replay) return agentWorkflow.queueFollowup(sid, outgoingText, outgoingAttachments, replay);
+        const submit = mode === "queue" ? agentWorkflow.queueFollowup : agentWorkflow.steer;
+        return outgoingAttachments
+          ? submit(sid, outgoingText, outgoingAttachments)
+          : submit(sid, outgoingText);
       })();
       void promise
         .then((res) => {
@@ -341,6 +345,7 @@ function AppChatComposerSeat({
       attachments,
       setAttachments,
       chatMemory,
+      replay,
       effectiveBusyMode,
       effectiveSteerMode,
       clearSubmittedDraft,
@@ -484,7 +489,10 @@ function AppChatComposerSeat({
           showContextBar={!inline && !activeProject}
           acceptDocumentDrop={inline ? nav.quickVisible && !settingsOpen : navTab === "chat" && !settingsOpen}
           value={inline ? quickInput : input}
-          onChange={inline ? setQuickInput : setInput}
+          onChange={(value, selection) => {
+            (inline ? setQuickInput : setInput)(value);
+            if (selection) (inline ? app.selectQuickReplay : app.selectReplay)(value, selection);
+          }}
           draftScopeKey={inline ? app.quickDraftScopeKey : app.draftScopeKey}
           readScopedDraft={inline ? app.readQuickScopedDraft : app.readScopedDraft}
           onChangeScopedDraft={inline ? app.writeQuickScopedDraft : app.writeScopedDraft}
@@ -504,9 +512,7 @@ function AppChatComposerSeat({
               ? stream.commandsBySession[activeSessionId]!.commands
               : (currentProviderConfig?.commands ?? [])
           }
-          skills={ext.skills.filter((skill) =>
-            isPluginCompatibleWithEngine(skill.engineScope, currentProviderId)
-          )}
+          skills={skills}
           promptTemplates={prefs.preferences.promptTemplates ?? []}
           sessions={sessions}
           activeSessionId={activeSessionId}
@@ -535,7 +541,7 @@ function AppChatComposerSeat({
             const flags =
               !inline && privacyModeEnabled && turnPrivacyProtected ? { privacyProtected: true } : undefined;
             if (flags) setTurnPrivacyProtected(false);
-            void actions.handleSend(inline, flags);
+            void actions.handleSend(inline, replay ? { ...flags, replay } : flags);
           }}
           onQueueSend={!inline ? handleBusySubmit : undefined}
           onCancel={() => activeSessionId && void getVeloomClient().chat.cancel(activeSessionId)}

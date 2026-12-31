@@ -96,7 +96,7 @@ function QueueFollowUpHarness({ initialText }: { initialText: string }) {
   });
   return (
     <div>
-      <button type="button" onClick={mem.enqueueFollowUp}>
+      <button type="button" onClick={() => mem.enqueueFollowUp()}>
         入队
       </button>
       <button type="button" onClick={() => setInput("继续")}>

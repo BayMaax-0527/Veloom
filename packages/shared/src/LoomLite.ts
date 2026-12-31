@@ -450,6 +450,7 @@ export type LiteRequest =
     }
   | {
       op: "chat";
+      selectedSkillId?: string;
       requestId?: string;
       attachments?: import("./CoreTypes.js").PromptAttachment[];
       projectId?: string;

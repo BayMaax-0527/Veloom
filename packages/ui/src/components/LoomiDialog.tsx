@@ -14,6 +14,7 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { useLoomiDrafts } from "../app/UseLoomiDrafts.js";
+import { usePersonalSkillReview } from "../app/UsePersonalSkillReview.js";
 import { tryGetVeloomClient, useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
 import { ExternalSelectionCard } from "./ExternalSelectionCard.js";
@@ -35,6 +36,9 @@ type PopupReply = Awaited<ReturnType<Popup["chat"]>>;
 export function LoomiDialog() {
   const { t } = useT();
   const { loomiPopup, quickInbox } = useVeloomClient();
+  const { onSkillEvent, editor: skillReview } = usePersonalSkillReview();
+  const reviewingSkill = useRef(false);
+  reviewingSkill.current = Boolean(skillReview);
   const [context, setContext] = useState<Awaited<ReturnType<Popup["context"]>>>();
   const [reply, setReply] = useState<PopupReply>();
   const [execution, setExecution] = useState<LiteExecution>();
@@ -152,6 +156,7 @@ export function LoomiDialog() {
         pendingRef.current ||
           executionRef.current ||
           activeRequestIdRef.current ||
+          reviewingSkill.current ||
           pendingPermissionsRef.current.length > 0 ||
           pendingElicitationsRef.current.length > 0 ||
           openingExternalUrlRef.current
@@ -239,6 +244,8 @@ export function LoomiDialog() {
     function onEscape(event: KeyboardEvent) {
       if (
         event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !reviewingSkill.current &&
         !isImeComposing(event) &&
         !speechActiveRef.current &&
         !document.querySelector('[role="menu"]') &&
@@ -266,6 +273,7 @@ export function LoomiDialog() {
     window.addEventListener("focus", load);
     window.addEventListener("blur", onBlur);
     const unsubEvent = loomiPopup.onEvent?.((ev) => {
+      onSkillEvent(ev);
       if (ev.type === "permission_request" && ev.sessionId.startsWith("loomi:")) {
         setPendingPermissions((prev) =>
           prev.some((item) => item.requestId === ev.request.requestId) ? prev : [...prev, ev.request]
@@ -321,7 +329,7 @@ export function LoomiDialog() {
       window.removeEventListener("focus", load);
       window.removeEventListener("blur", onBlur);
     };
-  }, [loomiPopup]);
+  }, [loomiPopup, onSkillEvent]);
 
   async function togglePin() {
     const next = !pinnedRef.current;
@@ -673,6 +681,7 @@ export function LoomiDialog() {
         )}
         <FloatingToastViewport scope="app" />
       </div>
+      {skillReview}
     </div>
   );
 }

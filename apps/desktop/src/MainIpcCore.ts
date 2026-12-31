@@ -452,7 +452,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         expected,
         webSearch,
         access,
-        turnFlags ? { privacyProtected: Boolean(turnFlags.privacyProtected) } : undefined
+        turnFlags
       );
     },
     { onDeny: () => ({ ok: false, error: "请从主窗口重新选择脉络资料与对话模型" }) }

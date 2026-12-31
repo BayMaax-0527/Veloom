@@ -25,7 +25,7 @@ import {
 
 export interface UseComposerAutocompleteParams {
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, replay?: import("@veloom/shared/Replication.js").ReplaySelection) => void;
   draftScopeKey?: string;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   attachments: PromptAttachment[];
@@ -215,7 +215,8 @@ export function useComposerAutocomplete({
     const after = value.slice(caretPos).trimStart();
     const nextText = after ? `/${opt.name} ${after}` : `/${opt.name} `;
     const nextCaret = `/${opt.name} `.length;
-    onChange(nextText);
+    if (opt.replay) onChange(nextText, opt.replay);
+    else onChange(nextText);
     setCaretPos(nextCaret);
     setPopoverDismissed(opt.name !== "replay");
     requestAnimationFrame(() => {

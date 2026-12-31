@@ -414,10 +414,12 @@ const api: VeloomApi = {
       attachments !== undefined
         ? invokeContract("veloom:agent:steer", sessionId, text, attachments)
         : invokeContract("veloom:agent:steer", sessionId, text),
-    queueFollowup: (sessionId, text, attachments) =>
-      attachments !== undefined
-        ? invokeContract("veloom:agent:queueFollowup", sessionId, text, attachments)
-        : invokeContract("veloom:agent:queueFollowup", sessionId, text),
+    queueFollowup: (sessionId, text, attachments, replay) =>
+      replay
+        ? invokeContract("veloom:agent:queueFollowup", sessionId, text, attachments, replay)
+        : attachments !== undefined
+          ? invokeContract("veloom:agent:queueFollowup", sessionId, text, attachments)
+          : invokeContract("veloom:agent:queueFollowup", sessionId, text),
     editQueued: (sessionId, itemId, text) =>
       invokeContract("veloom:agent:editQueued", sessionId, itemId, text),
     promoteQueued: (sessionId, itemId) => invokeContract("veloom:agent:promoteQueued", sessionId, itemId),
@@ -833,6 +835,7 @@ contextBridge.exposeInMainWorld(
   popup
     ? {
         loomiPopup: api.loomiPopup,
+        extensions: { resolvePersonalSkillReview: api.extensions.resolvePersonalSkillReview },
         webSearch: {
           getStatus: getWebSearchStatus,
         },
