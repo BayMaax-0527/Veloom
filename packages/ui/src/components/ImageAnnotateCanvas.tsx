@@ -1,9 +1,10 @@
 import { Check, X } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import styles from "./ImageAnnotate.module.css";
+import { applyRedactionsToImageData } from "./ImageAnnotateRaster.js";
 import {
   type BrushColorId,
   clamp01,
@@ -100,13 +101,144 @@ export function ImageAnnotateCanvas({
   const { t: tr } = useT();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const redactCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const textInputRef = useRef<HTMLInputElement | null>(null);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
+  const [imgLoadedState, setImgLoadedState] = useState<{ src: string; version: number }>({
+    src: "",
+    version: 0,
+  });
+  const [canvasRendered, setCanvasRendered] = useState(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [gesture, setGesture] = useState<ActiveGesture | null>(null);
   const [pendingText, setPendingText] = useState<PendingTextNote | null>(null);
   const pendingTextRef = useRef<PendingTextNote | null>(null);
   pendingTextRef.current = pendingText;
+
+  const redactOps = useMemo(
+    () => ops.filter((op): op is Extract<ImageAnnotateOp, { kind: "redact" }> => op.kind === "redact"),
+    [ops]
+  );
+  const isDraggingRedact = gesture?.kind === "redact";
+  const activeRedactRect =
+    gesture?.kind === "redact" ? normalizeRect(gesture.x1, gesture.y1, gesture.x2, gesture.y2) : null;
+  const dragRedactX = activeRedactRect?.x ?? -1;
+  const dragRedactY = activeRedactRect?.y ?? -1;
+  const dragRedactW = activeRedactRect?.w ?? 0;
+  const dragRedactH = activeRedactRect?.h ?? 0;
+  const hasRedactLayer = redactOps.length > 0 || isDraggingRedact;
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setNaturalSize((prev) =>
+        prev.w === img.naturalWidth && prev.h === img.naturalHeight
+          ? prev
+          : { w: img.naturalWidth, h: img.naturalHeight }
+      );
+      setImgLoadedState((prev) => (prev.src === src ? prev : { src, version: prev.version + 1 }));
+    }
+  }, [src]);
+
+  useEffect(() => {
+    const canvas = redactCanvasRef.current;
+    const img = imgRef.current;
+    if (!hasRedactLayer || !canvas) {
+      setCanvasRendered(false);
+      return;
+    }
+
+    const activeRedactions: Array<{ style: RedactStyle; rect: NormalizedRect }> = redactOps.map((op) => ({
+      style: op.style,
+      rect: op.rect,
+    }));
+    if (isDraggingRedact && dragRedactW > 0.001 && dragRedactH > 0.001) {
+      activeRedactions.push({
+        style: redactStyle,
+        rect: { x: dragRedactX, y: dragRedactY, w: dragRedactW, h: dragRedactH },
+      });
+    }
+
+    const imgReady = Boolean(
+      img &&
+        img.naturalWidth > 0 &&
+        img.naturalHeight > 0 &&
+        (img.complete || (imgLoadedState.src === src && imgLoadedState.version > 0))
+    );
+    if (!imgReady || !img) {
+      setCanvasRendered(false);
+      return;
+    }
+
+    const imgW = img.naturalWidth;
+    const imgH = img.naturalHeight;
+    let ctx: CanvasRenderingContext2D | null = null;
+
+    try {
+      ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx || typeof ctx.getImageData !== "function" || typeof ctx.putImageData !== "function") {
+        setCanvasRendered(false);
+        return;
+      }
+
+      if (canvas.width !== imgW) canvas.width = imgW;
+      if (canvas.height !== imgH) canvas.height = imgH;
+      ctx.clearRect?.(0, 0, imgW, imgH);
+
+      if (activeRedactions.length === 0) {
+        setCanvasRendered(false);
+        return;
+      }
+
+      let renderedAny = false;
+      for (const item of activeRedactions) {
+        const rx0 = Math.max(0, Math.min(imgW, Math.floor(item.rect.x * imgW)));
+        const ry0 = Math.max(0, Math.min(imgH, Math.floor(item.rect.y * imgH)));
+        const rx1 = Math.max(0, Math.min(imgW, Math.ceil((item.rect.x + item.rect.w) * imgW)));
+        const ry1 = Math.max(0, Math.min(imgH, Math.ceil((item.rect.y + item.rect.h) * imgH)));
+        const rw = rx1 - rx0;
+        const rh = ry1 - ry0;
+        if (rw <= 0 || rh <= 0) continue;
+
+        ctx.save?.();
+        ctx.globalCompositeOperation = "destination-over";
+        ctx.drawImage(img, rx0, ry0, rw, rh, rx0, ry0, rw, rh);
+        ctx.restore?.();
+
+        const imgData = ctx.getImageData(rx0, ry0, rw, rh);
+        if (!imgData?.data) {
+          ctx.clearRect?.(0, 0, imgW, imgH);
+          setCanvasRendered(false);
+          return;
+        }
+        applyRedactionsToImageData(imgData, [item], imgW, imgH, { x: rx0, y: ry0, w: rw, h: rh });
+        ctx.putImageData(imgData, rx0, ry0);
+        renderedAny = true;
+      }
+
+      setCanvasRendered(renderedAny);
+    } catch {
+      try {
+        ctx?.clearRect?.(0, 0, imgW, imgH);
+      } catch {
+        // Ignore clear failure on tainted or unsupported canvas context.
+      }
+      setCanvasRendered(false);
+    }
+  }, [
+    src,
+    imgLoadedState.src,
+    imgLoadedState.version,
+    hasRedactLayer,
+    redactOps,
+    isDraggingRedact,
+    dragRedactX,
+    dragRedactY,
+    dragRedactW,
+    dragRedactH,
+    redactStyle,
+  ]);
 
   useEffect(() => {
     onTextEditingChange(Boolean(pendingText));
@@ -377,6 +509,7 @@ export function ImageAnnotateCanvas({
         }}
       >
         <img
+          ref={imgRef}
           src={src}
           alt={alt}
           className={styles.stageImg}
@@ -385,9 +518,19 @@ export function ImageAnnotateCanvas({
             const img = e.currentTarget;
             if (img.naturalWidth > 0 && img.naturalHeight > 0) {
               setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+              setImgLoadedState((prev) => ({ src, version: prev.version + 1 }));
             }
           }}
         />
+
+        {hasRedactLayer && (
+          <canvas
+            ref={redactCanvasRef}
+            data-testid="image-annotate-redact-canvas"
+            className={styles.redactCanvas}
+            aria-hidden="true"
+          />
+        )}
 
         <svg
           className={styles.svgOverlay}
@@ -395,31 +538,43 @@ export function ImageAnnotateCanvas({
           preserveAspectRatio="none"
           aria-hidden="true"
         >
-          {/* Redact preview layer (drawn underneath pointer annotations) */}
-          {ops.map((op) => {
-            if (op.kind !== "redact") return null;
-            const cls =
-              op.style === "solid_dark"
-                ? styles.redactDarkFill
-                : op.style === "solid_light"
-                  ? styles.redactLightFill
-                  : styles.redactMosaicFill;
-            return (
-              <rect
-                key={op.id}
-                x={op.rect.x * natW}
-                y={op.rect.y * natH}
-                width={op.rect.w * natW}
-                height={op.rect.h * natH}
-                className={cls}
-                strokeWidth={Math.max(1, scale)}
-              />
-            );
-          })}
+          {/* Redact fallback layer when live pixel canvas is unavailable (e.g. decoding/tainted/headless DOM) */}
+          {!canvasRendered &&
+            redactOps.map((op) => {
+              const cls =
+                op.style === "solid_dark"
+                  ? styles.redactDarkFill
+                  : op.style === "solid_light"
+                    ? styles.redactLightFill
+                    : styles.redactMosaicFill;
+              return (
+                <rect
+                  key={op.id}
+                  x={op.rect.x * natW}
+                  y={op.rect.y * natH}
+                  width={op.rect.w * natW}
+                  height={op.rect.h * natH}
+                  className={cls}
+                  strokeWidth={Math.max(1, scale)}
+                />
+              );
+            })}
 
-          {gesture?.kind === "redact" &&
+          {isDraggingRedact &&
+            activeRedactRect &&
             (() => {
-              const r = normalizeRect(gesture.x1, gesture.y1, gesture.x2, gesture.y2);
+              if (canvasRendered) {
+                return (
+                  <rect
+                    x={activeRedactRect.x * natW}
+                    y={activeRedactRect.y * natH}
+                    width={activeRedactRect.w * natW}
+                    height={activeRedactRect.h * natH}
+                    className={styles.redactDragOutline}
+                    strokeWidth={Math.max(1, scale)}
+                  />
+                );
+              }
               const cls =
                 redactStyle === "solid_dark"
                   ? styles.redactDarkFill
@@ -428,10 +583,10 @@ export function ImageAnnotateCanvas({
                     : styles.redactMosaicFill;
               return (
                 <rect
-                  x={r.x * natW}
-                  y={r.y * natH}
-                  width={r.w * natW}
-                  height={r.h * natH}
+                  x={activeRedactRect.x * natW}
+                  y={activeRedactRect.y * natH}
+                  width={activeRedactRect.w * natW}
+                  height={activeRedactRect.h * natH}
                   className={cls}
                   strokeWidth={Math.max(1, scale)}
                 />
