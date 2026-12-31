@@ -18,7 +18,7 @@ import { insertTurn, type LiteIO, original } from "./LoomWork.js";
 
 export const DEFAULT_PRE_MEETING_LEAD_MS = 30 * 60_000;
 export const DEFAULT_PRE_MEETING_GRACE_MS = 5 * 60_000;
-const DEFAULT_INFER_TIMEOUT_MS = 18_000;
+const DEFAULT_INFER_TIMEOUT_MS = 30_000;
 const activePushStores = new WeakSet<LoomLiteDb>();
 const PRIVILEGED_KEYS = new Set([
   "prototype",
@@ -479,7 +479,7 @@ export async function synthesizePreMeetingBrief(params: {
         stage: "S2",
         system: BRIEF_SYSTEM_PROMPT,
         input: inputJson,
-        hash: hash("pre_meeting_brief_v1", BRIEF_SYSTEM_PROMPT, inputJson),
+        hash: hash("S2", BRIEF_SYSTEM_PROMPT, inputJson),
         outputContract: BRIEF_CONTRACT,
       }),
       new Promise<never>((_resolve, reject) => {

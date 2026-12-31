@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLoomiToolHandlers } from "../apps/desktop/src/LoomiToolHandlers.js";
-import type { Request } from "../packages/context-loom/src/core/Contracts.js";
+import { surfaceRecord } from "../apps/desktop/src/SurfaceStorage.js";
+import { hash, type Request } from "../packages/context-loom/src/core/Contracts.js";
 import { parseCommand } from "../packages/context-loom/src/lite/LoomCommandSchema.js";
 import type { Context } from "../packages/context-loom/src/lite/LoomDecisions.js";
 import { resolveEntityAliases } from "../packages/context-loom/src/lite/LoomEntityAliases.js";
@@ -506,10 +507,35 @@ test("Proactive PreMeetingBrief: detects upcoming <=30m meeting, synthesizes via
   assert.equal(firstPublished.length, 1);
   assert.equal(capturedRequests.length, 1);
   assert.equal(capturedRequests[0]?.stage, "S2");
+  assert.equal(
+    capturedRequests[0]?.hash,
+    hash(capturedRequests[0]!.stage, capturedRequests[0]!.system, capturedRequests[0]!.input)
+  );
   assert.ok(capturedRequests[0]?.outputContract);
 
   const turnId = firstPublished[0]!;
   assert.equal(findExistingPreMeetingBriefTurn(store.db, "work", imminentMeetingId), turnId);
+
+  // Surface state persistence MUST accept assistant_proactive turns for live timeline <-> right-pane sync
+  const initialSurface = surfaceRecord(
+    store.db,
+    { owner: { kind: "loomi", turnId, domain: "work" }, slot: 1, digest: "brief-d1" },
+    "loomi"
+  );
+  assert.equal(initialSurface.revision, 0);
+  assert.equal(initialSurface.canShare, true);
+  const savedSurface = surfaceRecord(
+    store.db,
+    {
+      owner: { kind: "loomi", turnId, domain: "work" },
+      slot: 1,
+      digest: "brief-d1",
+      save: { revision: 0, changes: { check_floor: true } },
+    },
+    "loomi"
+  );
+  assert.equal(savedSurface.revision, 1);
+  assert.deepEqual(savedSurface.changes, { check_floor: true });
 
   const turnRow = store.db
     .prepare("SELECT role, content_md, unread, created_at FROM agent_turns WHERE turn_id=?")
