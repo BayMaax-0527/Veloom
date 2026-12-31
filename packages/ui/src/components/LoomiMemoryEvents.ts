@@ -8,10 +8,6 @@ export interface LoomiTriggerBriefDetail {
   personQuery?: string;
 }
 
-export type PublishPreMeetingBriefResult = LiteView & {
-  publishedBriefTurnId?: string;
-};
-
 type ExpandMemoryListener = () => void;
 
 const expandMemoryListeners = new Set<ExpandMemoryListener>();
@@ -74,14 +70,14 @@ export function subscribeTriggerLoomiBrief(cb: (detail: LoomiTriggerBriefDetail)
 export async function publishLoomiPreMeetingBrief(
   lite: (req: LiteRequest) => Promise<LiteView>,
   detail: LoomiTriggerBriefDetail
-): Promise<PublishPreMeetingBriefResult> {
-  const req = {
+): Promise<LiteView> {
+  const req: LiteRequest = {
     op: "publishPreMeetingBrief",
     ...(detail.domain ? { domain: detail.domain } : {}),
     ...(detail.meetingOriginalId ? { meetingOriginalId: detail.meetingOriginalId } : {}),
     ...(detail.personQuery ? { personQuery: detail.personQuery } : {}),
   };
-  return (await lite(req as unknown as LiteRequest)) as PublishPreMeetingBriefResult;
+  return lite(req);
 }
 
 export function scrollLoomiTurnIntoView(turnId: string, root: ParentNode | null = document): void {
@@ -101,7 +97,7 @@ export async function focusPublishedLoomiBriefTurn(
     refresh: () => Promise<void>;
     jumpToTurn: (target: { turnId: string }) => Promise<{ found: boolean }>;
   },
-  res: PublishPreMeetingBriefResult,
+  res: LiteView,
   root: ParentNode | null = document
 ): Promise<boolean> {
   const turnId = res.publishedBriefTurnId;

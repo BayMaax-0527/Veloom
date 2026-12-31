@@ -242,8 +242,8 @@ beforeEach(() => {
             };
             return { turns: [], cards: [], work: [], gaps: [] };
           }
-          if (raw.op === "publishPreMeetingBrief") {
-            if (!upcomingMeetingsState.length && !raw.meetingOriginalId && !raw.personQuery) {
+          if (req.op === "publishPreMeetingBrief") {
+            if (!upcomingMeetingsState.length && !req.meetingOriginalId && !req.personQuery) {
               return {
                 turns: turnsState,
                 cards: [],
@@ -263,7 +263,7 @@ beforeEach(() => {
               gaps: [],
               upcomingMeetings: upcomingMeetingsState,
               publishedBriefTurnId: briefTurn.id,
-            } as LiteView;
+            };
           }
           return {
             turns: turnsState,

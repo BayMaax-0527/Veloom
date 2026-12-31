@@ -500,7 +500,7 @@ describe("AuditTwoBatchHardeningUi", () => {
         text: `简报：\n\n\`\`\`veloom-ui\n${spec}\n\`\`\``,
       };
       let published = false;
-      const pending = deferred<LiteView & { publishedBriefTurnId: string }>();
+      const pending = deferred<LiteView>();
       const upcoming = { originalId: "cal-1", title: "续约评审", startAt: 1, endAt: 2, attendees: [] };
       const lite = vi.fn(async (req: Record<string, unknown>): Promise<LiteView> => {
         if (req.op === "publishPreMeetingBrief") return pending.promise;
