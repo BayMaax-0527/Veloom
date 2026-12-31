@@ -27,7 +27,7 @@ export function surfaceRecord(
   } else {
     const turn = db
       .prepare(
-        "SELECT domain,citations_json FROM agent_turns WHERE turn_id=? AND domain=? AND role='assistant_reply'"
+        "SELECT domain,citations_json FROM agent_turns WHERE turn_id=? AND domain=? AND role IN ('assistant_reply','assistant_proactive')"
       )
       .get(owner.turnId, owner.domain);
     if (!turn) throw Error("回复已失效");

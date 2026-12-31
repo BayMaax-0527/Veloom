@@ -144,7 +144,7 @@ export function createVeloomSurfaceExtension(
       for (const domain of ["personal", "work"] as const) {
         const turns = driver
           .prepare(
-            "SELECT turn_id, citations_json FROM agent_turns WHERE role='assistant_reply' AND domain=? AND turn_id IN (SELECT owner_id FROM surface_states)"
+            "SELECT turn_id, citations_json FROM agent_turns WHERE role IN ('assistant_reply','assistant_proactive') AND domain=? AND turn_id IN (SELECT owner_id FROM surface_states)"
           )
           .all<{ turn_id: string; citations_json: string }>(domain);
         for (const turn of turns) {
