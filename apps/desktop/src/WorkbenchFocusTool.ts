@@ -11,7 +11,8 @@ import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import { z } from "zod";
-import { sendEvent, type MainRuntime } from "./MainRuntime.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 
 export const OPEN_WORKBENCH_VIEW_TOOL_NAME = "veloom_open_workbench_view";

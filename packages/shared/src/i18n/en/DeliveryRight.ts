@@ -370,7 +370,6 @@ export const EN_DELIVERY_RIGHT = {
   "dr.git.mindmapDraft": "AI Mind Map Revision Draft",
   "dr.git.aiDraft": "AI Revision Draft",
   "dr.git.reviewInEditor": "Review in Editor",
-  "dr.git.applyDraft": "Accept",
   "dr.git.rejectDraft": "Reject",
   "dr.git.loadingDiff": "Loading diff…",
   "dr.git.binaryDiff": "Text diff is not available for binary files.",

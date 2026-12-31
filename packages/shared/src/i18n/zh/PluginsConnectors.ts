@@ -472,10 +472,10 @@ export const ZH_PLUGINS_CONNECTORS = {
   "pc.mail.title": "通用邮箱直连",
   "pc.mail.add": "添加邮箱",
   "pc.mail.introRead":
-    "配置账号后，常规对话（API & CLI）可按需只读查询收发件箱；Loomi 后台默认不采集，需在「Loomi → 视野」单独核实并勾选后才会自动整理。",
+    "常规对话（API & CLI）与 Loomi 共用此邮箱配置。后台默认不采集，需在「Loomi → 视野」核实并勾选账号后才通过 IMAP 只读整理并将正文交给所选模型；常规对话也可按需只读查询收发件箱。",
   "pc.mail.introSendStrong": "外发前请核对收件人和正文。",
   "pc.mail.introSendDetail":
-    "常规对话与 Loomi 均需本人亲手确认后（通过共享 Surface 卡片或交付审阅签发）才可通过 SMTP 回复或发送单封邮件，支持抄送与授权空间附件，不支持群发或密送。",
+    "常规对话（通过共享 Surface 卡片）与 Loomi 均需本人亲手确认或单独签发后才可通过 SMTP 原线程回复原发件人或向经原件核实的单一对象发送独立邮件，支持抄送与授权空间附件，不支持群发或密送。",
   "pc.mail.preset.gmail.label": "Gmail",
   "pc.mail.preset.gmail.hint":
     "首选「用浏览器登录」（OAuth 2.0 + PKCE，无需明文密码）；也支持在 Google 账号安全设置中生成 16 位应用专用密码。",
@@ -543,7 +543,7 @@ export const ZH_PLUGINS_CONNECTORS = {
   "pc.cal.title": "日历与会议上下文",
   "pc.cal.add": "添加日程源",
   "pc.cal.intro":
-    "可添加 HTTPS 订阅、本地 .ics 文件或已授权的 macOS 日历。常规对话（API & CLI）可按需查日程并经 Surface 卡片确认创建个人日程；Loomi 后台需在「Loomi → 视野」勾选授权后才会整理。",
+    "可添加 HTTPS 订阅、本地 .ics 文件或已授权的 macOS 日历。后台默认不采集，需在「Loomi → 视野」核实并勾选日历来源后才生效；忙闲选项只在本机比对忙闲，勾选详情后才会将日程详情交给所选模型；常规对话（API & CLI）也可按需查日程并经 Surface 卡片确认创建个人日程。",
   "pc.cal.fieldName": "日程源名称",
   "pc.cal.fieldNamePlaceholder": "例如：工作日历",
   "pc.cal.fieldKind": "接入方式",

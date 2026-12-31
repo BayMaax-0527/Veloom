@@ -2,7 +2,7 @@
   "id": "veloom.connector.mail",
   "name": "邮箱",
   "version": "1.0.0",
-  "description": "常规对话（API & CLI）与 Loomi 共用的内置邮箱直连。配置账号后，常规对话可按需只读查邮件并通过对话内 Surface 卡片经本人确认后发信；Loomi 需在「视野」中单独勾选授权后才会后台整理收发件箱。单封发送支持抄送，不支持群发或密送。",
+  "description": "常规对话（API & CLI）与 Loomi 共用的内置邮箱直连。后台默认不采集，需核实并勾选账号后才通过 IMAP 只读整理并将正文交给所选模型；常规对话可按需只读查信，外发均需本人确认或单独签发后才通过 SMTP 原线程回复原发件人或向经原件核实的单一对象发送独立邮件（支持抄送，不支持群发或密送）。",
   "category": "connector",
   "defaultEnabled": true,
   "settings": {

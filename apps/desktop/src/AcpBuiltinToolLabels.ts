@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
 import type * as acp from "@agentclientprotocol/sdk";
-import { sanitizeApprovalText } from "./ApprovalTextSanitizer.js";
+import { sanitizeApprovalText, sanitizeJsonForApprovalDisplay } from "./ApprovalTextSanitizer.js";
 
 export const MAX_APPROVAL_DETAIL_CHARS = 16_000;
+const MAX_PERM_KEY_RAW_ARGS_CHARS = 1024;
+const STRICT_MCP_TITLE_RE = /^mcp\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_:-]+)$/;
 
 const SHELL_COMMAND_INPUT_KEYS = [
   "command",
@@ -207,4 +210,102 @@ export function summarizeNativePermission(params: acp.RequestPermissionRequest):
     };
   }
   return { title: rawTitle, kind, summary: `AI 请求执行「${rawTitle}」，请确认是否允许。` };
+}
+
+export function serializeArgsForApproval(raw: unknown): { preview?: string; key?: string } {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return {};
+    const key =
+      trimmed.length <= MAX_PERM_KEY_RAW_ARGS_CHARS
+        ? trimmed
+        : `sha256:${createHash("sha256").update(trimmed).digest("hex")}`;
+    return { preview: clipApprovalDetail(trimmed), key };
+  }
+  try {
+    const rawSerialized = JSON.stringify(raw, null, 2);
+    if (!rawSerialized || rawSerialized === "{}" || rawSerialized === "[]") return {};
+    const key =
+      rawSerialized.length <= MAX_PERM_KEY_RAW_ARGS_CHARS
+        ? rawSerialized
+        : `sha256:${createHash("sha256").update(rawSerialized).digest("hex")}`;
+    return {
+      preview: clipApprovalDetail(sanitizeJsonForApprovalDisplay(raw)),
+      key,
+    };
+  } catch {
+    const fallback = String(raw);
+    const key =
+      fallback.length <= MAX_PERM_KEY_RAW_ARGS_CHARS
+        ? fallback
+        : `sha256:${createHash("sha256").update(fallback).digest("hex")}`;
+    return { preview: clipApprovalDetail(fallback), key };
+  }
+}
+
+export function extractMcpIdentity(
+  rawInput: unknown,
+  title?: string | null
+): {
+  server?: string;
+  tool?: string;
+  description?: string;
+  argumentsPreview?: string;
+  argumentsKey?: string;
+} {
+  let server: string | undefined;
+  let tool: string | undefined;
+  let description: string | undefined;
+  let argumentsPreview: string | undefined;
+  let argumentsKey: string | undefined;
+
+  if (rawInput !== null && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+    const rec = rawInput as Record<string, unknown>;
+    for (const key of [
+      "server",
+      "serverName",
+      "ServerName",
+      "server_name",
+      "mcpServer",
+      "mcp_server",
+      "McpServer",
+    ]) {
+      const val = rec[key];
+      if (typeof val === "string" && val.trim()) {
+        server = sanitizeApprovalText(val.trim());
+        break;
+      }
+    }
+
+    for (const key of ["tool", "toolName", "ToolName", "tool_name", "mcpTool", "mcp_tool", "McpTool"]) {
+      const val = rec[key];
+      if (typeof val === "string" && val.trim()) {
+        tool = sanitizeApprovalText(val.trim());
+        break;
+      }
+    }
+
+    if (typeof rec.description === "string" && rec.description.trim()) {
+      description = clipApprovalDetail(rec.description.trim());
+    }
+    for (const key of ["arguments", "Arguments", "tool_arguments", "toolArguments"]) {
+      if (key in rec && rec[key] !== undefined) {
+        const serialized = serializeArgsForApproval(rec[key]);
+        argumentsPreview = serialized.preview;
+        argumentsKey = serialized.key;
+        break;
+      }
+    }
+  }
+
+  if ((!server || !tool) && typeof title === "string") {
+    const match = STRICT_MCP_TITLE_RE.exec(sanitizeApprovalText(title).trim());
+    if (match) {
+      if (!server) server = match[1];
+      if (!tool) tool = match[2];
+    }
+  }
+
+  return { server, tool, description, argumentsPreview, argumentsKey };
 }

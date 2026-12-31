@@ -195,7 +195,10 @@ export function applyProviderScopeLaunchPolicy(input: ProviderScopeLaunchInput):
   }
 
   let nextArgs = stripSilentBypassArgs(input.args);
-  const nextEnv: Record<string, string | undefined> = { ...input.env };
+  const nextEnv: Record<string, string | undefined> = {
+    ...input.env,
+    ...(input.projectPath ? { PWD: input.projectPath, OLDPWD: input.projectPath } : {}),
+  };
 
   if (providerId === "opencode" || providerId.startsWith("opencode-")) {
     const major = parseMajorVersion(input.cliVersion);

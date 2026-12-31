@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import type * as acp from "@agentclientprotocol/sdk";
 import type {
@@ -11,17 +10,13 @@ import type {
 } from "@veloom/shared";
 import {
   BUILTIN_WORKSPACE_MCP_TOOL_LABELS,
-  clipApprovalDetail,
+  extractMcpIdentity,
   extractShellCommandText,
   formatMcpApprovalDisplay,
   hasShellCommandInput,
   summarizeNativePermission,
 } from "./AcpBuiltinToolLabels.js";
-import {
-  isSafeLinearRegexPattern,
-  sanitizeApprovalText,
-  sanitizeJsonForApprovalDisplay,
-} from "./ApprovalTextSanitizer.js";
+import { isSafeLinearRegexPattern, sanitizeApprovalText } from "./ApprovalTextSanitizer.js";
 import {
   extractChangedPathsOfToolCall,
   selectSafeAutoAllowOption,
@@ -34,13 +29,11 @@ import { isPrivateOrReservedIp } from "./WorkspaceToolsExtra.js";
 export { BUILTIN_WORKSPACE_MCP_TOOL_LABELS, extractShellCommandText, summarizeNativePermission };
 
 const MAX_TRACKED_MCP_CALLS = 500;
-const MAX_PERM_KEY_RAW_ARGS_CHARS = 1024;
 const MAX_ELICITATION_FIELDS = 50;
 const MAX_ELICITATION_OPTIONS = 200;
 const MAX_ELICITATION_PATTERN_LEN = 256;
 const MAX_ELICITATION_URL_LEN = 2048;
 
-const STRICT_MCP_TITLE_RE = /^mcp\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_:-]+)$/;
 const UNSAFE_URL_CHARS_RE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
 
 export interface TrackedMcpToolCall {
@@ -76,103 +69,6 @@ export type AcpPermissionEvaluation =
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function serializeArgsForApproval(raw: unknown): { preview?: string; key?: string } {
-  if (raw === undefined || raw === null) return {};
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    if (!trimmed) return {};
-    const key =
-      trimmed.length <= MAX_PERM_KEY_RAW_ARGS_CHARS
-        ? trimmed
-        : `sha256:${createHash("sha256").update(trimmed).digest("hex")}`;
-    return { preview: clipApprovalDetail(trimmed), key };
-  }
-  try {
-    const rawSerialized = JSON.stringify(raw, null, 2);
-    if (!rawSerialized || rawSerialized === "{}" || rawSerialized === "[]") return {};
-    const key =
-      rawSerialized.length <= MAX_PERM_KEY_RAW_ARGS_CHARS
-        ? rawSerialized
-        : `sha256:${createHash("sha256").update(rawSerialized).digest("hex")}`;
-    return {
-      preview: clipApprovalDetail(sanitizeJsonForApprovalDisplay(raw)),
-      key,
-    };
-  } catch {
-    const fallback = String(raw);
-    const key =
-      fallback.length <= MAX_PERM_KEY_RAW_ARGS_CHARS
-        ? fallback
-        : `sha256:${createHash("sha256").update(fallback).digest("hex")}`;
-    return { preview: clipApprovalDetail(fallback), key };
-  }
-}
-
-function extractMcpIdentity(
-  rawInput: unknown,
-  title?: string | null
-): {
-  server?: string;
-  tool?: string;
-  description?: string;
-  argumentsPreview?: string;
-  argumentsKey?: string;
-} {
-  let server: string | undefined;
-  let tool: string | undefined;
-  let description: string | undefined;
-  let argumentsPreview: string | undefined;
-  let argumentsKey: string | undefined;
-
-  if (isRecord(rawInput)) {
-    for (const key of [
-      "server",
-      "serverName",
-      "ServerName",
-      "server_name",
-      "mcpServer",
-      "mcp_server",
-      "McpServer",
-    ]) {
-      const val = rawInput[key];
-      if (typeof val === "string" && val.trim()) {
-        server = sanitizeApprovalText(val.trim());
-        break;
-      }
-    }
-
-    for (const key of ["tool", "toolName", "ToolName", "tool_name", "mcpTool", "mcp_tool", "McpTool"]) {
-      const val = rawInput[key];
-      if (typeof val === "string" && val.trim()) {
-        tool = sanitizeApprovalText(val.trim());
-        break;
-      }
-    }
-
-    if (typeof rawInput.description === "string" && rawInput.description.trim()) {
-      description = clipApprovalDetail(rawInput.description.trim());
-    }
-    for (const key of ["arguments", "Arguments", "tool_arguments", "toolArguments"]) {
-      if (key in rawInput && rawInput[key] !== undefined) {
-        const serialized = serializeArgsForApproval(rawInput[key]);
-        argumentsPreview = serialized.preview;
-        argumentsKey = serialized.key;
-        break;
-      }
-    }
-  }
-
-  if ((!server || !tool) && typeof title === "string") {
-    const match = STRICT_MCP_TITLE_RE.exec(sanitizeApprovalText(title).trim());
-    if (match) {
-      if (!server) server = match[1];
-      if (!tool) tool = match[2];
-    }
-  }
-
-  return { server, tool, description, argumentsPreview, argumentsKey };
 }
 
 export function createAcpMcpApprovalTracker() {

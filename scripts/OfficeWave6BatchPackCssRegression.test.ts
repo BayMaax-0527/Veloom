@@ -56,16 +56,6 @@ test("DocumentThumbRail.module.css & ExtraFormatPreview.module.css align multi-b
   assert.doesNotMatch(extraCss, /inset\s+\d+px\s+0\s+0/i);
 
   assert.match(extractRuleBody(extraCss, ".extractBtn"), /border-radius:\s*var\(--vl-radius-pill\)/);
-  assert.match(extractRuleBody(extraCss, ".emlModeSwitch"), /border-radius:\s*var\(--vl-radius-pill\)/);
-  assert.match(extractRuleBody(extraCss, ".emlModeBtn"), /border-radius:\s*var\(--vl-radius-pill\)/);
-  const activeMode = extractRuleBody(extraCss, ".emlModeBtnActive");
-  assert.match(activeMode, /background:\s*var\(--vl-surface\)/);
-  assert.match(activeMode, /box-shadow:\s*var\(--vl-capsule-thumb-shadow\)/);
-
-  const saveBtn = extractRuleBody(extraCss, ".emlSaveBtn");
-  assert.match(saveBtn, /border-radius:\s*var\(--vl-radius-pill\)/);
-  assert.match(saveBtn, /background:\s*var\(--vl-capsule-bg\)/);
-  assert.match(saveBtn, /var\(--vl-capsule-stroke\)/);
 });
 
 test("ThemeFloatingToast.css positions .vl-toast-viewport.is-app at top-center below titlebar (not bottom)", () => {

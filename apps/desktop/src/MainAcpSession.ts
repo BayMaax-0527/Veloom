@@ -37,10 +37,7 @@ export {
 
 import { createAcpMcpApprovalTracker } from "./AcpInteractions.js";
 import { createAcpToolCallTracker } from "./AcpToolCallTracker.js";
-import {
-  invalidateProviderLaunchCache,
-  prepareInteractiveProviderLaunch,
-} from "./AcpProviderLaunchRegistry.js";
+import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
 import { computeRuntimeProviderFingerprint } from "./AcpProviderLaunchSync.js";
 import {
   createTurnScreenshotBudget,
@@ -49,7 +46,6 @@ import {
 } from "./CliToolMediaStore.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
-import { applyProviderScopeLaunchPolicy } from "./ProviderScopeAdapter.js";
 
 export { requestDirectPermission };
 
@@ -59,6 +55,7 @@ import {
   createAcpFsBroker,
   matchesWarmAcpSessionBase,
   openAcpWorkspaceBridge,
+  prepareScopedAcpProviderLaunch,
   resolveAcpWorkspaceHostTools,
   syncInitialAcpSessionPreferences,
 } from "./MainAcpWorkspaceBridge.js";
@@ -66,7 +63,6 @@ import {
   closeLiveSession,
   emitStage,
   emptyProviderConfig,
-  engineSpawnEnv,
   findActiveRunningTool,
   invalidateSessionApprovals,
   type LiveSessionEntry,
@@ -203,29 +199,7 @@ export async function ensureLiveSession(
     throw new Error(`引擎「${provider?.label ?? sess.providerId}」尚未就绪，请先确认对应 CLI 已安装。`);
   }
 
-  const baseSpawnEnv = await engineSpawnEnv(rt, provider);
-  const preparedLaunchRaw = await prepareInteractiveProviderLaunch({
-    provider,
-    baseEnv: baseSpawnEnv,
-    projectPath: project.path,
-    extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
-  });
-  const permissionPolicy = await rt.configStore.getPermissionPolicy();
-  const scopeMutation = applyProviderScopeLaunchPolicy({
-    providerId: provider.id,
-    cliVersion: provider.cliVersion,
-    args: preparedLaunchRaw.args,
-    env: preparedLaunchRaw.env,
-    projectPath: project.path,
-    dataDir: rt.dataDir,
-    policy: permissionPolicy,
-  });
-  const preparedLaunch = {
-    ...preparedLaunchRaw,
-    args: scopeMutation.args,
-    env: scopeMutation.env,
-    effectiveSignature: `${preparedLaunchRaw.effectiveSignature}::${scopeMutation.signatureToken}`,
-  };
+  const preparedLaunch = await prepareScopedAcpProviderLaunch(rt, provider, project.path);
 
   // Decouple volatile runtime metadata writes from live-session teardown:
   // only restart when the effective launch payload actually changed.

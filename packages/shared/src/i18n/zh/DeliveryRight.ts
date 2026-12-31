@@ -363,7 +363,6 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.git.mindmapDraft": "AI 导图修订草稿",
   "dr.git.aiDraft": "AI 待审修订草稿",
   "dr.git.reviewInEditor": "在编辑器中审阅",
-  "dr.git.applyDraft": "直接采纳",
   "dr.git.rejectDraft": "拒绝",
   "dr.git.loadingDiff": "正在加载 Diff…",
   "dr.git.binaryDiff": "二进制文件不支持文本 Diff 对比。",

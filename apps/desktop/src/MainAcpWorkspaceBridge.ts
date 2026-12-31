@@ -36,10 +36,13 @@ import { syncInitialAcpModelWithPolicy } from "./MainAcpGuards.js";
 import {
   type LiveSessionEntry,
   type MainRuntime,
+  engineSpawnEnv,
   markAppWritten,
   sendEvent,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
+import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
+import { applyProviderScopeLaunchPolicy } from "./ProviderScopeAdapter.js";
 import { stageOfficeEditDraft } from "./OfficeDraftStaging.js";
 import {
   detectNativeCuaFromHandshake,
@@ -48,6 +51,36 @@ import {
 } from "./NativeCuaDetector.js";
 import type { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
+
+export async function prepareScopedAcpProviderLaunch(
+  rt: MainRuntime,
+  provider: import("@veloom/shared/Types.js").ProviderInfo,
+  projectPath: string
+) {
+  const baseSpawnEnv = await engineSpawnEnv(rt, provider);
+  const preparedRaw = await prepareInteractiveProviderLaunch({
+    provider,
+    baseEnv: baseSpawnEnv,
+    projectPath,
+    extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
+  });
+  const permissionPolicy = await rt.configStore.getPermissionPolicy();
+  const scopeMutation = applyProviderScopeLaunchPolicy({
+    providerId: provider.id,
+    cliVersion: provider.cliVersion,
+    args: preparedRaw.args,
+    env: preparedRaw.env,
+    projectPath,
+    dataDir: rt.dataDir,
+    policy: permissionPolicy,
+  });
+  return {
+    ...preparedRaw,
+    args: scopeMutation.args,
+    env: scopeMutation.env,
+    effectiveSignature: `${preparedRaw.effectiveSignature}::${scopeMutation.signatureToken}`,
+  };
+}
 
 export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
   hostTools: string;

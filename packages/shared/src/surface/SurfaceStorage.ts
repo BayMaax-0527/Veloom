@@ -27,23 +27,40 @@ export const surfacePromotion = surfaceRequest.omit({ save: true }).extend({
   title: z.string().trim().min(1).max(500),
   domain: z.enum(["work", "personal"]),
 });
+const emailAddress = z
+  .string()
+  .trim()
+  .min(3)
+  .max(254)
+  .refine((v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), "Invalid email address");
+
 export const surfaceSendMail = surfaceRequest.omit({ save: true }).extend({
   accountId: z.string().trim().max(256).optional(),
-  to: z.string().trim().min(3).max(254),
-  cc: z.array(z.string().trim().min(3).max(254)).max(10).optional(),
+  to: emailAddress,
+  cc: z.array(emailAddress).max(10).optional(),
   subject: z.string().trim().min(1).max(500),
   body: z.string().trim().min(1).max(32000),
   inReplyTo: z.string().trim().max(512).optional(),
 });
-export const surfaceCreateCalendarEvent = surfaceRequest.omit({ save: true }).extend({
-  calendarId: z.string().trim().max(256).optional(),
-  title: z.string().trim().min(1).max(500),
-  startIso: z.string().trim().min(10).max(64),
-  endIso: z.string().trim().min(10).max(64),
-  location: z.string().trim().max(500).optional(),
-  notes: z.string().trim().max(4000).optional(),
-  allDay: z.boolean().optional(),
-});
+export const surfaceCreateCalendarEvent = surfaceRequest
+  .omit({ save: true })
+  .extend({
+    calendarId: z.string().trim().max(256).optional(),
+    title: z.string().trim().min(1).max(500),
+    startIso: z.string().trim().min(10).max(64),
+    endIso: z.string().trim().min(10).max(64),
+    location: z.string().trim().max(500).optional(),
+    notes: z.string().trim().max(4000).optional(),
+    allDay: z.boolean().optional(),
+  })
+  .refine(
+    (v) => {
+      const start = Date.parse(v.startIso);
+      const end = Date.parse(v.endIso);
+      return Number.isFinite(start) && Number.isFinite(end) && end > start;
+    },
+    { message: "endIso must be a valid ISO timestamp after startIso" }
+  );
 export type SurfacePromotion = z.infer<typeof surfacePromotion>;
 export type SurfaceSendMail = z.infer<typeof surfaceSendMail>;
 export type SurfaceCreateCalendarEvent = z.infer<typeof surfaceCreateCalendarEvent>;
