@@ -619,6 +619,11 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.draft.kindPptx": "PPT 修订草稿",
   "dr.draft.acceptAndWrite": "采纳并写入",
   "dr.draft.viewDiff": "查看 Diff",
+  "dr.draft.formulaRecalc": "{count} 个关联公式将在打开工作簿时重新计算。",
+  "dr.draft.officeDraftOption": "第 {index}/{total} 份，{count} 处修改",
+  "dr.draft.unsaved": "文件中有未保存的修改",
+  "dr.draft.conflict": "原文件已经更改",
+  "dr.draft.saveCopyHint": "可以将这份修订另存到原文件所在文件夹。原件和你的修改都会保留。",
   "dr.draft.officeBannerSummary": "当前文档有 {count} 处待审 AI 修改（原文件未改动）",
   "dr.draft.truncatedNotice": "差异条目较多，仅展示前部核心变更",
 } as const;

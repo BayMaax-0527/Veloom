@@ -402,7 +402,8 @@ export async function handleProduct(
   rt: MainRuntime,
   store: LoomLiteDb,
   r: Extract<LiteRequest, { op: "openProduct" | "saveProduct" | "previewProduct" }>,
-  access?: Access
+  access?: Access,
+  onSaved?: () => void
 ): Promise<LiteProductPreview | undefined> {
   const load = () => {
     const card = store.db
@@ -411,16 +412,36 @@ export async function handleProduct(
     check(card && card.card_state === "open" && permitted(store.db, card, false), "成果不可用或已是旧版本");
     const f = parse<LiteFacets>(card.facets_json);
     const p = f.artifacts?.find((x) => x.id === r.productId);
-    check(p?.revision === r.revision && p.filePath && p.digest && f.execution, "请重新打开当前成果");
-    return { file: p.filePath, digest: p.digest, f, domain: card.domain };
+    check(p && p.revision === r.revision, "请重新打开当前成果");
+    return { p, f };
   };
-  const { file, digest, f } = load();
+  const { p, f } = load();
+  const { filePath: file, digest } = p;
+  if (r.op === "saveProduct" && !file && p.kind === "document" && p.content) {
+    const name =
+      basename(p.title)
+        .replace(/[\\/:*?"<>|\r\n]/g, "_")
+        .replace(/\.md$/i, "")
+        .trim()
+        .slice(0, 60) || "文档";
+    await saveProductCopy(
+      name + ".md",
+      async () => {
+        const live = load().p;
+        check(!live.filePath && live.content === p.content, "内容已变化，请重新打开");
+        return Buffer.from(p.content!);
+      },
+      onSaved
+    );
+    return;
+  }
+  check(file && digest && f.execution, "请重新打开当前成果");
   const project = await turnProject(rt, { op: "chat", text: "" }, f);
   void access;
   const current = async () => {
     const [actual] = await writtenProducts(rt, project, [file]);
     check(
-      actual?.filePath === file && actual.digest === digest && load().digest === digest,
+      actual?.filePath === file && actual.digest === digest && load().p.digest === digest,
       "文件已变化，无法使用旧版"
     );
   };
@@ -468,17 +489,29 @@ export async function handleProduct(
     const error = await shell.openPath(file);
     check(!error, error);
   } else {
-    const choice = await dialog.showSaveDialog({ title: "保存成果副本", defaultPath: basename(file) });
-    if (!choice.filePath || choice.canceled) return;
-    check(extname(choice.filePath).toLowerCase() === extname(file).toLowerCase(), "另存时请保留原文件格式");
-    await current();
-    const bytes = await readFile(file);
-    check(createHash("sha256").update(bytes).digest("hex") === digest, "文件已变化，请重新打开");
-    const existing = await lstat(choice.filePath).catch(() => null);
-    if (existing) {
-      check(existing.isFile() && !existing.isSymbolicLink(), "目标路径不是可覆盖的普通文件");
-      await shell.trashItem(choice.filePath);
-    }
-    await writeFile(choice.filePath, bytes, { flag: "wx", mode: 0o600 });
+    await saveProductCopy(
+      basename(file),
+      async () => {
+        await current();
+        const bytes = await readFile(file);
+        check(createHash("sha256").update(bytes).digest("hex") === digest, "文件已变化，请重新打开");
+        return bytes;
+      },
+      onSaved
+    );
   }
+}
+
+async function saveProductCopy(name: string, read: () => Promise<Buffer>, onSaved?: () => void) {
+  const choice = await dialog.showSaveDialog({ title: "保存成果副本", defaultPath: name });
+  if (!choice.filePath || choice.canceled) return;
+  check(extname(choice.filePath).toLowerCase() === extname(name).toLowerCase(), "另存时请保留原文件格式");
+  const bytes = await read();
+  const existing = await lstat(choice.filePath).catch(() => null);
+  if (existing) {
+    check(existing.isFile() && !existing.isSymbolicLink(), "目标路径不是可覆盖的普通文件");
+    await shell.trashItem(choice.filePath);
+  }
+  await writeFile(choice.filePath, bytes, { flag: "wx", mode: 0o600 });
+  onSaved?.();
 }

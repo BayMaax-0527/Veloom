@@ -180,6 +180,28 @@ test("Redlines 2 & 3: VeloomHardDenyGuard blocks dataDir, credentials, Veloom se
       false
     );
 
+    const checkCommand = (commandText: string, stopped: boolean) =>
+      evaluateVeloomHardDeny({
+        kind: "execute",
+        commandText,
+        projectRoot: root,
+        dataDir,
+        cuaKillSwitchTripped: stopped,
+      }).deny;
+    assert.equal(checkCommand("grep Accessibility docs/Veloom.md", false), false);
+    for (const command of [
+      "cat docs/Accessibility.md",
+      "wc -l docs/Accessibility.md",
+      'rg "AXUIElement" docs/Veloom.md | head -n 2',
+      '/usr/bin/grep -i "System Events" docs/Veloom.md',
+    ]) {
+      assert.equal(checkCommand(command, true), false, command);
+    }
+    assert.equal(checkCommand("cat docs/Accessibility.md && cliclick c:10,10", true), true);
+    assert.equal(checkCommand('grep "$(osascript -e test)" data.txt', true), true);
+    assert.equal(checkCommand("rg --pre=osascript foo docs", true), true);
+    assert.equal(checkCommand("cat .env", true), true);
+
     // Redline 3: shell GUI automation targeting Veloom window
     assert.equal(
       evaluateVeloomHardDeny({

@@ -95,6 +95,10 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:recoveryUpdated", { items });
     },
   });
+  const replicationRunId = (sessionId: string) => {
+    const goal = rt.goalDriver?.getGoal(sessionId);
+    if (goal?.replication && goal.status === "active" && goal.activation === "armed") return goal.id;
+  };
   (rt as { sessionWorkflows: SessionWorkflowManager }).sessionWorkflows = new SessionWorkflowManager({
     getReplicationQuestion: (sessionId) => {
       const goal = rt.goalDriver?.getGoal(sessionId);
@@ -102,10 +106,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     },
     saveReplicationQuestion: (sessionId, question, answer) =>
       rt.goalDriver?.rememberReplicationQuestion(sessionId, question, answer),
-    replicationRunId: (sessionId) => {
-      const goal = rt.goalDriver?.getGoal(sessionId);
-      if (goal?.replication && goal.status === "active" && goal.activation === "armed") return goal.id;
-    },
+    replicationRunId,
     getPlanMode: (sessionId) => rt.db?.getSessionPlanMode?.(sessionId) ?? false,
     setPlanMode: (sessionId, enabled) => {
       rt.db?.setSessionPlanMode?.(sessionId, enabled);
@@ -131,7 +132,9 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
   });
   (rt as { jobRegistry: JobRegistry }).jobRegistry = new JobRegistry({
     spillDir: join(dataDir, "job-spills"),
-    getInbox: (sessionId) => getOrCreateTurnInbox(rt, sessionId),
+    // Suspended jobs keep their readable output without steering a different task.
+    getInbox: (sessionId, owner) =>
+      owner && replicationRunId(sessionId) !== owner ? undefined : getOrCreateTurnInbox(rt, sessionId),
     isTurnActive: (sessionId) => rt.activeTurns.has(sessionId),
     onIdleWakeup: (sessionId) => {
       if (rt.isQuitting || rt.activeTurns.has(sessionId)) return;

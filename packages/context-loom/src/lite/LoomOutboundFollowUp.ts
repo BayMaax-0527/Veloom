@@ -50,6 +50,7 @@ export interface OutboundFollowUpStore {
     now?: number
   ): string;
 }
+
 import { active, type Card, getWork, original, refsOf, saveSteps, steps, type Work } from "./LoomWork.js";
 import { scheduleDownstreamRecheck } from "./LoomWorkWaiting.js";
 
@@ -57,7 +58,9 @@ const DEFAULT_FOLLOW_UP_WINDOW_MS = 48 * 3600_000;
 const WATCH_GRACE_AFTER_EXPECTED_MS = 7 * 24 * 3600_000;
 
 export interface RegisterOutboundFollowUpInput {
-  card: Card;
+  card: Pick<Card, "card_id" | "domain" | "title" | "work_id">;
+  /** Actual sender mailbox for a standalone delivery, when known. */
+  mailboxSource?: string;
   draft: LiteReplyDraft;
   receiptOriginalId: string;
   now: number;
@@ -93,7 +96,7 @@ export function registerOutboundFollowUp(
   }
 
   const refOrig = draft.sourceRef ? original(db, draft.sourceRef, card.domain, false) : undefined;
-  let sourceId = refOrig?.source_id || existingSteps?.watch?.source;
+  let sourceId = refOrig?.source_id || existingSteps?.watch?.source || input.mailboxSource;
   if (!sourceId && draft.channel === "email") {
     const activeMail = db
       .prepare(
@@ -290,24 +293,15 @@ export function resolveOutboundFollowUpOnInboundReply(
     const fu = s.outboundFollowUp;
     if (!fu || incoming.occurredAt < fu.sentAt) continue;
 
-    // For brand-new outbound threads with no watch.thread, require counterparty or subject match
-    // so unrelated inbound messages on the same mail source do not prematurely close the watch.
-    if (!s.watch?.thread) {
-      const expectedActors = [w.counterparty_id, fu.recipient]
-        .map((v) => (v ?? "").trim().toLowerCase())
-        .filter(Boolean);
-      const expectedSubject = normalizeReplySubject(fu.subject);
-      const actorMatched = Boolean(incomingActor && expectedActors.includes(incomingActor));
-      const subjectMatched = Boolean(
-        incomingTitle && expectedSubject.length >= 2 && incomingTitle.includes(expectedSubject)
-      );
-      const hasCriteria = expectedActors.length > 0 || expectedSubject.length >= 2;
-      if (hasCriteria && !actorMatched && !subjectMatched) {
-        if (incoming.actorId !== undefined || incoming.title !== undefined || threadKey !== "") {
-          continue;
-        }
-      }
-    }
+    // The watch already woke S2. Only unambiguous replies may release downstream
+    // work immediately. A shared thread, a sender or a subject alone cannot do so.
+    const expectedActor = (
+      fu.channel === "email" && fu.recipient?.includes("@") ? fu.recipient : w.counterparty_id || fu.recipient
+    )
+      ?.trim()
+      .toLowerCase();
+    if (!incomingActor || incomingActor !== expectedActor) continue;
+    if (!s.watch?.thread && (!incomingTitle || incomingTitle !== normalizeReplySubject(fu.subject))) continue;
 
     fu.resolvedOriginalId = incoming.originalId;
     s.checkAt = undefined;

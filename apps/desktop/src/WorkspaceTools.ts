@@ -73,7 +73,6 @@ import { isSearchEngineSerpUrl } from "./WebSearchPolicy.js";
 import {
   buildCollabApprovalPermission,
   extractUnambiguousSearchMcpQuery,
-  hasTaskRestrictions,
   isCollabToolAllowedByAccess,
 } from "./WorkspaceCollabGuard.js";
 import {
@@ -82,6 +81,7 @@ import {
   GLOB_PROJECT_FILES_TOOL,
 } from "./WorkspaceFileSearch.js";
 import { executeGitInspectTool, VELOOM_GIT_INSPECT_TOOL } from "./WorkspaceGitTools.js";
+import { isOfficeConnectorTool } from "./OfficeConnectorTools.js";
 import { BASE_WORKSPACE_TOOLS } from "./WorkspaceToolSchemas.js";
 import {
   executeWorkspaceOfficeGenerate,
@@ -200,24 +200,39 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     onMcpConnectDuration: input.onMcpConnectDuration,
   });
 
-  const localRunId =
-    !task && input.webSearch?.localOnly && !hasTaskRestrictions(access) && input.capabilities?.replication
+  const localRunId = () =>
+    !task &&
+    input.webSearch?.localOnly &&
+    !access?.readOnly &&
+    !access?.noCommands &&
+    !access?.noNetwork &&
+    input.capabilities?.replication
       ? input.capabilities.pythonRunId
       : undefined;
   const scheduledReplay = Boolean(task?.selectedSkillId && input.scheduledWorkflow);
-  const localPython = Boolean(localRunId || (scheduledReplay && !task?.permissions.commands));
+  const localPython = Boolean(localRunId() || (scheduledReplay && !task?.permissions.commands));
   const allowsCollab = (name: string) => {
-    if (localRunId && isGoalTool(name)) {
+    if (input.capabilities?.replication && isGoalTool(name)) {
       const goal = input.collab?.goal;
-      return name !== CREATE_GOAL_TOOL_NAME && goal?.driver.getGoal(goal.sessionId)?.id === localRunId;
+      return (
+        name !== CREATE_GOAL_TOOL_NAME &&
+        Boolean(goal && goal.driver.getGoal(goal.sessionId)?.id === input.capabilities.pythonRunId)
+      );
     }
     return isCollabToolAllowedByAccess(name, access, noNetwork);
   };
+  const coldStart = Boolean(
+    !task &&
+      !localPython &&
+      input.capabilities?.replication &&
+      input.capabilities.portableRuntime &&
+      !(await input.capabilities.portableRuntime.isReady())
+  );
   const tools: ApiToolDefinition[] = [
     ...BASE_WORKSPACE_TOOLS,
     ...OFFICE_DOCUMENT_TOOL_DEFINITIONS,
     ...PDF_DOCUMENT_TOOL_DEFINITIONS,
-    ...getBaseCapabilityToolDefinitions(input.capabilities, localPython),
+    ...getBaseCapabilityToolDefinitions(input.capabilities, localPython, coldStart),
   ];
   if (!task && input.workflow) {
     tools.push(...getWorkflowToolDefinitions(input.workflow));
@@ -313,7 +328,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         if (isCollabTool(tool.name) && !allowsCollab(tool.name)) {
           return false;
         }
-        if (localRunId && isJobTool(tool.name)) return tool.name === JOB_OUTPUT_TOOL_NAME;
+        if (input.capabilities?.replication && isGoalTool(tool.name)) return allowsCollab(tool.name);
+        if (localRunId() && isJobTool(tool.name)) return tool.name === JOB_OUTPUT_TOOL_NAME;
         if (
           access?.readOnly &&
           (mcpBridge.hasTool(tool.name) ||
@@ -325,12 +341,20 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           (noNetwork || access?.noCommands || access?.noExtensions || access?.noDesktop) &&
           (tool.name === "veloom_run_command" ||
             tool.name === "veloom_job_kill" ||
-            (isBaseCapabilityPythonTool(tool.name) && !localRunId))
+            (isBaseCapabilityPythonTool(tool.name) &&
+              !localRunId() &&
+              (noNetwork || access?.noCommands || !input.capabilities?.replication)))
         )
           return false;
         if ((noNetwork || access?.readOnly || access?.noCommands) && isBaseCapabilityBrowserTool(tool.name))
           return false;
-        if (noNetwork && (tool.name === "web_fetch" || tool.name === WEB_SEARCH_TOOL_NAME)) return false;
+        if (
+          noNetwork &&
+          (tool.name === "web_fetch" ||
+            tool.name === WEB_SEARCH_TOOL_NAME ||
+            isOfficeConnectorTool(tool.name))
+        )
+          return false;
         return true;
       });
   const allowedTools = new Map(exposedTools.map((tool) => [tool.name, tool]));
@@ -437,8 +461,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         input.authorize ? input.authorize(request, active, reviewed) : Promise.resolve(Boolean(task));
       if (input.jobs && isJobTool(name)) {
         if (
-          localRunId &&
-          !input.jobs.registry.getJob(String(args.jobId ?? "").trim(), input.jobs.sessionId, localRunId)
+          localRunId() &&
+          !input.jobs.registry.getJob(String(args.jobId ?? "").trim(), input.jobs.sessionId, localRunId())
         )
           return denied();
         return await executeJobTool(name, args, input.jobs, activeSignal);
@@ -526,8 +550,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       const canvasRead = name === "veloom_get_canvas_selection";
       const canvas = canvasRead ? await readActiveCanvas(canvasFile) : null;
       if (!task && (tool.kind === "read" || tool.kind === "search") && !isBaseCapabilityBrowserTool(name)) {
+        const connector = isOfficeConnectorTool(name);
         let source = projectRoot;
         if (canvas) source = await resolveProjectTarget(canvas.filePath);
+        else if (connector) source = String(args.account ?? args.calendar ?? name);
         else if (name === "web_fetch") {
           source = typeof args.url === "string" && args.url.trim() ? args.url.trim() : "public web";
         } else if (name === "veloom_read_skill") {
@@ -537,11 +563,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         }
         const approved = await permit({
           kind: tool.kind,
-          title: name === "web_fetch" ? t("rt.perm.readWeb") : t("rt.perm.readWorkspace", { name }),
+          title: connector
+            ? t(name.startsWith("veloom_mail_") ? "rt.perm.readMail" : "rt.perm.readCalendar")
+            : name === "web_fetch"
+              ? t("rt.perm.readWeb")
+              : t("rt.perm.readWorkspace", { name }),
           summary: t("rt.perm.sourcePrefix", { source, args: JSON.stringify(args, null, 2) }),
           permKey: JSON.stringify(["read", projectRoot, source, name, args]),
           // Outbound network requests (`web_fetch`) are NOT local project reads and must not bypass confirmation via `autoApproveProjectReads`.
-          isReadOnly: name !== "web_fetch",
+          isReadOnly: !connector && name !== "web_fetch",
           page: name === "web_fetch" ? source : undefined,
           onceOnly: canvasRead || name === "web_fetch",
         });
@@ -550,7 +580,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       const toolBase = {
         projectRoot,
-        authorizedLocalPaths: input.authorizedLocalPaths,
+        authorizedLocalPaths: input.capabilities?.pythonInputPaths ?? input.authorizedLocalPaths,
         readOnlyMountDirs: input.readOnlyMountDirs,
         permissionPolicy: input.permissionPolicy,
         signal: activeSignal,
@@ -559,8 +589,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         onBeforeWrite: input.onBeforeWrite,
         onWrite: input.onWrite,
       };
+      const cap = input.capabilities;
       if (isOfficeDocumentTool(name)) {
-        const cap = input.capabilities;
         const lease =
           name === "veloom_document_render" && cap?.replication && cap.sessionId && cap.pythonRunId
             ? await cap.portableRuntime?.scratch.acquire(cap.sessionId, cap.pythonRunId)
@@ -568,10 +598,6 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         try {
           return await executeOfficeDocumentTool(name, args, {
             ...toolBase,
-            authorizedLocalPaths:
-              name === "veloom_document_render" && cap?.replication && cap.pythonInputPaths?.size
-                ? new Set([...(input.authorizedLocalPaths ?? []), ...cap.pythonInputPaths])
-                : input.authorizedLocalPaths,
             replication: Boolean(cap?.replication),
             scratchDir: lease?.dir,
           });
@@ -583,15 +609,24 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       const capRes = await executeBaseCapabilityTool(name, args, {
         ...toolBase,
         localOnly: localPython,
+        offlineSpeech: noNetwork,
+        sessionAttachmentPaths: input.authorizedLocalPaths,
         bindings: input.capabilities,
       });
       if (capRes) return capRes;
       const extraRes = await executeExtraWorkspaceTool(name, args, {
         ...toolBase,
+        documentScratchDir:
+          name === "veloom_read_document" &&
+          cap?.replication === "replicate" &&
+          cap.sessionId &&
+          cap.pythonRunId
+            ? cap.portableRuntime?.scratch.path(cap.sessionId, cap.pythonRunId)
+            : undefined,
         documentScopes: input.documentScopes,
         dataDir: input.dataDir,
         draftsDir: input.draftsDir,
-        defaultOfficeDraftMode: !task && Boolean(input.capabilities?.openWorkbenchView) ? "propose" : "apply",
+        defaultOfficeDraftMode: task ? "apply" : "propose",
         onDraftProposed: async () => {
           await input.onDraft();
         },
@@ -635,7 +670,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       if (name === "read_project_file") {
         return await executeReadProjectFileTool(args, {
           projectRoot,
-          authorizedLocalPaths: input.authorizedLocalPaths,
+          authorizedLocalPaths: toolBase.authorizedLocalPaths,
           trustedExternalReadDirs: input.permissionPolicy?.trustedExternalReadDirs,
           readOnlyMountDirs: input.readOnlyMountDirs,
           protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
@@ -770,6 +805,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     });
 
   return {
+    mountedTools: new Set(exposedTools.map((tool) => tool.name)),
     get tools() {
       return getExposedTools();
     },

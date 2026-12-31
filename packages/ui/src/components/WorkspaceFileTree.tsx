@@ -27,7 +27,6 @@ import {
   Pencil,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -40,7 +39,11 @@ import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { useFloatingToast } from "./FloatingToast.js";
-import { isTranscribableMediaExt, useMediaTranscribeRunner } from "./MediaTranscribeActions.js";
+import {
+  isTranscribableMediaExt,
+  mediaTranscribeActions,
+  useMediaTranscribeRunner,
+} from "./MediaTranscribeActions.js";
 import { buildFileEntryFromPath } from "./RightWorkbenchTypes.js";
 import { useWorkspaceTreeDetachedActions } from "./SpaceDetachedBridge.js";
 import { matchesDeletedPath, subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
@@ -745,21 +748,7 @@ export function WorkspaceFileTree({
               ]
             : []),
           ...(transcribeRunner.available && isTranscribableMediaExt(entry.ext)
-            ? [
-                null,
-                {
-                  label: t("sf.catalog.transcribeToDoc"),
-                  icon: <FileText size={14} />,
-                  disabled: transcribeRunner.busyMode !== null,
-                  run: () => void transcribeRunner.run(entry.path, false),
-                },
-                {
-                  label: t("sf.catalog.transcribeAndIngest"),
-                  icon: <Sparkles size={14} />,
-                  disabled: transcribeRunner.busyMode !== null,
-                  run: () => void transcribeRunner.run(entry.path, true),
-                },
-              ]
+            ? [null, ...mediaTranscribeActions({ runner: transcribeRunner, filePath: entry.path, t })]
             : []),
         ];
     return [

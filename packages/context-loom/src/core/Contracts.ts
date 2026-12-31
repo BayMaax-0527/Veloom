@@ -115,6 +115,8 @@ export interface Original {
   /** Read-only hints from the selected listing. They never authorize a reply. */
   audience?: { thread?: string; direct?: boolean; sentBySelf?: boolean; actorId?: string; email?: string };
   captureRole?: "owner_note" | "external_clip";
+  /** Navigation hint for the explicitly captured document. Not a workspace read grant. */
+  captureDocument?: { projectId: string; relativePath: string };
   mail?: {
     message: string;
     replyTo: string;

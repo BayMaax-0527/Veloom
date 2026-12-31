@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { readSpreadsheet } from "@veloom/shared/DocumentSpreadsheet.js";
-import { editXlsxInPlace } from "@veloom/shared/OfficeInPlaceEditor.js";
+import { editXlsxBuffer, editXlsxInPlace } from "@veloom/shared/OfficeInPlaceEditor.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import {
   EmptyFormulaCaches,
@@ -21,6 +21,7 @@ import {
   resolvePortableRuntimePaths,
 } from "../apps/desktop/src/PortableRuntimeManifest.js";
 import { previewSpreadsheetBytes } from "../apps/desktop/src/Spreadsheet.js";
+import { parseExcelInputToOp } from "../packages/ui/src/components/SpreadsheetEditHelpers.js";
 
 const python = spawnSync(
   "python3",
@@ -126,7 +127,7 @@ async function verifyReaders(filePath: string) {
   const preview = await previewSpreadsheetBytes(bytes, ".xlsx");
   assert.deepEqual(
     preview.sheets[0]!.rows.map((r) => r[1]),
-    ["102", "102", "完成", "false", "2026-02-01", "", "0", "0.3"]
+    ["102.00", "102", "完成", "false", "2026-02-01", "", "0", "0.30"]
   );
 }
 
@@ -170,4 +171,72 @@ test("in-place edits keep the original macro workbook package, contents and rela
     assert.deepEqual(await actual.file(name)!.async("nodebuffer"), await zip.file(name)!.async("nodebuffer"));
   assert.equal((await previewSpreadsheetBytes(bytes, ".xlsm")).sheets[0]!.rows[0]![0], "112");
   assert.match((await readSpreadsheet({ filePath }, ".xlsm")).text, /112/);
+});
+
+test("sidebar honors workbook precision without rescaling numeric data used for calculation", async () => {
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet("Amounts");
+  sheet.getCell("A1").value = 0.12;
+  sheet.getCell("A1").numFmt = "0%";
+  sheet.getCell("B1").value = { formula: "91/200", result: 0.455 };
+  sheet.getCell("B1").numFmt = "0.00%";
+  sheet.getCell("C1").value = 1200;
+  sheet.getCell("C1").numFmt = "#,##0.00";
+  const data = Buffer.from(await book.xlsx.writeBuffer());
+  const zip = await JSZip.loadAsync(data);
+  const display = ["12%", "45.50%", "1,200.00"];
+  const preview = (await previewSpreadsheetBytes(data, ".xlsx")).sheets[0]!;
+  assert.deepEqual(preview.rows[0], display);
+  assert.deepEqual(preview.numericRows?.[0], [0.12, 0.455, 1200]);
+  const fallback = await parseXlsxOoxmlFallback(zip, { preview: true });
+  assert.deepEqual(
+    fallback[0]?.rows.get(1)?.map((c) => c.numeric),
+    [0.12, 0.455, 1200]
+  );
+  assert.deepEqual(
+    fallback[0]?.rows.get(1)?.map((c) => c.text),
+    display
+  );
+  const raw = await parseXlsxOoxmlFallback(zip);
+  assert.deepEqual(
+    raw[0]?.rows.get(1)?.map((c) => [c.text, c.numeric]),
+    [
+      ["0.12", 0.12],
+      ["0.455", 0.455],
+      ["1200", 1200],
+    ]
+  );
+  const { buffer } = await editXlsxBuffer(data, [
+    parseExcelInputToOp("Amounts", "A1", "25%", preview.numericRows?.[0]?.[0]),
+    parseExcelInputToOp("Amounts", "C1", "2,234.50", preview.numericRows?.[0]?.[2]),
+  ]);
+  const edited = new ExcelJS.Workbook();
+  await edited.xlsx.load(buffer as unknown as ExcelJS.Buffer);
+  const actual = edited.worksheets[0]!;
+  assert.equal(actual.getCell("A1").value, 0.25);
+  assert.equal(actual.getCell("C1").value, 2234.5);
+  assert.equal(actual.getCell("B1").formula, "91/200");
+  assert.deepEqual((await previewSpreadsheetBytes(buffer, ".xlsx")).sheets[0]?.rows[0], [
+    "25%",
+    "45.50%",
+    "2,234.50",
+  ]);
+});
+
+test("sidebar retains the value and sign when a format needs conditions or more than one numeric mask", async () => {
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet("Formats");
+  sheet.addRow([-10, 10, 1.5, 1234567, 5000]);
+  const formats = ["[Red][<0](0);0", "[Red][<0](0);0", "# ?/?", "000-0000", '#,##0" [?]"'];
+  formats.forEach((code, i) => {
+    sheet.getCell(1, i + 1).numFmt = code;
+  });
+  const bytes = Buffer.from(await book.xlsx.writeBuffer());
+  const expected = ["-10", "10", "1.5", "1234567", "5,000 [?]"];
+  assert.deepEqual((await previewSpreadsheetBytes(bytes, ".xlsx")).sheets[0]?.rows[0], expected);
+  const fallback = await parseXlsxOoxmlFallback(await JSZip.loadAsync(bytes), { preview: true });
+  assert.deepEqual(
+    fallback[0]?.rows.get(1)?.map((c) => c.text),
+    expected
+  );
 });

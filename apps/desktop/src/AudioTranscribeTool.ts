@@ -32,13 +32,14 @@ export const AUDIO_TRANSCRIBE_TOOL_DEFINITION: ApiToolDefinition = {
 };
 
 export interface AudioTranscribeToolContext {
+  offlineOnly?: boolean;
   projectRoot: string;
   authorizedLocalPaths?: ReadonlySet<string>;
   permissionPolicy?: PermissionPolicy;
   signal?: AbortSignal;
   transcribeAudioFile?: (
     filePath: string,
-    opts?: { language?: SpeechLanguage; signal?: AbortSignal }
+    opts?: { language?: SpeechLanguage; signal?: AbortSignal; offlineOnly?: boolean }
   ) => Promise<SpeechTranscribeFileResult>;
 }
 
@@ -93,6 +94,7 @@ export async function executeAudioTranscribeTool(
 
   const result = await ctx.transcribeAudioFile(resolved.path, {
     language: lang,
+    offlineOnly: ctx.offlineOnly,
     signal: ctx.signal,
   });
   if (!result.ok) {

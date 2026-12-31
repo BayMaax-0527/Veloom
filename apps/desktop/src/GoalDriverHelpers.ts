@@ -1,3 +1,4 @@
+import type { ReplicationFile } from "./ReplicationFiles.js";
 import type { SessionGoalState, SessionGoalStatus } from "@veloom/shared/Types.js";
 
 export const DEFAULT_GOAL_MAX_ROUNDS = 10;
@@ -251,4 +252,15 @@ export function applyGoalSlashCommand(
     return { handled: true, text: "" };
   }
   return { handled: false, text: parsed.objective };
+}
+
+export function readReplicationFiles(raw: unknown): ReplicationFile[] | undefined {
+  if (!Array.isArray(raw)) return;
+  return raw.filter(
+    (file) =>
+      typeof file?.path === "string" &&
+      typeof file.identity === "string" &&
+      typeof file.manual === "boolean" &&
+      (file.role === undefined || file.role === "source" || file.role === "target")
+  );
 }

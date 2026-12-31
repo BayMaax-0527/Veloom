@@ -296,6 +296,7 @@ const api: VeloomApi = {
     listProjectRuns: (projectId: string) => ipcRenderer.invoke("veloom:schedules:listProjectRuns", projectId),
   },
   surface: {
+    exportCalendarIcs: (input) => ipcRenderer.invoke("veloom:ext:exportCalendarIcs", input),
     promote: (input) => invokeContract("veloom:surface:promote", input),
     sendMail: (input) => invokeContract("veloom:surface:sendMail", input),
     createCalendarEvent: (input) => invokeContract("veloom:surface:createCalendarEvent", input),
@@ -747,6 +748,7 @@ const api: VeloomApi = {
     stopSession: (sessionId) => ipcRenderer.invoke("veloom:speech:stopSession", sessionId),
     cancelSession: (sessionId) => ipcRenderer.invoke("veloom:speech:cancelSession", sessionId),
     openSettings: () => ipcRenderer.invoke("veloom:speech:openSettings"),
+    cancelFileTranscribe: (jobId) => invokeContract("veloom:speech:cancelFileTranscribe", jobId),
     transcribeWorkspaceMedia: (input) => invokeContract("veloom:speech:transcribeWorkspaceMedia", input),
     ingestDocToLoomi: (input) => invokeContract("veloom:speech:ingestDocToLoomi", input),
     onInstallProgress: (listener) => {
@@ -847,7 +849,13 @@ contextBridge.exposeInMainWorld(
         webSearch: {
           getStatus: getWebSearchStatus,
         },
-        surface: { app: api.surface.app, state: api.surface.state },
+        surface: {
+          app: api.surface.app,
+          state: api.surface.state,
+          sendMail: api.surface.sendMail,
+          createCalendarEvent: api.surface.createCalendarEvent,
+          exportCalendarIcs: api.surface.exportCalendarIcs,
+        },
         quickInbox: { pickFiles, submit, getDroppedFilePaths },
         speech: api.speech,
         files: { openExternalUrl: api.files.openExternalUrl },

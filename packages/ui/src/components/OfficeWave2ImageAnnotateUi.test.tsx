@@ -181,6 +181,42 @@ describe("Wave 2: ImageAnnotateRaster pixel burn-in & privacy guarantees", () =>
     expect(data[4]).toBe(snapshotBefore[4]);
   });
 
+  it("never leaves a single-pixel mosaic at the original color", () => {
+    const buffer = { width: 1, height: 1, data: new Uint8ClampedArray([251, 137, 223, 255]) };
+    applyRedactionsToImageData(buffer, [{ style: "mosaic", rect: { x: 0, y: 0, w: 1, h: 1 } }], 1, 1, {
+      x: 0,
+      y: 0,
+      w: 1,
+      h: 1,
+    });
+    expect([...buffer.data]).toEqual([17, 24, 39, 255]);
+  });
+  it("averages the whole mosaic block before keeping a one-pixel crop intersection", async () => {
+    const stub = stubCanvasAndImage();
+    try {
+      stub.getImageData.mockImplementation((_x, _y, width, height) => {
+        const data = new Uint8ClampedArray(width * height * 4);
+        data.set([251, 137, 223, 255], (15 * width + 31) * 4);
+        return { width, height, data };
+      });
+      const result = await rasterizeAnnotatedImage({
+        src: TINY_PNG_DATA_URL,
+        crop: { x: 31 / 640, y: 15 / 480, w: 33 / 640, h: 17 / 480 },
+        ops: [
+          { id: "redact", kind: "redact", style: "mosaic", rect: { x: 0, y: 0, w: 32 / 640, h: 16 / 480 } },
+        ],
+      });
+      expect([result.width, result.height]).toEqual([33, 17]);
+      const [pixels, x, y] = stub.putImageData.mock.calls[0]!;
+      expect([x, y]).toEqual([-31, -15]);
+      const offset = (-y * pixels.width - x) * 4;
+      // The original redaction's last 15 x 16 block has just one bright point.
+      expect([...pixels.data.slice(offset, offset + 4)]).toEqual([1, 1, 1, 255]);
+    } finally {
+      stub.restore();
+    }
+  });
+
   it("rasterizes cropped physical-resolution PNG without EXIF and honors maxBytes fallback", async () => {
     const stub = stubCanvasAndImage();
     try {

@@ -1,21 +1,13 @@
-import type { FileEntry, PdfRegionRect, PromptAttachment } from "@veloom/shared";
+import type { FileEntry, PdfRegionRect, PromptAttachment, PromptAttachmentDocScope } from "@veloom/shared";
+import {
+  hashStableScopeValue,
+  expandScopedPageRanges,
+  MAX_SCOPED_ATTACHMENT_PAGES,
+  MAX_SCOPED_PAGE_INTERVALS,
+} from "@veloom/shared/ScopedAttachmentHelpers.js";
 import { t } from "@veloom/shared/I18n.js";
 
-export interface PromptAttachmentDocScope {
-  kind: "pdf" | "word" | "ppt" | "spreadsheet" | "text";
-  startPage?: number;
-  endPage?: number;
-  pages?: number[];
-  sheet?: string;
-  range?: string;
-  startParagraph?: number;
-  endParagraph?: number;
-  startLine?: number;
-  endLine?: number;
-  regionRect?: PdfRegionRect;
-  excerpt?: string;
-  label: string;
-}
+export type { PromptAttachmentDocScope } from "@veloom/shared";
 
 export type ScopedPromptAttachment = PromptAttachment & {
   docScope?: PromptAttachmentDocScope;
@@ -31,6 +23,7 @@ export interface NormalizedPageSelection {
   startPage?: number;
   endPage?: number;
   pages?: number[];
+  pageRanges?: [number, number][];
 }
 
 export function normalizeSelectedPages(pages: ReadonlyArray<number>): NormalizedPageSelection | null {
@@ -50,10 +43,10 @@ export function normalizeSelectedPages(pages: ReadonlyArray<number>): Normalized
       endPage: unique[unique.length - 1]!,
     };
   }
-  return {
-    sorted: unique,
-    pages: unique.slice(0, 64),
-  };
+  const pageRanges = expandScopedPageRanges({ pages: unique });
+  return unique.length > MAX_SCOPED_ATTACHMENT_PAGES || pageRanges.length > MAX_SCOPED_PAGE_INTERVALS
+    ? { sorted: unique, pageRanges }
+    : { sorted: unique, pages: unique };
 }
 
 export function updateThumbnailPageSelection(params: {
@@ -115,7 +108,11 @@ export function formatDocPagesLabel(kind: "pdf" | "ppt", pages: ReadonlyArray<nu
   });
 }
 
-export function buildSpreadsheetDocScope(range: string, previewText?: string): PromptAttachmentDocScope {
+export function buildSpreadsheetDocScope(
+  range: string,
+  previewText?: string,
+  selectedRows?: number[]
+): PromptAttachmentDocScope {
   const trimmed = (range || "").trim();
   const bangIdx = trimmed.lastIndexOf("!");
   const sheet = bangIdx > 0 ? trimmed.slice(0, bangIdx) : undefined;
@@ -126,7 +123,13 @@ export function buildSpreadsheetDocScope(range: string, previewText?: string): P
     ...(sheet ? { sheet } : {}),
     ...(cellRange ? { range: cellRange } : {}),
     ...(excerpt ? { excerpt } : {}),
-    label: trimmed || cellRange || "Selection",
+    ...(selectedRows?.length ? { selectedRows } : {}),
+    label: selectedRows?.length
+      ? t("cm.scope.sheetRows", {
+          range: trimmed,
+          rows: selectedRows.slice(0, 8).join(", ") + (selectedRows.length > 8 ? "…" : ""),
+        })
+      : trimmed || cellRange || "Selection",
   };
 }
 
@@ -155,12 +158,14 @@ export function buildPdfPagesDocScope(pages: ReadonlyArray<number>): PromptAttac
     kind: "pdf",
     ...(norm.startPage !== undefined ? { startPage: norm.startPage, endPage: norm.endPage } : {}),
     ...(norm.pages ? { pages: norm.pages } : {}),
+    ...(norm.pageRanges ? { pageRanges: norm.pageRanges } : {}),
     label: formatDocPagesLabel("pdf", norm.sorted),
   };
 }
 
 export function buildWordDocScope(opts: {
   blockIndex?: number;
+  endParagraph?: number;
   blockType?: "paragraph" | "heading" | "table" | "list";
   selectedText?: string;
 }): PromptAttachmentDocScope {
@@ -168,16 +173,19 @@ export function buildWordDocScope(opts: {
     typeof opts.blockIndex === "number" && Number.isFinite(opts.blockIndex) && opts.blockIndex >= 1
       ? Math.round(opts.blockIndex)
       : undefined;
-  const excerpt = opts.selectedText?.trim().slice(0, 600) || undefined;
+  const excerpt = opts.selectedText?.trim().slice(0, 4000) || undefined;
+  const end = opts.endParagraph ?? idx;
   const label =
     idx !== undefined
-      ? opts.blockType === "table"
-        ? t("cm.scope.wordTable", { index: idx })
-        : t("cm.scope.wordPara", { index: idx })
+      ? end !== idx
+        ? t("cm.scope.wordRange", { start: idx, end: end! })
+        : opts.blockType === "table"
+          ? t("cm.scope.wordTable", { index: idx })
+          : t("cm.scope.wordPara", { index: idx })
       : t("cm.scope.wordSelection");
   return {
     kind: "word",
-    ...(idx !== undefined ? { startParagraph: idx, endParagraph: idx } : {}),
+    ...(idx !== undefined ? { startParagraph: idx, endParagraph: end } : {}),
     ...(excerpt ? { excerpt } : {}),
     label,
   };
@@ -209,24 +217,12 @@ export function buildPptSlidesDocScope(slideNumbers: ReadonlyArray<number>): Pro
     kind: "ppt",
     ...(norm.startPage !== undefined ? { startPage: norm.startPage, endPage: norm.endPage } : {}),
     ...(norm.pages ? { pages: norm.pages } : {}),
+    ...(norm.pageRanges ? { pageRanges: norm.pageRanges } : {}),
     label: formatDocPagesLabel("ppt", norm.sorted),
   };
 }
 
 const MAX_BOUNDED_ATTACHMENT_ID_LEN = 480;
-
-function hashStableScopeValue(input: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < input.length; i += 1) {
-    const ch = input.charCodeAt(i);
-    h1 ^= ch;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= ch + i;
-    h2 = Math.imul(h2, 0x85ebca6b);
-  }
-  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
-}
 
 export function buildBoundedFileAttachmentId(
   filePath: string,
@@ -258,8 +254,13 @@ export function docScopeKey(scope?: PromptAttachmentDocScope): string {
     parts.push(`r:${scope.range}`);
     hasLocator = true;
   }
+  if (scope.selectedRows?.length) parts.push(`rows:${hashStableScopeValue(scope.selectedRows.join(","))}`);
   if (scope.startPage !== undefined || scope.endPage !== undefined) {
     parts.push(`p:${scope.startPage ?? ""}-${scope.endPage ?? ""}`);
+    hasLocator = true;
+  }
+  if (scope.pageRanges?.length) {
+    parts.push(`intervals:${hashStableScopeValue(scope.pageRanges.join(";"))}`);
     hasLocator = true;
   }
   if (scope.pages?.length) {
@@ -278,12 +279,10 @@ export function docScopeKey(scope?: PromptAttachmentDocScope): string {
   }
   if (scope.regionRect) {
     const { x, y, w, h } = scope.regionRect;
-    parts.push(
-      `box:${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(w * 100)},${Math.round(h * 100)}`
-    );
+    parts.push(`box:${[x, y, w, h].map((n) => n.toFixed(4)).join(",")}`);
     hasLocator = true;
   }
-  if (!hasLocator && scope.excerpt?.trim()) {
+  if ((!hasLocator || scope.kind === "word") && scope.excerpt?.trim()) {
     parts.push(`ex:${hashStableScopeValue(scope.excerpt.trim())}`);
   }
   return parts.join("|");

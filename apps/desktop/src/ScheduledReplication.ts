@@ -1,7 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
-import type { PermissionPolicy, PromptAttachment, SessionDeliverableItem } from "@veloom/shared/Types.js";
+import type {
+  PermissionPolicy,
+  PromptAttachment,
+  ScheduledTaskRunRecord,
+  SessionDeliverableItem,
+} from "@veloom/shared/Types.js";
 import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
+import type { Nodes } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { ASK_USER_TOOL_NAME, PRESENT_FILES_TOOL_NAME } from "./AgentWorkflowSchemas.js";
 import { resolvePresentableFile } from "./AgentWorkflowTools.js";
 import { expandReplicationInputs } from "./ChatAttachments.js";
@@ -9,6 +19,41 @@ import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { hasNativeFileSandbox } from "./OsSandboxRunner.js";
 import type { ScheduledRunContext } from "./Scheduler.js";
+
+// A project scan observes concurrent writes as well as tool output. Only a
+// presented file or a link to a file written by the run identifies a delivery.
+function linkedPaths(root: string, output: string) {
+  const paths = new Set<string>();
+  function visit(node: Nodes) {
+    if (node.type === "link") {
+      const href = node.url.replace(/^sandbox:/i, "").split("#", 1)[0];
+      if (!href || (/^(?!file:)[a-z][a-z0-9+.-]+:/i.test(href) && !/^[a-z]:[\\/]/i.test(href))) return;
+      try {
+        paths.add(resolve(root, /^file:/i.test(href) ? fileURLToPath(href) : decodeURIComponent(href)));
+      } catch {
+        // Malformed links remain text in the original result.
+      }
+    } else if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
+  }
+  if (output) visit(fromMarkdown(output));
+  return paths;
+}
+
+function deliveryPaths(root: string, run: ScheduledTaskRunRecord) {
+  const result = new Map<string, string>();
+  const state = run.replication;
+  for (const file of state?.files ?? []) result.set(normalizePathForCompare(file.path), file.relativePath);
+  if (state?.generated?.length) {
+    const written = new Set(state.generated.map((p) => normalizePathForCompare(p)));
+    for (const path of linkedPaths(root, run.output ?? "")) {
+      const key = normalizePathForCompare(path);
+      if (written.has(key)) result.set(key, relative(root, path).split(sep).join("/"));
+    }
+  }
+  return result;
+}
 
 function questionText(args: Record<string, unknown>) {
   const question = typeof args.question === "string" ? args.question.trim() : "";
@@ -47,19 +92,25 @@ export async function prepareScheduledReplay(
   );
   const paths = expanded.paths;
   const written = new Set([...(state.generated ?? []), ...(state.files ?? []).map((file) => file.path)]);
-  const outputs = new Set(Array.from(written, (path) => normalizePathForCompare(path)));
-  for (const path of paths) if (outputs.has(normalizePathForCompare(path))) paths.delete(path);
-  // Prior deliveries stay available for explicit carry-forward rules, outside the raw source list.
+  const delivered = deliveryPaths(project.path, run);
   const history = [];
-  const priorOutputs = new Set<string>();
-  for (const previous of rt.db.listTaskRuns(task.id)) {
-    if (previous.id === runId || !previous.replication?.files?.length) continue;
-    const priorFiles = previous.replication.files;
-    for (const file of priorFiles) priorOutputs.add(normalizePathForCompare(file.path));
-    history.push({
-      trigger: previous.scheduledAt ?? previous.startedAt,
-      files: priorFiles.map((file) => file.relativePath),
-    });
+  const period = run.scheduledAt ?? run.startedAt;
+  const otherOutputs = new Set<string>();
+  for (const previous of rt.db.listTaskRuns(task.id, "replication")) {
+    if (previous.id === runId) continue;
+    const previousFiles: string[] = [];
+    for (const [key, name] of deliveryPaths(project.path, previous)) {
+      if (otherOutputs.has(key) || delivered.has(key)) continue;
+      otherOutputs.add(key);
+      previousFiles.push(name);
+    }
+    // On a late retry, later reports are neither raw inputs nor prior-period references.
+    const trigger = previous.scheduledAt ?? previous.startedAt;
+    if (previousFiles.length && trigger <= period) history.push({ trigger, files: previousFiles });
+  }
+  for (const path of paths) {
+    const key = normalizePathForCompare(path);
+    if (delivered.has(key) || otherOutputs.has(key)) paths.delete(path);
   }
   const copies = python ? await scratch?.prepareInputCopies(sessionId, runId, paths, signal) : undefined;
   const drafts = await scratch?.existingFiles(sessionId, runId);
@@ -71,16 +122,16 @@ export async function prepareScheduledReplay(
     "遇到差异先查证本期材料和原始依据。能核实的直接处理。仍缺少依据或需要改变业务口径时，结合用户已有答复集中询问尚未确定的事项，说明影响。",
     JSON.stringify({
       cron: state.cron,
-      triggerLocal: new Date(run.scheduledAt ?? run.startedAt).toLocaleString("zh-CN"),
-      paths: [...paths].filter((path) => !priorOutputs.has(normalizePathForCompare(path))),
+      triggerLocal: new Date(period).toLocaleString("zh-CN"),
+      paths: [...paths],
       unreadable: expanded.unreadable,
       previousDeliveries: history,
       supplements: state.paths,
       previousQuestion,
       answers: state.answers,
       previousOutput: run.output || undefined,
-      alreadyWritten: [...written],
-      alreadyDelivered: state.files?.map((file) => file.relativePath),
+      alreadyWritten: [...written].filter((path) => !paths.has(path)),
+      alreadyDelivered: [...delivered.values()],
       drafts,
     }),
     copies?.length ? "本机分析通过文件副本读取材料：" + JSON.stringify(copies) : "",
@@ -94,6 +145,8 @@ export async function prepareScheduledReplay(
     .filter(Boolean)
     .join("\n");
 
+  const verifyFile = (path: string) =>
+    resolvePresentableFile(project.path, path, policy.protectedFilePatterns, rt.dataDir);
   const scheduledWorkflow = async (
     name: string,
     args: Record<string, unknown>,
@@ -118,12 +171,7 @@ export async function prepareScheduledReplay(
       return { isError: true, outputText: "每次可提交 1 至 8 个项目内文件。" };
     const verified: SessionDeliverableItem[] = [];
     for (const item of args.files) {
-      const resolved = await resolvePresentableFile(
-        project.path,
-        typeof item?.path === "string" ? item.path : "",
-        policy.protectedFilePatterns,
-        rt.dataDir
-      );
+      const resolved = await verifyFile(typeof item?.path === "string" ? item.path : "");
       verified.push({
         ...resolved,
         id: randomUUID(),
@@ -162,6 +210,7 @@ export async function prepareScheduledReplay(
       hostNames.push("veloom_job_list", "veloom_job_output", "veloom_job_kill");
     }
   }
+  const started = Date.now();
   return {
     prompt,
     hostTools: hostTools.join(","),
@@ -193,14 +242,41 @@ export async function prepareScheduledReplay(
     },
     async finish(completed: boolean) {
       await rt.jobRegistry?.disposeSession(sessionId);
+      // A deeply nested file can fall outside the bounded project scan.
+      // Check the named file using the same project/permission checks as present_files.
+      const linked = new Set<string>();
+      if (completed) {
+        for (const path of linkedPaths(project.path, context.currentOutput?.() ?? "")) {
+          const file = await verifyFile(path).catch(() => null);
+          if (!file) continue;
+          if (!written.has(file.path)) {
+            const info = await stat(file.path).catch(() => null);
+            if (!info || info.mtimeMs < started) continue;
+            written.add(file.path);
+          }
+          linked.add(normalizePathForCompare(file.path));
+        }
+        if (linked.size) state.generated = [...written];
+      }
+      // Finishing a retry replaces the text of its previous receipt. Keep any
+      // verified links that would otherwise disappear accessible as file cards.
+      const count = files.size;
+      for (const [key, name] of delivered) {
+        if (files.has(key) || linked.has(key)) continue;
+        const file = await verifyFile(name).catch(() => null);
+        if (file && normalizePathForCompare(file.path) === key)
+          files.set(key, { ...file, id: randomUUID(), createdAt: Date.parse(run.startedAt) });
+      }
+      if (count !== files.size) state.files = [...files.values()];
       if (completed && !questions.size) {
         delete state.question;
-        if (missing.length && !files.size) {
+        if (missing.length && !files.size && !linked.size) {
           state.question = "尚未找到任务引用的材料：" + missing.join("、");
           context.onIncompleteData?.(state.question);
         }
-        rt.db.checkpointScheduledReplication(run);
       }
+      if (count !== files.size || linked.size || (completed && !questions.size))
+        rt.db.checkpointScheduledReplication(run);
       if ((completed && !state.question) || signal.aborted)
         await scratch?.finish(sessionId, runId).catch(() => {});
     },

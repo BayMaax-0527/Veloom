@@ -746,6 +746,7 @@ export interface ExtraWorkspaceToolContext {
   projectRoot: string;
   authorizedLocalPaths?: ReadonlySet<string>;
   readOnlyMountDirs?: readonly string[];
+  documentScratchDir?: string;
   documentScopes?: ReadonlyMap<string, DocumentScope>;
   dataDir?: string | null;
   permissionPolicy?: PermissionPolicy;
@@ -772,6 +773,7 @@ export async function executeExtraWorkspaceTool(
     return readDocumentTool(args, {
       projectRoot: ctx.projectRoot,
       authorizedLocalPaths: ctx.authorizedLocalPaths,
+      documentScratchDir: ctx.documentScratchDir,
       documentScopes: ctx.documentScopes,
       trustedExternalReadDirs: [
         ...(ctx.permissionPolicy?.trustedExternalReadDirs ?? []),

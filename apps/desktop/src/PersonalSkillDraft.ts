@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   detectPersonalSkillSensitiveRisks,
   normalizeSkillName,
@@ -39,7 +40,11 @@ export type ReviewContext = {
   runId?: string;
   loomi?: boolean;
   rehearsalInputs?: RehearseFiles;
-  rehearse?: (draft: PersonalSkillReviewDraft, files: RehearseFiles) => Promise<RehearsalResult>;
+  staged?: z.infer<typeof stagedChange>;
+  retireDraft?: () => Promise<void>;
+  rehearse?: ((draft: PersonalSkillReviewDraft, files: RehearseFiles) => Promise<RehearsalResult>) & {
+    sourceRevision?: (files: RehearseFiles) => Promise<string>;
+  };
 };
 export function ruleRevision(draft: PersonalSkillReviewDraft) {
   return createHash("sha256")
@@ -152,7 +157,8 @@ export async function preparePersonalSkillDraft(
     if (next.kind === "general") throw new Error("普通技能与参数对照表不能相互覆盖。");
     next.kind = "replication";
   }
-  if (rehearse && !context?.rehearse) throw new Error("请在提炼任务里使用独立彩排。");
+  const learning = replication?.mode === "replicate";
+  if (rehearse && !learning) throw new Error("请在提炼任务里使用独立彩排。");
   function assertTarget(change: Change) {
     if (
       change.overwriteManagedId &&
@@ -187,6 +193,7 @@ export async function preparePersonalSkillDraft(
   }
   const scratch = rt.portableRuntimeService?.scratch;
   if (!context?.runId || !scratch) {
+    if (learning) throw new Error("本次提炼缺少任务目录，尚未完成独立彩排。");
     if (stageOnly) throw new Error("分批暂存需要当前任务。");
     return assemble(rt, await bind({}));
   }
@@ -200,45 +207,68 @@ export async function preparePersonalSkillDraft(
         return null;
       });
       if (info && !info.isFile()) throw new Error("技能草稿文件异常。");
+      const stored = info ? await readFile(file, "utf8") : undefined;
       const {
-        generatedRevision,
+        generatedRevision: previousRevision,
         rehearsalFiles: previousFiles,
         ...prior
-      } = info ? stagedChange.parse(JSON.parse(await readFile(file, "utf8"))) : {};
+      } = stored ? stagedChange.parse(JSON.parse(stored)) : {};
       const combined = await bind(prior);
+      const inputs = rehearse ?? previousFiles;
+      // A deferred run can reuse its output only for the same source selection
+      // and reference parts. An omitted source list means infer from the task.
+      const generatedRevision =
+        isDeepStrictEqual(inputs?.sources, previousFiles?.sources) &&
+        isDeepStrictEqual(inputs?.references ?? [], previousFiles?.references ?? [])
+          ? previousRevision
+          : undefined;
+      const staged = { ...combined, generatedRevision, rehearsalFiles: inputs };
+      context.staged = staged;
       if (stageOnly) {
-        await writeStateJson(file, { ...combined, generatedRevision, rehearsalFiles: previousFiles });
+        await writeStateJson(file, staged);
         return { staged: true, shards: combined.shards?.map((part) => part.name) };
       }
       const draft = await assemble(rt, combined);
       signal?.throwIfAborted();
-      if (context.rehearse && !draft.overwriteManagedId && replication?.mode === "replicate") {
-        if (!draft.shards?.some((part) => part.name === "parameters" && part.contentMarkdown.trim())) {
-          await writeStateJson(file, { ...combined, rehearsalFiles: rehearse ?? previousFiles });
+      // The command determines whether the work needs a trial. A missing execution
+      // capability or using an existing table as a starting point never replaces one.
+      if (learning) {
+        context.staged = { ...draft, generatedRevision };
+        const parameters = draft.shards?.find((part) => part.name === "parameters");
+        if (!parameters?.contentMarkdown.trim() || !context.rehearse) {
+          await writeStateJson(file, staged);
           return {
             staged: true,
-            next: "已暂存核心复刻逻辑。用 parametersMarkdown 补入原件可核实的参考参数，再独立彩排。",
+            next: !parameters?.contentMarkdown.trim()
+              ? "已暂存核心复刻逻辑。用 parametersMarkdown 补入原件可核实的参考参数，再独立彩排。"
+              : "已保留本次提炼草稿。当前无法独立彩排，待本次任务恢复可用的生成能力后继续，尚未送审。",
           };
         }
-        const revision = ruleRevision(draft);
-        const inputs = rehearse ?? previousFiles ?? {};
-        context.rehearsalInputs = inputs;
+        context.rehearsalInputs = inputs ?? {};
+        const sources = await context.rehearse.sourceRevision?.(context.rehearsalInputs);
+        const revision = ruleRevision(draft) + (sources ? ":" + sources : "");
         if (rehearse || revision !== generatedRevision) {
           await writeStateJson(file, { ...combined, rehearsalFiles: inputs });
-          const result = await context.rehearse(draft, inputs);
+          const result = await context.rehearse(draft, context.rehearsalInputs);
           signal?.throwIfAborted();
-          if (result.files.length)
+          if (result.primaryFile)
             await writeStateJson(file, { ...combined, rehearsalFiles: inputs, generatedRevision: revision });
           return {
             staged: true,
             rehearsal: result,
-            next: result.files.length
-              ? "仅暂存。与原件和来源逐项比对，确认后用同一工具省略 rehearse 提交审阅。"
-              : "没有生成彩排件。先核对生成过程和材料，查明原因后重试。",
+            next: result.primaryFile
+              ? "仅暂存。按原料核清来源与推导，逐项对照原件普查中的内容、引用和原生对象。样例数值吻合不足以确定口径。修订暂存稿时只传改动字段或分片的完整内容，mode=update 只用于已入库的工作。核对通过后用同一工具传 {} 提交原稿审阅。"
+              : "未找到可打开的主成品。先核对生成过程和材料，查明原因后重试。",
           };
         }
       }
-      if (info) await moveToSystemTrash(file);
+      // Only a completed save or an explicit cancellation retires this revision.
+      // A different request may have staged a new version while the editor was open.
+      if (stored)
+        context.retireDraft = () =>
+          withDraft(file, async () => {
+            if ((await readFile(file, "utf8").catch(() => null)) === stored) await moveToSystemTrash(file);
+          });
       return draft;
     });
   } finally {

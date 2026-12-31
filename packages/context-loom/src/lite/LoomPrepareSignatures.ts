@@ -171,7 +171,7 @@ const preparePolicies: readonly PolicyClause<PrepareWorkContext>[] = [
   {
     id: "prepare.reply_drafts",
     when: (c) => c.neededFacets.has("replyDrafts") && c.hasReplyTargets,
-    rule: "回信草稿对每位收件人分别拟稿，sourceRef 仅选 replyTargets 所列 O 编号；未拍板时仅询问或中性陈述，不写已执行或已附文件；cc 仅限来件已有干系人或本人明确指定邮箱；voice 仅供措辞参考，金额按原文币种与工作簿复算一致。",
+    rule: "回信草稿对每位收件人分别拟稿，sourceRef 仅选 replyTargets 所列 O 编号；未拍板时仅询问或中性陈述，不写已执行或已附文件；cc 仅限来件已有干系人或本人明确指定邮箱；确需等候对方答复时填 followUpExpectation，明确的回复期限用 expectedByMs（Unix 毫秒）；voice 仅供措辞参考，金额按原文币种与工作簿复算一致。",
   },
   {
     id: "prepare.text_files",

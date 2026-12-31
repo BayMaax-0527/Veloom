@@ -50,6 +50,7 @@ function addresses(header: string, exactLocal = false) {
 type ExtendedMailMeta = NonNullable<Original["mail"]> & {
   senderName?: string;
   cc?: string[];
+  headerCc?: string[];
 };
 
 const HIDDEN_NAME_CHARS = /[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\uFEFF]/gu;
@@ -211,6 +212,8 @@ export function parseOriginal(
     ...(submitted && submitted !== "no" ? { autoSubmitted: true } : {}),
     ...(senderName ? { senderName } : {}),
     ...(cc ? { cc } : {}),
+    // Reply-all peers in cc include other To addresses. Preserve the actual header separately.
+    ...(headers.has("cc") ? { headerCc: addresses(headers.get("cc")!) } : {}),
     recipient: to.join(", "),
     direct,
     sentBySelf,

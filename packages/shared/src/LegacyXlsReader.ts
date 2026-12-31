@@ -125,6 +125,20 @@ function toLegacyCell(
   return { col, text, numeric, ...(trimmedFormula ? { formula: trimmedFormula } : {}) };
 }
 
+// Both export formats omit covered cells. Keep the last occupied row by column
+// so reading the next row does not repeat a value or shift its neighbours left.
+function mergedGrid() {
+  const through: number[] = [];
+  return (row: number, column: number, width: number, height: number) => {
+    while (column <= MAX_LEGACY_COLS && (through[column] ?? 0) >= row) column++;
+    const end = Math.min(MAX_LEGACY_COLS, column + width - 1);
+    if (height > 1) {
+      for (let i = column; i <= end; i++) through[i] = row + height - 1;
+    }
+    return { column, end };
+  };
+}
+
 function looksLikeSpreadsheetMlXml(head: string): boolean {
   const sample = head.trimStart().slice(0, 4096).toLowerCase();
   if (
@@ -184,6 +198,7 @@ function parseSpreadsheetMl2003(xmlText: string): LegacyXlsSheet[] {
     const tableEl = ws.getElementsByTagNameNS("*", "Table")[0];
     if (tableEl) {
       const rowEls = Array.from(tableEl.getElementsByTagNameNS("*", "Row"));
+      const place = mergedGrid();
       let curRow = 0;
       for (const rowEl of rowEls) {
         const idxAttr = Array.from(rowEl.attributes).find(
@@ -195,11 +210,19 @@ function parseSpreadsheetMl2003(xmlText: string): LegacyXlsSheet[] {
         const rowCells: LegacyXlsCell[] = [];
         let curCol = 0;
         for (const cellEl of cellEls) {
-          const colIdxAttr = Array.from(cellEl.attributes).find(
-            (a) => a.localName === "Index" || a.name === "ss:Index"
-          )?.value;
-          curCol = colIdxAttr && /^\d+$/.test(colIdxAttr) ? Number(colIdxAttr) : curCol + 1;
-          if (curCol < 1 || curCol > MAX_LEGACY_COLS) continue;
+          const attrs = Array.from(cellEl.attributes);
+          const integer = (name: string, fallback = 0) => {
+            const value = attrs.find((a) => a.localName === name || a.name === `ss:${name}`)?.value;
+            return value && /^\d+$/.test(value) ? Number(value) : fallback;
+          };
+          const { column, end } = place(
+            curRow,
+            integer("Index", curCol + 1),
+            1 + integer("MergeAcross"),
+            1 + integer("MergeDown")
+          );
+          curCol = end;
+          if (column < 1 || column > MAX_LEGACY_COLS) continue;
           const formulaAttr = Array.from(cellEl.attributes)
             .find((a) => a.localName === "Formula" || a.name === "ss:Formula")
             ?.value?.trim();
@@ -211,7 +234,7 @@ function parseSpreadsheetMl2003(xmlText: string): LegacyXlsSheet[] {
           const numeric =
             dataType === "Number" && text !== "" && Number.isFinite(Number(text)) ? Number(text) : undefined;
           if (text !== "" || numeric !== undefined || formulaAttr) {
-            rowCells.push(toLegacyCell(curCol, text, numeric, formulaAttr));
+            rowCells.push(toLegacyCell(column, text, numeric, formulaAttr));
             totalCells += 1;
             if (totalCells > MAX_LEGACY_CELLS) {
               throw new Error("旧版 .xls 单元格总数超出安全读取上限");
@@ -252,6 +275,7 @@ function parseHtmlTableXls(htmlText: string): LegacyXlsSheet[] {
     const rows = new Map<number, LegacyXlsCell[]>();
     let rowNum = 0;
     let maxCol = 0;
+    const place = mergedGrid();
     for (const trMatch of tableHtml.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
       rowNum += 1;
       if (rowNum > MAX_LEGACY_ROWS) break;
@@ -259,9 +283,12 @@ function parseHtmlTableXls(htmlText: string): LegacyXlsSheet[] {
       const rowCells: LegacyXlsCell[] = [];
       let colNum = 0;
       for (const tdMatch of trHtml.matchAll(/<t[dh]\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi)) {
-        colNum += 1;
-        if (colNum > MAX_LEGACY_COLS) break;
         const attrs = tdMatch[1] ?? "";
+        const width = Math.max(1, Number(/\bcolspan\s*=\s*["']?(\d+)/i.exec(attrs)?.[1] ?? 1));
+        const height = Number(/\browspan\s*=\s*["']?(\d+)/i.exec(attrs)?.[1] ?? 1);
+        const { column, end } = place(rowNum, colNum + 1, width, height || MAX_LEGACY_ROWS);
+        if (column > MAX_LEGACY_COLS) break;
+        colNum = end;
         const rawInner = tdMatch[2] ?? "";
         const text = decodeHtmlEntities(
           rawInner
@@ -273,16 +300,13 @@ function parseHtmlTableXls(htmlText: string): LegacyXlsSheet[] {
           .replace(/[ \t]+/g, " ")
           .trim();
         if (text !== "") {
-          rowCells.push(toLegacyCell(colNum, text));
+          rowCells.push(toLegacyCell(column, text));
           totalCells += 1;
           if (totalCells > MAX_LEGACY_CELLS) {
             throw new Error("旧版 .xls 表格单元格总数超出安全读取上限");
           }
           if (colNum > maxCol) maxCol = colNum;
         }
-        const colspanMatch = /\bcolspan\s*=\s*["']?(\d+)/i.exec(attrs);
-        const colspan = colspanMatch ? Math.min(32, Math.max(1, Number.parseInt(colspanMatch[1]!, 10))) : 1;
-        if (colspan > 1) colNum += colspan - 1;
       }
       if (rowCells.length > 0) {
         rows.set(rowNum, rowCells);
@@ -298,9 +322,14 @@ function parseHtmlTableXls(htmlText: string): LegacyXlsSheet[] {
 
 function parseDelimitedTextToSheets(text: string): LegacyXlsSheet[] {
   const sampleLines = text.split(/\r?\n/, 10).filter((l) => l.trim().length > 0);
-  const tabCount = sampleLines.reduce((acc, l) => acc + (l.split("\t").length - 1), 0);
-  const commaCount = sampleLines.reduce((acc, l) => acc + (l.split(",").length - 1), 0);
-  const delimiter = tabCount >= commaCount && tabCount > 0 ? "\t" : ",";
+  // Prefer a consistent column count, ignoring separators inside quoted fields.
+  const samples = sampleLines.map((line) => line.replace(/"[^"]*"/g, ""));
+  const consistentRows = (separator: string) => {
+    const counts = samples.map((line) => line.split(separator).length).filter((n) => n > 1);
+    return Math.max(0, ...counts.map((n) => counts.filter((m) => n === m).length));
+  };
+  const tabs = consistentRows("\t");
+  const delimiter = tabs > 0 && tabs >= consistentRows(",") ? "\t" : ",";
 
   const rows = new Map<number, LegacyXlsCell[]>();
   let rowNum = 0;
@@ -319,7 +348,10 @@ function parseDelimitedTextToSheets(text: string): LegacyXlsSheet[] {
       for (let i = 0; i < Math.min(fields.length, MAX_LEGACY_COLS); i++) {
         const val = fields[i] ?? "";
         if (val !== "") {
-          cells.push(toLegacyCell(i + 1, val));
+          const amount = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(val.trim())
+            ? Number(val.replaceAll(",", ""))
+            : undefined;
+          cells.push(toLegacyCell(i + 1, val, amount));
           totalCells += 1;
           if (totalCells > MAX_LEGACY_CELLS) {
             throw new Error("旧版 .xls 单元格总数超出安全读取上限");

@@ -19,6 +19,7 @@ import {
 } from "./PptxXmlColor.js";
 
 export interface TextStyleDefaults {
+  lineSpacing?: { pt: number } | { ratio: number };
   fontSizePt?: number;
   bold?: boolean;
   italic?: boolean;
@@ -149,7 +150,12 @@ function parseLevelStyle(
   const color = resolveColorNode(directChild(defRPr, "solidFill"), theme, colorMap);
   const latin = attrLocal(directChild(defRPr, "latin"), "typeface");
   const ea = attrLocal(directChild(defRPr, "ea"), "typeface");
+  const spacing = directChild(pPr, "lnSpc");
+  const points = numAttr(directChild(spacing, "spcPts"), "val");
+  const percent = numAttr(directChild(spacing, "spcPct"), "val");
   return {
+    lineSpacing:
+      points != null ? { pt: points / 100 } : percent != null ? { ratio: percent / 100000 } : undefined,
     align: parseAlign(attrLocal(pPr, "algn")),
     fontSizePt: szRaw ? Math.round((szRaw / 100) * 10) / 10 : undefined,
     bold: boolAttr(defRPr, "b"),
@@ -185,6 +191,7 @@ function mergeStyleDefaults(...layers: Array<TextStyleDefaults | undefined>): Te
     if (layer.color !== undefined) out.color = layer.color;
     if (layer.align !== undefined) out.align = layer.align;
     if (layer.fontFamily !== undefined) out.fontFamily = layer.fontFamily;
+    if (layer.lineSpacing) out.lineSpacing = layer.lineSpacing;
   }
   return out;
 }
@@ -241,7 +248,8 @@ export function parseParagraphs(
   fallbackLayers: Array<Map<number, TextStyleDefaults> | undefined>,
   styleFontColor: string | undefined,
   defaultFontSizePt: number,
-  fallbackTextColor: string
+  fallbackTextColor: string,
+  snapshot = false
 ): {
   paragraphs: PptParagraphPreview[];
   plainText: string;
@@ -318,7 +326,11 @@ export function parseParagraphs(
     }
 
     const joined = lineParts.join("").trim();
-    if (!joined) continue;
+    if (!joined && !snapshot) continue;
+    if (!runs.length && snapshot) {
+      const sz = numAttr(directChild(pEl, "endParaRPr"), "sz");
+      runs.push({ text: "", fontSizePt: sz ? sz / 100 : (pStyle.fontSizePt ?? defaultFontSizePt) });
+    }
     plainLines.push(joined);
     paragraphs.push({
       align,
@@ -326,9 +338,15 @@ export function parseParagraphs(
       level: lvl > 0 ? lvl : undefined,
       spaceBeforePt: spcBefPt ? Math.round((spcBefPt / 100) * 10) / 10 : undefined,
       spaceAfterPt: spcAftPt ? Math.round((spcAftPt / 100) * 10) / 10 : undefined,
-      lineHeight: lnSpcPct
-        ? Math.max(1, Math.min(2.5, Math.round((lnSpcPct / 100000) * 100) / 100))
-        : undefined,
+      lineHeight:
+        snapshot && pStyle.lineSpacing && "ratio" in pStyle.lineSpacing
+          ? pStyle.lineSpacing.ratio
+          : lnSpcPct
+            ? Math.max(1, Math.min(2.5, Math.round((lnSpcPct / 100000) * 100) / 100))
+            : undefined,
+      ...(snapshot && pStyle.lineSpacing && "pt" in pStyle.lineSpacing
+        ? { lineHeightPt: pStyle.lineSpacing.pt }
+        : {}),
       runs,
     });
   }

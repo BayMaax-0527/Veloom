@@ -114,7 +114,12 @@ function assertReplicationContent(text: string): void {
     localUserPath.test(text) ||
     credential.test(text) ||
     /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/.test(text) ||
-    /(?:^|[\s"'`{,?&_])(?:cookie|set-cookie|password|api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|client[_-]?secret)["'`]?\s*[:=]\s*\S+/im.test(
+    /(?:^|[\s"'`{,?&_])(?:set-cookie|password|api[_-]?key|(?:access|refresh)[_-]?token|client[_-]?secret)["'`]?\s*[:=]\s*\S+/im.test(
+      text
+    ) ||
+    // Bare labels such as Token and Cookie also occur in business reports. Match
+    // credential assignments, quoted values, cookie pairs and opaque token values.
+    /(?:^|[\s"'`{,?&_])(?:cookie|token)["'`]?\s*(?:=\s*\S+|:\s*(?:["'`]\S|[^\s=;]+=[^\s;]+|[A-Za-z0-9._~+/-]{16,}))/im.test(
       text
     )
   ) {

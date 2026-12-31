@@ -35,7 +35,7 @@ function columnName(index: number) {
   }
   return name;
 }
-function selection(opts: DocumentReadOptions) {
+export function selection(opts: Pick<DocumentReadOptions, "sheet" | "range">) {
   let sheet = opts.sheet;
   let range = opts.range?.trim();
   if (range?.includes("!")) {
@@ -220,6 +220,9 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
     sheets: [],
   };
   const { sheet, r1, r2, c1, c2 } = selection(opts);
+  const selectedRows = opts.selectedRows?.length ? new Set(opts.selectedRows) : null;
+  const inRows = (number: number) =>
+    number >= r1 && number <= r2 && (!selectedRows || selectedRows.has(number));
   const filter = opts.filter;
   const filterColumn = filter ? columnIndex(filter.column) : undefined;
   let output = new DocumentTextWindow(opts);
@@ -242,7 +245,7 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
     const row = (number: number, cells: Cell[]) => {
       lastRow = Math.max(number, lastRow);
       lastCol = Math.max(lastCol, cells.at(-1)?.col ?? 0);
-      if (number < r1 || number > r2 || opts.mode === "catalog" || opts.layer === "image") return;
+      if (!inRows(number) || opts.mode === "catalog" || opts.layer === "image") return;
       if (filter) {
         const field = cells.find((c) => c.col === filterColumn);
         if (field?.issue) {
@@ -357,7 +360,7 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
         for (const image of ws.getImages()) {
           figure++;
           const { col, row } = extractExcelJsImageCoords(image);
-          if (!selected || row < r1 || row > r2 || col < c1 || col > c2) continue;
+          if (!selected || !inRows(row) || col < c1 || col > c2) continue;
           out.figures.push({
             number: figure,
             label: `${ws.name}!${columnName(col)}${row}`,
@@ -391,7 +394,7 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
         const selected = !sheet || sheet.toLowerCase() === ws.name.toLowerCase();
         for (const image of ws.images) {
           figure++;
-          if (!selected || image.row < r1 || image.row > r2 || image.col < c1 || image.col > c2) continue;
+          if (!selected || !inRows(image.row) || image.col < c1 || image.col > c2) continue;
           out.figures.push({
             number: figure,
             label: `${ws.name}!${columnName(image.col)}${image.row}`,

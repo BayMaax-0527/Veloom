@@ -351,9 +351,6 @@ async function executeReservedChatTurn(
   const fallbackTitle =
     trimmed || safeAttachments.map((a) => (a.kind === "image" ? `[图片] ${a.name}` : a.name)).join(" ");
 
-  const sessionAuthorizedPaths = collectSessionAuthorizedPaths(rt, safeAttachments, prior, (msg) =>
-    handoff.attachments(msg)
-  );
   const allTurnAttachments = [...safeAttachments, ...prior.flatMap((m) => m.attachments ?? [])];
   let cachedLocalOnlyPromise: Promise<boolean> | null = null;
   const resolveTurnLocalOnly = () => {
@@ -366,6 +363,13 @@ async function executeReservedChatTurn(
     safeAttachments,
     imageAccess,
     prior.flatMap((m) => handoff.attachments(m) ?? [])
+  );
+  const sessionAuthorizedPaths = collectSessionAuthorizedPaths(
+    rt,
+    safeAttachments,
+    prior,
+    (msg) => handoff.attachments(msg),
+    documentScopes
   );
   // Display the verified disclosure warning after reopening, even if the model omits it.
   // The renderer cannot clear it. Keep the original text, scope and titles out of history.

@@ -24,6 +24,8 @@ export interface SpreadsheetFloatingSelectionProps {
     c1: number;
     c2: number;
     range: string;
+    sourceRange?: string;
+    selectedRows?: number[];
     previewText: string;
   };
   onEditCell?: () => void;
@@ -96,7 +98,13 @@ export function SpreadsheetFloatingSelection({
           className="btn-primary mm-tool-btn"
           onClick={() => {
             if (onAskAiScoped) {
-              onAskAiScoped(buildSpreadsheetDocScope(selection.range, selection.previewText));
+              onAskAiScoped(
+                buildSpreadsheetDocScope(
+                  selection.sourceRange ?? selection.range,
+                  selection.previewText,
+                  selection.selectedRows
+                )
+              );
               return;
             }
             onAskAiForRange(

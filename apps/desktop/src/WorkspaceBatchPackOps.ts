@@ -1,11 +1,8 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Writable } from "node:stream";
-import { promisify } from "node:util";
 import { PDFDocument } from "pdf-lib";
 import ZipStream from "zip-stream";
 import type {
@@ -17,15 +14,12 @@ import type {
 import { isHeicImageExt } from "@veloom/shared/AttachmentTypes.js";
 import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
 import { detectImageMime } from "@veloom/shared/ImageMimeSniff.js";
-import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
 import { canonicalPathsEqualSync, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
 import { trashBackupPath } from "./BackupTrash.js";
 import { exportOrigin, type RecordExport, retainExportOrigin } from "./CoreExportOrigins.js";
 import { transcodeHeicFileToJpegBuffer, type TranscodeHeicOptions } from "./HeicImageIntake.js";
 import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
-
-const execFileAsync = promisify(execFile);
 
 const A4_PORTRAIT_WIDTH = 595.28;
 const A4_PORTRAIT_HEIGHT = 841.89;
@@ -184,30 +178,12 @@ async function resolveVerifiedOutputDir(
   return safeRelativeInsideRoot(safeRoot, common) !== null ? common : safeRoot;
 }
 
-async function transcodeWebpToPngBuffer(filePath: string, options?: BatchPackHostOptions): Promise<Buffer> {
-  if (options?.webpTranscodeImpl) {
-    return options.webpTranscodeImpl(filePath);
-  }
-  if (process.platform === "darwin") {
-    const tmpBase = await realpath(tmpdir()).catch(() => tmpdir());
-    await mkdir(tmpBase, { recursive: true });
-    const workDir = await mkdtemp(join(tmpBase, "veloom-webp-pdf-"));
-    const outPng = join(workDir, "page.png");
-    try {
-      await execFileAsync("/usr/bin/sips", ["-s", "format", "png", filePath, "--out", outPng], {
-        timeout: 15_000,
-        maxBuffer: 4 * 1024 * 1024,
-      });
-      const pngBytes = await readFile(outPng);
-      if (detectImageMime(pngBytes) !== "image/png") {
-        throw new Error("WebP 转码输出不是有效的 PNG 图像");
-      }
-      return pngBytes;
-    } finally {
-      await moveToSystemTrash(workDir).catch(() => {});
-    }
-  }
-  throw new Error("当前操作系统暂不支持将 .webp 直接合并入 PDF，请先转换为 PNG/JPG 格式");
+async function transcodeWebpToPngBuffer(bytes: Buffer): Promise<Buffer> {
+  const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+  const image = await loadImage(bytes);
+  const canvas = createCanvas(image.width, image.height);
+  canvas.getContext("2d").drawImage(image, 0, 0);
+  return canvas.encode("png");
 }
 
 /**
@@ -343,7 +319,10 @@ export async function mergeWorkspaceFilesToPdf(
           imgBytes = rawHead;
           imgMime = sniffed;
         } else {
-          imgBytes = await transcodeWebpToPngBuffer(src.realPath, options);
+          if (sniffed !== "image/webp") throw new Error("WebP 图片格式无效");
+          imgBytes = options?.webpTranscodeImpl
+            ? await options.webpTranscodeImpl(src.realPath)
+            : await transcodeWebpToPngBuffer(rawHead);
           imgMime = "image/png";
         }
       } else {
@@ -467,6 +446,7 @@ export async function packWorkspaceCleanZip(
 
     const skippedSymlinks: string[] = [];
     let skippedJunkCount = 0;
+    let skippedProtectedCount = 0;
 
     interface TopItem {
       realPath: string;
@@ -591,7 +571,7 @@ export async function packWorkspaceCleanZip(
           closed = true;
         }
         await trashBackupPath(filePath).catch(() => {});
-        return { ok: false, error, skippedJunkCount, skippedSymlinks };
+        return { ok: false, error, skippedJunkCount, skippedProtectedCount, skippedSymlinks };
       };
 
       try {
@@ -656,6 +636,7 @@ export async function packWorkspaceCleanZip(
               protectedFilePatterns: options?.protectedFilePatterns,
             });
             if (prot.protected || blocked.blocked) {
+              skippedProtectedCount += 1;
               continue;
             }
 
@@ -784,6 +765,7 @@ export async function packWorkspaceCleanZip(
           relativePath: relative(safeRoot, filePath).replaceAll(sep, "/"),
           entryCount: filesToPack.length,
           skippedJunkCount,
+          skippedProtectedCount,
           skippedSymlinks,
           totalBytes: finalStat.size,
         };

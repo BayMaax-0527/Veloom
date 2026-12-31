@@ -19,6 +19,7 @@ import {
   openOfficeWriteApproval,
 } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { createAcpHostWorkspaceToolHandler } from "./AcpHostWorkspaceTools.js";
+import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
 import { canonicalPathForContainment, classifyToolScope } from "./AcpScopePolicy.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { attachInteractiveMcp } from "./InteractiveMcp.js";
@@ -34,21 +35,20 @@ import {
 } from "./MainAcpConfig.js";
 import { syncInitialAcpModelWithPolicy } from "./MainAcpGuards.js";
 import {
+  engineSpawnEnv,
   type LiveSessionEntry,
   type MainRuntime,
-  engineSpawnEnv,
   markAppWritten,
   sendEvent,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
-import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
-import { applyProviderScopeLaunchPolicy } from "./ProviderScopeAdapter.js";
-import { stageOfficeEditDraft } from "./OfficeDraftStaging.js";
 import {
   detectNativeCuaFromHandshake,
   recordNativeCuaSignal,
   resolveAcpExtraMcpServersWithCua,
 } from "./NativeCuaDetector.js";
+import { stageOfficeEditDraft } from "./OfficeDraftStaging.js";
+import { applyProviderScopeLaunchPolicy } from "./ProviderScopeAdapter.js";
 import type { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 
@@ -269,7 +269,7 @@ export async function openAcpWorkspaceBridge(
       );
     },
     createAcpHostWorkspaceToolHandler({ rt, sessionId, project, entry, isLoomi: isLoomiAcp }),
-    isLoomiAcp
+    project.id.startsWith("loomi:")
       ? undefined
       : async (stageReq, reqSignal) => {
           const eventSessionId = entry.activeEventSessionId ?? sessionId;
@@ -532,13 +532,10 @@ export function createAcpFsBroker(input: {
       }
       if (!targetPath) throw new Error("无法解析目标文件路径");
       const raw = await readFile(targetPath, "utf8");
-      if (params.line !== undefined && params.line !== null) {
+      if (params.line != null || params.limit != null) {
         const lines = raw.split(/\r?\n/);
-        const startIdx = Math.max(0, Math.trunc(params.line) - 1);
-        const endIdx =
-          params.limit !== undefined && params.limit !== null && params.limit > 0
-            ? startIdx + Math.trunc(params.limit)
-            : lines.length;
+        const startIdx = Math.max(0, Math.trunc(params.line ?? 1) - 1);
+        const endIdx = params.limit == null ? lines.length : startIdx + Math.max(0, Math.trunc(params.limit));
         return { content: lines.slice(startIdx, endIdx).join("\n") };
       }
       return { content: raw };

@@ -209,6 +209,9 @@ test("R2-P1-13(b) & R2-P1-15: cancelSession trashes non-empty WAV and preemption
   });
 
   try {
+    const denied = await svc.transcribeAudioFile(join(dir, "offline.wav"), { offlineOnly: true });
+    assert.equal(denied.ok, false);
+    assert.match(denied.error ?? "", /仅允许本机/);
     // 1. Non-empty WAV is unconditionally trashed on explicit cancelSession
     const wav1 = join(dir, ".assets", "cancel-me.wav");
     const s1 = await svc.startSession({

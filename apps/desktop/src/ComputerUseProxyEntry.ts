@@ -732,8 +732,28 @@ function main(): void {
         }
         const idKey =
           typeof msg.id === "number" ? `n:${msg.id}` : typeof msg.id === "string" ? `s:${msg.id}` : "";
+        const activity = await bridge
+          .request({ type: "activity", state: "start", label: description }, 1500)
+          .catch(() => null);
+        // After an emergency stop, discard upstream session approvals before
+        // running code. The next DSH app elicitation is the user's resume action.
+        const ready =
+          activity?.ok &&
+          !killing &&
+          (!activity.resetBeforeRun || (await sendUpstreamResetAndWait("resume")));
+        if (!ready || killing) {
+          if (activity?.ok) await bridge.request({ type: "activity", state: "end" }, 5000).catch(() => {});
+          writeDownstream({
+            jsonrpc: "2.0",
+            id: msg.id ?? null,
+            result: {
+              isError: true,
+              content: [{ type: "text", text: "无法确认桌面操控状态，本次操作未执行。" }],
+            },
+          });
+          return;
+        }
         if (idKey) activeRunIds.set(idKey, description);
-        await bridge.request({ type: "activity", state: "start", label: description }, 1500).catch(() => {});
       }
     }
 

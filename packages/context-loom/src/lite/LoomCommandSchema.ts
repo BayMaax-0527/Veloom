@@ -1,3 +1,4 @@
+import { validPageRanges } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import { taskAccessSchema } from "@veloom/shared/TaskAccess.js";
 import { z } from "zod";
@@ -29,12 +30,20 @@ const docScopeRegionRectSchema = z
   })
   .refine((r) => r.x + r.w <= 1.0001 && r.y + r.h <= 1.0001);
 
+const pageNumber = z.number().int().min(1).max(100_000);
 const docScopeSchema = z
   .strictObject({
     kind: z.enum(["pdf", "word", "ppt", "spreadsheet", "text"]),
     startPage: z.number().int().min(1).max(100_000).optional(),
     endPage: z.number().int().min(1).max(100_000).optional(),
-    pages: z.array(z.number().int().min(1).max(100_000)).min(1).max(64).optional(),
+    pageRanges: z
+      .array(z.tuple([pageNumber, pageNumber]))
+      .min(1)
+      .max(50_000)
+      .refine(validPageRanges)
+      .optional(),
+    selectedRows: z.array(z.number().int().min(1).max(10_000_000)).min(1).max(1_048_576).optional(),
+    pages: z.array(pageNumber).min(1).max(64).optional(),
     sheet: z.string().min(1).max(256).optional(),
     range: z.string().min(1).max(128).optional(),
     startParagraph: z.number().int().min(1).max(10_000_000).optional(),

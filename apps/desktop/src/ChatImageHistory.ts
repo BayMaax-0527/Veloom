@@ -3,12 +3,20 @@ import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
+import { extname } from "node:path";
+import { isHeicImageExt } from "@veloom/shared/AttachmentTypes.js";
 import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
 import type { MessageRecord, PromptAttachment } from "@veloom/shared/Types.js";
 import { inferImageMimeType, isChatImageBase64WithinLimit, MAX_CHAT_IMAGE_BYTES } from "./ChatAttachments.js";
 import { documentIdentity } from "@veloom/shared/DocumentReader.js";
 import { detectImageMime } from "@veloom/shared/DocumentVisual.js";
-import { type DocumentAccess, inlineVersion, resolveAttachmentPath } from "./DocumentPromptAccess.js";
+import {
+  type DocumentAccess,
+  imageMatchesSource,
+  inlineVersion,
+  readHeicChatImage,
+  resolveAttachmentPath,
+} from "./DocumentPromptAccess.js";
 import { explicitImage } from "./DocumentPromptBlocks.js";
 export { bindDocumentScopes } from "./DocumentPromptAccess.js";
 import { isChatMention } from "./ChatMentionReferences.js";
@@ -67,6 +75,32 @@ export async function restoreChatImageAttachments(
         restored.push({ ...normalizedItem, dataBase64: undefined });
         continue;
       }
+    }
+    if (file && isHeicImageExt(extname(file.readablePath))) {
+      const { dataBase64, documentRef } = normalizedItem;
+      if (
+        dataBase64 &&
+        documentRef &&
+        isChatImageBase64WithinLimit(dataBase64) &&
+        normalizeSupportedVisionMime(normalizedItem.mimeType) &&
+        imageMatchesSource(documentRef.revision, inlineVersion(normalizedItem, dataBase64, "base64").revision)
+      ) {
+        restored.push(normalizedItem);
+        continue;
+      }
+      const image = await readHeicChatImage(file.readablePath, { signal: access.signal }).catch(() => {
+        access.signal?.throwIfAborted();
+        return null;
+      });
+      if (
+        image &&
+        (!documentRef ||
+          (image.documentRef.revision === documentRef.revision &&
+            image.documentRef.sourceId === documentRef.sourceId))
+      ) {
+        restored.push({ ...normalizedItem, ...image });
+      } else restored.push({ ...normalizedItem, dataBase64: undefined });
+      continue;
     }
     if (normalizedItem.dataBase64) {
       if (!isChatImageBase64WithinLimit(normalizedItem.dataBase64)) {

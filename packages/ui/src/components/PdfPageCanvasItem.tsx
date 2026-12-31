@@ -1,4 +1,5 @@
 import type { PdfAnnotationItem, PdfRegionRect } from "@veloom/shared";
+import { pdfTextInBox } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import { t as translate } from "@veloom/shared/I18n.js";
 import * as pdfjsLib from "pdfjs-dist";
 import type React from "react";
@@ -288,17 +289,8 @@ export function PdfPageCanvasItem({
       for (const item of textContent.items) {
         if (!("str" in item) || !item.str) continue;
         const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
-        const px = tx[4] / viewport.width;
-        const py = tx[5] / viewport.height;
-        const margin = 0.025;
-        if (
-          px >= rect.x - margin &&
-          px <= rect.x + rect.w + margin &&
-          py >= rect.y - margin &&
-          py <= rect.y + rect.h + margin
-        ) {
-          parts.push(item.str);
-        }
+        const text = pdfTextInBox(item, tx, viewport, rect);
+        if (text) parts.push(text);
       }
       return parts.join(" ").replace(/\s+/g, " ").trim();
     } catch {

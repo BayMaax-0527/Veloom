@@ -632,6 +632,12 @@ export const EN_DELIVERY_RIGHT = {
   "dr.draft.kindPptx": "PPT Revision Draft",
   "dr.draft.acceptAndWrite": "Accept & Write",
   "dr.draft.viewDiff": "View Diff",
+  "dr.draft.formulaRecalc": "{count} dependent formulas will recalculate when you open the workbook.",
+  "dr.draft.officeDraftOption": "Draft {index}/{total}, {count} change(s)",
+  "dr.draft.unsaved": "This file has unsaved edits",
+  "dr.draft.conflict": "The original file has changed",
+  "dr.draft.saveCopyHint":
+    "Save this draft as a separate file in the same folder. The original and your edits will be preserved.",
   "dr.draft.officeBannerSummary": "{count} pending AI change(s) for this file (original untouched)",
   "dr.draft.truncatedNotice": "Many changes detected; showing leading diff rows",
 } as const;

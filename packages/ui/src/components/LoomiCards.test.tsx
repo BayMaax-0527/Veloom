@@ -86,6 +86,63 @@ describe("Loomi 统一对话卡片体系与右侧栏审查器", () => {
     vi.restoreAllMocks();
   });
 
+  it("已编辑的内联文档可直接另存当前版本", async () => {
+    const card: LiteCardView = {
+      id: "doc-card",
+      turnId: "doc-turn",
+      domain: "work",
+      state: "open",
+      title: "项目简报",
+      preparedSummary: "已整理简报",
+      statusBadge: "待核对",
+      updatedAt: now,
+      citations: [],
+      facts: [],
+      facets: {
+        artifacts: [
+          {
+            id: "doc",
+            revision: 2,
+            edited: true,
+            kind: "document",
+            title: "项目简报",
+            content: "合同已确认，明天安排签署。",
+          },
+        ],
+      },
+    };
+    const { lite, restore } = setupView({
+      turns: [
+        {
+          id: "doc-turn",
+          role: "assistant_reply",
+          domain: "work",
+          text: "已整理简报。",
+          createdAt: now,
+          unread: false,
+        },
+      ],
+      cards: [card],
+      work: [],
+      gaps: [],
+    });
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "在右栏阅读" }));
+      expect(await screen.findByRole("button", { name: "编辑文档" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "另存为" }));
+      await waitFor(() =>
+        expect(lite).toHaveBeenCalledWith({
+          op: "saveProduct",
+          cardId: "doc-card",
+          productId: "doc",
+          revision: 2,
+        })
+      );
+    } finally {
+      restore();
+    }
+  });
+
   it("待办卡支持对话内原地勾选完成、点击截止期胶囊改期/清除、静音与取消工作", async () => {
     const todoWork: LiteWorkView = {
       id: "w-todo",

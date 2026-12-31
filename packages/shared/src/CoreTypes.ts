@@ -314,8 +314,12 @@ export interface PromptAttachmentDocScope {
   startPage?: number;
   endPage?: number;
   pages?: number[];
+  /** Non-overlapping inclusive intervals for large, non-contiguous selections. */
+  pageRanges?: [number, number][];
   sheet?: string;
   range?: string;
+  /** Source row numbers in the order selected after filtering or sorting. */
+  selectedRows?: number[];
   startParagraph?: number;
   endParagraph?: number;
   startLine?: number;
@@ -759,7 +763,7 @@ export interface SpreadsheetSearchLocation {
 export type SearchLocation =
   | SpreadsheetSearchLocation
   | { kind: "pdf"; page: number; quote?: string }
-  | { kind: "word"; block: number }
+  | { kind: "word"; block: number; paragraph?: boolean }
   | { kind: "ppt"; slide: number; blockId?: string }
   | { kind: "mindmap"; nodeId: string }
   | { kind: "audio"; seconds: number }

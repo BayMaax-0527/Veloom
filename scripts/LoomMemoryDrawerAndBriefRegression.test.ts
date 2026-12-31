@@ -436,13 +436,14 @@ test("Proactive PreMeetingBrief: detects upcoming <=30m meeting, synthesizes via
     occurred_at: now - 1800_000,
     observed_at: now - 1800_000,
   });
+  const refs = JSON.stringify([{ originalId: msgId }]);
   store.db
     .prepare(
       `INSERT INTO work_items(work_id,domain,item_kind,origin,revision,title,progress_state,progress_note,muted,counterparty_id,counterparty_name,next_steps_json,citations_json,created_at,updated_at)
-       VALUES('w-renew-todo','work','owner_todo','inferred',1,'核对 Q4 验收签核表','open','待确认最后两项条款',0,'fs_chen_01','陈明远','{}','[]',?,?),
-             ('w-renew-wait','work','awaiting_other','inferred',1,'等待法务返回合同终稿','open','',0,'林岚','林岚','{}','[]',?,?)`
+       VALUES('w-renew-todo','work','owner_todo','inferred',1,'核对 Q4 验收签核表','open','待确认最后两项条款',0,'fs_chen_01','陈明远','{}',?,?,?),
+             ('w-renew-wait','work','awaiting_other','inferred',1,'等待法务返回合同终稿','open','',0,'林岚','林岚','{}',?,?,?)`
     )
-    .run(now - 3600_000, now - 3600_000, now - 1800_000, now - 1800_000);
+    .run(refs, now - 3600_000, now - 3600_000, refs, now - 1800_000, now - 1800_000);
   store.fact(
     {
       domain: "work",

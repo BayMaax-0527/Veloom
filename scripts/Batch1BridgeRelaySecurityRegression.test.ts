@@ -38,7 +38,8 @@ import {
 import { apply as applyObserver } from "../apps/desktop/src/ComputerUseObserverEntry.js";
 import { resolveWindowsBatchLaunch } from "../apps/desktop/src/ComputerUseRuntime.js";
 import { callExternalTool, type ToolPermission } from "../apps/desktop/src/ExternalToolPermissions.js";
-import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import type { LiveSessionEntry, MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import type { PermissionRequestPayload, StreamEvent } from "@veloom/shared";
 import { openDesktopMcp } from "../apps/desktop/src/ScheduledMcp.js";
 import { SessionWorkflowManager } from "../apps/desktop/src/SessionWorkflowState.js";
 
@@ -99,6 +100,102 @@ const readJsonLines = (stream: NodeJS.ReadableStream, onMsg: (msg: Record<string
     }
   });
 };
+
+test("ACP broker honors independent line and limit, including zero and CRLF", async (t) => {
+  const { createAcpFsBroker } = await import("../apps/desktop/src/MainAcpWorkspaceBridge.js");
+  const root = await realpath(await mkdtemp(join(tmpdir(), "vl-rows-")));
+  t.after(() => moveToSystemTrash(root).catch(noop));
+  const path = join(root, "data.txt");
+  const text = "First\r\nSecond\r\nThird";
+  await writeFile(path, text);
+  const broker = createAcpFsBroker({
+    rt: mkRuntime(join(root, "private")),
+    project: { id: "p", name: "p", path: root },
+    sessionId: "s",
+    entry: {} as LiveSessionEntry,
+  });
+  const read = async (line?: number, limit?: number) =>
+    (await broker.readTextFile!({ path, sessionId: "s", line, limit })).content;
+  assert.equal(await read(), text);
+  assert.equal(await read(undefined, 1), "First");
+  assert.equal(await read(undefined, 0), "");
+  assert.equal(await read(2, 1), "Second");
+  assert.equal(await read(2), "Second\nThird");
+  assert.equal(await read(9, 1), "");
+});
+
+test("Desktop stop tracks only the activity owner and resumes with a fresh user approval", async (t) => {
+  const { bindPoolEventSession } = await import("../apps/desktop/src/MainRuntimeWorkspace.js");
+  const { upsertComputerUseAppRule } = await import("../apps/desktop/src/ComputerUseRuntime.js");
+  const dataDir = await mkdtemp(join(tmpdir(), "vl-cua-state-"));
+  const rt = mkRuntime(dataDir);
+  const tripped = new Set<string>();
+  Object.assign(rt, { cuaKillSwitchTrippedSessions: tripped });
+  const cards: PermissionRequestPayload[] = [];
+  let choice = "reject";
+  Object.assign(rt.mainWindow!.webContents, {
+    send: (_channel: string, ev: StreamEvent) => {
+      if (ev.type !== "permission_request") return;
+      cards.push(ev.request);
+      const request = rt.pendingPermissions.get(ev.request.requestId)!;
+      rt.pendingPermissions.delete(ev.request.requestId);
+      request.resolve(choice);
+    },
+  });
+  const owner = "user";
+  const unbind = bindPoolEventSession(rt, "pool", owner);
+  const ctrl = new AbortController();
+  rt.activeTurns.set(owner, ctrl);
+  rt.activeTurns.set("text", new AbortController());
+  const host = await ensureComputerUseApprovalBridge(rt);
+  const socket = await connectSock(host.endpoint);
+  t.after(async () => {
+    unbind();
+    socket.destroy();
+    await closeComputerUseApprovalBridge(rt);
+    await moveToSystemTrash(dataDir).catch(noop);
+  });
+  const pending = new Map<string, (msg: Record<string, unknown>) => void>();
+  readJsonLines(socket, (msg) => pending.get(String(msg.id))?.(msg));
+  const ask = (type: string, props: Record<string, unknown> = {}) =>
+    new Promise<Record<string, unknown>>((resolve, reject) => {
+      const id = randomBytes(6).toString("hex");
+      const timer = setTimeout(() => reject(new Error(type + " timed out")), 3000);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        pending.delete(id);
+        resolve(msg);
+      });
+      sendLine(socket, { token: host.token, id, sessionId: "pool", type, ...props });
+    });
+  await ask("activity", { state: "start" });
+  assert.equal(await host.killSwitch.trigger("ipc"), 1);
+  assert.equal(ctrl.signal.aborted, true);
+  assert.deepEqual([...tripped], [owner]);
+  assert.equal(rt.activeTurns.get("text")!.signal.aborted, false);
+  rt.activeTurns.set(owner, new AbortController());
+  await upsertComputerUseAppRule(dataDir, "Finder", "always_allow");
+  assert.equal((await ask("activity", { state: "start" })).resetBeforeRun, true);
+  const finder = { message: "Allow computer use to control Finder?" };
+  assert.equal((await ask("elicit", finder)).ok, false);
+  assert.equal(tripped.has(owner), true);
+  assert.equal(cards.length, 1);
+  assert.match(cards[0]?.summary ?? "", /解除本会话的桌面急停/);
+  const blocked = await ask("elicit", { message: "Allow computer use to control Veloom?" });
+  assert.equal(blocked.ok, false);
+  assert.equal(tripped.has(owner), true);
+  assert.equal(cards.length, 1);
+  choice = "allow_once";
+  assert.equal((await ask("elicit", finder)).ok, true);
+  assert.equal(tripped.size, 0);
+  assert.equal(cards.length, 2);
+  assert.equal((await ask("elicit", finder)).ok, true);
+  assert.equal(cards.length, 2);
+  await ask("activity", { state: "end" });
+  host.killSwitch.onTurnEnded(owner);
+  assert.equal(await host.killSwitch.trigger("ipc"), 0);
+  assert.equal(tripped.size, 0);
+});
 
 test("R5-P0-02 & R5-P1-06: CUA token split, observer denial, OS self-protection, sync onceOnly reset & Windows .cmd", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "vl-b1-cua-bridge-"));
@@ -247,7 +344,11 @@ test("R5-P0-02 & R5-P1-06: CUA token split, observer denial, OS self-protection,
         sock,
         msg.type === "elicit"
           ? { id: msg.id, ok: true, decision: "Allow for this session", onceOnly: true }
-          : { id: msg.id, ok: true }
+          : {
+              id: msg.id,
+              ok: true,
+              resetBeforeRun: msg.type === "activity" && msg.state === "start" && msg.label === "resume",
+            }
       );
     });
   });
@@ -310,6 +411,14 @@ test("R5-P0-02 & R5-P1-06: CUA token split, observer denial, OS self-protection,
   assert.deepEqual(
     JSON.parse((res3.result as { content?: Array<{ text?: string }> })?.content?.[0]?.text ?? "[]"),
     ["run:2", "cua_reset", "run:3"]
+  );
+  const resumed = await rpc(4, "tools/call", {
+    name: "cua_run_code",
+    arguments: { description: "resume", code: "3" },
+  });
+  assert.deepEqual(
+    JSON.parse((resumed.result as { content?: Array<{ text?: string }> })?.content?.[0]?.text ?? "[]"),
+    ["run:2", "cua_reset", "run:3", "cua_reset", "run:4"]
   );
 });
 

@@ -7,6 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
+import { crc32 } from "node:zlib";
+import type { PromptAttachment } from "@veloom/shared";
+import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import JSZip from "jszip";
 
 const execFileAsync = promisify(execFile);
@@ -61,7 +64,9 @@ const { isArchiveExt, isHeicImageExt, isOfficeDocExt, isPreviewableAttachment, i
   await import("@veloom/shared/AttachmentTypes.js");
 const { isImageMediaExt } = await import("@veloom/shared/MediaPortals.js");
 const { readStructuredDocument } = await import("@veloom/shared/DocumentReader.js");
-const { parseLegacyXlsBuffer } = await import("@veloom/shared/LegacyXlsReader.js");
+const { LegacyXlsNeedsSofficeError, parseLegacyXlsBuffer } = await import(
+  "@veloom/shared/LegacyXlsReader.js"
+);
 const { moveToSystemTrash } = await import("@veloom/shared/SafeTrash.js");
 const { inspectZipBuffer } = await import("@veloom/shared/ZipArchiveInspect.js");
 
@@ -293,7 +298,7 @@ function buildSyntheticBiff8XlsBuffer(options?: { encrypted?: boolean }): Buffer
  */
 function buildRawZipBuffer(
   entries: Array<{
-    name: string;
+    name: string | Buffer;
     content?: Buffer;
     unixMode?: number;
     declaredUncompressedSize?: number;
@@ -305,16 +310,17 @@ function buildRawZipBuffer(
   let offset = 0;
 
   for (const e of entries) {
-    const nameBuf = Buffer.from(e.name, "utf8");
+    const nameBuf = typeof e.name === "string" ? Buffer.from(e.name, "utf8") : e.name;
     const content = e.content ?? Buffer.alloc(0);
     const uncompressedSize = e.declaredUncompressedSize ?? content.length;
-    const gpbf = 0x0800 | (e.encrypted ? 0x0001 : 0);
+    const gpbf = (typeof e.name === "string" ? 0x0800 : 0) | (e.encrypted ? 0x0001 : 0);
 
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(gpbf, 6);
     local.writeUInt16LE(0, 8); // store
+    local.writeUInt32LE(crc32(content), 14);
     local.writeUInt32LE(content.length, 18);
     local.writeUInt32LE(uncompressedSize, 22);
     local.writeUInt16LE(nameBuf.length, 26);
@@ -327,6 +333,7 @@ function buildRawZipBuffer(
     cd.writeUInt16LE(20, 6);
     cd.writeUInt16LE(gpbf, 8);
     cd.writeUInt16LE(0, 10);
+    cd.writeUInt32LE(crc32(content), 16);
     cd.writeUInt32LE(content.length, 20);
     cd.writeUInt32LE(uncompressedSize, 24);
     cd.writeUInt16LE(nameBuf.length, 28);
@@ -479,6 +486,114 @@ test("Legacy .xls reader handles fake HTML, SpreadsheetML 2003 XML (with XXE blo
   }
 });
 
+test("Legacy XLS retains merged offsets and amounts in preview, search and aggregate", async () => {
+  const root = await makeTempWorkspace("veloom-xls-offsets-");
+  try {
+    const examples = [
+      {
+        name: "grouped",
+        body: '<table><tr><th>Area</th><th>ID</th><th>Amount</th></tr><tr><td rowspan="2">South</td><td>101</td><td>50</td></tr><tr><td>102</td><td>40</td></tr></table>',
+        range: "C2:C3",
+        row: 3,
+        values: ["", "102", "40"],
+        sum: 90,
+      },
+      {
+        name: "xml",
+        body: '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Test"><Table><Row><Cell ss:MergeAcross="1" ss:MergeDown="1"><Data ss:Type="String">Total</Data></Cell><Cell><Data ss:Type="Number">90</Data></Cell></Row><Row><Cell><Data ss:Type="Number">80</Data></Cell></Row></Table></Worksheet></Workbook>',
+        range: "C1:C2",
+        row: 2,
+        values: ["", "", "80"],
+        sum: 170,
+      },
+      {
+        name: "tabbed",
+        body: "部门\t金额\n甲\t1,567,800\n乙\t1,564,990\n",
+        range: "B2:B3",
+        row: 2,
+        values: ["甲", "1,567,800"],
+        sum: 3132790,
+      },
+      {
+        name: "csv",
+        body: 'Department,Amount\n"Sales\tteam","1,234.50"\nB,20',
+        range: "B2:B3",
+        row: 2,
+        values: ["Sales\tteam", "1,234.50"],
+        sum: 1254.5,
+      },
+    ];
+    for (const { name, body, range, row, values, sum } of examples) {
+      const filePath = join(root, name + ".xls");
+      await writeFile(filePath, body);
+      const sheet = (await readSpreadsheetPreview(filePath)).sheets[0]!;
+      assert.deepEqual(sheet.rows[row - 1], values, name);
+      const indexed = await readSpreadsheetCells(filePath);
+      assert.ok(
+        indexed.some((cell) => cell.text === values.at(-1) && cell.location.column === values.length),
+        name
+      );
+      assert.equal(
+        JSON.parse((await readStructuredDocument({ filePath, mode: "aggregate", range })).text).sum,
+        sum,
+        name
+      );
+    }
+  } finally {
+    await moveToSystemTrash(root).catch(() => {});
+  }
+});
+
+test("Large legacy sheet worker preserves the conversion fallback signal for preview and search", async () => {
+  const { runFileJob } = await import("../apps/desktop/src/FileJob.js");
+  const bytes = Buffer.alloc(128 * 1024, 1);
+  await assert.rejects(runFileJob({ type: "sheet", ext: ".xls", bytes }), LegacyXlsNeedsSofficeError);
+  await assert.rejects(
+    runFileJob({ type: "cells", ext: ".xls", bytes, limit: 10 }),
+    LegacyXlsNeedsSofficeError
+  );
+});
+
+async function checkHeicTurn(root: string, item: PromptAttachment, native = false) {
+  const { bindDocumentScopes, restoreChatImageAttachments } = await import(
+    "../apps/desktop/src/ChatImageHistory.js"
+  );
+  const { buildPromptBlocks, promptImages } = await import("../apps/desktop/src/MainPromptBuilder.js");
+  const access = {
+    projectRoot: root,
+    authorizedLocalPaths: new Set<string>(),
+    protectedFilePatterns: [],
+    assertInsideProject: (path: string) => realpath(path),
+  };
+  const restored = await restoreChatImageAttachments([structuredClone(item)], access);
+  const scopes = await bindDocumentScopes(restored, access);
+  assert.equal(scopes.get(item.path!)?.revision, item.documentRef?.revision);
+  const images = promptImages(
+    await buildPromptBlocks({} as MainRuntime, { ...access, text: "read", attachments: restored })
+  );
+  assert.equal(images.length, 1);
+  assert.equal(images[0]?.mimeType, "image/jpeg");
+  assert.equal(images[0]?.dataBase64, item.dataBase64);
+  assert.equal(images[0]?.revision, item.documentRef?.revision);
+  if (native) {
+    const reloaded = await restoreChatImageAttachments([{ ...item, dataBase64: undefined }], access);
+    assert.ok(reloaded[0]?.dataBase64);
+    assert.equal(reloaded[0]?.mimeType, "image/jpeg");
+    assert.equal(
+      (await bindDocumentScopes(reloaded, access)).get(item.path!)?.revision,
+      item.documentRef?.revision
+    );
+  }
+  await assert.rejects(
+    bindDocumentScopes([{ ...item, dataBase64: TINY_PNG.toString("base64") }], access),
+    /图片已变化/
+  );
+  await writeFile(item.path!, TINY_PNG);
+  const stale = await restoreChatImageAttachments(restored, access);
+  assert.equal(stale[0]?.dataBase64, undefined);
+  await assert.rejects(bindDocumentScopes(stale, access), /附件已变化/);
+}
+
 test("HEIC/HEIF validates ISO BMFF ftyp magic bytes, transcodes to JPEG cleanly, and reports clear errors on non-macOS", async () => {
   const root = await makeTempWorkspace("veloom-wave4-heic-");
   try {
@@ -518,6 +633,20 @@ test("HEIC/HEIF validates ISO BMFF ftyp magic bytes, transcodes to JPEG cleanly,
     assert.equal(mocked.mimeType, "image/jpeg");
     assert.equal(mocked.transcoded, true);
     assert.equal(existsSync(capturedTempOutPath), false, "Transcode temp file must be trashed in finally");
+
+    const { readHeicChatImage } = await import("../apps/desktop/src/DocumentPromptAccess.js");
+    const syntheticImage = await readHeicChatImage(syntheticHeicPath, {
+      platform: "linux",
+      tryNativeImageJpeg: async () => TINY_JPEG,
+    });
+    await checkHeicTurn(root, {
+      id: "img-test",
+      name: "photo.heic",
+      kind: "image",
+      path: syntheticHeicPath,
+      ...syntheticImage,
+    });
+    await writeFile(syntheticHeicPath, validHeicFtyp);
 
     // 3) Non-macOS fallback error message
     await assert.rejects(
@@ -559,6 +688,7 @@ test("HEIC/HEIF validates ISO BMFF ftyp magic bytes, transcodes to JPEG cleanly,
         assert.equal(intake.attachments.length, 1);
         assert.equal(intake.attachments[0]?.kind, "image");
         assert.equal(intake.attachments[0]?.mimeType, "image/jpeg");
+        await checkHeicTurn(root, intake.attachments[0]!, true);
         assert.ok(intake.attachments[0]?.dataBase64 && intake.attachments[0].dataBase64.length > 20);
       }
     }
@@ -601,6 +731,27 @@ test("ZIP preview inspects safely without extraction, blocks traversal/symlinks/
     assert.equal(extract2.ok, true);
     assert.equal(extract2.relativeTargetDir, "project-pack (2)");
     assert.equal(await readFile(join(root, "project-pack", "说明文档.md"), "utf8"), "USER_EDITED_MARKER");
+
+    // Legacy GBK names both become the same pair of replacement characters if decoded as UTF-8.
+    const legacyPath = join(root, "legacy.zip");
+    const names = [Buffer.from("bcd72e637376", "hex"), Buffer.from("d2d22e637376", "hex")];
+    await writeFile(
+      legacyPath,
+      buildRawZipBuffer(names.map((name, i) => ({ name, content: Buffer.from(String(40 + 10 * i)) })))
+    );
+    assert.deepEqual((await inspectWorkspaceZip(legacyPath)).entries.map((e) => e.path).sort(), [
+      "乙.csv",
+      "甲.csv",
+    ]);
+    const legacy = await extractWorkspaceZipToSubfolder(legacyPath, root);
+    assert.equal(legacy.ok, true, legacy.error);
+    assert.equal(legacy.extractedCount, 2);
+    assert.equal(await readFile(join(root, "legacy", "甲.csv"), "utf8"), "40");
+    assert.equal(await readFile(join(root, "legacy", "乙.csv"), "utf8"), "50");
+    const collision = join(root, "duplicate.zip");
+    await writeFile(collision, buildRawZipBuffer([{ name: "a.csv" }, { name: "a.csv" }]));
+    assert.equal((await extractWorkspaceZipToSubfolder(collision, root)).ok, false);
+    assert.equal(existsSync(join(root, "duplicate")), false);
 
     // 2) Malicious ZIP with traversal, absolute paths, and Unix symlink
     const evilZipBuf = buildRawZipBuffer([

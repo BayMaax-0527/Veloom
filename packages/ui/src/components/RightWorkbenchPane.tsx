@@ -25,6 +25,7 @@ import { publishProjectPathChange, useProjectPathChange } from "../app/ProjectPa
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
+import { applyWorkbenchDraft } from "./ApplyWorkbenchDraft.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
@@ -36,7 +37,6 @@ import {
   type DetachedSendToAiTargetProps,
   RightWorkbenchSendToAiPill,
 } from "./RightWorkbenchSendToAiPill.js";
-import type { ActivePreviewSelectionScope } from "./ScopedPreviewSelection.js";
 import {
   computeDraftStripState,
   decorateVisibleWorkbenchTabs,
@@ -69,13 +69,14 @@ import {
   upsertSubagentTab,
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
+import type { ActivePreviewSelectionScope } from "./ScopedPreviewSelection.js";
 import { subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
-import { useWorkbenchFocusBridge } from "./UseWorkbenchFocus.js";
 import {
   useWorkbenchDockSync,
   type WorkbenchDockSyncApi,
   type WorkbenchDockTargetSessionParams,
 } from "./UseWorkbenchDockSync.js";
+import { useWorkbenchFocusBridge } from "./UseWorkbenchFocus.js";
 
 export {
   MAX_RIGHT_BROWSER_TABS,
@@ -699,18 +700,23 @@ export function RightWorkbenchPane({
 
   async function handleApplyDraft(draft: CanvasDraftRecord) {
     if (!projectRoot) return;
-    const res = await getVeloomClient().files.applyDraft(draft.draftId, projectRoot);
+    const dirty = tabsRef.current.some(
+      (tab) => tab.kind === "preview" && tab.dirty && sameWorkspacePath(tab.entry.path, draft.filePath)
+    );
+    const res = await applyWorkbenchDraft(draft, projectRoot, dirty);
+    if (!res) return;
     if (!res.ok) {
       pushFloatingToast(res.error || tr("dr.pane.applyDraftFailed"), { scope: "right", tone: "error" });
       return;
     }
-    pushFloatingToast(tr("dr.pane.applyDraftOk", { target: draft.targetId }), {
+    const target = res.copyPath ?? draft.filePath;
+    pushFloatingToast(tr("dr.pane.applyDraftOk", { target: res.copyPath ?? draft.targetId }), {
       scope: "right",
       tone: "success",
     });
     await onRefreshDrafts();
-    if (draft.filePath && isPathWithinRoot(draft.filePath, projectRoot)) {
-      openFileInTab(buildFileEntryFromPath(draft.filePath, projectRoot));
+    if (target && isPathWithinRoot(target, projectRoot)) {
+      openFileInTab(buildFileEntryFromPath(target, projectRoot));
     }
   }
 

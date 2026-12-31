@@ -113,7 +113,7 @@ export interface SpeechTranscribeFileResult {
 export interface SpeechFileTranscribeProgressEvent {
   jobId: string;
   filePath: string;
-  phase: "decoding" | "transcribing" | "writing" | "ingesting" | "done" | "error";
+  phase: "decoding" | "transcribing" | "writing" | "ingesting" | "done" | "error" | "cancelled";
   percent: number;
   segmentsDone?: number;
   message?: string;
@@ -131,6 +131,7 @@ export interface TranscribeWorkspaceMediaInput {
 
 export interface TranscribeWorkspaceMediaResult {
   ok: boolean;
+  cancelled?: boolean;
   markdownPath?: string;
   relativeMarkdownPath?: string;
   durationSec?: number;

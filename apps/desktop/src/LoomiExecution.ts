@@ -377,6 +377,7 @@ async function executeLoomiRound(
       }
       return attachUpdate(res.outputText);
     };
+    const restoredPaths = new Set(previous?.restored.map((file) => file.path));
     const common = {
       rt,
       sessionId,
@@ -384,18 +385,25 @@ async function executeLoomiRound(
       trimmed: r.text,
       selectedSkillId: r.selectedSkillId,
       anchorMessageId: run.userId,
-      replicationInputs: (anchor?: string) =>
-        isLoomiReplication(sessionId)
-          ? rememberLoomiInputs(
-              store.db,
+      replicationInputs: (anchor?: string, _supplements?: string[], currentOnly?: boolean) =>
+        currentOnly
+          ? currentReplicationInputs(
               r.text,
-              run.userId,
-              files.safeAttachments,
-              sessionAuthorizedPaths,
-              files.verifiedFiles,
-              anchor
+              files.safeAttachments.filter((a) => !restoredPaths.has(a.path)),
+              [],
+              sessionAuthorizedPaths
             )
-          : currentReplicationInputs(r.text, files.safeAttachments, [], sessionAuthorizedPaths),
+          : isLoomiReplication(sessionId)
+            ? rememberLoomiInputs(
+                store.db,
+                r.text,
+                run.userId,
+                files.safeAttachments,
+                sessionAuthorizedPaths,
+                files.verifiedFiles,
+                anchor
+              )
+            : currentReplicationInputs(r.text, files.safeAttachments, [], sessionAuthorizedPaths),
       signal,
       sessionAuthorizedPaths,
       documentScopes,
@@ -566,6 +574,12 @@ async function executeLoomiRound(
           reviewConnection: { profile, fetchImpl: guardedFetch, onUsage: recordUsage },
           turnModel: model,
           currentShield: () => loomiShield.shield,
+          connectorScope: {
+            domain: ctx.domain,
+            busyCalendarIds: access.auth.bindings
+              .filter((b) => b.category === "calendar" && b.localOnly)
+              .map((b) => b.account),
+          },
           providerId: model.providerId,
           ...common,
           approvalCacheKey: sessionId,

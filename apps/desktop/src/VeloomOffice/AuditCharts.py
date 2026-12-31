@@ -3,6 +3,7 @@ from decimal import Decimal, InvalidOperation
 
 from openpyxl.utils import get_column_letter, quote_sheetname
 
+from .AuditLayout import match_area
 from .AuditFormula import Error, Unknown, bounds, display, equal
 from .WorkbookXml import children, first, local
 
@@ -95,7 +96,7 @@ def _tail(calc, sheet, area):
     return left, top, right, bottom
 
 
-def _scope(calc, sheet, role, source, area, baseline, current, expected, report, where):
+def _scope(calc, sheet, role, source, area, baseline, current, expected, report, where, layout):
     original = expected.get("expected_" + role, expected.get(role))
     scope = expected.get("scope")
     if original:
@@ -103,9 +104,24 @@ def _scope(calc, sheet, role, source, area, baseline, current, expected, report,
         target = previous
         before = _extent(baseline.get(original_sheet, {}), previous)
         now = _extent(current.get(source, {}), previous)
+        matched = match_area(layout, original_sheet, previous)
         if "expected_" + role not in expected and scope != "fixed":
             left, top, right, bottom = previous
-            if now and (scope in ("full", "rolling") or
+            if matched and left == right:
+                old, new, columns = matched
+                if left not in columns and (len(columns) < old[2] - old[0] + 1 or new != old):
+                    report["unverified"].append(dict(where, code="chart_scope", previous=original))
+                    return
+                x = columns.get(left, left)
+                start, stop = top + new[1] - old[1], bottom + new[1] - old[1]
+                if scope in ("full", "rolling") or (top == old[1] and bottom == old[3]):
+                    stop = new[3]
+                    if scope == "rolling":
+                        start = max(new[1], stop - expected.get("window", bottom - top + 1) + 1)
+                    elif scope == "full":
+                        start = new[1]
+                target = x, start, x, stop
+            elif now and (scope in ("full", "rolling") or
                         (before and before[1] == bottom and before[0] == now[0] and top <= before[0] + 1)):
                 start = max(now[0] + 1, now[1] - bottom + top) if scope == "rolling" else top
                 target = left, start, right, now[1]
@@ -125,7 +141,7 @@ def _scope(calc, sheet, role, source, area, baseline, current, expected, report,
             report["unverified"].append(dict(where, code="chart_scope", contiguous=_reference(source, tail)))
 
 
-def audit_chart(book, chart, sheet, calc, baseline, current, template, report):
+def audit_chart(book, chart, sheet, calc, baseline, current, template, report, layout):
     """Return native series evidence, preserving both unsupported and deliberately blank series."""
     part = chart["part"]
     if part not in book.parts:
@@ -159,7 +175,7 @@ def audit_chart(book, chart, sheet, calc, baseline, current, template, report):
                         raise Unknown("Non-linear chart source")
                     trace[role]["points"] = _cache(data, source, area, calc, report, where)
                     trace[role]["length"] = max(d - b, c - a) + 1
-                    _scope(calc, sheet, role, source, area, baseline, current, expected, report, where)
+                    _scope(calc, sheet, role, source, area, baseline, current, expected, report, where, layout)
                 except (ValueError, TypeError) as error:
                     report["unverified"].append(dict(where, code="chart_reference", reason=str(error)))
         for role in ("categories", "values"):

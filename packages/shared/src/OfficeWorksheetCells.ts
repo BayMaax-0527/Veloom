@@ -1,13 +1,13 @@
 import { XMLSerializer } from "@xmldom/xmldom";
+import type { XlsxCellScalar } from "./OfficeInPlaceEditor.js";
 import {
   append,
   children,
   element,
   elements,
-  remove,
   type OfficeWorkbookPackage,
+  remove,
 } from "./OfficeWorkbookPackage.js";
-import type { XlsxCellScalar } from "./OfficeInPlaceEditor.js";
 
 export function address(ref: string): { column: number; row: number } {
   const match = /^\$?([A-Z]{1,3})\$?([1-9]\d*)$/i.exec(ref);
@@ -35,7 +35,10 @@ export class WorksheetCells {
   private minRow = Infinity;
   private maxColumn = 0;
   private maxRow = 0;
-  constructor(private readonly root: Element) {
+  constructor(
+    private readonly root: Element,
+    private readonly changedCells?: Set<Element>
+  ) {
     const mergeList = children(root, "mergeCells")[0];
     this.merges = mergeList
       ? children(mergeList, "mergeCell")
@@ -249,6 +252,7 @@ export class WorksheetCells {
       throw new Error("该单元格是共享公式的起点，无法单独替换");
     }
     assign(cell, value, formula);
+    return cell;
   }
 
   setHeader(row: Element, column: number, text: string, style: string): void {
@@ -294,6 +298,7 @@ export class WorksheetCells {
         }
         const cell = this.cell(row, colNum);
         assign(cell, value);
+        this.changedCells?.add(cell);
         const source = templateStyles.get(colNum);
         if (source && source !== "0") {
           const style = await styles.inherit(source);
@@ -334,6 +339,7 @@ export class WorksheetCells {
         }
         const cell = this.cell(row, colNum);
         assign(cell, value);
+        this.changedCells?.add(cell);
         const source = templateStyles.get(colNum);
         if (source && source !== "0") {
           const style = await styles.inherit(source);

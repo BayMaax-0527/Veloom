@@ -5,11 +5,13 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import get_column_letter, column_index_from_string
 
 from .Anatomy import inspect_xlsx_anatomy
 from .AuditCharts import audit_chart, coordinate
 from .AuditDisplay import SheetDisplay
+from .AuditLayout import align_blocks, relocate
+from .AuditPivot import audit_native
 from .AuditFormula import Calculation, Error, bounds, cell_value, display, equal
 from .FormulaCensus import formula_pattern
 from .WorkbookXml import WorkbookXml, enabled, first
@@ -164,7 +166,10 @@ def _resizes(baseline, current):
     return changes
 
 
-def _translate(ref, name, resizes):
+def _translate(ref, name, resizes, layout):
+    moved = relocate(ref, name, layout)
+    if moved is not None:
+        return moved
     if not resizes.get(name):
         return ref
     try:
@@ -195,10 +200,10 @@ def _translate(ref, name, resizes):
     return ref
 
 
-def _expected_pattern(rule, name, resizes):
-    if not resizes or not rule.get("anchor"):
+def _expected_pattern(rule, name, resizes, layout):
+    if not rule.get("anchor"):
         return rule.get("pattern")
-    anchor = _translate(rule["anchor"], name, resizes)
+    anchor = _translate(rule["anchor"], name, resizes, layout)
     try:
         tokens = Tokenizer(rule["formula"]).items
     except (TokenizerError, IndexError, ValueError):
@@ -207,11 +212,11 @@ def _expected_pattern(rule, name, resizes):
         if token.subtype == "RANGE":
             owner, sep, ref = token.value.rpartition("!")
             sheet = owner.strip("'").replace("''", "'") if sep else name
-            token.value = owner + sep + _translate(ref, sheet, resizes)
+            token.value = owner + sep + _translate(ref, sheet, resizes, layout)
     return formula_pattern("=" + "".join(t.value for t in tokens), anchor)
 
 
-def _protection(name, expected, actual, report):
+def _protection(name, expected, actual, report, layout):
     if "protection" not in expected:
         return
     if _protected(expected) != _protected(actual):
@@ -219,43 +224,50 @@ def _protection(name, expected, actual, report):
                                      actual=_protected(actual)))
     if not _protected(expected):
         return
+    if _protected(actual):
+        # ECMA-376 CT_SheetProtection defaults. True prohibits the operation.
+        prohibited = ("formatCells", "formatColumns", "formatRows", "insertColumns", "insertRows",
+                      "insertHyperlinks", "deleteColumns", "deleteRows", "sort", "autoFilter", "pivotTables")
+        for key in (*prohibited, "objects", "scenarios", "selectLockedCells", "selectUnlockedCells"):
+            before, after = [enabled(s["protection"].get(key, key in prohibited)) for s in (expected, actual)]
+            if before != after:
+                report["issues"].append(dict(sheet=name, code="sheet_permission", permission=key,
+                                             expected_allowed=not before, actual_allowed=not after))
     for field in ("default_locked", "locked_ranges", "protected_ranges"):
         before, after = expected.get(field), actual.get(field)
         if before and field in ("locked_ranges", "protected_ranges"):
-            before = [dict(x, range=_translate(x["range"], name, report["table_resizes"])) for x in before]
+            before = [dict(x, range=_translate(x["range"], name, report["table_resizes"], layout)) for x in before]
         if before is not None and before != after:
             report["issues"].append(dict(sheet=name, code=field, expected=before, actual=after))
 
 
-def _objects(name, expected, actual, report):
+def _objects(name, expected, actual, report, layout):
     for kind in ("tables", "pivots"):
         found = {obj["name"] for obj in actual.get(kind, ())}
         for obj in expected.get(kind, ()):
             _claim(report, kind, obj["name"] in found, sheet=name, name=obj["name"], range=obj.get("range"))
-    available = list(actual.get("blocks", ()))
     for source in expected.get("blocks", ()):
-        anchor = _translate(source["range"].split(":")[0], name, report["table_resizes"])
-        block = next((b for b in available if b["range"].split(":")[0] == anchor), None)
-        if block is None and source.get("metrics"):
-            paths = [m["path"] for m in source["metrics"]]
-            block = next((b for b in available if [m["path"] for m in b["metrics"]] == paths), None)
-        _claim(report, "blocks", block is not None, sheet=name, range=source["range"])
-        if block:
-            available.remove(block)
-        columns = {m["column"]: m for m in (block or {}).get("metrics", ())}
+        match = layout.get(name, {}).get(source["range"])
+        _claim(report, "blocks", bool(match), sheet=name, range=source["range"])
+        columns = {column_index_from_string(m["column"]): m for m in match[0]["metrics"]} if match else {}
         for metric in source.get("metrics", ()):
-            target = columns.get(metric["column"])
+            index = column_index_from_string(metric["column"])
+            target = columns.get(match[3].get(index)) if match else None
             where = dict(sheet=name, range=source["range"], column=metric["column"], sources=metric.get("sources"))
+            if match and not target and index in columns and index not in match[3].values():
+                # A renamed or ambiguous header needs evidence, not a forced old column.
+                report["unverified"].append(dict(where, code="metric_path", expected=metric["path"],
+                                                 candidate=columns[index].get("path")))
+                continue
             _claim(report, "metrics", target is not None, **where, path=metric["path"])
             if target:
                 if (metric.get("number_formats") and target.get("number_formats") and
                         metric["number_formats"] != target["number_formats"]):
                     report["warnings"].append(dict(where, code="metric_number_formats",
                                                    expected=metric["number_formats"], actual=target["number_formats"]))
-                for field in ("unit", "path"):
-                    if field in metric and metric[field] != target.get(field):
-                        report["issues"].append(dict(where, code="metric_" + field,
-                                                     expected=metric[field], actual=target.get(field)))
+                if metric.get("unit") and metric["unit"] != target.get("unit"):
+                    report["issues" if target.get("unit") else "unverified"].append(dict(
+                        where, code="metric_unit", expected=metric["unit"], actual=target.get("unit")))
     charts = actual.get("charts", ())
     pairs = _chart_pairs(expected.get("charts", ()), charts)
     for i, source in enumerate(expected.get("charts", ())):
@@ -282,14 +294,14 @@ def _chart_pairs(expected, actual):
     return pairs
 
 
-def _formulas(name, expected, calc, report):
+def _formulas(name, expected, calc, report, layout):
     formulas = calc.formulas.get(name, {})
     seen = set()
     resizes = report["table_resizes"]
     for rule in [*expected.get("formula_rules", ()), *expected.get("formula_exceptions", ())]:
-        pattern = _expected_pattern(rule, name, resizes)
+        pattern = _expected_pattern(rule, name, resizes, layout)
         for span in rule.get("ranges") or [rule.get("cell") or rule.get("anchor")]:
-            span = _translate(span, name, resizes)
+            span = _translate(span, name, resizes, layout)
             left, top, right, bottom = bounds(span)
             for row in range(top, bottom + 1):
                 for col in range(left, right + 1):
@@ -305,13 +317,14 @@ def _formulas(name, expected, calc, report):
                                                      expected_pattern=pattern))
 
 
-def audit_xlsx_completeness(xlsx_path, expected_census=None):
+def audit_xlsx_completeness(xlsx_path, expected_census=None, *, require_full_calc=False):
     """Read the final ZIP without saving, executing macros or dereferencing external data.
 
     Supply inspect_xlsx_anatomy(original) or its JSON path to check coverage. On a
     copy, individual series may declare scope='fixed', 'rolling' or 'full', or
     expected_categories / expected_values with the intended current references.
     A sheet may list allowed_errors=[{'cell': 'B3', 'value': '#N/A'}].
+    Set require_full_calc=True for final deliveries requiring full recalculation on open.
     issues are concrete discrepancies; unclaimed are missing baseline objects;
     unverified retains unknown expressions/scopes; warnings include estimated widths.
     """
@@ -320,9 +333,11 @@ def audit_xlsx_completeness(xlsx_path, expected_census=None):
     source = inspect_xlsx_anatomy(xlsx_path)
     baseline = {s["name"]: s for s in (expected_census or {}).get("sheets", ())}
     current = {s["name"]: s for s in source["sheets"]}
+    resizes = _resizes(baseline, current)
+    layout = align_blocks(baseline, current, lambda ref, name: _translate(ref, name, resizes, {}))
     coverage = {key: dict(actual=0, expected=0, covered=0) for key in _count({})}
     coverage["formulas"]["required"] = 0
-    report = dict(coverage=coverage, table_resizes=_resizes(baseline, current), sheets=[], issues=[], unclaimed=[], unverified=[], warnings=[],
+    report = dict(coverage=coverage, table_resizes=resizes, sheets=[], issues=[], unclaimed=[], unverified=[], warnings=[],
                   baseline=expected_census is not None)
     for sheet in current.values():
         for kind, count in _count(sheet).items():
@@ -336,6 +351,10 @@ def audit_xlsx_completeness(xlsx_path, expected_census=None):
         calc = Calculation(book)
         settings = first(book.root, "calcPr")
         report["full_calc_on_load"] = settings is not None and enabled(settings.get("fullCalcOnLoad"))
+        if not report["full_calc_on_load"] and (require_full_calc or coverage["formulas"]["actual"]):
+            report["issues" if require_full_calc else "warnings"].append(dict(
+                code="full_calc_on_load", expected=True, actual=False,
+                detail="Opening this file may not recalculate all formulas. Check final delivery settings."))
         summaries = {name: _read(book, sheet, calc, report) for name, sheet in current.items()}
         for name, sheet in current.items():
             expected, summary = baseline.get(name, {}), summaries[name]
@@ -345,13 +364,14 @@ def audit_xlsx_completeness(xlsx_path, expected_census=None):
             matched = {j: templates[i] for i, j in _chart_pairs(templates, charts).items()}
             for index, chart in enumerate(charts):
                 template = matched.get(index, {})
-                summary["series"].extend(audit_chart(book, chart, name, calc, baseline, current, template, report))
+                summary["series"].extend(audit_chart(book, chart, name, calc, baseline, current, template, report, layout))
+        audit_native(book, source, expected_census or {}, current, calc, report)
         for name, expected in baseline.items():
             for kind, count in _count(expected).items():
                 coverage[kind]["expected"] += count
             _claim(report, "sheets", name in current, sheet=name)
-            _objects(name, expected, current.get(name, {}), report)
-            _formulas(name, expected, calc, report)
+            _objects(name, expected, current.get(name, {}), report, layout)
+            _formulas(name, expected, calc, report, layout)
             if name in current:
-                _protection(name, expected, current[name], report)
+                _protection(name, expected, current[name], report, layout)
     return report

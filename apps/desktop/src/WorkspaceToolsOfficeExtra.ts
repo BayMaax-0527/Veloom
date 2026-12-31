@@ -172,7 +172,9 @@ export async function executeOfficeExtraWorkspaceTool(
     if (empty) return { isError: true, outputText: JSON.stringify({ ...empty, relativePath: label }) };
     const requestedMode =
       args.mode === "apply" || args.mode === "propose" ? args.mode : (ctx.defaultOfficeDraftMode ?? "apply");
-    if (requestedMode === "propose" && ctx.draftsDir) {
+    if (requestedMode === "propose") {
+      if (!ctx.draftsDir)
+        return { isError: true, outputText: "当前目录未关联工作台，无法暂存修订。原文件未修改。" };
       return stageOfficeEditDraft({
         tool: name,
         rawPath,
@@ -242,7 +244,9 @@ export async function executeOfficeExtraWorkspaceTool(
     const recheck = await guardDocumentEdit(ctx.projectRoot, rawPath, targetPath, grant, ctx.signal);
     const requestedMode =
       args.mode === "apply" || args.mode === "propose" ? args.mode : (ctx.defaultOfficeDraftMode ?? "apply");
-    if (requestedMode === "propose" && ctx.draftsDir) {
+    if (requestedMode === "propose") {
+      if (!ctx.draftsDir)
+        return { isError: true, outputText: "当前目录未关联工作台，无法暂存修订。原文件未修改。" };
       return stageOfficeEditDraft({
         tool: "veloom_edit_pptx",
         rawPath,

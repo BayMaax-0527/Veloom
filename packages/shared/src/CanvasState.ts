@@ -1,9 +1,9 @@
-import { sharedLogger } from "./StructuredLogger.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { isMissingFile, readEditableText, resolveProjectPath } from "./ProjectFiles.js";
 import { writeStateJson } from "./StateFiles.js";
+import { sharedLogger } from "./StructuredLogger.js";
 import type { ActiveCanvasState, CanvasDraftRecord } from "./Types.js";
 
 export function projectCanvasFile(dataDir: string, projectRoot: string): string {
@@ -65,9 +65,12 @@ export async function readCanvasDrafts(dir: string, legacyFile?: string): Promis
   return [...drafts.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+export function canvasDraftPath(dir: string, draftId: string): string {
+  return join(dir, `${createHash("sha256").update(draftId).digest("hex")}.json`);
+}
+
 export async function writeCanvasDraft(dir: string, draft: CanvasDraftRecord): Promise<void> {
-  const key = createHash("sha256").update(draft.draftId).digest("hex");
-  await writeStateJson(join(dir, `${key}.json`), draft);
+  await writeStateJson(canvasDraftPath(dir, draft.draftId), draft);
 }
 
 export async function makeCanvasDraft(params: {

@@ -1,4 +1,4 @@
-import { getLoomiDisplayName, modelSupportsVision } from "@veloom/shared";
+import { getLoomiDisplayName } from "@veloom/shared";
 import type { LiteView } from "@veloom/shared/LoomLite";
 import { expandPromptTemplate, type PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
 import { type ReplayItem, replaySelection } from "@veloom/shared/Replication.js";
@@ -42,7 +42,7 @@ import {
   attachFiles,
   isHeicImageFile,
   type LoomiComposerDrafts,
-  readLoomiPastedImage as readImage,
+  appendLoomiImages,
   setFileRole,
   useLoomiReplicationInputs,
 } from "./LoomiComposerAttachments.js";
@@ -133,7 +133,7 @@ export function LoomiComposer({
   const area = useRef<HTMLTextAreaElement>(null);
   const templateUndoRef = useRef<TemplateUndoSnapshot | null>(null);
   const { saving, setSaving, locked } = agent;
-  const [reading, setReading] = useState(0);
+  const { reading } = agent;
   const [localSubmittingChatKey, setLocalSubmittingChatKey] = useState<string | null>(null);
   const submittingChatKey = agent.setSubmittingChatKey
     ? (agent.submittingChatKey ?? null)
@@ -428,32 +428,8 @@ export function LoomiComposer({
     event.preventDefault();
     if (droppedPaths.length) attachFiles(agent, droppedPaths, enabled, defaultDomain);
     if (!files.length) return;
-    if (record && (files.length + images.length > 6 || files.some((f) => f.size > 15 * 1024 * 1024))) {
-      agent.setError(t("lc.comp.recordImgLimit"));
-      return;
-    }
-    if (chat && files.some((f) => f.size > 15 * 1024 * 1024)) {
-      agent.setError(t("lc.comp.chatImgLimit"));
-      return;
-    }
-    if (chat && effectiveModelId && !modelSupportsVision(effectiveModelId)) {
-      pushFloatingToast(t("lc.comp.noVisionToast", { model: effectiveModelId }), { tone: "info" });
-    }
     if (record && !droppedPaths.length) agent.openRecord();
-    setReading((n) => n + 1);
-    try {
-      // Read in clipboard order, with only a single FileReader in flight.
-      const batch: LoomiAttachment[] = [];
-      for (const file of files) batch.push(await readImage(file, project?.path));
-      agent.edit(key, (prev) => ({
-        attachments: [...prev.attachments, ...batch],
-        domain: prev.domain ?? domain,
-      }));
-    } catch (err) {
-      agent.setError(formatIpcError(err, t("lc.readImageFailed")));
-    } finally {
-      setReading((n) => n - 1);
-    }
+    await appendLoomiImages(agent, enabled, domain, files, project?.path, effectiveModelId);
   }
   function transfer(mode: "record" | "todo") {
     if (mode === "todo" && (paths.length > 40 || images.length))

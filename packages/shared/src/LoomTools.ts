@@ -6,6 +6,7 @@ import {
 import { z } from "zod";
 import { toOpenAiStrictSchema, toStandardToolJsonSchema } from "./JsonSchemaTargets.js";
 import { eventBatchLimits } from "./LoomCoreTypes.js";
+import { followUpExpectationSchema } from "./LoomFollowUp.js";
 
 export const LOOM_SEARCH_TOOL_NAME = "veloom_loom_search";
 export const LOOM_WORK_TOOL_NAME = "veloom_loom_work";
@@ -440,6 +441,7 @@ export const presentFacetsWireSchema = z.object({
         cc: z.array(z.string()).max(10).nullable().optional(),
         sourceRef: z.string().optional(),
         attachmentRefs: z.array(z.string().trim().min(1)).optional(),
+        followUpExpectation: followUpExpectationSchema.optional(),
       })
     )
     .optional(),

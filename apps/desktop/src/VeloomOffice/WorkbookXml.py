@@ -30,6 +30,28 @@ def first(node, name):
     return node.find("{*}" + name) if node is not None else None
 
 
+def defined_ranges(root):
+    """Excel sheet-local names shadow global ones, independent of declaration order."""
+    sheets = [node.get("name").casefold() for node in children(first(root, "sheets"), "sheet")]
+    result = {}
+    for n in children(first(root, "definedNames"), "definedName"):
+        scope = n.get("localSheetId")
+        if scope is not None and not 0 <= int(scope) < len(sheets):
+            continue
+        if n.text and n.get("name"):
+            result[sheets[int(scope)] if scope is not None else None, n.get("name").casefold()] = n.text
+    return result
+
+
+def resolve_name(names, text, owner=None):
+    sheet, sep, name = text.removeprefix("=").rpartition("!")
+    scope = sheet.strip("'").replace("''", "'") if sep else owner
+    if scope and "[" in scope:
+        return None  # external book
+    key = name.casefold()
+    return names.get((scope.casefold() if scope else None, key), names.get((None, key)))
+
+
 def rich_text(item):
     # Phonetic runs annotate a value, they are not a second copy of it.
     return "".join((node.text or "") for node in item.findall("{*}t") + item.findall("{*}r/{*}t"))

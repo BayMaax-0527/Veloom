@@ -138,9 +138,10 @@ export function applyRedactionsToImageData(
           }
         }
         if (count === 0) continue;
-        const avgR = Math.round(sumR / count);
-        const avgG = Math.round(sumG / count);
-        const avgB = Math.round(sumB / count);
+        // A single source pixel has no neighbours to average.
+        const avgR = count === 1 ? SOLID_DARK_RGBA[0] : Math.round(sumR / count);
+        const avgG = count === 1 ? SOLID_DARK_RGBA[1] : Math.round(sumG / count);
+        const avgB = count === 1 ? SOLID_DARK_RGBA[2] : Math.round(sumB / count);
 
         for (let py = yStart; py < yEnd; py += 1) {
           const rowOffset = py * width * 4;
@@ -354,7 +355,7 @@ function encodeCanvasWithinBudget(
 
 /**
  * Offscreen physical-resolution burn-in pipeline:
- * base image (cropped) -> pixel-level redactions (ImageData) -> vector annotations -> flat PNG/JPEG (0 EXIF).
+ * base image -> pixel-level redactions (ImageData) -> crop -> vector annotations -> flat PNG/JPEG (0 EXIF).
  */
 export async function rasterizeAnnotatedImage(input: {
   src: string;
@@ -370,23 +371,37 @@ export async function rasterizeAnnotatedImage(input: {
   const fullH = Math.max(1, img.naturalHeight || img.height);
   const cropPx = computeCropPixelRect(fullW, fullH, input.crop);
 
+  const redactions = input.ops.filter(
+    (op): op is Extract<ImageAnnotateOp, { kind: "redact" }> => op.kind === "redact"
+  );
+  // Preserve each mosaic's original block grid and samples, including pixels just
+  // outside the crop. A cropped sliver must never form a new one-pixel block.
+  const work = { ...cropPx };
+  for (const { style, rect } of redactions) {
+    if (style !== "mosaic") continue;
+    const right = Math.max(work.x + work.w, Math.min(fullW, Math.ceil((rect.x + rect.w) * fullW)));
+    const bottom = Math.max(work.y + work.h, Math.min(fullH, Math.ceil((rect.y + rect.h) * fullH)));
+    work.x = Math.min(work.x, Math.max(0, Math.floor(rect.x * fullW)));
+    work.y = Math.min(work.y, Math.max(0, Math.floor(rect.y * fullH)));
+    work.w = right - work.x;
+    work.h = bottom - work.y;
+  }
   const canvas = document.createElement("canvas");
-  canvas.width = cropPx.w;
-  canvas.height = cropPx.h;
+  canvas.width = work.w;
+  canvas.height = work.h;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("Canvas 2D context unavailable");
   }
-
-  ctx.drawImage(img, cropPx.x, cropPx.y, cropPx.w, cropPx.h, 0, 0, cropPx.w, cropPx.h);
-
-  const redactions = input.ops.filter(
-    (op): op is Extract<ImageAnnotateOp, { kind: "redact" }> => op.kind === "redact"
-  );
+  ctx.drawImage(img, work.x, work.y, work.w, work.h, 0, 0, work.w, work.h);
   if (redactions.length > 0) {
-    const imgData = ctx.getImageData(0, 0, cropPx.w, cropPx.h);
-    applyRedactionsToImageData(imgData, redactions, fullW, fullH, cropPx);
-    ctx.putImageData(imgData, 0, 0);
+    const imgData = ctx.getImageData(0, 0, work.w, work.h);
+    applyRedactionsToImageData(imgData, redactions, fullW, fullH, work);
+    if (work.w !== cropPx.w || work.h !== cropPx.h) {
+      canvas.width = cropPx.w;
+      canvas.height = cropPx.h;
+    }
+    ctx.putImageData(imgData, work.x - cropPx.x, work.y - cropPx.y);
   }
 
   drawAnnotationsOnCanvas(ctx, input.ops, fullW, fullH, cropPx);

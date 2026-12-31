@@ -400,7 +400,20 @@ export function finishTaskRun(
   });
 }
 
-export function listTaskRuns(db: DatabaseSync, taskId: string, limit = 20): ScheduledTaskRunRecord[] {
+export function listTaskRuns(
+  db: DatabaseSync,
+  taskId: string,
+  limit: number | "replication" = 20
+): ScheduledTaskRunRecord[] {
+  // The UI page size is unrelated to which prior outputs are still in a source folder.
+  if (limit === "replication") {
+    const rows = db
+      .prepare(`SELECT id, task_id, project_id, provider_id, status, started_at, scheduled_at,
+      finished_at, output, replication_json FROM scheduled_task_runs
+      WHERE task_id = ? AND replication_json IS NOT NULL ORDER BY started_at DESC, rowid DESC`)
+      .all(taskId) as Array<Record<string, unknown>>;
+    return rows.map(mapTaskRun);
+  }
   const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
   const rows = db
     .prepare(

@@ -10,7 +10,6 @@ import type {
 import type { CalendarFeedConfig } from "@veloom/shared/OfficeConnectorTypes";
 import { Calendar, Code2, Copy, Download, FileSpreadsheet, FileText, GitBranch, Mail } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { SandboxHtmlFrame } from "./SandboxHtmlFrame.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
@@ -30,21 +29,22 @@ import { useVeloomClient } from "../services/VeloomClient.js";
 import { Receipt, useDeliveryHistory } from "./AgentDelivery.js";
 import {
   needsAttention,
-  requestDelivery,
   ReviewContent,
   type ReviewMaterial,
+  requestDelivery,
 } from "./CoreDeliveryReviewParts.js";
 import { pushFloatingToast } from "./FloatingToast.js";
+import cardStyles from "./LoomiCards.module.css";
 import { LoomiFilePreview } from "./LoomiFilePreview.js";
+import { artifactLabel } from "./LoomiOutcomeList.js";
+import { exportEventAsIcs, formatEventSpan, tableToMarkdown } from "./LoomiRichCards.js";
+import { type EditableTable, LoomiTableEditor } from "./LoomiTableEditor.js";
 import { MarkdownView } from "./MarkdownView.js";
 import common from "./ProactiveAgentView.module.css";
 import { ProductEditDialog, type WorkProductEdit } from "./RightAgentWorkEditors.js";
-import { type EditableTable, LoomiTableEditor } from "./LoomiTableEditor.js";
-import { artifactLabel } from "./LoomiOutcomeList.js";
 import { RightAgentWorkEvidence } from "./RightAgentWorkEvidence.js";
 import insp from "./RightAgentWorkInspector.module.css";
-import cardStyles from "./LoomiCards.module.css";
-import { exportEventAsIcs, formatEventSpan, tableToMarkdown } from "./LoomiRichCards.js";
+import { SandboxHtmlFrame } from "./SandboxHtmlFrame.js";
 
 const clockFmt = {
   format: (value: Date | number) => formatLocaleDateTime(value, { hour: "2-digit", minute: "2-digit" }),
@@ -876,36 +876,37 @@ export function ArtifactInspector({
                         {t("dr.editDoc")}
                       </Button>
                     )}
-                  {artifact.filePath && !stale && (
-                    <>
-                      {pinned && card?.state === "open" && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={!!agent.pending}
-                          onClick={() => void agent.run({ op: "saveProduct", ...pinned })}
-                        >
-                          {t("dr.insp.saveAs")}
-                        </Button>
-                      )}
-                      {workbench ? (
-                        <Button size="sm" variant="primary" onClick={() => onOpenFile?.(artifact.filePath!)}>
-                          {t("dr.insp.openInWorkbench")}
-                        </Button>
-                      ) : pinned && card?.state === "open" ? (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={!!agent.pending}
-                          onClick={() => void agent.run({ op: "openProduct", ...pinned })}
-                        >
-                          {t("dr.insp.viewLocally")}
-                        </Button>
-                      ) : (
-                        <span className={common.meta}>{t("dr.insp.viewInOriginProject")}</span>
-                      )}
-                    </>
-                  )}
+                  {!stale &&
+                    pinned &&
+                    card?.state === "open" &&
+                    (artifact.filePath || (artifact.kind === "document" && artifact.content)) && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!!agent.pending}
+                        onClick={() => void agent.run({ op: "saveProduct", ...pinned })}
+                      >
+                        {t("dr.insp.saveAs")}
+                      </Button>
+                    )}
+                  {artifact.filePath &&
+                    !stale &&
+                    (workbench ? (
+                      <Button size="sm" variant="primary" onClick={() => onOpenFile?.(artifact.filePath!)}>
+                        {t("dr.insp.openInWorkbench")}
+                      </Button>
+                    ) : pinned && card?.state === "open" ? (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={!!agent.pending}
+                        onClick={() => void agent.run({ op: "openProduct", ...pinned })}
+                      >
+                        {t("dr.insp.viewLocally")}
+                      </Button>
+                    ) : (
+                      <span className={common.meta}>{t("dr.insp.viewInOriginProject")}</span>
+                    ))}
                   {artifact.filePath && stale && (
                     <span className={common.meta}>{t("dr.insp.staleHistoryNote")}</span>
                   )}

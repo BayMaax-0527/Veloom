@@ -2,14 +2,14 @@ import { lstat, readFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { CanvasDraftRecord } from "@veloom/shared";
+import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
 import {
   documentReadSchema,
   documentToolDescription,
   guardDocumentEdit,
   readDocumentTool,
 } from "@veloom/shared/DocumentReader.js";
-import { z } from "zod";
-import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
 import { generateMindMapJson, type MindMapGenerationInput } from "@veloom/shared/MindmapGenerator.js";
 import {
   generateDocxBuffer,
@@ -31,7 +31,7 @@ import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/Proj
 import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
-import type { CanvasDraftRecord } from "@veloom/shared";
+import { z } from "zod";
 import {
   parseEnabledHostToolCaps,
   registerHostWorkspaceTools,
@@ -60,6 +60,7 @@ const trustedExternalReadDirs: string[] = (() => {
 })();
 const liveGrantSchema = z.object({
   turnId: z.string().optional(),
+  documentScratchDir: z.string().min(1).optional(),
   paths: z.array(z.string().min(1)),
   scopes: z
     .record(
@@ -173,6 +174,7 @@ if (projectRoot && (!rawPhase || rawPhase === "chat_read")) {
       const res = await readDocumentTool(args, {
         projectRoot,
         authorizedLocalPaths: grant.paths,
+        documentScratchDir: grant.documentScratchDir,
         documentScopes: new Map(Object.entries(grant.scopes ?? {})),
         trustedExternalReadDirs,
         protectedFilePatterns: protectedPatterns,
@@ -617,7 +619,7 @@ if (projectRoot && canOfferOfficeTools()) {
         tool: "veloom_edit_xlsx",
         path: input.path,
         ops: input.ops as unknown as XlsxEditOp[],
-        mode: input.mode,
+        mode: input.mode ?? (officeMode === "task" ? "apply" : "propose"),
         rationale: input.rationale,
         approvalEndpoint,
         approveEdit,
@@ -663,7 +665,7 @@ if (projectRoot && canOfferOfficeTools()) {
         tool: "veloom_edit_docx",
         path: input.path,
         ops: input.ops as unknown as DocxEditOp[],
-        mode: input.mode,
+        mode: input.mode ?? (officeMode === "task" ? "apply" : "propose"),
         rationale: input.rationale,
         approvalEndpoint,
         approveEdit,
@@ -710,7 +712,7 @@ if (projectRoot && canOfferOfficeTools()) {
         tool: "veloom_edit_pptx",
         path: input.path,
         ops: input.ops as unknown as PptxEditOp[],
-        mode: input.mode,
+        mode: input.mode ?? (officeMode === "task" ? "apply" : "propose"),
         rationale: input.rationale,
         approvalEndpoint,
         approveEdit,

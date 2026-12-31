@@ -1,11 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
-import { extractCitationAudioSeconds } from "@veloom/shared/DocDictationHelpers.js";
 import { type Binding, key } from "@veloom/context-loom/core/Contracts";
 import { pairedTargets } from "@veloom/context-loom/core/ReadPlan";
+import { ownerOriginal } from "@veloom/context-loom/lite/LoomCardActions";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { registerOutboundFollowUp } from "@veloom/context-loom/lite/LoomOutboundFollowUp";
 import { isPreferenceStopped, preferenceEvidenceCount } from "@veloom/context-loom/lite/LoomPreference";
 import { type LiteTurnSearchQuery, searchLoomHistory } from "@veloom/context-loom/lite/LoomTurnSearch";
+import { citationAudio } from "@veloom/context-loom/lite/LoomView";
 import {
   active,
   type Card,
@@ -26,12 +27,56 @@ import type {
   LiteDomain,
   LiteFacets,
   LiteFactView,
+  LiteReplyDraft,
   LiteView,
 } from "@veloom/shared/LoomLite.js";
+import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import type { AppliedProduct } from "./ActionDelivery.js";
 import { ReadSession } from "./CoreAccess.js";
+import { mailBinding } from "./CoreMail.js";
 import { collectLiteSources } from "./LiteSources.js";
 import type { MainRuntime } from "./MainRuntime.js";
+
+export interface SentMailReceipt {
+  id: string;
+  account: MailAccountConfig;
+  to: string;
+  subject: string;
+  followUpExpectation?: LiteReplyDraft["followUpExpectation"];
+}
+
+/** Reuse the existing owner journal and waiting work item, without fabricating a work card. */
+export function recordSentMail(store: LoomLiteDb, sent: SentMailReceipt, now = Date.now()) {
+  const { id, subject, to, followUpExpectation } = sent;
+  if (!followUpExpectation?.expectsReply) return { tracked: false };
+  const { source, domain } = mailBinding(sent.account, "mail");
+  return store.tx(() => {
+    const receiptOriginalId = ownerOriginal(
+      store,
+      domain,
+      "本人交付回执",
+      `已发送「${subject}」，等待回复。`,
+      now,
+      `delivery:${id}`
+    );
+    return registerOutboundFollowUp(store, {
+      card: { card_id: id, work_id: null, title: subject, domain },
+      draft: {
+        id,
+        revision: 1,
+        sourceRef: "",
+        recipient: to,
+        subject,
+        bodyText: "",
+        channel: "email",
+        followUpExpectation,
+      },
+      mailboxSource: source,
+      receiptOriginalId,
+      now,
+    });
+  });
+}
 
 export const IDLE_CONSOLIDATION_MIN_PENDING = 16;
 export const IDLE_CONSOLIDATION_MIN_INTERVAL_MS = 12 * 3600_000;
@@ -467,6 +512,7 @@ export function appendReadOnlyFactInspectCards(
   const extraCards: LiteCardView[] = [];
 
   const hydrateCite = (domain: LiteDomain, r: LiteCitation): LiteCitation => {
+    if (!r.originalId) return { originalId: "", title: "本人设定", quote: r.quote, factId: r.factId };
     const o = original(db, r.originalId, domain, false);
     if (!o) {
       return { originalId: r.originalId, title: "原件暂不可用", quote: r.quote, factId: r.factId };
@@ -476,7 +522,6 @@ export function appendReadOnlyFactInspectCards(
     const srcMeta = db
       .prepare("SELECT category, project_scope_id FROM sources_cursor WHERE source_id=?")
       .get(o.source_id) as { category?: string; project_scope_id?: string | null } | undefined;
-    const audioSeconds = extractCitationAudioSeconds(o.raw_text, r.quote);
     return {
       originalId: o.original_id,
       title: o.title,
@@ -487,7 +532,7 @@ export function appendReadOnlyFactInspectCards(
       factId: r.factId,
       ...(srcMeta?.project_scope_id ? { projectId: srcMeta.project_scope_id } : {}),
       ...(srcMeta?.category ? { sourceCategory: srcMeta.category } : {}),
-      ...(audioSeconds !== undefined ? { audioSeconds } : {}),
+      ...citationAudio(o, r.quote),
     };
   };
 

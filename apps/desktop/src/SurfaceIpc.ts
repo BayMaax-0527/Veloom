@@ -3,26 +3,74 @@ import {
   calendarEventOutputHash,
   canonicalCalendarTimezone,
 } from "@veloom/context-loom/core/DeliveryPrimitives.js";
-import type { SurfaceActionResult } from "@veloom/shared/surface/SurfaceStorage.js";
+import type { CalendarFeedConfig, MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
+import type {
+  SurfaceActionResult,
+  SurfaceOwner,
+  SurfaceRequest,
+  SurfaceRecord,
+  SurfaceTargets,
+} from "@veloom/shared/surface/SurfaceStorage.js";
 import { calendarBinding } from "./CoreCalendar.js";
-import { preflightMacCalendarWrite, submitMacCalendarWrite } from "./CoreCalendarWriteMac.js";
-import { submitStandaloneMail } from "./CoreDeliveryMail.js";
+import { submitMacCalendarWrite } from "./CoreCalendarWriteMac.js";
+import { mailBinding } from "./CoreMail.js";
+import { mailRoute, submitStandaloneMail, verifyMailResult } from "./CoreDeliveryMail.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { assertDetachedWindowSessionScope, isTrustedIpcEvent, registerTypedIpc } from "./SecureIpc.js";
 import { prepareSurfaceApp } from "./SurfaceSandbox.js";
 
+function inScope(owner: SurfaceOwner, target: { enabled: boolean; domainScope?: "work" | "personal" }) {
+  return target.enabled && (owner.kind === "chat" || (target.domainScope ?? "work") === owner.domain);
+}
+
+function writableCalendar(owner: SurfaceOwner, feed: CalendarFeedConfig) {
+  return (
+    inScope(owner, feed) &&
+    feed.sourceKind === "macos_calendar" &&
+    feed.allowsWrite === true &&
+    !!feed.calendarIdentifier?.trim()
+  );
+}
+
+function canSend(owner: SurfaceOwner, a: MailAccountConfig) {
+  return (
+    inScope(owner, a) &&
+    !!a.smtpHost &&
+    a.capabilities?.smtp !== false &&
+    !a.oauthNeedsReauth &&
+    !a.credentialsUnavailable &&
+    (a.hasPassword || !!a.password || a.authType === "xoauth2")
+  );
+}
+
+async function targets(
+  rt: MainRuntime,
+  request: SurfaceRequest,
+  record: SurfaceRecord
+): Promise<SurfaceTargets> {
+  const enabled = await rt.configStore.loomSwitches();
+  const [accounts, calendars] = await Promise.all([
+    enabled.mailEnabled && !record.outboundBlocked && request.targets !== "calendar"
+      ? rt.configStore.listMailAccounts()
+      : [],
+    enabled.calendarEnabled && request.targets !== "mail" ? rt.configStore.listCalendarFeeds() : [],
+  ]);
+  return {
+    accounts: accounts
+      .filter((a) => canSend(request.owner, a))
+      .map(({ id, name, email }) => ({ id, name, email })),
+    calendars: calendars
+      .filter((f) => writableCalendar(request.owner, f))
+      .map(({ id, name, sourceTitle }) => ({ id, name, sourceTitle })),
+  };
+}
+
 async function verifySurfaceOwnerAccess(
   rt: MainRuntime,
   event: Electron.IpcMainInvokeEvent,
-  source: {
-    owner:
-      | { kind: "chat"; sessionId: string; messageId: string; blockId: string }
-      | { kind: "loomi"; turnId: string; domain: "work" | "personal" };
-    slot: number;
-    digest: string;
-  },
+  source: SurfaceRequest,
   popupReply: WeakMap<Electron.WebContents, string>
-): Promise<void> {
+): Promise<SurfaceRecord> {
   const { owner } = source;
   const isMain = isTrustedIpcEvent(rt, event, "main-only");
   const isWorkbenchChat = owner.kind === "chat" && isTrustedIpcEvent(rt, event, "workbench-only");
@@ -35,15 +83,14 @@ async function verifySurfaceOwnerAccess(
   }
   if (owner.kind === "chat") {
     assertDetachedWindowSessionScope(rt, event, owner.sessionId);
-    if (!rt.db.surface(source).canShare) throw Error("当前交互卡片已失效，请重新生成");
-  } else {
-    if (!(await rt.loomCore.surface(source)).canShare) throw Error("当前交互卡片已失效，请重新生成");
   }
+  const record = owner.kind === "chat" ? rt.db.surface(source) : await rt.loomCore.surface(source);
+  if (!record.canShare) throw Error("当前交互卡片已失效，请重新生成");
+  return record;
 }
 
 export function registerSurfaceIpc(rt: MainRuntime) {
   const popupReply = new WeakMap<Electron.WebContents, string>();
-  const completedActions = new Map<string, SurfaceActionResult>();
   const inflightActions = new Set<string>();
 
   registerTypedIpc(
@@ -69,7 +116,9 @@ export function registerSurfaceIpc(rt: MainRuntime) {
       if (isWorkbenchChat && owner.kind === "chat") {
         assertDetachedWindowSessionScope(rt, event, owner.sessionId);
       }
-      return owner.kind === "chat" ? rt.db.surface(request) : rt.loomCore.surface(request);
+      const record = owner.kind === "chat" ? rt.db.surface(request) : await rt.loomCore.surface(request);
+      if (!request.targets || !record.canShare) return record;
+      return { ...record, targets: await targets(rt, request, record) };
     },
     { scope: "all-windows" }
   );
@@ -90,194 +139,179 @@ export function registerSurfaceIpc(rt: MainRuntime) {
     { scope: "main-or-workbench" }
   );
 
-  // Shared Surface mail confirmation: executes existing CoreDeliveryMail SMTP path only on explicit user click.
+  // A panel can contain several cards. A confirmation belongs to one element, regardless of which
+  // window submitted it. Reserve it before the first await and keep its receipt in surface_states.
+  async function confirm(
+    event: Electron.IpcMainInvokeEvent,
+    source: SurfaceRequest,
+    key: string,
+    submit: (id: string, permit: () => Promise<void>) => Promise<SurfaceActionResult>
+  ): Promise<SurfaceActionResult> {
+    const id = createHash("sha256")
+      .update(JSON.stringify([source.owner, source.slot, source.digest, key]))
+      .digest("hex");
+    if (inflightActions.has(id)) return { ok: false, error: "正在处理这张卡片，请稍候" };
+    inflightActions.add(id);
+    const store = async (result: SurfaceActionResult | null) => {
+      const receipt = { key, result };
+      if (source.owner.kind === "chat") rt.db.surface(source, receipt);
+      else await rt.loomCore.surface(source, receipt);
+    };
+    const check = async () => {
+      const record = await verifySurfaceOwnerAccess(rt, event, source, popupReply);
+      if (key.startsWith("mail:") && record.outboundBlocked) throw Error("已禁止 Loomi 对外发送消息和邮件");
+      return record;
+    };
+    let reserved = false;
+    try {
+      const prior = (await check()).receipts?.[key];
+      if (prior) return prior;
+      const result = await submit(id, async () => {
+        await check();
+        // A disconnect after SMTP DATA or EventKit save is not evidence that the operation failed.
+        await store({ ok: false, status: "unknown" });
+        reserved = true;
+      });
+      if (result.ok || result.status === "unknown") await store(result);
+      else if (reserved) await store(null);
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        ...(reserved ? { status: "unknown" as const } : {}),
+        error: error instanceof Error ? error.message : String(error),
+      };
+    } finally {
+      inflightActions.delete(id);
+    }
+  }
+
   registerTypedIpc(
     rt,
     "veloom:surface:sendMail",
-    async (event, input): Promise<SurfaceActionResult> => {
-      const { accountId, to, cc, subject, body, inReplyTo, ...source } = input;
-      await verifySurfaceOwnerAccess(rt, event, source, popupReply);
-      const idempotencyKey =
-        "mail:" +
-        createHash("sha256")
-          .update(
-            JSON.stringify([source.owner, source.slot, source.digest, accountId ?? "", to, subject, body])
-          )
-          .digest("hex");
-      const prior = completedActions.get(idempotencyKey);
-      if (prior) return prior;
-      if (inflightActions.has(idempotencyKey)) {
-        return { ok: false, error: "该邮件正在发送中，请勿重复提交" };
-      }
-
-      const switches = await rt.configStore.loomSwitches().catch(() => ({ mailEnabled: true }));
-      if (!switches.mailEnabled) {
-        return { ok: false, error: "内置「邮箱」连接器已停用，请先在插件中启用" };
-      }
-      const accounts = await rt.configStore.listMailAccountsWithSecrets();
-      const selector = (accountId ?? "").trim().toLowerCase();
-      const rawAccount = accounts.find(
-        (a) =>
-          a.enabled &&
-          (!selector ||
-            a.id.toLowerCase() === selector ||
-            a.email.toLowerCase() === selector ||
-            a.name.trim().toLowerCase() === selector)
+    async (event, input) => {
+      const { owner, slot, digest, ...mail } = input;
+      const { accountId, from, to, cc, subject, body, inReplyTo, followUpExpectation } = mail;
+      return confirm(
+        event,
+        { owner, slot, digest },
+        "mail:" + (mail.elementId ?? "default"),
+        async (id, permit) => {
+          if (!(await rt.configStore.loomSwitches()).mailEnabled)
+            return { ok: false, error: "邮箱连接器已停用" };
+          const accounts = await rt.configStore.listMailAccountsWithSecrets();
+          const raw = accounts.find((a) => a.id === accountId && canSend(owner, a));
+          if (!raw || (from && from !== raw.email)) return { ok: false, error: "发件邮箱已变化，请重新核对" };
+          const account =
+            raw.authType === "xoauth2" && rt.mailOAuth ? await rt.mailOAuth.ensureFreshAccount(raw) : raw;
+          const ticket = id.slice(0, 24);
+          const binding = mailBinding(account, "mail");
+          const route = mailRoute(account, binding);
+          const outcome = await submitStandaloneMail(
+            account,
+            { from: account.email, to: [to], cc, subject, body, inReplyTo },
+            ticket,
+            permit,
+            AbortSignal.timeout(45_000)
+          );
+          if (outcome.status === "rejected")
+            return { ok: false, error: "未能发送，请检查邮箱连接、发件权限或收件人地址" };
+          let status = outcome.status;
+          if (status !== "verified") {
+            const saved = await verifyMailResult(
+              account,
+              binding,
+              { ticket, route },
+              AbortSignal.timeout(10_000)
+            ).catch(() => undefined);
+            if (saved && saved === outcome.result) status = "verified";
+          }
+          const result: SurfaceActionResult = {
+            ok: status !== "unknown",
+            status,
+            detail: account.email,
+            mail,
+          };
+          if (status === "verified" && followUpExpectation?.expectsReply) {
+            try {
+              await rt.loomCore.trackSentMail({ id, account, to, subject, followUpExpectation });
+            } catch {
+              result.error = "邮件已发送，但跟进未登记";
+            }
+          }
+          return result;
+        }
       );
-      if (!rawAccount) {
-        return { ok: false, error: "未找到可用的已启用发件邮箱，请先在「插件 → 邮箱」完成配置" };
-      }
-      if (rawAccount.capabilities?.smtp === false) {
-        return {
-          ok: false,
-          error: rawAccount.capabilities.smtpRestrictedReason || "当前邮箱为只读模式，无法发信",
-        };
-      }
-      inflightActions.add(idempotencyKey);
-      try {
-        const account =
-          rawAccount.authType === "xoauth2" && rt.mailOAuth
-            ? await rt.mailOAuth.ensureFreshAccount(rawAccount)
-            : rawAccount;
-        const ticket = idempotencyKey.slice(5, 29);
-        const signal = AbortSignal.timeout(45_000);
-        const outcome = await submitStandaloneMail(
-          account,
-          {
-            from: account.email,
-            to: [to.trim()],
-            cc: cc?.map((addr) => addr.trim()).filter(Boolean),
-            subject: subject.trim(),
-            body,
-            ...(inReplyTo?.trim() ? { inReplyTo: inReplyTo.trim() } : {}),
-          },
-          ticket,
-          async () => {},
-          signal
-        );
-        const res: SurfaceActionResult =
-          outcome.status === "accepted" || outcome.status === "verified"
-            ? { ok: true, status: outcome.status, detail: account.email }
-            : {
-                ok: false,
-                status: outcome.status,
-                error:
-                  outcome.status === "unknown"
-                    ? "发送连接中断，请前往已发箱核对是否已送达"
-                    : "邮件未能发送，请检查邮箱连接、发件权限或收件人地址",
-              };
-        if (res.ok) completedActions.set(idempotencyKey, res);
-        return res;
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      } finally {
-        inflightActions.delete(idempotencyKey);
-      }
     },
     { scope: "all-windows" }
   );
 
-  // Shared Surface calendar confirmation: reuses CoreCalendarWriteMac EventKit preflight + write.
   registerTypedIpc(
     rt,
     "veloom:surface:createCalendarEvent",
-    async (event, input): Promise<SurfaceActionResult> => {
-      const { calendarId, title, startIso, endIso, location, notes, allDay, ...source } = input;
-      await verifySurfaceOwnerAccess(rt, event, source, popupReply);
-      const idempotencyKey =
-        "cal:" +
-        createHash("sha256")
-          .update(
-            JSON.stringify([
-              source.owner,
-              source.slot,
-              source.digest,
-              calendarId ?? "",
-              title,
-              startIso,
-              endIso,
-            ])
-          )
-          .digest("hex");
-      const prior = completedActions.get(idempotencyKey);
-      if (prior) return prior;
-      if (inflightActions.has(idempotencyKey)) {
-        return { ok: false, error: "正在创建该日程，请勿重复提交" };
-      }
-      const switches = await rt.configStore.loomSwitches().catch(() => ({ calendarEnabled: true }));
-      if (!switches.calendarEnabled) {
-        return { ok: false, error: "内置「日历」连接器已停用，请先在插件中启用" };
-      }
-      const feeds = await rt.configStore.listCalendarFeeds();
-      const selector = (calendarId ?? "").trim().toLowerCase();
-      const feed = feeds.find(
-        (f) =>
-          f.enabled &&
-          f.sourceKind === "macos_calendar" &&
-          f.allowsWrite === true &&
-          Boolean(f.calendarIdentifier?.trim()) &&
-          (!selector || f.id.toLowerCase() === selector || f.name.trim().toLowerCase() === selector)
+    async (event, input) => {
+      const { owner, slot, digest, ...calendar } = input;
+      const { calendarId, title, startIso, endIso, location, notes, allDay } = calendar;
+      return confirm(
+        event,
+        { owner, slot, digest },
+        "cal:" + (calendar.elementId ?? "default"),
+        async (id, permit) => {
+          if (!(await rt.configStore.loomSwitches()).calendarEnabled)
+            return { ok: false, error: "日历连接器已停用" };
+          const feed = (await rt.configStore.listCalendarFeeds()).find(
+            (f) => f.id === calendarId && writableCalendar(owner, f)
+          );
+          if (!feed) return { ok: false, error: "目标日历不可写，请重新核对" };
+          const binding = calendarBinding(feed, "details");
+          const timezone = canonicalCalendarTimezone(
+            Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+          );
+          const target = {
+            feedId: feed.id,
+            calendarIdentifier: feed.calendarIdentifier!.trim(),
+            calendarTitle: feed.name,
+            sourceTitle: feed.sourceTitle ?? "",
+            title,
+            startIso,
+            endIso,
+            allDay: Boolean(allDay),
+            timezone,
+            location,
+            notes,
+          };
+          const expectedOutput = calendarEventOutputHash(
+            binding.source,
+            title,
+            new Date(startIso).toISOString(),
+            new Date(endIso).toISOString(),
+            target.allDay,
+            timezone,
+            location ?? ""
+          );
+          let conflictTitle: string | undefined;
+          const outcome = await submitMacCalendarWrite({
+            feed,
+            binding,
+            target,
+            ticket: id.slice(0, 24),
+            expectedOutput,
+            permit,
+            signal: AbortSignal.timeout(20_000),
+            onPreflight: (result) => {
+              conflictTitle = result.conflictTitle;
+            },
+          });
+          if (outcome.status === "rejected") return { ok: false, error: "未能写入，请检查系统日历权限" };
+          return {
+            ok: outcome.status !== "unknown",
+            status: outcome.status,
+            detail: feed.name,
+            conflictTitle,
+            event: calendar,
+          };
+        }
       );
-      if (!feed) {
-        return {
-          ok: false,
-          error: "未找到可写入的 macOS 系统日历，请先在「插件 → 日历」授权可写日历",
-        };
-      }
-      inflightActions.add(idempotencyKey);
-      try {
-        const binding = calendarBinding(feed, "details");
-        const timezone = canonicalCalendarTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-        const target = {
-          feedId: feed.id,
-          calendarIdentifier: feed.calendarIdentifier!.trim(),
-          calendarTitle: feed.name,
-          sourceTitle: feed.sourceTitle ?? "",
-          title: title.trim(),
-          startIso,
-          endIso,
-          allDay: Boolean(allDay),
-          timezone,
-          ...(location?.trim() ? { location: location.trim() } : {}),
-          ...(notes?.trim() ? { notes: notes.trim() } : {}),
-        };
-        const ticket = idempotencyKey.slice(4, 28);
-        const expectedOutput = calendarEventOutputHash(
-          binding.source,
-          target.title,
-          new Date(Date.parse(startIso)).toISOString(),
-          new Date(Date.parse(endIso)).toISOString(),
-          target.allDay,
-          timezone,
-          target.location ?? ""
-        );
-        const signal = AbortSignal.timeout(20_000);
-        const preflight = await preflightMacCalendarWrite({ feed, binding, target, ticket, signal });
-        const outcome = await submitMacCalendarWrite({
-          feed,
-          binding,
-          target,
-          ticket,
-          expectedOutput,
-          permit: async () => {},
-          signal,
-        });
-        const res: SurfaceActionResult =
-          outcome.status === "verified" || outcome.status === "accepted"
-            ? {
-                ok: true,
-                status: outcome.status,
-                detail: feed.name,
-                ...(preflight.conflictTitle ? { conflictTitle: preflight.conflictTitle } : {}),
-              }
-            : { ok: false, status: outcome.status, error: "系统日历创建未能确认完成" };
-        if (res.ok) completedActions.set(idempotencyKey, res);
-        return res;
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      } finally {
-        inflightActions.delete(idempotencyKey);
-      }
     },
     { scope: "all-windows" }
   );

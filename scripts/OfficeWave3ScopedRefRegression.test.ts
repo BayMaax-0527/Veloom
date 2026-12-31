@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
+import { readDocxBlocksFromPath } from "../apps/desktop/src/OfficePreviewWord.js";
 import { formatFileAttachmentPromptRef } from "../apps/desktop/src/ChatAttachments.js";
 import { compileFileAttachmentForPrompt } from "../apps/desktop/src/DocumentPromptCompiler.js";
 import {
@@ -36,6 +37,7 @@ async function buildSamplePdf(pageTexts: string[]): Promise<Buffer> {
   for (const text of pageTexts) {
     const page = doc.addPage([400, 300]);
     page.drawText(text, { x: 40, y: 200, size: 14, font });
+    page.drawText("OUTSIDE_BOX", { x: 267, y: 20, size: 10, font });
   }
   return Buffer.from(await doc.save());
 }
@@ -52,6 +54,23 @@ test("ScopedAttachmentHelpers: page normalization, interval folding, key generat
   const capped = normalizeScopedPages(manyNonContiguous);
   assert.equal(capped.pages?.length, MAX_SCOPED_ATTACHMENT_PAGES);
 
+  const sparse = normalizeDocScope({ kind: "pdf", pages: manyNonContiguous, label: "all odd pages" });
+  assert.equal(expandScopedPageRanges(sparse).length, manyNonContiguous.length);
+  assert.equal(expandScopedPageRanges(sparse).at(-1)?.[1], manyNonContiguous.at(-1));
+  const longWord = (tail: string) =>
+    buildScopedFileAttachment({
+      filePath: "/proj/file.docx",
+      name: "file.docx",
+      docScope: {
+        kind: "word",
+        startParagraph: 3,
+        endParagraph: 3,
+        label: "Word",
+        excerpt: "x".repeat(850) + tail,
+      },
+    });
+  assert.notEqual(longWord("A").id, longWord("B").id);
+  assert.ok(promptAttachmentSchema.safeParse(longWord("A")).success);
   // Interval expansion for minimal contiguous reads
   assert.deepEqual(expandScopedPageRanges({ startPage: 12, endPage: 15 }), [[12, 15]]);
   assert.deepEqual(expandScopedPageRanges({ startPage: 4 }), [[4, 4]]);
@@ -123,6 +142,15 @@ test("Zod schemas validate docScope strictly across chat, detached workbench for
   const validScopes = [
     { kind: "pdf", startPage: 12, endPage: 15, label: "第 12–15 页" },
     { kind: "pdf", pages: [2, 5, 6], label: "已选 3 页" },
+    {
+      kind: "ppt",
+      pageRanges: [
+        [1, 39],
+        [41, 66],
+      ],
+      label: "65 slides",
+    },
+    { kind: "spreadsheet", selectedRows: [2, 4], range: "A2:B4", label: "Selected rows" },
     {
       kind: "pdf",
       startPage: 3,
@@ -299,6 +327,49 @@ test("DocumentPromptCompiler & ChatAttachments compile PDF, Spreadsheet, Word, P
     assert.ok(pdfRegionCompiled.textRef.includes("PDF_PAGE_TWO_BETA"));
     assert.ok(!pdfRegionCompiled.textRef.includes("PDF_PAGE_ONE_ALPHA"));
 
+    assert.ok(!pdfRegionCompiled.textRef.includes("OUTSIDE_BOX"));
+    assert.equal(pdfRegionCompiled.images.length, 1);
+    const pdfTextOnly = await formatFileAttachmentPromptRef({
+      ...access,
+      attachment: buildScopedFileAttachment({
+        filePath: pdfPath,
+        name: "contract.pdf",
+        relativePath: "contract.pdf",
+        docScope: {
+          kind: "pdf",
+          startPage: 2,
+          endPage: 2,
+          regionRect: { x: 0.1, y: 0.15, w: 0.5, h: 0.35 },
+          label: "Region",
+        },
+      }),
+    });
+    assert.match(pdfTextOnly, /PDF_PAGE_TWO_BETA/);
+    assert.doesNotMatch(pdfTextOnly, /OUTSIDE_BOX/);
+    const manyPath = join(root, "many.pdf");
+    await writeFile(
+      manyPath,
+      await buildSamplePdf(Array.from({ length: 66 }, (_, i) => `PAGE_${i + 1}_CONTENT`))
+    );
+    const many = await formatFileAttachmentPromptRef({
+      ...access,
+      attachment: buildScopedFileAttachment({
+        filePath: manyPath,
+        name: "many.pdf",
+        relativePath: "many.pdf",
+        docScope: {
+          kind: "pdf",
+          pageRanges: [
+            [1, 39],
+            [41, 66],
+          ],
+          label: "65 pages",
+        },
+      }),
+    });
+    assert.match(many, /PAGE_66_CONTENT/);
+    assert.doesNotMatch(many, /PAGE_40_CONTENT/);
+
     // 2. Spreadsheet (.xlsx with 2 sheets)
     const xlsxPath = join(root, "budget.xlsx");
     await writeFile(
@@ -340,6 +411,76 @@ test("DocumentPromptCompiler & ChatAttachments compile PDF, Spreadsheet, Word, P
     assert.ok(!sheetCompiled.textRef.includes("OUT_OF_COL_D"));
 
     // 3. Word (.docx with multiple paragraphs)
+    const filtered = buildScopedFileAttachment({
+      filePath: xlsxPath,
+      name: "budget.xlsx",
+      relativePath: "budget.xlsx",
+      docScope: {
+        kind: "spreadsheet",
+        sheet: "Q4明细",
+        range: "B2:C4",
+        selectedRows: [4, 2],
+        label: "Filtered",
+      },
+    });
+    for (const text of [
+      (await compileFileAttachmentForPrompt({ ...access, attachment: filtered })).textRef,
+      await formatFileAttachmentPromptRef({ ...access, attachment: filtered }),
+    ]) {
+      assert.match(text, /SCOPED_ITEM_A/);
+      assert.match(text, /OUT_OF_ROW_ITEM/);
+      assert.doesNotMatch(text, /SCOPED_ITEM_B/);
+    }
+
+    const tablePath = join(root, "table.docx");
+    await writeFile(
+      tablePath,
+      await generateDocxBuffer({
+        title: "Table",
+        includeCover: false,
+        sections: [
+          { paragraphs: ["INTRO"], table: { headers: ["H1", "H2"], rows: [["CELL_A", "CELL_B"]] } },
+          { paragraphs: ["AFTER_TABLE", "AFTER_SECOND", "OUTSIDE_END"] },
+        ],
+      })
+    );
+    const { blocks } = await readDocxBlocksFromPath(tablePath);
+    const first = blocks.find((block) => block.text === "AFTER_TABLE")!;
+    const second = blocks.find((block) => block.text === "AFTER_SECOND")!;
+    const table = blocks.find((block) => block.type === "table")!;
+    assert.deepEqual(table.cellParagraphs?.[1]?.[1], [5, 5]);
+    assert.equal(first.startParagraph, 7);
+    assert.equal(second.endParagraph, 8);
+    const selected = await formatFileAttachmentPromptRef({
+      ...access,
+      attachment: buildScopedFileAttachment({
+        filePath: tablePath,
+        name: "table.docx",
+        relativePath: "table.docx",
+        docScope: {
+          kind: "word",
+          startParagraph: first.startParagraph,
+          endParagraph: second.endParagraph,
+          label: "selection",
+        },
+      }),
+    });
+    assert.match(selected, /AFTER_TABLE/);
+    assert.match(selected, /AFTER_SECOND/);
+    assert.doesNotMatch(selected, /INTRO|CELL_|H2|OUTSIDE_END/);
+
+    const legacySelection = await formatFileAttachmentPromptRef({
+      ...access,
+      attachment: buildScopedFileAttachment({
+        filePath: tablePath,
+        name: "table.docx",
+        relativePath: "table.docx",
+        docScope: { kind: "word", label: "Unlocated selection", excerpt: "AFTER_TABLE" },
+      }),
+    });
+    assert.match(legacySelection, /AFTER_TABLE/);
+    assert.doesNotMatch(legacySelection, /INTRO|OUTSIDE_END/);
+
     const docxPath = join(root, "proposal.docx");
     await writeFile(
       docxPath,
@@ -402,6 +543,25 @@ test("DocumentPromptCompiler & ChatAttachments compile PDF, Spreadsheet, Word, P
     assert.ok(pptCompiled.textRef.includes("SLIDE_FOUR_TARGET"));
     assert.ok(!pptCompiled.textRef.includes("SLIDE_ONE_COVER"));
     assert.ok(!pptCompiled.textRef.includes("SLIDE_THREE_SKIP"));
+    const slideRanges = await formatFileAttachmentPromptRef({
+      ...access,
+      attachment: buildScopedFileAttachment({
+        filePath: pptxPath,
+        name: "roadmap.pptx",
+        relativePath: "roadmap.pptx",
+        docScope: {
+          kind: "ppt",
+          label: "Sparse",
+          pageRanges: [
+            [1, 2],
+            [4, 4],
+          ],
+        },
+      }),
+    });
+    assert.match(slideRanges, /SLIDE_TWO_TARGET/);
+    assert.match(slideRanges, /SLIDE_FOUR_TARGET/);
+    assert.doesNotMatch(slideRanges, /SLIDE_THREE_SKIP/);
 
     // 5. Markdown/Text (.md with 8 lines) — scoped ref must NOT dump entire markdown file
     const mdPath = join(root, "notes.md");

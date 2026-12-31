@@ -389,13 +389,14 @@ export async function* readCalendar(
   until: string,
   signal: AbortSignal,
   known: ReadIndex = [],
-  view: "full" | "brief" = "full"
+  view: "full" | "brief" = "full",
+  queryRange?: { from: number; until: number }
 ): AsyncGenerator<ReadPage> {
   signal.throwIfAborted();
   const mode = binding.localOnly == null ? undefined : binding.localOnly ? "busy" : "details";
   check(hash(calendarBinding(feed, mode)) === hash(binding), "日历授权、账号或读取范围已改变");
-  const from = windowStart(until);
-  const range = { from: date(from), until: date(until) + 7 * dayMs, asOf: date(until) };
+  const from = queryRange ? new Date(queryRange.from).toISOString() : windowStart(until);
+  const range = { from: date(from), until: queryRange?.until ?? date(until) + 7 * dayMs, asOf: date(until) };
   const timed = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
   const snapshot =
     feed.sourceKind === "macos_calendar"

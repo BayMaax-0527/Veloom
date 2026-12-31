@@ -50,6 +50,12 @@ export async function runWorkspaceOfficeEdit<
       };
     }
   }
+  if (mode !== "apply") {
+    return {
+      isError: true,
+      content: [{ type: "text", text: "当前目录未关联工作台，无法暂存修订。原文件未修改。" }],
+    };
+  }
   const { absPath, recheck, record } = await approveEdit(path, ops);
   const res = await applyInPlace(absPath, ops, recheck);
   if (!res.written) {

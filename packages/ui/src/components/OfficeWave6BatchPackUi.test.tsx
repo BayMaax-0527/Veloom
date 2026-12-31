@@ -320,6 +320,7 @@ describe("OfficeWave6BatchPackUi", () => {
         relativePath: "deliverables.zip",
         entryCount: 6,
         skippedJunkCount: 3,
+        skippedProtectedCount: 2,
         skippedSymlinks: ["external-link"],
       }));
       installMockBatchPackClient({ packCleanZip });
@@ -351,6 +352,7 @@ describe("OfficeWave6BatchPackUi", () => {
       );
       expect(onRefresh).toHaveBeenCalledTimes(1);
       expect(onClearSelection).toHaveBeenCalledTimes(1);
+      expect(onNotify).toHaveBeenCalledWith(expect.stringContaining("跳过 2 个受保护项目"));
       expect(onNotify).toHaveBeenCalledWith(
         expect.stringContaining("已打包 6 项至 deliverables.zip（已自动过滤 3 个系统杂项），跳过 1 个软链接")
       );

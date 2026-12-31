@@ -13,6 +13,7 @@ const speechStartSessionSchema = z
   })
   .nullish();
 
+const fileTranscribeId = z.string().trim().min(1).max(128);
 const transcribeWorkspaceMediaSchema = z.strictObject({
   projectRoot: z.string().min(1).max(4096),
   filePath: z.string().min(1).max(4096),
@@ -20,7 +21,7 @@ const transcribeWorkspaceMediaSchema = z.strictObject({
   ingestToLoomi: z.boolean().optional(),
   domain: z.enum(["work", "personal"]).optional(),
   language: speechLanguageEnum.optional(),
-  jobId: z.string().min(1).max(128).optional(),
+  jobId: fileTranscribeId.optional(),
 });
 
 const ingestMarkdownToLoomiSchema = z.strictObject({
@@ -41,6 +42,7 @@ export const SPEECH_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ]),
   "veloom:speech:checkMicPermission": z.tuple([z.boolean().optional()]),
   "veloom:speech:startSession": z.tuple([speechStartSessionSchema]),
+  "veloom:speech:cancelFileTranscribe": z.tuple([fileTranscribeId]),
   "veloom:speech:transcribeWorkspaceMedia": z.tuple([transcribeWorkspaceMediaSchema]),
   "veloom:speech:ingestDocToLoomi": z.tuple([ingestMarkdownToLoomiSchema]),
 };

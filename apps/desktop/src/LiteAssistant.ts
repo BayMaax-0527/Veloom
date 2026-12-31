@@ -54,7 +54,6 @@ import { isWithinQuietHours } from "./BackupDiagnostics.js";
 import { type Access, ReadSession } from "./CoreAccess.js";
 import { coreRoute } from "./CoreProvider.js";
 import { pairedReaderSources, primaryLaneReaderSources, selectedReader } from "./CoreRoutes.js";
-import type { LiteStateClient } from "./LiteStateHost.js";
 import {
   appendReadOnlyFactInspectCards,
   enrichFactSearchHits,
@@ -77,8 +76,9 @@ import {
   readingsLite,
   syncLiteSources,
 } from "./LiteSources.js";
-import { purgeLegacyTemporaryBuffers, releaseTemporaryBuffers } from "./LiteTemporaryBuffer.js";
+import type { LiteStateClient } from "./LiteStateHost.js";
 import { attachSupplementCandidatesToView, handleApproveSupplementCommand } from "./LiteSupplementMatch.js";
+import { purgeLegacyTemporaryBuffers, releaseTemporaryBuffers } from "./LiteTemporaryBuffer.js";
 import { handleTemporaryScope, nextTemporaryWake, runTemporaryScopes } from "./LiteTemporaryScope.js";
 import { collectWatched, watchTargets } from "./LiteWatch.js";
 import { extractLiteGlossaryTerms } from "./LoomGlossaryTerms.js";
@@ -456,10 +456,11 @@ export class LiteAssistant {
     }
     if (r.op === "openProduct" || r.op === "saveProduct") {
       check(access.enabled && !popup, "请在主窗口打开成果");
-      await handleProduct(this.rt, store, r, access);
-      if (r.op === "saveProduct") {
-        void this.preference({ cardId: r.cardId, productId: r.productId, revision: r.revision });
-      }
+      await handleProduct(this.rt, store, r, access, () => {
+        void this.preference({ cardId: r.cardId, productId: r.productId, revision: r.revision }).catch(
+          () => {}
+        );
+      });
       return await view();
     }
     if (r.op === "create") {

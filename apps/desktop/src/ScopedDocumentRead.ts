@@ -4,11 +4,15 @@ import {
   type DocumentReadOptions,
   type StructuredDocumentReadResult,
 } from "@veloom/shared/DocumentReader.js";
-import { expandScopedPageRanges, normalizeDocScope } from "@veloom/shared/ScopedAttachmentHelpers.js";
+import {
+  expandScopedPageRanges,
+  normalizeDocScope,
+  MAX_SCOPED_PAGE_INTERVALS,
+} from "@veloom/shared/ScopedAttachmentHelpers.js";
 import type { PdfRegionRect, PromptAttachmentDocScope } from "@veloom/shared/Types.js";
 
 const SPREADSHEET_EXTS = new Set([".xlsx", ".xlsm", ".xls", ".csv", ".tsv"]);
-export const MAX_SCOPED_PAGE_INTERVALS = 8;
+export { MAX_SCOPED_PAGE_INTERVALS };
 export const MAX_SCOPED_AGGREGATE_CHARS = 120_000;
 export const MAX_SCOPED_AGGREGATE_IMAGES = 12;
 const BINARY_NON_TEXT_EXTS = new Set([
@@ -97,7 +101,14 @@ export async function readScopedStructuredDocument(
   const baseLayer: DocumentReadOptions["layer"] = params.textOnly ? "text" : "auto";
 
   if (ext === ".pdf" || ext === ".pptx" || ext === ".ppt") {
-    const allIntervals = expandScopedPageRanges(scope);
+    // Read large sparse selections in one parse. Retain original page and
+    // image numbers rather than reopening the document for each interval.
+    const selectedPages = scope.pageRanges?.flatMap(([start, end]) =>
+      Array.from({ length: end - start + 1 }, (_, i) => start + i)
+    );
+    const allIntervals: [number, number][] = selectedPages?.length
+      ? [[selectedPages[0]!, selectedPages[selectedPages.length - 1]!]]
+      : expandScopedPageRanges(scope);
     const cappedIntervals =
       allIntervals.length > MAX_SCOPED_PAGE_INTERVALS
         ? allIntervals.slice(0, MAX_SCOPED_PAGE_INTERVALS)
@@ -136,6 +147,8 @@ export async function readScopedStructuredDocument(
         imageRevisions: params.imageRevisions,
         ...(interval ? { startPage: interval[0], endPage: interval[1] } : {}),
         layer: layerForInterval,
+        selectedPages,
+        textRegion: ext === ".pdf" ? scope.regionRect : undefined,
         mode: "read",
         authorizeImage: params.authorizeImage,
         signal: params.signal,
@@ -225,6 +238,7 @@ export async function readScopedStructuredDocument(
       revision: params.revision,
       imageRevisions: params.imageRevisions,
       ...selectors,
+      selectedRows: scope.selectedRows,
       layer: baseLayer,
       mode: "read",
       authorizeImage: params.authorizeImage,
@@ -232,6 +246,17 @@ export async function readScopedStructuredDocument(
     });
   }
 
+  // A text-only selection in a converted or unlocated Word preview has no
+  // native coordinates. Keep its excerpt without appending the whole document.
+  if (scope.kind === "word" && scope.excerpt && (scope.startParagraph === undefined || ext !== ".docx")) {
+    const identity = await readStructuredDocument({
+      filePath: params.filePath,
+      revision: params.revision,
+      mode: "catalog",
+      signal: params.signal,
+    });
+    return { ...identity, text: "", returnedChars: 0, images: [] };
+  }
   if (ext === ".docx") {
     return readStructuredDocument({
       filePath: params.filePath,

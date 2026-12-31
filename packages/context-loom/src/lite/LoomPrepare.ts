@@ -18,19 +18,19 @@ import {
   verifyDraftAmountsAgainstWorkbook,
 } from "./LoomDraftAmountAudit.js";
 import { askDraft } from "./LoomDraftReading.js";
-import {
-  formatPrepareSelfHealInstruction,
-  parsePreparedEventItem,
-  parsePreparedFilePlanItem,
-  parsePreparedReplyItem,
-  parseProposedCardTolerant,
-  type PrepareSelfHealDiagnostic,
-  type PrepareWorkContext,
-} from "./LoomPrepareSignatures.js";
 import { queryVerifiedVoiceSamples } from "./LoomEntityAliases.js";
 import { reviewable } from "./LoomFactReview.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { isPreferenceStopped } from "./LoomPreference.js";
+import {
+  formatPrepareSelfHealInstruction,
+  type PrepareSelfHealDiagnostic,
+  type PrepareWorkContext,
+  parsePreparedEventItem,
+  parsePreparedFilePlanItem,
+  parsePreparedReplyItem,
+  parseProposedCardTolerant,
+} from "./LoomPrepareSignatures.js";
 import {
   active,
   type Card,
@@ -639,6 +639,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
           dependencies: uniqueRefs([...common, { originalId: source.original_id }]),
           subject: finalSubject,
           bodyText: d.bodyText,
+          ...(d.followUpExpectation ? { followUpExpectation: d.followUpExpectation } : {}),
           channel: isPlugin ? "plugin" : "email",
           ...(authorizedCc ? { cc: authorizedCc } : {}),
           ...(isPlugin && verifiedDispatch?.actionName

@@ -222,6 +222,29 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  .deliveryField {
+    display: grid;
+    grid-template-columns: minmax(64px, auto) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--vl-space-2);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+  }
+  .deliveryField select {
+    width: 100%;
+    min-width: 0;
+    color: var(--vl-ink);
+    font: inherit;
+    background: var(--vl-loomi-card-inset);
+    padding: var(--vl-space-1) var(--vl-space-2);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-sm);
+  }
+  textarea.mailExcerpt {
+    min-width: 0;
+    resize: vertical;
+    font-family: inherit;
+  }
   .calBox {
     display: flex;
     flex-direction: column;

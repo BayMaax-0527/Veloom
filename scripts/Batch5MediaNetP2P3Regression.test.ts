@@ -561,7 +561,8 @@ test("R3-P2-05: ManagedConnectorCli enforces --ignore-scripts, pins @deepseek-ai
             headers: { location: "http://mirror.example.com/LibreOffice.dmg" },
           }),
         "https://download.documentfoundation.org/libreoffice/stable/26.8.3/mac/aarch64/LibreOffice.dmg",
-        5_000
+        5_000,
+        async () => [{ address: "93.184.216.34" }]
       ),
     /HTTPS/
   );

@@ -1,5 +1,5 @@
 import { formatFileLinkCategoryBadge } from "@veloom/shared/AttachmentTypes.js";
-import { parseCitationAnchor } from "@veloom/shared/CitationAnchor.js";
+import { resolveCitationLocation } from "@veloom/shared/CitationAnchor.js";
 import { DOC_TIMESTAMP_TOKEN_RE, parseTimestampToSeconds } from "@veloom/shared/DocDictationHelpers.js";
 import { t } from "@veloom/shared/I18n.js";
 import type { SurfaceOwner } from "@veloom/shared/surface/SurfaceStorage.js";
@@ -73,41 +73,8 @@ export function parseFileHref(
         return { location: { kind: "pdf", page: pdfAnchor.page, quote: pdfAnchor.quote } };
       }
     }
-    const parsed = parseCitationAnchor(`${decodedPath}#${rawHash}`);
-    if (parsed) {
-      if (parsed.kind === "pdf") {
-        return { location: { kind: "pdf", page: parsed.page, quote: parsed.quote } };
-      }
-      if (parsed.kind === "spreadsheet") {
-        let row = 1;
-        let column = 1;
-        if (parsed.cellRange) {
-          const cellMatch = /^([A-Z]+)(\d+)/i.exec(parsed.cellRange.split(":")[0] ?? "");
-          if (cellMatch) {
-            let colNum = 0;
-            for (const ch of cellMatch[1]!.toUpperCase()) {
-              colNum = colNum * 26 + (ch.charCodeAt(0) - 64);
-            }
-            const rowNum = Number.parseInt(cellMatch[2]!, 10);
-            if (colNum >= 1) column = colNum;
-            if (Number.isFinite(rowNum) && rowNum >= 1) row = rowNum;
-          }
-        }
-        return { location: { kind: "spreadsheet", sheet: parsed.sheet, row, column } };
-      }
-      if (parsed.kind === "word") {
-        return { location: { kind: "word", block: parsed.blockIndex } };
-      }
-      if (parsed.kind === "ppt") {
-        return { location: { kind: "ppt", slide: parsed.slideNumber } };
-      }
-      if (parsed.kind === "audio") {
-        return { location: { kind: "audio", seconds: parsed.seconds } };
-      }
-      if (parsed.kind === "line") {
-        return { line: parsed.startLine };
-      }
-    }
+    const location = resolveCitationLocation(decodedPath, rawHash);
+    if (location) return location;
     const m = /^L?(\d+)/i.exec(rawHash);
     if (m) return { line: Number.parseInt(m[1]!, 10) };
     return {};

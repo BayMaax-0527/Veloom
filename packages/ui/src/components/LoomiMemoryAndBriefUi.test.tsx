@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type {
   LiteMemoryDrawerView,
   LiteRequest,
@@ -7,7 +8,6 @@ import type {
   LiteUpcomingMeetingSummary,
   LiteView,
 } from "@veloom/shared/LoomLite.js";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import {
@@ -187,6 +187,18 @@ beforeEach(() => {
               gaps: [],
               memoryDrawer: { ...memoryState, domain: req.domain ?? memoryState.domain },
             };
+          }
+          if (req.op === "unbindAlias") {
+            memoryState = {
+              ...memoryState,
+              aliases: [],
+              unboundAliases: [{ factId: "pair", left: req.left, right: req.right, createdAt: now }],
+            };
+            return { turns: [], cards: [], work: [], gaps: [] };
+          }
+          if (req.op === "rebindAlias") {
+            memoryState = { ...memoryState, unboundAliases: [] };
+            return { turns: [], cards: [], work: [], gaps: [] };
           }
           if (req.op === "addStyleRule") {
             addedSeq += 1;
@@ -385,40 +397,50 @@ describe("Proactive Loomi Pre-Meeting Brief Surface Flow", () => {
     expect(document.querySelector("[data-loomi-brief-variant='pane']")).toBeNull();
   });
 
-  it("handles veloom:trigger-loomi-brief from command palette and shows friendly toast when no meeting is upcoming", async () => {
-    upcomingMeetingsState = [];
-    const snapshot = createEmptyCoreState();
-    snapshot.options.enabled = true;
+  it.each([false, true])(
+    "handles command palette brief request with earlier personal meeting (%s) or no meeting",
+    async (bothDomains) => {
+      upcomingMeetingsState = bothDomains
+        ? [
+            { ...upcomingMeeting, domain: "personal", originalId: "personal-first", startAt: now + 60_000 },
+            upcomingMeeting,
+          ]
+        : [];
+      const snapshot = createEmptyCoreState();
+      snapshot.options.enabled = true;
 
-    function Host() {
-      const agent = useProactiveAgent(true, 0);
-      return (
-        <>
-          <ProactiveAgentView
-            snapshot={snapshot}
-            defaultDomain="work"
-            enterKeyMode="enter"
-            running={false}
-            onRun={async () => {}}
-            onRefresh={async () => {}}
-            onSettings={() => {}}
-            agent={agent}
-          />
-          <FloatingToastViewport scope="app" />
-        </>
-      );
+      function Host() {
+        const agent = useProactiveAgent(true, 0);
+        return (
+          <>
+            <ProactiveAgentView
+              snapshot={snapshot}
+              defaultDomain="work"
+              enterKeyMode="enter"
+              running={false}
+              onRun={async () => {}}
+              onRefresh={async () => {}}
+              onSettings={() => {}}
+              agent={agent}
+            />
+            <FloatingToastViewport scope="app" />
+          </>
+        );
+      }
+
+      render(<Host />);
+      await waitFor(() => expect(calls.some((c) => c.op === "view")).toBe(true));
+
+      dispatchTriggerLoomiBrief({ domain: "work" });
+
+      await waitFor(() => {
+        expect(calls.some((c) => c.op === "publishPreMeetingBrief" && c.domain === "work")).toBe(true);
+      });
+      if (bothDomains)
+        expect(calls.find((c) => c.op === "publishPreMeetingBrief")?.meetingOriginalId).toBe("cal-1");
+      else await screen.findByText(/当前没有即将开始的日程/);
     }
-
-    render(<Host />);
-    await waitFor(() => expect(calls.some((c) => c.op === "view")).toBe(true));
-
-    dispatchTriggerLoomiBrief({ domain: "work" });
-
-    await waitFor(() => {
-      expect(calls.some((c) => c.op === "publishPreMeetingBrief" && c.domain === "work")).toBe(true);
-    });
-    await screen.findByText(/当前没有即将开始的日程/);
-  });
+  );
 });
 
 describe("LoomiMemoryPanel (single flat list, quick-add undo receipt, quiet disclosure)", () => {
@@ -451,6 +473,39 @@ describe("LoomiMemoryPanel (single flat list, quick-add undo receipt, quiet disc
         calls.some((c) => c.op === "withdrawFact" && c.factId === "f-fact-1" && c.domain === "work")
       ).toBe(true);
     });
+  });
+
+  it("shows target, supports alias correction and lets an owner scope a new preference independently", async () => {
+    render(<LoomiMemoryPanel domain="work" active />);
+    await screen.findByText("适用于 director@corp.example");
+    await screen.findByText("Alice Lin 与 alice@corp.example 是同一人");
+    fireEvent.click(screen.getByRole("button", { name: "解除关联" }));
+    await screen.findByText("已分开记录 Alice Lin 和 alice@corp.example");
+    expect(calls).toContainEqual({
+      op: "unbindAlias",
+      domain: "work",
+      left: "Alice Lin",
+      right: "alice@corp.example",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "恢复关联" }));
+    await waitFor(() => expect(calls).toContainEqual({ op: "rebindAlias", domain: "work", factId: "pair" }));
+    await waitFor(() => expect(screen.queryByText("恢复关联")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "工作" }));
+    await waitFor(() => expect(calls).toContainEqual({ op: "memoryDrawer", domain: "personal" }));
+    fireEvent.click(screen.getByRole("button", { name: "指定对象" }));
+    fireEvent.change(screen.getByLabelText("适用对象，如联系人邮箱"), {
+      target: { value: "friend@example.test" },
+    });
+    fireEvent.change(screen.getByLabelText("新增一条记忆"), { target: { value: "只给简短摘要" } });
+    fireEvent.click(screen.getByRole("button", { name: "记住" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        op: "addStyleRule",
+        domain: "personal",
+        scopeTarget: "friend@example.test",
+        text: "只给简短摘要",
+      })
+    );
   });
 
   it("supports single-line natural-language quick-add with one-line undo receipt", async () => {

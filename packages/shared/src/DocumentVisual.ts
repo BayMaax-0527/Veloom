@@ -11,6 +11,7 @@ import {
   type DocumentFigure,
   type DocumentImage,
 } from "./DocumentReadContract.js";
+import { pdfTextInBox } from "./ScopedAttachmentHelpers.js";
 import { detectImageMime } from "./ImageMimeSniff.js";
 
 export { detectImageMime };
@@ -241,7 +242,9 @@ export async function readPdf<T>(
     };
     const blocks: string[] = [];
     const requested = new Set(opts.imageNumbers);
+    const selectedPages = opts.selectedPages ? new Set(opts.selectedPages) : null;
     for (let n = from; n <= to; n++) {
+      if (selectedPages && !selectedPages.has(n)) continue;
       opts.signal?.throwIfAborted();
       if (opts.mode === "catalog") break;
       if (opts.layer === "image" && requested.size && !requested.has(n)) continue;
@@ -278,8 +281,17 @@ export async function readPdf<T>(
         const pg = await doc.getPage(n);
         try {
           const layer = await pg.getTextContent();
+          const rect = opts.textRegion;
+          const viewport = rect ? pg.getViewport({ scale: 1 }) : null;
           const text = layer.items
-            .map((i) => ("str" in i ? i.str + (i.hasEOL ? "\n" : " ") : ""))
+            .map((i) => {
+              if (!("str" in i)) return "";
+              const value =
+                rect && viewport
+                  ? pdfTextInBox(i, pdf.Util.transform(viewport.transform, i.transform), viewport, rect)
+                  : i.str;
+              return value + (i.hasEOL ? "\n" : " ");
+            })
             .join("")
             .trim();
           blocks.push(`[第 ${page} 页 / 共 ${doc.numPages} 页]\n${text || "（本页无内嵌文字层）"}`);

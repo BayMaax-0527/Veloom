@@ -20,7 +20,8 @@ import { ElicitationCard } from "./ElicitationCard.js";
 import { ExternalSelectionCard } from "./ExternalSelectionCard.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
 import { LoomiAvatar } from "./LoomiAvatar.js";
-import { attachFiles, LoomiComposer } from "./LoomiComposer.js";
+import { LoomiComposer } from "./LoomiComposer.js";
+import { attachDroppedFiles } from "./LoomiComposerAttachments.js";
 import styles from "./LoomiDialog.module.css";
 import { LoomiPermissionCard } from "./LoomiPermissionCard.js";
 import { LoomiThinkingBubble } from "./LoomiThinkingBubble.js";
@@ -524,11 +525,16 @@ export function LoomiDialog() {
         if (!types.includes("Files") && files.length === 0) return;
         e.preventDefault();
         if (replication.composer.pending || speechActiveRef.current) return;
-        const paths = quickInbox.getDroppedFilePaths(files);
-        if (!paths.length || paths.length !== files.length)
-          return setError(t("loomi.popup.dropUnrecognized"));
         if (replication.answering) replication.minimize();
-        attachFiles(replication.composer, paths, !!context?.enabled, context?.domain ?? "work");
+        attachDroppedFiles(
+          replication.composer,
+          files,
+          quickInbox.getDroppedFilePaths,
+          !!context?.enabled,
+          context?.domain ?? "work",
+          context?.project?.path,
+          context?.defaultModelId
+        );
       }}
     >
       <div

@@ -25,6 +25,8 @@ import {
   type PromptAttachmentDocScope,
   updateThumbnailPageSelection,
 } from "./ScopedPreviewSelection.js";
+import { computeSpreadsheetSelection } from "./SpreadsheetEditHelpers.js";
+import { WordDocPreview } from "./WordDocPreview.js";
 import { SpreadsheetFloatingSelection } from "./SpreadsheetFooter.js";
 
 function makeDomRect(top: number, left: number, width: number, height: number): DOMRect {
@@ -71,6 +73,48 @@ describe("OfficeWave3ScopedRefUi", () => {
       expect(formatDocPagesLabel("ppt", [2, 3, 4])).toBe("第 2–4 页");
     });
 
+    it("keeps all 65 selected pages after a hole in a 66-page range", () => {
+      const pages = Array.from({ length: 66 }, (_, i) => i + 1).filter((p) => p !== 40);
+      for (const build of [buildPdfPagesDocScope, buildPptSlidesDocScope]) {
+        const scope = build(pages);
+        expect(scope?.pageRanges).toEqual([
+          [1, 39],
+          [41, 66],
+        ]);
+        expect(scope?.label).toContain("65");
+      }
+    });
+    it("maps rows and columns to A1 ranges and retains filtered or sorted source rows", () => {
+      const rows = [
+        ["key", "value"],
+        ["yes1", "10"],
+        ["hidden", "30"],
+        ["yes2", "20"],
+      ];
+      const sheet = { name: "Sheet", totalRows: 4, totalCols: 2, rows };
+      const select = (source: number[], mode: "rows" | "cols" | "cells", c = 0) => {
+        const visible = source.map((origRow) => ({ origRow, cells: rows[origRow]! }));
+        const chosen = computeSpreadsheetSelection(
+          sheet,
+          { r: 0, c },
+          { r: source.length - 1, c: 1 },
+          mode,
+          visible,
+          2,
+          0,
+          0
+        )!;
+        return buildSpreadsheetDocScope(
+          chosen.sourceRange ?? chosen.range,
+          chosen.previewText,
+          chosen.selectedRows
+        );
+      };
+      expect(select([3], "rows")).toMatchObject({ range: "A4:B4" });
+      expect(select([0, 1, 2, 3], "cols", 1)).toMatchObject({ range: "B1:B4" });
+      expect(select([1, 3], "cells")).toMatchObject({ range: "A2:B4", selectedRows: [2, 4] });
+      expect(select([3, 2], "cells")).toMatchObject({ range: "A3:B4", selectedRows: [4, 3] });
+    });
     it("supports plain click, Cmd/Ctrl toggle, and Shift range selection in thumbnail rails", () => {
       const orderedPages = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
       const first = updateThumbnailPageSelection({
@@ -127,6 +171,17 @@ describe("OfficeWave3ScopedRefUi", () => {
       expect(scopeP2).toEqual({ kind: "pdf", startPage: 2, endPage: 2, label: "第 2 页" });
       expect(scopeP5To8).toEqual({ kind: "pdf", startPage: 5, endPage: 8, label: "第 5–8 页" });
 
+      const word = (selectedText: string) =>
+        buildProjectReference(project, "/workspace/demo/test.docx", {
+          docScope: buildWordDocScope({ blockIndex: 7, selectedText }),
+        });
+      expect(
+        [word("first"), word("second"), word("first")].reduce<PromptAttachment[]>(addReference, [])
+      ).toHaveLength(2);
+      expect(buildWordDocScope({ blockIndex: 7, endParagraph: 8 })).toMatchObject({
+        startParagraph: 7,
+        endParagraph: 8,
+      });
       const refWhole = buildProjectReference(project, pdfPath);
       const refP2 = buildProjectReference(project, pdfPath, { docScope: scopeP2 ?? undefined });
       const refP5To8 = buildProjectReference(project, pdfPath, { docScope: scopeP5To8 ?? undefined });
@@ -142,6 +197,74 @@ describe("OfficeWave3ScopedRefUi", () => {
       expect(list.map((a) => getAttachmentDocScope(a)?.label)).toEqual([undefined, "第 2 页", "第 5–8 页"]);
     });
 
+    it("carries native Word paragraphs across blocks and from single table cells", () => {
+      const onAnchorChange = vi.fn();
+      render(
+        <WordDocPreview
+          relativePath="doc.docx"
+          displayName="doc.docx"
+          backLabel="back"
+          blocks={[
+            {
+              type: "table",
+              index: 2,
+              id: "table",
+              text: "H1 | H2",
+              rows: [["H1", "H2"]],
+              startParagraph: 2,
+              endParagraph: 3,
+              cellParagraphs: [
+                [
+                  [2, 2],
+                  [3, 3],
+                ],
+              ],
+            },
+            {
+              type: "paragraph",
+              index: 3,
+              id: "later",
+              text: "AFTER_TABLE",
+              startParagraph: 7,
+              endParagraph: 7,
+            },
+            {
+              type: "paragraph",
+              index: 4,
+              id: "end",
+              text: "AFTER_SECOND",
+              startParagraph: 8,
+              endParagraph: 8,
+            },
+          ]}
+          hasPdfLayer={false}
+          locatedBlockId={null}
+          onSwitchToPdf={vi.fn()}
+          onAnchorChange={onAnchorChange}
+          onAskAi={vi.fn()}
+        />
+      );
+      const select = (first: string, last: string) => {
+        const start = screen.getByText(first).firstChild!,
+          end = screen.getByText(last).firstChild!;
+        const range = document.createRange();
+        range.setStart(start, 0);
+        range.setEnd(end, last.length);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        fireEvent(document, new Event("selectionchange"));
+      };
+      select("AFTER_TABLE", "AFTER_SECOND");
+      expect(onAnchorChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ paragraphIndex: 7, endParagraph: 8 })
+      );
+      select("H2", "H2");
+      expect(onAnchorChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ paragraphIndex: 3, endParagraph: 3 })
+      );
+      window.getSelection()?.removeAllRanges();
+    });
     it("builds spreadsheet, word, pdf-region, ppt, and mindmap scoped attachments accurately", () => {
       const sheetScope = buildSpreadsheetDocScope("Sheet1!B4:F18", "100\t200");
       expect(sheetScope).toMatchObject({

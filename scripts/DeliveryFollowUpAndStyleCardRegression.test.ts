@@ -111,6 +111,28 @@ test("VEL-DEEP-02: outbound reply with followUpExpectation tracks awaiting_other
       now
     );
 
+  // Group mail should still wake S2, but a colleague's status update cannot release the downstream task.
+  const colleague = store.ingest({
+    source_id: "mail:work",
+    domain: "work",
+    external_object: "mail-100b",
+    version_stamp: "v1",
+    origin_class: "direct",
+    actor_id: "colleague@example.test",
+    thread_key: "thread-contract-42",
+    title: "Re: 合同条款确认",
+    locator: "mail:100b",
+    raw_text: "还在等供应商回复。",
+    occurred_at: now + 4000,
+    observed_at: now + 4000,
+  });
+  assert.equal(
+    store.db.prepare("SELECT fast_wake FROM originals WHERE original_id=?").get(colleague)?.fast_wake,
+    1
+  );
+  assert.equal(getWork(store.db, trackedWork.work_id)?.progress_state, "open");
+  assert.equal(getWork(store.db, "w-downstream")?.next_check_at, null);
+
   // 2) Counterparty replies on time -> auto-closes awaiting_other and schedules downstream recheck
   store.ingest({
     source_id: "mail:work",

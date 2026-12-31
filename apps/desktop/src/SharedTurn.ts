@@ -1,14 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { relative, resolve } from "node:path";
-import type { ContentBlock } from "@agentclientprotocol/sdk";
-import type {
-  ApiChatTurnMessage,
-  ApiToolDefinition,
-  ApiToolExecResult,
-  ApiTurnCallbacks,
-} from "@veloom/acp-gateway";
-import { runApiTurn } from "@veloom/acp-gateway";
+import { executeDirect } from "./DirectModelTurn.js";
+export { apiPrompt, executeDirect } from "./DirectModelTurn.js";
 import { projectCanvasFile, readActiveCanvas } from "@veloom/shared/CanvasState.js";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
@@ -18,14 +12,9 @@ import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
-import type {
-  ApiProviderProfile,
-  MessageRecord,
-  ProjectRecord,
-  PromptAttachment,
-  SessionRecord,
-} from "@veloom/shared/Types.js";
+import type { MessageRecord, ProjectRecord, PromptAttachment, SessionRecord } from "@veloom/shared/Types.js";
 import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
+import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
 import type { BuiltinToolSuiteId } from "./BuiltinToolCatalog.js";
 import type { ChatMatterReferences } from "./ChatMatterReferences.js";
@@ -34,7 +23,7 @@ import type { WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { extractCrossSessionHopDepth } from "./CrossSessionTools.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import type { TurnTelemetryTracker } from "./DirectUsageCounter.js";
-import { buildPromptBlocks, promptImages, promptMaterials, promptText } from "./MainPromptBuilder.js";
+import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import {
   closeLiveSession,
   electronFetch,
@@ -66,13 +55,13 @@ import {
   runWithActiveTaintGuard,
   TurnTaintGuard,
 } from "./TurnTaintGuard.js";
+import { executeOpenWorkbenchViewTool } from "./WorkbenchFocusTool.js";
 import {
   assembleAcpPromptLead,
   assembleDirectWorkbenchSystemParts,
   formatToolReadSourceRange,
   listDirectMcpServersWithCua,
 } from "./WorkbenchKernelPrompt.js";
-import { executeOpenWorkbenchViewTool } from "./WorkbenchFocusTool.js";
 import { scheduleBackgroundCatalogRefresh } from "./WorkspaceCatalogDb.js";
 import { hasTaskRestrictions } from "./WorkspaceCollabGuard.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
@@ -80,9 +69,11 @@ import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./Work
 type Workspace = Pick<ProjectRecord, "id" | "name" | "path">;
 export type TurnModel = Pick<SessionRecord, "providerId" | "modelId" | "thoughtLevel" | "modeId">;
 type TurnInput = {
+  materialHistory?: readonly MessageRecord[];
   replicationInputs?: (
     inputMessageId?: string,
-    supplements?: string[]
+    supplements?: string[],
+    currentOnly?: boolean
   ) => ReadonlyMap<string, PromptAttachment>;
   selectedSkillId?: string;
   rt: MainRuntime;
@@ -95,6 +86,7 @@ type TurnInput = {
 };
 export type OpenDirectWorkspaceParams = TurnInput & {
   providerId: string;
+  connectorScope?: import("./OfficeConnectorTools.js").OfficeConnectorToolRuntime["scope"];
   approvalCacheKey?: string;
   reviewConnection: ReviewConnection;
   turnModel?: TurnModel;
@@ -148,10 +140,12 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   const localOnlyTurn = Boolean(webSearch?.localOnly);
   const taskRestricted = hasTaskRestrictions(access);
   const restrictedTurn = taskRestricted || localOnlyTurn;
+  const canStartReplication = !access?.readOnly && !access?.noCommands && !access?.noNetwork;
   const skillContext = await loadSkillContext(rt.configStore, project.path, trimmed, {
+    canStartReplication,
     selectedSkillId: params.selectedSkillId,
     allowCommands: !restrictedTurn,
-    continuation: !taskRestricted ? continuingReplication(rt.goalDriver?.getGoal?.(sessionId)) : undefined,
+    continuation: continuingReplication(rt.goalDriver?.getGoal?.(sessionId)),
     providerId,
     attachmentPaths: [...sessionAuthorizedPaths],
   });
@@ -177,10 +171,10 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   });
   const isLoomiTurn =
     project.id.startsWith("loomi:") || sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:");
-  const replication =
-    !taskRestricted && !rt.sessionWorkflows?.getPlanMode?.(sessionId) ? skillContext.replication : undefined;
+  const replication = !rt.sessionWorkflows?.getPlanMode?.(sessionId) ? skillContext.replication : undefined;
+  // Keep the learning binding for draft validation even when execution cannot start.
   const replica =
-    replication && current()
+    replication && canStartReplication && current()
       ? await prepareReplicationTurn(
           rt,
           sessionId,
@@ -190,7 +184,8 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
           params.replicationInputs ?? (() => new Map()),
           permissionPolicy.protectedFilePatterns,
           signal,
-          anchorMessageId
+          anchorMessageId,
+          params.materialHistory
         )
       : undefined;
   const pythonRunId = replica?.runId ?? turnId ?? randomUUID();
@@ -213,7 +208,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
     !isLoomiTurn && !managed && !access?.readOnly && !access?.noCommands && rt.teamBoard
   );
   const interactive = Boolean((!isLoomiTurn && !managed) || replica);
-  const canMountGoal = Boolean(interactive && (!restrictedTurn || localReplication) && rt.goalDriver);
+  const canMountGoal = Boolean(interactive && (!restrictedTurn || replica) && rt.goalDriver);
   const canMountJobs = Boolean(
     interactive &&
       !access?.readOnly &&
@@ -277,7 +272,9 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
         : {}),
       ...(canMountSubagents ? { subagents: { sessionId, depth: 0, service: rt.subagents } } : {}),
       ...(canMountTeamBoard ? { teamBoard: { sessionId, board: rt.teamBoard } } : {}),
-      ...(canMountGoal ? { goal: { sessionId, driver: rt.goalDriver } } : {}),
+      ...(canMountGoal
+        ? { goal: { sessionId, driver: rt.goalDriver, resumeWaiting: replica?.resumeWaiting } }
+        : {}),
     };
     const toolExecContext = new AsyncLocalStorage<{ toolName: string; isOutsideProject: boolean }>();
     const resolvedProjectRoot = resolve(project.path);
@@ -327,7 +324,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       readOnlyMountDirs,
       dataDir: rt.dataDir,
       canvasFile: canvasFilePath,
-      draftsDir: isLoomiTurn ? "" : rt.draftsDir,
+      draftsDir: project.id.startsWith("loomi:") ? "" : rt.draftsDir,
       permissionPolicy,
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
       resolveProxyActive: resolveSystemProxyActive,
@@ -341,11 +338,15 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       capabilities: {
         sessionId: interactive ? sessionId : undefined,
         jobRegistry: canMountJobs ? rt.jobRegistry : undefined,
-        pythonRunId,
+        get pythonRunId() {
+          return replica?.runId ?? pythonRunId;
+        },
         pythonInputPaths: replica?.paths,
-        replication: replication?.mode,
+        replication: replica ? replication?.mode : undefined,
         portableRuntime:
-          interactive && (!restrictedTurn || localPython) ? rt.portableRuntimeService : undefined,
+          interactive && (!restrictedTurn || localPython || (replica && !localOnlyTurn))
+            ? rt.portableRuntimeService
+            : undefined,
         browserBridge:
           !isLoomiTurn &&
           !managed &&
@@ -356,7 +357,10 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
             ? rt.browserBridge
             : undefined,
         transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
-        officeConnectorRt: !access?.noExtensions && !localOnlyTurn ? rt : undefined,
+        officeConnectorRt:
+          !access?.noExtensions && !localOnlyTurn && !access?.noNetwork
+            ? { configStore: rt.configStore, mailOAuth: rt.mailOAuth, scope: params.connectorScope }
+            : undefined,
         openWorkbenchView:
           !isLoomiTurn && !managed
             ? (args) =>
@@ -372,13 +376,13 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
             ? (args, toolSignal) =>
                 executeSavePersonalSkillTool(rt, args, toolSignal, replication, replica?.onReviewed, {
                   sessionId,
-                  runId: pythonRunId,
+                  runId: replica?.runId ?? pythonRunId,
                   loomi: isLoomiTurn,
                   rehearse:
                     replica &&
                     replication?.mode === "replicate" &&
                     params.turnModel &&
-                    (!restrictedTurn || localPython)
+                    (!restrictedTurn || localPython || (replica && !localOnlyTurn))
                       ? createRehearsal({
                           rt,
                           replica,
@@ -612,6 +616,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       skillContext,
       mcpCatalogPrompt: toolset.mcpCatalogPrompt,
       builtinToolsPromptHint: toolset.builtinToolsPromptHint,
+      mountedTools: toolset.mountedTools,
     });
 
     if (replica) dynamicTurnParts.push(replica.prompt);
@@ -638,71 +643,8 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   }
 }
 
-export function apiPrompt(blocks: ContentBlock[]): ApiChatTurnMessage {
-  const images = promptImages(blocks);
-  return {
-    role: "user",
-    content: promptText(blocks),
-    images: images.length ? images : undefined,
-    materials: promptMaterials(blocks),
-  };
-}
-
-export function executeDirect(
-  rt: MainRuntime,
-  model: TurnModel,
-  profile: ApiProviderProfile,
-  params: {
-    chatSessionKey: string;
-    systemPrompt: string;
-    messages: ApiChatTurnMessage[];
-    tools?: ApiToolDefinition[];
-    getTools?: () => ApiToolDefinition[];
-    resolveDeferredTool?: (name: string) => boolean;
-    executeTool?: (
-      name: string,
-      args: Record<string, unknown>,
-      signal?: AbortSignal
-    ) => Promise<ApiToolExecResult>;
-    nativeSearch?: import("@veloom/acp-gateway").ApiNativeSearchTurnOptions;
-    signal: AbortSignal;
-    callbacks: ApiTurnCallbacks;
-    inbox?: import("@veloom/acp-gateway").TurnInbox;
-    abortOnMidStreamSteer?: boolean;
-    resolveInboxItemsForModel?: (
-      items: readonly import("@veloom/shared/Types.js").TurnInboxItem[]
-    ) => Promise<ApiChatTurnMessage | null>;
-    onBeforeLlmStep?: (info: { round: number; model: string }) => void | Promise<void>;
-    onBeforeToolExecute?: (info: {
-      round: number;
-      calls: ReadonlyArray<{ id: string; name: string }>;
-    }) => void | Promise<void>;
-    onInboxClaimed?: (items: readonly import("@veloom/shared/Types.js").TurnInboxItem[]) => unknown;
-    fetchImpl?: typeof fetch;
-    brief?: boolean;
-  }
-) {
-  const { brief, ...options } = params;
-  const baseRounds = brief ? 0 : (rt.cachedPreferences.agent?.maxToolRounds ?? 12);
-  const maxParallelToolCalls = rt.cachedPreferences.agentRuntime?.maxParallelToolCalls ?? 6;
-  return runApiTurn({
-    profile,
-    modelId: model.modelId,
-    thoughtLevel: model.thoughtLevel,
-    toolDispatchBudget: baseRounds,
-    cuaToolDispatchBudget: brief ? 0 : Math.max(36, baseRounds),
-    maxParallelToolCalls,
-    defaultToolTimeoutMs: 120_000,
-    injectLatestReminder: !brief,
-    locale: rt.cachedPreferences.locale,
-    breaker: rt.llmCircuitBreaker,
-    fetchImpl: electronFetch,
-    ...options,
-    ...(brief ? { nativeSearch: { enabled: false, forceDisable: true } } : {}),
-  });
-}
-
 export async function executeNative({
+  materialHistory,
   selectedSkillId,
   replicationInputs,
   rt,
@@ -786,18 +728,20 @@ export async function executeNative({
           trimmed,
           skillContext.replication,
           replicationInputs ??
-            ((id, supplements) =>
+            ((id, supplements, currentOnly) =>
               currentReplicationInputs(
                 trimmed,
                 safeAttachments,
                 prior,
                 sessionAuthorizedPaths,
                 id,
-                supplements
+                supplements,
+                currentOnly
               )),
           (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
           signal,
-          anchorMessageId
+          anchorMessageId,
+          materialHistory
         )
       : undefined;
   const {
@@ -869,13 +813,8 @@ export async function executeNative({
   entry.activeTurnSkills = skillContext?.skills;
   entry.activeReplication = replica;
   entry.activePythonRunId = replica?.runId ?? randomUUID();
-  if (file)
-    await writeStateJson(file, {
-      paths: [...sessionAuthorizedPaths],
-      turnId: randomUUID(),
-      scopes: Object.fromEntries(documentScopes),
-    });
   try {
+    await writeAcpTurnAccess(entry);
     const result = await promptNative(
       rt,
       sessionId,

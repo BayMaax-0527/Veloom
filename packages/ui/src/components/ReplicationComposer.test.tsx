@@ -9,7 +9,7 @@ import { clearSessionDraft } from "../app/WorkspaceSessionStorage.js";
 import { installMockVeloomClient, MOCK_DEFAULT_PREFERENCES } from "../services/VeloomClient.js";
 import { Composer } from "./Composer.js";
 import { buildSlashOptions } from "./ComposerHelpers.js";
-import { buildLoomiComposerMenuItems } from "./LoomiComposerMenu.js";
+import { buildLoomiComposerMenuItems, LoomiComposerMenu } from "./LoomiComposerMenu.js";
 
 const skills: SkillInfo[] = [
   {
@@ -228,6 +228,11 @@ it("replication: Loomi uses the same saved skill selection", () => {
   });
   expect(items.map((s) => s.insertText)).toEqual(["/replay 集团 月报 "]);
   expect(items[0].sourceLabel).toBe("XLSX · 2 个分片");
+  render(
+    <LoomiComposerMenu items={items} kind="skill" activeIndex={0} onSelect={vi.fn()} onHover={vi.fn()} />
+  );
+  expect(screen.getByText("参数对照表")).toBeTruthy();
+  expect(screen.queryByText("已启用技能")).toBeNull();
 });
 
 it("filters replay skills by full pinyin or initials and preserves existing instructions and files", async () => {

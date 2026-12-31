@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { DOMParser } from "@xmldom/xmldom";
 import type JSZip from "jszip";
-import { selectPages, type DocumentContent, type DocumentReadOptions } from "./DocumentReadContract.js";
+import { type DocumentContent, type DocumentReadOptions, selectPages } from "./DocumentReadContract.js";
 import { createPlatformAdapter, platformAdapter } from "./PlatformAdapter.js";
 import { loadBoundedOfficeZip, readBoundedZipBuffer, readBoundedZipText } from "./SafeOfficeZip.js";
 import { moveToSystemTrash } from "./SafeTrash.js";
@@ -204,7 +204,14 @@ async function word(opts: DocumentReadOptions, parts: Parts, content: DocumentCo
   }
   content.text = lines.join("\n");
 }
-async function presentation(opts: DocumentReadOptions, parts: Parts, content: DocumentContent) {
+type SlideTextReader = (page: number, lines: string[], notes: boolean) => void;
+
+async function presentation(
+  opts: DocumentReadOptions,
+  parts: Parts,
+  content: DocumentContent,
+  onSlideText?: SlideTextReader
+) {
   const path = "ppt/presentation.xml";
   const pres = parts.zip.file(path) ? await parts.xml(path) : null;
   const rels = await parts.relations(path);
@@ -221,11 +228,12 @@ async function presentation(opts: DocumentReadOptions, parts: Parts, content: Do
   content.location = `slides:${start}-${end}`;
   content.catalog.push(`${slides.length} slides`);
   const blocks: string[] = [];
+  const selectedPages = opts.selectedPages ? new Set(opts.selectedPages) : null;
   for (let page = 1; page <= end; page++) {
     opts.signal?.throwIfAborted();
     const slide = slides[page - 1];
     // Count prior images to keep source numbers fixed when reading only a later slide.
-    const selected = page >= start;
+    const selected = page >= start && (!selectedPages || selectedPages.has(page));
     try {
       if (!slide) throw new Error("缺少幻灯片关系");
       const root = await parts.xml(slide);
@@ -233,6 +241,7 @@ async function presentation(opts: DocumentReadOptions, parts: Parts, content: Do
       parts.figures(root, slideRels, () => (selected ? `slide:${page}` : undefined), page);
       const lines = elements(root, "p").map(paragraph).filter(Boolean);
       if (selected) {
+        onSlideText?.(page, lines, false);
         content.catalog.push(`slide:${page} ${lines[0] ?? ""}`);
         blocks.push(`### 第 ${page} 页 / 共 ${slides.length} 页\n${lines.join("\n")}`);
       }
@@ -245,7 +254,11 @@ async function presentation(opts: DocumentReadOptions, parts: Parts, content: Do
           () => (selected ? `slide:${page} notes` : undefined),
           page
         );
-        if (selected) blocks.push(`演讲备注：${elements(notes, "p").map(paragraph).join("\n")}`);
+        if (selected) {
+          const noteLines = elements(notes, "p").map(paragraph);
+          onSlideText?.(page, noteLines, true);
+          blocks.push(`演讲备注：${noteLines.join("\n")}`);
+        }
       }
     } catch (e) {
       if (selected || opts.imageNumbers)
@@ -415,7 +428,11 @@ async function convertLegacyPptToPptxViaSoffice(
   }
 }
 
-export async function readOffice(opts: DocumentReadOptions, ext: string): Promise<DocumentContent> {
+export async function readOffice(
+  opts: DocumentReadOptions,
+  ext: string,
+  onSlideText?: SlideTextReader
+): Promise<DocumentContent> {
   const content: DocumentContent = {
     kind: ext === ".pptx" || ext === ".ppt" ? "ppt" : "word",
     text: "",
@@ -470,12 +487,12 @@ export async function readOffice(opts: DocumentReadOptions, ext: string): Promis
     }
     const zip = await loadBoundedOfficeZip(pptxBytes);
     const parts = new Parts(zip, content);
-    await presentation(opts, parts, content);
+    await presentation(opts, parts, content, onSlideText);
     return content;
   }
   const zip = await loadBoundedOfficeZip(await readFile(opts.filePath, { signal: opts.signal }));
   const parts = new Parts(zip, content);
   if (ext === ".docx") await word(opts, parts, content);
-  else await presentation(opts, parts, content);
+  else await presentation(opts, parts, content, onSlideText);
   return content;
 }

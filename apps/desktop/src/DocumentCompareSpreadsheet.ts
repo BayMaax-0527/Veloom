@@ -31,6 +31,7 @@ const MAX_TOTAL_CELL_CHANGES = 1_000;
 
 export interface CompareCell {
   value: string;
+  valueType?: ParsedSpreadsheetCell["valueType"] | "number" | "text";
   formula?: string;
 }
 
@@ -129,7 +130,9 @@ function normalizeCompareDateValue(raw: string): string {
 function formatParsedCellForCompare(cell: ParsedSpreadsheetCell): CompareCell {
   const value = normalizeCompareDateValue(cell.text || cell.issue || "");
   const formula = normalizeFormulaString(cell.formula);
-  return formula ? { value, formula } : { value };
+  return formula
+    ? { value, formula }
+    : { value, valueType: cell.valueType ?? (cell.numeric === undefined ? "text" : "number") };
 }
 
 async function loadXlsxCompareSheets(rawBuf: Buffer, signal?: AbortSignal): Promise<CompareSheet[]> {
@@ -277,8 +280,17 @@ export async function loadSpreadsheetForCompare(
   return loadXlsxCompareSheets(raw, signal);
 }
 
-function cellsEqual(a?: CompareCell, b?: CompareCell): boolean {
+function cellsEqual(a: CompareCell | undefined, b: CompareCell | undefined, ignoreCache: boolean): boolean {
+  if (ignoreCache && a?.formula && a.formula === b?.formula) return true;
+  if (a?.valueType && b?.valueType && a.valueType !== b.valueType) return false;
   return (a?.value ?? "") === (b?.value ?? "") && (a?.formula ?? "") === (b?.formula ?? "");
+}
+
+function displayCell(cell?: CompareCell, other?: CompareCell): string {
+  if (!cell) return "";
+  if (!cell.valueType || !other?.valueType || cell.valueType === other.valueType) return cell.value;
+  const labels = { number: "数值", text: "文本", boolean: "布尔值", date: "日期", error: "错误" };
+  return labels[cell.valueType] + " " + (cell.valueType === "text" ? JSON.stringify(cell.value) : cell.value);
 }
 
 function makeCellChange(
@@ -290,8 +302,8 @@ function makeCellChange(
   return {
     ...(rowKey !== undefined ? { rowKey } : {}),
     address,
-    baseValue: baseCell?.value ?? "",
-    targetValue: targetCell?.value ?? "",
+    baseValue: displayCell(baseCell, targetCell),
+    targetValue: displayCell(targetCell, baseCell),
     ...(baseCell?.formula ? { baseFormula: baseCell.formula } : {}),
     ...(targetCell?.formula ? { targetFormula: targetCell.formula } : {}),
   };
@@ -327,7 +339,8 @@ function buildKeyedRows(sheet: CompareSheet): KeyedSheetRow[] {
 export function compareWorkbooks(
   baseSheets: CompareSheet[],
   targetSheets: CompareSheet[],
-  alignMode: DocumentCompareSheetAlignMode
+  alignMode: DocumentCompareSheetAlignMode,
+  ignoreFormulaCache = false
 ): {
   sheetDiffs: DocumentCompareSheetDiff[];
   addedCount: number;
@@ -448,7 +461,7 @@ export function compareWorkbooks(
         for (const c of sortedCols) {
           const bCell = bRow.cells.get(c);
           const tCell = tRow.cells.get(c);
-          if (!cellsEqual(bCell, tCell)) {
+          if (!cellsEqual(bCell, tCell, ignoreFormulaCache)) {
             recordCommon(
               makeCellChange(`${columnIndexToLetters(c)}${tRow.rowNum}`, bCell, tCell, tRow.displayKey)
             );
@@ -481,7 +494,7 @@ export function compareWorkbooks(
         for (const c of sortedCols) {
           const bCell = bRow?.get(c);
           const tCell = tRow?.get(c);
-          if (!cellsEqual(bCell, tCell)) {
+          if (!cellsEqual(bCell, tCell, ignoreFormulaCache)) {
             recordCommon(makeCellChange(`${columnIndexToLetters(c)}${r}`, bCell, tCell));
           }
         }

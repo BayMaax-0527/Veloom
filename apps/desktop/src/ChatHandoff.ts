@@ -414,8 +414,10 @@ export async function prepareHandoff(
       .getMessageAttachmentsForPrompt(raw.find((r) => r.id === m.id)!)
       .filter((_, i) => indices.includes(i));
   };
+  const prior = brief ? [] : scopedHistory(raw, scope);
   return {
-    prior: brief ? [] : scopedHistory(raw, scope),
+    prior,
+    materialHistory: scope.exclude.length || Object.keys(scope.materials).length ? prior : undefined,
     stream,
     attachments,
     notice,

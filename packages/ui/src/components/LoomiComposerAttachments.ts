@@ -1,3 +1,5 @@
+import { modelSupportsVision } from "@veloom/shared";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { t } from "@veloom/shared/I18n.js";
 import {
   duplicateFileFolders,
@@ -21,6 +23,13 @@ const HEIC_NAME_RE = /\.(?:heic|heif)$/i;
 
 export function isHeicImageFile(file: Pick<File, "name" | "type">): boolean {
   return HEIC_MIME_RE.test(file.type || "") || HEIC_NAME_RE.test(file.name || "");
+}
+
+function rasterMime(file: File) {
+  if (/^image\/(?:png|jpe?g|gif|webp)$/i.test(file.type)) return file.type;
+  if (file.type && file.type !== "application/octet-stream") return;
+  const suffix = /\.(png|jpe?g|gif|webp)$/i.exec(file.name)?.[1]?.toLowerCase();
+  return suffix ? "image/" + (suffix === "jpg" ? "jpeg" : suffix) : undefined;
 }
 
 function replaceHeicExtensionWithJpg(name: string): string {
@@ -177,7 +186,7 @@ export function readLoomiPastedImage(file: File, projectRoot?: string | null): P
         id: crypto.randomUUID(),
         kind: "image",
         name: file.name || t("lc.attach.defaultScreenshot"),
-        mimeType: file.type || "image/png",
+        mimeType: rasterMime(file) || file.type || "image/png",
         dataBase64,
         size: file.size,
       });
@@ -185,6 +194,61 @@ export function readLoomiPastedImage(file: File, projectRoot?: string | null): P
     reader.onerror = () => reject(Error(t("lc.readImageFailed")));
     reader.readAsDataURL(file);
   });
+}
+
+export async function appendLoomiImages(
+  agent: LoomiComposerDrafts,
+  enabled: boolean,
+  defaultDomain: LoomiProps["defaultDomain"],
+  files: File[],
+  projectRoot?: string | null,
+  model?: string | null
+) {
+  const { key, mode, draft } = agent.current(enabled);
+  const chat = mode === "chat";
+  const tooLarge = files.some((file) => file.size > 15 * 1024 * 1024);
+  if (!chat && (tooLarge || files.length + draft.attachments.filter((a) => a.kind === "image").length > 6))
+    return agent.setError(t("lc.comp.recordImgLimit"));
+  if (tooLarge) return agent.setError(t("lc.comp.chatImgLimit"));
+  if (chat && model && !modelSupportsVision(model))
+    pushFloatingToast(t("lc.comp.noVisionToast", { model }), { tone: "info" });
+  agent.setReading((n) => n + 1);
+  try {
+    const batch: LoomiAttachment[] = [];
+    for (const file of files) batch.push(await readLoomiPastedImage(file, projectRoot));
+    agent.edit(key, (prev) => ({
+      attachments: [...prev.attachments, ...batch],
+      domain: prev.domain ?? ((chat && agent.focusedDomain) || defaultDomain),
+    }));
+  } catch (err) {
+    agent.setError(formatIpcError(err, t("lc.readImageFailed")));
+  } finally {
+    agent.setReading((n) => n - 1);
+  }
+}
+
+export function attachDroppedFiles(
+  agent: LoomiComposerDrafts,
+  files: File[],
+  pathsFor: (files: File[]) => string[],
+  enabled: boolean,
+  defaultDomain: LoomiProps["defaultDomain"],
+  projectRoot?: string | null,
+  model?: string | null
+) {
+  if (!files.length || agent.locked.current) return;
+  const chat = agent.current(enabled).mode === "chat";
+  if (chat && (agent.selection || agent.brief) && !agent.focusedDomain)
+    return agent.setError(t("lc.attach.unconfirmedDomain"));
+  // Keep ordinary files on the existing path-based flow. Read image bytes
+  // directly, without granting access to the unredacted original.
+  const raster = (file: File) => chat && (rasterMime(file) || isHeicImageFile(file));
+  const images = files.filter(raster);
+  const ordinary = files.filter((file) => !raster(file));
+  const paths = ordinary.length ? pathsFor(ordinary) : [];
+  if (paths.length !== ordinary.length) return agent.setError(t("loomi.popup.dropUnrecognized"));
+  if (paths.length) attachFiles(agent, paths, enabled, defaultDomain);
+  if (images.length) void appendLoomiImages(agent, enabled, defaultDomain, images, projectRoot, model);
 }
 
 export function setFileRole(

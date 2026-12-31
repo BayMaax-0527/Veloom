@@ -70,11 +70,11 @@
 - [x] **VEL-OFFICE-SCOPED-REF（Wave 3）· 全预览器「局部区域引用」统一芯片化收口**（2026-12-31 已合入，详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.3）
   - **消除丢参与输入框文本污染**：扩展 [CoreTypes.ts](../packages/shared/src/CoreTypes.ts) `PromptAttachment.docScope` 对接 [DocumentReader.ts](../packages/shared/src/DocumentReader.ts) 既有页码/行列/段落选择器；修复右栏 [DocumentPreviewStage.tsx](../packages/ui/src/components/DocumentPreviewStage.tsx) 导图选区丢失 `nodeIds`，将表格/PDF/Word/PPT 浮条提问统一收口为结构化局部范围附件芯片（不再往 `textarea` 硬塞大段模板文本）；
   - **左缘胶囊选区感知与多页缩略图选区**：升级 [RightWorkbenchSendToAiPill.tsx](../packages/ui/src/components/RightWorkbenchSendToAiPill.tsx) 优先发送当前活跃局部选区（下拉可切换整文件），并在 [PdfPageThumbRail.tsx](../packages/ui/src/components/PdfPageThumbRail.tsx) 与 [PptSlideThumbRail.tsx](../packages/ui/src/components/PptSlideThumbRail.tsx) 支持 `Shift / ⌘` 多选连续或区间页一键引用追问。
-- [x] **VEL-OFFICE-FORMATS（Wave 4）· 四大真实收件盲区格式直通（`.xls` / `.heic` / `.zip` / `.eml`）**（2026-12-31 已合入，详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.4）
+- [x] **VEL-OFFICE-FORMATS（Wave 4）· XLS、HEIC 和 ZIP 收件处理**（2026-12-31 已合入，邮件入口随后改为内置连接器）
   - **真假 `.xls` 双路解析与 `.heic` 视觉入栈**：先将 [SpaceViewEditorStage.tsx](../packages/ui/src/components/SpaceViewEditorStage.tsx)（~944 行）子分支抽离降行；嗅探伪装成 `.xls` 的 HTML/XML/CSV（含 `gb18030`）纯 TS 直解，真实 OLE2 `.xls` 走轻量 BIFF8 只读提取或无头 `soffice` 回退（同步覆盖旧版 `.ppt`）；主进程将 iPhone `.heic`/`.heif` 隔离转码为标准 JPEG 字节流打通多模态识图与发前打码；
-  - **`.zip` 免解压透视与 `.eml` 原件只读预览**：复用 [SafeArchiveExtract.ts](../apps/desktop/src/SafeArchiveExtract.ts) 防炸弹/防穿越守卫实现 `.zip` 树状目录只读透视与一键安全解压；纯 TS 解析 `.eml` 信头、正文与内嵌附件提取，离线沙箱 100% 阻断外链追踪像素。
-- [x] **VEL-OFFICE-COMPARE（Wave 5）· 非 Git 任意双文档确定性对比（合同/报价单红线核对）**（2026-12-31 已合入，详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.5）
-  - **零 Token 段落与单元格级精确 Diff**：新建独立面板挂载至 [RightChangesTab.tsx](../packages/ui/src/components/RightChangesTab.tsx) 并列「文档对比」子标签（非 Git 办公文件夹默认选中）及空间文件右键菜单；复用 `DocumentReader.ts` + `diff` 对任意两份 `.docx` / `.pdf` / `.xlsx` / `.csv` / `.md` 执行确定性段落词级或表格单元格级对比，并支持一键将真实差异块送交 AI 评估风险。
+  - **压缩包与邮件**。ZIP 目录预览和安全解压使用一致的文件名编码。邮件通过内置邮箱连接器查询和读取，独立 EML 预览已撤下。
+- [x] **VEL-OFFICE-COMPARE（Wave 5）· Office 原件与待审修订对照**（2026-12-31 已整合至工作台）
+  - [变更审阅](../packages/ui/src/components/RightChangesTab.tsx)并列显示 Git 变更与待审修订。Office 草稿支持对照差异、采纳与拒绝，原件已变化时可将修订另存。已撤下手选任意两份文件的独立比较入口。
 - [x] **VEL-OFFICE-BATCH-PACK（Wave 6）· 空间文件树多选零 Token 快捷合件与干净打包**（2026-12-31 已合入，详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.6）
   - **独立菜单子模块挂载**（不膨胀 ~908 行的 [WorkspaceFileTree.tsx](../packages/ui/src/components/WorkspaceFileTree.tsx)）：多选 PDF + 图片（发票/凭证）调用 `pdf-lib` 按序自适应拼合单份 A4 PDF；多选文件/目录调用 `zip-stream` 流式输出干净 `.zip`（自动过滤 `.DS_Store`、`Thumbs.db`、`.assets` 等系统杂项）。
 - [ ] **VEL-DEEP-06（Wave R1–R5）· 周期办公「复刻模式」（Excel / PPT / Word 纯血缘逻辑提炼、拓扑分片接力与全局对账闭环）**（详见 [ReplicationModePlan.md](ReplicationModePlan.md) v1.4）

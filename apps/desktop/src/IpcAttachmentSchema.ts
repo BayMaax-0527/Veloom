@@ -1,4 +1,5 @@
 import {
+  validPageRanges,
   MAX_SCOPED_ATTACHMENT_EXCERPT_CHARS,
   MAX_SCOPED_ATTACHMENT_LABEL_CHARS,
   MAX_SCOPED_ATTACHMENT_PAGES,
@@ -28,9 +29,16 @@ export const promptAttachmentDocScopeSchema = z
     kind: z.enum(["pdf", "word", "ppt", "spreadsheet", "text"]),
     startPage: positivePageInt.optional(),
     endPage: positivePageInt.optional(),
+    pageRanges: z
+      .array(z.tuple([positivePageInt, positivePageInt]))
+      .min(1)
+      .max(50_000)
+      .refine(validPageRanges)
+      .optional(),
     pages: z.array(positivePageInt).min(1).max(MAX_SCOPED_ATTACHMENT_PAGES).optional(),
     sheet: z.string().min(1).max(MAX_SCOPED_ATTACHMENT_SHEET_CHARS).optional(),
     range: z.string().min(1).max(MAX_SCOPED_ATTACHMENT_RANGE_CHARS).optional(),
+    selectedRows: z.array(positiveBoundedInt).min(1).max(1_048_576).optional(),
     startParagraph: positiveBoundedInt.optional(),
     endParagraph: positiveBoundedInt.optional(),
     startLine: positiveBoundedInt.optional(),

@@ -224,3 +224,52 @@ test("veloom_open_workbench_view rejects outside-project and sensitive paths whi
     await moveToSystemTrash(dataDir).catch(() => {});
   }
 });
+
+test("foreground reads respect domain and busy-only calendars without requiring background indexing", async () => {
+  const signal = new AbortController().signal;
+  const accounts = [
+    { id: "biz", name: "Desk", email: "desk@example.test", enabled: true },
+    { id: "off", name: "Disabled", email: "old@example.test", enabled: false },
+    { id: "home", name: "Home", email: "home@example.test", enabled: true, domainScope: "personal" },
+  ];
+  const feeds = [
+    { id: "work", enabled: true },
+    { id: "busy", enabled: true },
+    { id: "home", enabled: true, domainScope: "personal" },
+  ];
+  const configStore = {
+    loomSwitches: async () => ({ mailEnabled: true, calendarEnabled: true }),
+    listMailAccounts: async () => accounts,
+    listMailAccountsWithSecrets: async () => accounts,
+    listCalendarFeeds: async () => feeds,
+  };
+  const global = { configStore } as unknown as OfficeConnectorToolRuntime;
+  const rt: OfficeConnectorToolRuntime = { ...global, scope: { domain: "work", busyCalendarIds: ["busy"] } };
+  const list = async (ctx: OfficeConnectorToolRuntime, name: string, field: string) =>
+    JSON.parse((await executeOfficeConnectorTool(ctx, name, {}, signal)).outputText)[field].map(
+      (row: { id: string }) => row.id
+    );
+  assert.deepEqual(await list(rt, "veloom_mail_list_accounts", "accounts"), ["biz"]);
+  assert.deepEqual(await list(global, "veloom_mail_list_accounts", "accounts"), ["biz", "home"]);
+  assert.deepEqual(await list(rt, "veloom_calendar_list_sources", "calendars"), ["work"]);
+  assert.equal(
+    (await executeOfficeConnectorTool(rt, "veloom_mail_search", { account: "home" }, signal)).isError,
+    true
+  );
+  const restricted = buildDirectApiToolVisibilitySupplement({
+    isLoomi: false,
+    mounted: new Set(["veloom_document_render"]),
+  });
+  assert.match(restricted, /veloom_document_render/);
+  assert.doesNotMatch(
+    restricted,
+    /veloom_mail_search|veloom_calendar_list_events|veloom_open_workbench_view|veloom_document_convert/
+  );
+  const summary = buildAcpMountedToolsSummary({ isLoomi: true, hasSurface: true, hasCharts: true }).join(
+    "\n"
+  );
+  assert.doesNotMatch(
+    summary,
+    /veloom_mail_search|veloom_document_convert|veloom_git_inspect|veloom_transcribe_audio/
+  );
+});

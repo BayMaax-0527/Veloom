@@ -153,6 +153,24 @@ test("mergeWorkspaceFilesToPdf merges PDFs + PNG + JPEG + HEIC in exact order on
     // Page 5 from HEIC (portrait A4)
     assert.ok(Math.abs(mergedDoc.getPage(5).getWidth() - 595.28) < 0.5);
 
+    // Use the bundled decoder, including on machines with no macOS image tools.
+    const { createCanvas } = await import("@napi-rs/canvas");
+    const canvas = createCanvas(96, 32);
+    canvas.getContext("2d").fillRect(0, 0, 80, 20);
+    const webp = join(root, "photo.webp");
+    await writeFile(webp, await canvas.encode("webp"));
+    const mergedWebp = await mergeWorkspaceFilesToPdf({ projectRoot: root, filePaths: [webp, pdf1] });
+    assert.equal(mergedWebp.ok, true, mergedWebp.error);
+    const webpDoc = await PDFDocument.load(await readFile(mergedWebp.savedPath!));
+    assert.equal(webpDoc.getPageCount(), 1 + (await PDFDocument.load(await readFile(pdf1))).getPageCount());
+    assert.ok(Math.abs(webpDoc.getPage(0).getWidth() - 841.89) < 0.5);
+    assert.ok(
+      webpDoc
+        .getPage(0)
+        .node.Resources()
+        ?.has((await import("pdf-lib")).PDFName.of("XObject"))
+    );
+
     // Non-overwriting second merge creates "报销合件 (2).pdf"
     const res2 = await mergeWorkspaceFilesToPdf({
       projectRoot: root,
@@ -228,6 +246,7 @@ test("packWorkspaceCleanZip streams clean zip omitting OS/VCS junk and symlinks,
     );
 
     assert.equal(pack1.ok, true, pack1.error);
+    assert.equal(pack1.skippedProtectedCount, 1);
     assert.equal(pack1.relativePath, "deliverable.zip");
     assert.equal(pack1.entryCount, 2);
     assert.ok((pack1.skippedJunkCount ?? 0) >= 7, `Expected >=7 junk skipped, got ${pack1.skippedJunkCount}`);

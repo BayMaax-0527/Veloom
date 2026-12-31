@@ -125,12 +125,39 @@ function parseSpanAttr(openTag: string, attrName: "rowspan" | "colspan", maxSpan
   return Math.min(maxSpan, Math.floor(raw));
 }
 
+// Mammoth can collapse many source paragraphs into a list or a table and
+// omit empty paragraphs. Carry their ordinals through its HTML conversion
+// with in-memory bookmarks, which stripHtmlTags removes from display text.
+interface PreviewElement {
+  type: string;
+  children?: PreviewElement[];
+  name?: string;
+}
+function markParagraphs(root: PreviewElement) {
+  let index = 0;
+  function visit(node: PreviewElement) {
+    if (node.type === "paragraph" && node.children) {
+      node.children.unshift({ type: "bookmarkStart", name: `vl-native-p-${++index}` });
+    }
+    node.children?.forEach(visit);
+  }
+  visit(root);
+  return root;
+}
+
+function paragraphBounds(html: string): [number, number] | null {
+  const indices = Array.from(html.matchAll(/<a id="vl-native-p-(\d+)"/g), (m) => Number(m[1]));
+  return indices.length ? [indices[0]!, indices[indices.length - 1]!] : null;
+}
+
 export function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
   const blocks: WordBlockPreview[] = [];
   let seq = 0;
 
   const topTags = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "table"]);
   for (const { tag, inner } of extractBalancedElements(html, topTags)) {
+    const bounds = paragraphBounds(inner);
+    const locator = bounds ? { startParagraph: bounds[0], endParagraph: bounds[1] } : {};
     if (tag.startsWith("h")) {
       const text = stripHtmlTags(inner);
       if (!text) continue;
@@ -138,6 +165,7 @@ export function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
       blocks.push({
         id: `wb-${seq}`,
         index: seq,
+        ...locator,
         type: "heading",
         level: Math.min(4, Math.max(1, Number(tag.slice(1)) || 1)),
         text,
@@ -149,6 +177,7 @@ export function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
       blocks.push({
         id: `wb-${seq}`,
         index: seq,
+        ...locator,
         type: "paragraph",
         text,
       });
@@ -159,14 +188,17 @@ export function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
       blocks.push({
         id: `wb-${seq}`,
         index: seq,
+        ...locator,
         type: "list",
         text: items.join("\n"),
       });
     } else if (tag === "table") {
       const rows: string[][] = [];
+      const cellParagraphs: NonNullable<WordBlockPreview["cellParagraphs"]> = [];
       const activeRowSpans: number[] = [];
       for (const tr of extractBalancedElements(inner, new Set(["tr"]))) {
         const rowCells: string[] = [];
+        const cells: ([number, number] | null)[] = [];
         let col = 0;
         const fillSpannedColumns = () => {
           while ((activeRowSpans[col] ?? 0) > 0) {
@@ -179,6 +211,7 @@ export function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
           fillSpannedColumns();
           const colSpan = parseSpanAttr(cell.openTag, "colspan", 64);
           const rowSpan = parseSpanAttr(cell.openTag, "rowspan", 1000);
+          cells[rowCells.length] = paragraphBounds(cell.inner);
           rowCells.push(stripHtmlTags(cell.inner));
           for (let offset = 1; offset < colSpan; offset += 1) {
             rowCells.push("");
@@ -191,14 +224,19 @@ export function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
           col += colSpan;
         }
         fillSpannedColumns();
-        if (rowCells.length > 0) rows.push(rowCells);
+        if (rowCells.length > 0) {
+          rows.push(rowCells);
+          cellParagraphs.push(cells);
+        }
       }
       if (rows.length === 0) continue;
       seq += 1;
       blocks.push({
         id: `wb-${seq}`,
         index: seq,
+        ...locator,
         type: "table",
+        ...(bounds ? { cellParagraphs } : {}),
         text: rows.map((r) => r.join(" | ")).join("\n"),
         rows,
       });
@@ -248,7 +286,7 @@ export async function readDocxBlocksFromPath(
       }
     }
   }
-  const result = await mammoth.convertToHtml({ buffer: rawBuf });
+  const result = await mammoth.convertToHtml({ buffer: rawBuf }, { transformDocument: markParagraphs });
   const blocks = parseMammothHtmlToBlocks(result.value);
   if (blocks.length === 0) {
     const raw = await mammoth.extractRawText({ buffer: rawBuf });

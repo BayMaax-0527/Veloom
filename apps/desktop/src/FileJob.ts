@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import { LegacyXlsNeedsSofficeError } from "@veloom/shared/LegacyXlsBiff8.js";
 import type { XlsxGenerationInput } from "@veloom/shared/OfficeDeliverables.js";
 import type {
   BackupConversationScope,
@@ -92,7 +93,17 @@ export function runFileJob<J extends FileJob>(
       result = value;
       completed = true;
     });
-    worker.once("error", (err) => finish(err));
+    worker.once("error", (err) => {
+      // Worker errors retain their name but lose the subclass used by both XLS fallback paths.
+      if (
+        (job.type === "sheet" || job.type === "cells") &&
+        job.ext === ".xls" &&
+        err instanceof Error &&
+        err.name === "LegacyXlsNeedsSofficeError"
+      ) {
+        finish(new LegacyXlsNeedsSofficeError(err.message));
+      } else finish(err);
+    });
     worker.once("exit", (code) => {
       if (code !== 0 || !completed) finish(new Error("文件处理进程意外退出"));
       else finish();

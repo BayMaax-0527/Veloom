@@ -380,7 +380,11 @@ export class LoomLiteDb {
         ingest_status,
         fast_wake: watched ? 1 : input.fast_wake,
       });
-      if (watched && input.origin_class !== "owner") {
+      if (
+        watched &&
+        input.origin_class !== "owner" &&
+        (!input.channel_kind || input.channel_kind === "human")
+      ) {
         resolveOutboundFollowUpOnInboundReply(
           this.db,
           {

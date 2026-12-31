@@ -429,7 +429,12 @@ function readOutput(source: string, expectedId: string, allowStandalone = false)
   return attachmentOutput(hash("mail-standalone", fromAddr, toAddrs, ccAddrs, parsed.subject, text), files);
 }
 
-export async function verifyMailResult(a: Account, b: Binding, v: Verification, signal: AbortSignal) {
+export async function verifyMailResult(
+  a: Account,
+  b: Binding,
+  v: Verification | Pick<Verification, "ticket" | "route">,
+  signal: AbortSignal
+) {
   check(mailRoute(a, b) === v.route, "原邮箱设置已变化");
   const id = msgId(v.ticket, b.account);
   return openMailbox(a, true, signal, async (query) => {
@@ -752,17 +757,19 @@ export async function submitStandaloneMail(
     generated.rawMessage.replace("Message-ID: " + generated.messageId, "Message-ID: " + id),
     files
   );
-  const outputHash = attachmentOutput(
-    hash(
-      "mail-standalone",
-      mailAddress(input.from),
-      toList.map(mailAddress),
-      ccList.map(mailAddress),
-      input.subject,
-      input.body
-    ),
-    files
-  );
+  const outputHash = input.inReplyTo
+    ? readOutput(payload, id, true)
+    : attachmentOutput(
+        hash(
+          "mail-standalone",
+          mailAddress(input.from),
+          toList.map(mailAddress),
+          ccList.map(mailAddress),
+          input.subject,
+          input.body
+        ),
+        files
+      );
   check(
     payload.split("\r\n").every((line) => Buffer.byteLength(line) < 998),
     "邮件行长度超过 RFC 5322 限制"
@@ -823,7 +830,9 @@ export async function submitStandaloneMail(
     if (shouldAutoAppendSent(a)) await appendSentCopyBestEffort(a, payload, id, signal);
     return { status: "accepted", result: outputHash };
   } catch (error) {
-    return { status: sent && !(error instanceof Refused) ? "unknown" : "rejected" };
+    return sent && !(error instanceof Refused)
+      ? { status: "unknown", result: outputHash }
+      : { status: "rejected" };
   } finally {
     smtp.detach();
     socket.destroy();

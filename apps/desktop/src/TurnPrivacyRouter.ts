@@ -183,7 +183,7 @@ export function resolveConfiguredPrivacyTarget(params: {
       inherited: eff.inherited,
       target: {
         providerId: eff.providerId,
-        modelId: eff.modelId || profile.defaultModel || profile.models[0] || null,
+        modelId: eff.modelId || profile.defaultModel || profile.models?.[0] || null,
         thoughtLevel: eff.thoughtLevel,
         profile,
         providerLabel: profile.name || eff.providerId,
@@ -329,7 +329,10 @@ export async function resolveChatTurnPrivacyDecision(params: {
   const effectiveProfile = targetOverride ? targetOverride.profile : params.currentProfile;
   const effectiveIsLocal = Boolean(effectiveProfile && isLocalOnlyModelEndpoint(effectiveProfile.baseUrl));
   const activeCurrentModelId =
-    params.currentModelId ?? params.currentProfile?.defaultModel ?? params.currentProfile?.models[0] ?? null;
+    params.currentModelId ??
+    params.currentProfile?.defaultModel ??
+    params.currentProfile?.models?.[0] ??
+    null;
   const routedToPrivacyModel = Boolean(
     targetOverride &&
       (targetOverride.providerId !== params.currentProviderId ||

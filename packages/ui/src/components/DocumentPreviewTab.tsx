@@ -12,6 +12,7 @@ import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
+import { applyWorkbenchDraft } from "./ApplyWorkbenchDraft.js";
 import { type AutoSaveScope, flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
@@ -37,13 +38,8 @@ import {
   isTranscribableMediaExt,
   useMediaTranscribeRunner,
 } from "./MediaTranscribeActions.js";
+import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { OfficeDraftBanner } from "./OfficeDraftBanner.js";
-import {
-  matchesDeletedPath,
-  observeHiddenMediaPause,
-  pauseMediaElementsIn,
-  subscribeProjectFileDeleted,
-} from "./SpaceViewHelpers.js";
 import {
   type ActivePreviewSelectionScope,
   buildMindMapBranchAttachment,
@@ -56,7 +52,12 @@ import {
   buildWordDocScope,
   type PromptAttachmentDocScope,
 } from "./ScopedPreviewSelection.js";
-import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
+import {
+  matchesDeletedPath,
+  observeHiddenMediaPause,
+  pauseMediaElementsIn,
+  subscribeProjectFileDeleted,
+} from "./SpaceViewHelpers.js";
 import { useDocumentCanvasSync } from "./UseDocumentCanvasSync.js";
 import { usePreviewTransferSync } from "./UseWorkbenchDockSync.js";
 
@@ -188,6 +189,12 @@ function DocumentPreviewFile({
   const tabAutoSaveScope: AutoSaveScope = `workbench:${entry.path}`;
   usePreviewTransferSync(entry, dpRootRef, initialMode);
   const isManualDirtyEditor = isOffice || (isSheet && !csvSourceMode);
+  // A new file anchor can switch preview mode or replace the loaded sheet window.
+  // Defer that jump until the current editor has saved or discarded its changes.
+  const [displayLocation, setDisplayLocation] = useState(location);
+  useEffect(() => {
+    if (!isManualDirtyEditor || !dirty) setDisplayLocation(location);
+  }, [dirty, isManualDirtyEditor, location]);
   useEffect(() => {
     if (!isManualDirtyEditor) return;
     return registerAutoSaveFlush(
@@ -435,13 +442,19 @@ function DocumentPreviewFile({
   );
 
   const handleTrackedSheetRange = useCallback(
-    (anchor: { range: string; previewText: string } | null) => {
+    (
+      anchor: { range: string; sourceRange?: string; selectedRows?: number[]; previewText: string } | null
+    ) => {
       handleSheetRange(anchor);
       if (!anchor?.range) {
         reportPreviewSelection(null);
         return;
       }
-      const scope = buildSpreadsheetDocScope(anchor.range, anchor.previewText);
+      const scope = buildSpreadsheetDocScope(
+        anchor.sourceRange ?? anchor.range,
+        anchor.previewText,
+        anchor.selectedRows
+      );
       reportPreviewSelection({
         label: scope.label,
         buildAttachment: () => buildScopedFileAttachment(entry, scope),
@@ -472,6 +485,7 @@ function DocumentPreviewFile({
       } else if (anchor.kind === "word" && (anchor.paragraphIndex || anchor.selectedText)) {
         scope = buildWordDocScope({
           blockIndex: anchor.paragraphIndex,
+          endParagraph: anchor.endParagraph,
           selectedText: anchor.selectedText,
         });
       } else if (anchor.kind === "ppt" && anchor.slideNumber) {
@@ -691,14 +705,20 @@ function DocumentPreviewFile({
   };
 
   const handleApplyOfficeDraft = async (aiDraft: CanvasDraftRecord) => {
-    lastSelfSaveAtRef.current = Date.now();
-    const res = await getVeloomClient().files.applyDraft(aiDraft.draftId, projectRoot);
+    const res = await applyWorkbenchDraft(aiDraft, projectRoot, dirtyRef.current);
+    if (!res) return;
     if (!res.ok) {
       toast.error(res.error || t("dr.pane.applyDraftFailed"));
       return;
     }
-    toast.success(t("dr.pane.applyDraftOk", { target: aiDraft.targetId }));
-    await handleReloadAfterEdit();
+    toast.success(t("dr.pane.applyDraftOk", { target: res.copyPath ?? aiDraft.targetId }));
+    if (!res.copyPath) {
+      if (dirtyRef.current) setExternalConflict(true);
+      else {
+        lastSelfSaveAtRef.current = Date.now();
+        await loadContent(false, true);
+      }
+    }
     await onRefreshDrafts?.();
   };
 
@@ -803,7 +823,7 @@ function DocumentPreviewFile({
           initialMode={initialMode}
           initialLine={initialLine}
           lineSeq={lineSeq}
-          location={location}
+          location={isManualDirtyEditor && dirty ? displayLocation : location}
           loading={loading}
           errorText={errorText}
           content={content}

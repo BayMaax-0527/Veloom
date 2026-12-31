@@ -86,6 +86,7 @@ export type { ExportMarkdownTableXlsxInput, ExportMarkdownTableXlsxResult };
 
 export interface VeloomApi {
   surface: {
+    exportCalendarIcs?: VeloomApi["extensions"]["exportCalendarIcs"];
     app: (html: string, options?: import("./HtmlPreviewCsp.js").SurfaceAppOptions) => Promise<string>;
     promote: (input: import("./surface/SurfaceStorage.js").SurfacePromotion) => Promise<boolean>;
     sendMail: (
@@ -841,6 +842,7 @@ export interface VeloomApi {
     stopSession: (sessionId: string) => Promise<import("./SpeechTypes.js").SpeechStopSessionResult>;
     cancelSession: (sessionId: string) => Promise<{ ok: boolean }>;
     openSettings: () => Promise<{ ok: boolean }>;
+    cancelFileTranscribe: (jobId: string) => Promise<{ ok: boolean }>;
     transcribeWorkspaceMedia: (
       input: import("./SpeechTypes.js").TranscribeWorkspaceMediaInput
     ) => Promise<import("./SpeechTypes.js").TranscribeWorkspaceMediaResult>;

@@ -1,10 +1,4 @@
 import { extname } from "node:path";
-import type { VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
-import { sendTypedRendererEvent } from "./SecureIpcPush.js";
-import { session, systemPreferences } from "electron";
-import { z } from "zod";
-import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
-import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import type {
   IngestMarkdownToLoomiInput,
   SpeechDownloadSource,
@@ -15,6 +9,10 @@ import type {
   SpeechStartSessionInput,
   TranscribeWorkspaceMediaInput,
 } from "@veloom/shared";
+import type { VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
+import { session, systemPreferences } from "electron";
+import { z } from "zod";
 import { assertInsideProject, electronFetch, type MainRuntime, registeredRoot } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import {
@@ -23,6 +21,7 @@ import {
   transcribeWorkspaceMediaToMarkdown,
 } from "./MediaTranscriptIngest.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { SPEECH_EVENT_CANCELLED_PREFIX, SpeechService } from "./SpeechService.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 
@@ -90,8 +89,7 @@ function createMediaTranscriptHost(rt: MainRuntime): MediaTranscriptHost {
         options: state.options,
       };
     },
-    isCloudSpeechEngine: () =>
-      isPrivacyModeEnabled(rt.cachedPreferences) && rt.cachedPreferences.speech?.engine === "cloud_api",
+    isCloudSpeechEngine: () => rt.cachedPreferences.speech?.engine === "cloud_api",
     isProjectLocalOnly: async (projectId) => {
       if (!projectId) return false;
       return hasLocalOnlyTurnMaterial(rt, projectId, []);
@@ -342,10 +340,34 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   });
 
   const mediaHost = createMediaTranscriptHost(rt);
-  handleMain("veloom:speech:transcribeWorkspaceMedia", (_e, input: TranscribeWorkspaceMediaInput) =>
-    transcribeWorkspaceMediaToMarkdown(mediaHost, input, (progress) =>
-      broadcastSpeechChannel(rt, "veloom:speech:fileTranscribeProgress", progress)
-    )
+  const fileJobs = new Map<string, AbortController>();
+  handleMain("veloom:speech:cancelFileTranscribe", (event, jobId: string) => {
+    const job = fileJobs.get(event.sender.id + ":" + jobId);
+    job?.abort();
+    return { ok: !!job };
+  });
+  handleMain(
+    "veloom:speech:transcribeWorkspaceMedia",
+    async (event, input: TranscribeWorkspaceMediaInput) => {
+      const key = input.jobId && event.sender.id + ":" + input.jobId;
+      if (key && fileJobs.has(key)) return { ok: false, error: "该转写任务已在运行。" };
+      const controller = new AbortController();
+      if (key) fileJobs.set(key, controller);
+      try {
+        return await transcribeWorkspaceMediaToMarkdown(
+          mediaHost,
+          input,
+          (progress) => {
+            // Writing commits the finished transcript. A later click must not claim it was cancelled.
+            if (key && progress.phase === "writing") fileJobs.delete(key);
+            broadcastSpeechChannel(rt, "veloom:speech:fileTranscribeProgress", progress);
+          },
+          controller.signal
+        );
+      } finally {
+        if (key && fileJobs.get(key) === controller) fileJobs.delete(key);
+      }
+    }
   );
 
   handleMain("veloom:speech:ingestDocToLoomi", (_e, input: IngestMarkdownToLoomiInput) =>

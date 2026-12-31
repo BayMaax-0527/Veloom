@@ -7,6 +7,8 @@ from urllib.parse import unquote
 from lxml import etree as xml
 from openpyxl.utils import coordinate_to_tuple, range_boundaries
 
+from .WorkbookXml import defined_ranges, resolve_name
+
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _CHART = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 _RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -18,6 +20,8 @@ def _read(data):
 
 def _relations(parts, source):
     path = join(dirname(source), "_rels", basename(source) + ".rels")
+    if path not in parts:
+        return
     for rel in _read(parts[path]):
         if rel.get("TargetMode") == "External" or not rel.get("Target"):
             continue
@@ -39,15 +43,19 @@ class _Source:
         self.strings_path = next((path for kind, path in links.values() if kind == "sharedStrings"), None)
         self.strings = None
         self.sheets = {}
-        self.names = {}
+        self.names = defined_ranges(root)
+        self.owners = {}
         self.cells = {}
         for sheet in root.iter(_MAIN + "sheet"):
             link = links.get(sheet.get(_RID))
             if link and link[0] == "worksheet":
                 self.sheets[sheet.get("name").casefold()] = link[1]
-        for item in root.iter(_MAIN + "definedName"):
-            if item.text and item.get("name"):
-                self.names[item.get("name").casefold()] = item.text
+            if link:
+                for _, kind, part in _relations(parts, link[1]):
+                    if kind == "drawing":
+                        for _, item_kind, chart in _relations(parts, part):
+                            if item_kind == "chart":
+                                self.owners[chart] = sheet.get("name")
 
     def _values(self, sheet):
         if sheet not in self.cells:
@@ -69,11 +77,12 @@ class _Source:
             self.cells[sheet] = result
         return self.cells[sheet]
 
-    def series(self, formula, levels):
+    def series(self, formula, levels, owner=None):
         text = formula.removeprefix("=")
         sheet, _, region = text.rpartition("!")
-        if region.casefold() in self.names:
-            sheet, _, region = self.names[region.casefold()].rpartition("!")
+        defined = resolve_name(self.names, text, owner)
+        if defined:
+            sheet, _, region = defined.removeprefix("=").rpartition("!")
         sheet = sheet.strip("'").replace("''", "'").casefold()
         if sheet not in self.sheets:
             return None
@@ -157,13 +166,18 @@ def _refill(ref, count, levels):
 
 def refresh_chart_caches(parts, only: set[str] | None = None) -> list[str]:
     """Update chart XML in a mutable ZIP-part mapping. Report unsupported references and gaps."""
-    paths = [path for path in parts if path.endswith(".xml") and "/charts/" in path
-             and (only is None or path in only)]
-    if not paths:
+    if not parts or (only is not None and not only):
         return []
     source = _Source(parts)
     warnings = []
-    for path in paths:
+    # Excel writers use different directories for chart parts. The drawing
+    # relationships identify the workbook's actual charts regardless of path.
+    for path in source.owners:
+        if only is not None and path not in only:
+            continue
+        if path not in parts:
+            warnings.append(f"{path}: missing chart part")
+            continue
         chart = _read(parts[path])
         changed = False
         for formula in chart.iter(_CHART + "f"):
@@ -171,7 +185,7 @@ def refresh_chart_caches(parts, only: set[str] | None = None) -> list[str]:
             if xml.QName(ref).localname not in ("strRef", "numRef", "multiLvlStrRef"):
                 continue
             text = formula.text or ""
-            levels = source.series(text, ref.tag == _CHART + "multiLvlStrRef")
+            levels = source.series(text, ref.tag == _CHART + "multiLvlStrRef", source.owners.get(path))
             if not levels:
                 warnings.append(f"{path}: unresolved chart reference {text}")
                 continue

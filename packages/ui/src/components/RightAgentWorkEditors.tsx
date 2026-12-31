@@ -514,11 +514,14 @@ function resolveCitationWorkspacePath(
   c: LiteCitation,
   project?: { id: string; path: string } | null
 ): string | null {
-  if (!project || !c.locator) return null;
-  if (c.projectId && c.projectId !== project.id) return null;
-  if (c.sourceCategory && c.sourceCategory !== "workspace") return null;
-  const rel = c.locator.replaceAll("\\", "/").replace(/^\.\//, "").trim();
-  if (!rel || rel.includes("..") || /^(?:https?:|mailto:|\/|[A-Za-z]:\/)/i.test(rel)) return null;
+  if (!project || (c.projectId && c.projectId !== project.id)) return null;
+  const captured = c.sourceCategory === "capture";
+  if (captured && (c.projectId !== project.id || !/\.(md|markdown)$/i.test(c.captureDocumentPath ?? "")))
+    return null;
+  if (!captured && c.sourceCategory && c.sourceCategory !== "workspace") return null;
+  const path = captured ? c.captureDocumentPath : c.locator;
+  const rel = path?.replaceAll("\\", "/").replace(/^\.\//, "").trim();
+  if (!rel || rel.split("/").includes("..") || /^(?:https?:|mailto:|\/|[A-Za-z]:\/)/i.test(rel)) return null;
   const root = project.path.replaceAll("\\", "/").replace(/\/+$/, "");
   return `${root}/${rel}`;
 }

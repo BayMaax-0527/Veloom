@@ -115,7 +115,9 @@ export const OFFICE_CONNECTOR_TOOL_DEFINITIONS: ApiToolDefinition[] = [
   },
 ];
 
-export type OfficeConnectorToolRuntime = Pick<MainRuntime, "configStore" | "mailOAuth">;
+export type OfficeConnectorToolRuntime = Pick<MainRuntime, "configStore" | "mailOAuth"> & {
+  scope?: { domain: "work" | "personal"; busyCalendarIds: readonly string[] };
+};
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
   const n = typeof raw === "number" ? raw : Number(raw);
@@ -164,7 +166,7 @@ function formatMailSummary(item: Original) {
 
 function formatMailFull(item: Original) {
   const ext = item.mail as
-    | (NonNullable<Original["mail"]> & { senderName?: string; cc?: string[] })
+    | (NonNullable<Original["mail"]> & { senderName?: string; headerCc?: string[] })
     | undefined;
   return {
     objectId: item.object,
@@ -172,7 +174,7 @@ function formatMailFull(item: Original) {
     from: ext?.senderName ? `${ext.senderName} <${item.actor}>` : item.actor,
     fromAddress: item.actor,
     to: item.mail?.recipient ?? "",
-    cc: ext?.cc ?? [],
+    cc: ext?.headerCc ?? [],
     date: item.when,
     messageId: item.mail?.message ?? "",
     inReplyTo: item.mail?.replyTo ?? "",
@@ -198,6 +200,11 @@ export async function executeOfficeConnectorTool(
   args: Record<string, unknown>,
   signal: AbortSignal
 ): Promise<ApiToolExecResult> {
+  // Foreground work uses enabled connectors in this domain, independently of background indexing.
+  const visibleInTurn = (source: { enabled: boolean; domainScope?: "work" | "personal" }) =>
+    source.enabled && (!rt.scope || (source.domainScope ?? "work") === rt.scope.domain);
+  const calendarVisible = (feed: CalendarFeedConfig) =>
+    visibleInTurn(feed) && !rt.scope?.busyCalendarIds.includes(feed.id);
   const switches = await rt.configStore.loomSwitches().catch(() => ({
     mailEnabled: true,
     calendarEnabled: true,
@@ -226,8 +233,7 @@ export async function executeOfficeConnectorTool(
   }
 
   if (name === MAIL_LIST_ACCOUNTS_TOOL_NAME) {
-    const accounts = await rt.configStore.listMailAccounts();
-    const visible = accounts.map((a) => ({
+    const visible = (await rt.configStore.listMailAccounts()).filter(visibleInTurn).map((a) => ({
       id: a.id,
       name: a.name || a.email,
       email: a.email,
@@ -250,7 +256,7 @@ export async function executeOfficeConnectorTool(
           hint:
             visible.length === 0
               ? "尚未配置邮箱账号。请引导用户在「插件 → 邮箱」添加邮箱账号后直接读取或起草发信。"
-              : "如需发信或回复，请直接输出 veloom-ui 的 LoomiDraft 卡片（含 to、title、body，及可选 cc/account/inReplyTo），由用户在卡片上亲手点「确认发送」。",
+              : "如需发信或回复，请直接输出 veloom-ui 的 LoomiDraft 卡片（含 to、title、body，及可选 cc/account/inReplyTo，明确要对方回复时可附 followUpExpectation，含 expectsReply:true 和可选截止时刻 expectedByMs），由用户在卡片上亲手点「确认发送」。",
         },
         null,
         2
@@ -259,7 +265,8 @@ export async function executeOfficeConnectorTool(
   }
 
   if (name === MAIL_SEARCH_TOOL_NAME || name === MAIL_READ_TOOL_NAME) {
-    const accounts = await rt.configStore.listMailAccountsWithSecrets();
+    const folder = args.folder === "sent" ? "sent" : "mail";
+    const accounts = (await rt.configStore.listMailAccountsWithSecrets()).filter(visibleInTurn);
     const rawAccount = selectMailAccount(
       accounts,
       typeof args.account === "string" ? args.account : undefined
@@ -270,7 +277,6 @@ export async function executeOfficeConnectorTool(
         outputText: "未找到已启用的匹配邮箱账号。可先调用 veloom_mail_list_accounts 查看可用账号。",
       };
     }
-    const folder = args.folder === "sent" ? "sent" : "mail";
     const account = await resolveFreshMailAccount(rt, rawAccount);
     const binding = mailBinding(account, folder);
     const nowIso = new Date().toISOString();
@@ -283,10 +289,8 @@ export async function executeOfficeConnectorTool(
       const cutoffMs = Date.now() - days * 86_400_000;
       const matched: ReturnType<typeof formatMailSummary>[] = [];
       const gaps: string[] = [];
-      let pages = 0;
 
       for await (const page of readMailbox(account, binding, nowIso, signal)) {
-        pages += 1;
         gaps.push(...page.gaps);
         for (const item of page.items) {
           const itemMs = Date.parse(item.when);
@@ -303,7 +307,7 @@ export async function executeOfficeConnectorTool(
           matched.push(formatMailSummary(item));
           if (matched.length >= limit) break;
         }
-        if (matched.length >= limit || pages >= 4) break;
+        if (matched.length >= limit) break;
       }
 
       return {
@@ -325,9 +329,7 @@ export async function executeOfficeConnectorTool(
     if (!targetObjectId) {
       return { isError: true, outputText: "veloom_mail_read 需要提供 objectId。" };
     }
-    let pages = 0;
     for await (const page of readMailbox(account, binding, nowIso, signal)) {
-      pages += 1;
       for (const item of page.items) {
         const uidTail = item.object.split("/").pop() ?? "";
         if (item.object === targetObjectId || uidTail === targetObjectId) {
@@ -344,7 +346,6 @@ export async function executeOfficeConnectorTool(
           };
         }
       }
-      if (pages >= 6) break;
     }
     return {
       isError: true,
@@ -353,7 +354,7 @@ export async function executeOfficeConnectorTool(
   }
 
   if (name === CALENDAR_LIST_SOURCES_TOOL_NAME) {
-    const feeds = await rt.configStore.listCalendarFeeds();
+    const feeds = (await rt.configStore.listCalendarFeeds()).filter(calendarVisible);
     const visible = feeds.map((f) => ({
       id: f.id,
       name: f.name,
@@ -363,7 +364,7 @@ export async function executeOfficeConnectorTool(
       writable: Boolean(
         f.enabled &&
           f.sourceKind === "macos_calendar" &&
-          f.allowsWrite !== false &&
+          f.allowsWrite === true &&
           Boolean(f.calendarIdentifier?.trim())
       ),
     }));
@@ -383,7 +384,7 @@ export async function executeOfficeConnectorTool(
   }
 
   if (name === CALENDAR_LIST_EVENTS_TOOL_NAME) {
-    const allFeeds = await rt.configStore.listCalendarFeeds();
+    const allFeeds = (await rt.configStore.listCalendarFeeds()).filter(calendarVisible);
     const feeds = selectCalendarFeeds(
       allFeeds,
       typeof args.calendar === "string" ? args.calendar : undefined
@@ -398,9 +399,10 @@ export async function executeOfficeConnectorTool(
     const daysBack = clampInt(args.daysBack, 2, 0, 30);
     const limit = clampInt(args.limit, 30, 1, 50);
     const query = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
-    const minMs = Date.now() - daysBack * 86_400_000;
-    const maxMs = Date.now() + daysAhead * 86_400_000;
-    const untilIso = new Date(maxMs).toISOString();
+    const now = Date.now();
+    const minMs = now - daysBack * 86_400_000;
+    const maxMs = now + daysAhead * 86_400_000;
+    const untilIso = new Date(now).toISOString();
 
     const events: Array<{
       calendarId: string;
@@ -417,12 +419,16 @@ export async function executeOfficeConnectorTool(
     for (const feed of feeds) {
       try {
         const binding = calendarBinding(feed, "details");
-        for await (const page of readCalendar(feed, binding, untilIso, signal)) {
+        for await (const page of readCalendar(feed, binding, untilIso, signal, [], "full", {
+          from: minMs,
+          until: maxMs,
+        })) {
+          if (!page.next) errors.push(...page.gaps.map((gap) => feed.name + ": " + gap));
           for (const item of page.items) {
             const cal = item.calendar;
             if (!cal) continue;
             const startMs = Date.parse(cal.start);
-            if (Number.isFinite(startMs) && (startMs < minMs || startMs > maxMs)) continue;
+            if (startMs < minMs || startMs > maxMs) continue;
             if (query) {
               const hay = `${item.title}\n${item.text}`.toLowerCase();
               if (!hay.includes(query)) continue;
@@ -436,17 +442,15 @@ export async function executeOfficeConnectorTool(
               allDay: Boolean(cal.allDay),
               summary: item.text.slice(0, 400),
             });
-            if (events.length >= limit) break;
           }
-          if (events.length >= limit) break;
         }
       } catch (err) {
         errors.push(`${feed.name}: ${err instanceof Error ? err.message : String(err)}`);
       }
-      if (events.length >= limit) break;
     }
 
     events.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    if (events.length > limit) events.length = limit;
     return {
       outputText: JSON.stringify(
         {

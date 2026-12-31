@@ -79,6 +79,7 @@ export class OfficeWorkbookPackage {
   private sharedStringsCache?: string[] | null;
   private readonly tracker: ZipByteTracker;
   readonly sheets: SheetPart[] = [];
+  readonly changedCells = new Set<Element>();
 
   private constructor(
     readonly zip: JSZip,

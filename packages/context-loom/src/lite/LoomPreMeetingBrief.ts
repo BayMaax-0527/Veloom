@@ -10,8 +10,8 @@ import type {
 import { normalizeEntityKey, resolveEntityAliases } from "./LoomEntityAliases.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { isNotificationPreference, isPreferenceStopped } from "./LoomPreference.js";
-import { evaluateWorkWaiting } from "./LoomWorkWaiting.js";
 import { dueLabel, type Fact, type Original, permitted, refsOf, steps, type Work } from "./LoomWork.js";
+import { evaluateWorkWaiting } from "./LoomWorkWaiting.js";
 
 const UPCOMING_LOOKAHEAD_MS = 60 * 60_000;
 const STARTED_GRACE_MS = 15 * 60_000;
@@ -316,11 +316,11 @@ export function buildPreMeetingBrief(
     db
       .prepare(
         `SELECT * FROM narrative_facts
-         WHERE domain=? AND recorded_until IS NULL AND (invalid_at IS NULL OR invalid_at>?)
+         WHERE domain=? AND recorded_until IS NULL AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?)
          ORDER BY CASE WHEN basis_kind='owner' THEN 0 ELSE 1 END, valid_from DESC, created_at DESC
          LIMIT 200`
       )
-      .all(domain, now) as unknown as Fact[]
+      .all(domain, now, now) as unknown as Fact[]
   ).filter((f) => permitted(db, f, external) && !f.supersession_key?.startsWith("alias_unbind:"));
 
   const ownCommitments: LiteFactView[] = [];

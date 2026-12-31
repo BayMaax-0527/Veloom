@@ -12,6 +12,10 @@ import type { ScheduledTaskRecord, UsageInfo } from "@veloom/shared/Types.js";
 import { OFFICE_TOOL_NAMES, openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { dialog, shell } from "electron";
 import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
+import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
+import { createDynamicToolPiiShield } from "./EgressLedgerService.js";
+import { replicationPythonArgs } from "./ReplicationPrompt.js";
+import { resolveChatTurnPrivacyDecision } from "./TurnPrivacyRouter.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
 import { scopedTools } from "./LiteTools.js";
 import { buildMcpServersForSession } from "./MainAcpSession.js";
@@ -96,7 +100,8 @@ async function confirmScheduledExternal(
 }
 
 export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunContext): Promise<void> {
-  const { task, project, run, signal, emit } = context;
+  const { project, run, signal } = context;
+  let { task } = context;
   const reason = scheduleBlockReason(task);
   if (reason) throw new Error(reason);
   const runStartedAt = Date.now();
@@ -105,8 +110,79 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     throw new Error("已超出设定预算上限，后台定时任务已自动暂停（可在 设置 → 用量与预算 中调整）");
   }
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
-  const native = !isApiProviderId(task.providerId);
   if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
+  const allProfiles = await rt.configStore.listApiProfiles();
+  const scheduled = await buildScheduledPrompt(context, rt);
+  const { additionalDirectories, checkCalendarAccess } = scheduled;
+  const replay = task.selectedSkillId
+    ? await (await import("./ScheduledReplication.js")).prepareScheduledReplay(
+        rt,
+        context,
+        scheduled.inputs,
+        scheduled.missingReferences,
+        permissionPolicy
+      )
+    : undefined;
+  const prompt = [scheduled.prompt, replay?.prompt].filter(Boolean).join("\n\n");
+
+  const currentProfile = isApiProviderId(task.providerId)
+    ? (allProfiles.find((p) => p.id === extractApiProfileId(task.providerId) && p.enabled) ?? null)
+    : null;
+  const privacy = await resolveChatTurnPrivacyDecision({
+    rt,
+    sessionId: run.id,
+    projectId: project.id,
+    currentProviderId: task.providerId,
+    currentProfile,
+    currentModelId: task.modelId,
+    profiles: allProfiles,
+    text: prompt,
+    attachments: [...scheduled.inputs.values()],
+    attachedPaths: scheduled.approvedPaths,
+    protectedFilePatterns: permissionPolicy.protectedFilePatterns,
+  });
+  if (privacy.unavailableError) throw new Error(privacy.unavailableError);
+  const target = privacy.targetOverride;
+  if (target) {
+    task = {
+      ...task,
+      providerId: target.providerId,
+      modelId: target.modelId,
+      thoughtLevel: target.thoughtLevel,
+    };
+    if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
+  }
+  const native = !isApiProviderId(task.providerId);
+  const shield = createDynamicToolPiiShield({
+    initialEnabled: privacy.enablePiiShield,
+    privacyModeEnabled: privacy.privacyModeEnabled,
+    isCloudModel: native || !isLocalOnlyModelEndpoint((target?.profile ?? currentProfile)?.baseUrl),
+    extraVettedToolNames: new Set(["veloom_ask_user", "veloom_present_files"]),
+  });
+  const mask = (text: string) => shield.shield?.mask(text).text ?? text;
+  const emit: ScheduledRunContext["emit"] = (event) => {
+    if (event.type === "text_delta") {
+      const text = shield.pushStream(event.text);
+      if (text) context.emit({ ...event, text });
+    } else context.emit(event);
+  };
+  const flush = () => {
+    const text = shield.flushStream();
+    if (text) context.emit({ type: "text_delta", sessionId: run.id, text });
+  };
+  const guardedTool = async (
+    tools: Awaited<ReturnType<typeof buildApiWorkspaceToolset>>,
+    name: string,
+    args: Record<string, unknown>,
+    abort?: AbortSignal
+  ) => {
+    const actual =
+      name === "veloom_run_python"
+        ? replicationPythonArgs(args, replay?.workspace.capabilities?.pythonInputPaths, shield.shield)
+        : shield.unmaskArgsForTool(name, args);
+    const result = await tools.executeTool(name, actual, abort);
+    return { ...result, outputText: shield.maskToolOutput(result.outputText) };
+  };
   const prepareWorkspace = async () => {
     const options = {
       providerId: task.providerId,
@@ -124,18 +200,6 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       task.selectedSkillId ? "/replay" : task.prompt,
       options
     );
-    const scheduled = await buildScheduledPrompt(context, rt);
-    const { additionalDirectories, checkCalendarAccess } = scheduled;
-    const replay = task.selectedSkillId
-      ? await (await import("./ScheduledReplication.js")).prepareScheduledReplay(
-          rt,
-          context,
-          scheduled.inputs,
-          scheduled.missingReferences,
-          permissionPolicy
-        )
-      : undefined;
-    const prompt = [scheduled.prompt, replay?.prompt].filter(Boolean).join("\n\n");
     const onWrite = (writtenPath: string) => {
       replay?.written(writtenPath);
       markAppWritten(rt, writtenPath);
@@ -154,21 +218,11 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       onDraft: () => syncNewDraftsFromDisk(rt),
       ...replay?.workspace,
     };
-    return {
-      prompt,
-      checkCalendarAccess,
-      skillContext,
-      workspace,
-      onWrite,
-      additionalDirectories,
-      replay,
-      approvedPaths: scheduled.approvedPaths,
-    };
+    return { skillContext, workspace, onWrite, approvedPaths: scheduled.approvedPaths };
   };
   let completed = false;
   if (isApiProviderId(task.providerId)) {
     const profileId = extractApiProfileId(task.providerId);
-    const allProfiles = await rt.configStore.listApiProfiles();
     const profile = allProfiles.find((item) => item.id === profileId && item.enabled);
     if (!profile) throw new Error(`未找到已启用的 API 模型配置「${profileId}」`);
     assertApiProfileCredentialsAvailable(profile, "schedule");
@@ -261,7 +315,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       }
     };
 
-    const { prompt, checkCalendarAccess, skillContext, workspace, replay } = await prepareWorkspace();
+    const { skillContext, workspace } = await prepareWorkspace();
     const mcpSignal = rt.extensionConnections.signal;
     const preparedWebSearch = await prepareTurnWebSearch({
       rt,
@@ -366,14 +420,16 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
             },
             breaker: rt.backgroundLlmCircuitBreaker,
             priority: "background",
-            systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt]
-              .filter(Boolean)
-              .join("\n\n"),
-            messages: [{ role: "user", content: prompt }],
+            systemPrompt: mask(
+              [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt]
+                .filter(Boolean)
+                .join("\n\n")
+            ),
+            messages: [{ role: "user", content: mask(prompt) }],
             tools: toolset.tools,
             executeTool: async (toolName, toolArgs, toolSignal) => {
               attemptMutated = true;
-              return toolset.executeTool(toolName, toolArgs, toolSignal);
+              return guardedTool(toolset, toolName, toolArgs, toolSignal);
             },
             nativeSearch: preparedWebSearch.nativeSearchOptions((svc) => toolset.activateFallbackSearch(svc)),
             callbacks: {
@@ -417,6 +473,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       checkTurnCompletion(outcome.value.stopReason);
       completed = true;
     } finally {
+      flush();
       if (turnStarted || tokensReported || accCostAmount > 0) recordScheduleApiUsage();
       await toolset.dispose();
       await replay?.finish(completed);
@@ -442,16 +499,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     throw new Error(`引擎「${task.providerId}」尚未就绪`);
   }
   signal.throwIfAborted();
-  const {
-    prompt,
-    checkCalendarAccess,
-    skillContext,
-    workspace,
-    onWrite,
-    additionalDirectories,
-    replay,
-    approvedPaths,
-  } = await prepareWorkspace();
+  const { skillContext, workspace, onWrite, approvedPaths } = await prepareWorkspace();
   let lastUsage: UsageInfo | null = null;
   let promptResult: Awaited<ReturnType<AcpGatewaySession["prompt"]>> | null = null;
   let resolvedModelId: string | null = task.modelId ?? null;
@@ -514,7 +562,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           ? async (name, args, toolSignal) => {
               if (!replayHost || !replay.hostNames.includes(name))
                 return { isError: true, outputText: "该定时任务未授权此工具" };
-              return replayHost.executeTool(name, args, AbortSignal.any([promptSignal, toolSignal]));
+              return guardedTool(replayHost, name, args, AbortSignal.any([promptSignal, toolSignal]));
             }
           : undefined
       );
@@ -584,7 +632,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     acpPromptStarted = true;
     try {
       promptResult = await client.prompt(
-        [skillContext.prompt, prompt].filter(Boolean).join("\n\n"),
+        mask([skillContext.prompt, prompt].filter(Boolean).join("\n\n")),
         promptSignal
       );
     } catch (error) {
@@ -596,6 +644,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     checkTurnCompletion(promptResult.stopReason);
     completed = true;
   } finally {
+    flush();
     if (acpPromptStarted || promptResult || lastUsage) {
       try {
         const extracted = extractAcpPromptUsage(promptResult ?? { stopReason: "cancelled" }, lastUsage);

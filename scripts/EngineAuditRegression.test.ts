@@ -157,9 +157,17 @@ test("生产 MCP 构建在 Node 和 Electron/Node 握手、按会话权限列举
       process.execPath,
       { VELOOM_OFFICE_WRITE_MODE: "interactive", VELOOM_OFFICE_APPROVAL_SOCKET: approval.endpoint },
       async (client) => {
+        const edit = { path: swapped, ops: [{ op: "append_paragraph", text: "should not be applied" }] };
+        // The legacy approval socket can authorize a write, but cannot store a draft.
+        for (const args of [edit, { ...edit, mode: "propose" }]) {
+          const proposal = await client.callTool({ name: "veloom_edit_docx", arguments: args });
+          assert.equal(proposal.isError, true);
+          assert.match(JSON.stringify(proposal.content), /无法暂存修订/);
+          assert.equal(await readFile(swapped, "utf8"), "prior");
+        }
         const stale = await client.callTool({
           name: "veloom_edit_docx",
-          arguments: { path: swapped, ops: [{ op: "append_paragraph", text: "should not be applied" }] },
+          arguments: { ...edit, mode: "apply" },
         });
         assert.equal(stale.isError, true);
         assert.match(JSON.stringify(stale.content), /确认期间已变化/);

@@ -28,17 +28,20 @@ async function desktopAccess() {
   });
   try {
     const { findAccess, ReadSession } = await import("../apps/desktop/src/CoreAccess.js");
-    const { net } = (await import(api)) as { net: { fetch: typeof fetch } };
+    const { net, dialog } = (await import(api)) as {
+      net: { fetch: typeof fetch };
+      dialog: typeof import("electron").dialog;
+    };
     const { DesktopLoom } = await import("../apps/desktop/src/DesktopLoom.js");
     const { Notification } = (await import(api)) as { Notification: { mode: string } };
     const { showDesktopNotification } = await import("../apps/desktop/src/MainRuntime.js");
-    return { findAccess, ReadSession, net, DesktopLoom, Notification, showDesktopNotification };
+    return { findAccess, ReadSession, net, dialog, DesktopLoom, Notification, showDesktopNotification };
   } finally {
     imports.deregister();
   }
 }
 
-export const { findAccess, ReadSession, net, DesktopLoom, Notification, showDesktopNotification } =
+export const { findAccess, ReadSession, net, dialog, DesktopLoom, Notification, showDesktopNotification } =
   await desktopAccess();
 
 export const signal = () => new AbortController().signal;

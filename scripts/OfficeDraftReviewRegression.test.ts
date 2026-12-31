@@ -5,22 +5,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { CanvasDraftRecord } from "@veloom/shared";
-import { readCanvasDrafts } from "@veloom/shared/CanvasState.js";
+import { canvasDraftPath, readCanvasDrafts } from "@veloom/shared/CanvasState.js";
 import { readStructuredDocument } from "@veloom/shared/DocumentReader.js";
 import { generatePptxBuffer } from "@veloom/shared/OfficeDeliverables.js";
+import { editDocxInPlace, editXlsxBuffer } from "@veloom/shared/OfficeInPlaceEditor.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { runWorkspaceOfficeEdit } from "@veloom/workspace-mcp/OfficeEditDraftHelper.js";
 import {
   openOfficeWriteApproval,
   requestOfficeDraftStaging,
 } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { Document, Packer, Paragraph } from "docx";
 import ExcelJS from "exceljs";
+import { restorePreEditSnapshot } from "../apps/desktop/src/FileSnapshotStore.js";
+import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import { resolveCanvasDraft } from "../apps/desktop/src/MainRuntimeWorkspace.js";
 import {
   applyStagedOfficeDraft,
   computeFileSha256,
   rejectStagedOfficeDraft,
   stageOfficeEditDraft,
 } from "../apps/desktop/src/OfficeDraftStaging.js";
+import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
 
 async function makeTempDir(prefix: string): Promise<string> {
   const base = await realpath(tmpdir()).catch(() => tmpdir());
@@ -126,6 +132,7 @@ test("OfficeDraftStaging (.docx): stages word-level diff and reject cleans stage
     assert.ok(draft.officeMeta?.diffRows.some((r) => r.before.includes("30") && r.after.includes("20")));
 
     await rejectStagedOfficeDraft({ draft, draftsDir });
+    assert.equal((await readCanvasDrafts(draftsDir)).length, 0);
     assert.equal(existsSync(draft.officeMeta!.stagedPath), false);
     assert.equal(await computeFileSha256(docxPath), beforeHash);
   } finally {
@@ -141,7 +148,11 @@ test("OfficeDraftStaging (.pptx): stages slide-anchored diff and applies cleanly
     const pptxPath = join(root, "deck.pptx");
     const buf = await generatePptxBuffer({
       title: "季度汇报",
-      slides: [{ title: "营收总览", bullets: ["华东区目标 500 万", "华南区目标 300 万"] }],
+      slides: [
+        { title: "开场", bullets: ["[Slide 58]"] },
+        { title: "大纲", bullets: ["A", "B"] },
+        { title: "营收总览", bullets: ["华东区目标 500 万", "华南区目标 300 万"] },
+      ],
     });
     await writeFile(pptxPath, buf);
     const beforeHash = await computeFileSha256(pptxPath);
@@ -160,6 +171,10 @@ test("OfficeDraftStaging (.pptx): stages slide-anchored diff and applies cleanly
     const draft = drafts[0]!;
     assert.equal(draft.officeMeta?.format, "pptx");
     assert.ok(draft.officeMeta?.diffRows.some((r) => r.after.includes("620 万")));
+    assert.deepEqual(
+      draft.officeMeta.diffRows.map((r) => r.anchor),
+      ["Slide 4 · #2"]
+    );
 
     await applyStagedOfficeDraft({ draft, targetPath: pptxPath, draftsDir });
     const textAfter = await readStructuredDocument({ filePath: pptxPath, mode: "read", layer: "text" });
@@ -179,6 +194,16 @@ test("ACP /office-draft bridge routes interactive requests to host staging and r
       ops: [{ op: "set_cell", cell: "A1", value: 1 }],
     });
     assert.equal("unsupported" in res && res.unsupported, true);
+    const unavailable = await runWorkspaceOfficeEdit({
+      tool: "veloom_edit_docx",
+      mode: "propose",
+      path: "plan.docx",
+      ops: [{ op: "replace_text", find: "10", replace: "20" }],
+      approvalEndpoint: noStageServer.endpoint,
+      approveEdit: async () => assert.fail("propose cannot become an overwrite after 501"),
+      applyInPlace: editDocxInPlace,
+    });
+    assert.ok(unavailable.isError);
   } finally {
     await noStageServer.close();
   }
@@ -204,4 +229,196 @@ test("ACP /office-draft bridge routes interactive requests to host staging and r
   } finally {
     await stageServer.close();
   }
+});
+
+test("A second acceptance of the same Office file conflicts, can be saved separately, and rejection clears the record", async (t) => {
+  const root = await makeTempDir("OfficeAcceptance");
+  t.after(async () => {
+    await moveToSystemTrash(root);
+  });
+  const draftsDir = join(root, "drafts");
+  const path = join(root, "plan.docx");
+  const base = await Packer.toBuffer(
+    new Document({ sections: [{ children: [new Paragraph("Amount 10"), new Paragraph("June")] }] })
+  );
+  await writeFile(path, base);
+  const rt = {
+    dataDir: root,
+    draftsDir,
+    resolvingDrafts: new Set(),
+    db: { listProjects: () => [{ path: root }] },
+  } as unknown as MainRuntime;
+  const stage = async (find: string, replace: string) => {
+    const result = await stageOfficeEditDraft({
+      tool: "veloom_edit_docx",
+      rawPath: "plan.docx",
+      projectRoot: root,
+      draftsDir,
+      ops: [{ op: "replace_text", find, replace }],
+    });
+    assert.ok(!result.isError, result.outputText);
+    const { draftId } = JSON.parse(result.outputText);
+    return (await readCanvasDrafts(draftsDir)).find((d) => d.draftId === draftId)!;
+  };
+  const drafts = [await stage("10", "20"), await stage("June", "July")];
+  const revisions = await Promise.all(drafts.map((d) => readFile(d.officeMeta!.stagedPath)));
+  const results = await Promise.all(
+    drafts.map((d) => resolveCanvasDraft(rt, { projectRoot: root, draftId: d.draftId, status: "applied" }))
+  );
+  assert.equal(results.filter((r) => r.ok).length, 1);
+  const winner = results.findIndex((r) => r.ok),
+    other = 1 - winner;
+  const conflict = results[other];
+  assert.ok(!conflict.ok && conflict.conflict);
+  assert.deepEqual(await readFile(path), revisions[winner]);
+  const collision = join(root, "plan-edited.docx");
+  await writeFile(collision, "untouched");
+  const copy = await resolveCanvasDraft(rt, {
+    projectRoot: root,
+    draftId: drafts[other].draftId,
+    status: "applied",
+    saveAsCopy: true,
+  });
+  assert.ok(copy.ok && copy.copyPath);
+  assert.deepEqual(await readFile(copy.copyPath), revisions[other]);
+  assert.equal(await readFile(collision, "utf8"), "untouched");
+  assert.deepEqual(await readFile(path), revisions[winner]);
+  assert.ok((await restorePreEditSnapshot(root, path, drafts[winner].baseRevision!, true)).ok);
+  assert.deepEqual(await readFile(path), base);
+
+  const rejected = await stage("10", "30");
+  assert.ok(
+    (await resolveCanvasDraft(rt, { projectRoot: root, draftId: rejected.draftId, status: "rejected" })).ok
+  );
+  assert.equal(existsSync(rejected.officeMeta!.stagedPath), false);
+  assert.equal(existsSync(canvasDraftPath(draftsDir, rejected.draftId)), false);
+  assert.ok(!(await readCanvasDrafts(draftsDir)).some((d) => d.draftId === rejected.draftId));
+  assert.deepEqual(await readFile(path), base);
+});
+
+test("Review reports numeric to text changes, clears dependent caches only and preserves formulas on disk", async (t) => {
+  const root = await makeTempDir("OfficeTypedValues");
+  t.after(async () => {
+    await moveToSystemTrash(root);
+  });
+  const draftsDir = join(root, "drafts"),
+    targetPath = join(root, "budget.xlsx");
+  const book = new ExcelJS.Workbook();
+  const linked = book.addWorksheet("Summary");
+  linked.getCell("A1").value = { formula: "'Sales Data'!B3+1", result: 111 };
+  linked.getCell("A2").value = { formula: 'LEN("B1")', result: 2 };
+  const sheet = book.addWorksheet("Sales Data");
+  sheet.getCell("A1").value = "July";
+  sheet.getCell("B1").value = 100;
+  sheet.getCell("B2").value = 10;
+  sheet.getCell("B3").value = { formula: "SUM($B$1:B2)", result: 110 };
+  sheet.getCell("C3").value = { formula: "B2+20", result: 30 };
+  await book.xlsx.writeFile(targetPath);
+  const before = await readFile(targetPath);
+  const result = await stageOfficeEditDraft({
+    tool: "veloom_edit_xlsx",
+    rawPath: "budget.xlsx",
+    projectRoot: root,
+    draftsDir,
+    rationale: "更新预算",
+    ops: [
+      { op: "set_cell", sheet: sheet.name, cell: "B1", value: "100" },
+      { op: "set_cell", sheet: sheet.name, cell: "A1", value: "August" },
+    ],
+  });
+  assert.ok(!result.isError, result.outputText);
+  const [draft] = await readCanvasDrafts(draftsDir);
+  assert.deepEqual(
+    draft.officeMeta?.diffRows.map((r) => [r.anchor, r.before, r.after]),
+    [
+      ["Sales Data!A1", "July", "August"],
+      ["Sales Data!B1", "数值 100", '文本 "100"'],
+    ]
+  );
+  assert.equal(draft.officeMeta?.totalChanges, 2);
+  assert.equal(draft.officeMeta?.invalidatedCaches, 2);
+  assert.deepEqual(await readFile(targetPath), before);
+  await applyStagedOfficeDraft({ draft, targetPath, draftsDir });
+  const updated = new ExcelJS.Workbook();
+  await updated.xlsx.readFile(targetPath);
+  const sales = updated.getWorksheet(sheet.name)!;
+  assert.equal(sales.getCell("B1").value, "100");
+  assert.equal(sales.getCell("B3").formula, "SUM($B$1:B2)");
+  assert.equal(sales.getCell("B3").result, undefined);
+  assert.equal(updated.worksheets[0].getCell("A1").result, undefined);
+  assert.equal(updated.worksheets[0].getCell("A2").result, 2);
+  assert.equal(sales.getCell("C3").result, 30);
+  const separate = await editXlsxBuffer(before, [
+    { op: "set_cell", sheet: sheet.name, cell: "B2", value: 20 },
+  ]);
+  assert.equal(separate.invalidatedCaches, 3);
+  const repeated = await editXlsxBuffer(before, [
+    { op: "set_cell", sheet: sheet.name, cell: "B2", value: 10 },
+  ]);
+  assert.equal(repeated.invalidatedCaches, undefined);
+});
+
+test("Direct and MCP proposals never fall through to an in-place edit without a draft channel", async (t) => {
+  const root = await makeTempDir("OfficeProposal");
+  t.after(async () => {
+    await moveToSystemTrash(root);
+  });
+  const path = join(root, "report.docx");
+  const base = await Packer.toBuffer(
+    new Document({ sections: [{ children: [new Paragraph("Amount 10")] }] })
+  );
+  await writeFile(path, base);
+  let approved = 0;
+  const ops = [{ op: "replace_text" as const, find: "10", replace: "20" }];
+  const tool = "veloom_edit_docx";
+  const direct = await buildApiWorkspaceToolset({
+    projectRoot: root,
+    projectName: "Test",
+    draftsDir: "",
+    listMcpServers: async () => [],
+    authorize: async () => {
+      approved++;
+      return true;
+    },
+    onDraft: async () => {},
+    onWrite: () => {},
+  });
+  t.after(() => direct.dispose());
+  for (const mode of [undefined, "propose"] as const) {
+    const out = await direct.executeTool(tool, { path, ops, mode });
+    assert.ok(out.isError);
+    const reply = await runWorkspaceOfficeEdit({
+      tool,
+      path,
+      ops,
+      mode,
+      approveEdit: async () => {
+        approved++;
+        return { absPath: path };
+      },
+      applyInPlace: editDocxInPlace,
+    });
+    assert.ok(reply.isError);
+    assert.equal(approved, 0);
+    assert.deepEqual(await readFile(path), base);
+  }
+  const active = await buildApiWorkspaceToolset({
+    projectRoot: root,
+    projectName: "Test",
+    draftsDir: join(root, "drafts"),
+    listMcpServers: async () => [],
+    onDraft: async () => {},
+    onWrite: () => {},
+  });
+  t.after(() => active.dispose());
+  const proposal = await active.executeTool(tool, { path, ops });
+  assert.equal(JSON.parse(proposal.outputText).staged, true);
+  assert.deepEqual(await readFile(path), base);
+  const applied = await direct.executeTool(tool, { path, ops, mode: "apply" });
+  assert.ok(!applied.isError);
+  assert.equal(approved, 1);
+  assert.match(
+    (await readStructuredDocument({ filePath: path, mode: "read", layer: "text" })).text,
+    /Amount 20/
+  );
 });

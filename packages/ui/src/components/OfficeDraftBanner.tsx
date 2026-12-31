@@ -2,6 +2,7 @@ import type { CanvasDraftRecord } from "@veloom/shared";
 import { Check, FileDiff } from "lucide-react";
 import { useState } from "react";
 import { useT } from "../app/UseLocale.js";
+import { Select } from "../primitives/Select.js";
 import styles from "./OfficeDraftBanner.module.css";
 import { publishWorkbenchFocus } from "./WorkbenchFocusEvents.js";
 
@@ -24,22 +25,43 @@ export function OfficeDraftBanner({
 }: OfficeDraftBannerProps) {
   const { t } = useT();
   const [busy, setBusy] = useState<"apply" | "reject" | null>(null);
+  const [selectedId, setSelectedId] = useState<string>();
   const officeDrafts = drafts.filter((d) => d.status === "pending" && d.kind === "office");
   if (officeDrafts.length === 0) return null;
 
-  const primary = officeDrafts[0]!;
-  const totalChanges = officeDrafts.reduce(
-    (sum, d) => sum + (d.officeMeta?.totalChanges ?? d.officeMeta?.diffRows.length ?? 1),
-    0
-  );
+  const primary = officeDrafts.find((d) => d.draftId === selectedId) ?? officeDrafts[0]!;
+  const changeCount = (draft: CanvasDraftRecord) =>
+    draft.officeMeta?.totalChanges ?? draft.officeMeta?.diffRows.length ?? 1;
 
   return (
     <div className={styles.banner} role="status" data-testid="office-draft-banner">
       <div className={styles.summary}>
         <FileDiff size={14} className={styles.summaryIcon} aria-hidden="true" />
-        <span className={styles.summaryText}>
-          {t("dr.draft.officeBannerSummary", { count: totalChanges })}
-        </span>
+        {officeDrafts.length === 1 ? (
+          <span className={styles.summaryText}>
+            {t("dr.draft.officeBannerSummary", { count: changeCount(primary) })}
+          </span>
+        ) : (
+          <Select
+            size="sm"
+            className={styles.draftPicker}
+            value={primary.draftId}
+            disabled={busy !== null}
+            aria-label={t("dr.draft.viewDiff")}
+            onChange={(event) => setSelectedId(event.target.value)}
+          >
+            {officeDrafts.map((draft, index) => (
+              <option key={draft.draftId} value={draft.draftId}>
+                {t("dr.draft.officeDraftOption", {
+                  index: index + 1,
+                  total: officeDrafts.length,
+                  count: changeCount(draft),
+                })}{" "}
+                · {draft.rationale}
+              </option>
+            ))}
+          </Select>
+        )}
       </div>
       <div className={styles.actions}>
         <button

@@ -3,15 +3,15 @@ import {
   rewriteFormulaReferences,
   type StructureChange,
 } from "./OfficeFormulaReferences.js";
-import { moveComments } from "./OfficeWorksheetComments.js";
-import { adjustRangeListCols } from "./OfficeWorksheetColOps.js";
 import {
   children,
   elements,
-  remove,
   type OfficeWorkbookPackage,
+  remove,
   type SheetPart,
 } from "./OfficeWorkbookPackage.js";
+import { adjustRangeListCols } from "./OfficeWorksheetColOps.js";
+import { moveComments } from "./OfficeWorksheetComments.js";
 
 type RowDeletion = { startRow: number; count: number };
 type RowInsertion = { insertBeforeRow: number; count: number };
@@ -546,6 +546,7 @@ export async function updateStructuralFormulas(
         const after = rewriteFormulaReferences(before, sheet.name, target.name, change);
         if (before === after) continue;
         formula.textContent = after;
+        book.changedCells.add(cell);
         for (const cached of children(cell, "v")) remove(cached);
         cell.removeAttribute("t");
         book.changed(sheet.path);

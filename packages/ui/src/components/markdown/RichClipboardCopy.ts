@@ -452,11 +452,41 @@ function renderBlocksPlainText(nodes: Nodes[], listDepth = 0): string {
     .join("\n\n");
 }
 
+// References may point to definitions after the paragraph or inside a quote.
+// Resolve on this local AST so the same URL policy applies to both channels.
+function resolveClipboardReferences(nodes: Nodes[]) {
+  const definitions = new Map<string, string>();
+  const collect = (children: Nodes[]) => {
+    for (const child of children) {
+      if (child.type === "definition" && !definitions.has(child.identifier))
+        definitions.set(child.identifier, child.url);
+      if (hasChildren(child)) collect(child.children);
+    }
+  };
+  collect(nodes);
+  if (!definitions.size) return;
+  const resolve = (children: Nodes[]) => {
+    for (const [index, child] of children.entries()) {
+      if (child.type === "linkReference" || child.type === "imageReference") {
+        const url = definitions.get(child.identifier);
+        if (url)
+          children[index] =
+            child.type === "linkReference"
+              ? { type: "link", url, children: child.children }
+              : { type: "image", url, alt: child.alt };
+      }
+      if (hasChildren(child)) resolve(child.children);
+    }
+  };
+  resolve(nodes);
+}
+
 export function renderRichMarkdownForClipboard(markdown: string): RichClipboardPayload {
   const raw = stripDocAudioComments(markdown || "");
   const prepared = separateCompactTables(raw);
   try {
     const ast = parseRichMarkdownAst(prepared);
+    resolveClipboardReferences(ast.children);
     const html = renderBlocksHtml(ast.children as Nodes[]);
     const plain = renderBlocksPlainText(ast.children as Nodes[]);
     return { html, plain };

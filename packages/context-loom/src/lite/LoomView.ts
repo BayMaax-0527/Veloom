@@ -4,8 +4,8 @@ import type {
   LiteCardView,
   LiteCitation,
   LiteDomain,
-  LiteFactView,
   LiteFacets,
+  LiteFactView,
   LiteTurn,
   LiteView,
   LiteWorkView,
@@ -13,20 +13,34 @@ import type {
 import { isWorkSettling } from "./LoomInterruptibility.js";
 import { isPreferenceStopped, preferenceEvidenceCount } from "./LoomPreference.js";
 import { listUpcomingMeetings } from "./LoomPreMeetingBrief.js";
-import { evaluateWorkWaiting } from "./LoomWorkWaiting.js";
-import { evidenceForModel } from "./ResearchContract.js";
 import {
+  type Card,
   dueLabel,
+  type Fact,
   getWork,
+  type Original,
   original,
   parse,
   permitted,
   refsOf,
   steps,
-  type Card,
-  type Fact,
   type Work,
 } from "./LoomWork.js";
+import { evaluateWorkWaiting } from "./LoomWorkWaiting.js";
+import { evidenceForModel } from "./ResearchContract.js";
+
+export function citationAudio(o: Original, quote?: string) {
+  const audioSeconds = extractCitationAudioSeconds(o.raw_text, quote);
+  if (audioSeconds === undefined) return {};
+  if (o.category === "capture") {
+    const doc = parse<{ captureDocument?: { projectId: string; relativePath: string } }>(
+      o.metadata_json || "{}"
+    ).captureDocument;
+    if (doc?.projectId && doc.relativePath)
+      return { audioSeconds, projectId: doc.projectId, captureDocumentPath: doc.relativePath };
+  }
+  return { audioSeconds };
+}
 
 function resolveViewClock(db: DatabaseSync, explicitNow?: number): number {
   if (explicitNow !== undefined) return explicitNow;
@@ -132,6 +146,7 @@ export function hydrateLiteViewFromTurnRows(
     domain: LiteDomain,
     r: LiteCitation
   ): LiteCitation & { publicEvidence?: PublicEvidenceViewItem[] } => {
+    if (!r.originalId) return { originalId: "", title: "本人设定", quote: r.quote, factId: r.factId };
     const cacheKey = JSON.stringify([domain, r.originalId, r.quote]);
     let match = cache.get(cacheKey);
     if (!match) {
@@ -161,7 +176,6 @@ export function hydrateLiteViewFromTurnRows(
         const srcMeta = db
           .prepare("SELECT category, project_scope_id FROM sources_cursor WHERE source_id=?")
           .get(o.source_id) as { category?: string; project_scope_id?: string | null } | undefined;
-        const audioSeconds = extractCitationAudioSeconds(o.raw_text, r.quote);
         match = {
           originalId: o.original_id,
           title: o.title,
@@ -170,7 +184,7 @@ export function hydrateLiteViewFromTurnRows(
           at: o.occurred_at,
           ...(srcMeta?.project_scope_id ? { projectId: srcMeta.project_scope_id } : {}),
           ...(srcMeta?.category ? { sourceCategory: srcMeta.category } : {}),
-          ...(audioSeconds !== undefined ? { audioSeconds } : {}),
+          ...citationAudio(o, r.quote),
           ...(publicEvidence?.length ? { publicEvidence } : {}),
         };
       } else {

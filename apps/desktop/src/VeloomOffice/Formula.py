@@ -11,9 +11,12 @@ from tempfile import TemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from lxml import etree as xml
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import get_column_letter, range_boundaries
+from openpyxl.cell.cell import MergedCell
 from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, to_excel
 from openpyxl.worksheet.formula import ArrayFormula
+
+from .ChartCaches import refresh_chart_caches
 
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -59,6 +62,25 @@ def write_dual_formula(ws, coord, formula, cached_decimal_value, number_format=N
         raise ValueError("Supply a rectangular array of cached results")
     last = get_column_letter(anchor.column + len(rows[0]) - 1) + str(anchor.row + len(rows) - 1)
     ref = anchor.coordinate + ":" + last if last != anchor.coordinate else anchor.coordinate
+    # Check the complete destination before touching formats or replacing the anchor.
+    # Only cached followers of this very anchor are replaceable, never other formulas.
+    old = range_boundaries(anchor.value.ref) if isinstance(anchor.value, ArrayFormula) else None
+    if old or array:
+        def inside(box, r, c):
+            return box and box[0] <= c <= box[2] and box[1] <= r <= box[3]
+        new = range_boundaries(ref)
+        for r in range(new[1], new[3] + 1):
+            for c in range(new[0], new[2] + 1):
+                occupied = ws._cells.get((r, c))
+                if occupied is None or occupied is anchor:
+                    continue
+                if (isinstance(occupied, MergedCell) or occupied.data_type == "f" or
+                        (occupied.value is not None and not inside(old, r, c))):
+                    raise ValueError(f"{ws.title}!{occupied.coordinate} occupies the spill range {ref}")
+        if old:
+            for (r, c), cell in ws._cells.items():
+                if inside(old, r, c) and not inside(new, r, c) and cell.data_type != "f" and not isinstance(cell, MergedCell):
+                    cell.value = None
     result = {}
     for dr, row in enumerate(rows):
         for dc, item in enumerate(row):
@@ -221,6 +243,12 @@ def finalize_xlsx_dual_cache(xlsx_path, value_map):
     pending = {}
     dynamic = False
     for (title, coord), entry in value_map.items():
+        if isinstance(entry, (tuple, list)) and len(entry) == 3 and entry[0] is None:
+            # values.update(...) can leave old followers after the same spill shrinks.
+            anchor = entry[2].partition(":")[0]
+            head = value_map.get((title, anchor))
+            if head is not None and (not isinstance(head, (tuple, list)) or len(head) < 3 or head[2] != entry[2]):
+                continue
         pending.setdefault(title, {})[coord] = entry
         dynamic |= isinstance(entry, (tuple, list)) and len(entry) == 3
     path = Path(xlsx_path)
@@ -250,10 +278,7 @@ def finalize_xlsx_dual_cache(xlsx_path, value_map):
                 calc = _ordered(book, "calcPr", {_MAIN + tag for tag in trailing.split()})
             calc.set("fullCalcOnLoad", "1")
             parts["xl/workbook.xml"] = _xml(book)
-            warnings = []
-            if any(n.startswith("xl/charts/") for n in parts):
-                from .ChartCaches import refresh_chart_caches
-                warnings = refresh_chart_caches(parts)
+            warnings = refresh_chart_caches(parts)
             for info in src.infolist():
                 if info.filename in changes:
                     out.writestr(info, changes.pop(info.filename))

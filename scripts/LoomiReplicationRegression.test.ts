@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import type { MessageRecord } from "@veloom/shared/Types.js";
+import type { HistoryScope } from "../apps/desktop/src/ConversationHistory.js";
 import type { PromptAttachment } from "@veloom/shared/CoreTypes.js";
 import {
   controlLoomiReplication,
@@ -12,7 +14,7 @@ import {
   rememberLoomiInputs,
 } from "../apps/desktop/src/LoomiReplication.js";
 import type { ChatInput, ForegroundRun } from "../apps/desktop/src/LoomiRuns.js";
-import { startReplicationGoal } from "../apps/desktop/src/ReplicationPrompt.js";
+import { currentReplicationInputs, startReplicationGoal } from "../apps/desktop/src/ReplicationPrompt.js";
 import { DEFAULT_PERMISSION_POLICY } from "../packages/config-store/src/StoreHelpers.js";
 import { deferred, runtime } from "./LoomCoreWorkerTestHarness.js";
 
@@ -22,6 +24,10 @@ const { getSessionActiveGoalRow, setSessionActiveGoalRow } = await import(
 const { LoomiRuns } = await import("../apps/desktop/src/LoomiRuns.js");
 const { initAgentRuntimeServices } = await import("../apps/desktop/src/MainRuntimeAgent.js");
 const { prepareFiles, selectFiles } = await import("../apps/desktop/src/LoomiFiles.js");
+
+const { prepareReplicationTurn } = await import("../apps/desktop/src/ReplicationTurn.js");
+const { SessionScratchWorkspace } = await import("../apps/desktop/src/SessionScratchWorkspace.js");
+const { executeBoundGoalTool } = await import("../apps/desktop/src/GoalTools.js");
 
 const request: ChatInput = { op: "chat", text: "/replicate", projectId: "demo", domain: "work" };
 const sid = loomiReplicationId(request);
@@ -246,7 +252,7 @@ test("Loomi serializes an interjection behind the yielded waiter and keeps ordin
   });
 });
 
-test("main chat restores the same pending card and recorded partial answers after restart, without starting idle rounds", async (t) => {
+async function mainChat(t: TestContext) {
   const { rt, store, restart } = await fixture(t);
   const session = "main-chat";
   store.db.exec(
@@ -258,6 +264,11 @@ test("main chat restores the same pending card and recorded partial answers afte
     setSessionActiveGoal: (id: string, goal: Record<string, unknown> | null) =>
       setSessionActiveGoalRow(store.db, id, goal),
   });
+  return { rt, session, restart };
+}
+
+test("main chat restores the same pending card and recorded partial answers after restart, without starting idle rounds", async (t) => {
+  const { rt, session, restart } = await mainChat(t);
   const goal = startReplicationGoal(rt.goalDriver, session, "/replicate", {
     mode: "replicate",
     inputMessageId: "start",
@@ -323,4 +334,356 @@ test("main chat restores the same pending card and recorded partial answers afte
   assert.equal(rt.goalDriver.onTurnSettled(session, "completed"), false);
   rt.goalDriver.clearGoal(session);
   assert.equal(rt.goalDriver.onTurnSettled(session, "completed"), false);
+});
+
+async function materials(t: TestContext) {
+  const { rt, session, restart } = await mainChat(t);
+  const project = rt.db.listProjects()[0];
+  const scratch = new SessionScratchWorkspace(rt.dataDir, () => true);
+  Object.assign(rt, { portableRuntimeService: { scratch } });
+  const files = await Promise.all(
+    ["common.xlsx", "detail.xlsx", "output.pptx", "second.xlsx", "append.xlsx"].map(async (name) => {
+      const path = join(project.path, "..", name);
+      await writeFile(path, name);
+      return { id: "file:" + path, name, path, kind: "file" as const, replicationStructure: null };
+    })
+  );
+  const history: { role: string; content: string; id: string; attachments: PromptAttachment[] }[] = [];
+  const open = async (
+    id: string,
+    text: string,
+    attachments: PromptAttachment[],
+    controller = new AbortController()
+  ) => {
+    const authorized = new Set(attachments.flatMap((a) => (a.path ? [a.path] : [])));
+    const turn = await prepareReplicationTurn(
+      rt,
+      session,
+      project.path,
+      text,
+      { mode: "replicate" },
+      (anchor, ids, only) =>
+        currentReplicationInputs(text, attachments, history, authorized, anchor, ids, only),
+      undefined,
+      controller.signal,
+      id
+    );
+    history.push({ role: "user", content: text, id, attachments });
+    return turn;
+  };
+  return { rt, session, restart, scratch, files, open, project };
+}
+
+test("a cold main chat verifies each external file, retains steered badges, and reports a replaced input only", async (t) => {
+  const { rt, session, restart, files, open } = await materials(t);
+  const [common, detail, output, first] = files;
+  const a = await open("A", "/replicate", [{ ...first, replicationRole: "target" }]);
+  const extra = await a.supplement([common, detail, output]);
+  const packet = JSON.parse(extra.split("\n")[1]);
+  assert.deepEqual(
+    packet.files.map((file: { role: string }) => file.role),
+    ["source", "source", "target"]
+  );
+  assert.deepEqual([...a.explicitTargets], [first.path]);
+  rt.goalDriver.rememberReplicationQuestion(session, {
+    id: "Q",
+    sessionId: session,
+    mode: "blocking",
+    question: "Which dates?",
+    createdAt: Date.now(),
+  });
+  await a.finish();
+  await rename(detail.path, detail.path + ".old");
+  await writeFile(detail.path, "someone else's document");
+  restart();
+  const restored = await open("reply", "Use the service date", []);
+  assert.equal(restored.runId, a.runId);
+  assert.equal(rt.goalDriver.getGoal(session)?.question?.id, "Q");
+  assert.deepEqual(restored.paths, new Set([common.path, output.path, first.path]));
+  assert.equal(await readFile(common.path, "utf8"), common.name);
+  assert.equal(restored.roles.get(output.path), "target");
+  assert.deepEqual([...restored.explicitTargets], [first.path]);
+  assert.ok(restored.prompt.includes(JSON.stringify([detail.path])));
+  assert.ok(!JSON.stringify(rt.goalDriver.getGoal(session)).includes(common.path));
+  const supplied = await open("replace", "Replacement", [detail]);
+  assert.ok(supplied.paths.has(detail.path));
+  assert.equal(supplied.roles.get(first.path), "target");
+});
+
+test("a second extraction owns its files, even when one path was another task's manual target", async (t) => {
+  const { rt, session, restart, files, open } = await materials(t);
+  const [common, detail, output, first] = files;
+  const a = await open("A", "/replicate A", [{ ...common, replicationRole: "target" }, first]);
+  rt.goalDriver.rememberReplicationQuestion(session, {
+    id: "A-q",
+    sessionId: session,
+    mode: "blocking",
+    question: "A?",
+    createdAt: Date.now(),
+  });
+  const b = await open("B", "/replicate Separate slide deck", [common, detail, output]);
+  assert.notEqual(a.runId, b.runId);
+  assert.ok(!b.paths.has(first.path));
+  assert.ok(!b.prompt.includes(first.path));
+  assert.equal(b.roles.get(common.path), "source");
+  restart();
+  const driver = rt.goalDriver;
+  const before = driver.getGoal(session)!;
+  assert.equal(before.id, b.runId);
+  driver.resumeGoal(session);
+  const continued = await open("b1", "check the deck", []);
+  const again = await open("b2", "review", []);
+  for (const second of [continued, again]) {
+    assert.deepEqual(second.paths, new Set([common.path, detail.path, output.path]));
+    assert.equal(second.roles.get(common.path), "source");
+    assert.equal(second.roles.get(output.path), "target");
+    assert.equal(second.explicitTargets.size, 0);
+  }
+  driver.updateGoal(session, { expectedRevision: driver.getGoal(session)!.revision, status: "complete" });
+  const returned = await open("a2", "Use consolidated accounts", []);
+  assert.equal(returned.runId, a.runId);
+  assert.deepEqual(returned.paths, new Set([common.path, first.path]));
+  assert.equal(returned.roles.get(common.path), "target");
+  assert.equal(driver.getGoal(session)?.question?.id, "A-q");
+});
+
+test("a model-selected continuation rebinds the running turn, tool grants, question and scratch without asking twice", async (t) => {
+  const { rt, session, restart, files, open, scratch } = await materials(t);
+  const [common, detail, output, first] = files;
+  const a = await open("A", "/replicate A", [{ ...first, replicationRole: "target" }]);
+  const lease = await scratch.acquire(session, a.runId);
+  await writeFile(join(lease.dir, "relay.duckdb"), "checkpoint");
+  lease.release();
+  rt.goalDriver.rememberReplicationQuestion(session, {
+    id: "Q",
+    sessionId: session,
+    mode: "blocking",
+    question: "Period?",
+    createdAt: Date.now(),
+  });
+  restart();
+  const driver = rt.goalDriver;
+  const ctrl = new AbortController();
+  const turn = await open("B", "/replicate Carry on", [common, detail, output], ctrl);
+  const bound = turn.paths;
+  const primary = driver.getGoal(session)!;
+  assert.notEqual(primary.id, a.runId);
+  assert.ok(!bound.has(first.path));
+  const select = (expectedRevision: number, resumeRunId: string) =>
+    executeBoundGoalTool(
+      "veloom_update_goal",
+      { expectedRevision, resumeRunId },
+      { sessionId: session, driver, resumeWaiting: turn.resumeWaiting }
+    );
+  assert.ok((await select(primary.revision + 1, a.runId)).isError);
+  assert.ok((await select(primary.revision, "other")).isError);
+  const result = await select(primary.revision, a.runId);
+  assert.ok(!result.isError, result.outputText);
+  const payload = JSON.parse(result.outputText);
+  assert.equal(payload.goal.question.id, "Q");
+  assert.match(payload.context, /relay\.duckdb/);
+  assert.equal(turn.runId, a.runId);
+  assert.equal(driver.getGoal(session)?.id, a.runId);
+  assert.equal(driver.getGoal(session)?.activation, "disarmed");
+  assert.deepEqual(bound, new Set([first.path, common.path, detail.path, output.path]));
+  assert.deepEqual([...turn.explicitTargets], [first.path]);
+  assert.equal(turn.roles.get(output.path), "target");
+  assert.equal(driver.hasPendingRun(session, primary.id), false);
+  const different = new AbortController();
+  driver.stopReplicationTurn(session, different);
+  assert.equal(different.signal.aborted, false);
+  driver.stopReplicationTurn(session, ctrl);
+  assert.equal(ctrl.signal.aborted, true);
+  driver.clearGoal(session);
+  await turn.finish();
+  assert.equal(driver.getGoal(session), null);
+  assert.equal(driver.onTurnSettled(session, "completed"), false);
+});
+
+test("ACP resumes the original run and writes only verified files back to its live tool permissions", async (t) => {
+  const { createAcpHostWorkspaceToolHandler } = await import("../apps/desktop/src/AcpHostWorkspaceTools.js");
+  const { rt, session, files, restart, project, open } = await materials(t);
+  const [common, detail, other] = files;
+  const a = await open("A", "/replicate A", [common]);
+  rt.goalDriver.rememberReplicationQuestion(session, {
+    id: "Q",
+    sessionId: session,
+    mode: "blocking",
+    question: "Date?",
+    createdAt: Date.now(),
+  });
+  restart();
+  const controller = new AbortController();
+  rt.activeTurns.set(session, controller);
+  const b = await open("B", "/replicate Continue A", [detail], controller);
+  const authorizationFile = join(project.path, "Authorized.json");
+  const entry = {
+    authorizationFile,
+    inTurn: true,
+    activeReplication: b,
+    activePythonRunId: b.runId,
+    activeAuthorizedPaths: new Set([detail.path, other.path]),
+    activeEventSessionId: session,
+  } as unknown as import("../apps/desktop/src/MainRuntime.js").LiveSessionEntry;
+  rt.liveSessions.set(session, entry);
+  const host = createAcpHostWorkspaceToolHandler({ rt, sessionId: session, project, entry });
+  const response = await host(
+    "veloom_update_goal",
+    { expectedRevision: rt.goalDriver.getGoal(session)?.revision, resumeRunId: a.runId },
+    controller.signal
+  );
+  assert.equal(Boolean(response.isError), false, response.outputText);
+  assert.equal(entry.activeReplication?.runId, a.runId);
+  assert.equal(entry.activePythonRunId, a.runId);
+  assert.deepEqual(JSON.parse(await readFile(authorizationFile, "utf8")).paths, [common.path, detail.path]);
+  assert.equal(JSON.parse(response.outputText).goal.question.id, "Q");
+});
+
+test("Loomi shows separate command materials, retains the pending grant on a natural continuation and reuses supplement roles", async (t) => {
+  const { rt, runs, store, restart } = await fixture(t);
+  const project = rt.db.listProjects()[0];
+  const batch = await Promise.all(
+    ["manual.xlsx", "A.xlsx", "B.xlsx", "target.pptx"].map(async (name) => {
+      const path = join(project.path, name);
+      await writeFile(path, name);
+      return { id: path, name, kind: "file" as const, path, replicationStructure: null };
+    })
+  );
+  const [manual, ...more] = batch;
+  let firstId = "";
+  await runs.run(request, true, async (run) => {
+    const original = await prepareReplicationTurn(
+      rt,
+      sid,
+      project.path,
+      request.text,
+      { mode: "replicate" },
+      () => new Map([[manual.path, { ...manual, replicationRole: "target" }]]),
+      undefined,
+      run.signal,
+      run.userId
+    );
+    firstId = original.runId;
+    rt.goalDriver.rememberReplicationQuestion(sid, {
+      id: "Q",
+      sessionId: sid,
+      mode: "blocking",
+      question: "Date?",
+      createdAt: Date.now(),
+    });
+    run.bind("original", "demo");
+    run.finish(run.replyId);
+    return run.replyId;
+  });
+  const next = restart();
+  const isolated = await loomiReplicationContext(rt, store.db, sid, {
+    ...request,
+    text: "/replicate A separate deck",
+  });
+  assert.deepEqual(isolated?.restored, []);
+  const supplement = { ...request, text: "Here are additional files", attachments: more };
+  await next.run(supplement, true, async (run) => {
+    const prior = await loomiReplicationContext(rt, store.db, sid, supplement);
+    assert.equal(prior?.restored.length, 1);
+    assert.equal(prior?.restored[0].replicationRole, "target");
+    const resumed = await prepareReplicationTurn(
+      rt,
+      sid,
+      project.path,
+      supplement.text,
+      { mode: "replicate" },
+      () => new Map(more.map((file) => [file.path, file])),
+      undefined,
+      run.signal,
+      run.userId
+    );
+    assert.equal(resumed.runId, firstId);
+    assert.deepEqual([...resumed.roles.values()], ["target", "source", "source", "target"]);
+    assert.deepEqual([...resumed.explicitTargets], [manual.path]);
+    run.finish(run.replyId);
+    return run.replyId;
+  });
+  restart();
+  const restored = await loomiReplicationContext(rt, store.db, sid, { ...request, text: "Continue" });
+  assert.deepEqual(
+    restored?.restored.map((file) => file.replicationRole),
+    ["target", "source", "source", "target"]
+  );
+});
+
+test("a provider handoff cannot restore excluded files, and an explicit reattachment remains available", async (t) => {
+  const { rt, session, files, open, project, restart } = await materials(t);
+  const [blocked, retained, reattached] = files;
+  const original = [blocked, retained, reattached];
+  const a = await open("A", "/replicate", original);
+  const { prepareHandoff } = await import("../apps/desktop/src/ChatHandoff.js");
+  const raw = [
+    {
+      id: "A",
+      sessionId: session,
+      providerId: "old",
+      role: "user",
+      content: "/replicate",
+      attachments: original,
+    },
+  ] as MessageRecord[];
+  const destination = {
+    ...rt.db.getSession(session)!,
+    projectId: project.id,
+    providerId: "new",
+    title: "Test",
+  };
+  let scope: HistoryScope | null = null;
+  Object.assign(rt.db, {
+    listMessages: () => raw,
+    historyScope: () => scope,
+    saveHistoryScope: (_id: string, value: HistoryScope) => {
+      scope = value;
+    },
+  });
+  Object.assign(rt.mainWindow!, { isFocused: () => true, isMinimized: () => false });
+  const signal = new AbortController().signal;
+  const transfer = prepareHandoff(rt, destination, null, raw, [reattached], "continue", signal, false);
+  const request = rt.pendingPermissions.values().next().value;
+  assert.ok(request);
+  request.resolve(JSON.stringify({ mode: "full", selected: [] }));
+  const handoff = await transfer;
+  handoff.commit();
+  assert.deepEqual(handoff.prior[0].attachments, []);
+  const resume = (state: typeof handoff, fresh: PromptAttachment[]) =>
+    prepareReplicationTurn(
+      rt,
+      session,
+      project.path,
+      "continue",
+      { mode: "replicate" },
+      (anchor, ids, only) =>
+        currentReplicationInputs(
+          "continue",
+          fresh,
+          state.prior,
+          new Set(fresh.map((item) => item.path!)),
+          anchor,
+          ids,
+          only
+        ),
+      undefined,
+      signal,
+      "reply",
+      state.materialHistory
+    );
+  const b = await resume(handoff, [reattached]);
+  assert.equal(b.runId, a.runId);
+  assert.deepEqual(b.paths, new Set([reattached.path]));
+  assert.ok(!b.prompt.includes(blocked.path));
+  restart();
+  assert.ok(rt.goalDriver.resumeGoal(session).ok);
+  // A persisted scope may retain an explicit subset of historical materials.
+  rt.db.saveHistoryScope(session, { ...rt.db.historyScope(session)!, materials: { A: [1] } });
+  raw.push({ ...raw[0], id: "reply", providerId: "new", attachments: [reattached] });
+  const next = await prepareHandoff(rt, destination, null, raw, [], "more", signal, false);
+  const c = await resume(next, []);
+  assert.equal(c.runId, a.runId);
+  assert.deepEqual(c.paths, new Set([retained.path, reattached.path]));
+  assert.ok(!c.prompt.includes(blocked.path));
 });

@@ -448,6 +448,26 @@ function isUnsafeAutoAllowPathToken(
   return false;
 }
 
+// Only distinguishes search terms and filenames from desktop automation code.
+// This does not grant permission or exempt any path from the normal policy.
+export function isPlainFileInspection(command: string): boolean {
+  const { segments, hasSubshellOrRedirect } = splitShellSegments(command);
+  return (
+    !hasSubshellOrRedirect &&
+    segments.length > 0 &&
+    segments.every((segment) => {
+      if (hasUnquotedVariableExpansion(segment)) return false;
+      const [program, ...args] = tokenizeShellSegment(segment);
+      if (
+        !program ||
+        !/^(?:(?:\/usr)?\/bin\/)?(?:cat|head|tail|nl|cut|wc|ls|stat|grep|egrep|fgrep|rg)$/.test(program)
+      )
+        return false;
+      return !args.some((arg) => arg === "--pre" || arg.startsWith("--pre="));
+    })
+  );
+}
+
 export function isShellSegmentSafeForAutoAllow(
   segment: string,
   protectedFilePatterns?: string[],

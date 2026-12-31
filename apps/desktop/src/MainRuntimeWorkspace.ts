@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
-import { isAbsolute, join, resolve } from "node:path";
-import { readCanvasDrafts, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
+import { isAbsolute, resolve } from "node:path";
+import { canvasDraftPath, readCanvasDrafts, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
 import type { VeloomPushChannel, VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
 import { readEditableText, resolveProjectPath, saveEditableText } from "@veloom/shared/ProjectFiles.js";
 import { applyTextReplacement } from "@veloom/shared/TextDrafts.js";
@@ -19,7 +18,11 @@ import {
   watchPooledProjectFile,
 } from "./FileWatcherPool.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { applyStagedOfficeDraft, rejectStagedOfficeDraft } from "./OfficeDraftStaging.js";
+import {
+  applyStagedOfficeDraft,
+  OfficeDraftConflict,
+  rejectStagedOfficeDraft,
+} from "./OfficeDraftStaging.js";
 import { type SendRendererEventOptions, sendTypedRendererEvent } from "./SecureIpcPush.js";
 
 export interface LiveSessionForegroundHooks {
@@ -339,20 +342,28 @@ export async function resolveCanvasDraft(
     const ownerRoot = draftProjectRoot(rt, target);
     if (!ownerRoot || !canonicalPathsEqualSync(ownerRoot, root)) throw new Error("该草稿属于另一项目");
     // Rejection remains possible after a file is removed.
-    const file = await resolveProjectPath(root, target.filePath, params.status === "rejected");
+    const file = await resolveProjectPath(
+      root,
+      target.filePath,
+      params.status === "rejected" || target.kind === "office"
+    );
     if (!target.filePath || canonicalPathsEqualSync(file, root)) throw new Error("修订草稿未关联项目文件");
     let updatedContent: string | undefined;
     let revision: string | undefined;
+    let copyPath: string | undefined;
     if (target.kind === "office") {
       if (params.status === "applied") {
         const applied = await applyStagedOfficeDraft({
           draft: target,
           targetPath: file,
           draftsDir: rt.draftsDir,
+          dataDir: rt.dataDir,
+          saveAsCopy: params.saveAsCopy,
         });
+        copyPath = applied.copyPath;
         revision = applied.revision;
-        markAppWritten(rt, file);
-        rt.loomCore?.workspaceSaved?.(file);
+        markAppWritten(rt, copyPath ?? file);
+        rt.loomCore?.workspaceSaved?.(copyPath ?? file);
       } else {
         await rejectStagedOfficeDraft({ draft: target, draftsDir: rt.draftsDir });
       }
@@ -377,10 +388,15 @@ export async function resolveCanvasDraft(
       markAppWritten(rt, file);
     }
     const resolved = { ...target, status: params.status };
-    await writeCanvasDraft(rt.draftsDir, resolved);
+    if (target.kind === "office" && params.status === "rejected") {
+      rt.knownDraftIds?.delete(target.draftId);
+    } else {
+      await writeCanvasDraft(rt.draftsDir, resolved);
+    }
     sendEvent(rt, { type: "draft_updated", draft: resolved });
-    return { ok: true, updatedContent, revision };
+    return { ok: true, updatedContent, revision, ...(copyPath ? { copyPath } : {}) };
   } catch (error) {
+    if (error instanceof OfficeDraftConflict) return { ok: false, error: error.message, conflict: true };
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   } finally {
     rt.resolvingDrafts.delete(params.draftId);
@@ -422,9 +438,9 @@ export async function syncNewDraftsFromDisk(rt: MainRuntime): Promise<void> {
       for (const stale of candidates) {
         if (stale.kind === "office") {
           await rejectStagedOfficeDraft({ draft: stale, draftsDir: rt.draftsDir }).catch(() => {});
+          continue;
         }
-        const key = createHash("sha256").update(stale.draftId).digest("hex");
-        await trashItem(join(rt.draftsDir, `${key}.json`)).catch(() => {});
+        await trashItem(canvasDraftPath(rt.draftsDir, stale.draftId)).catch(() => {});
       }
     }
   }

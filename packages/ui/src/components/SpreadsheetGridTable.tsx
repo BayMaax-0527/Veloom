@@ -1,6 +1,6 @@
+import type { SpreadsheetPreviewData } from "@veloom/shared";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import type React from "react";
-import type { SpreadsheetPreviewData } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
@@ -157,6 +157,7 @@ export function SpreadsheetGridTable({
               </td>
               {Array.from({ length: colCount }).map((_, c) => {
                 const cell = cells[c] ?? "";
+                const label = sheet.rows[origRow]?.[c] ?? cell;
                 const isEditingThis = editMode && editingCell?.r === dispRow && editingCell?.c === c;
                 const cellRefKey = `${sheet.name}!${colIndexToLetter(c + columnOffset)}${origRow + rowOffset + 1}`;
                 const isDirty = editMode && dirtySet.has(cellRefKey);
@@ -203,7 +204,7 @@ export function SpreadsheetGridTable({
                       onStartInlineEdit(dispRow, c, cell);
                     }}
                     onMouseEnter={() => onExtendDragSelection(dispRow, c)}
-                    title={cell}
+                    title={label}
                   >
                     {isEditingThis ? (
                       <input
@@ -234,7 +235,7 @@ export function SpreadsheetGridTable({
                         }}
                       />
                     ) : (
-                      cell
+                      label
                     )}
                   </td>
                 );

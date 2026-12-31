@@ -293,6 +293,7 @@ test("R2 Loomi ACP can run Python and manage jobs only while bound to a replicat
   const key = "portable-py:session-run:" + JSON.stringify([eventId, normalizePathForCompare(root)]);
   let executions = 0;
   const rt = {
+    cachedPreferences: { projectReadOnlyMounts: {} },
     apiSessionApprovedPermissions: new Map([[eventId, new Set([key])]]),
     configStore: { getPermissionPolicy: async () => ({ rememberSessionApprovals: true }) },
     activeTurns: new Map([[eventId, new AbortController()]]),

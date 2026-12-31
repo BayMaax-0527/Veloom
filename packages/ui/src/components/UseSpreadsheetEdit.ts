@@ -184,7 +184,9 @@ export function useSpreadsheetEdit({
       const absRow = (rowItem?.origRow ?? r) + (sheet.rowOffset ?? 0) + 1;
       const absCol = c + (sheet.columnOffset ?? 0);
       const cellRef = `${colIndexToLetter(absCol)}${absRow}`;
-      return parseExcelInputToOp(sheet.name, cellRef, nextRaw);
+      const previousNumber = sheet.numericRows?.[rowItem?.origRow ?? r]?.[c];
+      const op = parseExcelInputToOp(sheet.name, cellRef, nextRaw, previousNumber);
+      return previousNumber != null && op.value === previousNumber ? null : op;
     },
     []
   );

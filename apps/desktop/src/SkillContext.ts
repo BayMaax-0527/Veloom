@@ -40,7 +40,10 @@ export async function readSkillInstructions(
     if (!store) throw new Error("当前会话无法读取技能分片。");
     return store.readPersonalSkillShard(skill.managedPersonalId, shard, skill.shards);
   }
-  return [(await readEditableText(skill.path)).content, shardIndex(skill)].filter(Boolean).join("\n\n");
+  const { content, revision } = await readEditableText(skill.path);
+  if (skill.contentSha256 && revision !== skill.contentSha256)
+    throw new Error("参数对照表已被外部修改，请核对后重新保存。");
+  return [content, shardIndex(skill)].filter(Boolean).join("\n\n");
 }
 
 export async function loadSkillContext(
@@ -58,6 +61,7 @@ export async function loadSkillContext(
     continuation?: SessionGoalState["replication"];
     selectedSkillId?: string;
     scheduled?: boolean;
+    canStartReplication?: boolean;
   }
 ): Promise<{
   skills: SkillInfo[];
@@ -184,7 +188,12 @@ export async function loadSkillContext(
   }
   lines.push("</veloom_active_skills>");
   if (replication)
-    selectedSkillPrompt = [replicationPrompt(replication.binding, options.scheduled), selectedSkillPrompt]
+    selectedSkillPrompt = [
+      options.canStartReplication === false
+        ? "本次仍可按核心逻辑优先、版式参数作参照的原则核对材料。当前任务权限未提供计算与独立彩排，说明实际完成的部分。"
+        : replicationPrompt(replication.binding, options.scheduled),
+      selectedSkillPrompt,
+    ]
       .filter(Boolean)
       .join("\n");
   const catalogPrompt = lines.join("\n");

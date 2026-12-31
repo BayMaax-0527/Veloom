@@ -1,20 +1,39 @@
 import { lstat } from "node:fs/promises";
 import { extname } from "node:path";
 import {
+  type Binding,
   check,
   hash,
   key,
-  type Binding,
   type Original,
   type ReadIndex,
 } from "@veloom/context-loom/core/Contracts.js";
 import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import { readOptional, resolveUnder } from "./BackupFiles.js";
+import { type LocalRead, nativeCaptureRead, type VisualRead } from "./CoreCaptureVision.js";
 import { maxOfficeBytes, officeTypes, readOfficeText } from "./CoreOffice.js";
-import { nativeCaptureRead, type LocalRead, type VisualRead } from "./CoreCaptureVision.js";
 import { inboxAsset, inboxAssetDigest, matchesInboxAsset } from "./QuickInboxStorage.js";
 
-type Attachment = { rel: string; origin?: string };
+type Attachment = { rel: string; origin?: string; captureDocument?: Original["captureDocument"] };
+
+// Decode the app-generated fileDescription row, never a path copied from the note.
+// QuickInbox escapes these rows in pasted text. The existing snapshot remains the read target.
+function capturedMarkdown(line: string): Original["captureDocument"] {
+  const [label, path, workspace, root, id, absolute] = line.split("\x60");
+  if (
+    label !== "- 项目内文件：" ||
+    workspace !== "（原地引用） · 工作区：" ||
+    !root ||
+    !id?.startsWith("（") ||
+    !id.endsWith("） · 原路径：") ||
+    !path ||
+    !/\.(md|markdown)$/i.test(path)
+  )
+    return;
+  const projectId = id.slice(1, -"） · 原路径：".length);
+  if (!projectId || !absolute || !absolute.replaceAll("\\", "/").endsWith("/" + path)) return;
+  return { projectId, relativePath: path };
+}
 type Decoded = { text: string; partial: boolean; visual?: boolean };
 export interface CaptureBudget {
   images: number;
@@ -49,11 +68,20 @@ export function captureBody(body: string, day: string) {
         assets.length < 14 &&
         !!file === /\.(?:txt|docx|pptx|xlsx|pdf)$/.test(rel)
       )
-        assets.push({ rel, origin: file?.[2] });
+        assets.push({
+          rel,
+          origin: file?.[2],
+          ...(file && body.includes("veloom-audio:") ? { captureDocument: capturedMarkdown(line) } : {}),
+        });
       else missing = true;
       return "";
     })
     .trim();
+  const doc = assets[0]?.captureDocument;
+  // Bind the note itself only for the generated single-document capture.
+  if (assets.length !== 1 || !doc || content.split("\n", 2)[1] !== "来源路径：" + doc.relativePath) {
+    for (const asset of assets) delete asset.captureDocument;
+  }
   return { content, assets, missing };
 }
 
@@ -164,7 +192,9 @@ export class CaptureAttachments {
           "无效附件"
         );
         const stamp =
-          "capture-v1:" + hash(object, entry.object, entry.when, mode, mode === "vision" ? engine : "");
+          "capture-v1:" +
+          hash(object, entry.object, entry.when, mode, mode === "vision" ? engine : "") +
+          (asset.captureDocument ? ":" + hash(asset.captureDocument) : "");
         const known = active.get(object);
         const bytes = readOptional(path);
         const after = await lstat(resolveUnder(dir, asset.rel));
@@ -202,6 +232,7 @@ export class CaptureAttachments {
           actor,
           locator: day + "#" + entry.object,
           title: day + " 收集附件",
+          ...(asset.captureDocument ? { captureDocument: asset.captureDocument } : {}),
           text,
         });
         this.seen.add(object);

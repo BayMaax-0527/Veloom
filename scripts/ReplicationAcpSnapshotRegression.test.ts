@@ -166,8 +166,8 @@ for (const loomi of [false, true])
       const entry = {
         inTurn: true,
         activeEventSessionId: eventId,
-        activeAuthorizedPaths: new Set([external]),
-        activeReplication: { binding, runId: goal.id, paths: new Set([fromFolder]) },
+        activeAuthorizedPaths: new Set([external, other]),
+        activeReplication: { binding, runId: goal.id, paths: new Set([external, fromFolder]) },
       } as unknown as LiveSessionEntry;
       const manager = new SessionWorkflowManager({
         getPlanMode: () => false,

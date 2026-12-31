@@ -281,8 +281,18 @@ export async function handleAcpPermissionRequest(
   const permitRemember =
     !isTaintedHighRisk && Boolean(verdict.allowRemember && policy.rememberSessionApprovals);
   const effectiveOptions = filterSafeUserPermissionOptions(params.options, permitRemember);
-  if (!effectiveOptions.some((o) => o.kind === "allow_once" || o.kind === "allow_always"))
+  if (!effectiveOptions.some((o) => o.kind === "allow_once" || o.kind === "allow_always")) {
+    if (params.options.some((o) => o.kind === "allow_always")) {
+      sendEvent(rt, {
+        type: "notice",
+        sessionId: eventSessionId,
+        severity: "warning",
+        title: t("rt.perm.noOnceTitle"),
+        description: t("rt.perm.noOnceDetail", { action: verdict.title }),
+      });
+    }
     return { outcome: { outcome: "cancelled" } };
+  }
 
   const taintSummaryNote = isTaintedHighRisk
     ? `[Taint Gate: this turn read external untrusted input (${entry.turnTaintGuard!.getTaintedSources().slice(0, 4).join(", ")}); single-use confirmation required]`
@@ -410,8 +420,7 @@ export async function handleAcpPermissionRequest(
   let wireOptionId = chosenOptionId;
   if (chosenOpt.kind === "allow_always" && permitRemember && verdict.permKey && allowOpt) {
     entry.approvedPermissionKeys.add(verdict.permKey);
-    const onceOpt = params.options.find((o) => o.kind === "allow_once");
-    if (onceOpt) wireOptionId = onceOpt.optionId;
+    wireOptionId = allowOpt.optionId;
   }
   await captureApprovedEditCheckpoints();
   if (!current()) return { outcome: { outcome: "cancelled" } };

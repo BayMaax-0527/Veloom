@@ -47,6 +47,7 @@ export interface PackCleanZipResult {
   relativePath?: string;
   entryCount?: number;
   skippedJunkCount?: number;
+  skippedProtectedCount?: number;
   skippedSymlinks?: string[];
   totalBytes?: number;
   error?: string;
@@ -419,6 +420,9 @@ export function useWorkspaceBatchPack(params: {
           }
           if (res.skippedSymlinks && res.skippedSymlinks.length > 0) {
             msg += translate("sf.batchPack.zipSymlinksSkipped", { count: res.skippedSymlinks.length });
+          }
+          if (res.skippedProtectedCount) {
+            msg += translate("sf.batchPack.zipProtectedSkipped", { count: res.skippedProtectedCount });
           }
           onNotify(msg);
           onClearSelection?.();

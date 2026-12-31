@@ -54,7 +54,7 @@ export function buildAcpWorkbenchGuide(input: AcpWorkbenchGuideInput): string {
       isLoomi,
       hasCharts,
       hasSurface,
-      hasMailOrCalendar: true,
+      hasMailOrCalendar: !isLoomi,
     }),
     isLoomi
       ? `- PDF 文档：读取 PDF（含页码、书签、表单与扫描件 OCR 回退）优先调 veloom_read_pdf。`

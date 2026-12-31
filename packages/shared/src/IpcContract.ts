@@ -227,6 +227,7 @@ export interface VeloomInvokeContractMap {
   "veloom:quickInbox:submit": FnContract<VeloomApi["quickInbox"]["submit"]>;
   "veloom:speech:getStatus": FnContract<VeloomApi["speech"]["getStatus"]>;
   "veloom:speech:startSession": FnContract<VeloomApi["speech"]["startSession"]>;
+  "veloom:speech:cancelFileTranscribe": FnContract<VeloomApi["speech"]["cancelFileTranscribe"]>;
   "veloom:speech:transcribeWorkspaceMedia": FnContract<VeloomApi["speech"]["transcribeWorkspaceMedia"]>;
   "veloom:speech:ingestDocToLoomi": FnContract<VeloomApi["speech"]["ingestDocToLoomi"]>;
   "veloom:runtime:getStatus": FnContract<VeloomApi["portableRuntime"]["getStatus"]>;

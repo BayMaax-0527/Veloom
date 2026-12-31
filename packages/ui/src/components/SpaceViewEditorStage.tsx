@@ -19,6 +19,7 @@ import { AppWindow, ArrowLeft, ExternalLink, FileText, MessageSquare } from "luc
 import React from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
+import { applyWorkbenchDraft } from "./ApplyWorkbenchDraft.js";
 import { flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
@@ -45,12 +46,12 @@ import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { SpaceExtraFormatStage, SpaceExtraFormatToolbar } from "./SpaceExtraFormatStage.js";
 import {
   type CanvasAnchor,
-  type SpaceAskAiHandler,
   classifyFileEntry,
   fileQuestion,
   matchesDeletedPath,
   observeHiddenMediaPause,
   pauseMediaElementsIn,
+  type SpaceAskAiHandler,
   subscribeProjectFileDeleted,
 } from "./SpaceViewHelpers.js";
 
@@ -345,15 +346,17 @@ export function SpaceViewEditorStage({
   }
 
   async function handleApplyOfficeDraft(aiDraft: CanvasDraftRecord) {
-    onMarkSelfSave?.(true);
-    const res = await getVeloomClient().files.applyDraft(aiDraft.draftId, project.path);
+    const res = await applyWorkbenchDraft(aiDraft, project.path, manualDirtyRef.current);
+    if (!res) return;
     if (!res.ok) {
-      onMarkSelfSave?.(false);
       onStatusMessage(res.error || t("dr.pane.applyDraftFailed"));
       return;
     }
-    onMarkSelfSave?.(true);
-    await onReloadFromDisk(true);
+    if (res.copyPath) onStatusMessage(t("dr.pane.applyDraftOk", { target: res.copyPath }));
+    else if (!manualDirtyRef.current) {
+      onMarkSelfSave?.(true);
+      await onReloadFromDisk(true);
+    }
     await onRefreshDrafts?.();
     await onRefreshFiles();
   }

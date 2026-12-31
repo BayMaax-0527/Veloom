@@ -2,6 +2,7 @@ import type { PortableRuntimeProgress, PortableRuntimeSource } from "@veloom/sha
 import { session } from "electron";
 import { z } from "zod";
 import { hasPendingGoalRun } from "./GoalDriverHelpers.js";
+import { isLoomiReplication, readLoomiGoal } from "./LoomiReplication.js";
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { PortableRuntimeService } from "./PortableRuntimeService.js";
@@ -21,7 +22,10 @@ async function resolveSystemProxyEnvForUrl(targetUrl: string): Promise<Record<st
   return env;
 }
 
-export function createPortableRuntimeService(rt: MainRuntime): PortableRuntimeService {
+export function createPortableRuntimeService(
+  rt: MainRuntime,
+  loomReady?: Promise<unknown>
+): PortableRuntimeService {
   const service = new PortableRuntimeService({
     dataDir: rt.dataDir,
     fetchImpl: electronFetch,
@@ -30,15 +34,22 @@ export function createPortableRuntimeService(rt: MainRuntime): PortableRuntimeSe
       sendTypedRendererEvent(rt.mainWindow, "veloom:runtime:installProgress", progress);
     },
   });
-  void service.scratch
-    .collectExpired((sessionId, runId) => {
-      if (sessionId === `schedule:${runId}`) {
-        const run = rt.db?.getTaskRun(runId);
-        return Boolean(run?.replication && (run.status === "partial" || run.status === "running"));
-      }
-      const goal = rt.db?.getSessionActiveGoal?.(sessionId);
-      return hasPendingGoalRun(goal, runId);
-    })
+  // Startup is concurrent. The chat database cannot answer for a Loomi session.
+  void Promise.resolve(loomReady)
+    .then(() =>
+      service.scratch.collectExpired((sessionId, runId) => {
+        if (sessionId === `schedule:${runId}`) {
+          const run = rt.db?.getTaskRun(runId);
+          return Boolean(run?.replication && (run.status === "partial" || run.status === "running"));
+        }
+        if (isLoomiReplication(sessionId)) {
+          const db = rt.loomCore?.loomDb;
+          return !db?.isOpen || hasPendingGoalRun(readLoomiGoal(db, sessionId), runId);
+        }
+        const goal = rt.db?.getSessionActiveGoal?.(sessionId);
+        return hasPendingGoalRun(goal, runId);
+      })
+    )
     .catch(() => {});
   return service;
 }

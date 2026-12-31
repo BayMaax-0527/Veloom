@@ -93,6 +93,8 @@ export interface PortablePythonToolContext {
   sessionId?: string;
   runId?: string;
   authorizedLocalPaths?: ReadonlySet<string>;
+  sessionAttachmentPaths?: ReadonlySet<string>;
+  readOnlyMountDirs?: readonly string[];
   replication?: boolean;
   rehearsal?: boolean;
   jobRegistry?: JobRegistry;
@@ -326,6 +328,11 @@ export async function executePortablePythonTool(
     requireNetworkIsolation: ctx.localOnly,
     rehearsal: ctx.rehearsal,
     authorizedLocalPaths: ctx.authorizedLocalPaths,
+    sessionAttachmentPaths: ctx.sessionAttachmentPaths,
+    readOnlyMountDirs: [
+      ...(ctx.readOnlyMountDirs ?? []),
+      ...(ctx.permissionPolicy?.trustedExternalReadDirs ?? []),
+    ],
     jobRegistry: ctx.jobRegistry,
     signal: ctx.signal,
     label: typeof args.label === "string" ? args.label.trim().slice(0, 80) : undefined,
@@ -343,6 +350,8 @@ export async function executePortablePythonTool(
           backgrounded: true,
           jobId: res.jobId,
           message: "脚本已转入后台任务队列。可用 veloom_job_output 读取实时输出或等待完成。",
+          stdoutTruncated: res.stdoutTruncated,
+          stderrTruncated: res.stderrTruncated,
           initialStdout: res.stdout || "",
           initialStderr: res.stderr || "",
         },
@@ -360,6 +369,8 @@ export async function executePortablePythonTool(
       {
         ok: res.ok,
         exitCode: res.exitCode ?? null,
+        stdoutTruncated: res.stdoutTruncated,
+        stderrTruncated: res.stderrTruncated,
         stdout: res.stdout || "",
         stderr: res.stderr || "",
         ...(res.error ? { error: res.error } : {}),

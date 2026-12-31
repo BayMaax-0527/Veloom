@@ -137,7 +137,10 @@ export async function extractWorkspaceZipToSubfolder(
         return { ok: false, error: `安全拦截：无法解压到受保护路径（${blocked.reason}）` };
       }
 
-      await safeExtractZipArchive(filePath, safeTargetDir, {
+      const files = inspected.allEntries
+        .filter((entry) => !entry.isDirectory)
+        .map((entry) => entry.normalizedPath);
+      await safeExtractZipArchive({ bytes: rawBuf, files }, safeTargetDir, {
         mergeIntoDest: false,
         maxUncompressedBytes,
         preserveExecutableMode: false,

@@ -1,12 +1,11 @@
-import { randomUUID } from "node:crypto";
 import type * as acp from "@agentclientprotocol/sdk";
 import { acpSteerStrategyToUiMode, detectAcpSteerStrategy, isApiProviderId } from "@veloom/acp-gateway";
 import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
-import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
-import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
 import type { PromptAttachment, TimelineBlock, TurnInboxItem } from "@veloom/shared/Types.js";
+import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import { restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { buildUserSteerMarkerBlocks } from "./DirectTurnSteer.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
@@ -132,19 +131,12 @@ export function createAcpActiveSteerHandler(
       for (const att of safeAttachments) {
         if (att.path) ctx.sessionAuthorizedPaths.add(att.path);
       }
-      if (ctx.entry.authorizationFile) {
-        await writeStateJson(ctx.entry.authorizationFile, {
-          paths: [...ctx.sessionAuthorizedPaths],
-          turnId: randomUUID(),
-          scopes: ctx.entry.activeDocumentScopes ? Object.fromEntries(ctx.entry.activeDocumentScopes) : {},
-        }).catch(() => {});
-      }
     }
 
+    const supplement = await ctx.entry.activeReplication?.supplement(safeAttachments);
+    if (safeAttachments.length) await writeAcpTurnAccess(ctx.entry);
     const blocks = await buildPromptBlocks(ctx.rt, {
-      text: [await ctx.entry.activeReplication?.supplement(safeAttachments), item.text.trim()]
-        .filter(Boolean)
-        .join("\n\n"),
+      text: [supplement, item.text.trim()].filter(Boolean).join("\n\n"),
       assertInsideProject: ctx.strictProjectFiles
         ? (path, root) => resolveProjectPath(root, path)
         : undefined,

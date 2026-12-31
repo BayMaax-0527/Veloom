@@ -1,5 +1,5 @@
 import type { LiteDomain, LiteFactView, LiteMemoryDrawerView } from "@veloom/shared/LoomLite.js";
-import { ChevronRight } from "lucide-react";
+import { ArrowLeftRight, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { isImeComposing } from "../app/ImeGuard.js";
@@ -30,7 +30,7 @@ interface SavedReceipt {
 }
 
 export function LoomiMemoryPanel({
-  domain = "work",
+  domain: defaultDomain = "work",
   loomiName = "Loomi",
   active = true,
   onChanged,
@@ -40,7 +40,10 @@ export function LoomiMemoryPanel({
   const [data, setData] = useState<LiteMemoryDrawerView | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [domain, setDomain] = useState(defaultDomain);
+  const [target, setTarget] = useState<string | null>(null);
   const [quickText, setQuickText] = useState("");
+  useEffect(() => setDomain(defaultDomain), [defaultDomain]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState("");
   const [receipt, setReceipt] = useState<SavedReceipt | null>(null);
@@ -111,6 +114,8 @@ export function LoomiMemoryPanel({
       return;
     }
     setEditingId(null);
+    setData(null);
+    setTarget(null);
     setReceipt(null);
     void load(domain);
   }, [active, domain, load]);
@@ -150,8 +155,12 @@ export function LoomiMemoryPanel({
           op: "addStyleRule",
           domain: domainRef.current,
           text: trimmed,
+          ...(target?.trim() ? { scopeTarget: target.trim() } : {}),
         });
-        if (mountedRef.current) setQuickText("");
+        if (mountedRef.current) {
+          setQuickText("");
+          setTarget(null);
+        }
       },
       (reloaded) => {
         const rules = reloaded?.rulesAndPreferences ?? [];
@@ -196,6 +205,12 @@ export function LoomiMemoryPanel({
     return combined;
   }, [data]);
 
+  const aliases =
+    data?.aliases.flatMap((group) =>
+      group.members.filter((m) => m !== group.canonical).map((right) => ({ left: group.canonical, right }))
+    ) ?? [];
+  const separated = data?.unboundAliases ?? [];
+  const nextDomain = domain === "work" ? "personal" : "work";
   const mutedWorks = data?.mutedWorks ?? [];
   const downgradedTopics = data?.downgradedTopics ?? [];
   const quietCount = mutedWorks.length + downgradedTopics.length;
@@ -203,6 +218,17 @@ export function LoomiMemoryPanel({
   return (
     <div className={styles.root}>
       <div className={styles.quickAddRow}>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busyId !== null}
+          title={t("lt.mem.switchDomain", {
+            domain: t(nextDomain === "work" ? "lt.common.work" : "lt.common.personal"),
+          })}
+          onClick={() => setDomain(nextDomain)}
+        >
+          {t(domain === "work" ? "lt.common.work" : "lt.common.personal")} <ArrowLeftRight size={12} />
+        </Button>
         <Input
           size="sm"
           pill
@@ -220,6 +246,15 @@ export function LoomiMemoryPanel({
           aria-label={t("lt.mem.quickAddAria")}
         />
         <Button
+          size="sm"
+          variant="ghost"
+          disabled={busyId !== null}
+          aria-expanded={target !== null}
+          onClick={() => setTarget(target === null ? "" : null)}
+        >
+          {target === null ? t("lt.mem.target") : t("lt.mem.cancelAction")}
+        </Button>
+        <Button
           variant="primary"
           size="sm"
           disabled={busyId !== null || quickText.trim().length < 2}
@@ -229,6 +264,21 @@ export function LoomiMemoryPanel({
         </Button>
       </div>
 
+      {target !== null && (
+        <Input
+          size="sm"
+          value={target}
+          onChange={(e) => setTarget(e.target.value)}
+          placeholder={t("lt.mem.targetHint")}
+          aria-label={t("lt.mem.targetHint")}
+          onKeyDown={(e) => {
+            if (!isImeComposing(e) && e.key === "Enter") {
+              e.preventDefault();
+              handleQuickAdd();
+            }
+          }}
+        />
+      )}
       {receipt && (
         <div role="status" className={styles.receiptBar}>
           <span className={styles.receiptText}>{t("lt.mem.savedReceipt", { text: receipt.text })}</span>
@@ -255,7 +305,7 @@ export function LoomiMemoryPanel({
 
       {loading && !data ? (
         <div className={styles.empty}>{t("lt.mem.loading")}</div>
-      ) : flatItems.length === 0 ? (
+      ) : flatItems.length === 0 && !aliases.length && !separated.length ? (
         <div className={styles.empty}>{t("lt.mem.emptyList")}</div>
       ) : (
         <div className={styles.list}>
@@ -307,7 +357,14 @@ export function LoomiMemoryPanel({
                   </div>
                 ) : (
                   <>
-                    <p className={styles.rowText}>{item.text}</p>
+                    <div className={styles.rowText}>
+                      <span>{item.text}</span>
+                      {item.fact.scopeTarget && item.fact.scopeTarget !== "*" && (
+                        <p className={styles.quietText}>
+                          {t("lt.mem.appliesTo", { target: item.fact.scopeTarget })}
+                        </p>
+                      )}
+                    </div>
                     <div className={styles.rowActions}>
                       <Button
                         size="sm"
@@ -334,6 +391,36 @@ export function LoomiMemoryPanel({
               </div>
             );
           })}
+          {aliases.map(({ left, right }) => (
+            <div className={styles.row} key={JSON.stringify([left, right])}>
+              <p className={styles.rowText}>{t("lt.mem.aliasPair", { left, right })}</p>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busyId !== null}
+                onClick={() =>
+                  void mutate(right, (v) => v.loom2.core.lite({ op: "unbindAlias", domain, left, right }))
+                }
+              >
+                {t("lt.mem.unbind")}
+              </Button>
+            </div>
+          ))}
+          {separated.map(({ factId, left, right }) => (
+            <div className={styles.row} key={factId}>
+              <p className={styles.quietText}>{t("lt.mem.separated", { left, right })}</p>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busyId !== null}
+                onClick={() =>
+                  void mutate(factId, (v) => v.loom2.core.lite({ op: "rebindAlias", domain, factId }))
+                }
+              >
+                {t("lt.mem.rebind")}
+              </Button>
+            </div>
+          ))}
         </div>
       )}
 

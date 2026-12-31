@@ -83,6 +83,7 @@ function decode(day: string, bytes: Buffer) {
             : "";
     const text = content.length > 256000 ? "" : content;
     const captureRole = entry.captureRole;
+    const transcript = assets[0]?.captureDocument;
     return {
       object: entry.id,
       domain,
@@ -93,11 +94,14 @@ function decode(day: string, bytes: Buffer) {
       assets,
       attached: !!assets.length,
       ...(captureRole ? { captureRole } : {}),
-      version: text
-        ? captureRole === "external_clip"
-          ? hash(text, when, "external_clip")
-          : hash(text, when)
-        : "",
+      version:
+        transcript && text
+          ? hash(text, when, transcript, captureRole)
+          : text
+            ? captureRole === "external_clip"
+              ? hash(text, when, "external_clip")
+              : hash(text, when)
+            : "",
     };
   });
 }
@@ -209,9 +213,11 @@ export async function* readCaptures(
             continue;
           }
           if (e.gap) gaps.push(day + " · " + e.gap);
+          let captureDocument: Original["captureDocument"];
           if (e.attached) {
             const record = actual?.entries.find((record) => record.object === e.object);
             check(record, "附件待读取");
+            captureDocument = record.assets[0]?.captureDocument;
             await attachments.collect(binding, dir, day, record, active, signal, items, unchanged, gaps);
           }
           if (!e.version) continue;
@@ -221,7 +227,7 @@ export async function* readCaptures(
             continue;
           }
           check("text" in e && typeof e.text === "string", "速记正文待核");
-          const item: Original & { captureRole?: CaptureRole } = {
+          const item: Original = {
             object: e.object,
             version: e.version,
             origin: key(binding.source, e.object),
@@ -231,6 +237,7 @@ export async function* readCaptures(
             text: e.text,
             title: day + " 速记",
             ...(e.captureRole ? { captureRole: e.captureRole } : {}),
+            ...(captureDocument ? { captureDocument } : {}),
           };
           items.push(item);
         }

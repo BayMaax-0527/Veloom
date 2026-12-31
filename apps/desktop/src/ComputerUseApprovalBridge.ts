@@ -187,13 +187,6 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
   };
   rt.onComputerUseTurnEnded = handleTurnEnded;
   killSwitch.onKill(() => {
-    for (const activeSid of rt.activeTurns.keys()) {
-      rt.cuaKillSwitchTrippedSessions?.add(activeSid);
-    }
-    for (const poolSid of proxySocketsBySession.keys()) {
-      rt.cuaKillSwitchTrippedSessions?.add(poolSid);
-      rt.cuaKillSwitchTrippedSessions?.add(resolvePoolEventSession(rt, poolSid));
-    }
     monitorHub.onEmergencyStop();
     invalidateComputerUseMcpPools(1100);
   });
@@ -211,7 +204,6 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
   >();
 
   const forceKillSession = (poolSessionId: string, eventSessionId: string, reason: string) => {
-    rt.cuaKillSwitchTrippedSessions?.add(poolSessionId);
     rt.cuaKillSwitchTrippedSessions?.add(eventSessionId);
     onceOnlyGrantsBySession.delete(poolSessionId);
     const err = new Error(reason);
@@ -304,6 +296,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     }
     const poolSessionId = typeof msg.sessionId === "string" && msg.sessionId ? msg.sessionId : "cua";
     const eventSessionId = resolvePoolEventSession(rt, poolSessionId);
+    const resuming = Boolean(rt.cuaKillSwitchTrippedSessions?.has(eventSessionId));
 
     if (msg.type === "cua_submit") {
       if (msg.target && (msg.target.appName || msg.target.appId || msg.target.windowId)) {
@@ -395,10 +388,16 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           poolSessionId,
           msg.label || "正在操控桌面",
           () => {
-            const liveEventId = resolvePoolEventSession(rt, poolSessionId);
+            // Only the event owner of this desktop activity is stopped. A pool may
+            // later serve another conversation, and other active turns may be text-only.
+            rt.cuaKillSwitchTrippedSessions?.add(eventSessionId);
+            onceOnlyGrantsBySession.delete(poolSessionId);
             const err = new Error("已触发桌面操控紧急停止");
-            rt.activeTurns.get(liveEventId)?.abort(err);
-            if (liveEventId !== poolSessionId) {
+            rt.activeTurns.get(eventSessionId)?.abort(err);
+            if (
+              eventSessionId !== poolSessionId &&
+              resolvePoolEventSession(rt, poolSessionId) === eventSessionId
+            ) {
               rt.activeTurns.get(poolSessionId)?.abort(err);
             }
             send({ type: "kill", sessionId: poolSessionId });
@@ -411,20 +410,22 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         killSwitch.endActivity(poolSessionId);
         monitorHub.onRunActivity(eventSessionId, "end");
       }
-      send({ id: msg.id, ok: true });
+      send({ id: msg.id, ok: true, ...(msg.state === "start" && resuming ? { resetBeforeRun: true } : {}) });
       return;
     }
 
     if (msg.type === "session_fallback_confirm") {
       const turnSignal =
         rt.activeTurns.get(eventSessionId)?.signal ?? rt.activeTurns.get(poolSessionId)?.signal;
+      const description = msg.description || t("rt.perm.cuaFallbackDefaultSummary");
       const granted = await requestDirectPermission(
         rt,
         eventSessionId,
         {
           kind: "execute",
           title: t("rt.perm.cuaFallbackTitle"),
-          summary: msg.description || t("rt.perm.cuaFallbackDefaultSummary"),
+          requireLiveConfirm: resuming,
+          summary: resuming ? [t("rt.perm.cuaResume"), description].join("\n") : description,
           permKey: `cua_session_fallback::${poolSessionId}`,
           onceOnly: false,
           cua: { highRisk: false },
@@ -432,6 +433,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         turnSignal,
         poolSessionId
       );
+      if (granted && resuming) rt.cuaKillSwitchTrippedSessions?.delete(eventSessionId);
       const remembered = rt.apiSessionApprovedPermissions
         .get(poolSessionId)
         ?.has("cua_session_fallback::" + poolSessionId);
@@ -465,7 +467,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         return;
       }
 
-      if (verdict.decision === "allow_session") {
+      if (verdict.decision === "allow_session" && !resuming) {
         // Always return session-scoped approval to upstream so Veloom remains the revocable source of truth.
         monitorHub.onAuthResolved(
           eventSessionId,
@@ -478,16 +480,21 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         return;
       }
 
-      const isGenericAppName =
-        verdict.appName === "桌面应用" || verdict.appKey === normalizeAppKey("桌面应用");
-      const forceOnceOnly = verdict.highRiskOnceOnly || parsed.isPointerConsent || isGenericAppName;
-      const permKey = `cua_app::${verdict.appKey}`;
+      // A stopped session must get a fresh, explicit decision even for an
+      // already granted app. Fold it into the normal target-specific card.
+      const { appName, appKey, highRiskOnceOnly } =
+        verdict.decision === "allow_session"
+          ? { appName: parsed.appName, appKey: normalizeAppKey(parsed.appName), highRiskOnceOnly: false }
+          : verdict;
+      const isGenericAppName = appName === "桌面应用" || appKey === normalizeAppKey("桌面应用");
+      const forceOnceOnly = highRiskOnceOnly || parsed.isPointerConsent || isGenericAppName;
+      const permKey = `cua_app::${appKey}`;
       const turnSignal =
         rt.activeTurns.get(eventSessionId)?.signal ?? rt.activeTurns.get(poolSessionId)?.signal;
-      const title = verdict.highRiskOnceOnly
-        ? t("rt.perm.cuaHighRiskTitle", { app: verdict.appName })
-        : t("rt.perm.cuaAppTitle", { app: verdict.appName });
-      const summary = verdict.highRiskOnceOnly
+      const title = highRiskOnceOnly
+        ? t("rt.perm.cuaHighRiskTitle", { app: appName })
+        : t("rt.perm.cuaAppTitle", { app: appName });
+      const summary = highRiskOnceOnly
         ? t("rt.perm.cuaHighRiskSummary", { action: parsed.actionSummary })
         : isGenericAppName || parsed.isPointerConsent
           ? t("rt.perm.cuaOnceSummary", { action: parsed.actionSummary })
@@ -495,10 +502,10 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
 
       monitorHub.onPendingAuth(eventSessionId, {
         sessionId: eventSessionId,
-        appName: verdict.appName,
-        appKey: verdict.appKey,
+        appName,
+        appKey,
         summary: parsed.actionSummary,
-        highRiskOnceOnly: verdict.highRiskOnceOnly,
+        highRiskOnceOnly,
         requestedAt: Date.now(),
       });
 
@@ -509,39 +516,35 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         {
           kind: "execute",
           title,
-          summary,
+          summary: resuming ? [t("rt.perm.cuaResume"), summary].join("\n") : summary,
+          requireLiveConfirm: resuming,
           permKey,
           onceOnly: forceOnceOnly,
-          cua: { targetApp: verdict.appName, highRisk: verdict.highRiskOnceOnly },
+          cua: { targetApp: appName, highRisk: highRiskOnceOnly },
         },
         turnSignal,
         approvalCacheKey
       );
 
       if (!granted) {
-        monitorHub.onAuthResolved(eventSessionId, verdict.appKey, verdict.appName, false, "once");
+        monitorHub.onAuthResolved(eventSessionId, appKey, appName, false, "once");
         send({ id: msg.id, ok: false, decision: "Deny" });
         return;
       }
 
+      if (resuming) rt.cuaKillSwitchTrippedSessions?.delete(eventSessionId);
       // A host session decision must never create a permanent application rule.
       const onceOnly = forceOnceOnly || !rt.apiSessionApprovedPermissions.get(approvalCacheKey)?.has(permKey);
       if (forceOnceOnly) {
         onceOnlyGrantsBySession.set(poolSessionId, {
-          appKey: verdict.appKey,
+          appKey,
           isPointer: parsed.isPointerConsent,
           used: false,
         });
       } else {
         onceOnlyGrantsBySession.delete(poolSessionId);
       }
-      monitorHub.onAuthResolved(
-        eventSessionId,
-        verdict.appKey,
-        verdict.appName,
-        true,
-        onceOnly ? "once" : "session"
-      );
+      monitorHub.onAuthResolved(eventSessionId, appKey, appName, true, onceOnly ? "once" : "session");
       send({
         id: msg.id,
         ok: true,

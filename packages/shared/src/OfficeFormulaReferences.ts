@@ -268,3 +268,43 @@ export function rewriteFormulaReferences(
   }
   return result;
 }
+
+// Static A1 areas use the same token boundaries as structural edits. Quoted text is
+// never a dependency. Shared formula followers inherit the master's relative offsets.
+export function formulaAreas(formula: string, owner: string, dx = 0, dy = 0) {
+  const areas: { sheet: string; left: number; top: number; right: number; bottom: number }[] = [];
+  const col = (token: string) => colLettersToIndex(token) + (token.startsWith("$") ? 0 : dx);
+  const row = (prefix: string, digits: string) => Number(digits) + (prefix.endsWith("$") ? 0 : dy);
+  for (let i = 0; i < formula.length; ) {
+    cellReference.lastIndex = colRangeReference.lastIndex = rowRangeReference.lastIndex = i;
+    const cell = cellReference.exec(formula);
+    const cols = cell ? null : colRangeReference.exec(formula);
+    const rows = cell || cols ? null : rowRangeReference.exec(formula);
+    const ref = cell ?? cols ?? rows;
+    if (!ref) {
+      functionCall.lastIndex = literal.lastIndex = i;
+      const token = functionCall.exec(formula) ?? literal.exec(formula);
+      if (token) i += token[0].length;
+      else {
+        // Skip an unsupported name as a unit, not as a potential A1 suffix.
+        i++;
+        while (i < formula.length && /[\p{L}\p{N}_.]/u.test(formula[i]!)) i++;
+      }
+      continue;
+    }
+    const sheet = (ref[1]?.replaceAll("''", "'") ?? ref[2] ?? owner).toLowerCase();
+    const c1 = rows ? 1 : col(ref[3]);
+    const c2 = rows ? MAX_EXCEL_COL : col(cols?.[4] ?? ref[5] ?? ref[3]);
+    const r1 = cols ? 1 : row(ref[3], ref[4]);
+    const r2 = cols ? MAX_EXCEL_ROW : row(ref[5] ?? ref[3], ref[6] ?? ref[4]);
+    areas.push({
+      sheet,
+      left: Math.min(c1, c2),
+      right: Math.max(c1, c2),
+      top: Math.min(r1, r2),
+      bottom: Math.max(r1, r2),
+    });
+    i += ref[0].length;
+  }
+  return areas;
+}

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import { basename } from "node:path";
 import { key } from "@veloom/context-loom/core/Contracts";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import type { PromptAttachment } from "@veloom/shared/CoreTypes.js";
@@ -10,12 +10,12 @@ import type {
   LoomiReplicationScope,
   LoomiReplicationState,
 } from "@veloom/shared/LoomLite.js";
-import { projectFileIdentity } from "@veloom/shared/ProjectFiles.js";
+import { verifiedReplicationFile } from "./ReplicationFiles.js";
 import { matchReplaySkill, parseReplicationCommand } from "@veloom/shared/Replication.js";
 import { retryAccess } from "@veloom/shared/TaskAccess.js";
 import type { ChatInput } from "./LoomiRuns.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { continuingReplication, currentReplicationInputs } from "./ReplicationPrompt.js";
+import { continuingReplication, currentReplicationInputs, materialKey } from "./ReplicationPrompt.js";
 
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 
@@ -125,16 +125,32 @@ export async function loomiReplicationContext(rt: MainRuntime, db: Db, sessionId
   const anchor = goal?.replication?.inputMessageId;
   const saved = anchorRecord(db, anchor);
   if (!saved) return;
-  const supplied = new Set(input.attachments?.map((a) => a.path));
+  // Keep the existing workspace in this scope, but do not authorize files from
+  // a waiting order until the model has identified this command as its reply.
+  if (command) return { anchor, restored: [], missing: [], workspace: saved.workspace, scope: saved.scope };
+  const supplied = new Set(input.attachments?.map(materialKey));
   const missing: PromptAttachment[] = [];
   const restored: PromptAttachment[] = [];
-  for (const item of saved.inputs ?? []) {
+  const records = goal && rt.goalDriver.replicationFiles?.(sessionId, goal.id);
+  const materials =
+    records?.map(
+      (file): PromptAttachment => ({
+        id: file.id ?? file.path,
+        kind: "file",
+        name: basename(file.path),
+        path: file.path,
+        fileIdentity: file.identity,
+        replicationRole: file.role,
+        docScope: file.docScope,
+        nodeIds: file.nodeIds,
+      })
+    ) ??
+    saved.inputs ??
+    [];
+  for (const item of materials) {
     if (!item.path || !item.fileIdentity) continue;
-    if (supplied.has(item.path)) continue;
-    if (
-      (await realpath(item.path).catch(() => null)) !== item.path ||
-      (await projectFileIdentity(item.path).catch(() => null)) !== item.fileIdentity
-    ) {
+    if (supplied.has(materialKey(item))) continue;
+    if (!(await verifiedReplicationFile(item.path, item.fileIdentity))) {
       missing.push(item);
       continue;
     }
@@ -158,10 +174,10 @@ export function rememberLoomiInputs(
   const unavailable: PromptAttachment[] = [];
   for (const item of earlier) {
     if (!item.path) continue;
-    const current = selected.get(item.path);
+    const current = selected.get(materialKey(item));
     if (!current) unavailable.push(item);
     else if (!current.replicationRole && item.replicationRole)
-      selected.set(item.path, { ...current, replicationRole: item.replicationRole });
+      selected.set(materialKey(item), { ...current, replicationRole: item.replicationRole });
   }
   const inputs = Array.from(
     selected.values(),

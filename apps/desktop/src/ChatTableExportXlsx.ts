@@ -25,7 +25,7 @@ const INVALID_SHEET_CHARS_RE = /[\\/*?:[\]\x00-\x1f\x7f]+/g;
  * Sanitizes a single Markdown table cell into a safe plain string for ExcelJS:
  * - Strips illegal XML 1.0 control characters and normalizes CRLF/CR to LF.
  * - Neutralizes Excel/CSV formula-injection triggers (`=`, `@`, leading tab/CR,
- *   or non-numeric `+`/`-` formulas such as `+cmd|...`, `-2+3`, `+1+1`) with a
+ *   or `+`/`-` expressions such as `+cmd|...`, `-2+3`, `+1+1`) with a
  *   leading apostrophe while preserving legitimate signed numbers (`-1,234.50`, `+12.5%`, `-`).
  * - Bounds cell length below Excel's 32,767-character hard limit.
  */
@@ -36,12 +36,15 @@ export function sanitizeSpreadsheetCellText(raw: unknown): string {
   if (!normalized) return "";
   const trimmedStart = normalized.trimStart();
   const firstNonSpace = trimmedStart[0] ?? "";
+  // ExcelJS stores a string, not a formula. Don't prefix ordinary mentions,
+  // signed quantities with units, or international phone numbers with a literal quote.
+  const expression = trimmedStart.slice(1);
   const startsWithDangerousPrefix =
     normalized[0] === "\t" ||
     firstNonSpace === "=" ||
-    firstNonSpace === "@" ||
+    (firstNonSpace === "@" && /[()|!]/.test(expression)) ||
     ((firstNonSpace === "+" || firstNonSpace === "-") &&
-      trimmedStart.length > 1 &&
+      /[=+*/^()|!&<>:-]/.test(expression) &&
       !PURE_SIGNED_NUMBER_RE.test(trimmedStart.trim()));
   const safe = startsWithDangerousPrefix ? `'${normalized}` : normalized;
   return safe.length > EXCEL_MAX_CELL_CHARS ? safe.slice(0, EXCEL_MAX_CELL_CHARS) : safe;

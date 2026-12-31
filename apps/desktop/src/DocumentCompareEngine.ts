@@ -1,6 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename, extname, relative, sep } from "node:path";
-import { diffArrays, diffWordsWithSpace } from "diff";
 import type {
   DocumentCompareRequest,
   DocumentCompareResult,
@@ -17,6 +16,7 @@ import {
 } from "@veloom/shared/DocumentReader.js";
 import { MAX_OFFICE_ARCHIVE_BYTES } from "@veloom/shared/SafeOfficeZip.js";
 import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
+import { diffArrays, diffWordsWithSpace } from "diff";
 import {
   compareWorkbooks,
   decodeCompareTextBuffer,
@@ -43,6 +43,7 @@ interface AnchoredTextBlock {
 }
 
 export interface CompareDocumentsHostOptions {
+  ignoreFormulaCache?: boolean;
   dataDir?: string | null;
   allowedDataSubdirs?: string[];
   protectedFilePatterns?: string[];
@@ -568,7 +569,7 @@ export async function compareWorkspaceDocuments(
       loadSpreadsheetForCompare(basePath, options?.signal),
       loadSpreadsheetForCompare(targetPath, options?.signal),
     ]);
-    const diffed = compareWorkbooks(baseSheets, targetSheets, sheetAlignMode);
+    const diffed = compareWorkbooks(baseSheets, targetSheets, sheetAlignMode, options?.ignoreFormulaCache);
     const totalChanges = diffed.addedCount + diffed.removedCount + diffed.modifiedCount;
     const elapsedMs = Math.max(0, Date.now() - startedAt);
     const aiReviewPrompt = buildAiReviewPrompt({

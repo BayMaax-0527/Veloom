@@ -74,6 +74,7 @@ export async function actOnCard(store: LoomLiteDb, r: CardActionRequest, io: Lit
     "历史版本不能执行，请打开当前工作"
   );
   const f = parse<LiteFacets>(c.facets_json);
+  let initial = c.initial_snap_json;
   const db = store.db;
   if (r.op === "dismiss") {
     store.tx(() => {
@@ -120,6 +121,15 @@ export async function actOnCard(store: LoomLiteDb, r: CardActionRequest, io: Lit
         !document.filePath && document.revision === r.revision && r.bodyText.trim(),
         "内容已更新或需在文件编辑器修改"
       );
+      // Standalone delivery snapshots omit inline artifacts. Capture the original
+      // only once, when the user actually starts editing it.
+      if (!document.edited && document.kind === "document") {
+        const before = parse<LiteFacets>(initial);
+        if (!before.artifacts?.some((p) => p.id === document.id)) {
+          (before.artifacts ??= []).push(document);
+          initial = JSON.stringify(before);
+        }
+      }
       document.content = r.bodyText;
       document.edited = true;
       document.revision++;
@@ -250,12 +260,9 @@ export async function actOnCard(store: LoomLiteDb, r: CardActionRequest, io: Lit
   store.tx(() => {
     const live = targetCard(store, c.card_id);
     check(live.facets_json === c.facets_json && live.card_state === c.card_state, "内容已变化，请重新打开");
-    db.prepare("UPDATE work_cards SET facets_json=?,updated_at=?,status_badge=? WHERE card_id=?").run(
-      JSON.stringify(f),
-      io.now,
-      r.op === "choose" ? "待核对" : c.status_badge,
-      c.card_id
-    );
+    db.prepare(
+      "UPDATE work_cards SET facets_json=?,initial_snap_json=?,updated_at=?,status_badge=? WHERE card_id=?"
+    ).run(JSON.stringify(f), initial, io.now, r.op === "choose" ? "待核对" : c.status_badge, c.card_id);
     recordNotificationAdoption(store, c, io.now);
     if (r.op === "choose") {
       const choice = f.advice!.options!.find((o) => o.id === r.optionId)!;

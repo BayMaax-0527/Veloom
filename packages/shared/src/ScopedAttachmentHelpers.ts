@@ -2,6 +2,7 @@ import type { PromptAttachment, PromptAttachmentDocScope } from "./CoreTypes.js"
 import type { PdfRegionRect } from "./WorkspaceTypes.js";
 
 export const MAX_SCOPED_ATTACHMENT_PAGES = 64;
+export const MAX_SCOPED_PAGE_INTERVALS = 8;
 export const MAX_SCOPED_ATTACHMENT_EXCERPT_CHARS = 4_000;
 export const MAX_SCOPED_ATTACHMENT_LABEL_CHARS = 256;
 export const MAX_SCOPED_ATTACHMENT_SHEET_CHARS = 256;
@@ -41,14 +42,13 @@ export function normalizeScopedPages(rawPages: readonly number[]): NormalizedSco
  * into minimal sorted contiguous `[from, to]` intervals (1-based, inclusive).
  */
 export function expandScopedPageRanges(
-  scope: Pick<PromptAttachmentDocScope, "startPage" | "endPage" | "pages">
+  scope: Pick<PromptAttachmentDocScope, "startPage" | "endPage" | "pages" | "pageRanges">
 ): Array<[number, number]> {
+  if (scope.pageRanges?.length) return scope.pageRanges;
   if (Array.isArray(scope.pages) && scope.pages.length > 0) {
     const sorted = Array.from(
       new Set(scope.pages.map((n) => Math.trunc(n)).filter((n) => Number.isSafeInteger(n) && n >= 1))
-    )
-      .sort((a, b) => a - b)
-      .slice(0, MAX_SCOPED_ATTACHMENT_PAGES);
+    ).sort((a, b) => a - b);
     if (sorted.length === 0) return [];
     const intervals: Array<[number, number]> = [];
     let start = sorted[0]!;
@@ -76,6 +76,48 @@ export function expandScopedPageRanges(
   const from = Math.min(rawStart, rawEnd);
   const to = Math.max(rawStart, rawEnd);
   return [[from, to]];
+}
+
+export function validPageRanges(ranges: [number, number][]) {
+  return ranges.every(
+    ([start, end], index) => start <= end && (index === 0 || start > ranges[index - 1]![1])
+  );
+}
+
+// PDF.js may combine words on a single line into one text item. Sample
+// the glyph centres in viewport coordinates instead of returning an entire
+// line whose origin lies inside a small selection.
+export function pdfTextInBox(
+  item: { str: string; width: number; dir: string },
+  transform: number[],
+  viewport: { width: number; height: number; scale: number },
+  rect: PdfRegionRect
+) {
+  const [a, b, c, d, x, y] = transform as [number, number, number, number, number, number];
+  const advance = (item.width * viewport.scale) / (Math.hypot(a, b) || 1);
+  const chars = Array.from(item.str);
+  return chars
+    .filter((_, index) => {
+      const p = (index + 0.5) / chars.length;
+      const delta = advance * (item.dir === "rtl" ? 1 - p : p);
+      const px = (x + c * 0.35 + a * delta) / viewport.width;
+      const py = (y + d * 0.35 + b * delta) / viewport.height;
+      return px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h;
+    })
+    .join("");
+}
+
+export function hashStableScopeValue(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
 function clampRectCoord(v: number): number {
@@ -113,7 +155,10 @@ export function normalizeDocScope(scope: PromptAttachmentDocScope): PromptAttach
     label: scope.label.trim().slice(0, MAX_SCOPED_ATTACHMENT_LABEL_CHARS) || scope.kind.toUpperCase(),
   };
 
-  if (Array.isArray(scope.pages) && scope.pages.length > 0) {
+  if (scope.pageRanges?.length) out.pageRanges = scope.pageRanges;
+  else if (scope.pages && scope.pages.length > MAX_SCOPED_ATTACHMENT_PAGES)
+    out.pageRanges = expandScopedPageRanges(scope);
+  else if (Array.isArray(scope.pages) && scope.pages.length > 0) {
     const folded = normalizeScopedPages(scope.pages);
     if (folded.startPage !== undefined) out.startPage = folded.startPage;
     if (folded.endPage !== undefined) out.endPage = folded.endPage;
@@ -128,6 +173,7 @@ export function normalizeDocScope(scope: PromptAttachmentDocScope): PromptAttach
   if (cleanSheet) out.sheet = cleanSheet;
   const cleanRange = scope.range?.trim().slice(0, MAX_SCOPED_ATTACHMENT_RANGE_CHARS);
   if (cleanRange) out.range = cleanRange;
+  if (scope.selectedRows?.length) out.selectedRows = [...new Set(scope.selectedRows)];
 
   const paraPair = normalizePositivePair(scope.startParagraph, scope.endParagraph);
   if (paraPair.start !== undefined) out.startParagraph = paraPair.start;
@@ -152,7 +198,8 @@ export function normalizeDocScope(scope: PromptAttachmentDocScope): PromptAttach
 export function buildDocScopeKey(rawScope: PromptAttachmentDocScope): string {
   const scope = normalizeDocScope(rawScope);
   const parts: string[] = [scope.kind];
-  if (scope.pages?.length) {
+  if (scope.pageRanges?.length) parts.push(`intervals=${scope.pageRanges.join(";")}`);
+  else if (scope.pages?.length) {
     parts.push(`pages=${scope.pages.join(",")}`);
   } else if (scope.startPage !== undefined) {
     parts.push(
@@ -163,6 +210,7 @@ export function buildDocScopeKey(rawScope: PromptAttachmentDocScope): string {
   }
   if (scope.sheet) parts.push(`sheet=${scope.sheet}`);
   if (scope.range) parts.push(`range=${scope.range.toUpperCase()}`);
+  if (scope.selectedRows?.length) parts.push(`rows=${scope.selectedRows.join(",")}`);
   if (scope.startParagraph !== undefined) {
     parts.push(
       scope.endParagraph !== undefined && scope.endParagraph !== scope.startParagraph
@@ -181,8 +229,8 @@ export function buildDocScopeKey(rawScope: PromptAttachmentDocScope): string {
     const r = scope.regionRect;
     parts.push(`rect=${r.x.toFixed(4)},${r.y.toFixed(4)},${r.w.toFixed(4)},${r.h.toFixed(4)}`);
   }
-  if (parts.length === 1 && scope.excerpt) {
-    parts.push(`excerpt=${scope.excerpt.slice(0, 120)}`);
+  if ((parts.length === 1 || scope.kind === "word") && scope.excerpt) {
+    parts.push(`excerpt=${hashStableScopeValue(scope.excerpt)}`);
   }
   return parts.join("|");
 }
@@ -225,7 +273,8 @@ export interface BuildScopedFileAttachmentInput {
  */
 export function buildScopedFileAttachment(input: BuildScopedFileAttachmentInput): PromptAttachment {
   const normalizedScope = normalizeDocScope(input.docScope);
-  const id = `file:${input.filePath}::scope:${buildDocScopeKey(normalizedScope)}`;
+  const direct = `file:${input.filePath}::scope:${buildDocScopeKey(normalizedScope)}`;
+  const id = direct.length <= 480 ? direct : `file:h:${hashStableScopeValue(direct)}`;
   return {
     id,
     kind: "file",
@@ -267,6 +316,8 @@ export function formatDocScopeFallbackLabel(scope: PromptAttachmentDocScope): st
     return normalized.range || normalized.sheet || "Sheet";
   }
   if (normalized.kind === "pdf" || normalized.kind === "ppt") {
+    if (normalized.pageRanges?.length)
+      return `p.${normalized.pageRanges.map(([a, b]) => (a === b ? a : a + "–" + b)).join(",")}`;
     if (normalized.pages?.length) return `p.${normalized.pages.join(",")}`;
     if (normalized.startPage !== undefined) {
       return normalized.endPage && normalized.endPage !== normalized.startPage

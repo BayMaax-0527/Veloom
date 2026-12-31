@@ -505,7 +505,9 @@ export const ZH_CHAT_MESSAGING = {
   "cm.scope.slideListMore": "第 {pages} 等 {count} 页",
   "cm.scope.slideRange": "第 {start}–{end} 页",
   "cm.scope.slideSingle": "第 {page} 页",
+  "cm.scope.sheetRows": "{range} · 选中第 {rows} 行",
+  "cm.scope.wordRange": "第 {start}–{end} 段",
   "cm.scope.wordPara": "第 {index} 段",
   "cm.scope.wordSelection": "所选段落",
-  "cm.scope.wordTable": "第 {index} 个表格",
+  "cm.scope.wordTable": "第 {index} 段（表格）",
 } as const;

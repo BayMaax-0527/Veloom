@@ -108,7 +108,7 @@ import {
   queryUsage,
   type SessionUsageEventRow,
 } from "./DatabaseUsage.js";
-import { surfaceRecord } from "./SurfaceStorage.js";
+import { surfaceRecord, type ActionReceipt } from "./SurfaceStorage.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 export type { MessageInput, MessageSearchHit, SearchMessagesOptions } from "./DatabaseMessages.js";
@@ -238,8 +238,8 @@ export class VeloomDatabase {
     return removeGroupRow(this.db, projectId, groupId);
   }
 
-  surface(request: SurfaceRequest) {
-    return surfaceRecord(this.db, request, "chat");
+  surface(request: SurfaceRequest, receipt?: ActionReceipt) {
+    return surfaceRecord(this.db, request, "chat", receipt);
   }
 
   updateSessionConfig(
@@ -528,7 +528,7 @@ export class VeloomDatabase {
     return finishTaskRunRow(this.db, runId, taskId, patch);
   }
 
-  listTaskRuns(taskId: string, limit = 20): ScheduledTaskRunRecord[] {
+  listTaskRuns(taskId: string, limit: number | "replication" = 20): ScheduledTaskRunRecord[] {
     return listTaskRunsRows(this.db, taskId, limit);
   }
 

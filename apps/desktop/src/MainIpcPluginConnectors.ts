@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { MASKED_SECRET, maskCalendarFeedForIpc } from "@veloom/config-store";
-import { app, dialog, shell } from "electron";
+import { app, BrowserWindow, dialog, shell } from "electron";
 import type { z } from "zod";
 import { buildCalendarIcs } from "@veloom/shared/CalendarIcsBuilder.js";
 import {
@@ -575,10 +575,10 @@ export function registerPluginConnectorAuthIpc(
 
   handle(
     "veloom:ext:exportCalendarIcs",
-    async (_e, input: import("@veloom/shared/CalendarIcsBuilder.js").CalendarIcsEventInput) => {
+    async (event, input: import("@veloom/shared/CalendarIcsBuilder.js").CalendarIcsEventInput) => {
       try {
         const built = buildCalendarIcs(input);
-        const parent = rt.mainWindow && !rt.mainWindow.isDestroyed() ? rt.mainWindow : undefined;
+        const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
         const dialogOpts: Electron.OpenDialogOptions = {
           title: "选择保存日程 (.ics) 的文件夹",
           properties: ["openDirectory", "createDirectory"],
@@ -616,6 +616,7 @@ export function registerPluginConnectorAuthIpc(
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
-    }
+    },
+    { scope: "all-windows" }
   );
 }

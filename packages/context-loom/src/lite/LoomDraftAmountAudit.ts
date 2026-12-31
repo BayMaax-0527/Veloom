@@ -1,3 +1,4 @@
+import { followUpExpectationSchema } from "@veloom/shared/LoomFollowUp.js";
 import type { LiteFilePlan } from "@veloom/shared/LoomLite.js";
 import { z } from "zod";
 import { sensitivity } from "./LoomDecisions.js";
@@ -75,6 +76,7 @@ export const preparedReplySchema = z.object({
   subject: z.string().max(400).nullish(),
   cc: z.array(z.string()).max(10).nullish(),
   attachmentRefs: z.array(tiny).max(10).nullish(),
+  followUpExpectation: followUpExpectationSchema.nullish(),
   taskMeta: z
     .object({
       assignee: z.string().trim().max(128).nullish(),

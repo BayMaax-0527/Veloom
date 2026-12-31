@@ -34,6 +34,7 @@ export interface OfficeAnchorPayload {
   multiPages?: number[];
   regionRect?: PdfRegionRect;
   paragraphIndex?: number;
+  endParagraph?: number;
   slideNumber?: number;
   slideBlockId?: string;
   selectedText?: string;
@@ -156,7 +157,13 @@ export function OfficeDocPreview({
     }
 
     const word =
-      location?.kind === "word" ? data.wordBlocks?.find((b) => b.index === location.block) : undefined;
+      location?.kind === "word"
+        ? data.wordBlocks?.find((b) =>
+            location.paragraph && b.startParagraph !== undefined
+              ? b.startParagraph <= location.block && (b.endParagraph ?? b.startParagraph) >= location.block
+              : b.index === location.block
+          )
+        : undefined;
     const slide =
       location?.kind === "ppt" ? data.pptSlides?.find((s) => s.slideNumber === location.slide) : undefined;
     const block = location?.kind === "ppt" ? slide?.blocks.find((b) => b.id === location.blockId) : undefined;

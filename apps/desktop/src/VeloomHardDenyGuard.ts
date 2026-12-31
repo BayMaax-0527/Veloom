@@ -15,6 +15,7 @@
  */
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { isPlainFileInspection } from "@veloom/shared/ShellPolicyRules.js";
 import {
   isBlockedSensitiveHostPath,
   isContainedPath,
@@ -127,7 +128,7 @@ function checkSelfManipulationAndKillSwitch(
   selfPid: number
 ): VeloomHardDenyVerdict {
   const trimmed = commandText.trim();
-  if (!trimmed) return { deny: false };
+  if (!trimmed || isPlainFileInspection(trimmed)) return { deny: false };
 
   const hasGuiAutomation = GUI_AUTOMATION_TOOLS_RE.test(trimmed);
   const referencesSelf =

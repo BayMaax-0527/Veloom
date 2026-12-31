@@ -328,6 +328,32 @@ describe("Loomi 的草稿与提交回执", () => {
       { kind: "image", mimeType: "image/png", dataBase64: btoa("screen") },
     ]);
   });
+  it("混合拖入时截图可直接编辑，只有工作簿走本机路径授权", async () => {
+    const lite = vi.fn(async (_request: LiteRequest) => view);
+    const getDroppedFilePaths = vi.fn((files: File[]) => files.map((f) => "/private/" + f.name));
+    restore = installMockVeloomClient({
+      loom2: { core: { lite } },
+      quickInbox: { getDroppedFilePaths },
+    }).restore;
+    render(<Host />);
+    await screen.findByText("整理今天工作区的重点进展");
+    write("/replicate 核对本期明细");
+    const workbook = new File(["sheet"], "明细.xlsx");
+    const screenshot = new File(["screen"], "截图.png");
+    fireEvent.drop(input(), { dataTransfer: { files: [screenshot, workbook] } });
+    await screen.findByLabelText("移除 截图.png");
+    expect(screen.getByTitle("截图.png · 点击查看、打码或批注")).toBeTruthy();
+    expect(getDroppedFilePaths).toHaveBeenCalledWith([workbook]);
+    click("发送给 Loomi");
+    await waitFor(() => expect(input().value).toBe(""));
+    const request = lite.mock.calls.at(-1)?.[0];
+    if (request?.op !== "chat") throw Error("没有发起对话");
+    expect(request.attachments).toMatchObject([
+      { kind: "file", path: "/private/明细.xlsx" },
+      { kind: "image", mimeType: "image/png", dataBase64: btoa("screen") },
+    ]);
+    expect(request.attachments?.[1]).not.toHaveProperty("path");
+  });
   it("普通对话合并不丢弃第十一张图", () => {
     const images = Array.from({ length: 11 }, (_, index) => ({
       id: "img-" + index,

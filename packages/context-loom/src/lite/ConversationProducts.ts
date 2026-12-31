@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { followUpExpectationSchema } from "@veloom/shared/LoomFollowUp.js";
 import type {
   LiteArtifactView,
   LiteCitation,
@@ -58,6 +59,7 @@ const reply = z.object({
   cc: z.array(z.string()).max(10).nullish(),
   sourceRef: z.string().optional(),
   attachmentRefs: z.array(title).optional(),
+  followUpExpectation: followUpExpectationSchema.optional(),
 });
 const date = z.union([
   z.iso.datetime({ offset: true }).transform((s) => Date.parse(s)),
@@ -537,6 +539,7 @@ export async function present(
         recipient: address,
         bodyText: d.bodyText,
         subject: d.subject,
+        ...(d.followUpExpectation ? { followUpExpectation: d.followUpExpectation } : {}),
         ...(authorizedCc ? { cc: authorizedCc } : {}),
         attachmentRefs: attachments,
         channel: isPluginSource ? "plugin" : "email",

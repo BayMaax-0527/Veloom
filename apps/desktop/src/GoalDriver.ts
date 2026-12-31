@@ -1,3 +1,4 @@
+import type { ReplicationFile } from "./ReplicationFiles.js";
 import { randomUUID } from "node:crypto";
 import type { TurnInbox } from "@veloom/acp-gateway";
 import type {
@@ -15,6 +16,7 @@ import {
   MAX_GOAL_ROUNDS_CAP,
   parseGoalSlashCommand,
   parsePersistedGoal,
+  readReplicationFiles,
   parseSuspendedGoals,
   serializeGoalForDb,
   VALID_GOAL_STATUSES,
@@ -72,6 +74,9 @@ export class GoalDriver {
   private readonly cache = new Map<string, SessionGoalState | null>();
   // Only the foreground goal is visible to tools, prompts and the automatic round driver.
   private readonly suspended = new Map<string, SessionGoalState[]>();
+  // File grants are host-only. Keep them out of IPC goal events and model-facing goal results.
+  private readonly inputs = new Map<string, Map<string, ReplicationFile[]>>();
+  private readonly owners = new WeakMap<AbortSignal, string>();
   private readonly armedSessions = new Set<string>();
   private readonly armedSince = new Map<string, number>();
   private readonly pendingWaits = new Map<string, AbortController>();
@@ -105,6 +110,54 @@ export class GoalDriver {
       goal.replication?.mode === mode &&
       goal.replication.skillId === skillId;
     return current && matches(current) ? current : this.suspended.get(sessionId)?.findLast(matches);
+  }
+
+  bindReplicationTurn(signal: AbortSignal, runId: string) {
+    this.owners.set(signal, runId);
+  }
+
+  stopReplicationTurn(sessionId: string, controller?: AbortController) {
+    const goal = this.loadGoal(sessionId);
+    if (controller && goal?.replication && this.owners.get(controller.signal) === goal.id) controller.abort();
+  }
+
+  replicationFiles(sessionId: string, runId: string) {
+    this.loadGoal(sessionId);
+    return this.inputs.get(sessionId)?.get(runId);
+  }
+
+  saveReplicationFiles(sessionId: string, runId: string, files: ReplicationFile[]) {
+    const goal = this.loadGoal(sessionId);
+    if (goal?.id !== runId || !goal.replication || goal.status === "complete") return;
+    const records = this.inputs.get(sessionId) ?? new Map<string, ReplicationFile[]>();
+    records.set(runId, files);
+    this.inputs.set(sessionId, records);
+    this.persistGoal(sessionId, goal);
+  }
+
+  // A conflicting command starts with its own files. Only the model's explicit
+  // selection can return that turn to its matching, still-waiting owner.
+  returnToWaiting(sessionId: string, currentId: string, expectedRevision: number, waitingId: string) {
+    const current = this.loadGoal(sessionId);
+    const stack = this.suspended.get(sessionId);
+    const candidate = stack?.find((goal) => goal.id === waitingId);
+    if (
+      !stack ||
+      !candidate?.replication ||
+      candidate.status !== "waiting_user" ||
+      current?.id !== currentId ||
+      current.revision !== expectedRevision ||
+      current.status !== "active" ||
+      current.replication?.mode !== candidate.replication.mode ||
+      current.replication.skillId !== candidate.replication.skillId
+    )
+      return;
+    this.cancelPendingRound(sessionId);
+    this.disarmSession(sessionId);
+    stack.splice(stack.indexOf(candidate), 1);
+    const goal = { ...candidate, revision: current.revision + 1, updatedAt: Date.now() };
+    this.saveGoal(sessionId, goal);
+    return goal;
   }
 
   hasPendingRun(sessionId: string, runId: string): boolean {
@@ -169,7 +222,8 @@ export class GoalDriver {
     const previous = this.loadGoal(sessionId);
     const pending = this.suspended.get(sessionId) ?? [];
     const binding = options?.replication;
-    const related = binding && this.findWaitingReplication(sessionId, binding.mode, binding.skillId);
+    const match = binding && this.findWaitingReplication(sessionId, binding.mode, binding.skillId);
+    const related = match?.replication?.inputMessageId === binding?.inputMessageId ? match : undefined;
     if (related && previous?.id === related.id) return { ok: true, goal: previous };
     const index = related ? pending.indexOf(related) : -1;
     const returning = index >= 0 ? pending.splice(index, 1)[0] : undefined;
@@ -413,6 +467,7 @@ export class GoalDriver {
     const previous = this.loadGoal(sessionId);
     if (!previous || !this.restoreSuspended(sessionId, previous)) {
       this.cache.set(sessionId, null);
+      this.inputs.delete(sessionId);
       this.opts.setPersistedGoal(sessionId, null);
       this.emit(sessionId, null);
     }
@@ -505,6 +560,7 @@ export class GoalDriver {
     this.disarmSession(sessionId);
     this.cache.delete(sessionId);
     this.suspended.delete(sessionId);
+    this.inputs.delete(sessionId);
   }
 
   disposeAll(): void {
@@ -514,6 +570,7 @@ export class GoalDriver {
     this.armedSince.clear();
     this.cache.clear();
     this.suspended.clear();
+    this.inputs.clear();
     this.cancelledRoundItemIds.clear();
   }
 
@@ -656,15 +713,37 @@ export class GoalDriver {
     const parsed = parsePersistedGoal(sessionId, raw);
     const pending = parseSuspendedGoals(sessionId, raw);
     if (pending.length) this.suspended.set(sessionId, pending);
+    if (raw?.replicationFiles && typeof raw.replicationFiles === "object") {
+      const files = new Map<string, ReplicationFile[]>();
+      for (const [runId, stored] of Object.entries(raw.replicationFiles)) {
+        const inputs = readReplicationFiles(stored);
+        if (inputs) files.set(runId, inputs);
+      }
+      this.inputs.set(sessionId, files);
+    }
     this.cache.set(sessionId, parsed);
     return parsed
       ? { ...parsed, activation: this.armedSessions.has(sessionId) ? "armed" : "disarmed" }
       : null;
   }
 
+  private persistGoal(sessionId: string, goal: SessionGoalState) {
+    const suspended = this.suspended.get(sessionId) ?? [];
+    const raw = serializeGoalForDb(goal, suspended);
+    const records = this.inputs.get(sessionId);
+    if (records) {
+      const live = new Set(
+        [goal, ...suspended].filter((item) => item.status !== "complete").map((item) => item.id)
+      );
+      for (const key of records.keys()) if (!live.has(key)) records.delete(key);
+      if (records.size) raw.replicationFiles = Object.fromEntries(records);
+    }
+    this.opts.setPersistedGoal(sessionId, raw);
+  }
+
   private saveGoal(sessionId: string, goal: SessionGoalState): void {
     this.cache.set(sessionId, { ...goal });
-    this.opts.setPersistedGoal(sessionId, serializeGoalForDb(goal, this.suspended.get(sessionId)));
+    this.persistGoal(sessionId, goal);
     this.emit(sessionId, { ...goal });
   }
 

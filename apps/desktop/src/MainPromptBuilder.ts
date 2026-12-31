@@ -9,6 +9,7 @@ import { extractImageOcrFallback, formatImageOcrFallbackBlock } from "./VisionOc
 import { documentIdentity } from "@veloom/shared/DocumentReader.js";
 import {
   assertSameDocument,
+  imageMatchesSource,
   inlineVersion,
   resolveAttachmentPath,
   type DocumentVersion,
@@ -111,7 +112,7 @@ export async function buildPromptBlocks(
           continue;
         }
         const ref = att.documentRef ?? (await documentIdentity(file.readablePath, params.signal));
-        if (inlineVersion(att, att.dataBase64, "base64").revision !== ref.revision)
+        if (!imageMatchesSource(ref.revision, inlineVersion(att, att.dataBase64, "base64").revision))
           throw new Error("图片已变化，请重新选择。");
         files.set(imagePath, ref);
       }

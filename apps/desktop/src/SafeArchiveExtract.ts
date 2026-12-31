@@ -21,6 +21,7 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { crc32, createGunzip, createInflateRaw } from "node:zlib";
 import JSZip from "jszip";
+import { decodeZipFileName } from "@veloom/shared/ZipArchiveInspect.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 
 const execFileAsync = promisify(execFile);
@@ -291,15 +292,36 @@ export async function safeExtractTarGzArchive(
   }
 }
 
+// A workspace extraction must use the same bytes and filenames that passed inspection.
+type ArchiveSource = string | { bytes: Buffer; files: readonly string[] };
+
 async function extractZipViaJsZip(
-  zipPath: string,
+  zipPath: ArchiveSource,
   stageDir: string,
   maxBytes = MAX_ARCHIVE_UNCOMPRESSED_BYTES,
   preserveExecutableMode = false
 ): Promise<void> {
-  const raw = await readFile(zipPath);
-  const zip = await JSZip.loadAsync(raw, { checkCRC32: true });
+  const workspace = typeof zipPath === "string" ? undefined : zipPath;
+  const raw = typeof zipPath === "string" ? await readFile(zipPath) : zipPath.bytes;
+  const zip = await JSZip.loadAsync(raw, {
+    checkCRC32: true,
+    ...(workspace
+      ? {
+          decodeFileName: (bytes: Uint8Array | string[]) =>
+            decodeZipFileName(Buffer.from(bytes as Uint8Array)),
+        }
+      : {}),
+  });
   const entries = Object.values(zip.files);
+  if (workspace) {
+    const paths = new Set(
+      entries.filter((entry) => !entry.dir).map((entry) => entry.name.replaceAll("\\", "/"))
+    );
+    if (paths.size !== workspace.files.length || workspace.files.some((path) => !paths.has(path))) {
+      throw new Error("ZIP 文件名冲突或与预览不一致，无法完整解压");
+    }
+  }
+  const flags = workspace ? "wx" : "w";
   if (entries.length > MAX_ARCHIVE_ENTRIES) {
     throw new Error(`安全拦截：ZIP 安装包条目数超过上限（${MAX_ARCHIVE_ENTRIES}）`);
   }
@@ -354,7 +376,7 @@ async function extractZipViaJsZip(
       if (typeof rawData?.crc32 === "number" && crc32(compressed) >>> 0 !== rawData.crc32 >>> 0) {
         throw new Error(`安全拦截：ZIP 条目校验和不匹配（${entry.name}）`);
       }
-      await writeFile(outPath, compressed);
+      await writeFile(outPath, compressed, { flag: flags });
     } else if (compressed instanceof Uint8Array && magic === "\x08\x00") {
       let entryCrc = 0;
       const limiter = new Transform({
@@ -368,7 +390,12 @@ async function extractZipViaJsZip(
           callback(null, chunk);
         },
       });
-      await pipeline(Readable.from([compressed]), createInflateRaw(), limiter, createWriteStream(outPath));
+      await pipeline(
+        Readable.from([compressed]),
+        createInflateRaw(),
+        limiter,
+        createWriteStream(outPath, { flags })
+      );
       if (typeof rawData?.crc32 === "number" && entryCrc >>> 0 !== rawData.crc32 >>> 0) {
         throw new Error(`安全拦截：ZIP 条目校验和不匹配（${entry.name}）`);
       }
@@ -383,7 +410,7 @@ async function extractZipViaJsZip(
           callback(null, chunk);
         },
       });
-      await pipeline(entry.nodeStream("nodebuffer"), limiter, createWriteStream(outPath));
+      await pipeline(entry.nodeStream("nodebuffer"), limiter, createWriteStream(outPath, { flags }));
     }
     if (
       preserveExecutableMode &&
@@ -402,7 +429,7 @@ async function extractZipViaJsZip(
  * atomically into `destDir` via sibling swap.
  */
 export async function safeExtractZipArchive(
-  zipPath: string,
+  zipPath: ArchiveSource,
   destDir: string,
   options: {
     mergeIntoDest?: boolean;

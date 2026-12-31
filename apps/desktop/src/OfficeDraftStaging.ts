@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, stat } from "node:fs/promises";
-import { extname, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import type {
   CanvasDraftRecord,
@@ -10,12 +10,10 @@ import type {
   OfficeDraftMeta,
   PermissionPolicy,
 } from "@veloom/shared";
-import { writeCanvasDraft } from "@veloom/shared/CanvasState.js";
-import {
-  type DocumentScope,
-  guardDocumentEdit,
-  readStructuredDocument,
-} from "@veloom/shared/DocumentReader.js";
+import { canvasDraftPath, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
+import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
+import { readOffice } from "@veloom/shared/DocumentOffice.js";
+import { type DocumentScope, guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
 import { emptyAppendResult, officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
 import {
   type DocxEditOp,
@@ -26,11 +24,12 @@ import {
   type XlsxEditOp,
 } from "@veloom/shared/OfficeInPlaceEditor.js";
 import { writeBufferAtomically } from "@veloom/shared/OfficeXmlHelpers.js";
-import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { isContainedPath } from "@veloom/shared/SensitivePathRules.js";
 import { diffArrays, diffWordsWithSpace } from "diff";
 import { compareWorkspaceDocuments } from "./DocumentCompareEngine.js";
+import { capturePreEditSnapshot } from "./FileSnapshotStore.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 
 const MAX_OFFICE_DIFF_ROWS = 400;
@@ -90,39 +89,14 @@ interface SlideAnchorBlock {
   text: string;
 }
 
-function parseSlideHeader(line: string): { slideNum: string; tail: string } | null {
-  if (!line.startsWith("[")) return null;
-  const closeIdx = line.indexOf("]");
-  if (closeIdx < 2) return null;
-  const inside = line.slice(1, closeIdx).trim();
-  const numMatch = /\b(\d+)\b/.exec(inside);
-  if (!numMatch) return null;
-  const lower = inside.toLowerCase();
-  if (!lower.startsWith("slide") && !inside.startsWith("幻灯片")) return null;
-  return { slideNum: numMatch[1]!, tail: line.slice(closeIdx + 1).trim() };
-}
-
 async function extractPptxSlideBlocks(filePath: string, signal?: AbortSignal): Promise<SlideAnchorBlock[]> {
-  const doc = await readStructuredDocument({ filePath, mode: "read", layer: "text", signal });
   const blocks: SlideAnchorBlock[] = [];
-  let slideLabel = "Slide 1";
-  let itemIdx = 0;
-  for (const rawLine of doc.text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const parsed = parseSlideHeader(line);
-    if (parsed) {
-      slideLabel = `Slide ${parsed.slideNum}`;
-      itemIdx = 0;
-      if (parsed.tail) {
-        itemIdx += 1;
-        blocks.push({ anchor: `${slideLabel} · #${itemIdx}`, text: parsed.tail });
-      }
-      continue;
+  await readOffice({ filePath, mode: "read", layer: "text", signal }, ".pptx", (page, lines, notes) => {
+    for (const [index, line] of lines.entries()) {
+      const text = line.trim();
+      if (text) blocks.push({ anchor: `Slide ${page} · ${notes ? "Notes " : ""}#${index + 1}`, text });
     }
-    itemIdx += 1;
-    blocks.push({ anchor: `${slideLabel} · #${itemIdx}`, text: line });
-  }
+  });
   return blocks;
 }
 
@@ -268,6 +242,7 @@ async function computeOfficeDiffMeta(params: {
       {
         dataDir: params.dataDir,
         allowedDataSubdirs: [projectRoot, draftsDir],
+        ignoreFormulaCache: true,
         protectedFilePatterns: params.protectedFilePatterns,
         signal,
       }
@@ -455,6 +430,9 @@ export async function stageOfficeEditDraft(input: StageOfficeEditDraftInput): Pr
       signal,
     });
 
+    if ("invalidatedCaches" in res && res.invalidatedCaches) {
+      officeMeta.invalidatedCaches = res.invalidatedCaches;
+    }
     const draft: CanvasDraftRecord = {
       draftId,
       targetId: label,
@@ -484,6 +462,7 @@ export async function stageOfficeEditDraft(input: StageOfficeEditDraftInput): Pr
           appliedOps: res.appliedOps,
           requestedOps: ops.length,
           totalChanges: officeMeta.totalChanges,
+          invalidatedCaches: officeMeta.invalidatedCaches,
           addedCount: officeMeta.addedCount,
           removedCount: officeMeta.removedCount,
           modifiedCount: officeMeta.modifiedCount,
@@ -493,7 +472,7 @@ export async function stageOfficeEditDraft(input: StageOfficeEditDraftInput): Pr
             before: row.before.slice(0, 160),
             after: row.after.slice(0, 160),
           })),
-          nextStep: `原文件尚未修改。如需立即在右栏展示红绿 Diff 给用户审阅，请调用 veloom_open_workbench_view({ view: "changes_drafts", draftId: "${draftId}" })。`,
+          nextStep: `原文件尚未修改。草稿可在工作台的待审修订中查看。若当前提供定位工具，可调用 veloom_open_workbench_view({ view: "changes_drafts", draftId: "${draftId}" })。`,
         },
         null,
         2
@@ -515,11 +494,19 @@ function assertSafeStagedOfficePath(draftsDir: string, stagedPath: string): stri
   return resolved;
 }
 
+export class OfficeDraftConflict extends Error {
+  constructor() {
+    super("原 Office 文件在草稿生成后已发生变更，保留了原件及草稿。");
+  }
+}
+
 export async function applyStagedOfficeDraft(params: {
   draft: CanvasDraftRecord;
   targetPath: string;
   draftsDir: string;
-}): Promise<{ revision: string }> {
+  dataDir?: string;
+  saveAsCopy?: boolean;
+}): Promise<{ revision: string; copyPath?: string }> {
   const { draft, targetPath, draftsDir } = params;
   const meta = draft.officeMeta;
   if (!meta?.stagedPath) {
@@ -530,15 +517,29 @@ export async function applyStagedOfficeDraft(params: {
   if (!stagedStat || !stagedStat.isFile()) {
     throw new Error("Office 草稿暂存副本已丢失或已处理，请重新生成修订");
   }
-  const liveRevision = await computeFileSha256(targetPath);
-  const expectedBase = meta.baseRevision || draft.baseRevision;
-  if (expectedBase && liveRevision !== expectedBase) {
-    throw new Error("原 Office 文件在草稿生成后已发生变更，为避免覆盖外部修改已拦截写入，请重新生成修订");
-  }
-  const stagedBytes = await readFile(stagedPath);
-  const written = await writeBufferAtomically(targetPath, stagedBytes);
+  const written = await withPathWriteLock(targetPath, async () => {
+    if (params.saveAsCopy) {
+      const bytes = await readFile(stagedPath);
+      const ext = extname(targetPath);
+      const destination = join(dirname(targetPath), `${basename(targetPath, ext)}-edited${ext}`);
+      const copyPath = await createUniqueProjectFile(
+        draft.projectRoot ?? dirname(targetPath),
+        destination,
+        bytes
+      );
+      return { revision: createHash("sha256").update(bytes).digest("hex"), copyPath };
+    }
+    const expected = meta.baseRevision || draft.baseRevision;
+    const snapshot = await capturePreEditSnapshot(params.dataDir || draftsDir, targetPath);
+    if (!snapshot.sha256 || snapshot.sha256 !== expected) throw new OfficeDraftConflict();
+    const stagedBytes = await readFile(stagedPath);
+    const { revision } = await writeBufferAtomically(targetPath, stagedBytes, async () => {
+      if ((await computeFileSha256(targetPath)) !== expected) throw new OfficeDraftConflict();
+    });
+    return { revision };
+  });
   await moveToSystemTrash(stagedPath).catch(() => {});
-  return { revision: written.revision };
+  return written;
 }
 
 export async function rejectStagedOfficeDraft(params: {
@@ -546,16 +547,6 @@ export async function rejectStagedOfficeDraft(params: {
   draftsDir: string;
 }): Promise<void> {
   const stagedPath = params.draft.officeMeta?.stagedPath;
-  if (!stagedPath) return;
-  try {
-    const safePath = assertSafeStagedOfficePath(params.draftsDir, stagedPath);
-    const exists = await stat(safePath)
-      .then((s) => s.isFile())
-      .catch(() => false);
-    if (exists) {
-      await moveToSystemTrash(safePath).catch(() => {});
-    }
-  } catch {
-    // ignore invalid/already-trashed staging file on reject
-  }
+  if (stagedPath) await moveToSystemTrash(assertSafeStagedOfficePath(params.draftsDir, stagedPath));
+  await moveToSystemTrash(canvasDraftPath(params.draftsDir, params.draft.draftId));
 }

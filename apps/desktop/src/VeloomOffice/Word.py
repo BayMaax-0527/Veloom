@@ -7,6 +7,8 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.table import Table, _Cell
+from docx.text.paragraph import Paragraph
 from lxml import etree as ET
 
 
@@ -114,10 +116,68 @@ def _effective_run(props, theme):
             "properties": props}
 
 
+_SEPARATORS = {qn("w:p"): "\n", qn("w:br"): "\n", qn("w:cr"): "\n", qn("w:tab"): "\t"}
+
+
 def _text(node):
+    """Join formatting runs, but never join numbers on separate lines or across tabs."""
     if node is None:
         return ""
-    return "".join(n.text or "" for n in node.iter(qn("w:t")))
+    parts = []
+    for n in node.iter(qn("w:t"), *_SEPARATORS):
+        if n.tag == qn("w:p") and not parts:
+            continue
+        parts.append(_SEPARATORS.get(n.tag, n.text or ""))
+    return "".join(parts)
+
+
+def _blocks(container):
+    """Visible paragraphs and tables, including block-level content controls."""
+    for block in container:
+        if block.tag in (qn("w:p"), qn("w:tbl")):
+            yield block
+        elif block.tag in (qn("w:sdt"), qn("w:sdtContent"), qn("w:ins"), qn("w:customXml")):
+            yield from _blocks(block)
+
+
+def _body_items(document):
+    tables, paragraphs = [], []
+    for block in _blocks(document.element.body):
+        if block.tag == qn("w:p"):
+            paragraphs.append(Paragraph(block, document))
+        else:
+            tables.append(Table(block, document))
+    return tables, paragraphs
+
+
+def _table_grid(tbl):
+    """Keep a shared anchor per merge. Omitted leading grid slots stay empty."""
+    grid = []
+    for ri, row in enumerate(tbl.findall(qn("w:tr"))):
+        slots = [None] * int(_val(row, "trPr/gridBefore") or 0)
+        for tc in row.findall(qn("w:tc")):
+            col = len(slots)
+            span = int(_val(tc, "tcPr/gridSpan") or 1)
+            merge = _w(tc, "tcPr/vMerge")
+            if (merge is not None and _val(tc, "tcPr/vMerge") != "restart" and grid
+                    and col < len(grid[-1]) and grid[-1][col] is not None):
+                anchor = grid[-1][col]
+                anchor["row_span"] = ri - anchor["row"] + 1
+            else:
+                anchor = {"cell": tc, "row": ri, "column": col, "column_span": span, "row_span": 1}
+            slots.extend([anchor] * span)
+        grid.append(slots)
+    return grid
+
+
+def _cell(tables, grids, address):
+    ti, ri, ci = address
+    if ti not in grids:
+        grids[ti] = _table_grid(tables[ti]._tbl)
+    anchor = grids[ti][ri][ci]
+    if anchor is None:
+        raise IndexError("No cell at omitted Word grid position")
+    return _Cell(anchor["cell"], tables[ti])
 
 
 class _Styles:
@@ -207,17 +267,24 @@ class _Styles:
         rows = tbl.findall(qn("w:tr"))
         result = {"style": style, "properties": _props(*[_w(s, "tblPr") for s in base],
                                                       _w(tbl, "tblPr")), "rows": []}
-        for r_index, row in enumerate(rows):
+        for r_index, (row, slots) in enumerate(zip(rows, _table_grid(tbl))):
             tr = _w(row, "trPr")
             cells = []
-            all_cells = row.findall(qn("w:tc"))
-            for c_index, cell in enumerate(all_cells):
+            for c_index, anchor in enumerate(slots):
+                if anchor is None:
+                    cells.append({"text": "", "omitted": True})
+                    continue
+                location = [anchor["row"], anchor["column"]]
+                if location != [r_index, c_index]:
+                    cells.append({"text": "", "anchor": location, "covered": True})
+                    continue
+                cell = anchor["cell"]
                 flags = ["wholeTable"]
                 if look.get("noHBand") != "1":
                     flags.append("band1Horz" if r_index % 2 == 0 else "band2Horz")
                 if look.get("noVBand") != "1":
                     flags.append("band1Vert" if c_index % 2 == 0 else "band2Vert")
-                for key, active in (("firstCol", c_index == 0), ("lastCol", c_index == len(all_cells)-1),
+                for key, active in (("firstCol", c_index == 0), ("lastCol", c_index + anchor["column_span"] == len(slots)),
                                     ("firstRow", r_index == 0), ("lastRow", r_index == len(rows)-1)):
                     if active and look.get(key.replace("Col", "Column")) == "1":
                         flags.append(key)
@@ -225,9 +292,10 @@ class _Styles:
                 for flag in flags:
                     layers.extend(x for s in base for x in s.findall(qn("w:tblStylePr"))
                                   if x.get(qn("w:type")) == flag)
-                cells.append({"text": _text(cell), "properties": _props(*[_w(s, "tcPr") for s in layers],
+                cells.append({"text": _text(cell), "anchor": location, "row_span": anchor["row_span"],
+                              "column_span": anchor["column_span"], "properties": _props(*[_w(s, "tcPr") for s in layers],
                                                                           _w(cell, "tcPr")),
-                              "paragraphs": [self.paragraph(p, layers) for p in cell.findall(qn("w:p"))]})
+                              "paragraphs": [self.paragraph(p, layers) for p in _blocks(cell) if p.tag == qn("w:p")]})
             result["rows"].append({"repeat_header": _on(tr, "tblHeader"), "keep_together": _on(tr, "cantSplit"),
                                    "cells": cells})
         return result
@@ -268,8 +336,8 @@ def _sections(doc, styles):
                 local.add(slot)
                 part = doc.part.related_parts[rid]
                 active[slot] = {"part": str(part.partname),
-                                "paragraphs": [styles.paragraph(p) for p in part.element.findall(qn("w:p"))],
-                                "tables": [styles.table(t) for t in part.element.findall(qn("w:tbl"))]}
+                                "paragraphs": [styles.paragraph(p) for p in _blocks(part.element) if p.tag == qn("w:p")],
+                                "tables": [styles.table(t) for t in _blocks(part.element) if t.tag == qn("w:tbl")]}
             item[key] = {slot: {"linked": slot not in local, **content} for slot, content in active.items()}
         result.append(item)
     return result
@@ -279,13 +347,14 @@ def inspect_docx_reference(docx_path):
     """Return JSON-safe style hierarchy, resolved runs, numbering, section stories
     and row pagination flags. Native paragraph measurements retain Word's units
     (twips; lineRule='auto' uses 240ths). Indices are zero-based throughout.
+    Table cells use logical columns. Count each anchor once, skipping covered or omitted slots.
     """
     doc = Document(docx_path)
     styles = _Styles(doc)
     result = {"theme": styles.theme, "styles": styles.catalog(), "paragraphs": [],
               "tables": [], "order": [], "different_even_pages": _on(doc.settings.element, "evenAndOddHeaders")}
     section = 0
-    for block in doc.element.body:
+    for block in _blocks(doc.element.body):
         if block.tag == qn("w:p"):
             group, entry = "paragraphs", styles.paragraph(block)
         elif block.tag == qn("w:tbl"):
@@ -362,10 +431,8 @@ def _bookmarks(doc):
     return result
 
 
-def _set_cell(doc, address, value):
-    ti, ri, ci = address
-    cell = doc.tables[ti].cell(ri, ci)
-    nodes = [t for p in cell.paragraphs for t in p._p.iter(qn("w:t"))]
+def _set_cell(cell, value):
+    nodes = [t for p in _blocks(cell._tc) if p.tag == qn("w:p") for t in p.iter(qn("w:t"))]
     if nodes:
         _set_text(nodes[0], str(value))
         for other in nodes[1:]:
@@ -420,38 +487,48 @@ def update_docx_content(document, replacements, *, tables=None, references=None)
                         _replace(nodes, pattern, mapping, counts)
                         nodes = []
                 _replace(nodes, pattern, mapping, counts)
-    for address, value in (tables or {}).items():
-        _set_cell(document, address, value)
+    if tables:
+        body_tables, _ = _body_items(document)
+        grids = {}
+        for address, value in tables.items():
+            _set_cell(_cell(body_tables, grids, address), value)
     updated, pending = _refresh_references(document, references or {})
     return {"replacements": counts, "cells": len(tables or {}), "refreshed": updated, "unresolved": pending}
 
 
-def _contains_value(text, expected):
+def _contains_value(text, expected, start=0, end=None):
     token = re.escape(str(expected))
     if str(expected) and str(expected)[0].isdigit():
         token = r"(?<![\d.,+−-])" + token
     if str(expected) and str(expected)[-1].isdigit():
         token += r"(?!\d|[.,]\d)"
-    return bool(expected or expected == 0) and bool(re.search(token, text))
+    # Test numeric boundaries against the *original* paragraph so a span cannot
+    # turn the ending of 1,240 into a separate amount 240.
+    return bool(expected or expected == 0) and any(
+        m.start() >= start and (end is None or m.end() <= end) for m in re.finditer(token, text))
 
 
 def audit_docx_content(document, checks):
     """Cross-check explicit facts after edits. E.g.
-    [{'paragraph': 1, 'table': (0, 2, 1), 'value': '1,240'}].
+    [{'paragraph': 1, 'quote': 'This quarter: 1,240', 'table': (0, 2, 1), 'value': '1,240'}].
     Each fact can cite a paragraph, table cell, REF bookmark or section header/
     footer index. With no value, compare the narrative to the cited cell.
-    Returns discrepancies with the observed texts, not a layout certification.
+    For a paragraph with several numbers, supply an exact quote including the
+    period/metric and value or a span [start, end) in paragraph text. Without
+    that context a numeric match is reported as a hit, not a verified fact.
     """
     findings = []
+    matches = []
+    tables, paragraphs = _body_items(document)
+    grids = {}
     verified = 0
     for i, check in enumerate(checks):
         sources = {}
         try:
             if "table" in check:
-                ti, ri, ci = check["table"]
-                sources["table"] = document.tables[ti].cell(ri, ci).text.strip()
+                sources["table"] = _text(_cell(tables, grids, check["table"])._tc).strip()
             if "paragraph" in check:
-                sources["paragraph"] = _text(document.paragraphs[check["paragraph"]]._p)
+                sources["paragraph"] = _text(paragraphs[check["paragraph"]]._p)
             for key in ("header", "footer"):
                 if key in check:
                     sec = document.sections[check[key]]
@@ -477,11 +554,28 @@ def audit_docx_content(document, checks):
             findings.append({"index": i, "check": check, "error": "missing comparison"})
             continue
         bad = {key: text for key, text in sources.items() if not _contains_value(text, expected)}
+        paragraph = sources.get("paragraph")
+        if paragraph is not None:
+            quote = check.get("quote")
+            if quote is not None and str(quote).strip() != str(expected):
+                start = paragraph.find(quote)
+                if start < 0 or not _contains_value(paragraph, expected, start, start + len(quote)):
+                    bad["paragraph"] = paragraph
+            elif "span" in check:
+                start, end = check["span"]
+                if not (0 <= start < end <= len(paragraph)) or not _contains_value(paragraph, expected, start, end):
+                    bad["paragraph"] = paragraph
+            elif (not bad and re.search(r"\d", str(expected))
+                  and len(re.findall(r"\d+(?:[.,]\d+)*", paragraph)) > 1):
+                matches.append({"index": i, "check": check, "paragraph": paragraph,
+                                "reason": "Multiple numbers: specify a quote or span to identify this fact"})
+                continue
         if bad:
             findings.append({"index": i, "check": check, "expected": str(expected), "mismatches": bad})
         else:
             verified += 1
-    return {"ok": bool(verified) and not findings, "verified": verified, "issues": findings}
+    return {"ok": bool(verified) and not findings and not matches, "verified": verified, "issues": findings,
+            **({"matches": matches} if matches else {})}
 
 
 def _row_flag(props, name, enabled):
@@ -502,7 +596,7 @@ def set_docx_pagination(document, *, repeat_headers=None, keep_rows=(), keep_gro
     splitting. keep_groups=[[paragraph_index, ...]] links consecutive paragraphs
     such as a signature and name. break_before lists paragraphs starting new pages.
     """
-    tables, paragraphs = document.tables, document.paragraphs
+    tables, paragraphs = _body_items(document)
     for ti, count in (repeat_headers or {}).items():
         for index, row in enumerate(tables[ti].rows):
             _row_flag(row._tr.get_or_add_trPr(), "tblHeader", index < count)

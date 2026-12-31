@@ -1,3 +1,4 @@
+import { crc32 } from "node:zlib";
 import type { ZipArchivePreviewData, ZipEntryInfo } from "./WorkspaceTypes.js";
 
 export const MAX_ZIP_INSPECT_FILE_BYTES = 100 * 1024 * 1024;
@@ -36,9 +37,25 @@ export interface InspectedZipInternal {
   suspiciousBombReason?: string;
 }
 
-function decodeZipFileName(nameBytes: Buffer, utf8Flag: boolean): string {
+export function decodeZipFileName(nameBytes: Buffer, utf8Flag = false, extra?: Buffer): string {
   if (utf8Flag) {
     return nameBytes.toString("utf8");
+  }
+  // Like JSZip, prefer the Info-ZIP Unicode Path when it belongs to this name.
+  for (let pos = 0; extra && pos + 4 <= extra.length; ) {
+    const id = extra.readUInt16LE(pos);
+    const size = extra.readUInt16LE(pos + 2);
+    const start = pos + 4;
+    pos = start + size;
+    if (pos > extra.length) break;
+    if (
+      id === 0x7075 &&
+      size >= 5 &&
+      extra[start] === 1 &&
+      extra.readUInt32LE(start + 1) === crc32(nameBytes)
+    ) {
+      return extra.toString("utf8", start + 5, pos);
+    }
   }
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(nameBytes);
@@ -228,7 +245,11 @@ export function inspectZipBufferDetailed(
     const encrypted = (gpbf & 0x0001) !== 0;
     if (encrypted) hasEncryptedEntries = true;
 
-    const rawPath = decodeZipFileName(buf.subarray(nameStart, nameStart + nameLen), utf8Flag);
+    const rawPath = decodeZipFileName(
+      buf.subarray(nameStart, nameStart + nameLen),
+      utf8Flag,
+      buf.subarray(extraStart, extraStart + extraLen)
+    );
     const unixMode = (extAttrs >>> 16) & 0xffff;
     const isUnixHost = versionMadeBy >> 8 === 3 || unixMode !== 0;
     const isSymlink = isUnixHost && (unixMode & UNIX_SYMLINK_MODE_MASK) === UNIX_SYMLINK_MODE;

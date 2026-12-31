@@ -20,7 +20,7 @@ export class SessionScratchWorkspace {
     this.root = join(dataDir, "scratch-sessions");
   }
 
-  private path(sessionId: string, runId: string) {
+  path(sessionId: string, runId: string) {
     return join(this.root, segment(sessionId), segment(runId));
   }
 

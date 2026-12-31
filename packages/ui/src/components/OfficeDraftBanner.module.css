@@ -21,6 +21,11 @@
     color: var(--vl-ink);
   }
 
+  .draftPicker {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .summaryIcon {
     flex-shrink: 0;
     color: var(--vl-accent);

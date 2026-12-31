@@ -272,7 +272,7 @@ async function start() {
 
 async function openInteractive(loomStartPromise?: Promise<unknown>) {
   rt.speechService = createSpeechService(rt);
-  rt.portableRuntimeService = createPortableRuntimeService(rt);
+  rt.portableRuntimeService = createPortableRuntimeService(rt, loomStartPromise);
   rt.browserBridge = createBrowserBridge(rt);
   rt.workbenchHub = new WorkbenchWindowHub(rt, {
     focusMainWindow: () => showMainWindow(rt),

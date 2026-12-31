@@ -1,6 +1,6 @@
 import type { I18nKey } from "@veloom/shared/I18n.js";
 import { isAudioMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
-import { FileText, Loader2, Sparkles } from "lucide-react";
+import { FileText, Loader2, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
@@ -31,6 +31,8 @@ export interface MediaTranscribeRunner {
   available: boolean;
   busyMode: "doc" | "ingest" | null;
   progressPct: number | null;
+  cancelPath?: string;
+  cancel?: () => void;
   run: (filePath: string, ingestToLoomi: boolean) => Promise<void>;
 }
 
@@ -44,6 +46,7 @@ export function useMediaTranscribeRunner({
   const toast = useFloatingToast();
   const [busyMode, setBusyMode] = useState<"doc" | "ingest" | null>(null);
   const [progressPct, setProgressPct] = useState<number | null>(null);
+  const [cancelPath, setCancelPath] = useState<string>();
   const activeJobIdRef = useRef<string | null>(null);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
@@ -64,6 +67,7 @@ export function useMediaTranscribeRunner({
     activeJobIdRef.current = null;
     busyRef.current = false;
     setBusyMode(null);
+    setCancelPath(undefined);
     setProgressPct(null);
   }, [projectRoot]);
 
@@ -73,7 +77,8 @@ export function useMediaTranscribeRunner({
     return sub((evt) => {
       if (!activeJobIdRef.current || evt.jobId !== activeJobIdRef.current) return;
       if (!mountedRef.current) return;
-      if (evt.phase === "done" || evt.phase === "error") {
+      if (evt.phase !== "transcribing" && evt.phase !== "decoding") setCancelPath(undefined);
+      if (evt.phase === "done" || evt.phase === "error" || evt.phase === "cancelled") {
         setProgressPct(null);
       } else {
         setProgressPct(Math.max(0, Math.min(99, Math.round(evt.percent))));
@@ -94,6 +99,7 @@ export function useMediaTranscribeRunner({
       busyRef.current = true;
       setBusyMode(ingestToLoomi ? "ingest" : "doc");
       setProgressPct(0);
+      setCancelPath(filePath);
       try {
         const res = await api({
           projectRoot: targetRoot,
@@ -103,6 +109,10 @@ export function useMediaTranscribeRunner({
           jobId,
         });
         if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
+        if (res.cancelled) {
+          toast.show(t("sf.catalog.transcribeCancelled"));
+          return;
+        }
         if (!res.ok || !res.markdownPath) {
           toast.error(t("sf.catalog.transcribeFailed", { message: res.error || t("error.actionFailed") }));
           return;
@@ -129,6 +139,7 @@ export function useMediaTranscribeRunner({
           busyRef.current = false;
           if (mountedRef.current && projectRootRef.current === targetRoot) {
             setBusyMode(null);
+            setCancelPath(undefined);
             setProgressPct(null);
           }
         }
@@ -141,48 +152,62 @@ export function useMediaTranscribeRunner({
     available: canTranscribeWorkspaceMedia() && Boolean(projectRoot),
     busyMode,
     progressPct,
+    cancelPath,
+    cancel: () => {
+      const jobId = activeJobIdRef.current;
+      if (!jobId || !cancelPath) return;
+      void tryGetVeloomClient()
+        ?.speech.cancelFileTranscribe(jobId)
+        .catch(() => toast.error(t("error.actionFailed")));
+    },
     run,
   };
 }
 
-export function buildMediaTranscribeToolbarItems(params: {
+type MediaActionParams = {
   runner: MediaTranscribeRunner;
   filePath: string;
   t: (key: I18nKey, vars?: Record<string, string | number>) => string;
-}): ToolbarActionItem[] {
-  const { runner, filePath, t } = params;
+};
+
+export function mediaTranscribeActions({ runner, filePath, t }: MediaActionParams) {
   if (!runner.available) return [];
-  const busy = runner.busyMode !== null;
   const pctLabel =
     runner.progressPct !== null
       ? t("sf.catalog.transcribingProgress", { percent: runner.progressPct })
       : t("sf.catalog.transcribing");
-  return [
-    {
-      id: "media-transcribe-doc",
-      label: runner.busyMode === "doc" ? pctLabel : t("sf.catalog.transcribeToDoc"),
-      icon:
-        runner.busyMode === "doc" ? <Loader2 size={14} className="vl-speech-spin" /> : <FileText size={14} />,
-      display: "pill",
-      priority: 12,
-      disabled: busy,
-      onSelect: () => void runner.run(filePath, false),
-    },
-    {
-      id: "media-transcribe-loomi",
-      label: runner.busyMode === "ingest" ? pctLabel : t("sf.catalog.transcribeAndIngest"),
-      icon:
-        runner.busyMode === "ingest" ? (
-          <Loader2 size={14} className="vl-speech-spin" />
-        ) : (
-          <Sparkles size={14} />
-        ),
-      display: "pill",
-      priority: 11,
-      disabled: busy,
-      onSelect: () => void runner.run(filePath, true),
-    },
-  ];
+  return (["doc", "ingest"] as const).map((mode) => {
+    const active = runner.busyMode === mode && (!runner.cancelPath || runner.cancelPath === filePath);
+    const cancel = active && runner.cancelPath === filePath ? runner.cancel : undefined;
+    return {
+      label: cancel
+        ? t("sf.catalog.transcribeCancel", { progress: pctLabel })
+        : active
+          ? pctLabel
+          : t(mode === "doc" ? "sf.catalog.transcribeToDoc" : "sf.catalog.transcribeAndIngest"),
+      icon: cancel ? (
+        <X size={14} />
+      ) : active ? (
+        <Loader2 size={14} className="vl-speech-spin" />
+      ) : mode === "doc" ? (
+        <FileText size={14} />
+      ) : (
+        <Sparkles size={14} />
+      ),
+      disabled: runner.busyMode !== null && !cancel,
+      run: cancel ?? (() => void runner.run(filePath, mode === "ingest")),
+    };
+  });
+}
+
+export function buildMediaTranscribeToolbarItems(params: MediaActionParams): ToolbarActionItem[] {
+  return mediaTranscribeActions(params).map(({ run, ...item }, index) => ({
+    ...item,
+    id: index === 0 ? "media-transcribe-doc" : "media-transcribe-loomi",
+    display: "pill",
+    priority: 12 - index,
+    onSelect: run,
+  }));
 }
 
 export async function runIngestMarkdownToLoomi(params: {

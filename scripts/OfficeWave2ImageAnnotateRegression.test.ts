@@ -384,3 +384,45 @@ test("ImageAnnotate.module.css enforces 100% opaque redaction fills (zero fill-o
   assert.match(outlineMatch[1]!, /stroke\s*:\s*var\(--vl-border-strong\)/);
   assert.match(outlineMatch[1]!, /stroke-dasharray\s*:\s*4\s+3\b/);
 });
+
+test("project preview citations join a new replication without a previous drop grant", async () => {
+  const { currentReplicationInputs } = await import("../apps/desktop/src/ReplicationPrompt.js");
+  const projectRoot = await realpath(await mkdtemp(join(tmpdir(), "veloom-preview-inputs-")));
+  try {
+    const authorizedChatLocalPaths = new Set<string>();
+    const rt = { authorizedChatLocalPaths } as Parameters<typeof collectSessionAuthorizedPaths>[0];
+    for (const kind of ["pdf", "spreadsheet"] as const) {
+      const name = kind === "pdf" ? "Notes.pdf" : "Book.xlsx";
+      const path = join(projectRoot, name);
+      await writeFile(path, "project preview");
+      const item: PromptAttachment = {
+        kind: "file",
+        name,
+        id: name,
+        path,
+        docScope:
+          kind === "pdf"
+            ? { kind, startPage: 1, label: "1" }
+            : { kind, sheet: "Data", range: "A1:B3", label: "Data!A1:B3" },
+      };
+      const references = [item];
+      const scopes = await bindDocumentScopes(references, {
+        projectRoot,
+        authorizedLocalPaths: authorizedChatLocalPaths,
+        assertInsideProject: async (file) => file,
+      });
+      const authorized = collectSessionAuthorizedPaths(rt, references, [], () => undefined, scopes);
+      const selection = currentReplicationInputs(
+        kind === "pdf" ? "/replicate" : "/replay",
+        references,
+        [],
+        authorized
+      );
+      assert.deepEqual([...selection.values()], [item]);
+      assert.equal(collectSessionAuthorizedPaths(rt, references, [], () => undefined, new Map()).size, 0);
+      assert.equal(authorizedChatLocalPaths.size, 0);
+    }
+  } finally {
+    await moveToSystemTrash(projectRoot);
+  }
+});

@@ -1,11 +1,12 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { installMockVeloomClient } from "../services/VeloomClient.js";
 import { DocumentPreviewHeader } from "./DocumentPreviewHeader.js";
+import { MediaPreviewStage } from "./MediaPreviewStage.js";
+import { buildMediaTranscribeToolbarItems, useMediaTranscribeRunner } from "./MediaTranscribeActions.js";
 import { type MarkdownDocAudioBarHandle, MarkdownDocAudioOverlay } from "./markdown/MarkdownDocAudioBar.js";
 import { MarkdownEditorHeader } from "./markdown/MarkdownEditorToolbar.js";
-import { MediaPreviewStage } from "./MediaPreviewStage.js";
-import { buildMediaTranscribeToolbarItems } from "./MediaTranscribeActions.js";
 import { WorkSources } from "./RightAgentWorkEditors.js";
 
 afterEach(() => {
@@ -113,6 +114,76 @@ describe("VEL-DEEP-03: Media transcript triggers and paused audio citation jump 
       kind: "audio",
       seconds: 125,
     });
+  });
+
+  it("opens only the captured transcript in its matching project, never a raw capture locator", () => {
+    const open = vi.fn();
+    const ref = {
+      title: "速记",
+      sourceCategory: "capture",
+      locator: "day#cap",
+      audioSeconds: 65,
+      projectId: "p-1",
+      captureDocumentPath: "clips/Inter view.md",
+    };
+    render(
+      <WorkSources
+        project={{ id: "p-1", path: "/project" }}
+        onOpenFile={open}
+        list={[
+          { ...ref, originalId: "cap" },
+          { ...ref, originalId: "other", projectId: "p-2" },
+          { ...ref, originalId: "unsafe", captureDocumentPath: "../unrelated.md" },
+          { ...ref, originalId: "ordinary", captureDocumentPath: undefined, locator: "clips/unrelated.md" },
+        ]}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /01:05/ }));
+    expect(open).toHaveBeenCalledWith("/project/clips/Inter view.md", { kind: "audio", seconds: 65 });
+  });
+
+  it("lets the owner cancel just the active file job from the running toolbar", async () => {
+    let finish!: (value: { ok: boolean; cancelled: boolean }) => void;
+    const pending = new Promise<{ ok: boolean; cancelled: boolean }>((resolve) => {
+      finish = resolve;
+    });
+    const transcribe = vi.fn((_input: { jobId?: string }) => pending);
+    const cancel = vi.fn(async (_jobId: string) => {
+      finish({ ok: false, cancelled: true });
+      return { ok: true };
+    });
+    const { restore } = installMockVeloomClient({
+      speech: {
+        transcribeWorkspaceMedia: transcribe,
+        cancelFileTranscribe: cancel,
+        onFileTranscribeProgress: () => () => {},
+      },
+    });
+    try {
+      const onCreatedMarkdown = vi.fn();
+      const { result } = renderHook(() =>
+        useMediaTranscribeRunner({ projectRoot: "/project", onCreatedMarkdown })
+      );
+      const filePath = "/project/weekly.mp4";
+      let run!: Promise<void>;
+      act(() => {
+        run = result.current.run(filePath, true);
+      });
+      const items = (path: string) =>
+        buildMediaTranscribeToolbarItems({ runner: result.current, filePath: path, t: (key) => key });
+      expect(items("/project/other.mp4").every((i) => i.disabled)).toBe(true);
+      const action = items(filePath).find((i) => i.label === "sf.catalog.transcribeCancel");
+      expect(action?.disabled).toBe(false);
+      await act(async () => {
+        action?.onSelect?.();
+        await run;
+      });
+      expect(cancel).toHaveBeenCalledWith(transcribe.mock.calls[0]![0].jobId);
+      expect(result.current.busyMode).toBeNull();
+      expect(onCreatedMarkdown).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
   });
 
   it("DocumentPreviewHeader and MarkdownEditorHeader expose transcribe and ingest-to-Loomi actions", () => {

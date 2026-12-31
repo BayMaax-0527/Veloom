@@ -83,6 +83,7 @@ export function toLiteOriginal(
       dispatch,
       ...(audience ? { audience } : {}),
       ...(captureRole ? { captureRole } : {}),
+      ...(category === "capture" && item.captureDocument ? { captureDocument: item.captureDocument } : {}),
     }),
     occurred_at: date(item.when),
     observed_at: now,

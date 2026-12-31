@@ -251,15 +251,15 @@ export function MessageTimeline({
     }
   };
 
-  const plainReplyText = useMemo(
+  const markdownReply = useMemo(
     () =>
       blocks
         .filter((b): b is Extract<TimelineBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
-        .join("\n\n")
-        .trim(),
+        .join("\n\n"),
     [blocks]
   );
+  const plainReplyText = markdownReply.trim();
 
   const quoteVersion = useMemo(
     () =>
@@ -311,7 +311,7 @@ export function MessageTimeline({
 
   async function handleCopyReply(mode: "rich" | "raw" = "rich") {
     if (!plainReplyText) return;
-    const ok = await copyRichMarkdownToClipboard(plainReplyText, mode);
+    const ok = await copyRichMarkdownToClipboard(markdownReply, mode);
     if (!ok) return;
     setCopiedReply(true);
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);

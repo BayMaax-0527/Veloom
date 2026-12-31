@@ -9,8 +9,13 @@ import { needsReplicationStructure, replicationRoles } from "@veloom/shared/Repl
 import { formatDocScopeFallbackLabel } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import type { LocalAttachmentIntakeResult, PromptAttachment } from "@veloom/shared/Types.js";
 import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
-import { blockedPath, type DocumentAccess, resolveAttachmentPath } from "./DocumentPromptAccess.js";
-import { MAX_HEIC_SOURCE_BYTES, transcodeHeicFileToJpegBuffer } from "./HeicImageIntake.js";
+import {
+  blockedPath,
+  type DocumentAccess,
+  readHeicChatImage,
+  resolveAttachmentPath,
+} from "./DocumentPromptAccess.js";
+import { MAX_HEIC_SOURCE_BYTES } from "./HeicImageIntake.js";
 import { readReplicationStructure } from "./ReplicationIntake.js";
 import { readScopedStructuredDocument } from "./ScopedDocumentRead.js";
 import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
@@ -245,7 +250,7 @@ export async function inspectHostPathsForChat(params: {
       if (isHeicImageExt(extname(realTarget))) {
         if (info.size <= MAX_HEIC_SOURCE_BYTES) {
           try {
-            const transcoded = await transcodeHeicFileToJpegBuffer(realTarget, {
+            const image = await readHeicChatImage(realTarget, {
               maxSourceBytes: MAX_HEIC_SOURCE_BYTES,
               maxOutputBytes: MAX_CHAT_IMAGE_BYTES,
             });
@@ -255,10 +260,8 @@ export async function inspectHostPathsForChat(params: {
               name,
               path: realTarget,
               relativePath: relPath,
-              mimeType: transcoded.mimeType,
-              size: transcoded.buffer.byteLength,
               isExternal,
-              dataBase64: transcoded.buffer.toString("base64"),
+              ...image,
             });
             continue;
           } catch (err) {

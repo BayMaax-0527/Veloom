@@ -787,6 +787,7 @@ export class SpeechService {
   async transcribeAudioFile(
     filePath: string,
     opts?: {
+      offlineOnly?: boolean;
       language?: SpeechLanguage;
       signal?: AbortSignal;
       onProgress?: (update: {
@@ -801,6 +802,8 @@ export class SpeechService {
     const run = () => {
       if (signal?.aborted) return Promise.resolve(makeTranscribeError("音频转写已取消"));
       const prefs = this.resolvePreferences();
+      if (opts?.offlineOnly && prefs.engine === "cloud_api")
+        return Promise.resolve(makeTranscribeError("本轮仅允许本机转写，请使用本机离线语音模型。"));
       return executeAudioFileTranscription({
         filePath,
         prefs,

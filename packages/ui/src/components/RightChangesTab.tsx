@@ -1,4 +1,5 @@
 import type { CanvasDraftRecord, GitDiffResult, GitFileChange, GitStatusResult } from "@veloom/shared";
+import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import {
   ArrowLeft,
   Columns2,
@@ -21,7 +22,11 @@ import { buildDiffRows, parsePatchHunks, statusBadge } from "./RightChangesDiffH
 import styles from "./RightChangesTab.module.css";
 import { RightDraftCard } from "./RightDraftCard.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
-import { peekPendingWorkbenchFocus, subscribeWorkbenchFocus } from "./WorkbenchFocusEvents.js";
+import {
+  consumePendingWorkbenchFocus,
+  peekPendingWorkbenchFocus,
+  subscribeWorkbenchFocus,
+} from "./WorkbenchFocusEvents.js";
 
 type ChangesSubTab = "git" | "drafts";
 
@@ -53,7 +58,15 @@ export function RightChangesTab({
   onSendDiffToChat,
 }: RightChangesTabProps) {
   const { t } = useT();
-  const initialFocusRef = useRef(peekPendingWorkbenchFocus());
+  const pendingFocus = peekPendingWorkbenchFocus();
+  const initialFocusRef = useRef(
+    pendingFocus &&
+      pendingFocus.view !== "file" &&
+      projectRoot &&
+      sameWorkspacePath(pendingFocus.projectRoot, projectRoot)
+      ? pendingFocus
+      : null
+  );
   const [subTab, setSubTab] = useState<ChangesSubTab>(() => {
     const pending = initialFocusRef.current;
     if (pending?.view === "changes_drafts") return "drafts";
@@ -81,7 +94,11 @@ export function RightChangesTab({
     setSubTab(initialSubTab);
   }, [initialSubTab, subTabSeq]);
   useEffect(() => {
+    if (initialFocusRef.current && peekPendingWorkbenchFocus() === initialFocusRef.current)
+      consumePendingWorkbenchFocus();
     return subscribeWorkbenchFocus((req) => {
+      if (!projectRoot || !sameWorkspacePath(req.projectRoot, projectRoot) || req.view === "file") return;
+      consumePendingWorkbenchFocus();
       if (req.view === "changes_drafts") {
         userPickedSubTabRef.current = true;
         setSubTab("drafts");
@@ -92,7 +109,7 @@ export function RightChangesTab({
         setFocusedDraftId(null);
       }
     });
-  }, []);
+  }, [projectRoot]);
   const [status, setStatus] = useState<GitStatusResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<{ file: GitFileChange; staged: boolean } | null>(null);

@@ -57,6 +57,7 @@ export function useLoomiDrafts(projectId?: string | null, focus = "chat") {
   const project = JSON.stringify(projectId ?? null);
   const chatKey = "chat:" + project + ":" + focus;
   const [drafts, setDrafts] = useState<Drafts>(restored);
+  const [reading, setReading] = useState(0);
   const [saving, setSaving] = useState(false);
   const locked = useRef(false);
   const [target, setTarget] = useState<{ mode: Mode; origin?: string }>({ mode: "chat" });
@@ -154,6 +155,8 @@ export function useLoomiDrafts(projectId?: string | null, focus = "chat") {
     });
   }
   return {
+    reading,
+    setReading,
     saving,
     setSaving,
     locked,

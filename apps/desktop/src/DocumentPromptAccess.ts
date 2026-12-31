@@ -7,6 +7,7 @@ import {
   type DocumentScope,
 } from "@veloom/shared/DocumentReader.js";
 import type { PromptAttachment } from "@veloom/shared/Types.js";
+import { transcodeHeicFileToJpegBuffer, type TranscodeHeicOptions } from "./HeicImageIntake.js";
 import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
 
 export interface DocumentAccess {
@@ -54,6 +55,26 @@ export function assertSameDocument(expected: DocumentVersion | undefined, curren
   if (expected && (expected.sourceId !== current.sourceId || expected.revision !== current.revision)) {
     throw new Error("附件已变化或被替换，请重新选择文件。");
   }
+}
+
+// Keep only digests produced by the host. A renderer-provided payload must never
+// become trusted just because its extension is HEIC. Cold history can re-transcode.
+const recentJpegRevisions = new Map<string, string>();
+
+export function imageMatchesSource(source: string, payload: string) {
+  return payload === source || recentJpegRevisions.get(source) === payload;
+}
+
+export async function readHeicChatImage(filePath: string, options?: TranscodeHeicOptions) {
+  const documentRef = await documentIdentity(filePath, options?.signal);
+  const { buffer, mimeType, transcoded } = await transcodeHeicFileToJpegBuffer(filePath, options);
+  if (transcoded) {
+    const current = await documentIdentity(filePath, options?.signal);
+    assertSameDocument(documentRef, current);
+    recentJpegRevisions.set(documentRef.revision, createHash("sha256").update(buffer).digest("hex"));
+    if (recentJpegRevisions.size > 256) recentJpegRevisions.delete(recentJpegRevisions.keys().next().value!);
+  }
+  return { documentRef, mimeType, size: buffer.byteLength, dataBase64: buffer.toString("base64") };
 }
 
 export function inlineVersion(
@@ -152,7 +173,7 @@ export async function bindDocumentScopes(
     if (
       item.kind === "image" &&
       item.dataBase64 &&
-      inlineVersion(item, item.dataBase64, "base64").revision !== ref.revision
+      !imageMatchesSource(ref.revision, inlineVersion(item, item.dataBase64, "base64").revision)
     )
       throw new Error("图片已变化，请重新选择。");
     const imageRevisions = await pinImages(access, item, file.readablePath, file.insideProject, ref);

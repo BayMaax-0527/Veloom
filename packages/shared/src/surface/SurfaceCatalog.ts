@@ -1,3 +1,4 @@
+import { followUpExpectationSchema } from "../LoomFollowUp.js";
 import { z } from "zod";
 import { CHART_FIELD_TYPES, veloomChartDefinitionSchema } from "../charts/ChartSchema.js";
 
@@ -244,6 +245,7 @@ export const catalog = {
     cc: z.array(label).max(10).optional(),
     account: label.optional(),
     inReplyTo: label.optional(),
+    followUpExpectation: followUpExpectationSchema.optional(),
   }),
   LoomiConfirm: z.strictObject({ ...card, impacts: z.array(label).max(12) }),
   LoomiArtifact: z.strictObject({ title: label, body: text }),

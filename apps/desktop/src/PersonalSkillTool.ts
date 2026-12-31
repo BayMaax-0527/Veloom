@@ -8,6 +8,7 @@ import type {
 } from "@veloom/shared/Types.js";
 import type { WebContents } from "electron";
 import type { MainRuntime } from "./MainRuntime.js";
+import type { RehearsalResult } from "./RehearsalTypes.js";
 import {
   changedPart,
   preparePersonalSkillDraft,
@@ -33,25 +34,37 @@ const pendingReviews = new Map<string, PendingPersonalSkillReview>();
 
 // An edit made in the review belongs to the user. Keep approval outside the
 // model-writable scratch directory, and only reuse it for this exact version.
-const editedReviews = new Map<string, { version: string; next?: string }>();
+const editedReviews = new Map<
+  string,
+  { version: string; changes: string[]; rehearsal: Pick<RehearsalResult, "files" | "primaryFile"> }
+>();
 function reviewKey(context: ReviewContext) {
   return JSON.stringify([context.sessionId, context.runId]);
 }
 
 export function editedReviewPrompt(sessionId: string, runId: string) {
-  return editedReviews.get(reviewKey({ sessionId, runId }))?.next;
+  const edited = editedReviews.get(reviewKey({ sessionId, runId }));
+  if (!edited) return;
+  return [
+    "用户已修改并确认这份对照表，尚未入库。以 .personal-skill-draft.json 中的用户稿为准，保留其增删。",
+    "用户改动位置及对应的独立彩排文件：" +
+      JSON.stringify({ changes: edited.changes, files: edited.rehearsal.files }),
+    edited.rehearsal.primaryFile
+      ? "核实受影响的下游结果后，用 veloom_save_personal_skill 传 {} 保存原样，无需再次审阅。若生成有误，沿用本表重试。"
+      : "当前材料尚无可核对的主成品。请沿用用户稿和当前材料完成独立彩排。",
+  ].join("\n");
 }
 
 export function forgetEditedReview(sessionId: string, runId: string) {
   editedReviews.delete(reviewKey({ sessionId, runId }));
 }
 
-function reviewedVersion(draft: PersonalSkillReviewDraft) {
+function reviewedVersion(draft: Partial<PersonalSkillReviewDraft>) {
   return createHash("sha256")
     .update(
       JSON.stringify([
-        draft.name.trim(),
-        draft.description.trim(),
+        draft.name?.trim(),
+        draft.description?.trim(),
         draft.kind,
         draft.targetFormat,
         draft.overwriteManagedId,
@@ -73,6 +86,10 @@ export async function resolvePendingPersonalSkillReview(
     return { ok: false, error: "该审阅请求已失效或已完成。" };
   }
   if (!decision.approved) {
+    if (pending.context) {
+      editedReviews.delete(reviewKey(pending.context));
+      await pending.context.retireDraft?.().catch(() => {});
+    }
     pending.finish({ outputText: "用户已取消保存，未写入任何文件。" }, true);
     return { ok: true };
   }
@@ -86,9 +103,7 @@ export async function resolvePendingPersonalSkillReview(
       edited.set(part.name, part);
     }
     const removeShards = decision.removeShards ?? draft.removeShards;
-    const shards = [...edited.values()].filter(
-      (part) => !removeShards?.includes(part.name) && (!draft.overwriteManagedId || writes.has(part.name))
-    );
+    const shards = [...edited.values()].filter((part) => !removeShards?.includes(part.name));
     const reviewed = {
       ...draft,
       name: decision.name ?? draft.name,
@@ -108,6 +123,7 @@ export async function resolvePendingPersonalSkillReview(
           description: reviewed.description,
           referenceMarkdown: reviewed.body,
           targetFormat: reviewed.targetFormat,
+          overwriteManagedId: reviewed.overwriteManagedId,
           shards,
           removeShards,
           rehearse: context.rehearsalInputs,
@@ -118,7 +134,8 @@ export async function resolvePendingPersonalSkillReview(
       );
       pending.signal?.throwIfAborted();
       if (pending.closed) throw new Error("审阅窗口已关闭。");
-      if (!("staged" in result)) throw new Error("修改后的对照表尚未彩排。");
+      if (!("staged" in result) || !result.rehearsal)
+        throw new Error("请核对修改后的核心逻辑和参考参数，尚未完成独立彩排。");
       const changes = [
         ...(reviewed.body !== draft.body ? ["核心复刻逻辑"] : []),
         ...shards
@@ -131,13 +148,12 @@ export async function resolvePendingPersonalSkillReview(
           .map((s) => s.name),
         ...(removeShards ?? []),
       ];
-      const next = [
-        "用户已修改并确认这份对照表，尚未入库。以 .personal-skill-draft.json 中的用户稿为准，保留其增删。",
-        "用户改动位置及对应的独立彩排文件：" +
-          JSON.stringify({ changes, files: result.rehearsal?.files ?? [] }),
-        "核实受影响的下游结果后，用 veloom_save_personal_skill 传 {} 保存原样，无需再次审阅。若生成有误，沿用本表重试。",
-      ].join("\n");
-      editedReviews.set(reviewKey(context), { version: reviewedVersion(reviewed), next });
+      editedReviews.set(reviewKey(context), {
+        version: reviewedVersion(reviewed),
+        changes,
+        rehearsal: { files: result.rehearsal.files, primaryFile: result.rehearsal.primaryFile },
+      });
+      const next = editedReviewPrompt(context.sessionId, context.runId!);
       pending.finish(
         {
           outputText: JSON.stringify({ ...result, next }),
@@ -156,9 +172,13 @@ export async function resolvePendingPersonalSkillReview(
       kind: draft.kind,
       targetFormat: draft.targetFormat,
       overwriteManagedId: draft.overwriteManagedId,
-      shards,
+      shards: draft.overwriteManagedId ? shards.filter((part) => writes.has(part.name)) : shards,
       removeShards,
     });
+    if (context) {
+      editedReviews.delete(reviewKey(context));
+      await context.retireDraft?.().catch(() => {});
+    }
     pending.finish(
       {
         outputText: JSON.stringify({
@@ -210,10 +230,22 @@ export async function executeSavePersonalSkillTool(
   try {
     const result = await preparePersonalSkillDraft(rt, args, replication, context, signal);
     if ("staged" in result) {
-      // A newer draft may supersede the referenced rehearsal. Authorization still
-      // belongs only to the version reviewed by the user.
-      const prior = context && editedReviews.get(reviewKey(context));
-      if (prior) delete prior.next;
+      if (context?.staged && context.runId) {
+        const key = reviewKey(context);
+        const prior = editedReviews.get(key);
+        if (prior && prior.version === reviewedVersion(context.staged)) {
+          if (result.rehearsal)
+            prior.rehearsal = { files: result.rehearsal.files, primaryFile: result.rehearsal.primaryFile };
+          else if (!context.staged.generatedRevision) prior.rehearsal = { files: [] };
+          return {
+            outputText: JSON.stringify({
+              ...result,
+              next: editedReviewPrompt(context.sessionId, context.runId),
+            }),
+          };
+        }
+        editedReviews.delete(key);
+      }
       return { outputText: JSON.stringify(result) };
     }
     draft = result;
@@ -253,13 +285,13 @@ export async function executeSavePersonalSkillTool(
     win.once("closed", onWindowClosed);
     if (context?.rehearsalInputs) {
       const approved = editedReviews.get(reviewKey(context));
-      editedReviews.delete(reviewKey(context));
       if (approved?.version === reviewedVersion(draft)) {
         void resolvePendingPersonalSkillReview(rt, requestId, { approved: true }).then((result) => {
           if (!result.ok) finish({ isError: true, outputText: result.error ?? "保存对照表失败。" });
         });
         return;
       }
+      editedReviews.delete(reviewKey(context));
     }
     if (loomi) rt.loomiSkillReviewOpen = true;
     runtimeMod.sendEvent(rt, { type: "personal_skill_review_request", requestId, draft, loomi });

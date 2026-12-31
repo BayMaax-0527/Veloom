@@ -16,7 +16,7 @@ description: 在对话内生成可交互的参数试算、联动图表、方案�
 - 展示用 Text(content)、MetricRow(items 为 label,value,可选 delta)、Badge(label)、Steps(steps 为 title,detail,status)、DiffView(before,after)、Callout(title,body)。tone 只用 neutral、accent、success、warn、danger，不写样式。
 - 表达式只在展示属性求值。用 {"$state":"/n"} 取值，{"$math":["multiply",2,3]} 可用 add、subtract、multiply、divide、pow、abs、round、min、max（add/multiply/min/max 支持 2 至 16 个参数）。round 可选第二个参数指定 0 至 8 位小数，$format 的 number 已默认最多保留两位小数。年复利用 powMul 求本息总额，compoundGain 求累计收益，compoundSeries 返回逐年 year 和 amount，三者都只接受本金、百分数、整年数。优先直接使用这些函数，避免嵌套重复公式。$format 用 [number、currency 或 percent,值]，percent 接受比例，currency 单位是元。$if 用 [布尔值,真值,假值]，比较条件可用 {"$gt":[a,b]}、$gte、$lt、$lte、$eq、$ne 及 $and/$or/$not。$concat 拼接标量数组，$count 统计数组长度。$range 用 [起点,不含的终点]，$map 用 [数字数组,模板]，模板中用 {"$item":true} 取数。
 - VeloomChart 用 title、definition 和 rows，definition 和 veloom-chart 相同。折线示例为 {"type":"line","xField":"year","yFields":[{"field":"amount"}]}。只有年度复利曲线可用下方的 seriesExpr 简写，并可附 yLabel 写明纵轴单位。
-- Loomi 的临时建议使用 title 和 body。LoomiTodo 另有布尔 bind，LoomiEvent 有 time、可选 location，LoomiConfirm 有 impacts 文本列表。另有 LoomiDraft、LoomiArtifact、LoomiMemory。LoomiDataTable 用 title、columns(key,label) 和 rows。不要声明真实操作标识、票据、绑定身份、已核实状态或执行结果。
+- Loomi 的临时建议使用 title 和 body。LoomiTodo 另有布尔 bind，LoomiEvent 有 time、可选 location，提供带时区的 startIso 和 endIso 可供用户确认创建日程，可选 calendarId 和 allDay，LoomiConfirm 有 impacts 文本列表。LoomiDraft 用 title、body、to 和可选 cc 数组、account、inReplyTo。用户明确期望收到回复时可附 followUpExpectation，含 expectsReply 布尔值和可选的 expectedByMs（截止时间的 Unix 毫秒数）、counterpartyName、topic。发送和创建由用户核对卡片后点击确认。另有 LoomiArtifact、LoomiMemory。LoomiDataTable 用 title、columns(key,label) 和 rows。不要声明真实操作标识、票据、绑定身份、已核实状态或执行结果。
 
 ## 参数联动
 

@@ -38,7 +38,11 @@ import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
-import { isTranscribableMediaExt, useMediaTranscribeRunner } from "./MediaTranscribeActions.js";
+import {
+  isTranscribableMediaExt,
+  mediaTranscribeActions,
+  useMediaTranscribeRunner,
+} from "./MediaTranscribeActions.js";
 import { buildFileEntryFromPath } from "./RightWorkbenchTypes.js";
 import { SpaceCatalogEntries } from "./SpaceCatalogEntries.js";
 import { SpaceDialogs } from "./SpaceDialogs.js";
@@ -398,21 +402,7 @@ export function SpaceViewCatalog({
           ]
         : []),
       ...(isMediaTranscribable
-        ? [
-            null,
-            {
-              label: t("sf.catalog.transcribeToDoc"),
-              icon: <FileText size={14} />,
-              disabled: transcribeRunner.busyMode !== null,
-              run: () => void transcribeRunner.run(entry.path, false),
-            },
-            {
-              label: t("sf.catalog.transcribeAndIngest"),
-              icon: <Sparkles size={14} />,
-              disabled: transcribeRunner.busyMode !== null,
-              run: () => void transcribeRunner.run(entry.path, true),
-            },
-          ]
+        ? [null, ...mediaTranscribeActions({ runner: transcribeRunner, filePath: entry.path, t })]
         : []),
       ...(isMarkdownLike
         ? [

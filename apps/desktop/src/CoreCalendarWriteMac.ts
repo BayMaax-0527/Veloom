@@ -359,6 +359,7 @@ export async function submitMacCalendarWrite(params: {
   target: CalendarWriteTarget;
   ticket: string;
   expectedOutput: string;
+  onPreflight?: (result: MacCalendarPreflightResult) => void;
   permit: SubmitGate;
   signal: AbortSignal;
   runner?: MacJxaRunner;
@@ -387,7 +388,15 @@ export async function submitMacCalendarWrite(params: {
   let submitted = false;
   try {
     // Live read-only EventKit preflight BEFORE permit() so permission/readonly/missing errors never burn the nonce
-    await preflightMacCalendarWrite({ feed, binding, target, ticket, signal, runner: params.runner });
+    const preflight = await preflightMacCalendarWrite({
+      feed,
+      binding,
+      target,
+      ticket,
+      signal,
+      runner: params.runner,
+    });
+    params.onPreflight?.(preflight);
     signal.throwIfAborted();
 
     await permit();

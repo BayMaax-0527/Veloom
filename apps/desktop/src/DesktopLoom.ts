@@ -23,14 +23,14 @@ import {
   resolveDesktopLoomAccess,
 } from "./DesktopLoomScopeOps.js";
 import { LiteAssistant } from "./LiteAssistant.js";
-import { recordDeliveryFeedback } from "./LiteDeliveryFeedback.js";
+import { recordDeliveryFeedback, recordSentMail, type SentMailReceipt } from "./LiteDeliveryFeedback.js";
 import { type LiteStateClient, LiteStateHost } from "./LiteStateHost.js";
 import { interruptTemporaryMail, nextTemporaryWake } from "./LiteTemporaryScope.js";
 import { loomQuery } from "./LiteTools.js";
 import { LoomRunQueue, resolveRunFocus } from "./LoomRunQueue.js";
 import { type MainRuntime, notifyLoom2Updated, revokeExtensionConnections } from "./MainRuntime.js";
 import { migrateQuickInbox } from "./QuickInboxMigration.js";
-import { surfaceRecord } from "./SurfaceStorage.js";
+import { surfaceRecord, type ActionReceipt } from "./SurfaceStorage.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import { isFatalWorkerFault, type WorkerHealthSnapshot, WorkerSupervisor } from "./WorkerSupervisor.js";
 
@@ -278,6 +278,10 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
   get loomiUnavailable() {
     return this.modelUnavailable;
+  }
+  async trackSentMail(input: SentMailReceipt) {
+    if (!input.followUpExpectation?.expectsReply || !this.loomiEnabled || !this.assistant) return;
+    if (recordSentMail(this.assistant.store, input).tracked) await this.changed("agent");
   }
   async lite(request: LiteRequest, popup = false) {
     check(!this.closing && !this.failure, "智能体暂不可用");
@@ -605,10 +609,13 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   async actions() {
     return (await this.project()).actions;
   }
-  async surface(request: SurfaceRequest) {
+  async surface(request: SurfaceRequest, receipt?: ActionReceipt) {
     const access = await this.access();
     if (!this.assistant || this.closing || !access.enabled) throw Error("脉络不可用");
-    return surfaceRecord(this.assistant.store.db, request, "loomi");
+    return {
+      ...surfaceRecord(this.assistant.store.db, request, "loomi", receipt),
+      outboundBlocked: Boolean(access.auth.selection.blockOutbound),
+    };
   }
   get loomDb() {
     return this.assistant?.store.db;

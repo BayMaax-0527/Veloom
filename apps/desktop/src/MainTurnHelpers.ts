@@ -158,13 +158,24 @@ export function collectSessionAuthorizedPaths(
   rt: MainRuntime,
   safeAttachments: readonly PromptAttachment[],
   prior: readonly MessageRecord[],
-  getAttachments: (msg: MessageRecord) => PromptAttachment[] | undefined
+  getAttachments: (msg: MessageRecord) => PromptAttachment[] | undefined,
+  verifiedScopes?: ReadonlyMap<string, { revision: string }>
 ): Set<string> {
   const authorized = new Set<string>();
   const add = (atts?: readonly PromptAttachment[]) => {
     if (!atts) return;
     for (const att of atts) {
-      if (att.path && rt.authorizedChatLocalPaths.has(att.path)) {
+      if (!att.path) continue;
+      // A citation may originate directly from a project preview. It is scoped to
+      // this turn and to the revision verified when binding the document.
+      if (
+        rt.authorizedChatLocalPaths.has(att.path) ||
+        (att.kind === "file" &&
+          att.docScope &&
+          !att.nodeIds &&
+          att.documentRef &&
+          att.documentRef.revision === verifiedScopes?.get(att.path)?.revision)
+      ) {
         authorized.add(att.path);
       }
     }

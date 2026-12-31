@@ -447,7 +447,16 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
     case "VeloomChart":
       return <SurfaceChart data={widget.props} ask={ask} />;
     default:
-      return <SurfaceSuggestion node={widget} state={state} update={update} bridge={bridge} ask={ask} />;
+      return (
+        <SurfaceSuggestion
+          elementId={element.props.id}
+          node={widget}
+          state={state}
+          update={update}
+          bridge={bridge}
+          ask={ask}
+        />
+      );
   }
 }
 

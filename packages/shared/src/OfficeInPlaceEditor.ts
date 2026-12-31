@@ -10,6 +10,7 @@ import {
   updateDocxTableCell,
 } from "./DocxBlockOps.js";
 import { deleteDocxTableRow, insertDocxTableRow, moveDocxParagraph } from "./DocxTableAndMoveOps.js";
+import { clearDependentCaches } from "./OfficeFormulaCaches.js";
 import { deleteCols, insertCols } from "./OfficeWorksheetColOps.js";
 
 export {
@@ -54,6 +55,7 @@ export interface XlsxInPlaceEditResult {
   requestedOps: number;
   skippedOps: number[];
   changedSheets: string[];
+  invalidatedCaches?: number;
   cells?: { sheet: string; cell: string; value: XlsxCellScalar; type: string }[];
   summary: string;
 }
@@ -161,7 +163,7 @@ export async function editXlsxBuffer(
   const cellsOf = async (sheet: SheetPart) => {
     let cells = sheets.get(sheet);
     if (!cells) {
-      cells = new WorksheetCells(await workbook.xml(sheet.path));
+      cells = new WorksheetCells(await workbook.xml(sheet.path), workbook.changedCells);
       sheets.set(sheet, cells);
     }
     return cells;
@@ -235,8 +237,11 @@ export async function editXlsxBuffer(
         const addr = String(op.cell ?? "")
           .trim()
           .toUpperCase();
-        cells.setCell(addr, op.value, op.formula);
-        updates.push({ sheet: sheet.name, ...(await cells.inspectCell(addr, workbook)) });
+        const before = await cells.inspectCell(addr, workbook);
+        const target = cells.setCell(addr, op.value, op.formula);
+        const after = await cells.inspectCell(addr, workbook);
+        if (before.value !== after.value || before.type !== after.type) workbook.changedCells.add(target);
+        updates.push({ sheet: sheet.name, ...after });
         summaryParts.push(`${sheet.name}!${addr}`);
       } else {
         if (!Array.isArray(op.rows) || !op.rows.length) {
@@ -326,6 +331,7 @@ export async function editXlsxBuffer(
   }
 
   const appliedOps = summaryParts.length;
+  const invalidatedCaches = await clearDependentCaches(workbook);
   if (appliedOps) {
     await workbook.invalidateCalculationChain();
   }
@@ -337,6 +343,7 @@ export async function editXlsxBuffer(
     requestedOps: ops.length,
     skippedOps,
     changedSheets: Array.from(changedSheets),
+    ...(invalidatedCaches ? { invalidatedCaches } : {}),
     ...(updates.length ? { cells: updates } : {}),
     summary:
       (summaryParts.join("；") || "工作簿未变更") +

@@ -22,5 +22,6 @@ export interface OfficeDraftMeta {
   removedCount: number;
   modifiedCount: number;
   totalChanges: number;
+  invalidatedCaches?: number;
   truncated?: boolean;
 }

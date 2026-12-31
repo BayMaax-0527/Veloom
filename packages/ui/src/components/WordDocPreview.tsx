@@ -50,6 +50,7 @@ import { WordEditToolbar } from "./WordEditToolbar.js";
 export interface WordDocAnchorPayload {
   kind: "word";
   paragraphIndex?: number;
+  endParagraph?: number;
   selectedText?: string;
 }
 
@@ -125,6 +126,7 @@ export function WordDocPreview({
   const [wordPhrase, setWordPhrase] = useState("");
   const [wordSelectionCtx, setWordSelectionCtx] = useState<{
     index: number;
+    end: number;
     type: WordBlockPreview["type"];
   } | null>(null);
   const wordAnchorRectRef = useRef<FloatingSelectionAnchor | null>(null);
@@ -487,24 +489,32 @@ export function WordDocPreview({
       });
       return;
     }
-    const findBlockEl = (node: Node | null): HTMLElement | null => {
-      const el = node instanceof HTMLElement ? node : node?.parentElement;
-      return el?.closest<HTMLElement>("[data-word-block-index]") ?? null;
+    const locate = (node: Node) => {
+      const el = node instanceof HTMLElement ? node : node.parentElement;
+      const host = el?.closest<HTMLElement>("[data-word-block-index]");
+      if (!host) return;
+      const block = blocks.find((b) => b.index === Number(host.dataset.wordBlockIndex));
+      if (!block) return;
+      const cell = el?.closest<HTMLTableCellElement>("th,td");
+      const bounds =
+        cell &&
+        block.cellParagraphs?.[(cell.parentElement as HTMLTableRowElement).rowIndex]?.[cell.cellIndex];
+      return {
+        start: bounds?.[0] ?? block.startParagraph ?? block.index,
+        end: bounds?.[1] ?? block.endParagraph ?? block.index,
+        type: block.type,
+      };
     };
-    const startBlock = findBlockEl(range.startContainer);
-    const endBlock = findBlockEl(range.endContainer);
-    let ctx: { index: number; type: WordBlockPreview["type"] } | null = null;
-    if (startBlock && startBlock === endBlock) {
-      const idx = Number(startBlock.dataset.wordBlockIndex);
-      const bType = startBlock.dataset.wordBlockType as WordBlockPreview["type"] | undefined;
-      if (Number.isFinite(idx) && bType) ctx = { index: idx, type: bType };
-    }
+    const start = locate(range.startContainer),
+      end = locate(range.endContainer);
+    const ctx = start && end ? { index: start.start, end: end.end, type: start.type } : null;
     wordAnchorRectRef.current = getWindowSelectionAnchor();
     setWordSelectionCtx(ctx);
     setWordPhrase(phrase);
     notifyAnchor({
       kind: "word",
       paragraphIndex: ctx?.index,
+      endParagraph: ctx?.end,
       selectedText: phrase,
     });
   });
@@ -860,6 +870,7 @@ export function WordDocPreview({
                   onAskAiScoped(
                     buildWordDocScope({
                       blockIndex: wordSelectionCtx?.index,
+                      endParagraph: wordSelectionCtx?.end,
                       blockType: wordSelectionCtx?.type,
                       selectedText: wordPhrase,
                     })

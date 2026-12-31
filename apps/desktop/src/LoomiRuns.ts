@@ -320,7 +320,9 @@ export class LoomiRuns {
         if (label) update(label);
         return;
       }
-      if (ev.type === "turn_stage") {
+      if (ev.type === "notice" && ev.severity === "warning") {
+        update(ev.title, permissions.size > 0 || elicitations.size > 0);
+      } else if (ev.type === "turn_stage") {
         const labels: Record<string, string> = {
           waiting_permission: "等待你的确认",
           connecting: "正在连接",

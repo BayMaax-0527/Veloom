@@ -524,6 +524,7 @@ export async function listSkillsOp(
     merged.push({
       scope: "global",
       managedPersonalId: item.id,
+      contentSha256: item.contentSha256,
       name: item.name,
       description: item.description,
       path: item.path,

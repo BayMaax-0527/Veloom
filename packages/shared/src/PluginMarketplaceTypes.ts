@@ -153,6 +153,7 @@ export interface PersonalSkillReviewDecision {
 }
 
 export interface SkillInfo extends PersonalSkillMetadata {
+  contentSha256?: string;
   shards?: PersonalSkillShard[];
   engineScope?: PluginEngineScope;
   name: string;

@@ -121,6 +121,89 @@ test("A damaged PPT chart is reported on its page and does not suppress unaffect
   });
 });
 
+test("A native chart on a layout or master stays visible on every inheriting slide", async () => {
+  for (const owner of ["slideMaster", "slideLayout"]) {
+    const zip = deck([120, 50, 10]);
+    const frame = (await zip.file("ppt/slides/slide4.xml")!.async("string")).match(
+      /<p:graphicFrame>.*?<\/p:graphicFrame>/s
+    )?.[0];
+    assert.ok(frame);
+    for (const slide of ["slide4", "slide1"]) {
+      zip.file("ppt/slides/" + slide + ".xml", `<p:sld ${ns}><p:cSld><p:spTree/></p:cSld></p:sld>`);
+      zip.file(
+        "ppt/slides/_rels/" + slide + ".xml.rels",
+        `<Relationships>${link("ly", "slideLayout", "../slideLayouts/layout.xml")}</Relationships>`
+      );
+    }
+    for (const [name, part] of [
+      ["slideLayout", "layout"],
+      ["slideMaster", "master"],
+    ]) {
+      const path = "ppt/" + name + "s/";
+      const root = name === "slideLayout" ? "p:sldLayout" : "p:sldMaster";
+      zip.file(
+        path + part + ".xml",
+        `<${root} ${ns}><p:cSld><p:spTree>${name === owner ? frame : ""}</p:spTree></p:cSld></${root}>`
+      );
+      zip.file(
+        path + "_rels/" + part + ".xml.rels",
+        `<Relationships>
+        ${name === "slideLayout" ? link("ms", "slideMaster", "../slideMasters/master.xml") : ""}
+        ${name === owner ? link("viz", "chart", "../charts/order.xml") : ""}</Relationships>`
+      );
+    }
+    await fixture("Inherited.pptx", zip, async (path) => {
+      const { pages } = await snapshotPages(path, { dpi: 96, pages: [1, 2] });
+      assert.equal(pages.length, 2);
+      for (const page of pages) {
+        assert.match(page.html, /<polyline points=/);
+        const charts = page.facts?.charts as { series: { firstValue: number; lastValue: number }[] }[];
+        assert.equal(charts.length, 1);
+        assert.equal(charts[0].series[0].firstValue, 120);
+        assert.equal(charts[0].series[0].lastValue, 10);
+      }
+    });
+    if (owner === "slideMaster") {
+      zip.file("ppt/slides/slide1.xml", `<p:sld ${ns} showMasterSp="0"><p:cSld><p:spTree/></p:cSld></p:sld>`);
+      await fixture("Hidden.pptx", zip, async (path) => {
+        const { pages } = await snapshotPages(path, { dpi: 96, pages: [1, 2] });
+        assert.match(pages[0].html, /<polyline points=/);
+        assert.doesNotMatch(pages[1].html, /<polyline points=/);
+      });
+    } else {
+      zip.file("ppt/charts/order.xml", `<c:chartSpace ${ns}><c:chart/></c:chartSpace>`);
+      await fixture("BrokenLayout.pptx", zip, async (path) => {
+        const { pages } = await snapshotPages(path, { dpi: 96, pages: [1, 2] });
+        for (const page of pages)
+          assert.ok(page.warnings?.some((message) => message.includes("charts/order.xml")));
+      });
+    }
+  }
+});
+
+test("PPT snapshots preserve fixed and percentage spacing, including empty paragraphs", async () => {
+  const zip = deck([4, 8, 16]);
+  zip.file(
+    "ppt/slides/slide1.xml",
+    `<p:sld ${ns}><p:cSld><p:spTree><p:sp>
+    <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5715000" cy="2857500"/></a:xfrm></p:spPr>
+    <p:txBody><a:bodyPr/><a:lstStyle><a:defPPr><a:lnSpc><a:spcPct val="360000"/></a:lnSpc></a:defPPr></a:lstStyle>
+      <a:p><a:pPr><a:lnSpc><a:spcPct val="80000"/></a:lnSpc></a:pPr><a:r><a:t>First</a:t></a:r></a:p>
+      <a:p><a:pPr><a:lnSpc><a:spcPts val="3500"/></a:lnSpc></a:pPr><a:endParaRPr sz="1700"/></a:p>
+      <a:p><a:r><a:t>Last</a:t></a:r></a:p>
+    </p:txBody></p:sp></p:spTree></p:cSld></p:sld>`
+  );
+  await fixture("Spacing.pptx", zip, async (path) => {
+    const { pages } = await snapshotPages(path, { dpi: 96, pages: [2] });
+    const markup = pages[0].html;
+    assert.match(markup, /line-height:0\.8;.*First/);
+    assert.match(markup, /line-height:35pt;font-size:17pt;[^>]*><br>/);
+    assert.match(markup, /line-height:3\.6;.*Last/);
+    const preview = await parseStyledPptxSlides(path);
+    assert.equal(preview.slides[1].blocks[0].paragraphs?.length, 2);
+  });
+});
+
 function word(body: string) {
   const zip = new JSZip();
   zip.file(
@@ -179,6 +262,73 @@ test("Word respects inherited styles, explicit overrides, native breaks, table c
     assert.match(result.pages[0].html, /<footer>.*class="PAGE"/);
     assert.match(result.pages[0].html, /\.PAGE::after\{content:"3"/);
     assert.doesNotMatch(result.pages[1].html, /left:-1000px/);
+  });
+});
+
+test("Word keeps inherited paragraph attributes and distinguishes hard page and column breaks", async () => {
+  const zip = word(`<w:p><w:pPr><w:pStyle w:val="Chapter"/></w:pPr><w:r>
+    <w:t>First page</w:t><w:br w:type="page"/><w:t>Second left</w:t><w:br w:type="column"/><w:t>Second right</w:t>
+    </w:r></w:p>
+    <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Third page</w:t></w:r></w:p>`);
+  const xml = await zip.file("word/document.xml")!.async("string");
+  zip.file(
+    "word/document.xml",
+    xml.replace("<w:sectPr>", '<w:sectPr><w:cols w:num="2" w:space="300"/><w:pgNumType w:start="4"/>')
+  );
+  zip.file(
+    "word/styles.xml",
+    `<w:styles ${wordNs}>
+    <w:style w:type="paragraph" w:styleId="Base"><w:pPr>
+      <w:spacing w:line="348" w:lineRule="auto" w:after="240"/><w:ind w:left="280" w:firstLine="480"/>
+    </w:pPr></w:style>
+    <w:style w:type="paragraph" w:styleId="Chapter"><w:basedOn w:val="Base"/>
+      <w:pPr><w:spacing w:before="120"/><w:ind w:right="60"/></w:pPr></w:style>
+  </w:styles>`
+  );
+  await fixture("Columns.docx", zip, async (path) => {
+    const result = await snapshotWord(path, { dpi: 96 }, async (_html, w) => w);
+    assert.equal(result.pageCount, 3);
+    const [one, two, three] = result.pages.map((p) => p.html);
+    assert.match(one, /margin:6pt 3pt 12pt 14pt;text-indent:24pt;.*line-height:1\.74/);
+    assert.match(one, /First page/);
+    assert.doesNotMatch(one, /Second/);
+    assert.match(two, /Second left.*break-before:column.*Second right/);
+    assert.doesNotMatch(two, /First page|Third page/);
+    assert.match(three, /Third page/);
+    assert.match(three, /\.PAGE::after\{content:"6"/);
+  });
+});
+
+test("Word displays the actual list format, start overrides, parent levels and unsupported markers", async () => {
+  const formats = [
+    "upperRoman",
+    "lowerLetter",
+    "chineseCounting",
+    "lowerRoman",
+    "upperLetter",
+    "unsupported",
+  ];
+  const paragraph = (n: number, level = 0) =>
+    `<w:p><w:pPr><w:numPr><w:numId w:val="${n}"/><w:ilvl w:val="${level}"/></w:numPr></w:pPr><w:r><w:t>Label</w:t></w:r></w:p>`;
+  const zip = word(formats.map((_, i) => paragraph(i + 1)).join("") + paragraph(1, 1) + paragraph(1));
+  zip.file(
+    "word/numbering.xml",
+    `<w:numbering ${wordNs}>${formats
+      .map(
+        (format, i) => `
+    <w:abstractNum w:abstractNumId="${i + 1}"><w:lvl w:ilvl="0"><w:numFmt w:val="${format}"/><w:lvlText w:val="%1."/></w:lvl>
+      <w:lvl w:ilvl="1"><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%1.%2."/></w:lvl></w:abstractNum>
+    <w:num w:numId="${i + 1}"><w:abstractNumId w:val="${i + 1}"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="12"/></w:lvlOverride></w:num>`
+      )
+      .join("")}</w:numbering>`
+  );
+  await fixture("Lists.docx", zip, async (path) => {
+    const result = await snapshotWord(path, { dpi: 96 }, async (_html, w) => w);
+    assert.deepEqual(
+      Array.from(result.pages[0].html.matchAll(/<p style="[^"]*">([^<]+)<span/g), (m) => m[1].trim()),
+      ["XII.", "l.", "十二.", "xii.", "L.", "12.", "XII.a.", "XIII."]
+    );
+    assert.ok(result.warnings?.some((m) => m.includes("unsupported")));
   });
 });
 

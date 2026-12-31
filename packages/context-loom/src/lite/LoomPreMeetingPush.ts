@@ -14,7 +14,7 @@ import { z } from "zod";
 import { hash, key } from "../core/Contracts.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { buildPreMeetingBrief, listUpcomingMeetings } from "./LoomPreMeetingBrief.js";
-import { insertTurn, type LiteIO, original } from "./LoomWork.js";
+import { insertTurn, type LiteIO } from "./LoomWork.js";
 
 export const DEFAULT_PRE_MEETING_LEAD_MS = 30 * 60_000;
 export const DEFAULT_PRE_MEETING_GRACE_MS = 5 * 60_000;
@@ -704,20 +704,27 @@ function resolveNextMeetingForManual(
   return undefined;
 }
 
-function collectVisibleCitations(
-  db: DatabaseSync,
-  domain: LiteDomain,
-  brief: LitePreMeetingBriefView,
-  external: boolean
-): LiteCitation[] {
-  const seen = new Set<string>();
-  const refs: LiteCitation[] = [];
-  for (const origId of [brief.meeting?.originalId, ...brief.recentOriginals.map((o) => o.originalId)]) {
-    if (!origId || seen.has(origId) || !original(db, origId, domain, external)) continue;
-    seen.add(origId);
-    refs.push({ originalId: origId });
+function briefCitations(brief: LitePreMeetingBriefView): LiteCitation[] {
+  // Keep every contributor selected before synthesis. Dropping a source that changed
+  // permission while the model ran would make the resulting turn look shareable.
+  const items = [
+    ...brief.openTodos,
+    ...brief.awaitingOthers,
+    ...brief.ownCommitments,
+    ...brief.applicableConstraints,
+  ];
+  if (items.some((item) => !item.citations.length)) return [];
+  const refs = new Map<string, LiteCitation>();
+  const add = (ref: LiteCitation & { sourceId?: string }) =>
+    refs.set(key(ref.originalId, ref.factId, ref.sourceId), ref);
+  if (brief.meeting) add({ originalId: brief.meeting.originalId });
+  for (const { originalId } of brief.recentOriginals) add({ originalId });
+  for (const item of items) {
+    for (const ref of item.citations) {
+      add("factKind" in item ? { ...ref, factId: item.id } : ref);
+    }
   }
-  return refs;
+  return [...refs.values()];
 }
 
 export async function publishPreMeetingBriefForMeeting(
@@ -793,7 +800,7 @@ export async function publishPreMeetingBriefForMeeting(
       const raced = findExistingPreMeetingBriefTurn(store.db, domain, effectiveMeetingId);
       if (raced) return { published: false, turnId: raced };
     }
-    const refs = collectVisibleCitations(store.db, domain, brief, external);
+    const refs = briefCitations(brief);
     const baseTurnId = effectiveMeetingId
       ? `pre_meeting:${key(domain, effectiveMeetingId)}`
       : `pre_meeting:${key(domain, brief.query || "adhoc", now, randomUUID())}`;

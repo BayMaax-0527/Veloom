@@ -58,6 +58,13 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
     };
   }, []);
 
+  // In Loomi the resume request also carries the eventual answer, which can
+  // arrive much later than the active event. Stop guarding the old click once
+  // the goal is running so the next pause or clear is immediately effective.
+  useEffect(() => {
+    if (busyAction === "resume" && goal?.activation === "armed") setBusyAction(null);
+  }, [busyAction, goal?.activation]);
+
   const currentGoalKey = goal ? `${goal.sessionId}:${goal.id}` : "";
   const editing = Boolean(goal && editState && editState.goalKey === currentGoalKey);
   const draft = editing ? (editState?.draft ?? "") : "";
@@ -186,7 +193,7 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
         setError(err instanceof Error ? err.message : t("ac.goal.actionFailed"));
       }
     } finally {
-      if (mountedRef.current) setBusyAction(null);
+      if (mountedRef.current) setBusyAction((busy) => (busy === "resume" ? null : busy));
     }
   };
 

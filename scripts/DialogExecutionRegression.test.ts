@@ -91,7 +91,7 @@ function fixture(t: TestContext) {
     requireConfirmForShell: true,
     shellAllowPatterns: [],
   };
-  const decision = { choose: "allow_once", after: () => {} };
+  const decision = { choose: "allow_once", after: () => {}, notices: [] as string[] };
   const rt = {
     db,
     configStore: { listApiProfiles: async () => profiles, getPermissionPolicy: async () => policy },
@@ -113,6 +113,7 @@ function fixture(t: TestContext) {
       webContents: {
         isDestroyed: () => false,
         send: (_channel: string, event: { type: string; request: PermissionRequestPayload }) => {
+          if (event.type === "notice") decision.notices.push(JSON.stringify(event));
           if (event.type !== "permission_request") return;
           const card = event.request;
           cards.push(card);
@@ -326,6 +327,7 @@ test("T09 T11 ACP prompts require explicit approval and never upgrade a one-time
   for (const options of [[always], [always, deny], [deny], [once, { ...always, optionId: "now" }]]) {
     assert.deepEqual(await ask(options), { outcome: "cancelled" });
   }
+  assert.equal(decision.notices.filter((message) => message.includes("未提供单次授权")).length, 2);
   assert.deepEqual(await ask([once], "other"), { outcome: "cancelled" });
   assert.equal(cards.length, 0);
   decision.choose = "now";

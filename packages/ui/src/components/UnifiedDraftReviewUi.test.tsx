@@ -1,11 +1,16 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { CanvasDraftRecord, VeloomApi } from "@veloom/shared";
 import { setActiveLocale } from "@veloom/shared/I18n.js";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetVeloomClient, setVeloomClient } from "../services/VeloomClient.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
+import { ConfirmDialogHost } from "./ConfirmDialog.js";
+import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import { OfficeDraftBanner } from "./OfficeDraftBanner.js";
 import { RightChangesTab } from "./RightChangesTab.js";
 import { RightDraftCard } from "./RightDraftCard.js";
+import { useWorkbenchFocusBridge } from "./UseWorkbenchFocus.js";
 import {
   clearWorkbenchFocusState,
   publishWorkbenchFocus,
@@ -63,6 +68,40 @@ const SAMPLE_TEXT_DRAFT: CanvasDraftRecord = {
   createdAt: "2026-12-31T10:01:00.000Z",
   projectRoot: "/workspace/demo",
 };
+
+function ReviewWorkbench({
+  projectRoot,
+  selected,
+  onApplyDraft,
+  onRejectDraft,
+  openFileInTab,
+}: {
+  projectRoot: string;
+  selected: CanvasDraftRecord;
+  onApplyDraft: (draft: CanvasDraftRecord) => Promise<void>;
+  onRejectDraft: (draftId: string) => Promise<void>;
+  openFileInTab: Parameters<typeof useWorkbenchFocusBridge>[0]["openFileInTab"];
+}) {
+  const [tab, setTab] = useState<"git" | "drafts">();
+  useWorkbenchFocusBridge({ projectRoot, openOrFocusChanges: setTab, openFileInTab });
+  return (
+    <>
+      <OfficeDraftBanner
+        {...{ projectRoot, onApplyDraft, onRejectDraft }}
+        drafts={[SAMPLE_OFFICE_DRAFT, selected]}
+      />
+      {tab && (
+        <RightChangesTab
+          {...{ projectRoot, onApplyDraft, onRejectDraft }}
+          active
+          initialSubTab={tab}
+          drafts={[SAMPLE_TEXT_DRAFT, SAMPLE_OFFICE_DRAFT, selected]}
+          onOpenFile={vi.fn()}
+        />
+      )}
+    </>
+  );
+}
 
 describe("UnifiedDraftReviewUi", () => {
   beforeEach(() => {
@@ -202,4 +241,137 @@ describe("UnifiedDraftReviewUi", () => {
     const officeCard = cards.find((el) => el.getAttribute("data-draft-id") === "draft-xlsx-1");
     expect(officeCard?.getAttribute("data-focused")).toBe("true");
   });
+
+  it("opens the selected draft on first mount and applies or rejects only that draft", async () => {
+    const projectRoot = "/workspace/demo";
+    const selected = {
+      ...SAMPLE_OFFICE_DRAFT,
+      draftId: "second",
+      rationale: "调整人数",
+      officeMeta: { ...SAMPLE_OFFICE_DRAFT.officeMeta!, totalChanges: 3 },
+    };
+    const onApplyDraft = vi.fn(async () => {});
+    const onRejectDraft = vi.fn(async () => {});
+    const openFileInTab = vi.fn();
+    setVeloomClient({ git: { status: async () => ({ isRepo: false, files: [] }) } } as unknown as VeloomApi);
+    render(<ReviewWorkbench {...{ projectRoot, selected, onApplyDraft, onRejectDraft, openFileInTab }} />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "second" } });
+    expect((screen.getByRole("combobox") as HTMLSelectElement).selectedOptions[0]?.textContent).toContain(
+      "3 处修改"
+    );
+    fireEvent.click(screen.getByTestId("office-draft-view-diff"));
+    const cards = await screen.findAllByTestId("right-draft-card");
+    expect(cards.filter((el) => el.dataset.focused === "true").map((el) => el.dataset.draftId)).toEqual([
+      "second",
+    ]);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("office-draft-accept"));
+    });
+    expect(onApplyDraft).toHaveBeenCalledWith(selected);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("office-draft-reject"));
+    });
+    expect(onRejectDraft).toHaveBeenCalledWith("second");
+    for (const [name, anchor, location, line] of [
+      [
+        "sheet.xlsx",
+        "sheet=预算&cell=AA12",
+        { kind: "spreadsheet", sheet: "预算", row: 12, column: 27 },
+        undefined,
+      ],
+      ["text.docx", "block=86", { kind: "word", block: 86 }, undefined],
+      ["text.docx", "#para=2", { kind: "word", block: 2, paragraph: true }, undefined],
+      ["deck.pptx", "slide=4", { kind: "ppt", slide: 4 }, undefined],
+      ["read.md", "L42", undefined, 42],
+    ] as const) {
+      const path = projectRoot + "/" + name;
+      act(() => {
+        publishWorkbenchFocus({ projectRoot, view: "file", path, anchor });
+      });
+      expect(openFileInTab).toHaveBeenLastCalledWith(
+        expect.objectContaining({ path }),
+        "preview",
+        false,
+        line,
+        location
+      );
+    }
+  });
+
+  it.each([true, false])(
+    "offers an independent copy without clearing local edits (unsaved %s)",
+    async (unsaved) => {
+      const projectRoot = "/workspace/demo";
+      const path = projectRoot + "/plan.docx";
+      const entry = {
+        name: "plan.docx",
+        relativePath: "plan.docx",
+        path,
+        isDirectory: false,
+        size: 100,
+        ext: ".docx",
+      };
+      const draft = {
+        ...SAMPLE_OFFICE_DRAFT,
+        filePath: path,
+        targetId: "plan.docx",
+        officeMeta: { ...SAMPLE_OFFICE_DRAFT.officeMeta!, format: "docx" as const },
+      };
+      const applyDraft = vi.fn(async () => ({ ok: false, conflict: true, error: "changed" }));
+      const resolveDraft = vi.fn(async () => ({ ok: true, copyPath: projectRoot + "/plan-edited.docx" }));
+      const onDirtyChange = vi.fn();
+      const readOfficePreview = vi.fn(async () => ({
+        kind: "word",
+        warnings: [],
+        wordBlocks: [{ id: "p-0", index: 0, type: "paragraph", text: "Original" }],
+      }));
+      const success = async () => ({ ok: true });
+      setVeloomClient({
+        files: {
+          readOfficePreview,
+          watchFile: success,
+          unwatchFile: success,
+          setActiveCanvas: success,
+          applyDraft,
+          resolveDraft,
+        },
+      } as unknown as VeloomApi);
+      render(
+        <>
+          <ConfirmDialogHost />
+          <DocumentPreviewTab
+            projectRoot={projectRoot}
+            entry={entry}
+            active
+            fileDrafts={[draft]}
+            onAskAiForSelection={vi.fn()}
+            onDirtyChange={onDirtyChange}
+          />
+        </>
+      );
+      const edit = await screen.findByRole("button", { name: "编辑" });
+      if (unsaved) {
+        fireEvent.click(edit);
+        fireEvent.change(screen.getByDisplayValue("Original"), { target: { value: "Local unsaved" } });
+        expect(await flushAllAutoSaves("workbench")).toBe(false);
+      }
+      fireEvent.click(screen.getByTestId("office-draft-accept"));
+      fireEvent.click(await screen.findByRole("button", { name: "另存为副本" }));
+      await waitFor(() =>
+        expect(resolveDraft).toHaveBeenCalledWith({
+          draftId: draft.draftId,
+          status: "applied",
+          projectRoot,
+          saveAsCopy: true,
+        })
+      );
+      expect(applyDraft).toHaveBeenCalledTimes(unsaved ? 0 : 1);
+      expect(readOfficePreview).toHaveBeenCalledTimes(1);
+      if (unsaved) {
+        expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+        expect(screen.getByDisplayValue("Local unsaved")).toBeTruthy();
+        expect(await flushAllAutoSaves("workbench")).toBe(false);
+      }
+    }
+  );
 });

@@ -234,6 +234,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         label: t("rt.stage.connectingProfile", { name: profile.name }),
       });
       const workspace = await openDirectWorkspace({
+        materialHistory: handoff.materialHistory,
         turnModel: sess,
         currentShield: () => egressCtx.shield,
         providerId: sess.providerId,
@@ -245,8 +246,16 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         selectedSkillId: params.selectedSkillId,
         signal,
         sessionAuthorizedPaths,
-        replicationInputs: (id, supplements) =>
-          currentReplicationInputs(trimmed, safeAttachments, prior, sessionAuthorizedPaths, id, supplements),
+        replicationInputs: (id, supplements, currentOnly) =>
+          currentReplicationInputs(
+            trimmed,
+            safeAttachments,
+            prior,
+            sessionAuthorizedPaths,
+            id,
+            supplements,
+            currentOnly
+          ),
         documentScopes,
         turnWrittenFiles,
         turnId,
@@ -295,9 +304,21 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
     const activeModelId = sess.modelId || profile.defaultModel || profile.models[0] || null;
     const history = brief
       ? []
-      : await buildApiChatHistory(prior, (msg) => handoff.attachments(msg), imageAccess, resolveMentions, {
-          modelId: activeModelId,
-        });
+      : await buildApiChatHistory(
+          prior,
+          (msg) =>
+            handoff
+              .attachments(msg)
+              .filter(
+                (file) =>
+                  !replicationPaths || file.kind !== "file" || !file.path || replicationPaths.has(file.path)
+              ),
+          imageAccess,
+          resolveMentions,
+          {
+            modelId: activeModelId,
+          }
+        );
     const promptBlocks = await buildPromptBlocks(rt, {
       text: trimmed,
       attachments: safeAttachments,

@@ -779,6 +779,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       draftId: nonEmptyStr,
       projectRoot: nonEmptyStr,
       status: z.enum(["applied", "rejected"]),
+      saveAsCopy: z.boolean().optional(),
     }),
   ]),
   "veloom:files:pickLocalAttachments": z.tuple([nullableStr]),

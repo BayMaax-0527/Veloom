@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -141,6 +141,91 @@ test("replication: nested managed workspaces expose this run, protect original i
   assert.equal(await readFile(other, "utf8"), "original");
   assert.equal(await readFile(secret, "utf8"), "original");
   assert.deepEqual((await readdir(projectRoot)).sort(), ["Output.xlsx", "数据.xlsx"]);
+  const broadMount = await service.runPython({
+    sessionId: "s",
+    runId: "new",
+    projectRoot,
+    replication: true,
+    readOnlyMountDirs: [root],
+    args: [secret, old],
+    code: `for (const path of process.argv.slice(2)) {
+      try { fs.readFileSync(path); throw Error("app data exposed") } catch (e) { if (!e.code) throw e }
+    }`,
+  });
+  assert.ok(broadMount.ok, broadMount.error);
+});
+
+test("replication: past external attachments are not reopened across periods", async (t) => {
+  const { root, service, projectRoot } = await fixture(t, probe.status === 0);
+  const platform = prepareSandboxedCommand({
+    command: process.execPath,
+    args: [],
+    env: {},
+    cwd: projectRoot,
+    projectRoot,
+  });
+  platform.cleanup?.();
+  if (platform.mode !== "seatbelt" && platform.mode !== "bwrap")
+    return t.skip("No native filesystem sandbox");
+  const past = join(root, "January", "Report.xlsx");
+  const current = join(root, "February", "Report.xlsx");
+  const priorDir = join(root, "Old");
+  const source = join(priorDir, "Report.xlsx");
+  const project = join(projectRoot, "Project.xlsx");
+  const mount = join(root, "Mounted", "Data.xlsx");
+  for (const file of [past, current, source, project, mount]) {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "original");
+  }
+  const options = {
+    projectRoot,
+    sessionId: "monthly",
+    runId: "February",
+    replication: true,
+    sessionAttachmentPaths: new Set([past, priorDir, project, mount, current]),
+    readOnlyMountDirs: [dirname(mount)],
+    args: [past, current, source, project, mount],
+    code:
+      probe.status === 0
+        ? `import sys, json, pathlib
+def readable(path):
+    try: return pathlib.Path(path).read_bytes() == b"original"
+    except OSError: return False
+print(json.dumps(list(map(readable, sys.argv[1:]))))`
+        : `const files=process.argv.slice(2);
+    console.log(JSON.stringify(files.map(path=>{
+      try { return fs.readFileSync(path,"utf8") === "original" } catch { return false }
+    })))`,
+  };
+  const read = async (...files: string[]) => {
+    const result = await service.runPython({ ...options, authorizedLocalPaths: new Set(files) });
+    assert.ok(result.ok, result.error);
+    return JSON.parse(result.stdout!);
+  };
+  assert.deepEqual(await read(current), [false, true, false, true, true]);
+  assert.deepEqual(await read(), [false, false, false, true, true]);
+  assert.deepEqual(await read(current, past, source), [true, true, true, true, true]);
+});
+
+test("replication: long Python output discloses clipped channels without inflating the limit", async (t) => {
+  const { projectRoot, service } = await fixture(t);
+  const result = await executePortablePythonTool(
+    { code: 'process.stdout.write("x".repeat(33000)+"tail");process.stderr.write("ok")' },
+    {
+      projectRoot,
+      runtimeService: service,
+      replication: true,
+      permit: async () => true,
+      denied: () => assert.fail(),
+    }
+  );
+  const json = JSON.parse(result.outputText);
+  assert.ok(json.ok);
+  assert.equal(json.stdout.length, 32000);
+  assert.ok(json.stdout.endsWith("tail"));
+  assert.equal(json.stderr, "ok");
+  assert.equal(json.stdoutTruncated, true);
+  assert.ok(!json.stderrTruncated);
 });
 
 test("replication: all 75 selected argument paths survive execution", async (t) => {
@@ -260,6 +345,10 @@ test("Bubblewrap hides unselected siblings while preserving the workspace, exact
       "/home/demo/Finance/Sub/Report.xlsx",
       project + "/Local.xlsx",
     ],
+    previousInputs: [
+      { path: "/home/demo/January.xlsx", directory: false },
+      { path: "/home/demo/Archive", directory: true },
+    ],
     baseWriteRoots: [project, "/tmp"],
     extraReadDirs: ["/apps/Data/runtime/portable-py", project, scratch],
     explicitWriteDirs: [project, scratch],
@@ -267,6 +356,8 @@ test("Bubblewrap hides unselected siblings while preserving the workspace, exact
     sensitiveDirs: ["/home/demo/.ssh"],
   });
   const map = new Map(mounts.map((m) => [m.path, m.kind]));
+  assert.equal(map.get("/home/demo/January.xlsx"), "mask-file");
+  assert.equal(map.get("/home/demo/Archive"), "tmpfs");
   assert.equal(map.get("/home/demo/Finance"), "tmpfs");
   assert.equal(map.get("/home/demo/Finance/Sub"), "tmpfs");
   assert.equal(map.get("/home/demo/Finance/Report.xlsx"), "ro-bind");
@@ -279,6 +370,31 @@ test("Bubblewrap hides unselected siblings while preserving the workspace, exact
   const order = [...map.keys()];
   assert.ok(order.indexOf("/home/demo/Finance") < order.indexOf("/home/demo/Finance/Report.xlsx"));
   assert.ok(order.indexOf(project) < order.indexOf(project + "/Local.xlsx"));
+});
+
+test("replication: stale cleanup protects waiting tasks and releases finished background runs", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "VeloomScratch")));
+  t.after(async () => {
+    await moveToSystemTrash(root);
+  });
+  const scratch = new SessionScratchWorkspace(root);
+  const a = await scratch.acquire("../one", "waiting");
+  const b = await scratch.acquire("../one", "expired");
+  const c = await scratch.acquire("../one", "job");
+  for (const x of [a, b, c]) await utimes(x.dir, 0, 0);
+  a.release();
+  b.release();
+  await scratch.collectExpired((sid, run) => sid === "../one" && run === "waiting");
+  await assert.rejects(readdir(b.dir), { code: "ENOENT" });
+  await readdir(a.dir);
+  await scratch.finish("../one", "job");
+  await readdir(c.dir);
+  c.release();
+  for (let i = 0; i < 50; i++) {
+    if (!(await readdir(c.dir).catch(() => null))) break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  await assert.rejects(readdir(c.dir), { code: "ENOENT" });
 });
 
 test("no-filesystem-sandbox fallback keeps separate same-name copies, refreshes corrections and retires copies with the task", async (t) => {

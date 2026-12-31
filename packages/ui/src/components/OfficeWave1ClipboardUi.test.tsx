@@ -162,6 +162,14 @@ describe("Wave 1: RichClipboardCopy HTML & plain text rendering", () => {
     expect(plain).toContain("Veloom 官网 (https://veloom.app/docs)");
   });
 
+  it("preserves reference links and checks their scheme in both channels", () => {
+    const { html, plain } = renderRichMarkdownForClipboard(
+      "[预算][Q4] [无效][bad]\n\n[q4]: https://example.invalid/a\n[bad]: javascript:alert(1)"
+    );
+    expect(html).toContain('href="https://example.invalid/a"');
+    expect(plain).toContain("预算 (https://example.invalid/a)");
+    expect(html + plain).not.toContain("javascript:");
+  });
   it("escapes raw HTML XSS payloads and strips unsafe link schemes", () => {
     const hostile = [
       '<script>alert("xss")</script>',
@@ -379,7 +387,7 @@ describe("Wave 1: MarkdownView table toolbar and dual-channel reply/card copy UI
     });
 
     const markdownReply = "### 结论\n\n请重点关注 **第 2 项**。";
-    render(
+    const { rerender } = render(
       <MessageTimeline
         blocks={[{ id: "b1", type: "text", text: markdownReply }]}
         providerLabel="OpenCode"
@@ -399,6 +407,23 @@ describe("Wave 1: MarkdownView table toolbar and dual-channel reply/card copy UI
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "复制原始 Markdown" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(markdownReply));
+    const indented = "    print('first')\n    print('last')\n";
+    rerender(
+      <MessageTimeline
+        key="indented"
+        blocks={[{ id: "b2", type: "text", text: indented }]}
+        providerLabel="OpenCode"
+        isStreaming={false}
+        isLatest
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "复制全文" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    const codeItem = write.mock.calls[1]![0][0] as MockClipboardItem;
+    expect(await readBlobText(codeItem.items["text/html"]!)).toContain("<pre");
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "复制原始 Markdown" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(indented));
   });
 
   it("wires rich default copy and secondary Copy raw Markdown in LoomiCards and RightAgentWorkCards", async () => {

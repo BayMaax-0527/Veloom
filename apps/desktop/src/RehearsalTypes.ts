@@ -2,6 +2,7 @@ import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import type { PermissionPolicy, PersonalSkillReviewDraft } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import type { ReplicationFile } from "./ReplicationFiles.js";
 import type { TurnModel } from "./SharedTurn.js";
 
 export interface RehearsalTurn {
@@ -22,6 +23,7 @@ export interface RehearsalInput {
   runId: string;
   projectRoot: string;
   sources: string[];
+  selections?: readonly ReplicationFile[];
   references: string[];
   draft: PersonalSkillReviewDraft;
   policy?: PermissionPolicy;
@@ -33,4 +35,6 @@ export interface RehearsalInput {
 export interface RehearsalResult {
   outputText: string;
   files: string[];
+  /** An openable output of the requested kind. Additional evidence stays available in files. */
+  primaryFile?: string;
 }

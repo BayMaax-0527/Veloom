@@ -61,6 +61,10 @@ export interface ActiveCanvasState {
 }
 
 export interface WordBlockPreview {
+  /** Native DOCX paragraphs; preview indexes count a whole table or list once. */
+  startParagraph?: number;
+  endParagraph?: number;
+  cellParagraphs?: ([number, number] | null)[][];
   id: string;
   index: number;
   type: "heading" | "paragraph" | "list" | "table";
@@ -87,6 +91,7 @@ export interface PptParagraphPreview {
   spaceBeforePt?: number;
   spaceAfterPt?: number;
   lineHeight?: number;
+  lineHeightPt?: number;
   runs: PptTextRunPreview[];
 }
 
@@ -173,16 +178,20 @@ export interface DraftResolutionInput {
   projectRoot: string;
   nextContent?: string;
   expectedRevision?: string;
+  saveAsCopy?: boolean;
 }
 
 export type DraftResolution =
-  { ok: true; updatedContent?: string; revision?: string } | { ok: false; error: string };
+  | { ok: true; updatedContent?: string; revision?: string; copyPath?: string }
+  | { ok: false; error: string; conflict?: boolean };
 
 export interface SpreadsheetSheetPreview {
   rowOffset?: number;
   columnOffset?: number;
   name: string;
   rows: string[][];
+  /** Original numbers in this visible window. Display strings may be rounded, grouped or scaled. */
+  numericRows?: (number | null)[][];
   totalRows: number;
   totalCols: number;
 }
@@ -314,6 +323,7 @@ export interface PackCleanZipResult {
   relativePath?: string;
   entryCount?: number;
   skippedJunkCount?: number;
+  skippedProtectedCount?: number;
   skippedSymlinks?: string[];
   totalBytes?: number;
   error?: string;

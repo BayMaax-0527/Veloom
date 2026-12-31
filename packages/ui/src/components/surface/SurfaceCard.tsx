@@ -296,7 +296,10 @@ function Panel({
   completed,
 }: SurfaceProps & { plan: SurfacePlan; completed: boolean }) {
   const { t } = useT();
-  const { session, state, status, canShare } = useSurfaceSession(plan, bridge.location);
+  const { session, state, status, canShare, targets, receipts, outboundBlocked } = useSurfaceSession(
+    plan,
+    bridge.location
+  );
   const [source, setSource] = useState(false);
   const [notice, setNotice] = useState("");
   const panelBodyRef = useRef<HTMLDivElement>(null);
@@ -400,6 +403,9 @@ function Panel({
         }
       : undefined;
   const actions: SurfaceBridge = {
+    targets: canShare ? (targets ?? bridge.targets) : undefined,
+    receipts: canShare ? (receipts ?? bridge.receipts) : undefined,
+    outboundBlocked,
     domain: bridge.domain,
     promote:
       canShare && (bridge.promote || bridge.allowChatTodo)

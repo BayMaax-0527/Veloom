@@ -136,6 +136,8 @@ test("sanitizeSpreadsheetCellText and workbook neutralizes formula injection whi
     rows: [
       ["=SUM(A1:B1)", "-1,234.50"],
       ["@HYPERLINK(1)", "+15.2%"],
+      ["@采购组", "+86 010 1234 5678"],
+      ["-8.2万元", "-5%"],
     ],
   });
   const wb = new ExcelJS.Workbook();
@@ -148,6 +150,10 @@ test("sanitizeSpreadsheetCellText and workbook neutralizes formula injection whi
   assert.equal(ws.getRow(2).getCell(2).value, "-1,234.50");
   assert.equal(ws.getRow(3).getCell(1).value, "'@HYPERLINK(1)");
   assert.equal(ws.getRow(3).getCell(2).value, "+15.2%");
+  assert.equal(ws.getCell("A4").value, "@采购组");
+  assert.equal(ws.getCell("B4").value, "+86 010 1234 5678");
+  assert.equal(ws.getCell("A5").value, "-8.2万元");
+  assert.equal(ws.getCell("A5").type, ExcelJS.ValueType.String);
 });
 
 test("saveMarkdownTableXlsxToSpace: unique non-overwriting allocation, path sanitization & export origin tracking", async () => {

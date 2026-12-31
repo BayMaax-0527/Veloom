@@ -283,6 +283,7 @@ export async function transcribeWorkspaceMediaToMarkdown(
       }
     }
 
+    signal?.throwIfAborted();
     report("decoding", 5);
     const asr = await host.transcribeAudioFile(safePath, {
       language: input.language,
@@ -291,6 +292,7 @@ export async function transcribeWorkspaceMediaToMarkdown(
         report(update.phase, update.percent, { segmentsDone: update.segmentsDone });
       },
     });
+    signal?.throwIfAborted();
     if (!asr.ok) {
       report("error", 0, { message: asr.error });
       return { ok: false, error: asr.error ?? "音视频转写失败。", durationSec: asr.durationSec };
@@ -362,6 +364,10 @@ export async function transcribeWorkspaceMediaToMarkdown(
       ingestMode,
     };
   } catch (err) {
+    if (signal?.aborted) {
+      report("cancelled", 0);
+      return { ok: false, cancelled: true };
+    }
     const message = err instanceof Error ? err.message : String(err);
     report("error", 0, { message });
     return { ok: false, error: message };

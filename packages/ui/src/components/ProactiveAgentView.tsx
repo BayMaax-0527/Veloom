@@ -21,7 +21,8 @@ import { useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { LoomiTurnCards } from "./LoomiCards.js";
-import { attachFiles, LoomiComposer } from "./LoomiComposer.js";
+import { LoomiComposer } from "./LoomiComposer.js";
+import { attachDroppedFiles } from "./LoomiComposerAttachments.js";
 import { LoomiExportDialog } from "./LoomiExportDialog.js";
 import { LoomiFace, LoomiHeader, stamp } from "./LoomiHeader.js";
 import {
@@ -572,8 +573,12 @@ export function ProactiveAgentView(props: LoomiProps) {
       if (publishingBriefRef.current) return;
       publishingBriefRef.current = true;
       const { agent: curAgent, defaultDomain: curDomain, loomiName: curName } = latestBriefCtxRef.current;
-      const upcoming = curAgent.view?.upcomingMeetings?.[0];
-      const domain = detail.domain ?? upcoming?.domain ?? curDomain;
+      const upcoming = curAgent.view?.upcomingMeetings?.find((meeting) =>
+        detail.meetingOriginalId
+          ? meeting.originalId === detail.meetingOriginalId
+          : !detail.domain || meeting.domain === detail.domain
+      );
+      const domain = upcoming?.domain ?? detail.domain ?? curDomain;
       const meetingOriginalId =
         detail.meetingOriginalId ?? (!detail.personQuery ? upcoming?.originalId : undefined);
       void publishLoomiPreMeetingBrief(client.loom2.core.lite, {
@@ -707,14 +712,16 @@ export function ProactiveAgentView(props: LoomiProps) {
         setDrop(false);
         if (replication.composer.pending) return;
         const files = Array.from(event.dataTransfer.files);
-        const paths = client.quickInbox.getDroppedFilePaths(files);
-        if (!paths.length || paths.length !== files.length) {
-          agent.setError(t("loomi.popup.dropUnrecognized"));
-          return;
-        }
-
         if (replication.answering) replication.minimize();
-        attachFiles(replication.composer, paths, !!enabled, props.defaultDomain);
+        attachDroppedFiles(
+          replication.composer,
+          files,
+          client.quickInbox.getDroppedFilePaths,
+          !!enabled,
+          props.defaultDomain,
+          props.project?.path,
+          props.defaultModelId
+        );
         document.getElementById("agent-input")?.focus();
       }}
     >

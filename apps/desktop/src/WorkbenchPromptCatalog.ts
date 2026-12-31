@@ -15,6 +15,7 @@ export interface WorkbenchMentalModelOptions {
   hasSurface: boolean;
   hasCharts: boolean;
   hasMailOrCalendar?: boolean;
+  hasFocus?: boolean;
 }
 
 /**
@@ -26,9 +27,10 @@ export function buildWorkbenchMentalModelLines(opts: WorkbenchMentalModelOptions
     `- 各类文件修改分工：代码/文本/Markdown 优先用 veloom_propose_edit 提交待审修订；思维导图 (.vmap) 用 veloom_propose_mindmap_edit；Office (.xlsx/.docx/.pptx) 保留原格式修改用 veloom_edit_xlsx / veloom_edit_docx / veloom_edit_pptx（修改已有原件默认生成非破坏性未确认草稿，并在右栏待审修订以红绿 Diff 呈现，勿将二进制 Office 传给 veloom_propose_edit）；新建成品用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx / veloom_generate_mindmap，未指定目录时统一存至「${SPACE_INBOX_DIR_NAME}/」。`,
   ];
 
-  if (opts.hasMailOrCalendar !== false) {
+  if (opts.isLoomi || opts.hasFocus === false) lines.shift();
+  if (opts.hasMailOrCalendar !== false && !opts.isLoomi) {
     lines.push(
-      `- 内置邮箱与日历：查邮件/查日程直接调用 veloom_mail_list_accounts / veloom_mail_search / veloom_mail_read 与 veloom_calendar_list_sources / veloom_calendar_list_events（只读不改邮件已读态）；如需发邮件、回复邮件或新建个人日程，直接在回复正文输出 veloom-ui 交互面板的 LoomiDraft（填 to、title、body 及可选 cc/account/inReplyTo）或 LoomiEvent（填 title、time、startIso、endIso 及可选 location/calendarId），由用户本人在卡片上核对编辑并点击确认后由宿主真实执行。`
+      `- 内置邮箱与日历：查邮件/查日程直接调用 veloom_mail_list_accounts / veloom_mail_search / veloom_mail_read 与 veloom_calendar_list_sources / veloom_calendar_list_events（只读不改邮件已读态）；如需发邮件、回复邮件或新建个人日程，直接在回复正文输出 veloom-ui 交互面板的 LoomiDraft（填 to、title、body 及可选 cc/account/inReplyTo，明确需要对方回复时传 followUpExpectation:{expectsReply:true}，有明确截止时间才附 expectedByMs，单位 Unix 毫秒）或 LoomiEvent（填 title、time、startIso、endIso 及可选 location/calendarId），由用户本人在卡片上核对编辑并点击确认后由宿主真实执行。`
     );
   }
 
@@ -48,10 +50,15 @@ export function buildAcpMountedToolsSummary(input: {
   hasSurface: boolean;
 }): string[] {
   const { isLoomi } = input;
+  if (isLoomi)
+    return [
+      "- 在已授权范围内查找文件用 glob_project_files，读取材料用 veloom_read_document，按页检查用 veloom_document_render。",
+      "- 技能与对照表用 veloom_read_skill 和 veloom_save_personal_skill。复刻任务可用 veloom_run_python 和 veloom_job_output；待用户决定时用 veloom_ask_user。",
+    ];
   const lines: string[] = [
     `- 查文件与画布上下文：glob_project_files（项目内文件匹配）、veloom_read_document（分页读 Word/Excel/PPT/文本文档）、veloom_get_canvas_selection（读取用户当前在右栏/空间选中的片段）、veloom_document_render（渲染文档/表格真实页面 PNG 视觉快照）、veloom_document_convert / veloom_document_recalculate（格式转换与公式重算）、veloom_git_inspect（只读查看项目 Git 状态与差异）。`,
     `- 音视频与计算：veloom_transcribe_audio（音视频离线/云端转写）、veloom_run_python（便携隔离 Python 含 DuckDB/openpyxl/pandas/python-docx/python-pptx）及后台任务控制 veloom_job_list / veloom_job_output / veloom_job_kill。`,
-    `- 脉络记忆与技能：veloom_loom_search / veloom_loom_work${isLoomi ? "" : " / veloom_loom_watch"}（检索已授权脉络记忆与事项）、veloom_read_skill（按名称读技能/参数对照表分片）、veloom_save_personal_skill（仅在用户明确要求保存个人技能或 /replicate /replay 时提交草稿审阅）、veloom_ask_user（结构化向用户提问）。`,
+    `- 脉络记忆与技能：veloom_loom_search / veloom_loom_work / veloom_loom_watch（检索已授权脉络记忆与事项）、veloom_read_skill（按名称读技能/参数对照表分片）、veloom_save_personal_skill（仅在用户明确要求保存个人技能或 /replicate /replay 时提交草稿审阅）、veloom_ask_user（结构化向用户提问）。`,
   ];
   return lines;
 }
@@ -59,15 +66,30 @@ export function buildAcpMountedToolsSummary(input: {
 /**
  * Concise supplement ensuring every built-in Direct API tool is explicitly named in the system prompt.
  */
-export function buildDirectApiToolVisibilitySupplement(opts: { isLoomi: boolean }): string {
+export function buildDirectApiToolVisibilitySupplement(opts: {
+  isLoomi: boolean;
+  mounted?: ReadonlySet<string>;
+}): string {
+  const available = opts.mounted;
+  const extra = [
+    "veloom_get_canvas_selection",
+    "veloom_document_render",
+    "veloom_document_convert",
+    "veloom_document_recalculate",
+    "veloom_git_inspect",
+    "veloom_transcribe_audio",
+    "veloom_save_personal_skill",
+    "read_external_reference",
+  ].filter((name) => !available || available.has(name));
   return [
-    "工作台完整内置工具速查：",
+    "工作台本轮工具速查",
     ...buildWorkbenchMentalModelLines({
       isLoomi: opts.isLoomi,
       hasSurface: true,
       hasCharts: true,
-      hasMailOrCalendar: true,
+      hasFocus: !available || available.has("veloom_open_workbench_view"),
+      hasMailOrCalendar: !available || available.has("veloom_mail_search"),
     }),
-    "- 其他可用内置工具：veloom_get_canvas_selection（获取当前选区）、veloom_document_render / veloom_document_convert / veloom_document_recalculate（页面视觉快照/格式转换/公式重算）、veloom_git_inspect（只读查 Git）、veloom_transcribe_audio（音视频转写）、veloom_save_personal_skill（按用户要求保存技能/复刻表）、read_external_reference（读取本次已授权外部参考文件）。",
+    extra.join("、"),
   ].join("\n");
 }

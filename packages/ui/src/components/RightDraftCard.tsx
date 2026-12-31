@@ -244,6 +244,11 @@ export function RightDraftCard({
           <div className={styles.diffViewport}>
             <OfficeDiffTable rows={draft.officeMeta.diffRows} layout={layout} />
           </div>
+          {draft.officeMeta.invalidatedCaches && (
+            <div className={styles.truncatedNote}>
+              {t("dr.draft.formulaRecalc", { count: draft.officeMeta.invalidatedCaches })}
+            </div>
+          )}
           {draft.officeMeta.truncated && (
             <div className={styles.truncatedNote}>{t("dr.draft.truncatedNotice")}</div>
           )}

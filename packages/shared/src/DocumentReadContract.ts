@@ -57,6 +57,9 @@ export type DocumentScope = {
 };
 export type DocumentReadOptions = Omit<z.infer<typeof documentReadSchema>, "path"> & {
   filePath: string;
+  selectedRows?: number[];
+  selectedPages?: number[];
+  textRegion?: { x: number; y: number; w: number; h: number };
   allowedNodeIds?: string[];
   imageRevisions?: Record<string, string>;
   onImageReference?: (absolutePath: string) => void;

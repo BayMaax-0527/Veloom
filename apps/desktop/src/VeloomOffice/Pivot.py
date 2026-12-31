@@ -7,10 +7,14 @@ from shutil import copyfileobj
 from tempfile import TemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from openpyxl.utils.cell import absolute_coordinate, range_boundaries
+from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
+from openpyxl.utils.cell import absolute_coordinate, coordinate_to_tuple, range_boundaries
 from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH
 
-from .Bands import BandShift, refresh_chart_caches
+from .AuditFormula import address
+from .Bands import BandShift, refresh_chart_caches, series_range
+from .FormulaCensus import _parse
+from .WorkbookXml import defined_ranges, resolve_name
 from .PivotCache import flag, slicers_for_cache, update_cache, update_slicers
 from .PivotSheet import MAIN, RID, Sheet, area, clean_strings, encode, overlaps, parse, rich_text, targets
 from .PivotView import aggregate_numbers, render_view
@@ -37,9 +41,11 @@ def _resize_formula(node, bounds):
     node.text = prefix + "!" + (absolute_coordinate(ref) if "$" in old else ref)
 
 
-def _charts(parts, paths, sheets, names, report, template_name, output_name):
-    selected = set()
-    for path in paths:
+def _charts(parts, paths, sheets, names, report, template_name, output_name, scopes):
+    selected, pending = set(), set()
+    stale = {title.casefold(): [coordinate_to_tuple(ref) for ref in cells]
+             for title, cells in report["recalculate"].items()}
+    for path, owner in paths.items():
         chart = parse(parts[path])
         resized = False
         pivot = chart.find(f"{_CHART}pivotSource/{_CHART}name")
@@ -49,13 +55,22 @@ def _charts(parts, paths, sheets, names, report, template_name, output_name):
                     pivot.text.endswith("!" + p["name"]) for p in report["pivots"]):
                 pivot.text = pivot.text.replace(before, f"[{output_name}]", 1)
                 resized = True
+        policies = {}
+        for series in chart.iter(_CHART + "ser"):
+            for role in ("val", "yVal"):
+                values = series.findtext(f"{_CHART}{role}/{_CHART}numRef/{_CHART}f")
+                if values in scopes:
+                    policies[series] = scopes[values], _reference(values)
         for formula in chart.iter(_CHART + "f"):
             text = formula.text or ""
             name, bounds = _reference(text)
             indirect = False
             if bounds is None:
-                name, bounds = names.get(text.split("!")[-1].casefold(), (None, None))
+                name, bounds = _reference(resolve_name(names, text, owner))
                 indirect = True
+            if bounds and any(bounds[0] <= c <= bounds[2] and bounds[1] <= r <= bounds[3]
+                              for r, c in stale.get(name, ())):
+                pending.add(path)
             sheet = sheets.get(name)
             if sheet is None or not bounds:
                 continue
@@ -63,6 +78,23 @@ def _charts(parts, paths, sheets, names, report, template_name, output_name):
                 continue
             selected.add(path)
             updated = sheet.adjust(bounds)
+            role = formula.getparent().getparent()
+            scoped = policies.get(role.getparent())
+            if scoped and role.tag != _CHART + "tx":
+                policy, (value_sheet, values) = scoped
+                for old, new in sheet.changes:
+                    if overlaps(old, bounds):
+                        # A matrix replacement can include column headings. Use the
+                        # numeric series to locate the data for both axes, even
+                        # when all the category labels are strings.
+                        first = old[1]
+                        if (name == value_sheet and first < values[1] and
+                                isinstance(sheet.read(first, values[0]), str)):
+                            first += 1
+                        target = series_range(bounds, first, old[3], new[3], policy)
+                        if target:
+                            updated = target
+                            break
             if not indirect and bounds != updated and (bounds[1] != bounds[3] or
                     formula.getparent().getparent().tag in (_CHART + "val", _CHART + "cat",
                                                           _CHART + "xVal", _CHART + "yVal")):
@@ -70,8 +102,55 @@ def _charts(parts, paths, sheets, names, report, template_name, output_name):
                 resized = True
         if resized:
             parts[path] = encode(chart)
+    report["pending_charts"] = sorted(pending)
+    selected -= pending
     report["warnings"].extend(refresh_chart_caches(parts, only=selected))
     report["charts"] = sorted(selected)
+
+
+def _subtotal(sheet, table, column, col, first, last, formula):
+    tokens = [t for t in Tokenizer("=" + formula).items if t.type != "WHITE-SPACE"]
+    operations = ("average", "countNums", "count", "max", "min", "product", "stdDev", "stdDevP", "sum", "var", "varP")
+    number = None
+    if len(tokens) == 5 and tokens[0].value.upper() == "SUBTOTAL(" and tokens[3].subtype == "RANGE":
+        number = int(tokens[1].value)
+        code = number - 100 if number > 100 else number
+        if not 1 <= code <= len(operations):
+            raise ValueError("unknown SUBTOTAL operation")
+        kind = operations[code - 1]
+        ref = tokens[3].value
+    elif len(tokens) == 3 and tokens[1].subtype == "RANGE":
+        name = tokens[0].value.upper().removesuffix("(")
+        kind = {"SUM": "sum", "AVERAGE": "average", "COUNT": "countNums", "COUNTA": "count",
+                "MAX": "max", "MIN": "min", "PRODUCT": "product"}.get(name)
+        if kind is None:
+            raise ValueError("custom total")
+        ref = tokens[1].value
+    else:
+        raise ValueError("custom total")
+    structured = "[" + column.get("name") + "]"
+    if ref not in (structured, table.get("displayName", "") + structured):
+        if range_boundaries(ref) != (col, first, col, last):
+            raise ValueError("different total range")
+    filtered = (table.find(f"{MAIN}autoFilter/{MAIN}filterColumn") is not None or
+                sheet.root.find(f"{MAIN}autoFilter/{MAIN}filterColumn") is not None)
+    values = []
+    for i in range(first, last + 1):
+        if number and (number >= 100 or filtered) and i in sheet.rows and flag(sheet.rows[i], "hidden"):
+            continue
+        body = sheet.cells.get((i, col))
+        if body is not None:
+            if body.get("t") == "e":
+                raise ValueError("error in total range")
+            if number and "SUBTOTAL(" in body.findtext(MAIN + "f", "").upper():
+                continue
+        values.append(sheet.read(i, col))
+    if kind == "count":
+        return sum(v is not None for v in values)
+    total = aggregate_numbers([v for v in values if isinstance(v, Decimal)], kind)
+    if total is None and kind in ("average", "stdDev", "stdDevP", "var", "varP"):
+        raise ValueError("undefined total")
+    return total or 0
 
 
 def _totals(parts, sheet_path, sheet, table, source, current, report):
@@ -95,19 +174,11 @@ def _totals(parts, sheet_path, sheet, table, source, current, report):
         if fn is not None:
             fn = deepcopy(fn)
             fn.text = shift.formula(fn.text or "", sheet.name)
-            kind = item.get("totalsRowFunction")
-            if kind in (None, "none", "custom"):
+            try:
+                value = _subtotal(sheet, table, item, col, top + 1, last, fn.text)
+            except (ValueError, TokenizerError, IndexError) as exc:
                 value = None
-                report["warnings"].append(f"{sheet.name}: verify custom total {fn.text}")
-            else:
-                data = [sheet.read(i, col) for i in range(top + 1, last + 1)]
-                if kind == "count":
-                    value = sum(v is not None for v in data)
-                else:
-                    numbers = [v for v in data if isinstance(v, Decimal)]
-                    value = aggregate_numbers(numbers, kind)
-                    if value is None and kind in ("countNums", "sum"):
-                        value = 0
+                report["warnings"].append(f"{sheet.name}: verify total {fn.text} ({exc})")
         sheet.write(last + 1, col, value, previous.get("s", "0"))
         if fn is not None:
             sheet.cells[last + 1, col].insert(0, fn)
@@ -138,14 +209,54 @@ def _table(parts, path, title, sheet, sheet_path, report):
 def _cache_source(source, tables, names):
     name = source.get("name")
     if name:
-        return tables.get(name.casefold(), names.get(name.casefold(), (None, None)))
+        return tables.get(name.casefold(), _reference(resolve_name(names, name, source.get("sheet"))))
     if source.get("ref") and source.get("sheet"):
         return source.get("sheet").casefold(), range_boundaries(source.get("ref"))
     return None, None
 
 
-def _update(parts, replacements, template_name, output_name):
-    report = {"pivots": [], "slicers": [], "warnings": [], "charts": []}
+def _dependent_formulas(parts, paths, sheets, tabs, names, report):
+    """Identify dependent cells after source edits. A literal edit is not a recalc."""
+    changed = {name: [area for pair in sheet.changes for area in pair] for name, sheet in sheets.items()}
+    remaining = {}
+    for name, path in paths.items():
+        if b"<f" not in parts[path] and b":f" not in parts[path]:
+            continue
+        root = sheets[name].root if name in sheets else parse(parts[path])
+        for formula in root.iter(MAIN + "f"):
+            cell = formula.getparent().get("r")
+            if not cell or not formula.text:
+                continue
+            row, col = coordinate_to_tuple(cell)
+            _, refs, _, _ = _parse("=" + formula.text, row, col)
+            sources = []
+            for _, _, _, token, _ in refs:
+                try:
+                    owner, bounds = address(resolve_name(names, token, name) or token, name)
+                    sources.append((owner.casefold(), bounds))
+                except ValueError:
+                    continue
+            if sources:
+                remaining[name, cell] = (col, row, sources)
+    pending = {}
+    # Each new dependency layer becomes the frontier for the next sweep.
+    while changed and remaining:
+        frontier = {}
+        for key, (x, y, refs) in list(remaining.items()):
+            if any(overlaps(box, source) for owner, box in refs for source in changed.get(owner, ())):
+                name, cell = key
+                pending.setdefault(tabs[name].get("name"), []).append(cell)
+                frontier.setdefault(name, []).append((x, y, x, y))
+                del remaining[key]
+        changed = frontier
+    report["recalculate"] = pending
+    if pending:
+        report["warnings"].append("Recalculate dependent formulas listed in recalculate, then use "
+                                  "finalize_xlsx_dual_cache to refresh dependent chart caches and audit the final file.")
+
+
+def _update(parts, replacements, template_name, output_name, series_scopes=None):
+    report = {"pivots": [], "slicers": [], "warnings": [], "charts": [], "unverified": []}
     book_path = next(iter(targets(parts, "", "officeDocument").values()), "xl/workbook.xml")
     book = parse(parts[book_path])
     props = book.find(MAIN + "workbookPr")
@@ -168,12 +279,12 @@ def _update(parts, replacements, template_name, output_name):
 
     for name, replacement in replacements.items():
         edit(name.casefold()).replace(replacement)
-    tables, names, pivots = {}, {}, {}
-    charts = set()
+    tables, names, pivots = {}, defined_ranges(book), {}
+    charts = {}
     for title, tab in tabs.items():
         path = links[tab.get(RID)]
         for drawing in targets(parts, path, "drawing").values():
-            charts.update(targets(parts, drawing, "chart").values())
+            charts.update({chart: title for chart in targets(parts, drawing, "chart").values()})
         for table in targets(parts, path, "table").values():
             key, source = _table(parts, table, title, sheets.get(title), path, report)
             tables[key] = source
@@ -191,7 +302,6 @@ def _update(parts, replacements, template_name, output_name):
             if bounds != updated:
                 _resize_formula(dn, updated)
                 changed_book = True
-        names[dn.get("name").casefold()] = (name, bounds)
     if changed_book:
         parts[book_path] = encode(book)
 
@@ -201,12 +311,20 @@ def _update(parts, replacements, template_name, output_name):
         cache = parse(parts[path])
         source = cache.find(f"{MAIN}cacheSource/{MAIN}worksheetSource")
         if source is None or source.get(RID):
-            continue  # External and data-model caches are not worksheet-backed.
+            report["unverified"].append(dict(part=path, reason="External or data-model cache preserved"))
+            continue
         title, bounds = _cache_source(source, tables, names)
-        if title not in sheets or not bounds:
+        if not bounds:
+            report["unverified"].append(dict(part=path, reason="Unresolved pivot source"))
+            continue
+        if title not in sheets:
             continue
         sheet = sheets[title]
         if not any(overlaps(old, bounds) or overlaps(new, bounds) for old, new in sheet.changes):
+            continue
+        fields = cache.find(MAIN + "cacheFields")
+        if any(n.find(MAIN + "fieldGroup") is not None or n.get("formula") for n in fields):
+            report["unverified"].append(dict(part=path, reason="Grouped or calculated pivot fields preserved"))
             continue
         bounds = sheet.adjust(bounds)
         if source.get("ref"):
@@ -220,30 +338,36 @@ def _update(parts, replacements, template_name, output_name):
         fields, records = update_cache(parts, path, cache, sheet, bounds, indexed)
         filters = update_slicers(parts, linked, fields, records, report)
         for id_, (title, part, view) in views.items():
+            if view.find(MAIN + "filters") is not None:
+                report["unverified"].append(dict(part=part, reason="Validate value, date or label filters"))
             render_view(edit(title), view, fields, records, filters.get(id_, {}), report)
             parts[part] = encode(view)
     for title, sheet in sheets.items():
         parts[paths[title]] = sheet.finish()
     clean_strings(parts, strings_path, strings, worksheets.values(), retired)
-    _charts(parts, charts, sheets, names, report, template_name, output_name)
+    _dependent_formulas(parts, paths, sheets, tabs, names, report)
+    _charts(parts, charts, sheets, names, report, template_name, output_name, series_scopes or {})
     return report
 
 
-def swap_pivot_or_dashboard_source(template_xlsx_path, output_xlsx_path, sheet_replacements):
+def swap_pivot_or_dashboard_source(template_xlsx_path, output_xlsx_path, sheet_replacements, *, series_scopes=None):
     """Update a native .xlsx/.xlsm template copy without executing VBA or external connections.
 
     Map each worksheet name to either a row matrix (replace from A1 with original column
     order, including any headers), a mapping of A1 addresses to literal values (point edits),
     or {"range": "C4:G20", "rows": matrix} (replace that rectangle, resizing its height).
+    series_scopes uses the same values references and policies as expand_dynamic_band.
     Use numbers for numeric cells and None for blanks. Return a JSON-ready report of changed
     parts, PivotTable ranges, slicers, chart parts and unresolved chart references.
+    Recompute cells listed under recalculate and call finalize_xlsx_dual_cache to update
+    pending_charts. Audit the saved file. unverified identifies preserved but unsupported parts.
     """
     path = Path(output_xlsx_path)
     with TemporaryFile(dir=path.parent) as stage:
         with ZipFile(template_xlsx_path) as src, ZipFile(stage, "w", ZIP_DEFLATED) as out:
             data = {name: src.read(name) for name in src.namelist() if name.endswith((".xml", ".rels"))}
             parts = dict(data)
-            report = _update(parts, sheet_replacements, Path(template_xlsx_path).name, path.name)
+            report = _update(parts, sheet_replacements, Path(template_xlsx_path).name, path.name, series_scopes)
             changed = {name for name, contents in parts.items() if data.get(name) != contents}
             out.comment = src.comment
             for entry in src.infolist():

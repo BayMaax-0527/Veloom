@@ -513,7 +513,9 @@ export const EN_CHAT_MESSAGING = {
   "cm.scope.slideListMore": "Slides {pages} ({count} total)",
   "cm.scope.slideRange": "Slides {start}–{end}",
   "cm.scope.slideSingle": "Slide {page}",
+  "cm.scope.sheetRows": "{range} · selected rows {rows}",
+  "cm.scope.wordRange": "Paragraphs {start}–{end}",
   "cm.scope.wordPara": "Paragraph {index}",
   "cm.scope.wordSelection": "Selected text",
-  "cm.scope.wordTable": "Table {index}",
+  "cm.scope.wordTable": "Paragraph {index} (table)",
 } as const;

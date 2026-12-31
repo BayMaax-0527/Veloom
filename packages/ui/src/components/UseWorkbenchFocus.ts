@@ -1,4 +1,5 @@
 import type { FileEntry, SearchLocation } from "@veloom/shared";
+import { resolveCitationLocation } from "@veloom/shared/CitationAnchor.js";
 import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useEffect, useRef } from "react";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -6,6 +7,7 @@ import { buildFileEntryFromPath } from "./RightWorkbenchTypes.js";
 import {
   clearWorkbenchFocusState,
   consumePendingWorkbenchFocus,
+  peekPendingWorkbenchFocus,
   subscribeWorkbenchFocus,
   type WorkbenchFocusRequest,
 } from "./WorkbenchFocusEvents.js";
@@ -35,23 +37,27 @@ export function useWorkbenchFocusBridge(params: {
   const applyRef = useRef<(req: WorkbenchFocusRequest) => void>(() => {});
   applyRef.current = (req) => {
     if (projectRoot && !sameWorkspacePath(req.projectRoot, projectRoot)) return;
+    // The changes tab reads its own focus request when it mounts.
     if (req.view === "changes_drafts") {
       openOrFocusChanges("drafts");
     } else if (req.view === "changes_git") {
       openOrFocusChanges("git");
     } else if (req.view === "file" && req.path && projectRoot && isPathWithinRoot(req.path, projectRoot)) {
-      const lineMatch = /^L?(\d+)$/i.exec(req.anchor?.trim() ?? "");
-      const line = lineMatch ? Number.parseInt(lineMatch[1]!, 10) : undefined;
-      openFileInTab(buildFileEntryFromPath(req.path, projectRoot), "preview", false, line);
+      consumePendingWorkbenchFocus();
+      const target = req.anchor ? resolveCitationLocation(req.path, req.anchor.trim()) : undefined;
+      openFileInTab(
+        buildFileEntryFromPath(req.path, projectRoot),
+        "preview",
+        false,
+        target?.line,
+        target?.location
+      );
     }
   };
 
   useEffect(() => {
-    const pending = consumePendingWorkbenchFocus();
+    const pending = peekPendingWorkbenchFocus();
     if (pending) applyRef.current(pending);
-    return subscribeWorkbenchFocus((req) => {
-      consumePendingWorkbenchFocus();
-      applyRef.current(req);
-    });
+    return subscribeWorkbenchFocus((req) => applyRef.current(req));
   }, []);
 }

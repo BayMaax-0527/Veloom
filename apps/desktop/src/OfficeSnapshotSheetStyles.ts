@@ -1,5 +1,6 @@
 import { chartLabelWidth, escapeSvgXml as esc } from "@veloom/shared/charts/ChartFormat.js";
 import { children } from "@veloom/shared/OfficeWorkbookPackage.js";
+import { spreadsheetFormats } from "@veloom/shared/SpreadsheetFormats.js";
 import {
   attr,
   child,
@@ -12,50 +13,6 @@ import {
   val,
 } from "./OfficeSnapshotFormats.js";
 
-const formats: Record<number, string> = {
-  1: "0",
-  2: "0.00",
-  3: "#,##0",
-  4: "#,##0.00",
-  5: "$#,##0;($#,##0)",
-  6: "$#,##0;[Red]($#,##0)",
-  7: "$#,##0.00;($#,##0.00)",
-  8: "$#,##0.00;[Red]($#,##0.00)",
-  9: "0%",
-  10: "0.00%",
-  11: "0.00E+00",
-  14: "m/d/yy",
-  15: "d-mmm-yy",
-  16: "d-mmm",
-  17: "mmm-yy",
-  18: "h:mm AM/PM",
-  19: "h:mm:ss AM/PM",
-  20: "h:mm",
-  21: "h:mm:ss",
-  22: "m/d/yy h:mm",
-  27: "yyyy/m/d",
-  28: "yyyy/m/d",
-  30: "m/d/yy",
-  31: "yyyy/m/d",
-  32: "h:mm",
-  33: "h:mm:ss",
-  34: "yyyy/m",
-  35: "m/d",
-  36: "yyyy/m",
-  37: "#,##0;(#,##0)",
-  38: "#,##0;[Red](#,##0)",
-  39: "#,##0.00;(#,##0.00)",
-  40: "#,##0.00;[Red](#,##0.00)",
-  41: "#,##0;(#,##0)",
-  42: "$#,##0;($#,##0)",
-  43: "#,##0.00;(#,##0.00)",
-  44: "$#,##0.00;($#,##0.00)",
-  45: "mm:ss",
-  46: "[h]:mm:ss",
-  47: "mm:ss.0",
-  48: "##0.0E+0",
-  49: "@",
-};
 const indexedColors = [
   "000000",
   "FFFFFF",
@@ -117,7 +74,7 @@ export function sheetStyles(styles?: Element, themeRoot?: Element, date1904 = fa
   const fonts = nodes(child(styles, "fonts"), "font");
   const borders = nodes(child(styles, "borders"), "border");
   const fills = nodes(child(styles, "fills"), "fill");
-  const codes = { ...formats };
+  const codes = { ...spreadsheetFormats };
   for (const fmt of nodes(child(styles, "numFmts"), "numFmt"))
     codes[Number(attr(fmt, "numFmtId"))] = attr(fmt, "formatCode");
   const stylesFor = (xf?: Element) => {

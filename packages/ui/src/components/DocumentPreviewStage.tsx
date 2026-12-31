@@ -71,7 +71,9 @@ export interface DocumentPreviewStageProps {
     anchor: { nodeId?: string; nodeIds?: string[]; nodePath: string[]; summary: string } | null
   ) => void;
   onChartAnchorChange: (summary: string | null) => void;
-  onSheetRange: (anchor: { range: string; previewText: string } | null) => void;
+  onSheetRange: (
+    anchor: { range: string; sourceRange?: string; selectedRows?: number[]; previewText: string } | null
+  ) => void;
   onOfficeAnchor: (anchor: OfficeAnchorPayload | null) => void;
   onTextSelection: (selectedText: string) => void;
   onAskAiForSelection: (promptText: string) => void;

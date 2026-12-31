@@ -21,11 +21,13 @@ function runHtml(run: PptTextRunPreview) {
 }
 
 function paragraphHtml(p: PptParagraphPreview) {
+  const advance = p.lineHeightPt != null ? p.lineHeightPt + "pt" : (p.lineHeight ?? "normal");
   const style =
-    `text-align:${p.align ?? "left"};line-height:${p.lineHeight ?? "normal"};font-size:${p.runs[0]?.fontSizePt ?? 16}pt;` +
+    `text-align:${p.align ?? "left"};line-height:${advance};font-size:${p.runs[0]?.fontSizePt ?? 16}pt;` +
     `margin:${p.spaceBeforePt ?? 0}pt 0 ${p.spaceAfterPt ?? 0}pt ${(p.level ?? 0) * 1.25}em`;
   const bullet = p.bullet ? runHtml({ ...p.runs[0], text: p.bullet + " " }) : "";
-  return `<p style="${style}">${bullet}${p.runs.map(runHtml).join("")}</p>`;
+  const content = p.runs.some((run) => run.text) ? p.runs.map(runHtml).join("") : "<br>";
+  return `<p style="${style}">${bullet}${content}</p>`;
 }
 
 function tableHtml(block: PptBlockPreview) {
@@ -80,7 +82,8 @@ async function snapshotSlides(path: string, options: SnapshotOptions): Promise<S
     pages: options.pages,
     signal: options.signal,
     onChart: async (id, source) => {
-      charts.set(id, await pageChart(source));
+      const chart = await pageChart(source);
+      charts.set(id, { ...chart, warnings: chart.warnings.map((detail) => source.part + " · " + detail) });
     },
     onWarning: (page, message) => {
       if (!problems.has(page)) problems.set(page, new Set());

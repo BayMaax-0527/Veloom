@@ -100,6 +100,7 @@ export interface LiteCitation {
   projectId?: string;
   sourceCategory?: string;
   audioSeconds?: number;
+  captureDocumentPath?: string;
   publicEvidence?: LitePublicEvidenceView[];
 }
 export interface LiteFactView {

@@ -11,6 +11,8 @@ import {
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { SpeechFileTranscribeProgressEvent } from "@veloom/shared/SpeechTypes.js";
+import { captureBinding, readCaptures } from "../apps/desktop/src/CoreCaptures.js";
+import { toLiteOriginal } from "../apps/desktop/src/LiteSources.js";
 import {
   enrichQuickInboxInputWithMediaTranscripts,
   ingestMarkdownRecordToLoomi,
@@ -150,6 +152,31 @@ test("VEL-DEEP-03: transcribeWorkspaceMediaToMarkdown writes non-overwriting com
       },
     };
 
+    // Cancellation can win even when the engine is finishing and returns valid text.
+    const cancelled = new AbortController();
+    const phases: string[] = [];
+    const aborted = await transcribeWorkspaceMediaToMarkdown(
+      {
+        ...host,
+        transcribeAudioFile: async (path, opts) => {
+          assert.equal(opts?.signal, cancelled.signal);
+          const output = await host.transcribeAudioFile(path, opts);
+          cancelled.abort();
+          return output;
+        },
+      },
+      { projectRoot: authProjectDir, filePath: mediaPath, projectId: "p-auth", ingestToLoomi: true },
+      (e) => phases.push(e.phase),
+      cancelled.signal
+    );
+    assert.equal(aborted.cancelled, true);
+    assert.equal(phases.at(-1), "cancelled");
+    assert.equal(phases.includes("writing"), false);
+    assert.equal(workspaceNotified.length, 0);
+    assert.deepEqual((await readdir(join(authProjectDir, "meetings"))).sort(), [
+      "weekly sync.md",
+      "weekly sync.mp4",
+    ]);
     // 1) Authorized workspace media -> companion "weekly sync (2).md" + workspace nudge
     const res = await transcribeWorkspaceMediaToMarkdown(
       host,
@@ -196,6 +223,57 @@ test("VEL-DEEP-03: transcribeWorkspaceMediaToMarkdown writes non-overwriting com
     assert.equal(workspaceNotified.length, 1);
     assert.equal(capturesSaved.length, 1);
     assert.equal(capturesSaved[0]?.domain, "work");
+    // Recover the project link from the managed row, with and without attachment reading.
+    for (const mode of [undefined, "local"] as const) {
+      const binding = captureBinding("work", mode);
+      const store = new LoomLiteDb(":memory:");
+      store.source({
+        source_id: binding.source,
+        category: "capture",
+        collection_state: "active",
+        domain: "work",
+        access_tier: "full",
+      });
+      const now = Date.now() + 2000;
+      const refs = [];
+      for await (const page of readCaptures(
+        binding,
+        dataDir,
+        new Date(now).toISOString(),
+        new AbortController().signal,
+        [],
+        new Map(),
+        new Map(),
+        { mode }
+      )) {
+        for (const item of page.items) {
+          const originalId = store.ingest(toLiteOriginal(binding, item, now));
+          refs.push({ originalId, quote: "候选人确认下周一入职。" });
+        }
+      }
+      assert.equal(refs.length, mode ? 2 : 1);
+      store.card(
+        {
+          domain: "work",
+          title: "面试记录",
+          prepared_summary: "面试结果",
+          card_state: "open",
+          citations_json: JSON.stringify(refs),
+          dedupe_key: "interview",
+        },
+        now
+      );
+      const view = hydrateLiteViewFromTurnRows(store.db, true, [], false, now);
+      assert.equal(view.cards[0]?.citations.length, refs.length);
+      for (const citation of view.cards[0]!.citations) {
+        assert.equal(citation.audioSeconds, 65);
+        assert.equal(citation.projectId, "p-unauth");
+        assert.equal(citation.captureDocumentPath, "clips/interview.md");
+        assert.equal(citation.sourceCategory, "capture");
+        assert.match(citation.locator!, /#cap_/);
+      }
+      store.db.close();
+    }
   } finally {
     await moveToSystemTrash(rootDir).catch(() => {});
   }
