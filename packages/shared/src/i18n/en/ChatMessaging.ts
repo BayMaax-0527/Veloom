@@ -75,6 +75,7 @@ export const EN_CHAT_MESSAGING = {
   "cm.tl.contextUsageTitle": "Context usage: {used} / {size} tokens",
   "cm.tl.copyCmdOrArgs": "Copy command or arguments",
   "cm.tl.copyFullReply": "Copy full reply",
+  "cm.tl.copyRawMarkdown": "Copy raw Markdown",
   "cm.tl.execPlan": "Execution plan",
   "cm.tl.executing": "Running",
   "cm.tl.expandAllFiles": "Show all {count} files",
@@ -420,12 +421,23 @@ export const EN_CHAT_MESSAGING = {
   // CoreRecheck
 
   // MarkdownView & LazyMarkdownEditor
+  "cm.md.copyTable": "Copy table",
+  "cm.md.copyTableTitle": "Copy table (paste directly into Excel / Sheets)",
+  "cm.md.exportTableXlsx": "Export .xlsx",
+  "cm.md.exportTableXlsxTitle": "Export as Excel spreadsheet (.xlsx)",
+  "cm.md.exportedTableXlsx": "Exported",
+  "cm.md.exportingTableXlsx": "Exporting…",
   "cm.md.imageFallback": "[Image: {label}]",
   "cm.md.loadingView": "Loading view…",
   "cm.md.openWebUrlTitle": "Open in built-in browser: {href}",
   "cm.md.passiveImage": "[Image] {label}",
   "cm.md.previewRight": "Preview",
   "cm.md.previewRightTitle": "Render live preview in the right workbench",
+  "cm.md.tableActionsAria": "Table actions",
+  "cm.md.tableCopyFailed": "Failed to copy table",
+  "cm.md.tableExportFailed": "Failed to export .xlsx",
+  "cm.md.tableExported": "Exported table: {name}",
+  "cm.md.tableExportedGeneric": "Exported .xlsx table",
   "cm.md.unsafeUrlBlocked": "Blocked unsafe URL protocol",
 
   // LibrarySuggestion

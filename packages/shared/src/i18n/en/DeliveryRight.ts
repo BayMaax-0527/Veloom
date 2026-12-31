@@ -294,6 +294,8 @@ export const EN_DELIVERY_RIGHT = {
   "dr.card.footOptionHint": "Selecting updates the plan only; files are not modified",
   "dr.card.footPreviewHint": "Preview only—verify the original file before applying",
   "dr.card.copyDraft": "Copy Draft",
+  "dr.card.copyRawMarkdown": "Copy raw Markdown",
+  "dr.card.draftCopiedRaw": "Copied raw Markdown draft",
   "dr.card.chooseOptionTooltip": "Updates the plan only without modifying files",
   "dr.card.chooseOptionBtn": "Use “{title}”",
 

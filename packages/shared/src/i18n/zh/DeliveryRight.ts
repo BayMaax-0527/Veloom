@@ -288,6 +288,8 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.card.footOptionHint": "选用后仅更新方案，不会改动文件",
   "dr.card.footPreviewHint": "仅预览，应用前请核对原文件",
   "dr.card.copyDraft": "复制草稿",
+  "dr.card.copyRawMarkdown": "复制原始 Markdown",
+  "dr.card.draftCopiedRaw": "已复制原始 Markdown 草稿",
   "dr.card.chooseOptionTooltip": "仅更新方案，不会改动文件",
   "dr.card.chooseOptionBtn": "选用「{title}」方案",
 

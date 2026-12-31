@@ -1,0 +1,79 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .tableBlock {
+    position: relative;
+    margin: 14px 0;
+    max-width: 100%;
+  }
+
+  .tableBlock :global(.md-table-wrap) {
+    margin: 0;
+  }
+
+  .toolbarRow {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    margin-bottom: var(--vl-space-1);
+    min-width: 0;
+  }
+
+  .capsule {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-0-5);
+    padding: var(--vl-space-0-5);
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-code-banner-bg);
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .actionBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    padding: var(--vl-space-0-5) var(--vl-space-2);
+    border: none;
+    border-radius: var(--vl-radius-xs);
+    background: transparent;
+    color: var(--vl-muted);
+    font-family: var(--sans);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: var(--vl-leading-tight);
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .actionBtn:hover:not(:disabled) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .actionBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .actionBtn:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  .actionBtnSuccess {
+    color: var(--vl-success-ink);
+  }
+
+  .divider {
+    width: var(--vl-border-width);
+    height: 12px;
+    background: var(--vl-border-l2);
+    flex: none;
+  }
+}

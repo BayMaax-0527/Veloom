@@ -14,6 +14,8 @@ import React, { useEffect, useMemo } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getJsxAttr, type MarkdownRenderContext, renderInlineNodes } from "./MarkdownInlineNodes.js";
 import { MarkdownCodeBlock, MarkdownNetworkPolicyContext } from "./MarkdownMediaBlocks.js";
+import { MarkdownTableBlock } from "./markdown/MarkdownTableActions.js";
+import { extractInlinePlainText, extractMarkdownTableData } from "./markdown/RichClipboardCopy.js";
 import { isBlockAnchor, parseAlignmentStyle, parseRichMarkdownAst } from "./markdown/RichFormattingPure.js";
 import { parseStreamingMarkdown, plainMarkdown } from "./markdown/StreamingMarkdown.js";
 import { SurfaceEntry } from "./surface/SurfaceEntry.js";
@@ -56,7 +58,8 @@ function renderBlockNode(
   idx: number,
   totalCount: number,
   keyPrefix: string,
-  ctx: MarkdownRenderContext
+  ctx: MarkdownRenderContext,
+  prevNode?: Nodes
 ): React.ReactNode {
   const key = `${keyPrefix}-${idx}`;
   switch (node.type) {
@@ -164,8 +167,12 @@ function renderBlockNode(
       const [headRow, ...bodyRows] = tbl.children;
       const colCount = Math.max(headRow?.children.length ?? 0, ...bodyRows.map((r) => r.children.length));
       const tableWrapClass = colCount >= 4 ? "md-table-wrap md-table-wide" : "md-table-wrap md-table-fill";
-      return (
-        <div className={tableWrapClass} key={key} tabIndex={colCount >= 4 ? 0 : undefined}>
+      const tableEl = (
+        <div
+          className={tableWrapClass}
+          key={ctx.passive || ctx.isStreaming || colCount === 0 ? key : undefined}
+          tabIndex={colCount >= 4 ? 0 : undefined}
+        >
           <table className="md-table">
             {headRow && (
               <thead>
@@ -199,6 +206,26 @@ function renderBlockNode(
             )}
           </table>
         </div>
+      );
+      if (ctx.passive || ctx.isStreaming || colCount === 0) {
+        return tableEl;
+      }
+      const tableData = extractMarkdownTableData(tbl);
+      const precedingTitle =
+        prevNode?.type === "heading"
+          ? extractInlinePlainText((prevNode as MdastHeading).children as Nodes[]).trim()
+          : undefined;
+      return (
+        <MarkdownTableBlock
+          key={key}
+          headers={tableData.headers}
+          rows={tableData.rows}
+          alignments={tableData.alignments}
+          title={precedingTitle || undefined}
+          projectRoot={ctx.projectRoot}
+        >
+          {tableEl}
+        </MarkdownTableBlock>
       );
     }
     case "mdxJsxFlowElement": {
@@ -243,7 +270,7 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: MarkdownRender
     reuse && (!ctx.isStreaming || idx < nodes.length - 1) && plainMarkdown(node) ? (
       <PlainBlock key={`md-${idx}`} node={node} idx={idx} />
     ) : (
-      renderBlockNode(node, idx, nodes.length, keyPrefix, ctx)
+      renderBlockNode(node, idx, nodes.length, keyPrefix, ctx, idx > 0 ? nodes[idx - 1] : undefined)
     )
   );
 }
@@ -264,12 +291,13 @@ function renderTopLevelBlocks(nodes: Nodes[], ctx: MarkdownRenderContext): React
   };
   for (let idx = 0; idx < nodes.length; idx += 1) {
     const node = nodes[idx]!;
+    const prevNode = idx > 0 ? nodes[idx - 1] : undefined;
     if (isStandaloneCardNode(node, ctx)) {
       flushProse();
-      out.push(renderBlockNode(node, idx, nodes.length, "md", ctx));
+      out.push(renderBlockNode(node, idx, nodes.length, "md", ctx, prevNode));
     } else {
       if (!proseRun.length) proseStart = idx;
-      proseRun.push(renderBlockNode(node, idx, nodes.length, "md", ctx));
+      proseRun.push(renderBlockNode(node, idx, nodes.length, "md", ctx, prevNode));
     }
   }
   flushProse();

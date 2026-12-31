@@ -6,6 +6,7 @@ import { resolveProviderDisplayLabel, useWorkbenchComposerContext } from "../app
 import { useT } from "../app/UseLocale.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { MarkdownView } from "./MarkdownView.js";
+import { copyRichMarkdownToClipboard } from "./markdown/RichClipboardCopy.js";
 import { formatMessageCompactTimestamp, ThoughtBlockView } from "./MessageTimelineItems.js";
 import styles from "./SidechatTab.module.css";
 import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
@@ -197,7 +198,8 @@ export function SidechatTab({
   const handleCopyReply = (msgId: string, content: string) => {
     const clean = content.trim();
     if (!clean) return;
-    void navigator.clipboard?.writeText(clean).then(() => {
+    void copyRichMarkdownToClipboard(clean, "rich").then((ok) => {
+      if (!ok) return;
       setCopiedMsgId(msgId);
       window.setTimeout(() => {
         setCopiedMsgId((cur) => (cur === msgId ? null : cur));
