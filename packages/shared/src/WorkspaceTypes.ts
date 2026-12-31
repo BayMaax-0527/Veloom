@@ -142,6 +142,7 @@ export interface OfficePreviewData {
   pdfBase64?: string;
   libreOfficeUsed?: boolean;
   pdfCjkDegraded?: boolean;
+  readOnly?: boolean;
   wordBlocks?: WordBlockPreview[];
   pptSlides?: PptSlidePreview[];
   aspectRatio?: number;
@@ -187,6 +188,62 @@ export interface SpreadsheetPreviewData {
   sheets: SpreadsheetSheetPreview[];
   truncated: boolean;
   revision?: string;
+  readOnly?: boolean;
+}
+
+export interface ZipEntryInfo {
+  path: string;
+  name: string;
+  isDirectory: boolean;
+  sizeBytes: number;
+  compressedBytes: number;
+  modifiedAt?: number;
+  encrypted?: boolean;
+}
+
+export interface ZipArchivePreviewData {
+  fileName: string;
+  totalEntries: number;
+  totalUncompressedBytes: number;
+  truncated: boolean;
+  skippedUnsafeCount: number;
+  entries: ZipEntryInfo[];
+}
+
+export interface ExtractZipResult {
+  ok: boolean;
+  targetDir?: string;
+  relativeTargetDir?: string;
+  extractedCount?: number;
+  error?: string;
+}
+
+export interface EmlAttachmentMeta {
+  index: number;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  contentId?: string;
+  isInline?: boolean;
+}
+
+export interface EmlPreviewData {
+  subject: string;
+  from: string;
+  to: string;
+  cc?: string;
+  date?: string;
+  textBody: string;
+  sanitizedHtmlBody?: string;
+  blockedRemoteImagesCount: number;
+  attachments: EmlAttachmentMeta[];
+}
+
+export interface SaveEmlAttachmentResult {
+  ok: boolean;
+  savedPath?: string;
+  relativePath?: string;
+  error?: string;
 }
 
 export interface ExportMarkdownTableXlsxInput {

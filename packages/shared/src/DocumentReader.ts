@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { documentIdentity, documentStamp } from "./DocumentIdentity.js";
@@ -15,8 +15,14 @@ import { readSpreadsheet } from "./DocumentSpreadsheet.js";
 import { isChartFileName } from "./AttachmentTypes.js";
 import { readChart, readMap, readText } from "./DocumentText.js";
 import { loadImageFile, readPdf, selectImages } from "./DocumentVisual.js";
+import { formatEmlForDocumentReader, parseEmlFile } from "./EmlDocumentReader.js";
 import { safeSliceUtf16 } from "./OfficeXmlHelpers.js";
 import { MAX_OFFICE_ARCHIVE_BYTES } from "./SafeOfficeZip.js";
+import {
+  formatZipManifestForDocumentReader,
+  inspectZipBuffer,
+  MAX_ZIP_INSPECT_FILE_BYTES,
+} from "./ZipArchiveInspect.js";
 import { resolveProjectPath } from "./ProjectFiles.js";
 import {
   isBlockedSensitiveHostPath,
@@ -157,13 +163,13 @@ function assertSelectors(
 ) {
   if (opts.allowedNodeIds !== undefined && !map) throw new Error("分支授权不能用于其他文件类型");
   if (opts.nodeIds && !map) throw new Error("该文件不支持导图节点选择");
-  if ((opts.startPage || opts.endPage) && ![".pdf", ".pptx"].includes(ext))
+  if ((opts.startPage || opts.endPage) && ![".pdf", ".pptx", ".ppt"].includes(ext))
     throw new Error("该文件不支持页码选择");
   if ((opts.startParagraph || opts.endParagraph || opts.heading || opts.table) && ext !== ".docx")
     throw new Error("仅 .docx 支持段落、标题或表格选择");
   if (
     (opts.sheet || opts.range || opts.filter || opts.mode === "aggregate") &&
-    ![".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext)
+    ![".xlsx", ".xlsm", ".xls", ".csv", ".tsv"].includes(ext)
   )
     throw new Error("该文件不支持工作表或单元格操作");
   if (
@@ -171,7 +177,20 @@ function assertSelectors(
     (map ||
       chart ||
       image ||
-      [".pdf", ".pptx", ".docx", ".doc", ".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext))
+      [
+        ".pdf",
+        ".pptx",
+        ".ppt",
+        ".docx",
+        ".doc",
+        ".xlsx",
+        ".xlsm",
+        ".xls",
+        ".csv",
+        ".tsv",
+        ".zip",
+        ".eml",
+      ].includes(ext))
   )
     throw new Error("仅纯文本支持行号选择");
   if (opts.mode === "search" && !opts.query) throw new Error("请提供检索词 query");
@@ -241,10 +260,15 @@ export async function readStructuredDocument(
   };
   assertSelectors(opts, ext, map, chart, image);
   const info = await stat(path);
-  if ([".xlsx", ".xlsm", ".docx", ".pptx"].includes(ext) && info.size > MAX_OFFICE_ARCHIVE_BYTES)
+  if (
+    [".xlsx", ".xlsm", ".xls", ".docx", ".pptx", ".ppt"].includes(ext) &&
+    info.size > MAX_OFFICE_ARCHIVE_BYTES
+  )
     throw new Error("Office 文档超出安全解压范围");
-  if ((map || chart || ext === ".doc") && info.size > MAX_WHOLE_DOCUMENT_BYTES)
+  if ((map || chart || ext === ".doc" || ext === ".eml") && info.size > MAX_WHOLE_DOCUMENT_BYTES)
     throw new Error("当前格式需要整体解码，超出安全装载范围");
+  if (ext === ".zip" && info.size > MAX_ZIP_INSPECT_FILE_BYTES)
+    throw new Error("ZIP 压缩包超出安全读取上限（100 MB）");
   if ([".csv", ".tsv"].includes(ext) && info.size > MAX_DELIMITED_DOCUMENT_BYTES)
     throw new Error("CSV/TSV 表格文件超出安全读取上限（100 MB）");
   if (ext === ".pdf" && info.size > MAX_PDF_DOCUMENT_BYTES)
@@ -329,8 +353,34 @@ export async function readStructuredDocument(
     };
   }
   if (ext === ".pdf") return readPdf(opts, consume);
-  if ([".docx", ".doc", ".pptx"].includes(ext)) return consume(await readOffice(opts, ext));
-  if ([".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext)) return consume(await readSpreadsheet(opts, ext));
+  if ([".docx", ".doc", ".pptx", ".ppt"].includes(ext)) return consume(await readOffice(opts, ext));
+  if ([".xlsx", ".xlsm", ".xls", ".csv", ".tsv"].includes(ext))
+    return consume(await readSpreadsheet(opts, ext));
+  if (ext === ".zip") {
+    const rawZip = await readFile(path, { signal });
+    const preview = inspectZipBuffer(rawZip, basename(path));
+    const formatted = formatZipManifestForDocumentReader(preview);
+    return consume({
+      kind: "text",
+      text: formatted.text,
+      location: "archive",
+      catalog: formatted.catalog,
+      unavailable: formatted.unavailable,
+      figures: [],
+    });
+  }
+  if (ext === ".eml") {
+    const parsed = await parseEmlFile(path, signal);
+    const formatted = formatEmlForDocumentReader(parsed.preview);
+    return consume({
+      kind: "text",
+      text: formatted.text,
+      location: "email",
+      catalog: formatted.catalog,
+      unavailable: [],
+      figures: [],
+    });
+  }
   if (map) return consume(await readMap(opts));
   if (chart) return consume(await readChart(opts));
   if (image)

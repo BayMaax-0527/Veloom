@@ -357,12 +357,36 @@ export async function readOfficePreviewData(
   if (ext === ".pptx" || ext === ".ppt") {
     const pdfBase64 = await tryConvertOfficeToPdfBase64(filePath, cacheDir);
     if (ext === ".ppt") {
+      const head = await readFile(filePath).catch(() => null);
+      const isZipPptx = Boolean(
+        head &&
+          head.length >= 4 &&
+          head[0] === 0x50 &&
+          head[1] === 0x4b &&
+          head[2] === 0x03 &&
+          head[3] === 0x04
+      );
+      if (isZipPptx) {
+        const parsed = await readPptxSlides(filePath);
+        return {
+          kind: "ppt",
+          pptSlides: parsed.slides,
+          aspectRatio: parsed.aspectRatio,
+          pdfBase64: pdfBase64 ?? undefined,
+          libreOfficeUsed: Boolean(pdfBase64),
+          readOnly: true,
+          warnings: parsed.warnings,
+          ...(revision ? { revision } : {}),
+        };
+      }
       return {
         kind: "ppt",
         pdfBase64: pdfBase64 ?? undefined,
         libreOfficeUsed: Boolean(pdfBase64),
+        readOnly: true,
         pptSlides: [],
         warnings: pdfBase64 ? [] : ["旧版 .ppt 二进制格式需要转为 .pptx 或安装 LibreOffice 以启用预览。"],
+        ...(revision ? { revision } : {}),
       };
     }
     const parsed = await readPptxSlides(filePath);

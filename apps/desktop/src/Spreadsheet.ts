@@ -7,6 +7,11 @@ import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { windowWorksheet, type SheetWindow } from "./SpreadsheetWindow.js";
 import { sniffDelimitedEncoding } from "@veloom/shared/DocumentSpreadsheet.js";
+import {
+  convertLegacyOfficeViaSoffice,
+  LegacyXlsNeedsSofficeError,
+  parseLegacyXlsBuffer,
+} from "@veloom/shared/LegacyXlsReader.js";
 import type {
   SpreadsheetPreviewData,
   SpreadsheetSearchLocation,
@@ -204,9 +209,17 @@ export async function readSpreadsheetCells(filePath: string, limit = MAX_INDEX_C
   const bytes = await readFile(filePath);
   if (bytes.length > MAX_SPREADSHEET_BYTES) throw new Error("表格文件超过索引大小上限");
   const cap = Math.min(limit, MAX_INDEX_CELLS);
-  return bytes.length >= 128 * 1024
-    ? officeWorkerSemaphore.run(() => runFileJob({ type: "cells", ext, bytes, limit: cap }))
-    : spreadsheetCellsFromBytes(bytes, ext, cap);
+  try {
+    return await (bytes.length >= 128 * 1024
+      ? officeWorkerSemaphore.run(() => runFileJob({ type: "cells", ext, bytes, limit: cap }))
+      : spreadsheetCellsFromBytes(bytes, ext, cap));
+  } catch (err) {
+    if (ext === ".xls" && err instanceof LegacyXlsNeedsSofficeError) {
+      const converted = await convertLegacyOfficeViaSoffice(filePath, "xlsx");
+      return spreadsheetCellsFromBytes(converted, ".xlsx", cap);
+    }
+    throw err;
+  }
 }
 
 export async function spreadsheetCellsFromBytes(
@@ -227,6 +240,22 @@ export async function spreadsheetCellsFromBytes(
       const row = sheet.rows[r];
       for (let c = 0; c < row.length && cells.length < limit; c++) {
         add(sheet.name, r + 1, c + 1, row[c]);
+      }
+    }
+  } else if (ext === ".xls") {
+    const parsed = parseLegacyXlsBuffer(bytes);
+    if (parsed.format === "ooxml-zip") {
+      return spreadsheetCellsFromBytes(bytes, ".xlsx", limit, compact);
+    }
+    for (const sheet of parsed.sheets) {
+      if (cells.length >= limit) break;
+      const rowNumbers = [...sheet.rows.keys()].sort((a, b) => a - b);
+      for (const r of rowNumbers) {
+        if (cells.length >= limit) break;
+        for (const cell of sheet.rows.get(r) ?? []) {
+          if (cells.length >= limit) break;
+          add(sheet.name, r, cell.col, cell.text);
+        }
       }
     }
   } else {
@@ -275,10 +304,20 @@ export async function readSpreadsheetPreview(
   const key = JSON.stringify([revision, ext, target?.sheet, target?.row, target?.column]);
   const cached = previewCache.get(key);
   if (cached) return structuredClone(cached);
-  const result =
-    bytes.byteLength >= 128 * 1024
-      ? await officeWorkerSemaphore.run(() => runFileJob({ type: "sheet", ext, bytes, target }))
-      : await previewSpreadsheetBytes(bytes, ext, target);
+  let result: SpreadsheetPreviewData;
+  try {
+    result =
+      bytes.byteLength >= 128 * 1024
+        ? await officeWorkerSemaphore.run(() => runFileJob({ type: "sheet", ext, bytes, target }))
+        : await previewSpreadsheetBytes(bytes, ext, target);
+  } catch (err) {
+    if (ext === ".xls" && err instanceof LegacyXlsNeedsSofficeError) {
+      const converted = await convertLegacyOfficeViaSoffice(filePath, "xlsx");
+      result = { ...(await previewSpreadsheetBytes(converted, ".xlsx", target)), readOnly: true };
+    } else {
+      throw err;
+    }
+  }
   const view = { ...result, revision };
   if (view.sheets.length <= 8 && JSON.stringify(view).length <= 512 * 1024) {
     if (previewCache.size >= 4) previewCache.delete(previewCache.keys().next().value!);
@@ -323,6 +362,22 @@ export async function previewSpreadsheetBytes(
     const sheet = await readDelimitedSheet(bytes, ext);
     const width = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
     preview(sheet.name, sheet.rows.length, width, (r, c) => sheet.rows[r][c] ?? "");
+  } else if (ext === ".xls") {
+    const parsed = parseLegacyXlsBuffer(bytes);
+    if (parsed.format === "ooxml-zip") {
+      const inner = await previewSpreadsheetBytes(bytes, ".xlsx", target);
+      return { ...inner, readOnly: true };
+    }
+    for (const sheet of parsed.sheets) {
+      const rowIndex = new Map<number, Map<number, string>>();
+      for (const [rNum, rowCells] of sheet.rows) {
+        const cols = new Map<number, string>();
+        for (const cell of rowCells) cols.set(cell.col, cell.text);
+        rowIndex.set(rNum, cols);
+      }
+      preview(sheet.name, sheet.totalRows, sheet.totalCols, (r, c) => rowIndex.get(r + 1)?.get(c + 1) ?? "");
+    }
+    return { sheets, truncated, readOnly: true };
   } else {
     const loaded = await readWorkbook(bytes, { rows: MAX_ROWS, target: target?.row });
     if (loaded.kind === "exceljs") {

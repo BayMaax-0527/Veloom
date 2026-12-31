@@ -2,8 +2,10 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { Readable } from "node:stream";
+import { isHeicImageExt } from "@veloom/shared/AttachmentTypes.js";
 import { protocol } from "electron";
 import { assertSafeBrowserNavigationUrl } from "./BrowserBridgePolicy.js";
+import { transcodeHeicFileToJpegBuffer } from "./HeicImageIntake.js";
 
 const MEDIA_MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -130,6 +132,19 @@ export function registerVeloomMediaProtocol(params: {
       const root = params.registeredRoot(rawRoot);
       const safeFile = await params.assertInsideProject(rawPath, root, false);
       const ext = extname(safeFile).toLowerCase();
+      if (isHeicImageExt(ext)) {
+        const transcoded = await transcodeHeicFileToJpegBuffer(safeFile, { signal: request.signal });
+        const headers = {
+          "Content-Type": transcoded.mimeType,
+          "Content-Length": String(transcoded.buffer.byteLength),
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        };
+        if (method === "HEAD") {
+          return new Response(null, { status: 200, headers });
+        }
+        return new Response(new Uint8Array(transcoded.buffer), { status: 200, headers });
+      }
       const contentType = MEDIA_MIME_BY_EXT[ext];
       if (!contentType) {
         return new Response("Unsupported Media Type", { status: 415 });
