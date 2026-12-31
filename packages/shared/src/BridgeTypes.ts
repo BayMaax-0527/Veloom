@@ -393,6 +393,7 @@ export interface VeloomApi {
       decision: ElicitationDecisionPayload,
       sessionId?: string
     ) => Promise<{ ok: boolean }>;
+    revokeTempAttachmentPaths: (paths: string[]) => Promise<{ ok: boolean; revokedCount: number }>;
     onEvent: (listener: (event: StreamEvent) => void) => () => void;
   };
   agent: import("./AgentBridgeTypes.js").VeloomAgentBridge;

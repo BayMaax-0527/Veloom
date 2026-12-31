@@ -15,6 +15,7 @@ import {
 } from "./DocumentPromptAccess.js";
 import { explicitImage, imageBlock, imageRef, materialBlock } from "./DocumentPromptBlocks.js";
 export { promptText, promptMaterials, promptImages } from "./DocumentPromptBlocks.js";
+import { isChatImageBase64WithinLimit } from "./ChatAttachments.js";
 import { prepareChatMatters, type ChatMatterReferences } from "./ChatMatterReferences.js";
 import { isChatMention } from "./ChatMentionReferences.js";
 import { normalizeSupportedVisionMime } from "./ChatImageHistory.js";
@@ -98,8 +99,13 @@ export async function buildPromptBlocks(
         );
         continue;
       }
-      if (att.path) {
-        const file = await resolveAttachmentPath(att.path, access);
+      if (!isChatImageBase64WithinLimit(att.dataBase64)) {
+        refLines.push(`[图片不可用：${label} · 图片超过 15 MB 上限]`);
+        continue;
+      }
+      const imagePath = att.path?.trim() || undefined;
+      if (imagePath) {
+        const file = await resolveAttachmentPath(imagePath, access);
         if (!file?.info.isFile()) {
           refLines.push(`[图片不可用：${label} · 原图丢失或未获授权]`);
           continue;
@@ -107,7 +113,7 @@ export async function buildPromptBlocks(
         const ref = att.documentRef ?? (await documentIdentity(file.readablePath, params.signal));
         if (inlineVersion(att, att.dataBase64, "base64").revision !== ref.revision)
           throw new Error("图片已变化，请重新选择。");
-        files.set(att.path, ref);
+        files.set(imagePath, ref);
       }
       if (params.model && modelSupportsVision(params.model) === false) {
         const ocr = await extractImageOcrFallback({
@@ -117,7 +123,7 @@ export async function buildPromptBlocks(
           signal: params.signal,
         });
         if (ocr.ok && ocr.text) {
-          const ref = att.path ? files.get(att.path)! : inlineVersion(att, ocr.text, "utf8");
+          const ref = imagePath ? files.get(imagePath)! : inlineVersion(att, ocr.text, "utf8");
           refLines.push(`[图片 OCR 降级 · ${label}]`);
           materials.push(
             materialBlock({
@@ -132,13 +138,13 @@ export async function buildPromptBlocks(
         continue;
       }
       const image = explicitImage(
-        { ...att, documentRef: att.path ? files.get(att.path) : undefined },
+        { ...att, path: imagePath, documentRef: imagePath ? files.get(imagePath) : undefined },
         validMime,
         att.dataBase64
       );
       imageBlocks.push(imageBlock(image));
       refLines.push(
-        `[视觉图片 #${imageBlocks.length} · 用户图片] ${JSON.stringify({ label, sourceId: image.sourceId, revision: image.revision, path: att.path })}`
+        `[视觉图片 #${imageBlocks.length} · 用户图片] ${JSON.stringify({ label, sourceId: image.sourceId, revision: image.revision, ...(imagePath ? { path: imagePath } : {}) })}`
       );
     } else if (att.kind === "file") {
       const compiled = await compileFileAttachmentForPrompt({

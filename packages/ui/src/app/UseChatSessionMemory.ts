@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { QueuedFollowUpItem } from "../components/ComposerFollowUpQueue.js";
 import { hasChatPayload } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
 import {
   chatScope,
   references,
@@ -432,6 +433,7 @@ export function useChatSessionMemory({
       removeReferences(scope, item.panels);
     }
     replaceQueue(activeSessionId, [...(queuedRef.current[activeSessionId] ?? []), item]);
+    disposeImageAnnotateDrafts(attachments.flatMap((att) => (att.kind === "image" ? [att.id] : [])));
     setInput("");
     setAttachments([]);
     saveSessionDraft(activeProjectId, activeSessionId, "");

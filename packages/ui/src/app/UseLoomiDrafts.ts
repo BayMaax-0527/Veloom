@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LiteDomain } from "@veloom/shared/LoomLite";
 import type { SelectionQuotePayload } from "@veloom/shared/SelectionQuote.js";
+import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
 
 type Mode = "chat" | "record" | "todo";
 type Destination = Exclude<Mode, "chat">;
@@ -109,6 +110,7 @@ export function useLoomiDrafts(projectId?: string | null, focus = "chat") {
     setTarget({ mode, origin: chatKey });
   }
   function finish(key: string, sent: Draft) {
+    disposeImageAnnotateDrafts(sent.attachments.flatMap((item) => (item.kind === "image" ? [item.id] : [])));
     setDrafts((all) => {
       const next = { ...all };
       const isLegacyMatch = key.endsWith(":chat") && !next[key] && next.chat === sent;

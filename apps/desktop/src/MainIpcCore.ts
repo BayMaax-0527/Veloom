@@ -1,5 +1,7 @@
 import { readTranscript } from "./DatabaseMessages.js";
+import { revokeTemporaryAttachmentPaths } from "./ChatAttachments.js";
 import { formatSessionMarkdownExport } from "./ChatWordExport.js";
+import { revokeSelectedFiles } from "./LoomiFiles.js";
 import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
@@ -59,6 +61,7 @@ import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export function registerCoreIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
+  const handleShared = createScopedIpcRegistrar(rt, "main-or-loomi");
   const idArg = z.tuple([z.string().min(1)]);
   const idAndBoolArgs = z.tuple([z.string().min(1), z.boolean()]);
   const twoIdsArgs = z.tuple([z.string().min(1), z.string().min(1)]);
@@ -610,6 +613,19 @@ export function registerCoreIpc(rt: MainRuntime): void {
       resolver.resolve(safeDecision);
       sendEvent(rt, { type: "elicitation_resolved", sessionId: resolver.sessionId, requestId });
       return { ok: true };
+    }
+  );
+
+  handleShared(
+    "veloom:chat:revokeTempAttachmentPaths",
+    async (e, paths: string[]): Promise<{ ok: boolean; revokedCount: number }> => {
+      const revokedCount = await revokeTemporaryAttachmentPaths(
+        paths,
+        rt.authorizedChatLocalPaths,
+        rt.selectedExternalPaths
+      );
+      await revokeSelectedFiles(e.sender, paths);
+      return { ok: true, revokedCount };
     }
   );
 

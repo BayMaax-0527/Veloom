@@ -760,6 +760,9 @@ export function Composer({
           allowCorrection={loomEnabled && loomReferenceEnabled}
           attachments={attachments.filter((a) => a.kind !== "quote")}
           onRemove={(id) => onChangeAttachments(attachments.filter((a) => matterSelectionKey(a) !== id))}
+          onUpdateAttachment={(id, next) =>
+            onChangeAttachments(attachments.map((a) => (a.id === id ? next : a)))
+          }
           onExpandPastedText={(att) => {
             onChangeAttachments(attachments.filter((a) => a.id !== att.id));
             const extra = att.previewText ?? "";
