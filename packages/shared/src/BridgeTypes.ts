@@ -56,6 +56,8 @@ import type { TerminalAttachResult, WorkbenchWindowApi, WorkbenchWindowId } from
 import type {
   ActiveCanvasState,
   CanvasDraftRecord,
+  DocumentCompareRequest,
+  DocumentCompareResult,
   DraftResolution,
   DraftResolutionInput,
   EmlPreviewData,
@@ -223,6 +225,7 @@ export interface VeloomApi {
       projectRoot: string,
       attachmentIndex: number
     ) => Promise<SaveEmlAttachmentResult>;
+    compareDocuments: (input: DocumentCompareRequest) => Promise<DocumentCompareResult>;
     inspectPdf: (filePath: string, projectRoot: string) => Promise<PdfInspectResult>;
     editPdf: (input: PdfWorkbenchEditInput) => Promise<PdfWorkbenchEditResult>;
     editOffice: (input: OfficeWorkbenchEditInput) => Promise<OfficeWorkbenchEditResult>;
