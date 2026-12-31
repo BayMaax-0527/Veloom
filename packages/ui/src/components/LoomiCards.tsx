@@ -7,6 +7,7 @@ import {
   Check,
   ChevronRight,
   Clock3,
+  Code2,
   Copy,
   FileSpreadsheet,
   FileText,
@@ -18,6 +19,7 @@ import {
 import { useT } from "../app/UseLocale.js";
 import { type AgentController, unfinished } from "../app/UseProactiveAgent.js";
 import { pushFloatingToast } from "./FloatingToast.js";
+import { copyRichMarkdownToClipboard } from "./markdown/RichClipboardCopy.js";
 import { workDateFormatter } from "./RightAgentWorkEditors.js";
 import styles from "./LoomiCards.module.css";
 import { LoomiDuePill } from "./LoomiDuePill.js";
@@ -213,15 +215,17 @@ function SingleTurnCard({
             ? styles.tagSuccess
             : styles.tagAccent;
 
-  async function copyDraftText() {
+  async function copyDraftText(mode: "rich" | "raw" = "rich") {
     if (!singleDraft) return;
     const content = singleDraft.subject
       ? t("lc.card.copySubject", { subject: singleDraft.subject, body: singleDraft.bodyText })
       : singleDraft.bodyText;
-    try {
-      await navigator.clipboard.writeText(content);
-      pushFloatingToast(t("lc.card.copiedDraft"), { tone: "success" });
-    } catch {
+    const ok = await copyRichMarkdownToClipboard(content, mode);
+    if (ok) {
+      pushFloatingToast(mode === "raw" ? t("lc.card.copiedDraftRaw") : t("lc.card.copiedDraft"), {
+        tone: "success",
+      });
+    } else {
       pushFloatingToast(t("lc.copyFailed"), { tone: "error" });
     }
   }
@@ -500,10 +504,21 @@ function SingleTurnCard({
         <div className={styles.foot}>
           <div className={styles.footLeft}>
             {singleDraft && (
-              <button type="button" className={styles.btn} onClick={() => void copyDraftText()}>
-                <Copy size={12} />
-                {t("lc.card.copyDraft")}
-              </button>
+              <>
+                <button type="button" className={styles.btn} onClick={() => void copyDraftText("rich")}>
+                  <Copy size={12} />
+                  {t("lc.card.copyDraft")}
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  title={t("lc.card.copyRawMarkdown")}
+                  aria-label={t("lc.card.copyRawMarkdown")}
+                  onClick={() => void copyDraftText("raw")}
+                >
+                  <Code2 size={13} aria-hidden="true" />
+                </button>
+              </>
             )}
             {work && unfinished(work) && !singleDraft && (
               <button
