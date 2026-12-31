@@ -15,7 +15,7 @@ import {
   Search,
   Terminal,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { type AgentController, type AgentFilter, unfinished } from "../app/UseProactiveAgent.js";
@@ -23,10 +23,10 @@ import { Button } from "../primitives/Button.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { useDeliveryHistory } from "./AgentDelivery.js";
 import { canRevoke, canVerify, needsAttention, statuses, time } from "./CoreDeliveryReviewParts.js";
+import { pushFloatingToast } from "./FloatingToast.js";
 import { workDateFormatter } from "./LoomDateFormat.js";
-import { type LoomiBriefRightPanePayload, subscribeLoomiBriefInRightPane } from "./LoomiBriefEvents.js";
 import styles from "./LoomiMattersPanel.module.css";
-import { extractOriginalFilePath, LoomiPreMeetingPanel } from "./LoomiPreMeetingPanel.js";
+import { focusPublishedLoomiBriefTurn, publishLoomiPreMeetingBrief } from "./LoomiMemoryEvents.js";
 import { isWorkbookPlanOp, openCard, type Product, productName, products, Risk } from "./LoomiProducts.js";
 
 export interface LoomiMatterItem {
@@ -181,7 +181,6 @@ export interface LoomiMattersPanelProps {
   onOpenChanges?: () => void;
   onOpenTerminal?: () => void;
   onOpenGlobalSearch?: () => void;
-  onOpenLocalFile?: (filePath: string, audioSeconds?: number) => void;
 }
 
 export function LoomiMattersPanel({
@@ -194,9 +193,9 @@ export function LoomiMattersPanel({
   onOpenChanges,
   onOpenTerminal,
   onOpenGlobalSearch,
-  onOpenLocalFile,
 }: LoomiMattersPanelProps) {
   const { t } = useT();
+  const client = useVeloomClient();
   const { view, filter, setFilter, pending, run } = agent;
   const { records, reload } = useDeliveryHistory(active ? refreshSignal : -1, agent.refresh);
   const allItems = collectLoomiMatters(view);
@@ -237,38 +236,24 @@ export function LoomiMattersPanel({
   }
 
   const hasTools = Boolean(onOpenFiles || onOpenChanges || onOpenTerminal);
-  const [activeBrief, setActiveBrief] = useState<(LoomiBriefRightPanePayload & { seq: number }) | null>(null);
+  const [publishingBrief, setPublishingBrief] = useState(false);
   const upcomingMeeting = view?.upcomingMeetings?.[0] ?? null;
 
-  useEffect(() => {
-    return subscribeLoomiBriefInRightPane((payload) => {
-      setActiveBrief((prev) => ({ ...payload, seq: (prev?.seq ?? 0) + 1 }));
-    });
-  }, []);
-
-  if (activeBrief) {
-    return (
-      <div className={styles.root} style={{ display: active ? "flex" : "none" }}>
-        <LoomiPreMeetingPanel
-          variant="pane"
-          domain={activeBrief.domain ?? activeBrief.meeting?.domain ?? "work"}
-          loomiName={loomiName}
-          initialMeeting={activeBrief.meeting ?? null}
-          initialQuery={activeBrief.query ?? ""}
-          initialBrief={activeBrief.initialBrief ?? null}
-          requestKey={activeBrief.seq}
-          onBack={() => setActiveBrief(null)}
-          onOpenOriginal={
-            onOpenLocalFile
-              ? (item) => {
-                  const filePath = extractOriginalFilePath(item);
-                  if (filePath) onOpenLocalFile(filePath, item.audioSeconds);
-                }
-              : undefined
-          }
-        />
-      </div>
-    );
+  async function handlePublishUpcomingBrief() {
+    if (!upcomingMeeting || publishingBrief) return;
+    setPublishingBrief(true);
+    try {
+      const res = await publishLoomiPreMeetingBrief(client.loom2.core.lite, {
+        domain: upcomingMeeting.domain ?? "work",
+        meetingOriginalId: upcomingMeeting.originalId,
+      });
+      const focused = await focusPublishedLoomiBriefTurn(agent, res);
+      if (!focused) await agent.refresh();
+    } catch (error) {
+      pushFloatingToast(formatIpcError(error, t("error.actionFailed")), { tone: "error" });
+    } finally {
+      setPublishingBrief(false);
+    }
   }
 
   return (
@@ -319,15 +304,10 @@ export function LoomiMattersPanel({
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() =>
-                  setActiveBrief((prev) => ({
-                    domain: upcomingMeeting.domain ?? "work",
-                    meeting: upcomingMeeting,
-                    seq: (prev?.seq ?? 0) + 1,
-                  }))
-                }
+                disabled={publishingBrief}
+                onClick={() => void handlePublishUpcomingBrief()}
               >
-                {t("lt.brief.upcomingAction")}
+                {publishingBrief ? t("lt.brief.loading") : t("lt.brief.upcomingAction")}
               </Button>
             </div>
           </section>

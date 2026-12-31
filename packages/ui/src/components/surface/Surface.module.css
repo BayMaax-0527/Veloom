@@ -68,8 +68,8 @@
   .head {
     display: flex;
     align-items: flex-start;
-    gap: 10px;
-    padding: 12px 14px 10px;
+    gap: 12px;
+    padding: 14px 16px 10px;
     min-width: 0;
   }
   .headIcon {
@@ -105,8 +105,9 @@
   .headTitle {
     display: block;
     font-size: var(--vl-text-md);
-    font-weight: var(--vl-weight-medium);
-    line-height: 1.45;
+    font-weight: var(--vl-weight-semibold);
+    line-height: 1.4;
+    letter-spacing: -0.01em;
     color: var(--vl-ink);
     overflow-wrap: anywhere;
   }
@@ -215,7 +216,7 @@
 
   /* ── Zone 2: Panel Content Body ── */
   .panelBody {
-    padding: 0 14px 12px;
+    padding: 0 16px 14px;
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -223,9 +224,11 @@
   }
   .headSub {
     margin: 0;
+    padding-bottom: var(--vl-space-2);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
     font-size: var(--vl-text-xs);
     color: var(--vl-ink-2);
-    line-height: 1.5;
+    line-height: 1.55;
   }
   .loadingHint {
     font-size: var(--vl-text-xs);
@@ -245,10 +248,13 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--vl-space-2);
-    padding: 8px 14px;
+    padding: 8px 16px;
     border-top: var(--vl-border-width) solid var(--vl-border-l1);
     background: var(--vl-loomi-card-foot-bg);
     flex-wrap: wrap;
+  }
+  .footCompact {
+    justify-content: flex-end;
   }
   .footLeft,
   .footRight {
@@ -369,16 +375,16 @@
     margin: 0 14px 14px;
   }
   .panel[data-density="compact"] .head {
-    padding: 10px 12px 8px;
-    gap: 8px;
+    padding: 12px 14px 10px;
+    gap: 10px;
   }
   .panel[data-density="compact"] .panelBody {
-    padding: 0 12px 10px;
+    padding: 0 14px 12px;
     max-height: clamp(320px, 48vh, 540px);
     overflow-y: auto;
   }
   .panel[data-density="compact"] .foot {
-    padding: 6px 12px;
+    padding: 8px 14px;
   }
 
   @media (prefers-reduced-motion: reduce) {

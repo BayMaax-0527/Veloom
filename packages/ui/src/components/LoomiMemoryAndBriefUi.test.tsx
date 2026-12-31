@@ -2,12 +2,12 @@
 
 import type {
   LiteMemoryDrawerView,
-  LitePreMeetingBriefView,
   LiteRequest,
+  LiteTurn,
+  LiteUpcomingMeetingSummary,
   LiteView,
 } from "@veloom/shared/LoomLite.js";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import {
@@ -15,22 +15,95 @@ import {
   installMockVeloomClient,
   MOCK_DEFAULT_PREFERENCES,
 } from "../services/VeloomClient.js";
-import {
-  openLoomiBriefInChat,
-  requestExpandLoomiMemorySection,
-  resetLoomiBriefEventState,
-} from "./LoomiBriefEvents.js";
+import { FloatingToastViewport } from "./FloatingToast.js";
 import { LoomiMattersPanel } from "./LoomiMattersPanel.js";
+import {
+  dispatchTriggerLoomiBrief,
+  requestExpandLoomiMemorySection,
+  resetLoomiMemoryEventState,
+} from "./LoomiMemoryEvents.js";
 import { LoomiMemoryPanel } from "./LoomiMemoryPanel.js";
-import { LoomiPreMeetingPanel } from "./LoomiPreMeetingPanel.js";
 import { ProactiveAgentView } from "./ProactiveAgentView.js";
+import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import { SettingsLoomiSection } from "./SettingsLoomiSection.js";
 
 const now = Date.parse("2026-12-31T10:00:00+08:00");
 let restoreMock: (() => void) | null = null;
-let calls: LiteRequest[] = [];
+let calls: Array<Record<string, unknown>> = [];
 let memoryState: LiteMemoryDrawerView;
-let briefState: LitePreMeetingBriefView;
+let turnsState: LiteTurn[] = [];
+let upcomingMeetingsState: LiteUpcomingMeetingSummary[] = [];
+
+const upcomingMeeting: LiteUpcomingMeetingSummary = {
+  originalId: "cal-1",
+  title: "Q1 发布评审",
+  startAt: now + 15 * 60_000,
+  endAt: now + 75 * 60_000,
+  attendees: ["Alice Lin"],
+  domain: "work",
+};
+
+const sampleBriefSurface = {
+  version: 1,
+  root: "briefCard",
+  state: { prep: [] },
+  elements: {
+    briefCard: {
+      type: "Card",
+      props: {
+        title: "Q1 发布评审 · 会前简报",
+        subtitle: "10:15 – 11:15 · 参会人：Alice Lin",
+        badge: "会前简报",
+      },
+      children: ["redline", "checklist", "actions"],
+    },
+    redline: {
+      type: "Callout",
+      props: {
+        title: "发布红线",
+        body: "先小流量灰度 10%，确认回滚脚本就绪。",
+        tone: "warn",
+      },
+    },
+    checklist: {
+      type: "Checklist",
+      props: {
+        bind: "/prep",
+        items: [
+          { id: "p1", label: "确认发布清单", meta: "待办" },
+          { id: "p2", label: "核对灰度回滚脚本", meta: "高优" },
+        ],
+      },
+    },
+    actions: {
+      type: "Stack",
+      props: { direction: "row", gap: "sm" },
+      children: ["followUpBtn"],
+    },
+    followUpBtn: {
+      type: "Button",
+      props: {
+        label: "梳理沟通提纲",
+        variant: "soft",
+        onClick: {
+          type: "prefill",
+          text: "基于 Q1 发布评审的会前简报，帮我列三条开场要拍板的问题。",
+        },
+      },
+    },
+  },
+};
+
+function createProactiveBriefTurn(id = "turn-brief-1"): LiteTurn {
+  return {
+    id,
+    role: "assistant_proactive",
+    domain: "work",
+    createdAt: now,
+    unread: false,
+    text: `会议还有 15 分钟开始，我整理了本次评审重点：\n\n\`\`\`veloom-ui\n${JSON.stringify(sampleBriefSurface)}\n\`\`\``,
+  };
+}
 
 function createInitialMemory(domain: "work" | "personal" = "work"): LiteMemoryDrawerView {
   return {
@@ -92,112 +165,20 @@ function createInitialMemory(domain: "work" | "personal" = "work"): LiteMemoryDr
   };
 }
 
-function createInitialBrief(): LitePreMeetingBriefView {
-  return {
-    domain: "work",
-    generatedAt: now,
-    query: "Q1 发布评审",
-    meeting: {
-      originalId: "cal-1",
-      title: "Q1 发布评审",
-      startAt: now + 15 * 60_000,
-      endAt: now + 75 * 60_000,
-      attendees: ["Alice Lin"],
-    },
-    matchedEntities: ["alice@corp.example"],
-    ambiguousAliases: [],
-    openTodos: [
-      {
-        id: "w-1",
-        domain: "work",
-        kind: "owner_todo",
-        revision: 1,
-        title: "确认发布清单",
-        progress: "open",
-        note: "",
-        muted: false,
-        updatedAt: now,
-        paths: [],
-        citations: [],
-      },
-      {
-        id: "w-2",
-        domain: "work",
-        kind: "owner_todo",
-        revision: 1,
-        title: "核对灰度回滚脚本",
-        progress: "open",
-        note: "",
-        muted: false,
-        updatedAt: now,
-        paths: [],
-        citations: [],
-      },
-      {
-        id: "w-3",
-        domain: "work",
-        kind: "owner_todo",
-        revision: 1,
-        title: "同步值班表",
-        progress: "open",
-        note: "",
-        muted: false,
-        updatedAt: now,
-        paths: [],
-        citations: [],
-      },
-      {
-        id: "w-4",
-        domain: "work",
-        kind: "owner_todo",
-        revision: 1,
-        title: "发送客户端公告草稿",
-        progress: "open",
-        note: "",
-        muted: false,
-        updatedAt: now,
-        paths: [],
-        citations: [],
-      },
-    ],
-    awaitingOthers: [],
-    ownCommitments: [],
-    recentOriginals: [
-      {
-        originalId: "orig-doc",
-        title: "Q1 发布评审纪要.md",
-        locator: "/workspace/demo/notes/q1.md",
-        text: "最终发布窗口与灰度比例说明。",
-      },
-      {
-        originalId: "orig-audio",
-        title: "评审录音转写.md",
-        locator: "file:///workspace/demo/audio/sync.md",
-        audioSeconds: 45,
-        text: "Alice 提到先小流量灰度 10%。",
-      },
-      {
-        originalId: "mail:msg-42",
-        title: "外部邮件线索",
-        text: "仅摘要，无本地路径。",
-      },
-    ],
-    applicableConstraints: [],
-  };
-}
-
 beforeEach(() => {
-  resetLoomiBriefEventState();
+  resetLoomiMemoryEventState();
   calls = [];
   memoryState = createInitialMemory("work");
-  briefState = createInitialBrief();
+  turnsState = [];
+  upcomingMeetingsState = [upcomingMeeting];
   let addedSeq = 0;
 
   restoreMock = installMockVeloomClient({
     loom2: {
       core: {
         lite: vi.fn(async (req: LiteRequest): Promise<LiteView> => {
-          calls.push(req);
+          const raw = req as unknown as Record<string, unknown>;
+          calls.push(raw);
           if (req.op === "memoryDrawer") {
             return {
               turns: [],
@@ -261,128 +242,113 @@ beforeEach(() => {
             };
             return { turns: [], cards: [], work: [], gaps: [] };
           }
-          if (req.op === "preMeetingBrief") {
+          if (req.op === "publishPreMeetingBrief") {
+            if (!upcomingMeetingsState.length && !req.meetingOriginalId && !req.personQuery) {
+              return {
+                turns: turnsState,
+                cards: [],
+                work: [],
+                gaps: [],
+                upcomingMeetings: upcomingMeetingsState,
+              };
+            }
+            const briefTurn = createProactiveBriefTurn("turn-brief-1");
+            if (!turnsState.some((t) => t.id === briefTurn.id)) {
+              turnsState = [...turnsState, briefTurn];
+            }
             return {
-              turns: [],
+              turns: turnsState,
               cards: [],
               work: [],
               gaps: [],
-              preMeetingBrief: {
-                ...briefState,
-                domain: req.domain ?? "work",
-                query: req.personQuery ?? briefState.query,
-              },
+              upcomingMeetings: upcomingMeetingsState,
+              publishedBriefTurnId: briefTurn.id,
             };
           }
           return {
-            turns: [],
+            turns: turnsState,
             cards: [],
             work: [],
             gaps: [],
-            upcomingMeetings: [briefState.meeting!],
+            upcomingMeetings: upcomingMeetingsState,
           };
         }),
       },
+    },
+    surface: {
+      state: vi.fn(async () => ({ revision: 0, changes: {}, canShare: true })),
     },
   }).restore;
 });
 
 afterEach(() => {
   cleanup();
-  resetLoomiBriefEventState();
+  resetLoomiMemoryEventState();
   restoreMock?.();
   restoreMock = null;
 });
 
-describe("LoomiPreMeetingPanel (inline chat card & right workbench pane)", () => {
-  it("renders inline panel without modal, limits sections to 3 items, and supports openRight / askLoomi / close", async () => {
-    const onOpenInRightPane = vi.fn();
-    const onAskLoomi = vi.fn();
-    const onClose = vi.fn();
+describe("Proactive Loomi Pre-Meeting Brief Surface Flow", () => {
+  it("renders proactive veloom-ui brief Surface in Loomi timeline with PanelRightOpen, checklist, prefill, and clean footer", async () => {
+    turnsState = [createProactiveBriefTurn("turn-brief-1")];
+    const onPreviewArtifact = vi.fn<PreviewArtifact>();
+    const snapshot = createEmptyCoreState();
+    snapshot.options.enabled = true;
 
-    render(
-      <LoomiPreMeetingPanel
-        variant="inline"
-        initialMeeting={briefState.meeting}
-        onOpenInRightPane={onOpenInRightPane}
-        onAskLoomi={onAskLoomi}
-        onClose={onClose}
-      />
-    );
+    function Host() {
+      const agent = useProactiveAgent(true, 0);
+      return (
+        <ProactiveAgentView
+          snapshot={snapshot}
+          defaultDomain="work"
+          enterKeyMode="enter"
+          running={false}
+          onPreviewArtifact={onPreviewArtifact}
+          onRun={async () => {}}
+          onRefresh={async () => {}}
+          onSettings={() => {}}
+          agent={agent}
+        />
+      );
+    }
 
-    await screen.findByText("确认发布清单");
+    render(<Host />);
+
+    await screen.findByText("10:15 – 11:15 · 参会人：Alice Lin");
+    expect(screen.getByText("Q1 发布评审 · 会前简报")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByText("核对灰度回滚脚本")).toBeTruthy();
-    expect(screen.getByText("同步值班表")).toBeTruthy();
-    expect(screen.queryByText("发送客户端公告草稿")).toBeNull();
-    expect(screen.getByText("还有 1 条，在右侧查看全部")).toBeTruthy();
+    expect(screen.getByText("会前简报")).toBeTruthy();
+    expect(screen.queryByText("交互面板")).toBeNull();
+    expect(screen.queryByText("本地计算")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "在右侧打开" }));
-    expect(onOpenInRightPane).toHaveBeenCalledWith(
-      expect.objectContaining({
-        domain: "work",
-        meeting: briefState.meeting,
-        initialBrief: expect.objectContaining({ query: "Q1 发布评审" }),
-      })
+    // PanelRightOpen forwards Loomi turn location to Right Workbench SurfacePreview
+    fireEvent.click(screen.getByRole("button", { name: "在右栏打开面板" }));
+    expect(onPreviewArtifact).toHaveBeenCalledWith(
+      "veloom-ui",
+      JSON.stringify(sampleBriefSurface),
+      "Q1 发布评审 · 会前简报",
+      { owner: { kind: "loomi", turnId: "turn-brief-1", domain: "work" }, slot: 1 }
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "交给 Loomi 追问" }));
-    expect(onAskLoomi).toHaveBeenCalledWith(expect.stringContaining("Q1 发布评审"));
+    // Checklist toggles locally and prefill button populates Loomi composer
+    const firstCheck = screen.getByLabelText(/确认发布清单/) as HTMLInputElement;
+    fireEvent.click(firstCheck);
+    expect(firstCheck.checked).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "关闭会前简报" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-
-    const input = screen.getByPlaceholderText(/输入人名/);
-    fireEvent.change(input, { target: { value: "Bob" } });
-    fireEvent.click(screen.getByRole("button", { name: "速览" }));
+    fireEvent.click(screen.getByRole("button", { name: /梳理沟通提纲/ }));
     await waitFor(() => {
-      expect(calls.some((c) => c.op === "preMeetingBrief" && c.personQuery === "Bob")).toBe(true);
+      const composer = document.getElementById("agent-input") as HTMLTextAreaElement;
+      expect(composer.value).toContain("基于 Q1 发布评审的会前简报");
     });
   });
 
-  it("renders full right-pane view with instant initialBrief handoff, back action, and clickable local originals", async () => {
-    const onBack = vi.fn();
-    const onOpenOriginal = vi.fn();
-
-    render(
-      <LoomiPreMeetingPanel
-        variant="pane"
-        initialBrief={briefState}
-        onBack={onBack}
-        onOpenOriginal={onOpenOriginal}
-      />
-    );
-
-    expect(screen.getByText("发送客户端公告草稿")).toBeTruthy();
-    expect(calls.filter((c) => c.op === "preMeetingBrief")).toHaveLength(0);
-
-    const docBtn = screen.getByRole("button", { name: /Q1 发布评审纪要\.md/ });
-    fireEvent.click(docBtn);
-    expect(onOpenOriginal).toHaveBeenCalledWith(
-      expect.objectContaining({ originalId: "orig-doc", locator: "/workspace/demo/notes/q1.md" })
-    );
-
-    const audioBtn = screen.getByRole("button", { name: /评审录音转写\.md/ });
-    fireEvent.click(audioBtn);
-    expect(onOpenOriginal).toHaveBeenCalledWith(
-      expect.objectContaining({ originalId: "orig-audio", audioSeconds: 45 })
-    );
-
-    expect(screen.queryByRole("button", { name: /外部邮件线索/ })).toBeNull();
-    expect(screen.getByText("外部邮件线索")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "返回事项" }));
-    expect(onBack).toHaveBeenCalledTimes(1);
-  });
-
-  it("connects inline chat brief to Right Workbench LoomiMattersPanel and composer follow-up", async () => {
-    const onOpenLocalFile = vi.fn();
+  it("triggers publishPreMeetingBrief from LoomiMattersPanel upcoming meeting strip and renders Surface card in timeline", async () => {
+    const onPreviewArtifact = vi.fn<PreviewArtifact>();
     const snapshot = createEmptyCoreState();
     snapshot.options.enabled = true;
 
     function IntegratedHost() {
       const agent = useProactiveAgent(true, 0);
-      const [rightPaneOpen, setRightPaneOpen] = useState(false);
       return (
         <>
           <ProactiveAgentView
@@ -390,44 +356,68 @@ describe("LoomiPreMeetingPanel (inline chat card & right workbench pane)", () =>
             defaultDomain="work"
             enterKeyMode="enter"
             running={false}
-            rightPaneOpen={rightPaneOpen}
-            onToggleRightPane={() => setRightPaneOpen((v) => !v)}
+            rightPaneOpen
+            onPreviewArtifact={onPreviewArtifact}
             onRun={async () => {}}
             onRefresh={async () => {}}
             onSettings={() => {}}
             agent={agent}
           />
-          {rightPaneOpen && (
-            <LoomiMattersPanel agent={agent} refreshSignal={0} onOpenLocalFile={onOpenLocalFile} />
-          )}
+          <LoomiMattersPanel agent={agent} refreshSignal={0} />
         </>
       );
     }
 
     render(<IntegratedHost />);
+    await screen.findByText(/即将开始 · Q1 发布评审/);
+
+    fireEvent.click(screen.getByRole("button", { name: "查看会前简报" }));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) => c.op === "publishPreMeetingBrief" && c.domain === "work" && c.meetingOriginalId === "cal-1"
+        )
+      ).toBe(true);
+    });
+
+    await screen.findByText("Q1 发布评审 · 会前简报");
+    expect(document.querySelector("[data-loomi-brief-variant='pane']")).toBeNull();
+  });
+
+  it("handles veloom:trigger-loomi-brief from command palette and shows friendly toast when no meeting is upcoming", async () => {
+    upcomingMeetingsState = [];
+    const snapshot = createEmptyCoreState();
+    snapshot.options.enabled = true;
+
+    function Host() {
+      const agent = useProactiveAgent(true, 0);
+      return (
+        <>
+          <ProactiveAgentView
+            snapshot={snapshot}
+            defaultDomain="work"
+            enterKeyMode="enter"
+            running={false}
+            onRun={async () => {}}
+            onRefresh={async () => {}}
+            onSettings={() => {}}
+            agent={agent}
+          />
+          <FloatingToastViewport scope="app" />
+        </>
+      );
+    }
+
+    render(<Host />);
     await waitFor(() => expect(calls.some((c) => c.op === "view")).toBe(true));
 
-    openLoomiBriefInChat({ meeting: briefState.meeting, domain: "work" });
-    await screen.findByText("确认发布清单");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    dispatchTriggerLoomiBrief({ domain: "work" });
 
-    fireEvent.click(screen.getByRole("button", { name: "交给 Loomi 追问" }));
-    const composer = document.getElementById("agent-input") as HTMLTextAreaElement;
-    expect(composer.value).toContain("Q1 发布评审");
-
-    fireEvent.click(screen.getByRole("button", { name: "在右侧打开" }));
-    const pane = await waitFor(() => {
-      const el = document.querySelector("[data-loomi-brief-variant='pane']") as HTMLElement | null;
-      expect(el).toBeTruthy();
-      return el!;
+    await waitFor(() => {
+      expect(calls.some((c) => c.op === "publishPreMeetingBrief" && c.domain === "work")).toBe(true);
     });
-    expect(within(pane).getByText("发送客户端公告草稿")).toBeTruthy();
-
-    fireEvent.click(within(pane).getByRole("button", { name: /评审录音转写\.md/ }));
-    expect(onOpenLocalFile).toHaveBeenCalledWith("/workspace/demo/audio/sync.md", 45);
-
-    fireEvent.click(within(pane).getByRole("button", { name: "返回事项" }));
-    expect(document.querySelector("[data-loomi-brief-variant='pane']")).toBeNull();
+    await screen.findByText(/当前没有即将开始的日程/);
   });
 });
 

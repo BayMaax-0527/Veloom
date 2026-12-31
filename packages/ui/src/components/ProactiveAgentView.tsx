@@ -12,7 +12,7 @@ import type { CoreProgress, CoreState } from "@veloom/shared/LoomCoreTypes";
 import type { LiteCardView, LiteDomain, LiteTurn } from "@veloom/shared/LoomLite";
 import { computeQuoteVersionDigest, quoteAttachmentTitle } from "@veloom/shared/SelectionQuote.js";
 import { FileDown, RefreshCw, Sparkles } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
@@ -24,13 +24,18 @@ import { LoomiTurnCards } from "./LoomiCards.js";
 import { attachFiles, LoomiComposer } from "./LoomiComposer.js";
 import { LoomiExportDialog } from "./LoomiExportDialog.js";
 import { LoomiFace, LoomiHeader, stamp } from "./LoomiHeader.js";
+import {
+  focusPublishedLoomiBriefTurn,
+  publishLoomiPreMeetingBrief,
+  subscribeTriggerLoomiBrief,
+} from "./LoomiMemoryEvents.js";
 import { LoomiPermissionCard } from "./LoomiPermissionCard.js";
-import { LoomiInlineBriefSlot, useLoomiInlineBrief } from "./LoomiPreMeetingPanel.js";
 import { LoomiThinkingBubble } from "./LoomiThinkingBubble.js";
 import { LoomiTimelineSearchBar } from "./LoomiTimelineSearchBar.js";
 import { MarkdownView } from "./MarkdownView.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import styles from "./ProactiveAgentView.module.css";
+import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import { SelectionActionPopover } from "./SelectionActionPopover.js";
 import { loomiSurface } from "./surface/LoomiSurface.js";
 import { useLoomiReplication } from "./UseLoomiReplication.js";
@@ -70,6 +75,7 @@ export interface LoomiProps {
   onUpdateLoomiAppearance?: (patch: LoomiAppearancePatch) => void;
   rightPaneOpen?: boolean;
   onToggleRightPane?: () => void;
+  onPreviewArtifact?: PreviewArtifact;
   scopeRequest?: number;
   installedPlugins?: readonly InstalledPluginEntry[];
   onOpenPluginDetail?: (itemKey: string) => void;
@@ -90,8 +96,7 @@ function Timeline({
   projectId,
   onExportTurn,
   onExportBrief,
-  inlineBrief,
-  inlineBriefSeq,
+  onPreviewArtifact,
   requests,
   respond,
   permissions,
@@ -106,8 +111,7 @@ function Timeline({
   projectId?: string;
   onExportTurn: (turn: LiteTurn) => void;
   onExportBrief: (turn: LiteTurn) => void;
-  inlineBrief?: ReactNode;
-  inlineBriefSeq?: number;
+  onPreviewArtifact?: PreviewArtifact;
 }) {
   const { locale, t } = useT();
   const client = useVeloomClient();
@@ -165,8 +169,7 @@ function Timeline({
         !pendingChat &&
         !requests?.length &&
         !permissions?.length &&
-        !view?.executions?.length &&
-        !inlineBrief)
+        !view?.executions?.length)
     )
       return;
     if (isHistorical) {
@@ -176,17 +179,8 @@ function Timeline({
     if (older.current) {
       el.scrollTop = older.current.top + el.scrollHeight - older.current.height;
       older.current = undefined;
-    } else if (pinned.current || pendingChat || inlineBriefSeq) el.scrollTop = el.scrollHeight;
-  }, [
-    turns,
-    pendingChat,
-    requests?.length,
-    permissions?.length,
-    view?.executions?.length,
-    inlineBrief,
-    inlineBriefSeq,
-    isHistorical,
-  ]);
+    } else if (pinned.current || pendingChat) el.scrollTop = el.scrollHeight;
+  }, [turns, pendingChat, requests?.length, permissions?.length, view?.executions?.length, isHistorical]);
 
   useEffect(() => {
     const targetId = agent.highlightedTurnId;
@@ -306,9 +300,8 @@ function Timeline({
                   </div>
                 ) : (
                   (() => {
-                    const surface =
-                      turn.role === "assistant_reply" ? loomiSurface(agent, turn.id, turn.domain) : undefined;
-                    const splitRichCards = Boolean(surface && MIXED_CARD_FENCE_RE.test(turn.text));
+                    const surface = loomiSurface(agent, turn.id, turn.domain);
+                    const splitRichCards = Boolean(MIXED_CARD_FENCE_RE.test(turn.text));
                     return (
                       <div
                         className={splitRichCards ? styles.turnContent : styles.bubble}
@@ -323,6 +316,7 @@ function Timeline({
                           content={turn.text}
                           proseGroupClassName={splitRichCards ? styles.bubble : undefined}
                           surface={surface}
+                          onPreviewArtifact={onPreviewArtifact}
                         />
                       </div>
                     );
@@ -449,7 +443,6 @@ function Timeline({
             )}
           </article>
         )}
-        {inlineBrief && <article className={styles.turn}>{inlineBrief}</article>}
       </div>
       <SelectionActionPopover
         containerRef={host}
@@ -566,10 +559,43 @@ export function ProactiveAgentView(props: LoomiProps) {
     scope: LoomBriefExportScope;
     compileDateFallback?: string;
   } | null>(null);
-  const { req: inlineBriefReq, close: closeInlineBrief } = useLoomiInlineBrief(
-    agent.view?.upcomingMeetings,
-    props.defaultDomain
-  );
+  const loomiName = getLoomiDisplayName(loomiAppearance);
+  const publishingBriefRef = useRef(false);
+  const latestBriefCtxRef = useRef({
+    agent,
+    defaultDomain: props.defaultDomain,
+    loomiName,
+  });
+  latestBriefCtxRef.current = { agent, defaultDomain: props.defaultDomain, loomiName };
+  useEffect(() => {
+    return subscribeTriggerLoomiBrief((detail) => {
+      if (publishingBriefRef.current) return;
+      publishingBriefRef.current = true;
+      const { agent: curAgent, defaultDomain: curDomain, loomiName: curName } = latestBriefCtxRef.current;
+      const upcoming = curAgent.view?.upcomingMeetings?.[0];
+      const domain = detail.domain ?? upcoming?.domain ?? curDomain;
+      const meetingOriginalId =
+        detail.meetingOriginalId ?? (!detail.personQuery ? upcoming?.originalId : undefined);
+      void publishLoomiPreMeetingBrief(client.loom2.core.lite, {
+        domain,
+        meetingOriginalId,
+        personQuery: detail.personQuery,
+      })
+        .then(async (res) => {
+          const focused = await focusPublishedLoomiBriefTurn(curAgent, res, pageRef.current);
+          if (!focused) {
+            pushFloatingToast(t("lt.brief.noUpcomingToast", { loomiName: curName }));
+            requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
+          }
+        })
+        .catch((error) => {
+          pushFloatingToast(formatIpcError(error, t("error.actionFailed")), { tone: "error" });
+        })
+        .finally(() => {
+          publishingBriefRef.current = false;
+        });
+    });
+  }, [client, t]);
   useEffect(
     () =>
       client.loom2.onProgress((report) => setLiveReport(report.status === "running" ? report : undefined)),
@@ -644,7 +670,6 @@ export function ProactiveAgentView(props: LoomiProps) {
       setChanging(false);
     }
   }
-  const loomiName = getLoomiDisplayName(loomiAppearance);
   const hasPendingApprovals = Boolean(
     (props.permissions?.length && props.respondPermission) || (props.requests?.length && props.respond)
   );
@@ -657,11 +682,7 @@ export function ProactiveAgentView(props: LoomiProps) {
     hasPendingApprovals
   );
   const empty =
-    !view?.turns.length &&
-    !agent.pendingChat &&
-    !view?.executions?.length &&
-    !hasPendingApprovals &&
-    !inlineBriefReq;
+    !view?.turns.length && !agent.pendingChat && !view?.executions?.length && !hasPendingApprovals;
   const issue = agent.error || loadError || (enabled && (snapshot.options.unavailable || view?.gaps[0]));
   const isHistorical = view?.window?.mode === "around";
   const newerCount = view?.window?.newerCount ?? 0;
@@ -791,11 +812,7 @@ export function ProactiveAgentView(props: LoomiProps) {
             </div>
           )}
         </div>
-      ) : view.turns.length ||
-        agent.pendingChat ||
-        view.executions?.length ||
-        hasPendingApprovals ||
-        inlineBriefReq ? (
+      ) : view.turns.length || agent.pendingChat || view.executions?.length || hasPendingApprovals ? (
         <Timeline
           agent={agent}
           turns={view.turns}
@@ -803,6 +820,7 @@ export function ProactiveAgentView(props: LoomiProps) {
           loomiName={loomiName}
           defaultDomain={props.defaultDomain}
           projectId={props.project?.id}
+          onPreviewArtifact={props.onPreviewArtifact}
           onExportTurn={(turn) =>
             setExportTarget({
               scope: { mode: "turn", turnId: turn.id },
@@ -815,20 +833,6 @@ export function ProactiveAgentView(props: LoomiProps) {
               compileDateFallback: formatLocalYmd(turn.createdAt),
             })
           }
-          inlineBrief={
-            inlineBriefReq ? (
-              <LoomiInlineBriefSlot
-                req={inlineBriefReq}
-                agent={agent}
-                defaultDomain={props.defaultDomain}
-                loomiName={loomiName}
-                rightPaneOpen={props.rightPaneOpen}
-                onToggleRightPane={props.onToggleRightPane}
-                onClose={closeInlineBrief}
-              />
-            ) : undefined
-          }
-          inlineBriefSeq={inlineBriefReq?.seq}
           requests={props.requests}
           respond={props.respond}
           permissions={props.permissions}

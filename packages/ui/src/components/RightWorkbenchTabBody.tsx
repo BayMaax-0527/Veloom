@@ -1,4 +1,4 @@
-import { isPathWithinRoot, joinWorkspacePath, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type {
   CanvasDraftRecord,
   EnterKeyMode,
@@ -168,31 +168,6 @@ export function RightWorkbenchTabBody({
                 onOpenChanges={() => onOpenChanges(pendingDrafts.length > 0 ? "drafts" : "git")}
                 onOpenTerminal={() => onOpenTerminal()}
                 onOpenGlobalSearch={onOpenGlobalSearch ? () => onOpenGlobalSearch() : undefined}
-                onOpenLocalFile={
-                  projectRoot
-                    ? (filePath, audioSeconds) => {
-                        const normalized = filePath.replace(/^\.\//, "");
-                        const resolved =
-                          filePath.startsWith("/") || /^[A-Za-z]:[\\/]/.test(filePath)
-                            ? filePath
-                            : joinWorkspacePath(projectRoot, normalized);
-                        if (!isPathWithinRoot(resolved, projectRoot)) return;
-                        const location: SearchLocation | undefined =
-                          typeof audioSeconds === "number" &&
-                          Number.isFinite(audioSeconds) &&
-                          audioSeconds >= 0
-                            ? { kind: "audio", seconds: audioSeconds }
-                            : undefined;
-                        onOpenFile(
-                          buildFileEntryFromPath(resolved, projectRoot),
-                          undefined,
-                          true,
-                          undefined,
-                          location
-                        );
-                      }
-                    : undefined
-                }
               />
             );
           }

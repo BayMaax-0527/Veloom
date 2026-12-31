@@ -1,13 +1,19 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { FileEntry, PromptAttachment, VeloomApi } from "@veloom/shared";
 import { setActiveLocale } from "@veloom/shared/I18n.js";
-import type { LiteMemoryDrawerView, LitePreMeetingBriefView } from "@veloom/shared/LoomLite.js";
+import type { LiteMemoryDrawerView, LiteView } from "@veloom/shared/LoomLite.js";
 import { createDefaultMindMap } from "@veloom/shared/Mindmap.js";
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addReference, buildProjectReference } from "../app/AppTypes.js";
+import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import { Dialog, DialogContent, DialogTitle } from "../primitives/Dialog.js";
-import { installMockVeloomClient, resetVeloomClient, setVeloomClient } from "../services/VeloomClient.js";
+import {
+  createEmptyCoreState,
+  installMockVeloomClient,
+  resetVeloomClient,
+  setVeloomClient,
+} from "../services/VeloomClient.js";
 import { ComposerAttachmentRail } from "./ChatAttachments.js";
 import {
   clearCompareEventState,
@@ -26,8 +32,9 @@ import { estimateAnnotateTextWidth } from "./ImageAnnotateCanvas.js";
 import { ImageAnnotateLightbox } from "./ImageAnnotateLightbox.js";
 import { applyRedactionsToImageData } from "./ImageAnnotateRaster.js";
 import { readLoomiPastedImage } from "./LoomiComposerAttachments.js";
+import { LoomiMattersPanel } from "./LoomiMattersPanel.js";
 import { LoomiMemoryPanel } from "./LoomiMemoryPanel.js";
-import { LoomiPreMeetingPanel } from "./LoomiPreMeetingPanel.js";
+import { ProactiveAgentView } from "./ProactiveAgentView.js";
 import { useMediaTranscribeRunner } from "./MediaTranscribeActions.js";
 import { type MarkdownDocAudioBarHandle, MarkdownDocAudioOverlay } from "./markdown/MarkdownDocAudioBar.js";
 import {
@@ -59,24 +66,6 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
-}
-
-function makeBrief(query: string, coverageNote: string): { preMeetingBrief: LitePreMeetingBriefView } {
-  return {
-    preMeetingBrief: {
-      domain: "work",
-      generatedAt: Date.now(),
-      query,
-      matchedEntities: [query],
-      ambiguousAliases: [],
-      openTodos: [],
-      awaitingOthers: [],
-      ownCommitments: [],
-      recentOriginals: [],
-      applicableConstraints: [],
-      coverageNote,
-    },
-  };
 }
 
 function makeFile(name: string, root = "/workspace/projA"): FileEntry {
@@ -415,7 +404,7 @@ describe("AuditTwoBatchHardeningUi", () => {
     });
   });
 
-  describe("4. Dialog IME Escape guard, LoomiMemoryPanel & LoomiPreMeetingPanel", () => {
+  describe("4. Dialog IME Escape guard, LoomiMemoryPanel & Proactive Pre-Meeting Brief Surface", () => {
     it("blocks Escape inside DialogContent during IME composition and forwards normal Escape", () => {
       const onOpenChange = vi.fn();
       const onEscapeKeyDown = vi.fn();
@@ -492,29 +481,90 @@ describe("AuditTwoBatchHardeningUi", () => {
       await waitFor(() => expect(screen.getByText("Rule personal")).toBeTruthy());
     });
 
-    it("ignores stale out-of-order responses in LoomiPreMeetingPanel", async () => {
-      const first = deferred<{ preMeetingBrief: LitePreMeetingBriefView }>();
-      const second = deferred<{ preMeetingBrief: LitePreMeetingBriefView }>();
-      const lite = vi
-        .fn()
-        .mockImplementationOnce(() => first.promise)
-        .mockImplementationOnce(() => second.promise);
-      setVeloomClient({ loom2: { core: { lite } } } as unknown as VeloomApi);
-      render(<LoomiPreMeetingPanel variant="inline" initialQuery="Alice" />);
-      const searchInput = screen.getByLabelText("搜索人物或会议关键词");
-      fireEvent.change(searchInput, { target: { value: "Bob" } });
-      fireEvent.submit(searchInput.closest("form")!);
+    it("renders proactive brief Surface with PanelRightOpen/prefill and guards duplicate publish clicks", async () => {
+      const spec = JSON.stringify({
+        version: 1,
+        root: "c",
+        state: {},
+        elements: {
+          c: { type: "Card", props: { title: "会前简报", badge: "即将开始" }, children: ["b"] },
+          b: { type: "Button", props: { label: "生成摘要", onClick: { type: "prefill", text: "开场重点" } } },
+        },
+      });
+      const turn = {
+        id: "t-brief",
+        role: "assistant_proactive" as const,
+        domain: "work" as const,
+        createdAt: Date.now(),
+        unread: false,
+        text: `简报：\n\n\`\`\`veloom-ui\n${spec}\n\`\`\``,
+      };
+      let published = false;
+      const pending = deferred<LiteView>();
+      const upcoming = { originalId: "cal-1", title: "续约评审", startAt: 1, endAt: 2, attendees: [] };
+      const lite = vi.fn(async (req: Record<string, unknown>): Promise<LiteView> => {
+        if (req.op === "publishPreMeetingBrief") return pending.promise;
+        return {
+          turns: published ? [turn] : [],
+          cards: [],
+          work: [],
+          gaps: [],
+          upcomingMeetings: [upcoming],
+        };
+      });
+      installMockVeloomClient({
+        loom2: { core: { lite: lite as unknown as VeloomApi["loom2"]["core"]["lite"] } },
+        surface: { state: vi.fn(async () => ({ revision: 0, changes: {}, canShare: true })) },
+      });
+      const preview = vi.fn();
+      const snap = {
+        ...createEmptyCoreState(),
+        options: { ...createEmptyCoreState().options, enabled: true },
+      };
+      const noop = async () => {};
+      function BriefHost() {
+        const agent = useProactiveAgent(true, 0);
+        return (
+          <>
+            <ProactiveAgentView
+              snapshot={snap}
+              defaultDomain="work"
+              enterKeyMode="enter"
+              running={false}
+              rightPaneOpen
+              onPreviewArtifact={preview}
+              onRun={noop}
+              onRefresh={noop}
+              onSettings={() => {}}
+              agent={agent}
+            />
+            <LoomiMattersPanel agent={agent} refreshSignal={0} />
+          </>
+        );
+      }
+      render(<BriefHost />);
+      const btn = (await screen.findByRole("button", { name: "查看会前简报" })) as HTMLButtonElement;
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+      expect(btn.disabled).toBe(true);
+      expect(
+        lite.mock.calls.filter(([r]) => (r as { op?: string }).op === "publishPreMeetingBrief")
+      ).toHaveLength(1);
+      published = true;
       await act(async () => {
-        second.resolve(makeBrief("Bob", "Fresh Bob brief"));
+        pending.resolve({ turns: [turn], cards: [], work: [], gaps: [], publishedBriefTurnId: turn.id });
         await Promise.resolve();
       });
-      await waitFor(() => expect(screen.getByText("Fresh Bob brief")).toBeTruthy());
-      await act(async () => {
-        first.resolve(makeBrief("Alice", "Stale Alice brief"));
-        await Promise.resolve();
+      const prefillBtn = await screen.findByRole("button", { name: /生成摘要/ });
+      fireEvent.click(screen.getByRole("button", { name: "在右栏打开面板" }));
+      expect(preview).toHaveBeenCalledWith("veloom-ui", spec, "会前简报", {
+        owner: { kind: "loomi", turnId: turn.id, domain: "work" },
+        slot: 1,
       });
-      expect(screen.queryByText("Stale Alice brief")).toBeNull();
-      expect(screen.getByText("Fresh Bob brief")).toBeTruthy();
+      fireEvent.click(prefillBtn);
+      await waitFor(() => {
+        expect((document.getElementById("agent-input") as HTMLTextAreaElement).value).toContain("开场重点");
+      });
     });
   });
 

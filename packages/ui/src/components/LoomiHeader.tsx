@@ -7,7 +7,7 @@ import { Popover } from "../primitives/Popover.js";
 import type { LoomiProps } from "./ProactiveAgentView.js";
 import { LoomiAppearancePicker } from "./LoomiAppearancePicker.js";
 import { LoomiAvatar } from "./LoomiAvatar.js";
-import { openLoomiBriefInChat, requestExpandLoomiMemorySection } from "./LoomiBriefEvents.js";
+import { requestExpandLoomiMemorySection } from "./LoomiMemoryEvents.js";
 import styles from "./LoomiHeader.module.css";
 import { collectLoomiMatters } from "./LoomiMattersPanel.js";
 import { LoomiScope } from "./LoomiScope.js";
@@ -110,7 +110,6 @@ export function LoomiHeader({
   scopeRequest,
   installedPlugins,
   onOpenPluginDetail,
-  defaultDomain,
   snapshot,
   busy,
   changing,
@@ -125,7 +124,6 @@ export function LoomiHeader({
   const { t } = useT();
   const matterCount = collectLoomiMatters(agent.view).length;
   const loomiName = getLoomiDisplayName(loomiAppearance);
-  const upcomingMeeting = agent.view?.upcomingMeetings?.[0] ?? null;
 
   useEffect(() => {
     const onOpenMemory = () => {
@@ -161,12 +159,6 @@ export function LoomiHeader({
           run={run}
           onRefresh={onRefresh}
           onSettings={onSettings}
-          onOpenPreMeetingBrief={() =>
-            openLoomiBriefInChat({
-              meeting: upcomingMeeting,
-              domain: upcomingMeeting?.domain ?? defaultDomain,
-            })
-          }
           request={scopeRequest}
           buttonClassName={styles.tool}
           loomiName={loomiName}
