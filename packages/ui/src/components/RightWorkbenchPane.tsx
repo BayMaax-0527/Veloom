@@ -36,6 +36,7 @@ import {
   type DetachedSendToAiTargetProps,
   RightWorkbenchSendToAiPill,
 } from "./RightWorkbenchSendToAiPill.js";
+import type { ActivePreviewSelectionScope } from "./ScopedPreviewSelection.js";
 import {
   computeDraftStripState,
   decorateVisibleWorkbenchTabs,
@@ -270,6 +271,10 @@ export function RightWorkbenchPane({
   const tabSendActionRef = useRef<(() => Promise<boolean> | boolean) | null>(null);
   const lastClearedSendTabIdRef = useRef<string | null>(activeTabId);
   const [registeredSendTabId, setRegisteredSendTabId] = useState<string | null>(null);
+  const [previewSelectionState, setPreviewSelectionState] = useState<{
+    tabId: string;
+    selection: ActivePreviewSelectionScope;
+  } | null>(null);
 
   // Clear stale Send-to-AI callback synchronously during render when switching tabs
   // so the newly active child's useEffect can register its callback right after commit.
@@ -283,6 +288,19 @@ export function RightWorkbenchPane({
     const next = fn ? activeTabIdRef.current : null;
     setRegisteredSendTabId((prev) => (prev === next ? prev : next));
   }, []);
+
+  const registerActivePreviewSelection = useCallback((selection: ActivePreviewSelectionScope | null) => {
+    const tabId = activeTabIdRef.current;
+    setPreviewSelectionState((prev) => {
+      if (!selection) return prev && prev.tabId === tabId ? null : prev;
+      return { tabId, selection };
+    });
+  }, []);
+
+  const activePreviewSelection =
+    previewSelectionState && previewSelectionState.tabId === activeTabId
+      ? previewSelectionState.selection
+      : null;
 
   const loomiMode = Boolean(loomiAgent);
   const loomiVisible = loomiMode && visible;
@@ -839,6 +857,7 @@ export function RightWorkbenchPane({
         subagentCollab={subagentCollab}
         onCloseTab={(tabId) => void closeTab(tabId)}
         onRegisterActiveTabSendAction={registerActiveTabSendAction}
+        onRegisterActivePreviewSelection={registerActivePreviewSelection}
       />
 
       <RightWorkbenchSendToAiPill
@@ -846,6 +865,7 @@ export function RightWorkbenchPane({
         activeTabId={activeTabId}
         tabSendActionRef={tabSendActionRef}
         hasRegisteredSendAction={registeredSendTabId === activeTabId}
+        activePreviewSelection={!agentTab ? activePreviewSelection : null}
         onAskAiForSelection={onAskAiForSelection}
         onAttachFileToChat={onAttachFileToChat}
         detachedSendTarget={detachedSendTarget}

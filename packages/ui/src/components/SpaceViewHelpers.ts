@@ -18,6 +18,7 @@ import {
 } from "@veloom/shared/AttachmentTypes.js";
 import { isPreviewableMediaExt } from "@veloom/shared/MediaPortals.js";
 import type { ActiveCanvasState, FileEntry } from "@veloom/shared";
+import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 
 export type SpaceCategory =
   "all" | "inbox" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
@@ -404,6 +405,17 @@ export function buildSpaceBreadcrumbs(
   }
   return items;
 }
+
+export type SpaceAskAiHandler = (
+  promptText: string,
+  filePath?: string,
+  options?: {
+    nodeIds?: string[];
+    promptIntent?: "create" | "edit";
+    sourceLabel?: string;
+    docScope?: PromptAttachmentDocScope;
+  }
+) => void;
 
 export function fileQuestion(file: FileEntry, anchor?: CanvasAnchor): string {
   const location = [

@@ -286,6 +286,8 @@ export const EN_SPACE = {
   "sf.office.pptAskPrompt":
     "For {target} in presentation `{path}`:\n> {excerpt}\n\nPlease refine the copy and structure or update this slide:",
   "sf.office.optimizeSlide": "Send to AI",
+  "sf.office.refSelectedPages": "Reference {count} selected pages",
+  "sf.office.clearPageSelection": "Clear page selection",
   "sf.office.pptStatus": "Presentation · Slide {current} / {total}",
   "sf.office.pptCompactStatus": "Presentation · {total} slides",
 

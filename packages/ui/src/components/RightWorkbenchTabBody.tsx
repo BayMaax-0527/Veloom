@@ -20,6 +20,7 @@ import { RightChangesTab } from "./RightChangesTab.js";
 import { ArtifactPreviewTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
 import { PlanPreviewTab } from "./PlanPreviewTab.js";
+import type { ActivePreviewSelectionScope } from "./ScopedPreviewSelection.js";
 import { SidechatTab } from "./SidechatTab.js";
 import { SubagentTab } from "./SubagentTab.js";
 import {
@@ -92,6 +93,7 @@ interface RightWorkbenchTabBodyProps {
   subagentCollab?: RightWorkbenchSubagentCollabProps;
   onCloseTab?: (tabId: string) => void;
   onRegisterActiveTabSendAction: (fn: (() => Promise<boolean> | boolean) | null) => void;
+  onRegisterActivePreviewSelection?: (selection: ActivePreviewSelectionScope | null) => void;
 }
 
 export function RightWorkbenchTabBody({
@@ -140,6 +142,7 @@ export function RightWorkbenchTabBody({
   subagentCollab,
   onCloseTab,
   onRegisterActiveTabSendAction,
+  onRegisterActivePreviewSelection,
 }: RightWorkbenchTabBodyProps) {
   const { t } = useT();
   const openSafeWebUrl = (url: string) => {
@@ -391,6 +394,8 @@ export function RightWorkbenchTabBody({
                 onOpenFileTree={() => onOpenFiles()}
                 onOpenInSpace={onOpenInSpace}
                 onAskAiForSelection={onAskAiForSelection}
+                onAttachFileToChat={onAttachFileToChat}
+                onRegisterActivePreviewSelection={isTabActive ? onRegisterActivePreviewSelection : undefined}
               />
             </ErrorBoundary>
           );

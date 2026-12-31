@@ -15,6 +15,7 @@ import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.
 import { useFloatingToast } from "./FloatingToast.js";
 import type { PdfWatermarkLivePreview } from "./PdfEditOverlays.js";
 import { type PdfFitMode, PdfPageCanvasItem, type PdfSelectMode } from "./PdfPageCanvasItem.js";
+import { buildPdfPagesDocScope, type PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { PdfPageThumbRail } from "./PdfPageThumbRail.js";
 import {
   buildPdfToolbarItems,
@@ -63,6 +64,8 @@ interface Props {
   onPageChange?: (pageNumber: number) => void;
   onAnchorChange: (anchor: PdfAnchor | null) => void;
   onAskAi: (promptText: string) => void;
+  onAskAiScoped?: (scope: PromptAttachmentDocScope) => void;
+  onMultiPagesChange?: (pages: number[]) => void;
   onAskHere?: () => void;
 }
 
@@ -88,6 +91,8 @@ export function PdfPreview({
   onPageChange,
   onAnchorChange,
   onAskAi,
+  onAskAiScoped,
+  onMultiPagesChange,
   onAskHere,
 }: Props) {
   const { t } = useT();
@@ -721,6 +726,11 @@ export function PdfPreview({
             onExtract={workbench.extractPages}
             canMerge={workbench.canMergePdf}
             onMerge={workbench.mergePdfs}
+            onSelectedPagesChange={onMultiPagesChange}
+            onReferencePages={(pages) => {
+              const scope = buildPdfPagesDocScope(pages);
+              if (scope && onAskAiScoped) onAskAiScoped(scope);
+            }}
             onClose={() => setRailOpen(false)}
           />
         )}
@@ -739,6 +749,7 @@ export function PdfPreview({
               onJumpHit={search.jumpToSearchHit}
               onClose={() => search.setSearchOpen(false)}
               onAskAi={onAskAi}
+              onAskAiScoped={onAskAiScoped}
             />
           )}
 
@@ -891,6 +902,7 @@ export function PdfPreview({
           }
           onCopyText={handleCopyText}
           onAskAi={onAskAi}
+          onAskAiScoped={onAskAiScoped}
           onClear={clearAnchor}
         />
       )}

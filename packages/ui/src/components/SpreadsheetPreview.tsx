@@ -12,6 +12,7 @@ import editStyles from "./OfficeLightweightEditor.module.css";
 import { colIndexToLetter, computeSpreadsheetSelection } from "./SpreadsheetEditHelpers.js";
 import { SpreadsheetFormulaStrip, SpreadsheetTopTools } from "./SpreadsheetEditorBar.js";
 import { SpreadsheetFloatingSelection, SpreadsheetFooter } from "./SpreadsheetFooter.js";
+import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { SpreadsheetGridTable } from "./SpreadsheetGridTable.js";
 import { useSpreadsheetEdit, useSpreadsheetFormulaSession } from "./UseSpreadsheetEdit.js";
 import { useSpreadsheetKeyboard } from "./UseSpreadsheetKeyboard.js";
@@ -34,6 +35,7 @@ interface Props {
   onAskHere?: () => void;
   onRangeSelected: (anchor: { range: string; previewText: string } | null) => void;
   onAskAiForRange: (promptText: string) => void;
+  onAskAiScoped?: (scope: PromptAttachmentDocScope) => void;
 }
 
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -158,6 +160,7 @@ function SpreadsheetGrid({
   onAskHere,
   onRangeSelected,
   onAskAiForRange,
+  onAskAiScoped,
   pagingBusy = false,
   pagingError = "",
   onLoadWindow,
@@ -819,6 +822,7 @@ function SpreadsheetGrid({
               : undefined
           }
           onAskAiForRange={onAskAiForRange}
+          onAskAiScoped={onAskAiScoped}
           onClearSelection={clearSelection}
         />
       )}

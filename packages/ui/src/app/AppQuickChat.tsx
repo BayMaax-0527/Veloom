@@ -109,7 +109,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
           return (
             <div
               className={`vl-quick-source${isTodo ? " is-todo" : ""}`}
-              key={source.actionId || source.reference?.path || source.label}
+              key={source.actionId || source.reference?.id || source.reference?.path || source.label}
             >
               {hasDetails ? (
                 <details>
