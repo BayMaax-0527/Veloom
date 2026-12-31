@@ -7,6 +7,7 @@ import {
   PanelRightOpen,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -320,6 +321,22 @@ function Panel({
     return resolved?.type === "Card" && !resolved.props.collapsible ? resolved.props : null;
   }, [rootRaw, state, publishable]);
   const hoistRootCard = Boolean(rootCard);
+  const hasNumericControls = useMemo(
+    () =>
+      Object.values(plan.source.elements).some(
+        (el) =>
+          el.type === "Slider" || (el.type === "Input" && (el.props as { type?: unknown }).type === "number")
+      ),
+    [plan.source.elements]
+  );
+  const hasInteractiveControls = useMemo(
+    () =>
+      Object.keys(plan.source.state).length > 0 &&
+      Object.values(plan.source.elements).some((el) =>
+        ["Slider", "Switch", "Tabs", "Select", "Checklist", "Input", "LoomiTodo", "Button"].includes(el.type)
+      ),
+    [plan.source.elements, plan.source.state]
+  );
   const isDefaultPlanTitle = plan.title === "交互面板"; // i18n-allow-cjk: matches SurfaceProtocol fallback title
   const panelTitle = isDefaultPlanTitle ? t("ms.surface.panelTitle") : plan.title;
   const displayTitle = rootCard?.title ?? t("ms.surface.panelTitle");
@@ -401,6 +418,20 @@ function Panel({
       : changed
         ? t("ms.surface.paramsAdjusted")
         : t("ms.surface.panelTitle");
+  const footStatusText =
+    status === "failed"
+      ? t("ms.surface.syncFailedSessionOnly")
+      : status === "pending"
+        ? t("ms.surface.saving")
+        : notice ||
+          (changed && bridge.location
+            ? t("ms.surface.paramsSavedLocally")
+            : hasNumericControls
+              ? t("ms.surface.localCompute")
+              : "");
+  const showFootStatus = Boolean(completed || footStatusText);
+  const showFootAsk = Boolean(ask && !source);
+  const showFooter = showFootStatus || showFootAsk;
 
   const exportSurfaceSnapshot = (format: "pdf" | "png") => {
     const bodyEl = panelBodyRef.current;
@@ -471,16 +502,29 @@ function Panel({
     >
       <header className={styles.head}>
         <span className={`${styles.headIcon} ${iconToneCls}`} aria-hidden="true">
-          <SlidersHorizontal size={15} strokeWidth={1.75} />
+          {hasNumericControls ? (
+            <SlidersHorizontal size={15} strokeWidth={1.75} />
+          ) : (
+            <Sparkles size={15} strokeWidth={1.75} />
+          )}
         </span>
         <div className={styles.headMain}>
           <span className={styles.headTitle}>{displayTitle}</span>
           <div className={styles.metaRow}>
-            <span className={`${styles.tag} ${statusTagCls}`}>
-              <span className={styles.statusDot} />
-              {statusTagText}
-            </span>
-            {rootCard?.badge && <span className={styles.tag}>{rootCard.badge}</span>}
+            {rootCard?.badge && status !== "failed" && !changed ? (
+              <span className={`${styles.tag} ${statusTagCls}`}>
+                <span className={styles.statusDot} />
+                {rootCard.badge}
+              </span>
+            ) : (
+              <>
+                <span className={`${styles.tag} ${statusTagCls}`}>
+                  <span className={styles.statusDot} />
+                  {statusTagText}
+                </span>
+                {rootCard?.badge && <span className={styles.tag}>{rootCard.badge}</span>}
+              </>
+            )}
             {completed && <span>{t("ms.surface.bracesFixed")}</span>}
           </div>
         </div>
@@ -509,19 +553,21 @@ function Panel({
               </button>
             </>
           )}
-          <button
-            type="button"
-            className={styles.iconBtn}
-            aria-label={t("ms.surface.resetInitial")}
-            title={t("ms.surface.resetInitial")}
-            onClick={() => {
-              update();
-              setNotice("");
-            }}
-            disabled={status === "loading" || source}
-          >
-            <RotateCcw size={14} strokeWidth={1.75} />
-          </button>
+          {hasInteractiveControls && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              aria-label={t("ms.surface.resetInitial")}
+              title={t("ms.surface.resetInitial")}
+              onClick={() => {
+                update();
+                setNotice("");
+              }}
+              disabled={status === "loading" || source}
+            >
+              <RotateCcw size={14} strokeWidth={1.75} />
+            </button>
+          )}
           {!embedded && (
             <button
               type="button"
@@ -570,33 +616,30 @@ function Panel({
           </ErrorBoundary>
         )}
       </div>
-      <footer className={styles.foot}>
-        <div className={styles.footLeft}>
-          <small role="status" className={styles.footHint}>
-            {completed && t("ms.surface.jsonBracesFixedPrefix")}
-            {status === "failed"
-              ? t("ms.surface.syncFailedSessionOnly")
-              : status === "pending"
-                ? t("ms.surface.saving")
-                : notice ||
-                  (changed && bridge.location
-                    ? t("ms.surface.paramsSavedLocally")
-                    : t("ms.surface.localCompute"))}
-          </small>
-        </div>
-        {ask && !source && (
-          <div className={styles.footRight}>
-            <button
-              type="button"
-              className={`${styles.footBtn} ${changed ? styles.footBtnAccent : styles.footBtnSoft}`}
-              onClick={() => void ask(t("ms.surface.askContinueAnalysis"))}
-            >
-              <MessageSquarePlus size={13} strokeWidth={1.75} />
-              {t("ms.surface.quoteToDraft")}
-            </button>
-          </div>
-        )}
-      </footer>
+      {showFooter && (
+        <footer className={`${styles.foot}${!showFootStatus ? ` ${styles.footCompact}` : ""}`}>
+          {showFootStatus && (
+            <div className={styles.footLeft}>
+              <small role="status" className={styles.footHint}>
+                {completed && t("ms.surface.jsonBracesFixedPrefix")}
+                {footStatusText}
+              </small>
+            </div>
+          )}
+          {showFootAsk && (
+            <div className={styles.footRight}>
+              <button
+                type="button"
+                className={`${styles.footBtn} ${changed ? styles.footBtnAccent : styles.footBtnSoft}`}
+                onClick={() => void ask?.(t("ms.surface.askContinueAnalysis"))}
+              >
+                <MessageSquarePlus size={13} strokeWidth={1.75} />
+                {t("ms.surface.quoteToDraft")}
+              </button>
+            </div>
+          )}
+        </footer>
+      )}
     </section>
   );
 }

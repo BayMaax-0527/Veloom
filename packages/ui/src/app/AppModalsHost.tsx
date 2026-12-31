@@ -6,7 +6,10 @@ import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { ImageAnnotateLightbox } from "../components/ImageAnnotateLightbox.js";
 import { buildAnnotatedFollowUpAttachment } from "../components/ImageAnnotateTypes.js";
-import { openLoomiBriefInChat, requestExpandLoomiMemorySection } from "../components/LoomiBriefEvents.js";
+import {
+  dispatchTriggerLoomiBrief,
+  requestExpandLoomiMemorySection,
+} from "../components/LoomiMemoryEvents.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
 import { CommandPalette, OnboardingWizard, SettingsModal } from "./LazyAppViews.js";
@@ -239,14 +242,14 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-loomi-premeeting-brief",
-        label: t("lt.brief.btn"),
-        subtitle: t("lt.brief.subtitle"),
+        label: t("lt.brief.title"),
+        subtitle: t("lt.brief.subtitle", { loomiName }),
         keywords: t("lt.palette.briefKw"),
         icon: "loom",
         group: quickGroup,
         onRun: async () => {
           if (await nav.setNavTab("loom")) {
-            openLoomiBriefInChat();
+            dispatchTriggerLoomiBrief({ domain: defaultTodoDomain });
           }
         },
       },

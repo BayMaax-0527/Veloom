@@ -67,3 +67,18 @@ test("DocumentThumbRail.module.css & ExtraFormatPreview.module.css align multi-b
   assert.match(saveBtn, /background:\s*var\(--vl-capsule-bg\)/);
   assert.match(saveBtn, /var\(--vl-capsule-stroke\)/);
 });
+
+test("ThemeFloatingToast.css positions .vl-toast-viewport.is-app at top-center below titlebar (not bottom)", () => {
+  const toastCss = readFileSync(
+    join(REPO_ROOT, "packages/ui/src/styles/theme/ThemeFloatingToast.css"),
+    "utf8"
+  );
+  const appViewport = extractRuleBody(toastCss, ".vl-toast-viewport.is-app");
+  assert.match(appViewport, /top:\s*\d+px/, ".vl-toast-viewport.is-app must anchor to top:");
+  assert.doesNotMatch(appViewport, /\bbottom\s*:/, ".vl-toast-viewport.is-app must not anchor to bottom:");
+  assert.match(
+    toastCss,
+    /@keyframes\s+vl-toast-in\s*\{[\s\S]*?translateY\(-\d+px\)/,
+    "vl-toast-in should glide downward from the top"
+  );
+});

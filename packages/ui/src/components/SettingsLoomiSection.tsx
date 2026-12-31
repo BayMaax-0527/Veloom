@@ -16,7 +16,7 @@ import { CoreSettingsModels } from "./CoreSettingsModels.js";
 import { included } from "./CoreSettingsScope.js";
 import { LoomiAppearancePicker } from "./LoomiAppearancePicker.js";
 import { LoomiAvatar, LoomiSwatch } from "./LoomiAvatar.js";
-import { consumeExpandLoomiMemorySection, subscribeExpandLoomiMemorySection } from "./LoomiBriefEvents.js";
+import { consumeExpandLoomiMemorySection, subscribeExpandLoomiMemorySection } from "./LoomiMemoryEvents.js";
 import { getLoomiPaletteLabel, LOOMI_PALETTE_CATALOG } from "./LoomiCatalog.js";
 import { LoomiMemoryPanel } from "./LoomiMemoryPanel.js";
 import { LoomiShortcut } from "./LoomiShortcut.js";

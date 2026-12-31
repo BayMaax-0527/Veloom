@@ -354,10 +354,10 @@ export async function runVisualConsistencyFlows(ctx: UiFlowContext): Promise<Flo
           });
           assert.ok(geometry, "Expected .vl-toast-viewport.is-app to mount on template save");
           assert.ok(
-            geometry.top > geometry.vh * 0.5,
-            `Global toast should float in bottom zone (not cover top toolbars at top=${geometry.top}px of ${geometry.vh}px)`
+            geometry.top >= 44 && geometry.bottom < geometry.vh * 0.35,
+            `Global toast should float in top lane below titlebar without overlapping composer (top=${geometry.top}px, bottom=${geometry.bottom}px of ${geometry.vh}px)`
           );
-          await ctx.captureScreenshot("49-toast-bottom-clean");
+          await ctx.captureScreenshot("49-toast-top-clean");
 
           // Clean up test template
           const delBtn = modal.locator('button[aria-label*="删除"][aria-label*="浮窗位置检测"]').first();
@@ -374,7 +374,7 @@ export async function runVisualConsistencyFlows(ctx: UiFlowContext): Promise<Flo
               await page.waitForTimeout(200);
             }
           }
-          return `Verified FloatingToast positioned cleanly in bottom lane (top=${Math.round(geometry.top)}px / vh=${geometry.vh}px), zero top-toolbar occlusion`;
+          return `Verified FloatingToast positioned cleanly in top lane below titlebar (top=${Math.round(geometry.top)}px / vh=${geometry.vh}px), zero titlebar or composer occlusion`;
         } finally {
           await closeAnyOpenModal(page);
         }
