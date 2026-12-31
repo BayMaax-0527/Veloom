@@ -11,6 +11,7 @@ import { useCallback, useRef, useState } from "react";
 import { hasChatPayload, parseControlSlashCommand } from "../components/ComposerHelpers.js";
 import { clearProjectEditorDrafts } from "../components/EditorDrafts.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
 import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
 import {
   chatScope,
@@ -678,6 +679,7 @@ export function useChatActions(params: UseChatActionsParams) {
             ? await chatApi.send(sessionId, text, sentAttachments, expected)
             : await chatApi.send(sessionId, text, outgoing);
       if (!result.ok) throw new Error(result.error || t("ah.sendFailed"));
+      disposeImageAnnotateDrafts(sentAttachments.flatMap((att) => (att.kind === "image" ? [att.id] : [])));
       removeReferences(scope, selected);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

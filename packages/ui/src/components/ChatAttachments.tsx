@@ -1,4 +1,3 @@
-import * as RadixDialog from "@radix-ui/react-dialog";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -34,7 +33,15 @@ import {
 } from "../primitives/Dialog.js";
 import { MindMapBranchLabel } from "./mindmap/MindMapBranchSelection.js";
 import { matterCaption } from "./CoreOverview.js";
+import { AttachmentImageLightbox, ImageAnnotateLightbox } from "./ImageAnnotateLightbox.js";
+import {
+  applyEditedImageToPromptAttachment,
+  disposeImageAnnotateDraft,
+  revokeTempAttachmentPathsSafe,
+} from "./ImageAnnotateTypes.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
+
+export { AttachmentImageLightbox };
 import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
 import { matterAttachmentHandle, matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
 import type { MessageRecord, PromptAttachment } from "@veloom/shared";
@@ -494,88 +501,29 @@ function UploadDisabledIllustration() {
   );
 }
 
-/** DSH-style full-screen lightbox for inspecting original attached images. */
-export function AttachmentImageLightbox({
-  src,
-  alt,
-  onClose,
-}: {
-  src: string;
-  alt: string;
-  onClose: () => void;
-}) {
-  const { t: tr } = useT();
-  const titleText = tr("cm.att.imagePreviewAria", { alt });
-  return (
-    <RadixDialog.Root
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <RadixDialog.Portal>
-        <RadixDialog.Content
-          className="vl-lightbox"
-          aria-modal="true"
-          aria-label={titleText}
-          aria-describedby={undefined}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
-          }}
-          onEscapeKeyDown={(e) => {
-            if (isImeComposing(e)) e.preventDefault();
-          }}
-        >
-          <RadixDialog.Title
-            style={{
-              position: "absolute",
-              width: 1,
-              height: 1,
-              padding: 0,
-              margin: -1,
-              overflow: "hidden",
-              clip: "rect(0, 0, 0, 0)",
-              whiteSpace: "nowrap",
-              border: 0,
-            }}
-          >
-            {titleText}
-          </RadixDialog.Title>
-          <RadixDialog.Close asChild>
-            <button
-              type="button"
-              className="vl-lightbox-close"
-              title={tr("cm.att.closeImagePreview")}
-              aria-label={tr("cm.att.closeImagePreview")}
-            >
-              <X size={18} />
-            </button>
-          </RadixDialog.Close>
-          <img className="vl-lightbox-img" src={src} alt={alt} />
-        </RadixDialog.Content>
-      </RadixDialog.Portal>
-    </RadixDialog.Root>
-  );
-}
-
 /** DSH horizontal attachment rail inside the composer card. */
 export function ComposerAttachmentRail({
   attachments,
   onRemove,
+  onUpdateAttachment,
   onExpandPastedText,
   allowCorrection,
 }: {
   attachments: PromptAttachment[];
   allowCorrection?: boolean;
   onRemove: (id: string) => void;
+  onUpdateAttachment?: (id: string, next: PromptAttachment) => void;
   onExpandPastedText?: (att: PromptAttachment) => void;
 }) {
   const { t: tr } = useT();
   const railRef = useRef<HTMLDivElement | null>(null);
   const countRef = useRef<number | null>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
-  const [previewImg, setPreviewImg] = useState<{ src: string; alt: string } | null>(null);
+  const [editingImageId, setEditingImageId] = useState<string | null>(null);
   const [previewPasted, setPreviewPasted] = useState<PromptAttachment | null>(null);
+  const editingImageAtt = editingImageId
+    ? (attachments.find((att) => att.id === editingImageId && att.kind === "image" && att.dataBase64) ?? null)
+    : null;
 
   const updateEdges = useCallback(() => {
     const el = railRef.current;
@@ -667,9 +615,9 @@ export function ComposerAttachmentRail({
                   <button
                     type="button"
                     className="vl-att-thumb"
-                    title={tr("cm.att.clickViewOriginalTitle", { name: att.name })}
-                    aria-label={tr("cm.att.clickViewOriginalAria", { name: att.name })}
-                    onClick={() => setPreviewImg({ src, alt: att.name })}
+                    title={tr("cm.att.clickAnnotateOrRedactTitle", { name: att.name })}
+                    aria-label={tr("cm.att.clickAnnotateOrRedactAria", { name: att.name })}
+                    onClick={() => setEditingImageId(att.id)}
                   >
                     <img src={src} alt={att.name} />
                   </button>
@@ -678,7 +626,10 @@ export function ComposerAttachmentRail({
                     className="vl-att-remove"
                     title={tr("cm.att.removeImage", { name: att.name })}
                     aria-label={tr("cm.att.removeImage", { name: att.name })}
-                    onClick={() => onRemove(att.id)}
+                    onClick={() => {
+                      disposeImageAnnotateDraft(att.id);
+                      onRemove(att.id);
+                    }}
                   >
                     <X size={11} strokeWidth={2.4} />
                   </button>
@@ -787,11 +738,26 @@ export function ComposerAttachmentRail({
         )}
       </div>
 
-      {previewImg && (
-        <AttachmentImageLightbox
-          src={previewImg.src}
-          alt={previewImg.alt}
-          onClose={() => setPreviewImg(null)}
+      {editingImageAtt && editingImageAtt.dataBase64 && (
+        <ImageAnnotateLightbox
+          mode="compose"
+          src={`data:${editingImageAtt.mimeType || "image/png"};base64,${editingImageAtt.dataBase64}`}
+          alt={editingImageAtt.name}
+          attachmentId={editingImageAtt.id}
+          mimeType={editingImageAtt.mimeType || "image/png"}
+          hadLocalPath={Boolean(editingImageAtt.path)}
+          onClose={() => setEditingImageId(null)}
+          onSaveComposeEdit={(edited) => {
+            const { updatedAttachment, revokedPath } = applyEditedImageToPromptAttachment(
+              editingImageAtt,
+              edited,
+              attachments
+            );
+            onUpdateAttachment?.(editingImageAtt.id, updatedAttachment);
+            if (revokedPath) {
+              void revokeTempAttachmentPathsSafe([revokedPath]);
+            }
+          }}
         />
       )}
       <Dialog

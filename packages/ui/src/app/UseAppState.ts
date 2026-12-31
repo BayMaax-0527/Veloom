@@ -7,8 +7,9 @@ import type {
   SessionRecord,
 } from "@veloom/shared";
 import type React from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { clearImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
 import { type AppNavTab, DEFAULT_ORG } from "./AppTypes.js";
 import { movedPrompt } from "./ProjectPathChanges.js";
 import { useAppKeyboardShortcuts } from "./UseAppKeyboardShortcuts.js";
@@ -105,6 +106,11 @@ export function useAppState() {
     () => projects.find((p) => p.id === activeProjectId) ?? null,
     [projects, activeProjectId]
   );
+  useEffect(() => {
+    void activeProjectId;
+    void activeSessionId;
+    clearImageAnnotateDrafts();
+  }, [activeProjectId, activeSessionId]);
   const activeProjectPath = activeProject?.path;
   const activeProjectPathRef = useRef(activeProjectPath);
   activeProjectPathRef.current = activeProjectPath;

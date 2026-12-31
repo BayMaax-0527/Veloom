@@ -52,6 +52,8 @@ import {
   type LoomiComposerDrafts,
   readLoomiPastedImage as readImage,
 } from "./LoomiComposerAttachments.js";
+import { LoomiComposerImageChip } from "./LoomiComposerImageChip.js";
+import { disposeImageAnnotateDraft } from "./ImageAnnotateTypes.js";
 import type { ExternalSelectionSnapshot } from "@veloom/shared/Types.js";
 
 export { attachFiles };
@@ -157,6 +159,7 @@ export function LoomiComposer({
   };
   const setInput = (text: string) => agent.edit(key, { text, domain });
   const remove = (item: LoomiAttachment) => {
+    if (item.kind === "image") disposeImageAnnotateDraft(item.id);
     agent.edit(key, (prev) => ({
       attachments: prev.attachments.filter((a) => a.id !== item.id),
       copies: item.kind === "file" ? { ...prev.copies, [item.path]: "" } : prev.copies,
@@ -659,16 +662,19 @@ export function LoomiComposer({
               if (item.kind === "quote") return null;
               if (item.kind === "image")
                 return (
-                  <button
-                    type="button"
+                  <LoomiComposerImageChip
                     key={item.id}
-                    aria-label={t("lc.comp.removeItem", { name: item.name })}
+                    item={item}
                     disabled={busy}
-                    onClick={() => remove(item)}
-                  >
-                    <img src={"data:" + item.mimeType + ";base64," + item.dataBase64} alt={item.name} />
-                    <X size={13} />
-                  </button>
+                    onRemove={remove}
+                    onUpdate={(id, edited) =>
+                      agent.edit(key, (prev) => ({
+                        attachments: prev.attachments.map((att) =>
+                          att.kind === "image" && att.id === id ? { ...att, ...edited } : att
+                        ),
+                      }))
+                    }
+                  />
                 );
               const { path } = item;
               const inside =
