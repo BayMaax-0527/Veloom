@@ -92,6 +92,8 @@ export interface VeloomInvokeContractMap {
   "veloom:files:readEmlPreview": FnContract<VeloomApi["files"]["readEmlPreview"]>;
   "veloom:files:saveEmlAttachment": FnContract<VeloomApi["files"]["saveEmlAttachment"]>;
   "veloom:files:compareDocuments": FnContract<VeloomApi["files"]["compareDocuments"]>;
+  "veloom:files:mergeFilesToPdf": FnContract<VeloomApi["files"]["mergeFilesToPdf"]>;
+  "veloom:files:packCleanZip": FnContract<VeloomApi["files"]["packCleanZip"]>;
   "veloom:git:commit": FnContract<VeloomApi["git"]["commit"]>;
   "veloom:git:applyHunk": FnContract<VeloomApi["git"]["applyHunk"]>;
   "veloom:terminal:attach": FnContract<NonNullable<VeloomApi["terminal"]["attach"]>>;
