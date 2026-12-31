@@ -111,6 +111,8 @@ interface ComposerProps {
   onExitPlanMode?: () => void;
   teamMode?: boolean;
   onToggleTeamMode?: () => void;
+  privacyProtected?: boolean;
+  onTogglePrivacyProtected?: () => void;
   minimizedQuestion?: boolean;
   onReopenQuestion?: () => void;
   busySubmitMode?: "steer" | "queue";
@@ -176,6 +178,8 @@ export function Composer({
   onExitPlanMode,
   teamMode = false,
   onToggleTeamMode,
+  privacyProtected = false,
+  onTogglePrivacyProtected,
   minimizedQuestion = false,
   onReopenQuestion,
   busySubmitMode,
@@ -677,6 +681,8 @@ export function Composer({
     onExitPlanMode,
     teamMode,
     onToggleTeamMode,
+    privacyProtected,
+    onTogglePrivacyProtected,
     minimizedQuestion,
     onReopenQuestion,
     busySubmitMode,

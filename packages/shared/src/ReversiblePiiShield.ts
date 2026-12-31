@@ -1,15 +1,27 @@
-import { findRedactions } from "./LoomRedaction.js";
+import { findGlobalPiiRedactions, type GlobalPiiKind, type GlobalPiiRuleset } from "@loomer/core/privacy";
 
-const KIND_TOKEN_PREFIX: Record<ReturnType<typeof findRedactions>[number]["kind"], string> = {
-  邮箱: "EMAIL",
-  手机号: "PHONE",
-  座机: "TEL",
-  身份证: "ID",
-  银行卡: "CARD",
-  个人薪酬: "PAY",
+const KIND_TOKEN_PREFIX: Partial<Record<GlobalPiiKind, string>> = {
+  api_secret: "SECRET",
+  email: "EMAIL",
+  phone: "PHONE",
+  landline: "TEL",
+  national_id: "ID",
+  ssn: "SSN",
+  payment_card: "CARD",
+  linked_pay: "PAY",
 };
 
-const PLACEHOLDER_RE = /\{\{(?:EMAIL|PHONE|TEL|ID|CARD|PAY)_\d+\}\}/g;
+const SHIELD_RULESET: Partial<GlobalPiiRuleset> = {
+  enableApiSecrets: true,
+  enableEmails: true,
+  enableInternationalPhones: true,
+  enablePaymentCards: true,
+  allowUnlabeledPaymentCards: false,
+  enableIpv4: false,
+  regionalPacks: ["en-US", "zh-CN"],
+};
+
+const PLACEHOLDER_RE = /\{\{(?:SECRET|EMAIL|PHONE|TEL|ID|SSN|CARD|PAY)_\d+\}\}/g;
 const MAX_PARTIAL_TAIL_CHARS = 24;
 
 export interface ReversiblePiiShield {
@@ -34,10 +46,7 @@ export function createReversiblePiiShield(): ReversiblePiiShield {
   const counters: Record<string, number> = {};
   let totalMasked = 0;
 
-  const getOrCreateToken = (
-    kind: ReturnType<typeof findRedactions>[number]["kind"],
-    rawValue: string
-  ): string => {
+  const getOrCreateToken = (kind: GlobalPiiKind, rawValue: string): string => {
     const key = `${kind}:${rawValue}`;
     const existing = valueToToken.get(key);
     if (existing) return existing;
@@ -52,7 +61,9 @@ export function createReversiblePiiShield(): ReversiblePiiShield {
 
   const mask = (text: string): { text: string; replacedCount: number } => {
     if (!text) return { text, replacedCount: 0 };
-    const locations = findRedactions(text);
+    const locations = findGlobalPiiRedactions(text, SHIELD_RULESET).filter(
+      (loc) => KIND_TOKEN_PREFIX[loc.kind] !== undefined
+    );
     if (locations.length === 0) return { text, replacedCount: 0 };
     const parts: string[] = [];
     let cursor = 0;

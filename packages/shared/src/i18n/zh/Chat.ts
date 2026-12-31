@@ -61,6 +61,10 @@ export const ZH_CHAT = {
     "对话可按需查询本项目获准的 Loomi 记忆与工作进展，结果会提供给当前模型。纳入本对话发言可在 Loomi 视野中调整。",
   "composer.loomTooltipOff":
     "开启后，当前模型可以按需查询本项目获准的 Loomi 记忆与工作进展。手动附件不受影响。",
+  "composer.privacyLabel": "隐私",
+  "composer.privacyAria": "本轮隐私保护",
+  "composer.privacyTooltipOn": "本轮已开启隐私保护：将强制走隐私信息模型，发往外部时自动本机可逆脱敏。",
+  "composer.privacyTooltipOff": "标记本轮包含机密或敏感信息（例如商业机密），强制走隐私通道处理。",
   "composer.dropFilesHint": "松开鼠标以添加文件或文件夹",
   "composer.sendEnter": "发送 (Enter)",
   "composer.sendCmdEnter": "发送 (⌘+Enter)",

@@ -117,6 +117,12 @@ export interface CoreOptions {
   lightThoughtLevel?: string | null;
   lightModel?: string;
   lightProvider?: string;
+  privacyModeEnabled?: boolean;
+  privacyProvider?: string;
+  privacyModel?: string;
+  privacyThoughtLevel?: string | null;
+  privacyInherited?: boolean;
+  privacyUnavailable?: string;
   /** Configured reader for a newly added source, even when no active source uses it yet. */
   defaultReader?: { provider: string; model: string };
   provider: string;

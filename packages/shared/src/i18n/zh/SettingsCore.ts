@@ -515,4 +515,17 @@ export const ZH_SETTINGS_CORE = {
   "sc.data.diagDone": "已导出脱敏诊断报告 (.md)",
   "sc.data.diagRetry": "导出诊断报告失败，请重试",
   "sc.data.diagBtn": "导出诊断报告",
+
+  // Privacy Mode & Privacy Model
+  "sc.chat.privacyGroupTitle": "隐私保护与模型路由",
+  "sc.chat.privacyModeLabel": "隐私模式",
+  "sc.chat.privacyModeDesc":
+    "默认开启，为使用云端模型提供最后一道防线：识别到敏感信息、受保护路径或仅本机内容时自动切换隐私信息模型，发往外部模型自动本机可逆脱敏并还原。若全程使用本机或企业可控私有模型，可关闭以全部走常规模型。",
+  "sc.chat.privacyEngineLabel": "隐私信息模型引擎",
+  "sc.chat.privacyEngineDesc":
+    "可选本机、企业自建服务器或任意云端 API / ACP 模型；Loomi 默认继承此配置并支持单独覆盖。",
+  "sc.chat.privacyEngineNone": "未指定（命中敏感内容时对外部模型自动本机脱敏）",
+  "sc.chat.privacyModelLabel": "隐私信息模型",
+  "sc.chat.privacyThoughtLabel": "隐私模型思考强度",
+  "sc.chat.privacyDisabledHint": "隐私模式已关闭，常规对话与 Loomi 当前全部使用常规模型。",
 } as const;

@@ -428,7 +428,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
       attachments?: PromptAttachment[],
       expected?: MatterTurnTarget,
       webSearch?: import("@veloom/shared/WebSearchTypes.js").WebSearchTurnRequest,
-      access?: import("@veloom/shared/TaskAccess.js").TaskAccess
+      access?: import("@veloom/shared/TaskAccess.js").TaskAccess,
+      turnFlags?: import("@veloom/shared/CoreTypes.js").ChatTurnFlags
     ) => {
       if (
         Array.isArray(attachments) &&
@@ -439,7 +440,17 @@ export function registerCoreIpc(rt: MainRuntime): void {
       }
       rt.jobRegistry?.resetWakeCounter(sessionId);
       rt.crossSessionGuard?.onHumanTurn(sessionId);
-      return executeChatTurn(rt, sessionId, text, attachments, undefined, expected, webSearch, access);
+      return executeChatTurn(
+        rt,
+        sessionId,
+        text,
+        attachments,
+        undefined,
+        expected,
+        webSearch,
+        access,
+        turnFlags ? { privacyProtected: Boolean(turnFlags.privacyProtected) } : undefined
+      );
     },
     { onDeny: () => ({ ok: false, error: "请从主窗口重新选择脉络资料与对话模型" }) }
   );

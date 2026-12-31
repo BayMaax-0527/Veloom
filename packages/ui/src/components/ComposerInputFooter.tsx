@@ -1,5 +1,5 @@
 import type React from "react";
-import { ArrowUp, CircleStop, CornerDownLeft, SendHorizontal, Square } from "lucide-react";
+import { ArrowUp, CircleStop, CornerDownLeft, SendHorizontal, ShieldCheck, Square } from "lucide-react";
 import type {
   EnterKeyMode,
   ProviderConfigState,
@@ -56,6 +56,8 @@ export interface ComposerInputAreaProps {
   onExitPlanMode?: () => void;
   teamMode?: boolean;
   onToggleTeamMode?: () => void;
+  privacyProtected?: boolean;
+  onTogglePrivacyProtected?: () => void;
   minimizedQuestion?: boolean;
   onReopenQuestion?: () => void;
   busySubmitMode?: "steer" | "queue";
@@ -244,6 +246,8 @@ export function ComposerStandardInput(
     onExitPlanMode,
     teamMode = false,
     onToggleTeamMode,
+    privacyProtected = false,
+    onTogglePrivacyProtected,
     minimizedQuestion = false,
     onReopenQuestion,
     busySubmitMode,
@@ -314,6 +318,24 @@ export function ComposerStandardInput(
             >
               <LoomiNavIcon size={14} />
               <span className="lv2-composer-loom-switch-label">Loomi</span>
+              <span className="lv2-composer-loom-switch-track" aria-hidden="true">
+                <span className="lv2-composer-loom-switch-thumb" />
+              </span>
+            </button>
+          )}
+          {onTogglePrivacyProtected && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={privacyProtected}
+              aria-label={t("composer.privacyAria")}
+              className={`lv2-composer-loom-switch${privacyProtected ? " is-active" : ""}`}
+              disabled={isStreaming}
+              title={privacyProtected ? t("composer.privacyTooltipOn") : t("composer.privacyTooltipOff")}
+              onClick={onTogglePrivacyProtected}
+            >
+              <ShieldCheck size={14} />
+              <span className="lv2-composer-loom-switch-label">{t("composer.privacyLabel")}</span>
               <span className="lv2-composer-loom-switch-track" aria-hidden="true">
                 <span className="lv2-composer-loom-switch-thumb" />
               </span>

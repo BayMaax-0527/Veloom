@@ -443,7 +443,7 @@ export function useChatActions(params: UseChatActionsParams) {
     }
   }
 
-  async function handleSend(inline = false) {
+  async function handleSend(inline = false, turnFlags?: import("@veloom/shared/CoreTypes.js").ChatTurnFlags) {
     if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== activeSessionId)
       return;
     if (activeSessionId && params.activeSession?.projectId !== activeProjectId) return;
@@ -670,11 +670,13 @@ export function useChatActions(params: UseChatActionsParams) {
         if (event.type === "turn_released" && event.sessionId === sessionId) stopWatching?.();
       });
       const outgoing = sentAttachments.length ? sentAttachments : undefined;
-      const result = choice
-        ? await chatApi.send(sessionId, text, outgoing, expected, undefined, choice)
-        : expected
-          ? await chatApi.send(sessionId, text, sentAttachments, expected)
-          : await chatApi.send(sessionId, text, outgoing);
+      const result = turnFlags
+        ? await chatApi.send(sessionId, text, outgoing, expected, undefined, choice, turnFlags)
+        : choice
+          ? await chatApi.send(sessionId, text, outgoing, expected, undefined, choice)
+          : expected
+            ? await chatApi.send(sessionId, text, sentAttachments, expected)
+            : await chatApi.send(sessionId, text, outgoing);
       if (!result.ok) throw new Error(result.error || t("ah.sendFailed"));
       removeReferences(scope, selected);
     } catch (error) {

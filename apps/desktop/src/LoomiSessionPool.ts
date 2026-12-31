@@ -1,3 +1,4 @@
+import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import type { ProjectRecord } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { closeLiveSession } from "./MainRuntimeEnv.js";
@@ -224,20 +225,7 @@ export async function disposeLoomiSessionPool(rt: MainRuntime): Promise<void> {
   }
 }
 
-export function isLocalOnlyModelEndpoint(baseUrl?: string | null): boolean {
-  if (!baseUrl) return false;
-  try {
-    const parsed = new URL(baseUrl);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase();
-    if (host === "localhost" || host === "::1" || host === "[::1]") return true;
-    return /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(
-      host
-    );
-  } catch {
-    return false;
-  }
-}
+export { isLocalOnlyModelEndpoint };
 
 export async function ensureDefaultPersonalProject(rt: MainRuntime): Promise<ProjectRecord | null> {
   return resolveDefaultPersonalProject(rt.db);

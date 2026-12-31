@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { coreApiTarget } from "./CoreEngineEndpoint.js";
 import { check, hash, type Request } from "@veloom/context-loom/core/Contracts.js";
 import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "@veloom/shared/CoreTypes.js";
+import { resolveEffectivePrivacyModel } from "@veloom/shared/PrivacyRouting.js";
 
 type Preferences = Pick<
   AppPreferences,
@@ -11,6 +12,14 @@ type Preferences = Pick<
   | "loomBackgroundDeferred"
   | "loomBackgroundProviderId"
   | "loomBackgroundModelId"
+  | "privacyModeEnabled"
+  | "privacyProviderId"
+  | "privacyModelId"
+  | "privacyThoughtLevel"
+  | "loomPrivacyProviderId"
+  | "loomPrivacyModelId"
+  | "loomPrivacyThoughtLevel"
+  | "egressPiiShield"
 > & {
   loomBackgroundThoughtLevel?: string | null;
   loomLightProviderId?: string | null;
@@ -33,6 +42,9 @@ type CorePlan = Omit<CoreRoute, "provider"> & {
   provider: string | null;
   primaryEngine?: string;
   light?: CoreRoute;
+  privacy?: CoreRoute;
+  privacyModeEnabled?: boolean;
+  privacyInherited?: boolean;
 };
 
 function unavailableApi(profile: ApiProviderProfile | undefined, model: string) {
@@ -149,35 +161,58 @@ export function coreProvider(
     prefs.loomBackgroundThoughtLevel,
     acpProviders
   );
-  if (!prefs.loomLightProviderId) return { ...primary, provider };
-  const light = route(
-    prefs,
-    profiles,
-    prefs.loomLightProviderId,
-    prefs.loomLightModelId,
-    prefs.loomLightThoughtLevel,
-    acpProviders
-  );
-  const unavailable = primary.unavailable ?? (light.unavailable && "初筛模型不可用。" + light.unavailable);
+  const effPrivacy = resolveEffectivePrivacyModel(prefs, "loomi");
+  const privacy = effPrivacy.providerId
+    ? route(prefs, profiles, effPrivacy.providerId, effPrivacy.modelId, effPrivacy.thoughtLevel, acpProviders)
+    : undefined;
+  const light = prefs.loomLightProviderId
+    ? route(
+        prefs,
+        profiles,
+        prefs.loomLightProviderId,
+        prefs.loomLightModelId,
+        prefs.loomLightThoughtLevel,
+        acpProviders
+      )
+    : undefined;
+  const unavailable = primary.unavailable ?? (light?.unavailable && "初筛模型不可用。" + light.unavailable);
+  const engineParts = [primary.engine, light?.engine, privacy?.engine, effPrivacy.privacyModeEnabled];
+  const combinedEngine =
+    light || privacy || !effPrivacy.privacyModeEnabled ? hash(...engineParts) : primary.engine;
   return {
     ...primary,
     provider,
-    light,
-    primaryEngine: primary.engine,
-    engine: hash(primary.engine, light.engine),
+    ...(light ? { light } : {}),
+    ...(privacy ? { privacy } : {}),
+    privacyModeEnabled: effPrivacy.privacyModeEnabled,
+    privacyInherited: effPrivacy.inherited,
+    ...(light || privacy || !effPrivacy.privacyModeEnabled ? { primaryEngine: primary.engine } : {}),
+    engine: combinedEngine,
     unavailable,
   };
 }
 
 export function coreRoute(plan: CorePlan, stage: Request["stage"]): CoreRoute {
-  const { light, provider, primaryEngine, ...primary } = plan;
+  const {
+    light,
+    privacy: _privacy,
+    privacyModeEnabled: _pm,
+    privacyInherited: _pi,
+    provider,
+    primaryEngine,
+    ...primary
+  } = plan;
   check(provider && !plan.unavailable, plan.unavailable ?? "所选模型不可用");
   check(["S1", "S2", "S3", "S4"].includes(stage), "未知推理阶段");
   return stage === "S1" && light ? light : { ...primary, provider, engine: primaryEngine ?? primary.engine };
 }
 
 export function sameCorePlanCredentials(a: CorePlan, b: CorePlan) {
-  return sameCoreCredentials(a.profile, b.profile) && sameCoreCredentials(a.light?.profile, b.light?.profile);
+  return (
+    sameCoreCredentials(a.profile, b.profile) &&
+    sameCoreCredentials(a.light?.profile, b.light?.profile) &&
+    sameCoreCredentials(a.privacy?.profile, b.privacy?.profile)
+  );
 }
 
 // Credentials are compared in the host only. They must never be part of the stored engine key.

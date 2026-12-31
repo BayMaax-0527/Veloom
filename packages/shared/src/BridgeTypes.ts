@@ -353,7 +353,8 @@ export interface VeloomApi {
       attachments?: PromptAttachment[],
       expected?: MatterTurnTarget,
       webSearch?: import("./WebSearchTypes.js").WebSearchTurnRequest,
-      access?: import("./TaskAccess.js").TaskAccess
+      access?: import("./TaskAccess.js").TaskAccess,
+      turnFlags?: import("./CoreTypes.js").ChatTurnFlags
     ) => Promise<{ ok: boolean; error?: string }>;
     retryFromMessage: (
       sessionId: string,

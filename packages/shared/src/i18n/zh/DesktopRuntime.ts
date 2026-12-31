@@ -192,4 +192,10 @@ export const ZH_DESKTOP_RUNTIME = {
   "rt.loomIssue.p8": "模型输出被截断或未返回完整结果，下次更新将自动继续",
   "rt.loomIssue.p9": "模型返回格式异常，下次更新将自动重试",
   "rt.loomIssue.p10": "模型单次响应超时，已保留当前断点",
+  "rt.privacy.noticeTitle": "隐私模式已生效",
+  "rt.privacy.routedLocal": "本轮识别到敏感或仅本机内容，已自动由隐私信息模型（{model}）处理。",
+  "rt.privacy.routedAndShielded":
+    "本轮已自动路由至隐私信息模型（{model}），并在发往外部前完成本机可逆脱敏、回包自动还原。",
+  "rt.privacy.shieldedOnly": "本轮识别到敏感内容，已在发往外部模型前完成本机可逆脱敏，回包自动还原。",
+  "rt.privacy.modelUnavailable": "隐私信息模型（{provider}）当前不可用，请检查模型配置或关闭隐私模式。",
 } as const;

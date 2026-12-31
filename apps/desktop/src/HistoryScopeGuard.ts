@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import type { ApiProviderProfile, ProviderId } from "@veloom/shared/Types.js";
 import type { HistoryScope } from "./ConversationHistory.js";
@@ -8,21 +9,7 @@ export interface SubagentExecutionConstraints {
   localOnly?: boolean;
 }
 
-export function isLocalOnlyModelEndpoint(baseUrl?: string | null): boolean {
-  if (!baseUrl) return false;
-  try {
-    const host = new URL(baseUrl).hostname.toLowerCase();
-    return (
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      host === "::1" ||
-      host === "[::1]" ||
-      host.endsWith(".local")
-    );
-  } catch {
-    return false;
-  }
-}
+export { isLocalOnlyModelEndpoint };
 
 /**
  * Computes the exact recipient fingerprint persisted in `sessions.history_scope_json`

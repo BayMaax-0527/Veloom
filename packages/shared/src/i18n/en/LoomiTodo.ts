@@ -93,14 +93,20 @@ export const EN_LOOMI_TODO = {
   // CoreSettingsModels
   "lt.models.prefixScreen": "Loomi screening",
   "lt.models.prefixOrganize": "Background Loomi organizing",
+  "lt.models.prefixPrivacy": "Loomi privacy",
   "lt.models.followOrganize": "Follow organizing model",
   "lt.models.followDefaultChat": "Follow default chat model",
+  "lt.models.followGlobalPrivacy": "Inherit global privacy model",
   "lt.models.thoughtLevelValue": "Reasoning effort: {level}",
   "lt.models.defaultThoughtLevel": "Default reasoning effort",
   "lt.models.screenTitle": "Screening Model",
   "lt.models.organizeTitle": "Organizing Model",
+  "lt.models.privacyTitle": "Privacy Model",
   "lt.models.screenDesc": "Extracts facts from large volumes of material. A lower-cost model is recommended.",
   "lt.models.organizeDesc": "Connects insights across sources, reasons over them, and drafts replies.",
+  "lt.models.privacyDesc":
+    "Used for local-only sources and sensitive content when Privacy Mode is on; leave empty to inherit the global privacy model.",
+  "lt.models.privacyModeOffNotice": "Global Privacy Mode is off; regular models are used for all sources.",
   "lt.models.currentConfig": "Configured",
   "lt.models.currentUsing": "Active",
   "lt.models.engineUnavailable":

@@ -20,6 +20,7 @@ import {
 } from "./MainRuntime.js";
 import { beginSessionTeardown, clearSessionTurnState, waitForActiveTurn } from "./MainTurnHelpers.js";
 import { disposeSessionMcpPool } from "./SessionMcpPool.js";
+import { clearSessionPrivacyTainted } from "./TurnPrivacyRouter.js";
 
 export interface SessionConfigUpdatePatch {
   providerId?: ProviderId;
@@ -98,6 +99,7 @@ export async function removeProjectWithTeardown(rt: MainRuntime, projectId: stri
       rt.webSearchGrants?.revokeSession(sess.id);
       rt.browserBridge?.clearSession(sess.id);
       rt.autoTitleEligibleSessions.delete(sess.id);
+      clearSessionPrivacyTainted(rt, sess.id);
       bumpSessionRevision(rt, sess.id);
       await disposeSessionMcpPool(sess.id).catch(() => {});
     }
@@ -136,6 +138,7 @@ export async function deleteSessionWithTeardown(rt: MainRuntime, sessionId: stri
     rt.webSearchGrants?.revokeSession(sessionId);
     rt.browserBridge?.clearSession(sessionId);
     rt.autoTitleEligibleSessions.delete(sessionId);
+    clearSessionPrivacyTainted(rt, sessionId);
     await disposeSessionMcpPool(sessionId).catch(() => {});
     await cleanupSessionCliScreenshots(sess?.providerId, sessionId, {
       dataDir: rt.dataDir,
