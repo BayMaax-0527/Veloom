@@ -45,7 +45,7 @@ import { isTranscribableMediaExt, useMediaTranscribeRunner } from "./MediaTransc
 import { buildFileEntryFromPath } from "./RightWorkbenchTypes.js";
 import { useWorkspaceTreeDetachedActions } from "./SpaceDetachedBridge.js";
 import { matchesDeletedPath, subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
-import { useWorkspaceTreeBatchPack } from "./WorkspaceBatchPackMenu.js";
+import { useWorkspaceBatchPack } from "./WorkspaceBatchPackMenu.js";
 import {
   commitWorkspaceTreeRename,
   createWorkspaceTreeItem,
@@ -504,13 +504,9 @@ export function WorkspaceFileTree({
 
   const hasExpandedDirs = useMemo(() => Object.values(expandedDirs).some(Boolean), [expandedDirs]);
   const rootEntries = projectRoot ? (childrenByDir[projectRoot] ?? []) : [];
-  const pack = useWorkspaceTreeBatchPack({
+  const batchPack = useWorkspaceBatchPack({
     projectRoot,
-    rootEntries,
-    childrenByDir,
-    expandedDirs,
     onRefresh: refreshTree,
-    onOpenPdfPath: (p) => projectRoot && handleSelectFileEntry(buildFileEntryFromPath(p, projectRoot)),
     onNotify: showToast,
   });
 
@@ -598,9 +594,8 @@ export function WorkspaceFileTree({
           ) : (
             <div
               className={`rft-row-wrap ${isActive ? "active" : ""} ${
-                pack.isSelected(entry.path) ? pack.selectedRowClass : ""
-              } ${contextMenu?.entry.path === entry.path ? "menu-open" : ""}`}
-              data-tree-selected={pack.isSelected(entry.path) ? "true" : undefined}
+                contextMenu?.entry.path === entry.path ? "menu-open" : ""
+              }`}
               onContextMenu={(e) => {
                 openMenuAt(entry, e);
               }}
@@ -612,8 +607,7 @@ export function WorkspaceFileTree({
                 }`}
                 style={{ paddingLeft: 10 + depth * 14 }}
                 title={entry.relativePath}
-                onClick={(e) => {
-                  if (pack.handleRowClick(entry, e)) return;
+                onClick={() => {
                   if (entry.isDirectory) {
                     void toggleDirectory(entry);
                   } else {
@@ -772,7 +766,7 @@ export function WorkspaceFileTree({
     return [
       ...actions,
       ...buildDocumentCompareMenuItems(entry, showToast, rootPath),
-      ...pack.menuItemsFor(entry),
+      ...batchPack.buildContextMenuItems(entry, []),
       null,
       {
         label: t("sf.common.rename"),
@@ -881,8 +875,6 @@ export function WorkspaceFileTree({
         />
       )}
 
-      {pack.selectionBar}
-
       <div className="rft-scroll" onScroll={() => contextMenu && setContextMenu(null)}>
         {searchQuery.trim() ? (
           <FileTreeSearchResults
@@ -919,7 +911,6 @@ export function WorkspaceFileTree({
           onClose={() => setContextMenu(null)}
         />
       )}
-      {pack.dialog}
     </div>
   );
 }

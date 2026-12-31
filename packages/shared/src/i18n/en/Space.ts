@@ -334,12 +334,12 @@ export const EN_SPACE = {
   "sf.compare.baseSetToast": "Set “{name}” as compare base; right-click another file to compare",
 
   // WorkspaceBatchPackMenu (Wave 6)
-  "sf.batchPack.mergeToPdf": "Merge into PDF…",
-  "sf.batchPack.packCleanZip": "Pack as clean .zip…",
+  "sf.batchPack.mergeToPdf": "Merge into PDF",
+  "sf.batchPack.packCleanZip": "Compress to .zip",
   "sf.batchPack.packingZip": "Packing…",
   "sf.batchPack.mergeDialogTitle": "Merge into a single PDF",
   "sf.batchPack.mergeDialogDesc":
-    "Merge selected PDFs and images in order (images are centered on A4 pages with aspect ratio preserved) without overwriting originals.",
+    "Merge selected PDFs and images in order (images fit centered on A4) without overwriting originals.",
   "sf.batchPack.outputNameLabel": "Output file name",
   "sf.batchPack.outputNamePlaceholder": "Merged.pdf",
   "sf.batchPack.orderHint": "Drag or use arrows to adjust order ({count} files)",
@@ -354,9 +354,6 @@ export const EN_SPACE = {
   "sf.batchPack.zipJunkSkipped": " (filtered {count} system junk files)",
   "sf.batchPack.zipSymlinksSkipped": ", skipped {count} symlinks",
   "sf.batchPack.zipFailed": "Failed to pack .zip: {message}",
-  "sf.batchPack.selectionBarCount": "{count} selected",
-  "sf.batchPack.selectionBarAria": "Multi-selection batch actions",
-  "sf.batchPack.clearSelection": "Clear selection",
 
   // PdfPreview & PdfPreviewBars
   "sf.pdf.decodeFailed": "Failed to decode PDF data",

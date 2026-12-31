@@ -38,8 +38,10 @@ function stubCanvasAndImage() {
   const drawImage = vi.fn();
   const strokeRect = vi.fn();
   const fillText = vi.fn();
+  const clearRect = vi.fn();
   const mockCtx = {
     drawImage,
+    clearRect,
     getImageData,
     putImageData,
     save: vi.fn(),
@@ -452,5 +454,171 @@ describe("Wave 2: ImageAnnotateLightbox Mode A, Mode B, IME guard, and draft dis
     } finally {
       stub.restore();
     }
+  });
+});
+
+describe("Wave 2: Live pixel-mosaic redaction preview & 100% opaque fallback regression", () => {
+  afterEach(() => {
+    cleanup();
+    clearImageAnnotateDrafts();
+    vi.restoreAllMocks();
+  });
+
+  it("mounts live redaction canvas above stage image, burns opaque pixel mosaic & solid cover on drag/commit, and unmounts on undo", async () => {
+    // Provide a high-contrast alternating pixel pattern to verify real mosaic averaging in live preview
+    const getImageData = vi.fn((_x: number, _y: number, w: number, h: number) => {
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (let py = 0; py < h; py += 1) {
+        for (let px = 0; px < w; px += 1) {
+          const idx = (py * w + px) * 4;
+          const v = (px + py) % 2 === 0 ? 240 : 20;
+          data[idx] = v;
+          data[idx + 1] = v;
+          data[idx + 2] = v;
+          data[idx + 3] = 255;
+        }
+      }
+      return { width: w, height: h, data };
+    });
+    const putImageData = vi.fn();
+    const drawImage = vi.fn();
+    const clearRect = vi.fn();
+    const mockCtx = {
+      drawImage,
+      clearRect,
+      getImageData,
+      putImageData,
+      save: vi.fn(),
+      restore: vi.fn(),
+      globalCompositeOperation: "source-over",
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx);
+
+    render(
+      <ImageAnnotateLightbox
+        mode="compose"
+        src={TINY_PNG_DATA_URL}
+        alt="secret-doc.png"
+        onClose={vi.fn()}
+        onSaveComposeEdit={vi.fn()}
+      />
+    );
+
+    // No redact ops initially -> live redaction canvas is not mounted
+    expect(screen.queryByTestId("image-annotate-redact-canvas")).toBeNull();
+
+    const frame = document.querySelector("[data-annotate-frame]") as HTMLElement;
+    const stage = document.querySelector("[data-annotate-stage]") as HTMLElement;
+    const img = frame.querySelector("img") as HTMLImageElement;
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 400,
+      bottom: 400,
+      width: 400,
+      height: 400,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // Simulate decoded image dimensions
+    Object.defineProperty(img, "naturalWidth", { configurable: true, value: 64 });
+    Object.defineProperty(img, "naturalHeight", { configurable: true, value: 64 });
+    Object.defineProperty(img, "complete", { configurable: true, value: true });
+    fireEvent.load(img);
+
+    // Switch to Redact tool and drag a 16x16 mosaic region [0.25..0.5, 0.25..0.5]
+    fireEvent.click(screen.getByRole("button", { name: "隐私打码" }));
+    fireEvent.pointerDown(stage, { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
+    fireEvent.pointerMove(stage, { button: 0, clientX: 200, clientY: 200, pointerId: 1 });
+
+    // Live redaction canvas mounts between <img> and <svg> and burns opaque pixel mosaic during drag
+    const redactCanvas = await screen.findByTestId("image-annotate-redact-canvas");
+    expect(redactCanvas.tagName).toBe("CANVAS");
+    const svg = frame.querySelector("svg") as SVGSVGElement;
+    expect(img.nextElementSibling).toBe(redactCanvas);
+    expect(redactCanvas.nextElementSibling).toBe(svg);
+
+    await waitFor(() => expect(putImageData).toHaveBeenCalled());
+    const dragImageData = putImageData.mock.calls.at(-1)?.[0] as ImageData;
+    expect(dragImageData.width).toBe(16);
+    expect(dragImageData.height).toBe(16);
+    // Every pixel in the 16x16 block is averaged to 130 with alpha = 255 (100% opaque)
+    expect(dragImageData.data[0]).toBe(130);
+    expect(dragImageData.data[3]).toBe(255);
+
+    // While live canvas is active during drag, SVG renders only dashed outline (never opaque/semi-transparent fill)
+    expect(svg.querySelectorAll("rect.redactDragOutline")).toHaveLength(1);
+    expect(svg.querySelectorAll("rect.redactMosaicFill")).toHaveLength(0);
+
+    // Commit drag -> canvas remains mounted with committed op, and SVG draws no fill rect over it
+    fireEvent.pointerUp(stage, { button: 0, clientX: 200, clientY: 200, pointerId: 1 });
+    await waitFor(() => {
+      expect(screen.getByTestId("image-annotate-redact-canvas")).toBeTruthy();
+      expect(svg.querySelectorAll("rect.redactDragOutline")).toHaveLength(0);
+      expect(svg.querySelectorAll("rect.redactMosaicFill")).toHaveLength(0);
+    });
+
+    // Switch to solid_dark and add a second redaction -> burns 100% opaque RGB(17,24,39,255)
+    putImageData.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "深色遮盖" }));
+    fireEvent.pointerDown(stage, { button: 0, clientX: 200, clientY: 200, pointerId: 2 });
+    fireEvent.pointerMove(stage, { button: 0, clientX: 300, clientY: 300, pointerId: 2 });
+    fireEvent.pointerUp(stage, { button: 0, clientX: 300, clientY: 300, pointerId: 2 });
+
+    await waitFor(() => expect(putImageData).toHaveBeenCalled());
+    const darkImageData = putImageData.mock.calls.at(-1)?.[0] as ImageData;
+    expect([
+      darkImageData.data[0],
+      darkImageData.data[1],
+      darkImageData.data[2],
+      darkImageData.data[3],
+    ]).toEqual([17, 24, 39, 255]);
+    expect(svg.querySelectorAll("rect.redactDarkFill")).toHaveLength(0);
+
+    // Undo both redact ops -> redaction canvas unmounts cleanly
+    const undoBtn = screen.getByRole("button", { name: /^撤销/ });
+    fireEvent.click(undoBtn);
+    expect(screen.getByTestId("image-annotate-redact-canvas")).toBeTruthy();
+    fireEvent.click(undoBtn);
+    await waitFor(() => expect(screen.queryByTestId("image-annotate-redact-canvas")).toBeNull());
+  });
+
+  it("mounts redaction canvas and uses 100% opaque SVG fallback when image pixels cannot be read", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+
+    render(
+      <ImageAnnotateLightbox
+        mode="compose"
+        src={TINY_PNG_DATA_URL}
+        alt="tainted.png"
+        onClose={vi.fn()}
+        onSaveComposeEdit={vi.fn()}
+      />
+    );
+
+    const frame = document.querySelector("[data-annotate-frame]") as HTMLElement;
+    const stage = document.querySelector("[data-annotate-stage]") as HTMLElement;
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 400,
+      bottom: 300,
+      width: 400,
+      height: 300,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "隐私打码" }));
+    fireEvent.pointerDown(stage, { button: 0, clientX: 40, clientY: 30, pointerId: 1 });
+    fireEvent.pointerMove(stage, { button: 0, clientX: 200, clientY: 120, pointerId: 1 });
+    fireEvent.pointerUp(stage, { button: 0, clientX: 200, clientY: 120, pointerId: 1 });
+
+    expect(await screen.findByTestId("image-annotate-redact-canvas")).toBeTruthy();
+    const svg = frame.querySelector("svg") as SVGSVGElement;
+    expect(svg.querySelectorAll("rect.redactMosaicFill")).toHaveLength(1);
   });
 });

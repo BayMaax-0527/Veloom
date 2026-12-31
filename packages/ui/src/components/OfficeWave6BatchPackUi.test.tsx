@@ -5,10 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetVeloomClient, setVeloomClient } from "../services/VeloomClient.js";
 import {
   canMergeSelectedToPdf,
-  computeTreeSelectionUpdate,
   isMergeablePdfFile,
-  MergeToPdfDialog,
   type MergeFilesToPdfResult,
+  MergeToPdfDialog,
   type PackCleanZipResult,
   SpaceBatchPackButtons,
   useWorkspaceBatchPack,
@@ -89,6 +88,22 @@ function BatchPackHarness({
   );
 }
 
+function SingleItemContextMenuProbe({
+  entry,
+  onItems,
+}: {
+  entry: FileEntry;
+  onItems: (items: ReturnType<ReturnType<typeof useWorkspaceBatchPack>["buildContextMenuItems"]>) => void;
+}) {
+  const batch = useWorkspaceBatchPack({
+    projectRoot: "/workspace/demo",
+    onRefresh: vi.fn(),
+    onNotify: vi.fn(),
+  });
+  onItems(batch.buildContextMenuItems(entry, []));
+  return null;
+}
+
 describe("OfficeWave6BatchPackUi", () => {
   beforeEach(() => {
     setActiveLocale("zh-CN");
@@ -120,36 +135,6 @@ describe("OfficeWave6BatchPackUi", () => {
       expect(canMergeSelectedToPdf([pdf1, jpg1, heic1, webp1])).toBe(true);
       expect(canMergeSelectedToPdf([pdf1, txt1])).toBe(false);
       expect(canMergeSelectedToPdf([pdf1, dir1])).toBe(false);
-    });
-
-    it("computes Cmd/Ctrl toggle and Shift contiguous range selection cleanly", () => {
-      const ordered = ["/p/a.pdf", "/p/b.png", "/p/c.jpg", "/p/d.pdf"];
-      const toggle1 = computeTreeSelectionUpdate({
-        prevPaths: [],
-        anchorPath: null,
-        clickedPath: "/p/a.pdf",
-        orderedPaths: ordered,
-        multiKey: true,
-      });
-      expect(toggle1).toEqual({ nextPaths: ["/p/a.pdf"], nextAnchor: "/p/a.pdf" });
-
-      const range = computeTreeSelectionUpdate({
-        prevPaths: toggle1.nextPaths,
-        anchorPath: toggle1.nextAnchor,
-        clickedPath: "/p/c.jpg",
-        orderedPaths: ordered,
-        shiftKey: true,
-      });
-      expect(range.nextPaths).toEqual(["/p/a.pdf", "/p/b.png", "/p/c.jpg"]);
-
-      const toggleOff = computeTreeSelectionUpdate({
-        prevPaths: range.nextPaths,
-        anchorPath: range.nextAnchor,
-        clickedPath: "/p/b.png",
-        orderedPaths: ordered,
-        multiKey: true,
-      });
-      expect(toggleOff.nextPaths).toEqual(["/p/a.pdf", "/p/c.jpg"]);
     });
   });
 
@@ -208,6 +193,122 @@ describe("OfficeWave6BatchPackUi", () => {
           pageCount: 5,
         })
       );
+    });
+
+    it("renders parent directory only without duplicating filename in .orderRel and uses V3 Button/Input primitives", () => {
+      const nestedZh: FileEntry = {
+        name: "01-invoice.pdf",
+        path: "/workspace/demo/财务报销/2026Q4/01-invoice.pdf",
+        relativePath: "财务报销/2026Q4/01-invoice.pdf",
+        isDirectory: false,
+        size: 2048,
+        ext: ".pdf",
+      };
+      const nestedEn: FileEntry = {
+        name: "02-receipt.png",
+        path: "/workspace/demo/docs/sub/02-receipt.png",
+        relativePath: "docs/sub/02-receipt.png",
+        isDirectory: false,
+        size: 1024,
+        ext: ".png",
+      };
+      const rootFile = makeEntry("03-cover.pdf", ".pdf");
+
+      render(
+        <MergeToPdfDialog
+          open
+          entries={[nestedZh, nestedEn, rootFile]}
+          projectRoot="/workspace/demo"
+          onClose={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      );
+
+      const dialog = screen.getByTestId("merge-pdf-dialog");
+
+      // Uses Veloom V3 primitives for filename input and action buttons
+      const filenameInput = dialog.querySelector<HTMLInputElement>("#merge-pdf-output-name");
+      expect(filenameInput).toBeTruthy();
+      expect(filenameInput?.getAttribute("data-vl-primitive")).toBe("input");
+
+      const confirmBtn = screen.getByTestId("merge-pdf-confirm-btn");
+      expect(confirmBtn.getAttribute("data-vl-primitive")).toBe("button");
+      const primitiveButtons = dialog.querySelectorAll('[data-vl-primitive="button"]');
+      // 3 rows * 3 icon controls + Cancel + Confirm = 11 V3 Button primitives
+      expect(primitiveButtons.length).toBeGreaterThanOrEqual(11);
+
+      // Order rows display parent directory only, never repeating the filename, and omit .orderRel for root files
+      const listItems = Array.from(screen.getByTestId("merge-pdf-order-list").querySelectorAll("li"));
+      expect(listItems).toHaveLength(3);
+
+      const rel0 = listItems[0]!.querySelector(".orderRel");
+      expect(rel0?.textContent).toBe("财务报销/2026Q4");
+      expect(rel0?.textContent).not.toContain("01-invoice.pdf");
+
+      const rel1 = listItems[1]!.querySelector(".orderRel");
+      expect(rel1?.textContent).toBe("docs/sub");
+      expect(rel1?.textContent).not.toContain("02-receipt.png");
+
+      const rel2 = listItems[2]!.querySelector(".orderRel");
+      expect(rel2).toBeNull();
+    });
+  });
+
+  describe("SpaceBatchPackButtons concise V3 labels & single-item context menu", () => {
+    it("auto-derives Merge into PDF only for mergeable entries and renders concise zh/en labels without trailing ellipsis", () => {
+      const mergeable = [makeEntry("a.pdf", ".pdf"), makeEntry("b.png", ".png")];
+      const { rerender } = render(
+        <SpaceBatchPackButtons
+          selectedEntries={mergeable}
+          packingZip={false}
+          onMergePdf={vi.fn()}
+          onPackZip={vi.fn()}
+        />
+      );
+
+      expect(screen.getByTestId("space-batch-merge-pdf-btn").textContent).toBe("合并为 PDF");
+      expect(screen.getByTestId("space-batch-pack-zip-btn").textContent).toBe("压缩为 .zip");
+
+      setActiveLocale("en-US");
+      rerender(
+        <SpaceBatchPackButtons
+          selectedEntries={mergeable}
+          packingZip={false}
+          onMergePdf={vi.fn()}
+          onPackZip={vi.fn()}
+        />
+      );
+      expect(screen.getByTestId("space-batch-merge-pdf-btn").textContent).toBe("Merge into PDF");
+      expect(screen.getByTestId("space-batch-pack-zip-btn").textContent).toBe("Compress to .zip");
+
+      // Non-mergeable selection hides Merge into PDF while retaining Compress to .zip
+      rerender(
+        <SpaceBatchPackButtons
+          selectedEntries={[makeEntry("notes.md", ".md"), makeEntry("a.pdf", ".pdf")]}
+          packingZip={false}
+          onMergePdf={vi.fn()}
+          onPackZip={vi.fn()}
+        />
+      );
+      expect(screen.queryByTestId("space-batch-merge-pdf-btn")).toBeNull();
+      expect(screen.getByTestId("space-batch-pack-zip-btn").textContent).toBe("Compress to .zip");
+    });
+
+    it("exposes single-item Compress to .zip context menu item when selectedEntries is empty", () => {
+      const single = makeEntry("folder", "", true);
+      let items: ReturnType<ReturnType<typeof useWorkspaceBatchPack>["buildContextMenuItems"]> = [];
+      render(
+        <SingleItemContextMenuProbe
+          entry={single}
+          onItems={(next) => {
+            items = next;
+          }}
+        />
+      );
+      const labels = items
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+        .map((i) => i.label);
+      expect(labels).toEqual(["压缩为 .zip"]);
     });
   });
 

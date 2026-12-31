@@ -68,6 +68,8 @@ export const EN_CHAT = {
     "Privacy protection active for this turn: routes to your privacy model and masks external requests locally.",
   "composer.privacyTooltipOff":
     "Mark this turn as confidential (e.g. business secrets) to force privacy model routing and masking.",
+  "composer.privacyToastOn": "Privacy protection enabled for this turn (routing to privacy model)",
+  "composer.privacyToastOff": "Privacy protection turned off for this turn (routing to standard model)",
   "composer.dropFilesHint": "Drop files or folders to attach",
   "composer.sendEnter": "Send (Enter)",
   "composer.sendCmdEnter": "Send (⌘+Enter)",

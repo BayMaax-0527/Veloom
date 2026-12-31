@@ -122,6 +122,12 @@ function AppChatComposerSeat({
     setTurnPrivacyProtected(false);
   }, [activeSessionId, activeProjectId]);
 
+  const handleTogglePrivacyProtected = useCallback(() => {
+    const next = !turnPrivacyProtected;
+    setTurnPrivacyProtected(next);
+    pushFloatingToast(next ? tr("composer.privacyToastOn") : tr("composer.privacyToastOff"));
+  }, [turnPrivacyProtected, tr]);
+
   const handleToggleTeamMode = useCallback(() => {
     if (!activeSessionId || !agentCollab) return;
     const nextEnabled = !teamMode;
@@ -558,9 +564,7 @@ function AppChatComposerSeat({
           teamMode={!inline && teamMode}
           onToggleTeamMode={!inline && activeSessionId && agentCollab ? handleToggleTeamMode : undefined}
           privacyProtected={!inline && privacyModeEnabled && turnPrivacyProtected}
-          onTogglePrivacyProtected={
-            !inline && privacyModeEnabled ? () => setTurnPrivacyProtected((v) => !v) : undefined
-          }
+          onTogglePrivacyProtected={!inline && privacyModeEnabled ? handleTogglePrivacyProtected : undefined}
           minimizedQuestion={!inline && isQuestionMinimized}
           onReopenQuestion={!inline && pendingQuestion ? () => setMinimizedQuestionId(null) : undefined}
           busySubmitMode={!inline ? effectiveBusyMode : undefined}
