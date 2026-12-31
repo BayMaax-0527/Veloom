@@ -703,3 +703,78 @@ it("inspects shuffled workbooks only for replication, expands a directory and ke
   expect(request?.attachments?.find((a) => a.name === "late.xlsx")?.replicationSingle).toBe(true);
   expect(request?.attachments?.some((a) => "replicationStructure" in a)).toBe(false);
 });
+
+it("keeps an existing replay instruction through pinyin filtering, selection and send", async () => {
+  const lite = vi.fn(async (_request: LiteRequest) => view);
+  restore = installMockVeloomClient({
+    loom2: { core: { lite } },
+    extensions: {
+      listSkills: async () => [
+        {
+          kind: "replication",
+          managedPersonalId: "reports",
+          name: "经营简报",
+          scope: "global",
+          path: "/skill",
+          description: "月度结论",
+          targetFormat: "pptx",
+          shards: [{ name: "basis", sizeBytes: 8, sha256: "x" }],
+        },
+      ],
+    },
+  }).restore;
+  render(<Host />);
+  await screen.findByText("整理今天工作区的重点进展");
+  write("/replay jyjb 更新分部口径");
+  const item = await screen.findByRole("option");
+  expect(item.textContent).toContain("PPTX · 1 个分片");
+  expect(item.querySelector(".lucide-presentation")).toBeTruthy();
+  fireEvent.mouseDown(item);
+  expect(input().value).toBe("/replay 经营简报 更新分部口径");
+  click("发送给 Loomi");
+  await waitFor(() =>
+    expect(lite.mock.calls.at(-1)?.[0]).toMatchObject({
+      selectedSkillId: "reports",
+      text: "/replay 经营简报 更新分部口径",
+    })
+  );
+});
+
+it("awaits the one in-flight folder inspection on immediate send", async () => {
+  const lite = vi.fn(async (_request: LiteRequest) => view);
+  let finish!: () => void;
+  const inspected = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const inspectReplication = vi.fn(async () => {
+    await inspected;
+    return {
+      warnings: [],
+      attachments: ["A", "B"].map((id) => ({
+        id,
+        name: "Report.xlsx",
+        kind: "file" as const,
+        path: "/reports/" + id + "/Report.xlsx",
+      })),
+    };
+  });
+  restore = installMockVeloomClient({
+    loom2: { core: { lite } },
+    quickInbox: { getDroppedFilePaths: () => ["/reports"] },
+    loomiPopup: { inspectReplication },
+  }).restore;
+  render(<Host />);
+  await screen.findByText("整理今天工作区的重点进展");
+  write("/replicate 更新报表");
+  drop();
+  click("发送给 Loomi");
+  expect(lite.mock.calls.find(([r]) => r.op === "chat")).toBeUndefined();
+  finish();
+  await waitFor(() =>
+    expect(lite.mock.calls.at(-1)?.[0]).toMatchObject({
+      op: "chat",
+      attachments: [{ path: "/reports/A/Report.xlsx" }, { path: "/reports/B/Report.xlsx" }],
+    })
+  );
+  expect(inspectReplication).toHaveBeenCalledTimes(1);
+});

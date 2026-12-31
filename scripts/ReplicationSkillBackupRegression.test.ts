@@ -35,7 +35,8 @@ const config = (root: string): PersonalSkillsContext => ({
   serialize: (op) => op(),
 });
 const shardKey = "config/skills/monthly/shards/deduct.md";
-const headerKey = "config/skills/monthly/SKILL.md";
+const headerKey = "config/skills/monthly/REFERENCE.md";
+const legacyHeaderKey = "config/skills/monthly/SKILL.md";
 const registryKey = "config/personal-skills.json";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 async function setup(t: TestContext) {
@@ -67,6 +68,122 @@ async function editArchive(src: string, edit: (zip: JSZip) => void, encrypted = 
 }
 for (const encrypted of [false, true]) {
   const mode = encrypted ? "encrypted" : "sanitized";
+  test(
+    mode + " name isolation: keep both same-name entries when restoring their shared backup",
+    async (t) => {
+      const { src, id } = await setup(t);
+      const ordinary = await savePersonalSkillOp(config(src), {
+        name: summary.name,
+        description: "普通说明",
+        body: "普通技能原文",
+      });
+      const fresh = join(src, "..", "empty");
+      await restore(fresh, await exportPayload(src, encrypted));
+      const normal = await readPersonalSkillOp(config(fresh).configDir, ordinary.id);
+      const table = await readPersonalSkillOp(config(fresh).configDir, id);
+      assert.equal(normal.skill.kind, undefined);
+      assert.equal(normal.body, "普通技能原文");
+      assert.equal(table.skill.kind, "replication");
+      assert.equal(table.body, summary.body);
+      assert.deepEqual(table.shards, shards);
+      assert.equal(normal.skill.pendingRestoreApproval, !encrypted);
+      assert.equal(table.skill.pendingRestoreApproval, !encrypted);
+    }
+  );
+  test(
+    mode + " name isolation: importing a reference cannot displace an unrelated local ordinary skill",
+    async (t) => {
+      const { src, id } = await setup(t);
+      const fresh = join(src, "..", "other-profile");
+      const ordinary = await savePersonalSkillOp(config(fresh), {
+        name: summary.name,
+        description: "普通说明",
+        body: "普通技能原文",
+      });
+      const incoming = await exportPayload(src, encrypted);
+      const outgoing = await exportPayload(fresh, encrypted);
+      await restore(fresh, incoming);
+      const normal = await readPersonalSkillOp(config(fresh).configDir, ordinary.id);
+      assert.equal(normal.body, "普通技能原文");
+      assert.equal(normal.skill.enabled, true);
+      const table = await readPersonalSkillOp(config(fresh).configDir, id);
+      assert.equal(table.skill.kind, "replication");
+      assert.equal(table.body, summary.body);
+      assert.deepEqual(table.shards, shards);
+      assert.notEqual(normal.skill.slug, table.skill.slug);
+      assert.equal(table.skill.pendingRestoreApproval, !encrypted);
+      if (!encrypted) await approveRestoredPersonalSkillOp(config(fresh), id);
+      await restore(fresh, incoming);
+      const again = await readPersonalSkillOp(config(fresh).configDir, id);
+      assert.equal(again.skill.path, table.skill.path);
+      assert.equal(again.skill.enabled, true);
+      // Reverse the import direction. A local reference must retain its identity and shards too.
+      await restore(src, outgoing);
+      const kept = await readPersonalSkillOp(config(src).configDir, id);
+      assert.equal(kept.skill.enabled, true);
+      assert.deepEqual(kept.shards, shards);
+      const added = await readPersonalSkillOp(config(src).configDir, ordinary.id);
+      assert.equal(added.body, "普通技能原文");
+      assert.equal(added.skill.pendingRestoreApproval, !encrypted);
+    }
+  );
+  test(
+    mode +
+      " restores legacy replication entries and current references in the same profile without changing their identity",
+    async (t) => {
+      const { src, dst, id } = await setup(t);
+      const current = await exportPayload(src, encrypted);
+      const registry = JSON.parse(await readFile(join(src, registryKey), "utf8"));
+      delete registry.skills[0].entryFile;
+      await writeFile(join(src, registryKey), JSON.stringify(registry));
+      await rename(join(src, headerKey), join(src, legacyHeaderKey));
+      const old = await exportPayload(src, encrypted);
+      const fresh = join(src, "..", "fresh");
+      await restore(fresh, current);
+      const record = await readPersonalSkillOp(config(fresh).configDir, id);
+      assert.equal(record.skill.path, join(fresh, headerKey));
+      assert.equal(record.skill.enabled, encrypted);
+      assert.equal(record.skill.pendingRestoreApproval, !encrypted);
+      assert.deepEqual(record.shards, shards);
+      await assert.rejects(readFile(join(fresh, legacyHeaderKey)), { code: "ENOENT" });
+      // A local reference is already present. Restoring an older backup must select the archived entry.
+      await restore(dst, old);
+      const legacy = await readPersonalSkillOp(config(dst).configDir, id);
+      assert.equal(legacy.skill.path, join(dst, legacyHeaderKey));
+      assert.equal(legacy.skill.pendingRestoreApproval, !encrypted);
+      assert.equal(legacy.skill.externallyModified, false);
+      assert.deepEqual(legacy.shards, shards);
+      if (!encrypted) await approveRestoredPersonalSkillOp(config(dst), id);
+      assert.equal(
+        await readPersonalSkillShard(config(dst).configDir, id, "deduct"),
+        shards[1].contentMarkdown
+      );
+      await restore(dst, current);
+      const again = await readPersonalSkillOp(config(dst).configDir, id);
+      assert.equal(again.skill.path, join(dst, headerKey));
+      assert.equal(again.skill.pendingRestoreApproval, !encrypted);
+      assert.equal(again.skill.externallyModified, false);
+      assert.deepEqual(again.shards, shards);
+    }
+  );
+  test(
+    mode + " rejects a reference whose primary file is missing even if an old SKILL.md exists",
+    async (t) => {
+      const { src, dst } = await setup(t);
+      const zipBuffer = await editArchive(
+        src,
+        (z) => {
+          z.remove(headerKey);
+          z.file(legacyHeaderKey, "stale");
+        },
+        encrypted
+      );
+      const result = await restoreBackupBuffer({ dataDir: dst, zipBuffer, passphrase });
+      assert.equal(result.ok, false);
+      assert.match(result.error ?? "", /REFERENCE\.md/);
+      assert.deepEqual(await readFile(join(dst, headerKey)), await readFile(join(src, headerKey)));
+    }
+  );
   test(
     mode + " backup restores a one-shard change and retains the full skill and approval policy",
     async (t) => {

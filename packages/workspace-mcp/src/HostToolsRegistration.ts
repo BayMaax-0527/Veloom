@@ -114,19 +114,40 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
       );
     };
 
+  if (enabledCaps.has("project_glob")) {
+    server.registerTool(
+      "glob_project_files",
+      {
+        title: "Find Project Files",
+        description:
+          "Find files within the current project, including nested folders. Use **/* to list all files or patterns such as *.xlsx. Results are project-relative and exclude protected and ignored files.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          pattern: z.string().default("**/*"),
+          subdir: z.string().optional(),
+          maxResults: z.number().optional(),
+          includeHidden: z.boolean().optional(),
+        },
+      },
+      forward("glob_project_files")
+    );
+  }
+
   if (enabledCaps.has("skill")) {
     server.registerTool(
       "veloom_read_skill",
       {
         title: "Read Enabled Veloom Skill Instructions",
         description:
-          "Read an enabled Veloom skill by its catalog name from <veloom_active_skills>. Omit shard for SKILL.md and the index, or request one named shard from the index.",
+          "Read the selected parameter reference table or an enabled Veloom skill by name. Omit shard for the main document and index, or request one named shard from the index.",
         annotations: { readOnlyHint: true, destructiveHint: false },
         inputSchema: {
           name: z
             .string()
             .min(1)
-            .describe("Catalog name of the enabled skill (e.g. veloom-intelligent-ui, veloom-charts)"),
+            .describe(
+              "Name of the selected reference table or enabled skill (e.g. veloom-intelligent-ui, veloom-charts)"
+            ),
           shard: z.string().regex(SKILL_SHARD_NAME).optional().describe("Shard ID without .md"),
         },
       },
@@ -143,11 +164,12 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
     server.registerTool(
       "veloom_save_personal_skill",
       {
-        title: "Review and Save a Personal Skill",
+        title: "Review and Save a Parameter Reference Table or Personal Skill",
         description: [
-          "Submit a user-requested personal skill to Veloom. For /replicate, independently regenerate and verify the deliverable first. Keep reusable rules and dimensions, remove credentials and local home paths.",
-          "For create provide name, description and stepsMarkdown (outline up to 64 KiB UTF-8). Optional shards contain up to 48 KiB each, at most 24.",
-          "Use mode=update for a requested lasting change to the selected skill or overwriteManagedId. Send only changes. Only removeShards deletes sections.",
+          "The replication method is built in. For /replicate create one work item (kind=replication) with core logic in referenceMarkdown and adjustable baselines in parametersMarkdown. For /replay update only the requested part. Remove credentials and local home paths.",
+          "Use rehearse={} for an independent clean run before review on /replicate.",
+          "For create provide name, description and both Markdown fields (up to 64 KiB for logic and 48 KiB for parameters). For user-requested ordinary personal skills use stepsMarkdown instead. Optional shards contain up to 48 KiB each, at most 24.",
+          "Use mode=update for a requested lasting change to the selected reference table or skill, or specify overwriteManagedId. Send only changes. Only removeShards deletes sections.",
           "Keep each call under 512 KiB including JSON. Use stageOnly=true for intermediate batches. Omit it on the final call for one editable review of the whole draft.",
         ].join(" "),
         annotations: { readOnlyHint: false, destructiveHint: false },
@@ -197,6 +219,8 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
       },
       forward("veloom_job_list")
     );
+  }
+  if (enabledCaps.has("jobs") || enabledCaps.has("job_output")) {
     server.registerTool(
       "veloom_job_output",
       {
@@ -220,6 +244,8 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
       },
       forward("veloom_job_output")
     );
+  }
+  if (enabledCaps.has("jobs")) {
     server.registerTool(
       "veloom_job_kill",
       {

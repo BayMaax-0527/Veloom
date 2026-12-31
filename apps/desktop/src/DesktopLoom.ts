@@ -24,16 +24,11 @@ import {
 } from "./DesktopLoomScopeOps.js";
 import { LiteAssistant } from "./LiteAssistant.js";
 import { recordDeliveryFeedback } from "./LiteDeliveryFeedback.js";
-import { LiteStateHost, type LiteStateClient } from "./LiteStateHost.js";
+import { type LiteStateClient, LiteStateHost } from "./LiteStateHost.js";
 import { interruptTemporaryMail, nextTemporaryWake } from "./LiteTemporaryScope.js";
 import { loomQuery } from "./LiteTools.js";
 import { LoomRunQueue, resolveRunFocus } from "./LoomRunQueue.js";
-import {
-  closeAllLiveSessions,
-  type MainRuntime,
-  notifyLoom2Updated,
-  revokeExtensionConnections,
-} from "./MainRuntime.js";
+import { type MainRuntime, notifyLoom2Updated, revokeExtensionConnections } from "./MainRuntime.js";
 import { migrateQuickInbox } from "./QuickInboxMigration.js";
 import { surfaceRecord } from "./SurfaceStorage.js";
 import { veloomLogger } from "./VeloomLogger.js";
@@ -412,8 +407,11 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     const updated = await this.rt.configStore.setLoomEnabled(next);
     this.rt.cachedPreferences = updated;
     await this.settingsChanged();
-    if (next) await closeAllLiveSessions(this.rt, { preserveActiveTurns: true });
-    else await revokeExtensionConnections(this.rt);
+    if (next) {
+      // Publish the new tools at the next CLI turn. Enabling Loomi does not
+      // revoke an ongoing chat's Python grant or change its project scope.
+      for (const id of this.rt.liveSessions.keys()) this.rt.deferredSessionReloads.add(id);
+    } else await revokeExtensionConnections(this.rt);
   }
   async settingsChanged() {
     invalidateCoreAcpProviderCache(this.rt);

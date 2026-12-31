@@ -13,7 +13,7 @@ import { isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
 import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
 import { t as translate } from "@veloom/shared/I18n.js";
 import { MAX_SCHEDULED_CALENDARS, scheduledCalendarOptions } from "@veloom/shared/ScheduledCalendars.js";
-import { ChevronDown, FolderOpen, FolderPlus, ShieldCheck, X } from "lucide-react";
+import { ChevronDown, FolderOpen, FolderPlus, ShieldCheck } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
@@ -23,6 +23,7 @@ import {
   SCHEDULE_PERMISSIONS as PERMISSIONS,
   SCHEDULE_TEMPLATES as TEMPLATES,
 } from "./ScheduleTaskPresets.js";
+import { PathList, ScheduleReferencePicker } from "./ScheduleTaskResources.js";
 import { ScheduleTiming } from "./ScheduleTiming.js";
 
 function isMindMap(entry: FileEntry) {
@@ -99,6 +100,7 @@ function ActiveTaskEditor({
         : "";
   const [name, setName] = useState(task?.name ?? "");
   const [prompt, setPrompt] = useState(task?.prompt ?? "");
+  const [selectedSkillId, setSelectedSkillId] = useState(task?.selectedSkillId ?? "");
   const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
   const [cron, setCron] = useState(task?.cron ?? "0 9 * * 1-5");
   const [validCron, setValidCron] = useState<string | null>(null);
@@ -241,6 +243,7 @@ function ActiveTaskEditor({
   }, [hidden, project.id, provider?.ready, providerId, showModelOptions]);
 
   function applyTemplate(template: (typeof TEMPLATES)[number]) {
+    setSelectedSkillId("");
     setActiveTemplateId(template.id);
     setName(t(template.nameKey));
     setPrompt(t(template.promptKey));
@@ -258,6 +261,7 @@ function ActiveTaskEditor({
       projectId: project.id,
       name: name.trim(),
       prompt: prompt.trim(),
+      selectedSkillId: selectedSkillId || null,
       cron: cron.trim(),
       enabled: task?.enabled ?? true,
       providerId,
@@ -277,6 +281,7 @@ function ActiveTaskEditor({
       project.id,
       name,
       prompt,
+      selectedSkillId,
       cron,
       providerId,
       modelId,
@@ -290,12 +295,16 @@ function ActiveTaskEditor({
   );
 
   const canSave = Boolean(
-    name.trim() && prompt.trim() && validCron === cron && !needsNative && task?.lastRunStatus !== "running"
+    name.trim() &&
+      (selectedSkillId || prompt.trim()) &&
+      validCron === cron &&
+      !needsNative &&
+      task?.lastRunStatus !== "running"
   );
 
   const blockReason = !name.trim()
     ? t("sk.blockNameRequired")
-    : !prompt.trim()
+    : !selectedSkillId && !prompt.trim()
       ? t("sk.blockPromptRequired")
       : validCron !== cron
         ? t("sk.blockTimingInvalid")
@@ -437,6 +446,7 @@ function ActiveTaskEditor({
                 required
                 autoFocus={!hidden && !task}
                 value={name}
+                title={name || undefined}
                 placeholder={t("sk.taskNamePlaceholder")}
                 onChange={(event) => {
                   setActiveTemplateId(null);
@@ -444,14 +454,31 @@ function ActiveTaskEditor({
                 }}
               />
             </label>
+            <ScheduleReferencePicker
+              projectPath={project.path}
+              hidden={hidden}
+              value={selectedSkillId}
+              onChange={(skill, previousName) => {
+                setSelectedSkillId(skill?.managedPersonalId ?? "");
+                if (!task && (!name.trim() || activeTemplateId || name === previousName))
+                  setName(skill?.name ?? "");
+                if (activeTemplateId) setPrompt("");
+                setActiveTemplateId(null);
+                if (!task && !projectWritesOverridden.current) {
+                  setPermissions((previous) => ({ ...previous, projectWrites: Boolean(skill) }));
+                }
+              }}
+            />
             <label className="vl-sched-stack-row">
-              <span className="vl-sched-stack-label">{t("sk.taskPrompt")}</span>
+              <span className="vl-sched-stack-label">
+                {t(selectedSkillId ? "sk.workGoal" : "sk.taskPrompt")}
+              </span>
               <textarea
                 className="vl-sched-flush-textarea"
-                required
-                rows={4}
+                required={!selectedSkillId}
+                rows={selectedSkillId ? 2 : 4}
                 value={prompt}
-                placeholder={t("sk.taskPromptPlaceholder")}
+                placeholder={t(selectedSkillId ? "sk.workGoalPlaceholder" : "sk.taskPromptPlaceholder")}
                 onChange={(event) => {
                   setActiveTemplateId(null);
                   setPrompt(event.target.value);
@@ -624,7 +651,11 @@ function ActiveTaskEditor({
                     <div key={key} className="vl-sched-switch-row">
                       <div className="vl-sched-switch-copy">
                         <div className="vl-sched-switch-title">{label}</div>
-                        <p>{t(descKey)}</p>
+                        <p>
+                          {t(
+                            key === "projectWrites" && selectedSkillId ? "sk.tableProjectWritesDesc" : descKey
+                          )}
+                        </p>
                       </div>
                       <Switch.Root
                         className="vl-switch"
@@ -862,33 +893,5 @@ function ActiveTaskEditor({
         </div>
       </footer>
     </form>
-  );
-}
-
-function PathList({
-  paths,
-  onRemove,
-  labelFor = (path) => path,
-}: {
-  paths: string[];
-  onRemove: (path: string) => void;
-  labelFor?: (path: string) => string;
-}) {
-  const { t } = useT();
-  return (
-    <div className="sched-ext-list">
-      {paths.map((path) => {
-        const label = labelFor(path);
-        const removeLabel = t("sk.removeItem", { item: label });
-        return (
-          <span className="sched-ext-tag" key={path}>
-            <span title={label}>{label}</span>
-            <button type="button" title={removeLabel} aria-label={removeLabel} onClick={() => onRemove(path)}>
-              <X size={12} />
-            </button>
-          </span>
-        );
-      })}
-    </div>
   );
 }

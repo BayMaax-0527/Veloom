@@ -11,6 +11,7 @@ import {
   isAbsoluteWorkspacePath,
   isWindowsDrivePath,
   resolveWorkspacePath,
+  sameWorkspacePath,
   stripTrailingSeparators,
 } from "@veloom/shared/WorkspacePath.js";
 import type { Image as MdastImage, Link as MdastLink, Nodes } from "mdast";
@@ -38,9 +39,19 @@ export interface MarkdownRenderContext {
   enableTimestampLinks?: boolean;
   documentFilePath?: string;
   projectRoot?: string;
+  generatedFiles?: { root?: string; paths: string[] };
   onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
   onPreviewArtifact?: PreviewArtifact;
+}
+
+// Resolve model-local and relative links only against files written by this run.
+function generatedTarget(href: string, files: MarkdownRenderContext["generatedFiles"]) {
+  if (!files?.paths.length) return null;
+  const target = parseFileHref(href.replace(/^sandbox:/i, ""), undefined, files.root);
+  if (!target) return null;
+  const path = files.paths.find((file) => sameWorkspacePath(file, target.path));
+  return path ? { ...target, path } : null;
 }
 
 export function parseFileHref(
@@ -240,7 +251,9 @@ export function renderInlineNodes(
             </span>
           );
         }
-        const localTarget = parseFileHref(href, ctx.documentFilePath, ctx.projectRoot);
+        const localTarget =
+          parseFileHref(href, ctx.documentFilePath, ctx.projectRoot) ??
+          generatedTarget(href, ctx.generatedFiles);
         if (localTarget && ctx.onOpenLocalFile) {
           const kindBadge = formatFileLinkCategoryBadge(localTarget.path);
           const pdfLoc = localTarget.location?.kind === "pdf" ? localTarget.location : null;

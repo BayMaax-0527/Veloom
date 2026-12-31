@@ -7,8 +7,9 @@ import {
 import type { ReplayItem } from "@veloom/shared/Replication.js";
 import { FileText, Sparkles } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
-import { normalizeSlashCommandKey, replayChoices } from "./ComposerHelpers.js";
+import { normalizeSlashCommandKey } from "./ComposerHelpers.js";
 import styles from "./LoomiComposerMenu.module.css";
+import { ReplayIcon, type ReplaySearch, replayChoices } from "./ReplayMenu.js";
 
 export interface LoomiComposerMenuItem {
   id: string;
@@ -19,6 +20,8 @@ export interface LoomiComposerMenuItem {
   sourceLabel?: string;
   hasConflict?: boolean;
   replay?: import("@veloom/shared/Replication.js").ReplaySelection;
+  replayEnd?: number;
+  targetFormat?: ReplayItem["targetFormat"];
   template?: PromptTemplateItem;
 }
 
@@ -30,6 +33,7 @@ export function buildLoomiComposerMenuItems(params: {
   promptTemplates: readonly PromptTemplateItem[];
   conflictKeys: ReadonlySet<string>;
   locale?: VeloomLocale;
+  search?: ReplaySearch;
 }): LoomiComposerMenuItem[] {
   const { atTrigger, slashTrigger, projectFiles, compatibleSkills, promptTemplates, conflictKeys, locale } =
     params;
@@ -48,16 +52,15 @@ export function buildLoomiComposerMenuItems(params: {
   }
   if (!slashTrigger) return [];
   const q = slashTrigger.query.trim().toLowerCase();
-  const choices = replayChoices(slashTrigger.query, compatibleSkills);
+  const choices = replayChoices(slashTrigger.query, compatibleSkills, params.search, locale);
   if (choices)
     return choices.map((skill) => ({
-      id: "replay:" + skill.managedPersonalId,
+      ...skill,
+      id: "replay:" + skill.replay.selectedSkillId,
       kind: "skill",
       label: skill.name,
       subtitle: skill.description,
       insertText: "/replay " + skill.name + " ",
-      sourceLabel: skill.targetFormat?.toUpperCase(),
-      replay: { selectedSkillId: skill.managedPersonalId!, name: skill.name },
     }));
   const commands: LoomiComposerMenuItem[] = ["replicate", "replay"]
     .filter((name) => name.startsWith(q))
@@ -78,6 +81,7 @@ export function buildLoomiComposerMenuItems(params: {
     promptTemplates.map((tpl) => normalizePromptTemplateTrigger(tpl.trigger)).filter(Boolean)
   );
   const skillEntries: LoomiComposerMenuItem[] = compatibleSkills
+    .filter((s) => s.kind !== "replication")
     .filter((s) => !q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
     .slice(0, 8)
     .map((s) => {
@@ -173,7 +177,13 @@ export function LoomiComposerMenu({ kind, items, activeIndex, onSelect, onHover 
               }}
             >
               <span className={styles.itemIcon}>
-                {item.kind === "skill" ? <Sparkles size={14} /> : <FileText size={14} />}
+                {item.replay ? (
+                  <ReplayIcon format={item.targetFormat} />
+                ) : item.kind === "skill" ? (
+                  <Sparkles size={14} />
+                ) : (
+                  <FileText size={14} />
+                )}
               </span>
               <span className={styles.itemText}>
                 <span className={styles.itemLabel}>{item.label}</span>

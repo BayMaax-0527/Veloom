@@ -530,6 +530,15 @@
   padding-right: 18px;
 }
 
+/* A role badge already reserves the space beside the remove control. */
+.vl-att-file-card > button[aria-pressed] {
+  margin-inline-end: var(--vl-space-5);
+}
+
+.vl-att-file-card:has(> button[aria-pressed]) .vl-att-file-name {
+  padding-right: 0;
+}
+
 @media (hover: none), (pointer: coarse) {
   .vl-att-remove {
     opacity: 1;
@@ -566,6 +575,15 @@
 
 .vl-att-arrow.is-right {
   right: 4px;
+}
+
+/* Use the main composer's side padding without covering the first file. */
+.composer-box:not(.is-quick-bar, .is-quick-panel) .vl-att-arrow.is-left {
+  left: calc(-1 * var(--vl-space-2));
+}
+
+.composer-box:not(.is-quick-bar, .is-quick-panel) .vl-att-arrow.is-right {
+  right: calc(-1 * var(--vl-space-2));
 }
 
 .vl-lightbox {

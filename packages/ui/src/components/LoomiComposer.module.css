@@ -70,9 +70,7 @@
     grid-template-areas: "input trailing";
   }
   .lineExpanded {
-    grid-template-areas:
-      "input input input"
-      "leading . trailing";
+    grid-template-areas: var(--loomi-expanded-layout, "input input input" "leading . trailing");
     row-gap: 8px;
   }
   .lineNoLeading.lineExpanded {
@@ -210,6 +208,14 @@
     font-size: var(--vl-text-xs);
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .files {
+    max-height: var(--loomi-files-height, 100px);
+  }
+  :global(html[data-loomi-popup]) .files ~ .lineExpanded textarea {
+    max-height: var(--loomi-file-input-height, 4lh);
+    margin-block: var(--vl-space-1-5);
+    padding-block: 0;
   }
   .context {
     justify-content: space-between;

@@ -5,18 +5,18 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
-  RepeatToolTracker,
-  TOOL_NOT_STARTED,
-  TOOL_OUTCOME_UNKNOWN,
-  TOOL_TIMEOUT_CODE,
-  TurnInbox,
   buildLatestReminder,
   canonicalizeJsonArgs,
   executeToolBatch,
   isDefaultConcurrencySafeTool,
+  RepeatToolTracker,
   repairDanglingTimelineBlocks,
   repairDanglingWireToolCalls,
   runApiTurn,
+  TOOL_NOT_STARTED,
+  TOOL_OUTCOME_UNKNOWN,
+  TOOL_TIMEOUT_CODE,
+  TurnInbox,
   withToolTimeout,
 } from "@veloom/acp-gateway";
 import { ConfigStore } from "@veloom/config-store";
@@ -490,8 +490,8 @@ test("SQLite v7 migration, SessionRecoveryManager crash-loop guard, permission p
   assert.deepEqual(tablesAfterV7, tablesBefore, "v7 migration must add zero shadow tables");
 
   const report = runDesktopMigrations(raw);
-  assert.deepEqual(report.appliedVersions, [8, 9, 10]);
-  assert.equal(getDatabaseUserVersion(raw), 10);
+  assert.deepEqual(report.appliedVersions, [8, 9, 10, 11]);
+  assert.equal(getDatabaseUserVersion(raw), 11);
   const tablesAfterLatest = new Set(
     (
       raw

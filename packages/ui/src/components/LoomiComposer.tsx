@@ -42,7 +42,6 @@ import {
   attachFiles,
   isHeicImageFile,
   type LoomiComposerDrafts,
-  loomiChatAttachments,
   readLoomiPastedImage as readImage,
   setFileRole,
   useLoomiReplicationInputs,
@@ -55,6 +54,7 @@ import {
 } from "./LoomiComposerMenu.js";
 import { useLoomiModel } from "./LoomiModelChoice.js";
 import type { LoomiProps } from "./ProactiveAgentView.js";
+import { useReplaySearch } from "./ReplayMenu.js";
 import replicationStyles from "./ReplicationComposer.module.css";
 import { ReplicationRole } from "./ReplicationRole.js";
 import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
@@ -93,6 +93,7 @@ type ComposerProps = Pick<
   defaultProviderId?: string | null;
   defaultModelId?: string | null;
   skills?: ReplayItem[];
+  supplement?: "replicate" | "replay";
   listProjectFiles?: () => Promise<Array<{ name: string; relativePath: string }>>;
   unavailable?: boolean;
   onSpeechActiveChange?: (active: boolean) => void;
@@ -110,6 +111,7 @@ export function LoomiComposer({
   defaultProviderId,
   defaultModelId,
   skills: propSkills,
+  supplement,
   promptTemplates = [],
   listProjectFiles,
   unavailable,
@@ -145,14 +147,13 @@ export function LoomiComposer({
   const [projectFiles, setProjectFiles] = useState<Array<{ name: string; relativePath: string }>>([]);
   const [loadedSkills, setLoadedSkills] = useState<ReplayItem[]>([]);
   const filesLoadedForRef = useRef<string | null>(null);
-  const skillsLoadedForRef = useRef<string | null>(null);
   const collapsedWidthRef = useRef<number>(0);
   const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const { mode: current, key, draft } = agent.current(enabled);
   const submittingChat = submittingChatKey === key;
   const { text: input, attachments, copies } = draft;
-  const roles = useLoomiReplicationInputs(agent, enabled, project?.id);
+  const { roles, fileLabel, ready } = useLoomiReplicationInputs(agent, enabled, project?.id, supplement);
   const paths = attachments.flatMap((item) => (item.kind === "file" ? [item.path] : []));
   const images = attachments.filter((item) => item.kind === "image");
   const chat = current === "chat",
@@ -252,18 +253,11 @@ export function LoomiComposer({
     };
   }, [atMenuOpen, project, listProjectFiles, client.files]);
   useEffect(() => {
-    if (!slashMenuOpen) return;
-    if (propSkills) {
-      setLoadedSkills(propSkills);
-      return;
-    }
-    const keyScope = project?.path ?? "__global__";
-    if (skillsLoadedForRef.current === keyScope) return;
+    if (!slashMenuOpen || propSkills) return;
     let active = true;
     void Promise.resolve(client.extensions?.listSkills?.(project?.path))
       .then((list) => {
         if (active && Array.isArray(list)) {
-          skillsLoadedForRef.current = keyScope;
           setLoadedSkills(list);
         }
       })
@@ -275,6 +269,7 @@ export function LoomiComposer({
   const loomiConflictKeys = useMemo(() => {
     const keys = new Set<string>();
     for (const sk of compatibleSkills) {
+      if (sk.kind === "replication") continue;
       const k = normalizeSlashCommandKey(sk.name);
       if (k) keys.add(k);
     }
@@ -282,19 +277,17 @@ export function LoomiComposer({
   }, [compatibleSkills]);
 
   const menuKind: "file" | "skill" | null = atTrigger ? "file" : slashTrigger ? "skill" : null;
-  const menuItems = useMemo<LoomiComposerMenuItem[]>(
-    () =>
-      buildLoomiComposerMenuItems({
-        atTrigger,
-        slashTrigger,
-        projectFiles,
-        compatibleSkills,
-        promptTemplates,
-        conflictKeys: loomiConflictKeys,
-        locale,
-      }),
-    [atTrigger, slashTrigger, projectFiles, compatibleSkills, promptTemplates, loomiConflictKeys, locale]
-  );
+  const search = useReplaySearch(slashTrigger?.query, compatibleSkills);
+  const menuItems = buildLoomiComposerMenuItems({
+    atTrigger,
+    slashTrigger,
+    projectFiles,
+    compatibleSkills,
+    promptTemplates,
+    conflictKeys: loomiConflictKeys,
+    search,
+    locale,
+  });
   useEffect(() => {
     setMenuIndex(0);
   }, [menuKind, atTrigger?.query, slashTrigger?.query]);
@@ -338,7 +331,9 @@ export function LoomiComposer({
       nextText = input.slice(0, atTrigger.start) + item.insertText + input.slice(caretPos);
       nextCaret = atTrigger.start + item.insertText.length;
     } else if (slashTrigger) {
-      nextText = item.insertText + input.slice(caretPos);
+      nextText =
+        item.insertText +
+        (item.replay ? input.slice(item.replayEnd ?? caretPos).trimStart() : input.slice(caretPos));
       nextCaret = item.insertText.length;
     }
     if (item.replay) agent.edit(key, { text: nextText, domain, replay: item.replay });
@@ -508,16 +503,19 @@ export function LoomiComposer({
         if (agent.selection?.cardId && !card) return agent.setError(t("lc.comp.cardUnavailable"));
         if (agent.selection?.productId && !agent.product)
           return agent.setError(t("lc.comp.productUnavailable"));
-        setSubmittingChatKey(key);
         const scope = loomiScope(key, domain);
         const items = references(scope);
         const prompt =
           input.trim() ||
           (externalSelection ? t("lc.comp.defaultSelectionPrompt") : t("lc.comp.defaultAttachPrompt"));
         const text = items.length ? await withReferences(prompt, items, scope) : prompt;
+        const pendingFiles = ready();
+        const prepared = Array.isArray(pendingFiles) ? pendingFiles : await pendingFiles;
+        if (!input.trim() && !prepared.length && !externalSelection) return;
+        setSubmittingChatKey(key);
         const sendAttachments = externalSelection
-          ? [...attachments, buildExternalSelectionChatAttachment(externalSelection)]
-          : attachments;
+          ? [...prepared, buildExternalSelectionChatAttachment(externalSelection)]
+          : prepared;
         if (!model.accessUnchanged()) throw new Error(t("ah.send.targetChanged"));
         const replay = replaySelection(text, draft.replay, compatibleSkills);
         const ok = await agent.run({
@@ -525,15 +523,14 @@ export function LoomiComposer({
           op: "chat",
           requestId: crypto.randomUUID(),
           text,
-          ...(sendAttachments.length ? { attachments: loomiChatAttachments(sendAttachments, text) } : {}),
+          ...(sendAttachments.length ? { attachments: sendAttachments } : {}),
           ...(project ? { projectId: project.id } : {}),
           ...(agent.product ? { productId: agent.product.id, productRevision: agent.product.revision } : {}),
           ...model.choice,
           ...model.permission,
-          focusedCardId: card?.id,
-          workId: work?.id,
-          focusedTurnId: brief?.id,
-          focusedCardIds: brief?.cardIds,
+          ...(card ? { focusedCardId: card.id } : {}),
+          ...(work ? { workId: work.id } : {}),
+          ...(brief ? { focusedTurnId: brief.id, focusedCardIds: brief.cardIds } : {}),
           domain,
         });
         if (!ok) {
@@ -688,10 +685,10 @@ export function LoomiComposer({
               return (
                 <div className={styles.file} key={path}>
                   <FileText size={14} />
-                  <span title={path}>{path.split(/[\\/]/).at(-1)}</span>
+                  <span title={path}>{fileLabel(item)}</span>
                   {roles && (
                     <ReplicationRole
-                      name={item.name}
+                      name={fileLabel(item)}
                       role={roles.get(item.id)}
                       disabled={busy}
                       onChange={(role) => setFileRole(agent, key, item.id, role)}

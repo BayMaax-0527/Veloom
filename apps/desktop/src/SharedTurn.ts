@@ -51,6 +51,7 @@ import { promptNative } from "./NativeMaterials.js";
 import { hasNativeFileSandbox } from "./OsSandboxRunner.js";
 import { executeSavePersonalSkillTool } from "./PersonalSkillTool.js";
 import { normalizeMountTable } from "./ProjectMountTable.js";
+import { createRehearsal } from "./RehearsalContext.js";
 import { continuingReplication, currentReplicationInputs } from "./ReplicationPrompt.js";
 import { prepareReplicationTurn } from "./ReplicationTurn.js";
 import { computeSyncFileRevision, recordDirectTurnArtifactLineage } from "./SharedTurnLineage.js";
@@ -95,6 +96,8 @@ export type OpenDirectWorkspaceParams = TurnInput & {
   providerId: string;
   approvalCacheKey?: string;
   reviewConnection: ReviewConnection;
+  turnModel?: TurnModel;
+  currentShield?: () => ReturnType<typeof createReversiblePiiShield> | null;
   modelId?: string | null;
   verify?: () => Promise<void>;
   managed?: boolean;
@@ -323,7 +326,10 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
       resolveProxyActive: resolveSystemProxyActive,
       webSearch,
-      workflow: interactive && rt.sessionWorkflows ? { sessionId, manager: rt.sessionWorkflows } : undefined,
+      workflow:
+        interactive && rt.sessionWorkflows
+          ? { sessionId, manager: rt.sessionWorkflows, questionsOnly: isLoomiTurn }
+          : undefined,
       jobs: canMountJobs ? { sessionId, registry: rt.jobRegistry } : undefined,
       collab,
       capabilities: {
@@ -351,6 +357,51 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
                   sessionId,
                   runId: pythonRunId,
                   loomi: isLoomiTurn,
+                  rehearse:
+                    replica &&
+                    replication?.mode === "replicate" &&
+                    params.turnModel &&
+                    (!restrictedTurn || localPython)
+                      ? createRehearsal({
+                          rt,
+                          replica,
+                          sessionId,
+                          projectRoot: project.path,
+                          localOnly: localOnlyTurn,
+                          policy: permissionPolicy,
+                          signal: toolSignal ?? signal,
+                          model: params.turnModel,
+                          shield: params.currentShield?.(),
+                          permit: async (permission) => {
+                            const ok = await task.authorize(
+                              applyTaintGateToPermission(taintGuard, "veloom_run_python", permission),
+                              toolSignal ?? signal
+                            );
+                            if (ok) await verify?.();
+                            return ok && current();
+                          },
+                          async generate(input) {
+                            let text = "";
+                            await executeDirect(rt, input.model, reviewConnection.profile, {
+                              chatSessionKey: input.sessionId,
+                              signal: input.signal,
+                              tools: input.tools,
+                              executeTool: input.execute,
+                              systemPrompt:
+                                "你在独立的临时工作目录中用内置复刻方法验证候选参数对照表。按原始材料独立计算并实际生成办公成品。用工具核对落盘文件，说明未解决的差异。",
+                              messages: [{ role: "user", content: input.prompt }],
+                              fetchImpl: reviewConnection.fetchImpl,
+                              callbacks: {
+                                onTextDelta: (piece) => {
+                                  text += piece;
+                                },
+                                onUsage: reviewConnection.onUsage,
+                              },
+                            });
+                            return text;
+                          },
+                        })
+                      : undefined,
                 })
             : undefined,
       },

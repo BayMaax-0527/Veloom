@@ -83,6 +83,54 @@
   .reply > * + * {
     margin-top: 12px;
   }
+  /* Keep the stop action or failure notice in view above a large draft. */
+  .reply:has(> [role="status"], > [role="alert"]) {
+    display: flex;
+    flex-direction: column;
+  }
+  .reply > [role="alert"] {
+    order: -1;
+    margin-block: 0 var(--vl-space-3);
+  }
+  .approval > [role="status"],
+  .reply > [role="status"] {
+    align-self: flex-start;
+    flex: none;
+  }
+  .reply:has(> [role="status"]) > [role="group"]:first-child {
+    overflow: auto;
+  }
+  .dialog:has(.approval) {
+    height: 100%;
+  }
+  .reply:has(> .approval) {
+    flex: 1;
+    display: block;
+  }
+  .approval {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-3);
+    max-height: 100%;
+  }
+  .approval > [data-loomi-permission-card] {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  /* Keep a live supplement composer available while the permission is pending. */
+  .dialog[data-approval-pending] > footer:has(textarea[readonly]:placeholder-shown) {
+    display: none;
+  }
+  .dialog:has(.approval) .reply ~ footer {
+    --loomi-files-height: var(--vl-space-7);
+    --loomi-expanded-layout: "leading input trailing";
+    padding-block: 0 var(--vl-space-2);
+  }
+  .dialog:has(.approval) > footer textarea {
+    max-height: 2lh;
+    padding-block: 0;
+  }
   .jumpRow {
     display: flex;
     align-items: center;
@@ -114,8 +162,19 @@
     width: 100%;
     max-width: none;
     padding: 8px 14px 18px;
-    max-height: 240px;
+    max-height: calc(100vh - 112px);
     overflow: auto;
+  }
+  /* Leave room for the reply and goal controls when a draft survives an error. */
+  .dialog:has([data-goal-status]) footer,
+  .reply ~ footer {
+    --loomi-files-height: calc(2 * var(--vl-space-7) + var(--vl-space-1-5));
+  }
+  .dialog:has([data-goal-status]) .reply ~ footer {
+    --loomi-file-input-height: 2lh;
+  }
+  .reply ~ footer textarea:read-only:placeholder-shown {
+    max-height: var(--vl-control-lg);
   }
 
   /* A floating panel has no room above the composer when it first opens. */

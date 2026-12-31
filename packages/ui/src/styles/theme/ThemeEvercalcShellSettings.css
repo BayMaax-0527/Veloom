@@ -519,6 +519,12 @@
   min-height: 54px;
 }
 
+/* Keep the default two rows, then grow to the existing scroll limit. */
+.composer-box:where(:not(.is-quick-bar, .is-quick-panel)) .composer-textarea {
+  field-sizing: content;
+  min-height: calc(2lh + var(--vl-space-0-5));
+}
+
 .composer-textarea {
   min-height: 36px;
   padding: 2px 4px 0;

@@ -1,10 +1,15 @@
+import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { detectPersonalSkillSensitiveRisks } from "@veloom/config-store/StorePersonalSkills.js";
+import {
+  detectPersonalSkillSensitiveRisks,
+  normalizeSkillName,
+} from "@veloom/config-store/StorePersonalSkills.js";
 import {
   personalSkillChange,
   personalSkillSave,
   personalSkillToolInput,
+  rehearsalFiles,
 } from "@veloom/shared/PersonalSkillSchemas.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
@@ -13,7 +18,9 @@ import type {
   PersonalSkillShardInput,
   SessionGoalState,
 } from "@veloom/shared/Types.js";
+import { z } from "zod";
 import type { MainRuntime } from "./MainRuntime.js";
+import type { RehearsalResult } from "./RehearsalTypes.js";
 
 // Both engines forward review requests to this process. Only batches of
 // the same task need to wait for one another.
@@ -26,7 +33,26 @@ function withDraft<T>(path: string, edit: () => Promise<T>) {
   });
 }
 
-export type ReviewContext = { sessionId: string; runId?: string; loomi?: boolean };
+export type RehearseFiles = ReturnType<typeof rehearsalFiles.parse>;
+export type ReviewContext = {
+  sessionId: string;
+  runId?: string;
+  loomi?: boolean;
+  rehearsalInputs?: RehearseFiles;
+  rehearse?: (draft: PersonalSkillReviewDraft, files: RehearseFiles) => Promise<RehearsalResult>;
+};
+export function ruleRevision(draft: PersonalSkillReviewDraft) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([draft.body, draft.targetFormat, draft.shards?.map((s) => [s.name, s.contentMarkdown])])
+    )
+    .digest("hex");
+}
+
+const stagedChange = personalSkillChange.extend({
+  rehearsalFiles: rehearsalFiles.optional(),
+  generatedRevision: z.string().optional(),
+});
 type Change = ReturnType<typeof personalSkillChange.parse>;
 
 function combine(previous: Change, next: Change): Change {
@@ -68,6 +94,8 @@ async function assemble(rt: MainRuntime, change: Change): Promise<PersonalSkillR
   const old = change.overwriteManagedId
     ? await rt.configStore.readPersonalSkill(change.overwriteManagedId)
     : undefined;
+  if (old && change.kind && (old.skill.kind ?? "general") !== change.kind)
+    throw new Error("普通技能与参数对照表不能相互覆盖。");
   const { mode: _, ...merged } = combine(
     old
       ? {
@@ -82,7 +110,11 @@ async function assemble(rt: MainRuntime, change: Change): Promise<PersonalSkillR
     change
   );
   if (!merged.name || !merged.description || !merged.body)
-    throw new Error("请补齐技能名称、简介和总纲后再提交审阅。");
+    throw new Error(
+      change.kind === "replication"
+        ? "请补齐工作名称、简介和参数对照表后再提交审阅。"
+        : "请补齐技能名称、简介和总纲后再提交审阅。"
+    );
   const draft = personalSkillSave.parse(merged);
   if (draft.kind !== "replication" && draft.body.trim().length < 16)
     throw new Error("技能步骤正文过短，请整理清楚适用条件、步骤与输出规范。");
@@ -110,8 +142,17 @@ export async function preparePersonalSkillDraft(
   context?: ReviewContext,
   signal?: AbortSignal
 ) {
-  const { stageOnly, stepsMarkdown, ...change } = personalSkillToolInput.parse(args);
-  const next: Change = stepsMarkdown === undefined ? change : { ...change, body: stepsMarkdown };
+  const { stageOnly, stepsMarkdown, referenceMarkdown, parametersMarkdown, rehearse, ...change } =
+    personalSkillToolInput.parse(args);
+  const body = referenceMarkdown ?? stepsMarkdown;
+  const next: Change = body === undefined ? change : { ...change, body };
+  if (parametersMarkdown !== undefined)
+    next.shards = [{ name: "parameters", contentMarkdown: parametersMarkdown }, ...(next.shards ?? [])];
+  if (replication || referenceMarkdown !== undefined || parametersMarkdown !== undefined) {
+    if (next.kind === "general") throw new Error("普通技能与参数对照表不能相互覆盖。");
+    next.kind = "replication";
+  }
+  if (rehearse && !context?.rehearse) throw new Error("请在提炼任务里使用独立彩排。");
   function assertTarget(change: Change) {
     if (
       change.overwriteManagedId &&
@@ -121,21 +162,33 @@ export async function preparePersonalSkillDraft(
       throw new Error("更新目标与所选技能不一致。");
   }
   assertTarget(next);
-  function bind(prior: Change) {
+  async function bind(prior: Change) {
     assertTarget(prior);
     const bound = combine(prior, next);
-    if (replication) bound.kind = "replication";
     if (bound.mode === "update" || bound.overwriteManagedId) {
+      if (stepsMarkdown !== undefined) bound.kind ??= "general";
       bound.mode = "update";
       bound.overwriteManagedId ??= replication?.skillId;
-      if (!bound.overwriteManagedId) throw new Error("请指定需要更新的受管技能。");
+      // A follow-up after the goal has finished can carry only a name. Use the merged draft's kind.
+      if (!bound.overwriteManagedId && bound.name) {
+        const name = normalizeSkillName(bound.name);
+        const matches = (await rt.configStore.listManagedPersonalSkills()).filter(
+          (s) => normalizeSkillName(s.name) === name && (!bound.kind || (s.kind ?? "general") === bound.kind)
+        );
+        if (matches.length === 1) bound.overwriteManagedId = matches[0]!.id;
+        else if (matches.length > 1) throw new Error("请指定要更新的是普通技能还是参数对照表。");
+      }
+      if (!bound.overwriteManagedId)
+        throw new Error(
+          bound.kind === "replication" ? "未找到要更新的参数对照表。" : "请指定需要更新的受管技能。"
+        );
     }
     return bound;
   }
   const scratch = rt.portableRuntimeService?.scratch;
   if (!context?.runId || !scratch) {
     if (stageOnly) throw new Error("分批暂存需要当前任务。");
-    return assemble(rt, bind({}));
+    return assemble(rt, await bind({}));
   }
   const lease = await scratch.acquire(context.sessionId, context.runId);
   const file = join(lease.dir, ".personal-skill-draft.json");
@@ -147,14 +200,44 @@ export async function preparePersonalSkillDraft(
         return null;
       });
       if (info && !info.isFile()) throw new Error("技能草稿文件异常。");
-      const prior = info ? personalSkillChange.parse(JSON.parse(await readFile(file, "utf8"))) : {};
-      const combined = bind(prior);
+      const {
+        generatedRevision,
+        rehearsalFiles: previousFiles,
+        ...prior
+      } = info ? stagedChange.parse(JSON.parse(await readFile(file, "utf8"))) : {};
+      const combined = await bind(prior);
       if (stageOnly) {
-        await writeStateJson(file, combined);
+        await writeStateJson(file, { ...combined, generatedRevision, rehearsalFiles: previousFiles });
         return { staged: true, shards: combined.shards?.map((part) => part.name) };
       }
       const draft = await assemble(rt, combined);
       signal?.throwIfAborted();
+      if (context.rehearse && !draft.overwriteManagedId && replication?.mode === "replicate") {
+        if (!draft.shards?.some((part) => part.name === "parameters" && part.contentMarkdown.trim())) {
+          await writeStateJson(file, { ...combined, rehearsalFiles: rehearse ?? previousFiles });
+          return {
+            staged: true,
+            next: "已暂存核心复刻逻辑。用 parametersMarkdown 补入原件可核实的参考参数，再独立彩排。",
+          };
+        }
+        const revision = ruleRevision(draft);
+        const inputs = rehearse ?? previousFiles ?? {};
+        context.rehearsalInputs = inputs;
+        if (rehearse || revision !== generatedRevision) {
+          await writeStateJson(file, { ...combined, rehearsalFiles: inputs });
+          const result = await context.rehearse(draft, inputs);
+          signal?.throwIfAborted();
+          if (result.files.length)
+            await writeStateJson(file, { ...combined, rehearsalFiles: inputs, generatedRevision: revision });
+          return {
+            staged: true,
+            rehearsal: result,
+            next: result.files.length
+              ? "仅暂存。与原件和来源逐项比对，确认后用同一工具省略 rehearse 提交审阅。"
+              : "没有生成彩排件。先核对生成过程和材料，查明原因后重试。",
+          };
+        }
+      }
       if (info) await moveToSystemTrash(file);
       return draft;
     });

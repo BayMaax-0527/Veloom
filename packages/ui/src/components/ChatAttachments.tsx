@@ -1,4 +1,5 @@
 import { t } from "@veloom/shared/I18n.js";
+import { duplicateFileFolders } from "@veloom/shared/Replication.js";
 import {
   BarChart3,
   ChevronLeft,
@@ -507,33 +508,6 @@ function UploadDisabledIllustration() {
       <path d="M44 46.7969L64 66.7969" stroke="white" strokeWidth="3.5" strokeLinecap="round" />
     </svg>
   );
-}
-
-// Two workbooks in different departments often share both a filename and a size.
-// Include enough parent folders to tell them apart on the existing second line.
-function duplicateFileFolders(attachments: PromptAttachment[]) {
-  const groups = new Map<string, PromptAttachment[]>();
-  for (const item of attachments) {
-    if (item.kind !== "file" || !item.path || item.isDirectory) continue;
-    const group = groups.get(item.name) ?? [];
-    group.push(item);
-    groups.set(item.name, group);
-  }
-  const labels = new Map<string, string>();
-  for (const group of groups.values()) {
-    if (group.length < 2) continue;
-    const folders = group.map((item) => item.path!.split(/[\\/]/).slice(0, -1));
-    for (let depth = 1; ; depth++) {
-      const tails = folders.map((parts) => parts.slice(-depth).join("/") || "/");
-      if (new Set(tails).size === group.length || folders.every((parts) => parts.length <= depth)) {
-        group.forEach((item, index) => {
-          labels.set(item.id, tails[index]);
-        });
-        break;
-      }
-    }
-  }
-  return labels;
 }
 
 /** DSH horizontal attachment rail inside the composer card. */

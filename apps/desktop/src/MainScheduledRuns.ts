@@ -1,4 +1,3 @@
-import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { AcpGatewaySession, extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
@@ -8,6 +7,7 @@ import {
   findBlockedConfigModel,
 } from "@veloom/shared/BlockedProviders.js";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
+import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import type { ScheduledTaskRecord, UsageInfo } from "@veloom/shared/Types.js";
 import { OFFICE_TOOL_NAMES, openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { dialog, shell } from "electron";
@@ -105,6 +105,67 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     throw new Error("已超出设定预算上限，后台定时任务已自动暂停（可在 设置 → 用量与预算 中调整）");
   }
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
+  const native = !isApiProviderId(task.providerId);
+  if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
+  const prepareWorkspace = async () => {
+    const options = {
+      providerId: task.providerId,
+      allowCommands: task.permissions.commands,
+      allowExternalMcp: task.permissions.externalMcp,
+      allowLoom: false,
+      scheduled: true,
+      native,
+      hasReadSkillTool: Boolean(task.selectedSkillId),
+      selectedSkillId: task.selectedSkillId ?? undefined,
+    };
+    const skillContext = await loadSkillContext(
+      rt.configStore,
+      project.path,
+      task.selectedSkillId ? "/replay" : task.prompt,
+      options
+    );
+    const scheduled = await buildScheduledPrompt(context, rt);
+    const { additionalDirectories, checkCalendarAccess } = scheduled;
+    const replay = task.selectedSkillId
+      ? await (await import("./ScheduledReplication.js")).prepareScheduledReplay(
+          rt,
+          context,
+          scheduled.inputs,
+          scheduled.missingReferences,
+          permissionPolicy
+        )
+      : undefined;
+    const prompt = [scheduled.prompt, replay?.prompt].filter(Boolean).join("\n\n");
+    const onWrite = (writtenPath: string) => {
+      replay?.written(writtenPath);
+      markAppWritten(rt, writtenPath);
+      rt.loomCore?.workspaceSaved?.(writtenPath);
+    };
+    const workspace = {
+      projectRoot: project.path,
+      projectName: project.name,
+      dataDir: rt.dataDir,
+      task: replay ? { ...task, externalPaths: scheduled.approvedPaths } : task,
+      permissionPolicy,
+      draftsDir: rt.draftsDir,
+      signal,
+      skills: skillContext.skills,
+      onWrite,
+      onDraft: () => syncNewDraftsFromDisk(rt),
+      ...replay?.workspace,
+    };
+    return {
+      prompt,
+      checkCalendarAccess,
+      skillContext,
+      workspace,
+      onWrite,
+      additionalDirectories,
+      replay,
+      approvedPaths: scheduled.approvedPaths,
+    };
+  };
+  let completed = false;
   if (isApiProviderId(task.providerId)) {
     const profileId = extractApiProfileId(task.providerId);
     const allProfiles = await rt.configStore.listApiProfiles();
@@ -200,14 +261,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       }
     };
 
-    const { prompt, checkCalendarAccess } = await buildScheduledPrompt(context, rt);
+    const { prompt, checkCalendarAccess, skillContext, workspace, replay } = await prepareWorkspace();
     const mcpSignal = rt.extensionConnections.signal;
-    const skillContext = await loadSkillContext(rt.configStore, project.path, task.prompt, {
-      providerId: task.providerId,
-      allowCommands: task.permissions.commands,
-      allowExternalMcp: task.permissions.externalMcp,
-      allowLoom: false,
-    });
     const preparedWebSearch = await prepareTurnWebSearch({
       rt,
       sessionId: run.id,
@@ -243,26 +298,14 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       loom: rt.loomCore ? scopedTools(rt, project.id, undefined, signal) : undefined,
       mcpFetch: electronFetch,
       mcpSignal,
-      projectRoot: project.path,
-      projectName: project.name,
-      dataDir: rt.dataDir,
-      task,
-      permissionPolicy,
+      ...workspace,
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
       resolveProxyActive: resolveSystemProxyActive,
       webSearch: preparedWebSearch.workspaceBinding,
-      draftsDir: rt.draftsDir,
-      signal,
       listMcpServers: () => rt.configStore.listMcpServersWithAuth(task.providerId),
       confirmExternal: (request, callSignal) =>
         confirmScheduledExternal(rt, task, request, callSignal ?? signal),
-      skills: skillContext.skills,
       cliPlugins: skillContext.cli,
-      onDraft: () => syncNewDraftsFromDisk(rt),
-      onWrite: (writtenPath) => {
-        markAppWritten(rt, writtenPath);
-        rt.loomCore?.workspaceSaved?.(writtenPath);
-      },
     });
     let turnStarted = false;
     try {
@@ -372,16 +415,16 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       );
       if (outcome.value.stopReason === "cancelled") throw new Error("引擎已停止执行");
       checkTurnCompletion(outcome.value.stopReason);
+      completed = true;
     } finally {
       if (turnStarted || tokensReported || accCostAmount > 0) recordScheduleApiUsage();
       await toolset.dispose();
+      await replay?.finish(completed);
     }
     return;
   }
 
-  if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
   assertAllowedCliProvider({ providerId: task.providerId });
-  const { prompt, additionalDirectories, checkCalendarAccess } = await buildScheduledPrompt(context, rt);
   const provider = (
     await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false, includeAuthStatus: true })
   ).find((item) => item.id === task.providerId);
@@ -399,11 +442,21 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     throw new Error(`引擎「${task.providerId}」尚未就绪`);
   }
   signal.throwIfAborted();
+  const {
+    prompt,
+    checkCalendarAccess,
+    skillContext,
+    workspace,
+    onWrite,
+    additionalDirectories,
+    replay,
+    approvedPaths,
+  } = await prepareWorkspace();
   let lastUsage: UsageInfo | null = null;
   let promptResult: Awaited<ReturnType<AcpGatewaySession["prompt"]>> | null = null;
   let resolvedModelId: string | null = task.modelId ?? null;
   let acpPromptStarted = false;
-  let authorizedReadPaths: string[] = [...additionalDirectories, ...task.externalPaths];
+  let authorizedReadPaths: string[] = [...approvedPaths];
   const relayGuard = createScheduledAcpRelayGuard(task.providerId);
   const baseEnv = await engineSpawnEnv(rt, provider);
   const preparedLaunch = await prepareInteractiveProviderLaunch({
@@ -442,6 +495,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   });
   let loomBridge: Awaited<ReturnType<typeof openOfficeWriteApproval>> | undefined;
   let guardedMcp: Awaited<ReturnType<typeof openScheduledMcp>> | undefined;
+  let replayHost: Awaited<ReturnType<typeof buildApiWorkspaceToolset>> | undefined;
   const stop = () => {
     abortClose = client.close();
   };
@@ -449,18 +503,25 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   try {
     await client.connect();
     const canRunNative = task.permissions.nativeAgent && !scheduleBlockReason(task);
-    if ((rt.loomCore || task.permissions.projectWrites) && canRunNative) {
+    if (replay && canRunNative)
+      replayHost = await buildApiWorkspaceToolset({ ...workspace, listMcpServers: async () => [] });
+    if ((rt.loomCore || task.permissions.projectWrites || replay) && canRunNative) {
       loomBridge = await openOfficeWriteApproval(
         async () => false,
-        (writtenPath) => {
-          markAppWritten(rt, writtenPath);
-          rt.loomCore?.workspaceSaved?.(writtenPath);
-        },
-        rt.loomCore ? scopedTools(rt, project.id, undefined, signal) : undefined
+        onWrite,
+        rt.loomCore ? scopedTools(rt, project.id, undefined, signal) : undefined,
+        replay
+          ? async (name, args, toolSignal) => {
+              if (!replayHost || !replay.hostNames.includes(name))
+                return { isError: true, outputText: "该定时任务未授权此工具" };
+              return replayHost.executeTool(name, args, AbortSignal.any([promptSignal, toolSignal]));
+            }
+          : undefined
       );
     }
     const servers = await buildMcpServersForSession(rt, project, task, loomBridge?.endpoint, {
       loomToolsEnabled: Boolean(rt.loomCore && loomBridge),
+      hostTools: replay?.hostTools,
     });
     const workspaceServer = servers[0];
     if (task.permissions.externalMcp) {
@@ -484,10 +545,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
             writable: task.permissions.projectWrites,
             dataDir: rt.dataDir,
             protectedFilePatterns: permissionPolicy.protectedFilePatterns,
-            onWrite: (writtenPath) => {
-              markAppWritten(rt, writtenPath);
-              rt.loomCore?.workspaceSaved?.(writtenPath);
-            },
+            onWrite,
           }
         );
         servers.push(guardedMcp.definition);
@@ -502,24 +560,17 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         }
       }
     }
-    const skillContext = await loadSkillContext(rt.configStore, project.path, task.prompt, {
-      providerId: task.providerId,
-      allowCommands: task.permissions.commands,
-      allowExternalMcp: task.permissions.externalMcp,
-      allowLoom: false,
-      native: true,
-    });
     const directories = [
       ...new Set([...additionalDirectories, ...skillContext.skills.map((skill) => dirname(skill.path))]),
     ];
-    authorizedReadPaths = [...new Set([...directories, ...task.externalPaths])];
+    authorizedReadPaths = [...new Set([...directories, ...approvedPaths])];
     const created = await client.createSession({
       cwd: project.path,
       mcpServers: servers,
       additionalDirectories: directories,
     });
     if (workspaceServer) {
-      const tools: string[] = ["veloom_read_document"];
+      const tools: string[] = ["veloom_read_document", ...(replay?.hostNames ?? [])];
       if (task.permissions.projectWrites) tools.push(...OFFICE_TOOL_NAMES);
       if (rt.loomCore && loomBridge) tools.push("veloom_loom_search", "veloom_loom_work");
       relayGuard.bind(created.sessionId, workspaceServer.name, tools);
@@ -543,6 +594,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     if (blockedModelError) throw blockedModelError;
     if (promptResult.stopReason === "cancelled") throw new Error("引擎已停止执行");
     checkTurnCompletion(promptResult.stopReason);
+    completed = true;
   } finally {
     if (acpPromptStarted || promptResult || lastUsage) {
       try {
@@ -568,6 +620,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     } finally {
       await loomBridge?.close();
       await guardedMcp?.close();
+      await replayHost?.dispose();
+      await replay?.finish(completed);
     }
   }
 }

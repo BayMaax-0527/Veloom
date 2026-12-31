@@ -1,9 +1,9 @@
-import { configuredValue } from "./CoreConnectorProcess.js";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import type { PluginManifest, SkillInfo } from "@veloom/shared/Types.js";
 import { hash, type ModelResponse, type Request } from "@veloom/context-loom/core/Contracts.js";
 import type { ConnectorReadEffect } from "@veloom/shared/ConnectorReadTypes.js";
+import type { PluginManifest, SkillInfo } from "@veloom/shared/Types.js";
+import { configuredValue } from "./CoreConnectorProcess.js";
 import type { ConnectorHost } from "./CoreConnectorSession.js";
 
 function includesAnyTerm(text: string, terms: readonly string[]): boolean {
@@ -456,7 +456,7 @@ export async function loadSkillGuidesForCli(
   const deduped = new Map<string, SkillInfo>();
   for (const list of skillLists) {
     for (const s of list) {
-      if (!deduped.has(s.name)) deduped.set(s.name, s);
+      if (s.kind !== "replication" && !deduped.has(s.name)) deduped.set(s.name, s);
     }
   }
   const matched = [...deduped.values()]

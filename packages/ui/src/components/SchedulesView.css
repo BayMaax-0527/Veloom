@@ -351,6 +351,43 @@
     overflow-x: auto;
   }
 
+  .schedule-run-detail .vl-sched-flush-textarea {
+    min-height: 44px;
+  }
+
+  .schedule-run-question {
+    white-space: pre-wrap;
+  }
+
+  .schedule-run-file {
+    max-width: 100%;
+  }
+
+  .schedule-run-file > svg {
+    flex: none;
+  }
+
+  .schedule-run-file > span,
+  .schedule-run-detail .sched-ext-tag > span {
+    white-space: normal;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .schedule-reference-scope {
+    overflow-wrap: anywhere;
+  }
+
+  .schedule-page .schedule-reference-select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding-left: 0;
+    text-align: left;
+    text-align-last: left;
+    text-overflow: ellipsis;
+  }
+
   .schedule-run-actions {
     display: flex;
     align-items: center;

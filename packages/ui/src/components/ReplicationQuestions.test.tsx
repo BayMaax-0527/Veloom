@@ -111,7 +111,7 @@ it("shows one Markdown question from workflow and goal, steers an interruption, 
   });
 });
 
-async function popup(live: boolean) {
+async function popup(live: boolean, folder = false) {
   const controlReplication = vi.fn().mockResolvedValue({ ok: true });
   const chat = vi.fn();
   const hide = vi.fn();
@@ -121,6 +121,19 @@ async function popup(live: boolean) {
     pendingQuestion: question,
   };
   const getReplication = vi.fn(async () => state);
+  const inspectReplication = vi.fn(async (paths: string[]) => ({
+    warnings: [],
+    attachments: paths.flatMap((path) =>
+      path === "/folder"
+        ? ["东部", "西部"].map((id) => ({
+            id,
+            kind: "file" as const,
+            name: "明细.xlsx",
+            path: path + "/" + id + "/明细.xlsx",
+          }))
+        : [{ id: "item", name: "明细.xlsx", kind: "file" as const, path }]
+    ),
+  }));
   let notify!: (sid: string) => void;
   restore = installMockVeloomClient({
     loomiPopup: {
@@ -149,13 +162,14 @@ async function popup(live: boolean) {
       chat,
       hide,
       controlReplication,
+      inspectReplication,
       getReplication,
       onReplicationChanged: (fn) => {
         notify = fn;
         return () => {};
       },
     },
-    quickInbox: { getDroppedFilePaths: () => ["/folder/明细.xlsx"] },
+    quickInbox: { getDroppedFilePaths: () => [folder ? "/folder" : "/folder/明细.xlsx"] },
   }).restore;
   render(<LoomiDialog />);
   await screen.findByText(question.header!);
@@ -166,6 +180,7 @@ async function popup(live: boolean) {
     chat,
     hide,
     controlReplication,
+    inspectReplication,
     update: (next: SessionGoalState | null) =>
       act(async () => {
         state.goal = next;
@@ -174,6 +189,26 @@ async function popup(live: boolean) {
       }),
   };
 }
+it("expands a supplementary folder during a waiting replay without a second slash command", async () => {
+  const { controlReplication, inspectReplication } = await popup(true, true);
+  fireEvent.drop(screen.getByRole("dialog"), {
+    dataTransfer: { types: ["Files"], files: [new File(["data"], "folder")] },
+  });
+  await screen.findByText("东部/明细.xlsx");
+  expect(screen.getByText("西部/明细.xlsx")).toBeTruthy();
+  expect(inspectReplication).toHaveBeenCalledExactlyOnceWith(["/folder"], "project", "replay");
+  send("补上两个部门");
+  await waitFor(() =>
+    expect(controlReplication).toHaveBeenCalledExactlyOnceWith(sessionId, {
+      text: "补上两个部门",
+      attachments: [
+        expect.objectContaining({ path: "/folder/东部/明细.xlsx" }),
+        expect.objectContaining({ path: "/folder/西部/明细.xlsx" }),
+      ],
+    })
+  );
+});
+
 it("routes an actual drop and free-form interjection to the waiting popup run, keeping the question available", async () => {
   const { chat, controlReplication, hide } = await popup(true);
   verifyRound();
@@ -224,4 +259,21 @@ it("shows the reply to a restored question in the originating popup", async () =
   controlReplication.mockResolvedValueOnce({ ok: true, reply: { text: "本期已按业务月重算并完成核对" } });
   send("按业务月汇总");
   expect(await screen.findByText("本期已按业务月重算并完成核对")).toBeTruthy();
+});
+
+it("sends a new Loomi popup request without unsupported workbench keys even when they are undefined", async () => {
+  const { chat, update } = await popup(false, true);
+  await update(null);
+  fireEvent.drop(screen.getByRole("dialog"), {
+    dataTransfer: { types: ["Files"], files: [new File(["data"], "folder")] },
+  });
+  send("/replicate 提炼月报");
+  await waitFor(() => expect(chat).toHaveBeenCalledOnce());
+  const options = chat.mock.calls[0][2];
+  expect(options.attachments.map((a: { path: string }) => a.path)).toEqual([
+    "/folder/东部/明细.xlsx",
+    "/folder/西部/明细.xlsx",
+  ]);
+  for (const key of ["focusedCardId", "focusedTurnId", "focusedCardIds", "workId"])
+    expect(Object.hasOwn(options, key)).toBe(false);
 });

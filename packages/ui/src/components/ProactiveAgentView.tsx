@@ -891,6 +891,7 @@ export function ProactiveAgentView(props: LoomiProps) {
         <LoomiComposer
           {...props}
           agent={replication.composer}
+          supplement={replication.supplement}
           enabled={!!enabled}
           readsRecords={snapshot?.options.selection.captures}
           models={view?.models}

@@ -1,4 +1,3 @@
-import { chatSurfaceSchema } from "./SurfaceStorage.js";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -7,12 +6,13 @@ import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import {
   applyBaselineSchemaAndLegacyColumns,
   applyScheduledTaskTriggersAndCleanup,
+  type FtsState,
   initFtsIndex,
   runTransaction,
   SCHEMA_V1_FINGERPRINT,
   SCHEMA_V2_FINGERPRINT,
-  type FtsState,
 } from "./DatabaseSchema.js";
+import { chatSurfaceSchema } from "./SurfaceStorage.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 export interface DesktopMigrationStep {
@@ -270,6 +270,25 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     name: "egress_ledger_and_artifact_lineage",
     checksumSource: EGRESS_AND_LINEAGE_DDL,
     up: (db) => db.exec(EGRESS_AND_LINEAGE_DDL),
+  },
+  {
+    version: 11,
+    name: "scheduled_replication",
+    checksumSource: "scheduled_tasks(selected_skill_id TEXT)+scheduled_task_runs(replication_json TEXT)",
+    up: (db) => {
+      for (const [table, column] of [
+        ["scheduled_tasks", "selected_skill_id"],
+        ["scheduled_task_runs", "replication_json"],
+      ]) {
+        if (
+          !db
+            .prepare(`PRAGMA table_info(${table})`)
+            .all()
+            .some((c) => c.name === column)
+        )
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+      }
+    },
   },
 ];
 

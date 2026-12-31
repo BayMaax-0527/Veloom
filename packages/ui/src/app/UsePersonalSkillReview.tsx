@@ -18,7 +18,7 @@ export function usePersonalSkillReview(onSaved?: () => Promise<void>) {
           queue.some((item) => item.requestId === ev.requestId) ? queue : [...queue, ev]
         );
       } else if (ev.type === "personal_skill_review_resolved") {
-        if (ev.loomi && ev.saved) void onSaved?.().catch(() => {});
+        if (ev.saved) void onSaved?.().catch(() => {});
         setPending((queue) => queue.filter((item) => item.requestId !== ev.requestId));
       } else if (ev.type === "app_state_restored") {
         setPending([]);
@@ -34,8 +34,7 @@ export function usePersonalSkillReview(onSaved?: () => Promise<void>) {
       initialDraft={request.draft}
       onClose={(saved) => {
         setPending((queue) => queue.filter((item) => item.requestId !== request.requestId));
-        if (saved) void onSaved?.().catch(() => {});
-        else
+        if (!saved)
           void getVeloomClient().extensions.resolvePersonalSkillReview?.(request.requestId, {
             approved: false,
           });
@@ -50,7 +49,10 @@ export function usePersonalSkillReview(onSaved?: () => Promise<void>) {
           ...(removeShards ? { removeShards } : {}),
         });
         if (result?.ok) return null;
-        return result?.error ?? t("pc.skills.saveFailed");
+        return (
+          result?.error ??
+          t(request.draft.kind === "replication" ? "pc.references.saveFailed" : "pc.skills.saveFailed")
+        );
       }}
     />
   ) : null;

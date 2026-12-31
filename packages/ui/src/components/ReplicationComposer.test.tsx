@@ -1,13 +1,14 @@
-import { renderAppComposer } from "../app/AppComposerAndChat.js";
-import type { AppState } from "../app/UseAppState.js";
-import { useChatText } from "../app/UseChatSessionMemory.js";
-import { clearSessionDraft } from "../app/WorkspaceSessionStorage.js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PromptAttachment, SkillInfo } from "@veloom/shared/Types.js";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { MOCK_DEFAULT_PREFERENCES, installMockVeloomClient } from "../services/VeloomClient.js";
+import { renderAppComposer } from "../app/AppComposerAndChat.js";
+import type { AppState } from "../app/UseAppState.js";
+import { useChatText } from "../app/UseChatSessionMemory.js";
+import { clearSessionDraft } from "../app/WorkspaceSessionStorage.js";
+import { installMockVeloomClient, MOCK_DEFAULT_PREFERENCES } from "../services/VeloomClient.js";
 import { Composer } from "./Composer.js";
+import { buildSlashOptions } from "./ComposerHelpers.js";
 import { buildLoomiComposerMenuItems } from "./LoomiComposerMenu.js";
 
 const skills: SkillInfo[] = [
@@ -16,6 +17,7 @@ const skills: SkillInfo[] = [
     kind: "replication",
     description: "按部门汇总净额与内部抵销",
     targetFormat: "xlsx",
+    shards: ["来源", "规则"].map((name) => ({ name, sizeBytes: 10, sha256: "x" })),
     managedPersonalId: "monthly",
     path: "/owned",
     scope: "global",
@@ -225,6 +227,24 @@ it("replication: Loomi uses the same saved skill selection", () => {
     conflictKeys: new Set(),
   });
   expect(items.map((s) => s.insertText)).toEqual(["/replay 集团 月报 "]);
+  expect(items[0].sourceLabel).toBe("XLSX · 2 个分片");
+});
+
+it("filters replay skills by full pinyin or initials and preserves existing instructions and files", async () => {
+  const onSend = vi.fn();
+  render(<Host onSend={onSend} />);
+  const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+  for (const query of ["jituanyuebao", "JTYB 本月按万元汇总"]) {
+    const value = "/replay " + query;
+    fireEvent.change(input, { target: { value, selectionStart: value.length } });
+    const result = await screen.findByRole("option");
+    expect(result.textContent).toContain("XLSX · 2 个分片");
+    expect(result.querySelector(".lucide-file-spreadsheet")).toBeTruthy();
+  }
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input.value).toBe("/replay 集团 月报 本月按万元汇总");
+  expect(screen.getByText("集团经营月报.pptx")).toBeTruthy();
+  expect(onSend).not.toHaveBeenCalled();
 });
 
 it("draft selection survives a rename and restart, including busy Enter, and releases on an edited skill name", async () => {
@@ -307,4 +327,20 @@ it("draft selection survives a rename and restart, including busy Enter, and rel
   } finally {
     clearSessionDraft("test-project", "selection-session");
   }
+});
+
+it("lists a named parameter table only in replay and keeps a same-name ordinary skill callable", () => {
+  expect(buildSlashOptions("集团", [], skills).map((x) => x.description)).toEqual(["普通技能"]);
+  const entries = buildLoomiComposerMenuItems({
+    atTrigger: null,
+    slashTrigger: { query: "集团" },
+    projectFiles: [],
+    compatibleSkills: skills,
+    promptTemplates: [],
+    conflictKeys: new Set(),
+  });
+  expect(entries.map((x) => x.subtitle)).toEqual(["普通技能"]);
+  expect(buildSlashOptions("replay 集团", [], skills).map((x) => x.description)).toEqual([
+    skills[0].description,
+  ]);
 });

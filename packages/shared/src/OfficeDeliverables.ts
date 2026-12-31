@@ -19,6 +19,7 @@ import JSZip from "jszip";
 import { rasterizeVeloomChartToPng } from "./ChartRasterizer.js";
 import type { FlexibleChartInput, VeloomChartBlock } from "./charts/ChartSchema.js";
 import { markdownToDocxSections } from "./OfficeMarkdown.js";
+
 export { markdownToDocxSections, markdownToPptxSlides } from "./OfficeMarkdown.js";
 
 export interface DocxSectionSpec {
@@ -464,6 +465,7 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
       const row = ws.addRow(normalized);
       row.height = 21;
       row.eachCell((cell, colNumber) => {
+        if (!writer && cell.formula) workbook.calcProperties.fullCalcOnLoad = true;
         const numeric = typeof cell.value === "number";
         const colSpec = spec.columns?.[colNumber - 1];
         const effectiveFmt = colSpec?.numFmt ?? (typeof cell.numFmt === "string" ? cell.numFmt : "");

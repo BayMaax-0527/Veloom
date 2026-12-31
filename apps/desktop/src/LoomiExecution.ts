@@ -554,10 +554,18 @@ async function executeLoomiRound(
         await verify();
         return electronFetch(url, init);
       };
+      const loomiShield = createDynamicToolPiiShield({
+        initialEnabled: loomiPrivacyShieldEnabled,
+        privacyModeEnabled,
+        isCloudModel,
+        extraVettedToolNames: new Set([LOOMI_PRESENT_TOOL_NAME, LOOMI_SETTINGS_TOOL_NAME]),
+      });
       const persistedSuites = getLoomiPersistedSuites(rt, poolSessionKey);
       const { toolset, systemParts, dynamicTurnParts, markExternalTainted, replicationPaths } =
         await openDirectWorkspace({
           reviewConnection: { profile, fetchImpl: guardedFetch, onUsage: recordUsage },
+          turnModel: model,
+          currentShield: () => loomiShield.shield,
           providerId: model.providerId,
           ...common,
           approvalCacheKey: sessionId,
@@ -583,12 +591,6 @@ async function executeLoomiRound(
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
         const panel = surfaceProgress();
         const dataMessages = context.buildDataMessages(apiPrompt(blocks), dynamicTurnParts);
-        const loomiShield = createDynamicToolPiiShield({
-          initialEnabled: loomiPrivacyShieldEnabled,
-          privacyModeEnabled,
-          isCloudModel,
-          extraVettedToolNames: new Set([LOOMI_PRESENT_TOOL_NAME, LOOMI_SETTINGS_TOOL_NAME]),
-        });
         loomiShield.maskMessages(dataMessages);
         const maskLoomiToolOut = (rawOut: string) => loomiShield.maskToolOutput(rawOut);
         const wrapLoomiExecuteTool = (

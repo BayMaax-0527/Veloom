@@ -6,7 +6,14 @@ import { promptAttachmentSchema } from "./IpcAttachmentSchema.js";
 const boundedId = z.string().min(1).max(512);
 const boundedPromptText = z.string().trim().min(1).max(200_000);
 const optionalPromptText = z.string().max(200_000);
-const optionalPromptAttachments = z.array(promptAttachmentSchema).max(64).optional();
+const optionalPromptAttachments = z
+  .array(promptAttachmentSchema)
+  .refine(
+    (items) =>
+      items.filter((item) => item.kind !== "file" || !item.path || item.dataBase64 || item.previewText)
+        .length <= 64
+  )
+  .optional();
 export const replaySelectionSchema = z
   .strictObject({ selectedSkillId: boundedId, name: boundedId })
   .optional();

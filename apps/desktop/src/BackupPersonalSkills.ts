@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
 import {
+  alternatePersonalSkillSlug,
   PERSONAL_SKILLS_REGISTRY_FILE,
   type PersistedPersonalSkillRecord,
   type PersistedPersonalSkillsRegistry,
+  personalSkillEntryFile,
   sanitizePersonalSkillSlug,
 } from "@veloom/config-store/StorePersonalSkills.js";
 import { parseSkillFrontmatter } from "@veloom/config-store/StorePluginFs.js";
 import { assertPersonalSkillShards, sha256Hex } from "@veloom/config-store/StoreSkillShards.js";
 import { MAX_SKILL_SHARD_BYTES } from "@veloom/shared/PersonalSkillShards.js";
-import { type FileChange, readOptional, resolveUnder, safeSegment } from "./BackupFiles.js";
+import { existingFile, type FileChange, readOptional, resolveUnder, safeSegment } from "./BackupFiles.js";
 
 export const skillRegistryEntry = "config/" + PERSONAL_SKILLS_REGISTRY_FILE;
 
@@ -39,9 +41,9 @@ export function backupShardEntries(registry?: Buffer): Set<string> {
   const paths = new Set<string>();
   for (const skill of records(registry)) {
     assertPersonalSkillShards(skill.shards);
-    if (!skill.shards?.length) continue;
+    if (!skill.shards?.length && skill.kind !== "replication") continue;
     if (!safeSegment(skill.slug)) throw new Error("备份中的个人技能目录名无效");
-    for (const shard of skill.shards) paths.add("config/" + shardPath(skill.slug, shard.name));
+    for (const shard of skill.shards ?? []) paths.add("config/" + shardPath(skill.slug, shard.name));
   }
   return paths;
 }
@@ -49,11 +51,51 @@ export function backupShardEntries(registry?: Buffer): Set<string> {
 export function verifyBackupShards(entries: Set<string>, archive: Map<string, Buffer>): void {
   for (const name of entries) {
     const bytes = archive.get(name);
-    if (!bytes) throw new Error("备份中缺少技能分片：" + name);
-    if (bytes.length > MAX_SKILL_SHARD_BYTES) throw new Error("备份中的技能分片超过 48 KiB：" + name);
-    const main = name.slice(0, name.lastIndexOf("/shards/")) + "/SKILL.md";
-    if (!archive.has(main)) throw new Error("备份中缺少技能总纲：" + main);
+    if (!bytes) throw new Error("备份中缺少分片：" + name);
+    if (bytes.length > MAX_SKILL_SHARD_BYTES) throw new Error("备份中的分片超过 48 KiB：" + name);
   }
+  for (const record of records(archive.get(skillRegistryEntry))) {
+    if (!record.shards?.length && record.kind !== "replication") continue;
+    const main = "config/skills/" + record.slug + "/" + personalSkillEntryFile(record);
+    if (!archive.has(main))
+      throw new Error(
+        (record.kind === "replication" ? "备份中缺少参数对照表：" : "备份中缺少技能总纲：") + main
+      );
+  }
+}
+
+// Two profiles can independently use the same directory for different kinds.
+// Route the entire incoming folder before comparing its bytes with any local file.
+export function routePersonalSkillRestore(config: string, archive: Map<string, Buffer>, encrypted: boolean) {
+  const incoming = records(archive.get(skillRegistryEntry));
+  const moves = new Map<string, string>();
+  if (!incoming.length) return moves;
+  const local = records(readOptional(resolveUnder(config, PERSONAL_SKILLS_REGISTRY_FILE)));
+  const bySlug = new Map(local.map((s) => [s.slug, s]));
+  const byId = new Map(local.map((s) => [s.id, s]));
+  const kept: PersistedPersonalSkillRecord[] = [];
+  for (const item of incoming) {
+    const previous = byId.get(item.id);
+    const reference = item.kind === "replication";
+    if (previous && reference !== (previous.kind === "replication"))
+      throw new Error("同一标识下的普通技能与参数对照表不能相互覆盖。");
+    const occupant = bySlug.get(item.slug);
+    const conflict = occupant
+      ? reference !== (occupant.kind === "replication")
+      : reference && existingFile(resolveUnder(config, "skills/" + item.slug + "/SKILL.md"));
+    if (!conflict) continue;
+    const next = previous?.slug ?? alternatePersonalSkillSlug(item.slug);
+    moves.set(item.slug, next);
+    item.slug = next;
+    // Sanitized imports already merge untouched local records. Encrypted ones replace the registry.
+    if (encrypted && occupant && !incoming.some((s) => s.id === occupant.id)) kept.push(occupant);
+  }
+  if (moves.size)
+    archive.set(
+      skillRegistryEntry,
+      Buffer.from(JSON.stringify({ version: 1, skills: [...incoming, ...kept] }))
+    );
+  return moves;
 }
 
 // Check the bytes about to be published, including any local unredacted originals retained
@@ -72,9 +114,10 @@ export function planRestoredPersonalSkills(config: string, changes: FileChange[]
   let changed = false;
   if (!encrypted) {
     for (const [rel, contents] of files) {
-      const slug = /^skills\/([^/]+)\/SKILL\.md$/.exec(rel)?.[1];
+      const slug = /^skills\/([^/]+)\/(?:SKILL|REFERENCE)\.md$/.exec(rel)?.[1];
       if (!slug) continue;
       const existing = bySlug.get(slug);
+      if (rel !== "skills/" + slug + "/" + personalSkillEntryFile(existing)) continue;
       const previous = localBySlug.get(slug);
       const digest = sha256Hex(contents);
       if (
@@ -103,7 +146,7 @@ export function planRestoredPersonalSkills(config: string, changes: FileChange[]
   }
   for (const [slug, rec] of bySlug) {
     if (!rec.enabled || rec.pendingRestoreApproval) continue;
-    if (encrypted && !rec.shards?.length) continue;
+    if (encrypted && !rec.shards?.length && rec.kind !== "replication") continue;
     assertPersonalSkillShards(rec.shards);
     function matches(rel: string, digest: string, size?: number): boolean {
       const staged = files.get(rel);
@@ -117,7 +160,7 @@ export function planRestoredPersonalSkills(config: string, changes: FileChange[]
       );
     }
     if (
-      !matches("skills/" + slug + "/SKILL.md", rec.contentSha256) ||
+      !matches("skills/" + slug + "/" + personalSkillEntryFile(rec), rec.contentSha256) ||
       rec.shards?.some((s) => !matches(shardPath(slug, s.name), s.sha256, s.sizeBytes))
     ) {
       bySlug.set(slug, { ...rec, enabled: false, pendingRestoreApproval: true });

@@ -10,6 +10,7 @@ import type {
   PromptAttachment,
   ProviderId,
   ScheduledLoomTarget,
+  ScheduledRunRetry,
   ScheduledTaskInput,
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
@@ -89,12 +90,12 @@ import {
   getSessionRow,
   inheritHistoryScopeRow,
   listSessionsRows,
-  searchSessionTitlesRows,
   moveSessionToGroupRow,
   pruneDuplicateEmptySessionsRows,
   renameSessionRow,
   reorderSessionsRows,
   saveHistoryScopeRow,
+  searchSessionTitlesRows,
   setSessionArchivedRow,
   setSessionPinnedRow,
   updateSessionAcpIdRow,
@@ -493,9 +494,19 @@ export class VeloomDatabase {
   createTaskRun(
     task: ScheduledTaskRecord,
     scheduledAt: string | null,
-    pendingUntil: string | null
+    pendingUntil: string | null,
+    retry?: ScheduledRunRetry
   ): ScheduledTaskRunRecord | null {
-    return createTaskRunRow(this.db, task, scheduledAt, pendingUntil);
+    return createTaskRunRow(this.db, task, scheduledAt, pendingUntil, retry);
+  }
+
+  checkpointScheduledReplication(run: ScheduledTaskRunRecord): void {
+    if (!run.replication) return;
+    this.db
+      .prepare(
+        "UPDATE scheduled_task_runs SET replication_json = ? WHERE id = ? AND task_id = ? AND status = 'running'"
+      )
+      .run(JSON.stringify(run.replication), run.id, run.taskId);
   }
 
   recoverInterruptedTaskRuns(): void {

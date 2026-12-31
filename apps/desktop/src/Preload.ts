@@ -12,6 +12,7 @@ import type {
   PermissionPolicy,
   PromptAttachment,
   ProviderId,
+  ScheduledRunRetry,
   ScheduledTaskInput,
   ThemePreference,
   UsageRange,
@@ -292,7 +293,8 @@ const api: VeloomApi = {
     toggle: (taskId: string, enabled: boolean) =>
       ipcRenderer.invoke("veloom:schedules:toggle", taskId, enabled),
     delete: (taskId: string) => ipcRenderer.invoke("veloom:schedules:delete", taskId),
-    runNow: (taskId: string) => ipcRenderer.invoke("veloom:schedules:runNow", taskId),
+    runNow: (taskId: string, retry?: ScheduledRunRetry) =>
+      ipcRenderer.invoke("veloom:schedules:runNow", taskId, retry),
     cancelRun: (taskId: string) => ipcRenderer.invoke("veloom:schedules:cancelRun", taskId),
     previewCron: (expression: string) => ipcRenderer.invoke("veloom:schedules:previewCron", expression),
     listRuns: (taskId: string) => ipcRenderer.invoke("veloom:schedules:listRuns", taskId),

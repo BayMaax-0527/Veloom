@@ -171,8 +171,10 @@ test("CheckContractParity reports 0 violations, AcpBuiltinToolLabels covers Loom
     "document_render",
     "ask_user",
     "goal",
+    "project_glob",
   ]);
   const requiredLoomiTools = [
+    "glob_project_files",
     "veloom_loom_search",
     "veloom_loom_work",
     "veloom_loom_watch",
@@ -274,7 +276,7 @@ test("Loomi ACP bridge handles 4KB veloom_present, veloom_loomi_settings forward
   const wsEnv = Object.fromEntries(wsServer.env.map((e) => [e.name, e.value]));
   assert.equal(
     wsEnv.VELOOM_HOST_TOOLS,
-    "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs,document_render,ask_user,goal"
+    "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs,document_render,ask_user,goal,project_glob"
   );
 
   const client = new McpClient({ name: "loomi-acp-parity-client", version: "1.0.0" });
@@ -292,6 +294,9 @@ test("Loomi ACP bridge handles 4KB veloom_present, veloom_loomi_settings forward
     byName.has("veloom_present") && byName.has("veloom_loomi_settings") && byName.has("veloom_loom_search")
   );
   assert.equal(byName.has("veloom_present_files"), false);
+  await writeFile(join(projectDir, "Quarter.xlsx"), "model input");
+  const search = () => client.callTool({ name: "glob_project_files", arguments: { pattern: "*.xlsx" } });
+  assert.equal(JSON.parse(firstText(await search())).files[0].path, "Quarter.xlsx");
   for (const name of ["veloom_document_render", "veloom_ask_user", "veloom_get_goal", "veloom_update_goal"]) {
     assert.ok(byName.has(name));
   }
@@ -443,6 +448,7 @@ test("Loomi ACP bridge handles 4KB veloom_present, veloom_loomi_settings forward
   entry.activeDocumentScopes = undefined;
 
   verifyFail = true;
+  assert.equal((await search()).isError, true);
   capturedPresent = null;
   assert.equal(
     Boolean(

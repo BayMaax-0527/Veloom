@@ -117,6 +117,7 @@ test("folder expansion, shuffled workbook roles and explicit overrides reach the
   assert.deepEqual(new Set(expanded.attachments.map((a) => a.path)), new Set([target, ...details]));
   assert.deepEqual(expanded.attachments.find((a) => a.path === target)?.replicationStructure, {
     linkedSheets: true,
+    summaryFormulas: true,
     reportObjects: true,
     multipleSheets: true,
   });
@@ -201,4 +202,30 @@ test("long paths preserve distinct file and directory identities across replicat
     files.map((a) => a.id)
   );
   assert.ok(paths.every((path) => options.authorizedLocalPaths.has(path)));
+});
+
+test("a single worksheet total in a same-format directory is suggested independently of directory ordering", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "VeloomIntakeSingle")));
+  t.after(() => moveToSystemTrash(root));
+  const target = join(root, "B.xlsx");
+  for (const name of ["A", "B", "C"]) {
+    const book = new JSZip();
+    book.file(
+      "xl/worksheets/sheet1.xml",
+      name === "B"
+        ? "<x:worksheet><x:c><x:f>SUM(C6:C8)</x:f></x:c></x:worksheet>"
+        : "<x:worksheet><x:c><x:f>A2+B2</x:f></x:c></x:worksheet>"
+    );
+    await writeFile(join(root, name + ".xlsx"), await book.generateAsync({ type: "nodebuffer" }));
+  }
+  const { attachments } = await inspectHostPathsForChat({
+    authorizedLocalPaths: new Set(),
+    projectRoot: root,
+    dataDir: join(root, "data"),
+    rawPaths: [root],
+    purpose: "replicate",
+  });
+  assert.deepEqual(pick(attachments.toReversed()), [target]);
+  const files = attachments.map(({ id, name, path, kind }) => ({ id, name, path, kind }));
+  DEFAULT_IPC_ARGS_SCHEMAS["veloom:loomi:chat"].parse(["/replicate", "work", { attachments: files }]);
 });

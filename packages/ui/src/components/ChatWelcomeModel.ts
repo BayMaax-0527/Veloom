@@ -1,7 +1,7 @@
 import {
   formatLocaleDateTime,
-  t as translate,
   type I18nKey,
+  t as translate,
   type VeloomLocale,
 } from "@veloom/shared/I18n.js";
 import type { PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
@@ -218,7 +218,7 @@ export function buildWelcomeQuickPills(params: {
 
   // 2a. Veloom-managed personal skills (saved explicitly by the user)
   const managedPersonal = params.skills
-    .filter((s) => Boolean(s.managedPersonalId))
+    .filter((s) => s.kind !== "replication" && Boolean(s.managedPersonalId))
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name));
   for (const skill of managedPersonal) {

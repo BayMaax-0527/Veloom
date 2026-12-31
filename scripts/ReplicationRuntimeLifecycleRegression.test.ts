@@ -49,7 +49,7 @@ async function fixture(t: TestContext, python = false) {
     const lib = process.platform === "win32" ? "Lib" : join("lib", "python3.12");
     const site = join(paths.venvDir, lib, "site-packages");
     for (const dep of JSON.parse(probe.stdout) as string[]) {
-      await symlink(dep, join(site, basename(dep)), "junction");
+      await symlink(dep, join(site, basename(dep)), dep.endsWith(".py") ? "file" : "junction");
     }
   } else {
     await mkdir(paths.venvBinDir, { recursive: true });
@@ -218,9 +218,9 @@ const probe = spawnSync(
     "-B",
     "-I",
     "-c",
-    `import sys, json, openpyxl, lxml, et_xmlfile
+    `import sys, json, openpyxl, lxml, et_xmlfile, PIL, pptx, xlsxwriter, docx, typing_extensions
 assert sys.version_info[:2]==(3,12)
-print(json.dumps([dep.__path__[0] for dep in (openpyxl, lxml, et_xmlfile)]))`,
+print(json.dumps([dep.__path__[0] for dep in (openpyxl, lxml, et_xmlfile, PIL, pptx, xlsxwriter, docx)] + [typing_extensions.__file__]))`,
   ],
   { encoding: "utf8" }
 );

@@ -102,7 +102,7 @@ export async function assembleDirectWorkbenchSystemParts(
   }
 
   const interactive = (!isLoomiTurn && !managed) || Boolean(collab.goal);
-  if (interactive && rt.sessionWorkflows) {
+  if (interactive && !isLoomiTurn && rt.sessionWorkflows) {
     staticSystemParts.push(buildWorkflowToolsPrompt());
   }
   if (canMountJobs) {
@@ -117,7 +117,7 @@ export async function assembleDirectWorkbenchSystemParts(
     !access?.noDesktop &&
     !webSearch?.localOnly;
   if (canUsePortablePy && rt.portableRuntimeService) {
-    const pyHint = await rt.portableRuntimeService.buildSystemPromptHint().catch(() => null);
+    const pyHint = await rt.portableRuntimeService.buildSystemPromptHint(isLoomiTurn).catch(() => null);
     if (pyHint) staticSystemParts.push(pyHint);
   }
   const canUseBrowserBridge =

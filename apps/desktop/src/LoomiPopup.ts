@@ -192,6 +192,7 @@ export function registerLoomiPopup(
             managedPersonalId: s.managedPersonalId,
             kind: s.kind,
             targetFormat: s.targetFormat,
+            shardCount: s.shards?.length,
             enabled: s.enabled,
             externallyModified: s.externallyModified,
             pendingRestoreApproval: s.pendingRestoreApproval,

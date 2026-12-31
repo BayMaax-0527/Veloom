@@ -22,6 +22,7 @@ import {
   type SlashOption,
   type TemplateUndoSnapshot,
 } from "./ComposerHelpers.js";
+import { useReplaySearch } from "./ReplayMenu.js";
 
 export interface UseComposerAutocompleteParams {
   value: string;
@@ -89,6 +90,7 @@ export function useComposerAutocomplete({
     [atTrigger, mentionCandidates]
   );
 
+  const search = useReplaySearch(slashTrigger?.query, skills);
   const slashOptions = useMemo<SlashOption[]>(
     () =>
       slashTrigger
@@ -97,10 +99,11 @@ export function useComposerAutocomplete({
             availableCommands,
             skills,
             providerPluginSkillNames,
-            promptTemplates
+            promptTemplates,
+            search
           )
         : [],
-    [slashTrigger, availableCommands, skills, providerPluginSkillNames, promptTemplates]
+    [slashTrigger, availableCommands, skills, providerPluginSkillNames, promptTemplates, search]
   );
 
   const slashConflictKeys = useMemo(() => {
@@ -212,7 +215,7 @@ export function useComposerAutocomplete({
       applyExpandedTemplate(opt.template, value.slice(caretPos));
       return;
     }
-    const after = value.slice(caretPos).trimStart();
+    const after = value.slice(opt.replayEnd ?? caretPos).trimStart();
     const nextText = after ? `/${opt.name} ${after}` : `/${opt.name} `;
     const nextCaret = `/${opt.name} `.length;
     if (opt.replay) onChange(nextText, opt.replay);

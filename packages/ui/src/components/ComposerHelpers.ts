@@ -18,8 +18,9 @@ import {
   type PromptTemplateItem,
   parseLeadingSlashCommand,
 } from "@veloom/shared/PromptTemplates.js";
-import { canReplay, matchReplaySkill, type ReplayItem } from "@veloom/shared/Replication.js";
+import { matchReplaySkill, type ReplayItem } from "@veloom/shared/Replication.js";
 import type { QuickSourceItem } from "../app/AppTypes.js";
+import { type ReplaySearch, replayChoices } from "./ReplayMenu.js";
 
 export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
@@ -188,6 +189,8 @@ export interface SlashOption {
   template?: PromptTemplateItem;
   hasConflict?: boolean;
   replay?: import("@veloom/shared/Replication.js").ReplaySelection;
+  replayEnd?: number;
+  targetFormat?: ReplayItem["targetFormat"];
 }
 
 export interface TemplateUndoSnapshot {
@@ -500,37 +503,29 @@ export function buildMentionOptions(rawQuery: string, groups: MentionCandidateGr
   );
 }
 
-export function replayChoices(query: string, skills: readonly ReplayItem[]) {
-  if (!/^replay[ \t]/i.test(query)) return null;
-  const q = query.slice(7).trim().toLowerCase();
-  return skills.filter(
-    (s) => canReplay(s) && (!q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
-  );
-}
-
 export function buildSlashOptions(
   rawQuery: string,
   availableCommands: AvailableCommandItem[],
   skills: SkillInfo[],
   providerPluginSkillNames: string[] = [],
-  promptTemplates: readonly PromptTemplateItem[] = []
+  promptTemplates: readonly PromptTemplateItem[] = [],
+  search?: ReplaySearch
 ): SlashOption[] {
-  const choices = replayChoices(rawQuery, skills);
+  const choices = replayChoices(rawQuery, skills, search);
   if (choices)
     return choices.map((skill) => ({
+      ...skill,
       name: "replay " + skill.name,
       displayName: skill.name,
       category: "skill",
       source: "skill",
-      description: skill.description,
-      sourceLabel: skill.targetFormat?.toUpperCase(),
-      replay: { selectedSkillId: skill.managedPersonalId!, name: skill.name },
     }));
   const q = rawQuery.trim().toLowerCase();
   const qNorm = q.replace(/^[/$]+/, "");
 
   const knownSkillKeys = new Set<string>();
   for (const sk of skills) {
+    if (sk.kind === "replication") continue;
     const key = normalizeSlashCommandKey(sk.name);
     if (key) knownSkillKeys.add(key);
   }
@@ -626,6 +621,7 @@ export function buildSlashOptions(
   }
 
   for (const sk of skills) {
+    if (sk.kind === "replication") continue;
     const key = normalizeSlashCommandKey(sk.name);
     if (!key || dedup.has(key)) continue;
     const displayName = formatSlashDisplayName(sk.name);

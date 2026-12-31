@@ -343,7 +343,7 @@ test("workspace-mcp exposes veloom_read_skill, veloom_read_pdf, veloom_edit_pdf,
   const wsEnv = Object.fromEntries(wsServer.env.map((e) => [e.name, e.value]));
   assert.equal(
     wsEnv.VELOOM_HOST_TOOLS,
-    "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,ask_user"
+    "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,ask_user,project_glob"
   );
 
   const client = new McpClient({ name: "acp-host-tools-test", version: "1.0.0" });
@@ -363,6 +363,25 @@ test("workspace-mcp exposes veloom_read_skill, veloom_read_pdf, veloom_edit_pdf,
   for (const loomiOnly of HOST_WORKSPACE_LOOMI_TOOL_NAMES) {
     assert.equal(names.has(loomiOnly), false, `non-Loomi workspace-mcp must not expose ${loomiOnly}`);
   }
+
+  // No attachments were granted. Project-relative discovery must still work.
+  for (const folder of ["A", "B"]) {
+    await mkdir(join(projectDir, folder));
+    await writeFile(join(projectDir, folder, "Report.xlsx"), "fixture");
+  }
+  await writeFile(join(projectDir, ".gitignore"), "Excluded.xlsx\n");
+  await writeFile(join(projectDir, "Excluded.xlsx"), "ignored");
+  const search = (args: Record<string, unknown>) =>
+    client.callTool({ name: "glob_project_files", arguments: args });
+  const matches = await search({ pattern: "*.xlsx" });
+  const paths = (result: typeof matches): string[] =>
+    JSON.parse((result.content as { text: string }[])[0].text)
+      .files.map((file: { path: string }) => file.path)
+      .sort();
+  assert.deepEqual(paths(matches), ["A/Report.xlsx", "B/Report.xlsx"]);
+  assert.deepEqual(paths(await search({ subdir: "A" })), ["A/Report.xlsx"]);
+  assert.ok(!paths(await search({ includeHidden: true })).some((p) => p === ".env" || p === "escape.txt"));
+  assert.equal((await search({ subdir: "../outside" })).isError, true);
 
   // 1. veloom_read_skill reads enabled skill cleanly without cross-dir path friction
   const skillRes = await client.callTool({

@@ -481,10 +481,15 @@ export async function expandReplicationInputs(
     }
   }
   const roles = learn ? replicationRoles([...files.values()]) : undefined;
+  const selection = new Map(
+    [...files].map(([path, item]) => [path, item.replicationRole ?? roles?.get(item.id)] as const)
+  );
   return {
     paths: new Set(files.keys()),
+    roles: selection,
+    unreadable,
     prompt: JSON.stringify({
-      files: [...files].map(([path, item]) => ({ path, role: item.replicationRole ?? roles?.get(item.id) })),
+      files: [...selection].map(([path, role]) => ({ path, role })),
       unreadable,
     }),
   };

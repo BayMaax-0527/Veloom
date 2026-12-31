@@ -28,26 +28,26 @@ import { readSpreadsheetPreview } from "./Spreadsheet.js";
 
 type Selected = { identity: string; real: string; selectedAt: number };
 const SELECTION_TTL_MS = 30 * 60 * 1000;
-const MAX_SELECTIONS_PER_WINDOW = 256;
 const selections = new WeakMap<object, Map<string, Promise<Selected | null>>>();
 // The renderer can request only files from this window's picker or native drop.
 export function selectFiles(sender: object, paths: string[]) {
-  const selected = selections.get(sender) ?? new Map();
+  const selected = selections.get(sender) ?? new Map<string, Promise<Selected | null>>();
   selections.set(sender, selected);
   const now = Date.now();
+  // A folder may contain more than one IPC batch. Do not evict still-valid
+  // grants selected at the start of the same drop. release() consumes them.
+  for (const [path, pending] of selected)
+    void pending.then((item) => {
+      if ((!item || now - item.selectedAt > SELECTION_TTL_MS) && selected.get(path) === pending)
+        selected.delete(path);
+    });
   for (const p of paths) {
-    selected.delete(p);
     selected.set(
       p,
       realpath(p)
         .then(async (real) => ({ identity: await projectFileIdentity(real), real, selectedAt: now }))
         .catch(() => null)
     );
-    while (selected.size > MAX_SELECTIONS_PER_WINDOW) {
-      const oldest = selected.keys().next().value;
-      if (oldest === undefined) break;
-      selected.delete(oldest);
-    }
   }
 }
 

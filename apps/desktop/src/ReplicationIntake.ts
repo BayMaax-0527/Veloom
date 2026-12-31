@@ -22,19 +22,26 @@ export async function readReplicationStructure(
     const sheets = zip.file(/^xl\/worksheets\/[^/]+\.xml$/i);
     const multipleSheets = sheets.length > 1;
     let linkedSheets = false;
-    if (multipleSheets) {
+    let summaryFormulas = false;
+    if (sheets.length) {
       const tracker = { totalUncompressedBytes: 0 };
       for (const sheet of sheets) {
         // Read small summary parts. A large detail sheet need not be inflated
         // during a drag just to infer the most likely reference workbook.
         const xml = await readBoundedZipText(sheet, tracker, 1024 * 1024).catch(() => "");
-        if (/<(?:\w+:)?f(?:\s[^>]*)?>[^<]*!/u.test(xml)) {
+        if (
+          /<(?:\w+:)?f(?:\s[^>]*)?>\s*(?:SUM(?:IFS?)?|SUBTOTAL|AGGREGATE|COUNT(?:IFS?)?|AVERAGE(?:IFS?)?)\s*\([^<]*:/iu.test(
+            xml
+          )
+        )
+          summaryFormulas = true;
+        if (multipleSheets && /<(?:\w+:)?f(?:\s[^>]*)?>[^<]*!/u.test(xml)) {
           linkedSheets = true;
           break;
         }
       }
     }
-    return { linkedSheets, reportObjects, multipleSheets };
+    return { linkedSheets, reportObjects, multipleSheets, ...(summaryFormulas ? { summaryFormulas } : {}) };
   } catch {
     return null;
   }

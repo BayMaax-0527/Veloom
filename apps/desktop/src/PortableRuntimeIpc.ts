@@ -32,6 +32,10 @@ export function createPortableRuntimeService(rt: MainRuntime): PortableRuntimeSe
   });
   void service.scratch
     .collectExpired((sessionId, runId) => {
+      if (sessionId === `schedule:${runId}`) {
+        const run = rt.db?.getTaskRun(runId);
+        return Boolean(run?.replication && (run.status === "partial" || run.status === "running"));
+      }
       const goal = rt.db?.getSessionActiveGoal?.(sessionId);
       return hasPendingGoalRun(goal, runId);
     })

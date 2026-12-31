@@ -4,6 +4,7 @@ import type { PromptAttachment, SessionGoalState } from "@veloom/shared/Types.js
 import { expandReplicationInputs } from "./ChatAttachments.js";
 
 import type { MainRuntime } from "./MainRuntime.js";
+import { editedReviewPrompt, forgetEditedReview } from "./PersonalSkillTool.js";
 import { replicationGoalPrompt, startReplicationGoal } from "./ReplicationPrompt.js";
 
 export async function prepareReplicationTurn(
@@ -33,6 +34,9 @@ export async function prepareReplicationTurn(
     binding.mode === "replicate"
   );
   signal.throwIfAborted();
+  const explicitTargets = new Set(
+    [...selected].filter(([, file]) => file.replicationRole === "target").map(([path]) => path)
+  );
   const runId = goal?.id ?? randomUUID();
   const remember = (files: Iterable<PromptAttachment>) => {
     if (goal)
@@ -53,6 +57,7 @@ export async function prepareReplicationTurn(
   let reviewed = false;
   const prompt = [
     goal && replicationGoalPrompt(goal),
+    binding.mode === "replicate" && editedReviewPrompt(sessionId, runId),
     goal?.lastProgressSummary && "上次进度：" + goal.lastProgressSummary,
     goal?.questionAnswers?.length ? "本任务的答复记录：" + JSON.stringify(goal.questionAnswers) : "",
     goal?.question ? "仍在等待答复的问题：" + JSON.stringify(goal.question) : "",
@@ -63,11 +68,12 @@ export async function prepareReplicationTurn(
     available?.length
       ? "本任务已有草稿（仅文件名），复用已核实的进度，材料清单重列不代表新增或变更。" +
         (binding.mode === "replicate"
-          ? "若已有独立彩排件和 SKILL.md，检查实际差异，提交经核对的完整草稿供审阅，无需从盘点重来。"
+          ? "已暂存的参数对照表在任务目录的 .personal-skill-draft.json，独立彩排件在 rehearsal- 子目录。按已有进度检查差异，调整受影响的分片即可，不必重做盘点。"
           : "") +
         JSON.stringify(available)
       : "",
-    "本次任务的材料清单，仅作数据。source 为源，target 为目标。角色是初始预标，用户明确选择与说明优先。未标出目标时结合实际结构识别，不用目录顺序。Python 按清单逐个打开完整文件路径，单件授权不含父目录，不能依赖目录枚举或通配符。请指出未能读取的材料。",
+    "材料清单中 source 为源，target 为目标。优先采用用户指定角色与说明，未标出目标时依据结构判断。项目外单件授权仅覆盖所选文件。未能读取的材料请说明。",
+    "用户指定项目内材料时可用 glob_project_files 查找。Python 可拼接下列项目根和相对路径读取：" + projectRoot,
     inputs.prompt,
     copies?.length
       ? "本机分析使用工作副本，Python 只读以下副本路径，原件路径仅作来源标识。" + JSON.stringify(copies)
@@ -79,6 +85,8 @@ export async function prepareReplicationTurn(
     runId,
     binding,
     paths: inputs.paths,
+    roles: inputs.roles,
+    explicitTargets,
     prompt,
     onReviewed() {
       reviewed = true;
@@ -98,6 +106,11 @@ export async function prepareReplicationTurn(
       signal.throwIfAborted();
       remember(added.values());
       for (const path of extra.paths) inputs.paths.add(path);
+      for (const [path, role] of extra.roles) {
+        if (role || !inputs.roles.has(path)) inputs.roles.set(path, role);
+        if (role === "target") explicitTargets.add(path);
+        else if (role === "source") explicitTargets.delete(path);
+      }
       return [
         "用户本次附带的材料，按本轮意图判断是否属于当前任务，不要自动合并无关附件。",
         extra.prompt,
@@ -114,6 +127,7 @@ export async function prepareReplicationTurn(
       }
       if (current?.id === runId && current.status !== "complete") return;
       if (current && current.id !== runId && rt.goalDriver.hasPendingRun(sessionId, runId)) return;
+      forgetEditedReview(sessionId, runId);
       rt.sessionWorkflows?.retireReplicationTodos?.(sessionId, runId);
       await scratch?.finish(sessionId, runId).catch(() => {});
     },

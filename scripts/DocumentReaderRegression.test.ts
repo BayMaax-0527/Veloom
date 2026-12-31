@@ -74,6 +74,10 @@ test("R03 workbook ranges, cursor traversal, aggregate and missing formula cache
     expected.reduce((a, b) => a + b, 0)
   );
   assert.equal(JSON.parse(summary.text).rows, expected.length);
+  const wide = await read({ filePath, mode: "read", sheet: "数据", range: "A4001:E4010" });
+  assert.match(wide.text, /END_4001/);
+  assert.equal(wide.complete, true);
+  assert.deepEqual(wide.unavailable, []);
   const issue = await read({ filePath, mode: "aggregate", sheet: "复核", range: "B1:C1" });
   assert.equal(issue.complete, false);
   assert.deepEqual(JSON.parse(issue.text).excluded, ["C1"]);

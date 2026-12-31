@@ -727,3 +727,56 @@ test("Loomi replication expands a selected folder, preserves labels and keeps th
   const released = await inspectLoomiReplication(rt, sender, [target], project.id);
   assert.equal(released.attachments.length, 0);
 });
+
+test("Loomi replication retains a large folder across native batches, then releases its files", async (t) => {
+  const { rt } = await setup(t);
+  const project = rt.db.listProjects()[0];
+  const sender = rt.loomiPopup!.webContents;
+  const selected = join(project.path, "LargeFolder");
+  await mkdir(selected);
+  for (let i = 0; i < 260; i++) await writeFile(join(selected, "Source" + i + ".csv"), "amount\n" + i);
+  selectFiles(sender, [selected]);
+  const { attachments, warnings } = await inspectLoomiReplication(
+    rt,
+    sender,
+    [selected],
+    project.id,
+    "replay"
+  );
+  assert.deepEqual(warnings, []);
+  assert.equal(attachments.length, 260);
+  const request = { op: "chat" as const, text: "补充材料", attachments };
+  const controller = new AbortController();
+  const prepared = await prepareFiles(rt, project, request, true, controller.signal);
+  assert.equal(prepared.sessionAuthorizedPaths.size, 260);
+  prepared.release();
+  const check = await inspectLoomiReplication(
+    rt,
+    sender,
+    [attachments[0].path!, attachments.at(-1)!.path!],
+    project.id
+  );
+  assert.equal(check.attachments.length, 0);
+  assert.equal(check.warnings.length, 2);
+});
+
+test("busy file references cross batch boundaries without raising the inline payload allowance", async () => {
+  const { AGENT_IPC_SCHEMAS } = await import("../apps/desktop/src/IpcAgentSchemas.js");
+  const batch = Array.from({ length: 130 }, (_, i) => ({
+    kind: "file",
+    id: String(i),
+    name: i + ".csv",
+    path: "/source/" + i + ".csv",
+  }));
+  for (const channel of ["veloom:agent:steer", "veloom:agent:queueFollowup"]) {
+    const schema = AGENT_IPC_SCHEMAS[channel];
+    assert.ok(schema.safeParse(["session", "补件", batch]).success);
+    const inline = batch
+      .slice(0, 65)
+      .map(({ id, name }) => ({ kind: "pasted_text", id, name, previewText: "row" }));
+    assert.ok(schema.safeParse(["session", "补件", inline.slice(0, 64)]).success);
+    assert.equal(schema.safeParse(["session", "补件", inline]).success, false);
+    const binary = batch.slice(0, 65).map((item) => ({ ...item, dataBase64: "QQ==" }));
+    assert.equal(schema.safeParse(["session", "补件", binary]).success, false);
+  }
+});

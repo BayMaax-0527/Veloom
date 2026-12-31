@@ -182,6 +182,15 @@ describe("ChatWelcomeModel & ChatWelcomePills", () => {
     const now = new Date("2026-12-27T10:00:00+08:00");
     const skills: SkillInfo[] = [
       {
+        name: "accounts",
+        description: "按工作选择的对照表不作为普通技能出现在快捷栏",
+        path: "/cfg/skills/accounts/REFERENCE.md",
+        scope: "global",
+        managedPersonalId: "ps:accounts",
+        kind: "replication",
+        targetFormat: "xlsx",
+      },
+      {
         name: "vendor-quote",
         description: "比价流程",
         path: "/cfg/skills/vendor-quote/SKILL.md",

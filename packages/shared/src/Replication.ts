@@ -14,11 +14,12 @@ export type ReplayItem = Pick<
   | "kind"
   | "managedPersonalId"
   | "targetFormat"
+  | "shards"
   | "engineScope"
   | "enabled"
   | "externallyModified"
   | "pendingRestoreApproval"
->;
+> & { shardCount?: number };
 export function canReplay(skill: ReplayItem) {
   return (
     skill.kind === "replication" &&
@@ -114,7 +115,7 @@ function suggestedTarget(files: readonly PromptAttachment[]) {
   // Compare facts, not filenames or the OS traversal order. An unresolved tie is
   // left for the model to disambiguate with the user's explanation and content.
   let candidates = files.filter((item) => !item.replicationRole && item.replicationStructure);
-  for (const trait of ["linkedSheets", "reportObjects", "multipleSheets"] as const) {
+  for (const trait of ["linkedSheets", "reportObjects", "multipleSheets", "summaryFormulas"] as const) {
     const matching = candidates.filter((item) => item.replicationStructure?.[trait]);
     if (matching.length === 1) return matching[0];
     if (matching.length > 1) candidates = matching;
@@ -128,4 +129,31 @@ export function replicationRoles(items: readonly PromptAttachment[]) {
   for (const item of inputs)
     roles.set(item.id, item.replicationRole ?? (item === target ? "target" : "source"));
   return roles;
+}
+
+// Two workbooks in different departments often share both a filename and a size.
+// Include enough parent folders to tell them apart on the existing second line.
+export function duplicateFileFolders(attachments: PromptAttachment[]) {
+  const groups = new Map<string, PromptAttachment[]>();
+  for (const item of attachments) {
+    if (item.kind !== "file" || !item.path || item.isDirectory) continue;
+    const group = groups.get(item.name) ?? [];
+    group.push(item);
+    groups.set(item.name, group);
+  }
+  const labels = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const folders = group.map((item) => item.path!.split(/[\\/]/).slice(0, -1));
+    for (let depth = 1; ; depth++) {
+      const tails = folders.map((parts) => parts.slice(-depth).join("/") || "/");
+      if (new Set(tails).size === group.length || folders.every((parts) => parts.length <= depth)) {
+        group.forEach((item, index) => {
+          labels.set(item.id, tails[index]);
+        });
+        break;
+      }
+    }
+  }
+  return labels;
 }

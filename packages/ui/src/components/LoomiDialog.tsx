@@ -451,6 +451,11 @@ export function LoomiDialog() {
   const activeElicitQueue = matchedElicitQueue.length > 0 ? matchedElicitQueue : pendingElicitations;
   const activeElicit = activeElicitQueue[0];
 
+  const approval = useRef<HTMLDivElement>(null);
+  const activePermissionId = activePerm?.requestId;
+  useLayoutEffect(() => {
+    if (activePermissionId) approval.current?.scrollIntoView?.({ block: "nearest" });
+  }, [activePermissionId]);
   const origin = visit.current;
   const replication = useLoomiReplication(
     agent,
@@ -468,6 +473,18 @@ export function LoomiDialog() {
       },
     }
   );
+  const progress =
+    agent.pending &&
+    !replication.waiting &&
+    (pending === "create" ? (
+      t("loomi.popup.savingTodo")
+    ) : (
+      <LoomiThinkingBubble
+        appearance={context?.appearance}
+        activityLabel={execution?.label || t("loomi.popup.waitingReply")}
+        onStop={requestId ? () => stop(requestId) : undefined}
+      />
+    ));
   async function respondPopupPermission(sessionId: string, reqId: string, optionId: string | null) {
     if (!loomiPopup.respondPermission) {
       throw new Error(translate("error.permissionSubmitFailed"));
@@ -514,7 +531,12 @@ export function LoomiDialog() {
         attachFiles(replication.composer, paths, !!context?.enabled, context?.domain ?? "work");
       }}
     >
-      <div className={styles.dialog} role="dialog" aria-label={t("loomi.popup.dialogAria", { loomiName })}>
+      <div
+        className={styles.dialog}
+        role="dialog"
+        aria-label={t("loomi.popup.dialogAria", { loomiName })}
+        data-approval-pending={activePerm && replication.composer.pending === "chat" ? "true" : undefined}
+      >
         <header>
           <LoomiAvatar
             appearance={context?.appearance}
@@ -563,24 +585,18 @@ export function LoomiDialog() {
                 <div className={common.bubble}>{question}</div>
               </div>
             )}
-            {agent.pending &&
-              !replication.waiting &&
-              (pending === "create" ? (
-                t("loomi.popup.savingTodo")
-              ) : (
-                <LoomiThinkingBubble
-                  appearance={context?.appearance}
-                  activityLabel={execution?.label || t("loomi.popup.waitingReply")}
-                  onStop={requestId ? () => stop(requestId) : undefined}
+            {activePerm ? (
+              <div className={styles.approval} ref={approval}>
+                {progress}
+                <LoomiPermissionCard
+                  key={activePerm.requestId}
+                  request={activePerm}
+                  queueCount={activePermQueue.length}
+                  onRespond={respondPopupPermission}
                 />
-              ))}
-            {activePerm && (
-              <LoomiPermissionCard
-                key={activePerm.requestId}
-                request={activePerm}
-                queueCount={activePermQueue.length}
-                onRespond={respondPopupPermission}
-              />
+              </div>
+            ) : (
+              progress
             )}
             {activeElicit && (
               <ElicitationCard
@@ -676,6 +692,7 @@ export function LoomiDialog() {
         {context && !replication.answering && (
           <LoomiComposer
             agent={replication.composer}
+            supplement={replication.supplement}
             enabled={context.enabled}
             readsRecords={context.readsRecords}
             models={context.models}

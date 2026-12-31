@@ -296,8 +296,10 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
       locations.push(target);
       out.catalog.push(`${name}: ${size}`);
       if (opts.mode === "catalog" || opts.layer === "image") return;
-      if (opts.range && (r2 > lastRow || c2 > lastCol))
-        out.unavailable.push(`${target}: 超出工作表已用范围（${size}）`);
+      // A requested window may extend into blank cells or cover a floating chart.
+      // Report the used dimensions without treating a complete read as data loss.
+      if (opts.range && opts.mode === "read" && (r2 > lastRow || c2 > lastCol))
+        output.write(`\n${target}: 单元格已用范围为 ${size}，范围外没有单元格数据。`);
       if (aggregate) {
         if (!Number.isFinite(sum + correction)) throw new Error("合计超出可计算范围");
         if (output.length) output.write("\n");

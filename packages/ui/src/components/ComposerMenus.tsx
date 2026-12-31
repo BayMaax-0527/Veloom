@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { PromptAttachment } from "@veloom/shared";
+import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
 import {
   AtSign,
   BarChart3,
@@ -21,11 +22,11 @@ import {
   Users,
   X,
 } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
-import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
-import type { PromptAttachment } from "@veloom/shared";
 import { attachmentDedupKey, type MentionOption, type SlashOption } from "./ComposerHelpers.js";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
+import { ReplayIcon } from "./ReplayMenu.js";
 
 export interface ComposerContextBarProps {
   variant: "hero" | "docked";
@@ -496,7 +497,7 @@ export function ComposerAutocompletePopover({
               {slashSections.length > 1 && <div className="composer-popover-group">{section.label}</div>}
               {section.entries.map(({ opt, idx }) => (
                 <button
-                  key={`${opt.category}:${opt.template?.id ?? opt.name}`}
+                  key={opt.replay?.selectedSkillId ?? `${opt.category}:${opt.template?.id ?? opt.name}`}
                   type="button"
                   role="option"
                   aria-selected={idx === highlightIdx}
@@ -508,7 +509,9 @@ export function ComposerAutocompletePopover({
                   }}
                 >
                   <span className="composer-popover-icon">
-                    {opt.category === "command" ? (
+                    {opt.replay ? (
+                      <ReplayIcon format={opt.targetFormat} />
+                    ) : opt.category === "command" ? (
                       <Terminal size={14} />
                     ) : opt.category === "template" ? (
                       <FileText size={14} />

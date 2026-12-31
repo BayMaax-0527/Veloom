@@ -16,6 +16,7 @@ import type {
   SkillInfo,
 } from "@veloom/shared/Types.js";
 import type { WebSearchServiceDescriptor } from "@veloom/shared/WebSearchTypes.js";
+import { ASK_USER_TOOL_NAME, WORKFLOW_CORE_TOOL_DEFINITIONS } from "./AgentWorkflowSchemas.js";
 import {
   executeAgentWorkflowTool,
   getWorkflowToolDefinitions,
@@ -135,6 +136,11 @@ interface WorkspaceToolsInput {
   resolveProxyActive?: (targetUrl: string) => Promise<boolean>;
   webSearch?: WorkspaceWebSearchBinding;
   workflow?: WorkspaceWorkflowBinding;
+  scheduledWorkflow?: (
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal
+  ) => Promise<ApiToolExecResult>;
   jobs?: WorkspaceJobBinding;
   collab?: WorkspaceCollabBindings;
   capabilities?: BaseCapabilityBindings;
@@ -197,6 +203,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     !task && input.webSearch?.localOnly && !hasTaskRestrictions(access) && input.capabilities?.replication
       ? input.capabilities.pythonRunId
       : undefined;
+  const scheduledReplay = Boolean(task?.selectedSkillId && input.scheduledWorkflow);
+  const localPython = Boolean(localRunId || (scheduledReplay && !task?.permissions.commands));
   const allowsCollab = (name: string) => {
     if (localRunId && isGoalTool(name)) {
       const goal = input.collab?.goal;
@@ -208,12 +216,23 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     ...BASE_WORKSPACE_TOOLS,
     ...OFFICE_DOCUMENT_TOOL_DEFINITIONS,
     ...PDF_DOCUMENT_TOOL_DEFINITIONS,
-    ...getBaseCapabilityToolDefinitions(input.capabilities, Boolean(localRunId)),
+    ...getBaseCapabilityToolDefinitions(input.capabilities, localPython),
   ];
   if (!task && input.workflow) {
     tools.push(...getWorkflowToolDefinitions(input.workflow));
   }
-  if (!task && input.jobs) {
+  if (scheduledReplay) {
+    for (const tool of WORKFLOW_CORE_TOOL_DEFINITIONS) {
+      if (tool.name === ASK_USER_TOOL_NAME)
+        tools.push({
+          ...tool,
+          description:
+            "Record all missing inputs and business questions together on this scheduled result. No live reply. Finish with a short receipt.",
+        });
+      if (tool.name === PRESENT_FILES_TOOL_NAME) tools.push(tool);
+    }
+  }
+  if ((!task || scheduledReplay) && input.jobs) {
     tools.push(...JOB_TOOL_DEFINITIONS);
   }
   if (!task && input.collab) {
@@ -234,7 +253,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       name: "veloom_read_skill",
       kind: "read",
       description:
-        "Read an enabled skill by catalog name. Omit shard for the outline and index. Supply one shard ID to read just that section.",
+        "Read an enabled skill or the selected parameter reference table by name. Omit shard for the main document and index. Supply one shard ID to read just that section.",
       inputSchema: {
         type: "object",
         properties: {
@@ -360,6 +379,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             "Plan mode is active (read-only research). Draft your plan and call veloom_exit_plan_mode for user approval before modifying files or running commands.",
         };
       }
+      if (scheduledReplay && input.scheduledWorkflow && isAgentWorkflowTool(name))
+        return await input.scheduledWorkflow(name, args, activeSignal);
       if (input.workflow && isAgentWorkflowTool(name)) {
         if (
           name === PRESENT_FILES_TOOL_NAME &&
@@ -560,7 +581,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       if (isPdfDocumentTool(name)) return await executePdfDocumentTool(name, args, toolBase);
       const capRes = await executeBaseCapabilityTool(name, args, {
         ...toolBase,
-        localOnly: Boolean(localRunId),
+        localOnly: localPython,
         bindings: input.capabilities,
       });
       if (capRes) return capRes;

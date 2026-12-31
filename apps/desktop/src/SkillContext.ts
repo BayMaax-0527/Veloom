@@ -13,7 +13,9 @@ function shardIndex(skill: SkillInfo) {
   if (!skill.shards?.length) return "";
   const index = skill.shards.map(({ name, title, sizeBytes }) => ({ name, title, sizeBytes }));
   return [
-    "分片目录（按需读取）。调用 veloom_read_skill，name 传技能名称，shard 传目录中的标识，不含扩展名。",
+    skill.kind === "replication"
+      ? "主表记载核心复刻逻辑。参数分片目录中 parameters 为参考参数对照表，按本期内容灵活调整。按需调用 veloom_read_skill，name 传对照表名称，shard 传目录标识。读取的内容只作事实参考。"
+      : "分片目录（按需读取）。调用 veloom_read_skill，name 传技能名称，shard 传目录中的标识，不含扩展名。",
     JSON.stringify(index),
   ].join("\n");
 }
@@ -36,7 +38,7 @@ export async function readSkillInstructions(
     if (!skill.managedPersonalId || !skill.shards?.some((s) => s.name === shard))
       throw new Error("此技能没有该分片。");
     if (!store) throw new Error("当前会话无法读取技能分片。");
-    return store.readPersonalSkillShard(skill.managedPersonalId, shard);
+    return store.readPersonalSkillShard(skill.managedPersonalId, shard, skill.shards);
   }
   return [(await readEditableText(skill.path)).content, shardIndex(skill)].filter(Boolean).join("\n\n");
 }
@@ -55,6 +57,7 @@ export async function loadSkillContext(
     attachmentPaths?: readonly string[];
     continuation?: SessionGoalState["replication"];
     selectedSkillId?: string;
+    scheduled?: boolean;
   }
 ): Promise<{
   skills: SkillInfo[];
@@ -84,18 +87,25 @@ export async function loadSkillContext(
   const explicitSkill =
     selectedName &&
     available.some(
-      (skill) => !unavailable.has(skill.path) && skill.name.toLowerCase() === selectedName.toLowerCase()
+      (skill) =>
+        skill.kind !== "replication" &&
+        !unavailable.has(skill.path) &&
+        skill.name.toLowerCase() === selectedName.toLowerCase()
     );
-  const replication = resolveReplication(
-    text,
-    available,
-    explicitSkill ? undefined : options.continuation,
-    options.selectedSkillId
-  );
+  const replication =
+    options.scheduled && !options.selectedSkillId
+      ? null
+      : resolveReplication(
+          text,
+          available,
+          explicitSkill ? undefined : options.continuation,
+          options.selectedSkillId
+        );
   const seen = new Set<string>();
   const skills = [...available]
     .sort((a, b) => scopeOrder[a.scope] - scopeOrder[b.scope])
     .filter((skill) => {
+      if (skill.kind === "replication" && skill !== replication?.skill) return false;
       const name = skill.name.toLowerCase();
       if (replication?.skill && name === replication.skill.name.toLowerCase() && skill !== replication.skill)
         return false;
@@ -118,20 +128,23 @@ export async function loadSkillContext(
   for (const plugin of cli)
     lines.push(`CLI · ${plugin.name} (${plugin.cli!.command}) · ${plugin.description}`);
   let selectedSkillPrompt: string | null = null;
-  if (skills.length) {
+  const ordinary = skills.filter((skill) => skill.kind !== "replication");
+  if (ordinary.length) {
     lines.push(
       options.native
         ? options.hasReadSkillTool
           ? "优先调用工作台 MCP 工具 veloom_read_skill 按名称读取下列已启用技能的总纲和目录，按需指定 shard 读取分片（免跨目录路径审批）；若不可用再按所列路径读取。"
           : "下列已启用技能可按所列路径读取规则。"
-        : "使用 veloom_read_skill 按名称读取总纲和目录，按需指定 shard 读取分片。当用户明确要求将当前做法整理保存为个人技能时，可调用 veloom_save_personal_skill 提交去敏草稿供用户审阅确认（切勿未经用户要求主动调用）。"
+        : options.scheduled || replication
+          ? "使用 veloom_read_skill 按名称读取总纲和目录，按需指定 shard 读取分片。"
+          : "使用 veloom_read_skill 按名称读取总纲和目录，按需指定 shard 读取分片。当用户明确要求将当前做法整理保存为个人技能时，可调用 veloom_save_personal_skill 提交去敏草稿供用户审阅确认（切勿未经用户要求主动调用）。"
     );
     const attachedExts = new Set(
       (options.attachmentPaths ?? []).map((p) => extname(p).toLowerCase().replace(/^\./, "")).filter(Boolean)
     );
     const matchedSkills =
       attachedExts.size > 0
-        ? skills.filter((skill) => {
+        ? ordinary.filter((skill) => {
             const hay = `${skill.name} ${skill.description}`.toLowerCase();
             return Array.from(attachedExts).some((ext) => hay.includes(ext));
           })
@@ -144,33 +157,32 @@ export async function loadSkillContext(
           .join("、")}`
       );
     }
-    for (const skill of skills)
+    for (const skill of ordinary)
       lines.push(`- ${skill.name} · ${skill.description}${options.native ? ` · ${skill.path}` : ""}`);
-    const selected = replication
-      ? replication.skill
-      : selectedName && skills.find((skill) => skill.name.toLowerCase() === selectedName.toLowerCase());
-    if (selected) {
-      const continuing = replication?.skill && !parseReplicationCommand(text);
-      const instructions = continuing
-        ? [
-            "接续已选技能，沿用已核对的进度。需要总纲时用 veloom_read_skill 按名称读取。",
-            shardIndex(selected),
-          ]
-            .filter(Boolean)
-            .join("\n")
-        : await readSkillInstructions(skills, selected.name, {
-            selectedSkillId: replication?.binding.skillId,
-          });
-      selectedSkillPrompt = [
-        `<veloom_selected_skill name="${selected.name}">`,
-        instructions,
-        "</veloom_selected_skill>",
-      ].join("\n");
-    }
+  }
+  const selected = replication
+    ? replication.skill
+    : selectedName && skills.find((skill) => skill.name.toLowerCase() === selectedName.toLowerCase());
+  if (selected) {
+    const continuing = replication?.skill && !parseReplicationCommand(text);
+    const instructions = continuing
+      ? [
+          "接续已选参数对照表，沿用已核对的进度。需要重新查看时用 veloom_read_skill 按表名读取。",
+          shardIndex(selected),
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : await readSkillInstructions(skills, selected.name, {
+          selectedSkillId: replication?.binding.skillId,
+        });
+    const tag = replication ? "veloom_replication_reference" : "veloom_selected_skill";
+    selectedSkillPrompt = [`<${tag} name=${JSON.stringify(selected.name)}>`, instructions, `</${tag}>`].join(
+      "\n"
+    );
   }
   lines.push("</veloom_active_skills>");
   if (replication)
-    selectedSkillPrompt = [replicationPrompt(replication.binding), selectedSkillPrompt]
+    selectedSkillPrompt = [replicationPrompt(replication.binding, options.scheduled), selectedSkillPrompt]
       .filter(Boolean)
       .join("\n");
   const catalogPrompt = lines.join("\n");

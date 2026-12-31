@@ -26,12 +26,13 @@ export const SAVE_PERSONAL_SKILL_TOOL_NAME = "veloom_save_personal_skill";
 
 export const SAVE_PERSONAL_SKILL_TOOL_DEF: ApiToolDefinition = {
   name: SAVE_PERSONAL_SKILL_TOOL_NAME,
+  timeoutMs: 0,
   kind: "edit",
   description: [
-    "Save a user-requested reusable workflow as a personal skill. For /replicate, independently verify the deliverable first.",
-    "Remove credentials and absolute home paths. Keep reusable business rules and dimensions for replication. For ordinary skills also remove private names, prices, emails and one-off approvals.",
-    "For create provide name, description and stepsMarkdown (outline up to 64 KiB UTF-8). Optional shards contain up to 48 KiB each, at most 24.",
-    "Use mode=update for a requested lasting change to the selected skill or overwriteManagedId. Send only changes. Only removeShards deletes sections.",
+    "The replication method is built in. For /replicate create one work item (kind=replication) with core logic in referenceMarkdown and adjustable baselines in parametersMarkdown. For /replay update only the requested part. For /replicate, rehearse in a clean session before review. Use rehearse={} for correctly labelled materials or rehearse.sources for identified sources.",
+    "Remove credentials and absolute home paths. Record evidence, parameters, business definitions and relationships as data. For user-requested ordinary personal skills use stepsMarkdown and also remove private names, prices, emails and one-off approvals.",
+    "For create provide name, description and the appropriate Markdown field (up to 64 KiB UTF-8). Optional shards contain up to 48 KiB each, at most 24.",
+    "Use mode=update for a lasting change to the selected reference table or skill, or provide its exact managed name or overwriteManagedId. Send only changes. Only removeShards deletes sections.",
     "Use stageOnly=true for intermediate batches. Omit it on the final call for one editable review of the whole draft.",
   ].join(" "),
   inputSchema: z.toJSONSchema(personalSkillToolInput, { target: "draft-7" }),

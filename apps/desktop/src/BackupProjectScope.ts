@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { BackupConversationScope } from "@veloom/shared/Types.js";
-import { copyProjectHistory } from "./BackupIdentity.js";
 import { redactSensitiveText } from "./BackupConfig.js";
+import { copyProjectHistory } from "./BackupIdentity.js";
 import { normalizeProjectPathForCompare } from "./DatabaseSchema.js";
 import { hydrateImagePayloads } from "./StorageHygiene.js";
 
@@ -159,6 +159,7 @@ export function exportSupplementaryTables(
           redactField(r, "summary");
           redactField(r, "output");
           redactJsonField(r, "blocks_json");
+          redactJsonField(r, "replication_json");
           redactField(r, "error");
         }
         return r;

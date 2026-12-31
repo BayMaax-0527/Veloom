@@ -141,5 +141,12 @@ export function useLoomiReplication(
       };
     }
   }
-  return { slot, answering, composer, minimize, waiting: Boolean(question) };
+  return {
+    slot,
+    answering,
+    composer,
+    minimize,
+    waiting: Boolean(question),
+    supplement: goal?.status === "waiting_user" ? goal.replication?.mode : undefined,
+  };
 }

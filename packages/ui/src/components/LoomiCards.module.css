@@ -17,6 +17,26 @@
       background-color var(--vl-duration-normal) ease,
       opacity var(--vl-duration-normal) ease;
   }
+  /* In the popup the payload scrolls independently from the decision buttons. */
+  :global(html[data-loomi-popup]) .card[data-loomi-permission-card] .head {
+    padding-block: var(--vl-space-1-5);
+  }
+  :global(html[data-loomi-popup]) .card[data-loomi-permission-card] .body:has(pre) {
+    min-height: 3lh;
+    gap: var(--vl-space-1);
+    padding-bottom: var(--vl-space-1);
+  }
+  :global(html[data-loomi-popup]) .card[data-loomi-permission-card] .headMain {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--vl-space-2);
+  }
+  :global(html[data-loomi-popup]) .card[data-loomi-permission-card] .foot {
+    position: sticky;
+    bottom: 0;
+    background: var(--vl-loomi-card-inset);
+  }
   .card:hover {
     border-color: var(--vl-border-l3);
     box-shadow: var(--vl-loomi-card-shadow-hover);

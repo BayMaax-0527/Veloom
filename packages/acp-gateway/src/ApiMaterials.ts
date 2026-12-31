@@ -1,14 +1,14 @@
 import { findModelSpec, modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import { isContextOverflowError } from "./ApiClientRetry.js";
-import { isCuaToolName } from "./McpBridge.js";
 import {
-  safeJsonParse,
   type ApiChatTurnMessage,
   type ApiMaterialImage,
   type ApiMaterialProgress,
   type ApiToolExecResult,
   type RunApiTurnOptions,
+  safeJsonParse,
 } from "./ApiClientStream.js";
+import { isCuaToolName } from "./McpBridge.js";
 
 type Span = [start: number, end: number];
 type Selection = { text?: Span; images: number[] };
@@ -352,7 +352,27 @@ export class ApiMaterials {
   }
 
   get unavailable() {
-    return this.items.flatMap((m) => summary(m).unavailable);
+    // The progress events retain the result of every read. A complete reread of
+    // the same selection can resolve a draft's gaps in the final report.
+    const verified = new Set<string>();
+    const notices: string[][] = [];
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const m = this.items[i];
+      const read = summary(m);
+      const path = m.structured?.path;
+      if (typeof path !== "string" || !path) {
+        if (read.unavailable.length) notices.push(read.unavailable);
+        continue;
+      }
+      const key = JSON.stringify([m.sourceId, path, read.requested]);
+      if (m.announced && read.complete && m.structured?.complete === true && m.structured.offset === 0)
+        verified.add(key);
+      if (read.unavailable.length && !verified.has(key)) {
+        const file = path.replaceAll("\\", "/").split("/").pop();
+        notices.push([`读取《${file}》时`, ...read.unavailable]);
+      }
+    }
+    return notices.reverse().flat();
   }
 
   get requiresMore() {

@@ -484,7 +484,11 @@ export async function listSkillsOp(
   const managedByPath = new Map(
     registry.skills.map((item) => [join(ctx.configDir, "skills", item.slug, "SKILL.md"), item.id])
   );
-  const managedById = new Map(managedPersonal.map((item) => [item.id, item]));
+  const managedById = new Map(
+    managedPersonal
+      .filter((item) => item.enabled && !item.pendingRestoreApproval && !item.externallyModified)
+      .map((item) => [item.id, item])
+  );
   const lists = await Promise.all(dirs.map(({ dir, scope }) => scanSkillsDir(dir, scope)));
   lists.push(
     ...plugins
@@ -498,9 +502,8 @@ export async function listSkillsOp(
       const managedId = managedByPath.get(skill.path);
       if (managedId) {
         const managed = managedById.get(managedId);
-        if (!managed?.enabled || managed.pendingRestoreApproval || managed.externallyModified) {
-          continue;
-        }
+        // A legacy reference still has SKILL.md. Only list it via its managed record below.
+        if (!managed || managed.kind === "replication") continue;
         skill.managedPersonalId = managed.id;
         if (managed.kind) skill.kind = managed.kind;
         if (managed.shards) skill.shards = managed.shards;
@@ -515,6 +518,22 @@ export async function listSkillsOp(
         merged.push(skill);
       }
     }
+  }
+  for (const item of managedById.values()) {
+    if (item.kind !== "replication") continue;
+    merged.push({
+      scope: "global",
+      managedPersonalId: item.id,
+      name: item.name,
+      description: item.description,
+      path: item.path,
+      kind: item.kind,
+      targetFormat: item.targetFormat,
+      shards: item.shards,
+      enabled: item.enabled,
+      externallyModified: item.externallyModified,
+      pendingRestoreApproval: item.pendingRestoreApproval,
+    });
   }
   return merged.sort((a, b) => a.name.localeCompare(b.name));
 }

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import type {
   ManagedPersonalSkill,
@@ -8,7 +8,12 @@ import type {
 } from "@veloom/shared/Types.js";
 import type { WebContents } from "electron";
 import type { MainRuntime } from "./MainRuntime.js";
-import { changedPart, preparePersonalSkillDraft, type ReviewContext } from "./PersonalSkillDraft.js";
+import {
+  changedPart,
+  preparePersonalSkillDraft,
+  type ReviewContext,
+  ruleRevision,
+} from "./PersonalSkillDraft.js";
 
 export { SAVE_PERSONAL_SKILL_TOOL_DEF, SAVE_PERSONAL_SKILL_TOOL_NAME } from "./BaseCapabilityTools.js";
 
@@ -19,10 +24,43 @@ interface PendingPersonalSkillReview {
   closed?: boolean;
   loomi: boolean;
   draft: PersonalSkillReviewDraft;
-  finish: (result: ApiToolExecResult, reviewed?: boolean) => void;
+  context?: ReviewContext;
+  signal?: AbortSignal;
+  finish: (result: ApiToolExecResult, reviewed?: boolean, staged?: boolean) => void;
 }
 
 const pendingReviews = new Map<string, PendingPersonalSkillReview>();
+
+// An edit made in the review belongs to the user. Keep approval outside the
+// model-writable scratch directory, and only reuse it for this exact version.
+const editedReviews = new Map<string, { version: string; next?: string }>();
+function reviewKey(context: ReviewContext) {
+  return JSON.stringify([context.sessionId, context.runId]);
+}
+
+export function editedReviewPrompt(sessionId: string, runId: string) {
+  return editedReviews.get(reviewKey({ sessionId, runId }))?.next;
+}
+
+export function forgetEditedReview(sessionId: string, runId: string) {
+  editedReviews.delete(reviewKey({ sessionId, runId }));
+}
+
+function reviewedVersion(draft: PersonalSkillReviewDraft) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        draft.name.trim(),
+        draft.description.trim(),
+        draft.kind,
+        draft.targetFormat,
+        draft.overwriteManagedId,
+        draft.body,
+        draft.shards?.map((s) => [s.name, s.title, s.contentMarkdown]) ?? [],
+      ])
+    )
+    .digest("hex");
+}
 
 export async function resolvePendingPersonalSkillReview(
   rt: MainRuntime,
@@ -32,10 +70,10 @@ export async function resolvePendingPersonalSkillReview(
 ): Promise<{ ok: boolean; skill?: ManagedPersonalSkill; error?: string }> {
   const pending = pendingReviews.get(requestId);
   if (!pending || pending.rt !== rt || pending.saving || (sender && sender !== pending.sender)) {
-    return { ok: false, error: "该个人技能审阅请求已失效或已完成。" };
+    return { ok: false, error: "该审阅请求已失效或已完成。" };
   }
   if (!decision.approved) {
-    pending.finish({ outputText: "用户已取消保存该个人技能，未写入任何文件。" }, true);
+    pending.finish({ outputText: "用户已取消保存，未写入任何文件。" }, true);
     return { ok: true };
   }
   pending.saving = true;
@@ -51,6 +89,66 @@ export async function resolvePendingPersonalSkillReview(
     const shards = [...edited.values()].filter(
       (part) => !removeShards?.includes(part.name) && (!draft.overwriteManagedId || writes.has(part.name))
     );
+    const reviewed = {
+      ...draft,
+      name: decision.name ?? draft.name,
+      description: decision.description ?? draft.description,
+      body: decision.body ?? draft.body,
+      shards,
+      removeShards,
+    };
+    const { context } = pending;
+    if (context?.rehearse && context.rehearsalInputs && ruleRevision(reviewed) !== ruleRevision(draft)) {
+      // Return the edited rehearsal to the original model. Only it has both
+      // the reference deliverable and the evidence needed to compare the two.
+      const result = await preparePersonalSkillDraft(
+        rt,
+        {
+          name: reviewed.name,
+          description: reviewed.description,
+          referenceMarkdown: reviewed.body,
+          targetFormat: reviewed.targetFormat,
+          shards,
+          removeShards,
+          rehearse: context.rehearsalInputs,
+        },
+        { mode: "replicate" },
+        context,
+        pending.signal
+      );
+      pending.signal?.throwIfAborted();
+      if (pending.closed) throw new Error("审阅窗口已关闭。");
+      if (!("staged" in result)) throw new Error("修改后的对照表尚未彩排。");
+      const changes = [
+        ...(reviewed.body !== draft.body ? ["核心复刻逻辑"] : []),
+        ...shards
+          .filter((part) =>
+            changedPart(
+              part,
+              draft.shards?.find((s) => s.name === part.name)
+            )
+          )
+          .map((s) => s.name),
+        ...(removeShards ?? []),
+      ];
+      const next = [
+        "用户已修改并确认这份对照表，尚未入库。以 .personal-skill-draft.json 中的用户稿为准，保留其增删。",
+        "用户改动位置及对应的独立彩排文件：" +
+          JSON.stringify({ changes, files: result.rehearsal?.files ?? [] }),
+        "核实受影响的下游结果后，用 veloom_save_personal_skill 传 {} 保存原样，无需再次审阅。若生成有误，沿用本表重试。",
+      ].join("\n");
+      editedReviews.set(reviewKey(context), { version: reviewedVersion(reviewed), next });
+      pending.finish(
+        {
+          outputText: JSON.stringify({ ...result, next }),
+        },
+        false,
+        true
+      );
+      return { ok: true };
+    }
+    pending.signal?.throwIfAborted();
+    if (pending.closed) throw new Error("审阅窗口已关闭。");
     const saved = await rt.configStore.savePersonalSkill({
       name: decision.name ?? draft.name,
       description: decision.description ?? draft.description,
@@ -104,27 +202,35 @@ export async function executeSavePersonalSkillTool(
       rt.loomCore?.isPopupLoomiSession?.(runtimeMod.resolvePoolEventSession(rt, context.sessionId))
   );
   const win = loomi ? rt.loomiPopup : rt.mainWindow;
-  if (!win || win.isDestroyed() || (!loomi && !win.isVisible()))
-    return { outputText: "保存个人技能需要在对话窗口中经本人确认，后台任务不可直接保存。", isError: true };
+  // Hiding an interactive chat does not turn it into a scheduler run. A pending
+  // review still belongs to its initiating window and requires the user's decision.
+  if (!win || win.isDestroyed() || (!loomi && !replication && !win.isVisible()))
+    return { outputText: "保存需要在对话窗口中经本人确认，后台任务不可直接保存。", isError: true };
   let draft: PersonalSkillReviewDraft;
   try {
     const result = await preparePersonalSkillDraft(rt, args, replication, context, signal);
-    if ("staged" in result) return { outputText: JSON.stringify(result) };
+    if ("staged" in result) {
+      // A newer draft may supersede the referenced rehearsal. Authorization still
+      // belongs only to the version reviewed by the user.
+      const prior = context && editedReviews.get(reviewKey(context));
+      if (prior) delete prior.next;
+      return { outputText: JSON.stringify(result) };
+    }
     draft = result;
   } catch (err) {
     signal?.throwIfAborted();
     return { outputText: "保存失败：" + (err instanceof Error ? err.message : String(err)), isError: true };
   }
   signal?.throwIfAborted();
-  if (win.isDestroyed()) return { outputText: "窗口已关闭，个人技能保存已取消。" };
+  if (win.isDestroyed()) return { outputText: "窗口已关闭，保存已取消。" };
   const requestId = `psr-${randomUUID()}`;
   return new Promise<ApiToolExecResult>((resolve) => {
-    const onAbort = () => finish({ outputText: "本次个人技能保存已取消，未写入任何文件。" });
-    const onWindowClosed = () => finish({ outputText: "窗口已关闭，个人技能保存已取消。" });
-    const finish = (result: ApiToolExecResult, reviewed = false) => {
+    const onAbort = () => finish({ outputText: "本次保存已取消，未写入任何文件。" });
+    const onWindowClosed = () => finish({ outputText: "窗口已关闭，保存已取消。" });
+    const finish = (result: ApiToolExecResult, reviewed = false, staged = false) => {
       const pending = pendingReviews.get(requestId);
       if (!pending) return;
-      if (!reviewed && pending.saving) {
+      if (!reviewed && !staged && pending.saving) {
         pending.closed = true;
         return;
       }
@@ -142,9 +248,19 @@ export async function executeSavePersonalSkillTool(
       });
       resolve(result);
     };
-    pendingReviews.set(requestId, { rt, sender: win.webContents, loomi, finish, draft });
+    pendingReviews.set(requestId, { rt, sender: win.webContents, loomi, finish, draft, context, signal });
     signal?.addEventListener("abort", onAbort, { once: true });
     win.once("closed", onWindowClosed);
+    if (context?.rehearsalInputs) {
+      const approved = editedReviews.get(reviewKey(context));
+      editedReviews.delete(reviewKey(context));
+      if (approved?.version === reviewedVersion(draft)) {
+        void resolvePendingPersonalSkillReview(rt, requestId, { approved: true }).then((result) => {
+          if (!result.ok) finish({ isError: true, outputText: result.error ?? "保存对照表失败。" });
+        });
+        return;
+      }
+    }
     if (loomi) rt.loomiSkillReviewOpen = true;
     runtimeMod.sendEvent(rt, { type: "personal_skill_review_request", requestId, draft, loomi });
   });

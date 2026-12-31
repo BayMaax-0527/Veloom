@@ -63,7 +63,12 @@ export const promptAttachmentSchema = z.looseObject({
   replicationRole: z.enum(["source", "target"]).optional(),
   replicationSingle: z.boolean().optional(),
   replicationStructure: z
-    .object({ linkedSheets: z.boolean(), reportObjects: z.boolean(), multipleSheets: z.boolean() })
+    .object({
+      linkedSheets: z.boolean(),
+      reportObjects: z.boolean(),
+      multipleSheets: z.boolean(),
+      summaryFormulas: z.boolean().optional(),
+    })
     .nullish(),
   fileIdentity: z.string().max(64).optional(),
   id: boundedId,

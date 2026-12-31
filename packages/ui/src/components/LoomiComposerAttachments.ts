@@ -1,13 +1,15 @@
 import { t } from "@veloom/shared/I18n.js";
 import {
+  duplicateFileFolders,
   needsReplicationStructure,
   parseReplicationCommand,
   replicationRoles,
 } from "@veloom/shared/Replication.js";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useMemo } from "react";
 import type { LoomiAttachment, useLoomiDrafts } from "../app/UseLoomiDrafts.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { tryGetVeloomClient, useVeloomClient } from "../services/VeloomClient.js";
+import { pushFloatingToast } from "./FloatingToast.js";
 import type { LoomiProps } from "./ProactiveAgentView.js";
 
 export type LoomiComposerDrafts = ReturnType<typeof useLoomiDrafts> &
@@ -198,22 +200,15 @@ export function setFileRole(
   }));
 }
 
-export function loomiChatAttachments(
-  attachments: import("@veloom/shared/Types.js").PromptAttachment[],
-  text: string
+export function useLoomiReplicationInputs(
+  agent: LoomiComposerDrafts,
+  enabled: boolean,
+  projectId?: string,
+  supplement?: "replicate" | "replay"
 ) {
-  const replicate = parseReplicationCommand(text)?.mode === "replicate";
-  return attachments.map((item) => {
-    if (item.kind !== "file") return item;
-    const { replicationStructure: _, replicationRole, replicationSingle, isDirectory: _dir, ...file } = item;
-    return replicate ? { ...file, replicationRole, replicationSingle } : file;
-  });
-}
-
-export function useLoomiReplicationInputs(agent: LoomiComposerDrafts, enabled: boolean, projectId?: string) {
   const { loomiPopup } = useVeloomClient();
   const { mode, key, draft } = agent.current(enabled);
-  const phase = mode === "chat" && parseReplicationCommand(draft.text)?.mode;
+  const phase = mode === "chat" && (parseReplicationCommand(draft.text)?.mode ?? supplement);
   const { attachments } = draft;
   const apply = useEffectEvent((next: LoomiAttachment[], warnings: string[]) => {
     if (agent.read(key).attachments !== attachments || agent.locked.current) return;
@@ -223,7 +218,9 @@ export function useLoomiReplicationInputs(agent: LoomiComposerDrafts, enabled: b
   const report = useEffectEvent((reason: unknown) =>
     agent.setError(reason instanceof Error ? reason.message : String(reason))
   );
-  useEffect(() => {
+  // The menu and an immediate Enter must await the same inspection; a raw
+  // directory is not a single-file grant and cannot be sent as one.
+  const inspect = useMemo(() => {
     if (!phase || !loomiPopup?.inspectReplication) return;
     const paths = attachments.flatMap((a) =>
       a.kind === "file" &&
@@ -232,11 +229,10 @@ export function useLoomiReplicationInputs(agent: LoomiComposerDrafts, enabled: b
         : []
     );
     if (!paths.length) return;
-    let active = true;
-    void loomiPopup
-      .inspectReplication(paths, projectId, phase)
-      .then((result) => {
-        if (!active) return;
+    let pending: Promise<{ next: LoomiAttachment[]; warnings: string[] }> | undefined;
+    const resolve = loomiPopup.inspectReplication;
+    return () =>
+      (pending ??= resolve(paths, projectId, phase).then((result) => {
         const byPath = new Map(result.attachments.filter((a) => a.path).map((a) => [a.path!, a]));
         const requests = new Set(paths);
         const next = attachments.flatMap((a): LoomiAttachment[] => {
@@ -263,7 +259,15 @@ export function useLoomiReplicationInputs(agent: LoomiComposerDrafts, enabled: b
             isDirectory: false,
             ...(phase === "replicate" ? { replicationStructure: info.replicationStructure ?? null } : {}),
           });
-        apply(next, result.warnings);
+        return { next, warnings: result.warnings };
+      }));
+  }, [phase, loomiPopup, projectId, attachments]);
+  useEffect(() => {
+    if (!inspect) return;
+    let active = true;
+    void inspect()
+      .then(({ next, warnings }) => {
+        if (active) apply(next, warnings);
       })
       .catch((error) => {
         if (active) report(error);
@@ -271,6 +275,33 @@ export function useLoomiReplicationInputs(agent: LoomiComposerDrafts, enabled: b
     return () => {
       active = false;
     };
-  }, [phase, loomiPopup, projectId, attachments]);
-  return phase === "replicate" ? replicationRoles(attachments) : undefined;
+  }, [inspect]);
+  function forChat(items: LoomiAttachment[]) {
+    return items.map((item) => {
+      if (item.kind !== "file") return item;
+      const {
+        replicationStructure: _,
+        replicationRole,
+        replicationSingle,
+        isDirectory: _dir,
+        ...file
+      } = item;
+      return phase === "replicate" ? { ...file, replicationRole, replicationSingle } : file;
+    });
+  }
+  function ready() {
+    if (!inspect) return forChat(attachments);
+    return inspect().then(({ next, warnings }) => {
+      if (warnings.length) pushFloatingToast(warnings.join("\n"), { tone: "error" });
+      return forChat(next);
+    });
+  }
+  const folders = phase && duplicateFileFolders(attachments);
+  const roles = phase === "replicate" ? replicationRoles(attachments) : undefined;
+  return {
+    ready,
+    roles,
+    fileLabel: (item: Extract<LoomiAttachment, { kind: "file" }>) =>
+      folders && folders.has(item.id) ? folders.get(item.id) + "/" + item.name : item.name,
+  };
 }

@@ -1,3 +1,4 @@
+import type { SessionDeliverableItem } from "./AgentRuntimeTypes.js";
 import type {
   AvailableCommandItem,
   ElicitationRequestPayload,
@@ -475,6 +476,7 @@ export interface ScheduledTaskRecord {
   modelId: string | null;
   thoughtLevel: string | null;
   prompt: string;
+  selectedSkillId?: string | null;
   mindmapPath: string | null;
   docPaths: string[];
   externalPaths: string[];
@@ -501,6 +503,7 @@ export interface ScheduledTaskInput {
   modelId?: string | null;
   thoughtLevel?: string | null;
   prompt: string;
+  selectedSkillId?: string | null;
   mindmapPath?: string | null;
   docPaths?: string[];
   externalPaths?: string[];
@@ -510,7 +513,23 @@ export interface ScheduledTaskInput {
   dingtalk?: DingTalkScheduleSource;
 }
 
+export interface ScheduledRunRetry {
+  runId: string;
+  answer?: string;
+  paths?: string[];
+}
+
 export interface ScheduledTaskRunRecord {
+  replication?: {
+    skillId: string;
+    cron: string;
+    prompt: string;
+    question?: string;
+    answers?: { question?: string; answer: string }[];
+    paths?: string[];
+    generated?: string[];
+    files?: SessionDeliverableItem[];
+  };
   id: string;
   taskId: string;
   projectId: string;

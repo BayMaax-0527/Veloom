@@ -98,6 +98,15 @@ test("R2 selected managed skill injects its outline and index once and never pre
     );
     const first = selectedContext.selectedSkillPrompt!;
     assert.match(first, /RULES: monthly report/);
+    assert.match(first, /<veloom_replication_reference /);
+    assert.doesNotMatch(first, /<veloom_selected_skill /);
+    assert.doesNotMatch(selectedContext.catalogPrompt!, /每月合并/);
+    const isolated = { ...store, listSkills: async () => [selected] };
+    for (const message of ["ordinary conversation", "/" + name, "/replicate"]) {
+      const other = await loadSkillContext(isolated, root, message, options);
+      assert.deepEqual(other.skills, []);
+      assert.doesNotMatch(other.prompt ?? "", /RULES: monthly report|每月合并|dept_pnl/);
+    }
     assert.match(first, /veloom_read_skill/);
     for (const key of sections) assert.ok(first.includes(key));
     assert.doesNotMatch(first, /UNRELATED PROJECT RULES|部门汇总原文/);
@@ -153,6 +162,8 @@ test("R2 direct and ACP tools read only the chosen managed shard, even with same
   const schema = (tool: string) => tools.tools.find((item) => item.name === tool)!.inputSchema;
   assert.ok(Object.hasOwn(schema("veloom_read_skill").properties as object, "shard"));
   const save = schema("veloom_save_personal_skill");
+  assert.ok(Object.hasOwn(save.properties as object, "referenceMarkdown"));
+  assert.ok(Object.hasOwn(save.properties as object, "parametersMarkdown"));
   for (const key of Object.keys(draft)) assert.ok(Object.hasOwn(save.properties as object, key));
   assert.deepEqual(save.required ?? [], []);
   assert.deepEqual(
@@ -340,4 +351,27 @@ test("R2 Loomi ACP can run Python and manage jobs only while bound to a replicat
   assert.ok((await run()).isError);
   assert.ok((await invoke("veloom_job_output", { jobId })).isError);
   assert.equal(executions, 1);
+});
+test("scheduled replay needs a binding and routes questions and results to the existing run", async (t) => {
+  const { root, store } = await fixture(t);
+  for (const native of [false, true]) {
+    const options = { native, hasReadSkillTool: true, scheduled: true, allowCommands: false };
+    for (const text of ["/replicate", "/replay " + name]) {
+      const normal = await loadSkillContext(store, root, text, options);
+      assert.equal(normal.replication, undefined);
+      assert.doesNotMatch(normal.prompt ?? "", /veloom_replication/);
+    }
+    const selected = await loadSkillContext(store, root, "/replay", {
+      ...options,
+      selectedSkillId: binding.skillId,
+    });
+    assert.deepEqual(selected.replication, binding);
+    assert.match(selected.prompt!, /RULES: monthly report/);
+    assert.match(selected.prompt!, /veloom_ask_user/);
+    assert.match(selected.prompt!, /veloom_present_files/);
+    assert.doesNotMatch(
+      selected.prompt!,
+      /veloom_update_goal|veloom_save_personal_skill|UNRELATED PROJECT RULES/
+    );
+  }
 });

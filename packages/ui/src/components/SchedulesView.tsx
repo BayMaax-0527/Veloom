@@ -3,6 +3,7 @@ import type {
   ProjectRecord,
   ProviderId,
   ProviderInfo,
+  ScheduledRunRetry,
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
 } from "@veloom/shared";
@@ -163,9 +164,13 @@ function ScheduleWorkspace({
       )
   );
   const visibleRuns = runs.filter((run) =>
-    [run.taskName, run.output, run.error ?? "", getRunStatusLabel(run.status)].some((value) =>
-      value.toLowerCase().includes(query)
-    )
+    [
+      run.taskName,
+      run.output,
+      run.error ?? "",
+      run.replication?.question ?? "",
+      getRunStatusLabel(run.status),
+    ].some((value) => value.toLowerCase().includes(query))
   );
 
   useEffect(() => {
@@ -315,7 +320,11 @@ function ScheduleWorkspace({
     }
     finishClosePanel();
   }
-  async function taskAction(task: ScheduledTaskRecord, action: "run" | "stop" | "toggle" | "delete") {
+  async function taskAction(
+    task: ScheduledTaskRecord,
+    action: "run" | "stop" | "toggle" | "delete",
+    retry?: ScheduledRunRetry
+  ) {
     if (activeActions.current.has(task.id)) return;
     if (
       action === "delete" &&
@@ -335,9 +344,14 @@ function ScheduleWorkspace({
       const schedulesApi = getVeloomClient().schedules;
       switch (action) {
         case "run": {
-          const res = await schedulesApi.runNow(task.id);
+          const editor = activeTask?.id === task.id && editorGuardRef.current;
+          if (editor && editor.dirty && !(await editor.flush())) {
+            if (panel?.kind === "task" && panel.tab === "runs") setPanel({ ...panel, tab: "edit" });
+            return;
+          }
+          const res = retry ? await schedulesApi.runNow(task.id, retry) : await schedulesApi.runNow(task.id);
           if (!res.ok) throw new Error(res.error || t("sk.triggerFailed"));
-          if (alive.current)
+          if (!retry && alive.current)
             setPanel((current) => (current === panel ? { kind: "task", id: task.id, tab: "runs" } : current));
           break;
         }
@@ -391,6 +405,16 @@ function ScheduleWorkspace({
     }
   }
   const runActions = {
+    projectRoot: project.path,
+    resumeAction: (run: ScheduledTaskRunRecord) => {
+      if (!run.replication || (run.status !== "partial" && run.status !== "failed")) return;
+      const task = tasks.find((item) => item.id === run.taskId);
+      if (!task || task.retiredReason || task.selectedSkillId !== run.replication.skillId) return;
+      return {
+        disabled: busyIds.has(task.id) || task.lastRunStatus === "running",
+        perform: (retry: ScheduledRunRetry) => void taskAction(task, "run", retry),
+      };
+    },
     credentialAction: (run: ScheduledTaskRunRecord) => {
       if (!onRepairCredentials || run.status !== "failed") return;
       const provider = providers.find((p) => p.id === run.providerId);
@@ -405,6 +429,7 @@ function ScheduleWorkspace({
           },
         };
       }
+      if (run.replication) return;
       const task = tasks.find((t) => t.id === run.taskId && t.providerId === run.providerId);
       if (
         repairRunId === run.id &&

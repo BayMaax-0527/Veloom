@@ -145,14 +145,14 @@ export class PortableRuntimeService {
     return this.installer.installExtraPackages(packages, source, signal);
   }
 
-  async buildSystemPromptHint(): Promise<string | null> {
+  async buildSystemPromptHint(loomi = false): Promise<string | null> {
     if (!(await this.isReady())) return null;
     const status = await this.getStatus();
     const pkgs = status.installedPackages.length > 0 ? status.installedPackages : [...PORTABLE_CORE_PACKAGES];
     return [
       `本机便携隔离 Python ${PORTABLE_PYTHON_VERSION} 分析运行时已就绪（工具：veloom_run_python，隔离 venv，预装：${pkgs.join("、")}）。`,
       "同一任务的多次调用可通过 os.environ['VELOOM_SCRATCH_DIR'] 读写中间表、DuckDB、普查与差异记录。交付文件写入工作区。后台脚本先用 veloom_job_output 确认完成，再读取产物。",
-      `需要大表清洗/多表对账/统计绘图、复杂 PDF 跨页抽表、图片批量脱敏压缩或批量文件整理时，优先调用 veloom_run_python 现场编写一次性脚本执行，产物保存到新文件或「${SPACE_INBOX_DIR_NAME}/」后用 veloom_present_files 交付。`,
+      `需要大表清洗/多表对账/统计绘图、复杂 PDF 跨页抽表、图片批量脱敏压缩或批量文件整理时，优先调用 veloom_run_python 现场编写一次性脚本执行，${loomi ? "完成后用 veloom_present 交付成果。" : `产物保存到新文件或「${SPACE_INBOX_DIR_NAME}/」后用 veloom_present_files 交付。`}`,
     ].join("\n");
   }
 

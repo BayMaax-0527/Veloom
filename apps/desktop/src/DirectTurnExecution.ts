@@ -234,6 +234,8 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         label: t("rt.stage.connectingProfile", { name: profile.name }),
       });
       const workspace = await openDirectWorkspace({
+        turnModel: sess,
+        currentShield: () => egressCtx.shield,
         providerId: sess.providerId,
         rt,
         sessionId,

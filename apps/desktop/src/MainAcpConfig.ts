@@ -23,7 +23,7 @@ import { mergeInteractiveMcpServersWithOfficialPrecedence } from "./StdioMcpPath
 import { scheduleBlockReason } from "./TaskPermissions.js";
 
 export const INTERACTIVE_ACP_HOST_TOOLS =
-  "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,ask_user";
+  "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,ask_user,project_glob";
 
 export async function buildMcpServersForSession(
   rt: MainRuntime,
@@ -46,7 +46,11 @@ export async function buildMcpServersForSession(
   const isLoomiProject = Boolean(project.id?.startsWith("loomi:"));
   const defaultHostTools =
     !task && officeApprovalEndpoint ? (isLoomiProject ? "skill,pdf_read" : INTERACTIVE_ACP_HOST_TOOLS) : "";
-  const effectiveHostTools = task ? "" : (vendorLaunch?.hostTools ?? defaultHostTools);
+  const effectiveHostTools = task
+    ? taskNativeAllowed && task.selectedSkillId && officeApprovalEndpoint
+      ? (vendorLaunch?.hostTools ?? "")
+      : ""
+    : (vendorLaunch?.hostTools ?? defaultHostTools);
   const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
   const workspaceEnv = [
     { name: "ELECTRON_RUN_AS_NODE", value: "1" },

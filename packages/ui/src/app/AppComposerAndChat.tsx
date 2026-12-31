@@ -510,6 +510,7 @@ function AppChatComposerSeat({
           readScopedDraft={inline ? app.readQuickScopedDraft : app.readScopedDraft}
           onChangeScopedDraft={inline ? app.writeQuickScopedDraft : app.writeScopedDraft}
           attachments={inline ? quickAttachments : attachments}
+          supplement={inline ? undefined : waiting?.replication?.mode}
           onChangeAttachments={inline ? setQuickAttachments : setAttachments}
           projectRoot={activeProject?.path ?? null}
           projectName={activeProject?.name ?? null}

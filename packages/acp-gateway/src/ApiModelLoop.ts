@@ -1,8 +1,8 @@
-import { incompleteTurnReason } from "@veloom/shared/TurnCompletion.js";
 import { randomUUID } from "node:crypto";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { findModelSpec, resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
+import { incompleteTurnReason } from "@veloom/shared/TurnCompletion.js";
 import {
   type ApiToolRequest,
   prepareMessagesForModelVision,
@@ -357,7 +357,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
         materials.unavailable.length === 0 &&
         !(materials.segmented && materials.hasRemaining) &&
         Boolean(paused);
-      const label = onlyLoopGuard ? paused : `材料覆盖不完整。\n${gaps.join("\n")}`;
+      const label = onlyLoopGuard ? paused : `材料读取提示\n${gaps.join("\n")}`;
       callbacks?.onStage?.("responding", label);
       callbacks?.onTextDelta?.(`\n\n${label}`);
     }

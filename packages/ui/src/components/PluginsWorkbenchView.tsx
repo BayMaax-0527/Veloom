@@ -15,7 +15,11 @@ import { useFloatingToast } from "./FloatingToast.js";
 import { buildInstalledPluginGroups, getInstalledGroupLabel } from "./PluginPresentation.js";
 import { PluginsInstalledGroupView } from "./PluginsInstalledGroupView.js";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
-import { collectDirectorySkills, PluginsSkillsDirectory } from "./PluginsSkillsDirectory.js";
+import {
+  collectDirectorySkills,
+  PluginsSkillsDirectory,
+  useManagedPersonalSkills,
+} from "./PluginsSkillsDirectory.js";
 import { PluginsWorkbenchCatalog } from "./PluginsWorkbenchCatalog.js";
 import { PluginsWorkbenchDetail } from "./PluginsWorkbenchDetail.js";
 import { PluginsWorkbenchDialogs } from "./PluginsWorkbenchDialogs.js";
@@ -388,10 +392,11 @@ export function PluginsWorkbenchView({
         ? returnView.current.category
         : t("pc.common.backToMarketplace");
 
+  const managed = useManagedPersonalSkills(skills);
   const pluginSubNavItems = useMemo<ViewFilterItem[]>(() => {
     void locale;
     const installedGroups = buildInstalledPluginGroups(installedEntries, providers);
-    const skillsCount = collectDirectorySkills(skills, installedEntries).all.length;
+    const directory = collectDirectorySkills(skills, installedEntries, managed.records);
     return [
       {
         id: "marketplace",
@@ -402,9 +407,9 @@ export function PluginsWorkbenchView({
       },
       {
         id: "skills",
-        label: t("pc.nav.skills"),
+        label: t(directory.reference.length ? "pc.references.title" : "pc.nav.skills"),
         icon: Sparkles,
-        count: skillsCount > 0 ? skillsCount : undefined,
+        count: directory.all.length || undefined,
         active: activeView.kind === "skills",
         onSelect: () => onSelectView({ kind: "skills" }),
       },
@@ -426,7 +431,7 @@ export function PluginsWorkbenchView({
         onSelect: () => onSelectView({ kind: "installed", groupId: group.id }),
       })),
     ];
-  }, [activeView, installedEntries, onSelectView, providers, skills, locale, t]);
+  }, [activeView, installedEntries, onSelectView, providers, skills, managed.records, locale, t]);
 
   const pluginNavCapsule = <ViewFilterStrip ariaLabel={t("pc.sidebar.navAria")} items={pluginSubNavItems} />;
 
@@ -489,6 +494,7 @@ export function PluginsWorkbenchView({
 
       {activeView.kind === "skills" && (
         <PluginsSkillsDirectory
+          managed={managed}
           navCapsule={pluginNavCapsule}
           skills={skills}
           installedEntries={installedEntries}

@@ -113,6 +113,7 @@ interface ComposerProps {
   privacyProtected?: boolean;
   onTogglePrivacyProtected?: () => void;
   minimizedQuestion?: boolean;
+  supplement?: "replicate" | "replay";
   onReopenQuestion?: () => void;
   busySubmitMode?: "steer" | "queue";
   steerMode?: TurnSteerMode;
@@ -180,12 +181,13 @@ export function Composer({
   privacyProtected = false,
   onTogglePrivacyProtected,
   minimizedQuestion = false,
+  supplement,
   onReopenQuestion,
   busySubmitMode,
   steerMode,
 }: ComposerProps) {
   const { t } = useT();
-  const replicationMode = parseReplicationCommand(value)?.mode;
+  const replicationMode = parseReplicationCommand(value)?.mode ?? supplement;
   const replicating = replicationMode === "replicate";
   const client = useOptionalVeloomClient();
   const floatingToast = useFloatingToast();

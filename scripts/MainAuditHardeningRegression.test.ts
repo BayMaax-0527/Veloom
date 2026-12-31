@@ -4,9 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import JSZip from "jszip";
-import { DEFAULT_PERMISSION_POLICY } from "../packages/config-store/src/StoreHelpers.js";
-import { createDefaultMindMap, parseMindMapDraftItems } from "../packages/shared/src/Mindmap.js";
-import { generatePptxBuffer, generateXlsxBuffer } from "../packages/shared/src/OfficeDeliverables.js";
 import { validateElicitationUrl } from "../apps/desktop/src/AcpInteractions.js";
 import { sanitizeSkill } from "../apps/desktop/src/BackupConfig.js";
 import { parseIcsEvents } from "../apps/desktop/src/CalendarSense.js";
@@ -19,6 +16,9 @@ import {
   resolveTrustedExternalPath,
 } from "../apps/desktop/src/SecurityRules.js";
 import { assertSafePublicHttpUrl, isPrivateOrReservedIp } from "../apps/desktop/src/WorkspaceToolsExtra.js";
+import { DEFAULT_PERMISSION_POLICY } from "../packages/config-store/src/StoreHelpers.js";
+import { createDefaultMindMap, parseMindMapDraftItems } from "../packages/shared/src/Mindmap.js";
+import { generatePptxBuffer, generateXlsxBuffer } from "../packages/shared/src/OfficeDeliverables.js";
 
 async function makeTempDir(prefix: string): Promise<string> {
   return realpath(await mkdtemp(join(tmpdir(), prefix)));
@@ -162,6 +162,8 @@ test("Office OOXML, MindMap update_node, BackupConfig skill JSON, and fallback C
         { name: "'Summary'", headers: ["项"], rows: [["ok"]] },
       ],
     });
+    const originalZip = await JSZip.loadAsync(xlsxBuf);
+    assert.match(await originalZip.file("xl/workbook.xml")!.async("text"), /fullCalcOnLoad="1"/);
     const xlsxPath = join(root, "calc.xlsx");
     await writeFile(xlsxPath, xlsxBuf);
     await editXlsxInPlace(xlsxPath, [{ op: "set_cell", sheet: "Sheet1", cell: "B2", value: 999 }]);

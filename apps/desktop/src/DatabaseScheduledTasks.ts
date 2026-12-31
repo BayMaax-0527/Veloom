@@ -4,13 +4,14 @@ import type {
   DingTalkScheduleSource,
   ProviderId,
   ScheduledLoomTarget,
+  ScheduledRunRetry,
   ScheduledTaskInput,
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
   TimelineBlock,
 } from "@veloom/shared";
-import { scheduleBlockReason, storedSchedulePolicy, taskPermissions } from "./TaskPermissions.js";
 import { runTransaction } from "./DatabaseSchema.js";
+import { scheduleBlockReason, storedSchedulePolicy, taskPermissions } from "./TaskPermissions.js";
 
 function mapScheduledTask(r: Record<string, unknown>): ScheduledTaskRecord {
   const parseStrArr = (raw: unknown): string[] => {
@@ -40,6 +41,7 @@ function mapScheduledTask(r: Record<string, unknown>): ScheduledTaskRecord {
     modelId: r.model_id ? String(r.model_id) : null,
     thoughtLevel: r.thought_level ? String(r.thought_level) : null,
     prompt: String(r.prompt),
+    selectedSkillId: r.selected_skill_id ? String(r.selected_skill_id) : null,
     mindmapPath: r.mindmap_path ? String(r.mindmap_path) : null,
     docPaths: parseStrArr(r.doc_paths_json),
     externalPaths: parseStrArr(r.external_paths_json),
@@ -72,8 +74,18 @@ function mapTaskRun(r: Record<string, unknown>): ScheduledTaskRunRecord {
   } catch {
     blocks = undefined;
   }
+  let replication: ScheduledTaskRunRecord["replication"];
+  if (typeof r.replication_json === "string") {
+    try {
+      const value = JSON.parse(r.replication_json);
+      if (typeof value?.skillId === "string" && value.skillId) replication = value;
+    } catch {
+      // Preserve the original result even if its optional continuation is unreadable.
+    }
+  }
   const status = String(r.status);
   return {
+    ...(replication ? { replication } : {}),
     id: String(r.id),
     taskId: String(r.task_id),
     projectId: String(r.project_id),
@@ -151,7 +163,7 @@ function saveSchedule(db: DatabaseSync, input: ScheduledTaskInput): ScheduledTas
   const prompt = input.prompt.trim();
   if (!name) throw new Error("定时任务名称不能为空");
   if (!cron) throw new Error("触发时间（Cron）不能为空");
-  if (!prompt) throw new Error("任务指令不能为空");
+  if (!prompt && !input.selectedSkillId) throw new Error("任务指令不能为空");
 
   const existing = input.id ? getScheduledTask(db, input.id) : null;
   if (input.id && (!existing || existing.projectId !== input.projectId))
@@ -163,13 +175,13 @@ function saveSchedule(db: DatabaseSync, input: ScheduledTaskInput): ScheduledTas
   db.prepare(
     `INSERT INTO scheduled_tasks (
        id, project_id, name, cron, enabled, provider_id, model_id, thought_level, prompt, mindmap_path,
-       doc_paths_json, external_paths_json, permissions_json, schedule_since, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       doc_paths_json, external_paths_json, permissions_json, selected_skill_id, schedule_since, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET name = excluded.name, cron = excluded.cron, enabled = excluded.enabled,
        provider_id = excluded.provider_id, model_id = excluded.model_id, thought_level = excluded.thought_level,
        prompt = excluded.prompt, mindmap_path = excluded.mindmap_path, doc_paths_json = excluded.doc_paths_json,
        external_paths_json = excluded.external_paths_json, permissions_json = excluded.permissions_json,
-       schedule_since = excluded.schedule_since, updated_at = excluded.updated_at`
+       selected_skill_id = excluded.selected_skill_id, schedule_since = excluded.schedule_since, updated_at = excluded.updated_at`
   ).run(
     id,
     input.projectId,
@@ -184,6 +196,7 @@ function saveSchedule(db: DatabaseSync, input: ScheduledTaskInput): ScheduledTas
     JSON.stringify(input.docPaths ?? []),
     JSON.stringify(input.externalPaths ?? []),
     JSON.stringify(taskPermissions(input.permissions)),
+    input.selectedSkillId ?? null,
     since,
     existing?.createdAt ?? now,
     now
@@ -229,7 +242,8 @@ export function createTaskRun(
   db: DatabaseSync,
   task: ScheduledTaskRecord,
   scheduledAt: string | null,
-  pendingUntil: string | null
+  pendingUntil: string | null,
+  retry?: ScheduledRunRetry
 ): ScheduledTaskRunRecord | null {
   return runTransaction(db, () => {
     const current = getScheduledTask(db, task.id);
@@ -257,6 +271,34 @@ export function createTaskRun(
     ) {
       return null;
     }
+    if (retry) {
+      const run = getTaskRun(db, retry.runId);
+      if (
+        scheduledAt ||
+        !run?.replication ||
+        run.taskId !== current.id ||
+        run.projectId !== current.projectId ||
+        run.replication.skillId !== current.selectedSkillId ||
+        (run.status !== "partial" && run.status !== "failed")
+      )
+        return null;
+      const state = run.replication;
+      if (retry.answer?.trim())
+        (state.answers ??= []).push({ question: state.question, answer: retry.answer.trim() });
+      if (retry.paths?.length) state.paths = [...new Set([...(state.paths ?? []), ...retry.paths])];
+      // Keep the original slot (also the time anchor for manual runs) and its delivery receipts.
+      db.prepare(`UPDATE scheduled_task_runs SET status = 'running', finished_at = NULL,
+        summary = '正在接续…', error = NULL, provider_id = ?, replication_json = ? WHERE id = ?`).run(
+        current.providerId,
+        JSON.stringify(state),
+        run.id
+      );
+      db.prepare("UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = 'running' WHERE id = ?").run(
+        new Date().toISOString(),
+        current.id
+      );
+      return getTaskRun(db, run.id);
+    }
     if (
       scheduledAt &&
       db
@@ -278,9 +320,19 @@ export function createTaskRun(
     const now = new Date().toISOString();
     db.prepare(
       `INSERT INTO scheduled_task_runs
-       (id, task_id, project_id, provider_id, status, started_at, scheduled_at, summary)
-       VALUES (?, ?, ?, ?, 'running', ?, ?, '正在执行…')`
-    ).run(id, current.id, current.projectId, current.providerId, now, scheduledAt);
+       (id, task_id, project_id, provider_id, status, started_at, scheduled_at, summary, replication_json)
+       VALUES (?, ?, ?, ?, 'running', ?, ?, '正在执行…', ?)`
+    ).run(
+      id,
+      current.id,
+      current.projectId,
+      current.providerId,
+      now,
+      scheduledAt,
+      current.selectedSkillId
+        ? JSON.stringify({ skillId: current.selectedSkillId, cron: current.cron, prompt: current.prompt })
+        : null
+    );
     db.prepare(
       `UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = 'running',
        last_scheduled_at = COALESCE(?, last_scheduled_at)

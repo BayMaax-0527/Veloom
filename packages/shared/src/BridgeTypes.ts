@@ -76,6 +76,7 @@ import type {
   ProjectContentSearchOptions,
   ProjectContentSearchResult,
   SaveEmlAttachmentResult,
+  ScheduledRunRetry,
   ScheduledTaskInput,
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
@@ -306,7 +307,10 @@ export interface VeloomApi {
     upsert: (input: ScheduledTaskInput) => Promise<ScheduledTaskRecord>;
     toggle: (taskId: string, enabled: boolean) => Promise<ScheduledTaskRecord>;
     delete: (taskId: string) => Promise<{ ok: boolean }>;
-    runNow: (taskId: string) => Promise<{ ok: boolean; runId?: string; error?: string }>;
+    runNow: (
+      taskId: string,
+      retry?: ScheduledRunRetry
+    ) => Promise<{ ok: boolean; runId?: string; error?: string }>;
     cancelRun: (taskId: string) => Promise<{ ok: boolean }>;
     previewCron: (
       expression: string

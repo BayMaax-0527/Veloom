@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
+import { ApiMaterials } from "../packages/acp-gateway/src/ApiMaterials.js";
 import {
-  ExternalMcpBridge,
-  runApiTurn,
-  type ApiMaterialProgress,
   type ApiMaterialImage,
+  type ApiMaterialProgress,
+  ExternalMcpBridge,
   type RunApiTurnOptions,
+  runApiTurn,
 } from "../packages/acp-gateway/src/Index.js";
 import type { ApiProtocol } from "../packages/shared/src/Types.js";
 
@@ -409,6 +410,49 @@ test("reader gaps are never upgraded to complete by successful HTTP delivery", a
   assert.deepEqual(progress[0].remaining, ["page 2"]);
   assert.deepEqual(progress[0].unavailable, ["page 3"]);
   assert.ok(progress[0].delivered.includes("page 1"));
+});
+
+test("draft warnings stay with their source until a complete reread of the same selection arrives", () => {
+  const progress: ApiMaterialProgress[] = [];
+  const materials = new ApiMaterials(
+    { callbacks: { onMaterialProgress: (p) => progress.push(p) } },
+    "gpt-4o"
+  );
+  const doc = {
+    ...base,
+    path: "/project/drafts/月报.xlsx",
+    text: "totals",
+    offset: 0,
+    requested: ["all sheets"],
+    complete: true,
+    unavailable: [] as string[],
+  };
+  function read(id: string, data: Partial<typeof doc>) {
+    materials.tool(id, reader, { outputText: JSON.stringify({ ...doc, ...data }) })();
+  }
+  const draft = { unavailable: ["汇总!C3: 公式无缓存值"], complete: false };
+  read("draft", draft);
+  read("different-file", {
+    ...draft,
+    sourceId: "different",
+    path: "/other/月报.xlsx",
+    unavailable: ["old book"],
+  });
+  materials.accept();
+  read("another-sheet", { requested: ["detail"] });
+  read("partial", { offset: 50 });
+  materials.accept();
+  read("corrected", { revision: "rev8" });
+  assert.deepEqual(materials.unavailable, [
+    "读取《月报.xlsx》时",
+    ...draft.unavailable,
+    "读取《月报.xlsx》时",
+    "old book",
+  ]);
+  materials.accept();
+  assert.deepEqual(materials.unavailable, ["读取《月报.xlsx》时", "old book"]);
+  assert.deepEqual(progress[0].unavailable, draft.unavailable);
+  assert.equal(progress[0].complete, false);
 });
 
 test("a repeated read after an acknowledged round stops without running it twice", async () => {

@@ -1,13 +1,19 @@
-import { veloomLogger } from "./VeloomLogger.js";
+import type {
+  ProjectRecord,
+  ScheduledRunRetry,
+  ScheduledTaskRecord,
+  ScheduledTaskRunRecord,
+  StreamEvent,
+} from "@veloom/shared";
 import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
-import type { ProjectRecord, ScheduledTaskRecord, ScheduledTaskRunRecord, StreamEvent } from "@veloom/shared";
+import { latestCronSlot } from "./Cron.js";
+import type { VeloomDatabase } from "./Database.js";
 import {
   lacksNativeAuthorization,
   nativeAuthorizationMessage,
   scheduleBlockReason,
 } from "./TaskPermissions.js";
-import { latestCronSlot } from "./Cron.js";
-import type { VeloomDatabase } from "./Database.js";
+import { veloomLogger } from "./VeloomLogger.js";
 
 export interface ScheduledRunContext {
   task: ScheduledTaskRecord;
@@ -123,7 +129,8 @@ export class TaskScheduler {
 
   runTask(
     taskId: string,
-    scheduledAt: string | null = null
+    scheduledAt: string | null = null,
+    retry?: ScheduledRunRetry
   ): { ok: boolean; runId?: string; error?: string } {
     if (this.isRunning(taskId)) return { ok: false, error: "该定时任务正在运行中" };
     const task = this.deps.db.getScheduledTask(taskId);
@@ -133,7 +140,8 @@ export class TaskScheduler {
     const reason = scheduleBlockReason(task);
     if (reason) return { ok: false, error: reason };
     if (lacksNativeAuthorization(task)) return { ok: false, error: nativeAuthorizationMessage };
-    const run = this.deps.db.createTaskRun(task, scheduledAt, null);
+    const run = this.deps.db.createTaskRun(task, scheduledAt, null, retry);
+    if (!run && retry) return { ok: false, error: "请从使用同一参数对照表且尚未完成的记录继续本期任务" };
     if (!run) return { ok: false, error: "该次计划已经登记或任务正在执行" };
     const controller = new AbortController();
     const completion = Promise.resolve()
@@ -172,7 +180,7 @@ export class TaskScheduler {
   ): Promise<void> {
     let blocks: Parameters<typeof extractLegacySummaryFromBlocks>[0] = [];
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]);
-    let incomplete: string | undefined;
+    const incomplete = new Set<string>();
     let status: Exclude<ScheduledTaskRunRecord["status"], "running"> = "succeeded";
     let error: string | undefined;
     try {
@@ -180,12 +188,14 @@ export class TaskScheduler {
       const current = this.deps.db.getScheduledTask(task.id);
       if (!current || current.retiredReason) throw new Error(current?.retiredReason ?? "定时任务不存在");
       await this.deps.execute({
-        task: current,
+        task: run.replication
+          ? { ...current, prompt: run.replication.prompt, cron: run.replication.cron }
+          : current,
         project,
         run,
         signal: deadline,
         onIncompleteData: (reason) => {
-          incomplete = reason;
+          incomplete.add(reason);
         },
         emit: (event) => {
           blocks = applyStreamEventToBlocks(blocks, event);
@@ -199,14 +209,20 @@ export class TaskScheduler {
         error = reason instanceof Error ? reason.message : String(reason);
       }
     }
-    if (status === "succeeded" && incomplete) status = "partial";
+    if (status === "succeeded" && incomplete.size) {
+      status = "partial";
+      if (run.replication) {
+        run.replication.question = [...incomplete].join("\n");
+        this.deps.db.checkpointScheduledReplication(run);
+      }
+    }
     const text = extractLegacySummaryFromBlocks(blocks).content;
     const output = text || (status === "succeeded" ? "（定时任务已完成，无文本输出）" : "");
     const summary =
       status === "cancelled"
         ? "已停止定时任务"
         : status === "partial"
-          ? "资料不完整 · " + incomplete
+          ? "资料不完整 · " + [...incomplete].join("；")
           : error
             ? `执行失败：${error.slice(0, 100)}`
             : output.replace(/\s+/g, " ").trim().slice(0, 140);

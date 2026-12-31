@@ -86,6 +86,8 @@ export const PORTABLE_PYTHON_TOOL_DEFINITION: ApiToolDefinition = {
 
 export interface PortablePythonToolContext {
   localOnly?: boolean;
+  /** A clean rehearsal executes in its own directory under the initiating session's approval. */
+  approvalScope?: { sessionId: string; projectRoot: string };
   projectRoot: string;
   dataDir?: string;
   sessionId?: string;
@@ -274,8 +276,9 @@ export async function executePortablePythonTool(
     args: cleanArgs,
   });
 
+  const scope = ctx.approvalScope ?? ctx;
   const remember = Boolean(
-    ctx.sessionId && ctx.projectRoot && ctx.permissionPolicy?.rememberSessionApprovals !== false
+    scope.sessionId && scope.projectRoot && ctx.permissionPolicy?.rememberSessionApprovals !== false
   );
   const approved = await ctx.permit({
     title: scriptPath ? `运行便携 Python 脚本：${scriptPath}` : "运行便携 Python 分析脚本",
@@ -290,8 +293,8 @@ export async function executePortablePythonTool(
       .filter(Boolean)
       .join("\n"),
     permKey: remember
-      ? `portable-py:session-run:${JSON.stringify([ctx.sessionId, normalizePathForCompare(ctx.projectRoot)])}`
-      : `portable-py:run:${ctx.projectRoot}:${invocationDigest}`,
+      ? `portable-py:session-run:${JSON.stringify([scope.sessionId, normalizePathForCompare(scope.projectRoot)])}`
+      : `portable-py:run:${scope.projectRoot}:${invocationDigest}`,
     onceOnly: !remember,
     allowSessionRemember: remember,
   });

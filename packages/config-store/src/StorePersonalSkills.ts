@@ -33,6 +33,8 @@ export interface PersistedPersonalSkillRecord
   extends Pick<ManagedPersonalSkill, "kind" | "targetFormat" | "shards"> {
   id: string;
   slug: string;
+  /** Absent on ordinary skills and on pre-existing replication skills. */
+  entryFile?: "REFERENCE.md";
   name: string;
   description: string;
   enabled: boolean;
@@ -40,6 +42,10 @@ export interface PersistedPersonalSkillRecord
   pendingRestoreApproval?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export function personalSkillEntryFile(record?: Pick<PersistedPersonalSkillRecord, "kind" | "entryFile">) {
+  return record?.kind === "replication" && record.entryFile === "REFERENCE.md" ? "REFERENCE.md" : "SKILL.md";
 }
 
 function personalSkillMetadata(input: PersonalSkillMetadata): PersonalSkillMetadata {
@@ -61,7 +67,7 @@ export interface PersonalSkillsContext {
   serialize: <T>(operation: () => Promise<T>) => Promise<T>;
 }
 
-function normalizeSkillName(name: string): string {
+export function normalizeSkillName(name: string): string {
   return name.trim().normalize("NFKC").toLowerCase();
 }
 
@@ -76,6 +82,10 @@ export function sanitizePersonalSkillSlug(name: string): string {
     return ascii;
   }
   return `skill-${sha256Hex(normalizeSkillName(name)).slice(0, 12)}`;
+}
+
+export function alternatePersonalSkillSlug(slug: string): string {
+  return `${sanitizePersonalSkillSlug(slug).slice(0, 35)}-${randomUUID().slice(0, 8)}`;
 }
 
 export function buildPersonalSkillMarkdown(name: string, description: string, body: string): string {
@@ -108,7 +118,7 @@ function assertReplicationContent(text: string): void {
       text
     )
   ) {
-    throw new Error("请移除复刻技能中的凭证或本机用户路径。");
+    throw new Error("请移除参数对照表中的凭证或本机用户路径。");
   }
 }
 
@@ -200,6 +210,7 @@ export function sanitizePersonalSkillsRegistryForRestore(
     const sameApprovedLocal =
       localRecord &&
       sanitizePersonalSkillSlug(localRecord.slug) === slug &&
+      personalSkillEntryFile(localRecord) === personalSkillEntryFile(item) &&
       localRecord.contentSha256 === item.contentSha256 &&
       (localRecord.kind ?? "general") === (item.kind ?? "general") &&
       localRecord.targetFormat === item.targetFormat &&
@@ -210,6 +221,7 @@ export function sanitizePersonalSkillsRegistryForRestore(
       id: item.id,
       slug,
       ...personalSkillMetadata(item),
+      ...(personalSkillEntryFile(item) === "REFERENCE.md" ? { entryFile: "REFERENCE.md" } : {}),
       ...(item.shards?.length ? { shards: item.shards } : {}),
       name: item.name.trim(),
       description: typeof item.description === "string" ? item.description.trim() : "",
@@ -232,7 +244,11 @@ export function sanitizePersonalSkillsRegistryForRestore(
   return { version: 1, skills: result };
 }
 
-async function resolveExistingSafeSkillFile(configDir: string, slug: string): Promise<string | null> {
+async function resolveExistingSafeSkillFile(
+  configDir: string,
+  record: PersistedPersonalSkillRecord
+): Promise<string | null> {
+  const { slug } = record;
   if (!slug || slug === "." || slug === ".." || /[\\/]/.test(slug)) return null;
   const skillsRoot = join(configDir, "skills");
   const rootExists = await stat(skillsRoot)
@@ -245,7 +261,7 @@ async function resolveExistingSafeSkillFile(configDir: string, slug: string): Pr
   if (!isContainedPath(targetDir, realRoot)) return null;
   const dirInfo = await lstat(targetDir).catch(() => null);
   if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return null;
-  const skillFile = join(targetDir, "SKILL.md");
+  const skillFile = join(targetDir, personalSkillEntryFile(record));
   const fileInfo = await lstat(skillFile).catch(() => null);
   if (!fileInfo || fileInfo.isSymbolicLink() || !fileInfo.isFile()) return null;
   return skillFile;
@@ -253,7 +269,8 @@ async function resolveExistingSafeSkillFile(configDir: string, slug: string): Pr
 
 async function resolveSafeSkillDir(
   configDir: string,
-  slug: string
+  slug: string,
+  entryFile: "SKILL.md" | "REFERENCE.md" = "SKILL.md"
 ): Promise<{ skillsRoot: string; targetDir: string; skillFile: string }> {
   if (!slug || slug === "." || slug === ".." || /[\\/]/.test(slug)) {
     throw new Error("个人技能目录名无效");
@@ -270,14 +287,14 @@ async function resolveSafeSkillDir(
     if (existingInfo.isSymbolicLink()) throw new Error("受管个人技能目录不允许符号链接");
     await assertNoSymlinksUnder(targetDir);
   }
-  return { skillsRoot: realRoot, targetDir, skillFile: join(targetDir, "SKILL.md") };
+  return { skillsRoot: realRoot, targetDir, skillFile: join(targetDir, entryFile) };
 }
 
 async function hydrateRecord(
   configDir: string,
   rec: PersistedPersonalSkillRecord
 ): Promise<ManagedPersonalSkill | null> {
-  const skillFile = await resolveExistingSafeSkillFile(configDir, rec.slug);
+  const skillFile = await resolveExistingSafeSkillFile(configDir, rec);
   if (!skillFile) return null;
   let externallyModified: boolean;
   try {
@@ -338,14 +355,25 @@ export async function readPersonalSkillOp(configDir: string, id: string): Promis
   };
 }
 
-export async function readPersonalSkillShard(configDir: string, id: string, shard: string): Promise<string> {
+export async function readPersonalSkillShard(
+  configDir: string,
+  id: string,
+  shard: string,
+  verifiedCatalog?: ManagedPersonalSkill["shards"]
+): Promise<string> {
   const registry = await readPersonalSkillsRegistry(configDir);
   const record = registry.skills.find((item) => item.id === id);
   if (!record?.enabled || record.pendingRestoreApproval) throw new Error("未找到已启用的受管个人技能");
-  const file = await resolveExistingSafeSkillFile(configDir, record.slug);
+  const file = await resolveExistingSafeSkillFile(configDir, record);
   if (!file || sha256Hex(await readFile(file)) !== record.contentSha256)
     throw new Error("个人技能已被外部修改或不可用");
-  const [part] = await readSkillShards(file, record.shards, { name: shard });
+  // Selection already verified the whole bundle. A bare read or a changed catalog still checks it all.
+  let entries = record.shards;
+  if (verifiedCatalog) {
+    assertPersonalSkillShards(entries);
+    if (sameSkillShards(entries, verifiedCatalog)) entries = entries?.filter((item) => item.name === shard);
+  }
+  const [part] = await readSkillShards(file, entries, { name: shard });
   if (!part) throw new Error("未找到该受管技能分片");
   return part.contentMarkdown;
 }
@@ -375,14 +403,30 @@ export function savePersonalSkillOp(
       kind: input.kind ?? editingRecord?.kind,
       targetFormat: input.targetFormat ?? editingRecord?.targetFormat,
     });
+    if (editingRecord && (metadata.kind ?? "general") !== (editingRecord.kind ?? "general"))
+      throw new Error("普通技能与参数对照表不能相互覆盖。");
+
+    const root = join(ctx.configDir, "skills");
+    const existingDiskSkills = await scanSkillsDir(root, "global");
+    const skillPath = (slug: string) => join(root, slug, "SKILL.md");
     let slug = editingRecord?.slug ?? sanitizePersonalSkillSlug(name);
-    // Different display names can have the same ASCII slug, notably "华北 Q1" and "华南 Q1".
-    if (!editingRecord && registry.skills.some((item) => item.slug === slug)) {
-      slug = `${slug.slice(0, 35)}-${sha256Hex(normName).slice(0, 12)}`;
+    // A name may be shared across kinds or reused after a rename. Keep each directory independent.
+    if (
+      !editingRecord &&
+      (registry.skills.some((item) => item.slug === slug) ||
+        (metadata.kind === "replication" && existingDiskSkills.some((s) => s.path === skillPath(slug))))
+    ) {
+      slug = alternatePersonalSkillSlug(slug);
     }
-    const { skillsRoot, targetDir, skillFile } = await resolveSafeSkillDir(ctx.configDir, slug);
+    // Preserve legacy entries on edit. New reference documents must not register a slash command.
+    const entryFile = editingRecord
+      ? personalSkillEntryFile(editingRecord)
+      : metadata.kind === "replication"
+        ? "REFERENCE.md"
+        : "SKILL.md";
+    const { skillsRoot, targetDir, skillFile } = await resolveSafeSkillDir(ctx.configDir, slug, entryFile);
     let markdown = buildPersonalSkillMarkdown(name, description, body);
-    // A reviewed hand-written SKILL.md may contain comments or noncanonical frontmatter.
+    // A reviewed hand-written document may contain comments or noncanonical frontmatter.
     // A shard-only edit keeps its exact bytes when the reviewed fields are unchanged.
     if (
       editingRecord &&
@@ -402,34 +446,44 @@ export function savePersonalSkillOp(
     const contentSha256 = sha256Hex(markdown);
     const parts = await mergeSkillShards(skillFile, editingRecord?.shards, input);
     const shards = summarizeSkillShards(parts);
-    if (metadata.kind === "replication" || editingRecord?.kind === "replication") {
+    if (metadata.kind === "replication") {
       checkReplicationBundle(markdown, parts);
     }
 
     const nameConflict = registry.skills.find(
-      (s) => normalizeSkillName(s.name) === normName && s.id !== editingRecord?.id
+      (s) =>
+        (s.kind ?? "general") === (metadata.kind ?? "general") &&
+        normalizeSkillName(s.name) === normName &&
+        s.id !== editingRecord?.id
     );
     if (nameConflict) {
       if (
         !editingRecord &&
         nameConflict.contentSha256 === contentSha256 &&
-        (nameConflict.kind ?? "general") === (metadata.kind ?? "general") &&
         nameConflict.targetFormat === metadata.targetFormat &&
         sameSkillShards(nameConflict.shards, shards)
       ) {
         const hydrated = await hydrateRecord(ctx.configDir, nameConflict);
         if (hydrated && !hydrated.externallyModified) return hydrated;
       }
+      if (metadata.kind === "replication")
+        throw new Error(`已存在同名参数对照表「${nameConflict.name}」，请更换名称或编辑原表。`);
       throw new Error(`已存在同名个人技能「${nameConflict.name}」，请更换名称或直接编辑原技能`);
     }
-    const existingDiskSkills = await scanSkillsDir(join(ctx.configDir, "skills"), "global");
-    const unmanagedConflict = existingDiskSkills.find(
-      (s) =>
-        normalizeSkillName(s.name) === normName &&
-        (!editingRecord || s.path !== join(ctx.configDir, "skills", editingRecord.slug, "SKILL.md"))
-    );
-    if (unmanagedConflict) {
-      throw new Error(`个人技能目录中已存在同名技能「${unmanagedConflict.name}」，不会覆盖已有文件`);
+    if (metadata.kind !== "replication") {
+      // A legacy reference can still have SKILL.md. It does not own an ordinary skill name.
+      const references = new Set(
+        registry.skills.filter((s) => s.kind === "replication").map((s) => skillPath(s.slug))
+      );
+      const unmanagedConflict = existingDiskSkills.find(
+        (s) =>
+          normalizeSkillName(s.name) === normName &&
+          !references.has(s.path) &&
+          (!editingRecord || s.path !== skillPath(editingRecord.slug))
+      );
+      if (unmanagedConflict) {
+        throw new Error(`个人技能目录中已存在同名技能「${unmanagedConflict.name}」，不会覆盖已有文件`);
+      }
     }
 
     const targetExists = await stat(targetDir)
@@ -447,7 +501,7 @@ export function savePersonalSkillOp(
     let published = false;
     try {
       await mkdir(next);
-      const stagedFile = join(next, "SKILL.md");
+      const stagedFile = join(next, entryFile);
       await writeFile(stagedFile, markdown, { encoding: "utf8", flag: "wx" });
       await writeSkillShards(next, parts);
       const readback = await readFile(stagedFile);
@@ -464,6 +518,7 @@ export function savePersonalSkillOp(
         name,
         description,
         ...metadata,
+        ...(entryFile === "REFERENCE.md" ? { entryFile } : {}),
         shards,
         contentSha256,
         // Saving a reviewed external change explicitly re-enables it, as in the original editor.
@@ -545,7 +600,7 @@ export function approveRestoredPersonalSkillOp(
     const registry = await readPersonalSkillsRegistry(ctx.configDir);
     const rec = registry.skills.find((s) => s.id === id);
     if (!rec) throw new Error("未找到该受管个人技能");
-    const { skillFile } = await resolveSafeSkillDir(ctx.configDir, rec.slug);
+    const { skillFile } = await resolveSafeSkillDir(ctx.configDir, rec.slug, personalSkillEntryFile(rec));
     const raw = await readFile(skillFile, "utf8");
     const parts = await readSkillShards(skillFile, rec.shards, "edit");
     if (rec.kind === "replication") {

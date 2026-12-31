@@ -14,10 +14,12 @@ import { executePdfDocumentTool, PDF_EDIT_TOOL_NAME, PDF_READ_TOOL_NAME } from "
 import { executeSavePersonalSkillTool } from "./PersonalSkillTool.js";
 import { executePortablePythonTool } from "./PortableRuntimeTools.js";
 import { normalizeMountTable } from "./ProjectMountTable.js";
+import { createRehearsal } from "./RehearsalContext.js";
 import { replicationPythonArgs } from "./ReplicationPrompt.js";
 import { loadSkillContext, readSkillInstructions } from "./SkillContext.js";
 import { getAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import { applyTaintGateToPermission } from "./TurnTaintGuard.js";
+import { executeGlobProjectFilesTool } from "./WorkspaceFileSearch.js";
 
 export interface AcpHostWorkspaceToolsInput {
   rt: MainRuntime;
@@ -56,6 +58,15 @@ export function createAcpHostWorkspaceToolHandler(
     );
     const approvalCacheKey = eventSessionId.startsWith("loomi:") ? eventSessionId : sessionId;
 
+    if (name === "glob_project_files") {
+      if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法浏览项目。" };
+      await entry.foregroundHooks?.verify?.();
+      return executeGlobProjectFilesTool(project.path, args, {
+        protectedFilePatterns: (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
+        signal,
+      });
+    }
+
     if (
       name === "veloom_run_python" ||
       name === "veloom_save_personal_skill" ||
@@ -73,6 +84,33 @@ export function createAcpHostWorkspaceToolHandler(
           sessionId: eventSessionId,
           runId: replica?.runId ?? entry.activePythonRunId,
           loomi: isLoomi,
+          rehearse:
+            replica?.binding.mode === "replicate"
+              ? createRehearsal({
+                  rt,
+                  replica,
+                  sessionId: eventSessionId,
+                  projectRoot: project.path,
+                  signal,
+                  shield: getAcpPiiUnmasker(entry)?.shield,
+                  policy: await rt.configStore.getPermissionPolicy(),
+                  model: {
+                    providerId: entry.providerId,
+                    modelId: entry.configState.currentModelId,
+                    thoughtLevel: entry.configState.currentThoughtLevel,
+                    modeId: entry.configState.currentModeId,
+                  },
+                  permit: (permission) =>
+                    requestDirectPermission(
+                      rt,
+                      eventSessionId,
+                      applyTaintGateToPermission(entry.turnTaintGuard, "veloom_run_python", permission),
+                      signal,
+                      approvalCacheKey
+                    ),
+                  generate: async (task) => (await import("./RehearsalAcp.js")).runRehearsalAcp(task),
+                })
+              : undefined,
         });
       if (name !== "veloom_run_python")
         return executeJobTool(name, args, { sessionId: eventSessionId, registry: rt.jobRegistry }, signal);

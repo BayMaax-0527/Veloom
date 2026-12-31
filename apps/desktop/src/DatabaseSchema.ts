@@ -487,7 +487,8 @@ export function deleteSessionAuxiliaryRows(db: DatabaseSync, sessionId: string):
 export function pruneOldScheduledTaskRuns(db: DatabaseSync, olderThanDays = 30): number {
   const cutoff = new Date(Date.now() - Math.max(1, olderThanDays) * 24 * 60 * 60 * 1000).toISOString();
   const res = db
-    .prepare("DELETE FROM scheduled_task_runs WHERE status != 'running' AND started_at < ?")
+    .prepare(`DELETE FROM scheduled_task_runs WHERE status != 'running' AND started_at < ?
+      AND NOT (status = 'partial' AND replication_json IS NOT NULL)`)
     .run(cutoff);
   try {
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");

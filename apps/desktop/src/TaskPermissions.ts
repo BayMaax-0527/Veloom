@@ -1,7 +1,7 @@
 import { relative } from "node:path";
-import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
 import type * as acp from "@agentclientprotocol/sdk";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
 import type {
   PermissionPolicy,
   ScheduledTaskPermissions,
@@ -117,6 +117,16 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
     case "veloom_loom_work":
     case "veloom_read_skill":
       return true;
+    case "veloom_document_render":
+    case "veloom_read_pdf":
+    case "veloom_ask_user":
+    case "veloom_present_files":
+      return Boolean(task.selectedSkillId);
+    case "veloom_run_python":
+    case "veloom_job_list":
+    case "veloom_job_output":
+    case "veloom_job_kill":
+      return Boolean(task.selectedSkillId && task.permissions.projectWrites);
     case "web_search":
       return task.permissions.webSearch === true;
     case "web_fetch":

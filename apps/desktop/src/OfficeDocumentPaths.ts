@@ -123,7 +123,7 @@ export const OFFICE_DOCUMENT_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
     concurrencySafe: false,
     timeoutMs: 90_000,
     description:
-      "Recalculate and refresh cached formula values (including IF, VLOOKUP, INDEX, MATCH, SUMIFS, XLOOKUP, etc.) for any .xlsx, .xls, or .ods workbook inside the workspace via headless LibreOffice.",
+      "Recalculate and refresh cached formula values (including IF, VLOOKUP, INDEX, MATCH, SUMIFS, XLOOKUP, etc.) for any .xlsx, .xls, or .ods workbook inside the workspace via headless LibreOffice. This rewrites the file in place and can change chart styling and calculation settings. For independent verification, pass a working copy.",
     inputSchema: {
       type: "object",
       properties: {

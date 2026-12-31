@@ -495,6 +495,7 @@ const scheduledTaskInputSchema = z.looseObject({
   modelId: z.string().max(256).nullish(),
   thoughtLevel: z.string().max(64).nullish(),
   prompt: z.string().max(100_000),
+  selectedSkillId: boundedId.nullish(),
   mindmapPath: z.string().max(4096).nullish(),
   docPaths: z.array(z.string().max(4096)).max(200).optional(),
   externalPaths: z.array(z.string().max(4096)).max(200).optional(),

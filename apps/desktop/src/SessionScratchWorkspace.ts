@@ -108,7 +108,10 @@ export class SessionScratchWorkspace {
     const dir = this.path(sessionId, runId);
     if (!(await lstat(dir).catch(() => null))?.isDirectory()) return [];
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-    return entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+    return entries.flatMap((entry) => {
+      if (entry.isFile()) return [entry.name];
+      return entry.isDirectory() && entry.name.startsWith("rehearsal-") ? [entry.name + "/"] : [];
+    });
   }
 
   async finish(sessionId: string, runId: string) {

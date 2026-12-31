@@ -14,6 +14,7 @@ const SHELL_COMMAND_INPUT_KEYS = [
 ] as const;
 
 const BUILTIN_WORKSPACE_MCP_TOOL_ENTRIES: ReadonlyArray<readonly [string, string]> = [
+  ["glob_project_files", "查找项目文件"],
   ["veloom_get_canvas_selection", "读取当前工作台选区"],
   ["veloom_propose_mindmap_edit", "提交思维导图修订建议"],
   ["veloom_propose_edit", "提交修订草稿"],
@@ -21,8 +22,8 @@ const BUILTIN_WORKSPACE_MCP_TOOL_ENTRIES: ReadonlyArray<readonly [string, string
   ["veloom_job_list", "列出后台任务"],
   ["veloom_job_output", "读取后台任务输出"],
   ["veloom_job_kill", "停止后台任务"],
-  ["veloom_save_personal_skill", "审阅并保存个人技能"],
-  ["veloom_read_skill", "读取已启用技能规则"],
+  ["veloom_save_personal_skill", "审阅并保存技能或参数对照表"],
+  ["veloom_read_skill", "读取技能或参数对照表"],
   ["veloom_ask_user", "向用户提问"],
   ["veloom_document_render", "查看文档快照"],
   ["veloom_read_pdf", "读取 PDF 文档"],

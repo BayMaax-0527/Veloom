@@ -138,6 +138,7 @@
     "micromark-extension-highlight-mark": "^1.2.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
+    "pinyin-pro": "3.29.5",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "zip-stream": "^4.1.1",

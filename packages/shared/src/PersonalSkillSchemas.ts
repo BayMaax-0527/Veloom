@@ -44,7 +44,32 @@ export const personalSkillReview = z.strictObject({
 export const personalSkillChange = personalSkillSave
   .partial()
   .extend({ mode: z.enum(["create", "update"]).optional() });
+export const rehearsalFiles = z.strictObject({
+  sources: z
+    .array(z.string().min(1))
+    .optional()
+    .describe("Override the source selection with authorized file paths, omitting the target."),
+  references: z
+    .array(z.string().min(1))
+    .optional()
+    .describe("Only necessary reference parts cleared of historical results, from task scratch."),
+});
 export const personalSkillToolInput = personalSkillChange.omit({ body: true }).extend({
   stepsMarkdown: fields.body.optional(),
+  referenceMarkdown: fields.body
+    .optional()
+    .describe(
+      "Core replication logic. Explain how source evidence determines content, structure and cross-checks. Takes precedence over reference parameters."
+    ),
+  parametersMarkdown: markdown(MAX_SKILL_SHARD_BYTES)
+    .optional()
+    .describe(
+      "Parameter reference table for the same work item. Measured layout, formatting and object mappings are adaptable baselines. Stored in the parameters shard."
+    ),
   stageOnly: z.boolean().optional(),
+  rehearse: rehearsalFiles
+    .optional()
+    .describe(
+      "For /replicate, use {} to generate a new rehearsal in a clean session. Inspect the returned files, then submit the same staged reference without rehearse for review."
+    ),
 });

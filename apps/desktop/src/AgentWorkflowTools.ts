@@ -15,12 +15,12 @@ import type {
 import {
   ACTION_CARD_TOOL_NAME,
   ASK_USER_TOOL_NAME,
+  clampAskUserTimeoutMs,
   EXIT_PLAN_MODE_TOOL_DEFINITION,
   EXIT_PLAN_MODE_TOOL_NAME,
   PRESENT_FILES_TOOL_NAME,
   TODO_WRITE_TOOL_NAME,
   WORKFLOW_CORE_TOOL_DEFINITIONS,
-  clampAskUserTimeoutMs,
 } from "./AgentWorkflowSchemas.js";
 import { sanitizeApprovalText } from "./ApprovalTextSanitizer.js";
 import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "./SecurityRules.js";
@@ -30,16 +30,16 @@ export {
   ACTION_CARD_TOOL_NAME,
   AGENT_WORKFLOW_TOOL_NAMES,
   ASK_USER_TOOL_NAME,
-  EXIT_PLAN_MODE_TOOL_NAME,
-  PRESENT_FILES_TOOL_NAME,
-  TODO_WRITE_TOOL_NAME,
   buildDeliverableReferencePrompt,
   buildPlanModeSystemPrompt,
   buildWorkflowToolsPrompt,
   clampAskUserTimeoutMs,
+  EXIT_PLAN_MODE_TOOL_NAME,
   isAgentWorkflowTool,
   isPlanModeBlockedMutation,
+  PRESENT_FILES_TOOL_NAME,
   parsePlanSlashCommand,
+  TODO_WRITE_TOOL_NAME,
 } from "./AgentWorkflowSchemas.js";
 
 const VALID_TODO_STATUSES = new Set<SessionTodoStatus>(["pending", "in_progress", "completed", "cancelled"]);
@@ -57,11 +57,14 @@ const MAX_ACTION_CARD_ACTIONS = 6;
 export interface WorkspaceWorkflowBinding {
   sessionId: string;
   manager: SessionWorkflowManager;
+  questionsOnly?: boolean;
   clampTimeoutMs?: (rawTimeoutSec: number | undefined) => number;
 }
 
 export function getWorkflowToolDefinitions(binding?: WorkspaceWorkflowBinding): ApiToolDefinition[] {
   if (!binding) return [];
+  if (binding.questionsOnly)
+    return WORKFLOW_CORE_TOOL_DEFINITIONS.filter((tool) => tool.name === ASK_USER_TOOL_NAME);
   const list: ApiToolDefinition[] = [...WORKFLOW_CORE_TOOL_DEFINITIONS];
   if (binding.manager.getPlanMode(binding.sessionId)) {
     list.push(EXIT_PLAN_MODE_TOOL_DEFINITION);
@@ -189,6 +192,8 @@ export async function executeAgentWorkflowTool(
   }
 ): Promise<ApiToolExecResult> {
   const { sessionId, manager } = binding;
+  if (binding.questionsOnly && name !== ASK_USER_TOOL_NAME)
+    return { isError: true, outputText: "请使用 Loomi 自身的成果入口。" };
 
   if (name === TODO_WRITE_TOOL_NAME) {
     if (!Array.isArray(args.todos)) {

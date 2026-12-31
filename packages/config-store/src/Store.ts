@@ -24,17 +24,17 @@ import {
   listCalendarFeedsOp,
   listMailAccountsOp,
   maskCalendarFeedForIpc,
+  type StoreConnectorsContext,
   updateCalendarFeedStatusOp,
   updateMailAccountStatusOp,
   updateMailOAuthTokensOp,
   upsertCalendarFeedOp,
   upsertMailAccountOp,
-  type StoreConnectorsContext,
 } from "./StoreConnectors.js";
 import {
   DEFAULT_APP_PREFERENCES,
-  MASKED_SECRET,
   dirExists,
+  MASKED_SECRET,
   type McpAuthBinding,
   type McpOAuthGrant,
   type SecretCodec,
@@ -44,14 +44,14 @@ import {
   getMcpAuthBindingOp,
   invalidateMcpGrants,
   listMcpServersWithAuthOp,
+  type McpReadFilter,
+  type McpReadServer,
   readRegisteredMcpServersOp,
   renewMcpServerForReadOp,
+  type StoreMcpContext,
   setMcpOAuthGrantOp,
   toggleMcpServerOp,
   writeMcpServerOp,
-  type StoreMcpContext,
-  type McpReadFilter,
-  type McpReadServer,
 } from "./StoreMcp.js";
 import {
   approveRestoredPersonalSkillOp,
@@ -68,11 +68,11 @@ import {
   importSkillFromDirOp,
   importSmartPluginFromDirOp,
   listPluginsOp,
-  readPluginState,
   listSkillsOp,
+  readPluginState,
+  type StorePluginContext,
   togglePluginOp,
   writePluginSettingOp,
-  type StorePluginContext,
 } from "./StorePlugins.js";
 import {
   deleteUserPluginOp,
@@ -84,16 +84,16 @@ import {
   addMarketplaceSourceOp,
   deleteApiProfileOp,
   getAppPreferencesOp,
-  quarantineCorruptPreferencesOp,
   getPermissionPolicyOp,
   maskApiProfileForIpc,
   maskAppPreferencesForIpc,
+  type PreparePreferencesWrite,
+  quarantineCorruptPreferencesOp,
   readApiProfilesOp,
   readMarketplaceSourcesOp,
   removeMarketplaceSourceOp,
   setAppPreferencesOp,
   setHiddenCliProviderOp,
-  type PreparePreferencesWrite,
   setPermissionPolicyOp,
   toggleApiProfileOp,
   toggleMarketplaceSourceOp,
@@ -104,12 +104,12 @@ import { readWebSearchConfigOp, toPublicWebSearchConfig, updateWebSearchConfigOp
 export {
   DEFAULT_APP_PREFERENCES,
   MASKED_SECRET,
+  type McpAuthBinding,
+  type McpOAuthGrant,
   maskApiProfileForIpc,
   maskAppPreferencesForIpc,
   maskCalendarFeedForIpc,
   readPersonalSkillShard,
-  type McpAuthBinding,
-  type McpOAuthGrant,
   type SecretCodec,
 };
 
@@ -356,8 +356,12 @@ export class ConfigStore {
     return readPersonalSkillOp(this.configDir, id);
   }
 
-  readPersonalSkillShard(id: string, shard: string): Promise<string> {
-    return readPersonalSkillShard(this.configDir, id, shard);
+  readPersonalSkillShard(
+    id: string,
+    shard: string,
+    verifiedCatalog?: ManagedPersonalSkill["shards"]
+  ): Promise<string> {
+    return readPersonalSkillShard(this.configDir, id, shard, verifiedCatalog);
   }
 
   savePersonalSkill(input: SavePersonalSkillInput): Promise<ManagedPersonalSkill> {

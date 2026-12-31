@@ -1,8 +1,8 @@
-import { z } from "zod";
+import type { ScheduledRunRetry, ScheduledTaskInput } from "@veloom/shared";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
-import type { ScheduledTaskInput } from "@veloom/shared";
-import { nextCronSlot, validateCronExpression } from "./Cron.js";
+import { z } from "zod";
 import { registerCoreLoomIpc } from "./CoreLoomIpc.js";
+import { nextCronSlot, validateCronExpression } from "./Cron.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { discardCollectionCheckpoint } from "./MainScheduledRuns.js";
 import { refreshTrayMenu } from "./MainWindow.js";
@@ -86,9 +86,28 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     { argsSchema: singleStringArg }
   );
 
-  handle("veloom:schedules:runNow", (_e, taskId: string) => rt.scheduler.runTask(taskId), {
-    argsSchema: singleStringArg,
-  });
+  handle(
+    "veloom:schedules:runNow",
+    async (_e, taskId: string, retry?: ScheduledRunRetry) => {
+      for (const path of retry?.paths ?? []) {
+        if (!rt.selectedExternalPaths.has(path)) throw new Error("请通过系统文件选择器授权本期补充材料");
+        await approvedExternalPath(path);
+      }
+      return rt.scheduler.runTask(taskId, null, retry);
+    },
+    {
+      argsSchema: z.tuple([
+        z.string().min(1),
+        z
+          .object({
+            runId: z.string().min(1),
+            answer: z.string().max(100_000).optional(),
+            paths: z.array(z.string().max(4096)).max(200).optional(),
+          })
+          .optional(),
+      ]),
+    }
+  );
   handle(
     "veloom:schedules:cancelRun",
     async (_e, taskId: string) => {

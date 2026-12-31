@@ -10,6 +10,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  TableProperties,
   Trash2,
   X,
 } from "lucide-react";
@@ -45,7 +46,7 @@ const ACRONYMS = new Set([
   "UX",
 ]);
 
-export type SkillCategoryTab = "personal" | "plugin" | "project";
+export type SkillCategoryTab = "personal" | "reference" | "plugin" | "project";
 type SkillFilterTab = "all" | SkillCategoryTab;
 
 export interface DirectorySkillItem {
@@ -81,19 +82,40 @@ export function collectDirectorySkills(
 ): {
   all: DirectorySkillItem[];
   personal: DirectorySkillItem[];
+  reference: DirectorySkillItem[];
   plugin: DirectorySkillItem[];
   project: DirectorySkillItem[];
 } {
   const personal: DirectorySkillItem[] = [];
+  const reference: DirectorySkillItem[] = [];
   const project: DirectorySkillItem[] = [];
   const plugin: DirectorySkillItem[] = [];
   const seenPluginKeys = new Set<string>();
   const managedByPath = new Map(managedPersonalSkills.map((item) => [item.path, item]));
+  const managedById = new Map(managedPersonalSkills.map((item) => [item.id, item]));
   const matchedManagedIds = new Set<string>();
 
   for (const s of skills) {
-    const managed = managedByPath.get(s.path);
-    if (managed) matchedManagedIds.add(managed.id);
+    const managed =
+      (s.managedPersonalId && managedById.get(s.managedPersonalId)) || managedByPath.get(s.path);
+    if (managed) {
+      if (matchedManagedIds.has(managed.id)) continue;
+      matchedManagedIds.add(managed.id);
+    }
+    // Both legacy SKILL.md entries and new REFERENCE.md entries have the same kind.
+    const record = managed ?? s;
+    if (record.kind === "replication") {
+      reference.push({
+        key: `reference:${managed?.id ?? s.managedPersonalId ?? s.path}`,
+        name: record.name,
+        displayName: record.name,
+        description: record.description || translate("pc.references.defaultDesc"),
+        path: record.path,
+        category: "reference",
+        managedPersonal: managed,
+      });
+      continue;
+    }
     const item: DirectorySkillItem = {
       key: `${s.scope}:${s.path || s.name}`,
       name: s.name,
@@ -119,13 +141,16 @@ export function collectDirectorySkills(
 
   for (const managed of managedPersonalSkills) {
     if (matchedManagedIds.has(managed.id)) continue;
-    personal.push({
+    const isTable = managed.kind === "replication";
+    const section = isTable ? reference : personal;
+    section.push({
       key: `managed:${managed.id}`,
       name: managed.name,
-      displayName: formatSkillTitle(managed.name),
-      description: managed.description || translate("pc.skills.defaultDesc"),
+      displayName: isTable ? managed.name : formatSkillTitle(managed.name),
+      description:
+        managed.description || translate(isTable ? "pc.references.defaultDesc" : "pc.skills.defaultDesc"),
       path: managed.path,
-      category: "personal",
+      category: isTable ? "reference" : "personal",
       managedPersonal: managed,
     });
   }
@@ -153,6 +178,7 @@ export function collectDirectorySkills(
     a.displayName.localeCompare(b.displayName, collationLocale, { sensitivity: "base" });
 
   personal.sort(sortByTitle);
+  reference.sort(sortByTitle);
   project.sort(sortByTitle);
   plugin.sort(sortByTitle);
 
@@ -160,14 +186,14 @@ export function collectDirectorySkills(
   const all: DirectorySkillItem[] = [];
   // Prioritize user-owned personal & project skills ahead of plugin-bundled skills so
   // the default top "已安装" preview highlights personal skills while the lower "插件" tab shows plugin skills without duplication.
-  for (const item of [...personal, ...project, ...plugin]) {
+  for (const item of [...personal, ...reference, ...project, ...plugin]) {
     const id = item.path || item.key;
     if (allSeen.has(id)) continue;
     allSeen.add(id);
     all.push(item);
   }
 
-  return { all, personal, plugin, project };
+  return { all, personal, reference, plugin, project };
 }
 
 function SkillEmblem({ name }: { name: string }) {
@@ -316,7 +342,32 @@ function buildDisclosureText(items: DirectorySkillItem[], expanded: boolean): st
   return translate("pc.skills.showMore", { preview });
 }
 
+// Navigation and management use the same records, including disabled tables
+// that are intentionally absent from the runtime skill list.
+export function useManagedPersonalSkills(skills: SkillInfo[] | undefined) {
+  const [managedPersonal, setManagedPersonal] = useState<ManagedPersonalSkill[]>([]);
+  const latest = useRef(0);
+  const refreshManagedPersonal = useCallback(async () => {
+    const fn = tryGetVeloomClient()?.extensions?.listPersonalSkills;
+    if (!fn) return;
+    const request = ++latest.current;
+    try {
+      const result = await fn();
+      if (request === latest.current) setManagedPersonal(result);
+    } catch {
+      // ignore if unavailable in older test harnesses
+    }
+  }, []);
+
+  useEffect(() => {
+    if (skills) void refreshManagedPersonal();
+  }, [refreshManagedPersonal, skills]);
+
+  return { records: managedPersonal, refreshManagedPersonal };
+}
+
 export interface PluginsSkillsDirectoryProps {
+  managed?: ReturnType<typeof useManagedPersonalSkills>;
   navCapsule?: React.ReactNode;
   skills: SkillInfo[];
   installedEntries: InstalledPluginEntry[];
@@ -330,6 +381,7 @@ export interface PluginsSkillsDirectoryProps {
 }
 
 export function PluginsSkillsDirectory({
+  managed,
   navCapsule,
   skills,
   installedEntries,
@@ -342,25 +394,10 @@ export function PluginsSkillsDirectory({
   showNotice,
 }: PluginsSkillsDirectoryProps) {
   const { t, locale } = useT();
-  const [managedPersonal, setManagedPersonal] = useState<ManagedPersonalSkill[]>([]);
+  const local = useManagedPersonalSkills(managed ? undefined : skills);
+  const { records: managedPersonal, refreshManagedPersonal } = managed ?? local;
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingSkill, setEditingSkill] = useState<ReadPersonalSkillResult>();
-
-  const refreshManagedPersonal = useCallback(async () => {
-    const fn = tryGetVeloomClient()?.extensions?.listPersonalSkills;
-    if (!fn) return;
-    try {
-      setManagedPersonal(await fn());
-    } catch {
-      // ignore if unavailable in older test harnesses
-    }
-  }, []);
-
-  const lastSkillsRef = useRef(skills);
-  useEffect(() => {
-    lastSkillsRef.current = skills;
-    void refreshManagedPersonal();
-  }, [refreshManagedPersonal, skills]);
 
   const directory = useMemo(() => {
     void locale;
@@ -370,12 +407,16 @@ export function PluginsSkillsDirectory({
   const [expandedCategory, setExpandedCategory] = useState<SkillFilterTab | null>(null);
   const [activeCategory, setActiveCategory] = useState<SkillFilterTab>("all");
   const categoryExpanded = expandedCategory === activeCategory;
+  const hasTables = directory.reference.length > 0;
 
   useEffect(() => {
-    if (activeCategory === "project" && !hasProject && directory.project.length === 0) {
+    if (
+      (activeCategory === "project" && !hasProject && directory.project.length === 0) ||
+      (activeCategory === "reference" && !hasTables)
+    ) {
       setActiveCategory("all");
     }
-  }, [activeCategory, hasProject, directory.project.length]);
+  }, [activeCategory, hasProject, directory.project.length, hasTables]);
 
   const query = skillSearch.trim().toLowerCase();
   const searchResults = useMemo(() => {
@@ -393,8 +434,10 @@ export function PluginsSkillsDirectory({
     const tabs: Array<{ id: SkillFilterTab; label: string; count: number }> = [
       { id: "all", label: t("pc.common.all"), count: directory.all.length },
       { id: "personal", label: t("common.personal"), count: directory.personal.length },
-      { id: "plugin", label: t("nav.plugins"), count: directory.plugin.length },
     ];
+    if (directory.reference.length)
+      tabs.push({ id: "reference", label: t("pc.references.category"), count: directory.reference.length });
+    tabs.push({ id: "plugin", label: t("nav.plugins"), count: directory.plugin.length });
     if (hasProject || directory.project.length > 0) {
       tabs.push({ id: "project", label: t("pc.skills.tabProject"), count: directory.project.length });
     }
@@ -402,26 +445,21 @@ export function PluginsSkillsDirectory({
   }, [
     directory.all.length,
     directory.personal.length,
+    directory.reference.length,
     directory.plugin.length,
     directory.project.length,
     hasProject,
     t,
   ]);
 
-  const activeCategoryItems =
-    activeCategory === "all"
-      ? directory.all
-      : activeCategory === "personal"
-        ? directory.personal
-        : activeCategory === "project"
-          ? directory.project
-          : directory.plugin;
+  const activeCategoryItems = directory[activeCategory];
 
   const visibleCategoryItems = categoryExpanded
     ? activeCategoryItems
     : activeCategoryItems.slice(0, SKILL_PREVIEW_LIMIT);
 
   function renderSkillCard(skill: DirectorySkillItem) {
+    const isTable = skill.category === "reference";
     const canReveal = Boolean(skill.path);
     const titleTooltip = skill.sourceLabel
       ? t("pc.skills.fromSource", { name: skill.name, source: skill.sourceLabel })
@@ -434,7 +472,7 @@ export function PluginsSkillsDirectory({
         aria-label={skill.displayName}
       >
         <span className="vl-skill-icon-tile">
-          <SkillEmblem name={skill.name} />
+          {isTable ? <TableProperties size={22} aria-hidden /> : <SkillEmblem name={skill.name} />}
         </span>
 
         <div className="vl-skill-card-body">
@@ -442,7 +480,9 @@ export function PluginsSkillsDirectory({
             <button
               type="button"
               className="vl-skill-card-title vl-market-card-open"
-              title={t("pc.skills.revealTitle", { tooltip: titleTooltip })}
+              title={t(isTable ? "pc.references.revealTitle" : "pc.skills.revealTitle", {
+                tooltip: titleTooltip,
+              })}
               onClick={() => void getVeloomClient().extensions.revealExtensionPath(skill.path!)}
             >
               {skill.displayName}
@@ -455,9 +495,14 @@ export function PluginsSkillsDirectory({
           <p className="vl-skill-card-desc" title={skill.description}>
             {skill.description}
           </p>
+          {isTable && !skill.managedPersonal && (
+            <span className={modalStyles.managedTag}>{t("pc.references.category")}</span>
+          )}
           {skill.managedPersonal && (
             <div className={modalStyles.managedRow}>
-              <span className={modalStyles.managedTag}>{t("pc.skills.managedBadge")}</span>
+              <span className={modalStyles.managedTag}>
+                {t(isTable ? "pc.references.category" : "pc.skills.managedBadge")}
+              </span>
               {skill.managedPersonal.pendingRestoreApproval && (
                 <span className={`${modalStyles.managedTag} ${modalStyles.managedTagWarn}`}>
                   {t("pc.skills.pendingRestoreBadge")}
@@ -505,7 +550,11 @@ export function PluginsSkillsDirectory({
                       if (res?.ok) {
                         await refreshManagedPersonal();
                         await onReloadExtensions();
-                        showNotice(t("pc.skills.restoredNotice"));
+                        showNotice(
+                          isTable
+                            ? t("pc.references.restoredNotice", { name: target.name })
+                            : t("pc.skills.restoredNotice")
+                        );
                       } else if (res?.error) {
                         showNotice(res.error, "error");
                       }
@@ -530,7 +579,16 @@ export function PluginsSkillsDirectory({
                       if (res?.ok) {
                         await refreshManagedPersonal();
                         await onReloadExtensions();
-                        showNotice(t("pc.skills.toggledNotice"));
+                        showNotice(
+                          isTable
+                            ? t(
+                                target.enabled
+                                  ? "pc.references.disabledNotice"
+                                  : "pc.references.enabledNotice",
+                                { name: target.name }
+                              )
+                            : t("pc.skills.toggledNotice")
+                        );
                       } else if (res?.error) {
                         showNotice(res.error, "error");
                       }
@@ -554,7 +612,11 @@ export function PluginsSkillsDirectory({
                     if (res?.ok) {
                       await refreshManagedPersonal();
                       await onReloadExtensions();
-                      showNotice(t("pc.skills.trashedNotice", { name: target.name }));
+                      showNotice(
+                        t(isTable ? "pc.references.trashedNotice" : "pc.skills.trashedNotice", {
+                          name: target.name,
+                        })
+                      );
                     } else if (res?.error) {
                       showNotice(res.error, "error");
                     }
@@ -578,12 +640,18 @@ export function PluginsSkillsDirectory({
 
   return (
     <>
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label={t("pc.skills.toolbarAria")}>
+      <div
+        className="vl-catalog-toolbar"
+        role="toolbar"
+        aria-label={t(hasTables ? "pc.references.title" : "pc.skills.toolbarAria")}
+      >
         <div className="vl-catalog-start">
           {navCapsule ?? (
             <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
               <Sparkles size={15} />
-              <span className="vl-capsule-title">{t("pc.nav.skills")}</span>
+              <span className="vl-capsule-title">
+                {t(hasTables ? "pc.references.title" : "pc.nav.skills")}
+              </span>
               <span className="vl-capsule-count">
                 {t("pc.common.countItems", { count: directory.all.length })}
               </span>
@@ -597,15 +665,15 @@ export function PluginsSkillsDirectory({
               type="text"
               value={skillSearch}
               onChange={(e) => onSkillSearchChange(e.target.value)}
-              aria-label={t("pc.skills.searchPlaceholder")}
-              placeholder={t("pc.skills.searchPlaceholder")}
+              aria-label={t(hasTables ? "pc.references.search" : "pc.skills.searchPlaceholder")}
+              placeholder={t(hasTables ? "pc.references.search" : "pc.skills.searchPlaceholder")}
             />
             {skillSearch && (
               <button
                 type="button"
                 className="vl-capsule-search-clear"
-                title={t("pc.skills.clearSearch")}
-                aria-label={t("pc.skills.clearSearch")}
+                title={t(hasTables ? "pc.references.clearSearch" : "pc.skills.clearSearch")}
+                aria-label={t(hasTables ? "pc.references.clearSearch" : "pc.skills.clearSearch")}
                 onClick={() => onSkillSearchChange("")}
               >
                 <X size={13} />
@@ -652,7 +720,11 @@ export function PluginsSkillsDirectory({
           searchResults.length === 0 ? (
             <div className="vl-mp-empty">
               <Sparkles size={22} />
-              <span>{t("pc.skills.noSearchMatch", { query: skillSearch.trim() })}</span>
+              <span>
+                {t(hasTables ? "pc.references.noSearchMatch" : "pc.skills.noSearchMatch", {
+                  query: skillSearch.trim(),
+                })}
+              </span>
             </div>
           ) : (
             <section className="vl-skills-section">
@@ -672,12 +744,15 @@ export function PluginsSkillsDirectory({
           </div>
         ) : (
           <div className="vl-skills-sections">
-            <section className="vl-skills-section" aria-label={t("pc.skills.browseByCategoryAria")}>
+            <section
+              className="vl-skills-section"
+              aria-label={t(hasTables ? "pc.references.title" : "pc.skills.browseByCategoryAria")}
+            >
               <div className="vl-skills-category-bar">
                 <div
                   className="vl-skills-category-tabs"
                   role="tablist"
-                  aria-label={t("pc.skills.categoryTabsAria")}
+                  aria-label={t(hasTables ? "pc.references.categoryTabsAria" : "pc.skills.categoryTabsAria")}
                 >
                   {categoryTabs.map((tab) => {
                     const active = activeCategory === tab.id;
@@ -747,10 +822,13 @@ export function PluginsSkillsDirectory({
         onClose={() => setEditorOpen(false)}
         onSubmit={async (input) => {
           const res = await getVeloomClient().extensions.savePersonalSkill?.(input);
-          if (!res?.ok) return res?.error ?? t("pc.skills.saveFailed");
+          const isTable = input.kind === "replication";
+          if (!res?.ok) return res?.error ?? t(isTable ? "pc.references.saveFailed" : "pc.skills.saveFailed");
           await refreshManagedPersonal();
           await onReloadExtensions();
-          showNotice(t("pc.skills.savedNotice", { name: input.name }));
+          showNotice(
+            t(isTable ? "pc.references.savedNotice" : "pc.skills.savedNotice", { name: input.name })
+          );
           return null;
         }}
       />

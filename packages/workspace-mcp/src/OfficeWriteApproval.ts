@@ -49,6 +49,7 @@ export const OFFICE_TOOL_NAMES = [
 ];
 
 export const HOST_WORKSPACE_READ_TOOL_NAMES = [
+  "glob_project_files",
   "veloom_read_skill",
   "veloom_read_pdf",
   "veloom_document_render",

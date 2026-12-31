@@ -41,10 +41,11 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
   if (isLoomiAcp) {
     return {
       hostTools:
-        "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs,document_render,ask_user,goal",
+        "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs,document_render,ask_user,goal,project_glob",
       boundWorkspaceTools: [
         ...OFFICE_TOOL_NAMES,
         ...loomTools.map((tool) => tool.name),
+        "glob_project_files",
         "veloom_read_skill",
         "veloom_save_personal_skill",
         "veloom_run_python",
@@ -240,7 +241,11 @@ export async function openAcpWorkspaceBridge(
   if (relay?.toolNames.length) mcpServers.push(relay.definition);
 
   const installedSkills = await rt.configStore.listSkills(project.path, providerId);
-  const additionalDirectories = [...new Set(installedSkills.map((skill) => dirname(skill.path)))];
+  const additionalDirectories = [
+    ...new Set(
+      installedSkills.filter((skill) => skill.kind !== "replication").map((skill) => dirname(skill.path))
+    ),
+  ];
   const capabilities = initialized.agentCapabilities?.mcpCapabilities;
   const unsupported: string[] = [];
   const supportedServers = mcpServers.filter((server) => {

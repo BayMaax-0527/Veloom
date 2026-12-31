@@ -47,6 +47,7 @@ import {
 import {
   backupShardEntries,
   planRestoredPersonalSkills,
+  routePersonalSkillRestore,
   skillRegistryEntry,
   verifyBackupShards,
 } from "./BackupPersonalSkills.js";
@@ -579,6 +580,7 @@ async function restoreLockedBackup(
   const forcedDisabledPluginIds = new Set<string>();
   const modifiedPluginDirs = new Set<string>();
   const pluginDirToIds = new Map<string, Set<string>>();
+  const routes = routePersonalSkillRestore(roots.config, archive, trustedEncrypted);
 
   for (const [name, contents] of archive) {
     if (
@@ -590,7 +592,12 @@ async function restoreLockedBackup(
       continue;
     const config = name.startsWith("config/");
     const root = config ? roots.config : roots.data;
-    const rel = config ? name.slice(7) : name;
+    let rel = config ? name.slice(7) : name;
+    if (config && routes.size)
+      rel = rel.replace(
+        /^skills\/([^/]+)\//,
+        (_, slug: string) => "skills/" + (routes.get(slug) ?? slug) + "/"
+      );
     let targetRel = rel;
     const dest = resolveUnder(root, rel);
     let restored = contents;

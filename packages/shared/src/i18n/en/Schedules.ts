@@ -193,6 +193,21 @@ export const EN_SCHEDULES = {
   "sk.taskContent": "Task Content",
   "sk.taskName": "Task name",
   "sk.taskNamePlaceholder": "e.g., Weekday Morning Brief",
+  "sk.referenceTable": "Parameter reference table",
+  "sk.referenceScope": "Scope · {scope}",
+  "sk.noTable": "None",
+  "sk.tableUnavailable": "Original table unavailable",
+  "sk.workGoal": "Task requirements (optional)",
+  "sk.workGoalPlaceholder":
+    "For example, summarize last month’s handovers by warehouse and include tax in the totals.",
+  "sk.tableProjectWritesDesc":
+    "Analyze authorized files offline in an isolated environment and create or edit files in this project.",
+  "sk.runAnswer": "For this run only",
+  "sk.runAnswerPlaceholder": "Reply here, or put the missing files in the original folder and continue.",
+  "sk.addRunFiles": "Add files",
+  "sk.continueRun": "Continue this run",
+  "sk.retryRun": "Retry this run",
+  "sk.openDeliverable": "Open {name}",
   "sk.taskPrompt": "Task instructions",
   "sk.taskPromptPlaceholder":
     "Describe what to run on schedule, reference sources, and expected output format…",
