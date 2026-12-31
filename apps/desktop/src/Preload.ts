@@ -385,6 +385,7 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:chat:respondPermission", requestId, optionId),
     respondElicitation: (requestId, decision, sessionId) =>
       ipcRenderer.invoke("veloom:chat:respondElicitation", requestId, decision, sessionId),
+    revokeTempAttachmentPaths: (paths) => invokeContract("veloom:chat:revokeTempAttachmentPaths", paths),
     onEvent: (listener) => subscribePushEvent("veloom:event", listener),
   },
   agent: {
@@ -908,6 +909,7 @@ contextBridge.exposeInMainWorld(
         quickInbox: { pickFiles, submit, getDroppedFilePaths },
         speech: api.speech,
         files: { openExternalUrl: api.files.openExternalUrl },
+        chat: { revokeTempAttachmentPaths: api.chat.revokeTempAttachmentPaths },
         diagnostics: api.diagnostics,
       }
     : workbenchWindow

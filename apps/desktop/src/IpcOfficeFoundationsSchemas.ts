@@ -48,4 +48,5 @@ export const exportMarkdownTableXlsxInputSchema = z
 
 export const OFFICE_FOUNDATIONS_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:files:exportMarkdownTableXlsx": z.tuple([exportMarkdownTableXlsxInputSchema]),
+  "veloom:chat:revokeTempAttachmentPaths": z.tuple([z.array(z.string().min(1).max(4096)).max(32)]),
 };

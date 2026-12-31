@@ -2,7 +2,7 @@ import { readOfficePreviewData } from "./OfficePreview.js";
 import { readSpreadsheetPreview } from "./Spreadsheet.js";
 import { parseMindMapJson, serializeMindMapToPlaybook } from "@veloom/shared/Mindmap.js";
 import type { LiteProductPreview } from "@veloom/shared/LoomLite.js";
-import { basename, extname, join, relative } from "node:path";
+import { basename, extname, join, relative, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { dialog, shell } from "electron";
@@ -44,6 +44,36 @@ export function selectFiles(sender: object, paths: string[]) {
       selected.delete(oldest);
     }
   }
+}
+
+export async function revokeSelectedFiles(sender: object, paths: readonly string[]): Promise<number> {
+  const selected = selections.get(sender);
+  if (!selected || selected.size === 0 || paths.length === 0) return 0;
+  const targetRawPaths = new Set<string>();
+  const targetRealPaths = new Set<string>();
+  for (const raw of paths) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed) continue;
+    targetRawPaths.add(trimmed);
+    targetRawPaths.add(resolve(trimmed));
+    const real = await realpath(trimmed).catch(() => null);
+    if (real) targetRealPaths.add(real);
+  }
+  if (targetRawPaths.size === 0) return 0;
+  let removed = 0;
+  for (const [key, entryPromise] of [...selected.entries()]) {
+    if (targetRawPaths.has(key) || targetRawPaths.has(resolve(key))) {
+      selected.delete(key);
+      removed += 1;
+      continue;
+    }
+    const resolved = await entryPromise.catch(() => null);
+    if (resolved && (targetRealPaths.has(resolved.real) || targetRawPaths.has(resolved.real))) {
+      selected.delete(key);
+      removed += 1;
+    }
+  }
+  return removed;
 }
 // Only plain questions without tools or retained products may return their empty
 // working directory. Pop synchronously so overlapping windows never share it.

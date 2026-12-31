@@ -5,7 +5,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
 import type { MessageRecord, PromptAttachment } from "@veloom/shared/Types.js";
-import { inferImageMimeType, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGE_BASE64_LENGTH } from "./ChatAttachments.js";
+import { inferImageMimeType, isChatImageBase64WithinLimit, MAX_CHAT_IMAGE_BYTES } from "./ChatAttachments.js";
 import { documentIdentity } from "@veloom/shared/DocumentReader.js";
 import { detectImageMime } from "@veloom/shared/DocumentVisual.js";
 import { type DocumentAccess, inlineVersion, resolveAttachmentPath } from "./DocumentPromptAccess.js";
@@ -45,38 +45,45 @@ export async function restoreChatImageAttachments(
       continue;
     }
     access.signal?.throwIfAborted();
-    // Pasted images have no path. A path-backed snapshot must still be
+    // Pasted or pre-send redacted images have no path. A path-backed snapshot must still be
     // authorized, even if its original payload is present in history.
-    const file = item.path ? await resolveAttachmentPath(item.path, access) : null;
-    if (item.path && !file?.info.isFile()) {
-      restored.push({ ...item, dataBase64: undefined });
+    const rawPath = item.path?.trim() || undefined;
+    const normalizedItem = rawPath === item.path ? item : { ...item, path: rawPath };
+    const file = rawPath ? await resolveAttachmentPath(rawPath, access) : null;
+    if (rawPath && !file?.info.isFile()) {
+      restored.push({ ...normalizedItem, dataBase64: undefined });
       continue;
     }
-    if (file && item.documentRef) {
+    if (file && normalizedItem.documentRef) {
       const ref = await documentIdentity(file.readablePath, access.signal).catch(() => {
         access.signal?.throwIfAborted();
         return null;
       });
-      if (!ref || ref.revision !== item.documentRef.revision || ref.sourceId !== item.documentRef.sourceId) {
-        restored.push({ ...item, dataBase64: undefined });
+      if (
+        !ref ||
+        ref.revision !== normalizedItem.documentRef.revision ||
+        ref.sourceId !== normalizedItem.documentRef.sourceId
+      ) {
+        restored.push({ ...normalizedItem, dataBase64: undefined });
         continue;
       }
     }
-    if (item.dataBase64) {
-      if (item.dataBase64.length > MAX_CHAT_IMAGE_BASE64_LENGTH) {
-        restored.push({ ...item, dataBase64: undefined });
+    if (normalizedItem.dataBase64) {
+      if (!isChatImageBase64WithinLimit(normalizedItem.dataBase64)) {
+        restored.push({ ...normalizedItem, dataBase64: undefined });
         continue;
       }
-      const validMime = normalizeSupportedVisionMime(item.mimeType || "image/png");
+      const validMime = normalizeSupportedVisionMime(normalizedItem.mimeType || "image/png");
       if (
         validMime &&
         (!file ||
-          !item.documentRef ||
-          inlineVersion(item, item.dataBase64, "base64").revision === item.documentRef.revision)
+          !normalizedItem.documentRef ||
+          inlineVersion(normalizedItem, normalizedItem.dataBase64, "base64").revision ===
+            normalizedItem.documentRef.revision)
       ) {
-        restored.push({ ...item, mimeType: validMime });
+        restored.push({ ...normalizedItem, mimeType: validMime });
       } else {
-        restored.push({ ...item, dataBase64: undefined });
+        restored.push({ ...normalizedItem, dataBase64: undefined });
       }
       continue;
     }
