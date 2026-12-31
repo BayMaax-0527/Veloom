@@ -6,6 +6,7 @@ import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { ImageAnnotateLightbox } from "../components/ImageAnnotateLightbox.js";
 import { buildAnnotatedFollowUpAttachment } from "../components/ImageAnnotateTypes.js";
+import { openLoomiBriefInChat, requestExpandLoomiMemorySection } from "../components/LoomiBriefEvents.js";
 import type { PersonalSkillDraftPreview } from "../components/PersonalSkillEditorModal.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
@@ -241,15 +242,14 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-loomi-memory-drawer",
-        label: t("lt.mem.drawerBtn"),
-        subtitle: t("lt.mem.drawerSubtitle"),
+        label: t("lt.mem.sectionTitle", { loomiName }),
+        subtitle: t("lt.mem.sectionDesc"),
         keywords: t("lt.palette.memoryKw", { loomiName }),
         icon: "loom",
         group: quickGroup,
-        onRun: async () => {
-          if (await nav.setNavTab("loom")) {
-            window.setTimeout(() => window.dispatchEvent(new Event("veloom:open-loomi-memory")), 40);
-          }
+        onRun: () => {
+          requestExpandLoomiMemorySection();
+          openSettings("loomi");
         },
       },
       {
@@ -261,7 +261,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         group: quickGroup,
         onRun: async () => {
           if (await nav.setNavTab("loom")) {
-            window.setTimeout(() => window.dispatchEvent(new Event("veloom:open-loomi-brief")), 40);
+            openLoomiBriefInChat();
           }
         },
       },

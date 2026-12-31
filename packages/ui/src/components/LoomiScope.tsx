@@ -59,7 +59,6 @@ type ScopeProps = {
   run: (op?: "pause" | "resume") => void;
   onRefresh: Refresh;
   onSettings: (tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins") => void;
-  onOpenMemoryDrawer?: () => void;
   onOpenPreMeetingBrief?: () => void;
   request?: number;
   buttonClassName: string;
@@ -91,7 +90,6 @@ export function LoomiScope({
   run,
   onRefresh,
   onSettings,
-  onOpenMemoryDrawer,
   onOpenPreMeetingBrief,
   request,
   buttonClassName,
@@ -770,32 +768,18 @@ export function LoomiScope({
               <ArrowUpRight size={13} aria-hidden />
             </button>
           </div>
-          {enabled && (onOpenMemoryDrawer || onOpenPreMeetingBrief) && (
+          {enabled && onOpenPreMeetingBrief && (
             <div className={styles.footer}>
-              {onOpenMemoryDrawer && (
-                <button
-                  type="button"
-                  className={styles.footerLink}
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenMemoryDrawer();
-                  }}
-                >
-                  <span>{t("lt.mem.drawerBtn")}</span>
-                </button>
-              )}
-              {onOpenPreMeetingBrief && (
-                <button
-                  type="button"
-                  className={styles.footerLink}
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenPreMeetingBrief();
-                  }}
-                >
-                  <span>{t("lt.brief.btn")}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                className={styles.footerLink}
+                onClick={() => {
+                  setOpen(false);
+                  onOpenPreMeetingBrief();
+                }}
+              >
+                <span>{t("lt.brief.btn")}</span>
+              </button>
             </div>
           )}
         </>
