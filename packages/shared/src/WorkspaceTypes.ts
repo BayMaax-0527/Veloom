@@ -310,6 +310,40 @@ export interface DocumentCompareResult {
   error?: string;
 }
 
+export interface MergeFilesToPdfInput {
+  projectRoot: string;
+  filePaths: string[];
+  outputFileName?: string;
+  targetDir?: string | null;
+}
+
+export interface MergeFilesToPdfResult {
+  ok: boolean;
+  savedPath?: string;
+  relativePath?: string;
+  pageCount?: number;
+  sourceCount?: number;
+  error?: string;
+}
+
+export interface PackCleanZipInput {
+  projectRoot: string;
+  paths: string[];
+  outputFileName?: string;
+  targetDir?: string | null;
+}
+
+export interface PackCleanZipResult {
+  ok: boolean;
+  savedPath?: string;
+  relativePath?: string;
+  entryCount?: number;
+  skippedJunkCount?: number;
+  skippedSymlinks?: string[];
+  totalBytes?: number;
+  error?: string;
+}
+
 export interface ExportMarkdownTableXlsxInput {
   headers: string[];
   rows: string[][];

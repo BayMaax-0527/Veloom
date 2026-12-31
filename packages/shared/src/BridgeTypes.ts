@@ -67,7 +67,11 @@ import type {
   FileEntry,
   GitDiffResult,
   GitStatusResult,
+  MergeFilesToPdfInput,
+  MergeFilesToPdfResult,
   OfficePreviewData,
+  PackCleanZipInput,
+  PackCleanZipResult,
   ProjectContentSearchOptions,
   ProjectContentSearchResult,
   SaveEmlAttachmentResult,
@@ -226,6 +230,8 @@ export interface VeloomApi {
       attachmentIndex: number
     ) => Promise<SaveEmlAttachmentResult>;
     compareDocuments: (input: DocumentCompareRequest) => Promise<DocumentCompareResult>;
+    mergeFilesToPdf: (input: MergeFilesToPdfInput) => Promise<MergeFilesToPdfResult>;
+    packCleanZip: (input: PackCleanZipInput) => Promise<PackCleanZipResult>;
     inspectPdf: (filePath: string, projectRoot: string) => Promise<PdfInspectResult>;
     editPdf: (input: PdfWorkbenchEditInput) => Promise<PdfWorkbenchEditResult>;
     editOffice: (input: OfficeWorkbenchEditInput) => Promise<OfficeWorkbenchEditResult>;
