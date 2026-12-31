@@ -187,7 +187,7 @@ export function LoomiMemoryDrawer({
                     disabled={busyId !== null}
                     onClick={() =>
                       void mutate(item.id, () =>
-                        client.loom2.core.lite({ op: "withdrawFact", factId: item.id })
+                        client.loom2.core.lite({ op: "withdrawFact", factId: item.id, domain })
                       )
                     }
                   >
@@ -432,7 +432,7 @@ export function LoomiMemoryDrawer({
                             disabled={busyId !== null}
                             onClick={() =>
                               void mutate(pair.factId, () =>
-                                client.loom2.core.lite({ op: "rebindAlias", factId: pair.factId })
+                                client.loom2.core.lite({ op: "rebindAlias", factId: pair.factId, domain })
                               )
                             }
                           >
