@@ -175,4 +175,29 @@ describe("VEL-DEEP-04 Loomi Memory Drawer & Pre-Meeting Brief UI", () => {
       expect(calls.some((c) => c.op === "preMeetingBrief" && c.personQuery === "Bob")).toBe(true);
     });
   });
+
+  it("adds an explicit writing/reporting style rule from LoomiMemoryDrawer", async () => {
+    render(<LoomiMemoryDrawer open onOpenChange={() => {}} loomiName="Loomi" />);
+
+    await screen.findByText("给总监发汇报时先给三点结论。");
+    fireEvent.click(screen.getByRole("button", { name: "新增写作/汇报风格条" }));
+    fireEvent.change(screen.getByPlaceholderText(/适用对象或场景/), {
+      target: { value: "ceo@corp.example" },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/例如：给产品团队汇报/), {
+      target: { value: "周报开头用三行摘要列出本周关键结果。" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存风格条" }));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.op === "addStyleRule" &&
+            c.scopeTarget === "ceo@corp.example" &&
+            c.text === "周报开头用三行摘要列出本周关键结果。"
+        )
+      ).toBe(true);
+    });
+  });
 });

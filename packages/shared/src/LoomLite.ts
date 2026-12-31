@@ -79,6 +79,13 @@ export interface LiteReplyDraft {
   pluginActionName?: string;
   /** Editable task metadata for structured plugin task creation (e.g. Feishu create_task). */
   taskMeta?: { assignee?: string; dueAt?: string; tasklist?: string };
+  /** Optional reply expectation for post-delivery natural follow-up tracking (VEL-DEEP-02). */
+  followUpExpectation?: {
+    expectsReply: boolean;
+    expectedByMs?: number;
+    counterpartyName?: string;
+    topic?: string;
+  };
   edited?: boolean;
   dependencies?: LiteCitation[];
 }
@@ -106,6 +113,7 @@ export interface LiteFactView {
   basisKind?: "evidence" | "owner" | "inferred";
   factKind?: "constraint" | "decision" | "preference" | "event" | "hypothesis";
   scopeTarget?: string;
+  styleCategory?: "tone" | "salutation" | "structure" | "reporting";
   preferenceEvidenceCount?: number;
   preferenceStopped?: boolean;
   citations: LiteCitation[];
@@ -469,6 +477,14 @@ export type LiteRequest =
   | { op: "rebindAlias"; factId: string }
   | { op: "upcomingMeetings"; domain?: LiteDomain }
   | { op: "preMeetingBrief"; domain?: LiteDomain; meetingOriginalId?: string; personQuery?: string }
+  | {
+      op: "addStyleRule";
+      domain?: LiteDomain;
+      scopeTarget?: string;
+      styleCategory?: "tone" | "salutation" | "structure" | "reporting";
+      text: string;
+    }
+  | { op: "recordDraftAdopted"; cardId: string; productId: string; revision: number }
   | LiteApproveSupplementRequest
   | {
       op: "edit";

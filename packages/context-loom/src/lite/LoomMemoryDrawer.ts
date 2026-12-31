@@ -11,10 +11,18 @@ import type {
 import { check, key } from "../core/Contracts.js";
 import { normalizeEntityKey, resolveEntityAliases } from "./LoomEntityAliases.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
-import { isNotificationPreference, isPreferenceStopped, preferenceEvidenceCount } from "./LoomPreference.js";
+import {
+  isNotificationPreference,
+  isPreferenceStopped,
+  parsePreferenceMeta,
+  preferenceEvidenceCount,
+} from "./LoomPreference.js";
 import { type Fact, original, permitted, refsOf } from "./LoomWork.js";
 
 function hydrateDrawerCitation(db: DatabaseSync, domain: LiteDomain, ref: LiteCitation): LiteCitation {
+  if (!ref.originalId) {
+    return { originalId: "", quote: ref.quote, factId: ref.factId, title: "本人设定" };
+  }
   const o = original(db, ref.originalId, domain, false);
   if (!o) return { originalId: ref.originalId, quote: ref.quote, factId: ref.factId, title: "原件暂不可用" };
   const src = db
@@ -36,6 +44,7 @@ function hydrateDrawerCitation(db: DatabaseSync, domain: LiteDomain, ref: LiteCi
 
 function toFactView(db: DatabaseSync, row: Fact): LiteFactView {
   const prefCount = row.fact_kind === "preference" ? preferenceEvidenceCount(row) : undefined;
+  const prefMeta = row.fact_kind === "preference" ? parsePreferenceMeta(row.preference_json) : undefined;
   return {
     id: row.fact_id,
     text: row.narrative,
@@ -47,6 +56,7 @@ function toFactView(db: DatabaseSync, row: Fact): LiteFactView {
     basisKind: row.basis_kind,
     factKind: row.fact_kind,
     scopeTarget: row.scope_target || undefined,
+    ...(prefMeta?.styleCategory ? { styleCategory: prefMeta.styleCategory } : {}),
     ...(prefCount !== undefined ? { preferenceEvidenceCount: prefCount } : {}),
     ...(row.fact_kind === "preference" && isPreferenceStopped(row) ? { preferenceStopped: true } : {}),
     citations: refsOf(row).map((r) => hydrateDrawerCitation(db, row.domain, r)),

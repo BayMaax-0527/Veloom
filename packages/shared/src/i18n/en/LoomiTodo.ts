@@ -271,4 +271,12 @@ export const EN_LOOMI_TODO = {
     "Pick an upcoming meeting or search any person/email for an instant read-only brief.",
   "lt.palette.memoryKw": "memory drawer rules preferences facts aliases muted {loomiName}",
   "lt.palette.briefKw": "pre-meeting brief 30s people person attendees calendar",
+  "lt.style.addBtn": "Add Writing / Reporting Style",
+  "lt.style.scopePlaceholder": "Target person or context (leave empty for global)",
+  "lt.style.textPlaceholder": "e.g., Lead executive updates with 3 bullet takeaways before details",
+  "lt.style.saveBtn": "Save Style",
+  "lt.style.catTone": "Tone",
+  "lt.style.catSalutation": "Salutation",
+  "lt.style.catStructure": "Structure",
+  "lt.style.catReporting": "Reporting",
 } as const;

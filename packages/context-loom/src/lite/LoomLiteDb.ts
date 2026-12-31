@@ -18,6 +18,7 @@ import {
 } from "./LoomFactMutations.js";
 import { liteSchema } from "./LoomLiteSchema.js";
 import { normalizeRetirements, resolveVersion, type VersionEvidence } from "./LoomOriginalVersions.js";
+import { resolveOutboundFollowUpOnInboundReply } from "./LoomOutboundFollowUp.js";
 import {
   backupLite,
   clearOriginals,
@@ -379,6 +380,20 @@ export class LoomLiteDb {
         ingest_status,
         fast_wake: watched ? 1 : input.fast_wake,
       });
+      if (watched && input.origin_class !== "owner") {
+        resolveOutboundFollowUpOnInboundReply(
+          this.db,
+          {
+            originalId: id,
+            domain: source.domain as "work" | "personal",
+            sourceId: input.source_id,
+            threadKey: input.thread_key ?? "",
+            originClass: input.origin_class,
+            occurredAt: input.occurred_at,
+          },
+          input.observed_at
+        );
+      }
       return result;
     });
   }

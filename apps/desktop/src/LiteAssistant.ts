@@ -27,6 +27,10 @@ import {
   unbindEntityAlias,
   withdrawMemoryFact,
 } from "@veloom/context-loom/lite/LoomMemoryDrawer";
+import {
+  createManualStylePreference,
+  surfaceOverdueFollowUpDrafts,
+} from "@veloom/context-loom/lite/LoomOutboundFollowUp";
 import { buildPreMeetingBrief, listUpcomingMeetings } from "@veloom/context-loom/lite/LoomPreMeetingBrief";
 import { nextResearchCheck } from "@veloom/context-loom/lite/LoomResearch";
 import { combineHistory, restoreLite } from "@veloom/context-loom/lite/LoomRetention";
@@ -451,6 +455,9 @@ export class LiteAssistant {
     if (r.op === "openProduct" || r.op === "saveProduct") {
       check(access.enabled && !popup, "请在主窗口打开成果");
       await handleProduct(this.rt, store, r, access);
+      if (r.op === "saveProduct") {
+        void this.preference({ cardId: r.cardId, productId: r.productId, revision: r.revision });
+      }
       return await view();
     }
     if (r.op === "create") {
@@ -502,6 +509,16 @@ export class LiteAssistant {
       } else if (r.op === "rebindAlias") {
         rebindEntityAlias(store, r.factId, Date.now());
         this.notify("correction");
+      } else if (r.op === "addStyleRule") {
+        createManualStylePreference(store, {
+          domain: r.domain ?? "work",
+          scopeTarget: r.scopeTarget,
+          styleCategory: r.styleCategory,
+          text: r.text,
+        });
+        this.notify("correction");
+      } else if (r.op === "recordDraftAdopted") {
+        void this.preference({ cardId: r.cardId, productId: r.productId, revision: r.revision });
       } else if (r.op === "stopPreference") {
         stopPreference(store, r.factId, Date.now());
         this.notify("correction");
@@ -645,6 +662,8 @@ export class LiteAssistant {
       return;
     syncLiteSources(this.store, access);
     const now = Date.now();
+    const surfacedFollowUps = surfaceOverdueFollowUpDrafts(this.store, now);
+    if (surfacedFollowUps.length > 0) this.notify("digest");
     const ids: string[] = [];
     if (publishAlarms(this.store, now, ids)) {
       this.notify("digest");

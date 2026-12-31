@@ -254,4 +254,12 @@ export const ZH_LOOMI_TODO = {
   "lt.brief.emptyPrompt": "选择临近会议或输入任意人物姓名/邮箱，立即生成 30 秒只读速览。",
   "lt.palette.memoryKw": "记忆 抽屉 偏好 风格 别名 静音 纠偏 memory drawer alias preference {loomiName}",
   "lt.palette.briefKw": "会前 速览 人物 会议 参会人 meeting brief people person 30s",
+  "lt.style.addBtn": "新增写作/汇报风格条",
+  "lt.style.scopePlaceholder": "适用对象或场景（留空为全局，如总监邮箱或周报）",
+  "lt.style.textPlaceholder": "例如：给产品团队汇报先给 3 点结论，称呼直接用姓名不用「总」",
+  "lt.style.saveBtn": "保存风格条",
+  "lt.style.catTone": "口吻语气",
+  "lt.style.catSalutation": "称呼落款",
+  "lt.style.catStructure": "行文结构",
+  "lt.style.catReporting": "汇报风格",
 } as const;
