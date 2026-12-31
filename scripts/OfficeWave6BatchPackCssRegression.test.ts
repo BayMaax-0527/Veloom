@@ -17,7 +17,7 @@ function extractRuleBody(css: string, selector: string): string {
   return match[1]!;
 }
 
-test("WorkspaceBatchPack.module.css forbids left-border stripes and uses Veloom V3 capsule styles", () => {
+test("WorkspaceBatchPack.module.css forbids left-border stripes, redundant sidebar bar rules, and raw input/button overrides", () => {
   const css = readUiCss("WorkspaceBatchPack.module.css");
 
   assert.doesNotMatch(css, /border-left\s*:/i, "Must not use border-left");
@@ -25,26 +25,21 @@ test("WorkspaceBatchPack.module.css forbids left-border stripes and uses Veloom 
   assert.doesNotMatch(css, /inset\s+\d+px\s+0\s+0/i, "Must not use inset left-border stripe box-shadow");
   assert.doesNotMatch(
     css,
+    /\.treeRowSelected\b|\.treeSelectionBar\b|\.treeSelectionBtn\b|\.treeSelectionClear\b/,
+    "Redundant sidebar tree multi-select CSS must be removed"
+  );
+  assert.doesNotMatch(
+    css,
     /\.nameInput\b|\.cancelBtn\b|\.confirmBtn\b/,
     "Unused raw input/button rules should be deleted in favor of V3 primitives"
   );
 
-  const selectedRule = extractRuleBody(css, ".treeRowSelected");
-  assert.match(selectedRule, /background:\s*var\(--vl-selected\)/);
-  assert.match(selectedRule, /border-radius:\s*var\(--vl-radius-sm\)/);
+  const orderItem = extractRuleBody(css, ".orderItem");
+  assert.match(orderItem, /border-radius:\s*var\(--vl-radius-md\)/);
+  assert.match(orderItem, /background:\s*var\(--vl-card-fill\)/);
 
-  const barRule = extractRuleBody(css, ".treeSelectionBar");
-  assert.match(barRule, /background:\s*var\(--vl-subtle\)/);
-  assert.doesNotMatch(barRule, /var\(--vl-accent-soft\)/);
-
-  const btnRule = extractRuleBody(css, ".treeSelectionBtn");
-  assert.match(btnRule, /border-radius:\s*var\(--vl-radius-pill\)/);
-  assert.match(btnRule, /corner-shape:\s*round/);
-  assert.match(btnRule, /background:\s*var\(--vl-capsule-bg\)/);
-  assert.match(btnRule, /var\(--vl-capsule-stroke\)/);
-
-  const clearRule = extractRuleBody(css, ".treeSelectionClear");
-  assert.match(clearRule, /border-radius:\s*var\(--vl-radius-pill\)/);
+  const orderIndex = extractRuleBody(css, ".orderIndex");
+  assert.match(orderIndex, /border-radius:\s*var\(--vl-radius-pill\)/);
 });
 
 test("DocumentThumbRail.module.css & ExtraFormatPreview.module.css align multi-bar and controls to Veloom V3 capsules", () => {

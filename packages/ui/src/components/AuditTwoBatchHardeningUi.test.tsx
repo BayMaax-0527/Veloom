@@ -46,7 +46,6 @@ import {
   docScopeKey,
 } from "./ScopedPreviewSelection.js";
 import { SpaceExtraFormatStage } from "./SpaceExtraFormatStage.js";
-import { TreeMultiSelectPackBar, useWorkspaceTreeSelection } from "./WorkspaceBatchPackMenu.js";
 
 const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
@@ -90,38 +89,6 @@ function makeFile(name: string, root = "/workspace/projA"): FileEntry {
     size: 1024,
     ext: dot >= 0 ? name.slice(dot) : "",
   };
-}
-
-function TreeSelectionHarness({
-  entries,
-  onSnapshot,
-}: {
-  entries: FileEntry[];
-  onSnapshot: (sel: ReturnType<typeof useWorkspaceTreeSelection>) => void;
-}) {
-  const sel = useWorkspaceTreeSelection(entries, {}, {}, "/workspace/demo");
-  onSnapshot(sel);
-  return (
-    <div>
-      <TreeMultiSelectPackBar
-        selectedEntries={sel.selectedEntries}
-        packingZip={false}
-        onMergePdf={vi.fn()}
-        onPackZip={vi.fn()}
-        onClear={sel.clear}
-      />
-      {entries.map((entry) => (
-        <button
-          key={entry.path}
-          type="button"
-          data-testid={`row-${entry.name}`}
-          onClick={(e) => sel.handleRowClick(entry, e)}
-        >
-          {entry.name}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 function MediaTranscribeHarness({
@@ -876,30 +843,7 @@ describe("AuditTwoBatchHardeningUi", () => {
     });
   });
 
-  describe("9. WorkspaceBatchPackMenu stale selection pruning & MediaTranscribe project-switch guard", () => {
-    it("prunes stale selectedPaths and anchorRef when entries disappear and exposes region aria-label", () => {
-      const f1 = makeFile("a.pdf", "/workspace/demo");
-      const f2 = makeFile("b.pdf", "/workspace/demo");
-      let latest!: ReturnType<typeof useWorkspaceTreeSelection>;
-      const capture = (sel: ReturnType<typeof useWorkspaceTreeSelection>) => {
-        latest = sel;
-      };
-
-      const { rerender } = render(<TreeSelectionHarness entries={[f1, f2]} onSnapshot={capture} />);
-      fireEvent.click(screen.getByTestId("row-a.pdf"), { metaKey: true });
-      fireEvent.click(screen.getByTestId("row-b.pdf"), { metaKey: true });
-      expect(latest.selectedPaths).toEqual([f1.path, f2.path]);
-      expect(screen.getByRole("region", { name: "多选批量打包操作栏" })).toBeTruthy();
-
-      // Remove b.pdf from visible entries -> pruned from selectedPaths
-      rerender(<TreeSelectionHarness entries={[f1]} onSnapshot={capture} />);
-      expect(latest.selectedPaths).toEqual([f1.path]);
-
-      // Re-adding b.pdf must NOT resurrect stale selection
-      rerender(<TreeSelectionHarness entries={[f1, f2]} onSnapshot={capture} />);
-      expect(latest.selectedPaths).toEqual([f1.path]);
-    });
-
+  describe("9. MediaTranscribe project-switch guard", () => {
     it("resets busy state and ignores stale transcription completion after switching projectRoot", async () => {
       const pending = deferred<{ ok: boolean; markdownPath?: string }>();
       const transcribeWorkspaceMedia = vi.fn(() => pending.promise);

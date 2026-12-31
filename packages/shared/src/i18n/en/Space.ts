@@ -334,10 +334,8 @@ export const EN_SPACE = {
   "sf.compare.baseSetToast": "Set “{name}” as compare base; right-click another file to compare",
 
   // WorkspaceBatchPackMenu (Wave 6)
-  "sf.batchPack.mergeToPdf": "Merge into PDF…",
-  "sf.batchPack.packCleanZip": "Pack as clean .zip…",
-  "sf.batchPack.mergePdfShort": "Merge PDF",
-  "sf.batchPack.packZipShort": "Pack .zip",
+  "sf.batchPack.mergeToPdf": "Merge into PDF",
+  "sf.batchPack.packCleanZip": "Compress to .zip",
   "sf.batchPack.packingZip": "Packing…",
   "sf.batchPack.mergeDialogTitle": "Merge into a single PDF",
   "sf.batchPack.mergeDialogDesc":
@@ -356,9 +354,6 @@ export const EN_SPACE = {
   "sf.batchPack.zipJunkSkipped": " (filtered {count} system junk files)",
   "sf.batchPack.zipSymlinksSkipped": ", skipped {count} symlinks",
   "sf.batchPack.zipFailed": "Failed to pack .zip: {message}",
-  "sf.batchPack.selectionBarCount": "{count} selected",
-  "sf.batchPack.selectionBarAria": "Multi-selection batch actions",
-  "sf.batchPack.clearSelection": "Clear selection",
 
   // PdfPreview & PdfPreviewBars
   "sf.pdf.decodeFailed": "Failed to decode PDF data",

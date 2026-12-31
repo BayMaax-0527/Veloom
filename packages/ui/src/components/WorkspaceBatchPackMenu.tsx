@@ -1,8 +1,7 @@
 import type { FileEntry } from "@veloom/shared";
 import { t as translate } from "@veloom/shared/I18n.js";
 import { ArrowDown, ArrowUp, FileArchive, FilePlus2, GripVertical, Loader2, X } from "lucide-react";
-import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 import {
@@ -89,134 +88,6 @@ export async function packCleanZipSafe(input: PackCleanZipInput): Promise<PackCl
     return { ok: false, error: "Pack clean ZIP API is unavailable" };
   }
   return api.packCleanZip(input);
-}
-
-export function collectVisibleTreeEntries(
-  entries: readonly FileEntry[],
-  childrenByDir: Readonly<Record<string, FileEntry[]>>,
-  expandedDirs: Readonly<Record<string, boolean>>
-): FileEntry[] {
-  const flat: FileEntry[] = [];
-  const walk = (list: readonly FileEntry[]) => {
-    for (const item of list) {
-      flat.push(item);
-      if (item.isDirectory && expandedDirs[item.path]) {
-        const kids = childrenByDir[item.path];
-        if (kids && kids.length > 0) walk(kids);
-      }
-    }
-  };
-  walk(entries);
-  return flat;
-}
-
-export function computeTreeSelectionUpdate(params: {
-  prevPaths: readonly string[];
-  anchorPath: string | null;
-  clickedPath: string;
-  orderedPaths: readonly string[];
-  shiftKey?: boolean;
-  multiKey?: boolean;
-}): { nextPaths: string[]; nextAnchor: string } {
-  const { prevPaths, anchorPath, clickedPath, orderedPaths, shiftKey, multiKey } = params;
-  if (shiftKey && anchorPath) {
-    const a = orderedPaths.indexOf(anchorPath);
-    const b = orderedPaths.indexOf(clickedPath);
-    if (a >= 0 && b >= 0) {
-      const [lo, hi] = a <= b ? [a, b] : [b, a];
-      return { nextPaths: orderedPaths.slice(lo, hi + 1), nextAnchor: anchorPath };
-    }
-  }
-  if (multiKey) {
-    const exists = prevPaths.includes(clickedPath);
-    const nextPaths = exists ? prevPaths.filter((p) => p !== clickedPath) : [...prevPaths, clickedPath];
-    return { nextPaths, nextAnchor: clickedPath };
-  }
-  return { nextPaths: [clickedPath], nextAnchor: clickedPath };
-}
-
-export function useWorkspaceTreeSelection(
-  rootEntries: readonly FileEntry[],
-  childrenByDir: Readonly<Record<string, FileEntry[]>>,
-  expandedDirs: Readonly<Record<string, boolean>>,
-  projectRoot: string | null
-) {
-  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
-  const anchorRef = useRef<string | null>(null);
-  const prevRootRef = useRef(projectRoot);
-
-  useEffect(() => {
-    if (prevRootRef.current === projectRoot) return;
-    prevRootRef.current = projectRoot;
-    setSelectedPaths([]);
-    anchorRef.current = null;
-  }, [projectRoot]);
-
-  const flatEntries = useMemo(
-    () => collectVisibleTreeEntries(rootEntries, childrenByDir, expandedDirs),
-    [rootEntries, childrenByDir, expandedDirs]
-  );
-
-  useEffect(() => {
-    const visibleSet = new Set(flatEntries.map((entry) => entry.path));
-    if (anchorRef.current && !visibleSet.has(anchorRef.current)) {
-      anchorRef.current = null;
-    }
-    setSelectedPaths((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev.filter((p) => visibleSet.has(p));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [flatEntries]);
-
-  const selectedPathSet = useMemo(() => new Set(selectedPaths), [selectedPaths]);
-
-  const selectedEntries = useMemo(() => {
-    if (selectedPaths.length === 0) return [];
-    const byPath = new Map(flatEntries.map((entry) => [entry.path, entry]));
-    return selectedPaths.map((p) => byPath.get(p)).filter((e): e is FileEntry => Boolean(e));
-  }, [flatEntries, selectedPaths]);
-
-  const handleRowClick = useCallback(
-    (entry: FileEntry, event: React.MouseEvent): boolean => {
-      const multiKey = event.metaKey || event.ctrlKey;
-      if (!event.shiftKey && !multiKey) {
-        if (selectedPaths.length > 0) setSelectedPaths([]);
-        anchorRef.current = entry.path;
-        return false;
-      }
-      event.preventDefault();
-      const orderedPaths = flatEntries.map((item) => item.path);
-      const { nextPaths, nextAnchor } = computeTreeSelectionUpdate({
-        prevPaths: selectedPaths,
-        anchorPath: anchorRef.current,
-        clickedPath: entry.path,
-        orderedPaths,
-        shiftKey: event.shiftKey,
-        multiKey,
-      });
-      anchorRef.current = nextAnchor;
-      setSelectedPaths(nextPaths);
-      return true;
-    },
-    [flatEntries, selectedPaths]
-  );
-
-  const clear = useCallback(() => {
-    setSelectedPaths([]);
-    anchorRef.current = null;
-  }, []);
-
-  const isSelected = useCallback((path: string) => selectedPathSet.has(path), [selectedPathSet]);
-
-  return {
-    selectedPaths,
-    selectedEntries,
-    selectedRowClass: styles.treeRowSelected,
-    isSelected,
-    handleRowClick,
-    clear,
-  };
 }
 
 export interface MergeToPdfDialogProps {
@@ -490,74 +361,6 @@ export function SpaceBatchPackButtons({
   );
 }
 
-export function TreeMultiSelectPackBar({
-  selectedEntries,
-  packingZip,
-  onMergePdf,
-  onPackZip,
-  onClear,
-}: {
-  selectedEntries: readonly FileEntry[];
-  packingZip: boolean;
-  onMergePdf: () => void;
-  onPackZip: () => void;
-  onClear: () => void;
-}) {
-  const { t } = useT();
-  if (selectedEntries.length < 1) return null;
-  const canMerge = canMergeSelectedToPdf(selectedEntries);
-  return (
-    <div
-      className={styles.treeSelectionBar}
-      role="region"
-      aria-label={t("sf.batchPack.selectionBarAria")}
-      data-testid="tree-batch-pack-bar"
-    >
-      <div className={styles.treeSelectionHeader}>
-        <span className={styles.treeSelectionLeft}>
-          {t("sf.batchPack.selectionBarCount", { count: selectedEntries.length })}
-        </span>
-        <button
-          type="button"
-          className={styles.treeSelectionClear}
-          title={t("sf.batchPack.clearSelection")}
-          aria-label={t("sf.batchPack.clearSelection")}
-          onClick={onClear}
-        >
-          <X size={12} aria-hidden="true" />
-        </button>
-      </div>
-      <div className={styles.treeSelectionActions}>
-        {canMerge && (
-          <button
-            type="button"
-            className={`${styles.treeSelectionBtn} ${styles.treeSelectionBtnPrimary}`}
-            data-testid="tree-merge-pdf-btn"
-            onClick={onMergePdf}
-          >
-            <FilePlus2 size={12} aria-hidden="true" />
-            <span>{t("sf.batchPack.mergePdfShort")}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          className={styles.treeSelectionBtn}
-          data-testid="tree-pack-zip-btn"
-          disabled={packingZip}
-          onClick={onPackZip}
-        >
-          {packingZip ? (
-            <Loader2 size={12} className="spin" aria-hidden="true" />
-          ) : (
-            <FileArchive size={12} aria-hidden="true" />
-          )}
-          <span>{packingZip ? t("sf.batchPack.packingZip") : t("sf.batchPack.packZipShort")}</span>
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export function useWorkspaceBatchPack(params: {
   projectRoot: string | null;
   targetDir?: string | null;
@@ -698,46 +501,5 @@ export function useWorkspaceBatchPack(params: {
     runPackCleanZip,
     buildContextMenuItems,
     dialog,
-  };
-}
-
-export function useWorkspaceTreeBatchPack(params: {
-  projectRoot: string | null;
-  rootEntries: readonly FileEntry[];
-  childrenByDir: Readonly<Record<string, FileEntry[]>>;
-  expandedDirs: Readonly<Record<string, boolean>>;
-  onRefresh: () => Promise<void> | void;
-  onOpenPdfPath?: (savedPath: string) => void;
-  onNotify: (message: string) => void;
-}) {
-  const sel = useWorkspaceTreeSelection(
-    params.rootEntries,
-    params.childrenByDir,
-    params.expandedDirs,
-    params.projectRoot
-  );
-  const batch = useWorkspaceBatchPack({
-    projectRoot: params.projectRoot,
-    onRefresh: params.onRefresh,
-    onOpenPdfPath: params.onOpenPdfPath,
-    onNotify: params.onNotify,
-    onClearSelection: sel.clear,
-  });
-  const selectionBar = (
-    <TreeMultiSelectPackBar
-      selectedEntries={sel.selectedEntries}
-      packingZip={batch.packingZip}
-      onMergePdf={() => batch.openMergePdfDialog(sel.selectedEntries)}
-      onPackZip={() => void batch.runPackCleanZip(sel.selectedEntries)}
-      onClear={sel.clear}
-    />
-  );
-  return {
-    selectedRowClass: sel.selectedRowClass,
-    isSelected: sel.isSelected,
-    handleRowClick: sel.handleRowClick,
-    menuItemsFor: (entry: FileEntry) => batch.buildContextMenuItems(entry, sel.selectedEntries),
-    selectionBar,
-    dialog: batch.dialog,
   };
 }
