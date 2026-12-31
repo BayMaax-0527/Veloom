@@ -39,6 +39,7 @@ import { buildDocumentCompareMenuItems } from "./DocumentCompareMenu.js";
 import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { isTranscribableMediaExt, useMediaTranscribeRunner } from "./MediaTranscribeActions.js";
+import { buildFileEntryFromPath } from "./RightWorkbenchTypes.js";
 import { SpaceCatalogEntries } from "./SpaceCatalogEntries.js";
 import { SpaceDialogs } from "./SpaceDialogs.js";
 import {
@@ -51,6 +52,7 @@ import organizerStyles from "./SpaceOrganizerPanel.module.css";
 import { SelectionPreview, type SpaceSelection } from "./SpaceSelection.js";
 import { SPACE_SORT_LABELS, SPACE_TOP_TABS, type SpaceTopTab } from "./SpaceViewHelpers.js";
 import { type ViewFilterItem, ViewFilterStrip } from "./ViewFilterStrip.js";
+import { SpaceBatchPackButtons, useWorkspaceBatchPack } from "./WorkspaceBatchPackMenu.js";
 
 interface SpaceViewCatalogProps {
   project: ProjectRecord;
@@ -276,6 +278,15 @@ export function SpaceViewCatalog({
     [draggingPaths, endDrag, onDirectMove]
   );
 
+  const batchPack = useWorkspaceBatchPack({
+    projectRoot: project.path,
+    targetDir: currentDir,
+    onRefresh: onRefreshFiles,
+    onOpenPdfPath: (p) => onOpenEntry(buildFileEntryFromPath(p, project.path)),
+    onNotify: (msg) => pushFloatingToast(msg, { scope: "app" }),
+    onClearSelection: onExitSelectionMode,
+  });
+
   const createItems: FileMenuItem[] = [
     ...(["markdown", "mindmap", "folder"] as const).map((kind) => ({
       label:
@@ -415,6 +426,7 @@ export function SpaceViewCatalog({
           ]
         : []),
       ...buildDocumentCompareMenuItems(entry, (msg) => pushFloatingToast(msg, { scope: "app" })),
+      ...batchPack.buildContextMenuItems(entry, selection.entries),
       null,
       ...(!isInboxRoot
         ? [
@@ -631,6 +643,12 @@ export function SpaceViewCatalog({
                 <FileText size={13} />
                 {t("sf.catalog.draftDocLabel")}
               </button>
+              <SpaceBatchPackButtons
+                selectedEntries={selection.entries}
+                packingZip={batchPack.packingZip}
+                onMergePdf={() => batchPack.openMergePdfDialog(selection.entries)}
+                onPackZip={() => void batchPack.runPackCleanZip(selection.entries)}
+              />
               <span className="space-batch-divider" aria-hidden="true" />
               <button
                 type="button"
@@ -742,6 +760,7 @@ export function SpaceViewCatalog({
         onChangeRenameValue={onChangeRenameValue}
         onSubmitRename={onSubmitRename}
       />
+      {batchPack.dialog}
     </div>
   );
 }
