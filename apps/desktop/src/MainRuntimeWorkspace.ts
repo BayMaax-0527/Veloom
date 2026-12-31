@@ -62,6 +62,7 @@ const WORKBENCH_SCOPED_STREAM_EVENTS = new Set<StreamEvent["type"]>([
   "file_changed",
   "draft_proposed",
   "draft_updated",
+  "workbench_focus",
   "browser_download_updated",
   "turn_completed",
   "turn_released",

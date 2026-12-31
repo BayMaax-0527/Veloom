@@ -441,6 +441,8 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
           changes: r.save?.changes ?? {},
           canShare: true,
         }),
+        sendMail: async () => ({ ok: true, status: "accepted" }),
+        createCalendarEvent: async () => ({ ok: true, status: "verified" }),
       },
       overrides.surface
     ),

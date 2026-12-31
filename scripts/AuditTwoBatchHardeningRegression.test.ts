@@ -22,7 +22,6 @@ import {
 import { buildPreMeetingBrief, listUpcomingMeetings } from "@veloom/context-loom/lite/LoomPreMeetingBrief";
 import { permitted, type Card, type Fact } from "@veloom/context-loom/lite/LoomWork";
 import { extractCitationAudioSeconds } from "@veloom/shared/DocDictationHelpers.js";
-import { sanitizeEmailHtmlOffline } from "@veloom/shared/EmlDocumentReader.js";
 import {
   buildSandboxHtmlDocument,
   buildSandboxResponseCsp,
@@ -93,39 +92,6 @@ installElectronStubHook();
 
 const { CoreReadSession } = await import("../apps/desktop/src/CoreReadSession.js");
 const { createDirectSteerHandlers } = await import("../apps/desktop/src/DirectTurnSteer.js");
-
-// 1. EML Sanitizer & Script-Free Sandbox (#56 P0 #1, #55 P1 #2)
-test("EML sanitizer blocks <style> breakout, CSS hex escapes, image-set, bad attrs, and unwraps <html>/<body>", () => {
-  const crafted = `<!DOCTYPE html><html lang="en"><head><style>
-    </st/* */yle><script>alert(1)</script><img src="https://evil.com/px.gif">
-    @\\69 mport "https://evil.com/t.css";
-    @import "local.css";
-    .a { background: u\\72 l(https://evil.com/px.png); }
-    .b { background-image: image-set("https://evil.com/s.png" 1x); }
-    .c { background-image: -webkit-image-set(url("https://evil.com/w.png") 2x); }
-    .ok { background: url("data:image/png;base64,iVBORw0KGgo="); }
-  </style></head><body background="https://evil.com/body-bg.png">
-    <p foo"bar="x" bad:attr="1" class="ok">Hello Email</p>
-  </body></html>`;
-  const res = sanitizeEmailHtmlOffline(crafted);
-  assert.equal(/<script/i.test(res.sanitizedHtml), false);
-  assert.equal(/<\/style>\s*<script/i.test(res.sanitizedHtml), false);
-  for (const forbidden of [
-    "evil.com/px.png",
-    "evil.com/t.css",
-    "local.css",
-    "evil.com/s.png",
-    "evil.com/w.png",
-    "bad:attr",
-    'foo"bar',
-  ]) {
-    assert.equal(res.sanitizedHtml.includes(forbidden), false, `Forbidden token survived: ${forbidden}`);
-  }
-  assert.equal(/<\/?(?:html|body)\b/i.test(res.sanitizedHtml), false);
-  assert.ok(res.sanitizedHtml.includes("data:image/png;base64,iVBORw0KGgo="));
-  assert.ok(res.sanitizedHtml.includes('class="ok"') && res.sanitizedHtml.includes("Hello Email"));
-  assert.ok(res.blockedRemoteImagesCount >= 5);
-});
 
 test("SurfaceSandbox enforces script-src 'none' and strict URL parsing for ?noscript=1", () => {
   const uuid = "123e4567-e89b-12d3-a456-426614174000";

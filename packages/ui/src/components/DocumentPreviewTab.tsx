@@ -23,14 +23,11 @@ import {
 import { DocumentPreviewStage } from "./DocumentPreviewStage.js";
 import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
 import {
-  type EmlPreviewData,
   inspectZipEntriesSafe,
   isArchiveFileExt,
-  isEmailDocExt,
   isExtendedImageExt,
   isExtendedOfficeDocExt,
   isExtendedSpreadsheetExt,
-  readEmlPreviewSafe,
   type ZipArchivePreviewData,
 } from "./ExtraFormatTypes.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -128,7 +125,6 @@ function DocumentPreviewFile({
     null
   );
   const [zipData, setZipData] = useState<ZipArchivePreviewData | null>(null);
-  const [emlData, setEmlData] = useState<EmlPreviewData | null>(null);
   const [imageZoom, setImageZoom] = useState(1);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -156,7 +152,6 @@ function DocumentPreviewFile({
   const isSheet = isExtendedSpreadsheetExt(entry.ext);
   const isOffice = isExtendedOfficeDocExt(entry.ext);
   const isArchive = isArchiveFileExt(entry.ext);
-  const isEmail = isEmailDocExt(entry.ext);
   const isSvg = entry.ext.toLowerCase() === ".svg";
   const isImage = !isSvg && isExtendedImageExt(entry.ext);
   const isVideo = isVideoMediaExt(entry.ext);
@@ -176,7 +171,6 @@ function DocumentPreviewFile({
     !isSheet &&
     !isOffice &&
     !isArchive &&
-    !isEmail &&
     !isImage &&
     !isVideo &&
     canReviewDraftFile(entry.ext);
@@ -290,20 +284,10 @@ function DocumentPreviewFile({
           setSpreadsheetData(null);
           setOfficeData(null);
           setZipData(null);
-          setEmlData(null);
         } else if (isArchive) {
           const data = await inspectZipEntriesSafe(entry.path, projectRoot);
           if (sequence !== loadSequence.current) return false;
           setZipData(data);
-          setEmlData(null);
-          setSpreadsheetData(null);
-          setOfficeData(null);
-          setImageData(null);
-        } else if (isEmail) {
-          const data = await readEmlPreviewSafe(entry.path, projectRoot);
-          if (sequence !== loadSequence.current) return false;
-          setEmlData(data);
-          setZipData(null);
           setSpreadsheetData(null);
           setOfficeData(null);
           setImageData(null);
@@ -312,7 +296,6 @@ function DocumentPreviewFile({
           setOfficeData(null);
           setImageData(null);
           setZipData(null);
-          setEmlData(null);
         } else {
           setContent(
             t("cm.doc.unsupportedBinary", {
@@ -342,7 +325,6 @@ function DocumentPreviewFile({
       entry.relativePath,
       isArchive,
       isAudio,
-      isEmail,
       isImage,
       isCsvOrTsv,
       isMap,
@@ -547,11 +529,9 @@ function DocumentPreviewFile({
     isAudio,
     isSheet,
     isArchive,
-    isEmail,
     imageData,
     spreadsheetData,
     zipData,
-    emlData,
   });
 
   const handleSaveText = async (nextContent: string) => {
@@ -764,7 +744,6 @@ function DocumentPreviewFile({
           isAudio={isAudio}
           isImage={isImage}
           isArchive={isArchive}
-          isEmail={isEmail}
           mediaMeta={mediaMeta}
           extraToolbarItems={mediaToolbarItems}
           fileActions={fileActions}
@@ -810,7 +789,6 @@ function DocumentPreviewFile({
           officeData={officeData}
           imageData={imageData}
           zipData={zipData}
-          emlData={emlData}
           imageZoom={imageZoom}
           onImageZoomChange={setImageZoom}
           editorGeneration={editorGeneration}
@@ -821,7 +799,6 @@ function DocumentPreviewFile({
           csvSourceMode={csvSourceMode}
           isOffice={isOffice}
           isArchive={isArchive}
-          isEmail={isEmail}
           isImage={isImage}
           isVideo={isVideo}
           isAudio={isAudio}

@@ -17,6 +17,7 @@ import { t } from "@veloom/shared/I18n.js";
 import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVeloomClient } from "../services/VeloomClient.js";
+import { publishWorkbenchFocus } from "../components/WorkbenchFocusEvents.js";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
 import { fetchTranscript, resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
 
@@ -206,6 +207,23 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "draft_updated") {
         cur.setDrafts((prev) => prev.map((d) => (d.draftId === ev.draft.draftId ? ev.draft : d)));
+        return;
+      }
+
+      if (ev.type === "workbench_focus") {
+        if (ev.projectRoot !== cur.activeProjectPathRef.current) return;
+        if (!cur.navTabRef || cur.navTabRef.current === "chat") {
+          if (cur.setChatRightPaneOpen) cur.setChatRightPaneOpen(true, ev.sessionId);
+          else cur.setShowRightPane(true);
+        }
+        publishWorkbenchFocus({
+          projectRoot: ev.projectRoot,
+          view: ev.view,
+          path: ev.path,
+          relativePath: ev.relativePath,
+          draftId: ev.draftId,
+          anchor: ev.anchor,
+        });
         return;
       }
 

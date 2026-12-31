@@ -410,6 +410,20 @@ function Panel({
             return !!(await source.promote?.(title, domain));
           }
         : undefined,
+    sendMail:
+      canShare && bridge.location
+        ? async (input) => {
+            if (!(await allow())) return { ok: false, error: t("ms.surface.actionExpired") };
+            return session.sendSurfaceMail(input);
+          }
+        : bridge.sendMail,
+    createCalendarEvent:
+      canShare && bridge.location
+        ? async (input) => {
+            if (!(await allow())) return { ok: false, error: t("ms.surface.actionExpired") };
+            return session.createSurfaceCalendarEvent(input);
+          }
+        : bridge.createCalendarEvent,
   };
   const statusTagCls = status === "failed" ? styles.tagWarn : changed ? styles.tagSuccess : styles.tagAccent;
   const statusTagText =

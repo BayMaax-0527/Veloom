@@ -61,6 +61,8 @@ type FnContract<TFn extends (...args: never[]) => unknown> = {
 export interface VeloomInvokeContractMap {
   "veloom:surface:app": FnContract<VeloomApi["surface"]["app"]>;
   "veloom:surface:promote": FnContract<VeloomApi["surface"]["promote"]>;
+  "veloom:surface:sendMail": FnContract<VeloomApi["surface"]["sendMail"]>;
+  "veloom:surface:createCalendarEvent": FnContract<VeloomApi["surface"]["createCalendarEvent"]>;
   "veloom:surface:state": FnContract<VeloomApi["surface"]["state"]>;
   // Providers
   "veloom:providers:list": FnContract<VeloomApi["providers"]["list"]>;
@@ -90,8 +92,6 @@ export interface VeloomInvokeContractMap {
   "veloom:files:exportMarkdownTableXlsx": FnContract<VeloomApi["files"]["exportMarkdownTableXlsx"]>;
   "veloom:files:inspectZipEntries": FnContract<VeloomApi["files"]["inspectZipEntries"]>;
   "veloom:files:extractZipToSubfolder": FnContract<VeloomApi["files"]["extractZipToSubfolder"]>;
-  "veloom:files:readEmlPreview": FnContract<VeloomApi["files"]["readEmlPreview"]>;
-  "veloom:files:saveEmlAttachment": FnContract<VeloomApi["files"]["saveEmlAttachment"]>;
   "veloom:files:compareDocuments": FnContract<VeloomApi["files"]["compareDocuments"]>;
   "veloom:files:mergeFilesToPdf": FnContract<VeloomApi["files"]["mergeFilesToPdf"]>;
   "veloom:files:packCleanZip": FnContract<VeloomApi["files"]["packCleanZip"]>;

@@ -315,6 +315,122 @@ function Promote({ title, bridge }: { title: string; bridge: SurfaceBridge }) {
   );
 }
 
+function DraftSendAction({
+  node,
+  bridge,
+}: {
+  node: Extract<Suggestion, { type: "LoomiDraft" }>;
+  bridge: SurfaceBridge;
+}) {
+  const { t } = useT();
+  const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle");
+  const recipient = node.props.to?.trim() ?? "";
+  if (!bridge.sendMail || !recipient) return null;
+  if (status === "sent") {
+    return (
+      <span role="status" className={`${styles.tag} ${styles.tagSuccess}`}>
+        <span className={styles.statusDot} />
+        {t("ms.surface.mailSent")}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`${styles.btn} ${styles.btnAccent}`}
+      disabled={status === "sending"}
+      onClick={async () => {
+        setStatus("sending");
+        try {
+          const res = await bridge.sendMail?.({
+            accountId: node.props.account,
+            to: recipient,
+            cc: node.props.cc,
+            subject: node.props.title,
+            body: node.props.body,
+            inReplyTo: node.props.inReplyTo,
+          });
+          if (res?.ok) {
+            setStatus("sent");
+          } else {
+            setStatus("idle");
+            pushFloatingToast(t("ms.surface.mailSendFailed", { error: res?.error || "Unknown error" }), {
+              tone: "error",
+            });
+          }
+        } catch (err) {
+          setStatus("idle");
+          pushFloatingToast(
+            t("ms.surface.mailSendFailed", { error: err instanceof Error ? err.message : String(err) }),
+            { tone: "error" }
+          );
+        }
+      }}
+    >
+      {status === "sending" ? t("ms.surface.mailSending") : t("ms.surface.mailConfirmSend")}
+    </button>
+  );
+}
+
+function EventCreateAction({
+  node,
+  bridge,
+}: {
+  node: Extract<Suggestion, { type: "LoomiEvent" }>;
+  bridge: SurfaceBridge;
+}) {
+  const { t } = useT();
+  const [status, setStatus] = useState<"idle" | "creating" | "created">("idle");
+  const startIso = node.props.startIso?.trim() ?? "";
+  const endIso = node.props.endIso?.trim() ?? "";
+  if (!bridge.createCalendarEvent || !startIso || !endIso) return null;
+  if (status === "created") {
+    return (
+      <span role="status" className={`${styles.tag} ${styles.tagSuccess}`}>
+        <span className={styles.statusDot} />
+        {t("ms.surface.eventCreated")}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`${styles.btn} ${styles.btnAccent}`}
+      disabled={status === "creating"}
+      onClick={async () => {
+        setStatus("creating");
+        try {
+          const res = await bridge.createCalendarEvent?.({
+            calendarId: node.props.calendarId,
+            title: node.props.title,
+            startIso,
+            endIso,
+            location: node.props.location,
+            notes: node.props.body,
+            allDay: node.props.allDay,
+          });
+          if (res?.ok) {
+            setStatus("created");
+          } else {
+            setStatus("idle");
+            pushFloatingToast(t("ms.surface.eventCreateFailed", { error: res?.error || "Unknown error" }), {
+              tone: "error",
+            });
+          }
+        } catch (err) {
+          setStatus("idle");
+          pushFloatingToast(
+            t("ms.surface.eventCreateFailed", { error: err instanceof Error ? err.message : String(err) }),
+            { tone: "error" }
+          );
+        }
+      }}
+    >
+      {status === "creating" ? t("ms.surface.eventCreating") : t("ms.surface.eventConfirmCreate")}
+    </button>
+  );
+}
+
 export type Suggestion = Extract<Widget, { type: `Loomi${string}` }>;
 export function SurfaceSuggestion({
   node,
@@ -427,6 +543,7 @@ export function SurfaceSuggestion({
             <span className={styles.footHint}>{t("ms.surface.eventPreviewOnly")}</span>
           </div>
           <div className={styles.footRight}>
+            <EventCreateAction node={node} bridge={bridge} />
             <Promote
               key={JSON.stringify([title, node.props.time])}
               title={title + " · " + node.props.time}
@@ -513,14 +630,33 @@ export function SurfaceSuggestion({
           </div>
         </div>
         <div className={styles.body}>
+          {(node.props.to || (node.props.cc && node.props.cc.length > 0)) && (
+            <div className={styles.calBox}>
+              {node.props.to && (
+                <div className={styles.calRow}>
+                  <span>
+                    {t("ms.surface.mailTo")}: {node.props.to}
+                  </span>
+                </div>
+              )}
+              {node.props.cc && node.props.cc.length > 0 && (
+                <div className={styles.calRow}>
+                  <span>
+                    {t("ms.surface.mailCc")}: {node.props.cc.join(", ")}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
           <div className={styles.mailExcerpt}>{node.props.body}</div>
         </div>
         <div className={styles.foot}>
           <div className={styles.footLeft}>
             <CopyButton text={node.props.body} />
           </div>
-          {ask && (
-            <div className={styles.footRight}>
+          <div className={styles.footRight}>
+            <DraftSendAction node={node} bridge={bridge} />
+            {ask && (
               <button
                 type="button"
                 className={`${styles.btn} ${styles.btnAccent}`}
@@ -528,8 +664,8 @@ export function SurfaceSuggestion({
               >
                 {t("ms.surface.draftFollowUp")}
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </section>
     );

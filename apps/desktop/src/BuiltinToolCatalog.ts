@@ -248,9 +248,10 @@ export class BuiltinToolCatalog {
   buildPromptHint(): string {
     const deferred = this.getDeferredSuites();
     if (deferred.length === 0) return "";
-    const lines = deferred.map(
-      (d) => `- ${d.id} (${this.suiteTools.get(d.id)?.length ?? 0} tools): ${d.summary}`
-    );
+    const lines = deferred.map((d) => {
+      const names = (this.suiteTools.get(d.id) ?? []).map((t) => t.name);
+      return `- ${d.id} (${names.length} tools: ${names.join(", ")}): ${d.summary}`;
+    });
     return `Additional built-in tool suites are available on demand — call \`${LOAD_BUILTIN_TOOLS_NAME}\` first when needed (do not fall back to manual scripting before loading):\n${lines.join("\n")}`;
   }
 }

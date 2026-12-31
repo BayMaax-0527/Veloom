@@ -25,8 +25,7 @@ import { buildDocumentCompareMenuItems } from "./DocumentCompareMenu.js";
 import { DocumentComparePanel } from "./DocumentComparePanel.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import { ArchivePreviewStage } from "./ArchivePreviewStage.js";
-import { EmlPreviewStage, wrapSanitizedEmailHtml } from "./EmlPreviewStage.js";
-import type { EmlPreviewData, ZipArchivePreviewData } from "./ExtraFormatTypes.js";
+import type { ZipArchivePreviewData } from "./ExtraFormatTypes.js";
 import { MindMapCanvas } from "./MindMapCanvas.js";
 import { estimateAnnotateTextWidth } from "./ImageAnnotateCanvas.js";
 import { ImageAnnotateLightbox } from "./ImageAnnotateLightbox.js";
@@ -726,80 +725,7 @@ describe("AuditTwoBatchHardeningUi", () => {
     });
   });
 
-  describe("8. EmlPreviewStage script-free sandbox, savingIdx race & SpaceExtraFormatStage HEIC 0-flash", () => {
-    it("uses script-free sandbox='' + ?noscript=1 and guards cross-file savingIdx race", async () => {
-      const savePending = deferred<{ ok: boolean; relativePath?: string }>();
-      const saveEmlAttachment = vi.fn(() => savePending.promise);
-      const surfaceApp = vi.fn(async () => "veloom-app://sandbox/11111111-2222-3333-4444-555555555555");
-      setVeloomClient({
-        surface: { app: surfaceApp },
-        files: { saveEmlAttachment },
-      } as unknown as VeloomApi);
-
-      const emlA: EmlPreviewData = {
-        subject: "Mail A",
-        from: "a@example.com",
-        to: "me@example.com",
-        cc: "",
-        date: "2026-12-31",
-        textBody: "Plain A",
-        sanitizedHtmlBody: "<!doctype html><html><body><p>Body A</p></body></html>",
-        blockedRemoteImagesCount: 0,
-        attachments: [{ index: 0, fileName: "a.pdf", contentType: "application/pdf", sizeBytes: 100 }],
-      };
-      const emlB: EmlPreviewData = {
-        ...emlA,
-        subject: "Mail B",
-        attachments: [{ index: 0, fileName: "b.pdf", contentType: "application/pdf", sizeBytes: 200 }],
-      };
-
-      const wrapped = wrapSanitizedEmailHtml(emlA.sanitizedHtmlBody ?? "");
-      expect(wrapped).toContain('name="color-scheme" content="light"');
-      expect(wrapped).toContain("background:#ffffff;color:#111827");
-
-      const { rerender } = render(
-        <EmlPreviewStage
-          filePath="/workspace/demo/a.eml"
-          projectRoot="/workspace/demo"
-          fileName="a.eml"
-          data={emlA}
-        />
-      );
-
-      await waitFor(() => {
-        const iframe = document.querySelector("iframe") as HTMLIFrameElement | null;
-        expect(iframe).toBeTruthy();
-        expect(iframe!.getAttribute("sandbox")).toBe("");
-        expect(iframe!.getAttribute("src")).toBe(
-          "veloom-app://sandbox/11111111-2222-3333-4444-555555555555?noscript=1"
-        );
-      });
-
-      const modeGroup = screen.getByRole("group", { name: "邮件视图切换" });
-      expect(modeGroup).toBeTruthy();
-      expect(screen.getByRole("button", { name: "富文本" }).getAttribute("aria-pressed")).toBe("true");
-
-      // Start saving attachment 0 on Mail A, then switch to Mail B before it resolves
-      fireEvent.click(screen.getByTestId("eml-save-att-0"));
-      expect((screen.getByTestId("eml-save-att-0") as HTMLButtonElement).disabled).toBe(true);
-
-      rerender(
-        <EmlPreviewStage
-          filePath="/workspace/demo/b.eml"
-          projectRoot="/workspace/demo"
-          fileName="b.eml"
-          data={emlB}
-        />
-      );
-      expect((screen.getByTestId("eml-save-att-0") as HTMLButtonElement).disabled).toBe(false);
-
-      await act(async () => {
-        savePending.resolve({ ok: true, relativePath: "a.pdf" });
-        await Promise.resolve();
-      });
-      expect(screen.getByTestId("eml-save-att-0").textContent).not.toContain("已保存");
-    });
-
+  describe("8. SpaceExtraFormatStage HEIC 0-flash", () => {
     it("shows loading synchronously with zero error alert flash when switching from .png to .heic", () => {
       const heicPending = deferred<{ dataUrl: string; size: number; mimeType: string }>();
       setVeloomClient({

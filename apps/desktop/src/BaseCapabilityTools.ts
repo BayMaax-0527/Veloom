@@ -17,10 +17,17 @@ import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { JobRegistry } from "./JobRegistry.js";
 import type { PortableRuntimeService } from "./PortableRuntimeService.js";
 import {
+  executeOfficeConnectorTool,
+  isOfficeConnectorTool,
+  OFFICE_CONNECTOR_TOOL_DEFINITIONS,
+  type OfficeConnectorToolRuntime,
+} from "./OfficeConnectorTools.js";
+import {
   executePortablePythonTool,
   PORTABLE_PYTHON_TOOL_DEFINITION,
   PORTABLE_PYTHON_TOOL_NAME,
 } from "./PortableRuntimeTools.js";
+import { OPEN_WORKBENCH_VIEW_TOOL_DEFINITION, OPEN_WORKBENCH_VIEW_TOOL_NAME } from "./WorkbenchFocusTool.js";
 
 export const SAVE_PERSONAL_SKILL_TOOL_NAME = "veloom_save_personal_skill";
 
@@ -55,6 +62,8 @@ export interface BaseCapabilityBindings {
     filePath: string,
     opts?: { language?: SpeechLanguage }
   ) => Promise<SpeechTranscribeFileResult>;
+  officeConnectorRt?: OfficeConnectorToolRuntime;
+  openWorkbenchView?: (args: Record<string, unknown>) => Promise<ApiToolExecResult>;
   savePersonalSkill?: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<ApiToolExecResult>;
 }
 
@@ -105,6 +114,12 @@ export function getBaseCapabilityToolDefinitions(
   if (bindings?.savePersonalSkill) {
     defs.push(SAVE_PERSONAL_SKILL_TOOL_DEF);
   }
+  if (bindings?.officeConnectorRt && !localOnly) {
+    defs.push(...OFFICE_CONNECTOR_TOOL_DEFINITIONS);
+  }
+  if (bindings?.openWorkbenchView) {
+    defs.push(OPEN_WORKBENCH_VIEW_TOOL_DEFINITION);
+  }
   return defs;
 }
 
@@ -151,6 +166,17 @@ export async function executeBaseCapabilityTool(
   }
   if (name === SAVE_PERSONAL_SKILL_TOOL_NAME && ctx.bindings?.savePersonalSkill) {
     return ctx.bindings.savePersonalSkill(args, ctx.signal);
+  }
+  if (isOfficeConnectorTool(name) && ctx.bindings?.officeConnectorRt && !ctx.localOnly) {
+    return executeOfficeConnectorTool(
+      ctx.bindings.officeConnectorRt,
+      name,
+      args,
+      ctx.signal ?? AbortSignal.timeout(30_000)
+    );
+  }
+  if (name === OPEN_WORKBENCH_VIEW_TOOL_NAME && ctx.bindings?.openWorkbenchView) {
+    return ctx.bindings.openWorkbenchView(args);
   }
   return null;
 }

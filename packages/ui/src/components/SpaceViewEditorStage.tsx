@@ -24,7 +24,7 @@ import { confirmAction } from "./ConfirmDialog.js";
 import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
-import { isArchiveFileExt, isEmailDocExt } from "./ExtraFormatTypes.js";
+import { isArchiveFileExt } from "./ExtraFormatTypes.js";
 import type { FileMenuItem } from "./FileActionMenu.js";
 import {
   CodeFileEditor,
@@ -191,7 +191,6 @@ export function SpaceViewEditorStage({
   const isChart = isChartFileName(openFile.name);
   const isSvg = openFile.ext.toLowerCase() === ".svg";
   const isArchive = isArchiveFileExt(openFile.ext);
-  const isEmail = isEmailDocExt(openFile.ext);
   const isManualDirtyEditor = kind === "office" || (kind === "spreadsheet" && !csvSourceActive);
   const editorDirtyRef = React.useRef(false);
   const manualDirtyRef = React.useRef(false);
@@ -239,7 +238,6 @@ export function SpaceViewEditorStage({
   const editable =
     !isChart &&
     !isArchive &&
-    !isEmail &&
     (canReviewDraftFile(openFile.ext) || isTextReviewableExt(openFile.ext)) &&
     kind !== "mindmap" &&
     kind !== "office" &&

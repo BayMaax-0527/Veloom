@@ -3,11 +3,13 @@ import type { ProjectRecord } from "@veloom/shared/Types.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import type { HostWorkspaceToolHandler } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { executeAgentWorkflowTool, PRESENT_FILES_TOOL_NAME } from "./AgentWorkflowTools.js";
+import { executeAudioTranscribeTool } from "./AudioTranscribeTool.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { executeGoalTool, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
 import { executeJobTool } from "./JobTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import { type LiveSessionEntry, type MainRuntime, markAppWritten } from "./MainRuntime.js";
+import { executeOfficeConnectorTool } from "./OfficeConnectorTools.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
 import { executeOfficeDocumentTool } from "./OfficeDocumentTools.js";
 import { executePdfDocumentTool, PDF_EDIT_TOOL_NAME, PDF_READ_TOOL_NAME } from "./PdfDocumentTools.js";
@@ -19,7 +21,9 @@ import { replicationPythonArgs } from "./ReplicationPrompt.js";
 import { loadSkillContext, readSkillInstructions } from "./SkillContext.js";
 import { getAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import { applyTaintGateToPermission } from "./TurnTaintGuard.js";
+import { executeOpenWorkbenchViewTool } from "./WorkbenchFocusTool.js";
 import { executeGlobProjectFilesTool } from "./WorkspaceFileSearch.js";
+import { executeGitInspectTool } from "./WorkspaceGitTools.js";
 
 export interface AcpHostWorkspaceToolsInput {
   rt: MainRuntime;
@@ -64,6 +68,90 @@ export function createAcpHostWorkspaceToolHandler(
       return executeGlobProjectFilesTool(project.path, args, {
         protectedFilePatterns: (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
         signal,
+      });
+    }
+
+    if (name === "veloom_open_workbench_view") {
+      if (isLoomi) {
+        return { isError: true, outputText: "当前会话无主工作台右栏视图" };
+      }
+      const permissionPolicy = await rt.configStore.getPermissionPolicy();
+      return executeOpenWorkbenchViewTool(args, {
+        rt,
+        sessionId: eventSessionId,
+        projectRoot: project.path,
+        permissionPolicy,
+      });
+    }
+
+    if (name === "veloom_git_inspect") {
+      if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法查看 Git 状态。" };
+      const permissionPolicy = await rt.configStore.getPermissionPolicy();
+      return executeGitInspectTool(project.path, args, {
+        protectedFilePatterns: permissionPolicy.protectedFilePatterns,
+        signal,
+      });
+    }
+
+    if (name === "veloom_transcribe_audio") {
+      if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法转写其他文件。" };
+      const permissionPolicy = await rt.configStore.getPermissionPolicy();
+      return executeAudioTranscribeTool(args, {
+        projectRoot: project.path,
+        authorizedLocalPaths: entry.activeAuthorizedPaths,
+        permissionPolicy,
+        transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
+      });
+    }
+
+    if (
+      name === "veloom_mail_list_accounts" ||
+      name === "veloom_mail_search" ||
+      name === "veloom_mail_read" ||
+      name === "veloom_calendar_list_sources" ||
+      name === "veloom_calendar_list_events"
+    ) {
+      if (branchRestricted) return { isError: true, outputText: "本轮仅授权导图选区，无法查询外部来源。" };
+      return executeOfficeConnectorTool(rt, name, args, signal);
+    }
+
+    if (name === "veloom_document_convert" || name === "veloom_document_recalculate") {
+      if (branchRestricted || isPlanMode) {
+        return { isError: true, outputText: "当前受限或计划模式下禁止文档转换或重算落盘。" };
+      }
+      const permissionPolicy = await rt.configStore.getPermissionPolicy();
+      const readOnlyMountDirs =
+        normalizeMountTable(
+          rt.cachedPreferences.projectReadOnlyMounts,
+          permissionPolicy.protectedFilePatterns
+        )[project.id] ?? [];
+      return executeOfficeDocumentTool(name, args, {
+        projectRoot: project.path,
+        authorizedLocalPaths: entry.activeAuthorizedPaths,
+        readOnlyMountDirs,
+        permissionPolicy,
+        signal,
+        permit: async (permission) => {
+          if (isPlanMode) return false;
+          const granted = await requestDirectPermission(
+            rt,
+            eventSessionId,
+            applyTaintGateToPermission(entry.turnTaintGuard, name, { ...permission, onceOnly: true }),
+            signal,
+            approvalCacheKey
+          );
+          if (granted && permission.file?.path) {
+            await entry.activeCheckpointRecorder?.captureBeforeWrite(permission.file.path).catch(() => {});
+          }
+          return granted && entry.inTurn && !signal.aborted;
+        },
+        denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
+        onWrite: (writtenPath) => {
+          markAppWritten(rt, writtenPath);
+          rt.loomCore?.workspaceSaved?.(writtenPath);
+          const rel = toProjectRelativePosixPath(project.path, writtenPath);
+          if (rel) entry.turnWrittenFiles.add(rel);
+        },
       });
     }
 

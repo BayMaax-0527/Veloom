@@ -6,10 +6,18 @@ import {
   type SurfacePlan,
   type SurfaceState,
 } from "@veloom/shared/surface/SurfaceProtocol.js";
-import type { SurfaceOwner, SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
+import type {
+  SurfaceActionResult,
+  SurfaceCreateCalendarEvent,
+  SurfaceOwner,
+  SurfaceRequest,
+  SurfaceSendMail,
+} from "@veloom/shared/surface/SurfaceStorage.js";
 import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 
 export type SurfaceLocation = { owner: SurfaceOwner; slot: number; quick?: boolean };
+export type SurfaceMailDraftInput = Omit<SurfaceSendMail, "owner" | "slot" | "digest">;
+export type SurfaceCalendarEventInput = Omit<SurfaceCreateCalendarEvent, "owner" | "slot" | "digest">;
 export interface SurfaceBridge {
   location?: SurfaceLocation;
   prefill?: (draft: string) => void | boolean | Promise<void | boolean>;
@@ -18,6 +26,8 @@ export interface SurfaceBridge {
   referenceScope?: (editing: boolean) => string | undefined;
   allowChatTodo?: boolean;
   promote?: (title: string, domain: "work" | "personal") => Promise<boolean>;
+  sendMail?: (input: SurfaceMailDraftInput) => Promise<SurfaceActionResult>;
+  createCalendarEvent?: (input: SurfaceCalendarEventInput) => Promise<SurfaceActionResult>;
   domain?: "work" | "personal";
 }
 type Snapshot = {
@@ -102,6 +112,18 @@ class SurfaceSession {
   async promoteChat(title: string, domain: "work" | "personal") {
     if (!this.request || this.request.owner.kind !== "chat" || !this.client) return false;
     return this.client.promote({ ...this.request, title, domain });
+  }
+  async sendSurfaceMail(input: SurfaceMailDraftInput): Promise<SurfaceActionResult> {
+    if (!this.request || !this.client?.sendMail) {
+      return { ok: false, error: "Surface mail bridge unavailable" };
+    }
+    return this.client.sendMail({ ...this.request, ...input });
+  }
+  async createSurfaceCalendarEvent(input: SurfaceCalendarEventInput): Promise<SurfaceActionResult> {
+    if (!this.request || !this.client?.createCalendarEvent) {
+      return { ok: false, error: "Surface calendar bridge unavailable" };
+    }
+    return this.client.createCalendarEvent({ ...this.request, ...input });
   }
   async allowShare() {
     if (!this.location) return true;

@@ -29,43 +29,9 @@ export interface ExtractZipResult {
   error?: string;
 }
 
-export interface EmlAttachmentMeta {
-  index: number;
-  fileName: string;
-  contentType: string;
-  sizeBytes: number;
-  contentId?: string;
-  isInline?: boolean;
-}
-
-export interface EmlPreviewData {
-  subject: string;
-  from: string;
-  to: string;
-  cc?: string;
-  date?: string;
-  textBody: string;
-  sanitizedHtmlBody?: string;
-  blockedRemoteImagesCount: number;
-  attachments: EmlAttachmentMeta[];
-}
-
-export interface SaveEmlAttachmentResult {
-  ok: boolean;
-  savedPath?: string;
-  relativePath?: string;
-  error?: string;
-}
-
 export interface ExtraFormatFilesApi {
   inspectZipEntries?: (filePath: string, projectRoot: string) => Promise<ZipArchivePreviewData>;
   extractZipToSubfolder?: (filePath: string, projectRoot: string) => Promise<ExtractZipResult>;
-  readEmlPreview?: (filePath: string, projectRoot: string) => Promise<EmlPreviewData>;
-  saveEmlAttachment?: (
-    filePath: string,
-    projectRoot: string,
-    attachmentIndex: number
-  ) => Promise<SaveEmlAttachmentResult>;
   readImageDataUrl?: (
     filePath: string,
     projectRoot: string
@@ -76,10 +42,6 @@ const HEIC_EXTS = new Set([".heic", ".heif"]);
 
 export function isArchiveFileExt(ext: string): boolean {
   return ext.toLowerCase() === ".zip";
-}
-
-export function isEmailDocExt(ext: string): boolean {
-  return ext.toLowerCase() === ".eml";
 }
 
 export function isHeicMediaExt(ext: string): boolean {
@@ -136,22 +98,6 @@ export async function extractZipToSubfolderSafe(
   const fn = getExtraFormatFilesApi()?.extractZipToSubfolder;
   if (!fn) return { ok: false, error: "ZIP extraction API is unavailable" };
   return fn(filePath, projectRoot);
-}
-
-export async function readEmlPreviewSafe(filePath: string, projectRoot: string): Promise<EmlPreviewData> {
-  const fn = getExtraFormatFilesApi()?.readEmlPreview;
-  if (!fn) throw new Error("EML preview API is unavailable");
-  return fn(filePath, projectRoot);
-}
-
-export async function saveEmlAttachmentSafe(
-  filePath: string,
-  projectRoot: string,
-  attachmentIndex: number
-): Promise<SaveEmlAttachmentResult> {
-  const fn = getExtraFormatFilesApi()?.saveEmlAttachment;
-  if (!fn) return { ok: false, error: "EML attachment API is unavailable" };
-  return fn(filePath, projectRoot, attachmentIndex);
 }
 
 export async function readImageDataUrlSafe(

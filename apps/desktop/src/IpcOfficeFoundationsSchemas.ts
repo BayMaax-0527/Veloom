@@ -1,3 +1,4 @@
+import { surfaceCreateCalendarEvent, surfaceSendMail } from "@veloom/shared/surface/SurfaceStorage.js";
 import { z } from "zod";
 
 export const MAX_EXPORT_TABLE_COLUMNS = 100;
@@ -74,12 +75,8 @@ export const OFFICE_FOUNDATIONS_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>>
   "veloom:chat:revokeTempAttachmentPaths": z.tuple([z.array(nonEmptyPathArg).max(32)]),
   "veloom:files:inspectZipEntries": z.tuple([nonEmptyPathArg, nonEmptyPathArg]),
   "veloom:files:extractZipToSubfolder": z.tuple([nonEmptyPathArg, nonEmptyPathArg]),
-  "veloom:files:readEmlPreview": z.tuple([nonEmptyPathArg, nonEmptyPathArg]),
-  "veloom:files:saveEmlAttachment": z.tuple([
-    nonEmptyPathArg,
-    nonEmptyPathArg,
-    z.number().int().min(0).max(512),
-  ]),
+  "veloom:surface:sendMail": z.tuple([surfaceSendMail]),
+  "veloom:surface:createCalendarEvent": z.tuple([surfaceCreateCalendarEvent]),
   "veloom:files:compareDocuments": z.tuple([documentCompareRequestSchema]),
   "veloom:files:mergeFilesToPdf": z.tuple([mergeFilesToPdfInputSchema]),
   "veloom:files:packCleanZip": z.tuple([packCleanZipInputSchema]),

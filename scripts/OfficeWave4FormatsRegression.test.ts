@@ -57,17 +57,10 @@ registerHooks({
   },
 });
 
-const {
-  isArchiveExt,
-  isEmailFileExt,
-  isHeicImageExt,
-  isOfficeDocExt,
-  isPreviewableAttachment,
-  isSpreadsheetExt,
-} = await import("@veloom/shared/AttachmentTypes.js");
+const { isArchiveExt, isHeicImageExt, isOfficeDocExt, isPreviewableAttachment, isSpreadsheetExt } =
+  await import("@veloom/shared/AttachmentTypes.js");
 const { isImageMediaExt } = await import("@veloom/shared/MediaPortals.js");
 const { readStructuredDocument } = await import("@veloom/shared/DocumentReader.js");
-const { parseEmlBuffer, sanitizeEmailHtmlOffline } = await import("@veloom/shared/EmlDocumentReader.js");
 const { parseLegacyXlsBuffer } = await import("@veloom/shared/LegacyXlsReader.js");
 const { moveToSystemTrash } = await import("@veloom/shared/SafeTrash.js");
 const { inspectZipBuffer } = await import("@veloom/shared/ZipArchiveInspect.js");
@@ -77,9 +70,6 @@ const { isHeicBuffer, transcodeHeicFileToJpegBuffer } = await import(
   "../apps/desktop/src/HeicImageIntake.js"
 );
 const { OFFICE_FOUNDATIONS_IPC_SCHEMAS } = await import("../apps/desktop/src/IpcOfficeFoundationsSchemas.js");
-const { readWorkspaceEmlPreview, saveWorkspaceEmlAttachment } = await import(
-  "../apps/desktop/src/OfficeFormatsIpc.js"
-);
 const { readOfficePreviewData } = await import("../apps/desktop/src/OfficePreview.js");
 const { readSpreadsheetCells, readSpreadsheetPreview } = await import("../apps/desktop/src/Spreadsheet.js");
 const { extractWorkspaceZipToSubfolder, inspectWorkspaceZip } = await import(
@@ -364,24 +354,16 @@ test("Wave 4 shared extension helpers and strict Zod IPC schemas cover all new f
   assert.equal(isArchiveExt(".zip"), true);
   assert.equal(isArchiveExt(".ZIP"), true);
   assert.equal(isArchiveExt(".tar"), false);
-  assert.equal(isEmailFileExt(".eml"), true);
-  assert.equal(isEmailFileExt(".txt"), false);
   assert.equal(isHeicImageExt(".heic"), true);
   assert.equal(isHeicImageExt(".HEIF"), true);
   assert.equal(isImageMediaExt(".heic"), true);
   assert.equal(isImageMediaExt(".heif"), true);
 
-  for (const name of ["legacy.xls", "deck.ppt", "photo.heic", "shot.heif", "bundle.zip", "notice.eml"]) {
+  for (const name of ["legacy.xls", "deck.ppt", "photo.heic", "shot.heif", "bundle.zip"]) {
     assert.equal(isPreviewableAttachment(name), true, `${name} should be previewable`);
   }
 
-  // Strict Zod schemas for all 4 new channels
-  for (const ch of [
-    "veloom:files:inspectZipEntries",
-    "veloom:files:extractZipToSubfolder",
-    "veloom:files:readEmlPreview",
-    "veloom:files:saveEmlAttachment",
-  ]) {
+  for (const ch of ["veloom:files:inspectZipEntries", "veloom:files:extractZipToSubfolder"]) {
     assert.ok(OFFICE_FOUNDATIONS_IPC_SCHEMAS[ch], `Missing Zod schema for ${ch}`);
   }
 
@@ -391,26 +373,6 @@ test("Wave 4 shared extension helpers and strict Zod IPC schemas cover all new f
   );
   assert.equal(
     OFFICE_FOUNDATIONS_IPC_SCHEMAS["veloom:files:inspectZipEntries"]!.safeParse(["", "/root"]).success,
-    false
-  );
-  assert.equal(
-    OFFICE_FOUNDATIONS_IPC_SCHEMAS["veloom:files:saveEmlAttachment"]!.safeParse(["/a.eml", "/root", 0])
-      .success,
-    true
-  );
-  assert.equal(
-    OFFICE_FOUNDATIONS_IPC_SCHEMAS["veloom:files:saveEmlAttachment"]!.safeParse(["/a.eml", "/root", -1])
-      .success,
-    false
-  );
-  assert.equal(
-    OFFICE_FOUNDATIONS_IPC_SCHEMAS["veloom:files:saveEmlAttachment"]!.safeParse(["/a.eml", "/root", 1.5])
-      .success,
-    false
-  );
-  assert.equal(
-    OFFICE_FOUNDATIONS_IPC_SCHEMAS["veloom:files:saveEmlAttachment"]!.safeParse(["/a.eml", "/root", 999])
-      .success,
     false
   );
 });
@@ -669,146 +631,6 @@ test("ZIP preview inspects safely without extraction, blocks traversal/symlinks/
     const bombExtract = await extractWorkspaceZipToSubfolder(bombZipPath, root);
     assert.equal(bombExtract.ok, false);
     assert.match(bombExtract.error ?? "", /安全拦截|解压炸弹|压缩比|上限/);
-  } finally {
-    await moveToSystemTrash(root).catch(() => {});
-  }
-});
-
-test("EML reader decodes RFC 2047/2231 Chinese headers & multipart bodies, blocks 100% of remote tracking pixels, and saves attachments safely", async () => {
-  const root = await makeTempWorkspace("veloom-wave4-eml-");
-  try {
-    const subjectB64 = Buffer.from("季度复盘会议纪要", "utf8").toString("base64");
-    const fromB64 = Buffer.from("张经理", "utf8").toString("base64");
-    const boundary = "----=_VeloomPart_001";
-    const altBoundary = "----=_VeloomAlt_002";
-    const txtPayloadB64 = Buffer.from("会议结论：下周上线 Wave 4 全格式支持。", "utf8").toString("base64");
-    const attachBytes = Buffer.from("Q4 财务核对清单内容", "utf8");
-
-    const rawEml = [
-      `Subject: =?UTF-8?B?${subjectB64}?=`,
-      `From: =?UTF-8?B?${fromB64}?= <zhang@example.com>`,
-      `To: team@example.com`,
-      `Cc: audit@example.com`,
-      `Date: Thu, 31 Dec 2026 09:30:00 +0800`,
-      `MIME-Version: 1.0`,
-      `Content-Type: multipart/mixed; boundary="${boundary}"`,
-      ``,
-      `--${boundary}`,
-      `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
-      ``,
-      `--${altBoundary}`,
-      `Content-Type: text/plain; charset="utf-8"`,
-      `Content-Transfer-Encoding: base64`,
-      ``,
-      txtPayloadB64,
-      `--${altBoundary}`,
-      `Content-Type: text/html; charset="utf-8"`,
-      `Content-Transfer-Encoding: 8bit`,
-      ``,
-      `<html><head><style>@import url("https://track.test/style.css"); .hero { background: url(https://track.test/bg.png); }</style></head><body>` +
-        `<script>alert("xss")</script>` +
-        `<iframe src="https://track.test/frame"></iframe>` +
-        `<p onclick="evil()">正文内容</p>` +
-        `<img src="https://track.test/pixel.gif" width="1" height="1" />` +
-        `<img src="//track.test/proto-rel.png" />` +
-        `<img src="&#104;ttps://track.test/entity.png" />` +
-        `<img srcset="https://track.test/1x.png 1x, https://track.test/2x.png 2x" />` +
-        `<div style="background-image: url('http://track.test/inline.jpg')">区块</div>` +
-        `<a href="javascript:alert(1)">危险链接</a>` +
-        `<a href="https://docs.example.com/report">正常外链</a>` +
-        `<img src="cid:logo@veloom.local" alt="Logo" />` +
-        `</body></html>`,
-      `--${altBoundary}--`,
-      `--${boundary}`,
-      `Content-Type: image/png; name="logo.png"`,
-      `Content-Disposition: inline; filename="logo.png"`,
-      `Content-ID: <logo@veloom.local>`,
-      `Content-Transfer-Encoding: base64`,
-      ``,
-      TINY_PNG.toString("base64"),
-      `--${boundary}`,
-      `Content-Type: text/plain; charset="utf-8"`,
-      `Content-Disposition: attachment; filename*=UTF-8''%E8%B4%A2%E5%8A%A1%E6%B8%85%E5%8D%95.txt`,
-      `Content-Transfer-Encoding: base64`,
-      ``,
-      attachBytes.toString("base64"),
-      `--${boundary}`,
-      `Content-Type: application/octet-stream`,
-      `Content-Disposition: attachment; filename="credentials.json"`,
-      `Content-Transfer-Encoding: base64`,
-      ``,
-      Buffer.from('{"secret":"nope"}').toString("base64"),
-      `--${boundary}--`,
-    ].join("\r\n");
-
-    const emlPath = join(root, "review.eml");
-    await writeFile(emlPath, rawEml, "utf8");
-
-    const preview = await readWorkspaceEmlPreview(emlPath);
-    assert.equal(preview.subject, "季度复盘会议纪要");
-    assert.equal(preview.from, "张经理 <zhang@example.com>");
-    assert.equal(preview.cc, "audit@example.com");
-    assert.ok(preview.textBody.includes("Wave 4"));
-    assert.equal(preview.attachments.length, 3);
-    assert.equal(preview.attachments[1]?.fileName, "财务清单.txt");
-
-    // Strict offline privacy sanitization assertions
-    const html = preview.sanitizedHtmlBody ?? "";
-    assert.ok(html.length > 0);
-    assert.equal(
-      html.includes("track.test"),
-      false,
-      "Zero remote tracking URLs may remain in sanitized HTML"
-    );
-    assert.equal(/<script/i.test(html), false, "Scripts must be stripped");
-    assert.equal(/<iframe/i.test(html), false, "Iframes must be stripped");
-    assert.equal(/onclick=/i.test(html), false, "Event handlers must be stripped");
-    assert.equal(/javascript:/i.test(html), false, "javascript: URLs must be stripped");
-    assert.ok(
-      preview.blockedRemoteImagesCount >= 8,
-      `Expected >=8 blocked remote resources, got ${preview.blockedRemoteImagesCount}`
-    );
-    assert.ok(html.includes("data:image/png;base64,"), "Verified inline CID PNG should resolve offline");
-    assert.ok(
-      html.includes('href="https://docs.example.com/report"'),
-      "Safe anchor href should be preserved"
-    );
-
-    // DocumentReader reads .eml cleanly
-    const emlDoc = await readStructuredDocument({ filePath: emlPath });
-    assert.ok(emlDoc.text.includes("Subject: 季度复盘会议纪要"));
-    assert.ok(emlDoc.text.includes("财务清单.txt"));
-
-    // Exclusive non-overwriting attachment save + sensitive-file blocking
-    const saved1 = await saveWorkspaceEmlAttachment(emlPath, root, 1);
-    assert.equal(saved1.ok, true);
-    assert.equal(saved1.relativePath, "财务清单.txt");
-    assert.equal(await readFile(saved1.savedPath!, "utf8"), "Q4 财务核对清单内容");
-
-    const saved2 = await saveWorkspaceEmlAttachment(emlPath, root, 1);
-    assert.equal(saved2.ok, true);
-    assert.equal(saved2.relativePath, "财务清单 (2).txt");
-
-    const blockedSensitive = await saveWorkspaceEmlAttachment(emlPath, root, 2);
-    assert.equal(blockedSensitive.ok, false);
-    assert.match(blockedSensitive.error ?? "", /安全拦截|受保护敏感/);
-
-    const outOfRange = await saveWorkspaceEmlAttachment(emlPath, root, 99);
-    assert.equal(outOfRange.ok, false);
-
-    // Direct sanitizer check for CSS expression & obfuscated uppercase scheme
-    const directSan = sanitizeEmailHtmlOffline(
-      `<IMG SRC="HTTPS://evil.tracker/a.png" ONERROR="alert(1)"><div style="width:expression(alert(1));background:url(//evil.tracker/b.png)">Hi</div>`
-    );
-    assert.equal(directSan.sanitizedHtml.includes("evil.tracker"), false);
-    assert.equal(/onerror|expression/i.test(directSan.sanitizedHtml), false);
-    assert.equal(directSan.blockedRemoteImagesCount, 2);
-
-    // Quick parseEmlBuffer smoke on malformed empty body
-    const minimal = parseEmlBuffer(Buffer.from("Subject: Simple\r\nFrom: a@b.com\r\n\r\nHello world"));
-    assert.equal(minimal.preview.subject, "Simple");
-    assert.equal(minimal.preview.textBody, "Hello world");
-    assert.equal(minimal.preview.blockedRemoteImagesCount, 0);
   } finally {
     await moveToSystemTrash(root).catch(() => {});
   }

@@ -72,6 +72,7 @@ import {
   formatToolReadSourceRange,
   listDirectMcpServersWithCua,
 } from "./WorkbenchKernelPrompt.js";
+import { executeOpenWorkbenchViewTool } from "./WorkbenchFocusTool.js";
 import { scheduleBackgroundCatalogRefresh } from "./WorkspaceCatalogDb.js";
 import { hasTaskRestrictions } from "./WorkspaceCollabGuard.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
@@ -355,6 +356,17 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
             ? rt.browserBridge
             : undefined,
         transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
+        officeConnectorRt: !access?.noExtensions && !localOnlyTurn ? rt : undefined,
+        openWorkbenchView:
+          !isLoomiTurn && !managed
+            ? (args) =>
+                executeOpenWorkbenchViewTool(args, {
+                  rt,
+                  sessionId,
+                  projectRoot: project.path,
+                  permissionPolicy,
+                })
+            : undefined,
         savePersonalSkill:
           !access?.readOnly && !access?.noExtensions
             ? (args, toolSignal) =>

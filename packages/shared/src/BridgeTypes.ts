@@ -61,7 +61,6 @@ import type {
   DocumentCompareResult,
   DraftResolution,
   DraftResolutionInput,
-  EmlPreviewData,
   ExportMarkdownTableXlsxInput,
   ExportMarkdownTableXlsxResult,
   ExtractZipResult,
@@ -75,7 +74,6 @@ import type {
   PackCleanZipResult,
   ProjectContentSearchOptions,
   ProjectContentSearchResult,
-  SaveEmlAttachmentResult,
   ScheduledRunRetry,
   ScheduledTaskInput,
   ScheduledTaskRecord,
@@ -92,6 +90,12 @@ export interface VeloomApi {
   surface: {
     app: (html: string, options?: import("./HtmlPreviewCsp.js").SurfaceAppOptions) => Promise<string>;
     promote: (input: import("./surface/SurfaceStorage.js").SurfacePromotion) => Promise<boolean>;
+    sendMail: (
+      input: import("./surface/SurfaceStorage.js").SurfaceSendMail
+    ) => Promise<import("./surface/SurfaceStorage.js").SurfaceActionResult>;
+    createCalendarEvent: (
+      input: import("./surface/SurfaceStorage.js").SurfaceCreateCalendarEvent
+    ) => Promise<import("./surface/SurfaceStorage.js").SurfaceActionResult>;
     state: (
       request: import("./surface/SurfaceStorage.js").SurfaceRequest
     ) => Promise<import("./surface/SurfaceStorage.js").SurfaceRecord>;
@@ -225,12 +229,6 @@ export interface VeloomApi {
     readOfficePreview: (filePath: string, projectRoot: string) => Promise<OfficePreviewData>;
     inspectZipEntries: (filePath: string, projectRoot: string) => Promise<ZipArchivePreviewData>;
     extractZipToSubfolder: (filePath: string, projectRoot: string) => Promise<ExtractZipResult>;
-    readEmlPreview: (filePath: string, projectRoot: string) => Promise<EmlPreviewData>;
-    saveEmlAttachment: (
-      filePath: string,
-      projectRoot: string,
-      attachmentIndex: number
-    ) => Promise<SaveEmlAttachmentResult>;
     compareDocuments: (input: DocumentCompareRequest) => Promise<DocumentCompareResult>;
     mergeFilesToPdf: (input: MergeFilesToPdfInput) => Promise<MergeFilesToPdfResult>;
     packCleanZip: (input: PackCleanZipInput) => Promise<PackCleanZipResult>;

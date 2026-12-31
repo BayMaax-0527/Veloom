@@ -1,4 +1,5 @@
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
+import { buildAcpMountedToolsSummary, buildWorkbenchMentalModelLines } from "./WorkbenchPromptCatalog.js";
 
 export interface SkillNameLike {
   name: string;
@@ -49,11 +50,16 @@ export function buildAcpWorkbenchGuide(input: AcpWorkbenchGuideInput): string {
   const lines: string[] = [
     "<veloom_workbench_guide>",
     `当前运行于 Veloom 桌面工作台（项目：${projectName}，根目录：${projectPath}）。请优先复用工作台内置 MCP 工具而非退回临时脚本或裸写 HTML/PNG：`,
-    `- Office 与思维导图：读取 Word/Excel/PPT 优先调 veloom_read_document；新建正式成品优先调 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx / veloom_generate_mindmap；保留原格式修改现有文档优先调 veloom_edit_xlsx / veloom_edit_docx / veloom_edit_pptx；修改用户正在查看的文档或导图优先调 veloom_propose_edit / veloom_propose_mindmap_edit。`,
+    ...buildWorkbenchMentalModelLines({
+      isLoomi,
+      hasCharts,
+      hasSurface,
+      hasMailOrCalendar: true,
+    }),
     isLoomi
       ? `- PDF 文档：读取 PDF（含页码、书签、表单与扫描件 OCR 回退）优先调 veloom_read_pdf。`
       : `- PDF 文档：读取 PDF（含页码、书签、表单与扫描件 OCR 回退）优先调 veloom_read_pdf，合并/拆分/抽页/旋转删页/水印页眉页脚/填表/审阅批注优先调 veloom_edit_pdf（勿手写 Python 脚本替代）。`,
-    `- 技能查阅：读取 <veloom_active_skills> 中任一技能完整规则时，优先调 veloom_read_skill(name) 而非跨目录直接读文件路径。`,
+    ...buildAcpMountedToolsSummary({ isLoomi, hasCharts, hasSurface }),
   ];
 
   if (hasCharts) {

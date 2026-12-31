@@ -219,34 +219,6 @@ export interface ExtractZipResult {
   error?: string;
 }
 
-export interface EmlAttachmentMeta {
-  index: number;
-  fileName: string;
-  contentType: string;
-  sizeBytes: number;
-  contentId?: string;
-  isInline?: boolean;
-}
-
-export interface EmlPreviewData {
-  subject: string;
-  from: string;
-  to: string;
-  cc?: string;
-  date?: string;
-  textBody: string;
-  sanitizedHtmlBody?: string;
-  blockedRemoteImagesCount: number;
-  attachments: EmlAttachmentMeta[];
-}
-
-export interface SaveEmlAttachmentResult {
-  ok: boolean;
-  savedPath?: string;
-  relativePath?: string;
-  error?: string;
-}
-
 export type DocumentCompareSheetAlignMode = "coordinate" | "first_column_key";
 
 export interface DocumentCompareRequest {
@@ -709,6 +681,16 @@ export type StreamEvent =
   | { type: "approvals_cleared"; providerId?: string }
   | { type: "draft_proposed"; draft: CanvasDraftRecord }
   | { type: "draft_updated"; draft: CanvasDraftRecord }
+  | {
+      type: "workbench_focus";
+      sessionId: string;
+      projectRoot: string;
+      view: "file" | "changes_drafts" | "changes_git";
+      path?: string;
+      relativePath?: string;
+      draftId?: string;
+      anchor?: string;
+    }
   | { type: "file_changed"; filePath: string }
   | { type: "browser_open_url"; url: string }
   | {

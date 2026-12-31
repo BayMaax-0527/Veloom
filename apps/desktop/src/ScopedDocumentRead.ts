@@ -23,7 +23,6 @@ const BINARY_NON_TEXT_EXTS = new Set([
   ".csv",
   ".tsv",
   ".zip",
-  ".eml",
   ".vmap",
   ".vchart",
   ".png",

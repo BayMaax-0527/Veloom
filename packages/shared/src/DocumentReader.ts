@@ -15,7 +15,6 @@ import {
 import { readSpreadsheet } from "./DocumentSpreadsheet.js";
 import { readChart, readMap, readText } from "./DocumentText.js";
 import { loadImageFile, readPdf, selectImages } from "./DocumentVisual.js";
-import { formatEmlForDocumentReader, parseEmlFile } from "./EmlDocumentReader.js";
 import { safeSliceUtf16 } from "./OfficeXmlHelpers.js";
 import { resolveProjectPath } from "./ProjectFiles.js";
 import { MAX_OFFICE_ARCHIVE_BYTES } from "./SafeOfficeZip.js";
@@ -177,20 +176,9 @@ function assertSelectors(
     (map ||
       chart ||
       image ||
-      [
-        ".pdf",
-        ".pptx",
-        ".ppt",
-        ".docx",
-        ".doc",
-        ".xlsx",
-        ".xlsm",
-        ".xls",
-        ".csv",
-        ".tsv",
-        ".zip",
-        ".eml",
-      ].includes(ext))
+      [".pdf", ".pptx", ".ppt", ".docx", ".doc", ".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".zip"].includes(
+        ext
+      ))
   )
     throw new Error("仅纯文本支持行号选择");
   if (opts.mode === "search" && !opts.query) throw new Error("请提供检索词 query");
@@ -267,7 +255,7 @@ export async function readStructuredDocument(
     info.size > MAX_OFFICE_ARCHIVE_BYTES
   )
     throw new Error("Office 文档超出安全解压范围");
-  if ((map || chart || ext === ".doc" || ext === ".eml") && info.size > MAX_WHOLE_DOCUMENT_BYTES)
+  if ((map || chart || ext === ".doc") && info.size > MAX_WHOLE_DOCUMENT_BYTES)
     throw new Error("当前格式需要整体解码，超出安全装载范围");
   if (ext === ".zip" && info.size > MAX_ZIP_INSPECT_FILE_BYTES)
     throw new Error("ZIP 压缩包超出安全读取上限（100 MB）");
@@ -368,18 +356,6 @@ export async function readStructuredDocument(
       location: "archive",
       catalog: formatted.catalog,
       unavailable: formatted.unavailable,
-      figures: [],
-    });
-  }
-  if (ext === ".eml") {
-    const parsed = await parseEmlFile(path, signal);
-    const formatted = formatEmlForDocumentReader(parsed.preview);
-    return consume({
-      kind: "text",
-      text: formatted.text,
-      location: "email",
-      catalog: formatted.catalog,
-      unavailable: [],
       figures: [],
     });
   }

@@ -9,7 +9,6 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
-  Mail,
   Presentation,
   X,
 } from "lucide-react";
@@ -90,7 +89,6 @@ export function FileTreeIcon({ entry, expanded }: { entry: FileEntry; expanded?:
     return <FileSpreadsheet size={14} />;
   if (ext === ".pptx" || ext === ".ppt") return <Presentation size={14} />;
   if (ext === ".zip") return <FileArchive size={14} />;
-  if (ext === ".eml") return <Mail size={14} />;
   if (IMAGE_EXTS.has(ext)) return <FileImage size={14} />;
   if (CODE_EXTS.has(ext)) return <FileCode2 size={14} />;
   if (OFFICE_EXTS.has(ext)) return <FileText size={14} />;

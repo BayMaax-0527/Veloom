@@ -23,7 +23,7 @@ import { mergeInteractiveMcpServersWithOfficialPrecedence } from "./StdioMcpPath
 import { scheduleBlockReason } from "./TaskPermissions.js";
 
 export const INTERACTIVE_ACP_HOST_TOOLS =
-  "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,ask_user,project_glob";
+  "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,office_convert,git_inspect,audio_transcribe,workbench_focus,mail_calendar,ask_user,project_glob";
 
 export async function buildMcpServersForSession(
   rt: MainRuntime,

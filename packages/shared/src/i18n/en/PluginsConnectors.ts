@@ -498,10 +498,10 @@ export const EN_PLUGINS_CONNECTORS = {
   "pc.mail.title": "Direct Email Connector",
   "pc.mail.add": "Add Account",
   "pc.mail.introRead":
-    "No emails are collected by default. Authorize accounts in “Loomi → Scope” to enable read-only IMAP access to Inbox and Sent folders for your selected model.",
+    "Once configured, regular chats (API & CLI) can read Inbox/Sent on demand; Loomi background collection stays off until authorized in “Loomi → Scope”.",
   "pc.mail.introSendStrong": "Always verify recipients and content before sending.",
   "pc.mail.introSendDetail":
-    "Once individually approved, Loomi can reply via SMTP in the original thread or send a standalone email to a verified recipient, with optional Cc and authorized Space attachments (no bulk sending or Bcc).",
+    "Both regular chats and Loomi require explicit user confirmation (via shared Surface cards or delivery review) before sending a single email or reply over SMTP (supports Cc; no bulk sending or Bcc).",
   "pc.mail.preset.gmail.label": "Gmail",
   "pc.mail.preset.gmail.hint":
     "“Sign in with browser” is recommended (OAuth 2.0 + PKCE, no plain password). You can also use a 16-character Google App Password.",

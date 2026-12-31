@@ -464,6 +464,169 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
     );
   }
 
+  if (enabledCaps.has("office_convert")) {
+    server.registerTool(
+      "veloom_document_convert",
+      {
+        title: "Convert Office Document Format",
+        description:
+          "Convert an Office document inside the project (e.g. .docx/.xlsx/.pptx/.xls/.ppt -> pdf/docx/xlsx/pptx) using LibreOffice when installed.",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          path: z.string().describe("Source file path inside the project"),
+          targetFormat: z.enum(["pdf", "docx", "xlsx", "pptx"]).describe("Target format"),
+          outputPath: z.string().optional().describe("Optional output path inside the project"),
+        },
+      },
+      forward("veloom_document_convert")
+    );
+
+    server.registerTool(
+      "veloom_document_recalculate",
+      {
+        title: "Recalculate Spreadsheet Formulas",
+        description:
+          "Recalculate formulas and refresh cached cell values in an Excel/ODS workbook inside the project.",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          path: z.string().describe("Workbook path (.xlsx/.xls/.ods) inside the project"),
+        },
+      },
+      forward("veloom_document_recalculate")
+    );
+  }
+
+  if (enabledCaps.has("git_inspect")) {
+    server.registerTool(
+      "veloom_git_inspect",
+      {
+        title: "Inspect Project Git Status and Diff",
+        description: "Read-only inspection of the current project's Git status, log, diff, show, or blame.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          action: z.enum(["status", "diff", "log"]).default("status"),
+          path: z.string().optional(),
+          staged: z.boolean().optional(),
+          maxEntries: z.number().optional(),
+        },
+      },
+      forward("veloom_git_inspect")
+    );
+  }
+
+  if (enabledCaps.has("audio_transcribe")) {
+    server.registerTool(
+      "veloom_transcribe_audio",
+      {
+        title: "Transcribe Audio or Video File",
+        description:
+          "Transcribe an authorized local audio/video file inside the project into timestamped text.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          path: z.string().describe("Project-relative or authorized path to an audio/video file"),
+          language: z.string().optional().describe("Optional BCP-47 language hint (e.g. zh, en, auto)"),
+        },
+      },
+      forward("veloom_transcribe_audio")
+    );
+  }
+
+  if (enabledCaps.has("workbench_focus")) {
+    server.registerTool(
+      "veloom_open_workbench_view",
+      {
+        title: "Open or Focus Right Workbench View",
+        description:
+          "Open or focus Veloom's right workbench pane on an existing project file preview/editor tab or on Changes Review (Pending Drafts / Git Changes). Purely read-only UI navigation; never writes files or auto-accepts drafts.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          view: z.enum(["file", "changes_drafts", "changes_git"]),
+          path: z.string().optional().describe("Project file path (required for view='file')"),
+          draftId: z.string().max(128).optional().describe("Optional draftId to highlight"),
+          anchor: z
+            .string()
+            .max(256)
+            .optional()
+            .describe("Optional anchor (e.g. sheet=表&cell=G2, block=86)"),
+        },
+      },
+      forward("veloom_open_workbench_view")
+    );
+  }
+
+  if (enabledCaps.has("mail_calendar")) {
+    server.registerTool(
+      "veloom_mail_list_accounts",
+      {
+        title: "List Built-in Email Accounts",
+        description:
+          "List enabled Veloom built-in email accounts and read/send capabilities without exposing secrets.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {},
+      },
+      forward("veloom_mail_list_accounts")
+    );
+    server.registerTool(
+      "veloom_mail_search",
+      {
+        title: "Search Built-in Email",
+        description:
+          "Read-only search over inbox or sent messages in an enabled Veloom email account (never marks read).",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          account: z.string().optional(),
+          folder: z.enum(["inbox", "sent"]).optional(),
+          query: z.string().optional(),
+          sender: z.string().optional(),
+          days: z.number().optional(),
+          limit: z.number().optional(),
+        },
+      },
+      forward("veloom_mail_search")
+    );
+    server.registerTool(
+      "veloom_mail_read",
+      {
+        title: "Read Built-in Email Message",
+        description:
+          "Read-only fetch of a single email message body and headers by objectId (never marks read).",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          account: z.string().optional(),
+          folder: z.enum(["inbox", "sent"]).optional(),
+          objectId: z.string().min(1),
+        },
+      },
+      forward("veloom_mail_read")
+    );
+    server.registerTool(
+      "veloom_calendar_list_sources",
+      {
+        title: "List Built-in Calendar Sources",
+        description: "List enabled Veloom built-in calendar sources and writable status.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {},
+      },
+      forward("veloom_calendar_list_sources")
+    );
+    server.registerTool(
+      "veloom_calendar_list_events",
+      {
+        title: "List Built-in Calendar Events",
+        description: "Read-only query of upcoming and recent events across enabled Veloom calendar sources.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          calendar: z.string().optional(),
+          daysAhead: z.number().optional(),
+          daysBack: z.number().optional(),
+          query: z.string().optional(),
+          limit: z.number().optional(),
+        },
+      },
+      forward("veloom_calendar_list_events")
+    );
+  }
+
   if (enabledCaps.has("ask_user")) {
     server.registerTool(
       "veloom_ask_user",

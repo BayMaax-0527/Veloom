@@ -10,7 +10,6 @@ import {
   Film,
   Image as ImageIcon,
   Loader2,
-  Mail,
   Music,
   Sparkles,
 } from "lucide-react";
@@ -20,11 +19,9 @@ import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { ArchivePreviewStage } from "./ArchivePreviewStage.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import { EmlPreviewStage } from "./EmlPreviewStage.js";
 import styles from "./ExtraFormatPreview.module.css";
 import {
   isArchiveFileExt,
-  isEmailDocExt,
   isExtendedImageExt,
   isHeicMediaExt,
   readImageDataUrlSafe,
@@ -56,7 +53,6 @@ export function SpaceExtraFormatToolbar({
 }: SpaceExtraFormatToolbarProps) {
   const { t } = useT();
   const isArchive = isArchiveFileExt(openFile.ext);
-  const isEmail = isEmailDocExt(openFile.ext);
   const spaceViewerItems: ToolbarActionItem[] = [
     ...(extraToolbarItems ?? []),
     {
@@ -85,8 +81,6 @@ export function SpaceExtraFormatToolbar({
             <FileSpreadsheet size={14} />
           ) : isArchive ? (
             <FileArchive size={14} />
-          ) : isEmail ? (
-            <Mail size={14} />
           ) : kind === "media" ? (
             isVideoMediaExt(openFile.ext) ? (
               <Film size={14} />
@@ -99,7 +93,7 @@ export function SpaceExtraFormatToolbar({
             <FileText size={14} />
           )}
           <strong className="vl-capsule-title">{openFile.name}</strong>
-          {(kind === "media" || isArchive || isEmail) && (
+          {(kind === "media" || isArchive) && (
             <span className="vl-capsule-count">
               {openFile.ext.replace(/^\./, "").toUpperCase()}
               {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
@@ -150,7 +144,6 @@ export function SpaceExtraFormatStage({
 }: SpaceExtraFormatStageProps) {
   const { t } = useT();
   const isArchive = isArchiveFileExt(openFile.ext);
-  const isEmail = isEmailDocExt(openFile.ext);
   const isHeic = isHeicMediaExt(openFile.ext);
   const isImage = !isSvg && isExtendedImageExt(openFile.ext);
 
@@ -191,17 +184,6 @@ export function SpaceExtraFormatStage({
   if (isArchive) {
     return (
       <ArchivePreviewStage
-        filePath={openFile.path}
-        projectRoot={projectRoot}
-        fileName={openFile.name}
-        onRefreshFiles={onRefreshFiles}
-      />
-    );
-  }
-
-  if (isEmail) {
-    return (
-      <EmlPreviewStage
         filePath={openFile.path}
         projectRoot={projectRoot}
         fileName={openFile.name}

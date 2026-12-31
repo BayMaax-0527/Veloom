@@ -151,10 +151,6 @@ const api: VeloomApi = {
       invokeContract("veloom:files:inspectZipEntries", filePath, projectRoot),
     extractZipToSubfolder: (filePath: string, projectRoot: string) =>
       invokeContract("veloom:files:extractZipToSubfolder", filePath, projectRoot),
-    readEmlPreview: (filePath: string, projectRoot: string) =>
-      invokeContract("veloom:files:readEmlPreview", filePath, projectRoot),
-    saveEmlAttachment: (filePath: string, projectRoot: string, attachmentIndex: number) =>
-      invokeContract("veloom:files:saveEmlAttachment", filePath, projectRoot, attachmentIndex),
     compareDocuments: (input) => invokeContract("veloom:files:compareDocuments", input),
     mergeFilesToPdf: (input) => invokeContract("veloom:files:mergeFilesToPdf", input),
     packCleanZip: (input) => invokeContract("veloom:files:packCleanZip", input),
@@ -302,6 +298,8 @@ const api: VeloomApi = {
   },
   surface: {
     promote: (input) => invokeContract("veloom:surface:promote", input),
+    sendMail: (input) => invokeContract("veloom:surface:sendMail", input),
+    createCalendarEvent: (input) => invokeContract("veloom:surface:createCalendarEvent", input),
     app: (html, options) => invokeContract("veloom:surface:app", html, options),
     state: (request) => invokeContract("veloom:surface:state", request),
   },
