@@ -32,6 +32,7 @@ import {
   surfaceOverdueFollowUpDrafts,
 } from "@veloom/context-loom/lite/LoomOutboundFollowUp";
 import { buildPreMeetingBrief, listUpcomingMeetings } from "@veloom/context-loom/lite/LoomPreMeetingBrief";
+import { dispatchPreMeetingBrief } from "@veloom/context-loom/lite/LoomPreMeetingPush";
 import { nextResearchCheck } from "@veloom/context-loom/lite/LoomResearch";
 import { combineHistory, restoreLite } from "@veloom/context-loom/lite/LoomRetention";
 import {
@@ -47,6 +48,7 @@ import { getWork, permitted, saveSteps, steps, type Work } from "@veloom/context
 import type { CoreProgress, CoreState, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import type { LoomActionItem } from "@veloom/shared/LoomTypes.js";
+import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import type { AppliedProduct } from "./ActionDelivery.js";
 import { isWithinQuietHours } from "./BackupDiagnostics.js";
 import { type Access, ReadSession } from "./CoreAccess.js";
@@ -500,6 +502,11 @@ export class LiteAssistant {
             personQuery: r.personQuery,
           }),
         };
+      } else if (r.op === "publishPreMeetingBrief") {
+        return {
+          ...(await view()),
+          publishedBriefTurnId: (await this.runBrief(access, Date.now(), r)).turnId,
+        };
       } else if (r.op === "withdrawFact") {
         withdrawMemoryFact(store, r.factId, Date.now(), r.domain);
         this.notify("correction");
@@ -615,17 +622,20 @@ export class LiteAssistant {
     }
     return await view();
   }
-  async preference(applied: AppliedProduct) {
-    const access = await this.access();
-    if (!access.enabled || access.options.unavailable || !this.store.db.isOpen) return;
+  private async withEventSession<T>(access: Access, fn: (io: LiteIO) => Promise<T>) {
     const session = new ReadSession(this.rt, access, undefined, undefined, "event");
     this.foreground.add(session);
     try {
-      await learnPreference(this.store, this.io(session), applied);
+      return await fn(this.io(session));
     } finally {
       session.close();
       this.foreground.delete(session);
     }
+  }
+  async preference(applied: AppliedProduct) {
+    const access = await this.access();
+    if (!access.enabled || access.options.unavailable || !this.store.db.isOpen) return;
+    await this.withEventSession(access, (io) => learnPreference(this.store, io, applied));
   }
   private banner(
     created: number,
@@ -651,6 +661,21 @@ export class LiteAssistant {
         { urgent, turnIds }
       );
   }
+  private runBrief(access: Access, now: number, req?: LiteRequest, io?: LiteIO) {
+    const useModel = !access.options.unavailable;
+    return dispatchPreMeetingBrief(this.store, {
+      now,
+      io,
+      req: req?.op === "publishPreMeetingBrief" ? req : undefined,
+      withSession: useModel && !io ? (fn) => this.withEventSession(access, fn) : undefined,
+      external: useModel && !(access.profile && isLocalOnlyModelEndpoint(access.profile.baseUrl)),
+      onPublished: (ids, b) => {
+        this.notify("digest");
+        if (b && !io?.quiet && access.auth.selection.automation?.notifications)
+          this.banner(now, access.auth.selection.automation, false, false, ids);
+      },
+    });
+  }
   alarms(access: Access) {
     const settings = access.auth.selection.automation;
     if (
@@ -669,6 +694,7 @@ export class LiteAssistant {
       this.notify("digest");
       if (settings.notifications) this.banner(now, settings, false, false, ids);
     }
+    void this.runBrief(access, now);
   }
   digest(access: Access, at: number) {
     const settings = access.auth.selection.automation;
@@ -870,7 +896,8 @@ export class LiteAssistant {
           progress.issues.push(err instanceof Error ? err.message : "记忆整合未完成");
         }
       }
-      response.published += temporary.published;
+      response.published +=
+        temporary.published + (await this.runBrief(access, working.now, undefined, working)).turnIds.length;
       progress.issues.push(...temporary.issues, ...response.issues);
       if (this.delivery)
         progress.issues.push(
