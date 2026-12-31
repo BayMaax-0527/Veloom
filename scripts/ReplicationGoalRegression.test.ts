@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import type { SessionGoalState } from "@veloom/shared/Types.js";
+import type { MessageRecord, PromptAttachment, SessionGoalState } from "@veloom/shared/Types.js";
 import {
   getSessionActiveGoalRow,
   setSessionActiveGoalRow,
 } from "../apps/desktop/src/DatabaseSessionRuntime.js";
 import { GoalDriver } from "../apps/desktop/src/GoalDriver.js";
 import * as helpers from "../apps/desktop/src/GoalDriverHelpers.js";
-import { continuingReplication, startReplicationGoal } from "../apps/desktop/src/ReplicationPrompt.js";
+import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import {
+  continuingReplication,
+  currentReplicationInputs,
+  startReplicationGoal,
+} from "../apps/desktop/src/ReplicationPrompt.js";
+import { prepareReplicationTurn } from "../apps/desktop/src/ReplicationTurn.js";
 import { SessionWorkflowManager } from "../apps/desktop/src/SessionWorkflowState.js";
 import { TurnInbox } from "../packages/acp-gateway/src/TurnInbox.js";
 
@@ -101,15 +108,21 @@ test("explicit command for the same waiting skill keeps the first input and ques
   assert.ok(task);
   const waiting = change(f.driver, task, "waiting_user", "Which period?");
   const driver = f.restart();
-  const returned = startReplicationGoal(driver, sid, "/replay Report use accruals", {
+  const provisional = startReplicationGoal(driver, sid, "/replay Report use accruals", {
     ...replay,
     inputMessageId: "reply",
   });
-  assert.deepEqual(returned, waiting);
+  assert.ok(provisional);
+  // The command can denote another month. The tool first selects the matching
+  // prior task. Its original evidence stays intact with a new CAS revision.
+  const returned = driver.returnToWaiting(sid, provisional.id, provisional.revision, waiting.id);
+  assert.ok(returned);
+  assert.equal(returned.revision, provisional.revision + 1);
+  assert.deepEqual(returned, { ...waiting, revision: returned.revision, updatedAt: returned.updatedAt });
   assert.equal(returned?.replication?.inputMessageId, "feb");
   assert.equal(driver.onTurnSettled(sid, "completed"), false);
   assert.deepEqual(f.retired, []);
-  change(driver, waiting, "complete");
+  change(driver, returned, "complete");
   assert.equal(startReplicationGoal(driver, sid, "Late answer", replay), null);
   const next = startReplicationGoal(driver, sid, "/replay Report", { ...replay, inputMessageId: "mar" })!;
   assert.notEqual(next.id, task.id);
@@ -126,6 +139,110 @@ test("attachments claimed after resuming a task survive restart without changing
   assert.deepEqual(restored.replication?.supplementIds, ["supplement"]);
   assert.equal(restored.revision, waiting.revision);
 });
+
+for (const legacy of [false, true]) {
+  test(`resuming from ${legacy ? "legacy messages" : "saved grants"} keeps steered files and roles without exposing hidden history`, async (t) => {
+    const f = fixture(t);
+    // Real file identities, with no writes to the files or the project.
+    const root = import.meta.dirname;
+    const file = (name: string, role?: PromptAttachment["replicationRole"]) => ({
+      kind: "file" as const,
+      id: name,
+      name,
+      path: join(root, name + ".test.ts"),
+      replicationRole: role,
+    });
+    const old = file("ReplicationGoalRegression", "source");
+    const hidden = file("ReplicationSkillStoreRegression", "target");
+    const current = file("ReplicationRuntimeRegression");
+    const extra = file("ReplicationIntakeRegression", "target");
+    const inferred = {
+      ...file("ReplicationRehearsalRegression"),
+      replicationStructure: { linkedSheets: true, reportObjects: false, multipleSheets: true },
+    };
+    const visible: MessageRecord = {
+      id: learn.inputMessageId,
+      role: "user",
+      sessionId: sid,
+      content: "/replicate",
+      thought: "",
+      toolCalls: [],
+      providerId: null,
+      createdAt: new Date().toISOString(),
+      attachments: [old],
+    };
+    const copies = new Map<string, string[]>();
+    let duringCopy: ((id: string) => Promise<void>) | undefined;
+    const scratch = {
+      prepareInputCopies: async (_session: string, id: string, paths: Set<string>) => {
+        copies.set(id, [...(copies.get(id) ?? []), ...paths]);
+        await duringCopy?.(id);
+        return [...paths].map((source) => ({ source, path: join(root, id, source) }));
+      },
+      existingFiles: async () => [],
+      finish: async (_session: string, id: string) => copies.delete(id),
+    };
+    const rt = { goalDriver: f.driver, portableRuntimeService: { scratch } } as unknown as MainRuntime;
+    const open = (id: string, files: PromptAttachment[], history?: MessageRecord[]) =>
+      prepareReplicationTurn(
+        rt,
+        sid,
+        root,
+        "/replicate",
+        learn,
+        (anchor, supplements, currentOnly) =>
+          currentReplicationInputs(
+            "/replicate",
+            files,
+            history ?? [],
+            new Set([old.path, hidden.path, current.path]),
+            anchor,
+            supplements,
+            currentOnly
+          ),
+        undefined,
+        new AbortController().signal,
+        id,
+        history
+      );
+    if (legacy) startReplicationGoal(f.driver, sid, "/replicate", learn);
+    else await open(learn.inputMessageId, [old, hidden]);
+    const waiting = change(f.driver, f.driver.getGoal(sid)!, "waiting_user", "Which file?");
+    copies.clear(); // Track the files handed to this recipient only.
+    const turn = await open("second", [current], [visible]);
+    const temporary = turn.runId;
+    assert.notEqual(waiting.id, temporary);
+    await turn.supplement([inferred]);
+    await turn.supplement([extra]);
+    const paths = turn.paths;
+    assert.deepEqual(paths, new Set([current.path, extra.path, inferred.path]));
+    const resume = () => turn.resumeWaiting(waiting.id, f.driver.getGoal(sid)!.revision);
+    let resumed: Awaited<ReturnType<typeof resume>>;
+    if (legacy) resumed = await resume();
+    else {
+      // An ACP steer can still be preparing copies when the model resumes.
+      duringCopy = async (id) => {
+        if (id === temporary) resumed = await resume();
+      };
+      const update = await turn.supplement([{ ...current, replicationRole: "source" }]);
+      assert.ok(update.includes(join(root, waiting.id, current.path)), update);
+      assert.equal(turn.roles.get(current.path), "source");
+    }
+    assert.ok(resumed);
+    const expected = new Set([old.path, current.path, extra.path, inferred.path]);
+    assert.deepEqual(paths, expected);
+    assert.deepEqual(new Set(copies.get(waiting.id)), expected);
+    assert.ok(!copies.has(temporary));
+    assert.equal(turn.roles.get(inferred.path), "target");
+    assert.deepEqual(turn.explicitTargets, new Set([extra.path]));
+    assert.ok(resumed.context.includes(extra.path) && !resumed.context.includes(hidden.path));
+    const restarted = f.restart();
+    assert.equal(restarted.replicationFiles(sid, temporary), undefined);
+    const files = restarted.replicationFiles(sid, waiting.id)!;
+    assert.equal(files.find((item) => item.path === inferred.path)?.manual, false);
+    assert.equal(files.find((item) => item.path === extra.path)?.manual, true);
+  });
+}
 
 test("switching skills preserves suspended waiting materials, ordinary progress and disarmed restart", (t) => {
   const f = fixture(t);

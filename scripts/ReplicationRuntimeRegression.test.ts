@@ -4,12 +4,16 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, utimes, writeFile } from "
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { withToolTimeout } from "@veloom/acp-gateway";
 import { ConfigStore } from "@veloom/config-store";
 import { DEFAULT_PERMISSION_POLICY } from "@veloom/config-store/StoreHelpers.js";
+import { generateXlsxBuffer } from "@veloom/shared/OfficeDeliverables.js";
 import { parseReplicationCommand } from "@veloom/shared/Replication.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
-import type { PermissionRequestPayload, PromptAttachment } from "@veloom/shared/Types.js";
+import type { PermissionRequestPayload, PromptAttachment, StreamEvent } from "@veloom/shared/Types.js";
 import { GoalDriver } from "../apps/desktop/src/GoalDriver.js";
 import { JobRegistry } from "../apps/desktop/src/JobRegistry.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
@@ -17,7 +21,6 @@ import { hasNativeFileSandbox } from "../apps/desktop/src/OsSandboxRunner.js";
 import { PORTABLE_CORE_PACKAGES } from "../apps/desktop/src/PortableRuntimeManifest.js";
 import { PortableRuntimeService } from "../apps/desktop/src/PortableRuntimeService.js";
 import { currentReplicationInputs, replicationPythonArgs } from "../apps/desktop/src/ReplicationPrompt.js";
-import { SessionScratchWorkspace } from "../apps/desktop/src/SessionScratchWorkspace.js";
 import { loadSkillContext } from "../apps/desktop/src/SkillContext.js";
 
 const hook = registerHooks({
@@ -36,13 +39,15 @@ const hook = registerHooks({
 const { expandReplicationInputs } = await import("../apps/desktop/src/ChatAttachments.js");
 const { openDirectWorkspace } = await import("../apps/desktop/src/SharedTurn.js");
 const { resolvePendingPersonalSkillReview } = await import("../apps/desktop/src/PersonalSkillTool.js");
+const { initAgentRuntimeServices, getOrCreateTurnInbox } = await import(
+  "../apps/desktop/src/MainRuntimeAgent.js"
+);
+const { createPortableRuntimeService } = await import("../apps/desktop/src/PortableRuntimeIpc.js");
 hook.deregister();
 
 async function fixture(t: TestContext, python?: string) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "VeloomReplication")));
-  t.after(async () => {
-    await moveToSystemTrash(home);
-  });
+  t.after(() => moveToSystemTrash(home));
   const project = { id: "monthly", name: "Operations", path: join(home, "project") };
   const dataDir = join(home, "data");
   await mkdir(project.path);
@@ -58,18 +63,8 @@ async function fixture(t: TestContext, python?: string) {
   const persisted = new Map<string, Record<string, unknown> | null>();
   const goalDriver = new GoalDriver({
     getPersistedGoal: (id) => persisted.get(id),
-    setPersistedGoal: (id, g) => {
-      persisted.set(id, g);
-    },
+    setPersistedGoal: (id, g) => void persisted.set(id, g),
   });
-  const site = join(
-    dataDir,
-    "runtime",
-    "portable-py",
-    "venv",
-    process.platform === "win32" ? "Lib" : "lib/python3.12",
-    "site-packages"
-  );
   const service = new PortableRuntimeService({
     dataDir,
     fetchImpl: fetch,
@@ -96,6 +91,8 @@ async function fixture(t: TestContext, python?: string) {
           },
   });
   const paths = service.installer.getPaths();
+  const lib = process.platform === "win32" ? "Lib" : "lib/python3.12";
+  const site = join(paths.venvDir, lib, "site-packages");
   await mkdir(paths.venvBinDir, { recursive: true });
   await mkdir(paths.uvBinDir, { recursive: true });
   await writeFile(paths.venvPythonPath, "use test launcher");
@@ -133,15 +130,7 @@ async function fixture(t: TestContext, python?: string) {
       off: () => {},
       webContents: {
         isDestroyed: () => false,
-        send: (
-          _c: string,
-          event: {
-            type: string;
-            request: PermissionRequestPayload;
-            requestId: string;
-            draft: { name: string; description: string; body: string };
-          }
-        ) => {
+        send: (_c: string, event: StreamEvent) => {
           if (event.type === "permission_request") {
             cards.push(event.request);
             const id = event.request.requestId;
@@ -177,7 +166,9 @@ async function fixture(t: TestContext, python?: string) {
     const attachments = files.map((path): PromptAttachment => ({ id: path, path, kind: "file", name: path }));
     const authorized = new Set([...files, ...prior.flatMap((m) => m.attachments.map((item) => item.path!))]);
     const signal = AbortSignal.timeout(30000);
+    let script = "";
     const ws = await openDirectWorkspace({
+      turnModel: { providerId: "api:fixture", modelId: "test", thoughtLevel: null },
       rt,
       sessionId,
       trimmed,
@@ -195,7 +186,18 @@ async function fixture(t: TestContext, python?: string) {
           defaultModel: "test",
           models: ["test"],
         },
-        fetchImpl: fetch,
+        // Replay the model's two API responses, leaving the child session and tool dispatch intact.
+        fetchImpl: async () => {
+          const fn = { name: "veloom_run_python", arguments: JSON.stringify({ code: script }) };
+          const delta = script
+            ? { tool_calls: [{ index: 0, id: "trial", type: "function", function: fn }] }
+            : { content: "已生成" };
+          const frame = { choices: [{ delta, finish_reason: script ? "tool_calls" : "stop" }] };
+          script = "";
+          return new Response("data: " + JSON.stringify(frame) + "\n\ndata: [DONE]\n\n", {
+            headers: { "Content-Type": "text/event-stream" },
+          });
+        },
         onUsage: () => {},
       },
       sessionAuthorizedPaths: authorized,
@@ -214,11 +216,109 @@ async function fixture(t: TestContext, python?: string) {
     return {
       ...ws,
       call,
+      async rehearse(data: Record<string, unknown>, code = "export()", sources = [join(path, "source.csv")]) {
+        script = code;
+        if (!python) {
+          await writeFile(sources[0], "10");
+          service.runPython = async ({ projectRoot }) => {
+            const amount = Number(await readFile(join(projectRoot, "inputs", "source.csv"), "utf8"));
+            const book = await generateXlsxBuffer({ sheets: [{ name: "部门", rows: [[amount]] }] });
+            await writeFile(join(projectRoot, "outputs", "trial.xlsx"), book);
+            return { ok: true, ready: true };
+          };
+        }
+        const result = await call("veloom_save_personal_skill", {
+          ...data,
+          parametersMarkdown: "金额列保留两位小数",
+          rehearse: { sources },
+        });
+        assert.ok(result.staged && result.rehearsal?.primaryFile, JSON.stringify(result));
+        assert.deepEqual(saved, []);
+        return result.rehearsal.primaryFile;
+      },
       python: async (code: string, args: string[] = []) => call("veloom_run_python", { code, args }),
     };
   };
   return { home, site, project, rt, service, configStore, policy, decision, cards, saved, goalDriver, open };
 }
+
+test("replication: startup cleanup waits for Loomi and distinguishes abandoned drafts", async (t) => {
+  const { rt, service } = await fixture(t);
+  const sessionId = "loomi:replication:scope";
+  const older = async (run: string) => {
+    const lease = await service.scratch.acquire(sessionId, run);
+    lease.release();
+    await writeFile(join(lease.dir, "relay.duckdb"), run);
+    await utimes(lease.dir, 1, 1);
+    return lease.dir;
+  };
+  const waiting = await older("waiting");
+  const abandoned = await older("abandoned");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec("CREATE TABLE agent_turns (role TEXT, execution_json TEXT)");
+  const activeGoal = { sessionId, objective: "本月", id: "waiting", status: "waiting_user" };
+  db.prepare("INSERT INTO agent_turns VALUES ('user', ?)").run(JSON.stringify({ activeGoal }));
+  initAgentRuntimeServices(rt, rt.dataDir);
+  let ready!: () => void;
+  const started = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const next = createPortableRuntimeService(rt, started);
+  t.after(() => next.dispose());
+  await delay(50);
+  assert.equal(await readFile(join(waiting, "relay.duckdb"), "utf8"), "waiting");
+  Object.assign(rt, { loomCore: { loomDb: db } });
+  ready();
+  for (let i = 0; i < 100 && (await readdir(abandoned).catch(() => null)); i++) await delay(10);
+  assert.equal(await readFile(join(waiting, "relay.duckdb"), "utf8"), "waiting");
+  await assert.rejects(readdir(abandoned), { code: "ENOENT" });
+});
+
+test("replication: a late job cannot steer a different goal or wake a waiting one", async (t) => {
+  const { rt, project } = await fixture(t);
+  const sessionId = "s";
+  Object.assign(rt, {
+    turnInboxes: new Map(),
+    db: { getSession: () => ({}), setSessionActiveGoal: () => {} },
+  });
+  initAgentRuntimeServices(rt, rt.dataDir);
+  t.after(() => rt.jobRegistry.disposeAll());
+  const driver = rt.goalDriver;
+  const inbox = getOrCreateTurnInbox(rt, sessionId);
+  const start = (title: string) =>
+    driver.createGoal(sessionId, title, 30, { replication: { mode: "replicate" } }).goal!;
+  const launch = async (runId: string, replication = true) => {
+    const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+    const job = rt.jobRegistry.attachProcessJob({
+      sessionId,
+      runId,
+      replication,
+      cwd: project.path,
+      command: "python",
+      initialStdout: runId,
+      child,
+    });
+    await new Promise<void>((resolve) => child.once("close", () => resolve()));
+    return job;
+  };
+  const a = start("A");
+  rt.activeTurns.set(sessionId, new AbortController());
+  const late = launch(a.id);
+  const b = start("B");
+  const old = await late;
+  assert.ok(!inbox.hasPending);
+  assert.equal((await rt.jobRegistry.readOutput(old.id, { sessionId }))?.text, a.id);
+  await launch(b.id);
+  assert.ok(inbox.hasNextStep);
+  inbox.clear();
+  rt.activeTurns.delete(sessionId);
+  driver.updateGoal(sessionId, { status: "waiting_user", expectedRevision: b.revision });
+  await launch(b.id);
+  assert.ok(!inbox.hasPending);
+  await launch("ordinary", false);
+  assert.ok(inbox.hasNextTurn);
+});
 
 test("replication: a privacy turn keeps its task, local execution and only its own job output", async (t) => {
   const { rt, open, cards, project, service, goalDriver } = await fixture(t);
@@ -362,12 +462,13 @@ test("replication: one waiting goal, CAS resume, reviewed save and independent r
     goalDriver.updateGoal("one", { status: "active", expectedRevision: waiting.goal.revision }).ok,
     false
   );
-  const stored = await answer.call("veloom_save_personal_skill", {
+  await answer.rehearse({
     name: "集团 经营表",
     description: "每月净额",
     targetFormat: "xlsx",
-    stepsMarkdown: "按部门认领明细。按当月内部交易标记逐笔抵销，按分部和总表双向核对。",
+    referenceMarkdown: "按部门认领明细。按当月内部交易标记逐笔抵销，按分部和总表双向核对。",
   });
+  const stored = await answer.call("veloom_save_personal_skill", {});
   assert.deepEqual(saved, ["集团 经营表"]);
   await answer.call("veloom_update_goal", { status: "complete", expectedRevision: active.goal.revision });
   await answer.toolset.dispose();
@@ -395,12 +496,13 @@ test("replication: one waiting goal, CAS resume, reviewed save and independent r
 test("replication: a review decision ends learning even if the model omits its last goal update", async (t) => {
   const { open, goalDriver, saved } = await fixture(t);
   const task = await open("save", "/replicate monthly");
-  await task.call("veloom_save_personal_skill", {
+  await task.rehearse({
     name: "月度汇总",
     description: "按月按部门核对",
     targetFormat: "xlsx",
-    stepsMarkdown: "标记每条收入所归属的部门，逐笔核实当期金额后再分部门汇总，复核部门和集团的勾稽关系。",
+    referenceMarkdown: "标记每条收入所归属的部门，逐笔核实当期金额后再分部门汇总，复核部门和集团的勾稽关系。",
   });
+  await task.call("veloom_save_personal_skill", {});
   await task.toolset.dispose();
   assert.deepEqual(saved, ["月度汇总"]);
   assert.equal(goalDriver.getGoal("save")?.status, "complete");
@@ -448,31 +550,6 @@ test("replication: attachment scope starts at the latest explicit command and in
     ["/old"]
   );
   assert.equal(parseReplicationCommand("/replayx"), null);
-});
-
-test("replication: stale cleanup protects waiting tasks and releases finished background runs", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "VeloomScratch")));
-  t.after(async () => {
-    await moveToSystemTrash(root);
-  });
-  const scratch = new SessionScratchWorkspace(root);
-  const a = await scratch.acquire("../one", "waiting");
-  const b = await scratch.acquire("../one", "expired");
-  const c = await scratch.acquire("../one", "job");
-  for (const x of [a, b, c]) await utimes(x.dir, 0, 0);
-  a.release();
-  b.release();
-  await scratch.collectExpired((sid, run) => sid === "../one" && run === "waiting");
-  await assert.rejects(readdir(b.dir), { code: "ENOENT" });
-  await readdir(a.dir);
-  await scratch.finish("../one", "job");
-  await readdir(c.dir);
-  c.release();
-  for (let i = 0; i < 50; i++) {
-    if (!(await readdir(c.dir).catch(() => null))) break;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  await assert.rejects(readdir(c.dir), { code: "ENOENT" });
 });
 
 const probe = spawnSync(
@@ -586,7 +663,15 @@ for cached in [True,False]:
   assert.equal(cards.length, 1);
   await next.call("veloom_update_goal", { expectedRevision: 3, status: "complete" });
   await next.toolset.dispose();
-  const later = await open("s", "/replicate", files);
+  const later = await open("s", "/replicate", [files[0]]);
+  const denied = await later.toolset.executeTool("veloom_document_render", { path: files[1] });
+  assert.ok(denied.isError);
+  assert.match(denied.outputText, /escapes the authorized project workspace/);
+  if (hasNativeFileSandbox()) {
+    const check =
+      "import sys\ntry: data = open(sys.argv[1], 'rb').read()\nexcept OSError: pass\nelse: assert not data";
+    await later.python(check, [files[1]]);
+  }
   assert.equal(
     (await later.python("import os; print(os.listdir(os.environ['VELOOM_SCRATCH_DIR']))")).stdout.trim(),
     "[]"
@@ -600,6 +685,8 @@ test("replication: single click enables the runtime, and each extra installation
   let installs = 0;
   service.isReady = async () => ready;
   service.install = async () => {
+    // A mirror fallback plus package download can outlast the tool's normal deadline.
+    t.mock.timers.tick(310_000);
     ready = true;
     installs++;
     return { ok: true, status: await service.getStatus() };
@@ -619,8 +706,15 @@ test("replication: single click enables the runtime, and each extra installation
   assert.equal(installs, 0);
   await declined.toolset.dispose();
   const ws = await open("m", "继续启用并计算");
+  const tool = ws.toolset.tools.find((item) => item.name === "veloom_run_python")!;
   decision.choice = "allow_once";
-  assert.match((await ws.python("first script")).stdout, /first script/);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const result = await withToolTimeout(undefined, tool.timeoutMs, (signal) =>
+    ws.toolset.executeTool(tool.name, { code: "first script" }, signal)
+  );
+  t.mock.timers.reset();
+  assert.ok(!result.isError, result.outputText);
+  assert.match(JSON.parse(result.outputText).stdout, /first script/);
   assert.equal(installs, 1);
   assert.equal(cards.length, 3);
   for (let i = 0; i < 2; i++)
@@ -757,7 +851,6 @@ w.save(sys.argv[1])
 finalize_xlsx_dual_cache(sys.argv[1],cache)`;
   const rehearsalDir = (await confirm.python("import os; print(os.getcwd())")).stdout.trim();
   assert.match(rehearsalDir, /scratch-sessions/);
-  const jan = join(rehearsalDir, "Jan.xlsx");
   const feb = join(project.path, "Feb.xlsx");
   const verify = (path: string, expected: number[], overall: number) => {
     const check = spawnSync(
@@ -781,15 +874,20 @@ print(json.dumps([list(row[1] for row in w["部门"].values),[row[0] for row in 
     assert.equal(check.status, 0, check.stderr);
     assert.deepEqual(JSON.parse(check.stdout), [expected, [overall, true, "核对"]]);
   };
-  await confirm.python(generate, ["Jan.xlsx", ...files("one")]);
+  const jan = await confirm.rehearse(
+    {
+      name: "合并净额",
+      description: "按月汇总",
+      targetFormat: "xlsx",
+      referenceMarkdown: "对每个部门逐笔抵销实际内部交易，合计净额，保留跨表求和与柱状图。",
+    },
+    "import sys,glob\nsys.argv=['trial','outputs/Jan.xlsx',*sorted(glob.glob('inputs/*/*.xlsx'))]\n" +
+      generate,
+    files("one")
+  );
   assert.ok(!(await readdir(project.path)).includes("Jan.xlsx"));
   verify(jan, [240, 160, 500], 900);
-  await confirm.call("veloom_save_personal_skill", {
-    name: "合并净额",
-    description: "按月汇总",
-    targetFormat: "xlsx",
-    stepsMarkdown: "对每个部门逐笔抵销实际内部交易，合计净额，保留跨表求和与柱状图。",
-  });
+  await confirm.call("veloom_save_personal_skill", {});
   await confirm.call("veloom_update_goal", { status: "complete", expectedRevision: 3 });
   await confirm.toolset.dispose();
   await writeFile(join(site, "veloom_office_kit.py"), "raise RuntimeError('obsolete kit')");

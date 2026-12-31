@@ -3,7 +3,9 @@
 Only expressions whose Excel semantics we can establish are evaluated. Unsupported
 functions, spills, external data and cycles stay visible to the caller.
 """
+from fnmatch import fnmatchcase
 import operator
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP, localcontext
@@ -12,7 +14,7 @@ from openpyxl.formula import Tokenizer
 from openpyxl.utils import range_boundaries
 from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH, from_ISO8601, to_excel
 
-from .WorkbookXml import children, first
+from .WorkbookXml import defined_ranges, resolve_name
 
 
 class Unknown(ValueError):
@@ -133,6 +135,49 @@ def _number(value):
     raise Unknown("Non-numeric operand")
 
 
+def _criterion(test):
+    """Handle numeric comparisons and literal Excel criteria; do not guess locale conversions."""
+    op = "="
+    if isinstance(test, str):
+        for symbol in ("<>", "<=", ">=", "<", ">", "="):
+            if test.startswith(symbol):
+                op, test = symbol, test[len(symbol):]
+                break
+        if re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?", test):
+            test = Decimal(test)
+        elif op not in ("=", "<>"):
+            raise Unknown("Collated criterion")
+        elif any(ch in test for ch in "*?~"):
+            # Excel wildcards are * and ?, with ~ escaping the following wildcard.
+            pattern = re.sub(r"~([*?~])", lambda m: "[" + m[1] + "]",
+                             test.casefold().replace("[", "[[]"))
+            def wildcard(value):
+                if isinstance(value, Error):
+                    raise Unknown("Error in criteria range")
+                hit = isinstance(value, str) and fnmatchcase(value.casefold(), pattern)
+                return hit if op == "=" else not hit
+            return wildcard
+        else:
+            test = test.casefold()
+    if isinstance(test, Error) or test is None:
+        raise Unknown("Error or empty criterion")
+    def matches(value):
+        if isinstance(value, Error):
+            raise Unknown("Error in criteria range")
+        if value is None:
+            return (op == "=" and test == "") or (op == "<>" and test != "")
+        if isinstance(value, str):
+            if isinstance(test, Decimal) and op in ("=", "<>"):
+                try:
+                    value = Decimal(value)
+                except ArithmeticError:
+                    return op == "<>"
+            else:
+                value = value.casefold()
+        return _COMPARE[op](value, test) if type(value) is type(test) else op == "<>"
+    return matches
+
+
 class Calculation:
     def __init__(self, book):
         self.epoch = MAC_EPOCH if book.date1904 else WINDOWS_EPOCH
@@ -140,16 +185,12 @@ class Calculation:
         self.sheets = {s.casefold(): s for s in sheets}
         self.values = {s: {} for s in sheets}
         self.formulas = {s: {} for s in sheets}
-        self.names, self.computed, self.busy = {}, {}, set()
+        self.names = defined_ranges(book.root)
+        self.computed, self.busy, self.sums = {}, set(), {}
         self.spills = {s: set() for s in sheets}
-        for item in children(first(book.root, "definedNames"), "definedName"):
-            index = int(item.get("localSheetId", -1))
-            scope = sheets[index] if 0 <= index < len(sheets) else None
-            self.names[scope, item.get("name", "").casefold()] = item.text or ""
 
     def resolve(self, ref, sheet):
-        key = ref.casefold()
-        defined = self.names.get((sheet, key), self.names.get((None, key)))
+        defined = resolve_name(self.names, ref, sheet)
         source, box = address(defined if defined is not None else ref, sheet)
         if source.casefold() not in self.sheets:
             raise Unknown(ref)
@@ -219,7 +260,81 @@ class Calculation:
             return _ARITHMETIC[op](_number(a), _number(b))
         raise Unknown(op)
 
+    def _sum(self, ref, sheet):
+        source, (left, top, right, bottom) = self.resolve(ref, sheet)
+        if left != right or bottom - top + 1 > len(self.values[source]):
+            return None  # rectangular and very sparse ranges use the normal iterator
+        key = source, left, top
+        end, total = self.sums.get(key, (top - 1, Decimal(0)))
+        if end > bottom:
+            return None
+        for row in range(end + 1, bottom + 1):
+            value = self.result(source, (row, left))
+            if isinstance(value, Error):
+                return value
+            if isinstance(value, Decimal):
+                total += value
+        self.sums[key] = bottom, total
+        return total
+
+    def _conditional(self, name, args, sheet):
+        # Compare the actual ranges row for row. Never take a sum from a cached formula.
+        counted = name.startswith("COUNT")
+        if name == "SUMIF" and len(args) in (2, 3):
+            args = [args[-1] if len(args) == 3 else args[0], *args[:2]]
+        pairs = args if counted else args[1:]
+        if not pairs or len(pairs) % 2 or name in ("COUNTIF", "SUMIF") and len(pairs) != 2:
+            raise Unknown(name)
+        if not counted and args[0][0] != "RANGE":
+            raise Unknown("Calculated range")
+        tests = []
+        size = None
+        for ref, test in zip(pairs[::2], pairs[1::2]):
+            if ref[0] != "RANGE":
+                raise Unknown("Calculated criterion range")
+            source, (left, top, right, bottom) = self.resolve(ref[1], sheet)
+            shape = bottom - top + 1, right - left + 1
+            if size and size != shape:
+                raise Unknown("Criteria ranges differ in size")
+            size = shape
+            tests.append((source, left, top, _criterion(self._eval(test, sheet))))
+        if not counted:
+            values, (x, y, end_x, end_y) = self.resolve(args[0][1], sheet)
+            if size != (end_y - y + 1, end_x - x + 1):
+                raise Unknown("Sum and criteria ranges differ in size")
+        height, width = size
+        if height * width > len(self.values[tests[0][0]]):
+            # A nonblank key bounds a whole-column join to actual source rows. If
+            # the criteria could match absent cells, never silently omit them.
+            anchor = next(((tab, col, row) for tab, col, row, match in tests
+                           if not any(match(v) for v in (None, "", Decimal(0)))), None)
+            if anchor is None:
+                raise Unknown("Sparse criteria may match blank cells")
+            tab, col, row = anchor
+            points = ((r - row, c - col) for r, c in self.values[tab]
+                      if row <= r < row + height and col <= c < col + width)
+        else:
+            points = ((r, c) for r in range(height) for c in range(width))
+        total = Decimal(0)
+        for r, c in points:
+            if all(matches(self.result(tab, (row + r, col + c))) for tab, col, row, matches in tests):
+                value = Decimal(1) if counted else self.result(values, (y + r, x + c))
+                if isinstance(value, Error):
+                    return value
+                if isinstance(value, Decimal):
+                    total += value
+        return total
+
     def _call(self, name, args, sheet):
+        if name == "SUM" and len(args) == 1 and args[0][0] == "RANGE":
+            result = self._sum(args[0][1], sheet)
+            if result is not None:
+                return result
+        if name in ("SUMIF", "SUMIFS", "COUNTIF", "COUNTIFS"):
+            return self._conditional(name, args, sheet)
+        if name == "COUNTA":
+            return Decimal(sum(value is not None for arg in args for value in
+                               (self._range(arg[1], sheet) if arg[0] == "RANGE" else [self._eval(arg, sheet)])))
         if not args and name in ("NA", "TRUE", "FALSE"):
             return Error("#N/A", intentional=True) if name == "NA" else name == "TRUE"
         if name in ("IF", "IFERROR", "IFNA") and len(args) in (2, 3):

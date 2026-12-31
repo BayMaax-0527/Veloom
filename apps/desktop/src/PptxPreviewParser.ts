@@ -61,6 +61,7 @@ interface LayoutOrMasterData {
   bodyStyles: Map<number, TextStyleDefaults>;
   otherStyles: Map<number, TextStyleDefaults>;
   decorativeBlocks: PptBlockPreview[];
+  warnings: string[];
   showMasterSp: boolean;
   themePath?: string;
   masterPath?: string;
@@ -215,7 +216,8 @@ async function extractSpTreeBlocks(opts: {
         [masterTxLayer, masterPh?.levelStyles, layoutPh?.levelStyles],
         styleFontColor,
         defaultFontPt,
-        defaultInk
+        defaultInk,
+        Boolean(opts.snapshot)
       );
 
       const hasVisual = Boolean(fill || fillImageDataUrl || borderColor);
@@ -257,7 +259,10 @@ async function extractSpTreeBlocks(opts: {
       continue;
     }
 
-    if (tag === "graphicFrame" && !opts.decorativeMode) {
+    if (tag === "graphicFrame" && (!opts.decorativeMode || opts.snapshot)) {
+      const frame = directChild(directChild(node, "nvGraphicFramePr"), "cNvPr");
+      if (opts.snapshot && boolAttr(frame, "hidden")) continue;
+      const frameName = attrLocal(frame, "name") ?? attrLocal(frame, "id") ?? "graphicFrame";
       const xfrmRes = parseXfrm(directChild(node, "xfrm"), slideW, slideH, opts.group);
       const tbl = elementsByLocal(node, "tbl")[0];
       if (tbl) {
@@ -284,7 +289,7 @@ async function extractSpTreeBlocks(opts: {
 
       const chartEl = elementsByLocal(node, "chart")[0];
       if (!chartEl || !xfrmRes.box) {
-        opts.warn?.("有图形对象缺少位置或不支持绘制。");
+        opts.warn?.(frameName + " 缺少位置或不支持绘制。");
         continue;
       }
       let chartTitle = "";
@@ -293,7 +298,7 @@ async function extractSpTreeBlocks(opts: {
       // Snapshots draw the chart in place. Retain the title-only block for the lightweight editor.
       if (opts.snapshot) {
         if (!chartRel) {
-          opts.warn?.("图表数据部件缺失，未绘制。");
+          opts.warn?.(frameName + " 图表数据部件缺失，未绘制。");
           continue;
         }
         const id = `${idPrefix}-b${++opts.seq.n}`;
@@ -361,7 +366,8 @@ async function parseMasterOrLayout(
   tracker: ZipByteTracker,
   budget: ImageBudget,
   themeCache: Map<string, ThemeInfo>,
-  masterData?: LayoutOrMasterData
+  masterData?: LayoutOrMasterData,
+  snapshot?: SlideSnapshotOptions
 ): Promise<LayoutOrMasterData | undefined> {
   const entry = findZipEntry(zip, partPath);
   if (!entry) return undefined;
@@ -430,7 +436,10 @@ async function parseMasterOrLayout(
   }
 
   const decorativeBlocks: PptBlockPreview[] = [];
+  const warnings: string[] = [];
   await extractSpTreeBlocks({
+    snapshot,
+    warn: snapshot ? (message) => warnings.push(partPath + " · " + message) : undefined,
     spTree,
     slideW,
     slideH,
@@ -440,7 +449,7 @@ async function parseMasterOrLayout(
     zip,
     tracker,
     budget,
-    idPrefix: masterData ? "ly" : "ms",
+    idPrefix: snapshot ? partPath : masterData ? "ly" : "ms",
     slideBg: bg.background ?? masterData?.background,
     decorativeMode: true,
     seq: { n: 0 },
@@ -457,6 +466,7 @@ async function parseMasterOrLayout(
     bodyStyles,
     otherStyles,
     decorativeBlocks,
+    warnings,
     showMasterSp: boolAttr(root, "showMasterSp") ?? true,
     themePath,
     masterPath,
@@ -574,7 +584,17 @@ export async function parseStyledPptxSlides(
         if (mPath) {
           masterData = masterCache.get(mPath);
           if (!masterData) {
-            masterData = await parseMasterOrLayout(zip, mPath, slideW, slideH, tracker, budget, themeCache);
+            masterData = await parseMasterOrLayout(
+              zip,
+              mPath,
+              slideW,
+              slideH,
+              tracker,
+              budget,
+              themeCache,
+              undefined,
+              snapshot
+            );
             if (masterData) masterCache.set(mPath, masterData);
           }
         }
@@ -586,7 +606,8 @@ export async function parseStyledPptxSlides(
           tracker,
           budget,
           themeCache,
-          masterData
+          masterData,
+          snapshot
         );
         if (layoutData) layoutCache.set(layoutPath, layoutData);
       } else if (layoutData.masterPath) {
@@ -618,14 +639,12 @@ export async function parseStyledPptxSlides(
 
     const blocks: PptBlockPreview[] = [];
     const showMasterSp = (boolAttr(slideRoot, "showMasterSp") ?? true) && (layoutData?.showMasterSp ?? true);
-    if (showMasterSp && masterData?.decorativeBlocks.length) {
-      for (const deco of masterData.decorativeBlocks) {
-        blocks.push({ ...deco, id: `s${i + 1}-${deco.id}` });
-      }
-    }
-    if (layoutData?.decorativeBlocks.length) {
-      for (const deco of layoutData.decorativeBlocks) {
-        blocks.push({ ...deco, id: `s${i + 1}-${deco.id}` });
+    for (const layer of [showMasterSp && masterData, layoutData]) {
+      if (!layer) continue;
+      for (const message of layer.warnings) warn(message);
+      for (const deco of layer.decorativeBlocks) {
+        // The chart callback uses the part-scoped id; reuse it on every inheriting slide.
+        blocks.push(snapshot ? deco : { ...deco, id: `s${i + 1}-${deco.id}` });
       }
     }
 

@@ -15,7 +15,7 @@ import {
 } from "./CrossSessionTools.js";
 import {
   buildGoalToolsPrompt,
-  executeGoalTool,
+  executeBoundGoalTool,
   GOAL_TOOL_DEFINITIONS,
   isGoalTool,
   type WorkspaceGoalBinding,
@@ -76,7 +76,7 @@ export async function executeCollabTool(
     return executeCrossSessionTool(name, args, bindings.crossSession);
   }
   if (bindings.goal && isGoalTool(name)) {
-    return executeGoalTool(name, args, bindings.goal);
+    return executeBoundGoalTool(name, args, bindings.goal);
   }
   return null;
 }

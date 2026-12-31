@@ -171,7 +171,8 @@ export function parseA1CellRef(cellRef: string): { row: number; col: number } | 
 export function parseExcelInputToOp(
   sheetName: string,
   cellRef: string,
-  rawText: string
+  rawText: string,
+  previousNumber?: number | null
 ): Extract<XlsxEditOp, { op: "set_cell" }> {
   const trimmed = rawText.trim();
   if (trimmed.startsWith("=") && trimmed.length > 1) {
@@ -180,11 +181,16 @@ export function parseExcelInputToOp(
   if (rawText === "") {
     return { op: "set_cell", sheet: sheetName, cell: cellRef, value: null };
   }
-  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)) {
-    const unsigned = trimmed.startsWith("-") ? trimmed.slice(1) : trimmed;
-    const isInteger = !unsigned.includes(".");
+  // Only existing numeric cells accept numeric display syntax. Text fields and CSV retain their input.
+  const percent = previousNumber != null && trimmed.endsWith("%");
+  let literal = percent ? trimmed.slice(0, -1) : trimmed;
+  if (previousNumber != null && /^-?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/.test(literal))
+    literal = literal.replaceAll(",", "");
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(literal)) {
+    const unsigned = literal.startsWith("-") ? literal.slice(1) : literal;
+    const isInteger = !percent && !unsigned.includes(".");
     const significantDigits = unsigned.replace(".", "").replace(/^0+/, "").length;
-    const num = Number(trimmed);
+    const num = Number(percent ? literal + "e-2" : literal);
     if (Number.isFinite(num) && significantDigits <= 15 && (!isInteger || Number.isSafeInteger(num))) {
       return { op: "set_cell", sheet: sheetName, cell: cellRef, value: num };
     }
@@ -198,6 +204,7 @@ export function cloneSpreadsheetData(data: SpreadsheetPreviewData): SpreadsheetP
     sheets: data.sheets.map((s) => ({
       ...s,
       rows: s.rows.map((r) => [...r]),
+      ...(s.numericRows ? { numericRows: s.numericRows.map((r) => [...r]) } : {}),
     })),
   };
 }
@@ -228,6 +235,7 @@ export function applyLocalXlsxOp(
     if (localRow < 0 || localCol < 0) return { data: next };
     while (target.rows.length <= localRow) {
       target.rows.push(new Array<string>(Math.max(1, target.totalCols)).fill(""));
+      target.numericRows?.push([]);
     }
     const row = target.rows[localRow]!;
     while (row.length <= localCol) row.push("");
@@ -240,6 +248,11 @@ export function applyLocalXlsxOp(
           ? ""
           : String(op.value);
     row[localCol] = display;
+    if (target.numericRows) {
+      const numbers = target.numericRows[localRow]!;
+      while (numbers.length <= localCol) numbers.push(null);
+      numbers[localCol] = typeof op.value === "number" && !op.formula ? op.value : null;
+    }
     target.totalRows = Math.max(target.totalRows, parsed.row + 1);
     target.totalCols = Math.max(target.totalCols, parsed.col + 1);
     return { data: next, dirtyKey: `${op.sheet}!${op.cell.toUpperCase()}` };
@@ -254,6 +267,7 @@ export function applyLocalXlsxOp(
     const width = Math.max(1, target.rows[0]?.length ?? target.totalCols);
     const blanks = Array.from({ length: count }, () => new Array<string>(width).fill(""));
     target.rows.splice(localIdx, 0, ...blanks);
+    target.numericRows?.splice(localIdx, 0, ...blanks.map(() => new Array<null>(width).fill(null)));
     target.totalRows += count;
     return { data: next };
   }
@@ -265,6 +279,7 @@ export function applyLocalXlsxOp(
     const localIdx = Math.max(0, op.startRow - 1 - (target.rowOffset ?? 0));
     if (localIdx < target.rows.length) {
       target.rows.splice(localIdx, count);
+      target.numericRows?.splice(localIdx, count);
     }
     target.totalRows = Math.max(0, target.totalRows - count);
     return { data: next };
@@ -280,6 +295,8 @@ export function applyLocalXlsxOp(
       while (r.length < localIdx) r.push("");
       r.splice(localIdx, 0, ...blanks);
     }
+    for (const numbers of target.numericRows ?? [])
+      numbers.splice(localIdx, 0, ...new Array<null>(count).fill(null));
     target.totalCols += count;
     return { data: next };
   }
@@ -292,6 +309,7 @@ export function applyLocalXlsxOp(
     for (const r of target.rows) {
       if (localIdx < r.length) r.splice(localIdx, count);
     }
+    for (const numbers of target.numericRows ?? []) numbers.splice(localIdx, count);
     target.totalCols = Math.max(0, target.totalCols - count);
     return { data: next };
   }

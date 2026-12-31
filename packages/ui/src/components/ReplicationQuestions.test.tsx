@@ -277,3 +277,25 @@ it("sends a new Loomi popup request without unsupported workbench keys even when
   for (const key of ["focusedCardId", "focusedTurnId", "focusedCardIds", "workId"])
     expect(Object.hasOwn(options, key)).toBe(false);
 });
+
+it.each(["pause", "clear"])(
+  "accepts %s as soon as Loomi resumes even while execution is pending",
+  async (action) => {
+    const { controlReplication, update } = await popup(false);
+    await update({ ...goal, status: "paused", question: undefined });
+    let finish!: () => void;
+    controlReplication.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve({ ok: true });
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "继续推进持续目标" }));
+    expect(controlReplication).toHaveBeenCalledWith(sessionId, "resume");
+    await update({ ...goal, status: "active", activation: "armed", question: undefined });
+    fireEvent.click(
+      screen.getByRole("button", { name: action === "pause" ? "暂停持续目标" : "清除持续目标" })
+    );
+    expect(controlReplication).toHaveBeenLastCalledWith(sessionId, action);
+    finish();
+  }
+);

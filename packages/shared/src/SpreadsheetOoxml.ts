@@ -8,6 +8,7 @@ import {
   readBoundedZipText,
   type ZipByteTracker,
 } from "./SafeOfficeZip.js";
+import { formatNumber, spreadsheetFormats } from "./SpreadsheetFormats.js";
 
 export interface ParsedSpreadsheetCell {
   col: number;
@@ -119,7 +120,15 @@ export function extractExcelJsCell(cell: ExcelJS.Cell, col: number): ParsedSprea
  * Formats an ExcelJS cell for visual preview grids safely without crashing on
  * broken shared formulas or richText hyperlinks.
  */
-export function formatExcelJsPreviewCell(cell: ExcelJS.Cell): string {
+export function formatExcelJsPreviewCell(cell: ExcelJS.Cell, displayFormat = false): string {
+  const item = excelJsPreviewCell(cell, displayFormat);
+  return typeof item === "string" ? item : item.text;
+}
+
+export function excelJsPreviewCell(
+  cell: ExcelJS.Cell,
+  displayFormat = true
+): string | { text: string; numeric: number } {
   let val: unknown;
   try {
     val = cell.type === ExcelJS.ValueType.Formula ? (cell.result ?? cell.value) : cell.value;
@@ -127,6 +136,11 @@ export function formatExcelJsPreviewCell(cell: ExcelJS.Cell): string {
     return "";
   }
   if (val === null || val === undefined) return "";
+  if (displayFormat && typeof val === "number")
+    return {
+      numeric: val,
+      text: cell.numFmt && cell.numFmt !== "General" ? formatNumber(val, cell.numFmt) : String(val),
+    };
   if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
     return String(val);
   }
@@ -346,13 +360,13 @@ export class EmptyFormulaCaches {
   }
 }
 
-async function parseDateStyles(zip: JSZip, tracker: ZipByteTracker): Promise<Set<number>> {
-  const dateStyles = new Set<number>();
+async function parseCellStyles(zip: JSZip, tracker: ZipByteTracker) {
+  const styles = { dates: new Set<number>(), formats: new Map<number, string>() };
   const entry = findZipEntry(zip, "xl/styles.xml");
-  if (!entry) return dateStyles;
+  if (!entry) return styles;
   try {
     const root = parseLenientXml(await readBoundedZipText(entry, tracker));
-    if (!root) return dateStyles;
+    if (!root) return styles;
     const customFmts = new Map<number, string>();
     for (const fmt of elementsByLocalName(root, "numFmt")) {
       const id = Number(fmt.getAttribute("numFmtId"));
@@ -365,7 +379,10 @@ async function parseDateStyles(zip: JSZip, tracker: ZipByteTracker): Promise<Set
         if (node.nodeType !== 1 || (node as Element).localName !== "xf") continue;
         const numFmtId = Number((node as Element).getAttribute("numFmtId"));
         if (Number.isInteger(numFmtId) && isExcelDateNumFmt(numFmtId, customFmts.get(numFmtId))) {
-          dateStyles.add(idx);
+          styles.dates.add(idx);
+        } else {
+          const code = customFmts.get(numFmtId) ?? spreadsheetFormats[numFmtId];
+          if (code) styles.formats.set(idx, code);
         }
         idx += 1;
       }
@@ -373,7 +390,7 @@ async function parseDateStyles(zip: JSZip, tracker: ZipByteTracker): Promise<Set
   } catch {
     // ignore optional style parsing faults
   }
-  return dateStyles;
+  return styles;
 }
 
 async function parseDrawingImages(
@@ -432,7 +449,7 @@ async function parseDrawingImages(
  */
 export async function parseXlsxOoxmlFallback(
   zip: JSZip,
-  opts?: { signal?: AbortSignal; includeImages?: boolean }
+  opts?: { signal?: AbortSignal; includeImages?: boolean; preview?: boolean }
 ): Promise<ParsedSpreadsheetSheet[]> {
   opts?.signal?.throwIfAborted();
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
@@ -444,7 +461,7 @@ export async function parseXlsxOoxmlFallback(
   const wbPr = elementsByLocalName(wbRoot, "workbookPr")[0];
   const date1904 = /^(1|true)$/i.test(wbPr?.getAttribute("date1904") ?? "");
   const wbRels = await readRelations(zip, "xl/workbook.xml", tracker);
-  const dateStyles = await parseDateStyles(zip, tracker);
+  const styles = await parseCellStyles(zip, tracker);
 
   const sharedStrings: string[] = [];
   const sstEntry = findZipEntry(zip, "xl/sharedStrings.xml");
@@ -566,11 +583,12 @@ export async function parseXlsxOoxmlFallback(
               const styleAttr = cellEl.getAttribute("s");
               const styleIdx = styleAttr !== null && styleAttr !== "" ? Number(styleAttr) : -1;
               if (Number.isFinite(num)) {
-                if (styleIdx >= 0 && dateStyles.has(styleIdx)) {
+                if (styleIdx >= 0 && styles.dates.has(styleIdx)) {
                   text = formatExcelSerialDate(num, date1904) ?? String(num);
                 } else {
                   numeric = num;
-                  text = String(num);
+                  const code = opts?.preview && styles.formats.get(styleIdx);
+                  text = code ? formatNumber(num, code) : String(num);
                 }
               } else {
                 text = rawV ?? "";
@@ -582,7 +600,7 @@ export async function parseXlsxOoxmlFallback(
             issue = "公式无缓存值";
           }
 
-          if (!text && !formula && !issue) continue;
+          if (!text && !formula && !issue && numeric === undefined) continue;
           rowCells.push({ col, text, numeric, formula, issue });
           if (col > totalCols) totalCols = col;
         }

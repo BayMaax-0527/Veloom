@@ -111,6 +111,124 @@ def deck(output, trigger="after_previous"):
 
 
 class NativeDeckTest(unittest.TestCase):
+    def test_rebind_nonempty_paragraphs_without_overwriting_a_custom_selection(self):
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        body = label(slide, "A", 40, 50, 350, 360, 18)
+        body.text = "A\n\nC"
+        apply_pptx_timing_preset(slide, "paragraph_fade")
+
+        def indices():
+            return [int(e.get("st")) for e in slide.element.findall(
+                ".//" + pq("p:animEffect") + "//" + pq("p:pRg"))]
+
+        self.assertEqual(indices(), [0, 2])
+        paginate_pptx_text(prs, slide, body, ["A", "B", "C"])
+        self.assertEqual(indices(), [0, 1, 2])
+        paginate_pptx_text(prs, slide, body, ["A", "", "C"], preset="fade")
+        self.assertEqual(indices(), [0, 2])
+        # A deliberate static middle paragraph must remain static on later edits.
+        body.text_frame.paragraphs[1].text = "Always visible"
+        timing = slide.element.find(pq("p:timing"))
+        before = ET.tostring(timing)
+        paginate_pptx_text(prs, slide, body, ["A", "Always visible", "C", "D"])
+        self.assertEqual(ET.tostring(slide.element.find(pq("p:timing"))), before)
+        self.assertEqual(indices(), [0, 2])
+        # A fade-out has the same filter name but is not a paragraph entrance.
+        apply_pptx_timing_preset(slide, "paragraph_fade")
+        for effect in slide.element.iter(pq("p:animEffect")):
+            effect.set("transition", "out")
+        before = ET.tostring(slide.element.find(pq("p:timing")))
+        paginate_pptx_text(prs, slide, body, ["A", "B", "C", "D", "E"])
+        self.assertEqual(ET.tostring(slide.element.find(pq("p:timing"))), before)
+
+    def test_automatic_group_keeps_order_and_spacing_when_first_box_grows(self):
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        body = label(slide, "A", 20, 50, 340, 220, 20)
+        tail = label(slide, "B", 20, 300, 340, 120, 20)
+        preset = {"animation": "paragraph_fade", "trigger": "after_previous", "duration_ms": 700, "delay_ms": 200}
+        apply_pptx_timing_preset(slide, preset)
+        paginate_pptx_text(prs, slide, body, ["First", "Second"])
+        stream = BytesIO()
+        prs.save(stream)
+        stream.seek(0)
+        xml = Presentation(stream).slides[0].element
+        cues = []
+        for effect in xml.iter(pq("p:animEffect")):
+            owner = next(effect.iterancestors(pq("p:cTn")))
+            step = next(owner.iterancestors(pq("p:cTn")))
+            cues.append((int(next(effect.iter(pq("p:spTgt"))).get("spid")),
+                         int(next(effect.iter(pq("p:pRg"))).get("st")),
+                         owner.get("nodeType"), int(next(step.iter(pq("p:cond"))).get("delay"))))
+        self.assertEqual(cues, [(body.shape_id, 0, "withEffect", 0), (body.shape_id, 1, "afterEffect", 900),
+                                (tail.shape_id, 0, "afterEffect", 1800)])
+        paginate_pptx_text(prs, slide, body, ["Shorter"], preset=preset)
+        effects = slide.element.iter(pq("p:animEffect"))
+        self.assertEqual([int(next(e.iter(pq("p:spTgt"))).get("spid")) for e in effects],
+                         [body.shape_id, tail.shape_id])
+
+    def test_decimal_and_closing_punctuation_stay_with_their_text(self):
+        for width in (214, 160):
+            prs = Presentation()
+            slide = prs.slides.add_slide(prs.slide_layouts[6])
+            shape = slide.shapes.add_textbox(0, 0, Pt(width), Pt(32))
+            shape.text = "正文"
+            shape.text_frame.paragraphs[0].runs[0].font.size = Pt(16)
+            before = "本月税率为12.35%，与上个月相同且符合本期政策规定。"
+            pages = paginate_pptx_text(prs, slide, shape, before)
+            parts = [p.shapes[0].text for p in pages]
+            self.assertGreater(len(parts), 1)
+            self.assertEqual("".join(parts), before)
+            self.assertTrue(any("12.35%" in part for part in parts), parts)
+            self.assertFalse(any(part.startswith(("，", "。")) for part in parts), parts)
+
+    def test_transition_and_paragraph_binding_are_independent(self):
+        for preset in ("fade", {"transition": "fade"}, None, "paragraph_fade"):
+            prs = Presentation()
+            slide = prs.slides.add_slide(prs.slide_layouts[6])
+            title = label(slide, "Title", 40, 20, 380, 64, 22)
+            body = label(slide, "Body", 40, 120, 380, 340, 14)
+            body.text = "A\nB\nC\nD\nE"
+            apply_pptx_timing_preset(slide, {"animation": "paragraph_fade",
+                                        "shape_ids": [title.shape_id, body.shape_id], "duration_ms": 700})
+            paginate_pptx_text(prs, slide, body, ["New"], preset=preset)
+            stream = BytesIO()
+            prs.save(stream)
+            stream.seek(0)
+            xml = Presentation(stream).slides[0].element
+            targets = list(xml.iter(pq("p:spTgt")))
+            self.assertEqual([int(n.get("spid")) for n in targets], [title.shape_id] * 2 + [body.shape_id] * 2)
+            self.assertTrue(all(n.get("st") == n.get("end") == "0" for n in xml.iter(pq("p:pRg"))))
+            self.assertEqual(next(xml.iter(pq("p:animEffect"))).find(".//" + pq("p:cTn")).get("dur"), "700")
+            ids = [item.get("id") for item in xml.iter(pq("p:cTn"))]
+            self.assertEqual(len(set(ids)), len(ids))
+            if preset:
+                self.assertIsNotNone(xml.find(pq("p:transition") + "/" + pq("p:fade")))
+
+    def test_group_animation_and_table_text_are_real_objects(self):
+        prs = Presentation()
+        s = prs.slides.add_slide(prs.slide_layouts[6])
+        table = s.shapes.add_table(1, 2, 0, 0, Pt(320), Pt(90)).table
+        cell = table.cell(0, 0)
+        cell.text = "唯一指标"
+        cell.text_frame.paragraphs[0].runs[0].font.size = Pt(44)
+        item = label(s, "Group", 0, 180, 180, 80, 22)
+        apply_pptx_timing_preset(s, "paragraph_fade")
+        group = s.shapes.add_group_shape([item])
+        for node in s.element.iter(pq("p:spTgt")):
+            node.set("spid", str(group.shape_id))
+            node.remove(node.find(pq("p:txEl")))
+        stream = BytesIO()
+        prs.save(stream)
+        stream.seek(0)
+        data = inspect_pptx_reference(stream)
+        self.assertEqual(data["characters_by_size"][44], 4)
+        info = data["slides"][0]
+        self.assertEqual(info["characters"], 9)
+        self.assertEqual(info["issues"], [])
+        self.assertEqual(info["animations"][0]["shape_id"], group.shape_id)
+
     def test_reverse_and_flow(self):
         count, target_id = deck("Reversal.pptx")
         self.assertGreater(count, 1)
@@ -328,6 +446,63 @@ def report():
 
 
 class NativeWordTest(unittest.TestCase):
+    def test_cell_amounts_do_not_join_across_paragraphs_breaks_or_tabs(self):
+        doc = Document()
+        doc.add_paragraph("合计 1234")
+        table = doc.add_table(rows=1, cols=4)
+        table.cell(0, 0).text = "12"
+        table.cell(0, 0).add_paragraph("34")
+        table.cell(0, 1).text = "12\n34"
+        table.cell(0, 2).text = "12\t34"
+        cell = table.cell(0, 3)
+        cell.text = "12"
+        cell.paragraphs[0].add_run("34").bold = True
+        stream = BytesIO()
+        doc.save(stream)
+        stream.seek(0)
+        reopened = Document(stream)
+        for col in range(4):
+            with self.subTest(col=col):
+                address = [0, 0, col]
+                check = {"table": address, "paragraph": 0}
+                self.assertEqual(audit_docx_content(reopened, [check])["ok"], col == 3)
+                self.assertEqual(audit_docx_content(reopened, [{"table": address, "value": "12"}])["ok"], col != 3)
+
+    def test_logical_table_grid_and_wrapped_content(self):
+        d = Document()
+        p = d.add_paragraph("原期金额为 900。")
+        table = d.add_table(rows=2, cols=3)
+        table.cell(0, 0).merge(table.cell(1, 1)).text = "合计"
+        table.cell(0, 2).text = "900"
+        table.cell(1, 2).text = "30"
+        for item in (p._p, table._tbl):
+            control = OxmlElement("w:sdt")
+            item.addprevious(control)
+            mark(control, "sdtContent").append(item)
+        d.add_paragraph("Other")
+        stream = BytesIO()
+        d.save(stream)
+        stream.seek(0)
+        view = inspect_docx_reference(stream)
+        self.assertEqual([p["text"] for p in view["paragraphs"]], ["原期金额为 900。", "Other"])
+        rows = view["tables"][0]["rows"]
+        self.assertEqual(rows[0]["cells"][0]["column_span"], 2)
+        self.assertEqual(rows[0]["cells"][0]["row_span"], 2)
+        self.assertEqual(rows[1]["cells"][1]["anchor"], [0, 0])
+        index = [item["text"] for item in rows[0]["cells"]].index("900")
+        self.assertEqual(index, 2)
+        update_docx_content(d, {"原期金额为 900": "本期金额为 1,240"}, tables={(0, 0, index): "1,240"})
+        set_docx_pagination(d, break_before=[0], repeat_headers={0: 1})
+        stream = BytesIO()
+        d.save(stream)
+        stream.seek(0)
+        reopened = Document(stream)
+        self.assertEqual([node.text for node in reopened.element.body.iter(wq("w:t"))],
+                         ["本期金额为 1,240。", "合计", "1,240", "30", "Other"])
+        self.assertTrue(audit_docx_content(reopened, [{"table": (0, 0, 2), "paragraph": 0}])["ok"])
+        self.assertTrue(audit_docx_content(reopened, [{"table": (0, 1, 1), "value": "合计"}])["ok"])
+        self.assertIsNotNone(p._p.find(".//" + wq("w:pageBreakBefore")))
+
     def test_report(self):
         edit = report()
         self.assertEqual(edit["refreshed"], ["QuarterTotal"])
@@ -359,12 +534,28 @@ class NativeWordTest(unittest.TestCase):
         doc = Document("Quarterly.docx")
         amounts = [int(row.cells[2].text) for row in doc.tables[1].rows[1:]]
         self.assertEqual([sum(amounts[a:a+10]) for a in (0, 10, 20)], [510, 430, 300])
-        facts = [{"table": [0, 4, 1], "paragraph": 1, "reference": "QuarterTotal", "value": "1,240"},
+        facts = [{"table": [0, 4, 1], "paragraph": 1, "reference": "QuarterTotal", "value": "1,240",
+                  "quote": "第四季度的净额为 1,240 万元"},
                  {"header": 0, "footer": 1, "value": "第四季度"},
                  {"header": 1, "value": "门店附表     /     2026 年第四季度"},
-                 {"table": [0, 1, 1], "paragraph": 3}]
+                 {"table": [0, 1, 1], "paragraph": 3, "quote": "10 月的 510 万元"}]
         verified = audit_docx_content(doc, facts)
         self.assertEqual(verified, {"ok": True, "verified": 4, "issues": []})
+        position = doc.paragraphs[1].text.index("1,240")
+        by_span = {"table": [0, 4, 1], "paragraph": 1, "span": [position, position + 5]}
+        self.assertTrue(audit_docx_content(doc, [by_span])["ok"])
+        mixed = Document("Quarterly.docx")
+        mixed.paragraphs[1].text = "2026 年第四季度的净额为 900 万元。上季净额为 1,240 万元。"
+        self.assertFalse(audit_docx_content(mixed, [by_span])["ok"])
+        self.assertFalse(audit_docx_content(mixed, facts)["ok"])
+        bare = {k: v for k, v in facts[0].items() if k != "quote"}
+        unchecked = audit_docx_content(mixed, [bare])
+        self.assertFalse(unchecked["ok"])
+        self.assertEqual(unchecked["verified"], 0)
+        self.assertEqual(unchecked["matches"][0]["paragraph"], mixed.paragraphs[1].text)
+        self.assertFalse(audit_docx_content(mixed, [{**bare, "quote": "1,240"}])["ok"])
+        mixed.paragraphs[1].text = "1,240 and 240"
+        self.assertFalse(audit_docx_content(mixed, [{"paragraph": 1, "value": "240", "span": [2, 5]}])["ok"])
         doc.paragraphs[1].runs[3].text = "900"
         doc.save("Stale.docx")
         errors = audit_docx_content(Document("Stale.docx"), facts)

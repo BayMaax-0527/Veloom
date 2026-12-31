@@ -175,7 +175,7 @@ export async function snapshotWord(
     return raw ? parseXmlDoc(raw) : null;
   }
   const style = wordStyles(await related("styles"));
-  const number = wordNumbering(await related("numbering"));
+  const number = wordNumbering(await related("numbering"), (message) => warnings.add(message));
   const useEvenHeaders = on(child(await related("settings"), "evenAndOddHeaders"));
   if (elementsByLocal(body, "footnoteReference").length || elementsByLocal(body, "endnoteReference").length)
     warnings.add("脚注或尾注未参与分页。");
@@ -206,9 +206,12 @@ export async function snapshotWord(
     return `<img src="${src}" style="${size}" alt="">`;
   }
 
-  async function paragraph(node: Element, links: Relations) {
+  const pageSeparator = "<!--page-break-->";
+  async function paragraph(node: Element, links: Relations, multipleColumns: boolean) {
     const fmt = style(node);
     const pieces = [escapeText(number(fmt.numbering))];
+    const pageStarts = new Set<number>();
+    if (fmt.pageBreak) pageStarts.add(0);
     let field = "";
     let value = false;
     const write = (markup: string) => {
@@ -251,8 +254,10 @@ export async function snapshotWord(
           write(await drawing(n, links));
         } else if (tag === "br" || tag === "cr") {
           const type = attrLocal(n, "type");
-          if (type === "page" || type === "column") pieces.push("");
-          else write("<br>");
+          if (type === "page" || type === "column") {
+            if (type === "page") pageStarts.add(pieces.length);
+            pieces.push("");
+          } else write("<br>");
         } else if (tag === "t" || tag === "tab" || tag === "noBreakHyphen" || tag === "softHyphen") {
           const body =
             tag === "t"
@@ -269,22 +274,23 @@ export async function snapshotWord(
     await append(node);
     return pieces
       .map((body, i) => {
+        const pageBreak = multipleColumns && pageStarts.has(i);
         const extra =
-          (fmt.pageBreak || i > 0 ? "break-before:column;" : "") +
+          (!pageBreak && (fmt.pageBreak || i > 0) ? "break-before:column;" : "") +
           (i > 0 ? "text-indent:0;margin-top:0;" : "");
-        return `<p style="${fmt.css}${extra}">${body || "<br>"}</p>`;
+        return `${pageBreak ? pageSeparator : ""}<p style="${fmt.css}${extra}">${body || "<br>"}</p>`;
       })
       .join("");
   }
 
-  async function render(nodes: Element[], links: Relations): Promise<string> {
+  async function render(nodes: Element[], links: Relations, multipleColumns = false): Promise<string> {
     const result: string[] = [];
     for (const n of nodes) {
       options.signal?.throwIfAborted();
       result.push(
         n.localName === "tbl"
           ? await tableHtml(n, (cell) => render(blocks(cell), links))
-          : await paragraph(n, links)
+          : await paragraph(n, links, multipleColumns)
       );
     }
     return result.join("");
@@ -321,7 +327,7 @@ export async function snapshotWord(
       warnings.add("自定义栏宽按等宽栏呈现。");
     await readBands(sect, "header", headers);
     await readBands(sect, "footer", footers);
-    const content = await render(nodes, rels);
+    const content = await render(nodes, rels, d.count > 1);
     // Same static CSS in measurement and capture. Chromium does line wrapping and
     // fragmentation using the installed fonts, including automatic continuation pages.
     const style = `
@@ -332,27 +338,33 @@ export async function snapshotWord(
       td{padding:0 5.4pt}
       .PAGE::after,.NUMPAGES::after{content:"1"}
     `;
-    const strip = `<main class="flow">${content}</main>`;
-    const probe = pageHtml(d.innerWidth, d.innerHeight, strip, style + "html,body{overflow:visible}");
-    const width = await measureWidth(probe, d.innerWidth, d.innerHeight, options.signal);
-    options.signal?.throwIfAborted();
-    const stride = d.innerWidth + d.gap;
-    const count = Math.max(1, Math.ceil(Math.round(((width + d.gap) * d.count) / stride) / d.count));
+    // Chromium's multicol layout forces a column for either CSS break type.
+    // A hard page break starts a fresh strip even in the first of several columns.
     displayed = numAttr(child(sect, "pgNumType"), "start") ?? displayed;
-    layouts.push({
-      d,
-      style,
-      strip,
-      stride,
-      count,
-      start: pageCount + 1,
-      displayed,
-      first: on(child(sect, "titlePg")),
-      headers: new Map(headers),
-      footers: new Map(footers),
-    });
-    pageCount += count;
-    displayed += count;
+    const sectionStart = pageCount;
+    for (const fragment of content.split(pageSeparator)) {
+      if (!fragment && content) continue;
+      const strip = `<main class="flow">${fragment}</main>`;
+      const probe = pageHtml(d.innerWidth, d.innerHeight, strip, style + "html,body{overflow:visible}");
+      const width = await measureWidth(probe, d.innerWidth, d.innerHeight, options.signal);
+      options.signal?.throwIfAborted();
+      const stride = d.innerWidth + d.gap;
+      const count = Math.max(1, Math.ceil(Math.round(((width + d.gap) * d.count) / stride) / d.count));
+      layouts.push({
+        d,
+        style,
+        strip,
+        stride,
+        count,
+        start: pageCount + 1,
+        displayed,
+        first: pageCount === sectionStart && on(child(sect, "titlePg")),
+        headers: new Map(headers),
+        footers: new Map(footers),
+      });
+      pageCount += count;
+      displayed += count;
+    }
   }
 
   const pages: SnapshotPage[] = [];

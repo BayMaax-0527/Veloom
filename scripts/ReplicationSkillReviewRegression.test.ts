@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath } from "node:fs/promises";
+import { mkdtemp, readFile, realpath } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { personalSkillReview, personalSkillSave } from "@veloom/shared/PersonalS
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { PersonalSkillReviewDecision, StreamEvent } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
-import { preparePersonalSkillDraft } from "../apps/desktop/src/PersonalSkillDraft.js";
+import { preparePersonalSkillDraft, type RehearseFiles } from "../apps/desktop/src/PersonalSkillDraft.js";
 import { SessionScratchWorkspace } from "../apps/desktop/src/SessionScratchWorkspace.js";
 
 const hook = registerHooks({
@@ -25,7 +25,7 @@ const hook = registerHooks({
     };
   },
 });
-const { executeSavePersonalSkillTool, resolvePendingPersonalSkillReview } = await import(
+const { editedReviewPrompt, executeSavePersonalSkillTool, resolvePendingPersonalSkillReview } = await import(
   "../apps/desktop/src/PersonalSkillTool.js"
 );
 const { prepareReplicationTurn } = await import("../apps/desktop/src/ReplicationTurn.js");
@@ -95,6 +95,9 @@ async function reviewHarness(
   return { rt, requests, submit, review, decide, windows, refreshed, finished: () => finished };
 }
 
+function generated(primaryFile = "sample.xlsx", outputText = "checked") {
+  return { files: [primaryFile], primaryFile, outputText };
+}
 const meta = {
   name: "总部 月结",
   description: "按归属部门核对内部交易",
@@ -102,9 +105,9 @@ const meta = {
   targetFormat: "xlsx",
 };
 test("分四批提交超过 512 KiB 的复刻技能只审阅一次，跨任务隔离，编辑单片并原位重审", async (t) => {
-  const f = await reviewHarness(t);
+  const f = await reviewHarness(t, false, async () => generated());
   const shards = Array.from({ length: 16 }, (_, i) => ({
-    name: "s" + i,
+    name: i === 0 ? "parameters" : "s" + i,
     contentMarkdown: "账".repeat(14 * 1024) + String(i),
   }));
   assert.ok(Buffer.byteLength(JSON.stringify(shards)) > 512 * 1024);
@@ -119,6 +122,7 @@ test("分四批提交超过 512 KiB 的复刻技能只审阅一次，跨任务�
   assert.equal(f.requests.length, 0);
   assert.equal(f.finished(), 0);
   assert.equal((await f.submit({}, "another")).isError, true);
+  assert.ok(JSON.parse((await f.submit({})).outputText).rehearsal.primaryFile);
   const saved = f.submit({});
   const req = await f.review(0);
   assert.deepEqual(req.draft.shards, shards);
@@ -127,11 +131,12 @@ test("分四批提交超过 512 KiB 的复刻技能只审阅一次，跨任务�
     approved: true,
     shards: [{ name: "s1", contentMarkdown: "按单据归属部门抵销" }],
   });
-  assert.ok(approved.skill, approved.error);
+  assert.ok(approved.ok, approved.error);
   assert.equal((await saved).isError, undefined);
+  const { id } = JSON.parse((await f.submit({})).outputText);
+  assert.ok(id);
   assert.equal(f.requests.length, 1);
   assert.equal(f.finished(), 1);
-  const id = approved.skill.id;
   const original = await f.rt.configStore.readPersonalSkill(id);
   assert.equal(original.shards?.[1].contentMarkdown, "按单据归属部门抵销");
   assert.equal(original.shards?.length, 16);
@@ -164,12 +169,16 @@ test("分四批提交超过 512 KiB 的复刻技能只审阅一次，跨任务�
 });
 
 test("主窗口隐藏时由 Loomi 浮窗审阅，终止后原卡片失效，分批修改不丢失", async (t) => {
-  const f = await reviewHarness(t, true);
-  const changes = ["source", "amount", "layout", "audit"].map((name) => ({ name, contentMarkdown: name }));
+  const f = await reviewHarness(t, true, async () => generated());
+  const changes = ["source", "amount", "parameters", "audit"].map((name) => ({
+    name,
+    contentMarkdown: name,
+  }));
   const stages = await Promise.all(changes.map((part) => f.submit({ shards: [part], stageOnly: true })));
   for (const a of stages) assert.ok(!a.isError, a.outputText);
   const controller = new AbortController();
-  const first = f.submit(meta, "first", undefined, controller.signal);
+  await f.submit(meta);
+  const first = f.submit({}, "first", undefined, controller.signal);
   const req = await f.review(0);
   assert.equal(f.rt.loomiSkillReviewOpen, true);
   assert.deepEqual(f.windows, ["popup"]);
@@ -181,7 +190,8 @@ test("主窗口隐藏时由 Loomi 浮窗审阅，终止后原卡片失效，分�
   await first;
   assert.equal(f.rt.loomiSkillReviewOpen, false);
   assert.equal((await f.decide(req, { approved: true })).ok, false);
-  const again = f.submit({ ...meta, shards: changes }, "next");
+  await f.submit({ ...meta, shards: changes }, "next");
+  const again = f.submit({}, "next");
   const approved = await f.decide(await f.review(1), { approved: true });
   assert.ok(approved.skill, approved.error);
   await again;
@@ -236,7 +246,23 @@ test("name isolation: update by name binds the intended kind after combining sta
   const actual = await preparePersonalSkillDraft(f.rt, { ...update, stepsMarkdown: body });
   assert.ok("overwriteManagedId" in actual);
   assert.equal(actual.overwriteManagedId, normal.id);
-  const active = await preparePersonalSkillDraft(f.rt, update, { mode: "replicate" });
+  const learning = { sessionId: "main", runId: "another" };
+  const partial = await preparePersonalSkillDraft(f.rt, update, { mode: "replicate" }, learning);
+  assert.ok("staged" in partial && !partial.rehearsal);
+  const trial = await preparePersonalSkillDraft(
+    f.rt,
+    { parametersMarkdown: "金额以元计" },
+    { mode: "replicate" },
+    {
+      ...learning,
+      rehearse: async (draft) => {
+        assert.equal(draft.overwriteManagedId, reference.id);
+        return generated();
+      },
+    }
+  );
+  assert.ok("staged" in trial && trial.rehearsal);
+  const active = await preparePersonalSkillDraft(f.rt, update, { mode: "replay", skillId: reference.id });
   assert.ok("overwriteManagedId" in active);
   assert.equal(active.overwriteManagedId, reference.id);
   const context = { sessionId: "main", runId: "partial" };
@@ -255,9 +281,10 @@ test("name isolation: update by name binds the intended kind after combining sta
 });
 
 test("completed replay can update a unique personal skill by name without asking for internal IDs", async (t) => {
-  const f = await reviewHarness(t);
-  const shards = ["source", "policy", "layout", "audit"].map((name) => ({ name, contentMarkdown: name }));
-  const creating = f.submit({ ...meta, shards });
+  const f = await reviewHarness(t, false, async () => generated());
+  const shards = ["source", "policy", "parameters", "audit"].map((name) => ({ name, contentMarkdown: name }));
+  await f.submit({ ...meta, shards });
+  const creating = f.submit({});
   const saved = await f.decide(await f.review(0), { approved: true });
   await creating;
   assert.ok(saved.skill);
@@ -285,7 +312,7 @@ test("a candidate without a generated file cannot pass, metadata needs no rerun 
   const f = await reviewHarness(t, false, async (draft, files) => {
     generations.push(draft.body);
     assert.deepEqual(files.sources, ["input.xlsx"]);
-    return { files: draft.body === "900" ? [] : ["fresh.xlsx"], outputText: "read back" };
+    return generations.length === 1 ? { files: [], outputText: "interrupted" } : generated("fresh.xlsx");
   });
   const first = await f.submit({
     ...meta,
@@ -318,7 +345,7 @@ test("a candidate without a generated file cannot pass, metadata needs no rerun 
 
 test("description-only edits leave the independently generated candidate intact", async (t) => {
   let runs = 0;
-  const f = await reviewHarness(t, true, async () => ({ outputText: "generated", files: [String(++runs)] }));
+  const f = await reviewHarness(t, true, async () => generated(String(++runs) + ".xlsx"));
   const staged = await f.submit({ ...meta, parametersMarkdown: "金额 0.00" });
   assert.equal(JSON.parse(staged.outputText).staged, true);
   const save = f.submit({});
@@ -329,10 +356,7 @@ test("description-only edits leave the independently generated candidate intact"
 });
 
 test("a hidden interactive window can finish rehearsal and retain its one review without granting save", async (t) => {
-  const f = await reviewHarness(t, false, async (draft) => ({
-    files: ["report.xlsx"],
-    outputText: draft.body,
-  }));
+  const f = await reviewHarness(t, false, async (draft) => generated("report.xlsx", draft.body));
   f.rt.mainWindow!.isVisible = () => false;
   const result = await f.submit({
     name: "收入月结",
@@ -355,10 +379,9 @@ test("a hidden interactive window can finish rehearsal and retain its one review
 });
 
 test("Loomi hands the reviewed revision and its new output to the next round, scoped to one goal", async (t) => {
-  const f = await reviewHarness(t, true, async (draft) => ({
-    files: [draft.body === "本期按单号去重" ? "reviewed.xlsx" : "initial.xlsx"],
-    outputText: "checked",
-  }));
+  const f = await reviewHarness(t, true, async (draft) =>
+    generated(draft.body === "本期按单号去重" ? "reviewed.xlsx" : "initial.xlsx")
+  );
   await f.submit({ ...meta, parametersMarkdown: "金额 0.00", rehearse: {} });
   const save = f.submit({});
   await f.decide(await f.review(0), { approved: true, body: "本期按单号去重" });
@@ -393,7 +416,7 @@ test("Loomi hands the reviewed revision and its new output to the next round, sc
 });
 
 test("approval of an edited parameter table does not cover a later model change", async (t) => {
-  const f = await reviewHarness(t, true, async () => ({ files: ["sample.xlsx"], outputText: "待核对" }));
+  const f = await reviewHarness(t, true, async () => generated());
   await f.submit({ ...meta, parametersMarkdown: "金额 0.00" });
   const initial = f.submit({});
   const first = await f.review(0);
@@ -414,7 +437,7 @@ test("one work item keeps core logic and adaptable parameters distinct across re
   const f = await reviewHarness(t, false, async (draft) => {
     assert.equal(draft.body, logic);
     assert.equal(draft.shards?.find((s) => s.name === "parameters")?.contentMarkdown, baseline);
-    return { files: ["monthly.xlsx"], outputText: "月报" };
+    return generated("monthly.xlsx", "月报");
   });
   const staged = await f.submit({
     name: "周转箱月报",
@@ -451,4 +474,133 @@ test("one work item keeps core logic and adaptable parameters distinct across re
   assert.equal(after.body, before.body);
   assert.notDeepEqual(after.shards, before.shards);
   assert.equal((await f.rt.configStore.listManagedPersonalSkills()).length, 1);
+});
+
+test("first extraction without rehearsal retains the candidate and never falls through to review", async (t) => {
+  const f = await reviewHarness(t);
+  const task = { mode: "replicate" } as const;
+  const context = { sessionId: "main", runId: "unavailable" };
+  const candidate = { ...meta, referenceMarkdown: "实收按单号去重" };
+  const first = await preparePersonalSkillDraft(f.rt, candidate, task, context);
+  assert.ok("staged" in first);
+  const second = await preparePersonalSkillDraft(
+    f.rt,
+    { parametersMarkdown: "金额保留两位", rehearse: {} },
+    task,
+    context
+  );
+  assert.ok("staged" in second && !second.rehearsal);
+  await assert.rejects(preparePersonalSkillDraft(f.rt, candidate, task), /彩排|任务/);
+  const recovered = await preparePersonalSkillDraft(f.rt, {}, task, {
+    ...context,
+    rehearse: async (draft) => {
+      assert.equal(draft.body, candidate.referenceMarkdown);
+      assert.equal(draft.shards?.[0].contentMarkdown, "金额保留两位");
+      return { files: [], outputText: "待生成" };
+    },
+  });
+  assert.ok("staged" in recovered && recovered.rehearsal);
+  assert.equal(f.requests.length, 0);
+});
+
+test("retry of the user-edited version retains the current rehearsal and survives a failed final write", async (t) => {
+  let runs = 0;
+  const f = await reviewHarness(t, true, async () => generated("r" + ++runs + ".xlsx"));
+  await f.submit({ ...meta, parametersMarkdown: "金额列" });
+  const waiting = f.submit({});
+  const userBody = "按单据逐行抵销";
+  const first = await f.decide(await f.review(0), { approved: true, body: userBody });
+  assert.ok(first.ok);
+  await waiting;
+  const batch = await f.submit({ stageOnly: true, referenceMarkdown: userBody });
+  assert.match(JSON.parse(batch.outputText).next, /r2\.xlsx/);
+  const retry = await f.submit({ rehearse: {} });
+  const next = JSON.parse(retry.outputText).next;
+  assert.match(next, /用户已修改/);
+  assert.match(next, /r3\.xlsx/);
+  assert.doesNotMatch(next, /r2\.xlsx/);
+  assert.equal(editedReviewPrompt("loomi:popup", "first"), next);
+  const lease = await f.rt.portableRuntimeService.scratch.acquire("loomi:popup", "first");
+  const file = join(lease.dir, ".personal-skill-draft.json");
+  lease.release();
+  const stored = async () => JSON.parse(await readFile(file, "utf8"));
+  const fail = t.mock.method(f.rt.configStore, "savePersonalSkill", async () => {
+    throw new Error("temporary write failure");
+  });
+  const failed = await f.submit({});
+  assert.ok(failed.isError);
+  assert.equal((await stored()).body, userBody);
+  assert.equal(editedReviewPrompt("loomi:popup", "first"), next);
+  fail.mock.restore();
+  const saved = JSON.parse((await f.submit({})).outputText);
+  assert.equal((await f.rt.configStore.readPersonalSkill(saved.id)).body, userBody);
+  assert.equal(f.requests.length, 1);
+  assert.equal(runs, 3);
+  assert.equal(editedReviewPrompt("loomi:popup", "first"), undefined);
+  await assert.rejects(stored(), { code: "ENOENT" });
+});
+
+for (const stageOnly of [true, false]) {
+  const reason = stageOnly ? "staged sources" : "references changed while rehearsal is unavailable";
+  test("recheck " + reason + " before review without regenerating for a rename or retry", async (t) => {
+    const { rt } = await reviewHarness(t);
+    const binding = { mode: "replicate" } as const;
+    const calls: RehearseFiles[] = [];
+    const owner = { sessionId: "main", runId: "replace" };
+    const run = (args: Record<string, unknown>, available = true) =>
+      preparePersonalSkillDraft(rt, args, binding, {
+        ...owner,
+        rehearse: available
+          ? async (_draft, files) => {
+              calls.push(files);
+              return generated("result" + calls.length + ".xlsx");
+            }
+          : undefined,
+      });
+    const initial = { sources: ["A.xlsx"], references: ["format.xlsx"] };
+    const changed = stageOnly
+      ? { ...initial, sources: ["A.xlsx", "B.xlsx"] }
+      : { ...initial, references: ["updated.xlsx"] };
+    await run({ ...meta, parametersMarkdown: "金额列", rehearse: initial });
+    const held = await run({ stageOnly, rehearse: changed }, stageOnly);
+    assert.ok("staged" in held && !held.rehearsal);
+    assert.deepEqual(calls, [initial]);
+    const resumed = await run({});
+    assert.deepEqual(calls, [initial, changed]);
+    assert.ok("staged" in resumed && resumed.rehearsal?.primaryFile === "result2.xlsx");
+    await run({ name: "新月结", stageOnly, rehearse: changed }, stageOnly);
+    for (const review of [await run({}), await run({})]) {
+      assert.ok(!("staged" in review));
+      assert.equal(review.name, "新月结");
+    }
+    assert.deepEqual(calls, [initial, changed]);
+  });
+}
+
+test("a user-edited draft drops obsolete output hints on a source change and keeps its single approval", async (t) => {
+  const runs: RehearseFiles["sources"][] = [];
+  const f = await reviewHarness(t, true, async (_draft, files) => {
+    runs.push(files.sources);
+    return generated("book" + runs.length + ".xlsx");
+  });
+  const runId = "corrected";
+  const submit = (args: Record<string, unknown>) => f.submit(args, runId);
+  const original = { sources: ["A.xlsx"] };
+  const revised = { sources: ["A.xlsx", "B.xlsx"] };
+  await submit({ ...meta, parametersMarkdown: "金额列", rehearse: original });
+  const save = submit({});
+  const body = "按实际发生日期归属";
+  assert.ok((await f.decide(await f.review(0), { approved: true, body })).ok);
+  await save;
+  assert.match(editedReviewPrompt("loomi:popup", runId)!, /book2\.xlsx/);
+  const staged = await submit({ stageOnly: true, rehearse: revised });
+  assert.doesNotMatch(staged.outputText, /book2\.xlsx/);
+  assert.doesNotMatch(editedReviewPrompt("loomi:popup", runId) ?? "", /book2\.xlsx/);
+  const result = JSON.parse((await submit({})).outputText);
+  assert.equal(result.rehearsal.primaryFile, "book3.xlsx");
+  assert.match(result.next, /book3\.xlsx/);
+  assert.deepEqual(runs, [original.sources, original.sources, revised.sources]);
+  const saved = JSON.parse((await submit({})).outputText);
+  assert.equal((await f.rt.configStore.readPersonalSkill(saved.id)).body, body);
+  assert.equal(f.requests.length, 1);
 });

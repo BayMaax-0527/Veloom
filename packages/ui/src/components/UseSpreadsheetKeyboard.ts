@@ -1,6 +1,6 @@
+import type { SpreadsheetPreviewData, XlsxEditOp } from "@veloom/shared";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { SpreadsheetPreviewData, XlsxEditOp } from "@veloom/shared";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -245,7 +245,9 @@ export function useSpreadsheetKeyboard({
         for (let cOff = 0; cOff < rowVals.length; cOff += 1) {
           const absCol = selection.c1 + cOff + columnOffset;
           const cellRef = `${colIndexToLetter(absCol)}${absRow}`;
-          ops.push(parseExcelInputToOp(sheet.name, cellRef, rowVals[cOff]!));
+          const previousNumber =
+            sheet.numericRows?.[rowItem?.origRow ?? targetDispRow]?.[selection.c1 + cOff];
+          ops.push(parseExcelInputToOp(sheet.name, cellRef, rowVals[cOff]!, previousNumber));
         }
       }
       if (ops.length > 0) {

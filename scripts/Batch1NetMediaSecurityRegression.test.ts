@@ -54,6 +54,7 @@ import {
   OFFICIAL_SPEECH_RUNTIME_INTEGRITIES,
   SHERPA_ONNX_VERSION,
 } from "../apps/desktop/src/SpeechManifest.js";
+import { mockPublicHost } from "./fixtures/PublicHost.js";
 
 function makeTempDir(t: TestContext, prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -402,6 +403,7 @@ test("R3-P1-07: BrowserBridge blocks metadata SSRF, enforces per-host confirmati
   assert.equal(dnsPrivate.resolvedIp, "192.168.1.50");
 
   const projDir = makeTempDir(t, "veloom-b1-bridge-");
+  mockPublicHost(t, "erp.example.com");
   let guestUrl = "https://erp.example.com/dashboard";
   let liveLabel = "确认付款";
   let failDebuggerResolve = false;

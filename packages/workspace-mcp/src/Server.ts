@@ -59,6 +59,7 @@ const trustedExternalReadDirs: string[] = (() => {
 })();
 const liveGrantSchema = z.object({
   turnId: z.string().optional(),
+  documentScratchDir: z.string().min(1).optional(),
   paths: z.array(z.string().min(1)),
   scopes: z
     .record(
@@ -172,6 +173,7 @@ if (projectRoot && (!rawPhase || rawPhase === "chat_read")) {
       const res = await readDocumentTool(args, {
         projectRoot,
         authorizedLocalPaths: grant.paths,
+        documentScratchDir: grant.documentScratchDir,
         documentScopes: new Map(Object.entries(grant.scopes ?? {})),
         trustedExternalReadDirs,
         protectedFilePatterns: protectedPatterns,

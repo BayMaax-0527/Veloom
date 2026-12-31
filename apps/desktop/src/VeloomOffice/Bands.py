@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
 from openpyxl.formula.translate import Translator, TranslatorError
-from openpyxl.utils import column_index_from_string
+from openpyxl.utils import column_index_from_string, range_boundaries
 from openpyxl.worksheet.cell_range import MultiCellRange
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
@@ -238,28 +238,62 @@ def _rules(ws, shift):
                 brk.id = row
 
 
-def _chart_refs(chart):
+def series_range(bounds, first, end, last, policy):
+    """A fixed series or rolling window is a business decision, not inferred from $ signs."""
+    scope = policy.get("scope") if isinstance(policy, dict) else policy
+    left, top, right, bottom = bounds
+    if left != right or not (first <= top <= bottom <= end):
+        return None
+    if scope == "fixed":
+        return bounds
+    if last < first:
+        return None
+    if scope == "full":
+        return left, first, right, last
+    if scope == "rolling":
+        width = policy.get("window") if isinstance(policy, dict) else None
+        size = int(width) if width is not None else bottom - top + 1
+        if size < 1:
+            raise ValueError("Expected a positive rolling window")
+        return left, max(first, last - size + 1), right, last
+    return None
+
+
+def _chart_refs(chart, scopes):
     for group in chart._charts:
         for series in group.series:
             error = getattr(series, "errBars", None)
+            values = getattr(series.val or series.yVal, "numRef", None)
+            policy = scopes.get(getattr(values, "f", None))
             for data in (series.cat, series.val, series.xVal, series.yVal, series.bubbleSize,
                          series.tx, getattr(error, "plus", None), getattr(error, "minus", None)):
                 for key in ("numRef", "strRef", "multiLvlStrRef"):
                     value = getattr(data, key, None)
                     if value is not None:
-                        yield value, data is not series.tx
+                        yield value, data is not series.tx, policy if data is not series.tx else None
         title = getattr(getattr(group.title, "tx", None), "strRef", None)
         if title is not None:
-            yield title, False
+            yield title, False, None
 
 
-def _objects(ws, shift):
+def _objects(ws, shift, scopes):
     for chart in ws._charts:
-        for ref, series_data in _chart_refs(chart):
-            after = shift.formula(ref.f, ws.title)
+        for ref, series_data, policy in _chart_refs(chart, scopes):
+            after = None
+            if policy and ref.f:
+                name, sep, coords = ref.f.rpartition("!")
+                owner = name.strip("'").replace("''", "'") if sep else ws.title
+                match = _AREA.fullmatch(coords)
+                if match and owner.casefold() == shift.sheet.casefold():
+                    target = series_range(range_boundaries(coords), shift.start_row, shift.end, shift.last, policy)
+                    if target:
+                        after = name + sep + match[1] + str(target[1]) + ":" + (match[3] or match[1]) + str(target[3])
+            explicit = after is not None
+            if not explicit:
+                after = shift.formula(ref.f, ws.title)
             # Reference(min_row=n, max_row=n) serializes a one-point series as a single cell.
             # Expand that data vector while keeping single-cell series titles scalar.
-            if series_data and shift.template_row_count == 1 and shift.delta > 0:
+            if not explicit and series_data and shift.template_row_count == 1 and shift.delta > 0:
                 match = _REFERENCE.fullmatch(ref.f or "")
                 if match and not match.group(5) and not match.group(6):
                     colrow = match.group(3)
@@ -400,11 +434,13 @@ def _move_rows(ws, shift):
     ws._current_row = ws.max_row if ws._cells else 0
 
 
-def expand_dynamic_band(ws, start_row, template_row_count, target_row_count):
+def expand_dynamic_band(ws, start_row, template_row_count, target_row_count, *, series_scopes=None):
     """Resize a contiguous worksheet detail block. New input cells are blank, formulas are translated.
 
     Supply an editable openpyxl sheet (load_workbook with data_only=False). Resize before writing this
     period's input values. After workbook.save, call finalize_xlsx_dual_cache with final formula results.
+    Optional series_scopes maps each original values reference to "full", "fixed", "rolling" or
+    {"scope":"rolling", "window":12}. The associated category vector moves with the values.
     Returns the new bounds, row delta and any unresolved reference warnings.
     """
     shift = BandShift(ws.title, start_row, template_row_count, target_row_count)
@@ -416,9 +452,9 @@ def expand_dynamic_band(ws, start_row, template_row_count, target_row_count):
         for sheet in workbook.worksheets:
             _formulas(sheet, shift)
             _rules(sheet, shift)
-            _objects(sheet, shift)
+            _objects(sheet, shift, series_scopes or {})
         for sheet in workbook.chartsheets:
-            _objects(sheet, shift)
+            _objects(sheet, shift, series_scopes or {})
         _move_rows(ws, shift)
         if workbook.calculation:
             workbook.calculation.fullCalcOnLoad = True

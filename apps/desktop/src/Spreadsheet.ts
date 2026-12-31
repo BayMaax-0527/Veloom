@@ -13,6 +13,7 @@ import {
 } from "@veloom/shared/LegacyXlsReader.js";
 import {
   EmptyFormulaCaches,
+  excelJsPreviewCell,
   formatExcelJsPreviewCell,
   type ParsedSpreadsheetCell,
   type ParsedSpreadsheetSheet,
@@ -165,7 +166,10 @@ async function readWorkbook(source: string | Buffer, view?: SheetWindow): Promis
   // For large workbooks, parse directly from the already-opened zip without double-inflating via ExcelJS.
   if (rawBuf.byteLength >= LARGE_XLSX_OOXML_FASTPATH_BYTES) {
     compact = undefined;
-    const sheets = await parseXlsxOoxmlFallback(zip, { includeImages: false });
+    const sheets = await parseXlsxOoxmlFallback(zip, {
+      includeImages: false,
+      preview: !!view && "rows" in view,
+    });
     return { kind: "ooxml", sheets };
   }
   // Release JSZip structure before handing rawBuf to ExcelJS to avoid holding both full archives simultaneously.
@@ -197,7 +201,10 @@ async function readWorkbook(source: string | Buffer, view?: SheetWindow): Promis
     // Fall back to resilient OOXML parser when ExcelJS crashes on real-world drawings/shared formulas
   }
   const fallbackZip = await loadBoundedOfficeZip(rawBuf);
-  const sheets = await parseXlsxOoxmlFallback(fallbackZip, { includeImages: false });
+  const sheets = await parseXlsxOoxmlFallback(fallbackZip, {
+    includeImages: false,
+    preview: !!view && "rows" in view,
+  });
   return { kind: "ooxml", sheets };
 }
 
@@ -343,7 +350,7 @@ export async function previewSpreadsheetBytes(
     name: string,
     totalRows: number,
     totalCols: number,
-    getCell: (row: number, col: number) => string
+    getCell: (row: number, col: number) => string | { text: string; numeric: number }
   ) {
     const focus = target?.sheet === name ? target : undefined;
     const offset = (size: number, limit: number, index = 1) =>
@@ -353,13 +360,29 @@ export async function previewSpreadsheetBytes(
     const rowOffset = offset(totalRows, MAX_ROWS, focus?.row);
     const columnOffset = offset(totalCols, MAX_COLS, focus?.column);
     const rows: string[][] = [];
+    const numericRows: (number | null)[][] = [];
+    let hasNumbers = false;
     for (let r = rowOffset; r < Math.min(totalRows, rowOffset + MAX_ROWS); r++) {
       const cells: string[] = [];
-      for (let c = columnOffset; c < Math.min(totalCols, columnOffset + MAX_COLS); c++)
-        cells.push(getCell(r, c));
+      const numbers: (number | null)[] = [];
+      for (let c = columnOffset; c < Math.min(totalCols, columnOffset + MAX_COLS); c++) {
+        const cell = getCell(r, c);
+        cells.push(typeof cell === "string" ? cell : cell.text);
+        numbers.push(typeof cell === "string" ? null : cell.numeric);
+        if (typeof cell !== "string") hasNumbers = true;
+      }
       rows.push(cells);
+      numericRows.push(numbers);
     }
-    sheets.push({ name, rows, totalRows, totalCols, rowOffset, columnOffset });
+    sheets.push({
+      name,
+      rows,
+      totalRows,
+      totalCols,
+      rowOffset,
+      columnOffset,
+      ...(hasNumbers ? { numericRows } : {}),
+    });
     if (totalRows > MAX_ROWS || totalCols > MAX_COLS) truncated = true;
   }
 
@@ -388,23 +411,23 @@ export async function previewSpreadsheetBytes(
     if (loaded.kind === "exceljs") {
       for (const sheet of loaded.workbook.worksheets) {
         preview(sheet.name, sheet.rowCount, sheet.columnCount, (r, c) =>
-          formatExcelJsPreviewCell(sheet.getCell(r + 1, c + 1))
+          excelJsPreviewCell(sheet.getCell(r + 1, c + 1))
         );
       }
     } else {
       for (const sheet of loaded.sheets) {
-        const rowIndex = new Map<number, Map<number, string>>();
+        const rowIndex = new Map<number, Map<number, ParsedSpreadsheetCell>>();
         for (const [rNum, rowCells] of sheet.rows) {
-          const cols = new Map<number, string>();
-          for (const cell of rowCells) cols.set(cell.col, formatFallbackPreviewCell(cell));
+          const cols = new Map<number, ParsedSpreadsheetCell>();
+          for (const cell of rowCells) cols.set(cell.col, cell);
           rowIndex.set(rNum, cols);
         }
-        preview(
-          sheet.name,
-          sheet.totalRows,
-          sheet.totalCols,
-          (r, c) => rowIndex.get(r + 1)?.get(c + 1) ?? ""
-        );
+        preview(sheet.name, sheet.totalRows, sheet.totalCols, (r, c) => {
+          const cell = rowIndex.get(r + 1)?.get(c + 1);
+          return cell?.numeric === undefined
+            ? formatFallbackPreviewCell(cell)
+            : { numeric: cell.numeric, text: cell.text };
+        });
       }
     }
   }

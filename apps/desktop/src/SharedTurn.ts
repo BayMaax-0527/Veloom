@@ -26,6 +26,7 @@ import type {
   SessionRecord,
 } from "@veloom/shared/Types.js";
 import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
+import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
 import type { BuiltinToolSuiteId } from "./BuiltinToolCatalog.js";
 import type { ChatMatterReferences } from "./ChatMatterReferences.js";
@@ -79,9 +80,11 @@ import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./Work
 type Workspace = Pick<ProjectRecord, "id" | "name" | "path">;
 export type TurnModel = Pick<SessionRecord, "providerId" | "modelId" | "thoughtLevel" | "modeId">;
 type TurnInput = {
+  materialHistory?: readonly MessageRecord[];
   replicationInputs?: (
     inputMessageId?: string,
-    supplements?: string[]
+    supplements?: string[],
+    currentOnly?: boolean
   ) => ReadonlyMap<string, PromptAttachment>;
   selectedSkillId?: string;
   rt: MainRuntime;
@@ -189,7 +192,8 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
           params.replicationInputs ?? (() => new Map()),
           permissionPolicy.protectedFilePatterns,
           signal,
-          anchorMessageId
+          anchorMessageId,
+          params.materialHistory
         )
       : undefined;
   const pythonRunId = replica?.runId ?? turnId ?? randomUUID();
@@ -276,7 +280,9 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
         : {}),
       ...(canMountSubagents ? { subagents: { sessionId, depth: 0, service: rt.subagents } } : {}),
       ...(canMountTeamBoard ? { teamBoard: { sessionId, board: rt.teamBoard } } : {}),
-      ...(canMountGoal ? { goal: { sessionId, driver: rt.goalDriver } } : {}),
+      ...(canMountGoal
+        ? { goal: { sessionId, driver: rt.goalDriver, resumeWaiting: replica?.resumeWaiting } }
+        : {}),
     };
     const toolExecContext = new AsyncLocalStorage<{ toolName: string; isOutsideProject: boolean }>();
     const resolvedProjectRoot = resolve(project.path);
@@ -335,7 +341,9 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       capabilities: {
         sessionId: interactive ? sessionId : undefined,
         jobRegistry: canMountJobs ? rt.jobRegistry : undefined,
-        pythonRunId,
+        get pythonRunId() {
+          return replica?.runId ?? pythonRunId;
+        },
         pythonInputPaths: replica?.paths,
         replication: replication?.mode,
         portableRuntime:
@@ -355,7 +363,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
             ? (args, toolSignal) =>
                 executeSavePersonalSkillTool(rt, args, toolSignal, replication, replica?.onReviewed, {
                   sessionId,
-                  runId: pythonRunId,
+                  runId: replica?.runId ?? pythonRunId,
                   loomi: isLoomiTurn,
                   rehearse:
                     replica &&
@@ -686,6 +694,7 @@ export function executeDirect(
 }
 
 export async function executeNative({
+  materialHistory,
   selectedSkillId,
   replicationInputs,
   rt,
@@ -769,18 +778,20 @@ export async function executeNative({
           trimmed,
           skillContext.replication,
           replicationInputs ??
-            ((id, supplements) =>
+            ((id, supplements, currentOnly) =>
               currentReplicationInputs(
                 trimmed,
                 safeAttachments,
                 prior,
                 sessionAuthorizedPaths,
                 id,
-                supplements
+                supplements,
+                currentOnly
               )),
           (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
           signal,
-          anchorMessageId
+          anchorMessageId,
+          materialHistory
         )
       : undefined;
   const {
@@ -852,13 +863,8 @@ export async function executeNative({
   entry.activeTurnSkills = skillContext?.skills;
   entry.activeReplication = replica;
   entry.activePythonRunId = replica?.runId ?? randomUUID();
-  if (file)
-    await writeStateJson(file, {
-      paths: [...sessionAuthorizedPaths],
-      turnId: randomUUID(),
-      scopes: Object.fromEntries(documentScopes),
-    });
   try {
+    await writeAcpTurnAccess(entry);
     const result = await promptNative(
       rt,
       sessionId,

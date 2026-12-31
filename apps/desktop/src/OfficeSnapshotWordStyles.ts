@@ -12,11 +12,34 @@ export const rgb = (color: string | null | undefined) =>
 
 function properties(layers: (Element | null)[]): Props {
   return (name) => {
+    let merged: Element | null = null;
     for (const layer of layers) {
       const option = child(layer, name);
-      if (option) return option;
+      if (!option) continue;
+      // A child style may define just before, or just the hanging indent.
+      if (!["spacing", "ind", "rFonts", "numPr"].includes(name)) return option;
+      if (!merged) {
+        merged = option;
+        continue;
+      }
+      const result = merged.cloneNode(true) as Element;
+      for (const attribute of Array.from(option.attributes)) {
+        const key = attribute.localName;
+        if (attrLocal(result, key) != null) continue;
+        if (
+          name === "ind" &&
+          ((key === "firstLine" && attrLocal(result, "hanging") != null) ||
+            (key === "hanging" && attrLocal(result, "firstLine") != null))
+        )
+          continue;
+        result.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value);
+      }
+      if (name === "numPr")
+        for (const node of directChildren(option))
+          if (!child(result, node.localName)) result.appendChild(node.cloneNode(true));
+      merged = result;
     }
-    return null;
+    return merged;
   };
 }
 
@@ -145,7 +168,64 @@ export function wordStyles(styles: Element | null) {
   };
 }
 
-export function wordNumbering(numbering: Element | null) {
+function ordinalText(n: number, format: string | null, warn: (detail: string) => void): string {
+  if (!format || format === "decimal") return String(n);
+  if (format === "decimalZero") return String(n).padStart(2, "0");
+  if (n > 0 && n <= 3999 && (format === "upperRoman" || format === "lowerRoman")) {
+    let text = "";
+    for (const [value, glyph] of [
+      [1000, "M"],
+      [900, "CM"],
+      [500, "D"],
+      [400, "CD"],
+      [100, "C"],
+      [90, "XC"],
+      [50, "L"],
+      [40, "XL"],
+      [10, "X"],
+      [9, "IX"],
+      [5, "V"],
+      [4, "IV"],
+      [1, "I"],
+    ] as const) {
+      while (n >= value) {
+        text += glyph;
+        n -= value;
+      }
+    }
+    return format === "upperRoman" ? text : text.toLowerCase();
+  }
+  if (n > 0 && n <= 26 * 26 && (format === "upperLetter" || format === "lowerLetter")) {
+    const letter = String.fromCharCode((format === "upperLetter" ? 65 : 97) + ((n - 1) % 26));
+    return letter.repeat(Math.ceil(n / 26));
+  }
+  if (
+    n > 0 &&
+    n < 10000 &&
+    ["chineseCounting", "chineseCountingThousand", "chineseLegalSimplified"].includes(format)
+  ) {
+    const legal = format === "chineseLegalSimplified";
+    const digits = legal ? "零壹贰叁肆伍陆柒捌玖" : "零一二三四五六七八九";
+    const units = legal ? "仟佰拾" : "千百十";
+    let text = "";
+    let zero = false;
+    for (const [i, digit] of [...String(n).padStart(4, "0")].entries()) {
+      if (digit === "0") {
+        zero = !!text;
+        continue;
+      }
+      if (zero) text += digits[0];
+      if (legal || n < 10 || n >= 20 || i !== 2) text += digits[Number(digit)];
+      text += units[i] ?? "";
+      zero = false;
+    }
+    return text;
+  }
+  warn(format);
+  return String(n);
+}
+
+export function wordNumbering(numbering: Element | null, warn?: (message: string) => void) {
   const definitions = new Map(
     directChildren(numbering, "abstractNum").map((item) => [attrLocal(item, "abstractNumId"), item])
   );
@@ -157,20 +237,33 @@ export function wordNumbering(numbering: Element | null) {
     if (!id || id === "0" || depth < 0 || depth > 8 || !Number.isInteger(depth)) return "";
     const list = lists.get(id);
     const def = definitions.get(val(child(list, "abstractNumId")));
-    const level = directChildren(def, "lvl").find((item) => numAttr(item, "ilvl") === depth);
+    const overrideFor = (index: number) =>
+      directChildren(list, "lvlOverride").find((item) => numAttr(item, "ilvl") === index);
+    const levelFor = (index: number) =>
+      child(overrideFor(index), "lvl") ??
+      directChildren(def, "lvl").find((item) => numAttr(item, "ilvl") === index);
+    const level = levelFor(depth);
     const format = val(child(level, "numFmt"));
     const pattern = val(child(level, "lvlText"));
     if (format === "none") return "";
     if (format === "bullet") return (pattern && !/[\uE000-\uF8FF]/.test(pattern) ? pattern : "•") + " ";
-    const override = directChildren(list, "lvlOverride").find((item) => numAttr(item, "ilvl") === depth);
-    const start = amount(child(override, "startOverride")) ?? amount(child(level, "start")) ?? 1;
+    const start = (index: number) =>
+      amount(child(overrideFor(index), "startOverride")) ?? amount(child(levelFor(index), "start")) ?? 1;
     const count = counters.get(id) ?? [];
-    count.length = depth + 1;
-    count[depth] = (count[depth] ?? start - 1) + 1;
+    for (let i = depth + 1; i < count.length; i++) {
+      if ((amount(child(levelFor(i), "lvlRestart")) ?? i) > depth) delete count[i];
+    }
+    count[depth] = (count[depth] ?? start(depth) - 1) + 1;
     counters.set(id, count);
+    if (!level) warn?.("编号 " + id + " 缺少第 " + (depth + 1) + " 级定义，按十进制显示。");
     return (
-      (pattern ?? `%${depth + 1}.`).replace(/%([1-9])/g, (_match, n) => String(count[Number(n) - 1] ?? 1)) +
-      " "
+      (pattern ?? `%${depth + 1}.`).replace(/%([1-9])/g, (_match, n) => {
+        const index = Number(n) - 1;
+        const style = on(child(level, "isLgl")) ? "decimal" : val(child(levelFor(index), "numFmt"));
+        return ordinalText(count[index] ?? start(index), style, (fmt) =>
+          warn?.("编号 " + id + " 的 " + fmt + " 格式未还原，按十进制显示。")
+        );
+      }) + " "
     );
   };
 }

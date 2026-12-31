@@ -109,12 +109,10 @@ export function registerAgentCollabIpc(rt: MainRuntime): void {
     }
   );
 
-  const stopPendingQuestion = (sessionId: string) => {
-    if (rt.goalDriver.getGoal(sessionId)?.replication && rt.sessionWorkflows.hasBlockingQuestion(sessionId))
-      rt.activeTurns.get(sessionId)?.abort();
-  };
+  const stopOwnedTurn = (sessionId: string) =>
+    rt.goalDriver.stopReplicationTurn(sessionId, rt.activeTurns.get(sessionId));
   registerTypedIpc(rt, "veloom:agent:pauseGoal", (_event, sessionId: string) => {
-    stopPendingQuestion(sessionId);
+    stopOwnedTurn(sessionId);
     const res = rt.goalDriver.pauseGoal(sessionId);
     return {
       ok: res.ok,
@@ -136,7 +134,7 @@ export function registerAgentCollabIpc(rt: MainRuntime): void {
   });
 
   registerTypedIpc(rt, "veloom:agent:clearGoal", (_event, sessionId: string) => {
-    stopPendingQuestion(sessionId);
+    stopOwnedTurn(sessionId);
     return rt.goalDriver.clearGoal(sessionId);
   });
 }

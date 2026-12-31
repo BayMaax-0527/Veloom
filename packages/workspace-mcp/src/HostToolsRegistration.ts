@@ -10,7 +10,7 @@ import {
   presentToolWireSchema,
   serializeLoomSearchInputToCanonicalQuery,
 } from "@veloom/shared/LoomTools.js";
-import { personalSkillToolInput } from "@veloom/shared/PersonalSkillSchemas.js";
+import { personalSkillToolInput, personalSkillUpdateHint } from "@veloom/shared/PersonalSkillSchemas.js";
 import { SKILL_SHARD_NAME } from "@veloom/shared/PersonalSkillShards.js";
 import { z } from "zod";
 import {
@@ -168,8 +168,8 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
         description: [
           "The replication method is built in. For /replicate create one work item (kind=replication) with core logic in referenceMarkdown and adjustable baselines in parametersMarkdown. For /replay update only the requested part. Remove credentials and local home paths.",
           "Use rehearse={} for an independent clean run before review on /replicate.",
-          "For create provide name, description and both Markdown fields (up to 64 KiB for logic and 48 KiB for parameters). For user-requested ordinary personal skills use stepsMarkdown instead. Optional shards contain up to 48 KiB each, at most 24.",
-          "Use mode=update for a requested lasting change to the selected reference table or skill, or specify overwriteManagedId. Send only changes. Only removeShards deletes sections.",
+          "For create provide name, description and both Markdown fields (up to 64 KiB for logic and 48 KiB for parameters). For user-requested ordinary personal skills use stepsMarkdown instead. Each shard can contain up to 48 KiB. The 24 shards include parametersMarkdown, leaving 23 additional shards for a new reference.",
+          personalSkillUpdateHint,
           "Keep each call under 512 KiB including JSON. Use stageOnly=true for intermediate batches. Omit it on the final call for one editable review of the whole draft.",
         ].join(" "),
         annotations: { readOnlyHint: false, destructiveHint: false },
@@ -511,6 +511,12 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
         annotations: { readOnlyHint: false, destructiveHint: false },
         inputSchema: {
           expectedRevision: z.number().describe("Current goal revision for CAS safety"),
+          resumeRunId: z
+            .string()
+            .optional()
+            .describe(
+              "Select the offered waiting run only for a continuation. Use with expectedRevision alone, before file work."
+            ),
           status: z.enum(["active", "paused", "waiting_user", "blocked", "complete"]).optional(),
           objective: z.string().optional(),
           progressSummary: z.string().optional().describe("Concise summary of verified progress so far"),

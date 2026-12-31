@@ -86,6 +86,8 @@ def _parse(formula, row, col):
             if token.subtype != "ERROR" or value == "#REF!":
                 refs.append((owner, ref, address and address[1], value, any(opaque_stack)))
             if address:
+                if prefix.startswith("'") and prefix.endswith("'"):
+                    prefix = prefix[1:-1].replace("''", "'")
                 value = prefix + bang + ("@" if implicit else "") + address[0] + ("#" if spill else "")
         pattern.append(value)
     return "".join(pattern), refs, funcs, not tokens

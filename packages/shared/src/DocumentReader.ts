@@ -29,6 +29,7 @@ import {
   isContainedPathForPlatform,
   isDirectCanonicalMatchAsync,
   pathsEqual,
+  toProjectRelativePosixPath,
 } from "./WinFsHelpers.js";
 import {
   formatZipManifestForDocumentReader,
@@ -398,14 +399,21 @@ export async function readStructuredDocument(
 }
 
 export type DocumentToolAccess = Omit<Parameters<typeof resolveAuthorizedReadTarget>[0], "rawPath"> & {
+  documentScratchDir?: string;
   documentScopes?: ReadonlyMap<string, DocumentScope>;
   signal?: AbortSignal;
 };
 export async function readDocumentTool(args: unknown, access: DocumentToolAccess) {
   // Only host code supplies grants, scope, image resolver and cancellation.
   const { path, ...selection } = documentReadSchema.parse(args);
-  const resolveTarget = (rawPath: string) => resolveAuthorizedReadTarget({ ...access, rawPath });
-  const filePath = await resolveTarget(path);
+  // A host-returned rehearsal path belongs to this run. Linked resources keep their original grants.
+  const scratch = access.documentScratchDir;
+  const primary =
+    scratch && isAbsolute(path) && toProjectRelativePosixPath(scratch, path)
+      ? { projectRoot: scratch, dataDir: access.dataDir, protectedFilePatterns: access.protectedFilePatterns }
+      : access;
+  const resolveFile = () => resolveAuthorizedReadTarget({ ...primary, rawPath: path });
+  const filePath = await resolveFile();
   const scope = access.documentScopes?.get(filePath);
   if (scope && selection.revision && selection.revision !== scope.revision)
     throw new Error("请求版本不在本轮授权范围内");
@@ -417,7 +425,7 @@ export async function readDocumentTool(args: unknown, access: DocumentToolAccess
     imageRevisions: scope?.imageRevisions,
     signal: access.signal,
     authorizeImage: async (raw) => {
-      const target = await resolveTarget(raw);
+      const target = await resolveAuthorizedReadTarget({ ...access, rawPath: raw });
       const grant = access.documentScopes?.get(target);
       const realRoot = await realpath(access.projectRoot).catch(() => resolve(access.projectRoot));
       const projectAsset = isContainedWithin(filePath, realRoot) && isContainedWithin(target, realRoot);
@@ -434,7 +442,7 @@ export async function readDocumentTool(args: unknown, access: DocumentToolAccess
     },
   });
   if (scope?.sourceId && scope.sourceId !== result.sourceId) throw new Error("文件身份已变更，请重新授权");
-  if (!pathsEqual(await resolveTarget(path), filePath) || access.documentScopes?.get(filePath) !== scope)
+  if (!pathsEqual(await resolveFile(), filePath) || access.documentScopes?.get(filePath) !== scope)
     throw new Error("文件授权已变化");
   return { outputText: JSON.stringify(result), images, locations: [{ path: filePath }] };
 }

@@ -21,6 +21,7 @@ export interface ScheduledRunContext {
   run: ScheduledTaskRunRecord;
   signal: AbortSignal;
   onIncompleteData?: (reason: string) => void;
+  currentOutput?: () => string;
   emit: (event: StreamEvent) => void;
 }
 
@@ -194,6 +195,7 @@ export class TaskScheduler {
         project,
         run,
         signal: deadline,
+        currentOutput: () => extractLegacySummaryFromBlocks(blocks).content,
         onIncompleteData: (reason) => {
           incomplete.add(reason);
         },

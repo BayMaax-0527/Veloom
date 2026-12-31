@@ -236,6 +236,11 @@ test("replay checks the whole skill on selection, then reads and verifies just t
         shard,
       });
     assert.ok((await read()).includes(brief.body));
+    const trusted = await readFile(path);
+    await writeFile(path, "用户在另一个窗口修改的正文");
+    await assert.rejects(read(), /外部修改/);
+    await writeFile(path, trusted);
+    assert.ok((await read()).includes(brief.body));
     assert.deepEqual(shardReads(), []);
     const selected = join(dir, "dept_pnl.md");
     assert.equal(await read("dept_pnl"), shards[1].contentMarkdown);
@@ -369,6 +374,25 @@ test("replication store: reject credentials and local paths in every save path, 
   assert.equal((await store.readPersonalSkill(general.id)).body, "/Users/demo/data");
   assert.equal(general.kind, undefined);
   assert.equal(general.shards, undefined);
+});
+
+test("rehearsal storage separates business descriptions from credential assignments", async (t) => {
+  const { store } = await fixture(t);
+  const body = "Token: 按百万计费\nCookie: consent count\nToken: usage per customer";
+  const item = await store.savePersonalSkill({ ...draft, body });
+  assert.equal((await store.readPersonalSkill(item.id)).body, body);
+  for (const text of [
+    "Token: example123456789",
+    "Cookie: id=test",
+    'token: "a"',
+    "access_token: demo",
+    "password: sample",
+  ]) {
+    await assert.rejects(
+      store.savePersonalSkill({ ...brief, overwriteManagedId: item.id, body: text }),
+      /凭证/
+    );
+  }
 });
 
 test("replication store: traversal, unmanaged files, duplicate names and symbolic links cannot be used as shards", async (t) => {

@@ -54,6 +54,8 @@ export interface RunPortablePythonInput {
   requireNetworkIsolation?: boolean;
   rehearsal?: boolean;
   authorizedLocalPaths?: ReadonlySet<string>;
+  sessionAttachmentPaths?: ReadonlySet<string>;
+  readOnlyMountDirs?: readonly string[];
   jobRegistry?: JobRegistry;
   signal?: AbortSignal;
   label?: string;
@@ -67,6 +69,8 @@ export interface RunPortablePythonResult {
   exitCode?: number | null;
   stdout?: string;
   stderr?: string;
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
   backgrounded?: boolean;
   jobId?: string;
   error?: string;
@@ -290,6 +294,8 @@ export class PortableRuntimeService {
       allowNetwork: false,
       readOnlyFiles,
       isolateSelectedInputs: input.replication,
+      sessionAttachmentPaths: input.sessionAttachmentPaths,
+      readOnlyMountDirs: input.readOnlyMountDirs,
       extraReadDirs: scratchDir ? [paths.rootDir, scratchDir] : [paths.rootDir],
       extraWriteDirs: scratchDir ? [scratchDir] : [],
       extraAllowedEnvKeys: scratchDir ? new Set(["VELOOM_SCRATCH_DIR"]) : undefined,
@@ -328,18 +334,21 @@ export class PortableRuntimeService {
       let handedToJob = false;
       let attachedJobId: string | null = null;
 
-      const trimAppend = (cur: string, chunk: string): string => {
+      const clipped: Pick<RunPortablePythonResult, "stdoutTruncated" | "stderrTruncated"> = {};
+      const trimAppend = (cur: string, chunk: string, channel: keyof typeof clipped): string => {
         const next = cur + chunk;
-        return next.length > MAX_OUTPUT_CHARS ? safeSliceUtf16(next, next.length - MAX_OUTPUT_CHARS) : next;
+        if (next.length <= MAX_OUTPUT_CHARS) return next;
+        clipped[channel] = true;
+        return safeSliceUtf16(next, next.length - MAX_OUTPUT_CHARS);
       };
 
       const onStdout = (chunk: Buffer) => {
         if (handedToJob) return;
-        stdout = trimAppend(stdout, stdoutDecoder.write(chunk));
+        stdout = trimAppend(stdout, stdoutDecoder.write(chunk), "stdoutTruncated");
       };
       const onStderr = (chunk: Buffer) => {
         if (handedToJob) return;
-        stderr = trimAppend(stderr, stderrDecoder.write(chunk));
+        stderr = trimAppend(stderr, stderrDecoder.write(chunk), "stderrTruncated");
       };
       child.stdout?.on("data", onStdout);
       child.stderr?.on("data", onStderr);
@@ -382,11 +391,12 @@ export class PortableRuntimeService {
               handedToJob = true;
               child.stdout?.off("data", onStdout);
               child.stderr?.off("data", onStderr);
-              const initOut = trimAppend(stdout, stdoutDecoder.end());
-              const initErr = trimAppend(stderr, stderrDecoder.end());
+              const initOut = trimAppend(stdout, stdoutDecoder.end(), "stdoutTruncated");
+              const initErr = trimAppend(stderr, stderrDecoder.end(), "stderrTruncated");
               const job = input.jobRegistry!.attachProcessJob({
                 sessionId: input.sessionId!,
                 runId: input.runId,
+                replication: input.replication,
                 label: input.label || "Python 数据分析脚本",
                 command: `python ${input.scriptPath?.trim() || "<inline-script>"}`,
                 cwd,
@@ -400,6 +410,7 @@ export class PortableRuntimeService {
                 ok: true,
                 ready: true,
                 backgrounded: true,
+                ...clipped,
                 jobId: job.id,
                 stdout: initOut,
                 stderr: initErr,
@@ -417,12 +428,13 @@ export class PortableRuntimeService {
         cleanupAll();
         input.onComplete?.(handedToJob);
         if (handedToJob) return;
-        const finalOut = stripAnsiAndControls(trimAppend(stdout, stdoutDecoder.end()));
-        const finalErr = stripAnsiAndControls(trimAppend(stderr, stderrDecoder.end()));
+        const finalOut = stripAnsiAndControls(trimAppend(stdout, stdoutDecoder.end(), "stdoutTruncated"));
+        const finalErr = stripAnsiAndControls(trimAppend(stderr, stderrDecoder.end(), "stderrTruncated"));
         finish({
           ok: !stopReason && code === 0,
           ready: true,
           exitCode: code,
+          ...clipped,
           stdout: finalOut,
           stderr: finalErr,
           ...(stopReason || code !== 0

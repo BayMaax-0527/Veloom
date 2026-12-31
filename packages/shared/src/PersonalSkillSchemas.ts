@@ -54,6 +54,9 @@ export const rehearsalFiles = z.strictObject({
     .optional()
     .describe("Only necessary reference parts cleared of historical results, from task scratch."),
 });
+export const personalSkillUpdateHint =
+  "Use mode=update for lasting changes to the selected reference table or skill, or identify it by exact managed name or overwriteManagedId. Omit unchanged fields and shards. Each supplied Markdown field or shard replaces its entire text. Read it first and include the existing content you want to keep. Use removeShards to delete whole shards.";
+
 export const personalSkillToolInput = personalSkillChange.omit({ body: true }).extend({
   stepsMarkdown: fields.body.optional(),
   referenceMarkdown: fields.body

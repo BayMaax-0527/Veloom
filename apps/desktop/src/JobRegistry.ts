@@ -39,6 +39,7 @@ interface InternalJob {
   id: string;
   sessionId: string;
   runId?: string;
+  replication?: boolean;
   kind: BackgroundJobKind;
   label: string;
   command?: string;
@@ -72,7 +73,7 @@ export interface JobRegistryOptions {
   settledTailCapBytes?: number;
   maxConsecutiveWakes?: number;
   maxShellJobTtlMs?: number;
-  getInbox?: (sessionId: string) => TurnInbox | undefined;
+  getInbox?: (sessionId: string, replicationRunId?: string) => TurnInbox | undefined;
   isTurnActive?: (sessionId: string) => boolean;
   onIdleWakeup?: (sessionId: string) => void;
   onJobsUpdated?: (sessionId: string, jobs: BackgroundJobSummary[], urgent: boolean) => void;
@@ -92,6 +93,7 @@ export interface LaunchShellJobInput {
 export interface AttachProcessJobInput {
   sessionId: string;
   runId?: string;
+  replication?: boolean;
   label?: string;
   command: string;
   cwd: string;
@@ -130,7 +132,7 @@ export class JobRegistry {
   private readonly settledTailCapBytes: number;
   private readonly maxConsecutiveWakes: number;
   private readonly maxShellJobTtlMs: number;
-  private readonly getInbox?: (sessionId: string) => TurnInbox | undefined;
+  private readonly getInbox?: JobRegistryOptions["getInbox"];
   private readonly isTurnActive?: (sessionId: string) => boolean;
   private readonly onIdleWakeup?: (sessionId: string) => void;
   private readonly onJobsUpdated?: (sessionId: string, jobs: BackgroundJobSummary[], urgent: boolean) => void;
@@ -179,6 +181,7 @@ export class JobRegistry {
       id,
       sessionId: input.sessionId,
       runId: input.runId,
+      replication: input.replication,
       kind: "shell",
       label: input.label?.trim() || input.command.slice(0, 80),
       command: input.command,
@@ -579,7 +582,7 @@ export class JobRegistry {
   }
 
   private pushCompletionWakeup(job: InternalJob): void {
-    const inbox = this.getInbox?.(job.sessionId);
+    const inbox = this.getInbox?.(job.sessionId, job.replication ? job.runId : undefined);
     if (!inbox) return;
 
     const currentWakes = this.consecutiveWakesBySession.get(job.sessionId) ?? 0;

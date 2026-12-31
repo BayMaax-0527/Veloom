@@ -11,10 +11,10 @@ import extraStyles from "./ExtraFormatPreview.module.css";
 import { isLegacyXlsExt } from "./ExtraFormatTypes.js";
 import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
+import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { colIndexToLetter, computeSpreadsheetSelection } from "./SpreadsheetEditHelpers.js";
 import { SpreadsheetFormulaStrip, SpreadsheetTopTools } from "./SpreadsheetEditorBar.js";
 import { SpreadsheetFloatingSelection, SpreadsheetFooter } from "./SpreadsheetFooter.js";
-import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { SpreadsheetGridTable } from "./SpreadsheetGridTable.js";
 import { useSpreadsheetEdit, useSpreadsheetFormulaSession } from "./UseSpreadsheetEdit.js";
 import { useSpreadsheetKeyboard } from "./UseSpreadsheetKeyboard.js";
@@ -289,7 +289,13 @@ function SpreadsheetGrid({
 
   const displayedRows = useMemo(() => {
     if (!sheet) return [] as Array<{ origRow: number; cells: string[] }>;
-    const indexed = sheet.rows.map((cells, origRow) => ({ origRow, cells }));
+    const indexed = sheet.rows.map((cells, origRow) => ({
+      origRow,
+      cells:
+        edit.editMode && sheet.numericRows
+          ? cells.map((text, c) => String(sheet.numericRows?.[origRow]?.[c] ?? text))
+          : cells,
+    }));
     if (edit.editMode) return indexed;
     const q = filterText.trim().toLowerCase();
     const header = hasHeader ? indexed[0] : null;
@@ -301,6 +307,9 @@ function SpreadsheetGrid({
     if (sortCol !== null) {
       const factor = sortDir === "asc" ? 1 : -1;
       body = [...body].sort((a, b) => {
+        const aValue = sheet.numericRows?.[a.origRow]?.[sortCol];
+        const bValue = sheet.numericRows?.[b.origRow]?.[sortCol];
+        if (aValue != null && bValue != null) return (aValue - bValue) * factor;
         const av = a.cells[sortCol] ?? "";
         const bv = b.cells[sortCol] ?? "";
         return naturalCollator.compare(av, bv) * factor;

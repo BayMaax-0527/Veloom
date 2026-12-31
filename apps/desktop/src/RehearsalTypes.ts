@@ -33,4 +33,6 @@ export interface RehearsalInput {
 export interface RehearsalResult {
   outputText: string;
   files: string[];
+  /** An openable output of the requested kind. Additional evidence stays available in files. */
+  primaryFile?: string;
 }

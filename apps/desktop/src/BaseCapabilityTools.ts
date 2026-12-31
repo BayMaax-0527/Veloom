@@ -1,5 +1,5 @@
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
-import { personalSkillToolInput } from "@veloom/shared/PersonalSkillSchemas.js";
+import { personalSkillToolInput, personalSkillUpdateHint } from "@veloom/shared/PersonalSkillSchemas.js";
 import type { PermissionPolicy, SpeechLanguage, SpeechTranscribeFileResult } from "@veloom/shared/Types.js";
 import { z } from "zod";
 import {
@@ -31,8 +31,8 @@ export const SAVE_PERSONAL_SKILL_TOOL_DEF: ApiToolDefinition = {
   description: [
     "The replication method is built in. For /replicate create one work item (kind=replication) with core logic in referenceMarkdown and adjustable baselines in parametersMarkdown. For /replay update only the requested part. For /replicate, rehearse in a clean session before review. Use rehearse={} for correctly labelled materials or rehearse.sources for identified sources.",
     "Remove credentials and absolute home paths. Record evidence, parameters, business definitions and relationships as data. For user-requested ordinary personal skills use stepsMarkdown and also remove private names, prices, emails and one-off approvals.",
-    "For create provide name, description and the appropriate Markdown field (up to 64 KiB UTF-8). Optional shards contain up to 48 KiB each, at most 24.",
-    "Use mode=update for a lasting change to the selected reference table or skill, or provide its exact managed name or overwriteManagedId. Send only changes. Only removeShards deletes sections.",
+    "For create provide name and description. Limits in UTF-8: 64 KiB for the main document and 48 KiB per shard. The 24 shards include parametersMarkdown, leaving 23 additional shards for a new reference.",
+    personalSkillUpdateHint,
     "Use stageOnly=true for intermediate batches. Omit it on the final call for one editable review of the whole draft.",
   ].join(" "),
   inputSchema: z.toJSONSchema(personalSkillToolInput, { target: "draft-7" }),
@@ -62,6 +62,8 @@ export interface BaseCapabilityExecContext {
   projectRoot: string;
   localOnly?: boolean;
   authorizedLocalPaths?: ReadonlySet<string>;
+  sessionAttachmentPaths?: ReadonlySet<string>;
+  readOnlyMountDirs?: readonly string[];
   permissionPolicy?: PermissionPolicy;
   signal?: AbortSignal;
   permit: (permission: ToolPermission) => Promise<boolean>;
@@ -80,7 +82,8 @@ export function isBaseCapabilityBrowserTool(name: string): boolean {
 
 export function getBaseCapabilityToolDefinitions(
   bindings?: BaseCapabilityBindings,
-  localOnly = false
+  localOnly = false,
+  coldStart = false
 ): ApiToolDefinition[] {
   const defs: ApiToolDefinition[] = [];
   if (bindings?.transcribeAudioFile) {
@@ -97,7 +100,8 @@ export function getBaseCapabilityToolDefinitions(
       delete properties.packages;
       properties.action = { type: "string", enum: ["run"] };
     }
-    defs.push(python);
+    // First enablement uses the installer's own deadlines. Python still enforces its script timeout.
+    defs.push(coldStart ? { ...python, timeoutMs: 0 } : python);
   }
   if (bindings?.browserBridge && bindings.sessionId) {
     defs.push(...BROWSER_BRIDGE_TOOL_DEFINITIONS);
@@ -132,6 +136,8 @@ export async function executeBaseCapabilityTool(
       replication: Boolean(ctx.bindings?.replication),
       rehearsal: ctx.bindings?.replication === "replicate",
       authorizedLocalPaths: ctx.bindings?.pythonInputPaths ?? ctx.authorizedLocalPaths,
+      sessionAttachmentPaths: ctx.sessionAttachmentPaths,
+      readOnlyMountDirs: ctx.readOnlyMountDirs,
       permissionPolicy: ctx.permissionPolicy,
       signal: ctx.signal,
       permit: ctx.permit,

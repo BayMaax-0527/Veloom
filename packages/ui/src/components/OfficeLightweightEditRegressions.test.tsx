@@ -118,6 +118,86 @@ describe("Batch 2 Office Lightweight Editor UI Regressions (8 P1s)", () => {
     return render(opts.strict ? <React.StrictMode>{wrapped}</React.StrictMode> : wrapped);
   }
 
+  it("keeps display formatting out of drafts and round-trips numbers through sort, edit and paste", async () => {
+    const editOffice = installMockVeloomEditOffice();
+    const { container } = renderSheet({
+      data: {
+        truncated: false,
+        sheets: [
+          {
+            name: "Amounts",
+            rows: [
+              ["Amount", "Rate", "Code"],
+              ["1,234.50", "15%", "15%"],
+              ["99.00", "10%", "Ref"],
+            ],
+            numericRows: [
+              [null, null, null],
+              [1234.501, 0.15, null],
+              [99, 0.1, null],
+            ],
+            totalRows: 3,
+            totalCols: 3,
+          },
+        ],
+      },
+    });
+    fireEvent.click(container.querySelector(".sheet-col-sort-btn")!);
+    const cell = (r: number, c: number) =>
+      container.querySelector(`td[data-disp-row="${r}"][data-col="${c}"]`)!;
+    expect(cell(1, 0).textContent).toBe("99.00");
+    fireEvent.click(screen.getByRole("button", { name: /^编辑$|^Edit$/i }));
+    expect(cell(1, 0).textContent).toBe("1,234.50");
+    fireEvent.mouseDown(cell(1, 0), { button: 0 });
+    fireEvent.doubleClick(cell(1, 0));
+    const input = cell(1, 0).querySelector("input")!;
+    expect(input.value).toBe("1234.501");
+    fireEvent.change(input, { target: { value: "2,234.50" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.mouseDown(cell(1, 1), { button: 0 });
+    const bar = screen.getByRole("textbox", { name: /单元格编辑栏|Formula bar/i }) as HTMLInputElement;
+    expect(bar.value).toBe("0.15");
+    fireEvent.change(bar, { target: { value: "25%" } });
+    fireEvent.keyDown(bar, { key: "Enter" });
+    fireEvent.mouseDown(cell(2, 0), { button: 0 });
+    fireEvent.paste(container.querySelector(".sheet-wrap")!, {
+      clipboardData: { getData: () => "7,500.00\t30%\t30%" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^保存$|^Save$/i }));
+    await waitFor(() => expect(editOffice).toHaveBeenCalledTimes(1));
+    expect(editOffice.mock.calls[0]![0].ops).toEqual([
+      expect.objectContaining({ cell: "A2", value: 2234.5 }),
+      expect.objectContaining({ cell: "B2", value: 0.25 }),
+      expect.objectContaining({ cell: "A3", value: 7500 }),
+      expect.objectContaining({ cell: "B3", value: 0.3 }),
+      expect.objectContaining({ cell: "C3", value: "30%" }),
+    ]);
+  });
+
+  it("keeps raw numbers aligned during row and column edits without changing the original view", () => {
+    const view = {
+      name: "Amounts",
+      rows: [["12%", "1,200"]],
+      numericRows: [[0.12, 1200]],
+      totalRows: 1,
+      totalCols: 2,
+      rowOffset: 10,
+      columnOffset: 2,
+    };
+    let h = createSpreadsheetEditHistory({ truncated: true, sheets: [view] });
+    h = pushXlsxEditOp(h, { op: "insert_rows", sheet: "Amounts", beforeRow: 11 });
+    h = pushXlsxEditOp(h, { op: "insert_cols", sheet: "Amounts", beforeCol: 3 });
+    expect(h.current.data.sheets[0]?.numericRows?.[1]).toEqual([null, 0.12, 1200]);
+    h = pushXlsxEditOp(h, { op: "set_cell", sheet: "Amounts", cell: "D12", value: "Ref" });
+    h = pushXlsxEditOp(h, { op: "delete_rows", sheet: "Amounts", startRow: 11 });
+    h = pushXlsxEditOp(h, { op: "delete_cols", sheet: "Amounts", startCol: 3 });
+    expect(h.current.data.sheets[0]?.numericRows).toEqual([[null, 1200]]);
+    h = pushXlsxEditOp(h, { op: "set_cell", sheet: "Amounts", cell: "D14", value: 25 });
+    h = pushXlsxEditOp(h, { op: "insert_cols", sheet: "Amounts", beforeCol: 3 });
+    expect(h.current.data.sheets[0]?.numericRows?.[3]).toEqual([null, null, 25]);
+    expect(view.numericRows).toEqual([[0.12, 1200]]);
+  });
+
   it("R1-P1-10: undoing back to clean state preserves Redo stack in Excel editor", async () => {
     const editOffice = installMockVeloomEditOffice();
     renderSheet();

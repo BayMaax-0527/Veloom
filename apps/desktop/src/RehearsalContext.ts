@@ -28,12 +28,7 @@ export function createRehearsal(options: Options): NonNullable<ReviewContext["re
   return async (draft, files) => {
     const { rt, sessionId, projectRoot, replica, model, policy, permit, signal, shield } = options;
     const { runId, roles, paths } = replica;
-    if (
-      !files.sources &&
-      roles.size &&
-      !Array.from(roles.values()).includes("target") &&
-      !files.references?.length
-    )
+    if (!files.sources && roles.size && !Array.from(roles.values()).includes("target"))
       throw new Error(
         "材料清单尚未区分目标。请根据原件和来源关系，在 rehearse.sources 只列出已认领的来源路径，排除目标。"
       );
@@ -59,7 +54,7 @@ export function createRehearsal(options: Options): NonNullable<ReviewContext["re
       for (const file of files.references ?? []) {
         const { path } = await resolveAuthorizedOfficePath({
           projectRoot: lease.dir,
-          rawPath: file,
+          rawPath: shield?.unmask(file) ?? file,
           mode: "read",
           protectedFilePatterns: policy?.protectedFilePatterns,
         });

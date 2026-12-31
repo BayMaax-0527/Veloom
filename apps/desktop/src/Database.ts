@@ -528,7 +528,7 @@ export class VeloomDatabase {
     return finishTaskRunRow(this.db, runId, taskId, patch);
   }
 
-  listTaskRuns(taskId: string, limit = 20): ScheduledTaskRunRecord[] {
+  listTaskRuns(taskId: string, limit: number | "replication" = 20): ScheduledTaskRunRecord[] {
     return listTaskRunsRows(this.db, taskId, limit);
   }
 

@@ -158,6 +158,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       concurrentTracker: concurrentPrompts,
     });
     const result = await executeNative({
+      materialHistory: handoff.materialHistory,
       rt,
       sessionId,
       project,

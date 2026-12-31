@@ -48,6 +48,11 @@ export const GOAL_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
       type: "object",
       properties: {
         expectedRevision: { type: "number", description: "Current goal revision for CAS safety" },
+        resumeRunId: {
+          type: "string",
+          description:
+            "Select the offered waiting run only when the new command continues it. Use with expectedRevision alone, before file work.",
+        },
         status: { type: "string", enum: ["active", "paused", "waiting_user", "blocked", "complete"] },
         objective: { type: "string" },
         progressSummary: { type: "string", description: "Concise summary of verified progress so far" },
@@ -88,6 +93,25 @@ export function buildGoalToolsPrompt(goal: SessionGoalState | null): string {
 export interface WorkspaceGoalBinding {
   sessionId: string;
   driver: GoalDriver;
+  resumeWaiting?: (
+    id: string,
+    revision: number
+  ) => Promise<{ goal: SessionGoalState; context: string } | undefined>;
+}
+
+export async function executeBoundGoalTool(
+  name: string,
+  args: Record<string, unknown>,
+  binding: WorkspaceGoalBinding
+) {
+  if (name !== UPDATE_GOAL_TOOL_NAME || typeof args.resumeRunId !== "string")
+    return executeGoalTool(name, args, binding);
+  const result =
+    typeof args.expectedRevision === "number" &&
+    (await binding.resumeWaiting?.(args.resumeRunId, args.expectedRevision));
+  return result
+    ? { outputText: JSON.stringify({ ok: true, ...result }), isError: false }
+    : { isError: true, outputText: "等待任务或修订已变化，请先核对当前目标。" };
 }
 
 export function executeGoalTool(

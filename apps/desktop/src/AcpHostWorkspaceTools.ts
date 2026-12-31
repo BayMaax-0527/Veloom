@@ -2,9 +2,10 @@ import { relative } from "node:path";
 import type { ProjectRecord } from "@veloom/shared/Types.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import type { HostWorkspaceToolHandler } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
+import { writeAcpTurnAccess } from "./AcpTurnAccess.js";
 import { executeAgentWorkflowTool, PRESENT_FILES_TOOL_NAME } from "./AgentWorkflowTools.js";
 import { requestDirectPermission } from "./DirectPermission.js";
-import { executeGoalTool, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
+import { executeBoundGoalTool, GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from "./GoalTools.js";
 import { executeJobTool } from "./JobTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import { type LiveSessionEntry, type MainRuntime, markAppWritten } from "./MainRuntime.js";
@@ -114,6 +115,7 @@ export function createAcpHostWorkspaceToolHandler(
         });
       if (name !== "veloom_run_python")
         return executeJobTool(name, args, { sessionId: eventSessionId, registry: rt.jobRegistry }, signal);
+      const permissionPolicy = await rt.configStore.getPermissionPolicy();
       return executePortablePythonTool(
         replicationPythonArgs(args, replica?.paths, getAcpPiiUnmasker(entry)?.shield),
         {
@@ -122,11 +124,18 @@ export function createAcpHostWorkspaceToolHandler(
           sessionId: eventSessionId,
           runId: replica?.runId ?? entry.activePythonRunId,
           authorizedLocalPaths: replica?.paths ?? entry.activeAuthorizedPaths,
+          sessionAttachmentPaths: entry.activeAuthorizedPaths,
+          readOnlyMountDirs: replica
+            ? normalizeMountTable(
+                rt.cachedPreferences.projectReadOnlyMounts,
+                permissionPolicy.protectedFilePatterns
+              )[project.id]
+            : undefined,
           replication: Boolean(replica),
           rehearsal: replica?.binding.mode === "replicate",
           jobRegistry: rt.jobRegistry,
           runtimeService: rt.portableRuntimeService,
-          permissionPolicy: await rt.configStore.getPermissionPolicy(),
+          permissionPolicy,
           signal,
           permit: (permission) =>
             requestDirectPermission(
@@ -250,6 +259,7 @@ export function createAcpHostWorkspaceToolHandler(
           permissionPolicy.protectedFilePatterns
         )[project.id] ?? [];
 
+      const authorizedLocalPaths = entry.activeReplication?.paths ?? entry.activeAuthorizedPaths;
       if (name === "veloom_document_render") {
         await entry.foregroundHooks?.verify?.();
         const replica = entry.activeReplication;
@@ -261,9 +271,7 @@ export function createAcpHostWorkspaceToolHandler(
           return await executeOfficeDocumentTool(name, args, {
             projectRoot: project.path,
             // Folder attachments expand to individual file grants for this task.
-            authorizedLocalPaths: replica?.paths?.size
-              ? new Set([...(entry.activeAuthorizedPaths ?? []), ...replica.paths])
-              : entry.activeAuthorizedPaths,
+            authorizedLocalPaths,
             readOnlyMountDirs,
             permissionPolicy,
             signal,
@@ -286,7 +294,7 @@ export function createAcpHostWorkspaceToolHandler(
             projectRoot: project.path,
             rawPath,
             mode: "read",
-            authorizedLocalPaths: entry.activeAuthorizedPaths,
+            authorizedLocalPaths,
             readOnlyMountDirs,
             protectedFilePatterns: permissionPolicy.protectedFilePatterns,
           });
@@ -314,7 +322,7 @@ export function createAcpHostWorkspaceToolHandler(
 
       const res = await executePdfDocumentTool(name, args, {
         projectRoot: project.path,
-        authorizedLocalPaths: entry.activeAuthorizedPaths,
+        authorizedLocalPaths,
         readOnlyMountDirs,
         permissionPolicy,
         signal,
@@ -402,10 +410,22 @@ export function createAcpHostWorkspaceToolHandler(
             "Plan mode is active (read-only research). Approve the plan before updating goal state.",
         };
       }
-      const res = executeGoalTool(name, args, {
+      const res = await executeBoundGoalTool(name, args, {
+        resumeWaiting: entry.activeReplication?.resumeWaiting,
         sessionId: eventSessionId,
         driver: rt.goalDriver,
       });
+      if (!res.isError && args.resumeRunId && entry.activeReplication) {
+        entry.activePythonRunId = entry.activeReplication.runId;
+        try {
+          await writeAcpTurnAccess(entry);
+        } catch (error) {
+          turn.abort();
+          const { closeLiveSession } = await import("./MainRuntimeEnv.js");
+          void closeLiveSession(rt, sessionId).catch(() => {});
+          throw error;
+        }
+      }
       return { outputText: res.outputText, isError: res.isError };
     }
 

@@ -381,3 +381,114 @@ test("manual retries keep their own time and question while consulting current g
   assert.equal(resumed.replication?.question, "月末台账\n部门口径");
   await scheduler.stop();
 });
+
+test("scheduled replay separates old link deliveries from concurrent inputs across the UI history limit", async (t) => {
+  const { prepareScheduledReplay } = await import("../apps/desktop/src/ScheduledReplication.js");
+  const root = isolatedRoot(t),
+    dataDir = join(root, "data"),
+    path = join(root, "project");
+  await mkdir(dataDir);
+  await mkdir(path);
+  const db = new VeloomDatabase(join(dataDir, "history.sqlite"));
+  t.after(() => db.close());
+  const project = db.upsertProject("Ledger", path);
+  const task = db.upsertScheduledTask({
+    name: "Month",
+    projectId: project.id,
+    providerId: "api:fixture",
+    enabled: true,
+    cron: "0 9 2 * *",
+    prompt: "",
+    selectedSkillId: "monthly",
+    permissions: { projectWrites: true },
+  });
+  const rt = { db, dataDir } as Parameters<typeof prepareScheduledReplay>[0];
+  const material = join(path, "input.csv"),
+    last = join(path, "last month.xlsx"),
+    next = join(path, "new.csv");
+  const nested = "a/b/c/d/e/report.xlsx";
+  await mkdir(join(path, "a/b/c/d/e"), { recursive: true });
+  const inputs = new Map([
+    [path, { id: path, kind: "file" as const, name: "project", path, isDirectory: true }],
+  ]);
+  const start = async (run: ScheduledTaskRunRecord, output = "") =>
+    prepareScheduledReplay(
+      rt,
+      {
+        task,
+        run,
+        project,
+        signal: new AbortController().signal,
+        emit: () => {},
+        currentOutput: () => output,
+      },
+      inputs,
+      [],
+      {
+        autoApproveProjectReads: true,
+        autoApproveProjectWrites: false,
+        requireConfirmForShell: true,
+        rememberSessionApprovals: true,
+      }
+    );
+  const finalize = (run: ScheduledTaskRunRecord, output = "") =>
+    db.finishTaskRun(run.id, task.id, { status: "succeeded", summary: "done", output });
+  await writeFile(material, "amount\n3");
+  const first = db.createTaskRun(task, null, null)!;
+  const text = `[report](last%20month.xlsx) [deep](sandbox:${join(path, nested)}) [ref](input.csv) [other](../outside.xlsx)`;
+  const initial = await start(first, text);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  for (const file of [last, next, join(path, nested), join(root, "outside.xlsx")])
+    await writeFile(file, "value");
+  initial.written(last);
+  initial.written(next);
+  await initial.finish(true);
+  assert.ok(first.replication?.generated?.includes(join(path, nested)));
+  assert.ok(!first.replication?.generated?.includes(join(root, "outside.xlsx")));
+  finalize(first, text);
+  for (let i = 0; i < 21; i++) finalize(db.createTaskRun(task, null, null)!);
+  assert.equal(db.listTaskRuns(task.id).length, 20);
+  const current = db.createTaskRun(task, null, null)!;
+  const replay = await start(current);
+  assert.deepEqual([...replay.workspace.capabilities.pythonInputPaths].sort(), [material, next].sort());
+  assert.ok(replay.prompt.includes("last month.xlsx"));
+  assert.ok(replay.prompt.includes(nested));
+  await replay.finish(true);
+  finalize(current);
+
+  // A delayed January answer arrives after the February report was delivered.
+  const year = new Date().getFullYear() + 1;
+  const slot = (month: number) =>
+    db.createTaskRun(task, new Date(year, month - 1, 2, 9).toISOString(), null)!;
+  const jan = slot(1);
+  const detail = join(path, "January.csv");
+  const janText = "[attachment](January.csv) [report](January.csv)";
+  const waiting = await start(jan, janText);
+  await writeFile(detail, "qty\n1");
+  waiting.written(detail);
+  await waiting.workspace.scheduledWorkflow("veloom_ask_user", { question: "确认期初？" });
+  await waiting.finish(true);
+  db.finishTaskRun(jan.id, task.id, { status: "partial", summary: "pending", output: janText });
+  const feb = slot(2);
+  const future = join(path, "February.csv");
+  await writeFile(future, "qty\n2");
+  const later = await start(feb);
+  await later.workspace.scheduledWorkflow("veloom_present_files", { files: [{ path: future }] });
+  await later.finish(true);
+  finalize(feb);
+
+  const resumed = db.createTaskRun(task, null, null, { runId: jan.id, answer: "确认" })!;
+  const continuation = await start(resumed, "原位补齐，沿用原附件。");
+  assert.ok(!continuation.prompt.includes("February.csv"));
+  assert.deepEqual([...continuation.workspace.capabilities.pythonInputPaths].sort(), [material, next].sort());
+  await continuation.finish(true);
+  finalize(resumed, "原位补齐，沿用原附件。");
+  const march = await start(slot(3));
+  assert.deepEqual([...march.workspace.capabilities.pythonInputPaths].sort(), [material, next].sort());
+  assert.ok(march.prompt.includes("January.csv") && march.prompt.includes("February.csv"));
+  assert.deepEqual(
+    db.getTaskRun(jan.id)?.replication?.files?.map((file) => file.path),
+    [detail]
+  );
+  await march.finish(true);
+});

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { findExecutable } from "./ProjectTerminalManager.js";
 
@@ -109,7 +109,12 @@ function collectIntermediateAncestors(parent: string, child: string): string[] {
   return out.reverse();
 }
 
-export type BwrapMountKind = "ro-bind" | "bind" | "tmpfs";
+export type BwrapMountKind = "ro-bind" | "bind" | "tmpfs" | "mask-file";
+
+interface PreviousInput {
+  path: string;
+  directory: boolean;
+}
 
 export interface BwrapMountSpec {
   path: string;
@@ -132,6 +137,7 @@ export function buildBwrapMountSpecs(params: {
   extraReadDirs: readonly string[];
   readOnlyFiles?: readonly string[];
   selectedInputRoot?: string;
+  previousInputs?: readonly PreviousInput[];
   baseWriteRoots: readonly string[];
   explicitWriteDirs: readonly string[];
   dataDenyDirs: readonly string[];
@@ -147,7 +153,7 @@ export function buildBwrapMountSpecs(params: {
   const insideDataDeny = (p: string) => dataDeny.some((d) => isContainedOrEqualPosix(d, p));
 
   const mounts = new Map<string, BwrapMountKind>();
-  const rank: Record<BwrapMountKind, number> = { "ro-bind": 1, bind: 2, tmpfs: 3 };
+  const rank: Record<BwrapMountKind, number> = { "ro-bind": 1, bind: 2, tmpfs: 3, "mask-file": 4 };
   const put = (rawPath: string, kind: BwrapMountKind) => {
     const p = norm(rawPath);
     if (p === "/" || p === "/tmp") return;
@@ -172,6 +178,9 @@ export function buildBwrapMountSpecs(params: {
     if (insideSensitive(p)) continue;
     put(p, "bind");
   }
+  for (const previous of params.previousInputs ?? []) {
+    put(previous.path, previous.directory ? "tmpfs" : "mask-file");
+  }
   // The default / mount is readable. Mask only the external parents that
   // contain selected files and re-expose each approved file individually.
   for (const file of params.readOnlyFiles ?? []) {
@@ -183,7 +192,11 @@ export function buildBwrapMountSpecs(params: {
     )
       continue;
     const parent = p.slice(0, p.lastIndexOf("/")) || "/";
-    if (params.selectedInputRoot && !isContainedOrEqualPosix(params.selectedInputRoot, p))
+    if (
+      params.selectedInputRoot &&
+      !isContainedOrEqualPosix(params.selectedInputRoot, p) &&
+      !params.extraReadDirs.some((dir) => isContainedOrEqualPosix(dir, p))
+    )
       put(parent, "tmpfs");
     put(p, "ro-bind");
   }
@@ -207,7 +220,10 @@ export function buildBwrapMountSpecs(params: {
 export function buildBwrapMountArgs(params: Parameters<typeof buildBwrapMountSpecs>[0]): string[] {
   const args: string[] = [];
   for (const spec of buildBwrapMountSpecs(params)) {
-    if (spec.kind === "ro-bind") {
+    if (spec.kind === "mask-file") {
+      // Hide only the old file, not its entire parent directory.
+      args.push("--ro-bind", "/dev/null", spec.path);
+    } else if (spec.kind === "ro-bind") {
       args.push("--ro-bind", spec.path, spec.path);
     } else if (spec.kind === "bind") {
       args.push("--bind", spec.path, spec.path);
@@ -226,23 +242,26 @@ function buildSeatbeltProfile(params: {
   extraReadDirs: string[];
   readOnlyFiles: string[];
   selectedInputRoot?: string;
+  previousInputs: PreviousInput[];
   allowNetwork: boolean;
 }): string {
   const insideSensitive = (p: string) => params.sensitiveDirs.some((s) => isContainedOrEqual(s, p));
   const safeExtraReadDirs = params.extraReadDirs.filter((d) => !insideSensitive(d));
   const safeExplicitWriteDirs = params.explicitWriteDirs.filter((d) => !insideSensitive(d));
-  const inputParents = new Set<string>();
+  const maskedInputs = new Set(params.previousInputs.map((item) => item.path));
 
   const lines: string[] = ["(version 1)", "(allow default)"];
   // Seatbelt normally allows ambient reads. Selecting a monthly input must not
   // expose sibling reports in the same external folder to the analysis script.
-  if (params.selectedInputRoot && params.readOnlyFiles.length) {
+  if (params.selectedInputRoot && (params.readOnlyFiles.length || maskedInputs.size)) {
     for (const parent of new Set(params.readOnlyFiles.map((file) => dirname(file)))) {
       if (parent !== sep && !isContainedOrEqual(params.selectedInputRoot, parent)) {
-        inputParents.add(parent);
-        lines.push(`(deny file-read* (subpath "${escapeSbplString(parent)}"))`);
-        lines.push(`(allow file-read-metadata (subpath "${escapeSbplString(parent)}"))`);
+        maskedInputs.add(parent);
       }
+    }
+    for (const path of maskedInputs) {
+      lines.push(`(deny file-read* (subpath "${escapeSbplString(path)}"))`);
+      lines.push(`(allow file-read-metadata (subpath "${escapeSbplString(path)}"))`);
     }
     lines.push(`(allow file-read* (subpath "${escapeSbplString(params.selectedInputRoot)}"))`);
     for (const file of params.readOnlyFiles)
@@ -277,10 +296,10 @@ function buildSeatbeltProfile(params: {
   }
   // An attachment exported to TMPDIR can have writable siblings even if their
   // contents are unreadable. Preserve the workspace if it shares that parent.
-  for (const parent of inputParents) {
+  for (const parent of maskedInputs) {
     lines.push(`(deny file-write* (subpath "${escapeSbplString(parent)}"))`);
   }
-  if (inputParents.size && params.selectedInputRoot) {
+  if (maskedInputs.size && params.selectedInputRoot) {
     lines.push(`(allow file-write* (subpath "${escapeSbplString(params.selectedInputRoot)}"))`);
   }
   for (const denyDir of params.dataDenyDirs) {
@@ -487,6 +506,8 @@ export function prepareSandboxedCommand(params: {
   extraReadDirs?: string[];
   readOnlyFiles?: string[];
   isolateSelectedInputs?: boolean;
+  sessionAttachmentPaths?: ReadonlySet<string>;
+  readOnlyMountDirs?: readonly string[];
   extraWriteDirs?: string[];
   platform?: NodeJS.Platform;
 }): PreparedSandboxedCommand {
@@ -542,6 +563,33 @@ export function prepareSandboxedCommand(params: {
       return false;
     }
   });
+  const previousInputs: PreviousInput[] = [];
+  if (params.isolateSelectedInputs && (platform === "darwin" || platform === "linux")) {
+    // Keep independent project and mount grants while masking old external attachments.
+    const selected = new Set(readOnlyFiles);
+    const mounts = realNonSymlinkDirs([...(params.readOnlyMountDirs ?? [])]);
+    for (const dir of mounts) {
+      // An independent mount cannot carve the application's private tree out of a deny rule.
+      if (!dataDenyDirs.some((root) => isContainedOrEqual(root, dir) || isContainedOrEqual(dir, root)))
+        extraReadDirs.push(dir);
+    }
+    const scopedRoots = [projectReal, ...mounts, ...sensitiveDirs, ...dataDenyDirs];
+    for (const path of params.sessionAttachmentPaths ?? []) {
+      if (
+        !isAbsolute(path) ||
+        path === sep ||
+        selected.has(path) ||
+        scopedRoots.some((root) => isContainedOrEqual(root, path))
+      )
+        continue;
+      try {
+        const info = lstatSync(path);
+        if (info.isFile() || info.isDirectory()) previousInputs.push({ path, directory: info.isDirectory() });
+      } catch {
+        // An attachment already missing from disk needs no mount.
+      }
+    }
+  }
   const baseWriteRoots = canonicalizePaths([
     params.projectRoot,
     params.cwd,
@@ -563,6 +611,7 @@ export function prepareSandboxedCommand(params: {
       sensitiveDirs,
       extraReadDirs,
       readOnlyFiles,
+      previousInputs,
       selectedInputRoot: params.isolateSelectedInputs ? projectReal : undefined,
       allowNetwork,
     });
@@ -597,6 +646,7 @@ export function prepareSandboxedCommand(params: {
         ...buildBwrapMountArgs({
           extraReadDirs: realNonSymlinkDirs(extraReadDirs),
           readOnlyFiles,
+          previousInputs,
           selectedInputRoot: params.isolateSelectedInputs ? projectReal : undefined,
           baseWriteRoots: realNonSymlinkDirs(baseWriteRoots),
           explicitWriteDirs: realNonSymlinkDirs(explicitWriteDirs),

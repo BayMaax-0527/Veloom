@@ -199,24 +199,31 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     onMcpConnectDuration: input.onMcpConnectDuration,
   });
 
-  const localRunId =
+  const localRunId = () =>
     !task && input.webSearch?.localOnly && !hasTaskRestrictions(access) && input.capabilities?.replication
       ? input.capabilities.pythonRunId
       : undefined;
   const scheduledReplay = Boolean(task?.selectedSkillId && input.scheduledWorkflow);
-  const localPython = Boolean(localRunId || (scheduledReplay && !task?.permissions.commands));
+  const localPython = Boolean(localRunId() || (scheduledReplay && !task?.permissions.commands));
   const allowsCollab = (name: string) => {
-    if (localRunId && isGoalTool(name)) {
+    if (localRunId() && isGoalTool(name)) {
       const goal = input.collab?.goal;
-      return name !== CREATE_GOAL_TOOL_NAME && goal?.driver.getGoal(goal.sessionId)?.id === localRunId;
+      return name !== CREATE_GOAL_TOOL_NAME && goal?.driver.getGoal(goal.sessionId)?.id === localRunId();
     }
     return isCollabToolAllowedByAccess(name, access, noNetwork);
   };
+  const coldStart = Boolean(
+    !task &&
+      !localPython &&
+      input.capabilities?.replication &&
+      input.capabilities.portableRuntime &&
+      !(await input.capabilities.portableRuntime.isReady())
+  );
   const tools: ApiToolDefinition[] = [
     ...BASE_WORKSPACE_TOOLS,
     ...OFFICE_DOCUMENT_TOOL_DEFINITIONS,
     ...PDF_DOCUMENT_TOOL_DEFINITIONS,
-    ...getBaseCapabilityToolDefinitions(input.capabilities, localPython),
+    ...getBaseCapabilityToolDefinitions(input.capabilities, localPython, coldStart),
   ];
   if (!task && input.workflow) {
     tools.push(...getWorkflowToolDefinitions(input.workflow));
@@ -312,7 +319,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         if (isCollabTool(tool.name) && !allowsCollab(tool.name)) {
           return false;
         }
-        if (localRunId && isJobTool(tool.name)) return tool.name === JOB_OUTPUT_TOOL_NAME;
+        if (localRunId() && isJobTool(tool.name)) return tool.name === JOB_OUTPUT_TOOL_NAME;
         if (
           access?.readOnly &&
           (mcpBridge.hasTool(tool.name) ||
@@ -324,7 +331,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           (noNetwork || access?.noCommands || access?.noExtensions || access?.noDesktop) &&
           (tool.name === "veloom_run_command" ||
             tool.name === "veloom_job_kill" ||
-            (isBaseCapabilityPythonTool(tool.name) && !localRunId))
+            (isBaseCapabilityPythonTool(tool.name) && !localRunId()))
         )
           return false;
         if ((noNetwork || access?.readOnly || access?.noCommands) && isBaseCapabilityBrowserTool(tool.name))
@@ -436,8 +443,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         input.authorize ? input.authorize(request, active, reviewed) : Promise.resolve(Boolean(task));
       if (input.jobs && isJobTool(name)) {
         if (
-          localRunId &&
-          !input.jobs.registry.getJob(String(args.jobId ?? "").trim(), input.jobs.sessionId, localRunId)
+          localRunId() &&
+          !input.jobs.registry.getJob(String(args.jobId ?? "").trim(), input.jobs.sessionId, localRunId())
         )
           return denied();
         return await executeJobTool(name, args, input.jobs, activeSignal);
@@ -549,7 +556,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       const toolBase = {
         projectRoot,
-        authorizedLocalPaths: input.authorizedLocalPaths,
+        authorizedLocalPaths: input.capabilities?.pythonInputPaths ?? input.authorizedLocalPaths,
         readOnlyMountDirs: input.readOnlyMountDirs,
         permissionPolicy: input.permissionPolicy,
         signal: activeSignal,
@@ -558,8 +565,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         onBeforeWrite: input.onBeforeWrite,
         onWrite: input.onWrite,
       };
+      const cap = input.capabilities;
       if (isOfficeDocumentTool(name)) {
-        const cap = input.capabilities;
         const lease =
           name === "veloom_document_render" && cap?.replication && cap.sessionId && cap.pythonRunId
             ? await cap.portableRuntime?.scratch.acquire(cap.sessionId, cap.pythonRunId)
@@ -567,10 +574,6 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         try {
           return await executeOfficeDocumentTool(name, args, {
             ...toolBase,
-            authorizedLocalPaths:
-              name === "veloom_document_render" && cap?.replication && cap.pythonInputPaths?.size
-                ? new Set([...(input.authorizedLocalPaths ?? []), ...cap.pythonInputPaths])
-                : input.authorizedLocalPaths,
             replication: Boolean(cap?.replication),
             scratchDir: lease?.dir,
           });
@@ -582,11 +585,19 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       const capRes = await executeBaseCapabilityTool(name, args, {
         ...toolBase,
         localOnly: localPython,
+        sessionAttachmentPaths: input.authorizedLocalPaths,
         bindings: input.capabilities,
       });
       if (capRes) return capRes;
       const extraRes = await executeExtraWorkspaceTool(name, args, {
         ...toolBase,
+        documentScratchDir:
+          name === "veloom_read_document" &&
+          cap?.replication === "replicate" &&
+          cap.sessionId &&
+          cap.pythonRunId
+            ? cap.portableRuntime?.scratch.path(cap.sessionId, cap.pythonRunId)
+            : undefined,
         documentScopes: input.documentScopes,
         dataDir: input.dataDir,
         proxyEnabled: input.proxyEnabled,
@@ -629,7 +640,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       if (name === "read_project_file") {
         return await executeReadProjectFileTool(args, {
           projectRoot,
-          authorizedLocalPaths: input.authorizedLocalPaths,
+          authorizedLocalPaths: toolBase.authorizedLocalPaths,
           trustedExternalReadDirs: input.permissionPolicy?.trustedExternalReadDirs,
           readOnlyMountDirs: input.readOnlyMountDirs,
           protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,

@@ -40,7 +40,10 @@ export async function readSkillInstructions(
     if (!store) throw new Error("当前会话无法读取技能分片。");
     return store.readPersonalSkillShard(skill.managedPersonalId, shard, skill.shards);
   }
-  return [(await readEditableText(skill.path)).content, shardIndex(skill)].filter(Boolean).join("\n\n");
+  const { content, revision } = await readEditableText(skill.path);
+  if (skill.contentSha256 && revision !== skill.contentSha256)
+    throw new Error("参数对照表已被外部修改，请核对后重新保存。");
+  return [content, shardIndex(skill)].filter(Boolean).join("\n\n");
 }
 
 export async function loadSkillContext(

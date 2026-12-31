@@ -145,8 +145,9 @@ export function LoomiComposerMenu({ kind, items, activeIndex, onSelect, onHover 
   if (items.length === 0) return null;
   const hasTemplates = items.some((item) => item.kind === "template");
   const hasSkills = items.some((item) => item.kind === "skill");
-  const headerText =
-    kind === "file"
+  const headerText = items[0].replay
+    ? t("pc.references.category")
+    : kind === "file"
       ? t("loomi.menu.headerFiles")
       : hasTemplates && hasSkills
         ? t("loomi.menu.headerSkillsAndTemplates")

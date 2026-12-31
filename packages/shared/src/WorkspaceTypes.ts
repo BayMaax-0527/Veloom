@@ -86,6 +86,7 @@ export interface PptParagraphPreview {
   spaceBeforePt?: number;
   spaceAfterPt?: number;
   lineHeight?: number;
+  lineHeightPt?: number;
   runs: PptTextRunPreview[];
 }
 
@@ -181,6 +182,8 @@ export interface SpreadsheetSheetPreview {
   columnOffset?: number;
   name: string;
   rows: string[][];
+  /** Original numbers in this visible window. Display strings may be rounded, grouped or scaled. */
+  numericRows?: (number | null)[][];
   totalRows: number;
   totalCols: number;
 }

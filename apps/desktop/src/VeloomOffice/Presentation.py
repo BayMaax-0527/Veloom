@@ -251,6 +251,7 @@ def _shapes(items, transform=(1, 1, 0, 0)):
         x = (shape.left or 0) * sx + dx
         y = (shape.top or 0) * sy + dy
         w, h = (shape.width or 0) * sx, (shape.height or 0) * sy
+        yield shape, [_pt(v) for v in (x, y, w, h)]
         if isinstance(shape, GroupShape):
             xf = _find(shape.element, "p:grpSpPr/a:xfrm")
             off = _find(xf, "a:chOff")
@@ -260,8 +261,6 @@ def _shapes(items, transform=(1, 1, 0, 0)):
             ox = int(off.get("x")) if off is not None else 0
             oy = int(off.get("y")) if off is not None else 0
             yield from _shapes(shape.shapes, (child_sx, child_sy, x - ox * child_sx, y - oy * child_sy))
-        else:
-            yield shape, [_pt(v) for v in (x, y, w, h)]
 
 
 def _shape_info(shape, rect, area, theme):
@@ -276,12 +275,25 @@ def _shape_info(shape, rect, area, theme):
         ref = _find(shape.element, "p:style/a:fillRef")
         if ref is not None and ref.get("idx") != "0":
             info["fill"] = {"type": "style", "color": _color(ref, theme)}
-    if shape.has_chart:
+    if isinstance(shape, GroupShape):
+        kind = "group"
+        info["children"] = [s.shape_id for s in shape.shapes]
+    elif shape.has_chart:
         kind = "chart"
         info["chart"] = _series(shape)
     elif shape.has_table:
         kind = "table"
         info["rows"] = [[cell.text for cell in row.cells] for row in shape.table.rows]
+        paragraphs = []
+        for ri, row in enumerate(shape.table.rows):
+            for ci, cell in enumerate(row.cells):
+                if cell.is_spanned or not cell.text:
+                    continue
+                width = sum(shape.table.columns[k].width for k in range(ci, ci + cell.span_width))
+                inner = _pt(width - cell.margin_left - cell.margin_right)
+                for p in cell.text_frame.paragraphs:
+                    paragraphs.append({"cell": [ri, ci], **_paragraph(shape, p._p, theme, inner)})
+        info.update(paragraphs=paragraphs, characters=sum(len(p["text"]) for p in paragraphs))
     elif shape.has_text_frame and shape.text:
         kind = "text"
         width, height = _geometry(shape)
@@ -365,7 +377,8 @@ def inspect_pptx_reference(pptx_path):
         objects = [_shape_info(s, rect, w * h, theme) for s, rect in _shapes(slide.shapes)]
         areas = Counter()
         for obj in objects:
-            areas[obj["kind"]] += obj["area_fraction"]
+            if obj["kind"] != "group":  # Its descendants already contribute to the areas.
+                areas[obj["kind"]] += obj["area_fraction"]
             for p in obj.get("paragraphs", ()):
                 for run in p["runs"]:
                     sizes[run["pt"]] += len(run["text"])
@@ -438,6 +451,10 @@ def _playback(group, next_id, shape_id, paragraph, group_id, trigger, duration, 
             _p(_p(item, "to"), "strVal", val="visible")
 
 
+def _visible_paragraphs(shape):
+    return [i for i, p in enumerate(shape.text_frame.paragraphs) if p.text.strip()]
+
+
 def _fade_tree(shapes, trigger, duration, delay):
     tree = ET.Element(qn("p:timing"))
     ids = count(1)
@@ -453,7 +470,7 @@ def _fade_tree(shapes, trigger, duration, delay):
     timeline = None
     index = 0
     for group_id, shape in enumerate(shapes):
-        paragraphs = [i for i, p in enumerate(shape.text_frame.paragraphs) if p.text.strip()]
+        paragraphs = _visible_paragraphs(shape)
         if paragraphs:
             _p(builds, "bldP", spid=shape.shape_id, grpId=group_id, build="p")
         for number in paragraphs:
@@ -481,12 +498,123 @@ def _set_motion_part(slide, name, new):
         root.insert(pos, new)
 
 
+def _remove_effects(sequence, discarded):
+    """Remove the largest animation branches that affect only the discarded targets."""
+    position = len(sequence)
+    for target in discarded:
+        branch = next((n for n in target.iterancestors()
+                       if _local(n) in ("anim", "animEffect", "set", "animMotion", "animScale", "animRot",
+                                        "animClr", "cmd", "video", "audio")), None)
+        if branch is None:
+            continue
+        for parent in branch.iterancestors():
+            if parent is sequence or any(t not in discarded for t in parent.iter(qn("p:spTgt"))):
+                break
+            if _local(parent) == "par":
+                branch = parent
+        if branch.getparent() is sequence:
+            position = min(position, sequence.index(branch))
+        if branch.getparent() is not None:
+            branch.getparent().remove(branch)
+    return position
+
+
+def _merge_shape_effects(slide, ids, tree):
+    """Replace the selected objects' effects without dropping other targets."""
+    old = _find(slide.element, "p:timing")
+    sequence = _find(old, ".//p:cTn[@nodeType='mainSeq']/p:childTnLst")
+    if sequence is None:
+        return tree
+    keep = {str(shape.shape_id) for shape, _ in _shapes(slide.shapes)} - set(map(str, ids))
+    if not any(node.get("spid") in keep for node in old.iter(qn("p:spTgt"))):
+        return tree
+    position = _remove_effects(sequence, {t for t in old.iter(qn("p:spTgt")) if t.get("spid") not in keep})
+    builds = _find(old, "p:bldLst")
+    if builds is not None:
+        for item in list(builds):
+            if item.get("spid") not in keep:
+                builds.remove(item)
+    if tree is not None:
+        next_id = count(1 + max(int(item.get("id", 0)) for item in old.iter(qn("p:cTn"))))
+        group_offset = 1 + max((int(n.get("grpId")) for n in old.iter() if n.get("grpId")), default=-1)
+        for item in tree.iter():
+            if item.get("grpId"):
+                item.set("grpId", str(group_offset + int(item.get("grpId"))))
+        for node in tree.iter(qn("p:cTn")):
+            node.set("id", str(next(next_id)))
+        additions = _find(tree, ".//p:cTn[@nodeType='mainSeq']/p:childTnLst")
+        sequence[position:position] = list(additions)
+        if builds is None:
+            builds = _p(old, "bldLst")
+        builds.extend(list(_find(tree, "p:bldLst")))
+    return old
+
+
+def _inherited_fade(slide, box):
+    """Only extend a uniform preset. A custom subset or mixed sequence stays native."""
+    events = _motion(slide)["animations"]
+    own = [e for e in events if e["shape_id"] == box.shape_id]
+    if not own:
+        return None
+    # Clicks have independent steps. Automatic fades share one clock, so the
+    # following boxes must move with added/removed paragraphs in the first box.
+    click = own[0]["trigger"] == "clickEffect"
+    if click:
+        start = events.index(own[0])
+        if events[start:start + len(own)] != own:
+            return None  # Don't regroup interleaved clicks.
+        events = own
+    ids = list(dict.fromkeys(e["shape_id"] for e in events))
+    for effect in slide.element.iter(qn("p:animEffect")):
+        if effect.get("transition") != "in" and any(int(t.get("spid")) in ids for t in effect.iter(qn("p:spTgt"))):
+            return None
+    shapes = {s.shape_id: s for s, _ in _shapes(slide.shapes) if s.has_text_frame}
+    expected = [(key, [i, i]) for key in ids if key in shapes for i in _visible_paragraphs(shapes[key])]
+    if [(e["shape_id"], e["paragraph_range"]) for e in events] != expected:
+        return None
+    duration = events[0]["duration"]
+    if not duration or not duration.isdigit():
+        return None
+    ms = int(duration)
+    offsets = [max((int(t) for t in e["delays"] if t and t.isdigit()), default=0) for e in events]
+    delay = offsets[0] if click else (offsets[1] - ms if len(offsets) > 1 else 0)
+    if delay < 0:
+        return None
+    for i, event in enumerate(events):
+        trigger = "clickEffect" if click else "afterEffect" if i else "withEffect"
+        if (event["effect"] != "fade" or event["trigger"] != trigger or event["duration"] != duration
+                or offsets[i] != (delay if click else i * (ms + delay))):
+            return None
+    return {"shape_ids": ids, "animation": "paragraph_fade", "duration_ms": ms, "delay_ms": delay,
+            "trigger": "on_click" if click else "after_previous"}
+
+
+def _resize_paragraph_ranges(slide, box):
+    """When text shrinks keep native timings and triggers, including custom effects."""
+    timing = _find(slide.element, "p:timing")
+    sequence = _find(timing, ".//p:cTn[@nodeType='mainSeq']/p:childTnLst")
+    if sequence is None:
+        return
+    last = len(box.text_frame.paragraphs) - 1
+    discarded = set()
+    for node in timing.iter(qn("p:spTgt")):
+        if node.get("spid") != str(box.shape_id):
+            continue
+        bounds = _find(node, "p:txEl/p:pRg")
+        if bounds is not None:
+            if int(bounds.get("st")) > last:
+                discarded.add(node)
+            elif int(bounds.get("end")) > last:
+                bounds.set("end", str(last))
+    _remove_effects(sequence, discarded)
+
+
 def apply_pptx_timing_preset(slide, preset):
     """Set native slide transition and/or paragraph fade. Accept 'fade' (transition),
     'paragraph_fade' (both), or a dict with transition, animation, shape_ids (in
     playback order), trigger ('on_click' or 'after_previous'), duration_ms,
     delay_ms, transition_ms and optional advance_ms. 'none' removes an effect.
-    Unspecified parts of the timeline are preserved.
+    With shape_ids only the named objects are rebound. Unspecified effects are preserved.
     """
     if isinstance(preset, str):
         preset = ({"transition": "fade", "animation": "paragraph_fade"}
@@ -499,9 +627,11 @@ def apply_pptx_timing_preset(slide, preset):
         if trigger not in ("on_click", "after_previous"):
             raise ValueError("Unknown trigger: " + str(trigger))
         available = {s.shape_id: s for s, _ in _shapes(slide.shapes) if s.has_text_frame}
-        ids = preset.get("shape_ids", list(available))
+        ids = list(preset.get("shape_ids", available))
         shapes = [available[int(k)] for k in ids] if effect == "paragraph_fade" else []
         tree = _fade_tree(shapes, trigger, int(preset.get("duration_ms", 450)), int(preset.get("delay_ms", 0)))
+        if "shape_ids" in preset:
+            tree = _merge_shape_effects(slide, ids, tree)
     if "transition" in preset:
         name = preset["transition"]
         transition = None
@@ -617,6 +747,24 @@ def _slice_paragraph(elem, start, end):
     return clone
 
 
+def _continuation_offset(text, limit):
+    """Prefer sentences, then a measured line. Don't split decimals or strand punctuation."""
+    forbidden = set()
+    for token in re.finditer(r"[+−-]?\d+(?:[.,]\d+)*(?:[ \u00a0]?(?:[%‰‱℃℉°]|[a-zA-Z]+))?", text[:limit + 1]):
+        forbidden.update(range(token.start() + 1, token.end()))
+    # Include the adjoining unit, e.g. 元 or 万元, when it fits on one line.
+    for i in range(1, min(len(text), limit + 1)):
+        if text[i] in "。，、！？：；）】》”’.,;:!?)]}":
+            forbidden.add(i)
+        elif text[i - 1].isdigit() and text[i].isalpha():
+            forbidden.add(i)
+            if text[i] in "十百千万亿" and i + 1 < len(text) and text[i + 1].isalpha():
+                forbidden.add(i + 1)
+    candidates = [i for i in range(1, limit + 1) if i not in forbidden]
+    return next((i for i in reversed(candidates) if text[i - 1] in ".!?;。！？；\v"),
+                candidates[-1] if candidates else limit)
+
+
 def _fit_pages(shape, paragraphs, theme):
     width, height = _geometry(shape)
     templates = shape.text_frame.paragraphs
@@ -648,7 +796,7 @@ def _fit_pages(shape, paragraphs, theme):
             limit = info["line_ends"][lines - 1]
             # Prefer the last full sentence. Only fall back to a wrapped line if
             # no complete sentence fits the frame.
-            split = max((i + 1 for i, c in enumerate(text[:limit]) if c in ".!?;。！？；\v"), default=limit)
+            split = _continuation_offset(text, limit)
             if split == len(text):
                 pages[-1].append(elem)
                 used = height
@@ -662,26 +810,25 @@ def _fit_pages(shape, paragraphs, theme):
 def paginate_pptx_text(prs, slide, shape, paragraphs, *, preset=None):
     """Write semantic paragraphs to a text box, inserting editable continuation
     slides immediately after the original. Accept strings or python-pptx paragraphs.
-    Return the slides in order. For a changed animated body, pass an explicit
-    preset to rebuild the paragraph sequence. Slide-number fields are refreshed.
+    Return the slides in order. A transition alone preserves existing animation
+    timing. Paragraph fades extend to new text; custom motion can be replaced
+    with an explicit preset. Slide-number fields are refreshed.
     """
     source = paragraphs.split("\n") if isinstance(paragraphs, str) else paragraphs
     pages = _fit_pages(shape, source, _theme(slide.slide_layout.slide_master))
     index = prs.slides.index(slide)
     slides = [slide] + [_insert_copy(prs, slide, index + i) for i in range(1, len(pages))]
-    if preset == "paragraph_fade":
-        preset = {"transition": "fade", "animation": "paragraph_fade"}
-    if preset is None:
-        prior = _motion(slide)["animations"]
-        ids = list(dict.fromkeys(e["shape_id"] for e in prior))
-        if shape.shape_id in ids and all(e["effect"] == "fade" and e["paragraph_range"] for e in prior):
-            first = prior[0]
-            ms = int(first["duration"] or 450)
-            click = first["trigger"] == "clickEffect"
-            offsets = [int(t) for e in prior[:2] for t in e["delays"] if t and t.isdigit()]
-            delay = max(0, max(offsets, default=0) - (0 if click else ms))
-            preset = {"animation": "paragraph_fade", "shape_ids": ids, "duration_ms": ms,
-                      "delay_ms": delay, "trigger": "on_click" if click else "after_previous"}
+    if isinstance(preset, str):
+        preset = ({"transition": "fade", "animation": "paragraph_fade"}
+                  if preset == "paragraph_fade" else {"transition": preset})
+    config = {"shape_ids": [shape.shape_id], **(preset or {})}
+    prior = _inherited_fade(slide, shape)
+    # Reapplying the same automatic preset must keep the original group, too.
+    if prior and config.get("trigger") == "after_previous" and "shape_ids" not in preset:
+        requested = {"duration_ms": 450, "delay_ms": 0, **config}
+        if all(requested.get(k) == v for k, v in prior.items() if k != "shape_ids"):
+            config["shape_ids"] = prior["shape_ids"]
+    original = _visible_paragraphs(shape)
     for target, contents in zip(slides, pages):
         box = next(s for s, _ in _shapes(target.shapes) if s.shape_id == shape.shape_id)
         body = box.text_frame._txBody
@@ -689,9 +836,13 @@ def paginate_pptx_text(prs, slide, shape, paragraphs, *, preset=None):
             body.remove(old)
         body.extend(contents)
         body.bodyPr.set("wrap", "square")
-        if preset is not None:
-            config = ({"shape_ids": [shape.shape_id], **preset} if isinstance(preset, dict) else preset)
-            apply_pptx_timing_preset(target, config)
+        active = config.copy()
+        if "animation" not in active:
+            if prior and _visible_paragraphs(box) != original:
+                active.update(prior)
+            else:
+                _resize_paragraph_ranges(target, box)
+        apply_pptx_timing_preset(target, active)
     begin = int(prs._element.get("firstSlideNum", 1))
     for number, current in enumerate(prs.slides, begin):
         for fld in current.element.iter(qn("a:fld")):

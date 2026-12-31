@@ -23,6 +23,7 @@ import {
 import { readSpreadsheetCells, readSpreadsheetPreview } from "../apps/desktop/src/Spreadsheet.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
 import { readStructuredDocument } from "../packages/shared/src/DocumentReader.js";
+import { mockPublicHost } from "./fixtures/PublicHost.js";
 
 // Valid 1x1 PNG pixel for embedded Office media fixtures
 const TINY_PNG = Buffer.from(
@@ -539,6 +540,7 @@ test("LibreOffice Marketplace plugin installs cleanly from official template wit
     new Response('<a href="26.2.7/">26.2.7/</a><a href="26.8.3/">26.8.3/</a>', {
       status: 200,
     })) as unknown as typeof fetch;
+  mockPublicHost(t, "download.documentfoundation.org");
   const resolved = await resolveLatestLibreOfficeMacRelease(mockFetch, "arm64");
   assert.equal(resolved.version, "26.8.3");
   assert.equal(

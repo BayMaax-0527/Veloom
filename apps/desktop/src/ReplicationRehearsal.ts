@@ -1,12 +1,24 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, realpath, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, extname, join, parse, relative, sep } from "node:path";
 import { buildPersonalSkillMarkdown } from "@veloom/config-store/StorePersonalSkills.js";
 import { sha256Hex, summarizeSkillShards, writeSkillShards } from "@veloom/config-store/StoreSkillShards.js";
 import { isOfficeDocExt, isSpreadsheetExt } from "@veloom/shared/AttachmentTypes.js";
+import { readBoundedZipText } from "@veloom/shared/SafeOfficeZip.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { normalizePathForCompare, pathsEqual, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
+import JSZip from "jszip";
 import { getBaseCapabilityToolDefinitions } from "./BaseCapabilityTools.js";
 import { JobRegistry } from "./JobRegistry.js";
 import { executeJobTool, JOB_OUTPUT_TOOL_NAME, JOB_TOOL_DEFINITIONS } from "./JobTools.js";
@@ -16,6 +28,7 @@ import {
   OFFICE_DOCUMENT_TOOL_DEFINITIONS,
 } from "./OfficeDocumentTools.js";
 import { executePortablePythonTool, PORTABLE_PYTHON_TOOL_NAME } from "./PortableRuntimeTools.js";
+import { attrRelId, elementsByLocal, findZipEntry, parseXmlDoc, readPartRelations } from "./PptxXmlColor.js";
 import type { RehearsalInput, RehearsalResult, RehearsalTurn } from "./RehearsalTypes.js";
 import { REPLICATION_METHOD } from "./ReplicationPrompt.js";
 
@@ -114,8 +127,43 @@ async function prepare(input: RehearsalInput, parentDir: string, dir: string) {
   return { prompt, original };
 }
 
+// Check the main OOXML package, not the auxiliary files or the model's report.
+// Inspect only the required XML parts. Media and large worksheet data stay compressed.
+async function opensAsDeliverable(path: string, input: RehearsalInput) {
+  const format = extname(path).slice(1).toLowerCase();
+  if (input.draft.targetFormat && format !== input.draft.targetFormat) return false;
+  if (!["docx", "pptx", "xlsx", "xlsm"].includes(format)) return false;
+  const zip = await JSZip.loadAsync(await readFile(path, { signal: input.signal }));
+  const tracker = { totalUncompressedBytes: 0 };
+  const read = async (part: string) => {
+    const entry = findZipEntry(zip, part);
+    return entry && parseXmlDoc(await readBoundedZipText(entry, tracker));
+  };
+  const rels = await readPartRelations(zip, "", tracker);
+  const file = Array.from(rels.values()).find((r) => r.type.endsWith("/officeDocument"))?.target;
+  if (!file) return false;
+  const types = await read("[Content_Types].xml");
+  const type =
+    types &&
+    elementsByLocal(types, "Override")
+      .find((el) => el.getAttribute("PartName") === "/" + file)
+      ?.getAttribute("ContentType");
+  const root = await read(file);
+  if (!type || !root) return false;
+  if (format === "docx") return root.localName === "document" && elementsByLocal(root, "body").length > 0;
+  const slides = format === "pptx";
+  if (root.localName !== (slides ? "presentation" : "workbook")) return false;
+  if (!slides && type.includes("macroEnabled") !== (format === "xlsm")) return false;
+  const links = await readPartRelations(zip, file, tracker);
+  return elementsByLocal(root, slides ? "sldId" : "sheet").some((entry) => {
+    const link = links.get(attrRelId(entry) ?? "");
+    return !!link && link.type.endsWith(slides ? "/slide" : "/worksheet") && !!findZipEntry(zip, link.target);
+  });
+}
+
 async function collect(input: RehearsalInput, dir: string, parentDir: string, original: Set<string>) {
   const files: string[] = [];
+  let primaryFile: string | undefined;
   let target: string | undefined;
   const walk = async (root: string, folder: string, loose = false) => {
     if (!(await lstat(folder).catch(() => null))?.isDirectory()) return;
@@ -148,13 +196,17 @@ async function collect(input: RehearsalInput, dir: string, parentDir: string, or
       await mkdir(dirname(output), { recursive: true });
       await copyFile(path, output, constants.COPYFILE_EXCL);
       files.push(output);
+      if (!primaryFile && (await opensAsDeliverable(output, input).catch(() => false))) primaryFile = output;
     }
   };
   const outputs = join(dir, "outputs");
   await walk(outputs, outputs);
   // Some engines save their finished Office files in cwd instead of the requested subdirectory.
-  if (!files.length) await walk(dir, dir, true);
-  return files;
+  if (!primaryFile) {
+    target = undefined;
+    await walk(dir, dir, true);
+  }
+  return { files, ...(primaryFile ? { primaryFile } : {}) };
 }
 
 export async function runReplicationRehearsal(input: RehearsalInput): Promise<RehearsalResult> {
@@ -225,9 +277,9 @@ export async function runReplicationRehearsal(input: RehearsalInput): Promise<Re
         }
       }
       signal.throwIfAborted();
-      const files = await collect(input, dir, parent.dir, original);
+      const outputs = await collect(input, dir, parent.dir, original);
       signal.throwIfAborted();
-      return { outputText, files };
+      return { outputText, ...outputs };
     } finally {
       cancelled.abort();
       await jobs.disposeSession(sessionId);
