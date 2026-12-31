@@ -196,6 +196,7 @@ export function RightWorkbenchTabBody({
               style={{ display: activeTabId === tab.id ? "flex" : "none" }}
             >
               <WorkspaceFileTree
+                projectId={projectId}
                 projectRoot={projectRoot}
                 projectName={projectName}
                 activeFilePath={activePreviewPath}
@@ -366,6 +367,7 @@ export function RightWorkbenchTabBody({
               title={t("dr.body.docError", { name: tab.entry.name })}
             >
               <DocumentPreviewTab
+                projectId={projectId}
                 projectRoot={projectRoot}
                 entry={tab.entry}
                 initialMode={tab.initialMode}

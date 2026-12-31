@@ -328,8 +328,9 @@ export function upsertPreviewFileTab(
   location?: SearchLocation
 ): { tabs: RightTabItem[]; activeTabId: string } {
   const tabId = `preview:${entry.path}`;
-  const lineSeq = targetLine ? Date.now() : undefined;
   const existing = prev.find((t) => t.id === tabId);
+  const lineSeq =
+    targetLine || location ? (existing?.kind === "preview" ? (existing.lineSeq ?? 0) + 1 : 1) : undefined;
   if (existing) {
     if ((targetLine || location) && existing.kind === "preview") {
       return {

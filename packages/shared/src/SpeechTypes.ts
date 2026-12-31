@@ -110,6 +110,50 @@ export interface SpeechTranscribeFileResult {
   error?: string;
 }
 
+export interface SpeechFileTranscribeProgressEvent {
+  jobId: string;
+  filePath: string;
+  phase: "decoding" | "transcribing" | "writing" | "ingesting" | "done" | "error";
+  percent: number;
+  segmentsDone?: number;
+  message?: string;
+}
+
+export interface TranscribeWorkspaceMediaInput {
+  projectRoot: string;
+  filePath: string;
+  projectId?: string | null;
+  ingestToLoomi?: boolean;
+  domain?: "work" | "personal";
+  language?: SpeechLanguage;
+  jobId?: string;
+}
+
+export interface TranscribeWorkspaceMediaResult {
+  ok: boolean;
+  markdownPath?: string;
+  relativeMarkdownPath?: string;
+  durationSec?: number;
+  segmentCount?: number;
+  ingestedToLoomi?: boolean;
+  ingestMode?: "workspace" | "capture";
+  error?: string;
+}
+
+export interface IngestMarkdownToLoomiInput {
+  projectRoot: string;
+  filePath: string;
+  projectId?: string | null;
+  domain?: "work" | "personal";
+}
+
+export interface IngestMarkdownToLoomiResult {
+  ok: boolean;
+  ingestMode?: "workspace" | "capture";
+  entryId?: string;
+  error?: string;
+}
+
 export type SpeechSessionEvent =
   | {
       type: "partial";

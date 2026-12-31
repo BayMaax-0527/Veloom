@@ -1,3 +1,4 @@
+import type { SearchLocation } from "@veloom/shared";
 import type { LiteCardView, LiteCitation } from "@veloom/shared/LoomLite";
 import { ChevronDown, ChevronRight, Lightbulb } from "lucide-react";
 import { useState } from "react";
@@ -18,6 +19,8 @@ interface RightAgentWorkEvidenceProps {
   originals: LiteCitation[];
   stale: boolean;
   defaultOpen?: boolean;
+  project?: { id: string; path: string } | null;
+  onOpenFile?: (filePath: string, location?: SearchLocation) => void;
 }
 
 export function RightAgentWorkEvidence({
@@ -26,6 +29,8 @@ export function RightAgentWorkEvidence({
   originals,
   stale,
   defaultOpen = false,
+  project,
+  onOpenFile,
 }: RightAgentWorkEvidenceProps) {
   const { t } = useT();
   const [open, setOpen] = useState(defaultOpen);
@@ -110,7 +115,7 @@ export function RightAgentWorkEvidence({
                           : t("dr.ev.recordedAt", { at: date.format(fact.createdAt) })}
                     </span>
                   </div>
-                  <Sources list={fact.citations} />
+                  <Sources list={fact.citations} project={project} onOpenFile={onOpenFile} />
                   {allowFactActions && !fact.recordedUntil && !fact.preferenceStopped && (
                     <div className={insp.evFactActions}>
                       <Button
@@ -147,7 +152,7 @@ export function RightAgentWorkEvidence({
               )}
             </div>
           ))}
-          <Sources list={standaloneOriginals} />
+          <Sources list={standaloneOriginals} project={project} onOpenFile={onOpenFile} />
         </div>
       )}
     </article>

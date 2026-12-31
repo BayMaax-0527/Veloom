@@ -24,6 +24,7 @@ import {
   List,
   ListOrdered,
   ListTree,
+  Loader2,
   Mic,
   Minus,
   Paperclip,
@@ -93,6 +94,8 @@ export interface MarkdownEditorHeaderProps {
   hasLinkedAudio?: boolean;
   audioCardActive?: boolean;
   onToggleAudioCard?: () => void;
+  onIngestToLoomi?: () => void;
+  ingestingToLoomi?: boolean;
   onToggleOutline: () => void;
   onToggleFind: () => void;
   onToggleRevisionMode: () => void;
@@ -146,6 +149,8 @@ export function MarkdownEditorHeader({
   hasLinkedAudio = false,
   audioCardActive = false,
   onToggleAudioCard,
+  onIngestToLoomi,
+  ingestingToLoomi = false,
   onToggleOutline,
   onToggleFind,
   onToggleRevisionMode,
@@ -215,6 +220,24 @@ export function MarkdownEditorHeader({
             priority: 16,
             active: audioCardActive,
             onSelect: onToggleAudioCard,
+          },
+        ]
+      : []),
+    ...(hasLinkedAudio && (!dictation || dictation.phase === "idle") && onIngestToLoomi
+      ? [
+          {
+            id: "doc-ingest-loomi",
+            label: ingestingToLoomi ? t("mr.dictation.ingestingToLoomi") : t("mr.dictation.ingestToLoomi"),
+            icon: ingestingToLoomi ? (
+              <Loader2 size={14} className="vl-speech-spin" />
+            ) : (
+              <Sparkles size={14} />
+            ),
+            display: "pill" as const,
+            priority: 14,
+            menuOnly: mode !== "preview",
+            disabled: ingestingToLoomi,
+            onSelect: onIngestToLoomi,
           },
         ]
       : []),

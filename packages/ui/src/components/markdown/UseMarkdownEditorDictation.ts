@@ -1,3 +1,4 @@
+import type { SearchLocation } from "@veloom/shared";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
@@ -59,6 +60,9 @@ export interface UseMarkdownEditorDictationOptions {
   draft: string;
   documentFilePath?: string;
   projectRoot?: string;
+  audioLocation?: Extract<SearchLocation, { kind: "audio" }>;
+  audioSeq?: number;
+  onEnsurePreviewMode?: () => void;
   currentDraftRef: React.MutableRefObject<string>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   previewRef: React.RefObject<HTMLDivElement | null>;
@@ -79,6 +83,9 @@ export function useMarkdownEditorDictation({
   draft,
   documentFilePath,
   projectRoot,
+  audioLocation,
+  audioSeq,
+  onEnsurePreviewMode,
   currentDraftRef,
   textareaRef,
   previewRef,
@@ -302,6 +309,58 @@ export function useMarkdownEditorDictation({
       activeRowRef.current = null;
     };
   }, []);
+
+  // External audio citation jump: switch to preview (when safe), highlight & scroll to the matching [MM:SS] row,
+  // and position the audio bar at `seconds` PAUSED (waiting for manual Play).
+  const handledAudioJumpKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!audioLocation || linkedAudioPaths.length === 0 || dictation.phase !== "idle") return;
+    const key = `${audioLocation.seconds}:${audioSeq ?? 0}`;
+    if (handledAudioJumpKeyRef.current === key) return;
+    if (mode !== "preview") {
+      onEnsurePreviewMode?.();
+      return;
+    }
+    handledAudioJumpKeyRef.current = key;
+    audioBarRef.current?.seekInCardAt(audioLocation.seconds);
+    const rafId = requestAnimationFrame(() => {
+      const container = previewRef.current;
+      if (!container) return;
+      const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>("button[data-doc-ts-sec]"));
+      let matchedRow: HTMLElement | null = null;
+      for (const btn of buttons) {
+        const sec = Number(btn.dataset.docTsSec);
+        if (!Number.isFinite(sec)) continue;
+        if (sec <= audioLocation.seconds + 0.5) {
+          matchedRow = (btn.closest("li, p, tr, blockquote") as HTMLElement | null) ?? btn.parentElement;
+        } else {
+          break;
+        }
+      }
+      if (!matchedRow && buttons[0]) {
+        matchedRow =
+          (buttons[0].closest("li, p, tr, blockquote") as HTMLElement | null) ?? buttons[0].parentElement;
+      }
+      if (matchedRow) {
+        if (activeRowRef.current && activeRowRef.current !== matchedRow) {
+          activeRowRef.current.classList.remove("vl-doc-ts-row-active");
+        }
+        matchedRow.classList.add("vl-doc-ts-row-active");
+        activeRowRef.current = matchedRow;
+        matchedRow.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    audioLocation,
+    audioSeq,
+    linkedAudioPaths.length,
+    dictation.phase,
+    mode,
+    onEnsurePreviewMode,
+    audioBarRef,
+    previewRef,
+  ]);
 
   // Automatically stop (or cancel if still starting) voice transcription upon exiting edit mode,
   // switching documents, or when any keep-alive container becomes hidden (right-pane tab switch,

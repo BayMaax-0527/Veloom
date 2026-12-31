@@ -395,13 +395,29 @@ async function handleTranscribePcm(req: Extract<WorkerRequest, { type: "transcri
   // Use a dedicated isolated VAD instance so file transcription NEVER resets an active live dictation session.
   const fileVad = createSileroVadInstance();
   const segments: Array<{ startSec: number; endSec: number; text: string }> = [];
+  const totalFrames = Math.max(1, Math.floor(samples.length / VAD_WINDOW));
   let offset = 0;
   let framesProcessed = 0;
+  let lastReportedPct = -1;
+  const emitProgress = (forcePct?: number) => {
+    const pct =
+      forcePct !== undefined ? forcePct : Math.min(99, Math.floor((framesProcessed / totalFrames) * 100));
+    if (forcePct === undefined && pct < lastReportedPct + 5) return;
+    lastReportedPct = pct;
+    send({
+      type: "progress",
+      reqId: req.id,
+      ratio: pct / 100,
+      segmentsDone: segments.length,
+    });
+  };
+  emitProgress(0);
   while (offset + VAD_WINDOW <= samples.length) {
     fileVad.acceptWaveform(samples.subarray(offset, offset + VAD_WINDOW));
     offset += VAD_WINDOW;
     framesProcessed += 1;
     if (framesProcessed % 64 === 0) {
+      emitProgress();
       await new Promise<void>((r) => setImmediate(r));
     }
     while (!fileVad.isEmpty()) {
@@ -418,6 +434,7 @@ async function handleTranscribePcm(req: Extract<WorkerRequest, { type: "transcri
         const endSec = Math.round(((startSample + segSamples.length) / SAMPLE_RATE) * 10) / 10;
         segments.push({ startSec, endSec, text });
       }
+      emitProgress();
     }
   }
   if (offset < samples.length) {
@@ -452,6 +469,7 @@ async function handleTranscribePcm(req: Extract<WorkerRequest, { type: "transcri
     }
   }
   fileVad.reset();
+  emitProgress(100);
   send({
     type: "response",
     id: req.id,

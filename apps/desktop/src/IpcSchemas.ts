@@ -17,6 +17,7 @@ import {
 import { PHASE2_IPC_SCHEMAS, webSearchTurnRequestSchema } from "./IpcSchemasPhase2.js";
 import { PHASE3_IPC_SCHEMAS } from "./IpcSchemasPhase3.js";
 import { PHASE4_IPC_SCHEMAS } from "./IpcSchemasPhase4.js";
+import { SPEECH_IPC_SCHEMAS } from "./IpcSpeechSchemas.js";
 import { WORKBENCH_IPC_SCHEMAS } from "./IpcWorkbenchSchemas.js";
 import { editOfficeArgsSchema } from "./OfficeEditSchema.js";
 import { editPdfArgsSchema } from "./PdfEditSchema.js";
@@ -500,16 +501,6 @@ const scheduledTaskInputSchema = z.looseObject({
     .optional(),
 });
 
-const speechStartSessionSchema = z
-  .looseObject({
-    engine: z.enum(["local_sensevoice", "cloud_api"]).optional(),
-    language: z.enum(["auto", "zh", "en", "yue", "ja", "ko"]).optional(),
-    projectId: z.string().max(256).nullish(),
-    projectRoot: z.string().max(2048).nullish(),
-    recordAudioPath: z.string().max(2048).nullish(),
-  })
-  .nullish();
-
 /**
  * Canonical Zod runtime argument schemas for desktop IPC channels (both zero-arg and parameterized).
  * Zero hollow empty-object schemas are permitted; every object schema validates concrete fields.
@@ -886,16 +877,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:schedules:upsert": z.tuple([scheduledTaskInputSchema]),
 
   // --- SpeechIpc ---
-  "veloom:speech:getStatus": emptyTuple,
-  "veloom:speech:cancelInstall": emptyTuple,
-  "veloom:speech:uninstall": emptyTuple,
-  "veloom:speech:openSettings": emptyTuple,
-  "veloom:speech:install": z.tuple([
-    z.enum(["auto", "official", "mirror"]).nullish(),
-    z.enum(["paraformer_zh_en", "sensevoice_small"]).nullish(),
-  ]),
-  "veloom:speech:checkMicPermission": z.tuple([z.boolean().optional()]),
-  "veloom:speech:startSession": z.tuple([speechStartSessionSchema]),
+  ...SPEECH_IPC_SCHEMAS,
 
   // --- PortableRuntimeIpc ---
   "veloom:runtime:getStatus": emptyTuple,

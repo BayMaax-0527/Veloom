@@ -10,6 +10,7 @@ import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { type DraftEditMode, useEditorDraft } from "./EditorDrafts.js";
 import type { ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import { canIngestDocToLoomi, runIngestMarkdownToLoomi } from "./MediaTranscribeActions.js";
 import { MarkdownEditorSurface } from "./MarkdownEditorSurface.js";
 import {
   type MarkdownDocAudioBarHandle,
@@ -44,6 +45,7 @@ interface Props {
   documentBadge?: string;
   documentFilePath?: string;
   projectRoot?: string;
+  projectId?: string | null;
   isMarkdown?: boolean;
   separateFrontmatter?: boolean;
   compact?: boolean;
@@ -56,6 +58,8 @@ interface Props {
   initialLine?: number;
   lineSeq?: number;
   lineLocation?: Extract<SearchLocation, { kind: "line" }>;
+  audioLocation?: Extract<SearchLocation, { kind: "audio" }>;
+  audioSeq?: number;
   placeholder?: string;
   /** Database documents own their revision, conflict and flush lifecycle. */
   managed?: {
@@ -108,6 +112,7 @@ function MarkdownEditorDocument({
   documentBadge,
   documentFilePath,
   projectRoot,
+  projectId,
   isMarkdown = true,
   separateFrontmatter = false,
   compact = false,
@@ -121,6 +126,8 @@ function MarkdownEditorDocument({
   initialLine,
   lineSeq,
   lineLocation,
+  audioLocation,
+  audioSeq,
   placeholder,
   onSave,
   onContentChange,
@@ -452,6 +459,10 @@ function MarkdownEditorDocument({
     viewMode: "closed",
     currentTime: 0,
   });
+  const [ingestingToLoomi, setIngestingToLoomi] = useState(false);
+  const ensurePreviewForAudio = useCallback(() => {
+    if (!dirty) setMode("preview");
+  }, [dirty]);
   const { dictation, linkedAudioPaths, handleToggleDictation, handleTimestampClick, handleBodyBlurCapture } =
     useMarkdownEditorDictation({
       isMarkdown,
@@ -461,6 +472,9 @@ function MarkdownEditorDocument({
       draft,
       documentFilePath,
       projectRoot,
+      audioLocation,
+      audioSeq,
+      onEnsurePreviewMode: ensurePreviewForAudio,
       currentDraftRef: currentDraft,
       textareaRef,
       previewRef,
@@ -471,6 +485,29 @@ function MarkdownEditorDocument({
       setLocalDraft,
       flashToast,
     });
+  const canIngestTranscript =
+    isMarkdown &&
+    !isManaged &&
+    linkedAudioPaths.length > 0 &&
+    Boolean(documentFilePath && projectRoot && canIngestDocToLoomi());
+  const handleIngestDocToLoomi = useCallback(() => {
+    if (!documentFilePath || !projectRoot || ingestingToLoomi) return;
+    setIngestingToLoomi(true);
+    void (async () => {
+      try {
+        if (dirty) await handleSave();
+        await runIngestMarkdownToLoomi({
+          projectId,
+          projectRoot,
+          filePath: documentFilePath,
+          t,
+          toast,
+        });
+      } finally {
+        setIngestingToLoomi(false);
+      }
+    })();
+  }, [dirty, documentFilePath, handleSave, ingestingToLoomi, projectId, projectRoot, t, toast]);
 
   const lineCount = useMemo(() => (body ? body.split("\n").length : 0), [body]);
   const readingMinutes = useMemo(() => estimateReadingMinutes(body), [body]);
@@ -549,6 +586,8 @@ function MarkdownEditorDocument({
         hasLinkedAudio={linkedAudioPaths.length > 0}
         audioCardActive={audioPlayerState.viewMode === "card"}
         onToggleAudioCard={() => audioBarRef.current?.toggleFullCard()}
+        onIngestToLoomi={canIngestTranscript ? handleIngestDocToLoomi : undefined}
+        ingestingToLoomi={ingestingToLoomi}
         onTriggerAskHere={
           onAskHere
             ? () =>

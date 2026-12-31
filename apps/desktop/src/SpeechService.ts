@@ -786,7 +786,15 @@ export class SpeechService {
 
   async transcribeAudioFile(
     filePath: string,
-    opts?: { language?: SpeechLanguage; signal?: AbortSignal }
+    opts?: {
+      language?: SpeechLanguage;
+      signal?: AbortSignal;
+      onProgress?: (update: {
+        phase: "decoding" | "transcribing";
+        percent: number;
+        segmentsDone?: number;
+      }) => void;
+    }
   ): Promise<SpeechTranscribeFileResult> {
     const signal = opts?.signal;
     if (signal?.aborted) return makeTranscribeError("音频转写已取消");
@@ -798,6 +806,7 @@ export class SpeechService {
         prefs,
         language: opts?.language ?? prefs.language,
         signal,
+        onProgress: opts?.onProgress,
         installer: this.installer,
         fileWorker: this.fileWorker,
         glossaryTerms: () => this.host.glossary?.() ?? [],

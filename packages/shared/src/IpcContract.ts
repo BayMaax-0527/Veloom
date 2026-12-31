@@ -16,6 +16,7 @@ export interface VeloomPushEventMap {
   "veloom:tray:navigate": ListenerPayload<VeloomApi["loom2"]["onTrayNavigate"]>;
   "veloom:speech:installProgress": ListenerPayload<VeloomApi["speech"]["onInstallProgress"]>;
   "veloom:speech:event": ListenerPayload<VeloomApi["speech"]["onSessionEvent"]>;
+  "veloom:speech:fileTranscribeProgress": ListenerPayload<VeloomApi["speech"]["onFileTranscribeProgress"]>;
   "veloom:runtime:installProgress": ListenerPayload<VeloomApi["portableRuntime"]["onInstallProgress"]>;
   "veloom:browserBridge:state": ListenerPayload<VeloomApi["browserBridge"]["onStateChange"]>;
   "veloom:cua:monitor": ListenerPayload<VeloomApi["computerUse"]["onMonitorSnapshot"]>;
@@ -214,6 +215,8 @@ export interface VeloomInvokeContractMap {
   "veloom:quickInbox:submit": FnContract<VeloomApi["quickInbox"]["submit"]>;
   "veloom:speech:getStatus": FnContract<VeloomApi["speech"]["getStatus"]>;
   "veloom:speech:startSession": FnContract<VeloomApi["speech"]["startSession"]>;
+  "veloom:speech:transcribeWorkspaceMedia": FnContract<VeloomApi["speech"]["transcribeWorkspaceMedia"]>;
+  "veloom:speech:ingestDocToLoomi": FnContract<VeloomApi["speech"]["ingestDocToLoomi"]>;
   "veloom:runtime:getStatus": FnContract<VeloomApi["portableRuntime"]["getStatus"]>;
   "veloom:runtime:install": FnContract<VeloomApi["portableRuntime"]["install"]>;
   "veloom:runtime:cancelInstall": FnContract<VeloomApi["portableRuntime"]["cancelInstall"]>;

@@ -24,6 +24,7 @@ import { MediaPreviewStage } from "./MediaPreviewStage.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 
 export interface DocumentPreviewStageProps {
+  projectId?: string | null;
   projectRoot: string;
   entry: FileEntry;
   initialMode: MarkdownEditorMode;
@@ -79,6 +80,7 @@ export interface DocumentPreviewStageProps {
 }
 
 export function DocumentPreviewStage({
+  projectId = null,
   projectRoot,
   entry,
   initialMode,
@@ -304,6 +306,8 @@ export function DocumentPreviewStage({
         fileName={entry.name}
         statusLeft={mediaMeta || t(isVideo ? "cm.doc.videoLabel" : "sf.picker.kind.audio")}
         statusRight={t("cm.doc.readOnlyPreview")}
+        seekToSeconds={location?.kind === "audio" ? location.seconds : undefined}
+        seekSeq={lineSeq}
       />
     );
   }
@@ -314,11 +318,14 @@ export function DocumentPreviewStage({
         initialLine={location?.kind === "line" ? location.line : initialLine}
         lineSeq={lineSeq}
         lineLocation={location?.kind === "line" ? location : undefined}
+        audioLocation={location?.kind === "audio" ? location : undefined}
+        audioSeq={lineSeq}
         key={entry.path}
         value={content}
         documentTitle={entry.name}
         documentFilePath={entry.path}
         projectRoot={projectRoot}
+        projectId={projectId}
         isMarkdown
         compact
         initialMode={initialMode}

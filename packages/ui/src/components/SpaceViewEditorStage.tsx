@@ -53,6 +53,11 @@ import {
 } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { MediaPreviewStage } from "./MediaPreviewStage.js";
+import {
+  buildMediaTranscribeToolbarItems,
+  isTranscribableMediaExt,
+  useMediaTranscribeRunner,
+} from "./MediaTranscribeActions.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import {
   type CanvasAnchor,
@@ -190,10 +195,16 @@ export function SpaceViewEditorStage({
   const derivedLineSeqRef = React.useRef(0);
   if (location !== prevLocationRef.current) {
     prevLocationRef.current = location;
-    if (location?.kind === "line") derivedLineSeqRef.current += 1;
+    if (location?.kind === "line" || location?.kind === "audio") derivedLineSeqRef.current += 1;
   }
   const effectiveLine = location?.kind === "line" ? location.line : undefined;
   const effectiveLineSeq = lineSeq ?? (derivedLineSeqRef.current > 0 ? derivedLineSeqRef.current : undefined);
+  const transcribeRunner = useMediaTranscribeRunner({
+    projectId: project.id,
+    projectRoot,
+    onRefreshedFiles: onRefreshFiles,
+    onCreatedMarkdown: (mdPath) => handleOpenLocalFilePath(mdPath),
+  });
   const isCsvOrTsv = openFile.ext.toLowerCase() === ".csv" || openFile.ext.toLowerCase() === ".tsv";
   const [csvSourceMode, setCsvSourceMode] = React.useState(false);
   const csvSourceActive = Boolean(isCsvOrTsv && csvSourceMode);
@@ -549,6 +560,9 @@ export function SpaceViewEditorStage({
           <div className="vl-catalog-actions">
             {(() => {
               const spaceViewerItems: ToolbarActionItem[] = [
+                ...(kind === "media" && isTranscribableMediaExt(openFile.ext)
+                  ? buildMediaTranscribeToolbarItems({ runner: transcribeRunner, filePath: openFile.path, t })
+                  : []),
                 {
                   id: "ask-here",
                   label: t("sf.common.askHere"),
@@ -782,6 +796,8 @@ export function SpaceViewEditorStage({
               fileName={openFile.name}
               statusLeft={`${openFile.ext.replace(/^\./, "").toUpperCase()}${openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}`}
               statusRight={t("sf.common.readOnlyPreview")}
+              seekToSeconds={location?.kind === "audio" ? location.seconds : undefined}
+              seekSeq={effectiveLineSeq}
             />
           ) : (
             <div className="dp-image-view">
@@ -809,6 +825,8 @@ export function SpaceViewEditorStage({
             initialLine={effectiveLine}
             lineSeq={effectiveLineSeq}
             lineLocation={location?.kind === "line" ? location : undefined}
+            audioLocation={location?.kind === "audio" ? location : undefined}
+            audioSeq={effectiveLineSeq}
             key={openFile.path}
             fileActions={fileActions}
             onBack={onReturnToDirectory}
@@ -817,6 +835,7 @@ export function SpaceViewEditorStage({
             documentTitle={openFile.name}
             documentFilePath={openFile.path}
             projectRoot={project.path}
+            projectId={project.id}
             isMarkdown
             initialMode={initialEditorMode}
             autoSaveScope="space"

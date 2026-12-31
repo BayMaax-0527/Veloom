@@ -36,6 +36,7 @@ import { useCallback, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
+import { isTranscribableMediaExt, useMediaTranscribeRunner } from "./MediaTranscribeActions.js";
 import { SpaceCatalogEntries } from "./SpaceCatalogEntries.js";
 import { SpaceDialogs } from "./SpaceDialogs.js";
 import {
@@ -197,6 +198,25 @@ export function SpaceViewCatalog({
   const selectedPaths = selection.paths;
   const [draggingPaths, setDraggingPaths] = useState<string[]>([]);
   const [listDropTarget, setListDropTarget] = useState<string | null>(null);
+  const transcribeRunner = useMediaTranscribeRunner({
+    projectId: project.id,
+    projectRoot: project.path,
+    onRefreshedFiles: onRefreshFiles,
+    onCreatedMarkdown: (mdPath) => {
+      const name = mdPath.split(/[\\/]/).pop() || "transcript.md";
+      const rel = mdPath
+        .replaceAll("\\", "/")
+        .replace(`${project.path.replaceAll("\\", "/").replace(/\/+$/, "")}/`, "");
+      onOpenEntry({
+        name,
+        path: mdPath,
+        relativePath: rel,
+        isDirectory: false,
+        size: 0,
+        ext: ".md",
+      });
+    },
+  });
 
   const showSelectionChecks = selectionMode || organizerOpen;
   const isHoverOnlyChecks = organizerOpen && !selectionMode;
@@ -333,6 +353,8 @@ export function SpaceViewCatalog({
 
   function entryActions(entry: FileEntry): FileMenuItem[] {
     const isMarkdownLike = !entry.isDirectory && /\.(?:md|markdown|txt)$/i.test(entry.ext || entry.name);
+    const isMediaTranscribable =
+      !entry.isDirectory && transcribeRunner.available && isTranscribableMediaExt(entry.ext);
     const isInboxRoot = isSpaceInboxRootDir(entry);
     return [
       {
@@ -355,6 +377,23 @@ export function SpaceViewCatalog({
               label: t("sf.catalog.attachToChat"),
               icon: <AtSign size={14} />,
               run: () => onAttachEntryToChat(entry),
+            },
+          ]
+        : []),
+      ...(isMediaTranscribable
+        ? [
+            null,
+            {
+              label: t("sf.catalog.transcribeToDoc"),
+              icon: <FileText size={14} />,
+              disabled: transcribeRunner.busyMode !== null,
+              run: () => void transcribeRunner.run(entry.path, false),
+            },
+            {
+              label: t("sf.catalog.transcribeAndIngest"),
+              icon: <Sparkles size={14} />,
+              disabled: transcribeRunner.busyMode !== null,
+              run: () => void transcribeRunner.run(entry.path, true),
             },
           ]
         : []),

@@ -310,6 +310,7 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.editor.originalRecord": "原始记录",
   "dr.editor.viewOriginal": "查看原文",
   "dr.editor.originalBasis": "原文依据",
+  "dr.editor.openAtAudioTime": "定位至 {time} 回听",
   "dr.ev.memoryAndBasis": "记忆与依据",
   "dr.ev.viewBasis": "查看依据",
   "dr.ev.factCount": "{count} 条事实",

@@ -72,6 +72,8 @@ export function terminateChildProcess(child: ChildProcess | null, forceKillMs = 
 interface PendingRpc {
   resolve: (value: Record<string, unknown>) => void;
   reject: (err: Error) => void;
+  resetTimeout: () => void;
+  onProgress?: (ratio: number, segmentsDone: number) => void;
 }
 
 export interface FileWorkerRuntimePaths {
@@ -145,7 +147,8 @@ export class SpeechFileWorkerClient {
   private sendRpc(
     payload: Record<string, unknown>,
     timeoutMs: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onProgress?: (ratio: number, segmentsDone: number) => void
   ): Promise<Record<string, unknown>> {
     if (signal?.aborted) {
       return Promise.reject(new Error("音频转写已取消"));
@@ -157,9 +160,25 @@ export class SpeechFileWorkerClient {
     const id = this.rpcSeq++;
     return new Promise((resolve, reject) => {
       let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
       const cleanup = () => {
-        clearTimeout(timer);
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
         signal?.removeEventListener("abort", onAbort);
+      };
+      const armTimer = () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          this.pendingRpcs.delete(id);
+          this.dispose();
+          reject(new Error("本地音频文件转写超时"));
+        }, timeoutMs);
+        timer.unref?.();
       };
       const onAbort = () => {
         if (settled) return;
@@ -170,15 +189,7 @@ export class SpeechFileWorkerClient {
         this.dispose();
         reject(new Error("音频转写已取消"));
       };
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        this.pendingRpcs.delete(id);
-        this.dispose();
-        reject(new Error("本地音频文件转写超时"));
-      }, timeoutMs);
-      timer.unref?.();
+      armTimer();
       signal?.addEventListener("abort", onAbort, { once: true });
 
       this.pendingRpcs.set(id, {
@@ -194,6 +205,10 @@ export class SpeechFileWorkerClient {
           cleanup();
           reject(err);
         },
+        resetTimeout: () => {
+          if (!settled) armTimer();
+        },
+        onProgress,
       });
       try {
         child.stdin!.write(`${JSON.stringify({ ...payload, id })}\n`, (writeErr) => {
@@ -276,6 +291,15 @@ export class SpeechFileWorkerClient {
       } catch {
         return;
       }
+      if (msg.type === "progress" && typeof msg.reqId === "number") {
+        const pending = this.pendingRpcs.get(msg.reqId);
+        if (!pending) return;
+        pending.resetTimeout();
+        const ratio = typeof msg.ratio === "number" && Number.isFinite(msg.ratio) ? msg.ratio : 0;
+        const segmentsDone = typeof msg.segmentsDone === "number" ? msg.segmentsDone : 0;
+        pending.onProgress?.(Math.max(0, Math.min(1, ratio)), segmentsDone);
+        return;
+      }
       if (msg.type === "response" && typeof msg.id === "number") {
         const pending = this.pendingRpcs.get(msg.id);
         if (!pending) return;
@@ -320,6 +344,7 @@ export class SpeechFileWorkerClient {
     tier: SpeechModelTier;
     signal?: AbortSignal;
     timeoutMs?: number;
+    onProgress?: (ratio: number, segmentsDone: number) => void;
   }): Promise<Record<string, unknown>> {
     if (params.signal?.aborted) {
       throw new Error("音频转写已取消");
@@ -334,8 +359,9 @@ export class SpeechFileWorkerClient {
       }
       const res = await this.sendRpc(
         { type: "transcribe_pcm", pcm16FilePath: tmpPcmPath },
-        params.timeoutMs ?? 180_000,
-        params.signal
+        params.timeoutMs ?? 120_000,
+        params.signal,
+        params.onProgress
       );
       this.touchIdleTimer();
       return res;
@@ -390,15 +416,21 @@ export async function executeAudioFileTranscription(params: {
   prefs: SpeechPreferences;
   language: SpeechLanguage;
   signal?: AbortSignal;
+  onProgress?: (update: {
+    phase: "decoding" | "transcribing";
+    percent: number;
+    segmentsDone?: number;
+  }) => void;
   installer: SpeechInstaller;
   fileWorker: SpeechFileWorkerClient;
   glossaryTerms: () => string[];
   pickCloudProfile: () => Promise<ApiProviderProfile | null>;
   fetchImpl: typeof fetch;
 }): Promise<SpeechTranscribeFileResult> {
-  const { filePath, prefs, language, signal } = params;
+  const { filePath, prefs, language, signal, onProgress } = params;
   if (signal?.aborted) return makeTranscribeError("音频转写已取消");
 
+  onProgress?.({ phase: "decoding", percent: 5 });
   let decoded: { pcm16: Int16Array; durationSec: number };
   try {
     decoded = await loadAudioFileAsPcm16Mono16k(filePath, { signal });
@@ -408,6 +440,7 @@ export async function executeAudioFileTranscription(params: {
   }
   const durationSec = Math.round(decoded.durationSec * 10) / 10;
   if (signal?.aborted) return makeTranscribeError("音频转写已取消", durationSec);
+  onProgress?.({ phase: "transcribing", percent: 15, segmentsDone: 0 });
 
   // Strictly respect user's engine preference: NEVER silently upload private local audio to cloud APIs when offline mode is selected.
   if (prefs.engine === "local_sensevoice") {
@@ -441,6 +474,10 @@ export async function executeAudioFileTranscription(params: {
         language,
         tier: effectiveTier,
         signal,
+        onProgress: (ratio, segmentsDone) => {
+          const percent = Math.min(95, Math.max(15, Math.round(15 + ratio * 80)));
+          onProgress?.({ phase: "transcribing", percent, segmentsDone });
+        },
       });
       const rawSegs = Array.isArray(res.segments)
         ? (res.segments as Array<{ startSec?: number; endSec?: number; text?: string }>)

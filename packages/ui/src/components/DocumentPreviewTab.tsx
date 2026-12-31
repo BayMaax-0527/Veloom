@@ -30,6 +30,11 @@ import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import {
+  buildMediaTranscribeToolbarItems,
+  isTranscribableMediaExt,
+  useMediaTranscribeRunner,
+} from "./MediaTranscribeActions.js";
+import {
   matchesDeletedPath,
   observeHiddenMediaPause,
   pauseMediaElementsIn,
@@ -39,6 +44,7 @@ import { useDocumentCanvasSync } from "./UseDocumentCanvasSync.js";
 import { usePreviewTransferSync } from "./UseWorkbenchDockSync.js";
 
 interface DocumentPreviewTabProps {
+  projectId?: string | null;
   projectRoot: string;
   entry: FileEntry;
   initialMode?: MarkdownEditorMode;
@@ -69,6 +75,7 @@ export function DocumentPreviewTab(props: DocumentPreviewTabProps) {
 }
 
 function DocumentPreviewFile({
+  projectId = null,
   projectRoot,
   entry,
   initialMode = "preview",
@@ -127,6 +134,15 @@ function DocumentPreviewFile({
   const isImage = !isSvg && isImageMediaExt(entry.ext);
   const isVideo = isVideoMediaExt(entry.ext);
   const isAudio = isAudioMediaExt(entry.ext);
+  const isTranscribableMedia = isVideo || isAudio || isTranscribableMediaExt(entry.ext);
+  const transcribeRunner = useMediaTranscribeRunner({
+    projectId,
+    projectRoot,
+    onCreatedMarkdown: (mdPath) => onOpenLocalFile?.(mdPath),
+  });
+  const mediaToolbarItems = isTranscribableMedia
+    ? buildMediaTranscribeToolbarItems({ runner: transcribeRunner, filePath: entry.path, t })
+    : undefined;
   const isTextEditable =
     !isMap && !isChart && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
   const isMarkdownDoc = isTextEditable && isMarkdownExt(entry.ext);
@@ -561,6 +577,7 @@ function DocumentPreviewFile({
           isAudio={isAudio}
           isImage={isImage}
           mediaMeta={mediaMeta}
+          extraToolbarItems={mediaToolbarItems}
           fileActions={fileActions}
         />
       )}
@@ -590,6 +607,7 @@ function DocumentPreviewFile({
 
       <div className="dp-body" key={editorGeneration} inert={diskReloadPending}>
         <DocumentPreviewStage
+          projectId={projectId}
           projectRoot={projectRoot}
           entry={entry}
           initialMode={initialMode}

@@ -27,6 +27,7 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -39,6 +40,8 @@ import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import { isTranscribableMediaExt, useMediaTranscribeRunner } from "./MediaTranscribeActions.js";
+import { buildFileEntryFromPath } from "./RightWorkbenchTypes.js";
 import { useWorkspaceTreeDetachedActions } from "./SpaceDetachedBridge.js";
 import { matchesDeletedPath, subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
 import {
@@ -56,6 +59,7 @@ import {
 } from "./WorkspaceFileTreeParts.js";
 
 interface WorkspaceFileTreeProps {
+  projectId?: string | null;
   projectRoot: string | null;
   projectName?: string | null;
   activeFilePath?: string | null;
@@ -73,6 +77,7 @@ interface ContextMenuState {
 }
 
 export function WorkspaceFileTree({
+  projectId = null,
   projectRoot,
   projectName,
   activeFilePath,
@@ -149,6 +154,13 @@ export function WorkspaceFileTree({
       onOpenFile,
       onOpenInSpace,
     });
+  const transcribeRunner = useMediaTranscribeRunner({
+    projectId,
+    projectRoot,
+    onCreatedMarkdown: (mdPath) => {
+      if (projectRoot) handleSelectFileEntry(buildFileEntryFromPath(mdPath, projectRoot));
+    },
+  });
 
   const loadDir = useCallback(
     async (dirPath: string, hiddenFlag: boolean) => {
@@ -724,6 +736,23 @@ export function WorkspaceFileTree({
                     });
                     showToast(t("sf.tree.attachedToChat", { name: entry.name }));
                   },
+                },
+              ]
+            : []),
+          ...(transcribeRunner.available && isTranscribableMediaExt(entry.ext)
+            ? [
+                null,
+                {
+                  label: t("sf.catalog.transcribeToDoc"),
+                  icon: <FileText size={14} />,
+                  disabled: transcribeRunner.busyMode !== null,
+                  run: () => void transcribeRunner.run(entry.path, false),
+                },
+                {
+                  label: t("sf.catalog.transcribeAndIngest"),
+                  icon: <Sparkles size={14} />,
+                  disabled: transcribeRunner.busyMode !== null,
+                  run: () => void transcribeRunner.run(entry.path, true),
                 },
               ]
             : []),
