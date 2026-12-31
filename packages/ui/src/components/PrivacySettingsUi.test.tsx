@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
 
-import type { AppPreferences, AppPreferencesPatch, ProviderInfo } from "@veloom/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { AppPreferences, AppPreferencesPatch, ProviderInfo } from "@veloom/shared";
+import { setActiveLocale, t } from "@veloom/shared/I18n.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderAppComposer } from "../app/AppComposerAndChat.js";
+import type { AppState } from "../app/UseAppState.js";
 import { installMockVeloomClient } from "../services/VeloomClient.js";
 import { CoreSettingsModels } from "./CoreSettingsModels.js";
+import { FloatingToastViewport } from "./FloatingToast.js";
 import { SettingsChatAgentSection } from "./SettingsChatAgentSection.js";
 
 const PROVIDERS: ProviderInfo[] = [
@@ -84,6 +88,7 @@ const BASE_PREFS: AppPreferences = {
 let uninstallMock: (() => void) | null = null;
 
 beforeEach(() => {
+  setActiveLocale("zh-CN");
   uninstallMock = installMockVeloomClient({
     providers: {
       getConfig: async (providerId) => ({
@@ -194,5 +199,92 @@ describe("VEL-DEEP-01 Privacy Mode & Privacy Model settings UI", () => {
     await waitFor(() => {
       expect(patches.some((p) => p.loomPrivacyProviderId === "codex-cli")).toBe(true);
     });
+  });
+
+  it("shows auto-dismissing top floating toast when toggling per-turn composer privacy switch", async () => {
+    const fakeApp = {
+      prefs: { preferences: BASE_PREFS },
+      ext: { skills: [] },
+      loom: { loomEnabled: false, loom2Snapshot: null },
+      stream: { commandsBySession: {} },
+      nav: { quickVisible: false, rightbarVisible: false },
+      actions: {
+        sendingKey: null,
+        handlePickProject: vi.fn(),
+        handleToggleLoomReference: vi.fn(),
+        handleSelectProvider: vi.fn(),
+        handleSelectModel: vi.fn(),
+        handleSelectThoughtLevel: vi.fn(),
+        handleSelectMode: vi.fn(),
+        handleSend: vi.fn(),
+      },
+      chatMemory: {
+        activeQueuedItems: [],
+        editQueuedFollowUp: vi.fn(),
+        removeQueuedFollowUp: vi.fn(),
+        enqueueFollowUp: vi.fn(),
+      },
+      agentWorkflow: null,
+      agentCollab: null,
+      providers: PROVIDERS,
+      activeProject: null,
+      activeProjectId: null,
+      sessions: [],
+      activeSession: null,
+      activeSessionId: null,
+      currentProviderId: "api:cloud-main",
+      currentModelId: "gpt-5",
+      currentThoughtLevel: null,
+      currentModeId: null,
+      currentProviderConfig: null,
+      draftLoomRef: false,
+      loadingConfig: false,
+      isStreaming: false,
+      input: "",
+      setInput: vi.fn(),
+      attachments: [],
+      setAttachments: vi.fn(),
+      quickInput: "",
+      setQuickInput: vi.fn(),
+      quickAttachments: [],
+      setQuickAttachments: vi.fn(),
+      quickSources: [],
+      settingsOpen: false,
+      navTab: "chat",
+      pendingPermission: null,
+      pendingElicitation: null,
+      activeRightTabId: "",
+      handlePreviewPlanReview: vi.fn(),
+      handleStartSidechat: vi.fn(),
+      handleControlSlashCommand: vi.fn(),
+      openSettings: vi.fn(),
+      taskMenu: undefined,
+    } as unknown as AppState;
+
+    render(
+      <>
+        <FloatingToastViewport scope="app" />
+        {renderAppComposer(fakeApp, false)}
+      </>
+    );
+
+    const privacySwitch = screen.getByRole("switch", { name: t("composer.privacyAria") });
+    expect(privacySwitch.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(privacySwitch);
+    await waitFor(() => {
+      expect(privacySwitch.getAttribute("aria-checked")).toBe("true");
+      expect(screen.getByText(t("composer.privacyToastOn"))).toBeTruthy();
+    });
+
+    fireEvent.click(privacySwitch);
+    await waitFor(() => {
+      expect(privacySwitch.getAttribute("aria-checked")).toBe("false");
+      expect(screen.getByText(t("composer.privacyToastOff"))).toBeTruthy();
+    });
+
+    for (const closeBtn of screen.getAllByRole("button", { name: t("cm.toast.closeNotice") })) {
+      fireEvent.click(closeBtn);
+    }
   });
 });
