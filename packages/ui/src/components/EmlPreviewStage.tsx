@@ -190,7 +190,12 @@ export function EmlPreviewStage({
           <div className={styles.emlSubjectRow}>
             <h2 className={styles.emlSubject}>{data.subject || t("sf.eml.noSubject")}</h2>
             {hasHtml && hasPlain && (
-              <div className={styles.emlModeSwitch} role="group" aria-label={t("sf.eml.viewModeAria")}>
+              <div
+                className={styles.emlModeSwitch}
+                role="group"
+                aria-label={t("sf.eml.viewModeAria")}
+                data-vl-capsule-glide="true"
+              >
                 <button
                   type="button"
                   aria-pressed={showHtml}

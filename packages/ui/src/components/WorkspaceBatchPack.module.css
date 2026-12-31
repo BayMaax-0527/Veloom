@@ -1,91 +1,6 @@
 @layer tokens, base, vendor, components, themes, overrides;
 
 @layer components {
-  .treeSelectionBar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--vl-space-1-5) var(--vl-space-2);
-    padding: var(--vl-space-1-5) var(--vl-space-2);
-    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-accent-soft);
-    font-size: var(--vl-text-2xs);
-    color: var(--vl-ink);
-    flex-shrink: 0;
-  }
-
-  .treeSelectionLeft {
-    display: inline-block;
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-weight: var(--vl-weight-medium);
-  }
-
-  .treeSelectionActions {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--vl-space-1);
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .treeSelectionBtn {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--vl-space-1);
-    height: var(--vl-control-xs);
-    padding: 0 var(--vl-space-2);
-    border-radius: var(--vl-radius-xs);
-    border: var(--vl-border-width) solid var(--vl-border);
-    background: var(--vl-surface);
-    color: var(--vl-ink);
-    font-size: var(--vl-text-2xs);
-    cursor: pointer;
-  }
-
-  .treeSelectionBtn:hover:not(:disabled) {
-    background: var(--vl-hover);
-  }
-
-  .treeSelectionBtnPrimary {
-    border-color: transparent;
-    background: var(--vl-primary-bg);
-    color: var(--vl-primary-fg);
-  }
-
-  .treeSelectionBtnPrimary:hover:not(:disabled) {
-    background: var(--vl-primary-bg-hover);
-  }
-
-  .treeSelectionClear {
-    width: var(--vl-control-xs);
-    height: var(--vl-control-xs);
-    padding: 0;
-    border: 0;
-    border-radius: var(--vl-radius-xs);
-    background: transparent;
-    color: var(--vl-ink-2);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-  }
-
-  .treeSelectionClear:hover {
-    background: var(--vl-hover);
-    color: var(--vl-ink);
-  }
-
-  .treeRowSelected {
-    background: var(--vl-accent-soft);
-    box-shadow: inset 2px 0 0 var(--vl-accent);
-  }
-
   .fieldGroup {
     display: flex;
     flex-direction: column;
@@ -97,22 +12,6 @@
     font-size: var(--vl-text-xs);
     font-weight: var(--vl-weight-medium);
     color: var(--vl-ink-2);
-  }
-
-  .nameInput {
-    width: 100%;
-    height: var(--vl-control-md);
-    padding: 0 var(--vl-space-3);
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border);
-    background: var(--vl-surface);
-    color: var(--vl-ink);
-    font-size: var(--vl-text-sm);
-  }
-
-  .nameInput:focus-visible {
-    outline: 2px solid var(--vl-focus-ring);
-    outline-offset: 1px;
   }
 
   .orderHint {
@@ -127,7 +26,7 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--vl-space-1-5);
+    gap: var(--vl-space-2);
     max-height: 280px;
     overflow-y: auto;
   }
@@ -136,11 +35,18 @@
     display: flex;
     align-items: center;
     gap: var(--vl-space-2);
-    padding: var(--vl-space-2);
-    border-radius: var(--vl-radius-sm);
+    padding: var(--vl-space-2) var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-card-fill);
     cursor: grab;
+    transition:
+      border-color var(--vl-duration-fast) var(--vl-ease),
+      background-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .orderItem:hover {
+    background: var(--vl-card-fill-hover);
   }
 
   .orderItemDragOver {
@@ -200,73 +106,19 @@
     flex-shrink: 0;
   }
 
-  .orderCtrlBtn {
-    width: var(--vl-control-xs);
-    height: var(--vl-control-xs);
-    padding: 0;
-    border-radius: var(--vl-radius-xs);
-    border: var(--vl-border-width) solid var(--vl-border);
-    background: var(--vl-surface);
-    color: var(--vl-ink-2);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
+  .orderItem .orderControls .orderCtrlBtn {
+    width: var(--vl-control-sm);
+    height: var(--vl-control-sm);
   }
 
-  .orderCtrlBtn:hover:not(:disabled) {
-    background: var(--vl-hover);
-    color: var(--vl-ink);
-  }
-
-  .orderCtrlBtn:disabled {
-    opacity: 0.4;
-    cursor: default;
+  .orderItem .orderControls .orderCtrlBtnDanger:hover:not(:disabled) {
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger-ink);
   }
 
   .errorText {
     margin: var(--vl-space-2) 0 0;
     font-size: var(--vl-text-xs);
     color: var(--vl-danger-ink);
-  }
-
-  .cancelBtn {
-    height: var(--vl-control-md);
-    padding: 0 var(--vl-space-3);
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border);
-    background: var(--vl-surface);
-    color: var(--vl-ink);
-    font-size: var(--vl-text-xs);
-    font-weight: var(--vl-weight-medium);
-    cursor: pointer;
-  }
-
-  .cancelBtn:hover:not(:disabled) {
-    background: var(--vl-hover);
-  }
-
-  .confirmBtn {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--vl-space-1-5);
-    height: var(--vl-control-md);
-    padding: 0 var(--vl-space-4);
-    border: 0;
-    border-radius: var(--vl-radius-sm);
-    background: var(--vl-primary-bg);
-    color: var(--vl-primary-fg);
-    font-size: var(--vl-text-xs);
-    font-weight: var(--vl-weight-medium);
-    cursor: pointer;
-  }
-
-  .confirmBtn:hover:not(:disabled) {
-    background: var(--vl-primary-bg-hover);
-  }
-
-  .confirmBtn:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
 }

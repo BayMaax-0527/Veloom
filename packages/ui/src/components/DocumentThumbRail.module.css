@@ -54,12 +54,12 @@
   .thumbMultiBar {
     display: flex;
     align-items: center;
-    gap: var(--vl-space-1);
+    gap: var(--vl-space-1-5);
     padding: var(--vl-space-1-5) var(--vl-space-2);
     margin: 0 var(--vl-space-2) var(--vl-space-1);
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-accent-border);
-    background: var(--vl-accent-soft);
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-subtle);
     flex-shrink: 0;
   }
 
@@ -73,9 +73,11 @@
     height: var(--vl-control-sm);
     padding: 0 var(--vl-space-2);
     border: 0;
-    border-radius: var(--vl-radius-xs);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: var(--vl-primary-bg);
     color: var(--vl-primary-fg);
+    box-shadow: var(--vl-capsule-primary-shadow);
     font-size: var(--vl-text-2xs);
     font-weight: var(--vl-weight-medium);
     cursor: pointer;
@@ -97,7 +99,8 @@
     height: var(--vl-control-xs);
     padding: 0;
     border: 0;
-    border-radius: var(--vl-radius-xs);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: transparent;
     color: var(--vl-ink-2);
     display: inline-flex;

@@ -331,12 +331,11 @@ export const ZH_SPACE = {
   "sf.compare.baseSetToast": "已将「{name}」设为对比基准，右键另一文件即可对比",
 
   // WorkspaceBatchPackMenu (Wave 6)
-  "sf.batchPack.mergeToPdf": "合并为一份 PDF…",
-  "sf.batchPack.packCleanZip": "打包为干净 .zip…",
+  "sf.batchPack.mergeToPdf": "合并为 PDF",
+  "sf.batchPack.packCleanZip": "压缩为 .zip",
   "sf.batchPack.packingZip": "正在打包…",
   "sf.batchPack.mergeDialogTitle": "合并为一份 PDF",
-  "sf.batchPack.mergeDialogDesc":
-    "按顺序合并所选 PDF 与图片（图片自动等比居中适配 A4 页面），绝不覆盖原文件。",
+  "sf.batchPack.mergeDialogDesc": "按顺序合并所选 PDF 与图片，图片自动居中适配 A4，绝不覆盖原文件。",
   "sf.batchPack.outputNameLabel": "输出文件名",
   "sf.batchPack.outputNamePlaceholder": "Merged.pdf",
   "sf.batchPack.orderHint": "可拖拽或点击上下箭头调整页序（共 {count} 份）",
@@ -351,9 +350,6 @@ export const ZH_SPACE = {
   "sf.batchPack.zipJunkSkipped": "（已自动过滤 {count} 个系统杂项）",
   "sf.batchPack.zipSymlinksSkipped": "，跳过 {count} 个软链接",
   "sf.batchPack.zipFailed": "打包 .zip 失败：{message}",
-  "sf.batchPack.selectionBarCount": "已选 {count} 项",
-  "sf.batchPack.selectionBarAria": "多选批量打包操作栏",
-  "sf.batchPack.clearSelection": "清除选择",
 
   // PdfPreview & PdfPreviewBars
   "sf.pdf.decodeFailed": "PDF 数据解码失败",
