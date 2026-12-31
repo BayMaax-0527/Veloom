@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { BoundedLruSet } from "../packages/shared/src/LlmResilience.js";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import type { PromptAttachment } from "../packages/shared/src/Types.js";
@@ -346,4 +347,40 @@ test("MAX_CHAT_IMAGE_BYTES (15 MB) is enforced across limit helper, splitChatIma
     blocks.some((b) => b.type === "text" && b.text.includes("15 MB")),
     "Oversized image should record 15 MB limit notice"
   );
+});
+
+test("ImageAnnotate.module.css enforces 100% opaque redaction fills (zero fill-opacity < 1) and defines live canvas & drag outline rules", async () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const cssPath = join(repoRoot, "packages/ui/src/components/ImageAnnotate.module.css");
+  const cssText = await readFile(cssPath, "utf8");
+
+  for (const selector of [".redactMosaicFill", ".redactDarkFill", ".redactLightFill"]) {
+    const escaped = selector.replace(".", "\\.");
+    const blockMatch = cssText.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(blockMatch, `Missing CSS rule block for ${selector}`);
+    const body = blockMatch[1]!;
+    const opacityMatches = [...body.matchAll(/fill-opacity\s*:\s*([0-9.]+)/g)];
+    assert.ok(opacityMatches.length > 0, `Missing fill-opacity declaration in ${selector}`);
+    for (const match of opacityMatches) {
+      assert.equal(
+        Number(match[1]),
+        1,
+        `${selector} must enforce fill-opacity: 1 (found ${match[1]} — semi-transparent redactions leak underlying text)`
+      );
+    }
+  }
+
+  const canvasMatch = cssText.match(/\.redactCanvas\s*\{([^}]*)\}/);
+  assert.ok(canvasMatch, "Missing .redactCanvas rule in ImageAnnotate.module.css");
+  assert.match(canvasMatch[1]!, /position\s*:\s*absolute\b/);
+  assert.match(canvasMatch[1]!, /inset\s*:\s*0\b/);
+  assert.match(canvasMatch[1]!, /width\s*:\s*100%/);
+  assert.match(canvasMatch[1]!, /height\s*:\s*100%/);
+  assert.match(canvasMatch[1]!, /pointer-events\s*:\s*none\b/);
+
+  const outlineMatch = cssText.match(/\.redactDragOutline\s*\{([^}]*)\}/);
+  assert.ok(outlineMatch, "Missing .redactDragOutline rule in ImageAnnotate.module.css");
+  assert.match(outlineMatch[1]!, /fill\s*:\s*none\b/);
+  assert.match(outlineMatch[1]!, /stroke\s*:\s*var\(--vl-border-strong\)/);
+  assert.match(outlineMatch[1]!, /stroke-dasharray\s*:\s*4\s+3\b/);
 });
