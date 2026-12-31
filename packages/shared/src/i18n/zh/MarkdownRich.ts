@@ -162,7 +162,7 @@ export const ZH_MARKDOWN_RICH = {
   "mr.dictation.ingestToLoomi": "归入 Loomi",
   "mr.dictation.ingestingToLoomi": "归入中…",
   "mr.dictation.ingestedWorkspace": "已通知 Loomi 索引此转写文档",
-  "mr.dictation.ingestedCapture": "已将此转写文档归入 Loomi 脉络",
+  "mr.dictation.ingestedCapture": "已将此转写文档归入 Loomi",
   "mr.dictation.ingestFailed": "归入 Loomi 失败：{message}",
 
   "mr.rich.moreFormat": "更多文字格式",

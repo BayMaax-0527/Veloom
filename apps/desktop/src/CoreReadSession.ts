@@ -456,6 +456,9 @@ export class CoreReadSession {
     const needsPrivacyRoute =
       privacyEnabled && (sourceIsLocalOnly || evaluatePrivacySignals({ texts: [request.input] }).isPrivate);
     const privacyRoute = access.routes.primary.privacy;
+    if (needsPrivacyRoute && privacyRoute?.unavailable) {
+      throw new Error(privacyRoute.unavailable);
+    }
     if (sourceIsLocalOnly && privacyEnabled) {
       check(
         Boolean(privacyRoute && !privacyRoute.unavailable),

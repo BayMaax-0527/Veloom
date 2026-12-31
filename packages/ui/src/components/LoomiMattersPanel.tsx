@@ -1,5 +1,11 @@
 import type { DeliveryReceipt } from "@veloom/shared/LoomDelivery";
-import type { LiteCardView, LiteView, LiteWorkView } from "@veloom/shared/LoomLite";
+import type {
+  LiteCardView,
+  LiteDomain,
+  LiteUpcomingMeetingSummary,
+  LiteView,
+  LiteWorkView,
+} from "@veloom/shared/LoomLite";
 import {
   BellOff,
   Calendar,
@@ -562,6 +568,9 @@ export function LoomiMattersPanel({
         onOpenChange={(nextOpen) => {
           if (!nextOpen) setBriefMeeting(null);
         }}
+        domain={
+          (briefMeeting as (LiteUpcomingMeetingSummary & { domain?: LiteDomain }) | null)?.domain ?? "work"
+        }
         initialMeeting={briefMeeting}
       />
     </div>

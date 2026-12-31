@@ -1,25 +1,25 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync, realpathSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { VeloomDatabase } from "../apps/desktop/src/Database.js";
+import { AGENT_IPC_SCHEMAS } from "../apps/desktop/src/IpcAgentSchemas.js";
 import {
-  TurnInbox,
   acpSteerStrategyToUiMode,
   detectAcpSteerStrategy,
   parseAcpExtensionSteerOutcome,
   runApiTurn,
+  TurnInbox,
 } from "../packages/acp-gateway/src/Index.js";
 import { MutableTimelineAccumulator } from "../packages/shared/src/Timeline.js";
 import {
-  USER_STEER_MESSAGE_BLOCK_ID,
-  inferDefaultSteerMode,
   type ApiProviderProfile,
+  inferDefaultSteerMode,
   type StreamEvent,
+  USER_STEER_MESSAGE_BLOCK_ID,
 } from "../packages/shared/src/Types.js";
-import { VeloomDatabase } from "../apps/desktop/src/Database.js";
-import { AGENT_IPC_SCHEMAS } from "../apps/desktop/src/IpcAgentSchemas.js";
 import { executeChatTurn, setup, transport } from "./fixtures/DialogHarness.js";
 
 const electronStubUrl =
@@ -144,6 +144,8 @@ test("Direct API abortOnMidStreamSteer cuts in immediately during prose streamin
   const rtStub = {
     db,
     events: rtEvents,
+    dataDir: join(dir, "state"),
+    configStore: { getPermissionPolicy: async () => ({ protectedFilePatterns: [] }) },
     mainWindow: null,
     loomiStreams: new Map(),
   } as unknown as import("../apps/desktop/src/MainRuntime.js").MainRuntime;
@@ -325,6 +327,8 @@ test("ACP 3-tier steering strategy detection, extension RPC, and concurrent_prom
   const rtStub = {
     db,
     events: rtEvents,
+    dataDir: join(dir, "state"),
+    configStore: { getPermissionPolicy: async () => ({ protectedFilePatterns: [] }) },
     mainWindow: null,
     loomiStreams: new Map(),
     turnInboxes: new Map([[sess.id, inbox]]),
@@ -334,6 +338,7 @@ test("ACP 3-tier steering strategy detection, extension RPC, and concurrent_prom
   const tracker = createConcurrentPromptTracker();
   let extensionReply: "injected" | "unsupported" = "injected";
   let concurrentCalled = 0;
+  let concurrentBlocks = "";
   const entry = {
     providerId: "antigravity" as const,
     steerStrategy: "extension" as "extension" | "concurrent_prompt" | "interrupt_restart",
@@ -342,7 +347,8 @@ test("ACP 3-tier steering strategy detection, extension RPC, and concurrent_prom
     configState: { currentModelId: "agy-1" },
     client: {
       steerExtension: async () => extensionReply,
-      promptConcurrent: async () => {
+      promptConcurrent: async (blocks: unknown) => {
+        concurrentBlocks = JSON.stringify(blocks);
         concurrentCalled += 1;
         return { stopReason: "end_turn" as const };
       },
@@ -370,6 +376,7 @@ test("ACP 3-tier steering strategy detection, extension RPC, and concurrent_prom
     sessionAuthorizedPaths: new Set(),
     onUserMessageSaved: () => {},
     concurrentTracker: tracker,
+    strictProjectFiles: true,
   });
 
   // Tier 1 injected commits pre-steer assistant + formal user steer and clears currentBlocks
@@ -393,7 +400,23 @@ test("ACP 3-tier steering strategy detection, extension RPC, and concurrent_prom
 
   // Tier 2 concurrent_prompt launches promptConcurrent and registers in tracker
   entry.steerStrategy = "concurrent_prompt";
-  const item3 = inbox.steer("Tier 2 concurrent steer", "user");
+  const { prepareReplicationTurn } = await import("../apps/desktop/src/ReplicationTurn.js");
+  const more = join(realpathSync(dir), "more.csv");
+  writeFileSync(more, "period,amount\n3,1");
+  entry.activeReplication = await prepareReplicationTurn(
+    rtStub,
+    sess.id,
+    dir,
+    "/replicate",
+    { mode: "replicate" },
+    () => new Map(),
+    [],
+    new AbortController().signal,
+    false
+  );
+  const item3 = inbox.steer("Tier 2 concurrent steer", "user", [
+    { id: "more", name: "more.csv", kind: "file", path: more },
+  ]);
   let resolveInitial!: (v: { stopReason: "cancelled" }) => void;
   const initialP = new Promise<{ stopReason: "cancelled" }>((r) => {
     resolveInitial = r;
@@ -401,6 +424,9 @@ test("ACP 3-tier steering strategy detection, extension RPC, and concurrent_prom
   const awaited = tracker.awaitLatest(initialP, new AbortController().signal);
   assert.equal(await handler(item3), "handled");
   assert.equal(concurrentCalled, 1);
+  assert.ok(entry.activeReplication.paths.has(more));
+  assert.match(concurrentBlocks, /more\.csv/);
+  assert.match(concurrentBlocks, /Tier 2 concurrent steer/);
   resolveInitial({ stopReason: "cancelled" });
   const finalRes = await awaited;
   assert.equal(finalRes.stopReason, "end_turn");

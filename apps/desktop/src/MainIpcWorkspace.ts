@@ -5,8 +5,6 @@ import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import type {
   ActiveCanvasState,
   DraftResolutionInput,
-  ExportMarkdownTableXlsxInput,
-  ExportMarkdownTableXlsxResult,
   FileEntry,
   ProjectContentSearchOptions,
   SpreadsheetSearchLocation,
@@ -28,7 +26,6 @@ import { dialog, type IpcMainInvokeEvent, shell } from "electron";
 import { z } from "zod";
 import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
-import { exportMarkdownTableXlsx } from "./ChatTableExportXlsx.js";
 import {
   extractCliScreenshotSessionId,
   isPathInsideCliScreenshotRoots,
@@ -792,12 +789,6 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-
-  handleMain(
-    "veloom:files:exportMarkdownTableXlsx",
-    (_e, input: ExportMarkdownTableXlsxInput): Promise<ExportMarkdownTableXlsxResult> =>
-      exportMarkdownTableXlsx(rt, input)
-  );
 
   handleWb(
     "veloom:git:status",

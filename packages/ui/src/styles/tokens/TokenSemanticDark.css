@@ -243,6 +243,7 @@
   --vl-doc-paper-bg: var(--vl-layer-1);
   --vl-pdf-paper-ink: var(--vl-palette-gray-700);
   --vl-paper-canvas-bg: var(--vl-palette-white);
+  --vl-annotate-solid-dark: #111827;
   --vl-paper-selection-stroke: var(--vl-palette-gray-950);
   --vl-paper-ink: var(--vl-palette-gray-950);
   --vl-paper-ink-muted: var(--vl-palette-gray-600);

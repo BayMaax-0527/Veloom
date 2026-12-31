@@ -44,7 +44,14 @@ import {
 } from "./CollabToolsRegistry.js";
 import { SESSION_SEND_MESSAGE_TOOL_NAME } from "./CrossSessionTools.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
-import { executeJobTool, isJobTool, JOB_TOOL_DEFINITIONS, type WorkspaceJobBinding } from "./JobTools.js";
+import { CREATE_GOAL_TOOL_NAME, isGoalTool } from "./GoalTools.js";
+import {
+  executeJobTool,
+  isJobTool,
+  JOB_OUTPUT_TOOL_NAME,
+  JOB_TOOL_DEFINITIONS,
+  type WorkspaceJobBinding,
+} from "./JobTools.js";
 import { LOAD_MCP_TOOLS_NAME } from "./McpToolLoader.js";
 import {
   executeOfficeDocumentTool,
@@ -64,6 +71,7 @@ import { isSearchEngineSerpUrl } from "./WebSearchPolicy.js";
 import {
   buildCollabApprovalPermission,
   extractUnambiguousSearchMcpQuery,
+  hasTaskRestrictions,
   isCollabToolAllowedByAccess,
 } from "./WorkspaceCollabGuard.js";
 import {
@@ -182,11 +190,22 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     onMcpConnectDuration: input.onMcpConnectDuration,
   });
 
+  const localRunId =
+    !task && input.webSearch?.localOnly && !hasTaskRestrictions(access) && input.capabilities?.replication
+      ? input.capabilities.pythonRunId
+      : undefined;
+  const allowsCollab = (name: string) => {
+    if (localRunId && isGoalTool(name)) {
+      const goal = input.collab?.goal;
+      return name !== CREATE_GOAL_TOOL_NAME && goal?.driver.getGoal(goal.sessionId)?.id === localRunId;
+    }
+    return isCollabToolAllowedByAccess(name, access, noNetwork);
+  };
   const tools: ApiToolDefinition[] = [
     ...BASE_WORKSPACE_TOOLS,
     ...OFFICE_DOCUMENT_TOOL_DEFINITIONS,
     ...PDF_DOCUMENT_TOOL_DEFINITIONS,
-    ...getBaseCapabilityToolDefinitions(input.capabilities),
+    ...getBaseCapabilityToolDefinitions(input.capabilities, Boolean(localRunId)),
   ];
   if (!task && input.workflow) {
     tools.push(...getWorkflowToolDefinitions(input.workflow));
@@ -252,9 +271,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const exposedTools = task
     ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name)))
     : tools.filter((tool) => {
-        if (isCollabTool(tool.name) && !isCollabToolAllowedByAccess(tool.name, access, noNetwork)) {
+        if (isCollabTool(tool.name) && !allowsCollab(tool.name)) {
           return false;
         }
+        if (localRunId && isJobTool(tool.name)) return tool.name === JOB_OUTPUT_TOOL_NAME;
         if (
           access?.readOnly &&
           (mcpBridge.hasTool(tool.name) ||
@@ -266,7 +286,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           (noNetwork || access?.noCommands || access?.noExtensions || access?.noDesktop) &&
           (tool.name === "veloom_run_command" ||
             tool.name === "veloom_job_kill" ||
-            isBaseCapabilityPythonTool(tool.name))
+            (isBaseCapabilityPythonTool(tool.name) && !localRunId))
         )
           return false;
         if ((noNetwork || access?.readOnly || access?.noCommands) && isBaseCapabilityBrowserTool(tool.name))
@@ -375,10 +395,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       const permit = (request: ToolPermission, active = activeSignal) =>
         input.authorize ? input.authorize(request, active, reviewed) : Promise.resolve(Boolean(task));
       if (input.jobs && isJobTool(name)) {
+        if (
+          localRunId &&
+          !input.jobs.registry.getJob(String(args.jobId ?? "").trim(), input.jobs.sessionId, localRunId)
+        )
+          return denied();
         return await executeJobTool(name, args, input.jobs, activeSignal);
       }
       if (input.collab && isCollabTool(name)) {
-        if (!isCollabToolAllowedByAccess(name, access, noNetwork)) return denied();
+        if (!allowsCollab(name)) return denied();
         const collabPerm = buildCollabApprovalPermission(name, args, projectRoot);
         if (collabPerm && (input.authorize || input.access)) {
           if (!(await permit(collabPerm))) return denied();
@@ -497,6 +522,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       if (isPdfDocumentTool(name)) return await executePdfDocumentTool(name, args, toolBase);
       const capRes = await executeBaseCapabilityTool(name, args, {
         ...toolBase,
+        localOnly: Boolean(localRunId),
         bindings: input.capabilities,
       });
       if (capRes) return capRes;

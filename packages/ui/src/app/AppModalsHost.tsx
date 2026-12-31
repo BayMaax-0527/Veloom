@@ -556,6 +556,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
           onAskWithAnnotations={(result) => {
             const followUp = buildAnnotatedFollowUpAttachment(result, previewMessageImage.alt);
             if (app.navTab === "loom") {
+              app.agent.setMode("chat");
               app.agent.edit(app.agent.chatKey, (prev) => ({
                 attachments: [
                   ...prev.attachments,

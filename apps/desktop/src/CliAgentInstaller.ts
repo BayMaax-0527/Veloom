@@ -709,7 +709,7 @@ export class CliAgentInstaller {
     });
 
     if (archiveExt === ".zip") {
-      await safeExtractZipArchive(archivePath, realTargetDir);
+      await safeExtractZipArchive(archivePath, realTargetDir, { preserveExecutableMode: true });
       await unlink(archivePath).catch(() => {}); // iron-rule-3-allow: atomic-temp
     } else if (archiveExt === ".tar.gz") {
       await safeExtractTarGzArchive(archivePath, realTargetDir, { mergeIntoDest: true });

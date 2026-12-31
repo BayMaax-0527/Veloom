@@ -1,4 +1,6 @@
 import { type ApiChatTurnMessage, formatTurnInboxItemsForModel } from "@veloom/acp-gateway";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
+import type { ReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import {
   extractLegacySummaryFromBlocks,
   type MutableTimelineAccumulator,
@@ -19,6 +21,18 @@ import { type MainRuntime, sendEvent } from "./MainRuntime.js";
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
 import { apiPrompt } from "./SharedTurn.js";
+import {
+  collectAttachmentTexts,
+  collectMatchedProtectedPaths,
+  markSessionPrivacyTainted,
+} from "./TurnPrivacyRouter.js";
+
+export interface DirectSteerEgressBridge {
+  readonly shield: ReversiblePiiShield | null;
+  readonly isLocalEndpoint: boolean;
+  ensureShield: () => ReversiblePiiShield | null;
+  maskMessages: (messages: Array<{ content: string; materials?: Array<{ text: string }> }>) => number;
+}
 
 export interface DirectSteerPersistenceContext {
   rt: MainRuntime;
@@ -44,6 +58,7 @@ export interface DirectSteerPersistenceContext {
   supplement?: (attachments: readonly PromptAttachment[]) => Promise<string>;
   onUserMessageSaved: (messageId: string) => void;
   checkpointRecorder?: { setAnchorMessageId?: (id: string | null) => void } | null;
+  egressCtx?: DirectSteerEgressBridge;
 }
 
 export function buildUserSteerMarkerBlocks(): TimelineBlock[] {
@@ -158,7 +173,23 @@ export function createDirectSteerHandlers(ctx: DirectSteerPersistenceContext): {
     items: readonly TurnInboxItem[]
   ): Promise<ApiChatTurnMessage | null> => {
     const rawAttachments = items.flatMap((item) => item.attachments ?? []);
-    if (rawAttachments.length === 0) return null;
+    const formattedSteerText = formatTurnInboxItemsForModel(items);
+    const privacyEnabled = isPrivacyModeEnabled(ctx.rt.cachedPreferences);
+
+    if (rawAttachments.length === 0) {
+      const steerTriggeredPrivacy =
+        privacyEnabled && evaluatePrivacySignals({ texts: [formattedSteerText] }).isPrivate;
+      if (steerTriggeredPrivacy) {
+        markSessionPrivacyTainted(ctx.rt, ctx.sessionId);
+      }
+      const activeShield =
+        ctx.egressCtx?.shield ?? (steerTriggeredPrivacy ? (ctx.egressCtx?.ensureShield() ?? null) : null);
+      if (!activeShield) return null;
+      return {
+        role: "user",
+        content: activeShield.mask(formattedSteerText).text,
+      };
+    }
 
     await assertProjectFileIdentities(rawAttachments, ctx.imageAccess);
     await assertMindMapBranches(rawAttachments, ctx.imageAccess);
@@ -176,13 +207,15 @@ export function createDirectSteerHandlers(ctx: DirectSteerPersistenceContext): {
       false,
       true
     );
+    const newAttachPaths: string[] = [];
     for (const att of safeAttachments) {
-      if (att.path) ctx.sessionAuthorizedPaths.add(att.path);
+      if (att.path) {
+        ctx.sessionAuthorizedPaths.add(att.path);
+        newAttachPaths.push(att.path);
+      }
     }
     const promptBlocks = await buildPromptBlocks(ctx.rt, {
-      text: [await ctx.supplement?.(safeAttachments), formatTurnInboxItemsForModel(items)]
-        .filter(Boolean)
-        .join("\n\n"),
+      text: [await ctx.supplement?.(safeAttachments), formattedSteerText].filter(Boolean).join("\n\n"),
       attachments: safeAttachments,
       projectRoot: ctx.projectRoot,
       projectId: ctx.projectId,
@@ -190,7 +223,32 @@ export function createDirectSteerHandlers(ctx: DirectSteerPersistenceContext): {
       signal: ctx.signal,
       authorizedLocalPaths: ctx.sessionAuthorizedPaths,
     });
-    return apiPrompt(promptBlocks);
+    const compiledMsg = apiPrompt(promptBlocks);
+    const compiledTexts = [
+      formattedSteerText,
+      ...collectAttachmentTexts(safeAttachments),
+      compiledMsg.content,
+      ...(compiledMsg.materials?.map((m) => m.text) ?? []),
+    ];
+    const matchedProtected = collectMatchedProtectedPaths(
+      newAttachPaths,
+      ctx.imageAccess.protectedFilePatterns
+    );
+    const steerTriggeredPrivacy =
+      privacyEnabled &&
+      evaluatePrivacySignals({
+        texts: compiledTexts,
+        matchedProtectedPaths: matchedProtected,
+      }).isPrivate;
+    if (steerTriggeredPrivacy) {
+      markSessionPrivacyTainted(ctx.rt, ctx.sessionId);
+    }
+    const activeShield =
+      ctx.egressCtx?.shield ?? (steerTriggeredPrivacy ? (ctx.egressCtx?.ensureShield() ?? null) : null);
+    if (activeShield) {
+      ctx.egressCtx?.maskMessages([compiledMsg]);
+    }
+    return compiledMsg;
   };
 
   return { onInboxClaimed, resolveInboxItemsForModel };

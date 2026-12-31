@@ -185,9 +185,20 @@ export function buildMemoryDrawerView(
   };
 }
 
-export function withdrawMemoryFact(store: LoomLiteDb, factId: string, now = Date.now()): void {
-  const row = store.db.prepare("SELECT fact_id FROM narrative_facts WHERE fact_id=?").get(factId);
-  check(row, "找不到对应的记忆条目");
+export function withdrawMemoryFact(
+  store: LoomLiteDb,
+  factId: string,
+  now = Date.now(),
+  domain?: LiteDomain
+): void {
+  const row = (
+    domain
+      ? store.db
+          .prepare("SELECT fact_id FROM narrative_facts WHERE fact_id=? AND domain=?")
+          .get(factId, domain)
+      : store.db.prepare("SELECT fact_id FROM narrative_facts WHERE fact_id=?").get(factId)
+  ) as { fact_id?: string } | undefined;
+  check(row?.fact_id, "找不到对应的记忆条目");
   store.withdrawFact(factId, now);
 }
 
@@ -242,10 +253,19 @@ export function unbindEntityAlias(
   });
 }
 
-export function rebindEntityAlias(store: LoomLiteDb, factId: string, now = Date.now()): void {
-  const row = store.db
-    .prepare("SELECT fact_id, supersession_key FROM narrative_facts WHERE fact_id=?")
-    .get(factId) as { fact_id?: string; supersession_key?: string | null } | undefined;
+export function rebindEntityAlias(
+  store: LoomLiteDb,
+  factId: string,
+  now = Date.now(),
+  domain?: LiteDomain
+): void {
+  const row = (
+    domain
+      ? store.db
+          .prepare("SELECT fact_id, supersession_key FROM narrative_facts WHERE fact_id=? AND domain=?")
+          .get(factId, domain)
+      : store.db.prepare("SELECT fact_id, supersession_key FROM narrative_facts WHERE fact_id=?").get(factId)
+  ) as { fact_id?: string; supersession_key?: string | null } | undefined;
   check(row?.fact_id && row.supersession_key?.startsWith("alias_unbind:"), "未找到对应的别名解除记录");
   store.withdrawFact(factId, now);
 }

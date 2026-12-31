@@ -418,8 +418,8 @@ function DocumentPreviewFile({
   );
 
   const handleSendMindMapSelection = useCallback(
-    (nodeIds: string[]) => {
-      emitScopedAttachment(buildMindMapBranchAttachment(entry, nodeIds));
+    (nodeIds?: string[]) => {
+      emitScopedAttachment(buildMindMapBranchAttachment(entry, nodeIds ?? []));
     },
     [emitScopedAttachment, entry]
   );
@@ -434,7 +434,7 @@ function DocumentPreviewFile({
   const handleTrackedMindMapAnchor = useCallback(
     (anchor: { nodeId?: string; nodeIds?: string[]; nodePath: string[]; summary: string } | null) => {
       handleMindMapAnchor(anchor);
-      const ids = anchor?.nodeIds?.length ? anchor.nodeIds : anchor?.nodeId ? [anchor.nodeId] : [];
+      const ids = anchor?.nodeIds?.length ? anchor.nodeIds : [];
       if (ids.length === 0) {
         reportPreviewSelection(null);
         return;

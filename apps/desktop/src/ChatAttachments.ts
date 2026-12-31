@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -152,6 +152,13 @@ export function inferImageMimeType(filePath: string): string | null {
   return IMAGE_MIME_BY_EXT[extname(filePath).toLowerCase()] ?? null;
 }
 
+// Only the IPC identifier is bounded. Authorization and file access keep the complete path.
+function localAttachmentId(path: string, directory = false) {
+  const prefix = directory ? "dir" : "file";
+  const direct = `${prefix}:${path}`;
+  return direct.length <= 512 ? direct : `${prefix}:h:${createHash("sha256").update(path).digest("hex")}`;
+}
+
 export async function inspectHostPathsForChat(params: {
   rawPaths: string[];
   purpose?: "replicate" | "replay";
@@ -295,7 +302,7 @@ export async function inspectHostPathsForChat(params: {
     }
 
     const attachment: PromptAttachment = {
-      id: `${isDirectory ? "dir" : "file"}:${realTarget}`,
+      id: localAttachmentId(realTarget, isDirectory),
       kind: "file",
       name,
       path: realTarget,
@@ -425,7 +432,7 @@ async function collectReplicationFiles(
           path,
           item
             ? { ...item, size: info.size }
-            : { kind: "file", id: "file:" + path, path, name: basename(path), size: info.size }
+            : { kind: "file", id: localAttachmentId(path), path, name: basename(path), size: info.size }
         );
       return;
     }

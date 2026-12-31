@@ -93,7 +93,20 @@ export function registerOutboundFollowUp(
   }
 
   const refOrig = draft.sourceRef ? original(db, draft.sourceRef, card.domain, false) : undefined;
-  const sourceId = refOrig?.source_id || existingSteps?.watch?.source;
+  let sourceId = refOrig?.source_id || existingSteps?.watch?.source;
+  if (!sourceId && draft.channel === "email") {
+    const activeMail = db
+      .prepare(
+        `SELECT source_id FROM sources_cursor
+         WHERE domain=? AND category='mail' AND collection_state='active'
+         ORDER BY last_synced_at DESC, source_id ASC
+         LIMIT 1`
+      )
+      .get(card.domain) as { source_id?: string } | undefined;
+    if (activeMail?.source_id) {
+      sourceId = activeMail.source_id;
+    }
+  }
   const threadKey = refOrig?.thread_key || existingSteps?.watch?.thread || existingWork?.thread_key || "";
   const counterpartyId = refOrig?.actor_id || draft.recipient || existingWork?.counterparty_id || "";
   const counterpartyName =
@@ -208,6 +221,35 @@ export function registerOutboundFollowUp(
  * Automatically closes matching `outboundFollowUp` awaiting work items when a non-owner
  * inbound reply arrives on the watched source/thread, and wakes downstream waiting items.
  */
+const REPLY_SUBJECT_PREFIXES = [
+  "re:",
+  "re：",
+  "fwd:",
+  "fwd：",
+  "fw:",
+  "fw：",
+  "回复:",
+  "回复：",
+  "转发:",
+  "转发：",
+] as const;
+
+function normalizeReplySubject(subject: string | undefined | null): string {
+  let out = (subject ?? "").trim().toLowerCase();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const prefix of REPLY_SUBJECT_PREFIXES) {
+      if (out.startsWith(prefix)) {
+        out = out.slice(prefix.length).trimStart();
+        changed = true;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 export function resolveOutboundFollowUpOnInboundReply(
   db: DatabaseSync,
   incoming: {
@@ -217,6 +259,8 @@ export function resolveOutboundFollowUpOnInboundReply(
     threadKey?: string | null;
     originClass?: string;
     occurredAt: number;
+    actorId?: string | null;
+    title?: string | null;
   },
   now = Date.now()
 ): string[] {
@@ -230,15 +274,40 @@ export function resolveOutboundFollowUpOnInboundReply(
          AND json_extract(next_steps_json,'$.outboundFollowUp.sentAt') IS NOT NULL
          AND json_extract(next_steps_json,'$.outboundFollowUp.resolvedOriginalId') IS NULL
          AND json_extract(next_steps_json,'$.watch.source')=?
-         AND coalesce(json_extract(next_steps_json,'$.watch.thread'),'')=?`
+         AND (
+           json_extract(next_steps_json,'$.watch.thread') IS NULL
+           OR json_extract(next_steps_json,'$.watch.thread')=''
+           OR json_extract(next_steps_json,'$.watch.thread')=?
+         )`
     )
     .all(incoming.domain, incoming.sourceId, threadKey) as unknown as Work[];
 
+  const incomingActor = (incoming.actorId ?? "").trim().toLowerCase();
+  const incomingTitle = normalizeReplySubject(incoming.title);
   const closedIds: string[] = [];
   for (const w of candidates) {
     const s = steps(w);
     const fu = s.outboundFollowUp;
     if (!fu || incoming.occurredAt < fu.sentAt) continue;
+
+    // For brand-new outbound threads with no watch.thread, require counterparty or subject match
+    // so unrelated inbound messages on the same mail source do not prematurely close the watch.
+    if (!s.watch?.thread) {
+      const expectedActors = [w.counterparty_id, fu.recipient]
+        .map((v) => (v ?? "").trim().toLowerCase())
+        .filter(Boolean);
+      const expectedSubject = normalizeReplySubject(fu.subject);
+      const actorMatched = Boolean(incomingActor && expectedActors.includes(incomingActor));
+      const subjectMatched = Boolean(
+        incomingTitle && expectedSubject.length >= 2 && incomingTitle.includes(expectedSubject)
+      );
+      const hasCriteria = expectedActors.length > 0 || expectedSubject.length >= 2;
+      if (hasCriteria && !actorMatched && !subjectMatched) {
+        if (incoming.actorId !== undefined || incoming.title !== undefined || threadKey !== "") {
+          continue;
+        }
+      }
+    }
 
     fu.resolvedOriginalId = incoming.originalId;
     s.checkAt = undefined;
@@ -372,7 +441,7 @@ export function createManualStylePreference(
   check(narrative.length >= 2, "风格规则不能为空");
   const scopeTarget = (params.scopeTarget ?? "").trim() || "*";
   const styleCategory = params.styleCategory ?? "tone";
-  const sourceId = `owner:${domain}:local`;
+  const sourceId = `owner:${domain}:shared`;
 
   return store.tx(() => {
     store.source({
@@ -380,7 +449,7 @@ export function createManualStylePreference(
       category: "owner_override",
       domain,
       collection_state: "active",
-      access_tier: "local_only",
+      access_tier: "full",
     });
     const evKey = hash("manual-style-v1", domain, scopeTarget, styleCategory, narrative);
     const meta = {

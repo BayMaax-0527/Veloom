@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
@@ -11,10 +11,12 @@ import { parseReplicationCommand } from "@veloom/shared/Replication.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { PermissionRequestPayload, PromptAttachment } from "@veloom/shared/Types.js";
 import { GoalDriver } from "../apps/desktop/src/GoalDriver.js";
+import { JobRegistry } from "../apps/desktop/src/JobRegistry.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import { hasNativeFileSandbox } from "../apps/desktop/src/OsSandboxRunner.js";
 import { PORTABLE_CORE_PACKAGES } from "../apps/desktop/src/PortableRuntimeManifest.js";
 import { PortableRuntimeService } from "../apps/desktop/src/PortableRuntimeService.js";
-import { currentReplicationInputs } from "../apps/desktop/src/ReplicationPrompt.js";
+import { currentReplicationInputs, replicationPythonArgs } from "../apps/desktop/src/ReplicationPrompt.js";
 import { SessionScratchWorkspace } from "../apps/desktop/src/SessionScratchWorkspace.js";
 import { loadSkillContext } from "../apps/desktop/src/SkillContext.js";
 
@@ -164,7 +166,13 @@ async function fixture(t: TestContext, python?: string) {
     service.dispose();
   });
   const messages = new Map<string, { role: string; content: string; attachments: PromptAttachment[] }[]>();
-  const open = async (sessionId: string, trimmed: string, files: string[] = [], path = project.path) => {
+  const open = async (
+    sessionId: string,
+    trimmed: string,
+    files: string[] = [],
+    path = project.path,
+    options: Pick<Parameters<typeof openDirectWorkspace>[0], "webSearch" | "access"> = {}
+  ) => {
     const prior = messages.get(sessionId) ?? [];
     const attachments = files.map((path): PromptAttachment => ({ id: path, path, kind: "file", name: path }));
     const authorized = new Set([...files, ...prior.flatMap((m) => m.attachments.map((item) => item.path!))]);
@@ -195,6 +203,7 @@ async function fixture(t: TestContext, python?: string) {
       documentScopes: new Map(),
       turnWrittenFiles: [],
       deferBuiltinToolSuites: true,
+      ...options,
     });
     messages.set(sessionId, [...prior, { role: "user", content: trimmed, attachments }]);
     const call = async (name: string, args: Record<string, unknown>) => {
@@ -210,6 +219,78 @@ async function fixture(t: TestContext, python?: string) {
   };
   return { home, site, project, rt, service, configStore, policy, decision, cards, saved, goalDriver, open };
 }
+
+test("replication: a privacy turn keeps its task, local execution and only its own job output", async (t) => {
+  const { rt, open, cards, project, service, goalDriver } = await fixture(t);
+  const jobs = new JobRegistry();
+  Object.assign(rt, { jobRegistry: jobs });
+  t.after(() => jobs.disposeAll());
+  const webSearch = { localOnly: true, plan: { allowed: false }, config: {} } as NonNullable<
+    Parameters<typeof openDirectWorkspace>[0]["webSearch"]
+  >;
+  const sessionId = "private";
+  const ws = await open(sessionId, "/replicate monthly", [], project.path, { webSearch });
+  const goal = goalDriver.getGoal(sessionId)!;
+  assert.equal(goal?.replication?.mode, "replicate");
+  const denied = async (name: string, args: Record<string, unknown> = {}) => {
+    assert.ok((await ws.toolset.executeTool(name, args)).isError, name);
+  };
+  for (const name of [
+    "veloom_run_command",
+    "veloom_create_goal",
+    "veloom_job_list",
+    "veloom_job_kill",
+    "web_fetch",
+  ])
+    await denied(name);
+  service.installPackages = async () => assert.fail("local-only turns cannot install packages");
+  await denied("veloom_run_python", { action: "install_packages", packages: ["pytest"] });
+  assert.equal(cards.length, 0);
+  const py = ws.toolset.tools.find((tool) => tool.name === "veloom_run_python");
+  if (hasNativeFileSandbox()) {
+    assert.ok(py);
+    assert.doesNotMatch(JSON.stringify(py), /install_packages/);
+    assert.match((await ws.python("first")).stdout, /first/);
+    assert.equal(cards.length, 1);
+  } else {
+    assert.equal(py, undefined);
+    await denied("veloom_run_python", { code: "first" });
+  }
+  const addJob = (runId: string) =>
+    jobs.attachProcessJob({
+      sessionId,
+      runId,
+      cwd: project.path,
+      command: "node",
+      initialStdout: runId,
+      child: spawn(process.execPath, ["-e", ""], { stdio: "ignore" }),
+    }).id;
+  const here = addJob(goal.id);
+  await denied("veloom_job_output", { jobId: addJob("older") });
+  const waiting = await ws.call("veloom_update_goal", {
+    expectedRevision: goal.revision,
+    status: "waiting_user",
+  });
+  await ws.toolset.dispose();
+  const next = await open(sessionId, "补充口径", [], project.path, { webSearch });
+  assert.equal((await next.call("veloom_job_output", { jobId: here })).text, goal.id);
+  await next.call("veloom_update_goal", { expectedRevision: waiting.goal.revision, status: "active" });
+  await next.toolset.dispose();
+  const ready = service.isReady;
+  service.isReady = async () => false;
+  service.install = async () => assert.fail("local-only turns cannot download Python");
+  const missing = await open(sessionId, "继续", [], project.path, { webSearch });
+  assert.ok((await missing.toolset.executeTool("veloom_run_python", { code: "new" })).isError);
+  await missing.toolset.dispose();
+  service.isReady = ready;
+  const restricted = await open("task", "/replicate", [], project.path, {
+    webSearch,
+    access: { providerId: "api:fixture", modelId: "test", preset: "ask", noNetwork: true },
+  });
+  assert.ok(!goalDriver.getGoal("task"));
+  assert.ok((await restricted.toolset.executeTool("veloom_run_python", { code: "new" })).isError);
+  await restricted.toolset.dispose();
+});
 
 test("replication: five scripts share one explicit scope, one-shot and taint do not change it", async (t) => {
   const { open, home, decision, cards, policy } = await fixture(t);
@@ -714,4 +795,20 @@ print(json.dumps([list(row[1] for row in w["部门"].values),[row[0] for row in 
   verify(feb, [350, 490, 400], 1240);
   await replay.call("veloom_update_goal", { status: "complete", expectedRevision: 1 });
   await replay.toolset.dispose();
+});
+
+test("only task-selected paths in complete Python arguments can resolve masked references", () => {
+  const shield = { unmask: (s: string) => s.replaceAll("{{PHONE_1}}", "+12025550123") };
+  const pick = new Set(["/work/+12025550123/input.xlsx"]);
+  const args = {
+    code: "print('{{PHONE_1}}')",
+    args: ["/work/{{PHONE_1}}/input.xlsx", "/work/{{PHONE_1}}/other.xlsx", "{{PHONE_1}}"],
+  };
+  const resolved = replicationPythonArgs(args, pick, shield);
+  assert.deepEqual(resolved, {
+    code: args.code,
+    args: ["/work/+12025550123/input.xlsx", args.args[1], args.args[2]],
+  });
+  assert.deepEqual(replicationPythonArgs(args, undefined, shield), args);
+  assert.deepEqual(replicationPythonArgs(args, pick), args);
 });

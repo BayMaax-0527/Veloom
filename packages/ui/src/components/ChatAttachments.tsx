@@ -623,6 +623,19 @@ export function ComposerAttachmentRail({
     el.scrollBy({ left: direction * Math.max(el.clientWidth - 64, 200), behavior: pageBehavior() });
   };
 
+  const maybeRevokeRemovedPath = (removed: PromptAttachment) => {
+    const targetPath = removed.path;
+    if (!targetPath) return;
+    const removedKey = removed.kind === "image" ? removed.id : matterSelectionKey(removed);
+    const stillReferenced = attachments.some((other) => {
+      const otherKey = other.kind === "image" ? other.id : matterSelectionKey(other);
+      return otherKey !== removedKey && other.path === targetPath;
+    });
+    if (!stillReferenced) {
+      void revokeTempAttachmentPathsSafe([targetPath]);
+    }
+  };
+
   if (attachments.length === 0) return null;
   const folders = distinguishFiles ? duplicateFileFolders(attachments) : undefined;
 
@@ -668,6 +681,7 @@ export function ComposerAttachmentRail({
                     aria-label={tr("cm.att.removeImage", { name: att.name })}
                     onClick={() => {
                       disposeImageAnnotateDraft(att.id);
+                      maybeRevokeRemovedPath(att);
                       onRemove(att.id);
                     }}
                   >
@@ -769,6 +783,7 @@ export function ComposerAttachmentRail({
                   aria-label={removeLabel}
                   onClick={(e) => {
                     e.stopPropagation();
+                    maybeRevokeRemovedPath(att);
                     onRemove(matterSelectionKey(att));
                   }}
                 >

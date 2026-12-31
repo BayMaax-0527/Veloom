@@ -46,6 +46,12 @@ const SUBAGENT_MUTATING_OR_LAUNCH_TOOLS = new Set([
 const GOAL_MUTATING_TOOLS = new Set([CREATE_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME]);
 const TEAM_MUTATING_TOOLS = new Set([TEAM_TASK_CREATE_TOOL_NAME, TEAM_TASK_UPDATE_TOOL_NAME]);
 
+export function hasTaskRestrictions(access?: TaskAccess): boolean {
+  return Boolean(
+    access?.readOnly || access?.noCommands || access?.noNetwork || access?.noExtensions || access?.noDesktop
+  );
+}
+
 export function extractUnambiguousSearchMcpQuery(args: Record<string, unknown>): string | undefined {
   let query: string | undefined;
   for (const [key, value] of Object.entries(args)) {

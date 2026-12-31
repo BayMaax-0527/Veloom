@@ -38,6 +38,7 @@ export const DEFAULT_MAX_SHELL_JOB_TTL_MS = 30 * 60 * 1000;
 interface InternalJob {
   id: string;
   sessionId: string;
+  runId?: string;
   kind: BackgroundJobKind;
   label: string;
   command?: string;
@@ -90,6 +91,7 @@ export interface LaunchShellJobInput {
 
 export interface AttachProcessJobInput {
   sessionId: string;
+  runId?: string;
   label?: string;
   command: string;
   cwd: string;
@@ -176,6 +178,7 @@ export class JobRegistry {
     const job: InternalJob = {
       id,
       sessionId: input.sessionId,
+      runId: input.runId,
       kind: "shell",
       label: input.label?.trim() || input.command.slice(0, 80),
       command: input.command,
@@ -327,9 +330,9 @@ export class JobRegistry {
     return out.sort((a, b) => b.startedAt - a.startedAt);
   }
 
-  getJob(jobId: string, sessionId?: string): BackgroundJobSummary | null {
+  getJob(jobId: string, sessionId?: string, runId?: string): BackgroundJobSummary | null {
     const job = this.jobs.get(jobId);
-    if (!job || (sessionId && job.sessionId !== sessionId)) return null;
+    if (!job || (sessionId && job.sessionId !== sessionId) || (runId && job.runId !== runId)) return null;
     return this.toSummary(job);
   }
 

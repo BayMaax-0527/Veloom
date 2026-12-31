@@ -55,6 +55,25 @@ export function computeAdaptiveMosaicBlockSize(fullWidth: number, fullHeight: nu
   return Math.max(MIN_REDACT_MOSAIC_BLOCK_PX, Math.round(shortEdge / 28));
 }
 
+function partitionMosaicAxis(start: number, end: number, blockSize: number): Array<[number, number]> {
+  const span = end - start;
+  if (span <= 0) return [];
+  if (span <= blockSize) return [[start, end]];
+  const segments: Array<[number, number]> = [];
+  for (let pos = start; pos < end; pos += blockSize) {
+    segments.push([pos, Math.min(end, pos + blockSize)]);
+  }
+  const minTrailing = Math.max(4, Math.floor(blockSize / 2));
+  if (segments.length >= 2) {
+    const last = segments[segments.length - 1]!;
+    if (last[1] - last[0] < minTrailing) {
+      segments[segments.length - 2]![1] = last[1];
+      segments.pop();
+    }
+  }
+  return segments;
+}
+
 /**
  * Directly overwrites pixels inside each redacted rectangle in an RGBA ImageData buffer.
  * Operates in-place so the original pixels within redacted bounds are irreversibly destroyed.
@@ -97,16 +116,12 @@ export function applyRedactionsToImageData(
       continue;
     }
 
-    // Coarse block-mean mosaic anchored to image coordinates
-    const startBlockY = Math.floor(ry0 / blockSize) * blockSize;
-    const startBlockX = Math.floor(rx0 / blockSize) * blockSize;
+    // Coarse block-mean mosaic anchored to (rx0, ry0) with trailing narrow slivers merged
+    const yRanges = partitionMosaicAxis(ry0, ry1, blockSize);
+    const xRanges = partitionMosaicAxis(rx0, rx1, blockSize);
 
-    for (let by = startBlockY; by < ry1; by += blockSize) {
-      const yStart = Math.max(ry0, by);
-      const yEnd = Math.min(ry1, by + blockSize);
-      for (let bx = startBlockX; bx < rx1; bx += blockSize) {
-        const xStart = Math.max(rx0, bx);
-        const xEnd = Math.min(rx1, bx + blockSize);
+    for (const [yStart, yEnd] of yRanges) {
+      for (const [xStart, xEnd] of xRanges) {
         let sumR = 0;
         let sumG = 0;
         let sumB = 0;

@@ -121,6 +121,7 @@ export function clearCompareEventState(): void {
   pendingCompareBasePath = null;
   lastCompareRequest = null;
   pendingCompareOpenSeq = 0;
+  for (const listener of baseListeners) listener(null);
 }
 
 export function openDocumentCompare(params: { basePath: string; targetPath?: string }): void {

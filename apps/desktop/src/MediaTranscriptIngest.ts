@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstat, open, readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { buildMediaTranscriptMarkdown, formatDocTimestamp } from "@veloom/shared/DocDictationHelpers.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import type { QuickInboxSubmitInput } from "@veloom/shared/QuickInboxTypes.js";
@@ -87,8 +87,11 @@ export interface MediaTranscriptHost {
         projectIds?: string[];
         personalProjectIds?: string[];
       };
+      sources?: Array<{ category?: string; account?: string; localOnly?: boolean }>;
     };
   } | null>;
+  isCloudSpeechEngine?: () => boolean;
+  isProjectLocalOnly?: (projectId?: string | null, verifiedRoot?: string) => Promise<boolean>;
   notifyWorkspaceChanged: (projectId: string, filePath: string) => Promise<void>;
   notifyCaptureSaved: (domain: "work" | "personal", entryId?: string) => void;
 }
@@ -97,17 +100,29 @@ function normalizePosixRel(root: string, target: string): string {
   return relative(root, target).split(sep).join("/");
 }
 
-function findMatchingProject(
+async function canonicalNormalizedPath(rawPath: string): Promise<string> {
+  const real = await realpath(rawPath).catch(() => resolve(rawPath));
+  return real.replaceAll("\\", "/").replace(/\/+$/, "");
+}
+
+async function findMatchingProject(
   projects: ReadonlyArray<{ id: string; path: string; name: string }>,
   verifiedRoot: string,
   projectId?: string | null
-): { id: string; path: string; name: string } | undefined {
+): Promise<{ id: string; path: string; name: string } | undefined> {
+  const normRoot = await canonicalNormalizedPath(verifiedRoot);
   if (projectId) {
     const byId = projects.find((p) => p.id === projectId);
-    if (byId) return byId;
+    if (!byId) return undefined;
+    const byIdNorm = await canonicalNormalizedPath(byId.path);
+    return byIdNorm === normRoot ? byId : undefined;
   }
-  const normRoot = verifiedRoot.replaceAll("\\", "/").replace(/\/+$/, "");
-  return projects.find((p) => p.path.replaceAll("\\", "/").replace(/\/+$/, "") === normRoot);
+  for (const p of projects) {
+    if ((await canonicalNormalizedPath(p.path)) === normRoot) {
+      return p;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -154,7 +169,7 @@ export async function ingestMarkdownRecordToLoomi(
     }
 
     const projects = host.listProjects();
-    const project = findMatchingProject(projects, verifiedRoot, input.projectId);
+    const project = await findMatchingProject(projects, verifiedRoot, input.projectId);
     const selection = overview.options?.selection;
     const authorizedWorkIds = new Set(selection?.projectIds ?? []);
     const authorizedPersonalIds = new Set(selection?.personalProjectIds ?? []);
@@ -248,6 +263,24 @@ export async function transcribeWorkspaceMediaToMarkdown(
     });
     if (blocked.blocked) {
       return { ok: false, error: `禁止转写受保护路径下的媒体文件（${blocked.reason}）。` };
+    }
+
+    const matchedProject = await findMatchingProject(host.listProjects(), verifiedRoot, input.projectId);
+    if (host.isCloudSpeechEngine?.()) {
+      const localOnly =
+        (await host.isProjectLocalOnly?.(matchedProject?.id ?? null, verifiedRoot)) ??
+        Boolean(
+          matchedProject &&
+            (await host.getLoomOverview())?.options?.sources?.some(
+              (s) => s.category === "workspace" && s.account === matchedProject.id && s.localOnly
+            )
+        );
+      if (localOnly) {
+        return {
+          ok: false,
+          error: "该项目已标记为「仅本机」，禁止使用云端语音转写；请切换为本机离线语音模型后重试。",
+        };
+      }
     }
 
     report("decoding", 5);
@@ -346,6 +379,8 @@ export async function enrichQuickInboxInputWithMediaTranscripts(params: {
   dataDir: string;
   allowedDataSubdirs?: string[];
   protectedFilePatterns?: string[];
+  isFileAuthorized?: (realPath: string, rawPath: string) => Promise<boolean> | boolean;
+  isCloudTranscriptionBlocked?: (realPath: string) => Promise<boolean> | boolean;
   transcribeAudioFile: (filePath: string) => Promise<SpeechTranscribeFileResult>;
 }): Promise<QuickInboxSubmitInput> {
   const files = params.input.files;
@@ -359,6 +394,9 @@ export async function enrichQuickInboxInputWithMediaTranscripts(params: {
       const rawStat = await lstat(rawPath);
       if (rawStat.isSymbolicLink() || !rawStat.isFile()) continue;
       const real = await realpath(rawPath);
+      if (params.isFileAuthorized && !(await params.isFileAuthorized(real, rawPath))) {
+        continue;
+      }
       const blocked = isBlockedSensitiveHostPath({
         realTargetPath: real,
         dataDir: params.dataDir,
@@ -366,6 +404,9 @@ export async function enrichQuickInboxInputWithMediaTranscripts(params: {
         protectedFilePatterns: params.protectedFilePatterns,
       });
       if (blocked.blocked) continue;
+      if (params.isCloudTranscriptionBlocked && (await params.isCloudTranscriptionBlocked(real))) {
+        continue;
+      }
       const res = await params.transcribeAudioFile(real);
       if (!res.ok) continue;
       const cleanSegments = res.segments

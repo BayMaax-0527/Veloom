@@ -15,6 +15,7 @@ import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import styles from "./DocumentCompare.module.css";
 import {
+  clearCompareEventState,
   compareDocumentsSafe,
   type DocumentCompareResult,
   type DocumentCompareSheetAlignMode,
@@ -135,11 +136,13 @@ export function DocumentComparePanel({
     if (prevRootRef.current === projectRoot) return;
     prevRootRef.current = projectRoot;
     compareSeqRef.current += 1;
+    clearCompareEventState();
     setBasePath("");
     setTargetPath("");
     setResult(null);
     setComparing(false);
-  }, [projectRoot]);
+    if (!initialFiles) setFiles([]);
+  }, [projectRoot, initialFiles]);
 
   // Load workspace comparable files
   useEffect(() => {
@@ -213,6 +216,8 @@ export function DocumentComparePanel({
   // Auto-run comparison whenever both valid files or align mode change
   useEffect(() => {
     if (!canCompare) {
+      compareSeqRef.current += 1;
+      setComparing(false);
       setResult(null);
       return;
     }
@@ -544,45 +549,47 @@ export function DocumentComparePanel({
                   {sheet.changedCells.length === 0 ? (
                     <div className={styles.hunkBody}>{t("dr.compare.sheetEmptyChanges")}</div>
                   ) : (
-                    <table className={styles.cellTable}>
-                      <thead>
-                        <tr>
-                          <th>{t("dr.compare.colCell")}</th>
-                          <th>{t("dr.compare.colBase")}</th>
-                          <th>{t("dr.compare.colTarget")}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {sheet.changedCells.map((cell, idx) => (
-                          <tr key={`${sheet.sheetName}:${cell.address}:${idx}`}>
-                            <td className={styles.cellAddr}>
-                              <span>
-                                {sheet.sheetName}!{cell.address}
-                              </span>
-                              {cell.rowKey && <span className={styles.cellRowKey}>{cell.rowKey}</span>}
-                            </td>
-                            <td className={styles.cellOld}>
-                              <span>{cell.baseValue || "—"}</span>
-                              {cell.baseFormula && (
-                                <span className={styles.cellFormula}>
-                                  {t("dr.compare.formulaPrefix")}
-                                  {cell.baseFormula}
-                                </span>
-                              )}
-                            </td>
-                            <td className={styles.cellNew}>
-                              <span>{cell.targetValue || "—"}</span>
-                              {cell.targetFormula && (
-                                <span className={styles.cellFormula}>
-                                  {t("dr.compare.formulaPrefix")}
-                                  {cell.targetFormula}
-                                </span>
-                              )}
-                            </td>
+                    <div className={styles.cellTableScroll}>
+                      <table className={styles.cellTable}>
+                        <thead>
+                          <tr>
+                            <th>{t("dr.compare.colCell")}</th>
+                            <th>{t("dr.compare.colBase")}</th>
+                            <th>{t("dr.compare.colTarget")}</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {sheet.changedCells.map((cell, idx) => (
+                            <tr key={`${sheet.sheetName}:${cell.address}:${idx}`}>
+                              <td className={styles.cellAddr}>
+                                <span>
+                                  {sheet.sheetName}!{cell.address}
+                                </span>
+                                {cell.rowKey && <span className={styles.cellRowKey}>{cell.rowKey}</span>}
+                              </td>
+                              <td className={styles.cellOld}>
+                                <span>{cell.baseValue || "—"}</span>
+                                {cell.baseFormula && (
+                                  <span className={styles.cellFormula}>
+                                    {t("dr.compare.formulaPrefix")}
+                                    {cell.baseFormula}
+                                  </span>
+                                )}
+                              </td>
+                              <td className={styles.cellNew}>
+                                <span>{cell.targetValue || "—"}</span>
+                                {cell.targetFormula && (
+                                  <span className={styles.cellFormula}>
+                                    {t("dr.compare.formulaPrefix")}
+                                    {cell.targetFormula}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </section>
               );

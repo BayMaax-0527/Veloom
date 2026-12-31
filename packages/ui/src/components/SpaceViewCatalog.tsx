@@ -1,5 +1,6 @@
 import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "@veloom/shared";
-import { isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
+import { isSpaceInboxRootDir, resolveSpaceInboxAbsPath } from "@veloom/shared/SpaceInbox.js";
+import { isPathWithinRoot } from "@veloom/shared/WorkspacePath.js";
 import {
   AppWindow,
   ArrowDownUp,
@@ -278,9 +279,13 @@ export function SpaceViewCatalog({
     [draggingPaths, endDrag, onDirectMove]
   );
 
+  const inboxDirPath = resolveSpaceInboxAbsPath(project.path);
+  const batchPackTargetDir =
+    isInboxTab && (!currentDir || !isPathWithinRoot(currentDir, inboxDirPath)) ? inboxDirPath : currentDir;
+
   const batchPack = useWorkspaceBatchPack({
     projectRoot: project.path,
-    targetDir: currentDir,
+    targetDir: batchPackTargetDir,
     onRefresh: onRefreshFiles,
     onOpenPdfPath: (p) => onOpenEntry(buildFileEntryFromPath(p, project.path)),
     onNotify: (msg) => pushFloatingToast(msg, { scope: "app" }),
@@ -425,7 +430,11 @@ export function SpaceViewCatalog({
             },
           ]
         : []),
-      ...buildDocumentCompareMenuItems(entry, (msg) => pushFloatingToast(msg, { scope: "app" })),
+      ...buildDocumentCompareMenuItems(
+        entry,
+        (msg) => pushFloatingToast(msg, { scope: "app" }),
+        project.path
+      ),
       ...batchPack.buildContextMenuItems(entry, selection.entries),
       null,
       ...(!isInboxRoot

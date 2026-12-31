@@ -78,7 +78,7 @@ export interface DocumentPreviewStageProps {
   onOfficeAnchor: (anchor: OfficeAnchorPayload | null) => void;
   onTextSelection: (selectedText: string) => void;
   onAskAiForSelection: (promptText: string) => void;
-  onSendMindMapSelection?: (nodeIds: string[]) => void;
+  onSendMindMapSelection?: (nodeIds?: string[]) => void;
   onAskAiScoped?: (scope: PromptAttachmentDocScope) => void;
   onAskMindMapBranch: (promptText: string) => void;
   onAskSelectionRewrite: (promptText: string) => void;
@@ -191,7 +191,7 @@ export function DocumentPreviewStage({
         onDirtyChange={onDirtyChange}
         onAnchorChange={onMindMapAnchor}
         onSendSelectionToAi={(promptText, nodeIds) => {
-          if (onSendMindMapSelection && nodeIds && nodeIds.length > 0) {
+          if (onSendMindMapSelection) {
             onSendMindMapSelection(nodeIds);
           } else {
             onAskAiForSelection(promptText);

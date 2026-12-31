@@ -4,6 +4,8 @@ import { dirname, extname, join, relative, sep } from "node:path";
 import type {
   DocumentCompareRequest,
   EmlPreviewData,
+  ExportMarkdownTableXlsxInput,
+  ExportMarkdownTableXlsxResult,
   MergeFilesToPdfInput,
   PackCleanZipInput,
   SaveEmlAttachmentResult,
@@ -12,6 +14,7 @@ import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
 import { parseEmlFile, sanitizeEmlAttachmentFileName } from "@veloom/shared/EmlDocumentReader.js";
 import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
 import { trashBackupPath } from "./BackupTrash.js";
+import { exportMarkdownTableXlsx } from "./ChatTableExportXlsx.js";
 import { compareWorkspaceDocuments } from "./DocumentCompareEngine.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { markAppWritten } from "./MainRuntimeWorkspace.js";
@@ -136,6 +139,12 @@ export function registerOfficeFormatsIpc(
   handle: ReturnType<typeof import("./SecureIpc.js").createScopedIpcRegistrar>,
   assertInside: (targetPath: string, projectRoot: string, allowMissing?: boolean) => Promise<string>
 ): void {
+  handle(
+    "veloom:files:exportMarkdownTableXlsx",
+    (_e, input: ExportMarkdownTableXlsxInput): Promise<ExportMarkdownTableXlsxResult> =>
+      exportMarkdownTableXlsx(rt, input)
+  );
+
   handle("veloom:files:inspectZipEntries", async (_e, filePath: string, projectRoot: string) => {
     const safeFile = await assertInside(filePath, projectRoot);
     return inspectWorkspaceZip(safeFile);

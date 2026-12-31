@@ -23,13 +23,13 @@ import {
 } from "@veloom/shared/LoomTools.js";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
-import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
 import { extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
 import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import { isSafeCitationHttpUrl } from "@veloom/shared/WebSearchTypes.js";
 import type { Access } from "./CoreAccess.js";
+import { createDynamicToolPiiShield } from "./EgressLedgerService.js";
 import {
   buildLoomiDirectTools,
   conversationContext,
@@ -61,7 +61,7 @@ import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js"
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import { closeLiveSession, electronFetch, extractAcpPromptUsage, type MainRuntime } from "./MainRuntime.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
-import { currentReplicationInputs } from "./ReplicationPrompt.js";
+import { currentReplicationInputs, replicationPythonArgs } from "./ReplicationPrompt.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
 import {
   apiPrompt,
@@ -70,7 +70,11 @@ import {
   openDirectWorkspace,
   type TurnModel,
 } from "./SharedTurn.js";
-import { resolveConfiguredPrivacyTarget } from "./TurnPrivacyRouter.js";
+import {
+  collectAttachmentTexts,
+  collectMatchedProtectedPaths,
+  resolveConfiguredPrivacyTarget,
+} from "./TurnPrivacyRouter.js";
 import {
   isExternalLoomOriginal,
   LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE,
@@ -199,8 +203,27 @@ export async function executeLoomi(
     );
   const allProfiles = await rt.configStore.listApiProfiles();
   const privacyModeEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
+  const initialAttachments = r.attachments ?? [];
+  const initialProtectedPatterns =
+    privacyModeEnabled && initialAttachments.length && rt.configStore.getPermissionPolicy
+      ? (await rt.configStore.getPermissionPolicy().catch(() => null))?.protectedFilePatterns
+      : undefined;
+  const initialAttachPaths = initialAttachments.map((a) => a.path ?? "").filter(Boolean);
+  const initialHasLocalOnly =
+    isLocalOnlyProject ||
+    input.selected.some((c) => !permitted(store.db, c, true)) ||
+    ctx.facts.some((f) => !permitted(store.db, f, true)) ||
+    ctx.os.some((o, idx) => idx > 0 && !original(store.db, o.original_id, ctx.domain, true)) ||
+    (privacyModeEnabled &&
+      initialAttachments.length > 0 &&
+      (await hasLocalOnlyTurnMaterial(rt, explicitProject?.id ?? "", initialAttachments)));
   const loomiNeedsPrivacy =
-    privacyModeEnabled && (isLocalOnlyProject || evaluatePrivacySignals({ texts: [r.text] }).isPrivate);
+    privacyModeEnabled &&
+    evaluatePrivacySignals({
+      texts: [r.text, ...collectAttachmentTexts(initialAttachments)],
+      hasLocalOnlyMaterial: initialHasLocalOnly,
+      matchedProtectedPaths: collectMatchedProtectedPaths(initialAttachPaths, initialProtectedPatterns),
+    }).isPrivate;
   let effectiveModel = model;
   let loomiPrivacyShieldEnabled = false;
   if (loomiNeedsPrivacy) {
@@ -437,26 +460,6 @@ export async function executeLoomi(
           }
         }
       };
-      const localOnlyTurnMaterial = hasLocalOnlySelectedOrCtx();
-      const preparedWebSearch = await prepareTurnWebSearch({
-        rt,
-        sessionId: loomiWebScope.sessionId,
-        projectId: loomiWebScope.projectId,
-        providerId: model.providerId,
-        modelId,
-        profile,
-        foreground: true,
-        access: r.access,
-        request: r.webSearch,
-        localOnlyMaterial: localOnlyTurnMaterial,
-        // Loomi turns are persisted into Loom SQLite & FTS; Gemini non-persistable grounding is disabled here
-        // unless display-only ephemeral surface is active (ToS compliance).
-        displayCompliant: false,
-        onGrounding: recordGrounding,
-      });
-      if (preparedWebSearch.plan.forcedSearchModelWarning) {
-        throw new Error(preparedWebSearch.plan.forcedSearchModelWarning);
-      }
       const blocks = await buildPromptBlocks(rt, {
         text: r.text,
         projectRoot: project.path,
@@ -468,6 +471,44 @@ export async function executeLoomi(
         assertInsideProject: assertInside,
         model: modelId,
       });
+      const localOnlyTurnMaterial = hasLocalOnlySelectedOrCtx();
+      const lateCompiledTexts = blocks
+        .filter(
+          (b): b is Extract<typeof b, { type: "text" }> => b.type === "text" && typeof b.text === "string"
+        )
+        .map((b) => b.text);
+      const latePrivacyTriggered =
+        privacyModeEnabled &&
+        evaluatePrivacySignals({
+          texts: lateCompiledTexts,
+          hasLocalOnlyMaterial: localOnlyTurnMaterial,
+          matchedProtectedPaths: collectMatchedProtectedPaths(
+            [...sessionAuthorizedPaths],
+            files.protectedFilePatterns
+          ),
+        }).isPrivate;
+      if (latePrivacyTriggered && isCloudModel) {
+        loomiPrivacyShieldEnabled = true;
+      }
+      const preparedWebSearch = await prepareTurnWebSearch({
+        rt,
+        sessionId: loomiWebScope.sessionId,
+        projectId: loomiWebScope.projectId,
+        providerId: model.providerId,
+        modelId,
+        profile,
+        foreground: true,
+        access: r.access,
+        request: loomiNeedsPrivacy || latePrivacyTriggered ? { enabled: false } : r.webSearch,
+        localOnlyMaterial: localOnlyTurnMaterial || loomiNeedsPrivacy || latePrivacyTriggered,
+        // Loomi turns are persisted into Loom SQLite & FTS; Gemini non-persistable grounding is disabled here
+        // unless display-only ephemeral surface is active (ToS compliance).
+        displayCompliant: false,
+        onGrounding: recordGrounding,
+      });
+      if (preparedWebSearch.plan.forcedSearchModelWarning) {
+        throw new Error(preparedWebSearch.plan.forcedSearchModelWarning);
+      }
       run.update("正在连接模型");
       const recordUsage = (u: import("@veloom/shared/Types.js").UsageInfo) => {
         const nowMs = Date.now();
@@ -515,22 +556,23 @@ export async function executeLoomi(
         return electronFetch(url, init);
       };
       const persistedSuites = getLoomiPersistedSuites(rt, poolSessionKey);
-      const { toolset, systemParts, dynamicTurnParts, markExternalTainted } = await openDirectWorkspace({
-        reviewConnection: { profile, fetchImpl: guardedFetch, onUsage: recordUsage },
-        providerId: model.providerId,
-        ...common,
-        replicationInputs: () =>
-          currentReplicationInputs(r.text, files.safeAttachments, [], sessionAuthorizedPaths),
-        approvalCacheKey: sessionId,
-        access: r.access,
-        modelId,
-        verify,
-        turnWrittenFiles: written,
-        managed: managed && !context.focus?.execution,
-        webSearch: preparedWebSearch.workspaceBinding,
-        persistedSuites,
-        deferBuiltinToolSuites: true,
-      });
+      const { toolset, systemParts, dynamicTurnParts, markExternalTainted, replicationPaths } =
+        await openDirectWorkspace({
+          reviewConnection: { profile, fetchImpl: guardedFetch, onUsage: recordUsage },
+          providerId: model.providerId,
+          ...common,
+          replicationInputs: () =>
+            currentReplicationInputs(r.text, files.safeAttachments, [], sessionAuthorizedPaths),
+          approvalCacheKey: sessionId,
+          access: r.access,
+          modelId,
+          verify,
+          turnWrittenFiles: written,
+          managed: managed && !context.focus?.execution,
+          webSearch: preparedWebSearch.workspaceBinding,
+          persistedSuites,
+          deferBuiltinToolSuites: true,
+        });
       activeMarkExternalTainted = markExternalTainted;
       if (context.hasExternalPreinjectedOriginals) {
         markExternalTainted(LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE);
@@ -543,23 +585,36 @@ export async function executeLoomi(
       try {
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
         const panel = surfaceProgress();
+        const dataMessages = context.buildDataMessages(apiPrompt(blocks), dynamicTurnParts);
+        const loomiShield = createDynamicToolPiiShield({
+          initialEnabled: loomiPrivacyShieldEnabled,
+          privacyModeEnabled,
+          isCloudModel,
+          extraVettedToolNames: new Set([LOOMI_PRESENT_TOOL_NAME, LOOMI_SETTINGS_TOOL_NAME]),
+        });
+        loomiShield.maskMessages(dataMessages);
+        const maskLoomiToolOut = (rawOut: string) => loomiShield.maskToolOutput(rawOut);
         const wrapLoomiExecuteTool = (
           innerExecuteTool: typeof toolset.executeTool
         ): typeof toolset.executeTool => {
           return async (name, args) => {
             await verify();
             run.update(LOOMI_TOOL_STATUS[name] ?? "正在调用已授权工具");
+            const cleanArgs =
+              name === "veloom_run_python"
+                ? replicationPythonArgs(args, replicationPaths, loomiShield.shield)
+                : loomiShield.unmaskArgsForTool(name, args);
             if (name === LOOMI_PRESENT_TOOL_NAME) {
-              const res = context.present(args);
-              if (!res.ok) return { isError: true, outputText: res.outputText };
+              const res = context.present(cleanArgs);
+              if (!res.ok) return { isError: true, outputText: maskLoomiToolOut(res.outputText) };
               submitted = res.presentation;
-              return { outputText: attachUpdate(res.outputText) };
+              return { outputText: maskLoomiToolOut(attachUpdate(res.outputText)) };
             }
             if (name === LOOMI_SETTINGS_TOOL_NAME) {
-              const res = context.stageSettings(args);
-              if (!res.ok) return { isError: true, outputText: res.outputText };
+              const res = context.stageSettings(cleanArgs);
+              if (!res.ok) return { isError: true, outputText: maskLoomiToolOut(res.outputText) };
               stagedSetting = res.setting;
-              return { outputText: attachUpdate(res.outputText) };
+              return { outputText: maskLoomiToolOut(attachUpdate(res.outputText)) };
             }
             if (
               loomiDirectToolNames.has(name) &&
@@ -568,43 +623,26 @@ export async function executeLoomi(
                 name === LOOM_WATCH_TOOL_NAME)
             ) {
               operated = true;
-              const res = await context.executeLoomTool(name, args);
+              const res = await context.executeLoomTool(name, cleanArgs);
               if (res.hasExternalOriginals) {
                 markExternalTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
               }
               return {
                 ...(res.isError ? { isError: true } : {}),
-                outputText: attachUpdate(res.outputText),
+                outputText: maskLoomiToolOut(attachUpdate(res.outputText)),
               };
             }
             operated = true;
             const before = written.length;
-            const output = await innerExecuteTool(name, args);
+            const output = await innerExecuteTool(name, cleanArgs);
             const saved = written.slice(before);
             for (const path of saved) run.receipt("已写入 " + basename(path));
             if (saved.length && managed && !context.focus?.execution)
               run.saved(await writtenProducts(rt, project, saved));
-            return { ...output, outputText: attachUpdate(output.outputText) };
+            return { ...output, outputText: maskLoomiToolOut(attachUpdate(output.outputText)) };
           };
         };
         const loomiExecuteTool = wrapLoomiExecuteTool(toolset.executeTool);
-        const dataMessages = context.buildDataMessages(apiPrompt(blocks), dynamicTurnParts);
-        const loomiShield = loomiPrivacyShieldEnabled ? createReversiblePiiShield() : null;
-        if (loomiShield) {
-          for (const msg of dataMessages) {
-            if (typeof msg.content === "string" && msg.content) {
-              msg.content = loomiShield.mask(msg.content).text;
-            }
-            if (Array.isArray(msg.materials)) {
-              for (const mat of msg.materials) {
-                if (typeof mat.text === "string" && mat.text) {
-                  mat.text = loomiShield.mask(mat.text).text;
-                }
-              }
-            }
-          }
-        }
-        const loomiUnmasker = loomiShield?.createStreamUnmasker() ?? null;
         const result = await executeDirect(rt, model, profile, {
           chatSessionKey: poolSessionKey,
           systemPrompt: [context.instructions, ...systemParts].join("\n\n"),
@@ -626,13 +664,14 @@ export async function executeLoomi(
           executeTool: loomiExecuteTool,
           callbacks: {
             onTextDelta: (chunk) => {
-              const restored = loomiUnmasker ? loomiUnmasker.push(chunk) : chunk;
+              const restored = loomiShield.pushStream(chunk);
               if (!restored) return;
               text += restored;
               const label = panel(restored);
               if (label) run.update(label);
             },
             onToolCall: () => {
+              loomiShield.flushStream();
               text = "";
             },
             onStage: (stage) => {
@@ -646,10 +685,8 @@ export async function executeLoomi(
             onUsage: recordUsage,
           },
         });
-        if (loomiUnmasker) {
-          const tail = loomiUnmasker.flush();
-          if (tail) text += tail;
-        }
+        const tail = loomiShield.flushStream();
+        if (tail) text += tail;
         if (webCitations.length > 0) {
           const refsLine =
             "参考网页来源：" +
@@ -700,6 +737,14 @@ export async function executeLoomi(
             attachUpdate,
           });
           entry.foregroundHooks = acpHooks;
+          const lateAcpPrivacy =
+            privacyModeEnabled &&
+            (hasLocalOnlySelectedOrCtx() ||
+              collectMatchedProtectedPaths([...sessionAuthorizedPaths], files.protectedFilePatterns).length >
+                0);
+          if (lateAcpPrivacy && isCloudModel) {
+            loomiPrivacyShieldEnabled = true;
+          }
           const result = await executeNative({
             ...common,
             sessionId,

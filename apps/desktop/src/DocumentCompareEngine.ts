@@ -27,8 +27,15 @@ import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
 const SPREADSHEET_COMPARE_EXTS = new Set([".xlsx", ".xlsm", ".xls", ".csv", ".tsv"]);
 const RICH_TEXT_DOC_EXTS = new Set([".docx", ".doc", ".pdf"]);
 const MAX_TEXT_HUNKS = 400;
+const MAX_COMPARE_BLOCKS = 20_000;
+const MAX_DIFF_EDIT_LENGTH = 4_000;
+const MAX_DIFF_TIMEOUT_MS = 5_000;
 const MAX_WORD_DIFF_CHARS = 8_000;
 const MAX_AI_PROMPT_CHARS = 12_000;
+const PDF_PAGE_HEADER_PREFIX = "[第 ";
+const PDF_PAGE_HEADER_MID = " 页 / 共 ";
+const PDF_PAGE_HEADER_SUFFIX = " 页]";
+const PDF_EMPTY_TEXT_LAYER_PLACEHOLDER = "（本页无内嵌文字层）";
 
 interface AnchoredTextBlock {
   locationLabel: string;
@@ -50,15 +57,22 @@ function classifyCompareCategory(ext: string): "text" | "spreadsheet" | null {
   return null;
 }
 
-function extractPdfPageNumber(headerLine: string): number | null {
+export function extractPdfPageNumber(headerLine: string): number | null {
   const trimmed = headerLine.trim();
-  if (!trimmed.startsWith("[") || !trimmed.endsWith("]") || !trimmed.includes("/")) return null;
-  const slashIdx = trimmed.indexOf("/");
-  const left = trimmed.slice(1, slashIdx);
-  const digits = /\d+/.exec(left);
-  if (!digits) return null;
-  const page = Number.parseInt(digits[0], 10);
-  return Number.isSafeInteger(page) && page > 0 ? page : null;
+  if (!trimmed.startsWith(PDF_PAGE_HEADER_PREFIX) || !trimmed.endsWith(PDF_PAGE_HEADER_SUFFIX)) {
+    return null;
+  }
+  const midIdx = trimmed.indexOf(PDF_PAGE_HEADER_MID, PDF_PAGE_HEADER_PREFIX.length);
+  if (midIdx < 0) return null;
+  const pagePart = trimmed.slice(PDF_PAGE_HEADER_PREFIX.length, midIdx);
+  const totalPart = trimmed.slice(
+    midIdx + PDF_PAGE_HEADER_MID.length,
+    trimmed.length - PDF_PAGE_HEADER_SUFFIX.length
+  );
+  if (!/^\d+$/.test(pagePart) || !/^\d+$/.test(totalPart)) return null;
+  const page = Number.parseInt(pagePart, 10);
+  const total = Number.parseInt(totalPart, 10);
+  return Number.isSafeInteger(page) && page > 0 && Number.isSafeInteger(total) && total > 0 ? page : null;
 }
 
 async function extractAnchoredTextBlocks(
@@ -87,6 +101,9 @@ async function extractAnchoredTextBlocks(
       }
     }
     if (current && current.text.trim()) blocks.push(current);
+    if (blocks.length === 0 && doc.unavailable.length > 0) {
+      throw new Error(`无法提取文档正文（${doc.unavailable[0]}）`);
+    }
     return blocks;
   }
 
@@ -95,6 +112,7 @@ async function extractAnchoredTextBlocks(
     const blocks: AnchoredTextBlock[] = [];
     let currentPage = 1;
     let paraInPage = 0;
+    let emptyPlaceholderPages = 0;
     for (const rawLine of doc.text.split(/\r?\n/)) {
       const pageNum = extractPdfPageNumber(rawLine);
       if (pageNum !== null) {
@@ -104,8 +122,17 @@ async function extractAnchoredTextBlocks(
       }
       const trimmed = rawLine.trim();
       if (!trimmed) continue;
+      if (trimmed === PDF_EMPTY_TEXT_LAYER_PLACEHOLDER) {
+        emptyPlaceholderPages += 1;
+        continue;
+      }
       paraInPage += 1;
       blocks.push({ locationLabel: `Page ${currentPage} · P${paraInPage}`, text: trimmed });
+    }
+    if (blocks.length === 0 && (emptyPlaceholderPages > 0 || doc.unavailable.length > 0)) {
+      throw new Error(
+        `PDF「${basename(filePath)}」缺少可提取的内嵌文字层（疑似扫描件或纯图片 PDF），无法进行纯文本逐段对比`
+      );
     }
     return blocks;
   }
@@ -117,6 +144,9 @@ async function extractAnchoredTextBlocks(
       const trimmed = rawLine.trim();
       if (!trimmed) continue;
       blocks.push({ locationLabel: `P${blocks.length + 1}`, text: trimmed });
+    }
+    if (blocks.length === 0 && doc.unavailable.length > 0) {
+      throw new Error(`无法提取文档正文（${doc.unavailable[0]}）`);
     }
     return blocks;
   }
@@ -162,22 +192,87 @@ function diffAnchoredTextBlocks(
   modifiedCount: number;
   truncated: boolean;
 } {
+  let truncated = baseBlocks.length > MAX_COMPARE_BLOCKS || targetBlocks.length > MAX_COMPARE_BLOCKS;
+  const boundedBase =
+    baseBlocks.length > MAX_COMPARE_BLOCKS ? baseBlocks.slice(0, MAX_COMPARE_BLOCKS) : baseBlocks;
+  const boundedTarget =
+    targetBlocks.length > MAX_COMPARE_BLOCKS ? targetBlocks.slice(0, MAX_COMPARE_BLOCKS) : targetBlocks;
+
   if (
-    baseBlocks.length === targetBlocks.length &&
-    baseBlocks.every((b, idx) => b.text === targetBlocks[idx]!.text)
+    !truncated &&
+    boundedBase.length === boundedTarget.length &&
+    boundedBase.every((b, idx) => b.text === boundedTarget[idx]!.text)
   ) {
     return { hunks: [], addedCount: 0, removedCount: 0, modifiedCount: 0, truncated: false };
   }
 
-  const parts = diffArrays(baseBlocks, targetBlocks, {
+  const parts = diffArrays(boundedBase, boundedTarget, {
     comparator: (left, right) => left.text === right.text,
+    maxEditLength: MAX_DIFF_EDIT_LENGTH,
+    timeout: MAX_DIFF_TIMEOUT_MS,
   });
+
+  if (!parts) {
+    // Diff exceeded bounded edit-distance or timeout budget — fall back to linear positional comparison
+    // so main-process CPU stays O(N) instead of freezing in O(ND).
+    const fallbackHunks: DocumentCompareTextHunk[] = [];
+    let addedCount = 0;
+    let removedCount = 0;
+    let modifiedCount = 0;
+    const maxLen = Math.max(boundedBase.length, boundedTarget.length);
+    for (let idx = 0; idx < maxLen; idx += 1) {
+      const b = boundedBase[idx];
+      const t = boundedTarget[idx];
+      if (b && t && b.text === t.text) continue;
+      if (b && t) {
+        modifiedCount += 1;
+        if (fallbackHunks.length < MAX_TEXT_HUNKS) {
+          fallbackHunks.push({
+            id: `hunk-${fallbackHunks.length + 1}`,
+            kind: "modified",
+            locationLabel:
+              b.locationLabel === t.locationLabel
+                ? b.locationLabel
+                : `${b.locationLabel} → ${t.locationLabel}`,
+            baseLocation: b.locationLabel,
+            targetLocation: t.locationLabel,
+            baseText: b.text,
+            targetText: t.text,
+          });
+        }
+      } else if (b) {
+        removedCount += 1;
+        if (fallbackHunks.length < MAX_TEXT_HUNKS) {
+          fallbackHunks.push({
+            id: `hunk-${fallbackHunks.length + 1}`,
+            kind: "removed",
+            locationLabel: b.locationLabel,
+            baseLocation: b.locationLabel,
+            baseText: b.text,
+            targetText: "",
+          });
+        }
+      } else if (t) {
+        addedCount += 1;
+        if (fallbackHunks.length < MAX_TEXT_HUNKS) {
+          fallbackHunks.push({
+            id: `hunk-${fallbackHunks.length + 1}`,
+            kind: "added",
+            locationLabel: t.locationLabel,
+            targetLocation: t.locationLabel,
+            baseText: "",
+            targetText: t.text,
+          });
+        }
+      }
+    }
+    return { hunks: fallbackHunks, addedCount, removedCount, modifiedCount, truncated: true };
+  }
 
   const hunks: DocumentCompareTextHunk[] = [];
   let addedCount = 0;
   let removedCount = 0;
   let modifiedCount = 0;
-  let truncated = false;
   let seq = 0;
 
   const pushHunk = (hunk: Omit<DocumentCompareTextHunk, "id">) => {

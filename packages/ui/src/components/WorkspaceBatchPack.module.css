@@ -3,9 +3,10 @@
 @layer components {
   .treeSelectionBar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--vl-space-2);
+    gap: var(--vl-space-1-5) var(--vl-space-2);
     padding: var(--vl-space-1-5) var(--vl-space-2);
     border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-accent-soft);
@@ -15,18 +16,22 @@
   }
 
   .treeSelectionLeft {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--vl-space-1-5);
+    display: inline-block;
     min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-weight: var(--vl-weight-medium);
   }
 
   .treeSelectionActions {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--vl-space-1);
-    flex-shrink: 0;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .treeSelectionBtn {

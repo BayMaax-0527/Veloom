@@ -248,6 +248,51 @@ describe("Loomi 的草稿与提交回执", () => {
     );
     expect(lite.mock.calls.at(-1)?.[0]).not.toHaveProperty("attachments");
   });
+  it("混合粘贴工作簿、无 MIME 的 HEIC 和普通截图时全部送达同一条复刻消息", async () => {
+    const lite = vi.fn(async (_request: LiteRequest) => view);
+    const getDroppedFilePaths = vi.fn((files: File[]) => files.map((file) => "/private/" + file.name));
+    const resolveDroppedFiles = vi.fn(async () => ({
+      attachments: [
+        {
+          id: "converted",
+          kind: "image" as const,
+          name: "版式.jpg",
+          mimeType: "image/jpeg",
+          dataBase64: btoa("jpeg"),
+        },
+      ],
+      warnings: [],
+    }));
+    restore = installMockVeloomClient({
+      loom2: { core: { lite } },
+      quickInbox: { getDroppedFilePaths },
+      files: { resolveDroppedFiles },
+    }).restore;
+    render(<Host />);
+    await screen.findByText("整理今天工作区的重点进展");
+    write("/replicate 核对本期明细");
+    const workbook = new File(["sheet"], "明细.xlsx");
+    const heic = new File(["photo"], "版式.heic");
+    const screenshot = new File(["screen"], "截图.png", { type: "image/png" });
+    const items = [workbook, heic, screenshot].map((file) => ({
+      kind: "file",
+      type: file.type,
+      getAsFile: () => file,
+    }));
+    fireEvent.paste(input(), { clipboardData: { items } });
+    await screen.findByLabelText("移除 截图.png");
+    expect(getDroppedFilePaths).toHaveBeenCalledWith([workbook]);
+    fireEvent.click(screen.getByText("源"));
+    click("发送给 Loomi");
+    await waitFor(() => expect(input().value).toBe(""));
+    const request = lite.mock.calls.at(-1)?.[0];
+    if (request?.op !== "chat") throw Error("没有发起对话");
+    expect(request.attachments).toMatchObject([
+      { kind: "file", path: "/private/明细.xlsx", replicationRole: "target" },
+      { kind: "image", mimeType: "image/jpeg", dataBase64: btoa("jpeg") },
+      { kind: "image", mimeType: "image/png", dataBase64: btoa("screen") },
+    ]);
+  });
   it("普通对话合并不丢弃第十一张图", () => {
     const images = Array.from({ length: 11 }, (_, index) => ({
       id: "img-" + index,

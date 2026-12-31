@@ -153,3 +153,52 @@ test("folder expansion, shuffled workbook roles and explicit overrides reach the
     [{ path: details[2], role: "target" }]
   );
 });
+
+test("long paths preserve distinct file and directory identities across replication preview and send", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "VeloomIntakePaths")));
+  t.after(async () => {
+    await moveToSystemTrash(root);
+  });
+  const nested = ["east", "west"].map((region) =>
+    join(root, region, ...Array.from({ length: 6 }, (_, i) => String(i) + "d".repeat(86)))
+  );
+  const paths = nested.map((dir) => join(dir, "summary.xlsx"));
+  for (const dir of nested) await mkdir(dir, { recursive: true });
+  const book = new JSZip();
+  book.file("xl/worksheets/sheet1.xml", "<worksheet/>");
+  const sample = await book.generateAsync({ type: "nodebuffer" });
+  for (const file of paths) await writeFile(file, sample);
+  const options = {
+    authorizedLocalPaths: new Set<string>(),
+    projectRoot: join(root, "project"),
+    dataDir: join(root, "store"),
+  };
+  const intake = async (rawPaths: string[], purpose?: "replicate") => {
+    const { attachments, warnings } = await inspectHostPathsForChat({ ...options, rawPaths, purpose });
+    assert.deepEqual(warnings, []);
+    DEFAULT_IPC_ARGS_SCHEMAS["veloom:chat:send"].parse([
+      "main",
+      "/replicate",
+      attachments,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    assert.equal(new Set(attachments.map((a) => a.id)).size, 2);
+    return attachments;
+  };
+  const folders = await intake(nested);
+  assert.ok(folders.every((a) => a.isDirectory));
+  const files = await intake(paths);
+  const expanded = await intake(nested, "replicate");
+  assert.deepEqual(
+    expanded.map((a) => a.path),
+    paths
+  );
+  assert.deepEqual(
+    expanded.map((a) => a.id),
+    files.map((a) => a.id)
+  );
+  assert.ok(paths.every((path) => options.authorizedLocalPaths.has(path)));
+});

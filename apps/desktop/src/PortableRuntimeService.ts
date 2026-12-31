@@ -51,6 +51,7 @@ export interface RunPortablePythonInput {
   sessionId?: string;
   runId?: string;
   replication?: boolean;
+  requireNetworkIsolation?: boolean;
   rehearsal?: boolean;
   authorizedLocalPaths?: ReadonlySet<string>;
   jobRegistry?: JobRegistry;
@@ -297,6 +298,10 @@ export class PortableRuntimeService {
       cleanupTemp();
       sandboxed.cleanup?.();
     };
+    if (input.requireNetworkIsolation && sandboxed.mode !== "seatbelt" && sandboxed.mode !== "bwrap") {
+      cleanupAll();
+      return { ok: false, ready: true, error: "本机无法提供本轮所需的网络隔离。" };
+    }
 
     return await new Promise<RunPortablePythonResult>((resolvePromise) => {
       // `-Pu` enables BOTH `-P` (safe sys.path, prevents workspace `.py` modules from shadowing stdlib/venv)
@@ -381,6 +386,7 @@ export class PortableRuntimeService {
               const initErr = trimAppend(stderr, stderrDecoder.end());
               const job = input.jobRegistry!.attachProcessJob({
                 sessionId: input.sessionId!,
+                runId: input.runId,
                 label: input.label || "Python 数据分析脚本",
                 command: `python ${input.scriptPath?.trim() || "<inline-script>"}`,
                 cwd,

@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { access, mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { access, mkdir, open, readFile, realpath, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { decodeXmlEntities, normalizeOfficePartPath } from "@veloom/shared/OfficeXmlHelpers.js";
+import { MAX_OFFICE_ARCHIVE_BYTES } from "@veloom/shared/SafeOfficeZip.js";
 import type { OfficePreviewData, PptSlidePreview, WordBlockPreview } from "@veloom/shared/Types.js";
 import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { computeFileRevisionSha256 } from "./FileSnapshotStore.js";
@@ -303,6 +304,22 @@ export async function readPptxSlides(filePath: string): Promise<{
   return parseStyledPptxSlides(filePath);
 }
 
+async function sniffZipMagicHeader(filePath: string): Promise<boolean> {
+  const info = await stat(filePath).catch(() => null);
+  if (!info || info.size < 4 || info.size > MAX_OFFICE_ARCHIVE_BYTES) return false;
+  const fh = await open(filePath, "r").catch(() => null);
+  if (!fh) return false;
+  try {
+    const header = Buffer.alloc(4);
+    const { bytesRead } = await fh.read(header, 0, 4, 0);
+    return (
+      bytesRead === 4 && header[0] === 0x50 && header[1] === 0x4b && header[2] === 0x03 && header[3] === 0x04
+    );
+  } finally {
+    await fh.close().catch(() => {});
+  }
+}
+
 export async function readOfficePreviewData(
   filePath: string,
   cacheDir: string,
@@ -357,15 +374,7 @@ export async function readOfficePreviewData(
   if (ext === ".pptx" || ext === ".ppt") {
     const pdfBase64 = await tryConvertOfficeToPdfBase64(filePath, cacheDir);
     if (ext === ".ppt") {
-      const head = await readFile(filePath).catch(() => null);
-      const isZipPptx = Boolean(
-        head &&
-          head.length >= 4 &&
-          head[0] === 0x50 &&
-          head[1] === 0x4b &&
-          head[2] === 0x03 &&
-          head[3] === 0x04
-      );
+      const isZipPptx = await sniffZipMagicHeader(filePath);
       if (isZipPptx) {
         const parsed = await readPptxSlides(filePath);
         return {

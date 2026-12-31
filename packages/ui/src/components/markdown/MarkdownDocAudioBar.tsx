@@ -216,6 +216,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
     const cardRef = useRef<HTMLDivElement | null>(null);
     const progressTrackRef = useRef<HTMLDivElement | null>(null);
     const pendingSeekRef = useRef<number | null>(null);
+    const pendingAutoPlayRef = useRef(false);
     const dragCleanupRef = useRef<(() => void) | null>(null);
     const [selectedRel, setSelectedRel] = useState<string>(linkedAudioPaths[0] ?? "");
     const [viewMode, setViewMode] = useState<"closed" | "mini" | "card">("closed");
@@ -227,20 +228,26 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
     const [reloadSeq, setReloadSeq] = useState(0);
     const prevDictatingRef = useRef(false);
 
-    useEffect(() => {
+    const effectiveRel = useMemo(() => {
       if (activeAudioRelPath && linkedAudioPaths.includes(activeAudioRelPath)) {
-        setSelectedRel(activeAudioRelPath);
-        return;
+        return activeAudioRelPath;
       }
-      if (!linkedAudioPaths.includes(selectedRel)) {
-        setSelectedRel(linkedAudioPaths[linkedAudioPaths.length - 1] ?? "");
+      if (selectedRel && linkedAudioPaths.includes(selectedRel)) {
+        return selectedRel;
       }
+      return linkedAudioPaths[linkedAudioPaths.length - 1] ?? "";
     }, [linkedAudioPaths, activeAudioRelPath, selectedRel]);
 
+    useEffect(() => {
+      if (effectiveRel !== selectedRel) {
+        setSelectedRel(effectiveRel);
+      }
+    }, [effectiveRel, selectedRel]);
+
     const resolvedAbsPath = useMemo(() => {
-      if (!selectedRel || !documentFilePath) return null;
-      return resolveRelativeAudioPath(documentFilePath, selectedRel);
-    }, [selectedRel, documentFilePath]);
+      if (!effectiveRel || !documentFilePath) return null;
+      return resolveRelativeAudioPath(documentFilePath, effectiveRel);
+    }, [effectiveRel, documentFilePath]);
 
     const mediaSrc = useMemo(() => {
       if (!resolvedAbsPath || !projectRoot) return null;
@@ -249,10 +256,13 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
 
     const prevMediaSrcRef = useRef<string | null>(mediaSrc);
     useEffect(() => {
+      const mediaChanged = prevMediaSrcRef.current !== mediaSrc;
       prevMediaSrcRef.current = mediaSrc;
       setPlaying(false);
-      setCurrentTime(0);
-      setDuration(0);
+      if (mediaChanged) {
+        setCurrentTime(pendingSeekRef.current ?? 0);
+        setDuration(0);
+      }
       if (isDictating) setViewMode("closed");
       if (prevDictatingRef.current && !isDictating) {
         setReloadSeq((n) => n + 1);
@@ -325,16 +335,22 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
     }, []);
 
     const flushPendingSeek = (el: HTMLAudioElement) => {
-      if (pendingSeekRef.current === null) return;
-      const target = pendingSeekRef.current;
-      const maxD = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : target;
-      el.currentTime = Math.max(0, Math.min(maxD, target));
-      setCurrentTime(el.currentTime);
-      pendingSeekRef.current = null;
+      if (pendingSeekRef.current !== null) {
+        const target = pendingSeekRef.current;
+        const maxD = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : target;
+        el.currentTime = Math.max(0, Math.min(maxD, target));
+        setCurrentTime(el.currentTime);
+        pendingSeekRef.current = null;
+      }
+      if (pendingAutoPlayRef.current) {
+        pendingAutoPlayRef.current = false;
+        void el.play().catch(() => {});
+      }
     };
 
     const stopAndClose = useCallback(() => {
       pendingSeekRef.current = null;
+      pendingAutoPlayRef.current = false;
       const el = audioRef.current;
       if (el) {
         el.pause();
@@ -428,27 +444,34 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       ref,
       () => ({
         playInCardAt(seconds: number) {
-          const el = audioRef.current;
-          if (!el || isDictating) return;
+          if (isDictating) return;
           setMiniPos(null);
           setViewMode("card");
           applySeek(seconds);
-          void el.play().catch(() => {});
+          const el = audioRef.current;
+          if (el) {
+            pendingAutoPlayRef.current = false;
+            void el.play().catch(() => {});
+          } else {
+            pendingAutoPlayRef.current = true;
+          }
         },
         seekInCardAt(seconds: number) {
+          if (isDictating) return;
+          pendingAutoPlayRef.current = false;
           const el = audioRef.current;
-          if (!el || isDictating) return;
-          el.pause();
+          if (el) el.pause();
           setPlaying(false);
           setMiniPos(null);
           setViewMode("card");
           applySeek(seconds);
         },
         openMiniAt(seconds: number, anchorRect?: AudioAnchorRect | null) {
+          if (isDictating) return;
+          pendingAutoPlayRef.current = false;
           const el = audioRef.current;
-          if (!el || isDictating) return;
           // Edit mode: jump to timestamp nearby WITHOUT auto-playing
-          el.pause();
+          if (el) el.pause();
           setPlaying(false);
           applySeek(seconds);
           setMiniPos(computeAnchoredMiniPos(anchorRect));
@@ -478,7 +501,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
     if (isDictating || linkedAudioPaths.length === 0 || !mediaSrc) return null;
 
     const progressPct = duration > 0 ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0;
-    const trackName = selectedRel.split("/").pop() || selectedRel;
+    const trackName = effectiveRel.split("/").pop() || effectiveRel;
 
     const handleRevealAudio = () => {
       if (!resolvedAbsPath || !projectRoot) return;
@@ -567,7 +590,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
                 <Select
                   size="sm"
                   className="vl-doc-audio-select"
-                  value={selectedRel}
+                  value={effectiveRel}
                   aria-label={t("mr.dictation.revealAudio")}
                   onChange={(e) => {
                     setPlaying(false);

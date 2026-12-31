@@ -8,6 +8,9 @@ import { expandScopedPageRanges, normalizeDocScope } from "@veloom/shared/Scoped
 import type { PdfRegionRect, PromptAttachmentDocScope } from "@veloom/shared/Types.js";
 
 const SPREADSHEET_EXTS = new Set([".xlsx", ".xlsm", ".xls", ".csv", ".tsv"]);
+export const MAX_SCOPED_PAGE_INTERVALS = 8;
+export const MAX_SCOPED_AGGREGATE_CHARS = 120_000;
+export const MAX_SCOPED_AGGREGATE_IMAGES = 12;
 const BINARY_NON_TEXT_EXTS = new Set([
   ".pdf",
   ".pptx",
@@ -95,14 +98,39 @@ export async function readScopedStructuredDocument(
   const baseLayer: DocumentReadOptions["layer"] = params.textOnly ? "text" : "auto";
 
   if (ext === ".pdf" || ext === ".pptx" || ext === ".ppt") {
-    const intervals = expandScopedPageRanges(scope);
-    const effectiveIntervals: Array<[number, number] | null> = intervals.length > 0 ? intervals : [null];
+    const allIntervals = expandScopedPageRanges(scope);
+    const cappedIntervals =
+      allIntervals.length > MAX_SCOPED_PAGE_INTERVALS
+        ? allIntervals.slice(0, MAX_SCOPED_PAGE_INTERVALS)
+        : allIntervals;
+    const omittedIntervals =
+      allIntervals.length > MAX_SCOPED_PAGE_INTERVALS ? allIntervals.slice(MAX_SCOPED_PAGE_INTERVALS) : [];
+    const effectiveIntervals: Array<[number, number] | null> =
+      cappedIntervals.length > 0 ? cappedIntervals : [null];
     const results: StructuredDocumentReadResult[] = [];
+    const textChunks: string[] = [];
+    const seenImageIds = new Set<string>();
+    const mergedImages: StructuredDocumentReadResult["images"] = [];
+    const mergedUnavailable: string[] = [];
+    const mergedRemaining: string[] = [];
+    let accumulatedChars = 0;
     let pinnedRevision = params.revision;
 
-    for (const interval of effectiveIntervals) {
+    for (let idx = 0; idx < effectiveIntervals.length; idx += 1) {
+      const interval = effectiveIntervals[idx]!;
+      if (accumulatedChars >= MAX_SCOPED_AGGREGATE_CHARS) {
+        if (interval) {
+          mergedRemaining.push(
+            interval[0] === interval[1]
+              ? `第 ${interval[0]} 页（超出局部引用字符上限，已省略）`
+              : `第 ${interval[0]}-${interval[1]} 页（超出局部引用字符上限，已省略）`
+          );
+        }
+        continue;
+      }
+      const imageBudgetLeft = Math.max(0, MAX_SCOPED_AGGREGATE_IMAGES - mergedImages.length);
       const layerForInterval: DocumentReadOptions["layer"] =
-        params.textOnly || (ext === ".pdf" && scope.regionRect) ? "text" : baseLayer;
+        params.textOnly || (ext === ".pdf" && scope.regionRect) || imageBudgetLeft === 0 ? "text" : baseLayer;
       const res = await readStructuredDocument({
         filePath: params.filePath,
         revision: pinnedRevision,
@@ -115,23 +143,38 @@ export async function readScopedStructuredDocument(
       });
       pinnedRevision = res.revision;
       results.push(res);
+      if (res.text) {
+        const remainingBudget = MAX_SCOPED_AGGREGATE_CHARS - accumulatedChars;
+        if (res.text.length <= remainingBudget) {
+          textChunks.push(res.text);
+          accumulatedChars += res.text.length;
+        } else {
+          textChunks.push(res.text.slice(0, remainingBudget));
+          accumulatedChars = MAX_SCOPED_AGGREGATE_CHARS;
+          mergedRemaining.push("局部引用正文超过安全字符上限，已截断");
+        }
+      }
+      for (const img of res.images) {
+        if (seenImageIds.has(img.imageId)) continue;
+        if (mergedImages.length >= MAX_SCOPED_AGGREGATE_IMAGES) {
+          mergedRemaining.push("局部引用图片数量超过安全上限，已省略其余页图");
+          break;
+        }
+        seenImageIds.add(img.imageId);
+        mergedImages.push(img);
+      }
+      mergedUnavailable.push(...res.unavailable);
+      mergedRemaining.push(...res.remaining);
+    }
+
+    if (omittedIntervals.length > 0) {
+      mergedRemaining.push(
+        `已按最多 ${MAX_SCOPED_PAGE_INTERVALS} 个不连续页码区间读取，省略其余 ${omittedIntervals.length} 个区间`
+      );
     }
 
     const first = results[0]!;
-    const mergedText = results
-      .map((r) => r.text)
-      .filter(Boolean)
-      .join("\n\n");
-    const seenImageIds = new Set<string>();
-    const mergedImages = results.flatMap((r) =>
-      r.images.filter((img) => {
-        if (seenImageIds.has(img.imageId)) return false;
-        seenImageIds.add(img.imageId);
-        return true;
-      })
-    );
-    const mergedUnavailable = results.flatMap((r) => r.unavailable);
-    const mergedRemaining = results.flatMap((r) => r.remaining);
+    const mergedText = textChunks.filter(Boolean).join("\n\n");
 
     if (ext === ".pdf" && scope.regionRect && !params.textOnly) {
       const targetPage = scope.startPage ?? scope.pages?.[0] ?? 1;
@@ -152,6 +195,9 @@ export async function readScopedStructuredDocument(
           for (const img of cropped.images) {
             if (!seenImageIds.has(img.imageId)) {
               seenImageIds.add(img.imageId);
+              if (mergedImages.length >= MAX_SCOPED_AGGREGATE_IMAGES) {
+                mergedImages.pop();
+              }
               mergedImages.unshift(img);
             }
           }
@@ -168,7 +214,7 @@ export async function readScopedStructuredDocument(
       totalChars: results.reduce((sum, r) => sum + r.totalChars, 0),
       images: mergedImages,
       unavailable: mergedUnavailable,
-      remaining: mergedRemaining,
+      remaining: [...new Set(mergedRemaining)],
       complete: mergedRemaining.length === 0 && mergedUnavailable.length === 0,
     };
   }

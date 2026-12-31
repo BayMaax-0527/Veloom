@@ -42,7 +42,8 @@
   }
   .files,
   .file,
-  .files button,
+  .files > button,
+  .file button,
   .mode,
   .choose,
   .send,
@@ -111,7 +112,8 @@
   .send,
   .choose,
   .scope,
-  .files button {
+  .files > button,
+  .file button {
     border: 0;
     color: var(--vl-ink-2);
     background: none;
@@ -163,7 +165,9 @@
   }
   .mode:hover:not(:disabled),
   .scope:hover:not(:disabled),
-  .files button:hover:not(:disabled) {
+  .files > button:hover:not(:disabled),
+  .file button:hover:not(:disabled),
+  .imageChip .imageRemoveBtn:hover:not(:disabled) {
     background: var(--vl-hover);
     color: var(--vl-ink);
   }
@@ -263,7 +267,7 @@
     box-shadow: inset 0 0 0 var(--vl-border-width) var(--vl-border-l2);
     overflow: hidden;
   }
-  .imageThumbBtn {
+  .imageChip .imageThumbBtn {
     display: inline-flex;
     align-items: center;
     height: 28px;
@@ -272,7 +276,7 @@
     background: transparent;
     cursor: pointer;
   }
-  .imageRemoveBtn {
+  .imageChip .imageRemoveBtn {
     display: inline-flex;
     align-items: center;
     justify-content: center;

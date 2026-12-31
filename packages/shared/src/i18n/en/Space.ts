@@ -316,6 +316,7 @@ export const EN_SPACE = {
   "sf.eml.blockedRemoteImages": "Blocked {count} remote images and tracking pixels to protect privacy",
   "sf.eml.viewHtml": "HTML",
   "sf.eml.viewPlain": "Plain text",
+  "sf.eml.viewModeAria": "Email view mode",
   "sf.eml.emptyBody": "(Empty message body)",
   "sf.eml.attachmentsTitle": "Attachments ({count})",
   "sf.eml.saveAttachment": "Save to project",
@@ -354,6 +355,7 @@ export const EN_SPACE = {
   "sf.batchPack.zipSymlinksSkipped": ", skipped {count} symlinks",
   "sf.batchPack.zipFailed": "Failed to pack .zip: {message}",
   "sf.batchPack.selectionBarCount": "{count} selected",
+  "sf.batchPack.selectionBarAria": "Multi-selection batch actions",
   "sf.batchPack.clearSelection": "Clear selection",
 
   // PdfPreview & PdfPreviewBars

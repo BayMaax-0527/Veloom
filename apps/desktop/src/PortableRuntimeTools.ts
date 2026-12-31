@@ -85,6 +85,7 @@ export const PORTABLE_PYTHON_TOOL_DEFINITION: ApiToolDefinition = {
 };
 
 export interface PortablePythonToolContext {
+  localOnly?: boolean;
   projectRoot: string;
   dataDir?: string;
   sessionId?: string;
@@ -150,6 +151,9 @@ export async function executePortablePythonTool(
   }
 
   const ready = await svc.isReady();
+  if (ctx.localOnly && (!ready || args.action === "install_packages")) {
+    return { isError: true, outputText: "本轮只可使用已安装的 Python 环境，不允许下载安装或装包。" };
+  }
   if (!ready && !ctx.replication) {
     return {
       outputText: JSON.stringify(
@@ -316,6 +320,7 @@ export async function executePortablePythonTool(
     sessionId: ctx.sessionId,
     runId: ctx.runId,
     replication: ctx.replication,
+    requireNetworkIsolation: ctx.localOnly,
     rehearsal: ctx.rehearsal,
     authorizedLocalPaths: ctx.authorizedLocalPaths,
     jobRegistry: ctx.jobRegistry,

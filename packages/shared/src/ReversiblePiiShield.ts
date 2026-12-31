@@ -100,7 +100,8 @@ export function createReversiblePiiShield(): ReversiblePiiShield {
         if (openIdx >= 0 && combined.length - openIdx <= MAX_PARTIAL_TAIL_CHARS) {
           const closeIdx = combined.indexOf("}}", openIdx + 2);
           if (closeIdx === -1) holdFrom = openIdx;
-        } else if (singleOpenIdx >= 0) {
+        }
+        if (holdFrom < 0 && singleOpenIdx >= 0) {
           holdFrom = singleOpenIdx;
         }
         if (holdFrom >= 0) {

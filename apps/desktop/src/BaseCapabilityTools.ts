@@ -81,6 +81,7 @@ export interface BaseCapabilityBindings {
 
 export interface BaseCapabilityExecContext {
   projectRoot: string;
+  localOnly?: boolean;
   authorizedLocalPaths?: ReadonlySet<string>;
   permissionPolicy?: PermissionPolicy;
   signal?: AbortSignal;
@@ -98,13 +99,26 @@ export function isBaseCapabilityBrowserTool(name: string): boolean {
   return isBrowserBridgeTool(name);
 }
 
-export function getBaseCapabilityToolDefinitions(bindings?: BaseCapabilityBindings): ApiToolDefinition[] {
+export function getBaseCapabilityToolDefinitions(
+  bindings?: BaseCapabilityBindings,
+  localOnly = false
+): ApiToolDefinition[] {
   const defs: ApiToolDefinition[] = [];
   if (bindings?.transcribeAudioFile) {
     defs.push(AUDIO_TRANSCRIBE_TOOL_DEFINITION);
   }
   if (bindings?.portableRuntime) {
-    defs.push(PORTABLE_PYTHON_TOOL_DEFINITION);
+    const python = localOnly
+      ? structuredClone(PORTABLE_PYTHON_TOOL_DEFINITION)
+      : PORTABLE_PYTHON_TOOL_DEFINITION;
+    if (localOnly) {
+      python.description =
+        "Run offline analysis with installed Python packages. Use VELOOM_SCRATCH_DIR for intermediate files and veloom_job_output for this task's background results.";
+      const properties = python.inputSchema.properties as Record<string, unknown>;
+      delete properties.packages;
+      properties.action = { type: "string", enum: ["run"] };
+    }
+    defs.push(python);
   }
   if (bindings?.browserBridge && bindings.sessionId) {
     defs.push(...BROWSER_BRIDGE_TOOL_DEFINITIONS);
@@ -134,6 +148,7 @@ export async function executeBaseCapabilityTool(
       sessionId: ctx.bindings?.sessionId,
       jobRegistry: ctx.bindings?.jobRegistry,
       runtimeService: ctx.bindings?.portableRuntime,
+      localOnly: ctx.localOnly,
       runId: ctx.bindings?.pythonRunId,
       replication: Boolean(ctx.bindings?.replication),
       rehearsal: ctx.bindings?.replication === "replicate",

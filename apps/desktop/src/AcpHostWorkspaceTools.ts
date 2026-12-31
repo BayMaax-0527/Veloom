@@ -13,7 +13,9 @@ import { executePdfDocumentTool, PDF_EDIT_TOOL_NAME, PDF_READ_TOOL_NAME } from "
 import { executeSavePersonalSkillTool } from "./PersonalSkillTool.js";
 import { executePortablePythonTool } from "./PortableRuntimeTools.js";
 import { normalizeMountTable } from "./ProjectMountTable.js";
+import { replicationPythonArgs } from "./ReplicationPrompt.js";
 import { loadSkillContext, readSkillInstructions } from "./SkillContext.js";
+import { getAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import { applyTaintGateToPermission } from "./TurnTaintGuard.js";
 
 export interface AcpHostWorkspaceToolsInput {
@@ -68,34 +70,37 @@ export function createAcpHostWorkspaceToolHandler(
         return executeSavePersonalSkillTool(rt, args, signal, replica?.binding, replica?.onReviewed);
       if (name !== "veloom_run_python")
         return executeJobTool(name, args, { sessionId: eventSessionId, registry: rt.jobRegistry }, signal);
-      return executePortablePythonTool(args, {
-        projectRoot: project.path,
-        dataDir: rt.dataDir,
-        sessionId: eventSessionId,
-        runId: entry.activePythonRunId,
-        authorizedLocalPaths: replica?.paths ?? entry.activeAuthorizedPaths,
-        replication: Boolean(replica),
-        rehearsal: replica?.binding.mode === "replicate",
-        jobRegistry: rt.jobRegistry,
-        runtimeService: rt.portableRuntimeService,
-        permissionPolicy: await rt.configStore.getPermissionPolicy(),
-        signal,
-        permit: (permission) =>
-          requestDirectPermission(
-            rt,
-            eventSessionId,
-            applyTaintGateToPermission(entry.turnTaintGuard, name, permission),
-            signal,
-            approvalCacheKey
-          ),
-        denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
-        onWrite: (writtenPath) => {
-          markAppWritten(rt, writtenPath);
-          rt.loomCore?.workspaceSaved?.(writtenPath);
-          const rel = toProjectRelativePosixPath(project.path, writtenPath);
-          if (rel) entry.turnWrittenFiles.add(rel);
-        },
-      });
+      return executePortablePythonTool(
+        replicationPythonArgs(args, replica?.paths, getAcpPiiUnmasker(entry)?.shield),
+        {
+          projectRoot: project.path,
+          dataDir: rt.dataDir,
+          sessionId: eventSessionId,
+          runId: entry.activePythonRunId,
+          authorizedLocalPaths: replica?.paths ?? entry.activeAuthorizedPaths,
+          replication: Boolean(replica),
+          rehearsal: replica?.binding.mode === "replicate",
+          jobRegistry: rt.jobRegistry,
+          runtimeService: rt.portableRuntimeService,
+          permissionPolicy: await rt.configStore.getPermissionPolicy(),
+          signal,
+          permit: (permission) =>
+            requestDirectPermission(
+              rt,
+              eventSessionId,
+              applyTaintGateToPermission(entry.turnTaintGuard, name, permission),
+              signal,
+              approvalCacheKey
+            ),
+          denied: () => ({ isError: true, outputText: "操作未获用户授权" }),
+          onWrite: (writtenPath) => {
+            markAppWritten(rt, writtenPath);
+            rt.loomCore?.workspaceSaved?.(writtenPath);
+            const rel = toProjectRelativePosixPath(project.path, writtenPath);
+            if (rel) entry.turnWrittenFiles.add(rel);
+          },
+        }
+      );
     }
     if (name === "veloom_read_skill") {
       if (args.shard !== undefined) return { isError: true, outputText: "此技能没有该分片。" };

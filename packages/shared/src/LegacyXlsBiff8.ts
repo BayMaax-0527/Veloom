@@ -13,6 +13,7 @@ export interface LegacyXlsCell {
   col: number;
   text: string;
   numeric?: number;
+  formula?: string;
 }
 
 export interface LegacyXlsSheet {
@@ -82,6 +83,9 @@ function readMiniChain(
   miniSectorSize: number,
   streamSize: number
 ): Buffer {
+  if (miniSectorSize <= 0 || streamSize < 0 || streamSize > MAX_OLE2_STREAM_BYTES) {
+    throw new LegacyXlsNeedsSofficeError("OLE2 MiniStream 参数无效");
+  }
   const out = Buffer.alloc(streamSize);
   const visited = new Set<number>();
   let written = 0;
@@ -90,7 +94,7 @@ function readMiniChain(
     if (visited.has(cur)) throw new LegacyXlsNeedsSofficeError("OLE2 MiniFAT 存在循环");
     visited.add(cur);
     const offset = cur * miniSectorSize;
-    if (offset + miniSectorSize > miniStream.length) break;
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset + miniSectorSize > miniStream.length) break;
     const toCopy = Math.min(miniSectorSize, streamSize - written);
     miniStream.copy(out, written, offset, offset + toCopy);
     written += toCopy;
@@ -108,6 +112,9 @@ export function extractOle2WorkbookStream(buf: Buffer): Buffer {
   if (sectorShift !== 9 && sectorShift !== 12) {
     throw new LegacyXlsNeedsSofficeError(`不支持的 OLE2 扇区大小（2^${sectorShift}）`);
   }
+  if (miniSectorShift < 4 || miniSectorShift >= sectorShift) {
+    throw new LegacyXlsNeedsSofficeError(`无效的 OLE2 Mini 扇区大小（2^${miniSectorShift}）`);
+  }
   const sectorSize = 1 << sectorShift;
   const miniSectorSize = 1 << miniSectorShift;
   const firstDirSector = buf.readUInt32LE(48);
@@ -117,31 +124,45 @@ export function extractOle2WorkbookStream(buf: Buffer): Buffer {
   const firstDifatSector = buf.readUInt32LE(68);
   const numDifatSectors = buf.readUInt32LE(72);
 
-  // Collect FAT sector IDs from inline 109 DIFAT slots + external DIFAT chain.
+  const maxSectors = Math.max(
+    1,
+    Math.min(Math.ceil(buf.length / sectorSize), Math.floor(MAX_OLE2_STREAM_BYTES / sectorSize))
+  );
+  const entriesPerFatSector = sectorSize / 4;
+  const maxFatSectors = Math.max(
+    1,
+    Math.min(maxSectors, Math.floor(MAX_OLE2_STREAM_BYTES / (entriesPerFatSector * 4)))
+  );
+  const maxDifatSteps = Math.min(numDifatSectors, maxSectors);
+
+  // Collect unique, bounded FAT sector IDs from inline 109 DIFAT slots + external DIFAT chain.
   const fatSectorIds: number[] = [];
-  for (let i = 0; i < 109; i++) {
-    const id = buf.readUInt32LE(76 + i * 4);
-    if (id !== FREESECT && id !== ENDOFCHAIN && id !== FATSECT && id !== DIFSECT) {
-      fatSectorIds.push(id);
+  const seenFatSectorIds = new Set<number>();
+  const pushFatSectorId = (id: number) => {
+    if (id === FREESECT || id === ENDOFCHAIN || id === FATSECT || id === DIFSECT) return;
+    if (seenFatSectorIds.has(id)) return;
+    if (fatSectorIds.length >= maxFatSectors) {
+      throw new LegacyXlsNeedsSofficeError("OLE2 FAT 扇区数量超出安全上限");
     }
+    seenFatSectorIds.add(id);
+    fatSectorIds.push(id);
+  };
+  for (let i = 0; i < 109; i++) {
+    pushFatSectorId(buf.readUInt32LE(76 + i * 4));
   }
   let difatSec = firstDifatSector;
   const visitedDifat = new Set<number>();
-  for (let step = 0; step < numDifatSectors && difatSec !== ENDOFCHAIN && difatSec !== FREESECT; step++) {
+  for (let step = 0; step < maxDifatSteps && difatSec !== ENDOFCHAIN && difatSec !== FREESECT; step++) {
     if (visitedDifat.has(difatSec)) break;
     visitedDifat.add(difatSec);
     const sec = readSector(buf, difatSec, sectorSize);
     const entriesPerSec = sectorSize / 4 - 1;
     for (let i = 0; i < entriesPerSec; i++) {
-      const id = sec.readUInt32LE(i * 4);
-      if (id !== FREESECT && id !== ENDOFCHAIN && id !== FATSECT && id !== DIFSECT) {
-        fatSectorIds.push(id);
-      }
+      pushFatSectorId(sec.readUInt32LE(i * 4));
     }
     difatSec = sec.readUInt32LE(entriesPerSec * 4);
   }
 
-  const entriesPerFatSector = sectorSize / 4;
   const fat = new Uint32Array(fatSectorIds.length * entriesPerFatSector);
   for (let s = 0; s < fatSectorIds.length; s++) {
     const sec = readSector(buf, fatSectorIds[s]!, sectorSize);
@@ -182,12 +203,21 @@ export function extractOle2WorkbookStream(buf: Buffer): Buffer {
   }
 
   if (workbookEntry.size < miniStreamCutoff && rootStartSector !== ENDOFCHAIN && numMiniFatSectors > 0) {
+    if (rootSize > MAX_OLE2_STREAM_BYTES) {
+      throw new LegacyXlsNeedsSofficeError("OLE2 MiniStream 体积超出安全上限");
+    }
     const miniFatBytes = readChain(buf, firstMiniFatSector, fat, sectorSize, 4 * 1024 * 1024);
     const miniFat = new Uint32Array(Math.floor(miniFatBytes.length / 4));
     for (let i = 0; i < miniFat.length; i++) {
       miniFat[i] = miniFatBytes.readUInt32LE(i * 4);
     }
-    const miniStream = readChain(buf, rootStartSector, fat, sectorSize, Math.max(rootSize, miniSectorSize));
+    const miniStream = readChain(
+      buf,
+      rootStartSector,
+      fat,
+      sectorSize,
+      Math.min(MAX_OLE2_STREAM_BYTES, Math.max(rootSize, miniSectorSize))
+    );
     return readMiniChain(miniStream, workbookEntry.startSector, miniFat, miniSectorSize, workbookEntry.size);
   }
 
@@ -388,6 +418,37 @@ function parseSstWithContinuations(
   return { strings, nextIdx };
 }
 
+function isBiffDateNumFmt(numFmtId: number, code?: string): boolean {
+  if (
+    (numFmtId >= 14 && numFmtId <= 22) ||
+    (numFmtId >= 27 && numFmtId <= 36) ||
+    (numFmtId >= 45 && numFmtId <= 47) ||
+    (numFmtId >= 50 && numFmtId <= 58)
+  ) {
+    return true;
+  }
+  if (!code) return false;
+  const cleaned = code
+    .replace(/"[^"]*"/g, "")
+    .replace(/\\./g, "")
+    .replace(/\[[^\]]*\]/g, "")
+    .toLowerCase();
+  return /[ymd]/.test(cleaned) && !/[#0?]/.test(cleaned.replace(/[ymdhsa/\-:.\s,]/g, ""));
+}
+
+function formatBiffSerialDate(serial: number, date1904: boolean): string | null {
+  if (!Number.isFinite(serial) || serial < (date1904 ? 0 : 1) || serial > 2958465) return null;
+  const wholeDays = Math.floor(serial);
+  const dayMs = 86_400_000;
+  const baseUtc = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31);
+  const adjustedDays = !date1904 && wholeDays >= 60 ? wholeDays - 1 : wholeDays;
+  const fracMs = Math.round((serial - wholeDays) * dayMs);
+  const dt = new Date(baseUtc + adjustedDays * dayMs + fracMs);
+  if (!Number.isFinite(dt.getTime())) return null;
+  const iso = dt.toISOString();
+  return fracMs === 0 ? iso.slice(0, 10) : iso;
+}
+
 export function parseBiff8WorkbookStream(stream: Buffer): LegacyXlsSheet[] {
   const records: BiffRecord[] = [];
   let cursor = 0;
@@ -402,7 +463,10 @@ export function parseBiff8WorkbookStream(stream: Buffer): LegacyXlsSheet[] {
 
   let isBiff8 = true;
   let codepage = 1252;
+  let date1904 = false;
   let sst: string[] = [];
+  const formatCodes = new Map<number, string>();
+  const xfFormatIds: number[] = [];
   const boundSheets: Array<{ name: string; offset: number; sheetType: number }> = [];
 
   for (let i = 0; i < records.length; i++) {
@@ -415,6 +479,14 @@ export function parseBiff8WorkbookStream(stream: Buffer): LegacyXlsSheet[] {
       isBiff8 = version >= 0x0600;
     } else if (rec.type === 0x0042 && rec.data.length >= 2) {
       codepage = rec.data.readUInt16LE(0);
+    } else if (rec.type === 0x0022 && rec.data.length >= 2) {
+      date1904 = rec.data.readUInt16LE(0) === 1;
+    } else if (rec.type === 0x041e && rec.data.length >= 3) {
+      const fmtId = rec.data.readUInt16LE(0);
+      const fmtCode = readBiff8InlineString(rec.data, 2, !isBiff8, isBiff8, codepage);
+      formatCodes.set(fmtId, fmtCode);
+    } else if (rec.type === 0x00e0 && rec.data.length >= 4) {
+      xfFormatIds.push(rec.data.readUInt16LE(2));
     } else if (rec.type === 0x0085 && rec.data.length >= 8) {
       const sheetOffset = rec.data.readUInt32LE(0);
       const sheetType = rec.data[5]!;
@@ -429,6 +501,14 @@ export function parseBiff8WorkbookStream(stream: Buffer): LegacyXlsSheet[] {
       i = parsed.nextIdx - 1;
     } else if (rec.type === 0x000a) {
       break;
+    }
+  }
+
+  const dateXfIndices = new Set<number>();
+  for (let idx = 0; idx < xfFormatIds.length; idx++) {
+    const fmtId = xfFormatIds[idx]!;
+    if (isBiffDateNumFmt(fmtId, formatCodes.get(fmtId))) {
+      dateXfIndices.add(idx);
     }
   }
 
@@ -472,6 +552,17 @@ export function parseBiff8WorkbookStream(stream: Buffer): LegacyXlsSheet[] {
       if (c > maxCol) maxCol = c;
     };
 
+    const putNumericCell = (row0: number, col0: number, ixfe: number, val: number) => {
+      if (dateXfIndices.has(ixfe)) {
+        const formattedDate = formatBiffSerialDate(val, date1904);
+        if (formattedDate !== null) {
+          putCell(row0, col0, formattedDate);
+          return;
+        }
+      }
+      putCell(row0, col0, formatNumberCompact(val), Number.isFinite(val) ? val : undefined);
+    };
+
     for (let i = startIdx + 1; i < records.length; i++) {
       const rec = records[i]!;
       const d = rec.data;
@@ -499,21 +590,24 @@ export function parseBiff8WorkbookStream(stream: Buffer): LegacyXlsSheet[] {
       } else if (rec.type === 0x0203 && d.length >= 14) {
         const row = d.readUInt16LE(0);
         const col = d.readUInt16LE(2);
+        const ixfe = d.readUInt16LE(4);
         const val = d.readDoubleLE(6);
-        putCell(row, col, formatNumberCompact(val), Number.isFinite(val) ? val : undefined);
+        putNumericCell(row, col, ixfe, val);
       } else if (rec.type === 0x027e && d.length >= 10) {
         const row = d.readUInt16LE(0);
         const col = d.readUInt16LE(2);
+        const ixfe = d.readUInt16LE(4);
         const val = decodeRkValue(d.readUInt32LE(6));
-        putCell(row, col, formatNumberCompact(val), Number.isFinite(val) ? val : undefined);
+        putNumericCell(row, col, ixfe, val);
       } else if (rec.type === 0x00bd && d.length >= 12) {
         const row = d.readUInt16LE(0);
         const firstCol = d.readUInt16LE(2);
         const lastCol = d.readUInt16LE(d.length - 2);
         let pos = 4;
         for (let col = firstCol; col <= lastCol && pos + 6 <= d.length - 2; col++) {
+          const ixfe = d.readUInt16LE(pos);
           const val = decodeRkValue(d.readUInt32LE(pos + 2));
-          putCell(row, col, formatNumberCompact(val), Number.isFinite(val) ? val : undefined);
+          putNumericCell(row, col, ixfe, val);
           pos += 6;
         }
       } else if (rec.type === 0x0205 && d.length >= 8) {
@@ -525,6 +619,7 @@ export function parseBiff8WorkbookStream(stream: Buffer): LegacyXlsSheet[] {
       } else if (rec.type === 0x0006 && d.length >= 14) {
         const row = d.readUInt16LE(0);
         const col = d.readUInt16LE(2);
+        const ixfe = d.readUInt16LE(4);
         if (d[12] === 0xff && d[13] === 0xff) {
           const tag = d[6]!;
           if (tag === 0x00) {
@@ -538,7 +633,7 @@ export function parseBiff8WorkbookStream(stream: Buffer): LegacyXlsSheet[] {
           }
         } else {
           const val = d.readDoubleLE(6);
-          putCell(row, col, formatNumberCompact(val), Number.isFinite(val) ? val : undefined);
+          putNumericCell(row, col, ixfe, val);
         }
       }
     }

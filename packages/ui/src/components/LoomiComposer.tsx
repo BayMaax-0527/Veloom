@@ -40,6 +40,7 @@ import { disposeImageAnnotateDraft } from "./ImageAnnotateTypes.js";
 import styles from "./LoomiComposer.module.css";
 import {
   attachFiles,
+  isHeicImageFile,
   type LoomiComposerDrafts,
   readLoomiPastedImage as readImage,
   setFileRole,
@@ -427,18 +428,13 @@ export function LoomiComposer({
       .filter((item) => item.type.startsWith("image/") || item.kind === "file")
       .map((item) => item.getAsFile())
       .filter((f): f is File => !!f);
-    const files = allFiles.filter((f) => f.type.startsWith("image/"));
-    const nonImages = allFiles.filter((f) => !f.type.startsWith("image/"));
-    if (nonImages.length && !files.length) {
-      const droppedPaths = quickInbox.getDroppedFilePaths(nonImages);
-      if (droppedPaths.length) {
-        event.preventDefault();
-        attachFiles(agent, droppedPaths, enabled, defaultDomain);
-        return;
-      }
-    }
-    if (!files.length) return;
+    const files = allFiles.filter((f) => f.type.startsWith("image/") || isHeicImageFile(f));
+    const nonImages = allFiles.filter((f) => !f.type.startsWith("image/") && !isHeicImageFile(f));
+    const droppedPaths = nonImages.length ? quickInbox.getDroppedFilePaths(nonImages) : [];
+    if (!droppedPaths.length && !files.length) return;
     event.preventDefault();
+    if (droppedPaths.length) attachFiles(agent, droppedPaths, enabled, defaultDomain);
+    if (!files.length) return;
     if (record && (files.length + images.length > 6 || files.some((f) => f.size > 15 * 1024 * 1024))) {
       agent.setError(t("lc.comp.recordImgLimit"));
       return;
@@ -450,12 +446,12 @@ export function LoomiComposer({
     if (chat && effectiveModelId && !modelSupportsVision(effectiveModelId)) {
       pushFloatingToast(t("lc.comp.noVisionToast", { model: effectiveModelId }), { tone: "info" });
     }
-    if (record) agent.openRecord();
+    if (record && !droppedPaths.length) agent.openRecord();
     setReading((n) => n + 1);
     try {
       // Read in clipboard order, with only a single FileReader in flight.
       const batch: LoomiAttachment[] = [];
-      for (const file of files) batch.push(await readImage(file));
+      for (const file of files) batch.push(await readImage(file, project?.path));
       agent.edit(key, (prev) => ({
         attachments: [...prev.attachments, ...batch],
         domain: prev.domain ?? domain,

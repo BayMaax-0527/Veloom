@@ -13,6 +13,7 @@ import { projectCanvasFile, readActiveCanvas } from "@veloom/shared/CanvasState.
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import type { LoomToolCall } from "@veloom/shared/LoomTools";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
@@ -47,6 +48,7 @@ import {
 } from "./MainRuntime.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { promptNative } from "./NativeMaterials.js";
+import { hasNativeFileSandbox } from "./OsSandboxRunner.js";
 import { executeSavePersonalSkillTool } from "./PersonalSkillTool.js";
 import { normalizeMountTable } from "./ProjectMountTable.js";
 import { continuingReplication, currentReplicationInputs } from "./ReplicationPrompt.js";
@@ -56,7 +58,7 @@ import { loadSkillContext } from "./SkillContext.js";
 import { taskAuthorization } from "./TaskAuthorization.js";
 import { createTaskReviewer, type ReviewConnection } from "./TaskAutoReview.js";
 import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
-import { type AcpPiiUnmasker, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
+import { type AcpPiiUnmasker, markSessionPrivacyTainted, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import {
   applyTaintGateToPermission,
   isUntrustedExternalTool,
@@ -70,6 +72,7 @@ import {
   listDirectMcpServersWithCua,
 } from "./WorkbenchKernelPrompt.js";
 import { scheduleBackgroundCatalogRefresh } from "./WorkspaceCatalogDb.js";
+import { hasTaskRestrictions } from "./WorkspaceCollabGuard.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 
 type Workspace = Pick<ProjectRecord, "id" | "name" | "path">;
@@ -138,18 +141,12 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
     rt.sessionRevisions?.get(sessionId) === localRevision;
   const mcpSignal = rt.extensionConnections.signal;
   const localOnlyTurn = Boolean(webSearch?.localOnly);
-  const restrictedTurn = Boolean(
-    access?.readOnly ||
-      access?.noCommands ||
-      access?.noNetwork ||
-      access?.noExtensions ||
-      access?.noDesktop ||
-      localOnlyTurn
-  );
+  const taskRestricted = hasTaskRestrictions(access);
+  const restrictedTurn = taskRestricted || localOnlyTurn;
   const skillContext = await loadSkillContext(rt.configStore, project.path, trimmed, {
     allowCommands: !restrictedTurn,
     continuation:
-      !managed && !restrictedTurn ? continuingReplication(rt.goalDriver?.getGoal?.(sessionId)) : undefined,
+      !managed && !taskRestricted ? continuingReplication(rt.goalDriver?.getGoal?.(sessionId)) : undefined,
     providerId,
     attachmentPaths: [...sessionAuthorizedPaths],
   });
@@ -176,7 +173,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   const isLoomiTurn =
     project.id.startsWith("loomi:") || sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:");
   const replication =
-    !managed && !restrictedTurn && !rt.sessionWorkflows?.getPlanMode?.(sessionId)
+    !managed && !taskRestricted && !rt.sessionWorkflows?.getPlanMode?.(sessionId)
       ? skillContext.replication
       : undefined;
   const replica =
@@ -195,6 +192,9 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
         )
       : undefined;
   const pythonRunId = replica?.runId ?? turnId ?? randomUUID();
+  const localReplication = Boolean(localOnlyTurn && replica);
+  const localPython =
+    localReplication && hasNativeFileSandbox() && (await rt.portableRuntimeService?.isReady());
   const hasSessionDb = typeof rt.db?.getSession === "function" && typeof rt.db?.listSessions === "function";
   const canMountCrossSession = Boolean(
     hasSessionDb &&
@@ -210,14 +210,16 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   const canMountTeamBoard = Boolean(
     !isLoomiTurn && !managed && !access?.readOnly && !access?.noCommands && rt.teamBoard
   );
-  const canMountGoal = Boolean(!isLoomiTurn && !managed && !restrictedTurn && rt.goalDriver);
+  const canMountGoal = Boolean(
+    !isLoomiTurn && !managed && (!restrictedTurn || localReplication) && rt.goalDriver
+  );
   const canMountJobs = Boolean(
     (!isLoomiTurn || replication) &&
       !managed &&
       !access?.readOnly &&
       !access?.noCommands &&
       !access?.noNetwork &&
-      !localOnlyTurn &&
+      (!localOnlyTurn || localReplication) &&
       rt.jobRegistry
   );
 
@@ -338,7 +340,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
         pythonInputPaths: replica?.paths,
         replication: replication?.mode,
         portableRuntime:
-          (!isLoomiTurn || replication) && !managed && !restrictedTurn
+          (!isLoomiTurn || replication) && !managed && (!restrictedTurn || localPython)
             ? rt.portableRuntimeService
             : undefined,
         browserBridge:
@@ -537,20 +539,28 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       sessionAuthorizedPaths,
       isLoomiTurn,
       managed,
-      canMountJobs,
+      canMountJobs: canMountJobs && !localOnlyTurn,
       access,
       webSearch,
-      collab,
+      // Keep the task instructions and state inside the shielded turn message.
+      collab: localReplication ? { ...collab, goal: undefined } : collab,
       skillContext,
       mcpCatalogPrompt: toolset.mcpCatalogPrompt,
       builtinToolsPromptHint: toolset.builtinToolsPromptHint,
     });
 
     if (replica) dynamicTurnParts.push(replica.prompt);
+    if (localReplication)
+      dynamicTurnParts.push(
+        localPython
+          ? "本轮只用已安装的 Python 环境和本期材料，不能联网或装包。长作业用 veloom_job_output 取回。"
+          : "本轮禁止联网。便携 Python 环境尚未就绪或本机没有可用的网络隔离，无法执行脚本。请用可用工具继续核对，明确说明未完成的部分。"
+      );
     return {
       toolset,
       systemParts,
       dynamicTurnParts,
+      replicationPaths: replica?.paths,
       supplement: replica?.supplement,
       taintGuard,
       markExternalTainted: (source: string) => taintGuard.markTainted(source),
@@ -755,24 +765,33 @@ export async function executeNative({
   });
 
   let outboundBlocks = contentBlocks;
+  let effectivePiiShield = Boolean(enablePiiShield);
+  if (!effectivePiiShield && isPrivacyModeEnabled(rt.cachedPreferences)) {
+    const compiledTexts = contentBlocks
+      .filter(
+        (b): b is Extract<typeof b, { type: "text" }> => b.type === "text" && typeof b.text === "string"
+      )
+      .map((b) => b.text);
+    if (evaluatePrivacySignals({ texts: compiledTexts }).isPrivate) {
+      markSessionPrivacyTainted(rt, sessionId);
+      effectivePiiShield = true;
+    }
+  }
   let acpPiiUnmasker: AcpPiiUnmasker | undefined;
-  if (enablePiiShield) {
+  if (effectivePiiShield) {
     const shield = createReversiblePiiShield();
-    let replaced = 0;
     outboundBlocks = contentBlocks.map((block) => {
       if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
         const res = shield.mask(block.text);
-        replaced += res.replacedCount;
         return res.replacedCount > 0 ? { ...block, text: res.text } : block;
       }
       return block;
     });
-    if (replaced > 0) {
-      acpPiiUnmasker = {
-        text: shield.createStreamUnmasker(),
-        thought: shield.createStreamUnmasker(),
-      };
-    }
+    acpPiiUnmasker = {
+      shield,
+      text: shield.createStreamUnmasker(),
+      thought: shield.createStreamUnmasker(),
+    };
   }
   setAcpPiiUnmasker(entry, acpPiiUnmasker);
 
