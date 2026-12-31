@@ -38,6 +38,7 @@ import { movedEntry, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
+import { buildDocumentCompareMenuItems } from "./DocumentCompareMenu.js";
 import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { isTranscribableMediaExt, useMediaTranscribeRunner } from "./MediaTranscribeActions.js";
@@ -759,6 +760,7 @@ export function WorkspaceFileTree({
         ];
     return [
       ...actions,
+      ...buildDocumentCompareMenuItems(entry, showToast),
       null,
       {
         label: t("sf.common.rename"),

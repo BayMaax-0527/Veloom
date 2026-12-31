@@ -141,6 +141,7 @@ const api: VeloomApi = {
       invokeContract("veloom:files:readEmlPreview", filePath, projectRoot),
     saveEmlAttachment: (filePath: string, projectRoot: string, attachmentIndex: number) =>
       invokeContract("veloom:files:saveEmlAttachment", filePath, projectRoot, attachmentIndex),
+    compareDocuments: (input) => invokeContract("veloom:files:compareDocuments", input),
     inspectPdf: (filePath: string, projectRoot: string) =>
       invokeContract("veloom:files:inspectPdf", filePath, projectRoot),
     editPdf: (input) => invokeContract("veloom:files:editPdf", input),

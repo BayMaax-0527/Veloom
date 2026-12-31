@@ -16,16 +16,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
+import { consumePendingCompareOpen, subscribeDocumentCompare } from "./DocumentCompareEvents.js";
+import { DocumentComparePanel } from "./DocumentComparePanel.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { buildDiffRows, parsePatchHunks, statusBadge } from "./RightChangesDiffHelpers.js";
 import styles from "./RightChangesTab.module.css";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 
+type ChangesSubTab = "git" | "drafts" | "compare";
+
 interface RightChangesTabProps {
   projectRoot: string | null;
   active: boolean;
-  initialSubTab?: "git" | "drafts";
+  initialSubTab?: ChangesSubTab;
   subTabSeq?: number;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   drafts: CanvasDraftRecord[];
@@ -50,8 +54,16 @@ export function RightChangesTab({
   onSendDiffToChat,
 }: RightChangesTabProps) {
   const { t } = useT();
-  const [subTab, setSubTab] = useState<"git" | "drafts">(initialSubTab);
-  const prevSubTabTriggerRef = useRef<{ tab: "git" | "drafts"; seq: number | undefined }>({
+  const initialPendingCompareRef = useRef<boolean | null>(null);
+  if (initialPendingCompareRef.current === null) {
+    initialPendingCompareRef.current = consumePendingCompareOpen();
+  }
+  const [subTab, setSubTab] = useState<ChangesSubTab>(
+    initialPendingCompareRef.current ? "compare" : initialSubTab
+  );
+  const userPickedSubTabRef = useRef(initialPendingCompareRef.current);
+  const autoSwitchedCompareRef = useRef(false);
+  const prevSubTabTriggerRef = useRef<{ tab: ChangesSubTab; seq: number | undefined }>({
     tab: initialSubTab,
     seq: subTabSeq,
   });
@@ -63,8 +75,16 @@ export function RightChangesTab({
       return;
     }
     prevSubTabTriggerRef.current = { tab: initialSubTab, seq: subTabSeq };
+    userPickedSubTabRef.current = initialSubTab !== "git";
     setSubTab(initialSubTab);
   }, [initialSubTab, subTabSeq]);
+  useEffect(() => {
+    return subscribeDocumentCompare(() => {
+      consumePendingCompareOpen();
+      userPickedSubTabRef.current = true;
+      setSubTab("compare");
+    });
+  }, []);
   const [status, setStatus] = useState<GitStatusResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<{ file: GitFileChange; staged: boolean } | null>(null);
@@ -122,10 +142,28 @@ export function RightChangesTab({
     if (prevResetRootRef.current === projectRoot) return;
     prevResetRootRef.current = projectRoot;
     diffSeqRef.current += 1;
+    userPickedSubTabRef.current = false;
+    autoSwitchedCompareRef.current = false;
     setSelectedFile(null);
     setDiffData(null);
     setDiffLoading(false);
   }, [projectRoot]);
+
+  // In non-Git folders with no pending AI drafts, default to Document Compare instead of an empty Git error
+  useEffect(() => {
+    if (
+      !loading &&
+      status &&
+      !status.isRepo &&
+      drafts.length === 0 &&
+      subTab === "git" &&
+      !userPickedSubTabRef.current &&
+      !autoSwitchedCompareRef.current
+    ) {
+      autoSwitchedCompareRef.current = true;
+      setSubTab("compare");
+    }
+  }, [loading, status, drafts.length, subTab]);
 
   useEffect(() => {
     if (active) void loadGitStatus();
@@ -161,7 +199,7 @@ export function RightChangesTab({
 
   // Register unified left-edge Send-to-AI action
   useEffect(() => {
-    if (!onRegisterSendAction) return;
+    if (!onRegisterSendAction || subTab === "compare") return;
     if (active && onSendDiffToChat && subTab === "git" && status?.isRepo) {
       if (selectedFile) {
         if (diffData && !diffData.isBinary) {
@@ -448,14 +486,29 @@ export function RightChangesTab({
                 label: t("dr.git.tabGit"),
                 count: status?.isRepo && status.files.length > 0 ? status.files.length : undefined,
                 active: subTab === "git",
-                onSelect: () => setSubTab("git"),
+                onSelect: () => {
+                  userPickedSubTabRef.current = true;
+                  setSubTab("git");
+                },
               },
               {
                 id: "drafts",
                 label: t("dr.git.tabDrafts"),
                 count: drafts.length > 0 ? drafts.length : undefined,
                 active: subTab === "drafts",
-                onSelect: () => setSubTab("drafts"),
+                onSelect: () => {
+                  userPickedSubTabRef.current = true;
+                  setSubTab("drafts");
+                },
+              },
+              {
+                id: "compare",
+                label: t("dr.compare.tabLabel"),
+                active: subTab === "compare",
+                onSelect: () => {
+                  userPickedSubTabRef.current = true;
+                  setSubTab("compare");
+                },
               },
             ]}
           />
@@ -467,7 +520,14 @@ export function RightChangesTab({
       </header>
 
       <div className="dp-body vl-changes-body">
-        {subTab === "drafts" ? (
+        {subTab === "compare" ? (
+          <DocumentComparePanel
+            projectRoot={projectRoot}
+            active={active}
+            onRegisterSendAction={onRegisterSendAction}
+            onSendToChat={onSendDiffToChat}
+          />
+        ) : subTab === "drafts" ? (
           drafts.length === 0 ? (
             <div className="dp-placeholder">{t("dr.git.noDrafts")}</div>
           ) : (
