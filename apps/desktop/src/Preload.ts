@@ -335,15 +335,27 @@ const api: VeloomApi = {
       attachments?: PromptAttachment[],
       expected?: MatterTurnTarget,
       webSearch?: import("../../../packages/shared/src/WebSearchTypes.js").WebSearchTurnRequest,
-      access?: import("@veloom/shared/TaskAccess.js").TaskAccess
+      access?: import("@veloom/shared/TaskAccess.js").TaskAccess,
+      turnFlags?: import("@veloom/shared/CoreTypes.js").ChatTurnFlags
     ) =>
-      access
-        ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected, webSearch, access)
-        : webSearch !== undefined
-          ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected, webSearch)
-          : expected
-            ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected)
-            : ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments),
+      turnFlags !== undefined
+        ? ipcRenderer.invoke(
+            "veloom:chat:send",
+            sessionId,
+            text,
+            attachments,
+            expected,
+            webSearch,
+            access,
+            turnFlags
+          )
+        : access
+          ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected, webSearch, access)
+          : webSearch !== undefined
+            ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected, webSearch)
+            : expected
+              ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected)
+              : ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments),
     retryFromMessage: (
       sessionId: string,
       messageId: string,

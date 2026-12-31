@@ -321,7 +321,8 @@ export async function findAccess(
     if (explicit) requested.readers = selected.readers;
   }
   const routes = planReaders(prefs, profiles, requested, bindings, acpProviders);
-  const { provider, profile, model, thoughtLevel, light } = routes.primary;
+  const { provider, profile, model, thoughtLevel, light, privacy, privacyModeEnabled, privacyInherited } =
+    routes.primary;
   const automation = requested.automation;
   const automaticEngine = explicit
     ? automationConfigured(automation)
@@ -413,6 +414,16 @@ export async function findAccess(
     lightThoughtLevel: light?.thoughtLevel,
     lightModel: light?.model,
     lightProvider: light?.provider,
+    privacyModeEnabled: privacyModeEnabled !== false,
+    ...(privacy?.provider
+      ? {
+          privacyProvider: privacy.provider,
+          privacyModel: privacy.model,
+          privacyThoughtLevel: privacy.thoughtLevel,
+          ...(privacy.unavailable ? { privacyUnavailable: privacy.unavailable } : {}),
+        }
+      : {}),
+    ...(typeof privacyInherited === "boolean" ? { privacyInherited } : {}),
     ...(reader?.provider ? { defaultReader: { provider: reader.provider, model: reader.model } } : {}),
     selection: selected,
     revision,

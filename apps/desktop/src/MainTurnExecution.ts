@@ -47,6 +47,11 @@ import {
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
+import {
+  createTurnPrivacyNoticeBlock,
+  markSessionPrivacyTainted,
+  resolveChatTurnPrivacyDecision,
+} from "./TurnPrivacyRouter.js";
 import { hasLocalOnlyTurnMaterial, prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 
 export type { RetryTurn } from "./DirectTurnExecution.js";
@@ -61,7 +66,7 @@ export async function executeChatTurn(
   expected?: MatterTurnTarget,
   webSearchRequest?: WebSearchTurnRequest,
   access?: TaskAccess,
-  turnOptions?: { isSteer?: boolean }
+  turnOptions?: { isSteer?: boolean; privacyProtected?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   if (rt.isQuitting || isRuntimeQuiescing(rt)) {
     return { ok: false, error: "当前正在恢复备份或退出，请稍候再试" };
@@ -244,7 +249,7 @@ async function executeReservedChatTurn(
   webSearchRequest?: WebSearchTurnRequest,
   access?: TaskAccess,
   onMarkStarted?: () => void,
-  turnOptions?: { isSteer?: boolean }
+  turnOptions?: { isSteer?: boolean; privacyProtected?: boolean }
 ): Promise<{
   ok: boolean;
   error?: string;
@@ -363,6 +368,14 @@ async function executeReservedChatTurn(
   const sessionAuthorizedPaths = collectSessionAuthorizedPaths(rt, safeAttachments, prior, (msg) =>
     handoff.attachments(msg)
   );
+  const allTurnAttachments = [...safeAttachments, ...prior.flatMap((m) => m.attachments ?? [])];
+  let cachedLocalOnlyPromise: Promise<boolean> | null = null;
+  const resolveTurnLocalOnly = () => {
+    if (!cachedLocalOnlyPromise) {
+      cachedLocalOnlyPromise = hasLocalOnlyTurnMaterial(rt, project.id, allTurnAttachments);
+    }
+    return cachedLocalOnlyPromise;
+  };
   const documentScopes = await bindDocumentScopes(
     safeAttachments,
     imageAccess,
@@ -414,11 +427,7 @@ async function executeReservedChatTurn(
           foreground: true,
           access,
           request: webSearchRequest,
-          resolveLocalOnlyMaterial: () =>
-            hasLocalOnlyTurnMaterial(rt, project.id, [
-              ...safeAttachments,
-              ...prior.flatMap((m) => m.attachments ?? []),
-            ]),
+          resolveLocalOnlyMaterial: resolveTurnLocalOnly,
           displayCompliant: true,
           onGrounding: (grounding) => {
             if (grounding.channelKind === "native") {
@@ -439,6 +448,42 @@ async function executeReservedChatTurn(
   if (preparedWebSearch?.plan.forcedSearchModelWarning && !preparedWebSearch.nativeSearchOptions().enabled) {
     return { ok: false, error: preparedWebSearch.plan.forcedSearchModelWarning, outcome: "error" };
   }
+  const privacyDecision = await resolveChatTurnPrivacyDecision({
+    rt,
+    sessionId,
+    projectId: project.id,
+    currentProviderId: sess.providerId,
+    currentProfile: profile ?? null,
+    text: trimmed,
+    attachments: allTurnAttachments,
+    attachedPaths: [...sessionAuthorizedPaths],
+    protectedFilePatterns: imageAccess.protectedFilePatterns,
+    turnFlags: turnOptions?.privacyProtected ? { privacyProtected: true } : undefined,
+    ...(cachedLocalOnlyPromise ? { hasLocalOnlyOverride: await cachedLocalOnlyPromise } : {}),
+  });
+  if (privacyDecision.unavailableError) {
+    return { ok: false, error: privacyDecision.unavailableError, outcome: "error" };
+  }
+  if (privacyDecision.triggered) {
+    markSessionPrivacyTainted(rt, sessionId);
+  }
+  const effectiveSess =
+    privacyDecision.routedToPrivacyModel && privacyDecision.targetOverride
+      ? {
+          ...sess,
+          providerId: privacyDecision.targetOverride.providerId,
+          modelId: privacyDecision.targetOverride.modelId,
+          thoughtLevel: privacyDecision.targetOverride.thoughtLevel,
+        }
+      : sess;
+  const effectiveProfileId = isApiProviderId(effectiveSess.providerId)
+    ? extractApiProfileId(effectiveSess.providerId)
+    : null;
+  const effectiveProfile =
+    privacyDecision.routedToPrivacyModel && privacyDecision.targetOverride
+      ? privacyDecision.targetOverride.profile
+      : profile;
+  const privacyNoticePending = createTurnPrivacyNoticeBlock(privacyDecision);
 
   if (!retry) {
     const savedInput = rt.db.addMessage(user);
@@ -454,7 +499,10 @@ async function executeReservedChatTurn(
   const retryMessages: MessageInput[] | undefined = retry ? [] : undefined;
   let handoffNoticePending = handoff.notice;
   function saveAssistant(assistant: MessageInput, stopReason: string, acpSessionId?: string) {
-    if (handoffNoticePending) assistant.blocks = [handoffNoticePending, ...(assistant.blocks ?? [])];
+    const leadingNotices = [privacyNoticePending, handoffNoticePending].filter(
+      (b): b is NonNullable<typeof b> => Boolean(b)
+    );
+    if (leadingNotices.length > 0) assistant.blocks = [...leadingNotices, ...(assistant.blocks ?? [])];
     return saveTurnAssistant(
       rt,
       sessionId,
@@ -473,16 +521,21 @@ async function executeReservedChatTurn(
   rt.sessionRecovery?.markTurnRunning(sessionId, {
     turnId,
     startedAt: turnStartedAt,
-    providerId: sess.providerId,
-    modelId: sess.modelId,
-    phase: profile ? "llm" : "acp",
+    providerId: effectiveSess.providerId,
+    modelId: effectiveSess.modelId,
+    phase: effectiveProfile ? "llm" : "acp",
   });
   retry?.onTurnStarted?.();
   onMarkStarted?.();
   rt.sessionWorkflows?.onTurnStarted(sessionId, { clearCompletedTodos: !retry });
-  sendEvent(rt, { type: "turn_started", sessionId, providerId: sess.providerId, startedAt: turnStartedAt });
+  sendEvent(rt, {
+    type: "turn_started",
+    sessionId,
+    providerId: effectiveSess.providerId,
+    startedAt: turnStartedAt,
+  });
 
-  const profileErr = validateDirectProfileForTurn(profileId, profile);
+  const profileErr = validateDirectProfileForTurn(effectiveProfileId, effectiveProfile);
   if (profileErr) {
     markSavedUserTurnFailed(profileErr);
     sendEvent(rt, { type: "turn_error", sessionId, error: profileErr });
@@ -491,13 +544,13 @@ async function executeReservedChatTurn(
   await retry?.beforeTurnExecution?.();
   signal.throwIfAborted();
 
-  if (profile) {
+  if (effectiveProfile) {
     return await runDirectTurnBranch({
       rt,
       sessionId,
       project,
-      sess,
-      profile,
+      sess: effectiveSess,
+      profile: effectiveProfile,
       trimmed,
       brief,
       isLikelyNativeCommand,
@@ -519,6 +572,7 @@ async function executeReservedChatTurn(
       resolveMentions,
       preparedWebSearch,
       access,
+      enablePiiShield: privacyDecision.enablePiiShield,
       turnStartedAt,
       turnId,
       getSavedUserMessageId: () => savedUserMessageId,
@@ -544,7 +598,7 @@ async function executeReservedChatTurn(
     rt,
     sessionId,
     project,
-    sess,
+    sess: effectiveSess,
     trimmed,
     signal,
     retry,
@@ -564,6 +618,16 @@ async function executeReservedChatTurn(
     turnStartedAt,
     turnId,
     anchorMessageId: savedUserMessageId ?? retry?.messages[retry.fromIndex]?.id ?? null,
+    enablePiiShield: privacyDecision.enablePiiShield,
+    privacyTargetOverride:
+      privacyDecision.routedToPrivacyModel && privacyDecision.targetOverride
+        ? {
+            providerId: privacyDecision.targetOverride.providerId,
+            modelId: privacyDecision.targetOverride.modelId,
+            thoughtLevel: privacyDecision.targetOverride.thoughtLevel,
+            modeId: null,
+          }
+        : undefined,
     onUserMessageSaved: (id) => {
       savedUserMessageId = id;
     },

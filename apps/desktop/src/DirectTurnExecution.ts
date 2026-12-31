@@ -100,6 +100,7 @@ export interface RunDirectTurnBranchParams {
   ) => Promise<PromptAttachment[]>;
   preparedWebSearch: Awaited<ReturnType<typeof prepareTurnWebSearch>> | null;
   access?: TaskAccess;
+  enablePiiShield?: boolean;
   turnStartedAt: number;
   turnId: string;
   getSavedUserMessageId: () => string | null;
@@ -145,6 +146,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
     resolveMentions,
     preparedWebSearch,
     access,
+    enablePiiShield,
     turnStartedAt,
     turnId,
     getSavedUserMessageId,
@@ -296,7 +298,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
     history.push(current);
     const egressCtx = prepareTurnEgressContext({
       db: typeof rt.db?.getRawDatabase === "function" ? rt.db.getRawDatabase() : null,
-      enabledPiiShield: rt.cachedPreferences.egressPiiShield === true,
+      enabledPiiShield: Boolean(enablePiiShield),
       sessionId,
       turnId,
       providerId: sess.providerId,

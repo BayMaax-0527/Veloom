@@ -50,3 +50,4 @@ export * from "./AgentPhase3Types.js";
 export * from "./AgentPhase4Types.js";
 export * from "./AgentBridgeTypes.js";
 export * from "./WorkbenchWindowTypes.js";
+export * from "./PrivacyRouting.js";

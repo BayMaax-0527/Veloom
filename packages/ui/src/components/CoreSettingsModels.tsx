@@ -8,10 +8,11 @@ import type {
 } from "@veloom/shared/CoreTypes.js";
 import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
 import type { CoreOptions } from "@veloom/shared/LoomCoreTypes.js";
+import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 
-type Route = "organize" | "screen";
+type Route = "organize" | "screen" | "privacy";
 interface Props {
   providers: ProviderInfo[];
   preferences: AppPreferences;
@@ -66,6 +67,16 @@ export function modelChoice(
     if (field === "model") return { loomBackgroundModelId: value, loomBackgroundThoughtLevel: null };
     return { loomBackgroundThoughtLevel: value };
   }
+  if (route === "privacy") {
+    if (field === "provider")
+      return {
+        loomPrivacyProviderId: value,
+        loomPrivacyModelId: null,
+        loomPrivacyThoughtLevel: null,
+      };
+    if (field === "model") return { loomPrivacyModelId: value, loomPrivacyThoughtLevel: null };
+    return { loomPrivacyThoughtLevel: value };
+  }
   if (field === "provider")
     return { loomLightProviderId: value, loomLightModelId: null, loomLightThoughtLevel: null };
   if (field === "model") return { loomLightModelId: value, loomLightThoughtLevel: null };
@@ -90,24 +101,65 @@ function RoutePicker({
 }) {
   const { t } = useT();
   const light = route === "screen";
-  const provider = (light ? preferences.loomLightProviderId : preferences.loomBackgroundProviderId) || "";
-  const deferred = !light && !provider && preferences.loomBackgroundDeferred;
-  const model = (light ? preferences.loomLightModelId : preferences.loomBackgroundModelId) || "";
-  const thought = (light ? preferences.loomLightThoughtLevel : preferences.loomBackgroundThoughtLevel) || "";
-  const prefix = light ? t("lt.models.prefixScreen") : t("lt.models.prefixOrganize");
+  const privacy = route === "privacy";
+  const privacyModeEnabled = isPrivacyModeEnabled(preferences);
+  const privacyDisabled = privacy && !privacyModeEnabled;
+  const provider =
+    (privacy
+      ? preferences.loomPrivacyProviderId
+      : light
+        ? preferences.loomLightProviderId
+        : preferences.loomBackgroundProviderId) || "";
+  const deferred = !light && !privacy && !provider && preferences.loomBackgroundDeferred;
+  const model =
+    (privacy
+      ? preferences.loomPrivacyModelId
+      : light
+        ? preferences.loomLightModelId
+        : preferences.loomBackgroundModelId) || "";
+  const thought =
+    (privacy
+      ? preferences.loomPrivacyThoughtLevel
+      : light
+        ? preferences.loomLightThoughtLevel
+        : preferences.loomBackgroundThoughtLevel) || "";
+  const prefix = privacy
+    ? t("lt.models.prefixPrivacy")
+    : light
+      ? t("lt.models.prefixScreen")
+      : t("lt.models.prefixOrganize");
   const cfg = options?.config ?? null;
   const loading = !!current?.ready && !options;
   const models = cfg?.models ?? [];
-  const levels = thoughtLevelsForModel(cfg, provider ? model : preferences.defaultModelId);
+  const levels = thoughtLevelsForModel(
+    cfg,
+    provider ? model : ((privacy ? preferences.privacyModelId : preferences.defaultModelId) ?? null)
+  );
   const change = (field: "provider" | "model" | "thought", value: string) =>
     update(modelChoice(route, field, value));
-  const inheritedOptionLabel = light ? t("lt.models.followOrganize") : t("lt.models.followDefaultChat");
+  const inheritedOptionLabel = privacy
+    ? t("lt.models.followGlobalPrivacy")
+    : light
+      ? t("lt.models.followOrganize")
+      : t("lt.models.followDefaultChat");
   const independent = light && !!provider;
-  const id = independent ? effective?.lightProvider : effective?.provider;
-  const actualModel = independent ? effective?.lightModel : effective?.model;
-  const actualThought = independent ? effective?.lightThoughtLevel : effective?.thoughtLevel;
+  const id = privacy
+    ? effective?.privacyProvider
+    : independent
+      ? effective?.lightProvider
+      : effective?.provider;
+  const actualModel = privacy
+    ? effective?.privacyModel
+    : independent
+      ? effective?.lightModel
+      : effective?.model;
+  const actualThought = privacy
+    ? effective?.privacyThoughtLevel
+    : independent
+      ? effective?.lightThoughtLevel
+      : effective?.thoughtLevel;
   const engineLabel = providers.find((p) => p.id === id)?.label ?? id;
-  const unavailable = !!provider && !current?.ready;
+  const unavailable = !!provider && !current?.ready && !privacyDisabled;
   const summary = [
     engineLabel,
     actualModel === "default" ? t("lt.common.engineDefaultModel") : actualModel,
@@ -121,10 +173,22 @@ function RoutePicker({
     <div className="vl-settings-row">
       <div>
         <div className="vl-setting-label">
-          {light ? t("lt.models.screenTitle") : t("lt.models.organizeTitle")}
+          {privacy
+            ? t("lt.models.privacyTitle")
+            : light
+              ? t("lt.models.screenTitle")
+              : t("lt.models.organizeTitle")}
         </div>
-        <p>{light ? t("lt.models.screenDesc") : t("lt.models.organizeDesc")}</p>
-        {!deferred && effective?.enabled && id && !unavailable && (
+        <p>
+          {privacy
+            ? privacyDisabled
+              ? t("lt.models.privacyModeOffNotice")
+              : t("lt.models.privacyDesc")
+            : light
+              ? t("lt.models.screenDesc")
+              : t("lt.models.organizeDesc")}
+        </p>
+        {!deferred && !privacyDisabled && effective?.enabled && id && !unavailable && (
           <p>
             {effective.unavailable ? t("lt.models.currentConfig") : t("lt.models.currentUsing")} · {summary}
           </p>
@@ -135,24 +199,24 @@ function RoutePicker({
           </p>
         )}
         {deferred && <p role="status">{t("lt.models.deferredNotice")}</p>}
-        {!deferred && !light && !provider && !preferences.defaultProviderId && !id && (
+        {!deferred && !light && !privacy && !provider && !preferences.defaultProviderId && !id && (
           <p role="status">{t("lt.models.noDefaultEngine")}</p>
         )}
         {independent && effective?.enabled && !id && !unavailable && (
           <p>{t("lt.models.noSourcesUsingScreen")}</p>
         )}
-        {options && !cfg && <p role="status">{t("lt.models.loadModelsFailed")}</p>}
+        {options && !cfg && !privacyDisabled && <p role="status">{t("lt.models.loadModelsFailed")}</p>}
       </div>
       <div className="vl-loomi-route-controls">
         <select
           className="text-input vl-settings-select"
           aria-label={t("lt.models.engineAria", { prefix })}
-          disabled={saving}
+          disabled={saving || privacyDisabled}
           value={deferred ? DEFER_ORGANIZING : provider}
           onChange={(e) => void change("provider", e.target.value)}
         >
           <option value="">{inheritedOptionLabel}</option>
-          {!light && <option value={DEFER_ORGANIZING}>{t("lt.models.deferOption")}</option>}
+          {!light && !privacy && <option value={DEFER_ORGANIZING}>{t("lt.models.deferOption")}</option>}
           {provider && !current && (
             <option value={provider} disabled>
               {t("lt.models.providerUnavailable", { provider })}
@@ -174,7 +238,7 @@ function RoutePicker({
             </option>
           ))}
         </select>
-        {provider && (
+        {provider && !privacyDisabled && (
           <select
             className="text-input vl-settings-select"
             aria-label={t("lt.models.modelAria", { prefix })}
@@ -199,7 +263,7 @@ function RoutePicker({
             ))}
           </select>
         )}
-        {(!!provider || !light) && (levels.length > 0 || thought) && (
+        {!privacyDisabled && (!!provider || (!light && !privacy)) && (levels.length > 0 || thought) && (
           <select
             className="text-input vl-settings-select"
             aria-label={t("lt.models.thoughtAria", { prefix })}
@@ -232,8 +296,12 @@ export function CoreSettingsModels(props: Props) {
     ? undefined
     : providers.find((p) => p.id === (preferences.loomBackgroundProviderId || preferences.defaultProviderId));
   const screen = providers.find((p) => p.id === preferences.loomLightProviderId);
+  const privacy = isPrivacyModeEnabled(preferences)
+    ? providers.find((p) => p.id === (preferences.loomPrivacyProviderId || preferences.privacyProviderId))
+    : undefined;
   const primary = useProviderOptions(organize);
   const secondary = useProviderOptions(screen === organize ? undefined : screen);
+  const tertiary = useProviderOptions(privacy === organize || privacy === screen ? undefined : privacy);
   const pending = useRef(false);
   const [saving, setSaving] = useState(false);
   const update = async (patch: AppPreferencesPatch) => {
@@ -259,6 +327,12 @@ export function CoreSettingsModels(props: Props) {
         options={screen === organize ? primary : secondary}
       />
       <RoutePicker {...common} route="organize" current={organize} options={primary} />
+      <RoutePicker
+        {...common}
+        route="privacy"
+        current={privacy}
+        options={privacy === organize ? primary : privacy === screen ? secondary : tertiary}
+      />
     </>
   );
 }

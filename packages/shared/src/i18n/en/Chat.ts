@@ -62,6 +62,12 @@ export const EN_CHAT = {
     "This chat can query authorized Loomi memory and progress for this workspace and share results with the model. Adjust capture in Loomi Scope.",
   "composer.loomTooltipOff":
     "Enable to let the active model query authorized Loomi memory and progress. Manual attachments are unaffected.",
+  "composer.privacyLabel": "Privacy",
+  "composer.privacyAria": "Protect this turn with Privacy Mode",
+  "composer.privacyTooltipOn":
+    "Privacy protection active for this turn: routes to your privacy model and masks external requests locally.",
+  "composer.privacyTooltipOff":
+    "Mark this turn as confidential (e.g. business secrets) to force privacy model routing and masking.",
   "composer.dropFilesHint": "Drop files or folders to attach",
   "composer.sendEnter": "Send (Enter)",
   "composer.sendCmdEnter": "Send (⌘+Enter)",

@@ -19,6 +19,7 @@ import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { clearAllPrivacyTaintedSessions } from "./TurnPrivacyRouter.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import {
   applyPreferencesSideEffects,
@@ -86,6 +87,7 @@ export async function quiesceRuntimeForBackupRestore(rt: MainRuntime): Promise<v
   rt.activatedBuiltinToolSuites?.clear();
   rt.apiSessionApprovedPermissions?.clear();
   rt.autoTitleEligibleSessions?.clear();
+  clearAllPrivacyTaintedSessions(rt);
   rt.webSearchGrants?.invalidateAll();
   rt.deferredSessionReloads?.clear();
 
@@ -197,6 +199,7 @@ export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<st
   rt.activatedBuiltinToolSuites?.clear();
   rt.apiSessionApprovedPermissions?.clear();
   rt.autoTitleEligibleSessions?.clear();
+  clearAllPrivacyTaintedSessions(rt);
   rt.webSearchGrants?.invalidateAll();
   rt.deferredSessionReloads?.clear();
   rt.providerConfigCache.clear();

@@ -613,6 +613,16 @@ export interface AppPreferences {
   loomLightProviderId?: ProviderId | null;
   loomLightModelId?: string | null;
   loomLightThoughtLevel?: string | null;
+  /** Global privacy mode switch (defaults to true). When false, all turns use regular models without masking/blocking. */
+  privacyModeEnabled?: boolean;
+  /** Optional dedicated model for privacy-flagged chat turns (local, enterprise server, or any API/ACP model). */
+  privacyProviderId?: ProviderId | null;
+  privacyModelId?: string | null;
+  privacyThoughtLevel?: string | null;
+  /** Optional Loomi-specific privacy model override; null/undefined inherits the global privacy model. */
+  loomPrivacyProviderId?: ProviderId | null;
+  loomPrivacyModelId?: string | null;
+  loomPrivacyThoughtLevel?: string | null;
   summaryProviderId?: ProviderId | null;
   summaryModelId?: string | null;
   closeBehavior: CloseWindowBehavior;
@@ -648,6 +658,11 @@ export interface ModelRoutingConfig {
   visionFallbackProfileId?: string;
   visionFallbackModelId?: string;
   fallbackChain?: Array<{ profileId: string; modelId: string }>;
+}
+
+export interface ChatTurnFlags {
+  /** Explicitly marks this turn as privacy-sensitive (Layer 3 user signal). */
+  privacyProtected?: boolean;
 }
 
 export interface AppUpdaterStatus {

@@ -1,5 +1,6 @@
 import { t } from "@veloom/shared/I18n.js";
 import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
+import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import {
   inferDefaultSteerMode,
   isPluginCompatibleWithEngine,
@@ -98,6 +99,14 @@ function AppChatComposerSeat({
   const pendingPlanReview = workflow?.pendingPlanReview ?? null;
   const planMode = Boolean(workflow?.planMode);
   const teamMode = Boolean(agentCollab?.teamBoard?.enabled);
+  const privacyModeEnabled = isPrivacyModeEnabled(prefs.preferences);
+  const [turnPrivacyProtected, setTurnPrivacyProtected] = useState(false);
+
+  useEffect(() => {
+    if (!privacyModeEnabled && turnPrivacyProtected) {
+      setTurnPrivacyProtected(false);
+    }
+  }, [privacyModeEnabled, turnPrivacyProtected]);
 
   const handleToggleTeamMode = useCallback(() => {
     if (!activeSessionId || !agentCollab) return;
@@ -508,7 +517,12 @@ function AppChatComposerSeat({
           onOpenSpeechSettings={() => {
             app.openSettings("speech");
           }}
-          onSend={() => void actions.handleSend(inline)}
+          onSend={() => {
+            const flags =
+              !inline && privacyModeEnabled && turnPrivacyProtected ? { privacyProtected: true } : undefined;
+            if (flags) setTurnPrivacyProtected(false);
+            void actions.handleSend(inline, flags);
+          }}
           onQueueSend={!inline ? handleBusySubmit : undefined}
           onCancel={() => activeSessionId && void getVeloomClient().chat.cancel(activeSessionId)}
           planMode={!inline && planMode}
@@ -523,6 +537,10 @@ function AppChatComposerSeat({
           }
           teamMode={!inline && teamMode}
           onToggleTeamMode={!inline && activeSessionId && agentCollab ? handleToggleTeamMode : undefined}
+          privacyProtected={!inline && privacyModeEnabled && turnPrivacyProtected}
+          onTogglePrivacyProtected={
+            !inline && privacyModeEnabled ? () => setTurnPrivacyProtected((v) => !v) : undefined
+          }
           minimizedQuestion={!inline && isQuestionMinimized}
           onReopenQuestion={!inline && pendingQuestion ? () => setMinimizedQuestionId(null) : undefined}
           busySubmitMode={!inline ? effectiveBusyMode : undefined}

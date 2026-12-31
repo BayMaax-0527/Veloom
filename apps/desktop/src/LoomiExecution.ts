@@ -23,6 +23,8 @@ import {
   type LoomiSettingsAction,
 } from "@veloom/shared/LoomTools.js";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
 import { extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
@@ -60,6 +62,7 @@ import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import { closeLiveSession, electronFetch, extractAcpPromptUsage, type MainRuntime } from "./MainRuntime.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
+import { resolveConfiguredPrivacyTarget } from "./TurnPrivacyRouter.js";
 import {
   apiPrompt,
   executeDirect,
@@ -193,15 +196,49 @@ export async function executeLoomi(
     access.auth.bindings.some(
       (b) => b.category === "workspace" && b.account === explicitProject!.id && b.localOnly
     );
-  const profileId = isApiProviderId(model.providerId) ? extractApiProfileId(model.providerId) : undefined;
+  const allProfiles = await rt.configStore.listApiProfiles();
+  const privacyModeEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
+  const loomiNeedsPrivacy =
+    privacyModeEnabled && (isLocalOnlyProject || evaluatePrivacySignals({ texts: [r.text] }).isPrivate);
+  let effectiveModel = model;
+  let loomiPrivacyShieldEnabled = false;
+  if (loomiNeedsPrivacy) {
+    const resolvedPrivacy = resolveConfiguredPrivacyTarget({
+      prefs: rt.cachedPreferences,
+      scope: "loomi",
+      profiles: allProfiles,
+    });
+    if (resolvedPrivacy.configured && !resolvedPrivacy.target) {
+      throw new Error(resolvedPrivacy.unavailableError || "隐私信息模型不可用，请核对模型设置");
+    }
+    if (resolvedPrivacy.target) {
+      effectiveModel = {
+        providerId: resolvedPrivacy.target.providerId,
+        modelId: resolvedPrivacy.target.modelId,
+        thoughtLevel: resolvedPrivacy.target.thoughtLevel,
+      };
+    }
+  }
+  const profileId = isApiProviderId(effectiveModel.providerId)
+    ? extractApiProfileId(effectiveModel.providerId)
+    : undefined;
   const selectedProfile = profileId
     ? requireItem(
-        (await rt.configStore.listApiProfiles()).find((p) => p.id === profileId && p.enabled),
+        allProfiles.find((p) => p.id === profileId && p.enabled),
         "前台模型不可用"
       )
     : undefined;
   const isCloudModel = selectedProfile ? !isLocalOnlyModelEndpoint(selectedProfile.baseUrl) : true;
-  if (isLocalOnlyProject && isCloudModel && explicitProject) {
+  if (loomiNeedsPrivacy && isCloudModel) {
+    loomiPrivacyShieldEnabled = true;
+  }
+  if (
+    privacyModeEnabled &&
+    isLocalOnlyProject &&
+    isCloudModel &&
+    explicitProject &&
+    effectiveModel === model
+  ) {
     const allowedLocalOnly = await requestDirectPermission(
       rt,
       sessionId,
@@ -216,6 +253,7 @@ export async function executeLoomi(
     );
     check(allowedLocalOnly, "该项目已设为仅本机，已取消发送至云端模型");
   }
+  model = effectiveModel;
   const expected = selectedProfile ? hash(selectedProfile) : undefined;
   const credentialFingerprint = selectedProfile
     ? hash(selectedProfile.baseUrl, selectedProfile.apiKey, selectedProfile.headers)
@@ -548,6 +586,22 @@ export async function executeLoomi(
         };
         const loomiExecuteTool = wrapLoomiExecuteTool(toolset.executeTool);
         const dataMessages = context.buildDataMessages(apiPrompt(blocks), dynamicTurnParts);
+        const loomiShield = loomiPrivacyShieldEnabled ? createReversiblePiiShield() : null;
+        if (loomiShield) {
+          for (const msg of dataMessages) {
+            if (typeof msg.content === "string" && msg.content) {
+              msg.content = loomiShield.mask(msg.content).text;
+            }
+            if (Array.isArray(msg.materials)) {
+              for (const mat of msg.materials) {
+                if (typeof mat.text === "string" && mat.text) {
+                  mat.text = loomiShield.mask(mat.text).text;
+                }
+              }
+            }
+          }
+        }
+        const loomiUnmasker = loomiShield?.createStreamUnmasker() ?? null;
         const result = await executeDirect(rt, model, profile, {
           chatSessionKey: poolSessionKey,
           systemPrompt: [context.instructions, ...systemParts].join("\n\n"),
@@ -568,9 +622,11 @@ export async function executeLoomi(
           fetchImpl: guardedFetch,
           executeTool: loomiExecuteTool,
           callbacks: {
-            onTextDelta: (t) => {
-              text += t;
-              const label = panel(t);
+            onTextDelta: (chunk) => {
+              const restored = loomiUnmasker ? loomiUnmasker.push(chunk) : chunk;
+              if (!restored) return;
+              text += restored;
+              const label = panel(restored);
               if (label) run.update(label);
             },
             onToolCall: () => {
@@ -587,6 +643,10 @@ export async function executeLoomi(
             onUsage: recordUsage,
           },
         });
+        if (loomiUnmasker) {
+          const tail = loomiUnmasker.flush();
+          if (tail) text += tail;
+        }
         if (webCitations.length > 0) {
           const refsLine =
             "参考网页来源：" +
@@ -648,6 +708,7 @@ export async function executeLoomi(
             strictProjectFiles: true,
             verifyAcp: verify,
             onMaterialProgress: run.checkpoint,
+            ...(loomiPrivacyShieldEnabled ? { enablePiiShield: true } : {}),
             initialTaintSources: context.hasExternalPreinjectedOriginals
               ? [LOOM_PREINJECTED_EXTERNAL_TAINT_SOURCE]
               : undefined,

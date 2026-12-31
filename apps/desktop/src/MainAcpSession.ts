@@ -20,6 +20,7 @@ import {
   syncLiveAcpSessionForPlanMode,
 } from "./MainAcpConfig.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
+import { applyAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 export {
@@ -522,6 +523,10 @@ export async function ensureLiveSession(
       if (isTurnScopedEvent && !entry.inTurn) {
         return;
       }
+
+      const unmaskedEvent = applyAcpPiiUnmasker(entry, streamEvent);
+      if (!unmaskedEvent) return;
+      streamEvent = unmaskedEvent;
 
       if (entry.inTurn) {
         applyTurnStreamEvent(streamEvent);

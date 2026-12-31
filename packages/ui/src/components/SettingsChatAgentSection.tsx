@@ -9,6 +9,7 @@ import type {
 } from "@veloom/shared";
 import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
 import type { I18nKey } from "@veloom/shared/I18n.js";
+import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
@@ -66,6 +67,10 @@ export function SettingsChatAgentSection({
 
   const [defaultProviderCfg, setDefaultProviderCfg] = useState<ProviderConfigState | null>(null);
   const [loadingDefaultCfg, setLoadingDefaultCfg] = useState(false);
+  const privacyModeEnabled = isPrivacyModeEnabled(preferences);
+  const privacyProviderId = preferences.privacyProviderId ?? null;
+  const [privacyProviderCfg, setPrivacyProviderCfg] = useState<ProviderConfigState | null>(null);
+  const [loadingPrivacyCfg, setLoadingPrivacyCfg] = useState(false);
   const [apiProfiles, setApiProfiles] = useState<ApiProviderProfile[]>([]);
   const [instructions, setInstructions] = useState(agent.customInstructions);
   const [lastSavedInstructions, setLastSavedInstructions] = useState(agent.customInstructions);
@@ -82,6 +87,7 @@ export function SettingsChatAgentSection({
   }, []);
 
   const defaultThoughtLevels = thoughtLevelsForModel(defaultProviderCfg, preferences.defaultModelId);
+  const privacyThoughtLevels = thoughtLevelsForModel(privacyProviderCfg, preferences.privacyModelId ?? null);
 
   useEffect(() => {
     const incoming = agent.customInstructions;
@@ -125,6 +131,34 @@ export function SettingsChatAgentSection({
       cancelled = true;
     };
   }, [targetProviderId, providers]);
+
+  const privacyProviderReady = Boolean(
+    privacyProviderId && visibleProviders.some((p) => p.id === privacyProviderId && p.ready)
+  );
+  useEffect(() => {
+    const getConfig = tryGetVeloomClient()?.providers?.getConfig;
+    if (!privacyProviderId || !privacyProviderReady || typeof getConfig !== "function") {
+      setPrivacyProviderCfg(null);
+      setLoadingPrivacyCfg(false);
+      return;
+    }
+    let cancelled = false;
+    setPrivacyProviderCfg(null);
+    setLoadingPrivacyCfg(true);
+    void getConfig(privacyProviderId, null)
+      .then((cfg) => {
+        if (!cancelled) setPrivacyProviderCfg(cfg);
+      })
+      .catch(() => {
+        if (!cancelled) setPrivacyProviderCfg(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPrivacyCfg(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [privacyProviderId, privacyProviderReady]);
 
   useEffect(() => {
     lastProvidersRef.current = providers;
@@ -410,6 +444,144 @@ export function SettingsChatAgentSection({
               </div>
             </div>
           </details>
+        </div>
+      </section>
+
+      <section className="vl-settings-section">
+        <header>
+          <h3>{t("sc.chat.privacyGroupTitle")}</h3>
+        </header>
+        <div className="vl-settings-list">
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">{t("sc.chat.privacyModeLabel")}</div>
+              <p>{t("sc.chat.privacyModeDesc")}</p>
+            </div>
+            <Switch.Root
+              className="switch-root"
+              aria-label={t("sc.chat.privacyModeLabel")}
+              checked={privacyModeEnabled}
+              onCheckedChange={(checked) => void onUpdatePreferences({ privacyModeEnabled: checked })}
+            >
+              <Switch.Thumb className="switch-thumb" />
+            </Switch.Root>
+          </div>
+
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">{t("sc.chat.privacyEngineLabel")}</div>
+              <p>{privacyModeEnabled ? t("sc.chat.privacyEngineDesc") : t("sc.chat.privacyDisabledHint")}</p>
+            </div>
+            <Select
+              className="vl-settings-select"
+              aria-label={t("sc.chat.privacyEngineLabel")}
+              disabled={!privacyModeEnabled}
+              value={preferences.privacyProviderId ?? ""}
+              onChange={(e) => {
+                const nextId = (e.target.value || null) as ProviderId | null;
+                void onUpdatePreferences({
+                  privacyProviderId: nextId,
+                  privacyModelId: null,
+                  privacyThoughtLevel: null,
+                });
+              }}
+            >
+              <option value="">{t("sc.chat.privacyEngineNone")}</option>
+              {preferences.privacyProviderId &&
+                !visibleProviders.some((p) => p.id === preferences.privacyProviderId) && (
+                  <option value={preferences.privacyProviderId} disabled>
+                    {t("sc.chat.providerUnavailable", { id: preferences.privacyProviderId })}
+                  </option>
+                )}
+              {visibleProviders.map((p) => (
+                <option key={p.id} value={p.id} disabled={!p.ready}>
+                  {t("sc.chat.providerOption", {
+                    label: p.label,
+                    kind: p.kind === "api" ? t("sc.chat.directApi") : p.vendor,
+                    status: p.credentialsUnavailable
+                      ? t("sc.chat.statusMissingKey")
+                      : p.ready
+                        ? ""
+                        : t("sc.chat.statusNotReady"),
+                  })}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          {privacyModeEnabled && privacyProviderId && (
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">{t("sc.chat.privacyModelLabel")}</div>
+                <p>
+                  {loadingPrivacyCfg
+                    ? t("sc.chat.loadingModels")
+                    : privacyProviderCfg?.models?.length
+                      ? t("sc.chat.foundModels", { count: privacyProviderCfg.models.length })
+                      : t("sc.chat.followEngineDefault")}
+                </p>
+              </div>
+              <Select
+                className="vl-settings-select"
+                aria-label={t("sc.chat.privacyModelLabel")}
+                disabled={loadingPrivacyCfg || !privacyProviderCfg?.models?.length}
+                value={preferences.privacyModelId ?? ""}
+                onChange={(e) => {
+                  const nextModelId = e.target.value || null;
+                  const nextLevels = thoughtLevelsForModel(privacyProviderCfg, nextModelId);
+                  const keepThoughtLevel =
+                    preferences.privacyThoughtLevel &&
+                    nextLevels.some((lvl) => lvl.value === preferences.privacyThoughtLevel);
+                  void onUpdatePreferences({
+                    privacyModelId: nextModelId,
+                    ...(preferences.privacyThoughtLevel && !keepThoughtLevel
+                      ? { privacyThoughtLevel: null }
+                      : {}),
+                  });
+                }}
+              >
+                <option value="">
+                  {privacyProviderCfg?.currentModelId
+                    ? t("sc.chat.followEngineCurrent", { model: privacyProviderCfg.currentModelId })
+                    : t("sc.chat.useEngineDefault")}
+                </option>
+                {preferences.privacyModelId &&
+                  !privacyProviderCfg?.models?.some((m) => m.value === preferences.privacyModelId) && (
+                    <option value={preferences.privacyModelId} disabled>
+                      {loadingPrivacyCfg
+                        ? t("sc.chat.modelLoading", { id: preferences.privacyModelId })
+                        : t("sc.chat.modelUnlisted", { id: preferences.privacyModelId })}
+                    </option>
+                  )}
+                {(privacyProviderCfg?.models ?? []).map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+
+          {privacyModeEnabled && privacyProviderId && privacyThoughtLevels.length > 0 && (
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">{t("sc.chat.privacyThoughtLabel")}</div>
+              </div>
+              <Select
+                className="vl-settings-select"
+                aria-label={t("sc.chat.privacyThoughtLabel")}
+                value={preferences.privacyThoughtLevel ?? ""}
+                onChange={(e) => void onUpdatePreferences({ privacyThoughtLevel: e.target.value || null })}
+              >
+                <option value="">{t("sc.chat.useDefaultThought")}</option>
+                {privacyThoughtLevels.map((lvl) => (
+                  <option key={lvl.value} value={lvl.value}>
+                    {lvl.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
         </div>
       </section>
 

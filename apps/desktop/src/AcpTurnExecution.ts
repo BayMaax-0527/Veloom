@@ -61,6 +61,8 @@ export interface RunAcpTurnBranchParams {
   turnStartedAt: number;
   turnId?: string;
   anchorMessageId?: string | null;
+  enablePiiShield?: boolean;
+  privacyTargetOverride?: RetryTurn["targetOverride"];
   onUserMessageSaved: (id: string) => void;
   saveAssistant: (assistant: MessageInput, stopReason: string, acpSessionId?: string) => MessageRecord;
   markSavedUserTurnFailed: (errorMessage: string) => void;
@@ -94,6 +96,8 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     turnStartedAt,
     turnId,
     anchorMessageId,
+    enablePiiShield,
+    privacyTargetOverride,
     onUserMessageSaved,
     saveAssistant,
     markSavedUserTurnFailed,
@@ -101,17 +105,18 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
 
   let entry: LiveSessionEntry | null = null;
   try {
-    if (handoff.needFreshAcpSession && rt.liveSessions.has(sessionId)) {
+    const effectiveAcpOverride = privacyTargetOverride ?? retry?.targetOverride;
+    if ((handoff.needFreshAcpSession || Boolean(privacyTargetOverride)) && rt.liveSessions.has(sessionId)) {
       await closeLiveSession(rt, sessionId);
     }
     entry = await ensureLiveSession(
       rt,
       sessionId,
       true,
-      Boolean(retry),
+      Boolean(retry || privacyTargetOverride),
       signal,
       undefined,
-      retry?.targetOverride
+      effectiveAcpOverride
     );
     const verifyAcp = destination?.bindAcp(entry);
     signal.throwIfAborted();
@@ -183,6 +188,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
           });
         }
       },
+      ...(enablePiiShield ? { enablePiiShield: true } : {}),
       ...(sessionRefCtx ? { instructions: sessionRefCtx } : {}),
     });
     const blocks = sanitizeBlocksForPersistence(entry.currentBlocks);
@@ -234,7 +240,7 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       };
     }
     const confirmedAcpModel = sess.modelId || entry.configState?.currentModelId || null;
-    if (!sess.modelId && confirmedAcpModel) {
+    if (!privacyTargetOverride && !sess.modelId && confirmedAcpModel) {
       rt.db.updateSessionConfig(sessionId, { modelId: confirmedAcpModel });
     }
     const saved = saveAssistant(
@@ -250,7 +256,9 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
       result.stopReason,
       entry.client.sessionId ?? undefined
     );
-    if (entry.handoffInjected || prior.length === 0) handoff.commit({ model: confirmedAcpModel });
+    if (!privacyTargetOverride && (entry.handoffInjected || prior.length === 0)) {
+      handoff.commit({ model: confirmedAcpModel });
+    }
     recordUsage();
     sendEvent(rt, {
       type: "turn_completed",
@@ -261,7 +269,11 @@ export async function runAcpTurnBranch(params: RunAcpTurnBranchParams): Promise<
     notifyCompletedReply(rt, sess.title || t("rt.turn.replyDoneFallback"), () =>
       sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
     );
-    return { ok: true, outcome: "completed" };
+    return {
+      ok: true,
+      outcome: "completed",
+      ...(privacyTargetOverride ? { forceCloseLiveSession: true } : {}),
+    };
   } catch (error) {
     if (entry) {
       await entry.mediaWorkQueue.catch(() => {});

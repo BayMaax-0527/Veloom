@@ -14,7 +14,9 @@ import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import type { LoomToolCall } from "@veloom/shared/LoomTools";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
 import type {
   ApiProviderProfile,
   MessageRecord,
@@ -40,6 +42,7 @@ import {
   type LiveSessionEntry,
   type MainRuntime,
   markAppWritten,
+  sendEvent,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
@@ -51,6 +54,7 @@ import { loadSkillContext } from "./SkillContext.js";
 import { taskAuthorization } from "./TaskAuthorization.js";
 import { createTaskReviewer, type ReviewConnection } from "./TaskAutoReview.js";
 import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
+import { type AcpPiiUnmasker, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import {
   applyTaintGateToPermission,
   isUntrustedExternalTool,
@@ -604,6 +608,7 @@ export async function executeNative({
   strictProjectFiles,
   liveSessionKey,
   initialTaintSources,
+  enablePiiShield,
 }: TurnInput & {
   entry: LiveSessionEntry;
   safeAttachments: PromptAttachment[];
@@ -618,6 +623,7 @@ export async function executeNative({
   strictProjectFiles?: boolean;
   liveSessionKey?: string;
   initialTaintSources?: readonly string[];
+  enablePiiShield?: boolean;
 }) {
   entry.inTurn = false;
   entry.turnTaintGuard = new TurnTaintGuard(initialTaintSources);
@@ -677,6 +683,28 @@ export async function executeNative({
     history: !nativeCommand && !entry.handoffInjected ? prior : undefined,
   });
 
+  let outboundBlocks = contentBlocks;
+  let acpPiiUnmasker: AcpPiiUnmasker | undefined;
+  if (enablePiiShield) {
+    const shield = createReversiblePiiShield();
+    let replaced = 0;
+    outboundBlocks = contentBlocks.map((block) => {
+      if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
+        const res = shield.mask(block.text);
+        replaced += res.replacedCount;
+        return res.replacedCount > 0 ? { ...block, text: res.text } : block;
+      }
+      return block;
+    });
+    if (replaced > 0) {
+      acpPiiUnmasker = {
+        text: shield.createStreamUnmasker(),
+        thought: shield.createStreamUnmasker(),
+      };
+    }
+  }
+  setAcpPiiUnmasker(entry, acpPiiUnmasker);
+
   const file = entry.authorizationFile;
   entry.activeDocumentScopes = documentScopes;
   entry.activeAuthorizedPaths = sessionAuthorizedPaths;
@@ -692,7 +720,7 @@ export async function executeNative({
       rt,
       sessionId,
       entry,
-      contentBlocks,
+      outboundBlocks,
       signal,
       async () => {
         if (matters) await matters.assertCurrent();
@@ -704,6 +732,20 @@ export async function executeNative({
       concurrentPrompts,
       onPromptStarted
     );
+    if (acpPiiUnmasker) {
+      const tailThought = acpPiiUnmasker.thought.flush();
+      if (tailThought) {
+        const ev = { type: "thought_delta" as const, sessionId, text: tailThought };
+        entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, ev);
+        sendEvent(rt, ev);
+      }
+      const tailText = acpPiiUnmasker.text.flush();
+      if (tailText) {
+        const ev = { type: "text_delta" as const, sessionId, text: tailText };
+        entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, ev);
+        sendEvent(rt, ev);
+      }
+    }
     if (!nativeCommand && !signal.aborted && result.stopReason !== "cancelled") {
       entry.handoffInjected = true;
       if (customPrefix) entry.customInstructionsInjected = true;
@@ -719,6 +761,7 @@ export async function executeNative({
     entry.connectorTurn = undefined;
     await entry.mediaWorkQueue.catch(() => {});
     entry.inTurn = false;
+    setAcpPiiUnmasker(entry, undefined);
     entry.turnTaintGuard = undefined;
     entry.activeDocumentScopes = undefined;
     entry.activeAuthorizedPaths = undefined;

@@ -547,4 +547,17 @@ export const EN_SETTINGS_CORE = {
   "sc.data.diagDone": "Exported sanitized diagnostics report (.md)",
   "sc.data.diagRetry": "Failed to export diagnostics report. Please try again.",
   "sc.data.diagBtn": "Export Report",
+
+  // Privacy Mode & Privacy Model
+  "sc.chat.privacyGroupTitle": "Privacy Mode & Model Routing",
+  "sc.chat.privacyModeLabel": "Privacy Mode",
+  "sc.chat.privacyModeDesc":
+    "Enabled by default as a last line of defense for cloud models: routes sensitive PII, protected paths, or local-only sources to your privacy model and applies reversible local masking before external calls. Turn off if you exclusively use local or private enterprise models to route everything through your regular model.",
+  "sc.chat.privacyEngineLabel": "Privacy Model Engine",
+  "sc.chat.privacyEngineDesc":
+    "Pick a local, enterprise server, or any API / ACP model. Loomi inherits this by default and can override it.",
+  "sc.chat.privacyEngineNone": "Not set (apply reversible local masking on external models)",
+  "sc.chat.privacyModelLabel": "Privacy Model",
+  "sc.chat.privacyThoughtLabel": "Privacy Model Reasoning Effort",
+  "sc.chat.privacyDisabledHint": "Privacy Mode is off; regular chats and Loomi currently use regular models.",
 } as const;

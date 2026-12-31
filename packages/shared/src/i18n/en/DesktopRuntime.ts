@@ -199,4 +199,13 @@ export const EN_DESKTOP_RUNTIME = {
   "rt.loomIssue.p8": "Model output was truncated or incomplete; will resume next sync",
   "rt.loomIssue.p9": "Model returned malformed output; will retry next sync",
   "rt.loomIssue.p10": "Model response timed out; checkpoint preserved",
+  "rt.privacy.noticeTitle": "Privacy Mode Active",
+  "rt.privacy.routedLocal":
+    "Sensitive or local-only content detected; handled by your privacy model ({model}).",
+  "rt.privacy.routedAndShielded":
+    "Routed to your privacy model ({model}) with local reversible PII masking and automatic reply unmasking.",
+  "rt.privacy.shieldedOnly":
+    "Sensitive content detected; masked locally before sending externally and restored automatically in the reply.",
+  "rt.privacy.modelUnavailable":
+    "Configured privacy model ({provider}) is unavailable. Check model settings or turn off Privacy Mode.",
 } as const;

@@ -17,6 +17,12 @@ import {
 import type { CoreCall, CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
+import {
+  evaluatePrivacySignals,
+  isLocalOnlyModelEndpoint,
+  isPrivacyModeEnabled,
+} from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import type { Access } from "./CoreAccess.js";
 import { runCoreAcpCompletion } from "./CoreAcpModel.js";
 import { readCalendar } from "./CoreCalendar.js";
@@ -411,11 +417,19 @@ export class CoreReadSession {
       "推理请求与当前阶段或输入不匹配"
     );
     const { source, stage } = query.request;
+    const privacyEnabled = isPrivacyModeEnabled(this.rt.cachedPreferences);
+    const hasUsablePrivacyRoute = Boolean(
+      this.access.routes.primary.privacy && !this.access.routes.primary.privacy.unavailable
+    );
     if (stage === "S1" && (source || auth.bindings.length)) {
       check(
         source &&
           this.includesSource(source) &&
-          auth.bindings.some((b) => b.source === source && !b.localOnly),
+          auth.bindings.some(
+            (b) =>
+              b.source === source &&
+              (!b.localOnly || (b.category !== "calendar" && (!privacyEnabled || hasUsablePrivacyRoute)))
+          ),
         "来源不允许交给初筛模型"
       );
     } else check(!source, "不允许按来源改派关联或判断模型");
@@ -433,8 +447,33 @@ export class CoreReadSession {
     this.touch();
     const { stage, source } = request;
     const { rt, access, token } = this;
-    const route =
+    const baseRoute =
       stage === "S1" ? selectedReader(access.routes, source) : coreRoute(access.routes.primary, stage);
+    const privacyEnabled = isPrivacyModeEnabled(rt.cachedPreferences);
+    const sourceIsLocalOnly = Boolean(
+      source && access.auth.bindings.some((b) => b.source === source && b.localOnly)
+    );
+    const needsPrivacyRoute =
+      privacyEnabled && (sourceIsLocalOnly || evaluatePrivacySignals({ texts: [request.input] }).isPrivate);
+    const privacyRoute = access.routes.primary.privacy;
+    if (sourceIsLocalOnly && privacyEnabled) {
+      check(
+        Boolean(privacyRoute && !privacyRoute.unavailable),
+        privacyRoute?.unavailable || "来源仅限本机，请配置隐私信息模型或关闭隐私模式"
+      );
+    }
+    const route = needsPrivacyRoute && privacyRoute && !privacyRoute.unavailable ? privacyRoute : baseRoute;
+    const isLocalEndpoint = Boolean(
+      route.kind === "api" && route.profile && isLocalOnlyModelEndpoint(route.profile.baseUrl)
+    );
+    const shield = needsPrivacyRoute && !isLocalEndpoint ? createReversiblePiiShield() : null;
+    const effectiveRequest =
+      shield && request.input
+        ? {
+            ...request,
+            input: shield.mask(request.input).text,
+          }
+        : request;
     const { model, provider } = route;
     const automatic = this.trigger !== "manual" && this.trigger !== "retry";
     budget(rt, automatic);
@@ -465,9 +504,9 @@ export class CoreReadSession {
       return runCoreAcpCompletion(rt, targetRoute, req, callSignal, onUsage, img);
     };
     try {
-      const result = await coreEngineCompletion(
+      const rawResult = await coreEngineCompletion(
         route,
-        request,
+        effectiveRequest,
         signal,
         send,
         (res, charge) => {
@@ -489,6 +528,8 @@ export class CoreReadSession {
         jpeg,
         acpRunner
       );
+      const result =
+        shield && rawResult.text ? { ...rawResult, text: shield.unmask(rawResult.text) } : rawResult;
       if (s0Source) {
         const verifiedModel = matchesReportedModel(model, result.reported);
         const rejectedReason = !verifiedModel ? "无法核实响应模型，已停止本次读取规划" : result.rejected;
