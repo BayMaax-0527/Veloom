@@ -24,12 +24,12 @@ import {
 } from "@veloom/shared/LoomTools.js";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
-import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
 import { extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
 import { isSafeCitationHttpUrl } from "@veloom/shared/WebSearchTypes.js";
 import type { Access } from "./CoreAccess.js";
+import { createDynamicToolPiiShield } from "./EgressLedgerService.js";
 import {
   buildLoomiDirectTools,
   conversationContext,
@@ -582,37 +582,29 @@ export async function executeLoomi(
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
         const panel = surfaceProgress();
         const dataMessages = context.buildDataMessages(apiPrompt(blocks), dynamicTurnParts);
-        const loomiShield = loomiPrivacyShieldEnabled ? createReversiblePiiShield() : null;
-        if (loomiShield) {
-          for (const msg of dataMessages) {
-            if (typeof msg.content === "string" && msg.content) {
-              msg.content = loomiShield.mask(msg.content).text;
-            }
-            if (Array.isArray(msg.materials)) {
-              for (const mat of msg.materials) {
-                if (typeof mat.text === "string" && mat.text) {
-                  mat.text = loomiShield.mask(mat.text).text;
-                }
-              }
-            }
-          }
-        }
-        const maskLoomiToolOut = (rawOut: string) =>
-          loomiShield && rawOut ? loomiShield.mask(rawOut).text : rawOut;
+        const loomiShield = createDynamicToolPiiShield({
+          initialEnabled: loomiPrivacyShieldEnabled,
+          privacyModeEnabled,
+          isCloudModel,
+          extraVettedToolNames: new Set([LOOMI_PRESENT_TOOL_NAME, LOOMI_SETTINGS_TOOL_NAME]),
+        });
+        loomiShield.maskMessages(dataMessages);
+        const maskLoomiToolOut = (rawOut: string) => loomiShield.maskToolOutput(rawOut);
         const wrapLoomiExecuteTool = (
           innerExecuteTool: typeof toolset.executeTool
         ): typeof toolset.executeTool => {
           return async (name, args) => {
             await verify();
             run.update(LOOMI_TOOL_STATUS[name] ?? "正在调用已授权工具");
+            const cleanArgs = loomiShield.unmaskArgsForTool(name, args);
             if (name === LOOMI_PRESENT_TOOL_NAME) {
-              const res = context.present(args);
+              const res = context.present(cleanArgs);
               if (!res.ok) return { isError: true, outputText: maskLoomiToolOut(res.outputText) };
               submitted = res.presentation;
               return { outputText: maskLoomiToolOut(attachUpdate(res.outputText)) };
             }
             if (name === LOOMI_SETTINGS_TOOL_NAME) {
-              const res = context.stageSettings(args);
+              const res = context.stageSettings(cleanArgs);
               if (!res.ok) return { isError: true, outputText: maskLoomiToolOut(res.outputText) };
               stagedSetting = res.setting;
               return { outputText: maskLoomiToolOut(attachUpdate(res.outputText)) };
@@ -624,7 +616,7 @@ export async function executeLoomi(
                 name === LOOM_WATCH_TOOL_NAME)
             ) {
               operated = true;
-              const res = await context.executeLoomTool(name, args);
+              const res = await context.executeLoomTool(name, cleanArgs);
               if (res.hasExternalOriginals) {
                 markExternalTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
               }
@@ -635,7 +627,7 @@ export async function executeLoomi(
             }
             operated = true;
             const before = written.length;
-            const output = await innerExecuteTool(name, args);
+            const output = await innerExecuteTool(name, cleanArgs);
             const saved = written.slice(before);
             for (const path of saved) run.receipt("已写入 " + basename(path));
             if (saved.length && managed && !context.focus?.execution)
@@ -644,7 +636,6 @@ export async function executeLoomi(
           };
         };
         const loomiExecuteTool = wrapLoomiExecuteTool(toolset.executeTool);
-        const loomiUnmasker = loomiShield?.createStreamUnmasker() ?? null;
         const result = await executeDirect(rt, model, profile, {
           chatSessionKey: poolSessionKey,
           systemPrompt: [context.instructions, ...systemParts].join("\n\n"),
@@ -666,13 +657,14 @@ export async function executeLoomi(
           executeTool: loomiExecuteTool,
           callbacks: {
             onTextDelta: (chunk) => {
-              const restored = loomiUnmasker ? loomiUnmasker.push(chunk) : chunk;
+              const restored = loomiShield.pushStream(chunk);
               if (!restored) return;
               text += restored;
               const label = panel(restored);
               if (label) run.update(label);
             },
             onToolCall: () => {
+              loomiShield.flushStream();
               text = "";
             },
             onStage: (stage) => {
@@ -686,10 +678,8 @@ export async function executeLoomi(
             onUsage: recordUsage,
           },
         });
-        if (loomiUnmasker) {
-          const tail = loomiUnmasker.flush();
-          if (tail) text += tail;
-        }
+        const tail = loomiShield.flushStream();
+        if (tail) text += tail;
         if (webCitations.length > 0) {
           const refsLine =
             "参考网页来源：" +

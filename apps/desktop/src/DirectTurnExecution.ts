@@ -35,7 +35,7 @@ import {
 import type { MessageInput } from "./Database.js";
 import { createDirectSteerHandlers } from "./DirectTurnSteer.js";
 import { DirectUsageCounter, TurnTelemetryTracker } from "./DirectUsageCounter.js";
-import { prepareTurnEgressContext } from "./EgressLedgerService.js";
+import { maskDynamicToolOutput, prepareTurnEgressContext } from "./EgressLedgerService.js";
 import { scopedTools } from "./LiteTools.js";
 import { notifyCompletedReply } from "./LoomNotification.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
@@ -403,8 +403,16 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
                   /read_project_file|read_document|read_pdf/.test(toolName)
                 )
                   egressCtx.recordDynamicRead(cleanArgs.path, toolName);
-                if (egressCtx.shield && res.outputText) {
-                  return { ...res, outputText: egressCtx.maskToolOutput(res.outputText) };
+                if (res.outputText) {
+                  const maskedOutput = maskDynamicToolOutput({
+                    egressCtx,
+                    privacyModeEnabled: isPrivacyModeEnabled(rt.cachedPreferences),
+                    outputText: res.outputText,
+                    onPrivacyTriggered: () => markSessionPrivacyTainted(rt, sessionId),
+                  });
+                  if (maskedOutput !== res.outputText) {
+                    return { ...res, outputText: maskedOutput };
+                  }
                 }
                 return res;
               } finally {
