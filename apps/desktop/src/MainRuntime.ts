@@ -193,6 +193,7 @@ export interface MainRuntime {
     params: import("./SubagentService.js").SubagentAcpRunParams
   ) => Promise<{ text: string; stopReason: string; modelId?: string }>;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
+  readonly cuaKillSwitchTrippedSessions: Set<string>;
   readonly webSearchGrants: WebSearchSessionGrantRegistry;
   readonly mailOAuth: MailOAuthCredentialManager;
   readonly pendingPermissions: Map<
@@ -291,6 +292,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
       RUNTIME_LRU_LIMITS.sessionRevisions
     ),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
+    cuaKillSwitchTrippedSessions: new Set<string>(),
     webSearchGrants: new WebSearchSessionGrantRegistry(),
     mailOAuth: undefined as unknown as MailOAuthCredentialManager,
     pendingPermissions: new Map(),

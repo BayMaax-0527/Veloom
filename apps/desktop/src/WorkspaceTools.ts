@@ -129,6 +129,7 @@ interface WorkspaceToolsInput {
   cliPlugins?: PluginManifest[];
   permissionPolicy?: PermissionPolicy;
   runtimeEnv?: RuntimeEnvConfig;
+  isCuaKillSwitchTripped?: () => boolean;
   review?: ToolReview;
   authorize?: (permission: ToolPermission, signal?: AbortSignal, reviewed?: ReviewResult) => Promise<boolean>;
   confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
@@ -692,6 +693,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           permissionPolicy: input.permissionPolicy,
           runtimeEnv: input.runtimeEnv,
           readOnlyMountDirs: input.readOnlyMountDirs,
+          cuaKillSwitchTripped: input.isCuaKillSwitchTripped?.(),
           jobs: input.jobs,
           signal: activeSignal,
           connectorSignal,

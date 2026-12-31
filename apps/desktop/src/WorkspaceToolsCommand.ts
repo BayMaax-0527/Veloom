@@ -32,6 +32,7 @@ import {
   isProtectedSensitiveFile,
   sanitizeRuntimeEnvVars,
 } from "./SecurityRules.js";
+import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 
 const FOREGROUND_MAX_BUFFER_BYTES = 512 * 1024;
 
@@ -172,6 +173,7 @@ export interface WorkspaceRunCommandContext {
   permissionPolicy?: PermissionPolicy;
   runtimeEnv?: RuntimeEnvConfig;
   readOnlyMountDirs?: readonly string[];
+  cuaKillSwitchTripped?: boolean;
   jobs?: WorkspaceJobBinding;
   signal?: AbortSignal;
   connectorSignal?: AbortSignal;
@@ -198,6 +200,21 @@ export async function executeWorkspaceRunCommand(
   } = ctx;
   const command = String(args.command ?? "").trim();
   if (!command) return { outputText: "命令不能为空", isError: true };
+  // Veloom Redlines 2 & 3: non-bypassable hard deny even in `full` TaskAccess preset.
+  const hardDeny = evaluateVeloomHardDeny({
+    kind: "execute",
+    commandText: command,
+    projectRoot,
+    dataDir,
+    protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+    cuaKillSwitchTripped: ctx.cuaKillSwitchTripped,
+  });
+  if (hardDeny.deny) {
+    return {
+      outputText: hardDeny.reason,
+      isError: true,
+    };
+  }
   if (permissionPolicy) {
     const verdict = evaluateShellCommandPolicy(command, permissionPolicy);
     if (verdict.decision === "deny") {

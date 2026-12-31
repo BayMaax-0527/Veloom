@@ -187,6 +187,13 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
   };
   rt.onComputerUseTurnEnded = handleTurnEnded;
   killSwitch.onKill(() => {
+    for (const activeSid of rt.activeTurns.keys()) {
+      rt.cuaKillSwitchTrippedSessions?.add(activeSid);
+    }
+    for (const poolSid of proxySocketsBySession.keys()) {
+      rt.cuaKillSwitchTrippedSessions?.add(poolSid);
+      rt.cuaKillSwitchTrippedSessions?.add(resolvePoolEventSession(rt, poolSid));
+    }
     monitorHub.onEmergencyStop();
     invalidateComputerUseMcpPools(1100);
   });
@@ -204,6 +211,8 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
   >();
 
   const forceKillSession = (poolSessionId: string, eventSessionId: string, reason: string) => {
+    rt.cuaKillSwitchTrippedSessions?.add(poolSessionId);
+    rt.cuaKillSwitchTrippedSessions?.add(eventSessionId);
     onceOnlyGrantsBySession.delete(poolSessionId);
     const err = new Error(reason);
     rt.activeTurns.get(eventSessionId)?.abort(err);

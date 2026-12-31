@@ -11,8 +11,15 @@ import {
   buildAcpElicitationResponse,
   type createAcpMcpApprovalTracker,
   evaluateInteractiveAcpPermission,
+  extractShellCommandText,
   parseAcpElicitationRequest,
 } from "./AcpInteractions.js";
+import {
+  classifyToolScope,
+  filterSafeUserPermissionOptions,
+  selectSafeAutoAllowOption,
+} from "./AcpScopePolicy.js";
+import type { AcpToolCallTracker } from "./AcpToolCallTracker.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import {
   emitStage,
@@ -23,8 +30,9 @@ import {
 } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { type createScheduledAcpRelayGuard, matchScopedMcpPermissionRequest } from "./ScheduledAcpRelay.js";
-import { isPathInsideTrustedExternalDirs, isProtectedSensitiveFile } from "./SecurityRules.js";
+import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import { isHighRiskExportAction } from "./TurnTaintGuard.js";
+import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 
 const LOOMI_INTERNAL_WORKSPACE_MCP_TOOLS = new Set<string>([
   ...HOST_WORKSPACE_LOOMI_TOOL_NAMES,
@@ -40,7 +48,7 @@ const PLAN_MODE_SAFE_WORKSPACE_MCP_TOOLS = new Set<string>([
 ]);
 
 export function pickAllowOption(options: acp.PermissionOption[]): acp.PermissionOption | undefined {
-  return options.find((o) => o.kind === "allow_once");
+  return selectSafeAutoAllowOption(options);
 }
 
 export function hasRemainingSessionPrompts(rt: MainRuntime, sessionId: string): boolean {
@@ -68,6 +76,7 @@ export interface AcpPromptContext {
   getClientSessionId: () => string | null | undefined;
   officeGuard: ReturnType<typeof createScheduledAcpRelayGuard>;
   mcpTracker: ReturnType<typeof createAcpMcpApprovalTracker>;
+  toolTracker?: AcpToolCallTracker;
 }
 
 function promptScope(
@@ -98,10 +107,23 @@ function promptScope(
 
 export async function handleAcpPermissionRequest(
   ctx: AcpPromptContext,
-  params: acp.RequestPermissionRequest,
+  rawParams: acp.RequestPermissionRequest,
   reqSignal?: AbortSignal
 ): Promise<acp.RequestPermissionResponse> {
-  const { rt, sessionId, providerId, projectPath, entry, getClientSessionId, officeGuard, mcpTracker } = ctx;
+  const {
+    rt,
+    sessionId,
+    providerId,
+    projectPath,
+    entry,
+    getClientSessionId,
+    officeGuard,
+    mcpTracker,
+    toolTracker,
+  } = ctx;
+  const enriched = toolTracker?.enrichPermissionRequest(rawParams);
+  const params = enriched?.params ?? rawParams;
+  const changedPaths = enriched?.changedPaths;
   const clientSessionId = getClientSessionId();
   if (clientSessionId && params.sessionId && params.sessionId !== clientSessionId) {
     return { outcome: { outcome: "cancelled" } };
@@ -155,23 +177,51 @@ export async function handleAcpPermissionRequest(
   }
 
   const locations = params.toolCall.locations ?? [];
-  const hasProtectedFile = locations.some(
-    (loc) => isProtectedSensitiveFile(loc.path, policy.protectedFilePatterns).protected
+  const candidatePaths = Array.isArray(changedPaths)
+    ? changedPaths
+    : locations.map((loc) => loc.path).filter((p): p is string => typeof p === "string" && p.length > 0);
+  const hasProtectedFile = candidatePaths.some(
+    (p) => isProtectedSensitiveFile(p, policy.protectedFilePatterns).protected
   );
+
+  const cuaKillSwitchTripped = Boolean(
+    rt.cuaKillSwitchTrippedSessions?.has(eventSessionId) || rt.cuaKillSwitchTrippedSessions?.has(sessionId)
+  );
+  const preHardDeny = evaluateVeloomHardDeny({
+    kind: params.toolCall.kind ?? "other",
+    changedPaths: changedPaths ?? candidatePaths,
+    commandText:
+      (params.toolCall.kind ?? "other") === "execute"
+        ? extractShellCommandText(params.toolCall.rawInput, params.toolCall.title)
+        : "",
+    projectRoot: projectPath,
+    dataDir: rt.dataDir,
+    protectedFilePatterns: policy.protectedFilePatterns,
+    cuaKillSwitchTripped,
+  });
+  if (preHardDeny.deny) {
+    return { outcome: { outcome: "cancelled" } };
+  }
+
   let scoped: boolean[] = [];
-  if (!mcpApproval && locations.length > 0) {
-    scoped = await Promise.all(
-      locations.map(async (location) => {
-        const inProject = await resolveProjectPath(projectPath, location.path, true).then(
-          () => true,
-          () => false
-        );
-        if (inProject) return true;
-        return (params.toolCall.kind ?? "other") === "read"
-          ? isPathInsideTrustedExternalDirs(location.path, policy.trustedExternalReadDirs)
-          : false;
-      })
-    );
+  if (!mcpApproval) {
+    const scopeVerdict = classifyToolScope({
+      kind: params.toolCall.kind ?? "other",
+      changedPaths: changedPaths ?? candidatePaths,
+      projectRoot: projectPath,
+      trustedExternalReadDirs: policy.trustedExternalReadDirs,
+    });
+    if (
+      scopeVerdict.scope === "in_workspace_read" ||
+      scopeVerdict.scope === "in_workspace_write" ||
+      scopeVerdict.scope === "trusted_external_read"
+    ) {
+      scoped = scopeVerdict.resolvedPaths.map(() => true);
+    } else if (scopeVerdict.scope === "outside_workspace") {
+      scoped = [false];
+    } else {
+      scoped = [];
+    }
   }
 
   const captureApprovedEditCheckpoints = async () => {
@@ -213,6 +263,10 @@ export async function handleAcpPermissionRequest(
     scoped,
     hasProtectedFile,
     allowOpt,
+    projectRoot: projectPath,
+    dataDir: rt.dataDir,
+    cuaKillSwitchTripped,
+    changedPaths,
   });
   if (!current()) return { outcome: { outcome: "cancelled" } };
   if (verdict.decision === "allow") {
@@ -226,12 +280,7 @@ export async function handleAcpPermissionRequest(
 
   const permitRemember =
     !isTaintedHighRisk && Boolean(verdict.allowRemember && policy.rememberSessionApprovals);
-  const visibleOptions = permitRemember
-    ? params.options
-    : params.options.filter((o) => o.kind !== "allow_always");
-  const effectiveOptions = visibleOptions.filter((o) =>
-    ["allow_once", "allow_always", "reject_once", "reject_always"].includes(o.kind)
-  );
+  const effectiveOptions = filterSafeUserPermissionOptions(params.options, permitRemember);
   if (!effectiveOptions.some((o) => o.kind === "allow_once" || o.kind === "allow_always"))
     return { outcome: { outcome: "cancelled" } };
 

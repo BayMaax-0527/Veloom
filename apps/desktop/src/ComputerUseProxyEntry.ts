@@ -160,6 +160,85 @@ export function referencesVeloomSelf(code: string): boolean {
   return false;
 }
 
+export function scrubSelfAppFromCuaResponse(
+  msg: JsonRpcMessage,
+  opts?: { selfPid?: string; selfBundleTokens?: readonly string[] }
+): JsonRpcMessage {
+  if (!msg.result || !Array.isArray(msg.result.content)) return msg;
+  const targetPid = Number(opts?.selfPid ?? selfPid);
+  const bundleList = (opts?.selfBundleTokens ?? selfBundleTokens).map((t) => t.toLowerCase());
+  const isSelfAppRecord = (entry: unknown): boolean => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    const rec = entry as Record<string, unknown>;
+    const pidVal = typeof rec.pid === "number" ? rec.pid : Number(rec.pid);
+    if (Number.isInteger(targetPid) && targetPid > 0 && pidVal === targetPid) return true;
+    const fields = [rec.id, rec.bundleId, rec.bundle_id, rec.name, rec.appName, rec.identity, rec.path]
+      .filter((v): v is string => typeof v === "string")
+      .map((v) => v.toLowerCase());
+    if (fields.some((f) => bundleList.some((b) => f === b || f.includes(b)))) return true;
+    if (
+      fields.some((f) => f.includes("electron.app") && (f.includes("/veloom/") || f.includes("\\veloom\\")))
+    ) {
+      return true;
+    }
+    return false;
+  };
+  const scrubValue = (val: unknown): { changed: boolean; value: unknown } => {
+    if (Array.isArray(val)) {
+      let changed = false;
+      const out: unknown[] = [];
+      for (const item of val) {
+        if (isSelfAppRecord(item)) {
+          changed = true;
+          continue;
+        }
+        const sub = scrubValue(item);
+        if (sub.changed) changed = true;
+        out.push(sub.value);
+      }
+      return { changed, value: changed ? out : val };
+    }
+    if (val && typeof val === "object") {
+      let changed = false;
+      const next: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+        const sub = scrubValue(v);
+        if (sub.changed) changed = true;
+        next[k] = sub.value;
+      }
+      return { changed, value: changed ? next : val };
+    }
+    return { changed: false, value: val };
+  };
+
+  let mutated = false;
+  const nextContent = (msg.result.content as Array<Record<string, unknown>>).map((block) => {
+    if (!block || typeof block !== "object" || block.type !== "text" || typeof block.text !== "string") {
+      return block;
+    }
+    const raw = block.text.trim();
+    if (!raw.startsWith("{") && !raw.startsWith("[")) return block;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      const scrubbed = scrubValue(parsed);
+      if (!scrubbed.changed) return block;
+      mutated = true;
+      return { ...block, text: JSON.stringify(scrubbed.value) };
+    } catch {
+      return block;
+    }
+  });
+
+  if (!mutated) return msg;
+  return {
+    ...msg,
+    result: {
+      ...msg.result,
+      content: nextContent,
+    },
+  };
+}
+
 export function stripImagesForNonVision(msg: JsonRpcMessage): JsonRpcMessage {
   if (visionEnabled || !msg.result || !Array.isArray(msg.result.content)) return msg;
   const content = msg.result.content as Array<Record<string, unknown>>;
@@ -549,7 +628,7 @@ function main(): void {
       await flushOnceOnlyReset("once-only-fallback");
     }
 
-    writeDownstream(stripImagesForNonVision(msg));
+    writeDownstream(scrubSelfAppFromCuaResponse(stripImagesForNonVision(msg)));
   }
 
   const downDecoder = new StringDecoder("utf8");

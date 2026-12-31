@@ -4,3 +4,7 @@ Copyright 2026 BayMaax-0527 and Veloom Contributors
 This product includes software developed by BayMaax-0527 and the Veloom Contributors
 (https://github.com/BayMaax-0527/Veloom), including the Loomer (`@loomer/core`)
 memory, declarative context, proactive cognition, and safe action ledger engine.
+
+This product includes ACP boundary policy and tool-call tracking components adapted
+from T3 Code (https://github.com/pingdotgg/t3code), Copyright (c) 2026 T3 Tools Inc.,
+licensed under the MIT License.

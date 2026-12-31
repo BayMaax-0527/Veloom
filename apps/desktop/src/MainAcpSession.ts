@@ -36,6 +36,7 @@ export {
 };
 
 import { createAcpMcpApprovalTracker } from "./AcpInteractions.js";
+import { createAcpToolCallTracker } from "./AcpToolCallTracker.js";
 import {
   invalidateProviderLaunchCache,
   prepareInteractiveProviderLaunch,
@@ -48,12 +49,14 @@ import {
 } from "./CliToolMediaStore.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
+import { applyProviderScopeLaunchPolicy } from "./ProviderScopeAdapter.js";
 
 export { requestDirectPermission };
 
 import { handleLiveAcpModeNotification, rejectBlockedLiveAcpConfigUpdate } from "./MainAcpGuards.js";
 import { handleAcpElicitationRequest, handleAcpPermissionRequest } from "./MainAcpPrompts.js";
 import {
+  createAcpFsBroker,
   matchesWarmAcpSessionBase,
   openAcpWorkspaceBridge,
   resolveAcpWorkspaceHostTools,
@@ -201,12 +204,28 @@ export async function ensureLiveSession(
   }
 
   const baseSpawnEnv = await engineSpawnEnv(rt, provider);
-  const preparedLaunch = await prepareInteractiveProviderLaunch({
+  const preparedLaunchRaw = await prepareInteractiveProviderLaunch({
     provider,
     baseEnv: baseSpawnEnv,
     projectPath: project.path,
     extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
   });
+  const permissionPolicy = await rt.configStore.getPermissionPolicy();
+  const scopeMutation = applyProviderScopeLaunchPolicy({
+    providerId: provider.id,
+    cliVersion: provider.cliVersion,
+    args: preparedLaunchRaw.args,
+    env: preparedLaunchRaw.env,
+    projectPath: project.path,
+    dataDir: rt.dataDir,
+    policy: permissionPolicy,
+  });
+  const preparedLaunch = {
+    ...preparedLaunchRaw,
+    args: scopeMutation.args,
+    env: scopeMutation.env,
+    effectiveSignature: `${preparedLaunchRaw.effectiveSignature}::${scopeMutation.signatureToken}`,
+  };
 
   // Decouple volatile runtime metadata writes from live-session teardown:
   // only restart when the effective launch payload actually changed.
@@ -293,11 +312,14 @@ export async function ensureLiveSession(
   };
   const officeGuard = createScheduledAcpRelayGuard(sess.providerId);
   const mcpTracker = createAcpMcpApprovalTracker();
+  const toolTracker = createAcpToolCallTracker();
+  const fsBroker = createAcpFsBroker({ rt, sessionId, project, entry });
   const client: AcpGatewaySession = new AcpGatewaySession({
     command: provider.launchCommand,
     args: preparedLaunch.args,
     cwd: project.path,
     env: preparedLaunch.env,
+    fsBroker,
     onEvent: (ev, update) => {
       const notifUpdate = update?.update;
       const trackedMcpBefore =
@@ -308,6 +330,7 @@ export async function ensureLiveSession(
       if (update) {
         officeGuard.observe(update);
         mcpTracker.observe(update, client.sessionId);
+        toolTracker.observe(update, client.sessionId);
       }
       if (
         entry.inTurn &&
@@ -607,6 +630,7 @@ export async function ensureLiveSession(
           getClientSessionId: () => client.sessionId,
           officeGuard,
           mcpTracker,
+          toolTracker,
         },
         params,
         reqSignal

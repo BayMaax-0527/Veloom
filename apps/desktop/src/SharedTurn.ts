@@ -315,6 +315,11 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       mcpSignal,
       projectRoot: project.path,
       projectName: project.name,
+      isCuaKillSwitchTripped: () =>
+        Boolean(
+          rt.cuaKillSwitchTrippedSessions?.has(sessionId) ||
+            (approvalCacheKey && rt.cuaKillSwitchTrippedSessions?.has(approvalCacheKey))
+        ),
       loom,
       documentScopes,
       authorizedLocalPaths: sessionAuthorizedPaths,

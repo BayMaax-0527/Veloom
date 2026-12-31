@@ -22,7 +22,13 @@ import {
   sanitizeApprovalText,
   sanitizeJsonForApprovalDisplay,
 } from "./ApprovalTextSanitizer.js";
+import {
+  extractChangedPathsOfToolCall,
+  selectSafeAutoAllowOption,
+  type ScopeChangedPaths,
+} from "./AcpScopePolicy.js";
 import { evaluateShellCommandPolicy } from "./SecurityRules.js";
+import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 import { isPrivateOrReservedIp } from "./WorkspaceToolsExtra.js";
 
 export { BUILTIN_WORKSPACE_MCP_TOOL_LABELS, extractShellCommandText, summarizeNativePermission };
@@ -304,9 +310,49 @@ export function evaluateInteractiveAcpPermission(input: {
   scoped: boolean[];
   hasProtectedFile: boolean;
   allowOpt?: acp.PermissionOption;
+  projectRoot?: string | null;
+  dataDir?: string | null;
+  cuaKillSwitchTripped?: boolean;
+  changedPaths?: ScopeChangedPaths;
 }): AcpPermissionEvaluation {
-  const { params, policy, mcpApproval, approvedPermissionKeys, scoped, hasProtectedFile } = input;
-  const allowOpt = input.allowOpt?.kind === "allow_once" ? input.allowOpt : undefined;
+  const {
+    params,
+    policy,
+    mcpApproval,
+    approvedPermissionKeys,
+    scoped,
+    hasProtectedFile,
+    projectRoot,
+    dataDir,
+    cuaKillSwitchTripped,
+  } = input;
+  // Veloom Redline 4: host auto-approval may strictly pick allow_once (never allow_always / plan_bypass).
+  const allowOpt = input.allowOpt ? selectSafeAutoAllowOption([input.allowOpt]) : undefined;
+
+  const toolKind = params.toolCall.kind ?? "other";
+  const resolvedChangedPaths =
+    input.changedPaths ??
+    extractChangedPathsOfToolCall({
+      locations: params.toolCall.locations,
+      content: params.toolCall.content,
+      rawInput: params.toolCall.rawInput,
+    });
+  const cmdText =
+    toolKind === "execute" ? extractShellCommandText(params.toolCall.rawInput, params.toolCall.title) : "";
+
+  // Veloom Redlines 2 & 3: non-bypassable hard deny above every API/ACP mode.
+  const hardDeny = evaluateVeloomHardDeny({
+    kind: toolKind,
+    changedPaths: resolvedChangedPaths,
+    commandText: cmdText,
+    projectRoot,
+    dataDir,
+    protectedFilePatterns: policy.protectedFilePatterns,
+    cuaKillSwitchTripped,
+  });
+  if (hardDeny.deny) {
+    return { decision: "deny" };
+  }
 
   if (mcpApproval) {
     // External MCP approvals must never be evaluated as shell commands (Codex correlated MCP approvals
@@ -332,7 +378,6 @@ export function evaluateInteractiveAcpPermission(input: {
   }
 
   const permKey = getNativePermissionKey(params);
-  const toolKind = params.toolCall.kind ?? "other";
   if (
     allowOpt &&
     !hasProtectedFile &&
@@ -354,8 +399,11 @@ export function evaluateInteractiveAcpPermission(input: {
     return { decision: "allow", optionId: allowOpt.optionId };
   }
   if (toolKind === "execute") {
-    const cmdText = extractShellCommandText(params.toolCall.rawInput, params.toolCall.title);
-    const verdict = evaluateShellCommandPolicy(cmdText, policy);
+    const verdict = evaluateShellCommandPolicy(cmdText, policy, {
+      projectRoot: projectRoot ?? undefined,
+      cwd: projectRoot ?? undefined,
+      dataDir: dataDir ?? undefined,
+    });
     if (verdict.decision === "deny") {
       return { decision: "deny" };
     }

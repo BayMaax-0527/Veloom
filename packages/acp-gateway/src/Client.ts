@@ -32,6 +32,11 @@ import {
   type AcpExtensionSteerOutcome,
 } from "./AcpSteering.js";
 import {
+  attachClientFsBrokerage,
+  buildBrokeredFsCapabilities,
+  type AcpClientFsBroker,
+} from "./ClientBrokerage.js";
+import {
   MAX_INPUT_PREVIEW_CHARS,
   MAX_TOOL_OUTPUT_IMAGES,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS,
@@ -47,6 +52,7 @@ export {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS,
   extractToolOutputs,
   terminateAcpChildProcess,
+  type AcpClientFsBroker,
   type AcpTerminableChild,
   type TerminateAcpChildOptions,
 };
@@ -233,14 +239,20 @@ export interface AcpGatewayOptions {
     signal?: AbortSignal
   ) => Promise<acp.CreateElicitationResponse>;
   onElicitationComplete?: (params: acp.CompleteElicitationNotification) => void;
+  fsBroker?: AcpClientFsBroker;
   onStderr?: (chunk: string) => void;
 }
 
-export function buildAcpClientCapabilities(supportsElicitation: boolean): acp.ClientCapabilities {
+export function buildAcpClientCapabilities(
+  supportsElicitation: boolean,
+  fsBroker?: AcpClientFsBroker
+): acp.ClientCapabilities {
+  const fs = buildBrokeredFsCapabilities(fsBroker);
   return {
     plan: {},
     session: { notices: {}, compaction: {} },
     ...(supportsElicitation ? { elicitation: { form: {}, url: {} } } : {}),
+    ...(fs ? { fs } : {}),
   };
 }
 
@@ -465,6 +477,7 @@ export class AcpGatewaySession {
     signal?: AbortSignal
   ) => Promise<acp.CreateElicitationResponse>;
   private readonly onElicitationComplete?: (params: acp.CompleteElicitationNotification) => void;
+  private readonly fsBroker?: AcpClientFsBroker;
   public cancelTimedOut = false;
   private cancelSent = false;
   private readonly onStderr: (chunk: string) => void;
@@ -484,6 +497,7 @@ export class AcpGatewaySession {
     this.onPermission = options.onPermission;
     this.onElicitation = options.onElicitation;
     this.onElicitationComplete = options.onElicitationComplete;
+    this.fsBroker = options.fsBroker;
     this.onStderr = options.onStderr ?? (() => {});
   }
 
@@ -507,6 +521,9 @@ export class AcpGatewaySession {
     const lifecycle = new AbortController();
     this.lifecycle = lifecycle;
     const childEnv = mergeProcessEnv(process.env, this.env);
+    // Align PWD to the target project cwd and drop inherited OLDPWD so dev/host repo paths never leak.
+    childEnv.PWD = this.cwd;
+    delete childEnv.OLDPWD;
     const launch = resolveSafeSpawnCommand(this.command, this.args, childEnv);
     const child = spawn(launch.command, launch.args, {
       cwd: this.cwd,
@@ -566,14 +583,15 @@ export class AcpGatewaySession {
       .onNotification(acp.methods.client.elicitation.complete, (context) => {
         this.onElicitationComplete?.(context.params);
       });
+    const brokeredApp = attachClientFsBrokerage(app, this.fsBroker, () => this.lifecycle?.signal);
 
-    this.connection = app.connect(stream);
+    this.connection = brokeredApp.connect(stream);
     try {
       this.initializeResult = await this.waitForRequest(
         this.connection.agent.request(acp.methods.agent.initialize, {
           protocolVersion: acp.PROTOCOL_VERSION,
           clientInfo: { name: "veloom", version: "0.1.0" },
-          clientCapabilities: buildAcpClientCapabilities(Boolean(this.onElicitation)),
+          clientCapabilities: buildAcpClientCapabilities(Boolean(this.onElicitation), this.fsBroker),
         }),
         "ACP initialize",
         15_000

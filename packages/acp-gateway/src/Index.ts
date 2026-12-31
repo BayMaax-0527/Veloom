@@ -16,6 +16,7 @@ export {
   buildAcpClientCapabilities,
   extractProviderConfigState,
   extractToolOutputs,
+  type AcpClientFsBroker,
   type AcpGatewayOptions,
   type NormalizedAcpEvent,
 } from "./Client.js";

@@ -158,7 +158,9 @@ export async function loadSkillContext(
       );
     }
     for (const skill of ordinary)
-      lines.push(`- ${skill.name} · ${skill.description}${options.native ? ` · ${skill.path}` : ""}`);
+      lines.push(
+        `- ${skill.name} · ${skill.description}${options.native && !options.hasReadSkillTool ? ` · ${skill.path}` : ""}`
+      );
   }
   const selected = replication
     ? replication.skill

@@ -1,9 +1,15 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, relative } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
-import { type AcpGatewaySession, extractProviderConfigState } from "@veloom/acp-gateway";
+import {
+  type AcpClientFsBroker,
+  type AcpGatewaySession,
+  extractProviderConfigState,
+} from "@veloom/acp-gateway";
 import { loomTools } from "@veloom/shared/LoomTools.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
-import type { McpServerConfig, ProviderId } from "@veloom/shared/Types.js";
+import { isContainedPath } from "@veloom/shared/SensitivePathRules.js";
+import type { McpServerConfig, ProjectRecord, ProviderId } from "@veloom/shared/Types.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import {
   HOST_WORKSPACE_LOOMI_TOOL_NAMES,
@@ -13,6 +19,7 @@ import {
   openOfficeWriteApproval,
 } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { createAcpHostWorkspaceToolHandler } from "./AcpHostWorkspaceTools.js";
+import { canonicalPathForContainment, classifyToolScope } from "./AcpScopePolicy.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { attachInteractiveMcp } from "./InteractiveMcp.js";
 import { scopedTools } from "./LiteTools.js";
@@ -33,6 +40,7 @@ import {
   resolveAcpExtraMcpServersWithCua,
 } from "./NativeCuaDetector.js";
 import type { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
+import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 
 export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
   hostTools: string;
@@ -241,9 +249,23 @@ export async function openAcpWorkspaceBridge(
   if (relay?.toolNames.length) mcpServers.push(relay.definition);
 
   const installedSkills = await rt.configStore.listSkills(project.path, providerId);
+  const canonicalProject = canonicalPathForContainment(project.path) ?? project.path;
+  const canonicalDataDir = canonicalPathForContainment(rt.dataDir) ?? rt.dataDir;
+  // Never leak rt.dataDir or out-of-workspace skill directories into ACP additionalDirectories.
+  // Plugin/global skills are read safely via the veloom_read_skill MCP tool without widening CLI FS scope.
   const additionalDirectories = [
     ...new Set(
-      installedSkills.filter((skill) => skill.kind !== "replication").map((skill) => dirname(skill.path))
+      installedSkills
+        .filter((skill) => skill.kind !== "replication")
+        .map((skill) => dirname(skill.path))
+        .filter((dir) => {
+          const canonical = canonicalPathForContainment(dir);
+          if (!canonical) return false;
+          if (isContainedPath(canonical, canonicalDataDir) && !isContainedPath(canonical, canonicalProject)) {
+            return false;
+          }
+          return isContainedPath(canonical, canonicalProject);
+        })
     ),
   ];
   const capabilities = initialized.agentCapabilities?.mcpCapabilities;
@@ -387,4 +409,111 @@ export async function syncInitialAcpSessionPreferences(input: {
   ) {
     await applyAcpMode(entry, desiredModeId);
   }
+}
+
+/**
+ * Builds a bounded ACP `fs/read_text_file` & `fs/write_text_file` broker for protocol-compliant
+ * ACP CLIs so reads/writes stay inside Veloom's workspace boundary and hard-deny redlines.
+ */
+export function createAcpFsBroker(input: {
+  rt: MainRuntime;
+  sessionId: string;
+  project: Pick<ProjectRecord, "id" | "name" | "path">;
+  entry: LiveSessionEntry;
+}): AcpClientFsBroker {
+  const { rt, sessionId, project, entry } = input;
+  return {
+    readTextFile: async (params, signal) => {
+      const eventSessionId = entry.activeEventSessionId ?? sessionId;
+      const policy = await rt.configStore.getPermissionPolicy();
+      const hardDeny = evaluateVeloomHardDeny({
+        kind: "read",
+        changedPaths: [params.path],
+        projectRoot: project.path,
+        dataDir: rt.dataDir,
+        protectedFilePatterns: policy.protectedFilePatterns,
+      });
+      if (hardDeny.deny) {
+        throw new Error(hardDeny.reason);
+      }
+      const scope = classifyToolScope({
+        kind: "read",
+        changedPaths: [params.path],
+        projectRoot: project.path,
+        trustedExternalReadDirs: policy.trustedExternalReadDirs,
+      });
+      let targetPath = scope.resolvedPaths[0];
+      if (scope.scope !== "in_workspace_read" && scope.scope !== "trusted_external_read") {
+        const granted = await requestDirectPermission(
+          rt,
+          eventSessionId,
+          {
+            kind: "read",
+            title: "读取工作区外文件",
+            onceOnly: true,
+            summary: params.path,
+            permKey: `acp_fs_read::${params.path}`,
+          },
+          signal
+        );
+        if (!granted) {
+          throw new Error("未获授权读取工作区外文件");
+        }
+        targetPath = canonicalPathForContainment(params.path) ?? params.path;
+      }
+      if (!targetPath) throw new Error("无法解析目标文件路径");
+      const raw = await readFile(targetPath, "utf8");
+      if (params.line !== undefined && params.line !== null) {
+        const lines = raw.split(/\r?\n/);
+        const startIdx = Math.max(0, Math.trunc(params.line) - 1);
+        const endIdx =
+          params.limit !== undefined && params.limit !== null && params.limit > 0
+            ? startIdx + Math.trunc(params.limit)
+            : lines.length;
+        return { content: lines.slice(startIdx, endIdx).join("\n") };
+      }
+      return { content: raw };
+    },
+    writeTextFile: async (params, signal) => {
+      const eventSessionId = entry.activeEventSessionId ?? sessionId;
+      if (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
+        throw new Error("计划模式下禁止写入文件");
+      }
+      const policy = await rt.configStore.getPermissionPolicy();
+      const hardDeny = evaluateVeloomHardDeny({
+        kind: "edit",
+        changedPaths: [params.path],
+        projectRoot: project.path,
+        dataDir: rt.dataDir,
+        protectedFilePatterns: policy.protectedFilePatterns,
+      });
+      if (hardDeny.deny) {
+        throw new Error(hardDeny.reason);
+      }
+      const safePath = await resolveProjectPath(project.path, params.path, true);
+      const rel = relative(project.path, safePath);
+      const granted = await requestDirectPermission(
+        rt,
+        eventSessionId,
+        {
+          kind: "edit",
+          title: "写入工作区文件",
+          onceOnly: true,
+          summary: rel,
+          permKey: `acp_fs_write::${rel}`,
+        },
+        signal
+      );
+      if (!granted) {
+        throw new Error("用户拒绝写入文件");
+      }
+      await entry.activeCheckpointRecorder?.captureBeforeWrite(safePath).catch(() => {});
+      await writeFile(safePath, params.content, "utf8");
+      markAppWritten(rt, safePath);
+      rt.loomCore?.workspaceSaved?.(safePath);
+      const relPosix = toProjectRelativePosixPath(project.path, safePath);
+      if (relPosix) entry.turnWrittenFiles.add(relPosix);
+      return {};
+    },
+  };
 }
