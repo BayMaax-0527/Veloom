@@ -7,7 +7,7 @@ import {
   type ProviderInfo,
 } from "@veloom/shared";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
@@ -16,7 +16,9 @@ import { CoreSettingsModels } from "./CoreSettingsModels.js";
 import { included } from "./CoreSettingsScope.js";
 import { LoomiAppearancePicker } from "./LoomiAppearancePicker.js";
 import { LoomiAvatar, LoomiSwatch } from "./LoomiAvatar.js";
+import { consumeExpandLoomiMemorySection, subscribeExpandLoomiMemorySection } from "./LoomiBriefEvents.js";
 import { getLoomiPaletteLabel, LOOMI_PALETTE_CATALOG } from "./LoomiCatalog.js";
+import { LoomiMemoryPanel } from "./LoomiMemoryPanel.js";
 import { LoomiShortcut } from "./LoomiShortcut.js";
 import {
   canConfigureLoomi,
@@ -48,6 +50,16 @@ export function SettingsLoomiSection({
 }: SettingsLoomiSectionProps) {
   const { locale, t } = useT();
   const [togglingEnabled, setTogglingEnabled] = useState(false);
+  const [memoryDisclosureOpen, setMemoryDisclosureOpen] = useState(false);
+
+  useEffect(() => {
+    if (consumeExpandLoomiMemorySection()) {
+      setMemoryDisclosureOpen(true);
+    }
+    return subscribeExpandLoomiMemorySection(() => {
+      setMemoryDisclosureOpen(true);
+    });
+  }, []);
 
   const appearance = normalizeLoomiAppearance(preferences.loomiAppearance);
   const loomiName = getLoomiDisplayName(appearance);
@@ -162,6 +174,28 @@ export function SettingsLoomiSection({
               <LoomiAppearancePicker
                 value={preferences.loomiAppearance}
                 onChange={(patch) => void updatePreferences({ loomiAppearance: patch })}
+              />
+            </div>
+          </details>
+
+          <details
+            className="vl-settings-disclosure"
+            open={memoryDisclosureOpen}
+            onToggle={(e) => setMemoryDisclosureOpen(e.currentTarget.open)}
+          >
+            <summary>
+              <div className="vl-disclosure-summary-copy">
+                <span className="vl-setting-label">{t("lt.mem.sectionTitle", { loomiName })}</span>
+                <span className="vl-disclosure-summary-sub">{t("lt.mem.sectionDesc")}</span>
+              </div>
+              <ChevronRight size={14} />
+            </summary>
+            <div className="vl-disclosure-body">
+              <LoomiMemoryPanel
+                domain={preferences.agent?.defaultTodoDomain ?? "work"}
+                loomiName={loomiName}
+                active={memoryDisclosureOpen}
+                onChanged={() => void loomi?.refresh?.()}
               />
             </div>
           </details>

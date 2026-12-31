@@ -384,6 +384,7 @@ export function App() {
                   if (tab === "plugins") void nav.openPluginHome();
                   else if (tab === "models") app.openSettings("loomi_models");
                   else if (tab === "sources") app.openSettings("loomi_sources");
+                  else if (tab === "manage") app.openSettings("loomi");
                   else if (tab === "records") app.openSettings("data");
                   else if (tab === "webSearch") app.openSettings("websearch");
                   else app.requestScope((value) => value + 1);

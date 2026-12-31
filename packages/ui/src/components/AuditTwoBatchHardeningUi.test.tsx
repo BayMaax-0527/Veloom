@@ -26,8 +26,8 @@ import { estimateAnnotateTextWidth } from "./ImageAnnotateCanvas.js";
 import { ImageAnnotateLightbox } from "./ImageAnnotateLightbox.js";
 import { applyRedactionsToImageData } from "./ImageAnnotateRaster.js";
 import { readLoomiPastedImage } from "./LoomiComposerAttachments.js";
-import { LoomiMemoryDrawer } from "./LoomiMemoryDrawer.js";
-import { LoomiPreMeetingSheet } from "./LoomiPreMeetingSheet.js";
+import { LoomiMemoryPanel } from "./LoomiMemoryPanel.js";
+import { LoomiPreMeetingPanel } from "./LoomiPreMeetingPanel.js";
 import { useMediaTranscribeRunner } from "./MediaTranscribeActions.js";
 import { type MarkdownDocAudioBarHandle, MarkdownDocAudioOverlay } from "./markdown/MarkdownDocAudioBar.js";
 import {
@@ -448,7 +448,7 @@ describe("AuditTwoBatchHardeningUi", () => {
     });
   });
 
-  describe("4. Dialog IME Escape guard, LoomiMemoryDrawer & LoomiPreMeetingSheet", () => {
+  describe("4. Dialog IME Escape guard, LoomiMemoryPanel & LoomiPreMeetingPanel", () => {
     it("blocks Escape inside DialogContent during IME composition and forwards normal Escape", () => {
       const onOpenChange = vi.fn();
       const onEscapeKeyDown = vi.fn();
@@ -471,58 +471,61 @@ describe("AuditTwoBatchHardeningUi", () => {
       expect(onEscapeKeyDown).toHaveBeenCalledTimes(1);
     });
 
-    it("cancels inline fact editing on Escape without closing LoomiMemoryDrawer and syncs domain on reopen", async () => {
-      const makeView = (domain: "work" | "personal"): LiteMemoryDrawerView => ({
-        domain,
-        generatedAt: Date.now(),
-        rulesAndPreferences: [
-          {
-            id: `fact-${domain}`,
-            text: `Rule for ${domain}`,
-            factKind: "preference",
-            ownerCorrection: false,
-            createdAt: Date.now(),
-            validFrom: Date.now(),
-            citations: [],
-          },
-        ],
-        keyFacts: [],
-        aliases: [],
-        unboundAliases: [],
-        mutedWorks: [],
-        downgradedTopics: [],
+    it("cancels inline editing on Escape without bubbling, guards IME Escape, and syncs domain", async () => {
+      const lite = vi.fn(async (req: { op: string; domain?: "work" | "personal" }) => {
+        const domain = req.domain ?? "work";
+        const ts = Date.now();
+        return {
+          memoryDrawer: {
+            domain,
+            generatedAt: ts,
+            rulesAndPreferences: [
+              {
+                id: `f-${domain}`,
+                text: `Rule ${domain}`,
+                factKind: "preference" as const,
+                createdAt: ts,
+                validFrom: ts,
+                citations: [],
+              },
+            ],
+            keyFacts: [],
+            aliases: [],
+            unboundAliases: [],
+            mutedWorks: [],
+            downgradedTopics: [],
+          } satisfies LiteMemoryDrawerView,
+        };
       });
-      const lite = vi.fn(async (req: { op: string; domain?: "work" | "personal" }) => ({
-        memoryDrawer: makeView(req.domain ?? "work"),
-      }));
-      setVeloomClient({
-        loom2: { core: { lite } },
-      } as unknown as VeloomApi);
-
+      setVeloomClient({ loom2: { core: { lite } } } as unknown as VeloomApi);
       const onOpenChange = vi.fn();
-      const { rerender } = render(
-        <LoomiMemoryDrawer open onOpenChange={onOpenChange} loomiName="Loomi" initialDomain="work" />
+      const parentKeyDown = vi.fn();
+      const wrap = (domain: "work" | "personal") => (
+        <Dialog open onOpenChange={onOpenChange}>
+          <DialogContent>
+            <DialogTitle>Host</DialogTitle>
+            <div onKeyDown={parentKeyDown}>
+              <LoomiMemoryPanel active domain={domain} loomiName="Loomi" />
+            </div>
+          </DialogContent>
+        </Dialog>
       );
-
-      await waitFor(() => expect(screen.getByText("Rule for work")).toBeTruthy());
-      fireEvent.click(screen.getByRole("button", { name: "纠偏" }));
-      const editBox = screen.getByLabelText("纠偏内容");
-      expect(editBox).toBeTruthy();
-
+      const { rerender } = render(wrap("work"));
+      await waitFor(() => expect(screen.getByText("Rule work")).toBeTruthy());
+      fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+      const editBox = screen.getByLabelText("编辑记忆内容");
+      fireEvent.keyDown(editBox, { key: "Escape", isComposing: true, keyCode: 229 });
+      expect(screen.getByLabelText("编辑记忆内容")).toBeTruthy();
+      expect(onOpenChange).not.toHaveBeenCalled();
       fireEvent.keyDown(editBox, { key: "Escape" });
       expect(onOpenChange).not.toHaveBeenCalled();
-      expect(screen.queryByLabelText("纠偏内容")).toBeNull();
-
-      rerender(
-        <LoomiMemoryDrawer open={false} onOpenChange={onOpenChange} loomiName="Loomi" initialDomain="work" />
-      );
-      rerender(
-        <LoomiMemoryDrawer open onOpenChange={onOpenChange} loomiName="Loomi" initialDomain="personal" />
-      );
-      await waitFor(() => expect(screen.getByText("Rule for personal")).toBeTruthy());
+      expect(parentKeyDown).not.toHaveBeenCalled();
+      expect(screen.queryByLabelText("编辑记忆内容")).toBeNull();
+      rerender(wrap("personal"));
+      await waitFor(() => expect(screen.getByText("Rule personal")).toBeTruthy());
     });
 
-    it("ignores stale out-of-order responses in LoomiPreMeetingSheet", async () => {
+    it("ignores stale out-of-order responses in LoomiPreMeetingPanel", async () => {
       const first = deferred<{ preMeetingBrief: LitePreMeetingBriefView }>();
       const second = deferred<{ preMeetingBrief: LitePreMeetingBriefView }>();
       const lite = vi
@@ -530,18 +533,15 @@ describe("AuditTwoBatchHardeningUi", () => {
         .mockImplementationOnce(() => first.promise)
         .mockImplementationOnce(() => second.promise);
       setVeloomClient({ loom2: { core: { lite } } } as unknown as VeloomApi);
-
-      render(<LoomiPreMeetingSheet open onOpenChange={vi.fn()} initialQuery="Alice" />);
+      render(<LoomiPreMeetingPanel variant="inline" initialQuery="Alice" />);
       const searchInput = screen.getByLabelText("搜索人物或会议关键词");
       fireEvent.change(searchInput, { target: { value: "Bob" } });
       fireEvent.submit(searchInput.closest("form")!);
-
       await act(async () => {
         second.resolve(makeBrief("Bob", "Fresh Bob brief"));
         await Promise.resolve();
       });
       await waitFor(() => expect(screen.getByText("Fresh Bob brief")).toBeTruthy());
-
       await act(async () => {
         first.resolve(makeBrief("Alice", "Stale Alice brief"));
         await Promise.resolve();

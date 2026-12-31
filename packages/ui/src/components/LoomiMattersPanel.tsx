@@ -1,11 +1,5 @@
 import type { DeliveryReceipt } from "@veloom/shared/LoomDelivery";
-import type {
-  LiteCardView,
-  LiteDomain,
-  LiteUpcomingMeetingSummary,
-  LiteView,
-  LiteWorkView,
-} from "@veloom/shared/LoomLite";
+import type { LiteCardView, LiteView, LiteWorkView } from "@veloom/shared/LoomLite";
 import {
   BellOff,
   Calendar,
@@ -21,7 +15,7 @@ import {
   Search,
   Terminal,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { type AgentController, type AgentFilter, unfinished } from "../app/UseProactiveAgent.js";
@@ -30,8 +24,9 @@ import { useVeloomClient } from "../services/VeloomClient.js";
 import { useDeliveryHistory } from "./AgentDelivery.js";
 import { canRevoke, canVerify, needsAttention, statuses, time } from "./CoreDeliveryReviewParts.js";
 import { workDateFormatter } from "./LoomDateFormat.js";
+import { type LoomiBriefRightPanePayload, subscribeLoomiBriefInRightPane } from "./LoomiBriefEvents.js";
 import styles from "./LoomiMattersPanel.module.css";
-import { LoomiPreMeetingSheet } from "./LoomiPreMeetingSheet.js";
+import { extractOriginalFilePath, LoomiPreMeetingPanel } from "./LoomiPreMeetingPanel.js";
 import { isWorkbookPlanOp, openCard, type Product, productName, products, Risk } from "./LoomiProducts.js";
 
 export interface LoomiMatterItem {
@@ -186,6 +181,7 @@ export interface LoomiMattersPanelProps {
   onOpenChanges?: () => void;
   onOpenTerminal?: () => void;
   onOpenGlobalSearch?: () => void;
+  onOpenLocalFile?: (filePath: string, audioSeconds?: number) => void;
 }
 
 export function LoomiMattersPanel({
@@ -198,6 +194,7 @@ export function LoomiMattersPanel({
   onOpenChanges,
   onOpenTerminal,
   onOpenGlobalSearch,
+  onOpenLocalFile,
 }: LoomiMattersPanelProps) {
   const { t } = useT();
   const { view, filter, setFilter, pending, run } = agent;
@@ -240,10 +237,39 @@ export function LoomiMattersPanel({
   }
 
   const hasTools = Boolean(onOpenFiles || onOpenChanges || onOpenTerminal);
-  const [briefMeeting, setBriefMeeting] = useState<NonNullable<LiteView["upcomingMeetings"]>[number] | null>(
-    null
-  );
+  const [activeBrief, setActiveBrief] = useState<(LoomiBriefRightPanePayload & { seq: number }) | null>(null);
   const upcomingMeeting = view?.upcomingMeetings?.[0] ?? null;
+
+  useEffect(() => {
+    return subscribeLoomiBriefInRightPane((payload) => {
+      setActiveBrief((prev) => ({ ...payload, seq: (prev?.seq ?? 0) + 1 }));
+    });
+  }, []);
+
+  if (activeBrief) {
+    return (
+      <div className={styles.root} style={{ display: active ? "flex" : "none" }}>
+        <LoomiPreMeetingPanel
+          variant="pane"
+          domain={activeBrief.domain ?? activeBrief.meeting?.domain ?? "work"}
+          loomiName={loomiName}
+          initialMeeting={activeBrief.meeting ?? null}
+          initialQuery={activeBrief.query ?? ""}
+          initialBrief={activeBrief.initialBrief ?? null}
+          requestKey={activeBrief.seq}
+          onBack={() => setActiveBrief(null)}
+          onOpenOriginal={
+            onOpenLocalFile
+              ? (item) => {
+                  const filePath = extractOriginalFilePath(item);
+                  if (filePath) onOpenLocalFile(filePath, item.audioSeconds);
+                }
+              : undefined
+          }
+        />
+      </div>
+    );
+  }
 
   return (
     <div className={styles.root} style={{ display: active ? "flex" : "none" }}>
@@ -290,7 +316,17 @@ export function LoomiMattersPanel({
                 <Calendar size={12} aria-hidden="true" />{" "}
                 {t("lt.brief.upcomingBanner", { title: upcomingMeeting.title })}
               </span>
-              <Button size="sm" variant="ghost" onClick={() => setBriefMeeting(upcomingMeeting)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  setActiveBrief((prev) => ({
+                    domain: upcomingMeeting.domain ?? "work",
+                    meeting: upcomingMeeting,
+                    seq: (prev?.seq ?? 0) + 1,
+                  }))
+                }
+              >
                 {t("lt.brief.upcomingAction")}
               </Button>
             </div>
@@ -563,16 +599,6 @@ export function LoomiMattersPanel({
           </div>
         </section>
       )}
-      <LoomiPreMeetingSheet
-        open={Boolean(briefMeeting)}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) setBriefMeeting(null);
-        }}
-        domain={
-          (briefMeeting as (LiteUpcomingMeetingSummary & { domain?: LiteDomain }) | null)?.domain ?? "work"
-        }
-        initialMeeting={briefMeeting}
-      />
     </div>
   );
 }
