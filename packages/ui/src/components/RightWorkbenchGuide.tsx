@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { FileEntry } from "@veloom/shared";
+import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes";
 import {
   BarChart3,
   FileDiff,
@@ -11,13 +12,12 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import type { FileEntry } from "@veloom/shared";
-import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 
 const LOCAL_FILE_EXT_RE =
-  /\.(?:md|markdown|vmap|vchart|json|jsonc|jsonl|ts|tsx|js|jsx|mjs|cjs|css|scss|html|htm|py|go|rs|java|c|cpp|h|sh|sql|yaml|yml|toml|xml|txt|log|csv|tsv|xlsx?|docx?|pptx?|pdf|png|jpe?g|webp|gif|svg|mp4|mov|mp3|wav)$/i;
+  /\.(?:md|markdown|vmap|vchart|json|jsonc|jsonl|ts|tsx|js|jsx|mjs|cjs|css|scss|html|htm|py|go|rs|java|c|cpp|h|sh|sql|yaml|yml|toml|xml|txt|log|csv|tsv|xlsx?|xlsm|docx?|pptx?|pdf|png|jpe?g|webp|gif|svg|mp4|mov|mp3|wav)$/i;
 
 function looksLikeUrl(raw: string): boolean {
   const s = raw.trim();

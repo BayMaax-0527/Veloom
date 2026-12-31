@@ -412,6 +412,9 @@ export async function desktopAssets(root: string) {
   const files = [
     ...desktopEntries,
     "dist/desktop/CodexEphemeral.mjs",
+    ...readdirSync(join(root, "apps/desktop/src/VeloomOffice"))
+      .filter((name) => name.endsWith(".py"))
+      .map((name) => "dist/desktop/VeloomOffice/" + name),
     ...ui,
     ...icons,
     ...bundledPlugins,

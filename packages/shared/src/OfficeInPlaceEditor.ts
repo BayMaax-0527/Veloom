@@ -11,19 +11,23 @@ import {
 } from "./DocxBlockOps.js";
 import { deleteDocxTableRow, insertDocxTableRow, moveDocxParagraph } from "./DocxTableAndMoveOps.js";
 import { deleteCols, insertCols } from "./OfficeWorksheetColOps.js";
+
 export {
+  type DelimitedInPlaceEditResult,
   editDelimitedBuffer,
   editDelimitedInPlace,
   serializeDelimitedRows,
-  type DelimitedInPlaceEditResult,
 } from "./DelimitedInPlaceEditor.js";
+
 import type { DocxEditOp, XlsxCellScalar, XlsxEditOp } from "./OfficeEditTypes.js";
 import { elements, OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
+import { WorkbookStyles, WorksheetCells } from "./OfficeWorksheetCells.js";
+import { deleteRows, insertRows, updateStructuralFormulas } from "./OfficeWorksheetStructure.js";
 import {
   decodeXmlEntities,
   encodeXmlText,
-  replaceRunText,
   type OfficeWrite,
+  replaceRunText,
   writeBufferAtomically,
 } from "./OfficeXmlHelpers.js";
 import {
@@ -32,14 +36,13 @@ import {
   readBoundedZipText,
   type ZipByteTracker,
 } from "./SafeOfficeZip.js";
-import { WorkbookStyles, WorksheetCells } from "./OfficeWorksheetCells.js";
-import { deleteRows, insertRows, updateStructuralFormulas } from "./OfficeWorksheetStructure.js";
+
 export {
-  editPptxInPlace,
   editPptxBuffer,
-  replaceTextInDrawingXml,
+  editPptxInPlace,
   type PptxEditOp,
   type PptxInPlaceEditResult,
+  replaceTextInDrawingXml,
 } from "./PptxInPlaceEditor.js";
 export type { DocxEditOp, XlsxCellScalar, XlsxEditOp };
 
@@ -118,8 +121,8 @@ export async function editXlsxInPlace(
   ops: XlsxEditOp[],
   recheck?: () => Promise<void>
 ): Promise<XlsxInPlaceEditResult> {
-  if (extname(filePath).toLowerCase() !== ".xlsx") {
-    throw new Error("原地修改仅支持 .xlsx 工作簿格式");
+  if (![".xlsx", ".xlsm"].includes(extname(filePath).toLowerCase())) {
+    throw new Error("原地修改仅支持 .xlsx 或 .xlsm 工作簿格式");
   }
   if (!Array.isArray(ops) || ops.length === 0) {
     throw new Error("请至少提供一项 Excel 修改操作 (ops)");

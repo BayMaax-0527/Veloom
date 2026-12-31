@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
-import ExcelJS from "exceljs";
 import type {
   DocumentCompareCellChange,
   DocumentCompareSheetAlignMode,
@@ -20,10 +19,12 @@ import {
   readBoundedZipText,
 } from "@veloom/shared/SafeOfficeZip.js";
 import {
+  EmptyFormulaCaches,
   extractExcelJsCell,
-  parseXlsxOoxmlFallback,
   type ParsedSpreadsheetCell,
+  parseXlsxOoxmlFallback,
 } from "@veloom/shared/SpreadsheetOoxml.js";
+import ExcelJS from "exceljs";
 
 const MAX_CELL_CHANGES_PER_SHEET = 300;
 const MAX_TOTAL_CELL_CHANGES = 1_000;
@@ -133,6 +134,7 @@ function formatParsedCellForCompare(cell: ParsedSpreadsheetCell): CompareCell {
 
 async function loadXlsxCompareSheets(rawBuf: Buffer, signal?: AbortSignal): Promise<CompareSheet[]> {
   const zip = await loadBoundedOfficeZip(rawBuf);
+  const empty = new EmptyFormulaCaches();
   const tracker = { totalUncompressedBytes: 0 };
   for (const entry of Object.values(zip.files)) {
     signal?.throwIfAborted();
@@ -142,6 +144,7 @@ async function loadXlsxCompareSheets(rawBuf: Buffer, signal?: AbortSignal): Prom
       if (/<!(?:DOCTYPE|ENTITY)/i.test(xml)) {
         throw new Error(`Office XML 含不安全的 DOCTYPE/ENTITY 声明（${entry.name}）`);
       }
+      empty.inspect(entry.name, xml);
     } else {
       await readBoundedZipBuffer(entry, tracker, MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES);
     }
@@ -151,6 +154,7 @@ async function loadXlsxCompareSheets(rawBuf: Buffer, signal?: AbortSignal): Prom
   try {
     const candidate = new ExcelJS.Workbook();
     await candidate.xlsx.load(rawBuf as unknown as ExcelJS.Buffer);
+    empty.apply(candidate);
     if (candidate.worksheets.length > 0) workbook = candidate;
   } catch (err) {
     if (signal?.aborted) throw err;

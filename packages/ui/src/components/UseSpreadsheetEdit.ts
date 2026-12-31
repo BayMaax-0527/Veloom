@@ -50,7 +50,7 @@ export function useSpreadsheetEdit({
 }: UseSpreadsheetEditOptions) {
   const { t } = useT();
   const toast = useFloatingToast();
-  const isXlsx = filePath.toLowerCase().endsWith(".xlsx");
+  const isXlsx = /\.xls[xm]$/i.test(filePath);
   const isDelimited = /\.(?:csv|tsv)$/i.test(filePath);
   const canEditXlsx = (isXlsx || isDelimited) && Boolean(projectRoot);
   const supportsSheets = isXlsx;

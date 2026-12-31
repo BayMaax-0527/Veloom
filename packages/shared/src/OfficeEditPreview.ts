@@ -1,10 +1,10 @@
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
+import type { DocxEditOp, PptxEditOp, XlsxEditOp } from "./OfficeInPlaceEditor.js";
 import { OfficeWorkbookPackage } from "./OfficeWorkbookPackage.js";
 import { WorksheetCells } from "./OfficeWorksheetCells.js";
-import { MAX_OFFICE_ARCHIVE_BYTES } from "./SafeOfficeZip.js";
 import { safeSliceUtf16 } from "./OfficeXmlHelpers.js";
-import type { DocxEditOp, XlsxEditOp, PptxEditOp } from "./OfficeInPlaceEditor.js";
+import { MAX_OFFICE_ARCHIVE_BYTES } from "./SafeOfficeZip.js";
 
 const clip = (v: unknown) => {
   const s = String(v ?? "");
@@ -42,7 +42,7 @@ const MAX_PREVIEW_CHARS = 12_000;
 // Preview is advisory. Transformations still run under the existing lock and version check.
 export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEditOp | PptxEditOp)[]) {
   const lines: string[] = [];
-  const excel = extname(path).toLowerCase() === ".xlsx";
+  const excel = [".xlsx", ".xlsm"].includes(extname(path).toLowerCase());
   let book: OfficeWorkbookPackage | undefined;
   if (excel && ops.some((o) => o?.op === "set_cell")) {
     try {

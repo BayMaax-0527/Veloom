@@ -1,8 +1,8 @@
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import ExcelJS from "exceljs";
-import { DocumentTextWindow } from "./DocumentText.js";
 import type { DocumentContent, DocumentReadOptions } from "./DocumentReadContract.js";
+import { DocumentTextWindow } from "./DocumentText.js";
 import {
   convertLegacyOfficeViaSoffice,
   LegacyXlsNeedsSofficeError,
@@ -10,11 +10,16 @@ import {
 } from "./LegacyXlsReader.js";
 import {
   loadBoundedOfficeZip,
+  MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES,
   readBoundedZipBuffer,
   readBoundedZipText,
-  MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES,
 } from "./SafeOfficeZip.js";
-import { extractExcelJsCell, extractExcelJsImageCoords, parseXlsxOoxmlFallback } from "./SpreadsheetOoxml.js";
+import {
+  EmptyFormulaCaches,
+  extractExcelJsCell,
+  extractExcelJsImageCoords,
+  parseXlsxOoxmlFallback,
+} from "./SpreadsheetOoxml.js";
 
 function columnIndex(name: string) {
   let value = 0;
@@ -320,12 +325,13 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
   async function consumeXlsxBuffer(raw: Buffer): Promise<void> {
     const zip = await loadBoundedOfficeZip(raw);
     const tracker = { totalUncompressedBytes: 0 };
+    const empty = new EmptyFormulaCaches();
     // ExcelJS also inflates media and auxiliary entries. Validate before giving it the archive.
     for (const entry of Object.values(zip.files)) {
       opts.signal?.throwIfAborted();
       if (entry.dir) continue;
       if (/\.(xml|rels)$/i.test(entry.name)) {
-        await readBoundedZipText(entry, tracker);
+        empty.inspect(entry.name, await readBoundedZipText(entry, tracker));
       } else {
         await readBoundedZipBuffer(entry, tracker, MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES);
       }
@@ -334,6 +340,7 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
     try {
       const candidate = new ExcelJS.Workbook();
       await candidate.xlsx.load(raw as unknown as ExcelJS.Buffer);
+      empty.apply(candidate);
       if (candidate.worksheets.length > 0) book = candidate;
     } catch (err) {
       if (opts.signal?.aborted) throw err;

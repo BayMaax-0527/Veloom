@@ -123,7 +123,8 @@ export function replicationPrompt(binding: Binding) {
     "普通报表只凭技能和本期原料即可重建。只有不可重建的原生部件（宏、专有母版等）或本期缺少的期初、滚存数据才需参考件。可推导的版式和图表要用规则重建，不要要求用户每期提供模板、上月答案或额外选择字段。优先从原料识别期别、组织和单位。",
     "材料是本期数据，按本期要求识别表头、单位、期别、组织维度、重复小计和隐藏行的实际含义。可用 veloom_run_python 在任务目录 VELOOM_SCRATCH_DIR 实算。含隐私占位符的完整路径经 args 传到 sys.argv。跨段需要中间表时可用 relay.duckdb 交接，关闭连接后再读取。核对各段控制数、排除项和分项之和。",
     "保留可编辑的原生对象。Excel 金额按业务精度用 Decimal 算，核对活公式、实际引用和缓存。可从 veloom_office_kit 导入 write_dual_formula 和 finalize_xlsx_dual_cache。用 values={} 收集 values.update(write_dual_formula(ws, coord, '=公式', 独立计算值, number_format=None))，最后一次 wb.save(path) 后调用 finalize_xlsx_dual_cache(path, values)。",
-    "明细和汇总分别按目标规则排序。表格扩缩时同步调整跨表引用、图表各系列与位置，按实际锚点及与表尾的间隔复现。PPT、Word 同步核对内容、分页、图表和样式。",
+    "提炼时用 inspect_xlsx_anatomy(path) 建立原件基线，按业务排序，用 expand_dynamic_band(ws, 起始行, 原行数, 新行数) 调整明细。透视表、切片器或宏工作簿用 swap_pivot_or_dashboard_source(原件, 新件, {表名: {单元格: 值}}) 保留原包及扩展名，也支持按区域替换。对最终文件用 audit_xlsx_completeness(path, expected_census=None) 核验公式、缓存、图表和结构，并从来源独立核算。保留宏不等于执行过宏。外部重算只用于副本交叉验证。",
+    "PPT、Word 可用同一库的 inspect_pptx_reference、paginate_pptx_text、replace_pptx_chart、apply_pptx_timing_preset、inspect_docx_reference、update_docx_content、set_docx_pagination、audit_docx_content。用 help 查看所需函数。按本期结论安排论证、续页和节奏，联动更新图表、正文、表格及引用。",
     "先查现有证据并完成可独立推进的部分。同一结果可能来自多种规则，如逐笔抵销与固定占比，本期恰好相等不能决定长期口径。把仍影响结果、需要用户决定的差异按根因合并，在同一轮问清，说明影响及可选解释。无疑点直接推进。",
     learn
       ? "本次交付是技能。将候选总纲 SKILL.md 和需要的业务分片 shards/<name>.md 放在任务目录，说明适用场景、来源识别、分片依赖、推导、例外、交付及核对方法。记录足以重建布局、样式、可变边界、公式和原生对象的参数。区分长期规则和本期特例，去掉本机路径和样本答案。"

@@ -122,7 +122,7 @@ export function extractExcelJsCell(cell: ExcelJS.Cell, col: number): ParsedSprea
 export function formatExcelJsPreviewCell(cell: ExcelJS.Cell): string {
   let val: unknown;
   try {
-    val = cell.value;
+    val = cell.type === ExcelJS.ValueType.Formula ? (cell.result ?? cell.value) : cell.value;
   } catch {
     return "";
   }
@@ -290,9 +290,12 @@ async function readRelations(
   const dir = posix.dirname(partPath);
   const relsPath = posix.join(dir, "_rels", `${posix.basename(partPath)}.rels`);
   const relsEntry = findZipEntry(zip, relsPath);
+  return parseRelations(dir, relsEntry ? await readBoundedZipText(relsEntry, tracker) : "");
+}
+
+function parseRelations(dir: string, xml: string) {
   const out = new Map<string, { target: string; type: string }>();
-  if (!relsEntry) return out;
-  const xml = await readBoundedZipText(relsEntry, tracker);
+  if (!xml) return out;
   const root = parseLenientXml(xml);
   if (!root) return out;
   for (const rel of elementsByLocalName(root, "Relationship")) {
@@ -304,6 +307,43 @@ async function readRelations(
     out.set(id, { target: resolveRelTarget(dir, target), type });
   }
   return out;
+}
+
+// ExcelJS collapses a cached empty string and a missing result into undefined.
+// Keep only explicit empty strings during the existing bounded XML pass.
+export class EmptyFormulaCaches {
+  private workbook = "";
+  private rels = "";
+  private readonly byPart = new Map<string, Array<{ row: number; col: number }>>();
+  inspect(part: string, xml: string) {
+    if (part === "xl/workbook.xml") this.workbook = xml;
+    else if (part === "xl/_rels/workbook.xml.rels") this.rels = xml;
+    else if (part.startsWith("xl/worksheets/") && /\bt\s*=\s*["']str["']/.test(xml)) {
+      const addresses = [];
+      for (const match of xml.matchAll(
+        /<c\s+([^<>]*\bt\s*=\s*["']str["'][^<>]*)>\s*<f\b[^<>]*(?:\/>|>[^<]*<\/f>)\s*<v\s*(?:\/>|><\/v>)/g
+      )) {
+        const coord = parseCellAddress(/\br\s*=\s*["']([^"']+)["']/.exec(match[1]!)?.[1] ?? "");
+        if (coord) addresses.push(coord);
+      }
+      if (addresses.length) this.byPart.set(part, addresses);
+    }
+  }
+  apply(book: ExcelJS.Workbook) {
+    if (!this.byPart.size) return;
+    const root = parseLenientXml(this.workbook);
+    if (!root) return;
+    const rels = parseRelations("xl", this.rels);
+    for (const sheet of elementsByLocalName(root, "sheet")) {
+      const part = rels.get(attrByLocalName(sheet, "id"))?.target;
+      const ws = book.getWorksheet(sheet.getAttribute("name") ?? "");
+      if (!part || !ws) continue;
+      for (const { row, col } of this.byPart.get(part) ?? []) {
+        const cell = ws.findRow(row)?.findCell(col);
+        if (cell?.type === ExcelJS.ValueType.Formula && cell.result == null) cell.model.result = "";
+      }
+    }
+  }
 }
 
 async function parseDateStyles(zip: JSZip, tracker: ZipByteTracker): Promise<Set<number>> {
@@ -538,7 +578,7 @@ export async function parseXlsxOoxmlFallback(
             }
           }
 
-          if (formula && rawV === undefined && !text) {
+          if (formula && !text && (!vEl || (type !== "str" && !rawV?.trim()))) {
             issue = "公式无缓存值";
           }
 

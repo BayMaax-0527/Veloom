@@ -162,7 +162,7 @@ export async function executeOfficeExtraWorkspaceTool(
     const recheck = await guardDocumentEdit(ctx.projectRoot, rawPath, targetPath, grant, ctx.signal);
     const empty = name === "veloom_edit_xlsx" && emptyAppendResult(ops);
     if (empty) return { isError: true, outputText: JSON.stringify({ ...empty, relativePath: label }) };
-    const formatLabel = name === "veloom_edit_xlsx" ? "Excel (.xlsx)" : "Word (.docx)";
+    const formatLabel = name === "veloom_edit_xlsx" ? "Excel (" + extname(label) + ")" : "Word (.docx)";
     if (
       !(await ctx.permit({
         kind: "edit",

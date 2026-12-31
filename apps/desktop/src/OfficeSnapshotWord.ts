@@ -81,9 +81,11 @@ async function tableHtml(tbl: Element, render: (cell: Element) => Promise<string
       ? "border:0.5pt solid currentColor;"
       : "";
   const merged = new Map<number, { span: number }>();
+  let headerRows = 0;
   const rows: Array<() => string> = [];
   for (const tr of directChildren(tbl, "tr")) {
     const row = child(tr, "trPr");
+    if (headerRows === rows.length && on(child(row, "tblHeader"))) headerRows++;
     const h = amount(child(row, "trHeight"));
     const style =
       (h ? `height:${h / 20}pt;` : "") + (on(child(row, "cantSplit")) ? "break-inside:avoid;" : "");
@@ -114,7 +116,11 @@ async function tableHtml(tbl: Element, render: (cell: Element) => Promise<string
     }
     rows.push(() => `<tr style="${style}">${cells.map((build) => build()).join("")}</tr>`);
   }
-  return `<table style="width:${width};${tableBorder}"><colgroup>${grid}</colgroup>${rows.map((build) => build()).join("")}</table>`;
+  const content = rows.map((build) => build());
+  const head = headerRows
+    ? `<thead style="break-inside:avoid">${content.splice(0, headerRows).join("")}</thead>`
+    : "";
+  return `<table style="width:${width};${tableBorder}"><colgroup>${grid}</colgroup>${head}<tbody>${content.join("")}</tbody></table>`;
 }
 
 // Word content controls and hyperlinks wrap paragraphs or runs without changing their order.

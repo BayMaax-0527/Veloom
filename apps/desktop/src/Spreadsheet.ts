@@ -1,28 +1,28 @@
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
-import { runFileJob } from "./FileJob.js";
-import { officeWorkerSemaphore } from "./LocalMediaLimiter.js";
-import { computeBufferSha256 } from "./FileSnapshotStore.js";
-import ExcelJS from "exceljs";
-import JSZip from "jszip";
-import { windowWorksheet, type SheetWindow } from "./SpreadsheetWindow.js";
+import type {
+  SpreadsheetPreviewData,
+  SpreadsheetSearchLocation,
+  SpreadsheetSheetPreview,
+} from "@veloom/shared";
 import { sniffDelimitedEncoding } from "@veloom/shared/DocumentSpreadsheet.js";
 import {
   convertLegacyOfficeViaSoffice,
   LegacyXlsNeedsSofficeError,
   parseLegacyXlsBuffer,
 } from "@veloom/shared/LegacyXlsReader.js";
-import type {
-  SpreadsheetPreviewData,
-  SpreadsheetSearchLocation,
-  SpreadsheetSheetPreview,
-} from "@veloom/shared";
 import {
+  EmptyFormulaCaches,
   formatExcelJsPreviewCell,
-  parseXlsxOoxmlFallback,
   type ParsedSpreadsheetCell,
   type ParsedSpreadsheetSheet,
+  parseXlsxOoxmlFallback,
 } from "@veloom/shared/SpreadsheetOoxml.js";
+import ExcelJS from "exceljs";
+import JSZip from "jszip";
+import { runFileJob } from "./FileJob.js";
+import { computeBufferSha256 } from "./FileSnapshotStore.js";
+import { officeWorkerSemaphore } from "./LocalMediaLimiter.js";
 import {
   loadBoundedOfficeZip,
   MAX_OFFICE_SINGLE_XML_BYTES,
@@ -31,6 +31,7 @@ import {
   readBoundedZipText,
   type ZipByteTracker,
 } from "./SafeOfficeZip.js";
+import { type SheetWindow, windowWorksheet } from "./SpreadsheetWindow.js";
 
 const MAX_ROWS = 200;
 const MAX_COLS = 40;
@@ -98,7 +99,7 @@ function formatFallbackPreviewCell(cell?: ParsedSpreadsheetCell): string {
     if (/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/.test(cell.text)) return cell.text.slice(0, 10);
     return cell.text;
   }
-  if (cell.formula && cell.formula !== "[shared]") {
+  if (cell.issue && cell.formula && cell.formula !== "[shared]") {
     return cell.formula.startsWith("=") ? cell.formula : `=${cell.formula}`;
   }
   return cell.issue ?? "";
@@ -131,6 +132,7 @@ const LARGE_XLSX_OOXML_FASTPATH_BYTES = 8 * 1024 * 1024;
 async function readWorkbook(source: string | Buffer, view?: SheetWindow): Promise<LoadedWorkbook> {
   const rawBuf = typeof source === "string" ? await readFile(source) : source;
   let zip: JSZip | null = await loadBoundedOfficeZip(rawBuf);
+  const empty = new EmptyFormulaCaches();
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
   const entries = Object.values(zip.files);
   const worksheet = /^xl\/worksheets\/sheet\d+\.xml$/i;
@@ -149,6 +151,7 @@ async function readWorkbook(source: string | Buffer, view?: SheetWindow): Promis
       if (/<!(?:DOCTYPE|ENTITY)/i.test(xml)) {
         throw new Error(`Office XML 含不安全的 DOCTYPE/ENTITY 声明（${entry.name}）`);
       }
+      if (rawBuf.byteLength < LARGE_XLSX_OOXML_FASTPATH_BYTES) empty.inspect(entry.name, xml);
       if (compact && view) {
         const window = worksheet.test(entry.name) ? windowWorksheet(xml, view) : undefined;
         if (window) changed = true;
@@ -174,6 +177,7 @@ async function readWorkbook(source: string | Buffer, view?: SheetWindow): Promis
       compact = undefined;
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(subset as unknown as ExcelJS.Buffer);
+      empty.apply(workbook);
       if (workbook.worksheets.length) return { kind: "exceljs", workbook, compact: true };
     } catch {
       // Retry unmodified bytes for linked or unusual workbook structures.
@@ -185,6 +189,7 @@ async function readWorkbook(source: string | Buffer, view?: SheetWindow): Promis
   try {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(rawBuf as unknown as ExcelJS.Buffer);
+    empty.apply(workbook);
     if (workbook.worksheets.length > 0) {
       return { kind: "exceljs", workbook };
     }

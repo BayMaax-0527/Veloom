@@ -1,33 +1,35 @@
-import { decodeHtmlEntities, safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
-import { t } from "@veloom/shared/I18nRuntime.js";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { t } from "@veloom/shared/I18nRuntime.js";
+import { decodeHtmlEntities, safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import {
   isPrivateOrReservedIp,
-  pinPublicWebRoute,
-  pinnedWebSocketOptions,
-  publicWebHostname,
   type PublicWebRoute,
+  pinnedWebSocketOptions,
+  pinPublicWebRoute,
+  publicWebHostname,
 } from "./PublicWebDns.js";
+
 export { isPrivateOrReservedIp };
+
 import { relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import {
+  type DocumentScope,
   documentReadSchema,
   documentToolDescription,
   readDocumentTool,
-  type DocumentScope,
 } from "@veloom/shared/DocumentReader.js";
-import { z } from "zod";
 import { readEditableText, resolveProjectPath, saveEditableText } from "@veloom/shared/ProjectFiles.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import type { WebSearchProviderId, WebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
+import { z } from "zod";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
-import { applyMultiHunkTextEdits, applyTolerantTextEdit } from "./WorkspaceFileEdit.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
+import { applyMultiHunkTextEdits, applyTolerantTextEdit } from "./WorkspaceFileEdit.js";
 import {
   executeOfficeExtraWorkspaceTool,
   OFFICE_EXTRA_WORKSPACE_TOOLS,
@@ -130,13 +132,13 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
     name: "veloom_edit_xlsx",
     kind: "edit",
     description:
-      "Edit an existing Excel (.xlsx) workbook in place inside the current project while preserving existing formatting, styles, formulas, and untouched sheets.",
+      "Edit an existing Excel (.xlsx or .xlsm) workbook in place inside the current project while preserving existing formatting, styles, formulas, and untouched sheets.",
     inputSchema: {
       type: "object",
       properties: {
         path: {
           type: "string",
-          description: "Relative or absolute path to an existing .xlsx file inside the project",
+          description: "Relative or absolute path to an existing .xlsx or .xlsm file inside the project",
         },
         ops: {
           type: "array",

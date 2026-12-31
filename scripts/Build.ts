@@ -1,8 +1,8 @@
-import { buildCodexAdapter } from "./BuildCodexAdapter.js";
-import { mkdir } from "node:fs/promises";
+import { cp, mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { buildCodexAdapter } from "./BuildCodexAdapter.js";
 import { buildWorkspaceMcp } from "./BuildWorkspaceMcp.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -11,6 +11,10 @@ await mkdir(join(root, "dist", "desktop"), { recursive: true });
 await mkdir(join(root, "dist", "workspace-mcp"), { recursive: true });
 
 await Promise.all([
+  cp(join(root, "apps/desktop/src/VeloomOffice"), join(root, "dist/desktop/VeloomOffice"), {
+    recursive: true,
+    filter: (path) => path.endsWith("VeloomOffice") || path.endsWith(".py"),
+  }),
   buildCodexAdapter(root),
   build({
     entryPoints: ["SheetWorker", "BackupWorker"].map((name) => join(root, "apps/desktop/src", name + ".ts")),
