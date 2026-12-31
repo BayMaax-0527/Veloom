@@ -6,7 +6,7 @@ import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
-import { useVeloomClient } from "../services/VeloomClient.js";
+import { useOptionalVeloomClient } from "../services/VeloomClient.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import styles from "./LoomiMemoryPanel.module.css";
 
@@ -36,7 +36,7 @@ export function LoomiMemoryPanel({
   onChanged,
 }: LoomiMemoryPanelProps) {
   const { t } = useT();
-  const client = useVeloomClient();
+  const client = useOptionalVeloomClient();
   const [data, setData] = useState<LiteMemoryDrawerView | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -82,6 +82,7 @@ export function LoomiMemoryPanel({
 
   const load = useCallback(
     async (targetDomain: LiteDomain): Promise<LiteMemoryDrawerView | null> => {
+      if (!client) return null;
       const seq = ++loadSeqRef.current;
       setLoading(true);
       try {
@@ -116,13 +117,13 @@ export function LoomiMemoryPanel({
 
   const mutate = async (
     keyId: string,
-    fn: () => Promise<unknown>,
+    fn: (veloom: NonNullable<typeof client>) => Promise<unknown>,
     onAfterReload?: (reloaded: LiteMemoryDrawerView | null) => void
   ) => {
-    if (busyId !== null) return;
+    if (busyId !== null || !client) return;
     setBusyId(keyId);
     try {
-      await fn();
+      await fn(client);
       if (!mountedRef.current) return;
       setEditingId(null);
       const reloaded = await load(domainRef.current);
@@ -144,8 +145,8 @@ export function LoomiMemoryPanel({
     setReceipt(null);
     void mutate(
       "quick-add",
-      async () => {
-        await client.loom2.core.lite({
+      async (veloom) => {
+        await veloom.loom2.core.lite({
           op: "addStyleRule",
           domain: domainRef.current,
           text: trimmed,
@@ -164,15 +165,17 @@ export function LoomiMemoryPanel({
   const handleSaveEdit = (item: FlatMemoryItem) => {
     const trimmed = draftText.trim();
     if (busyId !== null || !trimmed) return;
-    void mutate(item.id, () => client.loom2.core.lite({ op: "correct", factId: item.id, text: trimmed }));
+    void mutate(item.id, (veloom) =>
+      veloom.loom2.core.lite({ op: "correct", factId: item.id, text: trimmed })
+    );
   };
 
   const handleForget = (item: FlatMemoryItem) => {
     const useStopPref = item.listKind === "preference" && item.fact.factKind === "preference";
-    void mutate(item.id, () =>
+    void mutate(item.id, (veloom) =>
       useStopPref
-        ? client.loom2.core.lite({ op: "stopPreference", factId: item.id })
-        : client.loom2.core.lite({ op: "withdrawFact", factId: item.id, domain: domainRef.current })
+        ? veloom.loom2.core.lite({ op: "stopPreference", factId: item.id })
+        : veloom.loom2.core.lite({ op: "withdrawFact", factId: item.id, domain: domainRef.current })
     );
   };
 
@@ -239,7 +242,7 @@ export function LoomiMemoryPanel({
                 if (!targetId) return;
                 void mutate(
                   `undo:${targetId}`,
-                  () => client.loom2.core.lite({ op: "stopPreference", factId: targetId }),
+                  (veloom) => veloom.loom2.core.lite({ op: "stopPreference", factId: targetId }),
                   () => setReceipt(null)
                 );
               }}
@@ -350,8 +353,8 @@ export function LoomiMemoryPanel({
                     variant="ghost"
                     disabled={busyId !== null}
                     onClick={() =>
-                      void mutate(w.workId, () =>
-                        client.loom2.core.lite({
+                      void mutate(w.workId, (veloom) =>
+                        veloom.loom2.core.lite({
                           op: "update",
                           workId: w.workId,
                           revision: w.revision,
@@ -374,8 +377,8 @@ export function LoomiMemoryPanel({
                     variant="ghost"
                     disabled={busyId !== null}
                     onClick={() =>
-                      void mutate(topic.id, () =>
-                        client.loom2.core.lite({ op: "stopPreference", factId: topic.id })
+                      void mutate(topic.id, (veloom) =>
+                        veloom.loom2.core.lite({ op: "stopPreference", factId: topic.id })
                       )
                     }
                   >
