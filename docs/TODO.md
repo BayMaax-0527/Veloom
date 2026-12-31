@@ -1,7 +1,7 @@
 # Veloom 开发待办与路线清单（TODO）
 
 > **更新日期**：2026-12-30 · **当前基线**：`Loomi v2 记忆与主动升级 + LDCE 声明式上下文工程 + @loomer/core (Loomer) 独立抽离 + Apache-2.0 开源 + Veloom Surface + Chrome 式多窗口可拆卸工作台 + 解耦本地存储与加密无损备份 + Computer Use Live Monitor + 通用底座 + 全栈发布级工程加固`
-> **权威文档**：[架构与安全总纲](architecture.md) · [脉络记忆升级方案（已落地）](LoomMemoryPlan.md) · [核心通用底座能力增强方案](CoreCapabilitiesPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
+> **权威文档**：[架构与安全总纲](architecture.md) · [脉络记忆升级方案（已落地）](LoomMemoryPlan.md) · [核心通用底座能力增强方案](CoreCapabilitiesPlan.md) · [通用办公基础能力补齐方案](OfficeFoundationsPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
 
@@ -45,7 +45,7 @@
 
 ## 三、下一阶段主闭环纵深增强待办（P1 · 严守薄本体与可控原则）
 
-以下 5 项均严格服务于「多源只读采集 → 证据记忆 → 预制草稿/Diff → 人工审阅签发」主闭环，不膨胀为重型套件、不引入云端账号、零静默外发：
+以下主闭环纵深项与通用办公基础补齐六波次（完整逐波技术规格与行数拆分守卫详见 [通用办公基础能力补齐方案（OfficeFoundationsPlan.md）](OfficeFoundationsPlan.md)）均严守薄本体原则，不膨胀为重型套件、不引入云端账号、零静默外发：
 
 - [x] **VEL-DEEP-01 · 全局与 Loomi 隐私模式开关及隐私信息模型无缝路由**（2026-12-31 已合入）
   - **极简两元素配置（全局配置 + Loomi 继承或单独覆盖）**：
@@ -55,18 +55,28 @@
 - [x] **VEL-DEEP-02 · 交付闭环反哺深化：外发后自然跟进追踪与《写作/汇报风格卡》**（2026-12-31 已合入）
   - **外发后逾期跟进（零新表）**：将经 [ActionJournal.ts](../packages/context-loom/src/lite/ActionJournal.ts) 签发 `verified` 且含明确对方回复/确认预期的外发事项，自然接入 [LoomWorkWaiting.ts](../packages/context-loom/src/lite/LoomWorkWaiting.ts) 单层前置等待——对方按时回复自动销项，超期未回才温和浮出轻量跟进草稿卡；
   - **《个人口吻与汇报风格卡》**：从用户在右栏对 Loomi 草稿反复人工修订的语气、称呼与结构差异中提炼显式风格条（按对象/场景挂载，支持随时查看、编辑与一键停用），让预制草稿越用越贴合本人表达习惯。
-- [ ] **VEL-DEEP-03 · 音视频与会议记录显式汇入 Loomi 证据链**
+- [x] **VEL-DEEP-03 · 音视频与会议记录显式汇入 Loomi 证据链**（2026-12-31 已合入）
   - **薄接线与开放标准文件边界（不造重型独立会议软件、绝不静默监听系统音频）**：空间内音视频（`.m4a` / `.mp3` / `.wav` / `.mp4` / `.mov` / `.webm` 等）支持一键「转写为文档」或「转写并归入 Loomi」，经本机离线 `sherpa-onnx` 生成同目录伴生标准 `.md`（复用 `<!-- veloom-audio: ... -->` 与 `[MM:SS]` 边录边写格式，方便修正 ASR 错字与复用）；Markdown 边录边写文档支持显式点击「归入 Loomi 脉络」；全局快捷收集箱拖入临时录音直入当日记录不污染项目目录；
   - **原声锚点回跳（等待用户手动点播）**：引文透出文件定位与时间戳，点击引文打开右栏伴生 `.md` 高亮定位对应 `[MM:SS]` 行并就绪音频进度条，等待用户手动点播核实原话，口头拍板与邮件/表格数据自动触发双时态更新与冲突核对。
 - [x] **VEL-DEEP-04 · 「会前 30 秒人物/事项速览」与极简透明「Loomi 记忆抽屉」**（2026-12-31 已合入）
   - **会前速览（零持久缓存表，纯按需实时投影）**：联动日历临近会议参会人或 `⌘K` 人物检索，复用 [LoomEntityAliases.ts](../packages/context-loom/src/lite/LoomEntityAliases.ts) 1-Hop 别名图实时拼出一页只读速览（未结待办、对方承诺、我方承诺、最近关键原件与适用约束）；
   - **Loomi 记忆抽屉（不做重型星图，只做极简四列表）**：透明呈现 `硬约束与偏好`、`已沉淀关键事实`、`人物别名归并` 与 `已降噪静音项`，每条附生效时间与原文引文链接，支持一键修改（触发 Principal 纠偏锁）、撤回、解除误合并别名或取消误静音。
-- [ ] **VEL-DEEP-05 · 应用内轻量看图缩放批注与发前隐私打码弹层（零外部依赖 · 严守非全局截屏工具边界）**
-  - **明确定位与轻量实现（0 KB 外部 npm 依赖）**：不触碰系统全局截屏热键与屏幕录制权限，不膨胀为独立截图/修图软件；直接将 [ChatAttachments.tsx](../packages/ui/src/components/ChatAttachments.tsx) 现有的 `AttachmentImageLightbox`（联动 [SafeMediaPreview.tsx](../packages/ui/src/components/SafeMediaPreview.tsx) 与 [ImageZoomStage.tsx](../packages/ui/src/components/ImageZoomStage.tsx)）原地升级为纯原生 SVG 矢量交互层 + 离屏 Canvas 合成的轻量双模式弹层（按职责拆分为 PascalCase 子模块，严守单文件 ≤ 950 行与双主题视觉 Token 规范，主对话与 Loomi 共用）：
-    1. **对话内预览 AI 生成图 / 工具截图（「指哪改哪」隐式派生追问）**：默认提供滚轮/触控板无级缩放、拖拽平移与适应窗口；悬浮极简胶囊工具栏（框选、箭头、序号标点 `①②③`、文字批注、撤销/清空）；**落笔即在内存隐式克隆底图副本**（绝不污染历史消息原图或项目磁盘文件），点击「带批注追问」一键生成新 `PromptAttachment` 填入当前输入框并自动聚焦；
-    2. **输入框待发图片展开编辑（「发前脱敏 + 降噪」闭环）**：在缩放与基础批注之上，额外开放**隐私打码（大颗粒均值像素马赛克 / 实心色块遮盖，禁用可逆浅高斯模糊）**与**极简裁剪**；草稿未发送前仅在内存保留矢量层支持二次微调，发送或切换会话后立即销毁原图内存引用。
-  - **不可逆像素烤死（Burn-in）与本地磁盘路径断联安全铁律**：保存回 `PromptAttachment.dataBase64` 时按原图物理分辨率在离屏 Canvas 压平光栅化为全新扁平 PNG（天然剥离 EXIF / GPS 元数据，不超过 `MAX_CHAT_IMAGE_BYTES` 15 MB 上限）；针对从本地磁盘拖入或选中的图片文件（见 [ChatAttachments.ts](../apps/desktop/src/ChatAttachments.ts)），**一旦发生打码、裁剪或批注修改，必须自动清空该附件对象的 `path` 与 `relativePath`（降级为纯内存脱敏图片附件并撤销该次拖入新增的原路径读取授权，且绝不回写覆盖用户磁盘原文件）**，防止本地 ACP CLI 引擎绕过脱敏 `dataBase64` 直接读取磁盘未打码原图。
-
+- [ ] **VEL-OFFICE-CLIPBOARD（Wave 1）· AI 回复富格式双通道复制与对话表格直贴 Excel / 导出 `.xlsx`**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.1）
+  - **富格式无缝带出**：在 [MessageTimeline.tsx](../packages/ui/src/components/MessageTimeline.tsx)、[LoomiCards.tsx](../packages/ui/src/components/LoomiCards.tsx) 与 [RightAgentWorkCards.tsx](../packages/ui/src/components/RightAgentWorkCards.tsx) 默认通过 `ClipboardItem` 同时写入带内联排版样式的纯净 `text/html` 与清洗版 `text/plain`（直贴微信/飞书/钉钉/Word/邮件保留层级与表格边框），次级菜单保留「复制原始 Markdown」；
+  - **对话表格悬浮操作**：在 [MarkdownView.tsx](../packages/ui/src/components/MarkdownView.tsx) 表格右上角提供一键「复制表格（TSV + HTML 直贴 Excel 零错位）」与「导出 `.xlsx`」（主进程 `exceljs` 自适应列宽 + [CoreExportFiles.ts](../apps/desktop/src/CoreExportFiles.ts) 防覆盖防回流落盘）。
+- [ ] **VEL-DEEP-05（Wave 2）· 应用内轻量看图缩放批注与发前隐私打码弹层（零外部依赖 · 严守非全局截屏工具边界）**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.2）
+  - **双模式极简闭环（0 KB 外部 npm 依赖，主对话与 Loomi 共用）**：不触碰系统全局截屏热键与录屏权限；将 [ChatAttachments.tsx](../packages/ui/src/components/ChatAttachments.tsx) 的 `AttachmentImageLightbox` 抽离升级为独立 PascalCase 模块群（联动 [SafeMediaPreview.tsx](../packages/ui/src/components/SafeMediaPreview.tsx) 与 [ImageZoomStage.tsx](../packages/ui/src/components/ImageZoomStage.tsx)）——对话内看图支持无级缩放平移与框选/箭头/`①②③` 序号标点/文字，落笔隐式克隆内存副本并一键「带批注追问」；输入框待发图片额外开放不可逆大颗粒均值马赛克/纯色打码与极简裁剪（发送后即焚内存原图）；
+  - **像素烤死与本地磁盘路径强制断联**：离屏 Canvas 按原图物理分辨率压平导出扁平 PNG 并剥离 EXIF/GPS；对本地拖入图片（见 [ChatAttachments.ts](../apps/desktop/src/ChatAttachments.ts)）一旦打码/裁剪/批注，强制清空 `path` / `relativePath` / `documentRef` 并撤销本次拖入新增的临时外部路径授权（绝不覆写磁盘原文件），杜绝本地 ACP CLI 绕过脱敏 `dataBase64` 直读磁盘原图。
+- [ ] **VEL-OFFICE-SCOPED-REF（Wave 3）· 全预览器「局部区域引用」统一芯片化收口**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.3）
+  - **消除丢参与输入框文本污染**：扩展 [CoreTypes.ts](../packages/shared/src/CoreTypes.ts) `PromptAttachment.docScope` 对接 [DocumentReader.ts](../packages/shared/src/DocumentReader.ts) 既有页码/行列/段落选择器；修复右栏 [DocumentPreviewStage.tsx](../packages/ui/src/components/DocumentPreviewStage.tsx) 导图选区丢失 `nodeIds`，将表格/PDF/Word/PPT 浮条提问统一收口为结构化局部范围附件芯片（不再往 `textarea` 硬塞大段模板文本）；
+  - **左缘胶囊选区感知与多页缩略图选区**：升级 [RightWorkbenchSendToAiPill.tsx](../packages/ui/src/components/RightWorkbenchSendToAiPill.tsx) 优先发送当前活跃局部选区（下拉可切换整文件），并在 [PdfPageThumbRail.tsx](../packages/ui/src/components/PdfPageThumbRail.tsx) 与 [PptSlideThumbRail.tsx](../packages/ui/src/components/PptSlideThumbRail.tsx) 支持 `Shift / ⌘` 多选连续或区间页一键引用追问。
+- [ ] **VEL-OFFICE-FORMATS（Wave 4）· 四大真实收件盲区格式直通（`.xls` / `.heic` / `.zip` / `.eml`）**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.4）
+  - **真假 `.xls` 双路解析与 `.heic` 视觉入栈**：先将 [SpaceViewEditorStage.tsx](../packages/ui/src/components/SpaceViewEditorStage.tsx)（~944 行）子分支抽离降行；嗅探伪装成 `.xls` 的 HTML/XML/CSV（含 `gb18030`）纯 TS 直解，真实 OLE2 `.xls` 走轻量 BIFF8 只读提取或无头 `soffice` 回退（同步覆盖旧版 `.ppt`）；主进程将 iPhone `.heic`/`.heif` 隔离转码为标准 JPEG 字节流打通多模态识图与发前打码；
+  - **`.zip` 免解压透视与 `.eml` 原件只读预览**：复用 [SafeArchiveExtract.ts](../apps/desktop/src/SafeArchiveExtract.ts) 防炸弹/防穿越守卫实现 `.zip` 树状目录只读透视与一键安全解压；纯 TS 解析 `.eml` 信头、正文与内嵌附件提取，离线沙箱 100% 阻断外链追踪像素。
+- [ ] **VEL-OFFICE-COMPARE（Wave 5）· 非 Git 任意双文档确定性对比（合同/报价单红线核对）**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.5）
+  - **零 Token 段落与单元格级精确 Diff**：新建独立面板挂载至 [RightChangesTab.tsx](../packages/ui/src/components/RightChangesTab.tsx) 并列「文档对比」子标签（非 Git 办公文件夹默认选中）及空间文件右键菜单；复用 `DocumentReader.ts` + `diff` 对任意两份 `.docx` / `.pdf` / `.xlsx` / `.csv` / `.md` 执行确定性段落词级或表格单元格级对比，并支持一键将真实差异块送交 AI 评估风险。
+- [ ] **VEL-OFFICE-BATCH-PACK（Wave 6）· 空间文件树多选零 Token 快捷合件与干净打包**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.6）
+  - **独立菜单子模块挂载**（不膨胀 ~908 行的 [WorkspaceFileTree.tsx](../packages/ui/src/components/WorkspaceFileTree.tsx)）：多选 PDF + 图片（发票/凭证）调用 `pdf-lib` 按序自适应拼合单份 A4 PDF；多选文件/目录调用 `zip-stream` 流式输出干净 `.zip`（自动过滤 `.DS_Store`、`Thumbs.db`、`.assets` 等系统杂项）。
 ---
 
 ## 四、已落地阶段性里程碑（2026-12-26 – 2026-12-30 收口）
