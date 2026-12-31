@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { protocol, session, type WebContents } from "electron";
 import {
   buildSandboxHtmlDocument,
-  SRC_DOC_PREVIEW_CSP,
+  buildSandboxResponseCsp,
+  parseSandboxRequestUrl,
   type SurfaceAppOptions,
 } from "@veloom/shared/HtmlPreviewCsp.js";
 
@@ -33,7 +34,7 @@ function deletePending(url: string): PendingSandboxEntry | undefined {
   return entry;
 }
 
-export { buildSandboxHtmlDocument };
+export { buildSandboxHtmlDocument, buildSandboxResponseCsp, parseSandboxRequestUrl };
 
 export function prepareSurfaceApp(senderId: number, html: string, options?: SurfaceAppOptions) {
   const mode: "app" | "raw" = options?.mode === "raw" ? "raw" : "app";
@@ -81,13 +82,14 @@ export function installSurfaceSandbox() {
   installRequestGuard();
   protocol.handle("veloom-app", (request) => {
     if (request.method !== "GET") return new Response(null, { status: 404 });
-    const entry = deletePending(request.url);
+    const parsed = parseSandboxRequestUrl(request.url);
+    if (!parsed) return new Response(null, { status: 404 });
+    const entry = deletePending(parsed.baseUrl);
     if (!entry) return new Response(null, { status: 404 });
-    return new Response(buildSandboxHtmlDocument(entry), {
+    return new Response(buildSandboxHtmlDocument({ ...entry, noscript: parsed.noscript }), {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy":
-          SRC_DOC_PREVIEW_CSP + " sandbox allow-scripts allow-forms; frame-src 'none'; worker-src 'none';",
+        "Content-Security-Policy": buildSandboxResponseCsp(parsed.noscript),
         "Cache-Control": "no-store",
         "Referrer-Policy": "no-referrer",
         "X-DNS-Prefetch-Control": "off",
@@ -105,7 +107,8 @@ function installRequestGuard() {
   session.defaultSession.webRequest.onBeforeRequest((d, respond) => {
     const urlLower = d.url.trim().toLowerCase();
     if (urlLower.startsWith("veloom-app:")) {
-      const item = pending.get(d.url);
+      const parsed = parseSandboxRequestUrl(d.url);
+      const item = parsed ? pending.get(parsed.baseUrl) : undefined;
       respond({ cancel: !item || item.senderId !== d.webContentsId || d.resourceType !== "subFrame" });
       return;
     }
@@ -163,7 +166,8 @@ export function guardSurfaceNavigation(contents: WebContents) {
     }
     if (urlLower.startsWith(prefix)) {
       // Allow host-initiated iframe.src live updates only when targeting a fresh pending token owned by this host.
-      const nextPending = pending.get(event.url);
+      const parsed = parseSandboxRequestUrl(event.url);
+      const nextPending = parsed ? pending.get(parsed.baseUrl) : undefined;
       if (!nextPending || nextPending.senderId !== contents.id) {
         event.preventDefault();
       }

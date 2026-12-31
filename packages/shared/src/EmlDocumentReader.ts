@@ -291,30 +291,109 @@ function isAllowedInlineRasterDataUrl(normalizedUrl: string): boolean {
   return /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=]+$/i.test(normalizedUrl);
 }
 
+function decodeCssEscapes(css: string): string {
+  // Strip escaped newlines (CSS line continuations inside strings)
+  let out = css.replace(/\\(?:\r\n|\r|\n|\f)/g, "");
+  // Decode CSS hex escapes (\xxxxxx followed by optional single whitespace)
+  out = out.replace(/\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?/g, (_m, hex: string) => {
+    const cp = Number.parseInt(hex, 16);
+    if (!Number.isFinite(cp) || cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+      return "\ufffd";
+    }
+    return String.fromCodePoint(cp);
+  });
+  // Decode non-hex single-character backslash escapes (\r -> r, \i -> i, etc.)
+  out = out.replace(/\\([^\r\n\f0-9a-fA-F])/g, "$1");
+  return out;
+}
+
+function stripCssFunctionCalls(css: string, fnRegex: RegExp, onCall: (rawInner: string) => string): string {
+  let result = "";
+  let lastIndex = 0;
+  const re = new RegExp(fnRegex.source, fnRegex.flags.includes("g") ? fnRegex.flags : `${fnRegex.flags}g`);
+  let match = re.exec(css);
+  while (match) {
+    const start = match.index;
+    const openParenEnd = start + match[0].length;
+    result += css.slice(lastIndex, start);
+    let depth = 1;
+    let quote: string | null = null;
+    let j = openParenEnd;
+    while (j < css.length && depth > 0) {
+      const ch = css[j]!;
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === "(") {
+        depth += 1;
+      } else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+      j += 1;
+    }
+    const inner = css.slice(openParenEnd, j);
+    result += onCall(inner);
+    lastIndex = j < css.length && css[j] === ")" ? j + 1 : j;
+    re.lastIndex = lastIndex;
+    match = re.exec(css);
+  }
+  result += css.slice(lastIndex);
+  return result;
+}
+
+function countRemoteUrlsInCssFragment(fragment: string): number {
+  const decoded = decodeHtmlEntities(fragment);
+  let count = 0;
+  for (const m of decoded.matchAll(/(?:https?:\/\/|ftp:\/\/|\/\/)[^\s"'(),;<>]+/gi)) {
+    if (isRemoteNetworkUrl(normalizeUrlForCheck(m[0]))) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 function sanitizeCssText(css: string): { css: string; blockedCount: number } {
   let blockedCount = 0;
-  let out = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  out = out.replace(/@import\b[^;]*(?:;|$)/gi, (match) => {
-    const decoded = decodeHtmlEntities(match).toLowerCase();
-    if (decoded.includes("http:") || decoded.includes("https:") || decoded.includes("//")) {
-      blockedCount += 1;
-    }
+  // 1. Strip all CSS comments (including unclosed trailing comments)
+  let out = css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, "");
+  // 2. Decode CSS backslash / hex escapes before any security matching
+  out = decodeCssEscapes(out);
+  // 3. Strip `<` after comment/escape normalization so `</st/* */yle>` or `\3c /style` can never break out of <style>
+  out = out.replace(/</g, "");
+  // 4. Unconditionally strip @import rules
+  out = out.replace(/@import\b[^;{}]*(?:;|$)/gi, (match) => {
+    blockedCount += countRemoteUrlsInCssFragment(match);
     return "";
   });
   out = out.replace(/expression\s*\([^)]*\)/gi, "none");
   out = out.replace(/-moz-binding\s*:[^;]+;?/gi, "");
   out = out.replace(/behavior\s*:[^;]+;?/gi, "");
-  out = out.replace(/url\s*\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi, (_m, _q: string, rawTarget: string) => {
-    const normalized = normalizeUrlForCheck(rawTarget);
+  // 5. Unconditionally strip image-set() / -webkit-image-set() (supporting nested url() calls)
+  out = stripCssFunctionCalls(out, /(?:-webkit-)?image-set\s*\(/gi, (inner) => {
+    blockedCount += countRemoteUrlsInCssFragment(inner);
+    return "none";
+  });
+  // 6. Strip url() except allowlisted raster data:image/(png|jpeg|gif|webp);base64,...
+  out = stripCssFunctionCalls(out, /\burl\s*\(/gi, (rawInner) => {
+    const trimmed = rawInner.trim();
+    const unquoted =
+      (trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))
+        ? trimmed.slice(1, -1)
+        : trimmed;
+    const normalized = normalizeUrlForCheck(unquoted);
     if (isRemoteNetworkUrl(normalized)) {
       blockedCount += 1;
       return "none";
     }
     if (isAllowedInlineRasterDataUrl(normalized)) {
-      return `url("${rawTarget.trim().replaceAll('"', "")}")`;
+      return `url("${unquoted.trim().replaceAll('"', "")}")`;
     }
     return "none";
   });
+  // Final guarantee: zero `<` characters may exit sanitizeCssText
+  out = out.replace(/</g, "");
   return { css: out, blockedCount };
 }
 
@@ -335,7 +414,9 @@ const STRIP_CONTAINER_TAGS = new Set([
 ]);
 
 const STRIP_VOID_OR_WRAPPER_TAGS = new Set([
+  "html",
   "head",
+  "body",
   "base",
   "meta",
   "link",
@@ -349,6 +430,8 @@ const STRIP_VOID_OR_WRAPPER_TAGS = new Set([
   "source",
   "track",
 ]);
+
+const SAFE_HTML_ATTR_NAME_RE = /^[a-z][a-z0-9-]*$/;
 
 const URL_RESOURCE_ATTRS = new Set(["src", "srcset", "background", "poster", "data-src", "lowsrc", "dynsrc"]);
 
@@ -394,15 +477,32 @@ function parseHtmlAttributes(
 }
 
 function findTagCloseIndex(html: string, startAfterLt: number): number {
+  let state: "name" | "attr_name" | "before_val" | "unquoted_val" | "quoted_val" = "name";
   let quote: string | null = null;
   for (let i = startAfterLt; i < html.length; i++) {
     const ch = html[i]!;
-    if (quote) {
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === ">") {
-      return i;
+    if (state === "quoted_val") {
+      if (ch === quote) {
+        quote = null;
+        state = "attr_name";
+      }
+      continue;
+    }
+    if (ch === ">") return i;
+    if (state === "name") {
+      if (/\s/.test(ch)) state = "attr_name";
+    } else if (state === "attr_name") {
+      if (ch === "=") state = "before_val";
+    } else if (state === "before_val") {
+      if (/\s/.test(ch)) continue;
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        state = "quoted_val";
+      } else {
+        state = "unquoted_val";
+      }
+    } else if (state === "unquoted_val") {
+      if (/\s/.test(ch)) state = "attr_name";
     }
   }
   return -1;
@@ -489,17 +589,20 @@ export function sanitizeEmailHtmlOffline(
       continue;
     }
 
-    // Drop dangerous void/wrapper tags, counting any remote src on <source>.
+    // Drop dangerous void/wrapper tags (and unwrap outer <html>/<body>), counting any remote resource refs.
     if (STRIP_VOID_OR_WRAPPER_TAGS.has(tagName)) {
-      if (!isClosing && (tagName === "source" || tagName === "link")) {
+      if (!isClosing && (tagName === "source" || tagName === "link" || tagName === "body")) {
         const attrSlice = trimmedInner.slice(nameMatch[0].length);
         const attrs = parseHtmlAttributes(attrSlice);
         for (const a of attrs) {
           if (
-            (a.name === "src" || a.name === "srcset" || a.name === "href") &&
+            (a.name === "src" || a.name === "srcset" || a.name === "href" || a.name === "background") &&
             isRemoteNetworkUrl(normalizeUrlForCheck(a.value))
           ) {
             blockedRemoteImagesCount += 1;
+          } else if (tagName === "body" && a.name === "style") {
+            const cleaned = sanitizeCssText(decodeHtmlEntities(a.value));
+            blockedRemoteImagesCount += cleaned.blockedCount;
           }
         }
       }
@@ -592,6 +695,10 @@ export function sanitizeEmailHtmlOffline(
 
       if (name === "target" || name === "rel") {
         if (isAnchor) continue;
+      }
+
+      if (!SAFE_HTML_ATTR_NAME_RE.test(name)) {
+        continue;
       }
 
       if (attr.hasValue) {

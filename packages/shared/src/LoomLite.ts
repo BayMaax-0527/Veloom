@@ -352,6 +352,7 @@ export interface LiteMemoryDrawerView {
 }
 export interface LiteUpcomingMeetingSummary {
   originalId: string;
+  domain?: LiteDomain;
   title: string;
   startAt: number;
   endAt: number;
@@ -472,9 +473,9 @@ export type LiteRequest =
   | { op: "undo"; factId: string }
   | { op: "stopPreference"; factId: string }
   | { op: "memoryDrawer"; domain?: LiteDomain }
-  | { op: "withdrawFact"; factId: string }
+  | { op: "withdrawFact"; factId: string; domain?: LiteDomain }
   | { op: "unbindAlias"; domain?: LiteDomain; left: string; right: string }
-  | { op: "rebindAlias"; factId: string }
+  | { op: "rebindAlias"; factId: string; domain?: LiteDomain }
   | { op: "upcomingMeetings"; domain?: LiteDomain }
   | { op: "preMeetingBrief"; domain?: LiteDomain; meetingOriginalId?: string; personQuery?: string }
   | {

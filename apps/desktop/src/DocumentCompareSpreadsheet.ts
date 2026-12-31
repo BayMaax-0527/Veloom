@@ -120,8 +120,13 @@ function normalizeFormulaString(rawFormula?: string): string | undefined {
   return trimmed.startsWith("=") ? trimmed : `=${trimmed}`;
 }
 
+function normalizeCompareDateValue(raw: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/.exec(raw);
+  return m ? m[1]! : raw;
+}
+
 function formatParsedCellForCompare(cell: ParsedSpreadsheetCell): CompareCell {
-  const value = cell.text || cell.issue || "";
+  const value = normalizeCompareDateValue(cell.text || cell.issue || "");
   const formula = normalizeFormulaString(cell.formula);
   return formula ? { value, formula } : { value };
 }
@@ -253,7 +258,11 @@ export async function loadSpreadsheetForCompare(
       for (const [rNum, cells] of ws.rows) {
         const rowMap = new Map<number, CompareCell>();
         for (const c of cells) {
-          if (c.text !== "") rowMap.set(c.col, { value: c.text });
+          const value = normalizeCompareDateValue(c.text);
+          const formula = normalizeFormulaString(c.formula);
+          if (value !== "" || formula) {
+            rowMap.set(c.col, formula ? { value, formula } : { value });
+          }
         }
         if (rowMap.size > 0) rows.set(rNum, rowMap);
       }

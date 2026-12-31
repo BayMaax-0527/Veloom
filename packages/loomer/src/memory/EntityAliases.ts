@@ -385,12 +385,40 @@ export function resolveEntityAliases(
       .filter(Boolean);
     if (parts.length >= 2) unboundPairs.add(pairKey(parts[0]!, parts[1]!));
   }
+  const componentMembers = new Map<string, Set<string>>();
+  const ensureComponent = (member: string): Set<string> => {
+    const root = dsu.ensure(member);
+    let comp = componentMembers.get(root);
+    if (!comp) {
+      comp = new Set([member]);
+      componentMembers.set(root, comp);
+    } else {
+      comp.add(member);
+    }
+    return comp;
+  };
   const safeUnion = (a: string, b: string) => {
     const na = normalizeEntityKey(a);
     const nb = normalizeEntityKey(b);
     if (!na || !nb || na === nb) return;
-    if (unboundPairs.has(pairKey(na, nb))) return;
+    const ra = dsu.ensure(na);
+    const rb = dsu.ensure(nb);
+    const compA = ensureComponent(na);
+    const compB = ensureComponent(nb);
+    if (ra === rb) return;
+    if (unboundPairs.size > 0) {
+      for (const ma of compA) {
+        for (const mb of compB) {
+          if (unboundPairs.has(pairKey(ma, mb))) return;
+        }
+      }
+    }
     dsu.union(na, nb);
+    const newRoot = dsu.ensure(na);
+    const merged = new Set<string>([...compA, ...compB]);
+    componentMembers.delete(ra);
+    componentMembers.delete(rb);
+    componentMembers.set(newRoot, merged);
   };
   for (const [a, b] of rule1Pairs) safeUnion(a, b);
 

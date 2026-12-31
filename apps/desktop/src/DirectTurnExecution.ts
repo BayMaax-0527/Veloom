@@ -4,6 +4,11 @@ import { isContextOverflowError } from "@veloom/acp-gateway";
 import type { MessageRecord, PromptAttachment, StreamEvent } from "@veloom/shared";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import {
+  evaluatePrivacySignals,
+  isLocalOnlyModelEndpoint,
+  isPrivacyModeEnabled,
+} from "@veloom/shared/PrivacyRouting.js";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import {
   extractLegacySummaryFromBlocks,
@@ -53,6 +58,7 @@ import {
 import { sendAppNavigate } from "./MainWindow.js";
 import { apiPrompt, executeDirect, openDirectWorkspace } from "./SharedTurn.js";
 import { apiTurnEvents } from "./TurnEvents.js";
+import { markSessionPrivacyTainted } from "./TurnPrivacyRouter.js";
 import type { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 import type { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 
@@ -296,9 +302,25 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       current.content = [...dynamicTurnParts, current.content].filter(Boolean).join("\n\n");
     }
     history.push(current);
+
+    let effectiveEnablePiiShield = Boolean(enablePiiShield);
+    if (!effectiveEnablePiiShield && isPrivacyModeEnabled(rt.cachedPreferences)) {
+      const compiledTexts: string[] = [];
+      if (current.content) compiledTexts.push(current.content);
+      for (const mat of current.materials ?? []) {
+        if (mat.text) compiledTexts.push(mat.text);
+      }
+      if (evaluatePrivacySignals({ texts: compiledTexts }).isPrivate) {
+        markSessionPrivacyTainted(rt, sessionId);
+        if (!isLocalOnlyModelEndpoint(profile.baseUrl)) {
+          effectiveEnablePiiShield = true;
+        }
+      }
+    }
+
     const egressCtx = prepareTurnEgressContext({
       db: typeof rt.db?.getRawDatabase === "function" ? rt.db.getRawDatabase() : null,
-      enabledPiiShield: Boolean(enablePiiShield),
+      enabledPiiShield: effectiveEnablePiiShield,
       sessionId,
       turnId,
       providerId: sess.providerId,
@@ -317,8 +339,12 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       baseCallbacks,
       telemetry,
       meter,
-      streamUnmasker: egressCtx.streamUnmasker,
-      thoughtUnmasker: egressCtx.thoughtUnmasker,
+      streamUnmasker: {
+        push: (chunk) => (egressCtx.streamUnmasker ? egressCtx.streamUnmasker.push(chunk) : chunk),
+      },
+      thoughtUnmasker: {
+        push: (chunk) => (egressCtx.thoughtUnmasker ? egressCtx.thoughtUnmasker.push(chunk) : chunk),
+      },
       onExternalTainted: (src) => markExternalTainted?.(src),
       onNativeGroundingCount,
       onUsageCommitted,
@@ -343,6 +369,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
       resolveMentions,
       sessionAuthorizedPaths,
       checkpointRecorder,
+      egressCtx,
       onUserMessageSaved: (id) => {
         setSavedUserMessageId(id);
       },
@@ -367,7 +394,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         executeTool: toolset
           ? async (toolName, toolArgs, toolSignal) => {
               const toolStarted = Date.now();
-              const cleanArgs = egressCtx.unmaskArgs(toolArgs);
+              const cleanArgs = egressCtx.unmaskArgsForTool(toolName, toolArgs);
               try {
                 const res = await toolset!.executeTool(toolName, cleanArgs, toolSignal);
                 if (
@@ -376,6 +403,9 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
                   /read_project_file|read_document|read_pdf/.test(toolName)
                 )
                   egressCtx.recordDynamicRead(cleanArgs.path, toolName);
+                if (egressCtx.shield && res.outputText) {
+                  return { ...res, outputText: egressCtx.maskToolOutput(res.outputText) };
+                }
                 return res;
               } finally {
                 telemetry.addToolDuration(Date.now() - toolStarted);
@@ -432,6 +462,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         resolveMentions,
         emitTurnEvent,
       });
+      egressCtx.maskMessages(recovered.messages);
       overflowRecoveredStream =
         recovered.chatSessionKey === handoff.stream ? randomUUID() : recovered.chatSessionKey;
       result = await executeDirectTurn(recovered.messages, overflowRecoveredStream);

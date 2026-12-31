@@ -507,7 +507,10 @@ export function buildFfmpegTranscodeLaunch(
   platform: NodeJS.Platform = process.platform
 ): { command: string; args: string[]; isWinBatch: boolean } {
   const ffmpegArgs = [
+    "-nostdin",
     "-y",
+    "-protocol_whitelist",
+    "file",
     "-i",
     audioPath,
     "-vn",

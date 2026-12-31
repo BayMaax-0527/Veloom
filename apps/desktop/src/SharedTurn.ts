@@ -14,6 +14,7 @@ import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import type { LoomToolCall } from "@veloom/shared/LoomTools";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
@@ -54,7 +55,7 @@ import { loadSkillContext } from "./SkillContext.js";
 import { taskAuthorization } from "./TaskAuthorization.js";
 import { createTaskReviewer, type ReviewConnection } from "./TaskAutoReview.js";
 import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
-import { type AcpPiiUnmasker, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
+import { type AcpPiiUnmasker, markSessionPrivacyTainted, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
 import {
   applyTaintGateToPermission,
   isUntrustedExternalTool,
@@ -684,24 +685,33 @@ export async function executeNative({
   });
 
   let outboundBlocks = contentBlocks;
+  let effectivePiiShield = Boolean(enablePiiShield);
+  if (!effectivePiiShield && isPrivacyModeEnabled(rt.cachedPreferences)) {
+    const compiledTexts = contentBlocks
+      .filter(
+        (b): b is Extract<typeof b, { type: "text" }> => b.type === "text" && typeof b.text === "string"
+      )
+      .map((b) => b.text);
+    if (evaluatePrivacySignals({ texts: compiledTexts }).isPrivate) {
+      markSessionPrivacyTainted(rt, sessionId);
+      effectivePiiShield = true;
+    }
+  }
   let acpPiiUnmasker: AcpPiiUnmasker | undefined;
-  if (enablePiiShield) {
+  if (effectivePiiShield) {
     const shield = createReversiblePiiShield();
-    let replaced = 0;
     outboundBlocks = contentBlocks.map((block) => {
       if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
         const res = shield.mask(block.text);
-        replaced += res.replacedCount;
         return res.replacedCount > 0 ? { ...block, text: res.text } : block;
       }
       return block;
     });
-    if (replaced > 0) {
-      acpPiiUnmasker = {
-        text: shield.createStreamUnmasker(),
-        thought: shield.createStreamUnmasker(),
-      };
-    }
+    acpPiiUnmasker = {
+      shield,
+      text: shield.createStreamUnmasker(),
+      thought: shield.createStreamUnmasker(),
+    };
   }
   setAcpPiiUnmasker(entry, acpPiiUnmasker);
 

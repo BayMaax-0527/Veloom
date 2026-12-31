@@ -1,9 +1,11 @@
-import { selectFiles } from "./LoomiFiles.js";
+import { isSelectedFileForSender, selectFiles } from "./LoomiFiles.js";
 import { realpath, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { dialog, shell } from "electron";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
+import { safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
 import { z } from "zod";
 import { createUniqueProjectFile } from "@veloom/shared/ProjectFiles.js";
 import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "@veloom/shared";
@@ -15,6 +17,7 @@ import { generateChatWord } from "./ChatWordExport.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { enrichQuickInboxInputWithMediaTranscripts } from "./MediaTranscriptIngest.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 import {
   listQuickInboxDays,
   promoteQuickInboxDayToProject,
@@ -137,12 +140,44 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     }
     try {
       const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
-      const allowedDataSubdirs = rt.db.listProjects().map((p) => p.path);
+      const projects = rt.db.listProjects();
+      const allowedDataSubdirs = projects.map((p) => p.path);
+      const resolvedProjects = await Promise.all(
+        projects.map(async (p) => ({
+          id: p.id,
+          realRoot: await realpath(p.path).catch(() => resolve(p.path)),
+        }))
+      );
+      const isCloudAsrActive =
+        isPrivacyModeEnabled(rt.cachedPreferences) && rt.cachedPreferences.speech?.engine === "cloud_api";
+      const localOnlyProjectCache = new Map<string, Promise<boolean>>();
+      const isProjectLocalOnly = (projectId: string) => {
+        let p = localOnlyProjectCache.get(projectId);
+        if (!p) {
+          p = hasLocalOnlyTurnMaterial(rt, projectId, []);
+          localOnlyProjectCache.set(projectId, p);
+        }
+        return p;
+      };
       const enrichedInput = await enrichQuickInboxInputWithMediaTranscripts({
         input,
         dataDir: rt.dataDir,
         allowedDataSubdirs,
         protectedFilePatterns: policy?.protectedFilePatterns,
+        isFileAuthorized: async (realPath, rawPath) => {
+          if (await isSelectedFileForSender(event.sender, rawPath)) return true;
+          return resolvedProjects.some((p) => safeRelativeInsideRoot(p.realRoot, realPath) !== null);
+        },
+        isCloudTranscriptionBlocked: async (realPath) => {
+          if (!isCloudAsrActive) return false;
+          if (workspace && (await isProjectLocalOnly(workspace.id))) return true;
+          for (const p of resolvedProjects) {
+            if (safeRelativeInsideRoot(p.realRoot, realPath) !== null) {
+              if (await isProjectLocalOnly(p.id)) return true;
+            }
+          }
+          return false;
+        },
         transcribeAudioFile: (filePath) => rt.speechService.transcribeAudioFile(filePath),
       });
       const { result } = await saveQuickInboxCapture({

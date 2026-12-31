@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type * as acp from "@agentclientprotocol/sdk";
 import { acpSteerStrategyToUiMode, detectAcpSteerStrategy, isApiProviderId } from "@veloom/acp-gateway";
+import { evaluatePrivacySignals, isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
@@ -13,6 +15,13 @@ import { type LiveSessionEntry, type MainRuntime, sendEvent } from "./MainRuntim
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
+import {
+  collectAttachmentTexts,
+  collectMatchedProtectedPaths,
+  getAcpPiiUnmasker,
+  markSessionPrivacyTainted,
+  setAcpPiiUnmasker,
+} from "./TurnPrivacyRouter.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 export interface ConcurrentPromptTracker {
@@ -145,6 +154,44 @@ export function createAcpActiveSteerHandler(
       authorizedLocalPaths: ctx.sessionAuthorizedPaths,
     });
 
+    const steerBlockTexts = blocks
+      .filter(
+        (b): b is Extract<typeof b, { type: "text" }> => b.type === "text" && typeof b.text === "string"
+      )
+      .map((b) => b.text);
+    const steerProtectedPaths = collectMatchedProtectedPaths(
+      safeAttachments.map((a) => a.path ?? "").filter(Boolean),
+      ctx.imageAccess.protectedFilePatterns
+    );
+    const steerTriggeredPrivacy =
+      isPrivacyModeEnabled(ctx.rt.cachedPreferences) &&
+      evaluatePrivacySignals({
+        texts: [item.text, ...collectAttachmentTexts(safeAttachments), ...steerBlockTexts],
+        matchedProtectedPaths: steerProtectedPaths,
+      }).isPrivate;
+    if (steerTriggeredPrivacy) {
+      markSessionPrivacyTainted(ctx.rt, ctx.sessionId);
+    }
+    let activeUnmasker = getAcpPiiUnmasker(ctx.entry);
+    if (!activeUnmasker && steerTriggeredPrivacy) {
+      const shield = createReversiblePiiShield();
+      activeUnmasker = {
+        shield,
+        text: shield.createStreamUnmasker(),
+        thought: shield.createStreamUnmasker(),
+      };
+      setAcpPiiUnmasker(ctx.entry, activeUnmasker);
+    }
+    const outboundBlocks = activeUnmasker?.shield
+      ? blocks.map((block) => {
+          if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
+            const res = activeUnmasker!.shield!.mask(block.text);
+            return res.replacedCount > 0 ? { ...block, text: res.text } : block;
+          }
+          return block;
+        })
+      : blocks;
+
     const commitToTimeline = (): boolean => {
       if (!inbox.remove(item.id)) return false;
       let existingSession: ReturnType<MainRuntime["db"]["getSession"]> = null;
@@ -212,7 +259,7 @@ export function createAcpActiveSteerHandler(
     if (strategy === "extension") {
       if (typeof ctx.entry.client.steerExtension !== "function") return "fallback_interrupt";
       if (isSteerWindowClosed()) return "fallback_interrupt";
-      const outcome = await ctx.entry.client.steerExtension(blocks);
+      const outcome = await ctx.entry.client.steerExtension(outboundBlocks);
       if (outcome === "injected") {
         if (isSteerWindowClosed()) return "fallback_interrupt";
         commitToTimeline();
@@ -236,7 +283,7 @@ export function createAcpActiveSteerHandler(
     if (isSteerWindowClosed()) return "fallback_interrupt";
     if (!commitToTimeline()) return "handled";
     if (isSteerWindowClosed()) return "fallback_interrupt";
-    const nextPrompt = ctx.entry.client.promptConcurrent(blocks, ctx.signal);
+    const nextPrompt = ctx.entry.client.promptConcurrent(outboundBlocks, ctx.signal);
     ctx.concurrentTracker.register(nextPrompt);
     return "handled";
   };
