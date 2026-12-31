@@ -20,11 +20,14 @@ import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
 import type {
   ActiveCanvasState,
   DraftResolutionInput,
+  ExportMarkdownTableXlsxInput,
+  ExportMarkdownTableXlsxResult,
   FileEntry,
   ProjectContentSearchOptions,
   SpreadsheetSearchLocation,
 } from "@veloom/shared";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
+import { exportMarkdownTableXlsx } from "./ChatTableExportXlsx.js";
 import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
 import {
   extractCliScreenshotSessionId,
@@ -773,6 +776,12 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
+
+  handleMain(
+    "veloom:files:exportMarkdownTableXlsx",
+    (_e, input: ExportMarkdownTableXlsxInput): Promise<ExportMarkdownTableXlsxResult> =>
+      exportMarkdownTableXlsx(rt, input)
+  );
 
   handleWb(
     "veloom:git:status",

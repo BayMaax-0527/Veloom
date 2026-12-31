@@ -61,7 +61,7 @@
 - [x] **VEL-DEEP-04 · 「会前 30 秒人物/事项速览」与极简透明「Loomi 记忆抽屉」**（2026-12-31 已合入）
   - **会前速览（零持久缓存表，纯按需实时投影）**：联动日历临近会议参会人或 `⌘K` 人物检索，复用 [LoomEntityAliases.ts](../packages/context-loom/src/lite/LoomEntityAliases.ts) 1-Hop 别名图实时拼出一页只读速览（未结待办、对方承诺、我方承诺、最近关键原件与适用约束）；
   - **Loomi 记忆抽屉（不做重型星图，只做极简四列表）**：透明呈现 `硬约束与偏好`、`已沉淀关键事实`、`人物别名归并` 与 `已降噪静音项`，每条附生效时间与原文引文链接，支持一键修改（触发 Principal 纠偏锁）、撤回、解除误合并别名或取消误静音。
-- [ ] **VEL-OFFICE-CLIPBOARD（Wave 1）· AI 回复富格式双通道复制与对话表格直贴 Excel / 导出 `.xlsx`**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.1）
+- [x] **VEL-OFFICE-CLIPBOARD（Wave 1）· AI 回复富格式双通道复制与对话表格直贴 Excel / 导出 `.xlsx`**（2026-12-31 已合入，详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.1）
   - **富格式无缝带出**：在 [MessageTimeline.tsx](../packages/ui/src/components/MessageTimeline.tsx)、[LoomiCards.tsx](../packages/ui/src/components/LoomiCards.tsx) 与 [RightAgentWorkCards.tsx](../packages/ui/src/components/RightAgentWorkCards.tsx) 默认通过 `ClipboardItem` 同时写入带内联排版样式的纯净 `text/html` 与清洗版 `text/plain`（直贴微信/飞书/钉钉/Word/邮件保留层级与表格边框），次级菜单保留「复制原始 Markdown」；
   - **对话表格悬浮操作**：在 [MarkdownView.tsx](../packages/ui/src/components/MarkdownView.tsx) 表格右上角提供一键「复制表格（TSV + HTML 直贴 Excel 零错位）」与「导出 `.xlsx`」（主进程 `exceljs` 自适应列宽 + [CoreExportFiles.ts](../apps/desktop/src/CoreExportFiles.ts) 防覆盖防回流落盘）。
 - [ ] **VEL-DEEP-05（Wave 2）· 应用内轻量看图缩放批注与发前隐私打码弹层（零外部依赖 · 严守非全局截屏工具边界）**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.2）

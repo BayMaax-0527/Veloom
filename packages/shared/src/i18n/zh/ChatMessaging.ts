@@ -75,6 +75,7 @@ export const ZH_CHAT_MESSAGING = {
   "cm.tl.contextUsageTitle": "上下文占用 {used} / {size} tokens",
   "cm.tl.copyCmdOrArgs": "复制命令或参数",
   "cm.tl.copyFullReply": "复制全文",
+  "cm.tl.copyRawMarkdown": "复制原始 Markdown",
   "cm.tl.execPlan": "执行计划",
   "cm.tl.executing": "执行中",
   "cm.tl.expandAllFiles": "展开全部 {count} 个文件",
@@ -413,12 +414,23 @@ export const ZH_CHAT_MESSAGING = {
   // CoreRecheck
 
   // MarkdownView & LazyMarkdownEditor
+  "cm.md.copyTable": "复制表格",
+  "cm.md.copyTableTitle": "复制表格（可直接粘贴到 Excel / 飞书表格）",
+  "cm.md.exportTableXlsx": "导出 .xlsx",
+  "cm.md.exportTableXlsxTitle": "导出为 Excel 表格文件 (.xlsx)",
+  "cm.md.exportedTableXlsx": "已导出",
+  "cm.md.exportingTableXlsx": "导出中…",
   "cm.md.imageFallback": "[图片: {label}]",
   "cm.md.loadingView": "正在加载视图…",
   "cm.md.openWebUrlTitle": "在右侧内置浏览器打开：{href}",
   "cm.md.passiveImage": "[图片] {label}",
   "cm.md.previewRight": "右栏预览",
   "cm.md.previewRightTitle": "在右侧工作台实时渲染预览",
+  "cm.md.tableActionsAria": "表格操作",
+  "cm.md.tableCopyFailed": "复制表格失败",
+  "cm.md.tableExportFailed": "导出 .xlsx 失败",
+  "cm.md.tableExported": "已导出表格：{name}",
+  "cm.md.tableExportedGeneric": "已导出 .xlsx 表格",
   "cm.md.unsafeUrlBlocked": "已拦截不安全链接协议",
 
   // LibrarySuggestion

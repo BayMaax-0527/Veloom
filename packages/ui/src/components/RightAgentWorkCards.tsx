@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
+  Code2,
   Copy,
   FileSpreadsheet,
   FileText,
@@ -16,6 +17,7 @@ import { Button } from "../primitives/Button.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { AgentDelivery, type useDeliveryHistory } from "./AgentDelivery.js";
 import { pushFloatingToast } from "./FloatingToast.js";
+import { copyRichMarkdownToClipboard } from "./markdown/RichClipboardCopy.js";
 import type { WorkProduct as Product, WorkProductEdit as ProductEdit } from "./RightAgentWorkEditors.js";
 import insp from "./RightAgentWorkInspector.module.css";
 import cardStyles from "./LoomiCards.module.css";
@@ -85,14 +87,16 @@ export function DeliverableCard({
       ? card.facets.advice.options.find((o) => o.id === card.facets.chosenOptionId)
       : undefined;
 
-  async function copyReplyDraft() {
+  async function copyReplyDraft(mode: "rich" | "raw" = "rich") {
     if (!draft) return;
     const content = p.subject
       ? t("dr.card.copyWithSubject", { subject: p.subject, body: p.bodyText })
       : p.bodyText;
-    try {
-      await navigator.clipboard.writeText(content);
-      pushFloatingToast(t("dr.card.draftCopied"), { tone: "success" });
+    const ok = await copyRichMarkdownToClipboard(content, mode);
+    if (ok) {
+      pushFloatingToast(mode === "raw" ? t("dr.card.draftCopiedRaw") : t("dr.card.draftCopied"), {
+        tone: "success",
+      });
       if (p.edited) {
         void agent.run({
           op: "recordDraftAdopted",
@@ -101,7 +105,7 @@ export function DeliverableCard({
           revision: p.revision,
         });
       }
-    } catch {
+    } else {
       pushFloatingToast(t("dr.card.copyFailedManual"), { tone: "error" });
     }
   }
@@ -320,10 +324,21 @@ export function DeliverableCard({
             <div className={insp.cardFootBar}>
               <div className={insp.footGroup}>
                 {draft && (
-                  <Button size="sm" variant="ghost" onClick={() => void copyReplyDraft()}>
-                    <Copy size={13} />
-                    {t("dr.card.copyDraft")}
-                  </Button>
+                  <>
+                    <Button size="sm" variant="ghost" onClick={() => void copyReplyDraft("rich")}>
+                      <Copy size={13} />
+                      {t("dr.card.copyDraft")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title={t("dr.card.copyRawMarkdown")}
+                      aria-label={t("dr.card.copyRawMarkdown")}
+                      onClick={() => void copyReplyDraft("raw")}
+                    >
+                      <Code2 size={13} aria-hidden="true" />
+                    </Button>
+                  </>
                 )}
                 {current && (draft || rewrite) && (
                   <Button

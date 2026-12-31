@@ -7,6 +7,7 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
+  Code2,
   Copy,
   FileDown,
   GitFork,
@@ -24,6 +25,7 @@ import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
+import { copyRichMarkdownToClipboard } from "./markdown/RichClipboardCopy.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import { ConversationImageCard } from "./SafeMediaPreview.js";
 import { registerQuoteSource } from "./SelectionQuoteUtils.js";
@@ -154,6 +156,13 @@ export function MessageTimeline({
   const [showAllDeliverables, setShowAllDeliverables] = useState(false);
   const moreAnchorRef = useRef<HTMLSpanElement | null>(null);
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -300,12 +309,16 @@ export function MessageTimeline({
     return summarizeProcessStep(target, isProcessStreaming, projectRoot);
   }, [leadingProcesses, isProcessStreaming, locale, projectRoot]);
 
-  function handleCopyReply() {
+  async function handleCopyReply(mode: "rich" | "raw" = "rich") {
     if (!plainReplyText) return;
-    void navigator.clipboard?.writeText(plainReplyText).then(() => {
-      setCopiedReply(true);
-      setTimeout(() => setCopiedReply(false), 1500);
-    });
+    const ok = await copyRichMarkdownToClipboard(plainReplyText, mode);
+    if (!ok) return;
+    setCopiedReply(true);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedReply(false);
+      copyTimerRef.current = null;
+    }, 1500);
   }
 
   function renderSingleBlock(block: TimelineBlock, isLast: boolean, inProcessGroup = false) {
@@ -642,11 +655,12 @@ export function MessageTimeline({
       {!isStreaming &&
         (plainReplyText || onRegenerate || retryModelSlot || onExportToSpace) &&
         (() => {
+          const hasCopyRaw = Boolean(plainReplyText);
           const hasSave = Boolean(plainReplyText && onExportToSpace);
           const hasLoom = Boolean(plainReplyText && onDistillToLoom);
           const hasTodo = Boolean(plainReplyText && onCreateTodo);
           const hasFork = Boolean(onForkFromMessage);
-          const hasSecondaryPrimary = hasSave || hasLoom || hasFork;
+          const hasSecondaryPrimary = hasCopyRaw || hasSave || hasLoom || hasFork;
           const hasMoreMenu = hasSecondaryPrimary || hasTodo;
           const hasAnyAction = Boolean(plainReplyText || onRegenerate || retryModelSlot || hasMoreMenu);
           const compactTime = createdAt ? formatMessageCompactTimestamp(createdAt) : "";
@@ -664,7 +678,7 @@ export function MessageTimeline({
                   className="msg-icon-action"
                   title={copiedReply ? tr("cm.common.copied") : tr("cm.tl.copyFullReply")}
                   aria-label={copiedReply ? tr("cm.common.copied") : tr("cm.tl.copyFullReply")}
-                  onClick={handleCopyReply}
+                  onClick={() => void handleCopyReply("rich")}
                 >
                   {copiedReply ? <Check size={15} /> : <Copy size={15} />}
                 </button>
@@ -715,6 +729,20 @@ export function MessageTimeline({
                   </button>
                   {moreMenuOpen && (
                     <div className="msg-more-menu" role="menu" aria-label={tr("cm.tl.moreActionsMenuAria")}>
+                      {hasCopyRaw && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="msg-more-item"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            void handleCopyReply("raw");
+                          }}
+                        >
+                          <Code2 size={14} aria-hidden="true" />
+                          <span>{tr("cm.tl.copyRawMarkdown")}</span>
+                        </button>
+                      )}
                       {hasSave && (
                         <button
                           type="button"
