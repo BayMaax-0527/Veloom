@@ -621,4 +621,9 @@ export const EN_DELIVERY_RIGHT = {
   "dr.wb.crossProjectDockDesc":
     "This window belongs to project “{sourceProject}”, while the main window is currently on “{targetProject}”. Continuing will switch the main window to “{sourceProject}”.",
   "dr.wb.crossProjectDockConfirm": "Switch Project & Continue",
+  "dr.sendAi.selectionTooltip": "Send selected region to AI ({scope})",
+  "dr.sendAi.scopeMenuAria": "Choose send scope",
+  "dr.sendAi.sendCurrentSelection": "Send current selection",
+  "dr.sendAi.sendWholeFile": "Send entire file",
+  "dr.wb.sendSelectionToTarget": "Send selection to “{target}” ({scope})",
 } as const;

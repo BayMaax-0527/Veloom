@@ -2,6 +2,7 @@ import type {
   CanvasDraftRecord,
   FileEntry,
   OfficePreviewData,
+  PromptAttachment,
   SearchLocation,
   SpreadsheetPreviewData,
 } from "@veloom/shared";
@@ -40,6 +41,19 @@ import {
   pauseMediaElementsIn,
   subscribeProjectFileDeleted,
 } from "./SpaceViewHelpers.js";
+import {
+  type ActivePreviewSelectionScope,
+  buildMindMapBranchAttachment,
+  buildPdfAnchorDocScope,
+  buildPdfPagesDocScope,
+  buildPptAnchorDocScope,
+  buildPptSlidesDocScope,
+  buildScopedFileAttachment,
+  buildSpreadsheetDocScope,
+  buildWordDocScope,
+  type PromptAttachmentDocScope,
+} from "./ScopedPreviewSelection.js";
+import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { useDocumentCanvasSync } from "./UseDocumentCanvasSync.js";
 import { usePreviewTransferSync } from "./UseWorkbenchDockSync.js";
 
@@ -58,7 +72,9 @@ interface DocumentPreviewTabProps {
   onOpenWebUrl?: (url: string) => void;
   onOpenFileTree?: () => void;
   onOpenInSpace?: (filePath: string) => void;
-  onAskAiForSelection: (promptText: string) => void;
+  onAskAiForSelection: (promptText: string, reference?: PromptAttachment) => void;
+  onAttachFileToChat?: (attachment: PromptAttachment) => void | boolean | Promise<void | boolean>;
+  onRegisterActivePreviewSelection?: (selection: ActivePreviewSelectionScope | null) => void;
   inlineAiStatus?: DocumentAiStatus | null;
   onInlineAiRewrite?: (payload: {
     filePath: string;
@@ -90,6 +106,8 @@ function DocumentPreviewFile({
   onOpenFileTree,
   onOpenInSpace,
   onAskAiForSelection,
+  onAttachFileToChat,
+  onRegisterActivePreviewSelection,
   inlineAiStatus = null,
   onInlineAiRewrite,
   onOpenInlineAiReply,
@@ -328,6 +346,132 @@ function DocumentPreviewFile({
     isTextEditable,
     officeKind: officeData?.kind,
   });
+
+  const registerSelectionRef = useRef(onRegisterActivePreviewSelection);
+  registerSelectionRef.current = onRegisterActivePreviewSelection;
+  const activeSelectionRef = useRef<ActivePreviewSelectionScope | null>(null);
+
+  const reportPreviewSelection = useCallback(
+    (next: ActivePreviewSelectionScope | null) => {
+      activeSelectionRef.current = next;
+      if (active) registerSelectionRef.current?.(next);
+    },
+    [active]
+  );
+
+  useEffect(() => {
+    if (!active || !entry.path) return;
+    registerSelectionRef.current?.(activeSelectionRef.current);
+    return () => {
+      registerSelectionRef.current?.(null);
+    };
+  }, [active, entry.path]);
+
+  const emitScopedAttachment = useCallback(
+    (attachment: PromptAttachment) => {
+      if (onAttachFileToChat) {
+        void onAttachFileToChat(attachment);
+      } else {
+        onAskAiForSelection("", attachment);
+      }
+    },
+    [onAttachFileToChat, onAskAiForSelection]
+  );
+
+  const handleSendMindMapSelection = useCallback(
+    (nodeIds: string[]) => {
+      emitScopedAttachment(buildMindMapBranchAttachment(entry, nodeIds));
+    },
+    [emitScopedAttachment, entry]
+  );
+
+  const handleAskAiScoped = useCallback(
+    (scope: PromptAttachmentDocScope) => {
+      emitScopedAttachment(buildScopedFileAttachment(entry, scope));
+    },
+    [emitScopedAttachment, entry]
+  );
+
+  const handleTrackedMindMapAnchor = useCallback(
+    (anchor: { nodeId?: string; nodeIds?: string[]; nodePath: string[]; summary: string } | null) => {
+      handleMindMapAnchor(anchor);
+      const ids = anchor?.nodeIds?.length ? anchor.nodeIds : anchor?.nodeId ? [anchor.nodeId] : [];
+      if (ids.length === 0) {
+        reportPreviewSelection(null);
+        return;
+      }
+      const label =
+        ids.length === 1 && anchor?.nodePath?.length
+          ? anchor.nodePath[anchor.nodePath.length - 1]!
+          : t("cm.scope.mindmapNodes", { count: ids.length });
+      reportPreviewSelection({
+        label,
+        buildAttachment: () => buildMindMapBranchAttachment(entry, ids),
+      });
+    },
+    [entry, handleMindMapAnchor, reportPreviewSelection, t]
+  );
+
+  const handleTrackedSheetRange = useCallback(
+    (anchor: { range: string; previewText: string } | null) => {
+      handleSheetRange(anchor);
+      if (!anchor?.range) {
+        reportPreviewSelection(null);
+        return;
+      }
+      const scope = buildSpreadsheetDocScope(anchor.range, anchor.previewText);
+      reportPreviewSelection({
+        label: scope.label,
+        buildAttachment: () => buildScopedFileAttachment(entry, scope),
+      });
+    },
+    [entry, handleSheetRange, reportPreviewSelection]
+  );
+
+  const handleTrackedOfficeAnchor = useCallback(
+    (anchor: OfficeAnchorPayload | null) => {
+      handleOfficeAnchor(anchor);
+      if (!anchor) {
+        reportPreviewSelection(null);
+        return;
+      }
+      let scope: PromptAttachmentDocScope | null = null;
+      if (anchor.multiPages && anchor.multiPages.length > 0) {
+        scope =
+          anchor.kind === "ppt"
+            ? buildPptSlidesDocScope(anchor.multiPages)
+            : buildPdfPagesDocScope(anchor.multiPages);
+      } else if (anchor.kind === "pdf" && anchor.pageNumber) {
+        scope = buildPdfAnchorDocScope({
+          pageNumber: anchor.pageNumber,
+          regionRect: anchor.regionRect,
+          extractedText: anchor.selectedText,
+        });
+      } else if (anchor.kind === "word" && (anchor.paragraphIndex || anchor.selectedText)) {
+        scope = buildWordDocScope({
+          blockIndex: anchor.paragraphIndex,
+          selectedText: anchor.selectedText,
+        });
+      } else if (anchor.kind === "ppt" && anchor.slideNumber) {
+        scope = buildPptAnchorDocScope({
+          slideNumber: anchor.slideNumber,
+          regionRect: anchor.regionRect,
+          selectedText: anchor.selectedText,
+          isBlock: Boolean(anchor.slideBlockId),
+        });
+      }
+      if (!scope) {
+        reportPreviewSelection(null);
+        return;
+      }
+      const resolvedScope = scope;
+      reportPreviewSelection({
+        label: resolvedScope.label,
+        buildAttachment: () => buildScopedFileAttachment(entry, resolvedScope),
+      });
+    },
+    [entry, handleOfficeAnchor, reportPreviewSelection]
+  );
 
   // Handle external disk updates
   useEffect(() => {
@@ -645,12 +789,14 @@ function DocumentPreviewFile({
           onResolveMindMapAiDraft={handleResolveMindMapAiDraft}
           onSaveText={handleSaveText}
           onDirtyChange={handleDirtyChange}
-          onMindMapAnchor={handleMindMapAnchor}
+          onMindMapAnchor={handleTrackedMindMapAnchor}
           onChartAnchorChange={handleChartAnchor}
-          onSheetRange={handleSheetRange}
-          onOfficeAnchor={handleOfficeAnchor}
+          onSheetRange={handleTrackedSheetRange}
+          onOfficeAnchor={handleTrackedOfficeAnchor}
           onTextSelection={handleTextSelection}
           onAskAiForSelection={onAskAiForSelection}
+          onSendMindMapSelection={handleSendMindMapSelection}
+          onAskAiScoped={handleAskAiScoped}
           onAskMindMapBranch={handleAskMindMapBranch}
           onAskSelectionRewrite={handleAskSelectionRewrite}
           onAcceptAiDraft={handleAcceptAiDraft}

@@ -26,6 +26,11 @@ import editStyles from "./OfficeLightweightEditor.module.css";
 import { collectPptFindMatches } from "./PptEditHelpers.js";
 import { PptSlideCanvas } from "./PptSlideCanvas.js";
 import { PptSlideThumbRail } from "./PptSlideThumbRail.js";
+import {
+  buildPptAnchorDocScope,
+  buildPptSlidesDocScope,
+  type PromptAttachmentDocScope,
+} from "./ScopedPreviewSelection.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
@@ -54,6 +59,8 @@ export interface PptPreviewStageProps {
   fileActions?: React.ReactNode;
   onAskHere?: () => void;
   onAskAi: (promptText: string) => void;
+  onAskAiScoped?: (scope: PromptAttachmentDocScope) => void;
+  onMultiSlidesChange?: (slideNumbers: number[]) => void;
   onGoSlide: (index: number) => void;
   onSelectBlock: (block: PptBlockPreview) => void;
   onAnchorSlide: () => void;
@@ -90,6 +97,8 @@ export function PptPreviewStage({
   fileActions,
   onAskHere,
   onAskAi,
+  onAskAiScoped,
+  onMultiSlidesChange,
   onGoSlide,
   onSelectBlock,
   onAnchorSlide,
@@ -391,6 +400,11 @@ export function PptPreviewStage({
               onGoSlide(idx);
               if (isNarrowOrMedium) setRailOpen(false);
             }}
+            onSelectedSlidesChange={onMultiSlidesChange}
+            onReferenceSlides={(slideNumbers) => {
+              const scope = buildPptSlidesDocScope(slideNumbers);
+              if (scope && onAskAiScoped) onAskAiScoped(scope);
+            }}
             onClose={() => setRailOpen(false)}
           />
         )}
@@ -623,6 +637,20 @@ export function PptPreviewStage({
               type="button"
               className="btn-primary mm-tool-btn"
               onClick={() => {
+                const excerpt = selectedSlideBlock
+                  ? selectedSlideBlock.text
+                  : currentSlide.blocks.map((b) => b.text).join("\n");
+                if (onAskAiScoped) {
+                  onAskAiScoped(
+                    buildPptAnchorDocScope({
+                      slideNumber: currentSlide.slideNumber,
+                      regionRect: selectedSlideBlock?.box,
+                      selectedText: excerpt,
+                      isBlock: Boolean(selectedSlideBlock),
+                    })
+                  );
+                  return;
+                }
                 const targetDesc = selectedSlideBlock
                   ? t("sf.office.slideTargetBlock", {
                       page: currentSlide.slideNumber,
@@ -637,9 +665,6 @@ export function PptPreviewStage({
                       page: currentSlide.slideNumber,
                       title: currentSlide.title,
                     });
-                const excerpt = selectedSlideBlock
-                  ? selectedSlideBlock.text
-                  : currentSlide.blocks.map((b) => b.text).join("\n");
                 onAskAi(
                   t("sf.office.pptAskPrompt", {
                     path: relativePath,

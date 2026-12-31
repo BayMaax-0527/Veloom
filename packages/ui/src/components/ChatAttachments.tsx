@@ -40,6 +40,7 @@ import {
   revokeTempAttachmentPathsSafe,
 } from "./ImageAnnotateTypes.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
+import { getAttachmentDocScope } from "./ScopedPreviewSelection.js";
 
 export { AttachmentImageLightbox };
 import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
@@ -216,6 +217,11 @@ export function attachmentMetaText(att: PromptAttachment): string {
   }
   if (att.nodeIds && att.nodeIds.length > 0) {
     return `${t("cm.att.mindmapBranch", { count: att.nodeIds.length })}${createSuffix}`;
+  }
+  const docScope = getAttachmentDocScope(att);
+  if (docScope?.label) {
+    const ext = attachmentExtLabel(att.name);
+    return `${ext ? `${ext} · ${docScope.label}` : docScope.label}${createSuffix}`;
   }
   const cat = attachmentCategory(att);
   if (cat === "mindmap" && att.promptIntent === "create") {

@@ -25,6 +25,7 @@ import {
 } from "./FloatingSelectionBar.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
+import { buildWordDocScope, type PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import { useWordFindReplace } from "./UseWordFindReplace.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
@@ -74,6 +75,7 @@ export interface WordDocPreviewProps {
   onSwitchToPdf: () => void;
   onAnchorChange: (anchor: WordDocAnchorPayload | null) => void;
   onAskAi: (promptText: string) => void;
+  onAskAiScoped?: (scope: PromptAttachmentDocScope) => void;
   onAskHere?: () => void;
 }
 
@@ -99,6 +101,7 @@ export function WordDocPreview({
   onSwitchToPdf,
   onAnchorChange,
   onAskAi,
+  onAskAiScoped,
   onAskHere,
 }: WordDocPreviewProps) {
   const { t } = useT();
@@ -853,6 +856,16 @@ export function WordDocPreview({
               type="button"
               className="btn-primary mm-tool-btn"
               onClick={() => {
+                if (onAskAiScoped) {
+                  onAskAiScoped(
+                    buildWordDocScope({
+                      blockIndex: wordSelectionCtx?.index,
+                      blockType: wordSelectionCtx?.type,
+                      selectedText: wordPhrase,
+                    })
+                  );
+                  return;
+                }
                 const loc = wordSelectionCtx
                   ? wordSelectionCtx.type === "table"
                     ? t("sf.office.wordLocTable", { index: wordSelectionCtx.index })

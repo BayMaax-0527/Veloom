@@ -32,7 +32,7 @@ import { findAndFocusDetachedFile, useSpaceDetachedWindowSync } from "./SpaceDet
 import { useSpaceOfficeHandlers } from "./SpaceOfficeActions.js";
 import { spaceSelection } from "./SpaceSelection.js";
 import { SpaceViewCatalog } from "./SpaceViewCatalog.js";
-import { SpaceViewEditorStage } from "./SpaceViewEditorStage.js";
+import { SpaceViewEditorStage, type SpaceAskAiHandler } from "./SpaceViewEditorStage.js";
 import {
   buildRequestedFileEntry,
   buildSpaceBreadcrumbs,
@@ -72,11 +72,7 @@ interface Props {
   onCategoryCountsChange?: (counts: Record<SpaceCategory, number>) => void;
   onSelectProject: (projectId: string) => void;
   onPickProject: () => void;
-  onAskAiInChat: (
-    promptText: string,
-    filePath?: string,
-    options?: { nodeIds?: string[]; promptIntent?: "create" | "edit"; sourceLabel?: string }
-  ) => void;
+  onAskAiInChat: SpaceAskAiHandler;
   inlineAiStatusByFile?: Record<string, DocumentAiStatus>;
   onInlineAiRewrite?: (payload: {
     filePath: string;

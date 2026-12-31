@@ -8,6 +8,7 @@ import {
   Loader2,
   RotateCcw,
   RotateCw,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import railStyles from "./DocumentThumbRail.module.css";
 import extras from "./PdfWorkbenchExtras.module.css";
+import { updateThumbnailPageSelection } from "./ScopedPreviewSelection.js";
 
 export interface PdfDraftPageItem {
   origPage: number;
@@ -145,6 +147,8 @@ export interface PdfPageThumbRailProps {
   onExtract: (pages: number[]) => Promise<boolean>;
   canMerge?: boolean;
   onMerge: () => Promise<boolean>;
+  onReferencePages?: (pages: number[]) => void;
+  onSelectedPagesChange?: (pages: number[]) => void;
   onClose: () => void;
 }
 
@@ -171,6 +175,8 @@ export function PdfPageThumbRail({
   onExtract,
   canMerge = true,
   onMerge,
+  onReferencePages,
+  onSelectedPagesChange,
   onClose,
 }: PdfPageThumbRailProps) {
   const { t } = useT();
@@ -182,6 +188,10 @@ export function PdfPageThumbRail({
   const draft = isControlled ? controlledDraft : internalDraft;
   const setDraft = isControlled ? onDraftChange : setInternalDraft;
   const [selectedSet, setSelectedSet] = useState<Set<number>>(new Set());
+  const [multiSelectedPages, setMultiSelectedPages] = useState<number[]>([]);
+  const multiAnchorRef = useRef<number | null>(null);
+  const onSelectedPagesChangeRef = useRef(onSelectedPagesChange);
+  onSelectedPagesChangeRef.current = onSelectedPagesChange;
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<{ index: number; pos: "before" | "after" } | null>(null);
 
@@ -191,9 +201,19 @@ export function PdfPageThumbRail({
       setInternalDraft(Array.from({ length: numPages }, (_, i) => ({ origPage: i + 1, rotation: 0 })));
     }
     setSelectedSet(new Set());
+    setMultiSelectedPages([]);
+    multiAnchorRef.current = null;
+    onSelectedPagesChangeRef.current?.([]);
     setDragFromIdx(null);
     setDropTarget(null);
   }, [isControlled, numPages, reloadNonce]);
+
+  useEffect(() => {
+    if (editable) {
+      setMultiSelectedPages([]);
+      onSelectedPagesChangeRef.current?.([]);
+    }
+  }, [editable]);
 
   const hasChanges = useMemo(() => {
     if (draft.length !== numPages) return true;
@@ -322,15 +342,42 @@ export function PdfPageThumbRail({
         </button>
       </div>
 
+      {!editable && multiSelectedPages.length > 0 && (
+        <div className={railStyles.thumbMultiBar} role="region" aria-label={t("sf.office.thumbRailTitle")}>
+          <button
+            type="button"
+            className={railStyles.thumbMultiBtn}
+            onClick={() => onReferencePages?.(multiSelectedPages)}
+          >
+            <Sparkles size={12} aria-hidden="true" />
+            <span>{t("sf.office.refSelectedPages", { count: multiSelectedPages.length })}</span>
+          </button>
+          <button
+            type="button"
+            className={railStyles.thumbMultiClear}
+            title={t("sf.office.clearPageSelection")}
+            aria-label={t("sf.office.clearPageSelection")}
+            onClick={() => {
+              setMultiSelectedPages([]);
+              onSelectedPagesChange?.([]);
+            }}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       <div
         ref={listRef}
         className={railStyles.railList}
         role="listbox"
+        aria-multiselectable={!editable ? true : undefined}
         aria-label={editable ? t("sf.pdf.orgTitle") : t("sf.office.thumbRailTitle")}
       >
         {draft.map((item, idx) => {
           const isCurrent = item.origPage === currentPage;
-          const isChecked = editable && selectedSet.has(item.origPage);
+          const isMultiSelected = !editable && multiSelectedPages.includes(item.origPage);
+          const isChecked = (editable && selectedSet.has(item.origPage)) || isMultiSelected;
           const isDragging = dragFromIdx === idx;
           const isDropBefore =
             dropTarget?.index === idx && dropTarget.pos === "before" && dragFromIdx !== idx;
@@ -351,16 +398,41 @@ export function PdfPageThumbRail({
             <div
               key={item.origPage}
               role="option"
-              aria-selected={isCurrent}
+              aria-selected={isCurrent || isMultiSelected}
               tabIndex={0}
               data-pdf-thumb-page={item.origPage}
               data-pdf-thumb-index={idx}
+              data-multi-selected={isMultiSelected ? "true" : undefined}
               draggable={canDrag}
               className={cardClasses}
               title={
                 canDrag ? t("sf.office.dragToReorder") : t("sf.pdf.orgPageLabel", { page: item.origPage })
               }
-              onClick={() => onJumpPage(item.origPage)}
+              onClick={(e) => {
+                if (!editable && (e.shiftKey || e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  const { nextPages, nextAnchor } = updateThumbnailPageSelection({
+                    prev: multiSelectedPages,
+                    anchorPage: multiAnchorRef.current,
+                    currentPage,
+                    clickedPage: item.origPage,
+                    orderedPages: draft.map((d) => d.origPage),
+                    shiftKey: e.shiftKey,
+                    metaKey: e.metaKey,
+                    ctrlKey: e.ctrlKey,
+                  });
+                  multiAnchorRef.current = nextAnchor;
+                  setMultiSelectedPages(nextPages);
+                  onSelectedPagesChange?.(nextPages);
+                  return;
+                }
+                if (multiSelectedPages.length > 0) {
+                  setMultiSelectedPages([]);
+                  onSelectedPagesChange?.([]);
+                }
+                multiAnchorRef.current = item.origPage;
+                onJumpPage(item.origPage);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
@@ -528,7 +600,13 @@ export function PdfPageThumbRail({
                       type="button"
                       className="vl-pdf-page-card-jump"
                       onClick={(e) => {
+                        if (!editable && (e.shiftKey || e.metaKey || e.ctrlKey)) return;
                         e.stopPropagation();
+                        if (multiSelectedPages.length > 0) {
+                          setMultiSelectedPages([]);
+                          onSelectedPagesChange?.([]);
+                        }
+                        multiAnchorRef.current = item.origPage;
                         onJumpPage(item.origPage);
                       }}
                     >

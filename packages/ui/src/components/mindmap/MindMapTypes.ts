@@ -47,7 +47,9 @@ export interface MindMapCanvasProps {
   onSave: (nextJson: string) => Promise<void>;
   onReload: () => Promise<unknown>;
   onDirtyChange?: (dirty: boolean) => void;
-  onAnchorChange: (anchor: { nodeId?: string; nodePath: string[]; summary: string } | null) => void;
+  onAnchorChange: (
+    anchor: { nodeId?: string; nodeIds?: string[]; nodePath: string[]; summary: string } | null
+  ) => void;
   onAskAiForBranch: (promptText: string) => void;
   onSendSelectionToAi?: (promptText: string, nodeIds: string[]) => void;
   onAskHere?: () => void;
