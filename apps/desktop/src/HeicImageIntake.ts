@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, open, readFile, realpath, stat } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { detectImageMime } from "@veloom/shared/DocumentVisual.js";
+import { detectImageMime } from "@veloom/shared/ImageMimeSniff.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 
 const execFileAsync = promisify(execFile);
