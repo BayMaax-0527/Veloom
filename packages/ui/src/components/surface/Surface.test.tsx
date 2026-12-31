@@ -896,4 +896,30 @@ describe("参数引用", () => {
     fireEvent.click(screen.getByLabelText("在右栏打开面板"));
     expect(preview.mock.calls[0]?.[3]).toEqual({ owner, slot: 1 });
   });
+  it("MetricRow 标记 data-count 并按序渲染全部指标卡片", async () => {
+    const metricSpec = {
+      root: "card",
+      state: {},
+      elements: {
+        card: { type: "Card", props: { title: "会前指标" }, children: ["row"] },
+        row: {
+          type: "MetricRow",
+          props: {
+            items: [
+              { label: "关键要点", value: "4", tone: "accent" },
+              { label: "待办跟进", value: "2", tone: "accent" },
+              { label: "对方待回", value: "1", tone: "warn" },
+              { label: "我方承诺", value: "1", tone: "success" },
+            ],
+          },
+        },
+      },
+    };
+    const { container } = render(<MarkdownView surface={{}} content={wrap(metricSpec)} />);
+    await screen.findByText("关键要点");
+    const row = container.querySelector('[data-count="4"]');
+    expect(row).toBeTruthy();
+    expect(row?.children).toHaveLength(4);
+    expect(screen.getByText("我方承诺")).toBeTruthy();
+  });
 });

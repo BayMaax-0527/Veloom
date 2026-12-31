@@ -266,10 +266,11 @@
   /* ── Metrics ── */
   .metrics {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 84px), 1fr));
     gap: var(--vl-space-2);
   }
   .metric {
+    min-width: 0;
     border-radius: var(--vl-radius-md);
     corner-shape: round;
     background: var(--vl-loomi-card-inset);
@@ -571,6 +572,23 @@
     }
     .grid[data-cols="3"] {
       grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @container (max-width: 520px) {
+    .metrics {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 76px), 1fr));
+      gap: var(--vl-space-1-5);
+    }
+    .metric {
+      padding: var(--vl-space-2) 10px;
+    }
+    .metric strong {
+      font-size: var(--vl-text-xl);
+    }
+  }
+  @container (max-width: 360px) {
+    .metrics[data-count="4"] {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
   @container (max-width: 320px) {

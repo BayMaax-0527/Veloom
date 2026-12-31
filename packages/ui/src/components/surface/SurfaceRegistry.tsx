@@ -182,7 +182,7 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
       );
     case "MetricRow":
       return (
-        <div className={styles.metrics}>
+        <div className={styles.metrics} data-count={widget.props.items.length}>
           {widget.props.items.map((m, i) => (
             <div className={styles.metric} key={i}>
               <span>{m.label}</span>

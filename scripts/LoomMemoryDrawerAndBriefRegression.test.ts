@@ -21,6 +21,7 @@ import {
 import {
   buildPreMeetingSurfaceSpec,
   findExistingPreMeetingBriefTurn,
+  formatLocalIso,
   preMeetingBriefDedupeKey,
   publishPreMeetingBriefForMeeting,
   publishUpcomingPreMeetingBriefs,
@@ -585,20 +586,22 @@ test("Proactive PreMeetingBrief: detects upcoming <=30m meeting, synthesizes via
   assert.equal(capturedRequests.length, 1);
 });
 
+const emptyBrief = (generatedAt: number) => ({
+  domain: "work" as const,
+  generatedAt,
+  query: "",
+  matchedEntities: [] as string[],
+  ambiguousAliases: [] as string[],
+  openTodos: [],
+  awaitingOthers: [],
+  ownCommitments: [],
+  recentOriginals: [],
+  applicableConstraints: [],
+});
+
 test("Proactive PreMeetingBrief: offline/invalid-model fallback produces valid Surface with zero empty tabs", async () => {
   const now = Date.parse("2026-12-31T10:00:00+08:00");
-  const sparseBrief = {
-    domain: "work" as const,
-    generatedAt: now,
-    query: "临时同步",
-    matchedEntities: [],
-    ambiguousAliases: [],
-    openTodos: [],
-    awaitingOthers: [],
-    ownCommitments: [],
-    recentOriginals: [],
-    applicableConstraints: [],
-  };
+  const sparseBrief = { ...emptyBrief(now), query: "临时同步" };
   const sparseFallback = synthesizePreMeetingBriefFallback(sparseBrief, now);
   assert.equal(sparseFallback.takeaways.length, 1);
   assert.equal(sparseFallback.prepChecklist.length, 0);
@@ -907,4 +910,34 @@ test("veloom_loom_search mode=meeting_brief returns structured evidence, valid s
   const localRes = await local.handlers.executeLoomSearch({ mode: "meeting_brief" });
   assert.equal(localRes.outputText.includes("LOCAL_ONLY_CONTENT_XYZ"), true);
   assert.equal(local.isTainted(), true);
+});
+
+test("Proactive PreMeetingBrief: infer digest uses local ISO offset and local HH:mm (no UTC Z)", async () => {
+  const now = Date.parse("2026-12-31T09:19:00Z");
+  const startAt = now + 20 * 60_000;
+  const endAt = now + 80 * 60_000;
+  let captured: Request | undefined;
+  await synthesizePreMeetingBrief({
+    now,
+    brief: {
+      ...emptyBrief(now),
+      matchedEntities: ["Alice"],
+      meeting: { originalId: "m-tz", domain: "work", title: "时区", startAt, endAt, attendees: ["Alice"] },
+      recentOriginals: [{ originalId: "o-tz", title: "邮件", at: now - 30 * 60_000, text: "已确认" }],
+    },
+    infer: async (req) => ((captured = req), "fallback"),
+  });
+  assert.ok(captured);
+  assert.ok(captured.system.includes("startLocalTime") && captured.system.includes("UTC"));
+  const d = JSON.parse(captured.input);
+  const localIsoRe = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/;
+  for (const ts of [d.now, d.meeting.startAt, d.meeting.endAt, d.recentOriginals[0]?.at]) {
+    assert.ok(typeof ts === "string" && localIsoRe.test(ts) && !ts.endsWith("Z"), `bad local ISO: ${ts}`);
+  }
+  const s = new Date(startAt);
+  const hm = `${String(s.getHours()).padStart(2, "0")}:${String(s.getMinutes()).padStart(2, "0")}`;
+  assert.equal(d.now, formatLocalIso(now));
+  assert.ok(typeof d.localTimeZone === "string" && d.localTimeZone.length > 0);
+  assert.equal(d.meeting.startLocalTime, hm);
+  assert.ok(String(d.meeting.localTimeRange).startsWith(`${hm}–`));
 });
