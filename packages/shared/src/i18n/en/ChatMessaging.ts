@@ -20,8 +20,6 @@ export const EN_CHAT_MESSAGING = {
   "cm.att.briefItemPos": "Briefing item #{position}",
   "cm.att.clickAnnotateOrRedactAria": "{name}, click to view, redact, or annotate",
   "cm.att.clickAnnotateOrRedactTitle": "{name} · Click to view, redact, or annotate",
-  "cm.att.clickViewOriginalAria": "{name}, click to view original",
-  "cm.att.clickViewOriginalTitle": "{name} · Click to view original",
   "cm.att.closeImagePreview": "Close original image preview",
   "cm.att.createSuffix": " · Creative source",
   "cm.att.docRev": "Loomi document · v{revision}",

@@ -20,8 +20,6 @@ export const ZH_CHAT_MESSAGING = {
   "cm.att.briefItemPos": "简报第 {position} 项",
   "cm.att.clickAnnotateOrRedactAria": "{name}，点击查看、打码或批注",
   "cm.att.clickAnnotateOrRedactTitle": "{name} · 点击查看、打码或批注",
-  "cm.att.clickViewOriginalAria": "{name}，点击查看原图",
-  "cm.att.clickViewOriginalTitle": "{name} · 点击查看原图",
   "cm.att.closeImagePreview": "关闭原图预览",
   "cm.att.createSuffix": " · 创作素材",
   "cm.att.docRev": "Loomi 文档 · 第 {revision} 版",
