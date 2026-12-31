@@ -172,6 +172,7 @@ export interface VeloomInvokeContractMap {
   "veloom:webSearch:testProvider": FnContract<VeloomApi["webSearch"]["testProvider"]>;
   "veloom:webSearch:getStatus": FnContract<VeloomApi["webSearch"]["getStatus"]>;
   "veloom:chat:respondElicitation": FnContract<VeloomApi["chat"]["respondElicitation"]>;
+  "veloom:chat:revokeTempAttachmentPaths": FnContract<VeloomApi["chat"]["revokeTempAttachmentPaths"]>;
   "veloom:settings:getPermissionPolicy": FnContract<VeloomApi["settings"]["getPermissionPolicy"]>;
   "veloom:settings:setPermissionPolicy": FnContract<VeloomApi["settings"]["setPermissionPolicy"]>;
   "veloom:settings:getPreferences": FnContract<VeloomApi["settings"]["getPreferences"]>;

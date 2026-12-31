@@ -1,10 +1,11 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { LocalAttachmentIntakeResult, PromptAttachment } from "@veloom/shared/Types.js";
 import { readStructuredDocument } from "@veloom/shared/DocumentReader.js";
 import { detectImageMime } from "@veloom/shared/DocumentVisual.js";
+import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
 import { type DocumentAccess, blockedPath, resolveAttachmentPath } from "./DocumentPromptAccess.js";
 import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
 
@@ -36,6 +37,66 @@ export const MAX_CHAT_IMAGE_BYTES = 15 * 1024 * 1024;
 const INLINE_PREVIEW_LIMIT = 160_000;
 export const MAX_CHAT_IMAGE_BASE64_LENGTH = Math.ceil(MAX_CHAT_IMAGE_BYTES / 3) * 4;
 
+/**
+ * Checks whether a base64-encoded image payload fits within `MAX_CHAT_IMAGE_BYTES` (15 MB)
+ * in O(1) without allocating a full decoded Buffer.
+ */
+export function isChatImageBase64WithinLimit(dataBase64: string): boolean {
+  const clean = dataBase64.trim();
+  if (clean.length === 0 || clean.length > MAX_CHAT_IMAGE_BASE64_LENGTH) return false;
+  const padding = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
+  const decodedBytes = Math.floor((clean.length * 3) / 4) - padding;
+  return decodedBytes > 0 && decodedBytes <= MAX_CHAT_IMAGE_BYTES;
+}
+
+/**
+ * Revokes temporary local-path authorization entries (both raw, resolved, and realpath forms)
+ * from `authorizedChatLocalPaths` and `selectedExternalPaths` (e.g. after pre-send image
+ * privacy redaction disconnects an image attachment from its original disk file).
+ */
+export async function revokeTemporaryAttachmentPaths(
+  rawPaths: readonly string[],
+  authorizedChatLocalPaths: Set<string>,
+  selectedExternalPaths: Set<string>
+): Promise<number> {
+  const candidates = new Set<string>();
+  for (const raw of rawPaths) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed) continue;
+    candidates.add(trimmed);
+    const resolved = resolve(trimmed);
+    candidates.add(resolved);
+    const real = await realpath(trimmed).catch(async () => {
+      const parentReal = await realpath(dirname(resolved)).catch(() => null);
+      return parentReal ? join(parentReal, basename(resolved)) : null;
+    });
+    if (real) candidates.add(real);
+  }
+  if (candidates.size === 0) return 0;
+
+  const candidateList = [...candidates];
+  const pruneSet = (targetSet: Set<string>): number => {
+    let removed = 0;
+    for (const cand of candidateList) {
+      if (targetSet.delete(cand)) {
+        removed += 1;
+      }
+    }
+    if (targetSet.size > 0) {
+      for (const existing of [...targetSet]) {
+        if (candidateList.some((cand) => canonicalPathsEqualSync(existing, cand))) {
+          if (targetSet.delete(existing)) {
+            removed += 1;
+          }
+        }
+      }
+    }
+    return removed;
+  };
+
+  return pruneSet(authorizedChatLocalPaths) + pruneSet(selectedExternalPaths);
+}
+
 export function splitChatImagePayloads(items: PromptAttachment[]) {
   const large: Record<number, string> = {};
 
@@ -43,7 +104,7 @@ export function splitChatImagePayloads(items: PromptAttachment[]) {
     const data = item.dataBase64;
     if (!data || (item.kind !== "image" && data.length <= INLINE_PREVIEW_LIMIT)) return item;
     if (item.kind === "image") {
-      if (data.length > MAX_CHAT_IMAGE_BASE64_LENGTH) throw new Error("对话图片超过 15 MB");
+      if (!isChatImageBase64WithinLimit(data)) throw new Error("对话图片超过 15 MB");
       if (data.length <= INLINE_PREVIEW_LIMIT) return item;
       large[index] = data;
     }
