@@ -1,0 +1,51 @@
+import { z } from "zod";
+
+export const MAX_EXPORT_TABLE_COLUMNS = 100;
+export const MAX_EXPORT_TABLE_ROWS = 5_000;
+export const MAX_EXPORT_TABLE_CELL_CHARS = 32_000;
+export const MAX_EXPORT_TABLE_TOTAL_CELLS = 50_000;
+export const MAX_EXPORT_TABLE_TOTAL_CHARS = 12_000_000;
+export const MAX_EXPORT_TABLE_TITLE_CHARS = 256;
+export const MAX_EXPORT_PROJECT_ROOT_CHARS = 4_096;
+
+const exportTableCellSchema = z.string().max(MAX_EXPORT_TABLE_CELL_CHARS);
+
+export const exportMarkdownTableXlsxInputSchema = z
+  .strictObject({
+    headers: z.array(exportTableCellSchema).min(1).max(MAX_EXPORT_TABLE_COLUMNS),
+    rows: z.array(z.array(exportTableCellSchema).max(MAX_EXPORT_TABLE_COLUMNS)).max(MAX_EXPORT_TABLE_ROWS),
+    title: z.string().max(MAX_EXPORT_TABLE_TITLE_CHARS).optional(),
+    projectRoot: z.string().max(MAX_EXPORT_PROJECT_ROOT_CHARS).nullish(),
+    saveToSpace: z.boolean().optional(),
+  })
+  .superRefine((val, ctx) => {
+    let totalCells = val.headers.length;
+    let totalChars = 0;
+    for (const h of val.headers) totalChars += h.length;
+    for (const row of val.rows) {
+      totalCells += row.length;
+      if (totalCells > MAX_EXPORT_TABLE_TOTAL_CELLS) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Table cell count exceeds limit (${MAX_EXPORT_TABLE_TOTAL_CELLS})`,
+          path: ["rows"],
+        });
+        return;
+      }
+      for (const cell of row) {
+        totalChars += cell.length;
+        if (totalChars > MAX_EXPORT_TABLE_TOTAL_CHARS) {
+          ctx.addIssue({
+            code: "custom",
+            message: `Table content size exceeds limit (${MAX_EXPORT_TABLE_TOTAL_CHARS} chars)`,
+            path: ["rows"],
+          });
+          return;
+        }
+      }
+    }
+  });
+
+export const OFFICE_FOUNDATIONS_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
+  "veloom:files:exportMarkdownTableXlsx": z.tuple([exportMarkdownTableXlsxInputSchema]),
+};

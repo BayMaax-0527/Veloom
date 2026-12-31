@@ -189,6 +189,22 @@ export interface SpreadsheetPreviewData {
   revision?: string;
 }
 
+export interface ExportMarkdownTableXlsxInput {
+  headers: string[];
+  rows: string[][];
+  title?: string;
+  projectRoot?: string | null;
+  saveToSpace?: boolean;
+}
+
+export interface ExportMarkdownTableXlsxResult {
+  ok: boolean;
+  canceled?: boolean;
+  path?: string;
+  relativePath?: string;
+  error?: string;
+}
+
 export interface LoomNoteFields {
   title: string;
   tags: string[];
