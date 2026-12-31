@@ -260,6 +260,12 @@ export const liteCommand = z.discriminatedUnion("op", [
     personQuery: z.string().trim().max(256).optional(),
   }),
   z.strictObject({
+    op: z.literal("publishPreMeetingBrief"),
+    domain: domain.optional(),
+    meetingOriginalId: token.optional(),
+    personQuery: z.string().trim().max(256).optional(),
+  }),
+  z.strictObject({
     op: z.literal("addStyleRule"),
     domain: domain.optional(),
     scopeTarget: z.string().trim().max(256).optional(),

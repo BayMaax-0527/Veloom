@@ -412,6 +412,7 @@ export interface LiteView {
   supplementCandidates?: LiteSupplementCandidate[];
   memoryDrawer?: LiteMemoryDrawerView;
   preMeetingBrief?: LitePreMeetingBriefView;
+  publishedBriefTurnId?: string;
   upcomingMeetings?: LiteUpcomingMeetingSummary[];
 }
 export interface LiteApproveSupplementRequest {
@@ -495,6 +496,7 @@ export type LiteRequest =
   | { op: "rebindAlias"; factId: string; domain?: LiteDomain }
   | { op: "upcomingMeetings"; domain?: LiteDomain }
   | { op: "preMeetingBrief"; domain?: LiteDomain; meetingOriginalId?: string; personQuery?: string }
+  | { op: "publishPreMeetingBrief"; domain?: LiteDomain; meetingOriginalId?: string; personQuery?: string }
   | {
       op: "addStyleRule";
       domain?: LiteDomain;

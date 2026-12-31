@@ -51,10 +51,10 @@ export const loomSearchTimeSchema = z.discriminatedUnion("mode", [
 
 export const loomSearchInputSchema = z.object({
   mode: z
-    .enum(["search", "overview", "calendar", "products", "card", "original"])
+    .enum(["search", "overview", "calendar", "products", "card", "original", "meeting_brief"])
     .optional()
     .describe(
-      "查询模式：search 检索记忆与原件，overview 查看项目总览，calendar 查日历时间窗，products 搜历史成果，card 取成果详情，original 展开原件全文"
+      "查询模式：search 检索记忆与原件，overview 查看项目总览，calendar 查日历时间窗，products 搜历史成果，card 取成果详情，original 展开原件全文，meeting_brief 获取即将召开会议或指定参会人的会前简报证据"
     ),
   query: z.string().trim().max(500).optional().describe("兼容旧版纯文本或 JSON 查询字符串"),
   text: z.string().trim().max(256).optional().describe("核心检索词或短语"),
@@ -68,6 +68,12 @@ export const loomSearchInputSchema = z.object({
   productSearch: z.string().trim().max(200).optional().describe("搜索旧成果卡片标题关键词（空串列近期）"),
   card: z.string().trim().min(1).max(128).optional().describe("旧成果卡片编号"),
   original: z.string().trim().min(1).max(128).optional().describe("已展示原件编号（如 O2）展开全文"),
+  meetingBriefQuery: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .describe("会前简报查询词（会议标题、参会人姓名或邮箱）"),
   detail: z.enum(["brief", "overview"]).optional().describe("结果详细度：brief 或 overview"),
   related: z.boolean().optional().describe("是否包含关联记忆（默认 true）"),
 });
@@ -80,13 +86,21 @@ export type LoomSearchInput = z.infer<typeof loomSearchInputSchema>;
  * `LoomiContext.ts`, and `LiteTools.ts`.
  */
 export function serializeLoomSearchInputToCanonicalQuery(input: LoomSearchInput | string): string {
-  return serializeSearchInputToCanonicalQuery(input);
+  if (typeof input === "string") return serializeSearchInputToCanonicalQuery(input);
+  if (input.mode === "meeting_brief" || typeof input.meetingBriefQuery === "string") {
+    const meetingBriefQuery = (input.meetingBriefQuery ?? input.text ?? input.query ?? "").trim();
+    return JSON.stringify({ mode: "meeting_brief", meetingBriefQuery });
+  }
+  const { meetingBriefQuery: _unused, ...rest } = input;
+  return serializeSearchInputToCanonicalQuery(
+    rest as Parameters<typeof serializeSearchInputToCanonicalQuery>[0]
+  );
 }
 
 export const loomSearchToolDescriptor = {
   name: LOOM_SEARCH_TOOL_NAME,
   description:
-    "检索已获授权的历史记忆、原件、日历时段、项目总览或历史成果。优先使用结构化字段（mode/text/terms/time/calendarFrom/calendarUntil/topic/productSearch/card/original），并兼容纯文本 query。",
+    "检索已获授权的历史记忆、原件、日历时段、项目总览、历史成果或会前简报。优先使用结构化字段（mode/text/terms/time/calendarFrom/calendarUntil/topic/productSearch/card/original/meetingBriefQuery），并兼容纯文本 query。",
   inputSchema: toStandardToolJsonSchema(loomSearchInputSchema),
 } as const;
 

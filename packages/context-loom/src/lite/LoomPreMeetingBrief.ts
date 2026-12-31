@@ -87,11 +87,22 @@ function parseMeetingRow(row: Original): LiteUpcomingMeetingSummary | null {
   };
 }
 
+export interface ListUpcomingMeetingsOptions {
+  leadMs?: number;
+  graceMs?: number;
+  external?: boolean;
+}
+
 export function listUpcomingMeetings(
   db: DatabaseSync,
   domain: LiteDomain = "work",
-  now = Date.now()
+  now = Date.now(),
+  options?: ListUpcomingMeetingsOptions
 ): LiteUpcomingMeetingSummary[] {
+  const leadMs = options?.leadMs ?? UPCOMING_LOOKAHEAD_MS;
+  const graceMs = options?.graceMs ?? STARTED_GRACE_MS;
+  const external = options?.external ?? false;
+  const strictGraceWindow = options?.graceMs !== undefined;
   // Originals store DTSTAMP / last-modified / sync time in `occurred_at`, not `calendar.start`.
   // Filter and sort directly on `$.calendar.start` / `$.calendar.end` so meetings created >24h ago
   // are never dropped and >160 future recurring instances cannot starve imminent meetings.
@@ -102,6 +113,7 @@ export function listUpcomingMeetings(
        JOIN sources_cursor s USING(source_id)
        WHERE o.domain=? AND o.domain=s.domain AND o.active=1
          AND s.category='calendar' AND s.collection_state='active'
+         AND (?=0 OR s.access_tier='full')
          AND o.title<>'忙碌'
          AND coalesce(CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.calendar.cancelled') END, 0)=0
          AND coalesce(CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.calendar.allDay') END, 0)=0
@@ -113,24 +125,25 @@ export function listUpcomingMeetings(
        ORDER BY coalesce(CASE WHEN json_valid(o.metadata_json) THEN unixepoch(json_extract(o.metadata_json,'$.calendar.start'),'subsec') * 1000 END, o.occurred_at) ASC
        LIMIT 160`
     )
-    .all(domain, now + UPCOMING_LOOKAHEAD_MS, now - STARTED_GRACE_MS, now) as unknown as Original[];
+    .all(domain, external ? 1 : 0, now + leadMs, now - graceMs, now) as unknown as Original[];
 
   const upcoming: LiteUpcomingMeetingSummary[] = [];
   for (const row of rows) {
     if (row.title === "忙碌") continue;
     const summary = parseMeetingRow(row);
     if (!summary || summary.allDay) continue;
-    const startsSoon =
-      summary.startAt >= now - STARTED_GRACE_MS && summary.startAt <= now + UPCOMING_LOOKAHEAD_MS;
-    const inProgress = summary.startAt <= now && summary.endAt > now;
+    const startsSoon = summary.startAt >= now - graceMs && summary.startAt <= now + leadMs;
+    const inProgress = strictGraceWindow
+      ? summary.startAt >= now - graceMs && summary.startAt <= now && summary.endAt > now
+      : summary.startAt <= now && summary.endAt > now;
     if (!startsSoon && !inProgress) continue;
     upcoming.push(summary);
   }
   return upcoming.sort((a, b) => a.startAt - b.startAt).slice(0, 6);
 }
 
-function workToView(db: DatabaseSync, w: Work): LiteWorkView {
-  const wait = evaluateWorkWaiting(db, w, { external: false });
+function workToView(db: DatabaseSync, w: Work, external = false): LiteWorkView {
+  const wait = evaluateWorkWaiting(db, w, { external });
   return {
     id: w.work_id,
     domain: w.domain,
@@ -177,8 +190,33 @@ function textMatchesAnyToken(text: string | null | undefined, tokens: readonly s
   return tokens.some((tok) => tok.length >= 2 && low.includes(tok));
 }
 
+export function findMatchingUpcomingMeeting(
+  db: DatabaseSync,
+  params: { domain?: LiteDomain; query: string; external?: boolean; now?: number }
+): LiteUpcomingMeetingSummary | undefined {
+  const norm = normalizeEntityKey(params.query);
+  if (norm.length < 2) return undefined;
+  const domain: LiteDomain = params.domain ?? "work";
+  const now = params.now ?? Date.now();
+  const candidates = listUpcomingMeetings(db, domain, now, {
+    leadMs: 7 * 24 * 60 * 60_000,
+    graceMs: 24 * 60 * 60_000,
+    external: params.external ?? false,
+  });
+  for (const item of candidates) {
+    if (
+      normalizeEntityKey(item.title).includes(norm) ||
+      (item.organizer && normalizeEntityKey(item.organizer).includes(norm)) ||
+      item.attendees.some((a) => normalizeEntityKey(a).includes(norm))
+    ) {
+      return item;
+    }
+  }
+  return undefined;
+}
+
 export function buildPreMeetingBrief(
-  store: LoomLiteDb,
+  store: Pick<LoomLiteDb, "db">,
   params: {
     domain?: LiteDomain;
     meetingOriginalId?: string;
@@ -217,6 +255,14 @@ export function buildPreMeetingBrief(
   const cleanQuery = (params.personQuery ?? "").trim();
   if (cleanQuery) {
     seedPeople.push(cleanQuery);
+    if (!meeting) {
+      const matchedMeeting = findMatchingUpcomingMeeting(db, { domain, query: cleanQuery, external, now });
+      if (matchedMeeting) {
+        meeting = matchedMeeting;
+        if (meeting.organizer) seedPeople.push(meeting.organizer);
+        if (meeting.attendees.length) seedPeople.push(...meeting.attendees);
+      }
+    }
   }
 
   const aliasIndex = resolveEntityAliases(db, {
@@ -260,9 +306,9 @@ export function buildPreMeetingBrief(
       (titleHint.length >= 3 && normalizeEntityKey(w.title).includes(titleHint));
     if (!matched) continue;
     if (w.item_kind === "awaiting_other") {
-      if (awaitingOthers.length < 10) awaitingOthers.push(workToView(db, w));
+      if (awaitingOthers.length < 10) awaitingOthers.push(workToView(db, w, external));
     } else if (w.item_kind === "owner_todo") {
-      if (openTodos.length < 10) openTodos.push(workToView(db, w));
+      if (openTodos.length < 10) openTodos.push(workToView(db, w, external));
     }
   }
 

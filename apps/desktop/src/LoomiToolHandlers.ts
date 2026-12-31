@@ -10,6 +10,11 @@ import {
 } from "@veloom/context-loom/lite/LoomDecisions";
 import type { LoomEvidenceScope } from "@veloom/context-loom/lite/LoomEvidenceScope";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { buildPreMeetingBrief, listUpcomingMeetings } from "@veloom/context-loom/lite/LoomPreMeetingBrief";
+import {
+  buildPreMeetingSurfaceSpec,
+  synthesizePreMeetingBriefFallback,
+} from "@veloom/context-loom/lite/LoomPreMeetingPush";
 import type { LiteSearchDetailedResult } from "@veloom/context-loom/lite/LoomSearch";
 import {
   type Card,
@@ -299,6 +304,9 @@ export function createLoomiToolHandlers(deps: LoomiToolHandlerDeps) {
     }
     let hasExternalOriginals = false;
     let lookup: {
+      mode?: string;
+      meetingBriefQuery?: string;
+      text?: string;
       calendarFrom?: string;
       calendarUntil?: string;
       productSearch?: string;
@@ -310,6 +318,124 @@ export function createLoomiToolHandlers(deps: LoomiToolHandlerDeps) {
       if (data && typeof data === "object" && !Array.isArray(data)) lookup = data;
     } catch {
       /* Free text query. */
+    }
+
+    if (lookup.mode === "meeting_brief" || typeof lookup.meetingBriefQuery === "string") {
+      const queryText = (lookup.meetingBriefQuery || lookup.text || "").trim();
+      const nextMeeting = queryText
+        ? undefined
+        : listUpcomingMeetings(db, domain, io.now, {
+            leadMs: 24 * 60 * 60_000,
+            graceMs: 15 * 60_000,
+            external: isCloudModel,
+          })[0];
+      const brief = buildPreMeetingBrief(
+        { db },
+        {
+          domain,
+          meetingOriginalId: nextMeeting?.originalId,
+          personQuery: queryText || undefined,
+          external: isCloudModel,
+          now: io.now,
+        }
+      );
+
+      const registerOriginalRef = (origId: string): string | undefined => {
+        const item = original(db, origId, domain, isCloudModel);
+        if (!item?.active) return undefined;
+        if (!isCloudModel && !original(db, item.original_id, domain, true)) onLocalOnlyTainted();
+        let index = ctx.os.findIndex((o) => o.original_id === item.original_id);
+        if (index < 0) index = ctx.os.push(item) - 1;
+        const refId = `O${index + 1}`;
+        const preview = item.raw_text.slice(0, 1200);
+        evidenceScope.markOriginalShown(refId, index, item, preview);
+        if (!sources.some((s) => s.originalId === item.original_id)) {
+          sources.push({ originalId: item.original_id });
+        }
+        if (isExternalLoomOriginal(item)) hasExternalOriginals = true;
+        return refId;
+      };
+
+      const meetingRefId = brief.meeting ? registerOriginalRef(brief.meeting.originalId) : undefined;
+      const origRefMap = new Map<string, string>();
+      for (const o of brief.recentOriginals) {
+        const refId = registerOriginalRef(o.originalId);
+        if (refId) origRefMap.set(o.originalId, refId);
+      }
+
+      if (!isCloudModel) {
+        const checkFactRow = db.prepare("SELECT domain, citations_json FROM narrative_facts WHERE fact_id=?");
+        for (const f of [...brief.ownCommitments, ...brief.applicableConstraints]) {
+          const row = checkFactRow.get(f.id) as
+            | { domain: Context["domain"]; citations_json: string }
+            | undefined;
+          if (row && !permitted(db, row, true)) onLocalOnlyTainted();
+        }
+        const checkWorkRow = db.prepare("SELECT domain, citations_json FROM work_items WHERE work_id=?");
+        for (const w of [...brief.openTodos, ...brief.awaitingOthers]) {
+          const row = checkWorkRow.get(w.id) as
+            | { domain: Context["domain"]; citations_json: string }
+            | undefined;
+          if (row && !permitted(db, row, true)) onLocalOnlyTainted();
+        }
+      }
+
+      const fallbackSynthesis = synthesizePreMeetingBriefFallback(brief, io.now);
+      const suggestedSurface = buildPreMeetingSurfaceSpec(brief, fallbackSynthesis, io.now);
+      return {
+        outputText: JSON.stringify({
+          mode: "meeting_brief",
+          domain: brief.domain,
+          query: brief.query,
+          ...(brief.meeting
+            ? {
+                meeting: {
+                  title: brief.meeting.title,
+                  startAt: new Date(brief.meeting.startAt).toISOString(),
+                  endAt: new Date(brief.meeting.endAt).toISOString(),
+                  ...(brief.meeting.location ? { location: brief.meeting.location } : {}),
+                  ...(brief.meeting.organizer ? { organizer: brief.meeting.organizer } : {}),
+                  attendees: brief.meeting.attendees,
+                  ...(meetingRefId ? { refId: meetingRefId } : {}),
+                },
+              }
+            : {}),
+          openTodos: brief.openTodos.map((w) => ({
+            title: w.title,
+            progress: w.progress,
+            ...(w.dueLabel ? { dueLabel: w.dueLabel } : {}),
+            ...(w.note ? { note: w.note } : {}),
+            ...(w.waitingLabel ? { waitingLabel: w.waitingLabel } : {}),
+          })),
+          awaitingOthers: brief.awaitingOthers.map((w) => ({
+            title: w.title,
+            progress: w.progress,
+            ...(w.dueLabel ? { dueLabel: w.dueLabel } : {}),
+            ...(w.note ? { note: w.note } : {}),
+            ...(w.waitingLabel ? { waitingLabel: w.waitingLabel } : {}),
+          })),
+          ownCommitments: brief.ownCommitments.map((f) => ({
+            text: f.text,
+            ownerCorrection: Boolean(f.ownerCorrection),
+          })),
+          applicableConstraints: brief.applicableConstraints.map((f) => ({
+            factKind: f.factKind,
+            text: f.text,
+            ...(f.scopeTarget ? { scopeTarget: f.scopeTarget } : {}),
+          })),
+          recentOriginals: brief.recentOriginals.map((o) => ({
+            ...(origRefMap.has(o.originalId) ? { refId: origRefMap.get(o.originalId) } : {}),
+            title: o.title,
+            locator: o.locator,
+            ...(o.at ? { at: new Date(o.at).toISOString() } : {}),
+            text: o.text,
+          })),
+          ...(brief.ambiguousAliases.length ? { ambiguousAliases: brief.ambiguousAliases } : {}),
+          ...(brief.coverageNote ? { coverageNote: brief.coverageNote } : {}),
+          suggestedSurface,
+        }),
+        hasExternalOriginals,
+      };
     }
 
     if (typeof lookup.calendarFrom === "string" && typeof lookup.calendarUntil === "string") {
