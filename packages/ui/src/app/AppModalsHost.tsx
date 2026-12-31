@@ -1,7 +1,8 @@
 import { getLoomiDisplayName } from "@veloom/shared";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AttachmentImageLightbox } from "../components/ChatAttachments.js";
+import { ImageAnnotateLightbox } from "../components/ImageAnnotateLightbox.js";
+import { buildAnnotatedFollowUpAttachment } from "../components/ImageAnnotateTypes.js";
 import type { PaletteAction } from "../components/CommandPalette.js";
 import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
@@ -546,10 +547,44 @@ export function AppModalsHost({ app }: { app: AppState }) {
       />
 
       {previewMessageImage && (
-        <AttachmentImageLightbox
+        <ImageAnnotateLightbox
+          mode="inspect"
           src={previewMessageImage.src}
           alt={previewMessageImage.alt}
           onClose={() => setPreviewMessageImage(null)}
+          onAskWithAnnotations={(result) => {
+            const followUp = buildAnnotatedFollowUpAttachment(result, previewMessageImage.alt);
+            if (app.navTab === "loom") {
+              app.agent.edit(app.agent.chatKey, (prev) => ({
+                attachments: [
+                  ...prev.attachments,
+                  {
+                    id: followUp.id,
+                    kind: "image",
+                    name: followUp.name,
+                    mimeType: followUp.mimeType || "image/png",
+                    dataBase64: followUp.dataBase64 || "",
+                    size: followUp.size ?? result.size,
+                  },
+                ],
+              }));
+              requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
+              return;
+            }
+            if (app.nav.quickVisible) {
+              app.setQuickAttachments((prev) => [...prev, followUp]);
+              requestAnimationFrame(() =>
+                document
+                  .querySelector<HTMLTextAreaElement>("#vl-quick-conversation .composer-textarea")
+                  ?.focus()
+              );
+              return;
+            }
+            app.setAttachments((prev) => [...prev, followUp]);
+            requestAnimationFrame(() =>
+              document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus()
+            );
+          }}
         />
       )}
     </>
