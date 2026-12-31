@@ -387,6 +387,7 @@ export function correctFactByPrincipal(
         invalid_at: old.invalid_at,
         correction_note: narrative,
         citations_json: JSON.stringify([{ originalId, quote: narrative }]),
+        ...(old.preference_json != null ? { preference_json: old.preference_json } : {}),
       },
       now,
       replacement,

@@ -415,51 +415,20 @@ async function executeReservedChatTurn(
     blockAccumulator.apply(event);
     sendEvent(rt, event);
   };
-  const preparedWebSearch =
-    !brief && profile
-      ? await prepareTurnWebSearch({
-          rt,
-          sessionId,
-          projectId: project.id,
-          providerId: sess.providerId,
-          modelId: sess.modelId,
-          profile,
-          foreground: true,
-          access,
-          request: webSearchRequest,
-          resolveLocalOnlyMaterial: resolveTurnLocalOnly,
-          displayCompliant: true,
-          onGrounding: (grounding) => {
-            if (grounding.channelKind === "native") {
-              roundNativeGroundingCount = Math.max(
-                roundNativeGroundingCount,
-                Math.max(0, grounding.searchCount)
-              );
-            } else {
-              accToolSearchCount += Math.max(0, grounding.searchCount);
-            }
-            emitTurnEvent({ type: "web_grounding", sessionId, grounding });
-          },
-        })
-      : null;
-  if (destination?.profile) await destination.assertCurrent();
-  const briefSearchErr = brief && profile ? briefForcedSearchError(profile, sess.modelId) : null;
-  if (briefSearchErr) return { ok: false, error: briefSearchErr, outcome: "error" };
-  if (preparedWebSearch?.plan.forcedSearchModelWarning && !preparedWebSearch.nativeSearchOptions().enabled) {
-    return { ok: false, error: preparedWebSearch.plan.forcedSearchModelWarning, outcome: "error" };
-  }
   const privacyDecision = await resolveChatTurnPrivacyDecision({
     rt,
     sessionId,
     projectId: project.id,
     currentProviderId: sess.providerId,
+    currentModelId: sess.modelId || profile?.defaultModel || profile?.models[0] || null,
     currentProfile: profile ?? null,
     text: trimmed,
     attachments: allTurnAttachments,
     attachedPaths: [...sessionAuthorizedPaths],
     protectedFilePatterns: imageAccess.protectedFilePatterns,
     turnFlags: turnOptions?.privacyProtected ? { privacyProtected: true } : undefined,
-    ...(cachedLocalOnlyPromise ? { hasLocalOnlyOverride: await cachedLocalOnlyPromise } : {}),
+    priorMessages: prior,
+    resolveLocalOnlyMaterial: resolveTurnLocalOnly,
   });
   if (privacyDecision.unavailableError) {
     return { ok: false, error: privacyDecision.unavailableError, outcome: "error" };
@@ -484,6 +453,43 @@ async function executeReservedChatTurn(
       ? privacyDecision.targetOverride.profile
       : profile;
   const privacyNoticePending = createTurnPrivacyNoticeBlock(privacyDecision);
+
+  const preparedWebSearch =
+    !brief && effectiveProfile
+      ? await prepareTurnWebSearch({
+          rt,
+          sessionId,
+          projectId: project.id,
+          providerId: effectiveSess.providerId,
+          modelId: effectiveSess.modelId,
+          profile: effectiveProfile,
+          foreground: true,
+          access,
+          request: privacyDecision.triggered ? { enabled: false } : webSearchRequest,
+          ...(privacyDecision.triggered
+            ? { localOnlyMaterial: true }
+            : { resolveLocalOnlyMaterial: resolveTurnLocalOnly }),
+          displayCompliant: true,
+          onGrounding: (grounding) => {
+            if (grounding.channelKind === "native") {
+              roundNativeGroundingCount = Math.max(
+                roundNativeGroundingCount,
+                Math.max(0, grounding.searchCount)
+              );
+            } else {
+              accToolSearchCount += Math.max(0, grounding.searchCount);
+            }
+            emitTurnEvent({ type: "web_grounding", sessionId, grounding });
+          },
+        })
+      : null;
+  if (destination?.profile) await destination.assertCurrent();
+  const briefSearchErr =
+    brief && effectiveProfile ? briefForcedSearchError(effectiveProfile, effectiveSess.modelId) : null;
+  if (briefSearchErr) return { ok: false, error: briefSearchErr, outcome: "error" };
+  if (preparedWebSearch?.plan.forcedSearchModelWarning && !preparedWebSearch.nativeSearchOptions().enabled) {
+    return { ok: false, error: preparedWebSearch.plan.forcedSearchModelWarning, outcome: "error" };
+  }
 
   if (!retry) {
     const savedInput = rt.db.addMessage(user);

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
+import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import { createReversiblePiiShield, type ReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 
 export interface EgressLedgerEntry {
@@ -27,22 +28,48 @@ export interface RecordEgressInput {
   piiShieldCount?: number;
 }
 
+const VETTED_LOCAL_PII_UNMASK_TOOLS = new Set<string>([
+  "list_project_files",
+  "read_project_file",
+  "write_project_file",
+  "edit_project_file",
+  "search_project_files",
+  "read_external_reference",
+  "veloom_read_document",
+  "veloom_read_skill",
+  "veloom_get_canvas_selection",
+  "veloom_propose_edit",
+  "veloom_propose_mindmap_edit",
+  "veloom_edit_xlsx",
+  "veloom_edit_docx",
+  "veloom_edit_pptx",
+  "veloom_generate_docx",
+  "veloom_generate_xlsx",
+  "veloom_generate_pptx",
+  "veloom_generate_mindmap",
+  "veloom_generate_chart",
+  "veloom_pdf_inspect",
+  "veloom_pdf_extract_text",
+  "veloom_pdf_fill_form",
+  "veloom_pdf_annotate",
+  "veloom_pdf_merge",
+  "veloom_pdf_split",
+  "veloom_pdf_watermark",
+  "veloom_git_inspect",
+  "todo_write",
+  "loom_search",
+  "loom_work",
+  "loom_watch",
+]);
+
+export function isVettedLocalToolForPiiUnmask(toolName: string): boolean {
+  const clean = toolName.trim();
+  if (!clean || clean.startsWith("mcp__")) return false;
+  return VETTED_LOCAL_PII_UNMASK_TOOLS.has(clean);
+}
+
 export function isLocalEndpointOrigin(baseUrl?: string | null): boolean {
-  const raw = baseUrl?.trim();
-  if (!raw) return false;
-  try {
-    const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
-    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local")) {
-      return true;
-    }
-    if (/^10\.\d+\.\d+\.\d+$/.test(host) || /^192\.168\.\d+\.\d+$/.test(host)) return true;
-    const m172 = /^172\.(\d+)\.\d+\.\d+$/.exec(host);
-    if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
-    return false;
-  } catch {
-    return false;
-  }
+  return isLocalOnlyModelEndpoint(baseUrl);
 }
 
 export function recordEgressEntries(db: DatabaseSync, entries: readonly RecordEgressInput[]): number {
@@ -158,7 +185,7 @@ export function recordDynamicEgressRead(
   localPath: string,
   scopeSummary = "tool_read"
 ): void {
-  if (!db || !localPath.trim() || isLocalEndpointOrigin(meta.baseUrl)) return;
+  if (!db || !localPath.trim() || isLocalOnlyModelEndpoint(meta.baseUrl)) return;
   try {
     recordEgressEntries(db, [
       {
@@ -194,47 +221,73 @@ export function prepareTurnEgressContext(params: {
   shield: ReversiblePiiShield | null;
   streamUnmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> | null;
   thoughtUnmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> | null;
-  unmaskArgs: (args: Record<string, unknown>) => Record<string, unknown>;
+  isLocalEndpoint: boolean;
+  ensureShield: () => ReversiblePiiShield | null;
+  maskMessages: (messages: Array<{ content: string; materials?: Array<{ text: string }> }>) => number;
+  maskToolOutput: (outputText: string) => string;
+  unmaskArgs: (args: Record<string, unknown>, toolName?: string) => Record<string, unknown>;
+  unmaskArgsForTool: (toolName: string, args: Record<string, unknown>) => Record<string, unknown>;
   flushAll: (onText?: (chunk: string) => void, onThought?: (chunk: string) => void) => void;
   recordDynamicRead: (localPath: string, scopeSummary?: string) => void;
 } {
-  const isLocal = isLocalEndpointOrigin(params.baseUrl);
+  const isLocal = isLocalOnlyModelEndpoint(params.baseUrl);
   let shield: ReversiblePiiShield | null = null;
   let streamUnmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> | null = null;
   let thoughtUnmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> | null = null;
   let maskedText = params.outboundText;
   let replacedCount = 0;
 
-  if (params.enabledPiiShield && !isLocal) {
-    shield = createReversiblePiiShield();
-    if (params.messages && params.messages.length > 0) {
-      for (const msg of params.messages) {
-        if (typeof msg.content === "string" && msg.content.length > 0) {
-          const res = shield.mask(msg.content);
-          msg.content = res.text;
-          replacedCount += res.replacedCount;
-        }
-        if (Array.isArray(msg.materials)) {
-          for (const mat of msg.materials) {
-            if (typeof mat.text === "string" && mat.text.length > 0) {
-              const res = shield.mask(mat.text);
-              mat.text = res.text;
-              replacedCount += res.replacedCount;
-            }
+  const activateShield = (): ReversiblePiiShield => {
+    if (!shield) {
+      shield = createReversiblePiiShield();
+      streamUnmasker = shield.createStreamUnmasker();
+      thoughtUnmasker = shield.createStreamUnmasker();
+    }
+    return shield;
+  };
+
+  const maskMessageList = (
+    activeShield: ReversiblePiiShield,
+    messages: Array<{ content: string; materials?: Array<{ text: string }> }>
+  ): number => {
+    let count = 0;
+    for (const msg of messages) {
+      if (typeof msg.content === "string" && msg.content.length > 0) {
+        const res = activeShield.mask(msg.content);
+        msg.content = res.text;
+        count += res.replacedCount;
+      }
+      if (Array.isArray(msg.materials)) {
+        for (const mat of msg.materials) {
+          if (typeof mat.text === "string" && mat.text.length > 0) {
+            const res = activeShield.mask(mat.text);
+            mat.text = res.text;
+            count += res.replacedCount;
           }
         }
       }
+    }
+    return count;
+  };
+
+  // Never skip masking/ledger when enabledPiiShield === true, even for LAN / .local URLs.
+  if (params.enabledPiiShield) {
+    const activeShield = activateShield();
+    if (params.messages && params.messages.length > 0) {
+      replacedCount = maskMessageList(activeShield, params.messages);
       maskedText = params.messages.at(-1)?.content ?? params.outboundText;
     } else {
-      const res = shield.mask(params.outboundText);
+      const res = activeShield.mask(params.outboundText);
       maskedText = res.text;
       replacedCount = res.replacedCount;
     }
-    streamUnmasker = shield.createStreamUnmasker();
-    thoughtUnmasker = shield.createStreamUnmasker();
   }
 
-  if (params.db && !isLocal && (params.attachedPaths.length > 0 || replacedCount > 0)) {
+  if (
+    params.db &&
+    (!isLocal || params.enabledPiiShield) &&
+    (params.attachedPaths.length > 0 || replacedCount > 0 || params.enabledPiiShield)
+  ) {
     const origin = resolveOrigin(params.baseUrl);
     const items =
       params.attachedPaths.length > 0
@@ -268,12 +321,53 @@ export function prepareTurnEgressContext(params: {
   }
 
   const seenDynamicReads = new Set<string>(params.attachedPaths);
+  const dynamicStreamUnmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> = {
+    push(chunk) {
+      return streamUnmasker ? streamUnmasker.push(chunk) : chunk;
+    },
+    flush() {
+      return streamUnmasker ? streamUnmasker.flush() : "";
+    },
+  };
+  const dynamicThoughtUnmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> = {
+    push(chunk) {
+      return thoughtUnmasker ? thoughtUnmasker.push(chunk) : chunk;
+    },
+    flush() {
+      return thoughtUnmasker ? thoughtUnmasker.flush() : "";
+    },
+  };
+
   return {
     maskedText,
-    shield,
-    streamUnmasker,
-    thoughtUnmasker,
-    unmaskArgs: (args) => (shield ? (unmaskToolArgsDeep(shield, args) as Record<string, unknown>) : args),
+    get shield() {
+      return shield;
+    },
+    get streamUnmasker() {
+      return shield ? dynamicStreamUnmasker : null;
+    },
+    get thoughtUnmasker() {
+      return shield ? dynamicThoughtUnmasker : null;
+    },
+    isLocalEndpoint: isLocal,
+    ensureShield: () => (isLocal && !params.enabledPiiShield ? null : activateShield()),
+    maskMessages: (messages) => {
+      if (!shield) return 0;
+      return maskMessageList(shield, messages);
+    },
+    maskToolOutput: (outputText) => {
+      if (!shield || !outputText) return outputText;
+      return shield.mask(outputText).text;
+    },
+    unmaskArgs: (args, toolName) => {
+      if (!shield) return args;
+      if (toolName !== undefined && !isVettedLocalToolForPiiUnmask(toolName)) return args;
+      return unmaskToolArgsDeep(shield, args) as Record<string, unknown>;
+    },
+    unmaskArgsForTool: (toolName, args) => {
+      if (!shield || !isVettedLocalToolForPiiUnmask(toolName)) return args;
+      return unmaskToolArgsDeep(shield, args) as Record<string, unknown>;
+    },
     flushAll: (onText, onThought) => {
       const textTail = streamUnmasker?.flush();
       if (textTail) onText?.(textTail);

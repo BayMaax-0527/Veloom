@@ -390,6 +390,8 @@ export class LoomLiteDb {
             threadKey: input.thread_key ?? "",
             originClass: input.origin_class,
             occurredAt: input.occurred_at,
+            actorId: input.actor_id,
+            title: input.title,
           },
           input.observed_at
         );

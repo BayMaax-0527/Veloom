@@ -2,6 +2,7 @@ import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import type { ExtractZipResult, ZipArchivePreviewData } from "@veloom/shared";
 import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
+import { DEFAULT_SENSITIVE_PATTERNS, isProtectedSensitiveFile } from "@veloom/shared/SensitivePathRules.js";
 import {
   assertSafeZipForExtraction,
   inspectZipBuffer,
@@ -93,9 +94,29 @@ export async function extractWorkspaceZipToSubfolder(
     }
     const maxUncompressedBytes = options?.maxUncompressedBytes ?? MAX_ARCHIVE_UNCOMPRESSED_BYTES;
     const rawBuf = await readFile(filePath);
-    assertSafeZipForExtraction(rawBuf, basename(filePath), {
+    const inspected = assertSafeZipForExtraction(rawBuf, basename(filePath), {
       maxTotalUncompressedBytes: maxUncompressedBytes,
     });
+    const mergedPatterns = [
+      ...new Set([...DEFAULT_SENSITIVE_PATTERNS, ...(options?.protectedFilePatterns ?? [])]),
+    ];
+    for (const entry of inspected.allEntries) {
+      const normalizedRel = entry.normalizedPath.replace(/\/+$/, "");
+      const segments = normalizedRel.split("/").filter(Boolean);
+      if (segments.some((seg) => seg.toLowerCase() === ".git")) {
+        return {
+          ok: false,
+          error: `安全拦截：ZIP 压缩包包含受保护的 .git 目录条目（${normalizedRel}），已阻止解压`,
+        };
+      }
+      const sensitive = isProtectedSensitiveFile(normalizedRel, mergedPatterns);
+      if (sensitive.protected) {
+        return {
+          ok: false,
+          error: `安全拦截：ZIP 压缩包包含受保护敏感文件「${normalizedRel}」（命中规则：${sensitive.matchedRule}），已阻止解压`,
+        };
+      }
+    }
 
     const parentDir = dirname(filePath);
     const stem = sanitizeSubfolderStem(basename(filePath));
@@ -119,6 +140,7 @@ export async function extractWorkspaceZipToSubfolder(
       await safeExtractZipArchive(filePath, safeTargetDir, {
         mergeIntoDest: false,
         maxUncompressedBytes,
+        preserveExecutableMode: false,
       });
       const extractedCount = await countFilesRecursive(safeTargetDir);
       const relDir = relative(projectRoot, safeTargetDir).replaceAll(sep, "/");

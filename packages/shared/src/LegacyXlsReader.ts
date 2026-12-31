@@ -109,14 +109,20 @@ function decodeHtmlEntities(input: string): string {
   });
 }
 
-function toLegacyCell(col: number, rawText: string, explicitNumeric?: number): LegacyXlsCell {
+function toLegacyCell(
+  col: number,
+  rawText: string,
+  explicitNumeric?: number,
+  formula?: string
+): LegacyXlsCell {
   const text = rawText;
+  const trimmedFormula = formula?.trim() || undefined;
   if (explicitNumeric !== undefined && Number.isFinite(explicitNumeric)) {
-    return { col, text, numeric: explicitNumeric };
+    return { col, text, numeric: explicitNumeric, ...(trimmedFormula ? { formula: trimmedFormula } : {}) };
   }
   const trimmed = text.trim();
   const numeric = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed) ? Number(trimmed) : undefined;
-  return { col, text, numeric };
+  return { col, text, numeric, ...(trimmedFormula ? { formula: trimmedFormula } : {}) };
 }
 
 function looksLikeSpreadsheetMlXml(head: string): boolean {
@@ -194,6 +200,9 @@ function parseSpreadsheetMl2003(xmlText: string): LegacyXlsSheet[] {
           )?.value;
           curCol = colIdxAttr && /^\d+$/.test(colIdxAttr) ? Number(colIdxAttr) : curCol + 1;
           if (curCol < 1 || curCol > MAX_LEGACY_COLS) continue;
+          const formulaAttr = Array.from(cellEl.attributes)
+            .find((a) => a.localName === "Formula" || a.name === "ss:Formula")
+            ?.value?.trim();
           const dataEl = cellEl.getElementsByTagNameNS("*", "Data")[0];
           const text = (dataEl?.textContent ?? cellEl.textContent ?? "").trim();
           const dataType = dataEl
@@ -201,8 +210,8 @@ function parseSpreadsheetMl2003(xmlText: string): LegacyXlsSheet[] {
             : undefined;
           const numeric =
             dataType === "Number" && text !== "" && Number.isFinite(Number(text)) ? Number(text) : undefined;
-          if (text !== "" || numeric !== undefined) {
-            rowCells.push(toLegacyCell(curCol, text, numeric));
+          if (text !== "" || numeric !== undefined || formulaAttr) {
+            rowCells.push(toLegacyCell(curCol, text, numeric, formulaAttr));
             totalCells += 1;
             if (totalCells > MAX_LEGACY_CELLS) {
               throw new Error("旧版 .xls 单元格总数超出安全读取上限");

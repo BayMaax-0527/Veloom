@@ -501,13 +501,13 @@ export class LiteAssistant {
           }),
         };
       } else if (r.op === "withdrawFact") {
-        withdrawMemoryFact(store, r.factId, Date.now());
+        withdrawMemoryFact(store, r.factId, Date.now(), r.domain);
         this.notify("correction");
       } else if (r.op === "unbindAlias") {
         unbindEntityAlias(store, r.domain ?? "work", r.left, r.right, Date.now());
         this.notify("correction");
       } else if (r.op === "rebindAlias") {
-        rebindEntityAlias(store, r.factId, Date.now());
+        rebindEntityAlias(store, r.factId, Date.now(), r.domain);
         this.notify("correction");
       } else if (r.op === "addStyleRule") {
         createManualStylePreference(store, {

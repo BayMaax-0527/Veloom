@@ -242,6 +242,7 @@ export function resolveRelativeAudioPath(documentFilePath: string, relAudioPath:
 export function extractCitationAudioSeconds(rawText: string, quote?: string): number | undefined {
   if (!rawText) return undefined;
   const hasAudioMarker = rawText.includes("veloom-audio:");
+  if (!hasAudioMarker) return undefined;
   const findFirst = (s: string): number | undefined => {
     DOC_TIMESTAMP_TOKEN_RE.lastIndex = 0;
     const m = DOC_TIMESTAMP_TOKEN_RE.exec(s);
@@ -262,7 +263,6 @@ export function extractCitationAudioSeconds(rawText: string, quote?: string): nu
   if (quote) {
     const insideQuote = findFirst(quote);
     if (insideQuote !== undefined) return insideQuote;
-    if (!hasAudioMarker) return undefined;
     const idx = rawText.indexOf(quote);
     if (idx >= 0) {
       const lineStart = rawText.lastIndexOf("\n", idx) + 1;
@@ -273,7 +273,6 @@ export function extractCitationAudioSeconds(rawText: string, quote?: string): nu
       if (preceding !== undefined) return preceding;
     }
   }
-  if (!hasAudioMarker) return undefined;
   return findFirst(rawText.slice(0, 400));
 }
 

@@ -484,7 +484,7 @@ export class PortableRuntimeInstaller {
         if (artifact.archiveKind === "tar.gz") {
           await safeExtractTarGzArchive(archivePath, extractDir);
         } else {
-          await safeExtractZipArchive(archivePath, extractDir);
+          await safeExtractZipArchive(archivePath, extractDir, { preserveExecutableMode: true });
         }
         const extractedBin = await locateExtractedUvBinary(extractDir, artifact.binaryName);
         if (!extractedBin) {
