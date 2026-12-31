@@ -1,6 +1,7 @@
 import type React from "react";
 import {
   BarChart3,
+  FileArchive,
   FileCode2,
   FileImage,
   FileSpreadsheet,
@@ -8,6 +9,7 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  Mail,
   Presentation,
   X,
 } from "lucide-react";
@@ -15,7 +17,18 @@ import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTyp
 import type { FileEntry } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 
-const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
+const IMAGE_EXTS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".svg",
+  ".bmp",
+  ".ico",
+  ".heic",
+  ".heif",
+]);
 const CODE_EXTS = new Set([
   ".ts",
   ".tsx",
@@ -72,12 +85,15 @@ export function FileTreeIcon({ entry, expanded }: { entry: FileEntry; expanded?:
   }
   if (isMindMapName(entry.name)) return <GitBranch size={14} />;
   if (isChartFileName(entry.name)) return <BarChart3 size={14} />;
-  if (entry.ext === ".xlsx" || entry.ext === ".xlsm" || entry.ext === ".csv" || entry.ext === ".tsv")
+  const ext = entry.ext.toLowerCase();
+  if (ext === ".xlsx" || ext === ".xlsm" || ext === ".xls" || ext === ".csv" || ext === ".tsv")
     return <FileSpreadsheet size={14} />;
-  if (entry.ext === ".pptx" || entry.ext === ".ppt") return <Presentation size={14} />;
-  if (IMAGE_EXTS.has(entry.ext)) return <FileImage size={14} />;
-  if (CODE_EXTS.has(entry.ext)) return <FileCode2 size={14} />;
-  if (OFFICE_EXTS.has(entry.ext)) return <FileText size={14} />;
+  if (ext === ".pptx" || ext === ".ppt") return <Presentation size={14} />;
+  if (ext === ".zip") return <FileArchive size={14} />;
+  if (ext === ".eml") return <Mail size={14} />;
+  if (IMAGE_EXTS.has(ext)) return <FileImage size={14} />;
+  if (CODE_EXTS.has(ext)) return <FileCode2 size={14} />;
+  if (OFFICE_EXTS.has(ext)) return <FileText size={14} />;
   return <FileText size={14} />;
 }
 

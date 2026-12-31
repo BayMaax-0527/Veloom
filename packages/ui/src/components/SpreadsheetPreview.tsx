@@ -7,6 +7,8 @@ import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import extraStyles from "./ExtraFormatPreview.module.css";
+import { isLegacyXlsExt } from "./ExtraFormatTypes.js";
 import { OfficeFindReplaceBar } from "./OfficeFindReplaceBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import { colIndexToLetter, computeSpreadsheetSelection } from "./SpreadsheetEditHelpers.js";
@@ -612,6 +614,9 @@ function SpreadsheetGrid({
               {sheet.totalRows} × {sheet.totalCols}
             </span>
           </span>
+          {isLegacyXlsExt(filePath) && (
+            <span className={extraStyles.legacyReadOnlyTag}>{t("sf.sheet.legacyReadOnly")}</span>
+          )}
         </div>
 
         {edit.editMode && (
