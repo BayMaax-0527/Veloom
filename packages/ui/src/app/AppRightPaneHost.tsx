@@ -10,6 +10,7 @@ import { PanelRightOpen } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { confirmAction } from "../components/ConfirmDialog.js";
+import { subscribeDocumentCompare } from "../components/DocumentCompareEvents.js";
 import detachedStyles from "../components/DetachedWorkbenchWindow.module.css";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
@@ -75,6 +76,17 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
   const [edgeDockState, setEdgeDockState] = useState<WorkbenchDropTargetState | null>(null);
   const appRef = useRef(app);
   appRef.current = app;
+
+  // Open Chat + Right Pane automatically when user launches document comparison from Space
+  useEffect(() => {
+    return subscribeDocumentCompare(() => {
+      const current = appRef.current;
+      if (current.navTab !== "chat") {
+        void current.nav.setNavTab("chat");
+      }
+      current.setShowRightPane(true);
+    });
+  }, []);
 
   // Track right-edge dock target state when dragging detached tabs/windows over collapsed main right edge
   useEffect(() => {
