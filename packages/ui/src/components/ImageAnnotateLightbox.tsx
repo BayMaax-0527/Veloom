@@ -19,7 +19,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { pushFloatingToast } from "./FloatingToast.js";
@@ -98,6 +98,7 @@ export function ImageAnnotateLightbox({
   const [busy, setBusy] = useState(false);
   const [copiedImg, setCopiedImg] = useState(false);
   const [textEditing, setTextEditing] = useState(false);
+  const cancelTextRef = useRef<(() => void) | null>(null);
 
   const effectiveZoom = fitMode ? fitScale : zoom;
   const hasAnnotations = ops.length > 0 || crop !== null;
@@ -253,8 +254,13 @@ export function ImageAnnotateLightbox({
           aria-label={titleText}
           aria-describedby={undefined}
           onEscapeKeyDown={(e) => {
-            if (isImeComposing(e) || textEditing) {
+            if (isImeComposing(e)) {
               e.preventDefault();
+              return;
+            }
+            if (textEditing) {
+              e.preventDefault();
+              cancelTextRef.current?.();
             }
           }}
         >
@@ -345,6 +351,7 @@ export function ImageAnnotateLightbox({
             onAddOp={handleAddOp}
             onCropChange={handleCropChange}
             onTextEditingChange={setTextEditing}
+            cancelTextRef={cancelTextRef}
           />
 
           {/* Bottom Floating Capsule Toolbar */}

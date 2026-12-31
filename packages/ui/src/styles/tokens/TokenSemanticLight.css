@@ -98,6 +98,7 @@
   --vl-avatar-img-bg: var(--vl-palette-white);
   --vl-media-stage-bg: var(--vl-palette-black);
   --vl-paper-canvas-bg: var(--vl-palette-white);
+  --vl-annotate-solid-dark: #111827;
   --vl-paper-selection-stroke: var(--vl-palette-gray-950);
   --vl-paper-selection-fill: rgba(15, 17, 21, 0.12);
   --vl-paper-ink: var(--vl-palette-gray-950);

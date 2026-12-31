@@ -28,7 +28,7 @@ import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { subscribeDocumentCompare } from "./DocumentCompareEvents.js";
+import { clearCompareEventState, subscribeDocumentCompare } from "./DocumentCompareEvents.js";
 import { clearEditorDraft, migrateEditorDraft } from "./EditorDrafts.js";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -400,6 +400,12 @@ export function RightWorkbenchPane({
     setTabs((prev) => upsertChangesTab(prev, subTab, replaceGuideId));
     setActiveTabId(existing?.id ?? "changes");
   }, []);
+
+  const prevCompareRootRef = useRef(projectRoot);
+  useEffect(() => {
+    if (prevCompareRootRef.current && prevCompareRootRef.current !== projectRoot) clearCompareEventState();
+    prevCompareRootRef.current = projectRoot;
+  }, [projectRoot]);
 
   useEffect(() => {
     return subscribeDocumentCompare(() => {

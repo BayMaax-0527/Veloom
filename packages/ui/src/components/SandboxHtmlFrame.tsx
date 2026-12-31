@@ -16,7 +16,8 @@ export interface SandboxHtmlFrameProps {
   html: string;
   title: string;
   className?: string;
-  mode?: SurfaceAppOptions["mode"];
+  mode?: SurfaceAppOptions["mode"] | "email";
+  disableScripts?: boolean;
   inlineStage?: boolean;
   scale?: number;
   hidden?: boolean;
@@ -29,6 +30,8 @@ export interface SandboxHtmlFrameProps {
  * Renders untrusted/authored HTML inside Veloom's offline `veloom-app://sandbox/` protocol
  * so inline <script> and form interactions work under Electron's strict production host CSP
  * (which forbids 'unsafe-inline' on parent windows and therefore breaks <iframe srcDoc>).
+ * For `mode="email"` or `disableScripts`, scripts are disabled at both iframe (`sandbox=""`)
+ * and CSP (`?noscript=1` -> `script-src 'none'`) layers.
  * Falls back to `srcDoc={injectSrcDocCsp(html)}` ONLY when desktop `surface.app` is absent
  * (e.g. non-Electron test harnesses); when `surface.app` exists and rejects or exceeds size limits,
  * renders a clean error/size-limit fallback notice instead of bypassing the sandbox protocol.
@@ -38,6 +41,7 @@ export function SandboxHtmlFrame({
   title,
   className,
   mode = "raw",
+  disableScripts = false,
   inlineStage = false,
   scale = 1,
   hidden,
@@ -46,6 +50,10 @@ export function SandboxHtmlFrame({
   iframeRef,
 }: SandboxHtmlFrameProps) {
   const { t } = useT();
+  const scriptsDisabled = Boolean(disableScripts || mode === "email");
+  const surfaceMode: SurfaceAppOptions["mode"] = mode === "email" ? "raw" : mode;
+  const effectiveInlineStage = scriptsDisabled ? false : inlineStage;
+  const sandboxAttr = scriptsDisabled ? "" : "allow-scripts allow-forms";
   const internalRef = useRef<HTMLIFrameElement | null>(null);
   const frameRef = iframeRef ?? internalRef;
   const [sandboxUrl, setSandboxUrl] = useState<string | null>(null);
@@ -75,7 +83,7 @@ export function SandboxHtmlFrame({
       setSandboxError(null);
       return;
     }
-    const maxBytes = mode === "raw" ? RAW_MAX_BYTES : APP_MAX_BYTES;
+    const maxBytes = surfaceMode === "raw" ? RAW_MAX_BYTES : APP_MAX_BYTES;
     const isOversized = utf8ByteLength(html) > maxBytes;
     if (isOversized) {
       setSandboxUrl(null);
@@ -83,11 +91,11 @@ export function SandboxHtmlFrame({
       return;
     }
     setSandboxError(null);
-    void surfaceApp(html, { mode, inlineStage })
+    void surfaceApp(html, { mode: surfaceMode, inlineStage: effectiveInlineStage })
       .then((prepared) => {
         if (cancelled) return;
         if (typeof prepared === "string" && /^veloom-app:\/\/sandbox\/[a-f0-9-]{36}$/.test(prepared)) {
-          setSandboxUrl(prepared);
+          setSandboxUrl(scriptsDisabled ? `${prepared}?noscript=1` : prepared);
           setSandboxError(null);
         } else {
           setSandboxUrl(null);
@@ -104,10 +112,10 @@ export function SandboxHtmlFrame({
     return () => {
       cancelled = true;
     };
-  }, [html, mode, inlineStage]);
+  }, [html, surfaceMode, effectiveInlineStage, scriptsDisabled]);
 
   useLayoutEffect(() => {
-    if (!inlineStage) return;
+    if (!effectiveInlineStage) return;
     const onMessage = (event: MessageEvent) => {
       if (!frameRef.current?.contentWindow || event.source !== frameRef.current.contentWindow) return;
       if (event.origin !== "null") return;
@@ -124,15 +132,15 @@ export function SandboxHtmlFrame({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [inlineStage, frameRef]);
+  }, [effectiveInlineStage, frameRef]);
 
   useEffect(() => {
-    if (!inlineStage) return;
+    if (!effectiveInlineStage) return;
     frameRef.current?.contentWindow?.postMessage({ type: "scale", scale }, "*");
-  }, [inlineStage, scale, sandboxUrl, frameRef]);
+  }, [effectiveInlineStage, scale, sandboxUrl, frameRef]);
 
   const handleLoad = () => {
-    if (inlineStage) {
+    if (effectiveInlineStage) {
       frameRef.current?.contentWindow?.postMessage({ type: "scale", scale: scaleRef.current }, "*");
     }
     onLoad?.();
@@ -146,7 +154,7 @@ export function SandboxHtmlFrame({
         className={className}
         title={title}
         src={sandboxUrl}
-        sandbox="allow-scripts allow-forms"
+        sandbox={sandboxAttr}
         referrerPolicy="no-referrer"
         hidden={hidden}
         onLoad={handleLoad}
@@ -175,13 +183,16 @@ export function SandboxHtmlFrame({
   }
 
   if (fallbackSrcDoc) {
+    const safeSrcDoc = scriptsDisabled
+      ? injectSrcDocCsp(html).replace("script-src 'unsafe-inline'", "script-src 'none'")
+      : injectSrcDocCsp(html);
     return (
       <iframe
         ref={frameRef}
         className={className}
         title={title}
-        srcDoc={injectSrcDocCsp(html)}
-        sandbox="allow-scripts allow-forms"
+        srcDoc={safeSrcDoc}
+        sandbox={sandboxAttr}
         referrerPolicy="no-referrer"
         hidden={hidden}
         onLoad={handleLoad}

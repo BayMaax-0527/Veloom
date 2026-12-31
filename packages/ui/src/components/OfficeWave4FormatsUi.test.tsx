@@ -178,10 +178,11 @@ describe("OfficeWave4FormatsUi", () => {
         "已拦截 3 个远程图片与追踪像素"
       );
 
-      // Renders HTML inside sandboxed iframe with no-referrer
+      // Renders HTML inside script-free sandboxed iframe with no-referrer
       const iframe = container.querySelector("iframe");
       expect(iframe).toBeTruthy();
-      expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+      expect(iframe?.getAttribute("sandbox")).toBe("");
+      expect(iframe?.getAttribute("srcdoc")).toContain("script-src 'none'");
       expect(iframe?.getAttribute("referrerpolicy")).toBe("no-referrer");
 
       // Switch to plain text view

@@ -3,6 +3,7 @@ import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
 import { createContext, useContext } from "react";
 import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
 import {
+  buildBoundedFileAttachmentId,
   docScopeKey,
   getAttachmentDocScope,
   type PromptAttachmentDocScope,
@@ -226,10 +227,15 @@ export function syncMatterReferences(
   return changed ? next : list;
 }
 
+function normalizedNodeIdsKey(nodeIds?: ReadonlyArray<string>): string {
+  if (!nodeIds || nodeIds.length === 0) return "";
+  return [...new Set(nodeIds)].sort().join(",");
+}
+
 export function addReference(list: PromptAttachment[], reference?: PromptAttachment): PromptAttachment[] {
   if (!reference) return list;
   const refScope = docScopeKey(getAttachmentDocScope(reference));
-  const refNodes = reference.nodeIds?.join(",") ?? "";
+  const refNodes = normalizedNodeIdsKey(reference.nodeIds);
   const existingIdx = list.findIndex(
     (a) =>
       a.kind === reference.kind &&
@@ -238,9 +244,11 @@ export function addReference(list: PromptAttachment[], reference?: PromptAttachm
           (!a.brief || !reference.brief || matterSelectionKey(a) === matterSelectionKey(reference))
         : reference.kind === "schedule_run"
           ? a.id === reference.id
-          : a.path === reference.path &&
-            docScopeKey(getAttachmentDocScope(a)) === refScope &&
-            (a.nodeIds?.join(",") ?? "") === refNodes)
+          : a.path && reference.path
+            ? a.path === reference.path &&
+              docScopeKey(getAttachmentDocScope(a)) === refScope &&
+              normalizedNodeIdsKey(a.nodeIds) === refNodes
+            : a.id === reference.id)
   );
   if (existingIdx === -1) return [...list, reference];
   const next = [...list];
@@ -260,18 +268,19 @@ export function buildProjectReference(
   if (!filePath.startsWith(prefix)) return;
   const relativePath = filePath.slice(prefix.length);
   if (!relativePath || relativePath.split("/").includes("..")) return;
-  const scopeSuffix = opts?.docScope
-    ? `#scope:${docScopeKey(opts.docScope)}`
-    : opts?.nodeIds?.length
-      ? `#nodes:${opts.nodeIds.join(",")}`
-      : "";
+  const sortedNodeIds = opts?.nodeIds?.length ? [...new Set(opts.nodeIds)].sort() : undefined;
+  const id = opts?.docScope
+    ? buildBoundedFileAttachmentId(filePath, "scope", docScopeKey(opts.docScope))
+    : sortedNodeIds?.length
+      ? buildBoundedFileAttachmentId(filePath, "nodes", sortedNodeIds.join(","))
+      : buildBoundedFileAttachmentId(filePath);
   const att: ScopedPromptAttachment = {
-    id: `file:${filePath}${scopeSuffix}`,
+    id,
     kind: "file",
     name: relativePath.split("/").pop()!,
     path: filePath,
     relativePath,
-    ...(opts?.nodeIds?.length ? { nodeIds: opts.nodeIds } : {}),
+    ...(sortedNodeIds?.length ? { nodeIds: sortedNodeIds } : {}),
     ...(opts?.promptIntent ? { promptIntent: opts.promptIntent } : {}),
     ...(opts?.docScope ? { docScope: opts.docScope } : {}),
   };

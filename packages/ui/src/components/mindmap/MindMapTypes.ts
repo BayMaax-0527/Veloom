@@ -51,7 +51,7 @@ export interface MindMapCanvasProps {
     anchor: { nodeId?: string; nodeIds?: string[]; nodePath: string[]; summary: string } | null
   ) => void;
   onAskAiForBranch: (promptText: string) => void;
-  onSendSelectionToAi?: (promptText: string, nodeIds: string[]) => void;
+  onSendSelectionToAi?: (promptText: string, nodeIds?: string[]) => void;
   onAskHere?: () => void;
   onCreateFromMap?: (nodeIds?: string[]) => void;
   onOpenLocalFile?: (filePath: string) => void;

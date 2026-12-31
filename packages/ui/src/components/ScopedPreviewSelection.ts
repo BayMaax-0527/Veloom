@@ -213,26 +213,78 @@ export function buildPptSlidesDocScope(slideNumbers: ReadonlyArray<number>): Pro
   };
 }
 
+const MAX_BOUNDED_ATTACHMENT_ID_LEN = 480;
+
+function hashStableScopeValue(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export function buildBoundedFileAttachmentId(
+  filePath: string,
+  suffixTag?: "scope" | "nodes",
+  rawSuffix?: string
+): string {
+  if (!suffixTag || !rawSuffix) {
+    const direct = `file:${filePath}`;
+    if (direct.length <= MAX_BOUNDED_ATTACHMENT_ID_LEN) return direct;
+    return `file:h:${hashStableScopeValue(filePath)}:${filePath.slice(-120)}`;
+  }
+  const direct = `file:${filePath}#${suffixTag}:${rawSuffix}`;
+  if (direct.length <= MAX_BOUNDED_ATTACHMENT_ID_LEN) return direct;
+  const hashedSuffix = `h:${hashStableScopeValue(rawSuffix)}`;
+  const withHashedSuffix = `file:${filePath}#${suffixTag}:${hashedSuffix}`;
+  if (withHashedSuffix.length <= MAX_BOUNDED_ATTACHMENT_ID_LEN) return withHashedSuffix;
+  return `file:h:${hashStableScopeValue(filePath)}#${suffixTag}:${hashedSuffix}`;
+}
+
 export function docScopeKey(scope?: PromptAttachmentDocScope): string {
   if (!scope) return "";
   const parts: string[] = [scope.kind];
-  if (scope.sheet) parts.push(`s:${scope.sheet}`);
-  if (scope.range) parts.push(`r:${scope.range}`);
+  let hasLocator = false;
+  if (scope.sheet) {
+    parts.push(`s:${scope.sheet}`);
+    hasLocator = true;
+  }
+  if (scope.range) {
+    parts.push(`r:${scope.range}`);
+    hasLocator = true;
+  }
   if (scope.startPage !== undefined || scope.endPage !== undefined) {
     parts.push(`p:${scope.startPage ?? ""}-${scope.endPage ?? ""}`);
+    hasLocator = true;
   }
-  if (scope.pages?.length) parts.push(`ps:${scope.pages.join(",")}`);
+  if (scope.pages?.length) {
+    const sortedPages = [...new Set(scope.pages)].sort((a, b) => a - b);
+    const pagesRaw = sortedPages.join(",");
+    parts.push(`ps:${pagesRaw.length > 96 ? `h:${hashStableScopeValue(pagesRaw)}` : pagesRaw}`);
+    hasLocator = true;
+  }
   if (scope.startParagraph !== undefined || scope.endParagraph !== undefined) {
     parts.push(`pa:${scope.startParagraph ?? ""}-${scope.endParagraph ?? ""}`);
+    hasLocator = true;
   }
   if (scope.startLine !== undefined || scope.endLine !== undefined) {
     parts.push(`ln:${scope.startLine ?? ""}-${scope.endLine ?? ""}`);
+    hasLocator = true;
   }
   if (scope.regionRect) {
     const { x, y, w, h } = scope.regionRect;
     parts.push(
       `box:${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(w * 100)},${Math.round(h * 100)}`
     );
+    hasLocator = true;
+  }
+  if (!hasLocator && scope.excerpt?.trim()) {
+    parts.push(`ex:${hashStableScopeValue(scope.excerpt.trim())}`);
   }
   return parts.join("|");
 }
@@ -247,7 +299,7 @@ export function buildScopedFileAttachment(
 ): ScopedPromptAttachment {
   const key = docScopeKey(scope);
   return {
-    id: `file:${entry.path}#scope:${key}`,
+    id: buildBoundedFileAttachmentId(entry.path, "scope", key),
     kind: "file",
     name: entry.name,
     path: entry.path,
@@ -262,7 +314,10 @@ export function buildMindMapBranchAttachment(
 ): PromptAttachment {
   const uniqueIds = [...new Set(nodeIds.filter((id) => typeof id === "string" && id.trim().length > 0))];
   return {
-    id: uniqueIds.length > 0 ? `file:${entry.path}#nodes:${uniqueIds.join(",")}` : `file:${entry.path}`,
+    id:
+      uniqueIds.length > 0
+        ? buildBoundedFileAttachmentId(entry.path, "nodes", uniqueIds.join(","))
+        : buildBoundedFileAttachmentId(entry.path),
     kind: "file",
     name: entry.name,
     path: entry.path,

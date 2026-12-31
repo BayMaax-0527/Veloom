@@ -47,6 +47,9 @@ export function useMediaTranscribeRunner({
   const activeJobIdRef = useRef<string | null>(null);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
+  const projectRootRef = useRef<string | null | undefined>(projectRoot);
+  projectRootRef.current = projectRoot;
+  const prevRootRef = useRef<string | null | undefined>(projectRoot);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -54,6 +57,15 @@ export function useMediaTranscribeRunner({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (prevRootRef.current === projectRoot) return;
+    prevRootRef.current = projectRoot;
+    activeJobIdRef.current = null;
+    busyRef.current = false;
+    setBusyMode(null);
+    setProgressPct(null);
+  }, [projectRoot]);
 
   useEffect(() => {
     const sub = tryGetVeloomClient()?.speech?.onFileTranscribeProgress;
@@ -73,6 +85,7 @@ export function useMediaTranscribeRunner({
     async (filePath: string, ingestToLoomi: boolean) => {
       const api = tryGetVeloomClient()?.speech?.transcribeWorkspaceMedia;
       if (!api || !projectRoot || busyRef.current) return;
+      const targetRoot = projectRoot;
       const jobId =
         typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
           ? crypto.randomUUID()
@@ -83,13 +96,13 @@ export function useMediaTranscribeRunner({
       setProgressPct(0);
       try {
         const res = await api({
-          projectRoot,
+          projectRoot: targetRoot,
           filePath,
           projectId: projectId ?? null,
           ingestToLoomi,
           jobId,
         });
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
         if (!res.ok || !res.markdownPath) {
           toast.error(t("sf.catalog.transcribeFailed", { message: res.error || t("error.actionFailed") }));
           return;
@@ -104,17 +117,20 @@ export function useMediaTranscribeRunner({
           }
         }
         await onRefreshedFiles?.();
+        if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
         onCreatedMarkdown?.(res.markdownPath);
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
         const message = err instanceof Error ? err.message : String(err);
         toast.error(t("sf.catalog.transcribeFailed", { message }));
       } finally {
-        if (activeJobIdRef.current === jobId) activeJobIdRef.current = null;
-        busyRef.current = false;
-        if (mountedRef.current) {
-          setBusyMode(null);
-          setProgressPct(null);
+        if (activeJobIdRef.current === jobId) {
+          activeJobIdRef.current = null;
+          busyRef.current = false;
+          if (mountedRef.current && projectRootRef.current === targetRoot) {
+            setBusyMode(null);
+            setProgressPct(null);
+          }
         }
       }
     },

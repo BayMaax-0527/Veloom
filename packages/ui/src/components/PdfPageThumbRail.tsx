@@ -434,6 +434,7 @@ export function PdfPageThumbRail({
                 onJumpPage(item.origPage);
               }}
               onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   onJumpPage(item.origPage);

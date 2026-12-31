@@ -771,7 +771,7 @@ export function WorkspaceFileTree({
         ];
     return [
       ...actions,
-      ...buildDocumentCompareMenuItems(entry, showToast),
+      ...buildDocumentCompareMenuItems(entry, showToast, rootPath),
       ...pack.menuItemsFor(entry),
       null,
       {

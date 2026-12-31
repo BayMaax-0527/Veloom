@@ -154,36 +154,39 @@ export function SpaceExtraFormatStage({
   const isHeic = isHeicMediaExt(openFile.ext);
   const isImage = !isSvg && isExtendedImageExt(openFile.ext);
 
-  const [heicImage, setHeicImage] = useState<{ dataUrl: string; size: number; mimeType: string } | null>(
-    null
-  );
-  const [heicLoading, setHeicLoading] = useState(isHeic);
-  const [heicError, setHeicError] = useState<string | null>(null);
+  const heicKey = `${projectRoot}::${openFile.path}`;
+  const [heicState, setHeicState] = useState<{
+    key: string;
+    image: { dataUrl: string; size: number; mimeType: string } | null;
+    error: string | null;
+  } | null>(null);
+
+  const activeHeic = heicState?.key === heicKey ? heicState : null;
+  const heicLoading = isHeic && activeHeic === null;
+  const heicImage = activeHeic?.image ?? null;
+  const heicError = activeHeic?.error ?? null;
 
   useEffect(() => {
-    if (!isHeic) {
-      setHeicImage(null);
-      setHeicLoading(false);
-      setHeicError(null);
-      return;
-    }
+    if (!isHeic) return;
     let cancelled = false;
-    setHeicLoading(true);
-    setHeicError(null);
+    const reqKey = heicKey;
     void readImageDataUrlSafe(openFile.path, projectRoot)
       .then((res) => {
-        if (!cancelled) setHeicImage(res);
+        if (!cancelled) setHeicState({ key: reqKey, image: res, error: null });
       })
       .catch((err) => {
-        if (!cancelled) setHeicError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setHeicLoading(false);
+        if (!cancelled) {
+          setHeicState({
+            key: reqKey,
+            image: null,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [isHeic, openFile.path, projectRoot]);
+  }, [heicKey, isHeic, openFile.path, projectRoot]);
 
   if (isArchive) {
     return (

@@ -168,7 +168,7 @@
   }
 
   .redactDarkFill {
-    fill: var(--vl-primary-bg);
+    fill: var(--vl-annotate-solid-dark);
     fill-opacity: 0.96;
   }
 
@@ -359,7 +359,7 @@
   }
 
   .swatchContrast {
-    background: var(--vl-primary-bg);
+    background: var(--vl-annotate-solid-dark);
   }
 
   .primaryBtn {
