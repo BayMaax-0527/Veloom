@@ -34,7 +34,8 @@ const engine =
   }
   export class AcpGatewaySession {
     connect() {}
-    createSession({mcpServers}) {
+    createSession({mcpServers,additionalDirectories}) {
+      if(additionalDirectories?.length) throw Error("read-only inputs must not become write roots");
       control.host = mcpServers[0].env.find(row=>row.name==="VELOOM_HOST_TOOLS")?.value;
       return {sessionId:"local"};
     }
@@ -46,7 +47,7 @@ const engine =
     close() {}
   }
   export const detectDesktopAcpProviders = () => [{id:"codex", ready:true, launchCommand:"fake"}];
-  export const prepareInteractiveProviderLaunch = () => ({});
+  export const prepareScopedAcpProviderLaunch = () => ({args:[], env:{}});
   export const OFFICE_TOOL_NAMES = [];
   export function openOfficeWriteApproval(_approve,_onWrite,_loom,execute) {
     control.execute=execute;
@@ -64,7 +65,7 @@ const mocked = new Set([
   "./MainRuntimeSystem.js",
   "./SettingsSystemIpc.js",
   "./MainIpcCliAgents.js",
-  "./AcpProviderLaunchRegistry.js",
+  "./MainRuntimeEnv.js",
   "@veloom/acp-gateway",
   "@veloom/workspace-mcp/OfficeWriteApproval.js",
   "../../../packages/acp-gateway/src/Index.js",

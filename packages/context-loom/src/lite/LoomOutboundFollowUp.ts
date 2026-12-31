@@ -61,6 +61,7 @@ export interface RegisterOutboundFollowUpInput {
   card: Pick<Card, "card_id" | "domain" | "title" | "work_id">;
   /** Actual sender mailbox for a standalone delivery, when known. */
   mailboxSource?: string;
+  messageId?: string;
   draft: LiteReplyDraft;
   receiptOriginalId: string;
   now: number;
@@ -130,6 +131,7 @@ export function registerOutboundFollowUp(
     channel: draft.channel,
     ...(draft.recipient ? { recipient: draft.recipient } : {}),
     ...(draft.subject ? { subject: draft.subject } : {}),
+    ...(input.messageId ? { messageId: input.messageId } : {}),
     sentAt: now,
     expectedBy,
     ...(sourceId ? { sourceId } : {}),
@@ -263,6 +265,7 @@ export function resolveOutboundFollowUpOnInboundReply(
     originClass?: string;
     occurredAt: number;
     actorId?: string | null;
+    inReplyTo?: string;
     title?: string | null;
   },
   now = Date.now()
@@ -287,7 +290,7 @@ export function resolveOutboundFollowUpOnInboundReply(
 
   const incomingActor = (incoming.actorId ?? "").trim().toLowerCase();
   const incomingTitle = normalizeReplySubject(incoming.title);
-  const closedIds: string[] = [];
+  const matches: Work[] = [];
   for (const w of candidates) {
     const s = steps(w);
     const fu = s.outboundFollowUp;
@@ -301,8 +304,32 @@ export function resolveOutboundFollowUpOnInboundReply(
       ?.trim()
       .toLowerCase();
     if (!incomingActor || incomingActor !== expectedActor) continue;
-    if (!s.watch?.thread && (!incomingTitle || incomingTitle !== normalizeReplySubject(fu.subject))) continue;
-
+    if (!s.watch?.thread) {
+      if (fu.channel === "email" && incoming.inReplyTo) {
+        if (fu.messageId !== incoming.inReplyTo) continue;
+        // The direct recipient may edit the subject. The delivery ID still identifies this message.
+        matches.length = 0;
+        matches.push(w);
+        break;
+      }
+      if (!incomingTitle || incomingTitle !== normalizeReplySubject(fu.subject)) continue;
+    }
+    matches.push(w);
+  }
+  // Keep existing thread watches and plugin events independent. Subject-only
+  // matching cannot disambiguate multiple standalone mail cards.
+  if (
+    matches.length > 1 &&
+    matches.some((w) => {
+      const s = steps(w);
+      return !s.watch?.thread && s.outboundFollowUp?.channel === "email";
+    })
+  )
+    return [];
+  const closedIds: string[] = [];
+  for (const w of matches) {
+    const s = steps(w);
+    const fu = s.outboundFollowUp!;
     fu.resolvedOriginalId = incoming.originalId;
     s.checkAt = undefined;
     s.notifyAt = undefined;

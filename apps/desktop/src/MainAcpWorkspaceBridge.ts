@@ -19,7 +19,6 @@ import {
   openOfficeWriteApproval,
 } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { createAcpHostWorkspaceToolHandler } from "./AcpHostWorkspaceTools.js";
-import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
 import { canonicalPathForContainment, classifyToolScope } from "./AcpScopePolicy.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { attachInteractiveMcp } from "./InteractiveMcp.js";
@@ -35,7 +34,6 @@ import {
 } from "./MainAcpConfig.js";
 import { syncInitialAcpModelWithPolicy } from "./MainAcpGuards.js";
 import {
-  engineSpawnEnv,
   type LiveSessionEntry,
   type MainRuntime,
   markAppWritten,
@@ -48,39 +46,8 @@ import {
   resolveAcpExtraMcpServersWithCua,
 } from "./NativeCuaDetector.js";
 import { stageOfficeEditDraft } from "./OfficeDraftStaging.js";
-import { applyProviderScopeLaunchPolicy } from "./ProviderScopeAdapter.js";
 import type { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
-
-export async function prepareScopedAcpProviderLaunch(
-  rt: MainRuntime,
-  provider: import("@veloom/shared/Types.js").ProviderInfo,
-  projectPath: string
-) {
-  const baseSpawnEnv = await engineSpawnEnv(rt, provider);
-  const preparedRaw = await prepareInteractiveProviderLaunch({
-    provider,
-    baseEnv: baseSpawnEnv,
-    projectPath,
-    extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
-  });
-  const permissionPolicy = await rt.configStore.getPermissionPolicy();
-  const scopeMutation = applyProviderScopeLaunchPolicy({
-    providerId: provider.id,
-    cliVersion: provider.cliVersion,
-    args: preparedRaw.args,
-    env: preparedRaw.env,
-    projectPath,
-    dataDir: rt.dataDir,
-    policy: permissionPolicy,
-  });
-  return {
-    ...preparedRaw,
-    args: scopeMutation.args,
-    env: scopeMutation.env,
-    effectiveSignature: `${preparedRaw.effectiveSignature}::${scopeMutation.signatureToken}`,
-  };
-}
 
 export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
   hostTools: string;
@@ -491,9 +458,28 @@ export function createAcpFsBroker(input: {
   entry: LiveSessionEntry;
 }): AcpClientFsBroker {
   const { rt, sessionId, project, entry } = input;
+  const bindTurn = (eventId: string, signal?: AbortSignal) => {
+    const current = () => rt.activeTurns.get(eventId) ?? rt.activeTurns.get(sessionId);
+    const turn = current();
+    return (path?: string) => {
+      signal?.throwIfAborted();
+      if (
+        !turn ||
+        !entry.inTurn ||
+        turn.signal.aborted ||
+        current() !== turn ||
+        (entry.activeEventSessionId ?? sessionId) !== eventId
+      )
+        throw new Error("当前请求所属的回合已结束");
+      if (path && entry.activeDocumentScopes?.get(path)?.allowedNodeIds?.length)
+        throw new Error("此文档仅授权所选分支，请通过 veloom_read_document 读取选区");
+    };
+  };
   return {
     readTextFile: async (params, signal) => {
       const eventSessionId = entry.activeEventSessionId ?? sessionId;
+      const ensureCurrent = bindTurn(eventSessionId, signal);
+      ensureCurrent();
       const policy = await rt.configStore.getPermissionPolicy();
       const hardDeny = evaluateVeloomHardDeny({
         kind: "read",
@@ -531,7 +517,9 @@ export function createAcpFsBroker(input: {
         targetPath = canonicalPathForContainment(params.path) ?? params.path;
       }
       if (!targetPath) throw new Error("无法解析目标文件路径");
+      ensureCurrent(targetPath);
       const raw = await readFile(targetPath, "utf8");
+      ensureCurrent(targetPath);
       if (params.line != null || params.limit != null) {
         const lines = raw.split(/\r?\n/);
         const startIdx = Math.max(0, Math.trunc(params.line ?? 1) - 1);
@@ -542,6 +530,8 @@ export function createAcpFsBroker(input: {
     },
     writeTextFile: async (params, signal) => {
       const eventSessionId = entry.activeEventSessionId ?? sessionId;
+      const ensureCurrent = bindTurn(eventSessionId, signal);
+      ensureCurrent();
       if (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
         throw new Error("计划模式下禁止写入文件");
       }
@@ -557,6 +547,7 @@ export function createAcpFsBroker(input: {
         throw new Error(hardDeny.reason);
       }
       const safePath = await resolveProjectPath(project.path, params.path, true);
+      ensureCurrent(safePath);
       const rel = relative(project.path, safePath);
       const granted = await requestDirectPermission(
         rt,
@@ -574,6 +565,7 @@ export function createAcpFsBroker(input: {
         throw new Error("用户拒绝写入文件");
       }
       await entry.activeCheckpointRecorder?.captureBeforeWrite(safePath).catch(() => {});
+      ensureCurrent(safePath);
       await writeFile(safePath, params.content, "utf8");
       markAppWritten(rt, safePath);
       rt.loomCore?.workspaceSaved?.(safePath);

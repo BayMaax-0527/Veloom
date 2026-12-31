@@ -1,10 +1,10 @@
-import { useId, useState, type ReactNode } from "react";
-import { Calendar, Mail } from "lucide-react";
 import type { Widget } from "@veloom/shared/surface/SurfaceProtocol.js";
 import type { SurfaceActionResult } from "@veloom/shared/surface/SurfaceStorage.js";
+import { Calendar, Mail } from "lucide-react";
+import { type ReactNode, useId, useState } from "react";
 import { useT } from "../../app/UseLocale.js";
-import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 import { Input } from "../../primitives/Input.js";
+import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 import { pushFloatingToast } from "../FloatingToast.js";
 import type { SurfaceBridge } from "./SurfaceSession.js";
 import styles from "./SurfaceWidgets.module.css";
@@ -14,6 +14,21 @@ type Card<K extends "LoomiDraft" | "LoomiEvent"> = {
   data: Extract<Widget, { type: K }>["props"];
   bridge: SurfaceBridge;
 };
+
+function useEdits<T extends Record<string, string | boolean>>(
+  bridge: SurfaceBridge,
+  key: string,
+  defaults: T
+) {
+  const [local, setLocal] = useState<Partial<T>>({});
+  const delivery = bridge.delivery;
+  const edits = delivery ? delivery.current().edits?.[key] : local;
+  function update(patch: Partial<T> & Record<string, string | boolean>) {
+    if (delivery) delivery.editDelivery(key, patch);
+    else setLocal((previous) => ({ ...previous, ...patch }));
+  }
+  return [{ ...defaults, ...edits }, update] as const;
+}
 
 function useConfirmation(
   failure: "ms.surface.mailSendFailed" | "ms.surface.eventCreateFailed",
@@ -104,13 +119,19 @@ export function SurfaceMailCard({
     bridge.receipts?.["mail:" + elementId]
   );
   const accounts = bridge.targets?.accounts ?? [];
-  const [accountId, setAccount] = useState(() => initialTarget(accounts, data.account));
-  const [to, setTo] = useState(data.to ?? "");
-  const [cc, setCc] = useState(data.cc?.join(", ") ?? "");
-  const [body, setBody] = useState(data.body);
-  const [subject, setSubject] = useState(data.title);
-  const [deadline, setDeadline] = useState(() => localDate(data.followUpExpectation?.expectedByMs));
-  const [follow, setFollow] = useState(Boolean(data.followUpExpectation?.expectsReply));
+  const [{ accountId, to, cc, body, subject, deadline, follow }, update] = useEdits(
+    bridge,
+    "mail:" + elementId,
+    {
+      accountId: initialTarget(accounts, data.account),
+      to: data.to ?? "",
+      cc: data.cc?.join(", ") ?? "",
+      body: data.body,
+      subject: data.title,
+      deadline: localDate(data.followUpExpectation?.expectedByMs),
+      follow: Boolean(data.followUpExpectation?.expectsReply),
+    }
+  );
   const account = accounts.find((a) => a.id === accountId);
   const visible = receipt?.mail;
   const enabled = !!(accounts.length && bridge.sendMail && !bridge.outboundBlocked);
@@ -183,7 +204,11 @@ export function SurfaceMailCard({
           {enabled && (
             <label className={styles.deliveryField}>
               {t("ms.surface.mailFrom")}
-              <select value={accountId} disabled={busy} onChange={(e) => setAccount(e.target.value)}>
+              <select
+                value={accountId}
+                disabled={busy}
+                onChange={(e) => update({ accountId: e.target.value })}
+              >
                 {!account && <option value="">{t("ms.surface.chooseSender")}</option>}
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -201,7 +226,7 @@ export function SurfaceMailCard({
               type="email"
               value={to}
               disabled={busy}
-              onChange={(e) => setTo(e.target.value)}
+              onChange={(e) => update({ to: e.target.value })}
             />
           </label>
           <label htmlFor={id + "-mailCc"} className={styles.deliveryField}>
@@ -213,7 +238,7 @@ export function SurfaceMailCard({
               multiple
               value={cc}
               disabled={busy}
-              onChange={(e) => setCc(e.target.value)}
+              onChange={(e) => update({ cc: e.target.value })}
             />
           </label>
           <label htmlFor={id + "-mailSubject"} className={styles.deliveryField}>
@@ -223,7 +248,7 @@ export function SurfaceMailCard({
               size="sm"
               value={subject}
               disabled={busy}
-              onChange={(e) => setSubject(e.target.value)}
+              onChange={(e) => update({ subject: e.target.value })}
             />
           </label>
           <textarea
@@ -232,7 +257,7 @@ export function SurfaceMailCard({
             disabled={busy}
             className={styles.mailExcerpt}
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            onChange={(e) => update({ body: e.target.value })}
           />
           {enabled && data.followUpExpectation?.expectsReply && (
             <>
@@ -241,7 +266,7 @@ export function SurfaceMailCard({
                   type="checkbox"
                   checked={follow}
                   disabled={busy}
-                  onChange={(e) => setFollow(e.target.checked)}
+                  onChange={(e) => update({ follow: e.target.checked })}
                 />{" "}
                 {t("ms.surface.trackReply")}
               </label>
@@ -255,7 +280,7 @@ export function SurfaceMailCard({
                     value={deadline}
                     size="sm"
                     disabled={busy}
-                    onChange={(e) => setDeadline(e.target.value)}
+                    onChange={(e) => update({ deadline: e.target.value })}
                   />
                 </label>
               )}
@@ -310,13 +335,19 @@ export function SurfaceCalendarCard({
   );
   const visible = receipt?.event;
   const calendars = bridge.targets?.calendars ?? [];
-  const [calendarId, setCalendar] = useState(() => initialTarget(calendars, data.calendarId));
-  const [title, setTitle] = useState(data.title);
-  const [start, setStart] = useState(() => localDate(data.startIso));
-  const [end, setEnd] = useState(() => localDate(data.endIso));
-  const [location, setLocation] = useState(data.location ?? "");
-  const [notes, setNotes] = useState(data.body ?? "");
-  const [allDay, setAllDay] = useState(Boolean(data.allDay));
+  const [{ calendarId, title, start, end, location, notes, allDay }, update] = useEdits(
+    bridge,
+    "cal:" + elementId,
+    {
+      calendarId: initialTarget(calendars, data.calendarId),
+      title: data.title,
+      start: localDate(data.startIso),
+      end: localDate(data.endIso),
+      location: data.location ?? "",
+      notes: data.body ?? "",
+      allDay: Boolean(data.allDay),
+    }
+  );
   const fieldValue = (value: string) =>
     allDay ? value.slice(0, 10) : value.length === 10 ? value + "T00:00" : value;
   const timestamp = (value: string) => Date.parse(fieldValue(value) + (allDay ? "T00:00" : ""));
@@ -389,7 +420,11 @@ export function SurfaceCalendarCard({
           {enabled && (
             <label className={styles.deliveryField}>
               {t("ms.surface.eventCalendar")}
-              <select value={calendarId} disabled={busy} onChange={(e) => setCalendar(e.target.value)}>
+              <select
+                value={calendarId}
+                disabled={busy}
+                onChange={(e) => update({ calendarId: e.target.value })}
+              >
                 {!calendarId && <option value="">{t("ms.surface.chooseCalendar")}</option>}
                 {calendars.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -406,7 +441,7 @@ export function SurfaceCalendarCard({
               size="sm"
               value={title}
               disabled={busy}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => update({ title: e.target.value })}
             />
           </label>
           {(!start || !end) && <span>{data.time}</span>}
@@ -415,7 +450,7 @@ export function SurfaceCalendarCard({
               type="checkbox"
               checked={allDay}
               disabled={busy}
-              onChange={(e) => setAllDay(e.target.checked)}
+              onChange={(e) => update({ allDay: e.target.checked })}
             />{" "}
             {t("ms.surface.allDay")}
           </label>
@@ -428,7 +463,7 @@ export function SurfaceCalendarCard({
               step="1"
               value={fieldValue(start)}
               disabled={busy}
-              onChange={(e) => setStart(e.target.value)}
+              onChange={(e) => update({ start: e.target.value })}
             />
           </label>
           <label htmlFor={id + "-eventEndExclusive"} className={styles.deliveryField}>
@@ -440,7 +475,7 @@ export function SurfaceCalendarCard({
               step="1"
               value={fieldValue(end)}
               disabled={busy}
-              onChange={(e) => setEnd(e.target.value)}
+              onChange={(e) => update({ end: e.target.value })}
             />
           </label>
           <label htmlFor={id + "-eventLocation"} className={styles.deliveryField}>
@@ -450,7 +485,7 @@ export function SurfaceCalendarCard({
               size="sm"
               value={location}
               disabled={busy}
-              onChange={(e) => setLocation(e.target.value)}
+              onChange={(e) => update({ location: e.target.value })}
             />
           </label>
           <textarea
@@ -460,7 +495,7 @@ export function SurfaceCalendarCard({
             className={styles.mailExcerpt}
             value={notes}
             disabled={busy}
-            onChange={(e) => setNotes(e.target.value)}
+            onChange={(e) => update({ notes: e.target.value })}
           />
         </div>
       )}

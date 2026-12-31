@@ -407,88 +407,89 @@ export function RightChangesTab({
     }
   };
 
-  const toolbarItems: ToolbarActionItem[] = selectedFile
-    ? [
-        {
-          id: "diff-layout",
-          label: diffLayout === "unified" ? t("dr.git.splitDiff") : t("dr.git.unifiedDiff"),
-          icon: diffLayout === "unified" ? <Columns2 size={13} /> : <Rows2 size={13} />,
-          priority: 10,
-          onSelect: () => setDiffLayout((m) => (m === "unified" ? "split" : "unified")),
-        },
-        {
-          id: "open-file",
-          label: t("dr.git.openSourceFile"),
-          icon: <ExternalLink size={13} />,
-          priority: 20,
-          onSelect: () => onOpenFile(selectedFile.file.path),
-        },
-        selectedFile.staged
-          ? {
-              id: "unstage",
-              label: t("dr.git.unstage"),
-              icon: <Minus size={13} />,
-              menuOnly: true,
-              onSelect: () => void handleUnstage(selectedFile.file),
-            }
-          : {
-              id: "stage",
-              label: t("dr.git.stage"),
-              icon: <Plus size={13} />,
-              menuOnly: true,
-              onSelect: () => void handleStage(selectedFile.file),
-            },
-      ]
-    : [
-        ...(subTab === "drafts" && drafts.length > 0
-          ? [
-              {
-                id: "draft-diff-layout",
-                label: diffLayout === "unified" ? t("dr.git.splitDiff") : t("dr.git.unifiedDiff"),
-                icon: diffLayout === "unified" ? <Columns2 size={13} /> : <Rows2 size={13} />,
-                priority: 15,
-                onSelect: () => setDiffLayout((m) => (m === "unified" ? "split" : "unified")),
-              } satisfies ToolbarActionItem,
-            ]
-          : []),
-        ...(subTab === "git" && status?.isRepo && status.branch
-          ? [
-              {
-                id: "branch",
-                label: t("dr.git.currentBranch", { branch: status.branch }),
-                icon: <GitBranch size={12} />,
-                priority: 20,
-                control: (
-                  <span
-                    className="vl-capsule-pill vl-capsule-neutral vl-git-branch-pill"
-                    title={t("dr.git.currentBranch", { branch: status.branch })}
-                  >
-                    <GitBranch size={12} />
-                    <span>{status.branch}</span>
-                  </span>
-                ),
-                onSelect: () => {
-                  if (status.branch) {
-                    void navigator.clipboard?.writeText(status.branch).catch(() => {});
-                    flash(t("dr.git.branchCopied", { branch: status.branch }));
-                  }
-                },
-              } satisfies ToolbarActionItem,
-            ]
-          : []),
-        {
-          id: "refresh",
-          label: t("dr.git.refreshStatus"),
-          icon: <RefreshCw size={13} className={loading ? "spin" : undefined} />,
-          priority: 10,
-          onSelect: () => void loadGitStatus(),
-        },
-      ];
+  const toolbarItems: ToolbarActionItem[] =
+    subTab === "git" && selectedFile
+      ? [
+          {
+            id: "diff-layout",
+            label: diffLayout === "unified" ? t("dr.git.splitDiff") : t("dr.git.unifiedDiff"),
+            icon: diffLayout === "unified" ? <Columns2 size={13} /> : <Rows2 size={13} />,
+            priority: 10,
+            onSelect: () => setDiffLayout((m) => (m === "unified" ? "split" : "unified")),
+          },
+          {
+            id: "open-file",
+            label: t("dr.git.openSourceFile"),
+            icon: <ExternalLink size={13} />,
+            priority: 20,
+            onSelect: () => onOpenFile(selectedFile.file.path),
+          },
+          selectedFile.staged
+            ? {
+                id: "unstage",
+                label: t("dr.git.unstage"),
+                icon: <Minus size={13} />,
+                menuOnly: true,
+                onSelect: () => void handleUnstage(selectedFile.file),
+              }
+            : {
+                id: "stage",
+                label: t("dr.git.stage"),
+                icon: <Plus size={13} />,
+                menuOnly: true,
+                onSelect: () => void handleStage(selectedFile.file),
+              },
+        ]
+      : [
+          ...(subTab === "drafts" && drafts.length > 0
+            ? [
+                {
+                  id: "draft-diff-layout",
+                  label: diffLayout === "unified" ? t("dr.git.splitDiff") : t("dr.git.unifiedDiff"),
+                  icon: diffLayout === "unified" ? <Columns2 size={13} /> : <Rows2 size={13} />,
+                  priority: 15,
+                  onSelect: () => setDiffLayout((m) => (m === "unified" ? "split" : "unified")),
+                } satisfies ToolbarActionItem,
+              ]
+            : []),
+          ...(subTab === "git" && status?.isRepo && status.branch
+            ? [
+                {
+                  id: "branch",
+                  label: t("dr.git.currentBranch", { branch: status.branch }),
+                  icon: <GitBranch size={12} />,
+                  priority: 20,
+                  control: (
+                    <span
+                      className="vl-capsule-pill vl-capsule-neutral vl-git-branch-pill"
+                      title={t("dr.git.currentBranch", { branch: status.branch })}
+                    >
+                      <GitBranch size={12} />
+                      <span>{status.branch}</span>
+                    </span>
+                  ),
+                  onSelect: () => {
+                    if (status.branch) {
+                      void navigator.clipboard?.writeText(status.branch).catch(() => {});
+                      flash(t("dr.git.branchCopied", { branch: status.branch }));
+                    }
+                  },
+                } satisfies ToolbarActionItem,
+              ]
+            : []),
+          {
+            id: "refresh",
+            label: t("dr.git.refreshStatus"),
+            icon: <RefreshCw size={13} className={loading ? "spin" : undefined} />,
+            priority: 10,
+            onSelect: () => void loadGitStatus(),
+          },
+        ];
 
   return (
     <div className="dp-root vl-changes-root" style={{ display: active ? "flex" : "none" }}>
       <header className="rp-subtoolbar" role="toolbar" aria-label={t("dr.git.toolbarAria")}>
-        {selectedFile ? (
+        {subTab === "git" && selectedFile ? (
           <div className="editor-header-start">
             <button
               type="button"

@@ -7,28 +7,25 @@ import {
   findBlockedConfigModel,
 } from "@veloom/shared/BlockedProviders.js";
 import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
+import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import { checkTurnCompletion } from "@veloom/shared/TurnCompletion.js";
 import type { ScheduledTaskRecord, UsageInfo } from "@veloom/shared/Types.js";
 import { OFFICE_TOOL_NAMES, openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { dialog, shell } from "electron";
-import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
-import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import { createDynamicToolPiiShield } from "./EgressLedgerService.js";
-import { replicationPythonArgs } from "./ReplicationPrompt.js";
-import { resolveChatTurnPrivacyDecision } from "./TurnPrivacyRouter.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
 import { scopedTools } from "./LiteTools.js";
 import { buildMcpServersForSession } from "./MainAcpSession.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   electronFetch,
-  engineSpawnEnv,
   extractAcpPromptUsage,
   type MainRuntime,
   markAppWritten,
   showDesktopNotification,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
+import { prepareScopedAcpProviderLaunch } from "./MainRuntimeEnv.js";
 import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import {
   classifyProfilePrivacyTier,
@@ -36,6 +33,7 @@ import {
   runWithSamePrivacyFailover,
 } from "./ModelFailoverRouter.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
+import { replicationPythonArgs } from "./ReplicationPrompt.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { buildScheduledPrompt } from "./ScheduledContext.js";
 import { openScheduledMcp } from "./ScheduledMcp.js";
@@ -51,6 +49,7 @@ import {
   scheduledAcpPermission,
 } from "./TaskPermissions.js";
 import { acpTurnEvent, apiTurnEvents } from "./TurnEvents.js";
+import { resolveChatTurnPrivacyDecision } from "./TurnPrivacyRouter.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import { isRecognizedSearchMcpServer } from "./WebSearchPolicy.js";
 import { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
@@ -113,7 +112,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
   const allProfiles = await rt.configStore.listApiProfiles();
   const scheduled = await buildScheduledPrompt(context, rt);
-  const { additionalDirectories, checkCalendarAccess } = scheduled;
+  const { checkCalendarAccess } = scheduled;
   const replay = task.selectedSkillId
     ? await (await import("./ScheduledReplication.js")).prepareScheduledReplay(
         rt,
@@ -191,7 +190,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       allowLoom: false,
       scheduled: true,
       native,
-      hasReadSkillTool: Boolean(task.selectedSkillId),
+      hasReadSkillTool: true,
       selectedSkillId: task.selectedSkillId ?? undefined,
     };
     const skillContext = await loadSkillContext(
@@ -214,6 +213,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       draftsDir: rt.draftsDir,
       signal,
       skills: skillContext.skills,
+      skillStore: rt.configStore,
       onWrite,
       onDraft: () => syncNewDraftsFromDisk(rt),
       ...replay?.workspace,
@@ -504,14 +504,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   let promptResult: Awaited<ReturnType<AcpGatewaySession["prompt"]>> | null = null;
   let resolvedModelId: string | null = task.modelId ?? null;
   let acpPromptStarted = false;
-  let authorizedReadPaths: string[] = [...approvedPaths];
+  const hostNames = replay?.hostNames ?? (skillContext.skills.length ? ["veloom_read_skill"] : []);
   const relayGuard = createScheduledAcpRelayGuard(task.providerId);
-  const baseEnv = await engineSpawnEnv(rt, provider);
-  const preparedLaunch = await prepareInteractiveProviderLaunch({
-    provider,
-    baseEnv,
-    projectPath: project.path,
-  });
+  const preparedLaunch = await prepareScopedAcpProviderLaunch(rt, provider, project.path, true);
   signal.throwIfAborted();
   let blockedModelError: Error | null = null;
   const blockedModelAbort = new AbortController();
@@ -526,7 +521,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       promptSignal.aborted
         ? { outcome: { outcome: "cancelled" } }
         : (relayGuard.permission(params) ??
-          scheduledAcpPermission(task, project.path, params, permissionPolicy, authorizedReadPaths)),
+          scheduledAcpPermission(task, project.path, params, permissionPolicy, approvedPaths)),
     onEvent: (event, update) => {
       if (update) relayGuard.observe(update);
       if (event.type === "config_option_update" && findBlockedConfigModel(event.configOptions)) {
@@ -543,7 +538,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   });
   let loomBridge: Awaited<ReturnType<typeof openOfficeWriteApproval>> | undefined;
   let guardedMcp: Awaited<ReturnType<typeof openScheduledMcp>> | undefined;
-  let replayHost: Awaited<ReturnType<typeof buildApiWorkspaceToolset>> | undefined;
+  let workspaceHost: Awaited<ReturnType<typeof buildApiWorkspaceToolset>> | undefined;
   const stop = () => {
     abortClose = client.close();
   };
@@ -551,25 +546,25 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   try {
     await client.connect();
     const canRunNative = task.permissions.nativeAgent && !scheduleBlockReason(task);
-    if (replay && canRunNative)
-      replayHost = await buildApiWorkspaceToolset({ ...workspace, listMcpServers: async () => [] });
-    if ((rt.loomCore || task.permissions.projectWrites || replay) && canRunNative) {
+    if (hostNames.length && canRunNative)
+      workspaceHost = await buildApiWorkspaceToolset({ ...workspace, listMcpServers: async () => [] });
+    if ((rt.loomCore || task.permissions.projectWrites || hostNames.length) && canRunNative) {
       loomBridge = await openOfficeWriteApproval(
         async () => false,
         onWrite,
         rt.loomCore ? scopedTools(rt, project.id, undefined, signal) : undefined,
-        replay
+        hostNames.length
           ? async (name, args, toolSignal) => {
-              if (!replayHost || !replay.hostNames.includes(name))
+              if (!workspaceHost || !hostNames.includes(name))
                 return { isError: true, outputText: "该定时任务未授权此工具" };
-              return guardedTool(replayHost, name, args, AbortSignal.any([promptSignal, toolSignal]));
+              return guardedTool(workspaceHost, name, args, AbortSignal.any([promptSignal, toolSignal]));
             }
           : undefined
       );
     }
     const servers = await buildMcpServersForSession(rt, project, task, loomBridge?.endpoint, {
       loomToolsEnabled: Boolean(rt.loomCore && loomBridge),
-      hostTools: replay?.hostTools,
+      hostTools: replay?.hostTools ?? (hostNames.length ? "skill" : ""),
     });
     const workspaceServer = servers[0];
     if (task.permissions.externalMcp) {
@@ -608,17 +603,13 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         }
       }
     }
-    const directories = [
-      ...new Set([...additionalDirectories, ...skillContext.skills.map((skill) => dirname(skill.path))]),
-    ];
-    authorizedReadPaths = [...new Set([...directories, ...approvedPaths])];
+    // Native additionalDirectories can grant write access. Keep references in the read policy only.
     const created = await client.createSession({
       cwd: project.path,
       mcpServers: servers,
-      additionalDirectories: directories,
     });
     if (workspaceServer) {
-      const tools: string[] = ["veloom_read_document", ...(replay?.hostNames ?? [])];
+      const tools: string[] = ["veloom_read_document", ...hostNames];
       if (task.permissions.projectWrites) tools.push(...OFFICE_TOOL_NAMES);
       if (rt.loomCore && loomBridge) tools.push("veloom_loom_search", "veloom_loom_work");
       relayGuard.bind(created.sessionId, workspaceServer.name, tools);
@@ -669,7 +660,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     } finally {
       await loomBridge?.close();
       await guardedMcp?.close();
-      await replayHost?.dispose();
+      await workspaceHost?.dispose();
       await replay?.finish(completed);
     }
   }

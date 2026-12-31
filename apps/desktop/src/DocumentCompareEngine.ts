@@ -89,7 +89,8 @@ async function extractAnchoredTextBlocks(
     for (const rawLine of doc.text.split(/\r?\n/)) {
       const m = /^\[(paragraph:\d+(?: table:\d+\/R\d+C\d+)?|word\/[^\]]+)\]\s?(.*)$/.exec(rawLine);
       if (m) {
-        if (current && current.text.trim()) blocks.push(current);
+        if (current && (current.text.trim() || current.locationLabel.includes(" · table:")))
+          blocks.push(current);
         const rawLoc = m[1]!;
         const loc = rawLoc.startsWith("paragraph:")
           ? rawLoc.replace("paragraph:", "P").replace(" table:", " · table:")
@@ -101,7 +102,7 @@ async function extractAnchoredTextBlocks(
         blocks.push({ locationLabel: `P${blocks.length + 1}`, text: rawLine.trim() });
       }
     }
-    if (current && current.text.trim()) blocks.push(current);
+    if (current && (current.text.trim() || current.locationLabel.includes(" · table:"))) blocks.push(current);
     if (blocks.length === 0 && doc.unavailable.length > 0) {
       throw new Error(`无法提取文档正文（${doc.unavailable[0]}）`);
     }
@@ -207,8 +208,16 @@ function diffAnchoredTextBlocks(
     return { hunks: [], addedCount: 0, removedCount: 0, modifiedCount: 0, truncated: false };
   }
 
+  // Keep stable Word coordinates even when adjacent cells have identical text.
+  // For structural edits, continue aligning inserted/deleted paragraphs by content.
+  const sameLayout =
+    boundedBase.length === boundedTarget.length &&
+    boundedBase.every(
+      (b, i) => b.locationLabel.startsWith("P") && b.locationLabel === boundedTarget[i]!.locationLabel
+    );
   const parts = diffArrays(boundedBase, boundedTarget, {
-    comparator: (left, right) => left.text === right.text,
+    comparator: (left, right) =>
+      left.text === right.text && (!sameLayout || left.locationLabel === right.locationLabel),
     maxEditLength: MAX_DIFF_EDIT_LENGTH,
     timeout: MAX_DIFF_TIMEOUT_MS,
   });

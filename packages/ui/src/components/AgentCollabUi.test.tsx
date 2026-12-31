@@ -1,3 +1,4 @@
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { setActiveLocale } from "@veloom/shared/I18n.js";
 import type {
   AgentTeamBoardState,
@@ -5,7 +6,6 @@ import type {
   SessionReferenceCandidate,
   SubagentSummary,
 } from "@veloom/shared/Types.js";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type React from "react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -615,4 +615,30 @@ describe("Phase 4B DSH Multi-Agent, @ Session Reference & Continuous Goal UI", (
     expect(island.querySelector("[data-activity-flow='true']")).not.toBeNull();
     expect(screen.queryByText("运行中 2")).toBeNull();
   });
+});
+
+it("keeps pending Office revisions distinct from disk changes even if output previews are truncated", () => {
+  const files = (outputPreview: string) =>
+    extractDeliverables(
+      [
+        {
+          id: "x",
+          type: "tool",
+          tool: {
+            toolCallId: "office",
+            name: "veloom_edit_xlsx",
+            title: "edit",
+            kind: "edit",
+            status: "completed",
+            locations: [{ path: "/repo/table.xlsx" }],
+            outputPreview,
+          },
+        },
+      ],
+      "/repo"
+    );
+  setActiveLocale("zh-CN");
+  expect(files('{"ok":true,"staged":true,"diffPreview":[…')[0]?.badge).toBe("修订建议");
+  expect(files('{"ok":true,"changed":false,"staged":false}')).toHaveLength(0);
+  expect(files('{"ok":true,"written":true}')[0]?.badge).not.toBe("修订建议");
 });

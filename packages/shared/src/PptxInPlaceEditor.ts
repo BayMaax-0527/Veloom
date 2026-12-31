@@ -10,17 +10,11 @@ import {
   encodeXmlText,
   extractSlideNotesBodyText,
   normalizeOfficePartPath,
+  type OfficeWrite,
   replaceRunText,
   stripSlideElementsReferencingRIds,
-  type OfficeWrite,
   writeBufferAtomically,
 } from "./OfficeXmlHelpers.js";
-import {
-  loadBoundedOfficeZip,
-  MAX_OFFICE_ARCHIVE_BYTES,
-  readBoundedZipText,
-  type ZipByteTracker,
-} from "./SafeOfficeZip.js";
 import {
   buildStandaloneSlideXml,
   readXmlAttr,
@@ -29,6 +23,12 @@ import {
   updatePptxTableCell,
   updateSlideXmlTitleAndBullets,
 } from "./PptxTableAndMediaOps.js";
+import {
+  loadBoundedOfficeZip,
+  MAX_OFFICE_ARCHIVE_BYTES,
+  readBoundedZipText,
+  type ZipByteTracker,
+} from "./SafeOfficeZip.js";
 
 export type { PptxEditOp };
 
@@ -40,6 +40,7 @@ export interface PptxInPlaceEditResult {
   replacements: number;
   slideCount: number;
   changedSlides: number[];
+  structureChanges?: { page: number; before: string; after: string }[];
   warnings: string[];
 }
 
@@ -210,6 +211,9 @@ export async function editPptxBuffer(
   };
 
   const orderedSlides = parseOrderedSlides(presXml, presRelsXml);
+  const originalPages = new Map(orderedSlides.map((slide, i) => [slide, i + 1]));
+  const movedSlides = new Set<(typeof orderedSlides)[number]>();
+  const changedImages = new Map<(typeof orderedSlides)[number], Set<number>>();
   let appliedOps = 0;
   let replacements = 0;
   const changedSlides = new Set<number>();
@@ -658,6 +662,7 @@ export async function editPptxBuffer(
       if (fromNo !== toNo) {
         const [moved] = orderedSlides.splice(fromNo - 1, 1);
         orderedSlides.splice(toNo - 1, 0, moved!);
+        movedSlides.add(moved!);
         const rebuiltLst = orderedSlides
           .map((sl) => '<p:sldId id="' + sl.sldId + '" r:id="' + sl.rId + '"/>')
           .join("");
@@ -832,6 +837,9 @@ export async function editPptxBuffer(
         writeZipXml(target.slidePath, res.slideXml);
         writeZipXml(relsPath, res.slideRelsXml);
         contentTypesXml = res.contentTypesXml;
+        const indices = changedImages.get(target) ?? new Set<number>();
+        indices.add(Number(rawOp.imageIndex) + 1);
+        changedImages.set(target, indices);
         changedSlides.add(slideNo);
         appliedOps += 1;
       } else {
@@ -843,6 +851,23 @@ export async function editPptxBuffer(
     throw new Error("不支持的 PPT 修改操作类型：" + String((rawOp as { op?: unknown }).op ?? "unknown"));
   }
 
+  // Use the final slide order. Edits on a subsequently removed page do not survive.
+  const structureChanges: NonNullable<PptxInPlaceEditResult["structureChanges"]> = [];
+  const remaining = new Set(orderedSlides);
+  for (const [slide, page] of originalPages) {
+    if (!remaining.has(slide))
+      structureChanges.push({ page, before: "删除第 " + page + " 页幻灯片", after: "" });
+  }
+  orderedSlides.forEach((slide, index) => {
+    const page = index + 1;
+    const from = originalPages.get(slide);
+    if (!from) structureChanges.push({ page, before: "", after: "新增第 " + page + " 页幻灯片" });
+    else if (movedSlides.has(slide) && from !== page)
+      structureChanges.push({ page, before: "第 " + from + " 页", after: "移至第 " + page + " 页" });
+    for (const image of changedImages.get(slide) ?? []) {
+      structureChanges.push({ page, before: "原图片 #" + image, after: "已替换图片 #" + image });
+    }
+  });
   if (appliedOps > 0) {
     writeZipXml("ppt/presentation.xml", presXml);
     writeZipXml("ppt/_rels/presentation.xml.rels", presRelsXml);
@@ -855,6 +880,7 @@ export async function editPptxBuffer(
     appliedOps,
     replacements,
     slideCount: orderedSlides.length,
+    ...(structureChanges.length ? { structureChanges } : {}),
     changedSlides: [...changedSlides].sort((a, b) => a - b),
     warnings,
   };

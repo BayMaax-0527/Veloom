@@ -1,25 +1,25 @@
-import { mailAddress } from "@veloom/context-loom/lite/ActionAddress";
-import {
-  attachFiles,
-  attachmentOutput,
-  splitAttachments,
-  type MailAttachment,
-} from "./CoreDeliveryAttachments.js";
+import { once } from "node:events";
 import net from "node:net";
 import tls from "node:tls";
-import { once } from "node:events";
-import { check, hash, key, type Binding } from "@veloom/context-loom/core/Contracts.js";
+import { type Binding, check, hash, key } from "@veloom/context-loom/core/Contracts.js";
 import {
+  type DeliveryMaterial,
+  type DeliveryOutcome,
   mailbox,
   mailOutput,
   normalizeAndValidateCc,
-  type DeliveryMaterial,
-  type DeliveryOutcome,
   type SourceCheck,
   type Verification,
 } from "@veloom/context-loom/core/DeliveryPrimitives.js";
-import { normalizeMailConnection, type MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
-import { mailBinding, parseOriginal, sentMailbox } from "./CoreMail.js";
+import { mailAddress } from "@veloom/context-loom/lite/ActionAddress";
+import { type MailAccountConfig, normalizeMailConnection } from "@veloom/shared/OfficeConnectorTypes.js";
+import {
+  attachFiles,
+  attachmentOutput,
+  type MailAttachment,
+  splitAttachments,
+} from "./CoreDeliveryAttachments.js";
+import { mailBinding, outboundMessageId, parseOriginal, sentMailbox } from "./CoreMail.js";
 import {
   buildRfc822Mail,
   connectSocket,
@@ -106,7 +106,6 @@ export function mailRoute(a: Account, b: Binding) {
   return hash("smtp", b.fingerprint, a.id, normalizeMailConnection(a));
 }
 
-const msgId = (ticket: string, from: string) => "<veloom." + ticket + "@" + from.split("@")[1] + ">";
 type Command = (line: string, keepBytes?: number) => Promise<Awaited<ReturnType<typeof imapCommand>>>;
 
 function uid(value: string) {
@@ -436,7 +435,7 @@ export async function verifyMailResult(
   signal: AbortSignal
 ) {
   check(mailRoute(a, b) === v.route, "原邮箱设置已变化");
-  const id = msgId(v.ticket, b.account);
+  const id = outboundMessageId(v.ticket, b.account);
   return openMailbox(a, true, signal, async (query) => {
     const found = await search(query, "HEADER Message-ID " + imapQuote(id));
     check(found.length === 1, "原邮箱暂未找到唯一的发送回执，请稍后复查，不会重发");
@@ -615,7 +614,7 @@ export async function submitReply(
     to: [m.target],
     normalize: mailAddress,
   });
-  const id = msgId(ticket, m.from);
+  const id = outboundMessageId(ticket, m.from);
   const generated = buildRfc822Mail({
     from: m.from,
     to: m.target,
@@ -743,7 +742,7 @@ export async function submitStandaloneMail(
     normalize: mailAddress,
   });
   check(input.subject.trim() && !/[\r\n\0]/.test(input.subject) && input.body.trim(), "邮件主题或正文无效");
-  const id = msgId(ticket, input.from);
+  const id = outboundMessageId(ticket, input.from);
   const generated = buildRfc822Mail({
     from: input.from,
     to: toList.join(", "),

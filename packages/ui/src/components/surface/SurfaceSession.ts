@@ -1,26 +1,27 @@
-import { fingerprint } from "./SurfaceDigest.js";
-import { useState, useSyncExternalStore } from "react";
 import {
   applySurfaceState,
-  surfaceSnapshot,
   type SurfacePlan,
   type SurfaceState,
+  surfaceSnapshot,
 } from "@veloom/shared/surface/SurfaceProtocol.js";
 import type {
   SurfaceActionResult,
   SurfaceCreateCalendarEvent,
   SurfaceOwner,
-  SurfaceRequest,
   SurfaceRecord,
+  SurfaceRequest,
   SurfaceSendMail,
 } from "@veloom/shared/surface/SurfaceStorage.js";
+import { useState, useSyncExternalStore } from "react";
 import { tryGetVeloomClient } from "../../services/VeloomClient.js";
+import { fingerprint } from "./SurfaceDigest.js";
 
 export type SurfaceLocation = { owner: SurfaceOwner; slot: number; quick?: boolean };
 export type SurfaceMailDraftInput = Omit<SurfaceSendMail, "owner" | "slot" | "digest">;
 export type SurfaceCalendarEventInput = Omit<SurfaceCreateCalendarEvent, "owner" | "slot" | "digest">;
 export interface SurfaceBridge extends Pick<SurfaceRecord, "targets" | "receipts" | "outboundBlocked"> {
   location?: SurfaceLocation;
+  delivery?: Pick<SurfaceSession, "editDelivery" | "current">;
   prefill?: (draft: string) => void | boolean | Promise<void | boolean>;
   draftKey?: string;
   quick?: boolean;
@@ -33,6 +34,7 @@ export interface SurfaceBridge extends Pick<SurfaceRecord, "targets" | "receipts
 }
 type Snapshot = Pick<SurfaceRecord, "targets" | "receipts" | "outboundBlocked"> & {
   state: SurfaceState;
+  edits?: Record<string, Record<string, string | boolean>>;
   status: "loading" | "ready" | "pending" | "failed";
   canShare: boolean;
 };
@@ -84,6 +86,11 @@ class SurfaceSession {
   private publish(patch: Partial<Snapshot>) {
     this.snapshot = { ...this.snapshot, ...patch };
     for (const fn of this.listeners) fn();
+  }
+  // Delivery edits are private to the open views. Never include them in shared state or snapshots sent to IPC.
+  editDelivery(key: string, patch: Record<string, string | boolean>) {
+    const edits = this.snapshot.edits;
+    this.publish({ edits: { ...edits, [key]: { ...edits?.[key], ...patch } } });
   }
   private async load() {
     if (!this.location) return;

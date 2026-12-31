@@ -1,17 +1,16 @@
-import { fetchBodyBatch } from "./MailImapTlsHelpers.js";
-import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import {
+  type Binding,
   check,
   date,
   hash,
   iso,
   key,
-  type Binding,
-  type ReadPage,
-  type ReadIndex,
   type Original,
+  type ReadIndex,
+  type ReadPage,
 } from "@veloom/context-loom/core/Contracts.js";
 import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
+import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import {
   connectSocket,
   decodeRfc2047Header,
@@ -21,12 +20,15 @@ import {
   parseMimeHeadersMap,
   parseRawMimeMessage,
 } from "./MailClient.js";
+import { fetchBodyBatch } from "./MailImapTlsHelpers.js";
 
 const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // UIDs prove immutable bytes, not the completeness of an earlier decoder's extraction.
 // Changing the stamp also changes the evidence version, leaving historical quotations intact.
 const mimeStamp = "mime-v3";
 // Display names may contain other addresses. Only a single, unambiguous envelope address is an identity.
+export const outboundMessageId = (ticket: string, from: string) =>
+  "<veloom." + ticket + "@" + from.split("@")[1] + ">";
 // Unsupported group and obsolete address syntax cannot establish responsibility or a receipt.
 const safeId = (s?: string) => s?.trim().match(/^<[^<>\s@]+@[^<>\s@]+>$/)?.[0] ?? "";
 const addr = /^[a-z\d.!#$%&'*+/=?^_{|}~+-]+@[\w-]+(?:\.[\w-]+)+$/i;
@@ -48,9 +50,7 @@ function addresses(header: string, exactLocal = false) {
 }
 
 type ExtendedMailMeta = NonNullable<Original["mail"]> & {
-  senderName?: string;
   cc?: string[];
-  headerCc?: string[];
 };
 
 const HIDDEN_NAME_CHARS = /[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\uFEFF]/gu;
@@ -208,6 +208,7 @@ export function parseOriginal(
   const mailMeta: ExtendedMailMeta = {
     message,
     replyTo,
+    ...(headers.has("reply-to") ? { replyAddresses: addresses(headers.get("reply-to")!, true) } : {}),
     ...(threadRoot ? { threadRoot } : {}),
     ...(submitted && submitted !== "no" ? { autoSubmitted: true } : {}),
     ...(senderName ? { senderName } : {}),

@@ -137,7 +137,7 @@ export async function loadSkillContext(
     lines.push(
       options.native
         ? options.hasReadSkillTool
-          ? "优先调用工作台 MCP 工具 veloom_read_skill 按名称读取下列已启用技能的总纲和目录，按需指定 shard 读取分片（免跨目录路径审批）；若不可用再按所列路径读取。"
+          ? "优先调用工作台 MCP 工具 veloom_read_skill 按名称读取下列已启用技能的总纲和目录，按需指定 shard 读取分片。"
           : "下列已启用技能可按所列路径读取规则。"
         : options.scheduled || replication
           ? "使用 veloom_read_skill 按名称读取总纲和目录，按需指定 shard 读取分片。"

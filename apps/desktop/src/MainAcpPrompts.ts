@@ -16,6 +16,7 @@ import {
 } from "./AcpInteractions.js";
 import {
   classifyToolScope,
+  extractChangedPathsOfToolCall,
   filterSafeUserPermissionOptions,
   selectSafeAutoAllowOption,
 } from "./AcpScopePolicy.js";
@@ -133,7 +134,6 @@ export async function handleAcpPermissionRequest(
   const { current, cancelSignal, eventSessionId } = promptScope(ctx, clientSessionId, reqSignal);
   const policy = {
     ...(await rt.configStore.getPermissionPolicy()),
-    autoApproveProjectReads: false,
     autoApproveProjectWrites: false,
     requireConfirmForShell: true,
     shellAllowPatterns: [],
@@ -207,7 +207,7 @@ export async function handleAcpPermissionRequest(
   if (!mcpApproval) {
     const scopeVerdict = classifyToolScope({
       kind: params.toolCall.kind ?? "other",
-      changedPaths: changedPaths ?? candidatePaths,
+      changedPaths: changedPaths ?? extractChangedPathsOfToolCall(params.toolCall),
       projectRoot: projectPath,
       trustedExternalReadDirs: policy.trustedExternalReadDirs,
     });

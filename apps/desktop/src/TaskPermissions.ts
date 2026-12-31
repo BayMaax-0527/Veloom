@@ -7,6 +7,7 @@ import type {
   ScheduledTaskPermissions,
   ScheduledTaskRecord,
 } from "@veloom/shared/Types.js";
+import { selectSafeAutoAllowOption } from "./AcpScopePolicy.js";
 import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
 
 export function taskPermissions(input?: Partial<ScheduledTaskPermissions> | null): ScheduledTaskPermissions {
@@ -247,7 +248,7 @@ export async function scheduledAcpPermission(
       allowed = checks.every(Boolean);
     }
   }
-  const option = allowed ? request.options.find((item) => item.kind === "allow_once") : undefined;
+  const option = allowed ? selectSafeAutoAllowOption(request.options) : undefined;
   return option
     ? { outcome: { outcome: "selected", optionId: option.optionId } }
     : { outcome: { outcome: "cancelled" } };

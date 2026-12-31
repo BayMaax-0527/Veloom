@@ -158,6 +158,7 @@ export async function editXlsxBuffer(
 ): Promise<Omit<XlsxInPlaceEditResult, "path"> & { buffer: Buffer }> {
   const workbook = await OfficeWorkbookPackage.load(rawBuf);
   const catalog = await workbook.xml(workbook.path);
+  const originalCells = new Map<Element, Awaited<ReturnType<WorksheetCells["inspectCell"]>>>();
   const styles = new WorkbookStyles(workbook);
   const sheets = new Map<SheetPart, WorksheetCells>();
   const cellsOf = async (sheet: SheetPart) => {
@@ -240,7 +241,10 @@ export async function editXlsxBuffer(
         const before = await cells.inspectCell(addr, workbook);
         const target = cells.setCell(addr, op.value, op.formula);
         const after = await cells.inspectCell(addr, workbook);
-        if (before.value !== after.value || before.type !== after.type) workbook.changedCells.add(target);
+        if (!originalCells.has(target)) originalCells.set(target, before);
+        const original = originalCells.get(target)!;
+        if (original.value !== after.value || original.type !== after.type) workbook.changedCells.add(target);
+        else workbook.changedCells.delete(target);
         updates.push({ sheet: sheet.name, ...after });
         summaryParts.push(`${sheet.name}!${addr}`);
       } else {
@@ -330,6 +334,17 @@ export async function editXlsxBuffer(
     changedSheets.add(sheet.name);
   }
 
+  if (originalCells.size && !workbook.changedCells.size && ops.every((op) => op?.op === "set_cell")) {
+    return {
+      ok: true,
+      buffer: rawBuf,
+      appliedOps: 0,
+      requestedOps: ops.length,
+      skippedOps,
+      changedSheets: [],
+      summary: "工作簿内容未变化",
+    };
+  }
   const appliedOps = summaryParts.length;
   const invalidatedCaches = await clearDependentCaches(workbook);
   if (appliedOps) {

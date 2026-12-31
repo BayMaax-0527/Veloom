@@ -271,7 +271,18 @@ export function rewriteFormulaReferences(
 
 // Static A1 areas use the same token boundaries as structural edits. Quoted text is
 // never a dependency. Shared formula followers inherit the master's relative offsets.
-export function formulaAreas(formula: string, owner: string, dx = 0, dy = 0) {
+const namedReference = /(?:(?:'((?:[^']|'')+)'|([\p{L}\p{N}_.]+))!)?([\p{L}_\\][\p{L}\p{N}_.\\]*)/uy;
+
+export function formulaAreas(
+  formula: string,
+  owner: string,
+  dx = 0,
+  dy = 0,
+  names?: ReadonlyMap<
+    string,
+    readonly { sheet: string; left: number; top: number; right: number; bottom: number }[]
+  >
+) {
   const areas: { sheet: string; left: number; top: number; right: number; bottom: number }[] = [];
   const col = (token: string) => colLettersToIndex(token) + (token.startsWith("$") ? 0 : dx);
   const row = (prefix: string, digits: string) => Number(digits) + (prefix.endsWith("$") ? 0 : dy);
@@ -286,6 +297,17 @@ export function formulaAreas(formula: string, owner: string, dx = 0, dy = 0) {
       const token = functionCall.exec(formula) ?? literal.exec(formula);
       if (token) i += token[0].length;
       else {
+        if (names?.size) {
+          namedReference.lastIndex = i;
+          const name = namedReference.exec(formula);
+          if (name) {
+            const scope = (name[1]?.replaceAll("''", "'") ?? name[2] ?? owner).toLowerCase();
+            const key = name[3]!.toLowerCase();
+            for (const area of names.get(scope + "!" + key) ?? names.get(key) ?? []) areas.push(area);
+            i += name[0].length;
+            continue;
+          }
+        }
         // Skip an unsupported name as a unit, not as a potential A1 suffix.
         i++;
         while (i < formula.length && /[\p{L}\p{N}_.]/u.test(formula[i]!)) i++;

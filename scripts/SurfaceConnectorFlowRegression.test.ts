@@ -5,19 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import {
+  type SurfaceActionResult,
+  type SurfaceRecord,
+  type SurfaceRequest,
+  surfaceCreateCalendarEvent,
   surfaceRequest,
   surfaceSendMail,
-  surfaceCreateCalendarEvent,
-  type SurfaceActionResult,
-  type SurfaceRequest,
-  type SurfaceRecord,
 } from "@veloom/shared/surface/SurfaceStorage.js";
-import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
-import { chatSurfaceSchema, surfaceRecord, type ActionReceipt } from "../apps/desktop/src/SurfaceStorage.js";
 import { mailBinding, parseOriginal } from "../apps/desktop/src/CoreMail.js";
+import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import { type ActionReceipt, chatSurfaceSchema, surfaceRecord } from "../apps/desktop/src/SurfaceStorage.js";
 
 // The production handlers, local SQLite state, MIME parser and ICS reader run unchanged.
 // Substitute only the window boundary and services which would touch live accounts.
@@ -114,7 +114,10 @@ const configStore = {
     account,
     { ...account, id: "disabled", enabled: false, email: "hidden@example.org" },
   ],
-  listMailAccountsWithSecrets: async () => [account],
+  listMailAccountsWithSecrets: async () => [
+    account,
+    { ...account, id: "second", email: "second@example.org" },
+  ],
   listCalendarFeeds: async () => [
     {
       id: "work",
@@ -212,7 +215,7 @@ test("connector searches do not stop at page four or read only six pages; origin
   const example = parseOriginal(
     "Date: " +
       new Date().toUTCString() +
-      "\r\nFrom: sender@example.org\r\nTo: demo@example.org, peer@example.org\r\nCc: cc@example.org\r\nSubject: test\r\n\r\nbody",
+      "\r\nFrom: sender@example.org\r\nTo: demo@example.org, peer@example.org\r\nCc: cc@example.org\r\nReply-To: customer@example.org\r\nSubject: test\r\n\r\nbody",
     mailBinding(account, "mail"),
     "42",
     1
@@ -237,10 +240,15 @@ test("connector searches do not stop at page four or read only six pages; origin
     );
   assert.equal((await ask("mail_list_accounts", {})).accounts.length, 1);
   assert.equal((await ask("calendar_list_sources", {})).calendars.length, 1);
-  assert.equal(
-    (await ask("mail_search", { query: "Needle", days: 30, limit: 1 })).messages[0].objectId,
-    "42/48"
-  );
+  const second = (await ask("mail_search", { account: "second", folder: "sent", limit: 1 })).messages[0];
+  const reread = await ask("mail_read", { objectId: second.objectId });
+  assert.equal(reread.account.id, "second");
+  assert.equal(reread.folder, "sent");
+  const hit = (await ask("mail_search", { query: "Needle", sender: "cc@example.org", days: 30, limit: 1 }))
+    .messages[0];
+  assert.match(hit.objectId, /:inbox:42\/48$/);
+  assert.deepEqual(hit.replyTo, ["customer@example.org"]);
+  assert.deepEqual((await ask("mail_read", { objectId: hit.objectId })).message.replyTo, hit.replyTo);
   const message = (await ask("mail_read", { objectId: "42/1" })).message;
   assert.deepEqual(message.cc, ["cc@example.org"]);
   assert.match(message.to, /peer@example.org/);
@@ -286,4 +294,6 @@ test("ICS queries sort all sources before limiting and expanding the future pres
     ).events.map((e: { title: string }) => e.title);
   assert.deepEqual(await events({ daysBack: 0, daysAhead: 7, limit: 1 }), ["Soon"]);
   assert.deepEqual(await events({ daysBack: 30, daysAhead: 30 }), ["Earlier", "Soon", "Later"]);
+  feeds.push(await feed("Ongoing", -0.05));
+  assert.deepEqual(await events({ daysBack: 0, daysAhead: 7 }), ["Ongoing", "Soon", "Later"]);
 });

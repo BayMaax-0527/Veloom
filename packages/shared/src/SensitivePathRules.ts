@@ -103,6 +103,14 @@ export function isProtectedSensitiveFile(
   for (const raw of list) {
     const rule = raw.trim();
     if (!rule) continue;
+    // Only the template filename is exempt from the default wildcard. Still check
+    // every parent directory, the canonical target and explicit protection rules.
+    if (
+      rule === ".env.*" &&
+      base.toLowerCase() === ".env.example" &&
+      !segments.slice(0, -1).some((seg) => matchGlobPattern(seg, rule, true))
+    )
+      continue;
     if (
       matchGlobPattern(base, rule, true) ||
       matchGlobPattern(normalized, rule, true) ||

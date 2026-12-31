@@ -189,6 +189,28 @@ test("WorkbenchGuidance aligns veloom-chart prompt with charts plugin state and 
   assert.equal(loomiGuide.includes("veloom_update_goal"), false);
   assert.equal(loomiGuide.includes("veloom_edit_pdf"), false);
   assert.equal(loomiGuide.includes("veloom_chart_render"), false);
+  assert.ok(loomiGuide.includes("veloom_get_canvas_selection"));
+  assert.ok(loomiGuide.includes("veloom_loom_watch"));
+  assert.ok(!loomiGuide.includes("veloom_ask_user"));
+  const replay = buildAcpWorkbenchGuide({
+    projectName: "Loomi",
+    projectPath: "temp",
+    isLoomi: true,
+    managed: true,
+    skills: [],
+    replication: true,
+  });
+  for (const name of [
+    "veloom_ask_user",
+    "veloom_get_goal",
+    "veloom_update_goal",
+    "veloom_job_kill",
+    "veloom_job_list",
+    "veloom_run_python",
+  ])
+    assert.ok(replay.includes(name), name);
+  for (const name of ["veloom_propose_edit", "veloom_propose_mindmap_edit", "veloom_get_canvas_selection"])
+    assert.ok(!replay.includes(name), name);
 
   // 6. SkillContext with native + hasReadSkillTool instructs ACP to prefer veloom_read_skill
   const tmpRoot = await realpath(await mkdtemp(join(tmpdir(), "vl-skill-acp-")));

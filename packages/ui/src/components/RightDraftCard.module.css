@@ -119,9 +119,8 @@
     user-select: none;
     vertical-align: top;
     font-variant-numeric: tabular-nums;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    white-space: normal;
     border-right: var(--vl-border-width) solid var(--vl-border-l2);
   }
 

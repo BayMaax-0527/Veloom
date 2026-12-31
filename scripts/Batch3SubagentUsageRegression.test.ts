@@ -3,22 +3,22 @@ import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { TurnInbox, type ApiChatTurnMessage } from "@veloom/acp-gateway";
-import { DEFAULT_PERMISSION_POLICY } from "../packages/config-store/src/StoreHelpers.js";
-import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
-import type { ApiProviderProfile, McpServerConfig } from "../packages/shared/src/Types.js";
+import test from "node:test";
+import { type ApiChatTurnMessage, TurnInbox } from "@veloom/acp-gateway";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import {
-  SessionMcpBridgeAdapter,
   disposeAllSessionMcpPools,
   disposeSessionMcpPool,
   getSessionMcpPoolStats,
+  SessionMcpBridgeAdapter,
 } from "../apps/desktop/src/SessionMcpPool.js";
 import { SidechatService } from "../apps/desktop/src/SidechatService.js";
-import { SubagentService, type SubagentDirectRunParams } from "../apps/desktop/src/SubagentService.js";
+import { type SubagentDirectRunParams, SubagentService } from "../apps/desktop/src/SubagentService.js";
+import { DEFAULT_PERMISSION_POLICY } from "../packages/config-store/src/StoreHelpers.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import type { ApiProviderProfile, McpServerConfig } from "../packages/shared/src/Types.js";
 
 const mockNetState: { fetchImpl: typeof fetch; resolveProxyImpl: (url: string) => Promise<string> } = {
   fetchImpl: async () => new Response("{}", { status: 200 }),
@@ -732,6 +732,7 @@ process.stdin.on("data", (chunk) => {
         getSearchDirs: () => [],
       },
       configStore: {
+        getPermissionPolicy: async () => DEFAULT_PERMISSION_POLICY,
         listPlugins: async () => [],
       },
     }) as unknown as MainRuntime;

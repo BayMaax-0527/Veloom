@@ -8,10 +8,10 @@ import {
 } from "@veloom/shared/BlockedProviders.js";
 import type { ProviderConfigState, ProviderId, UsageInfo } from "@veloom/shared/Types.js";
 import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
-import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
 import { isPermissiveAcpMode, selectPlanSafeAcpMode } from "./MainAcpConfig.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { prepareScopedAcpProviderLaunch } from "./MainRuntimeEnv.js";
 import { isUnsolicitedReadOnlyModeViolation } from "./SubagentAcpRunner.js";
 
 export interface SidechatAcpPromptParams {
@@ -78,14 +78,7 @@ export async function runDesktopAcpSidechatPrompt(
     throw new Error(`ACP provider "${provider?.label ?? params.providerId}" is not ready for sidechat.`);
   }
 
-  const baseEnv = await engineSpawnEnv(rt, provider);
-  params.signal.throwIfAborted();
-  const preparedLaunch = await prepareInteractiveProviderLaunch({
-    provider,
-    baseEnv,
-    projectPath: params.projectPath,
-    extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
-  });
+  const preparedLaunch = await prepareScopedAcpProviderLaunch(rt, provider, params.projectPath, true);
   params.signal.throwIfAborted();
 
   const startedAt = Date.now();

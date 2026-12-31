@@ -345,6 +345,5 @@ export async function buildScheduledPrompt(
     missingReferences,
     prompt: sections.join("\n"),
     approvedPaths: references.map((entry) => entry.path),
-    additionalDirectories: references.filter((entry) => entry.isDirectory).map((entry) => entry.path),
   };
 }

@@ -127,6 +127,7 @@ export async function executeProposeCanvasEditTool(params: {
     denied,
     onDraft,
   } = params;
+  if (!draftsDir) return { isError: true, outputText: "当前工作区未挂载待审修订。" };
   const mindmap = name === "veloom_propose_mindmap_edit";
   if (mindmap && (!Array.isArray(args.ops) || args.ops.length === 0)) {
     return { outputText: "请提供要调整的节点操作", isError: true };

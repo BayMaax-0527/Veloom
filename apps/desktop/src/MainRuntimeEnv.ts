@@ -14,6 +14,7 @@ import {
   setSingleEnvPath,
 } from "@veloom/shared/WinFsHelpers.js";
 import { net, session } from "electron";
+import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
 import { forgetAcpSessionActivity } from "./AcpSessionPool.js";
 import { getLoginShellPathDirs } from "./LoginShellEnv.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -21,6 +22,7 @@ import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { managedCliBinDirs, managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { platformAdapter } from "./PlatformAdapter.js";
+import { applyProviderScopeLaunchPolicy } from "./ProviderScopeAdapter.js";
 import { sanitizeRuntimeEnvVars, validateElectronFetchUrl } from "./SecurityRules.js";
 
 export const execFileAsync = promisify(execFile);
@@ -586,4 +588,35 @@ export function buildProbeExecSpec(
   if (platform !== "win32" || !/\.(?:cmd|bat)$/i.test(cliPath)) return { file: cliPath, args: [...args] };
   if (WIN_CMD_META_RE.test(cliPath) || args.some((arg) => WIN_CMD_META_RE.test(arg))) return null;
   return { file: env.ComSpec || env.COMSPEC || "cmd.exe", args: ["/d", "/c", cliPath, ...args] };
+}
+
+export async function prepareScopedAcpProviderLaunch(
+  rt: MainRuntime,
+  provider: ProviderInfo,
+  projectPath: string,
+  background = false
+) {
+  const baseSpawnEnv = await engineSpawnEnv(rt, provider);
+  const preparedRaw = await prepareInteractiveProviderLaunch({
+    provider,
+    baseEnv: baseSpawnEnv,
+    projectPath,
+    extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
+  });
+  const permissionPolicy = await rt.configStore.getPermissionPolicy();
+  const scopeMutation = applyProviderScopeLaunchPolicy({
+    providerId: provider.id,
+    cliVersion: provider.cliVersion,
+    args: preparedRaw.args,
+    env: preparedRaw.env,
+    projectPath,
+    dataDir: rt.dataDir,
+    policy: background ? { ...permissionPolicy, trustedExternalReadDirs: [] } : permissionPolicy,
+  });
+  return {
+    ...preparedRaw,
+    args: scopeMutation.args,
+    env: scopeMutation.env,
+    effectiveSignature: `${preparedRaw.effectiveSignature}::${scopeMutation.signatureToken}`,
+  };
 }

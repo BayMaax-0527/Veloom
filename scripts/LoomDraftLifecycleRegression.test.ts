@@ -10,6 +10,7 @@ import { parsePreparedReplyItem } from "../packages/context-loom/src/lite/LoomPr
 import { getWork, type LiteIO, original, steps } from "../packages/context-loom/src/lite/LoomWork.js";
 import { presentFacetsWireSchema } from "../packages/shared/src/LoomTools.js";
 import { mailbox, owner } from "./fixtures/CoreSamples.js";
+import { deliveryServices } from "./fixtures/DeliveryServices.js";
 import { dialog, runtime } from "./LoomCoreWorkerTestHarness.js";
 
 const { recordDeliveryFeedback, recordSentMail } = await import(
@@ -126,6 +127,24 @@ test("standalone Surface receipt tracks exactly the sender mailbox and does not 
   }
   store.ingest({ ...inbound, source_id, external_object: "answer" });
   assert.equal(getWork(store.db, workId)?.progress_state, "done");
+  const tracked = ["a", "b"].map((x) => {
+    const item = recordSentMail(store, { ...sent, id: x.repeat(64), followUpExpectation }, now);
+    assert.ok("workId" in item && item.workId);
+    return item.workId;
+  });
+  for (const x of ["", "c", "a"]) {
+    const replyTo = x ? "<veloom." + x.repeat(24) + "@" + account.email.split("@")[1] + ">" : "";
+    store.ingest({
+      ...inbound,
+      source_id,
+      external_object: "same-title-" + x,
+      metadata_json: JSON.stringify({ mail: { replyTo } }),
+    });
+    assert.deepEqual(
+      tracked.map((id) => getWork(store.db, id)?.progress_state),
+      [x === "a" ? "done" : "open", "open"]
+    );
+  }
 });
 
 test("editing an inline document only feeds style learning after Save As completes", async (t) => {
@@ -187,4 +206,60 @@ test("editing an inline document only feeds style learning after Save As complet
   await assert.rejects(handleProduct(rt, store, request, undefined, onSaved), /请重新打开/);
   assert.equal(saved, false);
   assert.equal(await readFile(filePath, "utf8"), bodyText);
+});
+
+test("SMTP delivery and IMAP reply close only the referenced follow-up across two same-subject messages", async (t) => {
+  const { submitStandaloneMail } = await import("../apps/desktop/src/CoreDeliveryMail.js");
+  const { readMailbox } = await import("../apps/desktop/src/CoreMail.js");
+  const { toLiteOriginal } = await import("../apps/desktop/src/LiteSources.js");
+  const { events, account } = await deliveryServices(t, []);
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.db.close());
+  const binding = mailBinding(account, "mail");
+  store.source({
+    source_id: binding.source,
+    domain: "work",
+    category: "mail",
+    collection_state: "active",
+    access_tier: "full",
+  });
+  const signal = AbortSignal.timeout(10000);
+  const started = Date.now() - 5000;
+  const ids: string[] = [];
+  for (const x of ["a", "b"]) {
+    const id = x.repeat(64);
+    const result = await submitStandaloneMail(
+      account,
+      { from: account.email, to: [to], subject, body: "Order " + x },
+      id.slice(0, 24),
+      async () => {},
+      signal
+    );
+    assert.equal(result.status, "accepted");
+    const sent = recordSentMail(store, { id, account, to, subject, followUpExpectation }, started);
+    assert.ok("workId" in sent && sent.workId);
+    ids.push(sent.workId);
+  }
+  const reply = events.sent[0]!.match(/^Message-ID: (.+)$/im)![1]!.trim();
+  assert.ok(!events.sent[1]!.includes(reply));
+  events.inbox = [
+    [
+      "Date: " + new Date().toUTCString(),
+      "From: " + to,
+      "To: " + account.email,
+      "Message-ID: <answer@example.test>",
+      "In-Reply-To: " + reply,
+      "References: " + reply,
+      "Subject: Re: " + subject,
+      "",
+      "Order A only.",
+    ].join("\r\n"),
+  ];
+  for await (const page of readMailbox(account, binding, new Date().toISOString(), signal)) {
+    for (const item of page.items) store.ingest(toLiteOriginal(binding, item, Date.now()));
+  }
+  assert.deepEqual(
+    ids.map((id) => getWork(store.db, id)?.progress_state),
+    ["done", "open"]
+  );
 });

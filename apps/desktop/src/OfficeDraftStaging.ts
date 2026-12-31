@@ -207,6 +207,7 @@ async function computeOfficeDiffMeta(params: {
   stagedPath: string;
   baseRevision: string;
   opsSummary: string;
+  structureChanges?: Awaited<ReturnType<typeof editPptxInPlace>>["structureChanges"];
   projectRoot: string;
   draftsDir: string;
   dataDir?: string | null;
@@ -226,11 +227,26 @@ async function computeOfficeDiffMeta(params: {
       extractPptxSlideBlocks(stagedPath, signal),
     ]);
     const diff = diffPptxBlocks(baseBlocks, stagedBlocks);
-    rows.push(...diff.rows);
     addedCount = diff.addedCount;
     removedCount = diff.removedCount;
     modifiedCount = diff.modifiedCount;
-    truncated = diff.truncated;
+    for (const change of params.structureChanges ?? []) {
+      const kind = !change.after ? "removed" : !change.before ? "added" : "modified";
+      if (kind === "removed") removedCount++;
+      else if (kind === "added") addedCount++;
+      else modifiedCount++;
+      if (rows.length < MAX_OFFICE_DIFF_ROWS)
+        rows.push({
+          id: "structure-" + rows.length,
+          anchor: "Slide " + change.page,
+          kind,
+          before: change.before,
+          after: change.after,
+        });
+    }
+    truncated =
+      diff.truncated || diff.rows.length + (params.structureChanges?.length ?? 0) > MAX_OFFICE_DIFF_ROWS;
+    rows.push(...diff.rows.slice(0, MAX_OFFICE_DIFF_ROWS - rows.length));
   } else {
     const cmp = await compareWorkspaceDocuments(
       {
@@ -411,6 +427,16 @@ export async function stageOfficeEditDraft(input: StageOfficeEditDraftInput): Pr
 
     if (!res.written || res.appliedOps === 0) {
       await moveToSystemTrash(stagedPath).catch(() => {});
+      if (res.ok && "changedSheets" in res && !res.appliedOps)
+        return {
+          outputText: JSON.stringify({
+            ok: true,
+            changed: false,
+            staged: false,
+            relativePath: label,
+            summary: res.summary,
+          }),
+        };
       return {
         isError: true,
         outputText: JSON.stringify({ ...res, ok: false, relativePath: label, changed: false }),
@@ -426,6 +452,7 @@ export async function stageOfficeEditDraft(input: StageOfficeEditDraftInput): Pr
       projectRoot,
       draftsDir,
       dataDir: input.dataDir,
+      structureChanges: "structureChanges" in res ? res.structureChanges : undefined,
       protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
       signal,
     });

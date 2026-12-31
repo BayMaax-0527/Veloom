@@ -395,6 +395,7 @@ export class LoomLiteDb {
             originClass: input.origin_class,
             occurredAt: input.occurred_at,
             actorId: input.actor_id,
+            inReplyTo: input.metadata_json ? JSON.parse(input.metadata_json)?.mail?.replyTo : undefined,
             title: input.title,
           },
           input.observed_at

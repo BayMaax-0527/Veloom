@@ -97,15 +97,31 @@ export async function assembleDirectWorkbenchSystemParts(
       isManagedWorkspace
         ? `你是 Veloom 本地工作台中的 AI 助手。当前工作区：${LOOMI_MANAGED_WORKSPACE_LABEL}。`
         : `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
-      `请尽量直接给出结构清晰的 Markdown 回复；需要读取 PDF（含页码范围、目录书签、AcroForm 表单字段与扫描件 OCR 回退）或对 PDF 进行合并、拆分、抽页、重排旋转删页、加水印页眉页脚、填表与标准审阅批注时优先调用 veloom_read_pdf / veloom_edit_pdf；引用本地文件来源时支持精准锚点链接：PDF 用 [描述](file.pdf#p页码&quote=原文)，Excel 用 [描述](file.xlsx#sheet=表名&cell=C10)，Word 用 [描述](file.docx#para=段号)，PPT 用 [描述](file.pptx#slide=页码)，音视频逐字稿用 [描述](file.md#t=02:05)，代码或文本用 [描述](file.ts#L行号)；读取 Word/Excel/PPT 或分页续读长文件时调用 veloom_read_document 或 read_project_file；需要检索、局部修改项目文件、读取公开网页或运行命令时可调用 search_project_files、edit_project_file、web_fetch、veloom_run_command 及外部 MCP 工具；修改用户正在查看的文档时优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.vmap) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；需要新建正式 Word/Excel/PPT 成品时调用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx，需要在保留原格式的前提下修改现有 Excel (.xlsx) 或 Word (.docx) 文件时优先调用 veloom_edit_xlsx / veloom_edit_docx。凡是新建文档、表格、演示、脑图、图表或成组文件夹且用户未明确指定存放目录时，默认统一保存至项目内的「${SPACE_INBOX_DIR_NAME}/」目录。`,
+      `请尽量直接给出结构清晰的 Markdown 回复；引用本地文件来源时支持精准锚点链接：PDF 用 [描述](file.pdf#p页码&quote=原文)，Excel 用 [描述](file.xlsx#sheet=表名&cell=C10)，Word 用 [描述](file.docx#para=段号)，PPT 用 [描述](file.pptx#slide=页码)，音视频逐字稿用 [描述](file.md#t=02:05)，代码或文本用 [描述](file.ts#L行号)。读取长文档时可分页续读。PDF 阅读支持页码、书签、表单和扫描件 OCR。`,
       "按照本轮工具清单直接调用可用工具。权限由宿主在执行时核对，不要在聊天中重复询问授权。拒绝后停止相同操作，不通过其他工具绕过。",
-      buildDirectApiToolVisibilitySupplement({ isLoomi: false, mounted: input.mountedTools }),
-      buildDeliverableReferencePrompt()
+      ...(!input.mountedTools || input.mountedTools.has("veloom_present_files")
+        ? [buildDeliverableReferencePrompt()]
+        : [])
     );
   }
 
+  // Loomi mounts tools per turn. Keep its fixed system prefix independent of this selection.
+  const catalogParts = isLoomiTurn ? dynamicTurnParts : staticSystemParts;
+  catalogParts.push(
+    buildDirectApiToolVisibilitySupplement({
+      isLoomi: isLoomiTurn,
+      managed: isManagedWorkspace,
+      mounted: input.mountedTools,
+    })
+  );
+  if (isLoomiTurn && !access?.readOnly) catalogParts.push("需要持续关注事项时调用 veloom_loom_watch。");
   const interactive = (!isLoomiTurn && !managed) || Boolean(collab.goal);
-  if (interactive && !isLoomiTurn && rt.sessionWorkflows) {
+  if (
+    interactive &&
+    !isLoomiTurn &&
+    rt.sessionWorkflows &&
+    (!input.mountedTools || input.mountedTools.has("veloom_todo_write"))
+  ) {
     staticSystemParts.push(buildWorkflowToolsPrompt());
   }
   if (canMountJobs) {
@@ -202,6 +218,7 @@ export async function assembleAcpPromptLead(input: {
   sessionAuthorizedPaths: ReadonlySet<string>;
   nativeCommand: boolean;
   isLoomiSession: boolean;
+  replication?: boolean;
   skillContext: { prompt?: string | null; skills?: readonly SkillInfo[] } | null;
 }): Promise<AcpPromptLeadResult> {
   const {
@@ -234,6 +251,8 @@ export async function assembleAcpPromptLead(input: {
         projectName: isManagedWorkspace ? LOOMI_MANAGED_WORKSPACE_LABEL : project.name,
         projectPath: isManagedWorkspace ? LOOMI_MANAGED_WORKSPACE_LABEL : project.path,
         isLoomi: isLoomiSession,
+        managed: isManagedWorkspace,
+        replication: input.replication,
         skills: skillContext?.skills ?? [],
       });
   const workbenchGuideHash = workbenchGuide ? createHash("sha256").update(workbenchGuide).digest("hex") : "";

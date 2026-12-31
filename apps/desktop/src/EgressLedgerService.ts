@@ -60,6 +60,9 @@ const VETTED_LOCAL_PII_UNMASK_TOOLS = new Set<string>([
   "loom_search",
   "loom_work",
   "loom_watch",
+  "veloom_mail_search",
+  "veloom_mail_read",
+  "veloom_calendar_list_events",
 ]);
 
 export function isVettedLocalToolForPiiUnmask(toolName: string): boolean {

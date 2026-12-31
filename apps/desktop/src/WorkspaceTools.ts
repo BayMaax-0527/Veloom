@@ -55,6 +55,7 @@ import {
   type WorkspaceJobBinding,
 } from "./JobTools.js";
 import { LOAD_MCP_TOOLS_NAME } from "./McpToolLoader.js";
+import { isOfficeConnectorTool } from "./OfficeConnectorTools.js";
 import {
   executeOfficeDocumentTool,
   isOfficeDocumentTool,
@@ -81,7 +82,6 @@ import {
   GLOB_PROJECT_FILES_TOOL,
 } from "./WorkspaceFileSearch.js";
 import { executeGitInspectTool, VELOOM_GIT_INSPECT_TOOL } from "./WorkspaceGitTools.js";
-import { isOfficeConnectorTool } from "./OfficeConnectorTools.js";
 import { BASE_WORKSPACE_TOOLS } from "./WorkspaceToolSchemas.js";
 import {
   executeWorkspaceOfficeGenerate,
@@ -325,6 +325,12 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const exposedTools = task
     ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name)))
     : tools.filter((tool) => {
+        if (
+          !input.draftsDir &&
+          (tool.name === "veloom_propose_edit" || tool.name === "veloom_propose_mindmap_edit")
+        )
+          return false;
+        if (canvasFile === "" && tool.name === "veloom_get_canvas_selection") return false;
         if (isCollabTool(tool.name) && !allowsCollab(tool.name)) {
           return false;
         }

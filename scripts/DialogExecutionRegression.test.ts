@@ -1,25 +1,25 @@
-import { createConnection } from "node:net";
+import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
-import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 import test, { type TestContext } from "node:test";
 import type { PermissionOption } from "@agentclientprotocol/sdk";
+import { buildApiChatHistory } from "../apps/desktop/src/ChatImageHistory.js";
+import { createChatMentionResolver } from "../apps/desktop/src/ChatMentionReferences.js";
+import { captureApiRecipient } from "../apps/desktop/src/ChatRecipient.js";
+import { buildConversationHandoff } from "../apps/desktop/src/ConversationHistory.js";
+import { VeloomDatabase } from "../apps/desktop/src/Database.js";
+import type { AcpPromptContext } from "../apps/desktop/src/MainAcpPrompts.js";
+import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { DEFAULT_PERMISSION_POLICY } from "../packages/config-store/src/StoreHelpers.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import type {
   ApiProviderProfile,
   PermissionRequestPayload,
   PromptAttachment,
 } from "../packages/shared/src/Types.js";
-import { VeloomDatabase } from "../apps/desktop/src/Database.js";
-import { buildConversationHandoff } from "../apps/desktop/src/ConversationHistory.js";
-import { createChatMentionResolver } from "../apps/desktop/src/ChatMentionReferences.js";
-import { buildApiChatHistory } from "../apps/desktop/src/ChatImageHistory.js";
-import { captureApiRecipient } from "../apps/desktop/src/ChatRecipient.js";
-import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
-import type { AcpPromptContext } from "../apps/desktop/src/MainAcpPrompts.js";
 
 const stub =
   "data:text/javascript," +
@@ -330,6 +330,10 @@ test("T09 T11 ACP prompts require explicit approval and never upgrade a one-time
   assert.equal(decision.notices.filter((message) => message.includes("未提供单次授权")).length, 2);
   assert.deepEqual(await ask([once], "other"), { outcome: "cancelled" });
   assert.equal(cards.length, 0);
+  policy.autoApproveProjectReads = true;
+  assert.deepEqual(await ask([always, once, deny]), { outcome: "selected", optionId: "now" });
+  assert.equal(cards.length, 0);
+  policy.autoApproveProjectReads = false;
   decision.choose = "now";
   assert.deepEqual(await ask([always, once, deny]), { outcome: "selected", optionId: "now" });
   assert.equal(cards.length, 1);
@@ -524,12 +528,12 @@ test("T06 concurrent identical Direct approvals share a single card without mult
   assert.equal(cards.length, 3);
 });
 
-import { taskAuthorization, askSingleEdit } from "../apps/desktop/src/TaskAuthorization.js";
-import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
-import { prepareTurnWebSearch } from "../apps/desktop/src/WebSearchTurnRuntime.js";
-import { createDefaultWebSearchStoredConfig } from "../packages/shared/src/WebSearchTypes.js";
-import { executeWorkspaceWebSearchTool } from "../apps/desktop/src/WorkspaceWebSearch.js";
 import { link, readFile, realpath, writeFile } from "node:fs/promises";
+import { askSingleEdit, taskAuthorization } from "../apps/desktop/src/TaskAuthorization.js";
+import { prepareTurnWebSearch } from "../apps/desktop/src/WebSearchTurnRuntime.js";
+import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
+import { executeWorkspaceWebSearchTool } from "../apps/desktop/src/WorkspaceWebSearch.js";
+import { createDefaultWebSearchStoredConfig } from "../packages/shared/src/WebSearchTypes.js";
 
 for (const preset of ["ask", "assist", "full"] as const) {
   test("T12 T16 foreground public search without a switch: " + preset, async (t) => {
@@ -783,14 +787,14 @@ test("T13 single edits never inherit application or session access", async () =>
   assert.equal(count, 2);
 });
 
-import { DatabaseSync } from "node:sqlite";
 import { readdir } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { scopedHistory } from "../apps/desktop/src/ConversationHistory.js";
 import {
   DESKTOP_MIGRATIONS,
-  runDesktopMigrations,
   getMigrationBackupDir,
+  runDesktopMigrations,
 } from "../apps/desktop/src/DatabaseMigrations.js";
-import { scopedHistory } from "../apps/desktop/src/ConversationHistory.js";
 
 test("C09 only a verified Codex CLI can use the temporary adapter, with no silent fallback", () => {
   const provider = {

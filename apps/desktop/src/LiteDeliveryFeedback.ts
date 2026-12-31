@@ -33,7 +33,7 @@ import type {
 import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import type { AppliedProduct } from "./ActionDelivery.js";
 import { ReadSession } from "./CoreAccess.js";
-import { mailBinding } from "./CoreMail.js";
+import { mailBinding, outboundMessageId } from "./CoreMail.js";
 import { collectLiteSources } from "./LiteSources.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
@@ -72,6 +72,7 @@ export function recordSentMail(store: LoomLiteDb, sent: SentMailReceipt, now = D
         followUpExpectation,
       },
       mailboxSource: source,
+      messageId: outboundMessageId(id.slice(0, 24), sent.account.email),
       receiptOriginalId,
       now,
     });
