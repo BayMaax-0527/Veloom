@@ -25,6 +25,7 @@ import type { LiveSessionEntry, MainRuntime } from "./MainRuntime.js";
 import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 
 export interface AcpPiiUnmasker {
+  shield?: ReversiblePiiShield;
   text: { push(chunk: string): string; flush(): string };
   thought: { push(chunk: string): string; flush(): string };
 }
@@ -35,6 +36,10 @@ const acpPiiUnmaskerByEntry = new WeakMap<LiveSessionEntry, AcpPiiUnmasker>();
 export function setAcpPiiUnmasker(entry: LiveSessionEntry, unmasker?: AcpPiiUnmasker): void {
   if (unmasker) acpPiiUnmaskerByEntry.set(entry, unmasker);
   else acpPiiUnmaskerByEntry.delete(entry);
+}
+
+export function getAcpPiiUnmasker(entry: LiveSessionEntry): AcpPiiUnmasker | undefined {
+  return acpPiiUnmaskerByEntry.get(entry);
 }
 
 function getPrivacyMarkedSet(rt: MainRuntime): Set<string> {
@@ -99,19 +104,24 @@ export interface ChatTurnPrivacyDecision {
   unavailableError?: string;
 }
 
-function collectAttachmentTexts(attachments: readonly PromptAttachment[]): string[] {
+export function collectAttachmentTexts(attachments: readonly PromptAttachment[]): string[] {
   const texts: string[] = [];
   for (const att of attachments) {
     if (att.kind === "quote" && att.quote?.text) {
       texts.push(att.quote.text);
     } else if (att.kind === "schedule_run" && att.resolvedReferenceText) {
       texts.push(att.resolvedReferenceText);
+    } else if (att.kind === "pasted_text" && att.previewText) {
+      texts.push(att.previewText);
+    }
+    if (att.docScope?.excerpt) {
+      texts.push(att.docScope.excerpt);
     }
   }
   return texts;
 }
 
-function collectMatchedProtectedPaths(
+export function collectMatchedProtectedPaths(
   paths: readonly string[],
   customPatterns?: readonly string[]
 ): string[] {
@@ -209,15 +219,24 @@ export async function resolveChatTurnPrivacyDecision(params: {
   sessionId: string;
   projectId: string;
   currentProviderId: ProviderId;
+  currentModelId?: string | null;
   currentProfile: ApiProviderProfile | null;
   text: string;
   attachments: readonly PromptAttachment[];
   attachedPaths: readonly string[];
   protectedFilePatterns?: readonly string[];
   turnFlags?: ChatTurnFlags;
+  priorMessages?: ReadonlyArray<{
+    role?: string;
+    content?: string;
+    attachments?: readonly PromptAttachment[];
+    blocks?: readonly TimelineBlock[];
+  }>;
+  extraTexts?: readonly string[];
   profiles?: readonly ApiProviderProfile[];
   acpProviders?: readonly ProviderInfo[];
   hasLocalOnlyOverride?: boolean;
+  resolveLocalOnlyMaterial?: () => Promise<boolean>;
 }): Promise<ChatTurnPrivacyDecision> {
   const prefs = params.rt.cachedPreferences;
   const privacyModeEnabled = isPrivacyModeEnabled(prefs);
@@ -236,15 +255,39 @@ export async function resolveChatTurnPrivacyDecision(params: {
   const hasLocalOnly =
     typeof params.hasLocalOnlyOverride === "boolean"
       ? params.hasLocalOnlyOverride
-      : await hasLocalOnlyTurnMaterial(params.rt, params.projectId, params.attachments);
+      : params.resolveLocalOnlyMaterial
+        ? await params.resolveLocalOnlyMaterial()
+        : await hasLocalOnlyTurnMaterial(params.rt, params.projectId, params.attachments);
   const matchedProtectedPaths = collectMatchedProtectedPaths(
     params.attachedPaths,
     params.protectedFilePatterns
   );
-  const priorTurnPrivacyMarked = hasSessionPrivacyTainted(params.rt, params.sessionId);
+  const priorTexts: string[] = [];
+  let persistedPrivacyNotice = false;
+  for (const msg of params.priorMessages ?? []) {
+    if (msg.role === "user" && typeof msg.content === "string" && msg.content) {
+      priorTexts.push(msg.content);
+    }
+    if (msg.attachments?.length) {
+      priorTexts.push(...collectAttachmentTexts(msg.attachments));
+    }
+    if (
+      !persistedPrivacyNotice &&
+      msg.blocks?.some((b) => b.type === "notice" && typeof b.id === "string" && b.id.startsWith("privacy-"))
+    ) {
+      persistedPrivacyNotice = true;
+    }
+  }
+  const priorTurnPrivacyMarked =
+    hasSessionPrivacyTainted(params.rt, params.sessionId) || persistedPrivacyNotice;
 
   const evaluation = evaluatePrivacySignals({
-    texts: [params.text, ...collectAttachmentTexts(params.attachments)],
+    texts: [
+      params.text,
+      ...collectAttachmentTexts(params.attachments),
+      ...priorTexts,
+      ...(params.extraTexts ?? []),
+    ],
     hasLocalOnlyMaterial: hasLocalOnly,
     matchedProtectedPaths,
     explicitMarked: Boolean(params.turnFlags?.privacyProtected),
@@ -285,10 +328,12 @@ export async function resolveChatTurnPrivacyDecision(params: {
   const targetOverride = resolved.target;
   const effectiveProfile = targetOverride ? targetOverride.profile : params.currentProfile;
   const effectiveIsLocal = Boolean(effectiveProfile && isLocalOnlyModelEndpoint(effectiveProfile.baseUrl));
+  const activeCurrentModelId =
+    params.currentModelId ?? params.currentProfile?.defaultModel ?? params.currentProfile?.models[0] ?? null;
   const routedToPrivacyModel = Boolean(
     targetOverride &&
       (targetOverride.providerId !== params.currentProviderId ||
-        (targetOverride.modelId && targetOverride.modelId !== params.currentProfile?.defaultModel))
+        (targetOverride.modelId && targetOverride.modelId !== activeCurrentModelId))
   );
 
   return {

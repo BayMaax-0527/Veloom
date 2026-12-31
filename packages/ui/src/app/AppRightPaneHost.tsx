@@ -10,7 +10,7 @@ import { PanelRightOpen } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { confirmAction } from "../components/ConfirmDialog.js";
-import { subscribeDocumentCompare } from "../components/DocumentCompareEvents.js";
+import { clearCompareEventState, subscribeDocumentCompare } from "../components/DocumentCompareEvents.js";
 import detachedStyles from "../components/DetachedWorkbenchWindow.module.css";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
@@ -76,6 +76,14 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
   const [edgeDockState, setEdgeDockState] = useState<WorkbenchDropTargetState | null>(null);
   const appRef = useRef(app);
   appRef.current = app;
+  const prevProjectIdRef = useRef<string | null>(activeProjectId);
+
+  useEffect(() => {
+    if (prevProjectIdRef.current === activeProjectId) return;
+    const hadPrev = prevProjectIdRef.current !== null;
+    prevProjectIdRef.current = activeProjectId;
+    if (hadPrev) clearCompareEventState();
+  }, [activeProjectId]);
 
   // Open Chat + Right Pane automatically when user launches document comparison from Space
   useEffect(() => {

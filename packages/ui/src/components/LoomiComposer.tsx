@@ -49,6 +49,7 @@ import {
 import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
 import {
   attachFiles,
+  isHeicImageFile,
   type LoomiComposerDrafts,
   readLoomiPastedImage as readImage,
 } from "./LoomiComposerAttachments.js";
@@ -422,8 +423,8 @@ export function LoomiComposer({
       .filter((item) => item.type.startsWith("image/") || item.kind === "file")
       .map((item) => item.getAsFile())
       .filter((f): f is File => !!f);
-    const files = allFiles.filter((f) => f.type.startsWith("image/"));
-    const nonImages = allFiles.filter((f) => !f.type.startsWith("image/"));
+    const files = allFiles.filter((f) => f.type.startsWith("image/") || isHeicImageFile(f));
+    const nonImages = allFiles.filter((f) => !f.type.startsWith("image/") && !isHeicImageFile(f));
     if (nonImages.length && !files.length) {
       const droppedPaths = quickInbox.getDroppedFilePaths(nonImages);
       if (droppedPaths.length) {
@@ -450,7 +451,7 @@ export function LoomiComposer({
     try {
       // Read in clipboard order, with only a single FileReader in flight.
       const batch: LoomiAttachment[] = [];
-      for (const file of files) batch.push(await readImage(file));
+      for (const file of files) batch.push(await readImage(file, project?.path));
       agent.edit(key, (prev) => ({
         attachments: [...prev.attachments, ...batch],
         domain: prev.domain ?? domain,

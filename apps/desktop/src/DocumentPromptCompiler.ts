@@ -606,7 +606,7 @@ export async function compileFileAttachmentForPrompt(
   // decoded UTF-16 input and assembled text cannot coexist in this process.
   const { total_available_size } = getHeapStatistics();
   const catalog = file.info.size > kStringMaxLength || file.info.size * 5 > total_available_size;
-  if (att.docScope && !isMindMapFilePath(readablePath)) {
+  if (!catalog && att.docScope && !isMindMapFilePath(readablePath)) {
     try {
       return await compileScopedFileAttachment({
         ...params,

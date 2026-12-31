@@ -51,6 +51,7 @@ export function buildDetachedWorkbenchApi(api: VeloomApi) {
       revealInFinder: api.files.revealInFinder,
       openExternalUrl: api.files.openExternalUrl,
       saveExportFile: api.files.saveExportFile,
+      exportMarkdownTableXlsx: api.files.exportMarkdownTableXlsx,
       exportHtmlToPdf: api.files.exportHtmlToPdf,
       exportHtmlToPng: api.files.exportHtmlToPng,
       serveHtmlPreview: api.files.serveHtmlPreview,

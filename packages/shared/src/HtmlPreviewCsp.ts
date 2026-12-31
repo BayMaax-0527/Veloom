@@ -6,6 +6,44 @@
 export const SRC_DOC_PREVIEW_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none';";
 
+/**
+ * Script-free offline CSP for untrusted document previews (e.g. `.eml` HTML bodies).
+ * Disables all script execution and framing while keeping inline styles and data/blob media.
+ */
+export const SRC_DOC_NOSCRIPT_PREVIEW_CSP =
+  "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none';";
+
+export function buildSandboxResponseCsp(noscript: boolean): string {
+  if (noscript) {
+    return `${SRC_DOC_NOSCRIPT_PREVIEW_CSP} sandbox; frame-src 'none'; worker-src 'none';`;
+  }
+  return `${SRC_DOC_PREVIEW_CSP} sandbox allow-scripts allow-forms; frame-src 'none'; worker-src 'none';`;
+}
+
+export function parseSandboxRequestUrl(
+  rawUrl: string,
+  prefix = "veloom-app://sandbox/"
+): { baseUrl: string; noscript: boolean } | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "veloom-app:" || parsed.hostname !== "sandbox") return null;
+    const id = parsed.pathname.replace(/^\/+/, "");
+    if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
+    if (parsed.hash) return null;
+    let noscript = false;
+    for (const [key, value] of parsed.searchParams.entries()) {
+      if (key === "noscript" && value === "1") {
+        noscript = true;
+      } else {
+        return null;
+      }
+    }
+    return { baseUrl: prefix + id, noscript };
+  } catch {
+    return null;
+  }
+}
+
 export interface SurfaceAppOptions {
   /** "app" injects AppBlock theme/bridge bootstrap; "raw" preserves pristine author HTML/CSS. */
   mode?: "app" | "raw";
@@ -291,8 +329,12 @@ export function buildSandboxHtmlDocument(entry: {
   html: string;
   mode: "app" | "raw";
   inlineStage: boolean;
+  noscript?: boolean;
 }): string {
   const cleaned = stripAuthorCspMeta(entry.html);
+  if (entry.noscript) {
+    return cleaned;
+  }
   if (entry.mode === "raw") {
     if (!entry.inlineStage) return cleaned;
     const lastBodyClose = findLastHtmlBodyCloseIndex(cleaned);
@@ -310,9 +352,10 @@ export function buildSandboxHtmlDocument(entry: {
  * Prepends immediately after any leading DOCTYPE (never into a regex-matched
  * <head>, which could appear inside HTML comments or attributes).
  */
-export function injectSrcDocCsp(rawHtml: string): string {
+export function injectSrcDocCsp(rawHtml: string, options?: { noscript?: boolean }): string {
   const cleaned = stripAuthorCspMeta(rawHtml);
-  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${SRC_DOC_PREVIEW_CSP}">`;
+  const csp = options?.noscript ? SRC_DOC_NOSCRIPT_PREVIEW_CSP : SRC_DOC_PREVIEW_CSP;
+  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
   const doctypeMatch = DOCTYPE_RE.exec(cleaned);
   if (doctypeMatch) {
     const idx = doctypeMatch.index + doctypeMatch[0].length;

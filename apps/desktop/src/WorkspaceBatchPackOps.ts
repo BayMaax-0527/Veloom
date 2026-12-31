@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -595,6 +596,29 @@ export async function packWorkspaceCleanZip(
 
       try {
         const filesToPack: PackFileRecord[] = [];
+        const usedZipPaths = new Set<string>();
+        const allocateUniqueZipPath = (desiredPath: string): string => {
+          const clean = desiredPath.replace(/^\/+/, "");
+          if (!usedZipPaths.has(clean.toLowerCase())) {
+            usedZipPaths.add(clean.toLowerCase());
+            return clean;
+          }
+          const lastSlash = clean.lastIndexOf("/");
+          const dirPart = lastSlash >= 0 ? clean.slice(0, lastSlash + 1) : "";
+          const filePart = lastSlash >= 0 ? clean.slice(lastSlash + 1) : clean;
+          const ext = extname(filePart);
+          const stem = ext ? filePart.slice(0, -ext.length) : filePart;
+          for (let seq = 2; seq <= MAX_PACK_ENTRIES + 16; seq += 1) {
+            const candidate = `${dirPart}${stem} (${seq})${ext}`;
+            if (!usedZipPaths.has(candidate.toLowerCase())) {
+              usedZipPaths.add(candidate.toLowerCase());
+              return candidate;
+            }
+          }
+          const fallback = `${dirPart}${stem}-${randomUUID().slice(0, 8)}${ext}`;
+          usedZipPaths.add(fallback.toLowerCase());
+          return fallback;
+        };
         let totalRawBytes = 0;
 
         const walkDir = async (dirAbs: string, zipPrefix: string): Promise<string | null> => {
@@ -648,7 +672,12 @@ export async function packWorkspaceCleanZip(
               if (totalRawBytes > MAX_PACK_TOTAL_RAW_BYTES) {
                 return "待打包文件总大小超过 512 MB 安全上限";
               }
-              filesToPack.push({ absPath: childReal, zipPath: childZipPath, size: st.size, mtime: st.mtime });
+              filesToPack.push({
+                absPath: childReal,
+                zipPath: allocateUniqueZipPath(childZipPath),
+                size: st.size,
+                mtime: st.mtime,
+              });
             }
           }
           return null;
@@ -674,7 +703,7 @@ export async function packWorkspaceCleanZip(
             }
             filesToPack.push({
               absPath: it.realPath,
-              zipPath: rootZipName,
+              zipPath: allocateUniqueZipPath(rootZipName),
               size: it.size,
               mtime: it.mtime,
             });

@@ -446,7 +446,7 @@ function MindMapInner({
         summary: summary.slice(0, 2400),
       });
       if (onSendSelectionToAi) {
-        onSendSelectionToAi(prompt, scopeIds ?? [...nodeIds]);
+        onSendSelectionToAi(prompt, scopeIds);
       } else if (onCreateFromMap) {
         onCreateFromMap(scopeIds);
       } else {

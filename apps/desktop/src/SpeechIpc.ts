@@ -3,6 +3,7 @@ import type { VeloomPushEventMap } from "@veloom/shared/IpcContract.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { session, systemPreferences } from "electron";
 import { z } from "zod";
+import { isPrivacyModeEnabled } from "@veloom/shared/PrivacyRouting.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import type {
   IngestMarkdownToLoomiInput,
@@ -23,6 +24,7 @@ import {
 } from "./MediaTranscriptIngest.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { SPEECH_EVENT_CANCELLED_PREFIX, SpeechService } from "./SpeechService.js";
+import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 
 const loomiSpeechCleanupByRuntime = new WeakMap<MainRuntime, () => Promise<void>>();
 const speechEventObserverByRuntime = new WeakMap<MainRuntime, (event: SpeechSessionEvent) => void>();
@@ -87,6 +89,12 @@ function createMediaTranscriptHost(rt: MainRuntime): MediaTranscriptHost {
         enabled: Boolean(state.options?.enabled),
         options: state.options,
       };
+    },
+    isCloudSpeechEngine: () =>
+      isPrivacyModeEnabled(rt.cachedPreferences) && rt.cachedPreferences.speech?.engine === "cloud_api",
+    isProjectLocalOnly: async (projectId) => {
+      if (!projectId) return false;
+      return hasLocalOnlyTurnMaterial(rt, projectId, []);
     },
     notifyWorkspaceChanged: async (projectId, filePath) => {
       rt.loomCore.workspaceSaved(filePath);

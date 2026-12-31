@@ -47,21 +47,29 @@ export function sanitizeSpreadsheetCellText(raw: unknown): string {
   return safe.length > EXCEL_MAX_CELL_CHARS ? safe.slice(0, EXCEL_MAX_CELL_CHARS) : safe;
 }
 
+function truncateUtf16Safe(input: string, maxCodeUnits: number): string {
+  if (input.length <= maxCodeUnits) return input;
+  let cut = maxCodeUnits;
+  const lastCode = input.charCodeAt(cut - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    cut -= 1;
+  }
+  return input.slice(0, cut);
+}
+
 /**
  * Sanitizes an optional table title into a valid Excel worksheet name (<= 31 chars,
- * no Excel-forbidden punctuation, never the reserved name "History").
+ * no Excel-forbidden punctuation, never the reserved name "History", and never bisecting UTF-16 surrogate pairs).
  */
 export function sanitizeWorksheetTitle(raw?: string): string {
-  const cleaned = String(raw ?? "")
+  const normalized = String(raw ?? "")
     .normalize("NFC")
     .replace(INVALID_SHEET_CHARS_RE, " ")
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^'+|'+$/g, "")
-    .trim()
-    .slice(0, 31)
-    .replace(/'+$/g, "")
     .trim();
+  const cleaned = truncateUtf16Safe(normalized, 31).replace(/'+$/g, "").trim();
   if (!cleaned || cleaned.toLowerCase() === "history") {
     return "Sheet1";
   }
@@ -313,11 +321,32 @@ export function sanitizeExportFileStem(rawTitle?: string): string {
  * sensitive-path verification, and registers export origin before atomic rename if the
  * saved file lands inside any registered workspace to prevent Loomi re-ingest loops.
  */
+async function resolveCanonicalSavePath(rawTargetPath: string): Promise<string> {
+  const resolvedTarget = resolve(rawTargetPath);
+  return realpath(resolvedTarget).catch(async () => {
+    // Walk up until an existing ancestor can be resolved via realpath so symlink parents cannot bypass guards.
+    let cur = dirname(resolvedTarget);
+    const tailParts: string[] = [basename(resolvedTarget)];
+    for (let depth = 0; depth < 64; depth += 1) {
+      const resolvedAncestor = await realpath(cur).catch(() => null);
+      if (resolvedAncestor) {
+        return join(resolvedAncestor, ...tailParts.reverse());
+      }
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      tailParts.push(basename(cur));
+      cur = parent;
+    }
+    return resolvedTarget;
+  });
+}
+
 export async function saveMarkdownTableXlsxToDialogPath(
   params: SaveTableToDialogPathParams
 ): Promise<ExportMarkdownTableXlsxResult> {
+  const canonicalTargetPath = await resolveCanonicalSavePath(params.filePath);
   const blocked = isBlockedSensitiveHostPath({
-    realTargetPath: params.filePath,
+    realTargetPath: canonicalTargetPath,
     dataDir: params.dataDir,
     allowedDataSubdirs: params.allowedDataSubdirs,
     protectedFilePatterns: params.protectedFilePatterns,
@@ -326,10 +355,22 @@ export async function saveMarkdownTableXlsxToDialogPath(
     return { ok: false, error: `拒绝写入受保护路径：${blocked.reason ?? "敏感路径"}` };
   }
 
-  const targetDir = dirname(params.filePath);
+  const targetDir = dirname(canonicalTargetPath);
   await mkdir(targetDir, { recursive: true });
-  const containing = await resolveContainingWorkspaceRoot(params.filePath, params.workspaceRoots ?? []);
-  const tmpPath = join(targetDir, `.veloom-xlsx-${randomUUID().slice(0, 8)}.tmp`);
+  const verifiedTargetDir = await realpath(targetDir);
+  const verifiedTargetPath = join(verifiedTargetDir, basename(canonicalTargetPath));
+  const rechecked = isBlockedSensitiveHostPath({
+    realTargetPath: verifiedTargetPath,
+    dataDir: params.dataDir,
+    allowedDataSubdirs: params.allowedDataSubdirs,
+    protectedFilePatterns: params.protectedFilePatterns,
+  });
+  if (rechecked.blocked) {
+    return { ok: false, error: `拒绝写入受保护路径：${rechecked.reason ?? "敏感路径"}` };
+  }
+
+  const containing = await resolveContainingWorkspaceRoot(verifiedTargetPath, params.workspaceRoots ?? []);
+  const tmpPath = join(verifiedTargetDir, `.veloom-xlsx-${randomUUID().slice(0, 8)}.tmp`);
   let renamed = false;
   try {
     const handle = await open(tmpPath, "wx", 0o600);
@@ -342,7 +383,7 @@ export async function saveMarkdownTableXlsxToDialogPath(
     } finally {
       await handle.close();
     }
-    await renameWithWinRetry(tmpPath, params.filePath);
+    await renameWithWinRetry(tmpPath, verifiedTargetPath);
     renamed = true;
   } finally {
     if (!renamed) {

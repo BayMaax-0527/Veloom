@@ -1,6 +1,7 @@
 import React from "react";
 import * as RadixDialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import styles from "./Dialog.module.css";
 
@@ -17,7 +18,7 @@ export interface DialogContentProps extends React.ComponentPropsWithoutRef<typeo
 }
 
 export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(function DialogContent(
-  { size = "md", showCloseButton = false, closeLabel, className, children, ...rest },
+  { size = "md", showCloseButton = false, closeLabel, className, children, onEscapeKeyDown, ...rest },
   ref
 ) {
   const { t } = useT();
@@ -29,6 +30,13 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
       <RadixDialog.Content
         ref={ref}
         className={[styles.content, sizeClass, className ?? ""].filter(Boolean).join(" ")}
+        onEscapeKeyDown={(e) => {
+          if (isImeComposing(e)) {
+            e.preventDefault();
+            return;
+          }
+          onEscapeKeyDown?.(e);
+        }}
         {...rest}
       >
         {children}

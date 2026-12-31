@@ -26,6 +26,7 @@ export interface ExtractedMarkdownTable {
 }
 
 const UNSAFE_URL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const HTML_BR_TAG_RE = /^<br\s*\/?>$/i;
 
 const HEADING_STYLES: Record<number, string> = {
   1: "margin:16px 0 8px 0;font-size:20px;font-weight:600;line-height:1.35;",
@@ -119,7 +120,7 @@ export function extractInlinePlainText(nodes: Nodes[] | undefined): string {
         case "image":
           return (node as MdastImage).alt || "";
         case "html":
-          return node.value;
+          return HTML_BR_TAG_RE.test(node.value.trim()) ? "\n" : node.value;
         default:
           if (hasChildren(node)) {
             return extractInlinePlainText(node.children);
@@ -245,7 +246,7 @@ function renderInlineHtml(nodes: Nodes[] | undefined): string {
         case "image":
           return escapeHtml((node as MdastImage).alt || "");
         case "html":
-          return escapeHtml(node.value);
+          return HTML_BR_TAG_RE.test(node.value.trim()) ? "<br>" : escapeHtml(node.value);
         default:
           if (hasChildren(node)) {
             return renderInlineHtml(node.children);

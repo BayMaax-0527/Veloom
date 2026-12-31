@@ -76,6 +76,7 @@ function parseMeetingRow(row: Original): LiteUpcomingMeetingSummary | null {
       : splitAttendeeNames(extractLineAfterPrefix(lines, ["受邀者 ", "Attendees "]));
   return {
     originalId: row.original_id,
+    domain: row.domain,
     title: row.title || "未命名日程",
     startAt,
     endAt,
@@ -91,17 +92,28 @@ export function listUpcomingMeetings(
   domain: LiteDomain = "work",
   now = Date.now()
 ): LiteUpcomingMeetingSummary[] {
+  // Originals store DTSTAMP / last-modified / sync time in `occurred_at`, not `calendar.start`.
+  // Filter and sort directly on `$.calendar.start` / `$.calendar.end` so meetings created >24h ago
+  // are never dropped and >160 future recurring instances cannot starve imminent meetings.
   const rows = db
     .prepare(
       `SELECT o.*
        FROM originals o
        JOIN sources_cursor s USING(source_id)
-       WHERE o.domain=? AND o.active=1 AND s.category='calendar'
-         AND s.collection_state='active' AND s.access_tier='full'
-       ORDER BY o.occurred_at DESC
+       WHERE o.domain=? AND o.domain=s.domain AND o.active=1
+         AND s.category='calendar' AND s.collection_state='active'
+         AND o.title<>'忙碌'
+         AND coalesce(CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.calendar.cancelled') END, 0)=0
+         AND coalesce(CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.calendar.allDay') END, 0)=0
+         AND coalesce(CASE WHEN json_valid(o.metadata_json) THEN unixepoch(json_extract(o.metadata_json,'$.calendar.start'),'subsec') * 1000 END, o.occurred_at)<=?
+         AND (
+           coalesce(CASE WHEN json_valid(o.metadata_json) THEN unixepoch(json_extract(o.metadata_json,'$.calendar.start'),'subsec') * 1000 END, o.occurred_at)>=?
+           OR coalesce(CASE WHEN json_valid(o.metadata_json) THEN unixepoch(json_extract(o.metadata_json,'$.calendar.end'),'subsec') * 1000 END, o.occurred_at)>?
+         )
+       ORDER BY coalesce(CASE WHEN json_valid(o.metadata_json) THEN unixepoch(json_extract(o.metadata_json,'$.calendar.start'),'subsec') * 1000 END, o.occurred_at) ASC
        LIMIT 160`
     )
-    .all(domain) as unknown as Original[];
+    .all(domain, now + UPCOMING_LOOKAHEAD_MS, now - STARTED_GRACE_MS, now) as unknown as Original[];
 
   const upcoming: LiteUpcomingMeetingSummary[] = [];
   for (const row of rows) {
@@ -171,11 +183,13 @@ export function buildPreMeetingBrief(
     domain?: LiteDomain;
     meetingOriginalId?: string;
     personQuery?: string;
+    external?: boolean;
     now?: number;
   }
 ): LitePreMeetingBriefView {
   const db = store.db;
   const domain: LiteDomain = params.domain ?? "work";
+  const external = params.external ?? false;
   const now = params.now ?? Date.now();
 
   let meeting: LiteUpcomingMeetingSummary | undefined;
@@ -183,8 +197,17 @@ export function buildPreMeetingBrief(
 
   if (params.meetingOriginalId) {
     const row = db
-      .prepare("SELECT * FROM originals WHERE original_id=? AND domain=? AND active=1")
-      .get(params.meetingOriginalId, domain) as unknown as Original | undefined;
+      .prepare(
+        `SELECT o.*
+         FROM originals o
+         JOIN sources_cursor s USING(source_id)
+         WHERE o.original_id=? AND o.domain=? AND o.domain=s.domain
+           AND o.active=1 AND s.category='calendar'
+           AND s.collection_state='active'
+           AND o.title<>'忙碌'
+           AND (?=0 OR s.access_tier='full')`
+      )
+      .get(params.meetingOriginalId, domain, external ? 1 : 0) as unknown as Original | undefined;
     if (row) {
       meeting = parseMeetingRow(row) ?? undefined;
       if (meeting?.organizer) seedPeople.push(meeting.organizer);
@@ -198,7 +221,7 @@ export function buildPreMeetingBrief(
 
   const aliasIndex = resolveEntityAliases(db, {
     domain,
-    external: false,
+    external,
     activeSourcesOnly: true,
     now,
   });
@@ -215,14 +238,16 @@ export function buildPreMeetingBrief(
   const matchTokens = [...expanded].filter((t) => t.length >= 2);
   const titleHint = meeting?.title ? normalizeEntityKey(meeting.title) : "";
 
-  const activeWorks = db
-    .prepare(
-      `SELECT * FROM work_items
-       WHERE domain=? AND muted=0 AND progress_state NOT IN ('done','cancelled')
-       ORDER BY COALESCE(due_at, 9999999999999) ASC, updated_at DESC
-       LIMIT 120`
-    )
-    .all(domain) as unknown as Work[];
+  const activeWorks = (
+    db
+      .prepare(
+        `SELECT * FROM work_items
+         WHERE domain=? AND muted=0 AND progress_state NOT IN ('done','cancelled')
+         ORDER BY COALESCE(due_at, 9999999999999) ASC, updated_at DESC
+         LIMIT 120`
+      )
+      .all(domain) as unknown as Work[]
+  ).filter((w) => permitted(db, w, external));
 
   const openTodos: LiteWorkView[] = [];
   const awaitingOthers: LiteWorkView[] = [];
@@ -250,7 +275,7 @@ export function buildPreMeetingBrief(
          LIMIT 200`
       )
       .all(domain, now) as unknown as Fact[]
-  ).filter((f) => permitted(db, f, false) && !f.supersession_key?.startsWith("alias_unbind:"));
+  ).filter((f) => permitted(db, f, external) && !f.supersession_key?.startsWith("alias_unbind:"));
 
   const ownCommitments: LiteFactView[] = [];
   const applicableConstraints: LiteFactView[] = [];
@@ -282,11 +307,14 @@ export function buildPreMeetingBrief(
       `SELECT o.*, s.category AS src_cat, s.project_scope_id AS src_proj
        FROM originals o
        JOIN sources_cursor s USING(source_id)
-       WHERE o.domain=? AND o.active=1 AND s.collection_state='active' AND s.category<>'calendar'
+       WHERE o.domain=? AND o.domain=s.domain AND o.active=1 AND s.collection_state='active'
+         AND s.category<>'calendar' AND (?=0 OR s.access_tier='full')
        ORDER BY o.occurred_at DESC
        LIMIT 160`
     )
-    .all(domain) as unknown as Array<Original & { src_cat?: string; src_proj?: string | null }>;
+    .all(domain, external ? 1 : 0) as unknown as Array<
+    Original & { src_cat?: string; src_proj?: string | null }
+  >;
 
   const recentOriginals: LiteCitation[] = [];
   for (const o of recentOrigRows) {

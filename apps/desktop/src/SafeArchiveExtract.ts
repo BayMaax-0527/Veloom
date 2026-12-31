@@ -294,7 +294,8 @@ export async function safeExtractTarGzArchive(
 async function extractZipViaJsZip(
   zipPath: string,
   stageDir: string,
-  maxBytes = MAX_ARCHIVE_UNCOMPRESSED_BYTES
+  maxBytes = MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+  preserveExecutableMode = false
 ): Promise<void> {
   const raw = await readFile(zipPath);
   const zip = await JSZip.loadAsync(raw, { checkCRC32: true });
@@ -385,6 +386,7 @@ async function extractZipViaJsZip(
       await pipeline(entry.nodeStream("nodebuffer"), limiter, createWriteStream(outPath));
     }
     if (
+      preserveExecutableMode &&
       process.platform !== "win32" &&
       typeof entry.unixPermissions === "number" &&
       entry.unixPermissions & 0o111
@@ -402,16 +404,22 @@ async function extractZipViaJsZip(
 export async function safeExtractZipArchive(
   zipPath: string,
   destDir: string,
-  options: { mergeIntoDest?: boolean; maxUncompressedBytes?: number; forceJsZip?: boolean } = {}
+  options: {
+    mergeIntoDest?: boolean;
+    maxUncompressedBytes?: number;
+    forceJsZip?: boolean;
+    preserveExecutableMode?: boolean;
+  } = {}
 ): Promise<void> {
   const maxBytes = options.maxUncompressedBytes ?? MAX_ARCHIVE_UNCOMPRESSED_BYTES;
+  const preserveExecutableMode = options.preserveExecutableMode ?? false;
   const parentDir = dirname(resolve(destDir));
   await mkdir(parentDir, { recursive: true });
   const stageDir = await mkdtemp(join(parentDir, ".veloom-stage-zip-"));
   try {
     // Always route untrusted ZIP extraction through bounded streaming extraction so forged
     // central-directory sizes can never bypass maxUncompressedBytes on any OS.
-    await extractZipViaJsZip(zipPath, stageDir, maxBytes);
+    await extractZipViaJsZip(zipPath, stageDir, maxBytes, preserveExecutableMode);
     await verifyExtractedTreeNoSymlinkEscape(stageDir, maxBytes);
     await commitStagedDirectory(stageDir, destDir, options.mergeIntoDest ?? true);
   } finally {

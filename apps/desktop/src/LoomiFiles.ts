@@ -46,6 +46,40 @@ export function selectFiles(sender: object, paths: string[]) {
   }
 }
 
+export async function isSelectedFileForSender(sender: object, rawPath: string): Promise<boolean> {
+  const selected = selections.get(sender);
+  if (!selected || selected.size === 0 || !rawPath?.trim()) return false;
+  const targetReal = await realpath(rawPath).catch(() => null);
+  if (!targetReal) return false;
+  const targetIdentity = await projectFileIdentity(targetReal).catch(() => null);
+  if (!targetIdentity) return false;
+  const now = Date.now();
+  const direct = selected.get(rawPath);
+  if (direct) {
+    const item = await direct.catch(() => null);
+    if (
+      item &&
+      now - item.selectedAt <= SELECTION_TTL_MS &&
+      item.real === targetReal &&
+      item.identity === targetIdentity
+    ) {
+      return true;
+    }
+  }
+  for (const entryPromise of selected.values()) {
+    const item = await entryPromise.catch(() => null);
+    if (
+      item &&
+      now - item.selectedAt <= SELECTION_TTL_MS &&
+      item.real === targetReal &&
+      item.identity === targetIdentity
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function revokeSelectedFiles(sender: object, paths: readonly string[]): Promise<number> {
   const selected = selections.get(sender);
   if (!selected || selected.size === 0 || paths.length === 0) return 0;
