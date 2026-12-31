@@ -164,6 +164,7 @@ export async function buildPromptBlocks(
         label,
         path: att.path,
         allowedNodeIds: att.nodeIds,
+        ...(att.docScope ? { docScope: att.docScope } : {}),
         totalChars: compiled.totalChars,
         totalPages: compiled.totalPages,
         sheets: compiled.sheets,
@@ -171,8 +172,9 @@ export async function buildPromptBlocks(
         remaining: compiled.remaining,
         unavailable: compiled.unavailable,
       };
+      const materialLabel = att.docScope?.label ? `${label} · ${att.docScope.label}` : label;
       refLines.push(`[附件目录] ${JSON.stringify(directory)}`);
-      materials.push(materialBlock({ ...ref, label, text: compiled.textRef }));
+      materials.push(materialBlock({ ...ref, label: materialLabel, text: compiled.textRef }));
       for (const img of compiled.images) {
         imageBlocks.push(
           imageBlock({
