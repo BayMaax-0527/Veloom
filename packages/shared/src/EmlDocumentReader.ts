@@ -1,5 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
-import { detectImageMime } from "./DocumentVisual.js";
+import { detectImageMime } from "./ImageMimeSniff.js";
 import type { EmlAttachmentMeta, EmlPreviewData } from "./WorkspaceTypes.js";
 
 export const MAX_EML_FILE_BYTES = 40 * 1024 * 1024;
