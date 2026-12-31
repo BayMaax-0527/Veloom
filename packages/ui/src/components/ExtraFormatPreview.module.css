@@ -81,15 +81,20 @@
     align-items: center;
     gap: var(--vl-space-1-5);
     height: var(--vl-control-sm);
-    padding: 0 var(--vl-space-3);
+    padding: 0 14px;
     border: 0;
-    border-radius: var(--vl-radius-sm);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: var(--vl-primary-bg);
     color: var(--vl-primary-fg);
+    box-shadow: var(--vl-capsule-primary-shadow);
     font-size: var(--vl-text-xs);
     font-weight: var(--vl-weight-medium);
     cursor: pointer;
     flex-shrink: 0;
+    transition:
+      background-color var(--vl-duration-normal) var(--vl-ease),
+      box-shadow var(--vl-duration-normal) var(--vl-ease);
   }
 
   .extractBtn:hover:not(:disabled) {
@@ -263,33 +268,43 @@
   }
 
   .emlModeSwitch {
+    --vl-capsule-thumb-bg: var(--vl-surface);
     display: inline-flex;
     align-items: center;
-    gap: var(--vl-space-1);
+    gap: var(--vl-space-0-5);
+    padding: var(--vl-space-0-5);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    background: var(--vl-subtle);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
     flex-shrink: 0;
   }
 
   .emlModeBtn {
     height: var(--vl-control-xs);
-    padding: 0 var(--vl-space-2);
-    border-radius: var(--vl-radius-xs);
-    border: var(--vl-border-width) solid var(--vl-border);
-    background: var(--vl-surface);
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: 0;
+    background: transparent;
     color: var(--vl-ink-2);
     font-size: var(--vl-text-2xs);
     cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease),
+      box-shadow var(--vl-duration-fast) var(--vl-ease);
   }
 
   .emlModeBtn:hover {
-    background: var(--vl-hover);
     color: var(--vl-ink);
   }
 
   .emlModeBtnActive {
-    border-color: var(--vl-accent-border);
-    background: var(--vl-accent-soft);
+    background: var(--vl-surface);
     color: var(--vl-ink);
     font-weight: var(--vl-weight-medium);
+    box-shadow: var(--vl-capsule-thumb-shadow);
   }
 
   .emlMetaGrid {
@@ -367,24 +382,34 @@
     align-items: center;
     gap: var(--vl-space-1);
     height: var(--vl-control-xs);
-    padding: 0 var(--vl-space-2);
-    border-radius: var(--vl-radius-xs);
-    border: var(--vl-border-width) solid var(--vl-border);
-    background: var(--vl-card-fill);
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    background: var(--vl-capsule-bg);
     color: var(--vl-ink);
+    box-shadow: var(--vl-capsule-shadow);
     font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
     cursor: pointer;
     flex-shrink: 0;
+    transition:
+      background-color var(--vl-duration-normal) var(--vl-ease),
+      border-color var(--vl-duration-normal) var(--vl-ease),
+      box-shadow var(--vl-duration-normal) var(--vl-ease);
   }
 
   .emlSaveBtn:hover:not(:disabled) {
-    background: var(--vl-hover);
+    background: color-mix(in srgb, var(--vl-capsule-bg), var(--vl-ink) 3.5%);
+    border-color: var(--vl-border-l3);
+    box-shadow: var(--vl-capsule-shadow-hover);
   }
 
   .emlSaveBtnSaved {
     border-color: var(--vl-success-border);
     background: var(--vl-success-soft);
     color: var(--vl-success-ink);
+    box-shadow: none;
   }
 
   .emlBodyCard {

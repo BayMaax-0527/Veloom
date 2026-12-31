@@ -333,10 +333,11 @@ export const ZH_SPACE = {
   // WorkspaceBatchPackMenu (Wave 6)
   "sf.batchPack.mergeToPdf": "合并为一份 PDF…",
   "sf.batchPack.packCleanZip": "打包为干净 .zip…",
+  "sf.batchPack.mergePdfShort": "合并 PDF",
+  "sf.batchPack.packZipShort": "打包 .zip",
   "sf.batchPack.packingZip": "正在打包…",
   "sf.batchPack.mergeDialogTitle": "合并为一份 PDF",
-  "sf.batchPack.mergeDialogDesc":
-    "按顺序合并所选 PDF 与图片（图片自动等比居中适配 A4 页面），绝不覆盖原文件。",
+  "sf.batchPack.mergeDialogDesc": "按顺序合并所选 PDF 与图片，图片自动居中适配 A4，绝不覆盖原文件。",
   "sf.batchPack.outputNameLabel": "输出文件名",
   "sf.batchPack.outputNamePlaceholder": "Merged.pdf",
   "sf.batchPack.orderHint": "可拖拽或点击上下箭头调整页序（共 {count} 份）",

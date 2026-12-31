@@ -336,10 +336,12 @@ export const EN_SPACE = {
   // WorkspaceBatchPackMenu (Wave 6)
   "sf.batchPack.mergeToPdf": "Merge into PDF…",
   "sf.batchPack.packCleanZip": "Pack as clean .zip…",
+  "sf.batchPack.mergePdfShort": "Merge PDF",
+  "sf.batchPack.packZipShort": "Pack .zip",
   "sf.batchPack.packingZip": "Packing…",
   "sf.batchPack.mergeDialogTitle": "Merge into a single PDF",
   "sf.batchPack.mergeDialogDesc":
-    "Merge selected PDFs and images in order (images are centered on A4 pages with aspect ratio preserved) without overwriting originals.",
+    "Merge selected PDFs and images in order (images fit centered on A4) without overwriting originals.",
   "sf.batchPack.outputNameLabel": "Output file name",
   "sf.batchPack.outputNamePlaceholder": "Merged.pdf",
   "sf.batchPack.orderHint": "Drag or use arrows to adjust order ({count} files)",

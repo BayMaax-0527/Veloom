@@ -3,63 +3,104 @@
 @layer components {
   .treeSelectionBar {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--vl-space-1-5) var(--vl-space-2);
-    padding: var(--vl-space-1-5) var(--vl-space-2);
+    flex-direction: column;
+    gap: var(--vl-space-1-5);
+    padding: var(--vl-space-2) 10px;
     border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-accent-soft);
+    background: var(--vl-subtle);
     font-size: var(--vl-text-2xs);
     color: var(--vl-ink);
     flex-shrink: 0;
   }
 
-  .treeSelectionLeft {
-    display: inline-block;
+  .treeSelectionHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
     min-width: 0;
-    max-width: 100%;
+  }
+
+  .treeSelectionLeft {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: var(--vl-text-xs);
     font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink-2);
   }
 
   .treeSelectionActions {
-    display: inline-flex;
-    flex-wrap: wrap;
+    display: flex;
     align-items: center;
-    gap: var(--vl-space-1);
+    gap: var(--vl-space-1-5);
     min-width: 0;
-    max-width: 100%;
   }
 
   .treeSelectionBtn {
+    flex: 1 1 0;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: var(--vl-space-1);
-    height: var(--vl-control-xs);
+    height: var(--vl-control-sm);
     padding: 0 var(--vl-space-2);
-    border-radius: var(--vl-radius-xs);
-    border: var(--vl-border-width) solid var(--vl-border);
-    background: var(--vl-surface);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    background: var(--vl-capsule-bg);
     color: var(--vl-ink);
-    font-size: var(--vl-text-2xs);
+    box-shadow: var(--vl-capsule-shadow);
+    font-family: inherit;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    white-space: nowrap;
     cursor: pointer;
+    transition:
+      background-color var(--vl-duration-normal) var(--vl-ease),
+      border-color var(--vl-duration-normal) var(--vl-ease),
+      box-shadow var(--vl-duration-normal) var(--vl-ease);
+  }
+
+  .treeSelectionBtn > svg {
+    flex-shrink: 0;
+  }
+
+  .treeSelectionBtn > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
   .treeSelectionBtn:hover:not(:disabled) {
-    background: var(--vl-hover);
+    background: color-mix(in srgb, var(--vl-capsule-bg), var(--vl-ink) 3.5%);
+    border-color: var(--vl-border-l3);
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+
+  .treeSelectionBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .treeSelectionBtn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   .treeSelectionBtnPrimary {
     border-color: transparent;
     background: var(--vl-primary-bg);
     color: var(--vl-primary-fg);
+    box-shadow: var(--vl-capsule-primary-shadow);
   }
 
   .treeSelectionBtnPrimary:hover:not(:disabled) {
     background: var(--vl-primary-bg-hover);
+    border-color: transparent;
+    box-shadow: var(--vl-capsule-primary-shadow);
   }
 
   .treeSelectionClear {
@@ -67,13 +108,18 @@
     height: var(--vl-control-xs);
     padding: 0;
     border: 0;
-    border-radius: var(--vl-radius-xs);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: transparent;
     color: var(--vl-ink-2);
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
     cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
   }
 
   .treeSelectionClear:hover {
@@ -81,9 +127,14 @@
     color: var(--vl-ink);
   }
 
+  .treeSelectionClear:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
   .treeRowSelected {
-    background: var(--vl-accent-soft);
-    box-shadow: inset 2px 0 0 var(--vl-accent);
+    background: var(--vl-selected);
+    border-radius: var(--vl-radius-sm);
   }
 
   .fieldGroup {
@@ -99,22 +150,6 @@
     color: var(--vl-ink-2);
   }
 
-  .nameInput {
-    width: 100%;
-    height: var(--vl-control-md);
-    padding: 0 var(--vl-space-3);
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border);
-    background: var(--vl-surface);
-    color: var(--vl-ink);
-    font-size: var(--vl-text-sm);
-  }
-
-  .nameInput:focus-visible {
-    outline: 2px solid var(--vl-focus-ring);
-    outline-offset: 1px;
-  }
-
   .orderHint {
     margin: 0 0 var(--vl-space-2);
     font-size: var(--vl-text-xs);
@@ -127,7 +162,7 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--vl-space-1-5);
+    gap: var(--vl-space-2);
     max-height: 280px;
     overflow-y: auto;
   }
@@ -136,11 +171,18 @@
     display: flex;
     align-items: center;
     gap: var(--vl-space-2);
-    padding: var(--vl-space-2);
-    border-radius: var(--vl-radius-sm);
+    padding: var(--vl-space-2) var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-card-fill);
     cursor: grab;
+    transition:
+      border-color var(--vl-duration-fast) var(--vl-ease),
+      background-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .orderItem:hover {
+    background: var(--vl-card-fill-hover);
   }
 
   .orderItemDragOver {
@@ -200,73 +242,19 @@
     flex-shrink: 0;
   }
 
-  .orderCtrlBtn {
-    width: var(--vl-control-xs);
-    height: var(--vl-control-xs);
-    padding: 0;
-    border-radius: var(--vl-radius-xs);
-    border: var(--vl-border-width) solid var(--vl-border);
-    background: var(--vl-surface);
-    color: var(--vl-ink-2);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
+  .orderItem .orderControls .orderCtrlBtn {
+    width: var(--vl-control-sm);
+    height: var(--vl-control-sm);
   }
 
-  .orderCtrlBtn:hover:not(:disabled) {
-    background: var(--vl-hover);
-    color: var(--vl-ink);
-  }
-
-  .orderCtrlBtn:disabled {
-    opacity: 0.4;
-    cursor: default;
+  .orderItem .orderControls .orderCtrlBtnDanger:hover:not(:disabled) {
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger-ink);
   }
 
   .errorText {
     margin: var(--vl-space-2) 0 0;
     font-size: var(--vl-text-xs);
     color: var(--vl-danger-ink);
-  }
-
-  .cancelBtn {
-    height: var(--vl-control-md);
-    padding: 0 var(--vl-space-3);
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border);
-    background: var(--vl-surface);
-    color: var(--vl-ink);
-    font-size: var(--vl-text-xs);
-    font-weight: var(--vl-weight-medium);
-    cursor: pointer;
-  }
-
-  .cancelBtn:hover:not(:disabled) {
-    background: var(--vl-hover);
-  }
-
-  .confirmBtn {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--vl-space-1-5);
-    height: var(--vl-control-md);
-    padding: 0 var(--vl-space-4);
-    border: 0;
-    border-radius: var(--vl-radius-sm);
-    background: var(--vl-primary-bg);
-    color: var(--vl-primary-fg);
-    font-size: var(--vl-text-xs);
-    font-weight: var(--vl-weight-medium);
-    cursor: pointer;
-  }
-
-  .confirmBtn:hover:not(:disabled) {
-    background: var(--vl-primary-bg-hover);
-  }
-
-  .confirmBtn:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
 }

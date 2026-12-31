@@ -7,10 +7,11 @@ import {
   canMergeSelectedToPdf,
   computeTreeSelectionUpdate,
   isMergeablePdfFile,
-  MergeToPdfDialog,
   type MergeFilesToPdfResult,
+  MergeToPdfDialog,
   type PackCleanZipResult,
   SpaceBatchPackButtons,
+  TreeMultiSelectPackBar,
   useWorkspaceBatchPack,
 } from "./WorkspaceBatchPackMenu.js";
 
@@ -208,6 +209,83 @@ describe("OfficeWave6BatchPackUi", () => {
           pageCount: 5,
         })
       );
+    });
+
+    it("renders parent directory only without duplicating filename in .orderRel and uses V3 Button/Input primitives", () => {
+      const nestedZh: FileEntry = {
+        name: "01-invoice.pdf",
+        path: "/workspace/demo/财务报销/2026Q4/01-invoice.pdf",
+        relativePath: "财务报销/2026Q4/01-invoice.pdf",
+        isDirectory: false,
+        size: 2048,
+        ext: ".pdf",
+      };
+      const nestedEn: FileEntry = {
+        name: "02-receipt.png",
+        path: "/workspace/demo/docs/sub/02-receipt.png",
+        relativePath: "docs/sub/02-receipt.png",
+        isDirectory: false,
+        size: 1024,
+        ext: ".png",
+      };
+      const rootFile = makeEntry("03-cover.pdf", ".pdf");
+
+      render(
+        <MergeToPdfDialog
+          open
+          entries={[nestedZh, nestedEn, rootFile]}
+          projectRoot="/workspace/demo"
+          onClose={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      );
+
+      const dialog = screen.getByTestId("merge-pdf-dialog");
+
+      // Uses Veloom V3 primitives for filename input and action buttons
+      const filenameInput = dialog.querySelector<HTMLInputElement>("#merge-pdf-output-name");
+      expect(filenameInput).toBeTruthy();
+      expect(filenameInput?.getAttribute("data-vl-primitive")).toBe("input");
+
+      const confirmBtn = screen.getByTestId("merge-pdf-confirm-btn");
+      expect(confirmBtn.getAttribute("data-vl-primitive")).toBe("button");
+      const primitiveButtons = dialog.querySelectorAll('[data-vl-primitive="button"]');
+      // 3 rows * 3 icon controls + Cancel + Confirm = 11 V3 Button primitives
+      expect(primitiveButtons.length).toBeGreaterThanOrEqual(11);
+
+      // Order rows display parent directory only, never repeating the filename, and omit .orderRel for root files
+      const listItems = Array.from(screen.getByTestId("merge-pdf-order-list").querySelectorAll("li"));
+      expect(listItems).toHaveLength(3);
+
+      const rel0 = listItems[0]!.querySelector(".orderRel");
+      expect(rel0?.textContent).toBe("财务报销/2026Q4");
+      expect(rel0?.textContent).not.toContain("01-invoice.pdf");
+
+      const rel1 = listItems[1]!.querySelector(".orderRel");
+      expect(rel1?.textContent).toBe("docs/sub");
+      expect(rel1?.textContent).not.toContain("02-receipt.png");
+
+      const rel2 = listItems[2]!.querySelector(".orderRel");
+      expect(rel2).toBeNull();
+    });
+  });
+
+  describe("Veloom V3 visual compliance & TreeMultiSelectPackBar", () => {
+    it("renders concise V3 capsule buttons without trailing ellipsis in TreeMultiSelectPackBar", () => {
+      const entries = [makeEntry("a.pdf", ".pdf"), makeEntry("b.png", ".png")];
+      render(
+        <TreeMultiSelectPackBar
+          selectedEntries={entries}
+          packingZip={false}
+          onMergePdf={vi.fn()}
+          onPackZip={vi.fn()}
+          onClear={vi.fn()}
+        />
+      );
+
+      expect(screen.getByTestId("tree-batch-pack-bar")).toBeTruthy();
+      expect(screen.getByTestId("tree-merge-pdf-btn").textContent).toBe("合并 PDF");
+      expect(screen.getByTestId("tree-pack-zip-btn").textContent).toBe("打包 .zip");
     });
   });
 
