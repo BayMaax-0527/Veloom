@@ -8,6 +8,7 @@ import { z } from "zod";
 import { AGENT_IPC_SCHEMAS, agentRuntimePreferencesSchema } from "./IpcAgentSchemas.js";
 import { promptAttachmentSchema } from "./IpcAttachmentSchema.js";
 import { CUA_IPC_SCHEMAS } from "./IpcCuaSchemas.js";
+import { OFFICE_FOUNDATIONS_IPC_SCHEMAS } from "./IpcOfficeFoundationsSchemas.js";
 import {
   loomBriefExportPreviewRequestSchema,
   loomBriefExportRequestSchema,
@@ -905,4 +906,5 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ...PHASE4_IPC_SCHEMAS,
   ...AGENT_IPC_SCHEMAS,
   ...WORKBENCH_IPC_SCHEMAS,
+  ...OFFICE_FOUNDATIONS_IPC_SCHEMAS,
 };

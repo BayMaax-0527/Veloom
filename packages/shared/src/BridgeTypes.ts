@@ -58,6 +58,8 @@ import type {
   CanvasDraftRecord,
   DraftResolution,
   DraftResolutionInput,
+  ExportMarkdownTableXlsxInput,
+  ExportMarkdownTableXlsxResult,
   FileEntry,
   GitDiffResult,
   GitStatusResult,
@@ -71,6 +73,8 @@ import type {
   StreamEvent,
   TerminalEvent,
 } from "./WorkspaceTypes.js";
+
+export type { ExportMarkdownTableXlsxInput, ExportMarkdownTableXlsxResult };
 
 export interface VeloomApi {
   surface: {
@@ -220,6 +224,7 @@ export interface VeloomApi {
       xlsx?: import("./OfficeDeliverables.js").XlsxGenerationInput;
       pptx?: import("./OfficeDeliverables.js").PptxGenerationInput;
     }) => Promise<{ ok: boolean; path?: string; relativePath?: string; bytes?: number; error?: string }>;
+    exportMarkdownTableXlsx: (input: ExportMarkdownTableXlsxInput) => Promise<ExportMarkdownTableXlsxResult>;
     watchFile: (filePath: string, projectRoot: string) => Promise<{ ok: boolean }>;
     unwatchFile: (filePath?: string | null, projectRoot?: string | null) => Promise<{ ok: boolean }>;
     setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) => Promise<{ ok: boolean }>;
