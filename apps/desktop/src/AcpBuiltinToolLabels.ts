@@ -23,6 +23,8 @@ const BUILTIN_WORKSPACE_MCP_TOOL_ENTRIES: ReadonlyArray<readonly [string, string
   ["veloom_job_kill", "停止后台任务"],
   ["veloom_save_personal_skill", "审阅并保存个人技能"],
   ["veloom_read_skill", "读取已启用技能规则"],
+  ["veloom_ask_user", "向用户提问"],
+  ["veloom_document_render", "查看文档快照"],
   ["veloom_read_pdf", "读取 PDF 文档"],
   ["veloom_edit_pdf", "编辑 PDF 文档"],
   ["veloom_present_files", "展示成果交付卡"],

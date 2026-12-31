@@ -13,6 +13,9 @@ export type LoomiAttachment =
       name: string;
       path: string;
       isExternal: true;
+      isDirectory?: boolean;
+      replicationSingle?: boolean;
+      replicationStructure?: import("@veloom/shared/Types.js").PromptAttachment["replicationStructure"];
       replicationRole?: "source" | "target";
     }
   | { id: string; kind: "image"; name: string; mimeType: string; dataBase64: string; size: number }

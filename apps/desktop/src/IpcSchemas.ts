@@ -10,6 +10,7 @@ import {
   AGENT_IPC_SCHEMAS,
   agentRuntimePreferencesSchema,
   replaySelectionSchema,
+  userQuestionSubmitSchema,
 } from "./IpcAgentSchemas.js";
 import { promptAttachmentSchema } from "./IpcAttachmentSchema.js";
 import { CUA_IPC_SCHEMAS } from "./IpcCuaSchemas.js";
@@ -820,6 +821,30 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ]),
   "veloom:surface:promote": z.tuple([surfacePromotion]),
   "veloom:surface:state": z.tuple([surfaceRequest]),
+  "veloom:loomi:getReplication": z.tuple([
+    z.strictObject({
+      projectId: boundedId.optional(),
+      domain: domainScopeEnum.optional(),
+      focusedCardId: boundedId.optional(),
+      focusedCardIds: z.array(boundedId).optional(),
+      workId: boundedId.optional(),
+      focusedTurnId: boundedId.optional(),
+      productId: boundedId.optional(),
+    }),
+  ]),
+  "veloom:loomi:controlReplication": z.tuple([
+    boundedId,
+    z.union([
+      z.enum(["pause", "resume", "clear"]),
+      userQuestionSubmitSchema,
+      z
+        .strictObject({
+          text: z.string().max(200_000),
+          attachments: z.array(promptAttachmentSchema).optional(),
+        })
+        .refine((value) => Boolean(value.text.trim() || value.attachments?.length)),
+    ]),
+  ]),
   "veloom:loomi:chat": z.tuple([
     z.string().trim().max(100_000),
     domainScopeEnum,
@@ -851,6 +876,11 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       content: z.record(z.string(), z.unknown()).nullish(),
     }),
     boundedId.optional(),
+  ]),
+  "veloom:loomi:inspectReplication": z.tuple([
+    z.array(z.string().min(1).max(4096)).max(64),
+    boundedId.optional(),
+    z.enum(["replicate", "replay"]).optional(),
   ]),
   "veloom:loomi:listProjectFiles": emptyTuple,
   ...CUA_IPC_SCHEMAS,

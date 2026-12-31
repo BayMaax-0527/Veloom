@@ -36,6 +36,7 @@
   .box:has(> [data-surface-references]),
   .box:has(> .context),
   .box:has(> .files),
+  .box:has(> [role="listbox"]),
   .boxExpanded {
     border-radius: var(--vl-radius-xl);
     corner-shape: var(--vl-corner-shape, round);
@@ -249,6 +250,8 @@
   .file button {
     height: 24px;
     padding: 0 6px;
+    align-self: center;
+    margin: 0;
   }
   .files img {
     height: 28px;

@@ -257,7 +257,23 @@ export interface LiteTurn {
   domain: LiteDomain;
   unread: boolean;
 }
+export type LoomiReplicationScope = Pick<
+  Extract<LiteRequest, { op: "chat" }>,
+  "projectId" | "domain" | "focusedCardId" | "focusedCardIds" | "workId" | "focusedTurnId" | "productId"
+>;
+export type LoomiReplicationAction =
+  | "pause"
+  | "resume"
+  | "clear"
+  | import("./AgentRuntimeTypes.js").UserQuestionSubmitInput
+  | { text: string; attachments?: import("./CoreTypes.js").PromptAttachment[] };
+export interface LoomiReplicationState {
+  sessionId: string;
+  goal: import("./AgentPhase4Types.js").SessionGoalState | null;
+  pendingQuestion: import("./AgentRuntimeTypes.js").UserQuestionRequest | null;
+}
 export interface LiteExecution {
+  sessionId?: string;
   requestId: string;
   label: string;
   origin: "main" | "popup";

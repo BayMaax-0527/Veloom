@@ -19,6 +19,21 @@
     margin-bottom: 0;
   }
 
+  .loomiDock {
+    width: min(100%, calc(var(--vl-chat-content-width, 748px) + 40px));
+    padding: var(--vl-space-2) var(--vl-space-4);
+    margin-inline: auto;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: var(--vl-space-2);
+    min-width: 0;
+  }
+
+  .loomiDock > button {
+    align-self: flex-start;
+  }
+
   .bannerWrap {
     max-width: calc(var(--vl-chat-content-width, 748px) + 32px + 2 * var(--vl-composer-side-clearance, 16px));
     width: 100%;
@@ -56,23 +71,44 @@
     align-items: center;
   }
 
-  .questionPrompt {
-    margin: 0;
-    font-size: var(--vl-text-md);
-    font-weight: var(--vl-weight-medium);
-    line-height: var(--vl-leading-normal);
-    color: var(--vl-ink);
-    white-space: pre-wrap;
-    word-break: break-word;
+  .takeoverCard[data-question-id] {
+    max-height: 56vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
-  .description {
+  @media (max-height: 520px) {
+    .loomiDock .takeoverCard[data-question-id] {
+      max-height: calc(100vh - 144px);
+      gap: var(--vl-space-1);
+      padding: var(--vl-space-3);
+    }
+    .loomiDock .takeoverCard .questionPrompt {
+      max-height: 28vh;
+      overflow-y: auto;
+    }
+    .loomiDock .textarea {
+      min-height: 48px;
+      height: 52px;
+    }
+  }
+
+  .takeoverCard .questionPrompt {
+    margin: 0;
+    font-size: var(--vl-text-md);
+    line-height: var(--vl-leading-normal);
+    color: var(--vl-ink);
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+
+  .takeoverCard .description {
     margin: 0;
     font-size: var(--vl-text-xs);
     line-height: var(--vl-leading-snug);
     color: var(--vl-muted);
-    white-space: pre-wrap;
-    word-break: break-word;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 
   .timedOutRow {

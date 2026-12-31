@@ -221,16 +221,20 @@ export function buildParagraphWordBlocks(rawText: string): WordBlockPreview[] {
   }));
 }
 
-export async function readDocxBlocksFromPath(
-  filePath: string
-): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
-  const warnings: string[] = [];
+export async function openWordArchive(filePath: string, signal?: AbortSignal) {
   const info = await stat(filePath);
   if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
     throw new Error("Word 文档体积超出 32 MB 预览安全上限");
   }
-  const rawBuf = await readFile(filePath);
-  const docxZip = await loadBoundedOfficeZip(rawBuf);
+  const rawBuf = await readFile(filePath, { signal });
+  return { rawBuf, docxZip: await loadBoundedOfficeZip(rawBuf) };
+}
+
+export async function readDocxBlocksFromPath(
+  filePath: string
+): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
+  const warnings: string[] = [];
+  const { rawBuf, docxZip } = await openWordArchive(filePath);
   const docxTracker: ZipByteTracker = { totalUncompressedBytes: 0 };
   for (const name of Object.keys(docxZip.files)) {
     const f = docxZip.file(name);

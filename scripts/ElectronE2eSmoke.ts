@@ -7,6 +7,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import { runOfficeSnapshotSmoke } from "./OfficeSnapshotSmoke.js";
+import { runReplicationChatSmoke } from "./ReplicationChatSmoke.js";
 
 const execFileAsync = promisify(execFile);
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -126,6 +128,8 @@ async function main() {
     if (!existsSync(loomDbPath)) {
       throw new Error(`Expected initialized Loom worker SQLite database at ${loomDbPath}`);
     }
+    await runReplicationChatSmoke(repoRoot);
+    await runOfficeSnapshotSmoke(repoRoot);
 
     console.log(
       JSON.stringify({
@@ -134,6 +138,8 @@ async function main() {
         readySignal: true,
         databaseInitialized: true,
         loomDatabaseInitialized: true,
+        replicationCommands: true,
+        officeSnapshots: true,
         probe,
       })
     );

@@ -76,6 +76,7 @@ export function buildGoalToolsPrompt(goal: SessionGoalState | null): string {
         `round: ${goal.roundCount}/${goal.maxRounds}`,
         `objective: ${goal.objective}`,
         ...(goal.lastProgressSummary ? [`lastProgressSummary: ${goal.lastProgressSummary}`] : []),
+        ...(goal.question ? [`pendingQuestion: ${JSON.stringify(goal.question)}`] : []),
         ...(goal.blockedReason ? [`blockedReason: ${goal.blockedReason}`] : []),
         "</session_goal>",
       ].join("\n")

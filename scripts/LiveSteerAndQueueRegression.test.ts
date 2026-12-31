@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -411,8 +411,7 @@ test("ACP 3-tier steering strategy detection, extension RPC, and concurrent_prom
     { mode: "replicate" },
     () => new Map(),
     [],
-    new AbortController().signal,
-    false
+    new AbortController().signal
   );
   const item3 = inbox.steer("Tier 2 concurrent steer", "user", [
     { id: "more", name: "more.csv", kind: "file", path: more },

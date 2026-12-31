@@ -1,7 +1,13 @@
 import { t } from "@veloom/shared/I18n.js";
+import {
+  needsReplicationStructure,
+  parseReplicationCommand,
+  replicationRoles,
+} from "@veloom/shared/Replication.js";
+import { useEffect, useEffectEvent } from "react";
 import type { LoomiAttachment, useLoomiDrafts } from "../app/UseLoomiDrafts.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
-import { tryGetVeloomClient } from "../services/VeloomClient.js";
+import { tryGetVeloomClient, useVeloomClient } from "../services/VeloomClient.js";
 import type { LoomiProps } from "./ProactiveAgentView.js";
 
 export type LoomiComposerDrafts = ReturnType<typeof useLoomiDrafts> &
@@ -145,6 +151,7 @@ export function attachFiles(
       kind: "file",
       path,
       isExternal: true,
+      ...(chat && paths.length === 1 && present.size > 0 ? { replicationSingle: true } : {}),
       name: path.split(/[\\/]/).at(-1) || path,
     })
   );
@@ -189,4 +196,81 @@ export function setFileRole(
       a.id === id && a.kind === "file" ? { ...a, replicationRole } : a
     ),
   }));
+}
+
+export function loomiChatAttachments(
+  attachments: import("@veloom/shared/Types.js").PromptAttachment[],
+  text: string
+) {
+  const replicate = parseReplicationCommand(text)?.mode === "replicate";
+  return attachments.map((item) => {
+    if (item.kind !== "file") return item;
+    const { replicationStructure: _, replicationRole, replicationSingle, isDirectory: _dir, ...file } = item;
+    return replicate ? { ...file, replicationRole, replicationSingle } : file;
+  });
+}
+
+export function useLoomiReplicationInputs(agent: LoomiComposerDrafts, enabled: boolean, projectId?: string) {
+  const { loomiPopup } = useVeloomClient();
+  const { mode, key, draft } = agent.current(enabled);
+  const phase = mode === "chat" && parseReplicationCommand(draft.text)?.mode;
+  const { attachments } = draft;
+  const apply = useEffectEvent((next: LoomiAttachment[], warnings: string[]) => {
+    if (agent.read(key).attachments !== attachments || agent.locked.current) return;
+    agent.edit(key, { attachments: next });
+    if (warnings.length) agent.setError(warnings.join("\n"));
+  });
+  const report = useEffectEvent((reason: unknown) =>
+    agent.setError(reason instanceof Error ? reason.message : String(reason))
+  );
+  useEffect(() => {
+    if (!phase || !loomiPopup?.inspectReplication) return;
+    const paths = attachments.flatMap((a) =>
+      a.kind === "file" &&
+      (a.isDirectory === undefined || (phase === "replicate" && needsReplicationStructure(a)))
+        ? [a.path]
+        : []
+    );
+    if (!paths.length) return;
+    let active = true;
+    void loomiPopup
+      .inspectReplication(paths, projectId, phase)
+      .then((result) => {
+        if (!active) return;
+        const byPath = new Map(result.attachments.filter((a) => a.path).map((a) => [a.path!, a]));
+        const requests = new Set(paths);
+        const next = attachments.flatMap((a): LoomiAttachment[] => {
+          if (a.kind !== "file") return [a];
+          const info = byPath.get(a.path);
+          byPath.delete(a.path);
+          if (!requests.has(a.path)) return [a];
+          if (!info) return [];
+          return [
+            {
+              ...a,
+              isDirectory: false,
+              ...(phase === "replicate" ? { replicationStructure: info.replicationStructure ?? null } : {}),
+            },
+          ];
+        });
+        for (const [path, info] of byPath)
+          next.push({
+            kind: "file",
+            id: info.id,
+            name: info.name,
+            path,
+            isExternal: true,
+            isDirectory: false,
+            ...(phase === "replicate" ? { replicationStructure: info.replicationStructure ?? null } : {}),
+          });
+        apply(next, result.warnings);
+      })
+      .catch((error) => {
+        if (active) report(error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [phase, loomiPopup, projectId, attachments]);
+  return phase === "replicate" ? replicationRoles(attachments) : undefined;
 }

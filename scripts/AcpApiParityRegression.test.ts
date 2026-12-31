@@ -341,7 +341,10 @@ test("workspace-mcp exposes veloom_read_skill, veloom_read_pdf, veloom_edit_pdf,
   const wsServer = mcpServers.find((s) => s.name === "veloom-workspace");
   assert.ok(wsServer && "command" in wsServer);
   const wsEnv = Object.fromEntries(wsServer.env.map((e) => [e.name, e.value]));
-  assert.equal(wsEnv.VELOOM_HOST_TOOLS, "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save");
+  assert.equal(
+    wsEnv.VELOOM_HOST_TOOLS,
+    "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,ask_user"
+  );
 
   const client = new McpClient({ name: "acp-host-tools-test", version: "1.0.0" });
   const transport = new StdioClientTransport({

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { BrowserWindow, session } from "electron";
 import { buildIsolatedPdfHtml, ISOLATED_PDF_CSP } from "@veloom/shared/HtmlPreviewCsp.js";
+import { BrowserWindow, session } from "electron";
 
 export { buildIsolatedPdfHtml, ISOLATED_PDF_CSP };
 
@@ -46,9 +46,12 @@ async function withIsolatedStaticWindow<T>(
   rawHtml: string,
   width: number,
   height: number,
-  fn: (win: BrowserWindow) => Promise<T>
+  fn: (win: BrowserWindow) => Promise<T>,
+  signal?: AbortSignal,
+  snapshot = false
 ): Promise<T> {
   const run = async (): Promise<T> => {
+    signal?.throwIfAborted();
     const exportSession = ensureExportSession();
     const docUrl = `${EXPORT_URL_PREFIX}${randomUUID()}`;
     const finalHtml = buildIsolatedPdfHtml(rawHtml);
@@ -56,6 +59,7 @@ async function withIsolatedStaticWindow<T>(
 
     const win = new BrowserWindow({
       show: false,
+      ...(snapshot ? { frame: false, enableLargerThanScreen: true, useContentSize: true } : {}),
       width,
       height,
       backgroundColor: "#ffffff",
@@ -69,8 +73,13 @@ async function withIsolatedStaticWindow<T>(
         partition: EXPORT_PARTITION_NAME,
       },
     });
+    const cancel = () => {
+      if (!win.isDestroyed()) win.destroy();
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
     let cleanupLoad: (() => void) | undefined;
     try {
+      signal?.throwIfAborted();
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       win.webContents.on("will-navigate", (event, url) => {
         if (url !== docUrl) event.preventDefault();
@@ -120,10 +129,13 @@ async function withIsolatedStaticWindow<T>(
       loaded.catch(() => {});
       loadUrlPromise.catch(() => {});
       await Promise.all([loadUrlPromise, loaded]);
+      signal?.throwIfAborted();
       // Allow Chromium compositor one frame to decode inline data: images & embedded fonts.
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      if (!snapshot) await new Promise((resolve) => setTimeout(resolve, 60));
+      signal?.throwIfAborted();
       return await fn(win);
     } finally {
+      signal?.removeEventListener("abort", cancel);
       cleanupLoad?.();
       pendingExportDocs.delete(docUrl);
       if (!win.isDestroyed()) win.destroy();
@@ -191,5 +203,96 @@ export async function captureHtmlToPngBuffer(
         // ignore
       }
     }
+  });
+}
+
+// Static documents have no page scripts. DevTools only waits for layout and
+// decodes local resources, without executing any document-supplied code.
+async function withSnapshotWindow<T>(
+  html: string,
+  width: number,
+  height: number,
+  signal: AbortSignal | undefined,
+  read: (win: BrowserWindow) => Promise<T>
+) {
+  signal?.throwIfAborted();
+  return withIsolatedStaticWindow(
+    html,
+    Math.ceil(width),
+    Math.ceil(height),
+    async (win) => {
+      const dbg = win.webContents.debugger;
+      dbg.attach("1.3");
+      try {
+        signal?.throwIfAborted();
+        await dbg.sendCommand("Runtime.evaluate", {
+          expression:
+            "Promise.all([document.fonts.ready, ...Array.from(document.images, img => img.decode().catch(() => undefined))]).then(()=>document.documentElement.getBoundingClientRect().width)",
+          awaitPromise: true,
+          returnByValue: true,
+        });
+        signal?.throwIfAborted();
+        return await read(win);
+      } finally {
+        if (!win.isDestroyed() && dbg.isAttached()) dbg.detach();
+      }
+    },
+    signal,
+    true
+  );
+}
+
+export async function measureSnapshotWidth(
+  rawHtml: string,
+  width: number,
+  height: number,
+  signal?: AbortSignal
+): Promise<number> {
+  return withSnapshotWindow(rawHtml, width, height, signal, async (win) => {
+    const metrics = await win.webContents.debugger.sendCommand("Page.getLayoutMetrics");
+    return (metrics.cssContentSize ?? metrics.contentSize).width;
+  });
+}
+
+export async function captureSnapshotPage(
+  page: { width: number; height: number; html: string },
+  dpi: number,
+  signal?: AbortSignal
+): Promise<Buffer> {
+  const { width, height, html } = page;
+  const scale = Math.min(dpi / 96, MAX_PNG_TEXTURE_DIM / Math.max(width, height));
+  return withSnapshotWindow(html, width, height, signal, async (win) => {
+    const contents = win.webContents;
+    const physicalWidth = Math.round(width * scale);
+    const physicalHeight = Math.round(height * scale);
+    const ratio = await contents.debugger.sendCommand("Runtime.evaluate", {
+      expression: "window.devicePixelRatio",
+      returnByValue: true,
+    });
+    const density = Number(ratio.result.value);
+    const [visibleWidth, visibleHeight] = win.getContentSize();
+    signal?.throwIfAborted();
+    if (
+      visibleWidth >= width &&
+      visibleHeight >= height &&
+      density >= scale &&
+      Math.max(width, height) * density < MAX_PNG_TEXTURE_DIM
+    ) {
+      const image = await contents.capturePage();
+      signal?.throwIfAborted();
+      if (!image.isEmpty()) {
+        return image.resize({ width: physicalWidth, height: physicalHeight, quality: "best" }).toPNG();
+      }
+    }
+    // A display with lower density than the requested DPI needs a new raster,
+    // as does a page beyond the platform window bounds.
+    const shot = await contents.debugger.sendCommand("Page.captureScreenshot", {
+      format: "png",
+      fromSurface: true,
+      captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width, height, scale: scale / density },
+    });
+    signal?.throwIfAborted();
+    return Buffer.from(shot.data, "base64");
   });
 }

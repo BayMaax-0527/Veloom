@@ -1,12 +1,7 @@
 import { getLoomiDisplayName, modelSupportsVision } from "@veloom/shared";
 import type { LiteView } from "@veloom/shared/LoomLite";
 import { expandPromptTemplate, type PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
-import {
-  parseReplicationCommand,
-  type ReplayItem,
-  replaySelection,
-  replicationRoles,
-} from "@veloom/shared/Replication.js";
+import { type ReplayItem, replaySelection } from "@veloom/shared/Replication.js";
 import type { ExternalSelectionSnapshot } from "@veloom/shared/Types.js";
 import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import {
@@ -47,8 +42,10 @@ import {
   attachFiles,
   isHeicImageFile,
   type LoomiComposerDrafts,
+  loomiChatAttachments,
   readLoomiPastedImage as readImage,
   setFileRole,
+  useLoomiReplicationInputs,
 } from "./LoomiComposerAttachments.js";
 import { LoomiComposerImageChip } from "./LoomiComposerImageChip.js";
 import {
@@ -155,10 +152,7 @@ export function LoomiComposer({
   const { mode: current, key, draft } = agent.current(enabled);
   const submittingChat = submittingChatKey === key;
   const { text: input, attachments, copies } = draft;
-  const roles =
-    current === "chat" && parseReplicationCommand(input)?.mode === "replicate"
-      ? replicationRoles(attachments)
-      : undefined;
+  const roles = useLoomiReplicationInputs(agent, enabled, project?.id);
   const paths = attachments.flatMap((item) => (item.kind === "file" ? [item.path] : []));
   const images = attachments.filter((item) => item.kind === "image");
   const chat = current === "chat",
@@ -531,7 +525,7 @@ export function LoomiComposer({
           op: "chat",
           requestId: crypto.randomUUID(),
           text,
-          ...(sendAttachments.length ? { attachments: sendAttachments } : {}),
+          ...(sendAttachments.length ? { attachments: loomiChatAttachments(sendAttachments, text) } : {}),
           ...(project ? { projectId: project.id } : {}),
           ...(agent.product ? { productId: agent.product.id, productRevision: agent.product.revision } : {}),
           ...model.choice,

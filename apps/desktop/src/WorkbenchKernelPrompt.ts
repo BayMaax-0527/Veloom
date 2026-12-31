@@ -101,15 +101,15 @@ export async function assembleDirectWorkbenchSystemParts(
     );
   }
 
-  if (!isLoomiTurn && !managed && rt.sessionWorkflows) {
+  const interactive = (!isLoomiTurn && !managed) || Boolean(collab.goal);
+  if (interactive && rt.sessionWorkflows) {
     staticSystemParts.push(buildWorkflowToolsPrompt());
   }
   if (canMountJobs) {
     staticSystemParts.push(buildBackgroundJobsPrompt());
   }
   const canUsePortablePy =
-    !isLoomiTurn &&
-    !managed &&
+    interactive &&
     !access?.readOnly &&
     !access?.noCommands &&
     !access?.noNetwork &&

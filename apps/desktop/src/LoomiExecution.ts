@@ -45,10 +45,11 @@ import {
   writtenProducts,
 } from "./LoomiFiles.js";
 import { recheckAnswer } from "./LoomiRecheck.js";
+import { isLoomiReplication, loomiReplicationContext, rememberLoomiInputs } from "./LoomiReplication.js";
 import type { ChatInput, ForegroundRun } from "./LoomiRuns.js";
 import {
+  computeLoomiExecutionScopes,
   isLocalOnlyModelEndpoint,
-  loomiScopeSessionKey,
   runInLoomiScopePool,
   touchLoomiApiScope,
 } from "./LoomiSessionPool.js";
@@ -123,58 +124,7 @@ export function foregroundModel(rt: MainRuntime, r: ChatInput, access: Access): 
         : null,
   };
 }
-export function computeLoomiExecutionScopes(params: {
-  providerId: string;
-  modelId: string | null | undefined;
-  thoughtLevel: string | null | undefined;
-  modeId?: string | null;
-  credentialFingerprint: string | null;
-  projectScope: [string, string] | null;
-  domain: LiteView["turns"][number]["domain"];
-  ownerName: string;
-  bindings: Access["auth"]["bindings"];
-  paused?: readonly string[];
-}): { poolSessionKey: string; historyGrantScope: string; legacyScope: string } {
-  const poolScope = hash(
-    "conversation-pool-scope",
-    params.providerId,
-    params.modelId ?? null,
-    params.thoughtLevel ?? null,
-    params.modeId ?? null,
-    params.credentialFingerprint,
-    params.projectScope,
-    params.domain,
-    params.ownerName,
-    params.bindings,
-    params.paused
-  );
-  const historyGrantScope = hash(
-    "conversation-grant-scope",
-    params.providerId,
-    params.credentialFingerprint,
-    params.projectScope,
-    params.domain,
-    params.ownerName,
-    params.bindings
-  );
-  const legacyScope = hash(
-    "conversation-scope",
-    params.providerId,
-    params.modelId ?? null,
-    params.thoughtLevel ?? null,
-    params.credentialFingerprint,
-    params.projectScope,
-    params.domain,
-    params.ownerName,
-    params.bindings,
-    params.paused
-  );
-  return {
-    poolSessionKey: loomiScopeSessionKey(poolScope),
-    historyGrantScope,
-    legacyScope,
-  };
-}
+export { computeLoomiExecutionScopes };
 
 export async function executeLoomi(
   rt: MainRuntime,
@@ -189,7 +139,35 @@ export async function executeLoomi(
   popup: boolean
 ) {
   run.connect();
+  const written: string[] = [];
+  const round = (request: ChatInput) =>
+    executeLoomiRound(rt, store, io, request, run, input, access, latest, model, popup, written);
+  let result = await round(r);
+  while (isLoomiReplication(run.sessionId) && !run.hasFollowup?.()) {
+    (io.signal ?? run.signal).throwIfAborted();
+    const text = rt.goalDriver.takeForegroundRound(run.sessionId);
+    if (!text) break;
+    result = await round({ ...r, text, attachments: undefined, selectedSkillId: undefined });
+  }
+  return result;
+}
+
+async function executeLoomiRound(
+  rt: MainRuntime,
+  store: LoomLiteDb,
+  io: LiteIO,
+  r: ChatInput,
+  run: ForegroundRun,
+  input: Preparation,
+  access: Access,
+  latest: () => Promise<Access>,
+  model: TurnModel,
+  popup: boolean,
+  written: string[]
+) {
   const { sessionId } = run;
+  const previous = await loomiReplicationContext(rt, store.db, sessionId, r);
+  if (previous?.restored.length) r = { ...r, attachments: [...previous.restored, ...(r.attachments ?? [])] };
   const signal = io.signal ?? run.signal;
   const { ctx } = input;
   const focus = verifyFocus(input.selected.length === 1 ? input.selected[0] : undefined, r);
@@ -294,9 +272,13 @@ export async function executeLoomi(
     bindings: access.auth.bindings,
     paused: access.auth.selection.paused,
   });
-  const project = explicitProject ?? (await turnProject(rt, r, focus, popup, historyGrantScope));
+  const workspace = parseManagedLoomiWorkspaceId(previous?.workspace ?? "");
+  const project =
+    explicitProject ?? (await turnProject(rt, r, focus, popup, historyGrantScope, workspace ?? undefined));
   const managedWorkspace = parseManagedLoomiWorkspaceId(project.id);
   const managed = Boolean(managedWorkspace);
+  if (previous?.scope && previous.scope !== historyGrantScope)
+    rt.apiSessionApprovedPermissions?.delete(sessionId);
   run.bind(historyGrantScope, project.id);
   const context = conversationContext(
     store,
@@ -332,7 +314,6 @@ export async function executeLoomi(
   assertVerifiedQuoteAttachments(quoteVerifyCtx, r.attachments);
   if (r.attachments?.length) run.update("正在读取 " + r.attachments[0].name);
   let task: ReturnType<typeof openLoomiTask> | undefined;
-  const written: string[] = [];
   let operated = false;
   let retainedOutput = false;
   const files = await prepareFiles(rt, project, r, popup, signal);
@@ -402,6 +383,19 @@ export async function executeLoomi(
       project,
       trimmed: r.text,
       selectedSkillId: r.selectedSkillId,
+      anchorMessageId: run.userId,
+      replicationInputs: (anchor?: string) =>
+        isLoomiReplication(sessionId)
+          ? rememberLoomiInputs(
+              store.db,
+              r.text,
+              run.userId,
+              files.safeAttachments,
+              sessionAuthorizedPaths,
+              files.verifiedFiles,
+              anchor
+            )
+          : currentReplicationInputs(r.text, files.safeAttachments, [], sessionAuthorizedPaths),
       signal,
       sessionAuthorizedPaths,
       documentScopes,
@@ -418,6 +412,10 @@ export async function executeLoomi(
       submitted: Presentation | undefined,
       stagedSetting: LoomiSettingsAction | undefined;
     const notices: string[] = [];
+    if (previous?.missing.length)
+      notices.push(
+        "原材料已移动、被替换或暂不可读，请重新选择：" + previous.missing.map((a) => a.name).join("、")
+      );
     task = openLoomiTask(store, ctx.domain, access.auth.revision);
     await verify();
     const hasLocalOnlyAttachments = await hasLocalOnlyTurnMaterial(rt, project.id, safeAttachments);
@@ -562,8 +560,6 @@ export async function executeLoomi(
           reviewConnection: { profile, fetchImpl: guardedFetch, onUsage: recordUsage },
           providerId: model.providerId,
           ...common,
-          replicationInputs: () =>
-            currentReplicationInputs(r.text, files.safeAttachments, [], sessionAuthorizedPaths),
           approvalCacheKey: sessionId,
           access: r.access,
           modelId,
@@ -704,7 +700,7 @@ export async function executeLoomi(
         notices.push("总结未完成，已保留生成的成果");
       } finally {
         await toolset.dispose().catch(() => {});
-        rt.apiSessionApprovedPermissions?.delete(sessionId);
+        if (!isLoomiReplication(sessionId)) rt.apiSessionApprovedPermissions?.delete(sessionId);
         touchLoomiApiScope(rt, poolSessionKey);
       }
     } else {
@@ -903,7 +899,15 @@ export async function executeLoomi(
     return { ...output, outcome: raw, title: raw.title, localOnly: finalTurnLocalOnly };
   } finally {
     task?.close();
-    if (managed && !operated && !written.length && !retainedOutput && !context.focus?.execution) {
+    const goal = isLoomiReplication(sessionId) ? rt.goalDriver.getGoal(sessionId) : null;
+    if (
+      managed &&
+      !operated &&
+      !written.length &&
+      !retainedOutput &&
+      !context.focus?.execution &&
+      (!goal || goal.status === "complete")
+    ) {
       releaseEmptyWorkspace(rt, project);
     }
     files.release();

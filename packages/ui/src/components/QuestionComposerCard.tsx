@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { Badge, Button, Card, CardBody, CardHeader, Input } from "../primitives/Index.js";
 import styles from "./ComposerInteractionTakeover.module.css";
+import { MarkdownView } from "./MarkdownView.js";
 
 export interface QuestionComposerCardProps {
   request: UserQuestionRequest;
@@ -92,7 +93,9 @@ export function QuestionComposerCard({ request, onAnswer, onMinimize }: Question
     }
   };
 
-  const headerTitle = request.header || request.title || t("aw.question.defaultTitle");
+  const headerTitle =
+    [request.header, request.title].find((value) => value && value.trim() !== request.question.trim()) ||
+    t("aw.question.defaultTitle");
 
   return (
     <Card
@@ -100,6 +103,7 @@ export function QuestionComposerCard({ request, onAnswer, onMinimize }: Question
       padding="md"
       elevated
       className={styles.takeoverCard}
+      data-question-id={request.id}
       role="region"
       aria-label={t("aw.question.regionAria")}
     >
@@ -143,8 +147,10 @@ export function QuestionComposerCard({ request, onAnswer, onMinimize }: Question
           </div>
         )}
 
-        <p className={styles.questionPrompt}>{request.question}</p>
-        {request.description && <p className={styles.description}>{request.description}</p>}
+        <MarkdownView content={request.question} passive className={styles.questionPrompt} />
+        {request.description && request.description.trim() !== request.question.trim() && (
+          <MarkdownView content={request.description} passive className={styles.description} />
+        )}
 
         {hasOptions ? (
           <>

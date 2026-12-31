@@ -537,7 +537,26 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         onBeforeWrite: input.onBeforeWrite,
         onWrite: input.onWrite,
       };
-      if (isOfficeDocumentTool(name)) return await executeOfficeDocumentTool(name, args, toolBase);
+      if (isOfficeDocumentTool(name)) {
+        const cap = input.capabilities;
+        const lease =
+          name === "veloom_document_render" && cap?.replication && cap.sessionId && cap.pythonRunId
+            ? await cap.portableRuntime?.scratch.acquire(cap.sessionId, cap.pythonRunId)
+            : undefined;
+        try {
+          return await executeOfficeDocumentTool(name, args, {
+            ...toolBase,
+            authorizedLocalPaths:
+              name === "veloom_document_render" && cap?.replication && cap.pythonInputPaths?.size
+                ? new Set([...(input.authorizedLocalPaths ?? []), ...cap.pythonInputPaths])
+                : input.authorizedLocalPaths,
+            replication: Boolean(cap?.replication),
+            scratchDir: lease?.dir,
+          });
+        } finally {
+          lease?.release();
+        }
+      }
       if (isPdfDocumentTool(name)) return await executePdfDocumentTool(name, args, toolBase);
       const capRes = await executeBaseCapabilityTool(name, args, {
         ...toolBase,

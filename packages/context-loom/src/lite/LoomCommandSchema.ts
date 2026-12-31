@@ -66,6 +66,8 @@ const docScopeSchema = z
   });
 
 const foregroundAttachmentSchema = z.strictObject({
+  replicationRole: z.enum(["source", "target"]).optional(),
+  replicationSingle: z.boolean().optional(),
   id: z.string().min(1).max(8192),
   name: z.string().min(1).max(1024),
   kind: z.enum(["file", "image", "pasted_text", "quote"]),
@@ -97,7 +99,10 @@ export const popupForegroundOptions = z.strictObject({
   projectId: token.optional(),
   providerId: token.optional(),
   modelId: token.optional(),
-  attachments: z.array(foregroundAttachmentSchema).max(20).optional(),
+  attachments: z
+    .array(foregroundAttachmentSchema)
+    .refine((items) => items.filter((item) => item.kind !== "file" || !item.path).length <= 20)
+    .optional(),
   access: taskAccessSchema.optional(),
   modeId: token.optional(),
   webSearch: webSearchTurnRequestSchema.optional(),

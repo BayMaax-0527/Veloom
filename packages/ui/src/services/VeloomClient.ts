@@ -687,6 +687,13 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
     ),
     loomiPopup: makeNamespaceProxy<VeloomApi["loomiPopup"]>(
       {
+        inspectReplication: async (paths) => ({
+          attachments: paths.map((path) => ({ kind: "file", path, name: path.split("/").at(-1)!, id: path })),
+          warnings: [],
+        }),
+        getReplication: async () => ({ sessionId: "", goal: null, pendingQuestion: null }),
+        onReplicationChanged: () => () => {},
+        controlReplication: async () => ({ ok: true }),
         respondPermission: async () => ({ ok: true }),
         respondElicitation: async () => ({ ok: true }),
         listProjectFiles: async () => [],

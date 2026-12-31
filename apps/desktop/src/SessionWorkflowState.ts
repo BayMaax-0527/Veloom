@@ -58,9 +58,29 @@ export class SessionWorkflowManager {
     let rec = this.sessions.get(sessionId);
     if (!rec) {
       rec = createSessionWorkflowRecord(this.now());
+      const question = this.deps.getReplicationQuestion?.(sessionId);
+      if (question) {
+        rec.pendingQuestion = question;
+        rec.replicationQuestionId = question.id;
+      }
       this.sessions.set(sessionId, rec);
     }
     return rec;
+  }
+
+  // Rebind the card when a goal is suspended, restored, paused or cleared.
+  syncReplicationQuestion(sessionId: string): void {
+    const rec = this.sessions.get(sessionId);
+    if (!rec) return;
+    const question = this.deps.getReplicationQuestion?.(sessionId);
+    if (!rec.replicationQuestionId && !question) return;
+    if (rec.replicationQuestionId === question?.id && rec.pendingQuestion === question) return;
+    if (rec.questionWaiter && rec.questionWaiter.requestId !== question?.id) {
+      this.clearQuestionWaiter(rec, { kind: "skipped", questionId: rec.questionWaiter.requestId });
+    }
+    rec.pendingQuestion = question ?? null;
+    rec.replicationQuestionId = question?.id;
+    this.emitWorkflow(sessionId, true);
   }
 
   private emitWorkflow(sessionId: string, emitStatuses = false): SessionWorkflowSnapshot {
@@ -187,7 +207,7 @@ export class SessionWorkflowManager {
         const qId = rec.questionWaiter.requestId;
         this.clearQuestionWaiter(rec, { kind: "skipped", questionId: qId });
       }
-      rec.pendingQuestion = null;
+      rec.pendingQuestion = this.deps.getReplicationQuestion?.(sessionId) ?? null;
       if (rec.planReviewWaiter) {
         this.clearPlanWaiter(rec, { action: "dismiss" });
       }
@@ -230,7 +250,13 @@ export class SessionWorkflowManager {
     if (rec.questionWaiter) {
       this.clearQuestionWaiter(rec, { kind: "skipped", questionId: rec.questionWaiter.requestId });
     }
-    const requestId = `q-${randomUUID()}`;
+    const previous = this.deps.getReplicationQuestion?.(sessionId);
+    const same =
+      previous?.question === input.question &&
+      JSON.stringify(previous.options) === JSON.stringify(input.options) &&
+      previous.multiSelect === Boolean(input.multiSelect) &&
+      previous.allowCustom === (input.allowCustom !== false);
+    const requestId = same ? previous.id : `q-${randomUUID()}`;
     rec.pendingQuestion = {
       id: requestId,
       sessionId,
@@ -246,13 +272,16 @@ export class SessionWorkflowManager {
       intent: "question",
     };
 
+    this.deps.saveReplicationQuestion?.(sessionId, rec.pendingQuestion);
+    rec.replicationQuestionId = this.deps.getReplicationQuestion?.(sessionId)?.id;
     return new Promise<AskUserOutcome>((resolve, reject) => {
       const waiter: QuestionWaiter = { requestId, resolve, timer: null };
       waiter.cleanupAbort = this.attachAbort(signal, () => {
         if (rec.questionWaiter !== waiter) return;
         rec.questionWaiter = null;
         if (waiter.timer) clearTimeout(waiter.timer);
-        if (rec.pendingQuestion?.id === requestId) rec.pendingQuestion = null;
+        if (rec.pendingQuestion?.id === requestId)
+          rec.pendingQuestion = this.deps.getReplicationQuestion?.(sessionId) ?? null;
         this.emitWorkflow(sessionId, true);
         reject(signal?.reason instanceof Error ? signal.reason : new Error("Operation cancelled"));
       });
@@ -264,6 +293,8 @@ export class SessionWorkflowManager {
           waiter.cleanupAbort?.();
           if (rec.pendingQuestion?.id === requestId) {
             rec.pendingQuestion = { ...rec.pendingQuestion, timedOut: true };
+            if (rec.replicationQuestionId === requestId)
+              this.deps.saveReplicationQuestion?.(sessionId, rec.pendingQuestion);
           }
           this.emitWorkflow(sessionId, false);
           resolve({ kind: "pending", questionId: requestId, message: TIMED_QUESTION_PENDING_MESSAGE });
@@ -273,6 +304,10 @@ export class SessionWorkflowManager {
       rec.questionWaiter = waiter;
       this.emitWorkflow(sessionId, true);
     });
+  }
+
+  hasBlockingQuestion(sessionId: string) {
+    return Boolean(this.sessions.get(sessionId)?.questionWaiter);
   }
 
   // A free-form steer must reach the model before the user answers the card.
@@ -297,7 +332,8 @@ export class SessionWorkflowManager {
 
   answerQuestion(
     sessionId: string,
-    input: UserQuestionSubmitInput
+    input: UserQuestionSubmitInput,
+    deliverLateAnswer = this.deps.deliverLateAnswer
   ): {
     ok: boolean;
     deliveredMode?: "direct" | "steer" | "followup" | "skipped";
@@ -316,6 +352,18 @@ export class SessionWorkflowManager {
       Boolean(input.skipped || input.cancelled) || (selectedOptions.length === 0 && !customText);
     const hasWaiter = rec.questionWaiter?.requestId === pending.id;
     rec.pendingQuestion = null;
+    const skippedReplication = rec.replicationQuestionId === pending.id && input.skipped && !input.cancelled;
+    const answerText = skippedReplication ? "已跳过这个问题，未选择任何选项。" : customText;
+    if (rec.replicationQuestionId === pending.id) {
+      rec.replicationQuestionId = undefined;
+      this.deps.saveReplicationQuestion?.(
+        sessionId,
+        undefined,
+        isSkipped && !skippedReplication
+          ? undefined
+          : formatLateQuestionAnswer(pending, skippedReplication ? [] : selectedOptions, answerText)
+      );
+    }
 
     if (hasWaiter) {
       this.clearQuestionWaiter(
@@ -337,12 +385,12 @@ export class SessionWorkflowManager {
     }
 
     const snapshot = this.emitWorkflow(sessionId, true);
-    if (isSkipped) return { ok: true, deliveredMode: "skipped", snapshot };
+    if (isSkipped && !skippedReplication) return { ok: true, deliveredMode: "skipped", snapshot };
     const mode: "steer" | "followup" = this.deps.isTurnActive(sessionId) ? "steer" : "followup";
-    this.deps.deliverLateAnswer(
+    deliverLateAnswer(
       sessionId,
       mode,
-      formatLateQuestionAnswer(pending, selectedOptions, customText)
+      formatLateQuestionAnswer(pending, skippedReplication ? [] : selectedOptions, answerText)
     );
     return { ok: true, deliveredMode: mode, snapshot };
   }

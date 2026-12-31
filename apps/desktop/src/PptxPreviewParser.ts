@@ -1,5 +1,4 @@
 import { readFile, stat } from "node:fs/promises";
-import type JSZip from "jszip";
 import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import {
   loadBoundedOfficeZip,
@@ -8,10 +7,14 @@ import {
   type ZipByteTracker,
 } from "@veloom/shared/SafeOfficeZip.js";
 import type { PptBlockPreview, PptSlidePreview } from "@veloom/shared/Types.js";
+import type JSZip from "jszip";
+import type { PageChart } from "./OfficeSnapshotPageHtml.js";
 import {
   composeGroupTransform,
+  type GroupTransform,
   getPlaceholderKey,
   lookupPlaceholder,
+  type PlaceholderTemplate,
   parseListStyles,
   parsePaddingPt,
   parseParagraphs,
@@ -19,8 +22,6 @@ import {
   parseTable,
   parseVAlign,
   parseXfrm,
-  type GroupTransform,
-  type PlaceholderTemplate,
   type TextStyleDefaults,
 } from "./PptxTextStyle.js";
 import {
@@ -31,9 +32,10 @@ import {
   DEFAULT_THEME_COLORS,
   directChild,
   directChildren,
-  elementsByLocal,
   EMU_PER_PX,
+  elementsByLocal,
   findZipEntry,
+  type ImageBudget,
   isColorDark,
   loadImageDataUrl,
   numAttr,
@@ -46,7 +48,6 @@ import {
   readPartRelations,
   resolveColorNode,
   resolveFill,
-  type ImageBudget,
   type ThemeInfo,
 } from "./PptxXmlColor.js";
 
@@ -77,7 +78,16 @@ function resolveContrastingInk(
   return preferredInk && isColorDark(preferredInk) ? preferredInk : fallbackDark;
 }
 
+interface SlideSnapshotOptions {
+  pages?: number[];
+  signal?: AbortSignal;
+  onChart: (id: string, source: PageChart) => Promise<void>;
+  onWarning: (page: number, message: string) => void;
+}
+
 async function extractSpTreeBlocks(opts: {
+  snapshot?: SlideSnapshotOptions;
+  warn?: (message: string) => void;
   spTree: Element | null;
   slideW: number;
   slideH: number;
@@ -102,6 +112,7 @@ async function extractSpTreeBlocks(opts: {
   if (!spTree || depth > 8) return;
 
   for (const node of directChildren(spTree)) {
+    opts.snapshot?.signal?.throwIfAborted();
     const tag = node.localName;
 
     if (tag === "grpSp") {
@@ -119,9 +130,11 @@ async function extractSpTreeBlocks(opts: {
       const blipFill = directChild(node, "blipFill");
       const embedId = attrLocal(directChild(blipFill, "blip"), "embed");
       const rel = embedId ? rels.get(embedId) : undefined;
-      if (!rel) continue;
-      const imageDataUrl = await loadImageDataUrl(zip, rel.target, budget);
-      if (!imageDataUrl) continue;
+      const imageDataUrl = rel && (await loadImageDataUrl(zip, rel.target, budget));
+      if (!imageDataUrl) {
+        opts.warn?.("有图片未内嵌、无法解码或超出预览大小，未绘制。");
+        continue;
+      }
       const { borderColor, borderWidthPt } = parseLineStyle(spPr, null, theme, colorMap);
       const descr = attrLocal(cNvPr, "descr") || attrLocal(cNvPr, "name") || "";
       opts.seq.n += 1;
@@ -180,6 +193,7 @@ async function extractSpTreeBlocks(opts: {
       const borderColor = line.borderColor ?? layoutPh?.borderColor ?? masterPh?.borderColor;
       const borderWidthPt = line.borderWidthPt ?? layoutPh?.borderWidthPt ?? masterPh?.borderWidthPt;
       const shapeKind = parseShapeKind(spPr, isConnector);
+      if (directChild(spPr, "custGeom")) opts.warn?.("自定义形状仅呈现边界和内容。");
 
       const isTitle = ph?.type === "title" || ph?.type === "ctrTitle";
       const isSubTitle = ph?.type === "subTitle";
@@ -269,54 +283,72 @@ async function extractSpTreeBlocks(opts: {
       }
 
       const chartEl = elementsByLocal(node, "chart")[0];
-      if (chartEl && xfrmRes.box) {
-        let chartTitle = "";
-        const chartRelId = attrRelId(chartEl);
-        const chartRel = chartRelId ? rels.get(chartRelId) : undefined;
-        if (chartRel) {
-          const chartEntry = findZipEntry(zip, chartRel.target);
-          if (chartEntry) {
-            const chartRoot = parseXmlDoc(await readBoundedZipText(chartEntry, tracker));
-            const titleEl = chartRoot ? elementsByLocal(chartRoot, "title")[0] : undefined;
-            if (titleEl) {
-              chartTitle = elementsByLocal(titleEl, "t")
-                .map((t) => t.textContent ?? "")
-                .join("")
-                .trim();
-            }
-          }
-        }
-        const label = chartTitle ? `图表：${chartTitle}` : "嵌入式数据图表";
-        const chartFill = theme.colors[colorMap.bg2 ?? "lt2"] ?? DEFAULT_THEME_COLORS.lt2;
-        const chartInk = resolveContrastingInk(chartFill, theme.colors[colorMap.tx1 ?? "dk1"]);
-        opts.seq.n += 1;
-        opts.out.push({
-          id: `${idPrefix}-b${opts.seq.n}`,
-          kind: "shape",
-          text: label,
-          decorative: true,
-          box: xfrmRes.box,
-          shapeKind: "roundRect",
-          fill: chartFill,
-          borderColor: theme.colors[colorMap.accent1 ?? "accent1"] ?? DEFAULT_THEME_COLORS.accent1,
-          borderWidthPt: 1,
-          verticalAlign: "middle",
-          textAlign: "center",
-          paragraphs: [
-            {
-              align: "center",
-              runs: [
-                {
-                  text: label,
-                  fontSizePt: 14,
-                  bold: true,
-                  color: chartInk,
-                },
-              ],
-            },
-          ],
-        });
+      if (!chartEl || !xfrmRes.box) {
+        opts.warn?.("有图形对象缺少位置或不支持绘制。");
+        continue;
       }
+      let chartTitle = "";
+      const chartRelId = attrRelId(chartEl);
+      const chartRel = chartRelId ? rels.get(chartRelId) : undefined;
+      // Snapshots draw the chart in place. Retain the title-only block for the lightweight editor.
+      if (opts.snapshot) {
+        if (!chartRel) {
+          opts.warn?.("图表数据部件缺失，未绘制。");
+          continue;
+        }
+        const id = `${idPrefix}-b${++opts.seq.n}`;
+        await opts.snapshot.onChart(id, {
+          zip,
+          tracker,
+          part: chartRel.target,
+          theme: theme.colors,
+          width: (xfrmRes.box.w * slideW) / EMU_PER_PX,
+          height: (xfrmRes.box.h * slideH) / EMU_PER_PX,
+        });
+        opts.out.push({ id, kind: "shape", text: "", box: xfrmRes.box, rotation: xfrmRes.rotation });
+        continue;
+      }
+      const chartEntry = chartRel && findZipEntry(zip, chartRel.target);
+      if (chartEntry) {
+        const chartRoot = parseXmlDoc(await readBoundedZipText(chartEntry, tracker));
+        const titleEl = chartRoot ? elementsByLocal(chartRoot, "title")[0] : undefined;
+        if (titleEl) {
+          chartTitle = elementsByLocal(titleEl, "t")
+            .map((t) => t.textContent ?? "")
+            .join("")
+            .trim();
+        }
+      }
+      const label = chartTitle ? `图表：${chartTitle}` : "嵌入式数据图表";
+      const chartFill = theme.colors[colorMap.bg2 ?? "lt2"] ?? DEFAULT_THEME_COLORS.lt2;
+      const chartInk = resolveContrastingInk(chartFill, theme.colors[colorMap.tx1 ?? "dk1"]);
+      opts.seq.n += 1;
+      opts.out.push({
+        id: `${idPrefix}-b${opts.seq.n}`,
+        kind: "shape",
+        text: label,
+        decorative: true,
+        box: xfrmRes.box,
+        shapeKind: "roundRect",
+        fill: chartFill,
+        borderColor: theme.colors[colorMap.accent1 ?? "accent1"] ?? DEFAULT_THEME_COLORS.accent1,
+        borderWidthPt: 1,
+        verticalAlign: "middle",
+        textAlign: "center",
+        paragraphs: [
+          {
+            align: "center",
+            runs: [
+              {
+                text: label,
+                fontSizePt: 14,
+                bold: true,
+                color: chartInk,
+              },
+            ],
+          },
+        ],
+      });
     }
   }
 }
@@ -443,7 +475,11 @@ function extractPlainNotes(root: Element): string {
   return lines.join("\n");
 }
 
-export async function parseStyledPptxSlides(filePath: string): Promise<{
+export async function parseStyledPptxSlides(
+  filePath: string,
+  snapshot?: SlideSnapshotOptions
+): Promise<{
+  pageCount: number;
   slides: PptSlidePreview[];
   aspectRatio: number;
   warnings: string[];
@@ -452,7 +488,7 @@ export async function parseStyledPptxSlides(filePath: string): Promise<{
   if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
     throw new Error("PowerPoint 文件体积超出 32 MB 预览安全上限");
   }
-  const buf = await readFile(filePath);
+  const buf = await readFile(filePath, { signal: snapshot?.signal });
   const zip = await loadBoundedOfficeZip(buf);
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
   const budget: ImageBudget = { totalBytes: 0, cache: new Map() };
@@ -503,12 +539,20 @@ export async function parseStyledPptxSlides(filePath: string): Promise<{
   const slideHeightPx = Math.round(slideH / EMU_PER_PX);
   const slides: PptSlidePreview[] = [];
 
-  for (let i = 0; i < slidePaths.length; i += 1) {
-    const slidePath = slidePaths[i]!;
+  const selected = snapshot?.pages ? [...new Set(snapshot.pages)] : slidePaths.map((_, i) => i + 1);
+  for (const page of selected) {
+    snapshot?.signal?.throwIfAborted();
+    const i = page - 1;
+    const slidePath = slidePaths[i];
+    if (!slidePath) continue;
+    const warn = (message: string) => snapshot?.onWarning(page, message);
     const slideEntry = findZipEntry(zip, slidePath);
-    if (!slideEntry) continue;
-    const slideRoot = parseXmlDoc(await readBoundedZipText(slideEntry, tracker));
-    if (!slideRoot) continue;
+    const slideRoot = slideEntry && parseXmlDoc(await readBoundedZipText(slideEntry, tracker));
+    if (!slideRoot) {
+      if (snapshot) warnings.push(`第 ${page} 页缺少有效的幻灯片部件，未呈现。`);
+      continue;
+    }
+    if (directChild(slideRoot, "timing")) warn("此页仅呈现静态画面，未播放动画。");
 
     const slideRels = await readPartRelations(zip, slidePath, tracker);
     let layoutPath: string | undefined;
@@ -597,6 +641,8 @@ export async function parseStyledPptxSlides(filePath: string): Promise<{
       tracker,
       budget,
       idPrefix: `s${i + 1}`,
+      snapshot,
+      warn,
       slideBg: background,
       layout: layoutData,
       master: masterData,
@@ -608,7 +654,7 @@ export async function parseStyledPptxSlides(filePath: string): Promise<{
     });
 
     let notes = "";
-    if (notesPath) {
+    if (!snapshot && notesPath) {
       const noteEntry = findZipEntry(zip, notesPath);
       if (noteEntry) {
         const noteRoot = parseXmlDoc(await readBoundedZipText(noteEntry, tracker));
@@ -632,6 +678,7 @@ export async function parseStyledPptxSlides(filePath: string): Promise<{
   }
 
   return {
+    pageCount: slidePaths.length,
     slides,
     aspectRatio: slideH > 0 ? slideW / slideH : 16 / 9,
     warnings,

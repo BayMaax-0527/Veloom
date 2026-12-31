@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, writeFile, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -57,6 +57,16 @@ async function main() {
       entryPoints: [fixtureEntry],
       bundle: true,
       platform: "browser",
+      plugins: [
+        {
+          name: "vite-assets",
+          setup(b) {
+            b.onLoad({ filter: /\.mjs$/ }, async ({ suffix, path }) =>
+              suffix === "?url" ? { contents: await readFile(path), loader: "file" } : undefined
+            );
+          },
+        },
+      ],
       format: "iife",
       outfile: join(workDir, "showcase.js"),
       define: { VELOOM_SURFACE_EXAMPLES: JSON.stringify(panels), "process.env.NODE_ENV": '"development"' },
@@ -109,6 +119,8 @@ const scenes = [
   "onboarding_step2_en",
   "onboarding_step3",
   "onboarding_step3_en",
+  "chat_replicate", "chat_replay", "chat_waiting", "chat_resumed",
+  "popup_replicate", "popup_replay", "popup_waiting", "popup_resumed",
 ];
 const themes = ["light", "dark"];
 
@@ -188,6 +200,9 @@ function comparePngBuffers(actualImg, refPath) {
   const failures = [];
 
   for (const scene of scenes) {
+    const popup = scene.startsWith("popup_");
+    const width = popup ? 620 : VIEWPORT_WIDTH;
+    win.setContentSize(width, popup ? 440 : VIEWPORT_HEIGHT);
     metrics.scenes[scene] = {};
     for (const theme of themes) {
       const started = performance.now();
@@ -236,7 +251,7 @@ function comparePngBuffers(actualImg, refPath) {
           !measured.appBounds ||
           measured.appBounds.width < 320 ||
           measured.appBounds.height < 240 ||
-          measured.appBounds.width > VIEWPORT_WIDTH + 1
+          measured.appBounds.width > width + 1
         ) {
           failures.push(\`[\${scene}/\${theme}] invalid #app geometry bounds: \${JSON.stringify(measured.appBounds)}\`);
         }
@@ -252,8 +267,8 @@ function comparePngBuffers(actualImg, refPath) {
           ) {
             failures.push(\`[\${scene}/\${theme}] collapsed probe \${selector}: \${JSON.stringify(box)}\`);
           }
-          if (typeof box.right === "number" && box.right > VIEWPORT_WIDTH + 2) {
-            failures.push(\`[\${scene}/\${theme}] probe \${selector} exceeds viewport right (\${box.right} > \${VIEWPORT_WIDTH})\`);
+          if (typeof box.right === "number" && box.right > width + 2) {
+            failures.push(\`[\${scene}/\${theme}] probe \${selector} exceeds viewport right (\${box.right} > \${width})\`);
           }
         }
       }

@@ -1,8 +1,10 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
-import { createServer, request } from "node:http";
+import { createServer, type IncomingMessage, request, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import type { LoomToolCall } from "@veloom/shared/LoomTools";
 
 const AUTH_ENDPOINT_RE = /^vla1:([0-9a-f]{64}):([\s\S]+)$/;
@@ -49,6 +51,8 @@ export const OFFICE_TOOL_NAMES = [
 export const HOST_WORKSPACE_READ_TOOL_NAMES = [
   "veloom_read_skill",
   "veloom_read_pdf",
+  "veloom_document_render",
+  "veloom_ask_user",
   "veloom_get_goal",
   "veloom_job_list",
   "veloom_job_output",
@@ -75,6 +79,7 @@ const MAX_HOST_TOOL_RESPONSE_BYTES = 4 * 1024 * 1024;
 export interface HostWorkspaceToolResult {
   outputText: string;
   isError?: boolean;
+  images?: { mimeType: string; dataBase64: string; label?: string; sourceId?: string; page?: number }[];
 }
 
 export type HostWorkspaceToolHandler = (
@@ -82,6 +87,53 @@ export type HostWorkspaceToolHandler = (
   args: Record<string, unknown>,
   signal: AbortSignal
 ) => Promise<HostWorkspaceToolResult>;
+
+// Keep the authenticated request and the text envelope. Each page travels in order,
+// split at base64 boundaries when even one PNG would exceed the 4 MiB frame limit.
+const HOST_IMAGE_STREAM = "application/x-ndjson";
+async function writeHostImages(res: ServerResponse, result: HostWorkspaceToolResult, signal: AbortSignal) {
+  const images = result.images!;
+  const header = JSON.stringify({
+    outputText: result.outputText,
+    isError: Boolean(result.isError),
+    images: images.map((image) => ({ ...image, dataBase64: "" })),
+  });
+  if (Buffer.byteLength(header) + 1 > MAX_HOST_TOOL_RESPONSE_BYTES)
+    throw new Error("工具返回结果体积超出限制");
+  res.writeHead(200, { "content-type": HOST_IMAGE_STREAM });
+  const send = async (line: string) => {
+    signal.throwIfAborted();
+    if (!res.write(line + "\n")) await once(res, "drain", { signal });
+  };
+  await send(header);
+  const size = MAX_HOST_TOOL_RESPONSE_BYTES / 2;
+  for (const [index, image] of images.entries()) {
+    for (let offset = 0; offset < image.dataBase64.length; offset += size) {
+      await send(JSON.stringify({ index, data: image.dataBase64.slice(offset, offset + size) }));
+    }
+  }
+  res.end();
+}
+
+async function readHostImages(res: IncomingMessage): Promise<HostWorkspaceToolResult> {
+  let result: HostWorkspaceToolResult | undefined;
+  for await (const line of createInterface({ input: res })) {
+    if (Buffer.byteLength(line) + 1 > MAX_HOST_TOOL_RESPONSE_BYTES)
+      throw new Error("工具返回结果体积超出限制");
+    if (!result) {
+      result = JSON.parse(line) as HostWorkspaceToolResult;
+      continue;
+    }
+    const { index, data } = JSON.parse(line);
+    const image = result.images?.[index];
+    if (!image || typeof data !== "string") throw new Error("图像数据错误");
+    image.dataBase64 += data;
+  }
+  if (!res.complete || !result?.images?.length || result.images.some((image) => !image.dataBase64)) {
+    throw new Error("图像未完整传输");
+  }
+  return result;
+}
 
 /** Interactive workspace subprocesses ask the owning desktop session about the resolved output. */
 export async function openOfficeWriteApproval(
@@ -142,6 +194,10 @@ export async function openOfficeWriteApproval(
         const result = await hostTool(parsed.name, parsed.args as Record<string, unknown>, signal);
         if (signal.aborted) {
           res.writeHead(403).end();
+          return;
+        }
+        if (result.images?.length) {
+          await writeHostImages(res, result, signal);
           return;
         }
         res
@@ -415,6 +471,13 @@ export function invokeDesktopWorkspaceTool(
         if (res.statusCode !== 200) {
           res.resume();
           finish({ outputText: "当前会话未获准调用此工作台工具", isError: true });
+          return;
+        }
+        if (res.headers["content-type"] === HOST_IMAGE_STREAM) {
+          void readHostImages(res).then(finish, () => {
+            res.destroy();
+            finish({ outputText: "读取宿主工具图片失败", isError: true });
+          });
           return;
         }
         const chunks: Buffer[] = [];

@@ -59,6 +59,8 @@ export type SessionGoalStatus = "active" | "paused" | "waiting_user" | "blocked"
 export type SessionGoalActivation = "armed" | "disarmed";
 
 export interface SessionGoalState {
+  question?: import("./AgentRuntimeTypes.js").UserQuestionRequest;
+  questionAnswers?: string[];
   replication?: {
     mode: "replicate" | "replay";
     skillId?: string;

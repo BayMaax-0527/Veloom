@@ -43,6 +43,7 @@ export function resolveReplication(
     command && !id
       ? matchReplaySkill(command.args, available)
       : available.find((s) => canReplay(s) && s.managedPersonalId === id);
+  if (!skill && !command) return null;
   if (!skill)
     throw new Error(
       command?.args || continuation
@@ -91,7 +92,9 @@ export function currentReplicationInputs(
       ? prior.findIndex((m) => m.id === inputMessageId)
       : prior.findLastIndex((m) => m.role === "user" && parseReplicationCommand(m.content));
     if (start >= 0) {
-      for (const m of prior.slice(start)) {
+      // With a bound task, only the anchor and its recorded supplements belong
+      // to it. Messages sent while the goal was paused may concern another job.
+      for (const m of inputMessageId ? [prior[start]] : prior.slice(start)) {
         if (m.role !== "user") continue;
         if (m !== prior[start] && parseReplicationCommand(m.content)) break;
         add(m.attachments ?? []);
@@ -116,15 +119,18 @@ export function replicationPrompt(binding: Binding) {
     learn
       ? "用户已通过 /replicate 要求提炼并审阅保存一项周期办公技能。依据当前原料及对应成品，识别每个区块、指标、跨表公式、图表、叙事和版式。先建立独立的目标清单，禁止依据生成结果缩小范围。按来源、清洗、换算、抵销和下游传导逐段实算验证。"
       : "用户通过 /replay 要求执行下列已选复刻技能。按本期要求和实际材料重算。主动处理表头偏移、同义列、拆分合并、组织增减和重复小计。有效隐藏行应计入。按当期事实重写叙述与排版，不能沿用上期金额与结论。按总纲读取并落实本期需要的分片。交付后仅当用户希望以后沿用新规则时才用 mode=update 提交增量更新，只传改变部分。",
+    "需要查看页面时调用 veloom_document_render。参考件传清单路径，草稿传任务目录中的完整路径。PPT 和 Word 可指定 pages，默认前 3 页，系统分批取回。Excel 可按 sheet、range 或 chart 查看首屏、区域或图表。首次提炼逐页对照目标与彩排，重跑检查改动页、续页、易溢出区域、末页和图表区。结合原生引用判断画面，不能看图时核对数据与结构并说明视觉检验缺口。",
     "普通报表只凭技能和本期原料即可重建。只有不可重建的原生部件（宏、专有母版等）或本期缺少的期初、滚存数据才需参考件。可推导的版式和图表要用规则重建，不要要求用户每期提供模板、上月答案或额外选择字段。优先从原料识别期别、组织和单位。",
-    "材料仅用于本期业务推导，历史附件不自动成为本期输入。使用 veloom_run_python 实算。若路径含隐私占位符，通过 args 逐项传入清单中的完整路径，由 Python 按 sys.argv 读取，不要把脱敏路径写进代码。临时文件放 VELOOM_SCRATCH_DIR。交接时核对原始明细、各段控制数、排除项和分项之和。保留原生可编辑对象，Excel 写入活公式及正确缓存，PPT、Word 核对内容、分页、样式和图表。",
-    "Excel 标量公式可 from veloom_office_kit import write_dual_formula, finalize_xlsx_dual_cache。用 openpyxl 生成新文件，values={}，每格 values.update(write_dual_formula(ws, coord, '=公式', 独立计算值, number_format=None))，最后一次 wb.save(path) 后执行 finalize_xlsx_dual_cache(path, values)，分开读回公式及缓存。金额用 Decimal。不要改动输入原件。",
-    "先实查合并表头、隐藏行排除依据、单位与期别、重复小计和可变业务维度。相同结果若可能来自不同规则，区分原始输入和业务假设，不能用当前一期数值反推长期政策。多份表格跨步合并时将已核对的本期中间表落到任务目录 relay.duckdb，关闭连接，下一次调用重开后再聚合、封装。每个新任务重新读取本期输入。",
-    "Excel 交付需可编辑。跨表引用、明细公式、汇总区及每个原生图表的数据和分类范围须随本期明细扩缩。从工作簿实际锚点（含两端坐标与偏移）提取图表占位。表下对象以动态表尾加间隔定位，防止扩行遮盖或缩行留下空洞。openpyxl 的 width / height 是厘米，读回时可能为默认值，以 OOXML anchor 为准。以目标展示次序为准，明细主键顺序和组织汇总顺序分别验证，不能以拖入先后代替。比较原生系列和实际公式引用并用原始数据独立计算预期，不要只看缓存。校验四项：对象与维度齐全、源到成品双向勾稽、公式与图表联动、业务合理性。",
-    "先完成能独立推进的工作。提问前复核每项来源到成品的映射，尤其区分“本期数字能对上”和“已有证据决定未来的做法”。例如逐笔金额与固定占比完全重合时，未来逐笔抵销、按比例或一次性调整会分叉；即使存在金额列，也要确认长期取值依据。期别截点、抵销等独立疑点须同轮提出。先查证据，仅将有证据冲突或存在多种合理解释、会实质改变结果且仍需用户决定的疑点按根因合并，一轮问完。材料已明示的条件与一般结构变化由你处理。仅在目标根本无法辨认时提前问。不要用固定差额、文件名或行号代替业务规则。",
+    "材料是本期数据，按本期要求识别表头、单位、期别、组织维度、重复小计和隐藏行的实际含义。可用 veloom_run_python 在任务目录 VELOOM_SCRATCH_DIR 实算。含隐私占位符的完整路径经 args 传到 sys.argv。跨段需要中间表时可用 relay.duckdb 交接，关闭连接后再读取。核对各段控制数、排除项和分项之和。",
+    "保留可编辑的原生对象。Excel 金额按业务精度用 Decimal 算，核对活公式、实际引用和缓存。可从 veloom_office_kit 导入 write_dual_formula 和 finalize_xlsx_dual_cache。用 values={} 收集 values.update(write_dual_formula(ws, coord, '=公式', 独立计算值, number_format=None))，最后一次 wb.save(path) 后调用 finalize_xlsx_dual_cache(path, values)。",
+    "明细和汇总分别按目标规则排序。表格扩缩时同步调整跨表引用、图表各系列与位置，按实际锚点及与表尾的间隔复现。PPT、Word 同步核对内容、分页、图表和样式。",
+    "先查现有证据并完成可独立推进的部分。同一结果可能来自多种规则，如逐笔抵销与固定占比，本期恰好相等不能决定长期口径。把仍影响结果、需要用户决定的差异按根因合并，在同一轮问清，说明影响及可选解释。无疑点直接推进。",
     learn
-      ? "本次交付是技能。Python 工作目录即本任务草稿，分析、核对记录和彩排不要发布到项目。先解决业务疑点，再把候选总纲写入任务目录 SKILL.md，简短技能只需总纲。复杂技能按业务段写入 shards/<name>.md，总纲说明各片读取时机、输入输出及核对关系，说明输入识别、逐段推导、核对依据和可调参考参数。对照目标精确记录布局坐标、合并标题和动态边界、列宽行高、颜色样式、排序、公式及图表位置和数据引用，使首次接手的同事无需看目标也能重建。只用候选规则、原料及必要模板部件从头生成完整彩排件，不能读取旧答案、旧代码和中间结果。完成生成后再与原成品逐格逐页比对，不留未认领区块或图表。在技能中保留能重建每个区块、样式、图表、引用和核对的精确可变规则，不存历史绝对路径、一次性文件名或样本数值。彩排必须另起 Python 调用，从空白文档只读原料、候选总纲及其分片重建，在本任务目录保存。禁止把目标复制或直接加载后换数当作独立生成。比对再用另一次调用。确认通过再调用 veloom_save_personal_skill，提交彩排通过的总纲及所有原文分片，附 targetFormat。长技能可多次用 stageOnly=true 暂存，最后一次省略该参数，由用户一次审阅整包。无法独立验证时如实说明，不能把同期数字吻合当作已掌握规则。"
-      : "直接读取交付文件，核对全部对象和维度、从源表到总表的双向钩稽、公式缓存及系列、商业合理性。按币种及约定精度核对，源端小计与回执结论用相同精度，说明实际差额。交付成品和简短对账回执，列实际来源、有效及排除行数、图表覆盖和例外。完成核验并展示成果后，当轮立即用 veloom_update_goal 标记 complete，避免重复发布。",
+      ? "本次交付是技能。将候选总纲 SKILL.md 和需要的业务分片 shards/<name>.md 放在任务目录，说明适用场景、来源识别、分片依赖、推导、例外、交付及核对方法。记录足以重建布局、样式、可变边界、公式和原生对象的参数。区分长期规则和本期特例，去掉本机路径和样本答案。"
+      : "从落盘成品核对完整性、双向勾稽、可用性和业务合理性。交付成品和简短对账回执，说明实际来源、有效及排除行数、分片和图表覆盖、公式缓存、差额及例外。完成后用 veloom_update_goal 标记 complete。",
+    learn
+      ? "在任务目录仅凭候选技能、本期原料和必要的参考部件独立生成完整彩排件，隔开原答案、旧代码、中间结果和看过答案的上下文。生成后再对照原件逐格逐页检查，逐项核销独立清单，差异修正后复验受影响部分。核对通过后用 veloom_save_personal_skill 提交已验证的总纲、全部分片和 targetFormat，由用户一次审阅。较长内容可分次 stageOnly=true 暂存，最终提交时省略。未验证的部分如实说明。"
+      : "",
     "</veloom_replication>",
   ].join("\n");
 }

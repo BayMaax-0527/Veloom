@@ -78,6 +78,10 @@ import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./Work
 type Workspace = Pick<ProjectRecord, "id" | "name" | "path">;
 export type TurnModel = Pick<SessionRecord, "providerId" | "modelId" | "thoughtLevel" | "modeId">;
 type TurnInput = {
+  replicationInputs?: (
+    inputMessageId?: string,
+    supplements?: string[]
+  ) => ReadonlyMap<string, PromptAttachment>;
   selectedSkillId?: string;
   rt: MainRuntime;
   sessionId: string;
@@ -90,10 +94,6 @@ type TurnInput = {
 export type OpenDirectWorkspaceParams = TurnInput & {
   providerId: string;
   approvalCacheKey?: string;
-  replicationInputs?: (
-    inputMessageId?: string,
-    supplements?: string[]
-  ) => ReadonlyMap<string, PromptAttachment>;
   reviewConnection: ReviewConnection;
   modelId?: string | null;
   verify?: () => Promise<void>;
@@ -147,8 +147,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   const skillContext = await loadSkillContext(rt.configStore, project.path, trimmed, {
     selectedSkillId: params.selectedSkillId,
     allowCommands: !restrictedTurn,
-    continuation:
-      !managed && !taskRestricted ? continuingReplication(rt.goalDriver?.getGoal?.(sessionId)) : undefined,
+    continuation: !taskRestricted ? continuingReplication(rt.goalDriver?.getGoal?.(sessionId)) : undefined,
     providerId,
     attachmentPaths: [...sessionAuthorizedPaths],
   });
@@ -175,9 +174,7 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   const isLoomiTurn =
     project.id.startsWith("loomi:") || sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:");
   const replication =
-    !managed && !taskRestricted && !rt.sessionWorkflows?.getPlanMode?.(sessionId)
-      ? skillContext.replication
-      : undefined;
+    !taskRestricted && !rt.sessionWorkflows?.getPlanMode?.(sessionId) ? skillContext.replication : undefined;
   const replica =
     replication && current()
       ? await prepareReplicationTurn(
@@ -189,7 +186,6 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
           params.replicationInputs ?? (() => new Map()),
           permissionPolicy.protectedFilePatterns,
           signal,
-          !isLoomiTurn,
           anchorMessageId
         )
       : undefined;
@@ -212,12 +208,10 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
   const canMountTeamBoard = Boolean(
     !isLoomiTurn && !managed && !access?.readOnly && !access?.noCommands && rt.teamBoard
   );
-  const canMountGoal = Boolean(
-    !isLoomiTurn && !managed && (!restrictedTurn || localReplication) && rt.goalDriver
-  );
+  const interactive = Boolean((!isLoomiTurn && !managed) || replica);
+  const canMountGoal = Boolean(interactive && (!restrictedTurn || localReplication) && rt.goalDriver);
   const canMountJobs = Boolean(
-    (!isLoomiTurn || replication) &&
-      !managed &&
+    interactive &&
       !access?.readOnly &&
       !access?.noCommands &&
       !access?.noNetwork &&
@@ -329,22 +323,17 @@ export async function openDirectWorkspace(params: OpenDirectWorkspaceParams) {
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
       resolveProxyActive: resolveSystemProxyActive,
       webSearch,
-      workflow:
-        !isLoomiTurn && !managed && rt.sessionWorkflows
-          ? { sessionId, manager: rt.sessionWorkflows }
-          : undefined,
+      workflow: interactive && rt.sessionWorkflows ? { sessionId, manager: rt.sessionWorkflows } : undefined,
       jobs: canMountJobs ? { sessionId, registry: rt.jobRegistry } : undefined,
       collab,
       capabilities: {
-        sessionId: (!isLoomiTurn || replication) && !managed ? sessionId : undefined,
+        sessionId: interactive ? sessionId : undefined,
         jobRegistry: canMountJobs ? rt.jobRegistry : undefined,
         pythonRunId,
         pythonInputPaths: replica?.paths,
         replication: replication?.mode,
         portableRuntime:
-          (!isLoomiTurn || replication) && !managed && (!restrictedTurn || localPython)
-            ? rt.portableRuntimeService
-            : undefined,
+          interactive && (!restrictedTurn || localPython) ? rt.portableRuntimeService : undefined,
         browserBridge:
           !isLoomiTurn &&
           !managed &&
@@ -647,6 +636,7 @@ export function executeDirect(
 
 export async function executeNative({
   selectedSkillId,
+  replicationInputs,
   rt,
   sessionId,
   project,
@@ -727,18 +717,18 @@ export async function executeNative({
           project.path,
           trimmed,
           skillContext.replication,
-          (id, supplements) =>
-            currentReplicationInputs(
-              trimmed,
-              safeAttachments,
-              prior,
-              sessionAuthorizedPaths,
-              id,
-              supplements
-            ),
+          replicationInputs ??
+            ((id, supplements) =>
+              currentReplicationInputs(
+                trimmed,
+                safeAttachments,
+                prior,
+                sessionAuthorizedPaths,
+                id,
+                supplements
+              )),
           (await rt.configStore.getPermissionPolicy()).protectedFilePatterns,
           signal,
-          !isLoomiSession,
           anchorMessageId
         )
       : undefined;

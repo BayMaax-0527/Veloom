@@ -34,6 +34,10 @@ const DEFAULT_PROBES = [
   ".vl-floating-toast",
   '[data-testid="primitives-showcase"]',
   ".vl-onboarding-modal",
+  "[data-question-id]",
+  "[data-goal-status]",
+  "#agent-input",
+  '[role="listbox"] [role="option"]',
 ];
 
 const STRICT_OVERFLOW_SELECTORS = [

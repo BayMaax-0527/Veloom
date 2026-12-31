@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
 import { mergePromptAttachments } from "./ComposerHelpers.js";
-import { ProactiveAgentView, type LoomiProps } from "./ProactiveAgentView.js";
 import { LoomiDialog } from "./LoomiDialog.js";
+import { type LoomiProps, ProactiveAgentView } from "./ProactiveAgentView.js";
 
 const snapshot = createEmptyCoreState();
 snapshot.options.enabled = true;
@@ -653,4 +653,53 @@ it("面板引用跟随工作或个人草稿，失败保留，成功只发送一�
   click("发送给 Loomi");
   await waitFor(() => expect(sent[2]).toBe("独立问题"));
   expect((screen.getByRole("slider") as HTMLInputElement).value).toBe("8");
+});
+
+it("inspects shuffled workbooks only for replication, expands a directory and keeps a manual role across batches", async () => {
+  const lite = vi.fn(async (_request: LiteRequest) => view);
+  let paths = ["/data/folder"];
+  const inspectReplication = vi.fn(async (paths: string[]) => ({
+    attachments: paths
+      .flatMap((path) =>
+        path === "/data/folder" ? Array.from({ length: 31 }, (_, i) => "/data/folder/" + i + ".xlsx") : [path]
+      )
+      .map((path) => ({
+        id: path,
+        name: path.split("/").at(-1)!,
+        path,
+        kind: "file" as const,
+        replicationStructure: {
+          linkedSheets: path === "/data/folder/17.xlsx",
+          multipleSheets: true,
+          reportObjects: false,
+        },
+      })),
+    warnings: [],
+  }));
+  restore = installMockVeloomClient({
+    loom2: { core: { lite } },
+    quickInbox: { getDroppedFilePaths: () => paths },
+    loomiPopup: { inspectReplication },
+  }).restore;
+  render(<Host />);
+  await screen.findByText("整理今天工作区的重点进展");
+  drop();
+  expect(inspectReplication).not.toHaveBeenCalled();
+  write("/replicate 请提炼汇总规则");
+  const suggested = await screen.findByLabelText("切换 17.xlsx 的角色，当前为目标");
+  expect(suggested).toBeTruthy();
+  expect(screen.getAllByText("源")).toHaveLength(30);
+  fireEvent.click(screen.getByLabelText("切换 3.xlsx 的角色，当前为源"));
+  paths = ["/data/late.xlsx"];
+  drop();
+  await waitFor(() => expect(inspectReplication).toHaveBeenLastCalledWith(paths, "a", "replicate"));
+  expect(screen.getByLabelText("切换 3.xlsx 的角色，当前为目标")).toBeTruthy();
+  expect(screen.getByLabelText("切换 late.xlsx 的角色，当前为源")).toBeTruthy();
+  fireEvent.keyDown(input(), { key: "Enter" });
+  await waitFor(() => expect(lite.mock.calls.some(([r]) => r.op === "chat")).toBe(true));
+  const request = lite.mock.calls.map(([r]) => r).find((r) => r.op === "chat");
+  expect(request?.attachments).toHaveLength(32);
+  expect(request?.attachments?.find((a) => a.name === "3.xlsx")?.replicationRole).toBe("target");
+  expect(request?.attachments?.find((a) => a.name === "late.xlsx")?.replicationSingle).toBe(true);
+  expect(request?.attachments?.some((a) => "replicationStructure" in a)).toBe(false);
 });

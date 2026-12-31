@@ -129,6 +129,10 @@
     white-space: nowrap;
   }
 
+  .barRow > .objectiveText {
+    font-size: var(--vl-text-xs);
+  }
+
   .editHintIcon {
     color: var(--vl-muted);
     opacity: 0;

@@ -8,13 +8,13 @@ import styles from "./GoalBar.module.css";
 
 export interface GoalBarProps {
   goal: SessionGoalState | null;
-  onUpdate: (
+  onUpdate?: (
     sessionId: string,
     patch: SessionGoalUpdatePatch
   ) => Promise<{ ok: boolean; error?: string } | void>;
   onPause: (sessionId: string) => Promise<{ ok: boolean; error?: string } | void>;
   onResume: (sessionId: string) => Promise<{ ok: boolean; error?: string } | void>;
-  onClear: (sessionId: string) => Promise<{ ok: boolean; cleared?: boolean } | void>;
+  onClear: (sessionId: string) => Promise<{ ok: boolean; cleared?: boolean; error?: string } | void>;
 }
 
 function goalStatusTone(status: SessionGoalStatus): BadgeTone {
@@ -73,9 +73,10 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
 
   if (!goal) return null;
 
-  const isDisarmed =
-    goal.activation === "disarmed" && goal.status !== "complete" && goal.status !== "waiting_user";
-  const isArmedActive = goal.status === "active" && goal.activation === "armed";
+  const isDisarmed = goal.activation === "disarmed" && goal.status === "active";
+  const canPause =
+    (goal.status === "active" && goal.activation === "armed") ||
+    (goal.status === "waiting_user" && Boolean(goal.replication));
   const showResume =
     goal.status !== "complete" && (isDisarmed || goal.status === "paused" || goal.status === "blocked");
 
@@ -109,6 +110,7 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
   };
 
   const commitEdit = async () => {
+    if (!onUpdate) return;
     const trimmed = draft.trim();
     if (!trimmed) {
       cancelEdit();
@@ -193,7 +195,8 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
     setBusyAction("clear");
     setError(null);
     try {
-      await onClear(goal.sessionId);
+      const result = await onClear(goal.sessionId);
+      if (mountedRef.current && result && !result.ok) setError(result.error || t("ac.goal.actionFailed"));
     } catch (err) {
       if (mountedRef.current) {
         setError(err instanceof Error ? err.message : t("ac.goal.actionFailed"));
@@ -203,6 +206,7 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
     }
   };
 
+  const displayText = (goal.replication && goal.lastProgressSummary) || goal.objective;
   const objectiveTooltip = [
     goal.objective,
     goal.lastProgressSummary ? `— ${goal.lastProgressSummary}` : "",
@@ -246,7 +250,11 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
           ) : null}
         </span>
 
-        {editing ? (
+        {!onUpdate ? (
+          <span className={styles.objectiveText} title={objectiveTooltip}>
+            {displayText}
+          </span>
+        ) : editing ? (
           <div className={styles.editGroup}>
             <input
               ref={inputRef}
@@ -290,7 +298,7 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
             title={objectiveTooltip}
             onClick={beginEdit}
           >
-            <span className={styles.objectiveText}>{goal.objective}</span>
+            <span className={styles.objectiveText}>{displayText}</span>
             <Pencil size={11} className={styles.editHintIcon} aria-hidden="true" />
           </button>
         )}
@@ -308,7 +316,7 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
               <Play size={11} aria-hidden="true" />
               <span>{t("ac.goal.resumeBtn")}</span>
             </Button>
-          ) : isArmedActive ? (
+          ) : canPause ? (
             <Button
               variant="ghost"
               size="sm"

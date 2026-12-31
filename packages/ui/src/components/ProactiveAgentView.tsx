@@ -20,19 +20,20 @@ import { Button } from "../primitives/Button.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
 import { pushFloatingToast } from "./FloatingToast.js";
-import { loomiSurface } from "./surface/LoomiSurface.js";
-import { MarkdownView } from "./MarkdownView.js";
-import type { InstalledPluginEntry } from "./PluginsSidebar.js";
-import styles from "./ProactiveAgentView.module.css";
 import { LoomiTurnCards } from "./LoomiCards.js";
 import { attachFiles, LoomiComposer } from "./LoomiComposer.js";
 import { LoomiExportDialog } from "./LoomiExportDialog.js";
-import { stamp, LoomiFace, LoomiHeader } from "./LoomiHeader.js";
+import { LoomiFace, LoomiHeader, stamp } from "./LoomiHeader.js";
 import { LoomiPermissionCard } from "./LoomiPermissionCard.js";
 import { LoomiInlineBriefSlot, useLoomiInlineBrief } from "./LoomiPreMeetingPanel.js";
 import { LoomiThinkingBubble } from "./LoomiThinkingBubble.js";
 import { LoomiTimelineSearchBar } from "./LoomiTimelineSearchBar.js";
+import { MarkdownView } from "./MarkdownView.js";
+import type { InstalledPluginEntry } from "./PluginsSidebar.js";
+import styles from "./ProactiveAgentView.module.css";
 import { SelectionActionPopover } from "./SelectionActionPopover.js";
+import { loomiSurface } from "./surface/LoomiSurface.js";
+import { useLoomiReplication } from "./UseLoomiReplication.js";
 
 function formatLocalYmd(ts: number): string {
   const d = new Date(ts);
@@ -136,7 +137,7 @@ function Timeline({
       startedAt: pendingChat.createdAt,
       sequence: 0,
     });
-  const matchedSessionIds = new Set(executions.map((e) => `loomi:${e.requestId}`));
+  const matchedSessionIds = new Set(executions.map((e) => e.sessionId ?? `loomi:${e.requestId}`));
   const matchedPermRequestIds = new Set(
     (permissions ?? []).filter((item) => matchedSessionIds.has(item.sessionId)).map((item) => item.requestId)
   );
@@ -368,14 +369,15 @@ function Timeline({
           </article>
         )}
         {executions.map((execution) => {
-          const permQueue = permissions?.filter((item) => item.sessionId === "loomi:" + execution.requestId);
+          const sessionId = execution.sessionId ?? "loomi:" + execution.requestId;
+          const permQueue = permissions?.filter((item) => item.sessionId === sessionId);
           const permRequest = permQueue?.[0];
-          const queue = requests?.filter((item) => item.sessionId === "loomi:" + execution.requestId);
+          const queue = requests?.filter((item) => item.sessionId === sessionId);
           const request = queue?.[0];
           const isLiveCuaForLoomi =
             Boolean(cuaMonitor) &&
             (cuaMonitor!.phase === "running" || cuaMonitor!.phase === "pending_auth") &&
-            (cuaMonitor!.sessionId === "loomi:" + execution.requestId ||
+            (cuaMonitor!.sessionId === sessionId ||
               Boolean(cuaMonitor!.sessionId?.startsWith("loomi-scope:")));
           const liveActivityLabel = isLiveCuaForLoomi
             ? cuaMonitor!.phase === "pending_auth"
@@ -646,6 +648,14 @@ export function ProactiveAgentView(props: LoomiProps) {
   const hasPendingApprovals = Boolean(
     (props.permissions?.length && props.respondPermission) || (props.requests?.length && props.respond)
   );
+  const replication = useLoomiReplication(
+    agent,
+    !!enabled,
+    props.project?.id,
+    props.defaultDomain,
+    view?.executions,
+    hasPendingApprovals
+  );
   const empty =
     !view?.turns.length &&
     !agent.pendingChat &&
@@ -674,7 +684,7 @@ export function ProactiveAgentView(props: LoomiProps) {
       onDrop={(event) => {
         event.preventDefault();
         setDrop(false);
-        if (agent.pending) return;
+        if (replication.composer.pending) return;
         const files = Array.from(event.dataTransfer.files);
         const paths = client.quickInbox.getDroppedFilePaths(files);
         if (!paths.length || paths.length !== files.length) {
@@ -682,7 +692,8 @@ export function ProactiveAgentView(props: LoomiProps) {
           return;
         }
 
-        attachFiles(agent, paths, !!enabled, props.defaultDomain);
+        if (replication.answering) replication.minimize();
+        attachFiles(replication.composer, paths, !!enabled, props.defaultDomain);
         document.getElementById("agent-input")?.focus();
       }}
     >
@@ -871,13 +882,17 @@ export function ProactiveAgentView(props: LoomiProps) {
           )}
         </div>
       )}
-      <LoomiComposer
-        {...props}
-        enabled={!!enabled}
-        readsRecords={snapshot?.options.selection.captures}
-        models={view?.models}
-        unavailable={!!snapshot?.options.unavailable}
-      />
+      {replication.slot}
+      {!replication.answering && (
+        <LoomiComposer
+          {...props}
+          agent={replication.composer}
+          enabled={!!enabled}
+          readsRecords={snapshot?.options.selection.captures}
+          models={view?.models}
+          unavailable={!!snapshot?.options.unavailable}
+        />
+      )}
       <LoomiExportDialog
         scope={exportTarget?.scope ?? null}
         compileDateFallback={exportTarget?.compileDateFallback}

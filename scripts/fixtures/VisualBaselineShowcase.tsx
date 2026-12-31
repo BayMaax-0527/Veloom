@@ -1,18 +1,19 @@
-import SurfaceCard from "../../packages/ui/src/components/surface/SurfaceCard.js";
-import AppBlock from "../../packages/ui/src/components/surface/AppBlock.js";
+import { Bell, CheckCircle2, Settings, Sparkles } from "lucide-react";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Bell, CheckCircle2, Settings, Sparkles } from "lucide-react";
 import { setActiveLocale } from "../../packages/shared/src/I18n.js";
 import { useT } from "../../packages/ui/src/app/UseLocale.js";
+import AppBlock from "../../packages/ui/src/components/surface/AppBlock.js";
+import SurfaceCard from "../../packages/ui/src/components/surface/SurfaceCard.js";
+import { enterVisualCommand, replicationProbes, SceneReplication } from "./VisualBaselineReplication.js";
 import "../../packages/ui/src/styles/Theme.css";
 import { AppTitlebar } from "../../packages/ui/src/app/AppTitlebar.js";
 import { ChatWelcomeLaunchpad } from "../../packages/ui/src/components/ChatWelcomeLaunchpad.js";
 import { DisclosureNotice } from "../../packages/ui/src/components/CoreRedaction.js";
-import { OnboardingWizard } from "../../packages/ui/src/components/OnboardingWizard.js";
-import type { SettingsSection } from "../../packages/ui/src/components/SettingsSectionMeta.js";
-import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
 import { LoomiNavIcon } from "../../packages/ui/src/components/LoomiNavIcon.js";
+import { OnboardingWizard } from "../../packages/ui/src/components/OnboardingWizard.js";
+import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
+import type { SettingsSection } from "../../packages/ui/src/components/SettingsSectionMeta.js";
 import {
   Badge,
   Button,
@@ -31,8 +32,6 @@ import {
 } from "../../packages/ui/src/primitives/Index.js";
 import { VeloomClientProvider } from "../../packages/ui/src/services/VeloomClient.js";
 import { auditRenderedScene } from "./VisualBaselineAudit.js";
-import { SceneDetachedWorkbench } from "./VisualBaselineWorkbenchScenes.js";
-
 import {
   noop,
   noopAsync,
@@ -46,6 +45,7 @@ import {
   welcomeCards,
   welcomeCardsEn,
 } from "./VisualBaselineMockData.js";
+import { SceneDetachedWorkbench } from "./VisualBaselineWorkbenchScenes.js";
 
 function SceneShellAndChat() {
   const { locale, t } = useT();
@@ -773,6 +773,7 @@ function SurfaceScene() {
   );
 }
 type SceneId =
+  | keyof typeof replicationProbes
   | "surface"
   | "shell_chat"
   | "shell_chat_en"
@@ -818,6 +819,7 @@ function SceneOnboarding({ locale }: { locale?: "zh-CN" | "en-US" }) {
 }
 
 const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
+  ...replicationProbes,
   shell_chat: [".vl-window-chrome", ".vl-welcome-card", ".composer-box"],
   shell_chat_en: [".vl-window-chrome", ".vl-welcome-card", ".composer-box"],
   surface: [
@@ -879,7 +881,9 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
   document.documentElement.setAttribute("data-theme", theme);
   document.documentElement.style.setProperty("--vl-font-scale", String(fontScale));
   const node =
-    scene === "shell_chat" || scene === "shell_chat_en" ? (
+    scene in replicationProbes ? (
+      <SceneReplication key={scene + theme} scene={scene as keyof typeof replicationProbes} theme={theme} />
+    ) : scene === "shell_chat" || scene === "shell_chat_en" ? (
       <SceneShellAndChat key={scene} />
     ) : scene === "surface" ? (
       <SurfaceScene />
@@ -917,6 +921,7 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
   );
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   await new Promise((r) => setTimeout(r, 150));
+  if (scene in replicationProbes) await enterVisualCommand(scene);
   if (scene.startsWith("onboarding_")) {
     const match = /onboarding_step(\d)/.exec(scene);
     const index = match ? Number(match[1]) - 1 : 0;

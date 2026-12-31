@@ -685,6 +685,10 @@ const api: VeloomApi = {
     },
   },
   loomiPopup: {
+    getReplication: (scope) => invokeContract("veloom:loomi:getReplication", scope),
+    controlReplication: (sessionId, action) =>
+      invokeContract("veloom:loomi:controlReplication", sessionId, action),
+    onReplicationChanged: (listener) => subscribePushEvent("veloom:loomi:replicationChanged", listener),
     hide: () => invokeContract("veloom:loomi:hide"),
     setPinned: (pinned) => invokeContract("veloom:loomi:setPinned", pinned),
     context: () => invokeContract("veloom:loomi:context"),
@@ -696,6 +700,10 @@ const api: VeloomApi = {
       invokeContract("veloom:loomi:respondPermission", requestId, optionId, sessionId),
     respondElicitation: (requestId, decision, sessionId) =>
       invokeContract("veloom:loomi:respondElicitation", requestId, decision, sessionId),
+    inspectReplication: (paths, projectId, purpose) =>
+      inspectPathBatches(paths, (batch) =>
+        invokeContract("veloom:loomi:inspectReplication", batch, projectId, purpose)
+      ),
     listProjectFiles: () => invokeContract("veloom:loomi:listProjectFiles"),
     onEvent: (listener) => subscribePushEvent("veloom:event", listener),
     onExternalSelection: (listener) => subscribePushEvent("veloom:loomi:externalSelection", listener),
@@ -715,7 +723,8 @@ const api: VeloomApi = {
           // ignore non-host file
         }
       }
-      if (paths.length) void invokeContract("veloom:loomi:drop", paths).catch(() => {});
+      for (let start = 0; start < paths.length; start += 64)
+        void invokeContract("veloom:loomi:drop", paths.slice(start, start + 64)).catch(() => {});
       return paths;
     },
     submit: (input) => ipcRenderer.invoke("veloom:quickInbox:submit", input),

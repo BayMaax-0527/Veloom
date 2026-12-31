@@ -52,6 +52,12 @@ export type PlanReviewOutcome =
 
 export interface SessionWorkflowDeps {
   getPlanMode: (sessionId: string) => boolean;
+  getReplicationQuestion?: (sessionId: string) => UserQuestionRequest | undefined;
+  saveReplicationQuestion?: (
+    sessionId: string,
+    question: UserQuestionRequest | undefined,
+    answer?: string
+  ) => void;
   replicationRunId?: (sessionId: string) => string | undefined;
   setPlanMode: (sessionId: string, enabled: boolean) => void;
   isTurnActive: (sessionId: string) => boolean;
@@ -80,6 +86,7 @@ export interface SessionWorkflowRecord {
   todoRunId?: string;
   stepsSinceTodoUpdate: number;
   pendingQuestion: UserQuestionRequest | null;
+  replicationQuestionId?: string;
   questionWaiter: QuestionWaiter | null;
   pendingPlanReview: PlanReviewRequest | null;
   planReviewWaiter: PlanReviewWaiter | null;

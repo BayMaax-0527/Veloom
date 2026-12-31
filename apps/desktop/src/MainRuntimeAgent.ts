@@ -11,6 +11,12 @@ import { AgentTeamBoard } from "./AgentTeamBoard.js";
 import { CrossSessionDispatchGuard } from "./CrossSessionTools.js";
 import { GoalDriver } from "./GoalDriver.js";
 import { JobRegistry } from "./JobRegistry.js";
+import {
+  isLoomiReplication,
+  notifyLoomiReplication,
+  readLoomiGoal,
+  writeLoomiGoal,
+} from "./LoomiReplication.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { electronFetch } from "./MainRuntimeEnv.js";
 import { broadcastWorkbenchEvent, resolveScopedWorkbenchTargetIds } from "./MainRuntimeWorkspace.js";
@@ -90,6 +96,12 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     },
   });
   (rt as { sessionWorkflows: SessionWorkflowManager }).sessionWorkflows = new SessionWorkflowManager({
+    getReplicationQuestion: (sessionId) => {
+      const goal = rt.goalDriver?.getGoal(sessionId);
+      return goal?.replication && goal.status === "waiting_user" ? goal.question : undefined;
+    },
+    saveReplicationQuestion: (sessionId, question, answer) =>
+      rt.goalDriver?.rememberReplicationQuestion(sessionId, question, answer),
     replicationRunId: (sessionId) => {
       const goal = rt.goalDriver?.getGoal(sessionId);
       if (goal?.replication && goal.status === "active" && goal.activation === "armed") return goal.id;
@@ -108,6 +120,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       }
     },
     onWorkflowUpdated: (snapshot) => {
+      if (isLoomiReplication(snapshot.sessionId)) return notifyLoomiReplication(rt, snapshot.sessionId);
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:workflowUpdated", snapshot);
     },
     onSessionStatusesUpdated: (statuses) => {
@@ -289,15 +302,24 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
   rt.subagents.hydrateFromSnapshot(persistedAgentState.subagents);
   (rt as { goalDriver: GoalDriver }).goalDriver = new GoalDriver({
     onGoalRetired: (sessionId, runId) => {
+      if (isLoomiReplication(sessionId)) rt.apiSessionApprovedPermissions?.delete(sessionId);
       rt.sessionWorkflows.retireReplicationTodos(sessionId, runId);
       void rt.portableRuntimeService?.scratch.finish(sessionId, runId).catch(() => {});
     },
-    getPersistedGoal: (sessionId) => rt.db?.getSessionActiveGoal?.(sessionId) ?? null,
+    getPersistedGoal: (sessionId) =>
+      isLoomiReplication(sessionId)
+        ? readLoomiGoal(rt.loomCore?.loomDb, sessionId)
+        : (rt.db?.getSessionActiveGoal?.(sessionId) ?? null),
     setPersistedGoal: (sessionId, goal) => {
+      if (isLoomiReplication(sessionId)) return writeLoomiGoal(rt.loomCore?.loomDb, sessionId, goal);
       rt.db?.setSessionActiveGoal?.(sessionId, goal);
     },
-    sessionExists: (sessionId) => Boolean(rt.db?.getSession(sessionId)),
-    getInbox: (sessionId) => getOrCreateTurnInbox(rt, sessionId),
+    sessionExists: (sessionId) =>
+      isLoomiReplication(sessionId)
+        ? Boolean(rt.loomCore?.loomDb?.isOpen)
+        : Boolean(rt.db?.getSession(sessionId)),
+    getInbox: (sessionId) =>
+      isLoomiReplication(sessionId) ? undefined : getOrCreateTurnInbox(rt, sessionId),
     isTurnActive: (sessionId) => rt.activeTurns.has(sessionId),
     isQuitting: () => rt.isQuitting,
     waitForTreeWork: (sessionId, signal) => rt.subagents.waitForTreeWork(sessionId, signal),
@@ -327,6 +349,8 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       return null;
     },
     onGoalUpdated: (payload) => {
+      rt.sessionWorkflows.syncReplicationQuestion(payload.sessionId);
+      if (isLoomiReplication(payload.sessionId)) return notifyLoomiReplication(rt, payload.sessionId);
       if (!payload.goal || (payload.goal.replication && payload.goal.status !== "waiting_user"))
         rt.sessionWorkflows.retireDeferredQuestion(payload.sessionId);
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:goalUpdated", payload);

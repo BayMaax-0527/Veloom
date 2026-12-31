@@ -69,6 +69,8 @@ export interface OfficeDocumentToolDeps {
 }
 
 export interface OfficeDocumentToolContext {
+  replication?: boolean;
+  scratchDir?: string;
   projectRoot: string;
   authorizedLocalPaths?: ReadonlySet<string>;
   readOnlyMountDirs?: readonly string[];
@@ -326,6 +328,7 @@ export async function executeOfficeDocumentTool(
         projectRoot: ctx.projectRoot,
         rawPath,
         mode: "read",
+        scratchDir: ctx.replication ? ctx.scratchDir : undefined,
         authorizedLocalPaths: ctx.authorizedLocalPaths,
         readOnlyMountDirs: ctx.readOnlyMountDirs,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
@@ -344,7 +347,6 @@ export async function executeOfficeDocumentTool(
       };
     }
 
-    const pages = parseRequestedPages(args.pages);
     const dpi = Math.min(
       MAX_RENDER_DPI,
       Math.max(
@@ -353,6 +355,19 @@ export async function executeOfficeDocumentTool(
       )
     );
 
+    if (
+      (ctx.replication || args.sheet || args.range || args.chart) &&
+      [".pptx", ".docx", ".xlsx", ".xlsm"].includes(ext)
+    ) {
+      const { renderOfficeSnapshot } = await import("./OfficeSnapshot.js");
+      try {
+        return await renderOfficeSnapshot(resolved, args, dpi, ctx.signal);
+      } catch (error) {
+        ctx.signal?.throwIfAborted();
+        return { isError: true, outputText: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    const pages = parseRequestedPages(args.pages);
     const workDir = await mkdtemp(join(tmpdir(), "veloom-doc-render-"));
     try {
       let pdfPath = resolved.path;

@@ -80,7 +80,18 @@ export async function loadSkillContext(
     if (!plugin.enabled || !isPluginCompatibleWithEngine(plugin.engineScope, options.providerId) || !usable)
       for (const skill of plugin.skills ?? []) unavailable.add(skill.path);
   }
-  const replication = resolveReplication(text, available, options.continuation, options.selectedSkillId);
+  const selectedName = /^\s*\/([^\s/]+)/u.exec(text)?.[1];
+  const explicitSkill =
+    selectedName &&
+    available.some(
+      (skill) => !unavailable.has(skill.path) && skill.name.toLowerCase() === selectedName.toLowerCase()
+    );
+  const replication = resolveReplication(
+    text,
+    available,
+    explicitSkill ? undefined : options.continuation,
+    options.selectedSkillId
+  );
   const seen = new Set<string>();
   const skills = [...available]
     .sort((a, b) => scopeOrder[a.scope] - scopeOrder[b.scope])
@@ -135,7 +146,6 @@ export async function loadSkillContext(
     }
     for (const skill of skills)
       lines.push(`- ${skill.name} · ${skill.description}${options.native ? ` · ${skill.path}` : ""}`);
-    const selectedName = /^\s*\/([^\s/]+)/u.exec(text)?.[1];
     const selected = replication
       ? replication.skill
       : selectedName && skills.find((skill) => skill.name.toLowerCase() === selectedName.toLowerCase());

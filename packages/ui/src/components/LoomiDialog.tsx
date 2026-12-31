@@ -28,6 +28,7 @@ import { MarkdownView } from "./MarkdownView.js";
 import common from "./ProactiveAgentView.module.css";
 import { loomiSurface } from "./surface/LoomiSurface.js";
 import { loomiScope, references, removeReferences } from "./surface/SurfaceReferences.js";
+import { useLoomiReplication } from "./UseLoomiReplication.js";
 
 type Popup = VeloomApi["loomiPopup"];
 type PopupReply = Awaited<ReturnType<Popup["chat"]>>;
@@ -438,7 +439,7 @@ export function LoomiDialog() {
   };
 
   const loomiName = getLoomiDisplayName(context?.appearance);
-  const activeSessionKey = requestId ? `loomi:${requestId}` : null;
+  const activeSessionKey = execution?.sessionId ?? (requestId ? `loomi:${requestId}` : null);
   const matchedPermQueue = activeSessionKey
     ? pendingPermissions.filter((item) => item.sessionId === activeSessionKey)
     : [];
@@ -450,6 +451,23 @@ export function LoomiDialog() {
   const activeElicitQueue = matchedElicitQueue.length > 0 ? matchedElicitQueue : pendingElicitations;
   const activeElicit = activeElicitQueue[0];
 
+  const origin = visit.current;
+  const replication = useLoomiReplication(
+    agent,
+    !!context?.enabled,
+    context?.project?.id,
+    context?.domain ?? "work",
+    execution ? [execution] : undefined,
+    Boolean(activePerm || activeElicit),
+    {
+      onExecution: (next) => setExecution((previous) => previous ?? next),
+      onReply: (next) => {
+        if (!mountedRef.current || origin !== visit.current) return;
+        setReply(next);
+        if (visible.current) requestAnimationFrame(() => answer.current?.scrollTo({ top: 0 }));
+      },
+    }
+  );
   async function respondPopupPermission(sessionId: string, reqId: string, optionId: string | null) {
     if (!loomiPopup.respondPermission) {
       throw new Error(translate("error.permissionSubmitFailed"));
@@ -488,11 +506,12 @@ export function LoomiDialog() {
         const files = Array.from(e.dataTransfer?.files ?? []);
         if (!types.includes("Files") && files.length === 0) return;
         e.preventDefault();
-        if (agent.pending || speechActiveRef.current) return;
+        if (replication.composer.pending || speechActiveRef.current) return;
         const paths = quickInbox.getDroppedFilePaths(files);
         if (!paths.length || paths.length !== files.length)
           return setError(t("loomi.popup.dropUnrecognized"));
-        attachFiles(agent, paths, !!context?.enabled, context?.domain ?? "work");
+        if (replication.answering) replication.minimize();
+        attachFiles(replication.composer, paths, !!context?.enabled, context?.domain ?? "work");
       }}
     >
       <div className={styles.dialog} role="dialog" aria-label={t("loomi.popup.dialogAria", { loomiName })}>
@@ -545,6 +564,7 @@ export function LoomiDialog() {
               </div>
             )}
             {agent.pending &&
+              !replication.waiting &&
               (pending === "create" ? (
                 t("loomi.popup.savingTodo")
               ) : (
@@ -583,7 +603,7 @@ export function LoomiDialog() {
                 }}
               />
             )}
-            {execution?.waitingForInput && !activePerm && !activeElicit && (
+            {execution?.waitingForInput && !activePerm && !activeElicit && !replication.waiting && (
               <button type="button" className={styles.jump} onClick={() => void open({})}>
                 {t("loomi.popup.openInMain")}
                 <ArrowUpRight size={13} />
@@ -652,9 +672,10 @@ export function LoomiDialog() {
         {externalSelection && (
           <ExternalSelectionCard snapshot={externalSelection} onRemove={dropExternalSelection} />
         )}
-        {context && (
+        {replication.slot}
+        {context && !replication.answering && (
           <LoomiComposer
-            agent={agent}
+            agent={replication.composer}
             enabled={context.enabled}
             readsRecords={context.readsRecords}
             models={context.models}
