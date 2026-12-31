@@ -60,6 +60,7 @@ export function buildDetachedWorkbenchApi(api: VeloomApi) {
       extractZipToSubfolder: api.files.extractZipToSubfolder,
       readEmlPreview: api.files.readEmlPreview,
       saveEmlAttachment: api.files.saveEmlAttachment,
+      compareDocuments: api.files.compareDocuments,
       inspectPdf: api.files.inspectPdf,
       editPdf: api.files.editPdf,
       editOffice: api.files.editOffice,

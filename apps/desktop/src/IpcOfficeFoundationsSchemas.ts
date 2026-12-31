@@ -48,6 +48,13 @@ export const exportMarkdownTableXlsxInputSchema = z
 
 const nonEmptyPathArg = z.string().min(1).max(MAX_EXPORT_PROJECT_ROOT_CHARS);
 
+export const documentCompareRequestSchema = z.strictObject({
+  projectRoot: nonEmptyPathArg,
+  basePath: nonEmptyPathArg,
+  targetPath: nonEmptyPathArg,
+  sheetAlignMode: z.enum(["coordinate", "first_column_key"]).optional(),
+});
+
 export const OFFICE_FOUNDATIONS_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:files:exportMarkdownTableXlsx": z.tuple([exportMarkdownTableXlsxInputSchema]),
   "veloom:chat:revokeTempAttachmentPaths": z.tuple([z.array(nonEmptyPathArg).max(32)]),
@@ -59,4 +66,5 @@ export const OFFICE_FOUNDATIONS_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>>
     nonEmptyPathArg,
     z.number().int().min(0).max(512),
   ]),
+  "veloom:files:compareDocuments": z.tuple([documentCompareRequestSchema]),
 };

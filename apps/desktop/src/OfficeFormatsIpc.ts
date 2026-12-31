@@ -1,11 +1,12 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, extname, join, relative, sep } from "node:path";
-import type { EmlPreviewData, SaveEmlAttachmentResult } from "@veloom/shared";
+import type { DocumentCompareRequest, EmlPreviewData, SaveEmlAttachmentResult } from "@veloom/shared";
 import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
 import { parseEmlFile, sanitizeEmlAttachmentFileName } from "@veloom/shared/EmlDocumentReader.js";
 import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
 import { trashBackupPath } from "./BackupTrash.js";
+import { compareWorkspaceDocuments } from "./DocumentCompareEngine.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { markAppWritten } from "./MainRuntimeWorkspace.js";
 import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
@@ -168,4 +169,31 @@ export function registerOfficeFormatsIpc(
       });
     }
   );
+
+  handle("veloom:files:compareDocuments", async (_e, input: DocumentCompareRequest) => {
+    try {
+      const safeRoot = await assertInside(input.projectRoot, input.projectRoot);
+      const safeBase = await assertInside(input.basePath, safeRoot);
+      const safeTarget = await assertInside(input.targetPath, safeRoot);
+      const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+      return await compareWorkspaceDocuments(
+        {
+          projectRoot: safeRoot,
+          basePath: safeBase,
+          targetPath: safeTarget,
+          sheetAlignMode: input.sheetAlignMode,
+        },
+        {
+          dataDir: rt.dataDir,
+          allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
+          protectedFilePatterns: policy?.protectedFilePatterns,
+        }
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
 }

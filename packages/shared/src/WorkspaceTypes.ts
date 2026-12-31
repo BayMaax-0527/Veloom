@@ -246,6 +246,70 @@ export interface SaveEmlAttachmentResult {
   error?: string;
 }
 
+export type DocumentCompareSheetAlignMode = "coordinate" | "first_column_key";
+
+export interface DocumentCompareRequest {
+  projectRoot: string;
+  basePath: string;
+  targetPath: string;
+  sheetAlignMode?: DocumentCompareSheetAlignMode;
+}
+
+export interface DocumentCompareWordSpan {
+  kind: "equal" | "added" | "removed";
+  value: string;
+}
+
+export interface DocumentCompareTextHunk {
+  id: string;
+  kind: "added" | "removed" | "modified";
+  locationLabel: string;
+  baseLocation?: string;
+  targetLocation?: string;
+  baseText: string;
+  targetText: string;
+  wordDiff?: DocumentCompareWordSpan[];
+}
+
+export interface DocumentCompareCellChange {
+  rowKey?: string;
+  address: string;
+  baseValue: string;
+  targetValue: string;
+  baseFormula?: string;
+  targetFormula?: string;
+}
+
+export interface DocumentCompareSheetDiff {
+  sheetName: string;
+  status: "added" | "removed" | "modified" | "unchanged";
+  changedCells: DocumentCompareCellChange[];
+  truncated?: boolean;
+}
+
+export interface DocumentCompareResult {
+  ok: boolean;
+  kind?: "text" | "spreadsheet";
+  baseFileName?: string;
+  targetFileName?: string;
+  baseRelativePath?: string;
+  targetRelativePath?: string;
+  sheetAlignMode?: DocumentCompareSheetAlignMode;
+  summary?: {
+    addedCount: number;
+    removedCount: number;
+    modifiedCount: number;
+    totalChanges: number;
+    identical: boolean;
+    elapsedMs: number;
+  };
+  textHunks?: DocumentCompareTextHunk[];
+  sheetDiffs?: DocumentCompareSheetDiff[];
+  truncated?: boolean;
+  aiReviewPrompt?: string;
+  error?: string;
+}
+
 export interface ExportMarkdownTableXlsxInput {
   headers: string[];
   rows: string[][];
