@@ -28,6 +28,7 @@ import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
+import { subscribeDocumentCompare } from "./DocumentCompareEvents.js";
 import { clearEditorDraft, migrateEditorDraft } from "./EditorDrafts.js";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -394,11 +395,17 @@ export function RightWorkbenchPane({
     setActiveTabId(existing?.id ?? "files");
   }, []);
 
-  const openOrFocusChanges = useCallback((subTab: "git" | "drafts" = "git", replaceGuideId?: string) => {
+  const openOrFocusChanges = useCallback((subTab?: "git" | "drafts", replaceGuideId?: string) => {
     const existing = tabsRef.current.find((t) => t.kind === "changes");
     setTabs((prev) => upsertChangesTab(prev, subTab, replaceGuideId));
     setActiveTabId(existing?.id ?? "changes");
   }, []);
+
+  useEffect(() => {
+    return subscribeDocumentCompare(() => {
+      openOrFocusChanges();
+    });
+  }, [openOrFocusChanges]);
 
   const openTerminalTab = useCallback((replaceGuideId?: string) => {
     const id = `terminal:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;

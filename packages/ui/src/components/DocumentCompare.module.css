@@ -1,0 +1,425 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .compareRoot {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--vl-bg);
+    color: var(--vl-ink);
+  }
+
+  .pickerBar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-3);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-side);
+    flex-shrink: 0;
+  }
+
+  .pickerGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: end;
+    gap: var(--vl-space-2);
+  }
+
+  .pickerSlot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1);
+    min-width: 0;
+    padding: var(--vl-space-1);
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid transparent;
+  }
+
+  .pickerSlotDropActive {
+    border-color: var(--vl-accent-border);
+    background: var(--vl-accent-soft);
+  }
+
+  .pickerLabel {
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-muted);
+  }
+
+  .pickerSelect {
+    width: 100%;
+    height: var(--vl-control-sm);
+    padding: 0 var(--vl-space-2);
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border);
+    background: var(--vl-surface);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+    min-width: 0;
+  }
+
+  .pickerSelect:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .swapBtn {
+    width: var(--vl-control-sm);
+    height: var(--vl-control-sm);
+    margin-bottom: var(--vl-space-1);
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border);
+    background: var(--vl-surface);
+    color: var(--vl-ink-2);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .swapBtn:hover:not(:disabled) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .swapBtn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .controlsRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+  }
+
+  .controlsLeft {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--vl-space-2);
+    min-width: 0;
+  }
+
+  .controlsRight {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--vl-space-2);
+  }
+
+  .statsPill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    padding: var(--vl-space-1) var(--vl-space-2);
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-card-fill);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .runBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    height: var(--vl-control-sm);
+    padding: 0 var(--vl-space-3);
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border);
+    background: var(--vl-surface);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    cursor: pointer;
+  }
+
+  .runBtn:hover:not(:disabled) {
+    background: var(--vl-hover);
+  }
+
+  .runBtn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .aiReviewBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    height: var(--vl-control-sm);
+    padding: 0 var(--vl-space-3);
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-primary-bg);
+    color: var(--vl-primary-fg);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    cursor: pointer;
+  }
+
+  .aiReviewBtn:hover:not(:disabled) {
+    background: var(--vl-primary-bg-hover);
+  }
+
+  .aiReviewBtn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .bodyScroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--vl-space-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-3);
+  }
+
+  .stateBox {
+    flex: 1;
+    min-height: 160px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-6);
+    text-align: center;
+    color: var(--vl-muted);
+    font-size: var(--vl-text-sm);
+  }
+
+  .identicalBanner {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-success-border);
+    background: var(--vl-success-soft);
+    color: var(--vl-success-ink);
+    font-size: var(--vl-text-xs);
+  }
+
+  .warnBanner {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-2) var(--vl-space-3);
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-warn-border);
+    background: var(--vl-warn-soft);
+    color: var(--vl-warn-label);
+    font-size: var(--vl-text-xs);
+  }
+
+  .errorBanner {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-danger-border);
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger-ink);
+    font-size: var(--vl-text-xs);
+  }
+
+  .hunkCard {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-surface);
+    overflow: hidden;
+  }
+
+  .hunkHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-1-5) var(--vl-space-3);
+    background: var(--vl-side);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+    font-size: var(--vl-text-2xs);
+  }
+
+  .hunkLoc {
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kindBadge {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--vl-space-0-5) var(--vl-space-1-5);
+    border-radius: var(--vl-radius-xs);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    flex-shrink: 0;
+  }
+
+  .kindAdded {
+    background: var(--vl-diff-add-bg);
+    color: var(--vl-success-ink);
+  }
+
+  .kindRemoved {
+    background: var(--vl-diff-del-bg);
+    color: var(--vl-danger-ink);
+  }
+
+  .kindModified {
+    background: var(--vl-warn-soft);
+    color: var(--vl-warn-label);
+  }
+
+  .hunkBody {
+    padding: var(--vl-space-3);
+    font-size: var(--vl-text-xs);
+    line-height: 1.65;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--vl-ink);
+  }
+
+  .wordAdded {
+    background: var(--vl-diff-add-bg);
+    color: var(--vl-ink);
+    border-radius: var(--vl-radius-xs);
+    padding: 0 var(--vl-space-0-5);
+  }
+
+  .wordRemoved {
+    background: var(--vl-diff-del-bg);
+    color: var(--vl-danger-ink);
+    text-decoration: line-through;
+    border-radius: var(--vl-radius-xs);
+    padding: 0 var(--vl-space-0-5);
+  }
+
+  .sideBySideGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+  }
+
+  .sideCell {
+    padding: var(--vl-space-2) var(--vl-space-3);
+    font-size: var(--vl-text-xs);
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .sideCellLeft {
+    border-inline-end: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-bg);
+  }
+
+  .sideCellRight {
+    background: var(--vl-surface);
+  }
+
+  .sideColLabel {
+    display: block;
+    margin-bottom: var(--vl-space-1);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    font-weight: var(--vl-weight-medium);
+  }
+
+  .sheetCard {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-surface);
+    overflow: hidden;
+  }
+
+  .sheetHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-2) var(--vl-space-3);
+    background: var(--vl-side);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+  }
+
+  .cellTable {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--vl-text-xs);
+  }
+
+  .cellTable th {
+    text-align: left;
+    padding: var(--vl-space-1-5) var(--vl-space-3);
+    background: var(--vl-card-fill);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+    color: var(--vl-muted);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+  }
+
+  .cellTable td {
+    padding: var(--vl-space-1-5) var(--vl-space-3);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
+    vertical-align: top;
+    word-break: break-word;
+  }
+
+  .cellTable tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .cellAddr {
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+    white-space: nowrap;
+  }
+
+  .cellRowKey {
+    display: block;
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    font-weight: var(--vl-weight-regular);
+  }
+
+  .cellOld {
+    background: var(--vl-diff-del-bg);
+    color: var(--vl-danger-ink);
+  }
+
+  .cellNew {
+    background: var(--vl-diff-add-bg);
+    color: var(--vl-success-ink);
+  }
+
+  .cellFormula {
+    display: block;
+    margin-top: var(--vl-space-0-5);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+}

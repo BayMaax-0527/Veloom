@@ -299,21 +299,22 @@ export function upsertFilesTab(prev: readonly RightTabItem[], replaceGuideId?: s
 
 export function upsertChangesTab(
   prev: readonly RightTabItem[],
-  subTab: "git" | "drafts" = "git",
+  subTab?: "git" | "drafts",
   replaceGuideId?: string
 ): RightTabItem[] {
   if (prev.some((t) => t.kind === "changes")) {
-    const updated = prev.map((t) =>
-      t.kind === "changes" ? { ...t, initialSubTab: subTab, subTabSeq: (t.subTabSeq ?? 0) + 1 } : t
-    );
+    const updated = subTab
+      ? prev.map((t) =>
+          t.kind === "changes" ? { ...t, initialSubTab: subTab, subTabSeq: (t.subTabSeq ?? 0) + 1 } : t
+        )
+      : [...prev];
     return replaceGuideId ? updated.filter((t) => t.id !== replaceGuideId) : updated;
   }
   const changesTab: RightTabItem = {
     id: "changes",
     kind: "changes",
     title: translate("dr.pane.changesReview"),
-    initialSubTab: subTab,
-    subTabSeq: 1,
+    ...(subTab ? { initialSubTab: subTab, subTabSeq: 1 } : {}),
   };
   return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? changesTab : t)) : [...prev, changesTab];
 }
