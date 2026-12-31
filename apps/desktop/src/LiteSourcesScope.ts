@@ -10,8 +10,8 @@ import {
 import { windowStart } from "@veloom/context-loom/core/WindowAging";
 import type { LiteSource, LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
-import { forgetTemporaryBuffer } from "./LiteTemporaryBuffer.js";
 import type { Access } from "./CoreAccess.js";
+import { forgetTemporaryBuffer } from "./LiteTemporaryBuffer.js";
 
 /** The cursor contains coverage and erasure metadata only. It never authorizes a source. */
 export interface SourceCursor {
@@ -59,7 +59,7 @@ function cursor(value: unknown): Partial<SourceCursor> {
 function storedSources(store: LoomLiteDb) {
   return store.db
     .prepare(
-      "SELECT source_id,category,domain,collection_state,access_tier,project_scope_id,cursor_token,last_synced_at,last_gap_note FROM sources_cursor WHERE category NOT IN ('agent_decision','supplement')"
+      "SELECT source_id,category,domain,collection_state,access_tier,project_scope_id,cursor_token,last_synced_at,last_gap_note FROM sources_cursor WHERE category NOT IN ('agent_decision','supplement','owner_override')"
     )
     .all() as unknown as Omit<Required<LiteSource>, "plan_cache_json">[];
 }
