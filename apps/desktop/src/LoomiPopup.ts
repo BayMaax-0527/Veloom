@@ -8,7 +8,8 @@ import { app, BrowserWindow, nativeTheme, screen } from "electron";
 import { readComputerUsePolicy } from "./ComputerUseRuntime.js";
 import { attachWindowResilience } from "./CrashGuard.js";
 import { resolveTrustedDevUrl } from "./CrashGuardPolicy.js";
-import { selectFiles } from "./LoomiFiles.js";
+import { inspectLoomiReplication, selectFiles } from "./LoomiFiles.js";
+import { controlLoomiReplication, getLoomiReplication } from "./LoomiReplication.js";
 import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
 import { ExternalSelectionEpochGate, readMacExternalSelection } from "./MacExternalSelection.js";
 import { type MainRuntime, sendEvent } from "./MainRuntime.js";
@@ -82,7 +83,67 @@ export function registerLoomiPopup(
   rt: MainRuntime,
   setPopupReply: (sender: Electron.WebContents, id: string) => void
 ) {
+  const popupReply = (
+    sender: Electron.WebContents,
+    result: import("@veloom/shared/LoomLite.js").LiteView,
+    domain: "work" | "personal"
+  ) => {
+    // Concurrent main-window replies are never suitable fallbacks for this request.
+    const id = "replyId" in result ? result.replyId : undefined;
+    const reply = result.turns.find(
+      (t) => t.id === id && t.role === "assistant_reply" && t.domain === domain
+    );
+    if (!reply)
+      throw new Error(
+        `回复暂不可见，请在 ${getLoomiDisplayName(rt.cachedPreferences.loomiAppearance)} 中核对。`
+      );
+    const turnCards = result.cards.filter((c) => c.turnId === id && c.state !== "dismissed");
+    const risk = turnCards.find((c) => c.facets.sensitive)?.facets.sensitive;
+    const actionable =
+      turnCards.find((c) => c.facets.replyDrafts?.length || c.facets.filePlans?.length) ??
+      turnCards.find((c) => c.workId) ??
+      turnCards[0];
+    const draft = actionable?.facets.replyDrafts?.[0];
+    const plan = actionable?.facets.filePlans?.[0];
+    const product =
+      actionable?.facets.tables?.[0] ?? actionable?.facets.artifacts?.[0] ?? actionable?.facets.events?.[0];
+    const target = actionable
+      ? {
+          cardId: actionable.id,
+          workId: actionable.workId,
+          productId: draft?.id ?? plan?.id ?? product?.id,
+          label: draft
+            ? "在主窗口审阅回信草稿"
+            : plan
+              ? "在主窗口审阅文件改动"
+              : product
+                ? "在主窗口查看成果"
+                : actionable.workId
+                  ? "在主窗口查看这项工作"
+                  : "在主窗口查看记忆与依据",
+        }
+      : undefined;
+    setPopupReply(sender, reply.id);
+    return { text: reply.text, turnId: reply.id, domain, risk, ...(target ? { target } : {}) };
+  };
   rt.clearLoomiExternalSelection = () => clearLoomiExternalSelection(rt);
+  registerTypedIpc(rt, "veloom:loomi:getReplication", (_event, scope) => getLoomiReplication(rt, scope), {
+    scope: "main-or-loomi",
+  });
+  registerTypedIpc(
+    rt,
+    "veloom:loomi:controlReplication",
+    async (event, sessionId, action) => {
+      const { ok, error, view, domain } = await controlLoomiReplication(
+        rt,
+        sessionId,
+        action,
+        event.sender === rt.loomiPopup?.webContents
+      );
+      return { ok, error, ...(view && domain ? { reply: popupReply(event.sender, view, domain) } : {}) };
+    },
+    { scope: "main-or-loomi" }
+  );
   registerTypedIpc(rt, "veloom:loomi:drop", (event, paths) => selectFiles(event.sender, paths), {
     scope: "main-or-loomi",
   });
@@ -193,43 +254,7 @@ export function registerLoomiPopup(
           }
         : undefined;
       const result = await rt.loomCore.lite({ ...safeOptions, op: "chat", text, domain }, true);
-      // Concurrent main-window replies are never suitable fallbacks for this request.
-      const id = "replyId" in result ? result.replyId : undefined;
-      const reply = result.turns.find(
-        (t) => t.id === id && t.role === "assistant_reply" && t.domain === domain
-      );
-      if (!reply)
-        throw new Error(
-          `回复暂不可见，请在 ${getLoomiDisplayName(rt.cachedPreferences.loomiAppearance)} 中核对。`
-        );
-      const turnCards = result.cards.filter((c) => c.turnId === id && c.state !== "dismissed");
-      const risk = turnCards.find((c) => c.facets.sensitive)?.facets.sensitive;
-      const actionable =
-        turnCards.find((c) => c.facets.replyDrafts?.length || c.facets.filePlans?.length) ??
-        turnCards.find((c) => c.workId) ??
-        turnCards[0];
-      const draft = actionable?.facets.replyDrafts?.[0];
-      const plan = actionable?.facets.filePlans?.[0];
-      const product =
-        actionable?.facets.tables?.[0] ?? actionable?.facets.artifacts?.[0] ?? actionable?.facets.events?.[0];
-      const target = actionable
-        ? {
-            cardId: actionable.id,
-            workId: actionable.workId,
-            productId: draft?.id ?? plan?.id ?? product?.id,
-            label: draft
-              ? "在主窗口审阅回信草稿"
-              : plan
-                ? "在主窗口审阅文件改动"
-                : product
-                  ? "在主窗口查看成果"
-                  : actionable.workId
-                    ? "在主窗口查看这项工作"
-                    : "在主窗口查看记忆与依据",
-          }
-        : undefined;
-      setPopupReply(_event.sender, reply.id);
-      return { text: reply.text, turnId: reply.id, domain, risk, ...(target ? { target } : {}) };
+      return popupReply(_event.sender, result, domain);
     },
     { scope: "loomi-only" }
   );
@@ -270,7 +295,12 @@ export function registerLoomiPopup(
     (_event, requestId, optionId, sessionId) => {
       const resolver = rt.pendingPermissions.get(requestId);
       if (!resolver) return { ok: false };
-      if (sessionId && resolver.sessionId !== sessionId) return { ok: false };
+      if (
+        sessionId &&
+        resolver.sessionId !== sessionId &&
+        resolvePoolEventSession(rt, resolver.sessionId) !== sessionId
+      )
+        return { ok: false };
       if (!rt.loomCore.isPopupLoomiSession(resolvePoolEventSession(rt, resolver.sessionId)))
         return { ok: false };
       rt.pendingPermissions.delete(requestId);
@@ -286,7 +316,12 @@ export function registerLoomiPopup(
     (_event, requestId, decision, sessionId) => {
       const resolver = rt.pendingElicitations.get(requestId);
       if (!resolver) return { ok: false };
-      if (sessionId && resolver.sessionId !== sessionId) return { ok: false };
+      if (
+        sessionId &&
+        resolver.sessionId !== sessionId &&
+        resolvePoolEventSession(rt, resolver.sessionId) !== sessionId
+      )
+        return { ok: false };
       if (!rt.loomCore.isPopupLoomiSession(resolvePoolEventSession(rt, resolver.sessionId)))
         return { ok: false };
       rt.pendingElicitations.delete(requestId);
@@ -300,6 +335,13 @@ export function registerLoomiPopup(
       return { ok: true };
     },
     { scope: "loomi-only" }
+  );
+  registerTypedIpc(
+    rt,
+    "veloom:loomi:inspectReplication",
+    (event, paths, projectId, purpose) =>
+      inspectLoomiReplication(rt, event.sender, paths, projectId, purpose),
+    { scope: "main-or-loomi" }
   );
   registerTypedIpc(
     rt,

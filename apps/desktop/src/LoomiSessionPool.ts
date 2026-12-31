@@ -1,9 +1,65 @@
+import { hash } from "@veloom/context-loom/core/Contracts";
+import type { LiteView } from "@veloom/shared/LoomLite.js";
 import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import type { ProjectRecord } from "@veloom/shared/Types.js";
+import type { Access } from "./CoreAccess.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { closeLiveSession } from "./MainRuntimeEnv.js";
 import { disposeSessionMcpPool } from "./SessionMcpPool.js";
 import { resolveDefaultPersonalProject } from "./UserDataIsolation.js";
+
+export function computeLoomiExecutionScopes(params: {
+  providerId: string;
+  modelId: string | null | undefined;
+  thoughtLevel: string | null | undefined;
+  modeId?: string | null;
+  credentialFingerprint: string | null;
+  projectScope: [string, string] | null;
+  domain: LiteView["turns"][number]["domain"];
+  ownerName: string;
+  bindings: Access["auth"]["bindings"];
+  paused?: readonly string[];
+}): { poolSessionKey: string; historyGrantScope: string; legacyScope: string } {
+  const poolScope = hash(
+    "conversation-pool-scope",
+    params.providerId,
+    params.modelId ?? null,
+    params.thoughtLevel ?? null,
+    params.modeId ?? null,
+    params.credentialFingerprint,
+    params.projectScope,
+    params.domain,
+    params.ownerName,
+    params.bindings,
+    params.paused
+  );
+  const historyGrantScope = hash(
+    "conversation-grant-scope",
+    params.providerId,
+    params.credentialFingerprint,
+    params.projectScope,
+    params.domain,
+    params.ownerName,
+    params.bindings
+  );
+  const legacyScope = hash(
+    "conversation-scope",
+    params.providerId,
+    params.modelId ?? null,
+    params.thoughtLevel ?? null,
+    params.credentialFingerprint,
+    params.projectScope,
+    params.domain,
+    params.ownerName,
+    params.bindings,
+    params.paused
+  );
+  return {
+    poolSessionKey: loomiScopeSessionKey(poolScope),
+    historyGrantScope,
+    legacyScope,
+  };
+}
 
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_HOT_LOOMI_SESSIONS = 4;

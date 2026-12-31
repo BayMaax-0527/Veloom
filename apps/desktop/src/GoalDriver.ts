@@ -98,6 +98,44 @@ export class GoalDriver {
     return hydrated ? { ...hydrated } : null;
   }
 
+  findWaitingReplication(sessionId: string, mode: "replay" | "replicate", skillId?: string) {
+    const current = this.loadGoal(sessionId);
+    const matches = (goal: SessionGoalState) =>
+      goal.status === "waiting_user" &&
+      goal.replication?.mode === mode &&
+      goal.replication.skillId === skillId;
+    return current && matches(current) ? current : this.suspended.get(sessionId)?.findLast(matches);
+  }
+
+  hasPendingRun(sessionId: string, runId: string): boolean {
+    const goal = this.loadGoal(sessionId);
+    return (
+      (goal?.id === runId && goal.status !== "complete") ||
+      Boolean(this.suspended.get(sessionId)?.some((item) => item.id === runId))
+    );
+  }
+
+  // The workflow owns question IDs. Persist the same card with the matching
+  // foreground goal without invalidating the model's expectedRevision.
+  rememberReplicationQuestion(
+    sessionId: string,
+    question: SessionGoalState["question"],
+    answer?: string
+  ): void {
+    let goal = this.loadGoal(sessionId);
+    if (!goal?.replication) return;
+    if (question && goal.status === "active" && goal.activation === "armed") {
+      goal =
+        this.updateGoal(sessionId, { status: "waiting_user", expectedRevision: goal.revision }).goal ?? goal;
+    }
+    if (goal.status !== "waiting_user" || (!question && !goal.question)) return;
+    this.saveGoal(sessionId, {
+      ...goal,
+      question,
+      ...(answer ? { questionAnswers: [...(goal.questionAnswers ?? []), answer] } : {}),
+    });
+  }
+
   // Attachments can arrive after another goal or a repeated command. Remember
   // their message-local identities without changing the model's goal revision.
   rememberReplicationInputs(sessionId: string, runId: string, ids: string[]) {
@@ -131,13 +169,9 @@ export class GoalDriver {
     const previous = this.loadGoal(sessionId);
     const pending = this.suspended.get(sessionId) ?? [];
     const binding = options?.replication;
-    const related = (goal: SessionGoalState) =>
-      binding &&
-      goal.status === "waiting_user" &&
-      goal.replication?.mode === binding.mode &&
-      goal.replication.skillId === binding.skillId;
-    if (previous && related(previous)) return { ok: true, goal: previous };
-    const index = pending.findLastIndex(related);
+    const related = binding && this.findWaitingReplication(sessionId, binding.mode, binding.skillId);
+    if (related && previous?.id === related.id) return { ok: true, goal: previous };
+    const index = related ? pending.indexOf(related) : -1;
     const returning = index >= 0 ? pending.splice(index, 1)[0] : undefined;
     // Ordinary /goal replacements retain their existing behavior. A replication
     // command can temporarily take over without destroying an unfinished goal.
@@ -260,7 +294,7 @@ export class GoalDriver {
         nextActivation = "armed";
         nextBlockedChecks = 0;
         nextBlockedReason = undefined;
-        this.armSession(sessionId);
+        if (existing.activation !== "armed") this.armSession(sessionId);
       }
     } else if (patch.progressSummary?.trim()) {
       nextBlockedChecks = 0;
@@ -301,6 +335,7 @@ export class GoalDriver {
       ...(nextBlockedReason ? { blockedReason: nextBlockedReason } : {}),
       updatedAt: Date.now(),
     };
+    if (nextStatus !== "waiting_user" && nextStatus !== "paused") delete updated.question;
     if (!nextProgressSummary) delete updated.lastProgressSummary;
     if (!nextBlockedReason) delete updated.blockedReason;
 
@@ -338,6 +373,18 @@ export class GoalDriver {
     this.cancelPendingRound(sessionId);
     const current = this.loadGoal(sessionId) ?? existing;
     this.armSession(sessionId);
+    if (current.question && current.replication) {
+      this.disarmSession(sessionId);
+      const waiting: SessionGoalState = {
+        ...current,
+        status: "waiting_user",
+        activation: "disarmed",
+        revision: current.revision + 1,
+        updatedAt: Date.now(),
+      };
+      this.saveGoal(sessionId, waiting);
+      return { ok: true, goal: waiting };
+    }
     const maxRounds =
       current.roundCount >= current.maxRounds
         ? Math.min(MAX_GOAL_ROUNDS_CAP, current.roundCount + DEFAULT_GOAL_MAX_ROUNDS)
@@ -470,6 +517,65 @@ export class GoalDriver {
     this.cancelledRoundItemIds.clear();
   }
 
+  // Loomi owns its live request rather than a chat-session dispatcher.
+  // Claim each continuation synchronously under the same goal and budget.
+  takeForegroundRound(sessionId: string): string | undefined {
+    if (this.opts.isQuitting?.()) return;
+    const round = this.prepareNextRound(sessionId);
+    if (!round) return;
+    this.saveGoal(sessionId, round.nextGoal);
+    return buildGoalRoundPrompt(round.nextGoal);
+  }
+
+  private prepareNextRound(sessionId: string) {
+    const latest = this.loadGoal(sessionId);
+    if (!latest || latest.activation !== "armed" || latest.status !== "active") return;
+    if (latest.roundCount >= latest.maxRounds) {
+      this.disarmSession(sessionId);
+      this.saveGoal(sessionId, {
+        ...latest,
+        status: "paused",
+        activation: "disarmed",
+        revision: latest.revision + 1,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+    const startedAt = this.armedSince.get(sessionId);
+    if (startedAt && Date.now() - startedAt > MAX_GOAL_ARMED_MS) {
+      this.disarmSession(sessionId);
+      this.saveGoal(sessionId, {
+        ...latest,
+        status: "paused",
+        activation: "disarmed",
+        lastProgressSummary: "已达到连续目标单次安全运行时长上限（4 小时），已自动暂停。",
+        revision: latest.revision + 1,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+    const budgetReason = this.opts.checkBudget?.(sessionId) ?? null;
+    if (budgetReason) {
+      this.disarmSession(sessionId);
+      this.saveGoal(sessionId, {
+        ...latest,
+        status: "paused",
+        activation: "disarmed",
+        lastProgressSummary: budgetReason,
+        revision: latest.revision + 1,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+
+    const nextGoal: SessionGoalState = {
+      ...latest,
+      roundCount: latest.roundCount + 1,
+      updatedAt: Date.now(),
+    };
+    return { latest, nextGoal };
+  }
+
   private async driveNextRound(sessionId: string, waitController: AbortController): Promise<void> {
     try {
       if (this.opts.waitForTreeWork) {
@@ -483,51 +589,9 @@ export class GoalDriver {
       if (!inbox) return;
 
       this.purgeQueuedGoalRounds(sessionId, true);
-      const latest = this.loadGoal(sessionId);
-      if (!latest || latest.activation !== "armed" || latest.status !== "active") return;
-      if (latest.roundCount >= latest.maxRounds) {
-        this.disarmSession(sessionId);
-        this.saveGoal(sessionId, {
-          ...latest,
-          status: "paused",
-          activation: "disarmed",
-          revision: latest.revision + 1,
-          updatedAt: Date.now(),
-        });
-        return;
-      }
-      const startedAt = this.armedSince.get(sessionId);
-      if (startedAt && Date.now() - startedAt > MAX_GOAL_ARMED_MS) {
-        this.disarmSession(sessionId);
-        this.saveGoal(sessionId, {
-          ...latest,
-          status: "paused",
-          activation: "disarmed",
-          lastProgressSummary: "已达到连续目标单次安全运行时长上限（4 小时），已自动暂停。",
-          revision: latest.revision + 1,
-          updatedAt: Date.now(),
-        });
-        return;
-      }
-      const budgetReason = this.opts.checkBudget?.(sessionId) ?? null;
-      if (budgetReason) {
-        this.disarmSession(sessionId);
-        this.saveGoal(sessionId, {
-          ...latest,
-          status: "paused",
-          activation: "disarmed",
-          lastProgressSummary: budgetReason,
-          revision: latest.revision + 1,
-          updatedAt: Date.now(),
-        });
-        return;
-      }
-
-      const nextGoal: SessionGoalState = {
-        ...latest,
-        roundCount: latest.roundCount + 1,
-        updatedAt: Date.now(),
-      };
+      const round = this.prepareNextRound(sessionId);
+      if (!round) return;
+      const { latest, nextGoal } = round;
       const settledNotices = inbox.drainWhere((item) => item.source === "subagent-completed");
       const basePrompt = buildGoalRoundPrompt(nextGoal);
       const combinedPrompt =

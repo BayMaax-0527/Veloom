@@ -171,7 +171,7 @@ async function fixture(t: TestContext, python?: string) {
     trimmed: string,
     files: string[] = [],
     path = project.path,
-    options: Pick<Parameters<typeof openDirectWorkspace>[0], "webSearch" | "access"> = {}
+    options: Pick<Parameters<typeof openDirectWorkspace>[0], "webSearch" | "access" | "managed"> = {}
   ) => {
     const prior = messages.get(sessionId) ?? [];
     const attachments = files.map((path): PromptAttachment => ({ id: path, path, kind: "file", name: path }));
@@ -430,6 +430,11 @@ test("replication: attachment scope starts at the latest explicit command and in
     ["/old", "/supplement"]
   );
   assert.deepEqual([...currentReplicationInputs("继续", [], stacked, allowed, "missing").keys()], []);
+  const paused = [
+    stacked[0],
+    { id: "chat", role: "user", content: "unrelated", attachments: [file("/current")] },
+  ];
+  assert.deepEqual([...currentReplicationInputs("继续", [], paused, allowed, "0").keys()], ["/old"]);
   const resumed = [
     ...stacked,
     { id: "2", role: "user", content: "/replicate", attachments: [file("/supplement")] },
@@ -811,4 +816,36 @@ test("only task-selected paths in complete Python arguments can resolve masked r
   });
   assert.deepEqual(replicationPythonArgs(args, undefined, shield), args);
   assert.deepEqual(replicationPythonArgs(args, pick), args);
+});
+
+test("managed Loomi starts a replication with goals, but ordinary turns keep their original tools", async (t) => {
+  const { open, project, goalDriver } = await fixture(t);
+  const id = "loomi:replication:managed";
+  const normal = await open("loomi:ordinary", "hello", [], project.path, { managed: true });
+  assert.ok(!normal.toolset.tools.some((tool) => tool.name === "veloom_update_goal"));
+  await normal.toolset.dispose();
+  const ws = await open(id, "/replicate", [], project.path, { managed: true });
+  assert.equal(goalDriver.getGoal(id)?.replication?.mode, "replicate");
+  assert.ok(ws.toolset.tools.some((tool) => tool.name === "veloom_update_goal"));
+  assert.ok(!ws.toolset.tools.some((tool) => tool.name === "veloom_send_session_message"));
+  await ws.toolset.dispose();
+});
+
+test("active progress reports preserve the elapsed time of the current run", async (t) => {
+  const { goalDriver } = await fixture(t);
+  const time = Date.now();
+  let elapsed = 0;
+  t.mock.method(Date, "now", () => time + elapsed);
+  const start = goalDriver.createGoal("continuous", "monthly", 30, { replication: { mode: "replicate" } })
+    .goal!;
+  elapsed = 3 * 3600000;
+  const running = goalDriver.updateGoal("continuous", {
+    expectedRevision: start.revision,
+    status: "active",
+    progressSummary: "1/2",
+  });
+  assert.ok(running.ok);
+  elapsed += 2 * 3600000;
+  assert.equal(goalDriver.takeForegroundRound("continuous"), undefined);
+  assert.equal(goalDriver.getGoal("continuous")?.status, "paused");
 });

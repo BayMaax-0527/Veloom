@@ -699,6 +699,18 @@ export interface VeloomApi {
     ) => () => void;
   };
   loomiPopup: {
+    getReplication: (
+      scope: import("./LoomLite.js").LoomiReplicationScope
+    ) => Promise<import("./LoomLite.js").LoomiReplicationState>;
+    controlReplication: (
+      sessionId: string,
+      action: import("./LoomLite.js").LoomiReplicationAction
+    ) => Promise<{
+      ok: boolean;
+      error?: string;
+      reply?: Awaited<ReturnType<VeloomApi["loomiPopup"]["chat"]>>;
+    }>;
+    onReplicationChanged: (listener: (sessionId: string) => void) => () => void;
     stop: (requestId: string) => Promise<void>;
     hide: () => Promise<void>;
     setPinned: (pinned: boolean) => Promise<{ pinned: boolean }>;
@@ -712,6 +724,11 @@ export interface VeloomApi {
       decision: ElicitationDecisionPayload,
       sessionId?: string
     ) => Promise<{ ok: boolean }>;
+    inspectReplication?: (
+      paths: string[],
+      projectId?: string,
+      purpose?: "replicate" | "replay"
+    ) => Promise<LocalAttachmentIntakeResult>;
     listProjectFiles?: () => Promise<Array<{ name: string; relativePath: string }>>;
     onEvent?: (listener: (event: StreamEvent) => void) => () => void;
     onExternalSelection?: (

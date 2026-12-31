@@ -6,9 +6,9 @@ import {
   readBoundedZipText,
   type ZipByteTracker,
 } from "@veloom/shared/SafeOfficeZip.js";
-import { isBlockedSensitiveHostPath, isContainedPath, isProtectedSensitiveFile } from "./SecurityRules.js";
-import { resolveReadOnlyMountedPath } from "./ProjectMountTable.js";
 import { resolvePdfJsNodeAssetOptions } from "./PdfJsNodeOptions.js";
+import { resolveReadOnlyMountedPath } from "./ProjectMountTable.js";
+import { isBlockedSensitiveHostPath, isContainedPath, isProtectedSensitiveFile } from "./SecurityRules.js";
 
 export const DOCUMENT_RENDER_TOOL_NAME = "veloom_document_render";
 export const DOCUMENT_CONVERT_TOOL_NAME = "veloom_document_convert";
@@ -25,6 +25,7 @@ export const RENDERABLE_EXTS = new Set([
   ".docx",
   ".doc",
   ".xlsx",
+  ".xlsm",
   ".xls",
   ".pptx",
   ".ppt",
@@ -69,7 +70,7 @@ export const OFFICE_DOCUMENT_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
     concurrencySafe: true,
     timeoutMs: 90_000,
     description:
-      "Render pages of any authorized PDF or Office document (.docx, .xlsx, .pptx, .odt, .ods, .odp, .pdf) inside the workspace to PNG images for visual layout inspection. Default pages 1..4 (max 8 pages per call).",
+      "Render pages of any authorized PDF or Office document (.docx, .xlsx, .xlsm, .pptx, .odt, .ods, .odp, .pdf) inside the workspace to PNG images for visual layout inspection. For replication inspect the current draft or reference. Presentations and Word default to pages 1..3, fetched in batches of up to 4. Excel accepts sheet, range or chart. Ordinary rendering defaults to 1..4 (max 8).",
     inputSchema: {
       type: "object",
       properties: {
@@ -79,8 +80,11 @@ export const OFFICE_DOCUMENT_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
         },
         pages: {
           anyOf: [{ type: "array", items: { type: "number" } }, { type: "string" }],
-          description: "Optional 1-based page numbers (e.g. [1, 2, 3] or '1-4'); defaults to 1..4, max 8",
+          description: "Optional 1-based page numbers (e.g. [1, 2, 3] or '1-4')",
         },
+        sheet: { type: "string", description: "Worksheet name or 1-based number" },
+        range: { type: "string", description: "Excel A1 range, optionally qualified with the sheet name" },
+        chart: { type: "string", description: "Excel chart name, title or 1-based number" },
         dpi: {
           type: "number",
           description: "Rasterization DPI (72..220, default 144)",
@@ -159,6 +163,7 @@ function assertNotSensitivePath(targetPath: string, patterns?: string[]): void {
 export async function resolveAuthorizedOfficePath(params: {
   projectRoot: string;
   rawPath: string;
+  scratchDir?: string;
   mode: "read" | "write";
   allowMissing?: boolean;
   authorizedLocalPaths?: ReadonlySet<string>;
@@ -172,6 +177,23 @@ export async function resolveAuthorizedOfficePath(params: {
   const realRoot = await realpath(resolvedRoot);
   const candidate = isAbsolute(cleaned) ? resolve(cleaned) : resolve(realRoot, cleaned);
 
+  if (params.mode === "read" && params.scratchDir) {
+    const scratch = await realpath(params.scratchDir);
+    const draft = resolve(scratch, cleaned);
+    if (
+      isContainedPath(draft, scratch) &&
+      (isAbsolute(cleaned) ||
+        (!(await lstat(candidate).catch(() => null)) && (await lstat(draft).catch(() => null))?.isFile()))
+    ) {
+      const resolved = await resolveAuthorizedOfficePath({
+        projectRoot: scratch,
+        rawPath: draft,
+        mode: "read",
+        protectedFilePatterns: params.protectedFilePatterns,
+      });
+      return { ...resolved, insideProject: false };
+    }
+  }
   const insideByResolved = isContainedPath(candidate, resolvedRoot);
   const insideByReal = isContainedPath(candidate, realRoot);
 
@@ -281,12 +303,12 @@ export async function resolveAuthorizedOfficePath(params: {
   return { path: realTarget, relativePath: normalizedRel, insideProject: true };
 }
 
-export function parseRequestedPages(raw: unknown): number[] {
+export function parseRequestedPages(raw: unknown, limit = MAX_RENDER_PAGES): number[] {
   const picked: number[] = [];
   const pushPage = (n: number) => {
     const int = Math.floor(n);
     if (!Number.isFinite(int) || int < 1 || int > 9999) return;
-    if (!picked.includes(int) && picked.length < MAX_RENDER_PAGES) {
+    if (!picked.includes(int) && picked.length < limit) {
       picked.push(int);
     }
   };
@@ -302,7 +324,7 @@ export function parseRequestedPages(raw: unknown): number[] {
       if (range) {
         const lo = Math.max(1, Number(range[1]));
         const hi = Math.min(9999, Number(range[2]));
-        for (let p = lo; p <= hi && picked.length < MAX_RENDER_PAGES; p += 1) {
+        for (let p = lo; p <= hi && picked.length < limit; p += 1) {
           pushPage(p);
         }
       } else if (/^\d+$/.test(part.trim())) {

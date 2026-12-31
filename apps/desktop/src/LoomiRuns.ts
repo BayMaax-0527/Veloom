@@ -1,16 +1,22 @@
-import { surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
-import { t } from "@veloom/shared/I18nRuntime.js";
 import { randomUUID } from "node:crypto";
 import type { ApiMaterialProgress } from "@veloom/acp-gateway";
 import { check, key } from "@veloom/context-loom/core/Contracts";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { insertTurn } from "@veloom/context-loom/lite/LoomWork";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import type { LiteArtifactView, LiteDomain, LiteExecution, LiteRequest } from "@veloom/shared/LoomLite.js";
+import { surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import type {
   ElicitationRequestPayload,
   PermissionRequestPayload,
   StreamEvent,
 } from "@veloom/shared/Types.js";
+import {
+  isLoomiReplication,
+  loomiRunSessionId,
+  notifyLoomiReplication,
+  replicationRoute,
+} from "./LoomiReplication.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { clearTurnPermissions, closeLiveSession, showDesktopNotification } from "./MainRuntime.js";
 import { bindPoolEventSession } from "./MainRuntimeWorkspace.js";
@@ -22,6 +28,7 @@ export interface ForegroundRun {
   sessionId: string;
   signal: AbortSignal;
   connect: () => void;
+  hasFollowup?: () => boolean;
   bindSession: (loomSessionKey: string) => () => void;
   update: (label: string, waiting?: boolean) => void;
   receipt: (label: string) => void;
@@ -36,6 +43,7 @@ type Active = {
   controller: AbortController;
   fingerprint: string;
   result: Promise<string>;
+  queued?: boolean;
   permissions: Map<string, PermissionRequestPayload>;
   elicitations: Map<string, ElicitationRequestPayload>;
 };
@@ -158,7 +166,7 @@ export class LoomiRuns {
       if ((!id || id === job.state.requestId) && (!popup || job.state.origin === "popup"))
         job.controller.abort();
   }
-  run(input: ChatInput, popup: boolean, execute: (run: ForegroundRun) => Promise<string>) {
+  run(input: ChatInput, popup: boolean, execute: (run: ForegroundRun) => Promise<string>): Promise<string> {
     const id = input.requestId ?? randomUUID(),
       origin = popup ? "popup" : "main",
       fingerprint = key(origin, input);
@@ -170,7 +178,7 @@ export class LoomiRuns {
     const { rt, store } = this,
       db = store.db;
     const userId = "request:" + key(id),
-      sessionId = "loomi:" + id,
+      sessionId = loomiRunSessionId(rt, input, id),
       replyId = randomUUID();
     const done = db.prepare("SELECT execution_json FROM agent_turns WHERE turn_id=?").get(userId);
     if (done) {
@@ -179,7 +187,17 @@ export class LoomiRuns {
       check(record.replyId, "上一次执行中断，请先核对已完成的操作。");
       return Promise.resolve(String(record.replyId));
     }
+    const replication = isLoomiReplication(sessionId);
+    if (replication) {
+      const active = Array.from(this.active.values()).find((item) => item.sessionId === sessionId);
+      if (active) {
+        active.queued = true;
+        rt.sessionWorkflows.yieldQuestionForSteer(sessionId);
+        return active.result.then(() => this.run(input, popup, execute));
+      }
+    }
     const state: LiteExecution = {
+      ...(replication ? { sessionId } : {}),
       requestId: id,
       origin,
       startedAt: Date.now(),
@@ -203,6 +221,7 @@ export class LoomiRuns {
     const receipts: string[] = [];
     const coverage: Record<string, ApiMaterialProgress> = Object.create(null);
     const metadata = {
+      ...(replication ? { route: replicationRoute(input) } : {}),
       scope: undefined as string | undefined,
       workspace: undefined as string | undefined,
       coverage,
@@ -213,7 +232,10 @@ export class LoomiRuns {
       receipts,
     };
     const save = (status: string, replyId?: string) => {
-      db.prepare("UPDATE agent_turns SET execution_json=? WHERE turn_id=?").run(
+      const checkpoint = replication
+        ? "json_set(?,'$.activeGoal',json_extract(execution_json,'$.activeGoal'),'$.inputs',json_extract(execution_json,'$.inputs'))"
+        : "?";
+      db.prepare(`UPDATE agent_turns SET execution_json=${checkpoint} WHERE turn_id=?`).run(
         JSON.stringify({
           ...metadata,
           saved: status === "running" ? metadata.saved : undefined,
@@ -237,6 +259,7 @@ export class LoomiRuns {
       showDesktopNotification(title, detail, () => rt.openLoomiTarget?.({}));
     };
     const run: ForegroundRun = {
+      hasFollowup: () => Boolean(this.active.get(id)?.queued),
       connect: () => {
         signal.throwIfAborted();
         rt.activeTurns.set(sessionId, controller);
@@ -354,6 +377,7 @@ export class LoomiRuns {
         signal.throwIfAborted();
         return await execute(run);
       } catch (error) {
+        if (replication) rt.goalDriver?.onTurnSettled(sessionId, signal.aborted ? "cancelled" : "error");
         if (db.isOpen) {
           const seen = db.prepare("SELECT execution_json FROM agent_turns WHERE turn_id=?").get(userId);
           if (!seen || !JSON.parse(String(seen.execution_json)).replyId) {
@@ -387,17 +411,21 @@ export class LoomiRuns {
           signal.removeEventListener("abort", abort);
           clearTurnPermissions(rt, sessionId);
           await closeLiveSession(rt, sessionId).catch(() => {});
-          rt.apiSessionApprovedPermissions.delete(sessionId);
+          const goal = replication ? rt.goalDriver?.getGoal(sessionId) : null;
+          if (!goal?.replication || goal.status === "complete")
+            rt.apiSessionApprovedPermissions.delete(sessionId);
           rt.activeTurns.delete(sessionId);
           rt.onComputerUseTurnEnded?.(sessionId);
           rt.loomiStreams?.delete(sessionId);
         }
         this.active.delete(id);
+        if (replication) notifyLoomiReplication(rt, sessionId);
         this.notify();
       }
     });
     this.active.set(id, { state, sessionId, controller, fingerprint, result, permissions, elicitations });
 
+    if (replication) notifyLoomiReplication(rt, sessionId);
     this.notify();
     return result;
   }

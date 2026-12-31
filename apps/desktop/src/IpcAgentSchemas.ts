@@ -16,7 +16,7 @@ const hasInput = ([, text, attachments]: [string, string, unknown[]?, unknown?])
 const missingInput = { message: "消息内容或附件不能同时为空" };
 const emptyTuple = z.tuple([]);
 
-const userQuestionSubmitSchema = z.strictObject({
+export const userQuestionSubmitSchema = z.strictObject({
   requestId: boundedId.optional(),
   selectedOptions: z.array(z.string().max(2000)).max(64).optional(),
   customText: z.string().max(40_000).optional(),

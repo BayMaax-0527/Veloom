@@ -9,6 +9,7 @@ import { executeJobTool } from "./JobTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import { type LiveSessionEntry, type MainRuntime, markAppWritten } from "./MainRuntime.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
+import { executeOfficeDocumentTool } from "./OfficeDocumentTools.js";
 import { executePdfDocumentTool, PDF_EDIT_TOOL_NAME, PDF_READ_TOOL_NAME } from "./PdfDocumentTools.js";
 import { executeSavePersonalSkillTool } from "./PersonalSkillTool.js";
 import { executePortablePythonTool } from "./PortableRuntimeTools.js";
@@ -193,7 +194,7 @@ export function createAcpHostWorkspaceToolHandler(
       };
     }
 
-    if (name === PDF_READ_TOOL_NAME || name === PDF_EDIT_TOOL_NAME) {
+    if (name === PDF_READ_TOOL_NAME || name === PDF_EDIT_TOOL_NAME || name === "veloom_document_render") {
       if (name === PDF_EDIT_TOOL_NAME && isLoomi) {
         return { isError: true, outputText: "当前会话不支持原地编辑 PDF 文档" };
       }
@@ -210,6 +211,34 @@ export function createAcpHostWorkspaceToolHandler(
           rt.cachedPreferences.projectReadOnlyMounts,
           permissionPolicy.protectedFilePatterns
         )[project.id] ?? [];
+
+      if (name === "veloom_document_render") {
+        await entry.foregroundHooks?.verify?.();
+        const replica = entry.activeReplication;
+        const lease = replica
+          ? await rt.portableRuntimeService?.scratch.acquire(eventSessionId, replica.runId)
+          : undefined;
+        try {
+          signal.throwIfAborted();
+          return await executeOfficeDocumentTool(name, args, {
+            projectRoot: project.path,
+            // Folder attachments expand to individual file grants for this task.
+            authorizedLocalPaths: replica?.paths?.size
+              ? new Set([...(entry.activeAuthorizedPaths ?? []), ...replica.paths])
+              : entry.activeAuthorizedPaths,
+            readOnlyMountDirs,
+            permissionPolicy,
+            signal,
+            replication: Boolean(replica),
+            scratchDir: lease?.dir,
+            permit: async () => false,
+            denied: () => ({ isError: true, outputText: "文档快照仅读取已授权文件" }),
+            onWrite: () => {},
+          });
+        } finally {
+          lease?.release();
+        }
+      }
 
       if (name === PDF_READ_TOOL_NAME) {
         const rawPath = typeof args.path === "string" ? args.path.trim() : "";
@@ -286,6 +315,17 @@ export function createAcpHostWorkspaceToolHandler(
       return { outputText: res.outputText, isError: res.isError };
     }
 
+    if (name === "veloom_ask_user") {
+      if (!rt.sessionWorkflows || (isLoomi && !entry.activeReplication))
+        return { isError: true, outputText: "当前会话未启用问答工具" };
+      return executeAgentWorkflowTool(
+        name,
+        args,
+        { sessionId: eventSessionId, manager: rt.sessionWorkflows },
+        { projectRoot: project.path, signal }
+      );
+    }
+
     if (name === PRESENT_FILES_TOOL_NAME) {
       if (isPlanMode) {
         return {
@@ -314,7 +354,7 @@ export function createAcpHostWorkspaceToolHandler(
     }
 
     if (name === GET_GOAL_TOOL_NAME || name === UPDATE_GOAL_TOOL_NAME) {
-      if (isLoomi || !rt.goalDriver) {
+      if ((isLoomi && !entry.activeReplication) || !rt.goalDriver) {
         return { isError: true, outputText: "当前会话未启用持续目标工具" };
       }
       if (name === UPDATE_GOAL_TOOL_NAME && isPlanMode) {

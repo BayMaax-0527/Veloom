@@ -20,6 +20,7 @@ export interface VeloomPushEventMap {
   "veloom:runtime:installProgress": ListenerPayload<VeloomApi["portableRuntime"]["onInstallProgress"]>;
   "veloom:browserBridge:state": ListenerPayload<VeloomApi["browserBridge"]["onStateChange"]>;
   "veloom:cua:monitor": ListenerPayload<VeloomApi["computerUse"]["onMonitorSnapshot"]>;
+  "veloom:loomi:replicationChanged": ListenerPayload<VeloomApi["loomiPopup"]["onReplicationChanged"]>;
   "veloom:loomi:externalSelection": ListenerPayload<
     NonNullable<VeloomApi["loomiPopup"]["onExternalSelection"]>
   >;
@@ -215,11 +216,14 @@ export interface VeloomInvokeContractMap {
   "veloom:loomi:context": FnContract<VeloomApi["loomiPopup"]["context"]>;
   "veloom:loomi:drop": { args: [string[]]; result: void };
   "veloom:loomi:stop": FnContract<VeloomApi["loomiPopup"]["stop"]>;
+  "veloom:loomi:getReplication": FnContract<VeloomApi["loomiPopup"]["getReplication"]>;
+  "veloom:loomi:controlReplication": FnContract<VeloomApi["loomiPopup"]["controlReplication"]>;
   "veloom:loomi:chat": FnContract<VeloomApi["loomiPopup"]["chat"]>;
   "veloom:loomi:createTodo": FnContract<VeloomApi["loomiPopup"]["createTodo"]>;
   "veloom:loomi:open": FnContract<VeloomApi["loomiPopup"]["open"]>;
   "veloom:loomi:respondPermission": FnContract<NonNullable<VeloomApi["loomiPopup"]["respondPermission"]>>;
   "veloom:loomi:respondElicitation": FnContract<NonNullable<VeloomApi["loomiPopup"]["respondElicitation"]>>;
+  "veloom:loomi:inspectReplication": FnContract<NonNullable<VeloomApi["loomiPopup"]["inspectReplication"]>>;
   "veloom:loomi:listProjectFiles": FnContract<NonNullable<VeloomApi["loomiPopup"]["listProjectFiles"]>>;
   "veloom:quickInbox:submit": FnContract<VeloomApi["quickInbox"]["submit"]>;
   "veloom:speech:getStatus": FnContract<VeloomApi["speech"]["getStatus"]>;

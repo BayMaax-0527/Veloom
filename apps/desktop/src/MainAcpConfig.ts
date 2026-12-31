@@ -22,6 +22,9 @@ import { detectNativeCuaFromHandshake, recordNativeCuaSignal } from "./NativeCua
 import { mergeInteractiveMcpServersWithOfficialPrecedence } from "./StdioMcpPathResolver.js";
 import { scheduleBlockReason } from "./TaskPermissions.js";
 
+export const INTERACTIVE_ACP_HOST_TOOLS =
+  "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save,document_render,ask_user";
+
 export async function buildMcpServersForSession(
   rt: MainRuntime,
   project: { id?: string; name: string; path: string },
@@ -42,11 +45,7 @@ export async function buildMcpServersForSession(
       : Boolean(officeApprovalEndpoint);
   const isLoomiProject = Boolean(project.id?.startsWith("loomi:"));
   const defaultHostTools =
-    !task && officeApprovalEndpoint
-      ? isLoomiProject
-        ? "skill,pdf_read"
-        : "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save"
-      : "";
+    !task && officeApprovalEndpoint ? (isLoomiProject ? "skill,pdf_read" : INTERACTIVE_ACP_HOST_TOOLS) : "";
   const effectiveHostTools = task ? "" : (vendorLaunch?.hostTools ?? defaultHostTools);
   const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
   const workspaceEnv = [

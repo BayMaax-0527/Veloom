@@ -67,9 +67,24 @@ export function parsePersistedGoal(
       : 0;
   const updatedAt =
     typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : Date.now();
+  const q = raw.question as SessionGoalState["question"];
+  const question =
+    q &&
+    q.sessionId === sessionId &&
+    typeof q.id === "string" &&
+    typeof q.question === "string" &&
+    (q.mode === "blocking" || q.mode === "timed") &&
+    (!q.options ||
+      (Array.isArray(q.options) && q.options.every((option) => typeof option?.label === "string")))
+      ? q
+      : undefined;
   return {
     id,
     sessionId,
+    ...(question ? { question } : {}),
+    ...(Array.isArray(raw.questionAnswers)
+      ? { questionAnswers: raw.questionAnswers.filter((value): value is string => typeof value === "string") }
+      : {}),
     objective,
     ...(raw.replication &&
     typeof raw.replication === "object" &&
@@ -134,6 +149,8 @@ export function serializeGoalForDb(
   return {
     ...(suspended?.length ? { suspendedGoals: suspended.map((item) => serializeGoalForDb(item)) } : {}),
     id: goal.id,
+    ...(goal.question ? { question: goal.question } : {}),
+    ...(goal.questionAnswers ? { questionAnswers: goal.questionAnswers } : {}),
     sessionId: goal.sessionId,
     objective: goal.objective,
     ...(goal.replication ? { replication: goal.replication } : {}),
@@ -223,6 +240,7 @@ export function applyGoalSlashCommand(
       ctx.emitNotice("warning", "Goal Resume", res.error ?? "No goal exists to resume.");
       return { handled: true, text: "" };
     }
+    if (res.goal.status === "waiting_user") return { handled: true, text: "" };
     return { handled: false, text: buildGoalRoundPrompt(res.goal) };
   }
   if (parsed.action !== "create") return { handled: true, text: "" };

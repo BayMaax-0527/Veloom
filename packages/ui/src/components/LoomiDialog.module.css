@@ -117,4 +117,11 @@
     max-height: 240px;
     overflow: auto;
   }
+
+  /* A floating panel has no room above the composer when it first opens. */
+  .dialog footer [role="listbox"] {
+    position: static;
+    max-height: 132px;
+    margin-block-end: var(--vl-space-2);
+  }
 }

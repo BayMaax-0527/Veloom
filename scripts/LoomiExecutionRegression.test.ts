@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { type TestContext, test } from "node:test";
 import ExcelJS from "exceljs";
-import { runtime, profile, net, findAccess, completion, deferred } from "./LoomCoreWorkerTestHarness.js";
 import { DEFAULT_PERMISSION_POLICY } from "../packages/config-store/src/StoreHelpers.js";
 import type { LiteFacets } from "../packages/shared/src/LoomLite.js";
+import { completion, deferred, findAccess, net, profile, runtime } from "./LoomCoreWorkerTestHarness.js";
 
 const { LiteAssistant } = await import("../apps/desktop/src/LiteAssistant.js");
-const { selectFiles } = await import("../apps/desktop/src/LoomiFiles.js");
+const { selectFiles, inspectLoomiReplication, prepareFiles } = await import(
+  "../apps/desktop/src/LoomiFiles.js"
+);
 async function setup(t: TestContext) {
   const { rt, selection, usage, settings } = await runtime(t);
   Object.assign(rt, {
@@ -673,4 +675,55 @@ test("主窗口可查看与停止临时关注，小窗、旧编号或错域不�
   const stopped = await agent.command(revoke);
   assert.ok("grants" in stopped && stopped.grants?.length === 0);
   await assert.rejects(agent.command(revoke), /已结束/);
+});
+
+test("Loomi replication expands a selected folder, preserves labels and keeps the grant in its window", async (t) => {
+  const { rt } = await setup(t);
+  const project = rt.db.listProjects()[0];
+  const selected = join(project.path, "Materials");
+  const nested = join(selected, "West", "Region");
+  await mkdir(nested, { recursive: true });
+  const book = new ExcelJS.Workbook();
+  book.addWorksheet("Source").addRows([
+    ["Key", "Amount"],
+    [1, 52],
+  ]);
+  const source = await book.xlsx.writeBuffer();
+  for (let i = 0; i < 31; i++) await writeFile(join(nested, "Batch" + i + ".xlsx"), Buffer.from(source));
+  book.addWorksheet("Summary").getCell("B1").value = { formula: "Source!B2", result: 52 };
+  const target = join(selected, "Document.xlsx");
+  await book.xlsx.writeFile(target);
+  const sender = rt.loomiPopup!.webContents;
+  selectFiles(sender, [selected]);
+  const denied = await inspectLoomiReplication(rt, rt.mainWindow!.webContents, [selected], project.id);
+  assert.equal(denied.attachments.length, 0);
+  const { attachments, warnings } = await inspectLoomiReplication(rt, sender, [selected], project.id);
+  assert.deepEqual(warnings, []);
+  assert.equal(attachments.length, 32);
+  const { replicationRoles } = await import("@veloom/shared/Replication.js");
+  const roles = replicationRoles(attachments);
+  const report = attachments.find((a) => a.name === "Document.xlsx")!;
+  assert.equal(roles.get(report.id), "target");
+  const { parseCommand } = await import("../packages/context-loom/src/lite/LoomCommandSchema.js");
+  const request = parseCommand({
+    op: "chat",
+    text: "/replicate",
+    attachments: attachments.map(({ id, name, path, kind }, index) => ({
+      id,
+      name,
+      path,
+      kind,
+      replicationRole: id === report.id ? "source" : name === "Batch8.xlsx" ? "target" : undefined,
+      replicationSingle: index === 0,
+    })),
+  });
+  assert.equal(request.op, "chat");
+  const intake = await prepareFiles(rt, project, request, true, new AbortController().signal);
+  assert.equal(intake.sessionAuthorizedPaths.size, 32);
+  assert.equal(intake.safeAttachments[0].replicationSingle, true);
+  assert.equal(intake.safeAttachments.find((item) => item.id === report.id)?.replicationRole, "source");
+  assert.equal(intake.safeAttachments.find((item) => item.name === "Batch8.xlsx")?.replicationRole, "target");
+  intake.release();
+  const released = await inspectLoomiReplication(rt, sender, [target], project.id);
+  assert.equal(released.attachments.length, 0);
 });

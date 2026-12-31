@@ -111,6 +111,15 @@ test("R2 selected managed skill injects its outline and index once and never pre
     assert.deepEqual(resumed.replication, binding);
     assert.match(resumed.selectedSkillPrompt!, /dept_pnl/);
     assert.doesNotMatch(resumed.selectedSkillPrompt!, /RULES: monthly report|部门汇总原文/);
+    const separate = await loadSkillContext(store, root, "/normal", { ...options, continuation: binding });
+    assert.equal(separate.replication, undefined);
+    assert.match(separate.selectedSkillPrompt!, /UNRELATED PROJECT RULES/);
+    const missing = await loadSkillContext(store, root, "说一下进度", {
+      ...options,
+      continuation: { ...binding, skillId: "removed" },
+    });
+    assert.equal(missing.replication, undefined);
+    assert.doesNotMatch(missing.selectedSkillPrompt ?? "", /dept_pnl|veloom_replication/);
     const normal = await loadSkillContext(store, root, "/normal", options);
     assert.match(normal.selectedSkillPrompt!, /UNRELATED PROJECT RULES/);
     assert.doesNotMatch(normal.selectedSkillPrompt!, /dept_pnl|veloom_replication/);

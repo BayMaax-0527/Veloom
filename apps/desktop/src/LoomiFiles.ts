@@ -19,6 +19,7 @@ import { inspectHostPathsForChat } from "./ChatAttachments.js";
 import { bindDocumentScopes, restoreChatImageAttachments } from "./ChatImageHistory.js";
 import type { Access } from "./CoreAccess.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
+import { recoveredLoomiFile } from "./LoomiReplication.js";
 import type { ChatInput } from "./LoomiRuns.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { readOfficePreviewData } from "./OfficePreview.js";
@@ -82,6 +83,39 @@ export async function isSelectedFileForSender(sender: object, rawPath: string): 
     }
   }
   return false;
+}
+
+export async function inspectLoomiReplication(
+  rt: MainRuntime,
+  sender: object,
+  paths: string[],
+  projectId?: string,
+  purpose: "replicate" | "replay" = "replicate"
+) {
+  const rawPaths: string[] = [];
+  const warnings: string[] = [];
+  for (const path of paths) {
+    if (await isSelectedFileForSender(sender, path)) rawPaths.push(path);
+    else warnings.push("文件未由本窗口选择或已变化，请重新选择 " + basename(path));
+  }
+  const projectRoot = projectId ? rt.db.listProjects().find((p) => p.id === projectId)?.path : undefined;
+  const { protectedFilePatterns } = await rt.configStore.getPermissionPolicy();
+  const files = new Set<string>();
+  const inspected = await inspectHostPathsForChat({
+    rawPaths,
+    purpose,
+    projectRoot,
+    authorizedLocalPaths: files,
+    dataDir: rt.dataDir,
+    allowedDataSubdirs: projectRoot ? [projectRoot] : [],
+    protectedFilePatterns,
+  });
+  // Register files resolved under a selected directory with this same window.
+  selectFiles(
+    sender,
+    [...files].filter((path) => !rawPaths.includes(path))
+  );
+  return { attachments: inspected.attachments, warnings: [...warnings, ...inspected.warnings] };
 }
 
 export async function revokeSelectedFiles(sender: object, paths: readonly string[]): Promise<number> {
@@ -215,11 +249,21 @@ export async function turnProject(
   r: ChatInput,
   prior?: LiteFacets,
   _popup = false,
-  scopeKey?: string
+  scopeKey?: string,
+  previousWorkspace?: string
 ) {
   const execution = prior?.execution;
   const projectId = execution?.projectId ?? (execution?.workspace ? undefined : r.projectId);
-  if (!projectId) return managed(rt, execution?.workspace, scopeKey);
+  if (!projectId) {
+    if (
+      !execution?.workspace &&
+      previousWorkspace &&
+      scopeKey &&
+      (await resolveExistingManagedDir(rt, join(rt.dataDir, "loomi-products"), previousWorkspace))
+    )
+      rememberScopeWorkspace(rt, scopeKey, previousWorkspace);
+    return managed(rt, execution?.workspace, scopeKey);
+  }
   const project = requireItem(
     rt.db.listProjects().find((p) => p.id === projectId),
     "原项目不可用，未访问其他同名项目"
@@ -242,6 +286,7 @@ export async function prepareFiles(
   const sender = (popup ? rt.loomiPopup : rt.mainWindow)?.webContents;
   const selected = sender && selections.get(sender);
   const selectedForTurn = new Map<string, Promise<Selected | null>>();
+  const verifiedFiles = new Map<string, string>();
   const sessionAuthorizedPaths = new Set<string>();
   const policy = await rt.configStore.getPermissionPolicy();
   const protectedFilePatterns = policy.protectedFilePatterns;
@@ -249,9 +294,10 @@ export async function prepareFiles(
   for (const raw of input.attachments ?? []) {
     signal.throwIfAborted();
     if (raw.path) {
-      const selection = selected?.get(raw.path);
+      const recovered = recoveredLoomiFile(raw);
+      const selection = recovered ? undefined : selected?.get(raw.path);
       if (selection) selectedForTurn.set(raw.path, selection);
-      const item = await selection;
+      const item = recovered ?? (await selection);
       check(
         item &&
           Date.now() - item.selectedAt <= SELECTION_TTL_MS &&
@@ -269,10 +315,12 @@ export async function prepareFiles(
       });
       const file = requireItem(intake.attachments[0], intake.warnings[0] ?? "无法读取附件");
       check(file.path === item.real && !file.isDirectory, "请选择单个文件");
+      verifiedFiles.set(item.real, item.identity);
       items.push({
         ...file,
         id: raw.id,
         replicationRole: raw.replicationRole,
+        replicationSingle: raw.replicationSingle,
         nodeIds: raw.nodeIds,
         ...(raw.docScope ? { docScope: raw.docScope } : {}),
       });
@@ -308,7 +356,14 @@ export async function prepareFiles(
   const release = () => {
     for (const [path, grant] of selectedForTurn) if (selected?.get(path) === grant) selected.delete(path);
   };
-  return { sessionAuthorizedPaths, safeAttachments, documentScopes, protectedFilePatterns, release };
+  return {
+    sessionAuthorizedPaths,
+    safeAttachments,
+    documentScopes,
+    protectedFilePatterns,
+    release,
+    verifiedFiles,
+  };
 }
 export async function writtenProducts(rt: MainRuntime, project: Project, paths: string[]) {
   const out: LiteArtifactView[] = [];

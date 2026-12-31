@@ -101,7 +101,12 @@ function AppChatComposerSeat({
   );
   const replay = replaySelection(inline ? quickInput : input, inline ? app.quickReplay : app.replay, skills);
   const workflow = agentWorkflow?.workflow;
-  const pendingQuestion = workflow?.pendingQuestion ?? null;
+  const goal = agentCollab?.goal?.sessionId === activeSessionId ? agentCollab?.goal : null;
+  const waiting = goal?.status === "waiting_user" ? goal : null;
+  const pendingQuestion =
+    goal?.replication && goal.status === "paused"
+      ? null
+      : (workflow?.pendingQuestion ?? waiting?.question ?? null);
   const pendingPlanReview = workflow?.pendingPlanReview ?? null;
   const planMode = Boolean(workflow?.planMode);
   const teamMode = Boolean(agentCollab?.teamBoard?.enabled);
@@ -141,7 +146,9 @@ function AppChatComposerSeat({
   }, [activeSessionId, agentCollab, teamMode, tr]);
 
   const effectiveBusyMode: "steer" | "queue" =
-    prefs.preferences.agentRuntime?.busyEnterBehavior === "queue" ? "queue" : "steer";
+    !waiting?.replication && prefs.preferences.agentRuntime?.busyEnterBehavior === "queue"
+      ? "queue"
+      : "steer";
   const effectiveSteerMode: TurnSteerMode =
     agentWorkflow?.queue?.steerMode ?? inferDefaultSteerMode(currentProviderId);
 

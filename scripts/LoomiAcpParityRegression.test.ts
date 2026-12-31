@@ -168,6 +168,9 @@ test("CheckContractParity reports 0 violations, AcpBuiltinToolLabels covers Loom
     "skill_save",
     "python",
     "jobs",
+    "document_render",
+    "ask_user",
+    "goal",
   ]);
   const requiredLoomiTools = [
     "veloom_loom_search",
@@ -180,6 +183,10 @@ test("CheckContractParity reports 0 violations, AcpBuiltinToolLabels covers Loom
     "veloom_job_output",
     "veloom_job_kill",
     "veloom_read_pdf",
+    "veloom_document_render",
+    "veloom_ask_user",
+    "veloom_get_goal",
+    "veloom_update_goal",
     "veloom_present",
     "veloom_loomi_settings",
   ];
@@ -265,7 +272,10 @@ test("Loomi ACP bridge handles 4KB veloom_present, veloom_loomi_settings forward
   const wsServer = mcpServers.find((s) => s.name === "veloom-workspace");
   assert.ok(wsServer && "command" in wsServer);
   const wsEnv = Object.fromEntries(wsServer.env.map((e) => [e.name, e.value]));
-  assert.equal(wsEnv.VELOOM_HOST_TOOLS, "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs");
+  assert.equal(
+    wsEnv.VELOOM_HOST_TOOLS,
+    "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs,document_render,ask_user,goal"
+  );
 
   const client = new McpClient({ name: "loomi-acp-parity-client", version: "1.0.0" });
   await client.connect(
@@ -282,7 +292,10 @@ test("Loomi ACP bridge handles 4KB veloom_present, veloom_loomi_settings forward
     byName.has("veloom_present") && byName.has("veloom_loomi_settings") && byName.has("veloom_loom_search")
   );
   assert.equal(byName.has("veloom_present_files"), false);
-  assert.equal(byName.has("veloom_update_goal"), false);
+  for (const name of ["veloom_document_render", "veloom_ask_user", "veloom_get_goal", "veloom_update_goal"]) {
+    assert.ok(byName.has(name));
+  }
+  assert.equal((await client.callTool({ name: "veloom_get_goal", arguments: {} })).isError, true);
   for (const name of ["veloom_run_python", "veloom_job_list", "veloom_job_output", "veloom_job_kill"]) {
     assert.match(byName.get(name)?.description ?? "", /\/replicate/);
     const args = name === "veloom_run_python" ? { code: "print(42)" } : { jobId: "test" };

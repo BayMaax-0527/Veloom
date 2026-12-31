@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   loomiSettingsToolDescriptor,
   loomiSettingsToolInputSchema,
@@ -14,6 +15,7 @@ import { SKILL_SHARD_NAME } from "@veloom/shared/PersonalSkillShards.js";
 import { z } from "zod";
 import {
   type HOST_WORKSPACE_TOOL_NAMES,
+  type HostWorkspaceToolResult,
   invokeDesktopWorkspaceTool,
   queryDesktopLoom,
 } from "./OfficeWriteApproval.js";
@@ -32,11 +34,15 @@ export interface RegisterHostWorkspaceToolsOptions {
   assertNoBranchRestriction: () => Promise<void>;
 }
 
-function formatHostToolResult(res: { outputText: string; isError?: boolean }) {
-  return {
-    content: [{ type: "text" as const, text: res.outputText }],
-    ...(res.isError ? { isError: true } : {}),
-  };
+function formatHostToolResult(res: HostWorkspaceToolResult): CallToolResult {
+  const content: CallToolResult["content"] = [{ type: "text", text: res.outputText }];
+  for (const image of res.images ?? []) {
+    const label =
+      image.label ?? [image.sourceId, image.page && "page " + image.page].filter(Boolean).join(" ");
+    if (label) content.push({ type: "text", text: label });
+    content.push({ type: "image", mimeType: image.mimeType, data: image.dataBase64 });
+  }
+  return { content, ...(res.isError ? { isError: true } : {}) };
 }
 
 export function parseEnabledHostToolCaps(raw: string | undefined): Set<string> {
@@ -408,26 +414,65 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
     );
   }
 
+  if (enabledCaps.has("document_render")) {
+    server.registerTool(
+      "veloom_document_render",
+      {
+        title: "Render Document Pages and Spreadsheet Views",
+        description:
+          "Inspect actual PNG snapshots of authorized Office documents and PDFs, including current task drafts. For /replicate or /replay, Word and PowerPoint default to the first three pages and larger requests are batched. Select a worksheet, range or chart for Excel.",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {
+          path: z.string().describe("Workspace path, current draft or authorized reference file"),
+          pages: z
+            .union([z.array(z.number()), z.string(), z.number()])
+            .optional()
+            .describe("1-based pages, e.g. [1, 5] or '1-5'"),
+          dpi: z.number().optional().describe("Image resolution in dots per inch"),
+          sheet: z.string().optional().describe("Worksheet name"),
+          range: z.string().optional().describe("A1 cell range such as B2:G18"),
+          chart: z.union([z.string(), z.number()]).optional().describe("Chart name or number"),
+        },
+      },
+      forward("veloom_document_render")
+    );
+  }
+
+  if (enabledCaps.has("ask_user")) {
+    server.registerTool(
+      "veloom_ask_user",
+      {
+        title: "Ask the User",
+        description:
+          taskScope +
+          "Ask for a decision, combining related unresolved questions into one request. Use blocking only if no further work is possible. A skipped question is not approval.",
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        inputSchema: {
+          question: z.string().describe("Self-contained question or set of questions"),
+          header: z.string().optional(),
+          options: z.array(z.object({ label: z.string(), description: z.string().optional() })).optional(),
+          multiSelect: z.boolean().optional(),
+          allowCustom: z.boolean().optional(),
+          mode: z.enum(["blocking", "timed"]).optional(),
+          timeoutSec: z.number().optional().describe("Timed wait in seconds (default 120), -1 for blocking"),
+        },
+      },
+      forward("veloom_ask_user")
+    );
+  }
+
   if (enabledCaps.has("goal")) {
     server.registerTool(
       "veloom_get_goal",
       {
         title: "Inspect Current Session Goal",
         description:
+          taskScope +
           "Inspect the current session's continuous goal state, including objective, status, activation, revision, roundCount/maxRounds, and progress summary.",
         annotations: { readOnlyHint: true, destructiveHint: false },
         inputSchema: {},
       },
-      async (_input, extra) => {
-        await assertNoBranchRestriction();
-        const res = await invokeDesktopWorkspaceTool(
-          approvalEndpoint,
-          "veloom_get_goal",
-          {},
-          { signal: extra.signal }
-        );
-        return formatHostToolResult(res);
-      }
+      forward("veloom_get_goal")
     );
 
     server.registerTool(
@@ -435,6 +480,7 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
       {
         title: "Update Current Session Goal",
         description:
+          taskScope +
           "Update the current session's continuous goal using compare-and-swap expectedRevision. Use waiting_user to stop immediately for a user answer; resume with active only when the reply resolves the question. Marking status='blocked' requires two consecutive blocked checks before pausing execution.",
         annotations: { readOnlyHint: false, destructiveHint: false },
         inputSchema: {
@@ -445,16 +491,7 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
           blockedReason: z.string().optional().describe("Reason when reporting a blocker"),
         },
       },
-      async (input, extra) => {
-        await assertNoBranchRestriction();
-        const res = await invokeDesktopWorkspaceTool(
-          approvalEndpoint,
-          "veloom_update_goal",
-          input as Record<string, unknown>,
-          { signal: extra.signal }
-        );
-        return formatHostToolResult(res);
-      }
+      forward("veloom_update_goal")
     );
   }
 

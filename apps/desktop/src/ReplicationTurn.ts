@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { parseReplicationCommand } from "@veloom/shared/Replication.js";
 import type { PromptAttachment, SessionGoalState } from "@veloom/shared/Types.js";
 import { expandReplicationInputs } from "./ChatAttachments.js";
-import { hasPendingGoalRun } from "./GoalDriverHelpers.js";
+
 import type { MainRuntime } from "./MainRuntime.js";
 import { replicationGoalPrompt, startReplicationGoal } from "./ReplicationPrompt.js";
 
@@ -15,14 +15,12 @@ export async function prepareReplicationTurn(
   select: (inputMessageId?: string, supplementIds?: string[]) => ReadonlyMap<string, PromptAttachment>,
   protectedFilePatterns: string[] | undefined,
   signal: AbortSignal,
-  withGoal: boolean,
   anchorMessageId?: string | null
 ) {
   const command = parseReplicationCommand(text);
   if (command && anchorMessageId) binding = { ...binding, inputMessageId: anchorMessageId };
   signal.throwIfAborted();
-  const goal =
-    withGoal && rt.goalDriver ? startReplicationGoal(rt.goalDriver, sessionId, text, binding) : undefined;
+  const goal = rt.goalDriver ? startReplicationGoal(rt.goalDriver, sessionId, text, binding) : undefined;
   const inputId = goal?.replication?.inputMessageId;
   const continuation = !command || (inputId && inputId !== anchorMessageId);
   const selected = select(continuation ? inputId : undefined, goal?.replication?.supplementIds);
@@ -55,6 +53,9 @@ export async function prepareReplicationTurn(
   let reviewed = false;
   const prompt = [
     goal && replicationGoalPrompt(goal),
+    goal?.lastProgressSummary && "上次进度：" + goal.lastProgressSummary,
+    goal?.questionAnswers?.length ? "本任务的答复记录：" + JSON.stringify(goal.questionAnswers) : "",
+    goal?.question ? "仍在等待答复的问题：" + JSON.stringify(goal.question) : "",
     delivered?.length
       ? "本期已向用户交付以下文件。结合上一轮核验结果和用户最新要求，只处理剩余事项。若已核验交付且没有新要求，立即以 complete 结束目标，不重复生成或发布。" +
         JSON.stringify(delivered)
@@ -112,12 +113,7 @@ export async function prepareReplicationTurn(
         current = rt.goalDriver.getGoal(sessionId);
       }
       if (current?.id === runId && current.status !== "complete") return;
-      if (
-        current &&
-        current.id !== runId &&
-        hasPendingGoalRun(rt.db?.getSessionActiveGoal?.(sessionId), runId)
-      )
-        return;
+      if (current && current.id !== runId && rt.goalDriver.hasPendingRun(sessionId, runId)) return;
       rt.sessionWorkflows?.retireReplicationTodos?.(sessionId, runId);
       await scratch?.finish(sessionId, runId).catch(() => {});
     },

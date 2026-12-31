@@ -20,6 +20,7 @@ import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import {
   applyAcpMode,
   buildMcpServersForSession,
+  INTERACTIVE_ACP_HOST_TOOLS,
   isPermissiveAcpMode,
   rememberPrePlanAcpMode,
   selectPlanSafeAcpMode,
@@ -39,7 +40,8 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
 } {
   if (isLoomiAcp) {
     return {
-      hostTools: "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs",
+      hostTools:
+        "skill,pdf_read,loomi_present,loomi_settings,skill_save,python,jobs,document_render,ask_user,goal",
       boundWorkspaceTools: [
         ...OFFICE_TOOL_NAMES,
         ...loomTools.map((tool) => tool.name),
@@ -50,12 +52,16 @@ export function resolveAcpWorkspaceHostTools(isLoomiAcp: boolean): {
         "veloom_job_output",
         "veloom_job_kill",
         "veloom_read_pdf",
+        "veloom_document_render",
+        "veloom_ask_user",
+        "veloom_get_goal",
+        "veloom_update_goal",
         ...HOST_WORKSPACE_LOOMI_TOOL_NAMES,
       ],
     };
   }
   return {
-    hostTools: "skill,pdf_read,pdf_edit,present_files,goal,python,jobs,skill_save",
+    hostTools: INTERACTIVE_ACP_HOST_TOOLS,
     boundWorkspaceTools: [
       ...OFFICE_TOOL_NAMES,
       ...HOST_WORKSPACE_READ_TOOL_NAMES,
