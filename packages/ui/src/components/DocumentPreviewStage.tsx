@@ -22,6 +22,7 @@ import {
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { MediaPreviewStage } from "./MediaPreviewStage.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
+import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 
 export interface DocumentPreviewStageProps {
   projectId?: string | null;
@@ -62,12 +63,16 @@ export interface DocumentPreviewStageProps {
   onResolveMindMapAiDraft: (draftId: string, accept: boolean, mergedJson?: string) => Promise<void>;
   onSaveText: (nextContent: string) => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
-  onMindMapAnchor: (anchor: { nodeId?: string; nodePath: string[]; summary: string } | null) => void;
+  onMindMapAnchor: (
+    anchor: { nodeId?: string; nodeIds?: string[]; nodePath: string[]; summary: string } | null
+  ) => void;
   onChartAnchorChange: (summary: string | null) => void;
   onSheetRange: (anchor: { range: string; previewText: string } | null) => void;
   onOfficeAnchor: (anchor: OfficeAnchorPayload | null) => void;
   onTextSelection: (selectedText: string) => void;
   onAskAiForSelection: (promptText: string) => void;
+  onSendMindMapSelection?: (nodeIds: string[]) => void;
+  onAskAiScoped?: (scope: PromptAttachmentDocScope) => void;
   onAskMindMapBranch: (promptText: string) => void;
   onAskSelectionRewrite: (promptText: string) => void;
   onAcceptAiDraft: (draft: CanvasDraftRecord, nextContent: string) => Promise<void>;
@@ -124,6 +129,8 @@ export function DocumentPreviewStage({
   onOfficeAnchor,
   onTextSelection,
   onAskAiForSelection,
+  onSendMindMapSelection,
+  onAskAiScoped,
   onAskMindMapBranch,
   onAskSelectionRewrite,
   onAcceptAiDraft,
@@ -172,7 +179,13 @@ export function DocumentPreviewStage({
         onSave={onSaveText}
         onDirtyChange={onDirtyChange}
         onAnchorChange={onMindMapAnchor}
-        onSendSelectionToAi={onAskAiForSelection}
+        onSendSelectionToAi={(promptText, nodeIds) => {
+          if (onSendMindMapSelection && nodeIds && nodeIds.length > 0) {
+            onSendMindMapSelection(nodeIds);
+          } else {
+            onAskAiForSelection(promptText);
+          }
+        }}
         onAskAiForBranch={onAskMindMapBranch}
         onOpenLocalFile={onOpenLocalFile}
         onOpenWebUrl={onOpenWebUrl}
@@ -253,6 +266,7 @@ export function DocumentPreviewStage({
         }
         onRangeSelected={onSheetRange}
         onAskAiForRange={onAskAiForSelection}
+        onAskAiScoped={onAskAiScoped}
         onDirtyChange={onDirtyChange}
       />
     );
@@ -272,6 +286,7 @@ export function DocumentPreviewStage({
         fileActions={fileActions}
         onAnchorChange={onOfficeAnchor}
         onAskAi={onAskAiForSelection}
+        onAskAiScoped={onAskAiScoped}
         onDirtyChange={onDirtyChange}
       />
     );

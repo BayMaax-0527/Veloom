@@ -7,6 +7,7 @@ import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { FloatingSelectionBar } from "./FloatingSelectionBar.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
+import { buildSpreadsheetDocScope, type PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { type ExcelSheetNameError, validateExcelSheetName } from "./SpreadsheetEditHelpers.js";
 
 export interface SpreadsheetFloatingSelectionProps {
@@ -28,6 +29,7 @@ export interface SpreadsheetFloatingSelectionProps {
   onEditCell?: () => void;
   onInsertRow?: () => void;
   onAskAiForRange: (promptText: string) => void;
+  onAskAiScoped?: (scope: PromptAttachmentDocScope) => void;
   onClearSelection: () => void;
 }
 
@@ -43,6 +45,7 @@ export function SpreadsheetFloatingSelection({
   onEditCell,
   onInsertRow,
   onAskAiForRange,
+  onAskAiScoped,
   onClearSelection,
 }: SpreadsheetFloatingSelectionProps) {
   const { t } = useT();
@@ -92,6 +95,10 @@ export function SpreadsheetFloatingSelection({
           type="button"
           className="btn-primary mm-tool-btn"
           onClick={() => {
+            if (onAskAiScoped) {
+              onAskAiScoped(buildSpreadsheetDocScope(selection.range, selection.previewText));
+              return;
+            }
             onAskAiForRange(
               t("cm.sheet.askRangePrompt", {
                 path: relativePath,

@@ -7,6 +7,7 @@ import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { PptLightweightEditor } from "./PptLightweightEditor.js";
 import { PptPreviewStage } from "./PptPreviewStage.js";
+import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { WordDocPreview } from "./WordDocPreview.js";
 
@@ -30,6 +31,7 @@ function PdfPreview(props: ComponentProps<typeof LazyPdf>) {
 export interface OfficeAnchorPayload {
   kind: "pdf" | "word" | "ppt";
   pageNumber?: number;
+  multiPages?: number[];
   regionRect?: PdfRegionRect;
   paragraphIndex?: number;
   slideNumber?: number;
@@ -52,6 +54,7 @@ interface Props {
   fileActions?: React.ReactNode;
   onAnchorChange: (anchor: OfficeAnchorPayload | null) => void;
   onAskAi: (promptText: string) => void;
+  onAskAiScoped?: (scope: PromptAttachmentDocScope) => void;
   onAskHere?: () => void;
 }
 
@@ -70,6 +73,7 @@ export function OfficeDocPreview({
   fileActions,
   onAnchorChange,
   onAskAi,
+  onAskAiScoped,
   onAskHere,
 }: Props) {
   const { t } = useT();
@@ -298,6 +302,10 @@ export function OfficeDocPreview({
           )
         }
         onAskAi={onAskAi}
+        onAskAiScoped={onAskAiScoped}
+        onMultiPagesChange={(pages) =>
+          onAnchorChange(pages.length > 0 ? { kind: data.kind, multiPages: pages } : null)
+        }
         onAskHere={onAskHere}
       />
     );
@@ -405,6 +413,7 @@ export function OfficeDocPreview({
         onSwitchToPdf={() => setViewMode("pdf")}
         onAnchorChange={onAnchorChange}
         onAskAi={onAskAi}
+        onAskAiScoped={onAskAiScoped}
         onAskHere={onAskHere}
       />
     );
@@ -504,6 +513,10 @@ export function OfficeDocPreview({
       fileActions={fileActions}
       onAskHere={onAskHere}
       onAskAi={onAskAi}
+      onAskAiScoped={onAskAiScoped}
+      onMultiSlidesChange={(pages) =>
+        onAnchorChange(pages.length > 0 ? { kind: "ppt", multiPages: pages } : null)
+      }
       onGoSlide={goSlide}
       onSelectBlock={handleSelectSlideBlock}
       onAnchorSlide={handleAnchorSlide}

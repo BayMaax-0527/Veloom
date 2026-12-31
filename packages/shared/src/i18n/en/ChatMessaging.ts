@@ -500,4 +500,20 @@ export const EN_CHAT_MESSAGING = {
   "cm.annotate.zoomFit": "Fit to window",
   "cm.annotate.zoomIn": "Zoom in",
   "cm.annotate.zoomOut": "Zoom out",
+
+  // ScopedPreviewSelection
+  "cm.scope.mindmapNodes": "{count} nodes",
+  "cm.scope.pageList": "Pages {pages}",
+  "cm.scope.pageListMore": "Pages {pages} ({count} total)",
+  "cm.scope.pageRange": "Pages {start}–{end}",
+  "cm.scope.pageSingle": "Page {page}",
+  "cm.scope.pdfPageRegion": "Page {page} selection",
+  "cm.scope.slideBlock": "Slide {page} block",
+  "cm.scope.slideList": "Slides {pages}",
+  "cm.scope.slideListMore": "Slides {pages} ({count} total)",
+  "cm.scope.slideRange": "Slides {start}–{end}",
+  "cm.scope.slideSingle": "Slide {page}",
+  "cm.scope.wordPara": "Paragraph {index}",
+  "cm.scope.wordSelection": "Selected text",
+  "cm.scope.wordTable": "Table {index}",
 } as const;

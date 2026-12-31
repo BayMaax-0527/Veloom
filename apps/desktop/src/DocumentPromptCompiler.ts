@@ -43,6 +43,7 @@ import {
   type LinkedLoomNoteInfo,
   type LinkedUrlInfo,
 } from "./DocumentPromptExtractors.js";
+import { compileScopedFileAttachment } from "./ScopedDocumentPrompt.js";
 
 export {
   MAX_ASSET_IMAGE_BYTES,
@@ -605,6 +606,32 @@ export async function compileFileAttachmentForPrompt(
   // decoded UTF-16 input and assembled text cannot coexist in this process.
   const { total_available_size } = getHeapStatistics();
   const catalog = file.info.size > kStringMaxLength || file.info.size * 5 > total_available_size;
+  if (att.docScope && !isMindMapFilePath(readablePath)) {
+    try {
+      return await compileScopedFileAttachment({
+        ...params,
+        attachment: att,
+        readablePath,
+        insideProject,
+        displayName,
+        heading,
+        imageIndexOffset,
+      });
+    } catch (error) {
+      params.signal?.throwIfAborted();
+      if (att.documentRef)
+        assertSameDocument(att.documentRef, await documentIdentity(readablePath, params.signal));
+      const reason = error instanceof Error ? error.message : "无法解析局部引用范围";
+      return {
+        textRef: `[${heading}文件: ${displayName} (${readablePath}) · 局部引用: ${att.docScope.label} · 内容不可用：${reason}]`,
+        images: [],
+        unavailable: [reason],
+        documentRef: att.documentRef
+          ? { sourceId: att.documentRef.sourceId, revision: att.documentRef.revision }
+          : undefined,
+      };
+    }
+  }
   if (isMindMapFilePath(readablePath) || (!catalog && isMarkdownFilePath(readablePath))) {
     try {
       const version = await documentIdentity(readablePath, params.signal);

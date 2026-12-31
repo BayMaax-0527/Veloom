@@ -366,7 +366,13 @@ function MindMapInner({
   }, [openMenu]);
 
   const anchor = useMemo(
-    () => (selected.length && primaryNode ? mindMapCanvasAnchor(doc, primaryNode.id, selected) : null),
+    () =>
+      selected.length && primaryNode
+        ? {
+            ...mindMapCanvasAnchor(doc, primaryNode.id, selected),
+            nodeIds: selected.includes(doc.rootId) ? undefined : [...selected],
+          }
+        : null,
     [doc, primaryNode, selected]
   );
   useEffect(() => {

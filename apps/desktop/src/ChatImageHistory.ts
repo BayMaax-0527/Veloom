@@ -160,15 +160,17 @@ function summarizeNonImageAttachments(attachments: PromptAttachment[], pastedLim
       parts.push(buildQuotedMaterialPromptText(clippedQuote));
     } else if (att.kind === "file") {
       const label = att.relativePath || att.name || att.path || "文件";
+      const scopeSuffix = att.docScope?.label ? ` · ${att.docScope.label}` : "";
       const ref = att.documentRef
         ? JSON.stringify({
             sourceId: att.documentRef.sourceId,
             revision: att.documentRef.revision,
             path: att.path,
             allowedNodeIds: att.nodeIds,
+            ...(att.docScope ? { docScope: att.docScope } : {}),
           })
         : "仅保留历史名称";
-      parts.push(`[历史文件附件：${label} · ${ref}]`);
+      parts.push(`[历史文件附件：${label}${scopeSuffix} · ${ref}]`);
     } else if (att.kind === "loom_note") {
       // Legacy messages can still have cached names. A new turn has no grant to replay them.
       parts.push("[历史脉络引用已省略]");

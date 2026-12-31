@@ -608,4 +608,9 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.wb.crossProjectDockDesc":
     "此独立窗口属于项目「{sourceProject}」，而主窗口当前打开的是「{targetProject}」。继续将切换主窗口到「{sourceProject}」。",
   "dr.wb.crossProjectDockConfirm": "切换项目并继续",
+  "dr.sendAi.selectionTooltip": "发送所选区域给 AI（{scope}）",
+  "dr.sendAi.scopeMenuAria": "选择发送范围",
+  "dr.sendAi.sendCurrentSelection": "发送当前选区",
+  "dr.sendAi.sendWholeFile": "发送整份文件",
+  "dr.wb.sendSelectionToTarget": "发送所选区域至「{target}」（{scope}）",
 } as const;

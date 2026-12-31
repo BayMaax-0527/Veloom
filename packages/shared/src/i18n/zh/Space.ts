@@ -283,6 +283,8 @@ export const ZH_SPACE = {
   "sf.office.pptAskPrompt":
     "针对演示文稿 `{path}` 的 {target}：\n> {excerpt}\n\n请帮我优化文案结构或修改原 PPT 对应页面：",
   "sf.office.optimizeSlide": "发给 AI",
+  "sf.office.refSelectedPages": "引用所选 {count} 页追问",
+  "sf.office.clearPageSelection": "清除多页选择",
   "sf.office.pptStatus": "演示文稿 · 第 {current} / {total} 页",
   "sf.office.pptCompactStatus": "演示文稿 · 共 {total} 页",
 

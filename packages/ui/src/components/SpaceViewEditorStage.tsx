@@ -59,8 +59,10 @@ import {
   useMediaTranscribeRunner,
 } from "./MediaTranscribeActions.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
+import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import {
   type CanvasAnchor,
+  type SpaceAskAiHandler,
   classifyFileEntry,
   fileQuestion,
   formatBytes,
@@ -70,11 +72,7 @@ import {
   subscribeProjectFileDeleted,
 } from "./SpaceViewHelpers.js";
 
-export type SpaceAskAiHandler = (
-  promptText: string,
-  filePath?: string,
-  options?: { nodeIds?: string[]; promptIntent?: "create" | "edit"; sourceLabel?: string }
-) => void;
+export type { SpaceAskAiHandler };
 
 export interface SpaceEditorDetachContext {
   isManualDirtyEditor: boolean;
@@ -409,15 +407,14 @@ export function SpaceViewEditorStage({
     handler(fileQuestion(openFile, selectedText ? { ...anchor, selectedText } : anchor), openFile.path);
   }
 
-  function sendOpenFileToAi(nodeIds?: string[]) {
+  function sendOpenFileToAi(nodeIds?: string[], docScope?: PromptAttachmentDocScope) {
     const scopedNodes = nodeIds && nodeIds.length > 0 ? nodeIds : undefined;
     const sourceLabel = scopedNodes
       ? t("sf.stage.selectedBranchLabel", { name: openFile.name, count: scopedNodes.length })
-      : openFile.name;
-    onAskAiInChat("", openFile.path, {
-      nodeIds: scopedNodes,
-      sourceLabel,
-    });
+      : docScope?.label
+        ? `${openFile.name} · ${docScope.label}`
+        : openFile.name;
+    onAskAiInChat("", openFile.path, { nodeIds: scopedNodes, docScope, sourceLabel });
   }
 
   function handleOpenWebUrl(url: string) {
@@ -688,6 +685,7 @@ export function SpaceViewEditorStage({
             fileActions={fileActions}
             onAnchorChange={onHandleOfficeAnchor}
             onAskAi={(prompt) => onAskAiInChat(prompt, openFile.path)}
+            onAskAiScoped={(scope) => sendOpenFileToAi(undefined, scope)}
             onAskHere={() => askAboutFile(onAskAiInChat)}
             onDirtyChange={reportDirty}
           />
@@ -785,6 +783,7 @@ export function SpaceViewEditorStage({
               onRecordAnchor({ sheetRange: anchor?.range, selectedText: anchor?.previewText })
             }
             onAskAiForRange={(prompt) => onAskAiInChat(prompt, openFile.path)}
+            onAskAiScoped={(scope) => sendOpenFileToAi(undefined, scope)}
             onDirtyChange={reportDirty}
           />
         ) : kind === "media" && !isSvg ? (

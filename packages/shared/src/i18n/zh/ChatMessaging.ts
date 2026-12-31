@@ -492,4 +492,20 @@ export const ZH_CHAT_MESSAGING = {
   "cm.annotate.zoomFit": "适应窗口",
   "cm.annotate.zoomIn": "放大",
   "cm.annotate.zoomOut": "缩小",
+
+  // ScopedPreviewSelection
+  "cm.scope.mindmapNodes": "{count} 个节点",
+  "cm.scope.pageList": "第 {pages} 页",
+  "cm.scope.pageListMore": "第 {pages} 等 {count} 页",
+  "cm.scope.pageRange": "第 {start}–{end} 页",
+  "cm.scope.pageSingle": "第 {page} 页",
+  "cm.scope.pdfPageRegion": "第 {page} 页框选区域",
+  "cm.scope.slideBlock": "第 {page} 页文本块",
+  "cm.scope.slideList": "第 {pages} 页",
+  "cm.scope.slideListMore": "第 {pages} 等 {count} 页",
+  "cm.scope.slideRange": "第 {start}–{end} 页",
+  "cm.scope.slideSingle": "第 {page} 页",
+  "cm.scope.wordPara": "第 {index} 段",
+  "cm.scope.wordSelection": "所选段落",
+  "cm.scope.wordTable": "第 {index} 个表格",
 } as const;

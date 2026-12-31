@@ -2,7 +2,16 @@ import type {
   WorkbenchForwardTargetSessionMode,
   WorkbenchSessionBrief,
 } from "@veloom/shared/WorkbenchWindowTypes.js";
-import { Check, ChevronUp, Loader2, MessageSquare, Plus, SendHorizontal } from "lucide-react";
+import {
+  Check,
+  ChevronUp,
+  FileText,
+  Focus,
+  Loader2,
+  MessageSquare,
+  Plus,
+  SendHorizontal,
+} from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -11,6 +20,7 @@ import { useT } from "../app/UseLocale.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import styles from "./RightWorkbenchSendToAiPill.module.css";
 import type { RightTabItem } from "./RightWorkbenchTypes.js";
+import type { ActivePreviewSelectionScope } from "./ScopedPreviewSelection.js";
 
 const MAX_RECENT_SESSIONS = 5;
 
@@ -28,7 +38,10 @@ export interface DetachedSendToAiTargetProps {
   mainSameProject: boolean;
   recentSessions: WorkbenchSessionBrief[];
   onSelectTarget: (target: DetachedSendToAiTargetSelection) => void;
-  onSendWithTarget?: (target: DetachedSendToAiTargetSelection) => Promise<boolean> | boolean;
+  onSendWithTarget?: (
+    target: DetachedSendToAiTargetSelection,
+    attachmentOverride?: PromptAttachment
+  ) => Promise<boolean> | boolean;
 }
 
 export interface RightWorkbenchSendToAiPillProps {
@@ -36,6 +49,7 @@ export interface RightWorkbenchSendToAiPillProps {
   activeTabId: string;
   tabSendActionRef: React.MutableRefObject<(() => Promise<boolean> | boolean) | null>;
   hasRegisteredSendAction?: boolean;
+  activePreviewSelection?: ActivePreviewSelectionScope | null;
   onAskAiForSelection: (promptText: string, reference?: PromptAttachment) => void;
   onAttachFileToChat?: (attachment: PromptAttachment) => void | boolean | Promise<void | boolean>;
   detachedSendTarget?: DetachedSendToAiTargetProps | null;
@@ -51,8 +65,11 @@ interface SendToAiTargetMenuProps {
   menuId: string;
   anchorRef: React.RefObject<HTMLElement | null>;
   triggerRef: React.RefObject<HTMLButtonElement | null>;
-  target: DetachedSendToAiTargetProps;
-  onChoose: (nextTarget: DetachedSendToAiTargetSelection) => void;
+  target?: DetachedSendToAiTargetProps | null;
+  selectionScopeLabel?: string | null;
+  wholeFileLabel?: string | null;
+  onSendScope?: (scopeMode: "selection" | "file") => void;
+  onChoose?: (nextTarget: DetachedSendToAiTargetSelection) => void;
   onDismiss: (restoreFocus?: boolean) => void;
 }
 
@@ -61,6 +78,9 @@ function SendToAiTargetMenu({
   anchorRef,
   triggerRef,
   target,
+  selectionScopeLabel,
+  wholeFileLabel,
+  onSendScope,
   onChoose,
   onDismiss,
 }: SendToAiTargetMenuProps) {
@@ -70,8 +90,8 @@ function SendToAiTargetMenu({
   onDismissRef.current = onDismiss;
 
   const visibleSessions = useMemo(
-    () => target.recentSessions.slice(0, MAX_RECENT_SESSIONS),
-    [target.recentSessions]
+    () => (target ? target.recentSessions.slice(0, MAX_RECENT_SESSIONS) : []),
+    [target]
   );
 
   useLayoutEffect(() => {
@@ -154,7 +174,8 @@ function SendToAiTargetMenu({
   };
 
   const newChatLabel = t("dr.wb.newChatLabel");
-  const isNewChatSelected = target.targetMode === "new_chat";
+  const isNewChatSelected = target?.targetMode === "new_chat";
+  const hasScopeSection = Boolean(selectionScopeLabel && onSendScope);
 
   return createPortal(
     <>
@@ -176,87 +197,131 @@ function SendToAiTargetMenu({
         id={menuId}
         className={styles.menu}
         role="menu"
-        aria-label={t("dr.wb.chooseTargetChatAria")}
-        data-testid="detached-send-ai-target-menu"
+        aria-label={target ? t("dr.wb.chooseTargetChatAria") : t("dr.sendAi.scopeMenuAria")}
+        data-testid={target ? "detached-send-ai-target-menu" : "scoped-send-ai-menu"}
         onKeyDown={handleMenuKeyDown}
       >
-        <button
-          type="button"
-          role="menuitemradio"
-          aria-checked={isNewChatSelected}
-          tabIndex={-1}
-          className={styles.menuItem}
-          data-selected={isNewChatSelected ? "true" : undefined}
-          data-testid="detached-send-ai-target-new-chat"
-          onClick={() => {
-            onDismiss(false);
-            onChoose({ mode: "new_chat", sessionId: null, label: newChatLabel });
-          }}
-        >
-          <span className={styles.menuItemIcon} aria-hidden="true">
-            <Plus size={13} />
-          </span>
-          <span className={styles.menuItemLabel}>{newChatLabel}</span>
-          <span className={styles.menuCheckSlot} aria-hidden="true">
-            {isNewChatSelected && <Check size={13} />}
-          </span>
-        </button>
+        {hasScopeSection && (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              className={styles.menuItem}
+              data-testid="send-ai-scope-selection"
+              onClick={() => {
+                onDismiss(false);
+                onSendScope?.("selection");
+              }}
+            >
+              <span className={styles.menuItemIcon} aria-hidden="true">
+                <Focus size={13} />
+              </span>
+              <span className={styles.menuItemLabel}>{t("dr.sendAi.sendCurrentSelection")}</span>
+              <span className={styles.currentBadge}>{selectionScopeLabel}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              className={styles.menuItem}
+              data-testid="send-ai-scope-whole-file"
+              onClick={() => {
+                onDismiss(false);
+                onSendScope?.("file");
+              }}
+            >
+              <span className={styles.menuItemIcon} aria-hidden="true">
+                <FileText size={13} />
+              </span>
+              <span className={styles.menuItemLabel}>{t("dr.sendAi.sendWholeFile")}</span>
+              {wholeFileLabel && <span className={styles.menuEmpty}>{wholeFileLabel}</span>}
+            </button>
+            {target && <div className={styles.menuSep} role="separator" />}
+          </>
+        )}
 
-        <div className={styles.menuSep} role="separator" />
-        <div className={styles.menuSectionLabel} role="presentation">
-          {t("dr.wb.recentChatsHeading")}
-        </div>
+        {target && onChoose && (
+          <>
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={isNewChatSelected}
+              tabIndex={-1}
+              className={styles.menuItem}
+              data-selected={isNewChatSelected ? "true" : undefined}
+              data-testid="detached-send-ai-target-new-chat"
+              onClick={() => {
+                onDismiss(false);
+                onChoose({ mode: "new_chat", sessionId: null, label: newChatLabel });
+              }}
+            >
+              <span className={styles.menuItemIcon} aria-hidden="true">
+                <Plus size={13} />
+              </span>
+              <span className={styles.menuItemLabel}>{newChatLabel}</span>
+              <span className={styles.menuCheckSlot} aria-hidden="true">
+                {isNewChatSelected && <Check size={13} />}
+              </span>
+            </button>
 
-        {visibleSessions.length === 0 ? (
-          <div className={styles.menuEmpty} role="presentation" data-testid="detached-send-ai-no-recent">
-            {t("dr.wb.noRecentChats")}
-          </div>
-        ) : (
-          visibleSessions.map((session) => {
-            const sessionLabel = session.title.trim() || newChatLabel;
-            const isCurrentMain = Boolean(
-              target.mainSameProject &&
-                target.mainActiveSessionId &&
-                session.id === target.mainActiveSessionId
-            );
-            const isSelected =
-              (target.targetMode === "session" && target.targetSessionId === session.id) ||
-              (target.targetMode === "current" &&
-                (target.targetSessionId === session.id || (!target.targetSessionId && isCurrentMain)));
+            <div className={styles.menuSep} role="separator" />
+            <div className={styles.menuSectionLabel} role="presentation">
+              {t("dr.wb.recentChatsHeading")}
+            </div>
 
-            return (
-              <button
-                key={session.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={isSelected}
-                tabIndex={-1}
-                className={styles.menuItem}
-                data-selected={isSelected ? "true" : undefined}
-                data-testid={`detached-send-ai-target-session-${session.id}`}
-                onClick={() => {
-                  onDismiss(false);
-                  onChoose({ mode: "session", sessionId: session.id, label: sessionLabel });
-                }}
-              >
-                <span className={styles.menuItemIcon} aria-hidden="true">
-                  <MessageSquare size={13} />
-                </span>
-                <span className={styles.menuItemLabel}>{sessionLabel}</span>
-                {isCurrentMain && (
-                  <span
-                    className={styles.currentBadge}
-                    data-testid={`detached-send-ai-current-${session.id}`}
+            {visibleSessions.length === 0 ? (
+              <div className={styles.menuEmpty} role="presentation" data-testid="detached-send-ai-no-recent">
+                {t("dr.wb.noRecentChats")}
+              </div>
+            ) : (
+              visibleSessions.map((session) => {
+                const sessionLabel = session.title.trim() || newChatLabel;
+                const isCurrentMain = Boolean(
+                  target.mainSameProject &&
+                    target.mainActiveSessionId &&
+                    session.id === target.mainActiveSessionId
+                );
+                const isSelected =
+                  (target.targetMode === "session" && target.targetSessionId === session.id) ||
+                  (target.targetMode === "current" &&
+                    (target.targetSessionId === session.id || (!target.targetSessionId && isCurrentMain)));
+
+                return (
+                  <button
+                    key={session.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isSelected}
+                    tabIndex={-1}
+                    className={styles.menuItem}
+                    data-selected={isSelected ? "true" : undefined}
+                    data-testid={`detached-send-ai-target-session-${session.id}`}
+                    onClick={() => {
+                      onDismiss(false);
+                      onChoose({ mode: "session", sessionId: session.id, label: sessionLabel });
+                    }}
                   >
-                    {t("dr.wb.currentChatLabel")}
-                  </span>
-                )}
-                <span className={styles.menuCheckSlot} aria-hidden="true">
-                  {isSelected && <Check size={13} />}
-                </span>
-              </button>
-            );
-          })
+                    <span className={styles.menuItemIcon} aria-hidden="true">
+                      <MessageSquare size={13} />
+                    </span>
+                    <span className={styles.menuItemLabel}>{sessionLabel}</span>
+                    {isCurrentMain && (
+                      <span
+                        className={styles.currentBadge}
+                        data-testid={`detached-send-ai-current-${session.id}`}
+                      >
+                        {t("dr.wb.currentChatLabel")}
+                      </span>
+                    )}
+                    <span className={styles.menuCheckSlot} aria-hidden="true">
+                      {isSelected && <Check size={13} />}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </>
         )}
       </div>
     </>,
@@ -269,6 +334,7 @@ export function RightWorkbenchSendToAiPill({
   activeTabId,
   tabSendActionRef,
   hasRegisteredSendAction,
+  activePreviewSelection = null,
   onAskAiForSelection,
   onAttachFileToChat,
   detachedSendTarget,
@@ -288,10 +354,10 @@ export function RightWorkbenchSendToAiPill({
   }, [activeTabId]);
 
   useEffect(() => {
-    if (!detachedSendTarget) {
+    if (!detachedSendTarget && !activePreviewSelection) {
       setMenuOpen(false);
     }
-  }, [detachedSendTarget]);
+  }, [detachedSendTarget, activePreviewSelection]);
 
   useEffect(() => {
     return () => {
@@ -327,8 +393,11 @@ export function RightWorkbenchSendToAiPill({
       registeredTabReady);
   if (!canSend) return null;
 
-  const sendLabel =
-    activeTab.kind === "browser"
+  const activeSelection = activeTab.kind === "preview" ? activePreviewSelection : null;
+
+  const sendLabel = activeSelection
+    ? t("dr.sendAi.selectionTooltip", { scope: activeSelection.label })
+    : activeTab.kind === "browser"
       ? t("dr.sendAi.browser")
       : activeTab.kind === "terminal"
         ? t("dr.sendAi.terminal")
@@ -344,7 +413,21 @@ export function RightWorkbenchSendToAiPill({
     }, 1800);
   };
 
-  const handleSendCurrentTab = async (targetOverride?: DetachedSendToAiTargetSelection) => {
+  const buildWholeFileAttachment = (): PromptAttachment | null => {
+    if (activeTab.kind !== "preview") return null;
+    return {
+      id: "file:" + activeTab.entry.path,
+      kind: "file",
+      name: activeTab.entry.name,
+      path: activeTab.entry.path,
+      relativePath: activeTab.entry.relativePath,
+    };
+  };
+
+  const handleSendCurrentTab = async (
+    targetOverride?: DetachedSendToAiTargetSelection,
+    scopeMode: "auto" | "selection" | "file" = "auto"
+  ) => {
     if (sendingToAi) return;
     setSendingToAi(true);
     try {
@@ -357,16 +440,25 @@ export function RightWorkbenchSendToAiPill({
           })
         : null;
 
+      const useSelection =
+        activeTab.kind === "preview" &&
+        Boolean(activeSelection) &&
+        (scopeMode === "selection" || scopeMode === "auto");
+      const previewAttachment =
+        activeTab.kind === "preview"
+          ? useSelection
+            ? activeSelection!.buildAttachment()
+            : buildWholeFileAttachment()
+          : null;
+
       if (effectiveTarget && detachedSendTarget?.onSendWithTarget) {
-        sent = Boolean(await detachedSendTarget.onSendWithTarget(effectiveTarget));
-      } else if (activeTab.kind === "preview" && onAttachFileToChat) {
-        const res = await onAttachFileToChat({
-          id: "file:" + activeTab.entry.path,
-          kind: "file",
-          name: activeTab.entry.name,
-          path: activeTab.entry.path,
-          relativePath: activeTab.entry.relativePath,
-        });
+        sent = Boolean(
+          previewAttachment && (useSelection || scopeMode === "file")
+            ? await detachedSendTarget.onSendWithTarget(effectiveTarget, previewAttachment)
+            : await detachedSendTarget.onSendWithTarget(effectiveTarget)
+        );
+      } else if (activeTab.kind === "preview" && previewAttachment && onAttachFileToChat) {
+        const res = await onAttachFileToChat(previewAttachment);
         sent = res !== false;
       } else if (tabSendActionRef.current) {
         sent = Boolean(await tabSendActionRef.current());
@@ -389,7 +481,14 @@ export function RightWorkbenchSendToAiPill({
     }
   };
 
-  if (!detachedSendTarget) {
+  const handleTriggerKeyDown: React.KeyboardEventHandler<HTMLButtonElement> = (ev) => {
+    if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+      ev.preventDefault();
+      setMenuOpen(true);
+    }
+  };
+
+  if (!detachedSendTarget && !activeSelection) {
     return (
       <div className="rp-send-ai">
         <button
@@ -417,19 +516,88 @@ export function RightWorkbenchSendToAiPill({
     );
   }
 
-  const resolvedTargetLabel = detachedSendTarget.targetLabel.trim() || t("dr.wb.newChatLabel");
-  const sendToTargetLabel = t("dr.wb.sendToTarget", { target: resolvedTargetLabel });
+  if (!detachedSendTarget && activeSelection) {
+    return (
+      <div className="rp-send-ai">
+        <div
+          ref={pillRef}
+          className={styles.detachedPill}
+          data-testid="scoped-send-ai-pill"
+          data-open={menuOpen ? "true" : undefined}
+          data-sent={sendFeedback ? "true" : undefined}
+        >
+          <button
+            type="button"
+            className={styles.detachedSendBtn}
+            data-testid="scoped-send-ai-btn"
+            title={sendFeedback ? undefined : sendLabel}
+            aria-label={sendLabel}
+            disabled={sendingToAi}
+            onClick={() => {
+              setMenuOpen(false);
+              void handleSendCurrentTab(undefined, "selection");
+            }}
+          >
+            {sendingToAi ? (
+              <Loader2 size={14} className="spin" aria-hidden="true" />
+            ) : sendFeedback ? (
+              <Check size={14} aria-hidden="true" />
+            ) : (
+              <SendHorizontal size={14} className="rp-send-ai-icon" aria-hidden="true" />
+            )}
+          </button>
+          <span className={styles.detachedDivider} aria-hidden="true" />
+          <button
+            ref={triggerRef}
+            type="button"
+            className={styles.detachedTriggerBtn}
+            data-testid="scoped-send-ai-trigger"
+            aria-label={t("dr.sendAi.scopeMenuAria")}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-controls={menuOpen ? menuId : undefined}
+            title={menuOpen ? undefined : t("dr.sendAi.scopeMenuAria")}
+            disabled={sendingToAi}
+            onClick={() => setMenuOpen((prev) => !prev)}
+            onKeyDown={handleTriggerKeyDown}
+          >
+            <ChevronUp
+              size={12}
+              strokeWidth={1.75}
+              className={menuOpen ? styles.chevronOpen : styles.chevron}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+        {sendFeedback && (
+          <span className="rp-send-ai-toast" role="status">
+            {sendFeedback}
+          </span>
+        )}
+        {menuOpen && (
+          <SendToAiTargetMenu
+            menuId={menuId}
+            anchorRef={pillRef}
+            triggerRef={triggerRef}
+            selectionScopeLabel={activeSelection.label}
+            wholeFileLabel={activeTab.kind === "preview" ? activeTab.entry.name : null}
+            onSendScope={(scopeMode) => void handleSendCurrentTab(undefined, scopeMode)}
+            onDismiss={dismissMenu}
+          />
+        )}
+      </div>
+    );
+  }
+
+  const detachedTarget = detachedSendTarget!;
+  const resolvedTargetLabel = detachedTarget.targetLabel.trim() || t("dr.wb.newChatLabel");
+  const sendToTargetLabel = activeSelection
+    ? t("dr.wb.sendSelectionToTarget", { target: resolvedTargetLabel, scope: activeSelection.label })
+    : t("dr.wb.sendToTarget", { target: resolvedTargetLabel });
 
   const handleChooseTarget = (nextTarget: DetachedSendToAiTargetSelection) => {
-    detachedSendTarget.onSelectTarget(nextTarget);
-    void handleSendCurrentTab(nextTarget);
-  };
-
-  const handleTriggerKeyDown: React.KeyboardEventHandler<HTMLButtonElement> = (ev) => {
-    if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
-      ev.preventDefault();
-      setMenuOpen(true);
-    }
+    detachedTarget.onSelectTarget(nextTarget);
+    void handleSendCurrentTab(nextTarget, "auto");
   };
 
   return (
@@ -453,11 +621,14 @@ export function RightWorkbenchSendToAiPill({
           disabled={sendingToAi}
           onClick={() => {
             setMenuOpen(false);
-            void handleSendCurrentTab({
-              mode: detachedSendTarget.targetMode,
-              sessionId: detachedSendTarget.targetSessionId,
-              label: resolvedTargetLabel,
-            });
+            void handleSendCurrentTab(
+              {
+                mode: detachedTarget.targetMode,
+                sessionId: detachedTarget.targetSessionId,
+                label: resolvedTargetLabel,
+              },
+              "auto"
+            );
           }}
         >
           {sendingToAi ? (
@@ -504,7 +675,19 @@ export function RightWorkbenchSendToAiPill({
           menuId={menuId}
           anchorRef={pillRef}
           triggerRef={triggerRef}
-          target={detachedSendTarget}
+          target={detachedTarget}
+          selectionScopeLabel={activeSelection?.label ?? null}
+          wholeFileLabel={activeTab.kind === "preview" ? activeTab.entry.name : null}
+          onSendScope={(scopeMode) =>
+            void handleSendCurrentTab(
+              {
+                mode: detachedTarget.targetMode,
+                sessionId: detachedTarget.targetSessionId,
+                label: resolvedTargetLabel,
+              },
+              scopeMode
+            )
+          }
           onChoose={handleChooseTarget}
           onDismiss={dismissMenu}
         />

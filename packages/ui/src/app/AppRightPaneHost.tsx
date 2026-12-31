@@ -658,6 +658,11 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
         } else {
           if (!(await nav.moveToChat(prompt))) return false;
           setAttachments((previous) => addReference(previous, reference));
+          if (!prompt && reference) {
+            requestAnimationFrame(() => {
+              document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus();
+            });
+          }
         }
         if (nav.rightFullscreen) nav.setRightFullscreen(false);
         return true;

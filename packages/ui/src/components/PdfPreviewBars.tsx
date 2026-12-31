@@ -31,6 +31,7 @@ import { EditorToolStrip, type ToolbarActionItem } from "./EditorTools.js";
 import { type FloatingSelectionAnchor, FloatingSelectionBar } from "./FloatingSelectionBar.js";
 import type { PdfSelectMode } from "./PdfPageCanvasItem.js";
 import extras from "./PdfWorkbenchExtras.module.css";
+import { buildPdfAnchorDocScope, type PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import type { PdfEditPanel } from "./UsePdfWorkbench.js";
 
 const PDF_EDIT_TOOL_PRIORITY = [
@@ -279,6 +280,7 @@ export interface PdfSearchBarProps {
   onJumpHit: (delta: number) => void;
   onClose: () => void;
   onAskAi: (promptText: string) => void;
+  onAskAiScoped?: (scope: PromptAttachmentDocScope) => void;
 }
 
 export function PdfSearchBar({
@@ -293,6 +295,7 @@ export function PdfSearchBar({
   onJumpHit,
   onClose,
   onAskAi,
+  onAskAiScoped,
 }: PdfSearchBarProps) {
   const { t } = useT();
   return (
@@ -364,7 +367,16 @@ export function PdfSearchBar({
             type="button"
             className="mm-status-link"
             title={t("sf.pdf.askSearchHitTitle")}
-            onClick={() =>
+            onClick={() => {
+              if (onAskAiScoped) {
+                onAskAiScoped(
+                  buildPdfAnchorDocScope({
+                    pageNumber: activeHit.pageNumber,
+                    extractedText: activeHit.snippet,
+                  })
+                );
+                return;
+              }
               onAskAi(
                 t("sf.pdf.askSearchHitPrompt", {
                   path: relativePath,
@@ -372,8 +384,8 @@ export function PdfSearchBar({
                   query: searchQuery.trim(),
                   snippet: activeHit.snippet,
                 })
-              )
-            }
+              );
+            }}
           >
             <Sparkles size={11} />
             <span>{t("sf.pdf.sendToAi")}</span>
@@ -404,6 +416,7 @@ export interface PdfAnchorSelectionBarProps {
   onAddNote?: (rect: PdfRegionRect, note: string) => Promise<boolean>;
   onCopyText?: (text: string) => void;
   onAskAi: (promptText: string) => void;
+  onAskAiScoped?: (scope: PromptAttachmentDocScope) => void;
   onClear: () => void;
 }
 
@@ -472,6 +485,7 @@ export function PdfAnchorSelectionBar({
   onAddNote,
   onCopyText,
   onAskAi,
+  onAskAiScoped,
   onClear,
 }: PdfAnchorSelectionBarProps) {
   const { t } = useT();
@@ -674,6 +688,16 @@ export function PdfAnchorSelectionBar({
               type="button"
               className="btn-primary mm-tool-btn"
               onClick={() => {
+                if (onAskAiScoped) {
+                  onAskAiScoped(
+                    buildPdfAnchorDocScope({
+                      pageNumber: anchor.pageNumber,
+                      regionRect,
+                      extractedText: anchor.extractedText,
+                    })
+                  );
+                  return;
+                }
                 const loc = regionRect
                   ? t("sf.pdf.locRegion", { page: anchor.pageNumber, rect: formatRectPct(regionRect) })
                   : t("sf.pdf.pageTag", { page: anchor.pageNumber });

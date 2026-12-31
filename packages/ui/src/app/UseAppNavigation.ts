@@ -585,11 +585,13 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     }
     rememberQuickFocus();
     const sourceLabel = label || reference?.relativePath || t("ah.nav.currentPage");
+    const matchId = reference?.id;
     const matchPath = reference?.path;
     const isTodoSource = meta?.kind === "todo";
     setQuickSources((previous) => [
       ...previous.filter((s) => {
         if (isTodoSource) return s.kind !== "todo";
+        if (matchId) return s.reference?.id !== matchId;
         return matchPath ? s.reference?.path !== matchPath : s.label !== sourceLabel;
       }),
       {

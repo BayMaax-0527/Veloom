@@ -1,9 +1,10 @@
-import { ArrowDown, ArrowUp, CopyPlus, GripVertical, Plus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CopyPlus, GripVertical, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PptSlidePreview } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import railStyles from "./DocumentThumbRail.module.css";
 import { PptSlideCanvas, PptSlideThumbSwatch } from "./PptSlideCanvas.js";
+import { updateThumbnailPageSelection } from "./ScopedPreviewSelection.js";
 
 export interface PptSlideThumbItem {
   key: string;
@@ -28,6 +29,8 @@ export interface PptSlideThumbRailProps {
   onDuplicate?: (index: number) => void;
   onDelete?: (index: number) => void;
   onAddSlide?: () => void;
+  onReferenceSlides?: (slideNumbers: number[]) => void;
+  onSelectedSlidesChange?: (slideNumbers: number[]) => void;
 }
 
 /**
@@ -50,11 +53,31 @@ export function PptSlideThumbRail({
   onDuplicate,
   onDelete,
   onAddSlide,
+  onReferenceSlides,
+  onSelectedSlidesChange,
 }: PptSlideThumbRailProps) {
   const { t } = useT();
   const listRef = useRef<HTMLDivElement | null>(null);
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<{ index: number; pos: "before" | "after" } | null>(null);
+  const [multiSelectedSlides, setMultiSelectedSlides] = useState<number[]>([]);
+  const multiAnchorRef = useRef<number | null>(null);
+  const onSelectedSlidesChangeRef = useRef(onSelectedSlidesChange);
+  onSelectedSlidesChangeRef.current = onSelectedSlidesChange;
+
+  useEffect(() => {
+    if (editable) {
+      setMultiSelectedSlides([]);
+      onSelectedSlidesChangeRef.current?.([]);
+    }
+  }, [editable]);
+
+  useEffect(() => {
+    if (slides.length < 0) return;
+    setMultiSelectedSlides([]);
+    multiAnchorRef.current = null;
+    onSelectedSlidesChangeRef.current?.([]);
+  }, [slides.length]);
 
   useEffect(() => {
     const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-slide-thumb-index="${activeIndex}"]`);
@@ -84,14 +107,45 @@ export function PptSlideThumbRail({
         </button>
       </div>
 
+      {!editable && multiSelectedSlides.length > 0 && (
+        <div
+          className={railStyles.thumbMultiBar}
+          role="region"
+          aria-label={t("sf.office.slidesRailTitle", { count: slides.length })}
+        >
+          <button
+            type="button"
+            className={railStyles.thumbMultiBtn}
+            onClick={() => onReferenceSlides?.(multiSelectedSlides)}
+          >
+            <Sparkles size={12} aria-hidden="true" />
+            <span>{t("sf.office.refSelectedPages", { count: multiSelectedSlides.length })}</span>
+          </button>
+          <button
+            type="button"
+            className={railStyles.thumbMultiClear}
+            title={t("sf.office.clearPageSelection")}
+            aria-label={t("sf.office.clearPageSelection")}
+            onClick={() => {
+              setMultiSelectedSlides([]);
+              onSelectedSlidesChange?.([]);
+            }}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       <div
         ref={listRef}
         className={railStyles.railList}
         role="listbox"
+        aria-multiselectable={!editable ? true : undefined}
         aria-label={t("sf.office.slidesRailTitle", { count: slides.length })}
       >
         {slides.map((s, idx) => {
           const isActive = idx === activeIndex;
+          const isMultiSelected = !editable && multiSelectedSlides.includes(s.slideNumber);
           const isDragging = dragFromIdx === idx;
           const isDropBefore =
             dropTarget?.index === idx && dropTarget.pos === "before" && dragFromIdx !== idx;
@@ -99,6 +153,7 @@ export function PptSlideThumbRail({
           const cardClasses = [
             railStyles.thumbCard,
             isActive ? railStyles.thumbCardActive : "",
+            isMultiSelected ? railStyles.thumbCardChecked : "",
             canDrag ? railStyles.thumbCardDraggable : "",
             isDragging ? railStyles.thumbCardDragging : "",
             isDropBefore ? railStyles.thumbCardDropBefore : "",
@@ -111,13 +166,40 @@ export function PptSlideThumbRail({
             <div
               key={s.key}
               role="option"
-              aria-selected={isActive}
+              aria-selected={isActive || isMultiSelected}
               tabIndex={0}
               data-slide-thumb-index={idx}
+              data-slide-thumb-number={s.slideNumber}
+              data-multi-selected={isMultiSelected ? "true" : undefined}
               draggable={canDrag}
               className={cardClasses}
               title={canDrag ? t("sf.office.dragToReorder") : s.title}
-              onClick={() => onSelect(idx)}
+              onClick={(e) => {
+                if (!editable && (e.shiftKey || e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  const activeSlideNum = slides[activeIndex]?.slideNumber ?? s.slideNumber;
+                  const { nextPages, nextAnchor } = updateThumbnailPageSelection({
+                    prev: multiSelectedSlides,
+                    anchorPage: multiAnchorRef.current,
+                    currentPage: activeSlideNum,
+                    clickedPage: s.slideNumber,
+                    orderedPages: slides.map((item) => item.slideNumber),
+                    shiftKey: e.shiftKey,
+                    metaKey: e.metaKey,
+                    ctrlKey: e.ctrlKey,
+                  });
+                  multiAnchorRef.current = nextAnchor;
+                  setMultiSelectedSlides(nextPages);
+                  onSelectedSlidesChange?.(nextPages);
+                  return;
+                }
+                if (multiSelectedSlides.length > 0) {
+                  setMultiSelectedSlides([]);
+                  onSelectedSlidesChange?.([]);
+                }
+                multiAnchorRef.current = s.slideNumber;
+                onSelect(idx);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();

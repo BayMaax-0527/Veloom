@@ -2,6 +2,12 @@ import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared";
 import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
 import { createContext, useContext } from "react";
 import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
+import {
+  docScopeKey,
+  getAttachmentDocScope,
+  type PromptAttachmentDocScope,
+  type ScopedPromptAttachment,
+} from "../components/ScopedPreviewSelection.js";
 import { isSensitiveMatter } from "../components/CoreOverview.js";
 import { libraryAttachment, matchesLibraryPin } from "@veloom/shared/LibraryAccess.js";
 import type { LibraryDocument } from "@veloom/shared/LoomCoreTypes.js";
@@ -222,6 +228,8 @@ export function syncMatterReferences(
 
 export function addReference(list: PromptAttachment[], reference?: PromptAttachment): PromptAttachment[] {
   if (!reference) return list;
+  const refScope = docScopeKey(getAttachmentDocScope(reference));
+  const refNodes = reference.nodeIds?.join(",") ?? "";
   const existingIdx = list.findIndex(
     (a) =>
       a.kind === reference.kind &&
@@ -230,7 +238,9 @@ export function addReference(list: PromptAttachment[], reference?: PromptAttachm
           (!a.brief || !reference.brief || matterSelectionKey(a) === matterSelectionKey(reference))
         : reference.kind === "schedule_run"
           ? a.id === reference.id
-          : a.path === reference.path)
+          : a.path === reference.path &&
+            docScopeKey(getAttachmentDocScope(a)) === refScope &&
+            (a.nodeIds?.join(",") ?? "") === refNodes)
   );
   if (existingIdx === -1) return [...list, reference];
   const next = [...list];
@@ -243,22 +253,29 @@ export function addReference(list: PromptAttachment[], reference?: PromptAttachm
 export function buildProjectReference(
   activeProject: ProjectRecord | null,
   filePath?: string,
-  opts?: { nodeIds?: string[]; promptIntent?: "create" | "edit" }
+  opts?: { nodeIds?: string[]; promptIntent?: "create" | "edit"; docScope?: PromptAttachmentDocScope }
 ): PromptAttachment | undefined {
   if (!activeProject || !filePath) return;
   const prefix = activeProject.path.replace(/\/$/, "") + "/";
   if (!filePath.startsWith(prefix)) return;
   const relativePath = filePath.slice(prefix.length);
   if (!relativePath || relativePath.split("/").includes("..")) return;
-  return {
-    id: "file:" + filePath,
+  const scopeSuffix = opts?.docScope
+    ? `#scope:${docScopeKey(opts.docScope)}`
+    : opts?.nodeIds?.length
+      ? `#nodes:${opts.nodeIds.join(",")}`
+      : "";
+  const att: ScopedPromptAttachment = {
+    id: `file:${filePath}${scopeSuffix}`,
     kind: "file",
     name: relativePath.split("/").pop()!,
     path: filePath,
     relativePath,
     ...(opts?.nodeIds?.length ? { nodeIds: opts.nodeIds } : {}),
     ...(opts?.promptIntent ? { promptIntent: opts.promptIntent } : {}),
+    ...(opts?.docScope ? { docScope: opts.docScope } : {}),
   };
+  return att;
 }
 
 export function resolveProviderDisplayLabel(

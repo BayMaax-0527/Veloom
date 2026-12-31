@@ -5,8 +5,10 @@ import { randomUUID } from "node:crypto";
 import type { LocalAttachmentIntakeResult, PromptAttachment } from "@veloom/shared/Types.js";
 import { readStructuredDocument } from "@veloom/shared/DocumentReader.js";
 import { detectImageMime } from "@veloom/shared/DocumentVisual.js";
+import { formatDocScopeFallbackLabel } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
 import { type DocumentAccess, blockedPath, resolveAttachmentPath } from "./DocumentPromptAccess.js";
+import { readScopedStructuredDocument } from "./ScopedDocumentRead.js";
 import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
 
 /** An explicit citation is text from the current authorized version only.
@@ -290,9 +292,10 @@ export async function formatFileAttachmentPromptRef(
       ? "引用本地目录"
       : "引用本地文件";
   const displayName = att.relativePath || att.name;
+  const scopeSuffix = att.docScope ? ` · 局部引用: ${formatDocScopeFallbackLabel(att.docScope)}` : "";
   const sizeSuffix =
     !isDirectory && typeof sizeBytes === "number" && sizeBytes >= 0 ? ` · ${formatByteSize(sizeBytes)}` : "";
-  const header = `[${label}: ${displayName} (${att.path})${sizeSuffix}]`;
+  const header = `[${label}: ${displayName} (${att.path})${scopeSuffix}${sizeSuffix}]`;
 
   if (!file) return header + "\n文件不存在或未获授权，未读取内容。";
   if (isDirectory) {
@@ -301,15 +304,27 @@ export async function formatFileAttachmentPromptRef(
   }
   if (att.isDirectory) return header + "\n目录已被替换，未读取内容。";
   try {
-    const result = await readStructuredDocument({
-      filePath: file.readablePath,
-      revision: att.documentRef?.revision,
-      allowedNodeIds: att.nodeIds,
-      signal: params.signal,
-    });
+    const result = att.docScope
+      ? await readScopedStructuredDocument({
+          filePath: file.readablePath,
+          scope: att.docScope,
+          revision: att.documentRef?.revision,
+          signal: params.signal,
+          textOnly: true,
+        })
+      : await readStructuredDocument({
+          filePath: file.readablePath,
+          revision: att.documentRef?.revision,
+          allowedNodeIds: att.nodeIds,
+          signal: params.signal,
+        });
+    const excerptPart = att.docScope?.excerpt?.trim()
+      ? [`[用户划选摘录]\n${att.docScope.excerpt.trim()}`]
+      : [];
     return [
       header,
       "可按路径和版本调用 veloom_read_document 定位原文。",
+      ...excerptPart,
       result.text,
       ...result.remaining,
       ...result.unavailable,
