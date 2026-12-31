@@ -21,6 +21,13 @@ import {
   updateWork,
 } from "@veloom/context-loom/lite/LoomConversation";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import {
+  buildMemoryDrawerView,
+  rebindEntityAlias,
+  unbindEntityAlias,
+  withdrawMemoryFact,
+} from "@veloom/context-loom/lite/LoomMemoryDrawer";
+import { buildPreMeetingBrief, listUpcomingMeetings } from "@veloom/context-loom/lite/LoomPreMeetingBrief";
 import { nextResearchCheck } from "@veloom/context-loom/lite/LoomResearch";
 import { combineHistory, restoreLite } from "@veloom/context-loom/lite/LoomRetention";
 import {
@@ -466,7 +473,36 @@ export class LiteAssistant {
         store.db
           .prepare("UPDATE agent_turns SET unread=0 WHERE turn_id IN (SELECT value FROM json_each(?))")
           .run(JSON.stringify(r.turnIds));
-      else if (r.op === "stopPreference") {
+      else if (r.op === "memoryDrawer") {
+        return { ...(await view()), memoryDrawer: buildMemoryDrawerView(store, r.domain ?? "work") };
+      } else if (r.op === "upcomingMeetings") {
+        const nowMs = Date.now();
+        const meetings = r.domain
+          ? listUpcomingMeetings(store.db, r.domain, nowMs)
+          : [
+              ...listUpcomingMeetings(store.db, "work", nowMs),
+              ...listUpcomingMeetings(store.db, "personal", nowMs),
+            ].sort((a, b) => a.startAt - b.startAt);
+        return { ...(await view()), upcomingMeetings: meetings };
+      } else if (r.op === "preMeetingBrief") {
+        return {
+          ...(await view()),
+          preMeetingBrief: buildPreMeetingBrief(store, {
+            domain: r.domain ?? "work",
+            meetingOriginalId: r.meetingOriginalId,
+            personQuery: r.personQuery,
+          }),
+        };
+      } else if (r.op === "withdrawFact") {
+        withdrawMemoryFact(store, r.factId, Date.now());
+        this.notify("correction");
+      } else if (r.op === "unbindAlias") {
+        unbindEntityAlias(store, r.domain ?? "work", r.left, r.right, Date.now());
+        this.notify("correction");
+      } else if (r.op === "rebindAlias") {
+        rebindEntityAlias(store, r.factId, Date.now());
+        this.notify("correction");
+      } else if (r.op === "stopPreference") {
         stopPreference(store, r.factId, Date.now());
         this.notify("correction");
       } else if (r.op === "correct" || r.op === "undo") {

@@ -1,0 +1,111 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .dialog {
+    width: min(680px, 92vw);
+    max-height: min(82vh, 700px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .searchBar {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    padding: 0 var(--vl-space-5) var(--vl-space-3);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
+  }
+
+  .searchInput {
+    flex: 1;
+    min-width: 0;
+    height: var(--vl-control-sm);
+    padding: 0 var(--vl-space-3);
+    border-radius: var(--vl-radius-pill);
+    border: var(--vl-border-width) solid var(--vl-border);
+    background: var(--vl-bg);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-sm);
+  }
+
+  .body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--vl-space-4) var(--vl-space-5);
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-4);
+  }
+
+  .meetingCard {
+    padding: var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1);
+  }
+
+  .meetingTitle {
+    margin: 0;
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-semibold);
+    color: var(--vl-ink);
+  }
+
+  .metaLine {
+    margin: 0;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-2);
+  }
+
+  .sectionHeading {
+    margin: 0;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-semibold);
+    color: var(--vl-muted);
+  }
+
+  .itemCard {
+    padding: var(--vl-space-2) var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .itemText {
+    margin: 0;
+    font-size: var(--vl-text-sm);
+    color: var(--vl-ink);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+
+  .coverageNote {
+    padding: var(--vl-space-2) var(--vl-space-3);
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-warn-soft);
+    color: var(--vl-warning-ink);
+    font-size: var(--vl-text-xs);
+  }
+
+  .empty {
+    padding: var(--vl-space-5) var(--vl-space-3);
+    text-align: center;
+    font-size: var(--vl-text-sm);
+    color: var(--vl-muted);
+  }
+}

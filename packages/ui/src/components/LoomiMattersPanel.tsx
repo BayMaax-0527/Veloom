@@ -25,6 +25,7 @@ import { useDeliveryHistory } from "./AgentDelivery.js";
 import { canRevoke, canVerify, needsAttention, statuses, time } from "./CoreDeliveryReviewParts.js";
 import { workDateFormatter } from "./LoomDateFormat.js";
 import styles from "./LoomiMattersPanel.module.css";
+import { LoomiPreMeetingSheet } from "./LoomiPreMeetingSheet.js";
 import { isWorkbookPlanOp, openCard, type Product, productName, products, Risk } from "./LoomiProducts.js";
 
 export interface LoomiMatterItem {
@@ -233,6 +234,10 @@ export function LoomiMattersPanel({
   }
 
   const hasTools = Boolean(onOpenFiles || onOpenChanges || onOpenTerminal);
+  const [briefMeeting, setBriefMeeting] = useState<NonNullable<LiteView["upcomingMeetings"]>[number] | null>(
+    null
+  );
+  const upcomingMeeting = view?.upcomingMeetings?.[0] ?? null;
 
   return (
     <div className={styles.root} style={{ display: active ? "flex" : "none" }}>
@@ -272,6 +277,20 @@ export function LoomiMattersPanel({
       </div>
 
       <div className={styles.scroll}>
+        {upcomingMeeting && (
+          <section className={styles.deliveryBox} aria-label={t("lt.brief.title")}>
+            <div className={styles.deliveryRow}>
+              <span className={styles.deliveryTitle}>
+                <Calendar size={12} aria-hidden="true" />{" "}
+                {t("lt.brief.upcomingBanner", { title: upcomingMeeting.title })}
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => setBriefMeeting(upcomingMeeting)}>
+                {t("lt.brief.upcomingAction")}
+              </Button>
+            </div>
+          </section>
+        )}
+
         {attentionReceipts.length > 0 && (
           <section className={styles.deliveryBox} aria-label={t("lc.mat.attentionAria")}>
             {attentionReceipts.map((r) => (
@@ -538,6 +557,13 @@ export function LoomiMattersPanel({
           </div>
         </section>
       )}
+      <LoomiPreMeetingSheet
+        open={Boolean(briefMeeting)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setBriefMeeting(null);
+        }}
+        initialMeeting={briefMeeting}
+      />
     </div>
   );
 }

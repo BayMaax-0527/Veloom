@@ -6,12 +6,19 @@ import {
   normalizeEntityKey,
   queryVerifiedVoiceSamples as loomerQueryVerifiedVoiceSamples,
   resolveEntityAliases as loomerResolveEntityAliases,
+  type VerifiedAliasGroup,
 } from "@loomer/core/memory";
 import type { LiteDomain } from "@veloom/shared/LoomLite.js";
 import { cachedNodeSqliteDriver } from "./LoomShortFts.js";
 import type { Original } from "./LoomWork.js";
 
-export { type CandidateAliasEntry, type EntityAliasIndex, isValidSingleEmail, normalizeEntityKey };
+export {
+  type CandidateAliasEntry,
+  type EntityAliasIndex,
+  isValidSingleEmail,
+  normalizeEntityKey,
+  type VerifiedAliasGroup,
+};
 
 export interface AliasResolutionScope {
   domain: LiteDomain;

@@ -90,6 +90,9 @@ export interface LiteCitation {
   at?: number;
   locator?: string;
   factId?: string;
+  projectId?: string;
+  sourceCategory?: string;
+  audioSeconds?: number;
   publicEvidence?: LitePublicEvidenceView[];
 }
 export interface LiteFactView {
@@ -310,6 +313,59 @@ export interface LiteWindowState {
   hasNewer?: boolean;
   newerCount?: number;
 }
+export interface LiteAliasGroupView {
+  canonical: string;
+  members: string[];
+  factIds: string[];
+}
+export interface LiteUnboundAliasView {
+  factId: string;
+  left: string;
+  right: string;
+  createdAt: number;
+}
+export interface LiteMutedWorkView {
+  workId: string;
+  revision: number;
+  title: string;
+  kind: "owner_todo" | "awaiting_other" | "standing_watch";
+  counterpartyName?: string;
+  updatedAt: number;
+}
+export interface LiteMemoryDrawerView {
+  domain: LiteDomain;
+  generatedAt: number;
+  rulesAndPreferences: LiteFactView[];
+  keyFacts: LiteFactView[];
+  aliases: LiteAliasGroupView[];
+  unboundAliases: LiteUnboundAliasView[];
+  mutedWorks: LiteMutedWorkView[];
+  downgradedTopics: LiteFactView[];
+}
+export interface LiteUpcomingMeetingSummary {
+  originalId: string;
+  title: string;
+  startAt: number;
+  endAt: number;
+  allDay?: boolean;
+  location?: string;
+  organizer?: string;
+  attendees: string[];
+}
+export interface LitePreMeetingBriefView {
+  domain: LiteDomain;
+  generatedAt: number;
+  query: string;
+  meeting?: LiteUpcomingMeetingSummary;
+  matchedEntities: string[];
+  ambiguousAliases: string[];
+  openTodos: LiteWorkView[];
+  awaitingOthers: LiteWorkView[];
+  ownCommitments: LiteFactView[];
+  recentOriginals: LiteCitation[];
+  applicableConstraints: LiteFactView[];
+  coverageNote?: string;
+}
 export interface LiteView {
   grants?: LiteGrant[];
   preview?: LiteProductPreview;
@@ -329,6 +385,9 @@ export interface LiteView {
   search?: LiteSearchResult;
   window?: LiteWindowState;
   supplementCandidates?: LiteSupplementCandidate[];
+  memoryDrawer?: LiteMemoryDrawerView;
+  preMeetingBrief?: LitePreMeetingBriefView;
+  upcomingMeetings?: LiteUpcomingMeetingSummary[];
 }
 export interface LiteApproveSupplementRequest {
   op: "approve_supplement";
@@ -404,6 +463,12 @@ export type LiteRequest =
   | { op: "correct"; factId: string; text: string; validFrom?: number }
   | { op: "undo"; factId: string }
   | { op: "stopPreference"; factId: string }
+  | { op: "memoryDrawer"; domain?: LiteDomain }
+  | { op: "withdrawFact"; factId: string }
+  | { op: "unbindAlias"; domain?: LiteDomain; left: string; right: string }
+  | { op: "rebindAlias"; factId: string }
+  | { op: "upcomingMeetings"; domain?: LiteDomain }
+  | { op: "preMeetingBrief"; domain?: LiteDomain; meetingOriginalId?: string; personQuery?: string }
   | LiteApproveSupplementRequest
   | {
       op: "edit";

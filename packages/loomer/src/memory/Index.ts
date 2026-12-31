@@ -33,6 +33,7 @@ export {
   normalizeEntityKey,
   queryVerifiedVoiceSamples,
   resolveEntityAliases,
+  type VerifiedAliasGroup,
   type VoiceSampleOriginal,
 } from "./EntityAliases.js";
 export {

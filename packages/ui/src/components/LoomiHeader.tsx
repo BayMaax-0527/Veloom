@@ -1,6 +1,7 @@
 import { getLoomiDisplayName } from "@veloom/shared";
 import { formatLocaleDateTime, t as translate, type VeloomLocale } from "@veloom/shared/I18n.js";
 import { ChevronDown, PanelRight } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { Popover } from "../primitives/Popover.js";
 import type { LoomiProps } from "./ProactiveAgentView.js";
@@ -8,6 +9,8 @@ import { LoomiAppearancePicker } from "./LoomiAppearancePicker.js";
 import { LoomiAvatar } from "./LoomiAvatar.js";
 import styles from "./LoomiHeader.module.css";
 import { collectLoomiMatters } from "./LoomiMattersPanel.js";
+import { LoomiMemoryDrawer } from "./LoomiMemoryDrawer.js";
+import { LoomiPreMeetingSheet } from "./LoomiPreMeetingSheet.js";
 import { LoomiScope } from "./LoomiScope.js";
 
 export function stamp(at: number, locale?: VeloomLocale) {
@@ -120,8 +123,23 @@ export function LoomiHeader({
   empty: boolean;
 }) {
   const { t } = useT();
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
   const matterCount = collectLoomiMatters(agent.view).length;
   const loomiName = getLoomiDisplayName(loomiAppearance);
+  const upcomingMeeting = agent.view?.upcomingMeetings?.[0] ?? null;
+
+  useEffect(() => {
+    const onOpenMemory = () => setMemoryOpen(true);
+    const onOpenBrief = () => setBriefOpen(true);
+    window.addEventListener("veloom:open-loomi-memory", onOpenMemory);
+    window.addEventListener("veloom:open-loomi-brief", onOpenBrief);
+    return () => {
+      window.removeEventListener("veloom:open-loomi-memory", onOpenMemory);
+      window.removeEventListener("veloom:open-loomi-brief", onOpenBrief);
+    };
+  }, []);
+
   return (
     <header className={styles.bar} data-empty={empty || undefined}>
       {!empty && (
@@ -145,6 +163,8 @@ export function LoomiHeader({
           run={run}
           onRefresh={onRefresh}
           onSettings={onSettings}
+          onOpenMemoryDrawer={() => setMemoryOpen(true)}
+          onOpenPreMeetingBrief={() => setBriefOpen(true)}
           request={scopeRequest}
           buttonClassName={styles.tool}
           loomiName={loomiName}
@@ -169,6 +189,14 @@ export function LoomiHeader({
           </button>
         )}
       </div>
+
+      <LoomiMemoryDrawer
+        open={memoryOpen}
+        onOpenChange={setMemoryOpen}
+        loomiName={loomiName}
+        onChanged={() => void onRefresh()}
+      />
+      <LoomiPreMeetingSheet open={briefOpen} onOpenChange={setBriefOpen} initialMeeting={upcomingMeeting} />
     </header>
   );
 }
