@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,7 +15,7 @@ import type {
 } from "@veloom/shared/Types.js";
 import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
 import type { JobRegistry } from "./JobRegistry.js";
-import { killProcessTree } from "./OfficeProcessRunner.js";
+import { killProcessTree, spawnWorkspaceProcess } from "./OfficeProcessRunner.js";
 import { prepareSandboxedCommand } from "./OsSandboxRunner.js";
 import { syncPortableOfficeKit } from "./PortableOfficeKit.js";
 import { PortableRuntimeInstaller } from "./PortableRuntimeInstaller.js";
@@ -314,13 +314,7 @@ export class PortableRuntimeService {
       // and `-u` (unbuffered stdio) as a single flag token.
       let child: ChildProcess;
       try {
-        child = spawn(sandboxed.command, sandboxed.args, {
-          cwd,
-          env: sandboxed.env,
-          detached: process.platform !== "win32",
-          windowsHide: true,
-          stdio: ["ignore", "pipe", "pipe"],
-        });
+        child = spawnWorkspaceProcess(sandboxed, cwd);
       } catch (err) {
         cleanupAll();
         throw err;

@@ -2,6 +2,7 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { access, mkdir, realpath, rm } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import { json } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
@@ -30,6 +31,43 @@ export interface RunProcessIsolatedOptions {
   maxOutputBytes?: number;
 }
 
+// bwrap --new-session creates a second process group. Signalling the monitor
+// can strand the script or interrupt its cleanup. Only the monitor writes fd 3,
+// which it closes before the sandboxed command executes.
+const sandboxGroups = new WeakMap<ChildProcess, number>();
+
+export function spawnWorkspaceProcess(
+  launch: {
+    command: string;
+    args: readonly string[];
+    env: NodeJS.ProcessEnv;
+    mode?: import("./OsSandboxRunner.js").OsSandboxMode;
+  },
+  cwd: string
+) {
+  const bubblewrap = launch.mode === "bwrap";
+  const child = spawn(launch.command, bubblewrap ? ["--info-fd", "3", ...launch.args] : launch.args, {
+    cwd,
+    env: launch.env,
+    detached: process.platform !== "win32",
+    windowsHide: true,
+    stdio: bubblewrap ? ["ignore", "pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
+  });
+  const info = child.stdio[3];
+  if (bubblewrap && info && "readable" in info) {
+    void json(info).then(
+      (data) => {
+        const group = (data as { "child-pid"?: number } | null)?.["child-pid"];
+        if (group && Number.isSafeInteger(group) && group > 1) sandboxGroups.set(child, group);
+      },
+      () => {
+        /* Launch interrupted before the monitor finished its report. */
+      }
+    );
+  }
+  return child;
+}
+
 /**
  * Cross-platform process-tree termination:
  * - Unix: signals the detached process group (`-pid`) with SIGTERM, escalating to SIGKILL after grace period.
@@ -55,27 +93,29 @@ export function killProcessTree(child: ChildProcess, graceMs = PROCESS_KILL_GRAC
     return;
   }
 
-  try {
-    process.kill(-pid, "SIGTERM");
-  } catch {
-    try {
-      child.kill("SIGTERM");
-    } catch {
-      return;
-    }
-  }
-
-  const timer = setTimeout(() => {
-    if (child.exitCode !== null) return;
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
+  const signalGroup = (signal: NodeJS.Signals) => {
+    const group = sandboxGroups.get(child);
+    if (group) {
       try {
-        child.kill("SIGKILL");
+        process.kill(-group, signal);
+        return;
       } catch {
-        // already exited
+        // The monitor can report a PID before the child has called setsid().
       }
     }
+    try {
+      process.kill(-pid, signal);
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {
+        /* already exited */
+      }
+    }
+  };
+  signalGroup("SIGTERM");
+  const timer = setTimeout(() => {
+    if (child.exitCode === null) signalGroup("SIGKILL");
   }, graceMs);
   timer.unref?.();
 }

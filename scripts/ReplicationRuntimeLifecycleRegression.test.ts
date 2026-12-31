@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import test, { type TestContext } from "node:test";
 import { TurnInbox } from "@veloom/acp-gateway";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { JobRegistry } from "../apps/desktop/src/JobRegistry.js";
+import { killProcessTree, spawnWorkspaceProcess } from "../apps/desktop/src/OfficeProcessRunner.js";
 import { buildBwrapMountSpecs, prepareSandboxedCommand } from "../apps/desktop/src/OsSandboxRunner.js";
 import { PORTABLE_CORE_PACKAGES } from "../apps/desktop/src/PortableRuntimeManifest.js";
 import { PortableRuntimeService } from "../apps/desktop/src/PortableRuntimeService.js";
@@ -445,7 +447,7 @@ test("aborting a foreground call waits for child exit before reuse, including th
     const dir=process.env.VELOOM_SCRATCH_DIR;
     process.once("SIGTERM",()=>setTimeout(()=>{fs.writeFileSync(dir+"/closed","closed");process.exit(0)},100));
     fs.writeFileSync("running","ready");
-    setInterval(()=>{},1000)`,
+    setTimeout(()=>process.exit(23),10000)`,
   });
   for (let i = 0; i < 150; i++) {
     if (await readFile(join(projectRoot, "running")).catch(() => null)) break;
@@ -460,4 +462,45 @@ test("aborting a foreground call waits for child exit before reuse, including th
     code: 'console.log(fs.readFileSync(process.env.VELOOM_SCRATCH_DIR+"/closed","utf8"))',
   });
   assert.equal(next.stdout?.trim(), "closed", next.error);
+});
+
+test("a sandboxed process in its own session handles termination before its monitor exits", async (t) => {
+  if (process.platform === "win32") return t.skip("requires POSIX process groups");
+  const { projectRoot } = await fixture(t);
+  const monitor = join(projectRoot, "Monitor.cjs");
+  // Model the documented bwrap --info-fd handshake and a separate process group even on macOS.
+  await writeFile(
+    monitor,
+    [
+      "#!/usr/bin/env node",
+      "const fs=require('node:fs');",
+      "const {spawn}=require('node:child_process');",
+      "if(process.argv[2]!=='--info-fd')process.exit(24);",
+      "const fd=Number(process.argv[3]);",
+      "const app=spawn(process.execPath,['-e',process.argv[4]],{detached:true,stdio:'inherit'});",
+      "fs.writeSync(fd, JSON.stringify({'child-pid':app.pid}));fs.closeSync(fd);",
+      "app.on('exit', code=>process.exit(code??25));",
+    ].join("\n"),
+    { mode: 0o700 }
+  );
+  const code = [
+    "process.once('SIGTERM',()=>{console.log('cleanup');process.exit(0)});",
+    "console.log('running');",
+    "setTimeout(()=>process.exit(23),10000);",
+  ].join("\n");
+  const child = spawnWorkspaceProcess(
+    { command: monitor, args: [code], env: process.env, mode: "bwrap" },
+    projectRoot
+  );
+  const closed = once(child, "close");
+  const chunks: string[] = [];
+  for await (const chunk of child.stdout!) {
+    chunks.push(chunk.toString());
+    if (chunks.length === 1) killProcessTree(child);
+  }
+  const [exit, signal] = await closed;
+  assert.deepEqual(
+    { exit, signal, output: chunks.join("").trim() },
+    { exit: 0, signal: null, output: "running\ncleanup" }
+  );
 });

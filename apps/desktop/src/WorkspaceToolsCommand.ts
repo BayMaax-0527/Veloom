@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
-import { existsSync, type Dirent } from "node:fs";
+import { type Dirent, existsSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
@@ -8,9 +7,9 @@ import { t } from "@veloom/shared/I18nRuntime.js";
 import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import { HeadTailBuffer, windowCommandOutput } from "@veloom/shared/OutputWindowing.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
-import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
+import { redactRuntimeSecrets } from "@veloom/shared/StructuredLogger.js";
 import type { FileEntry, PermissionPolicy, PluginManifest, RuntimeEnvConfig } from "@veloom/shared/Types.js";
 import {
   joinUniquePathDirs,
@@ -20,18 +19,18 @@ import {
 } from "@veloom/shared/WinFsHelpers.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { WorkspaceJobBinding } from "./JobTools.js";
-import { managedCliBinDirs } from "./ManagedConnectorCli.js";
 import { getLoginShellPathDirs } from "./LoginShellEnv.js";
-import { killProcessTree } from "./OfficeProcessRunner.js";
-import { prepareSandboxedCommand } from "./OsSandboxRunner.js";
-import { registerSpawnedPid, unregisterSpawnedPid } from "./StorageHygiene.js";
+import { managedCliBinDirs } from "./ManagedConnectorCli.js";
+import { killProcessTree, spawnWorkspaceProcess } from "./OfficeProcessRunner.js";
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
+import { prepareSandboxedCommand } from "./OsSandboxRunner.js";
 import {
   evaluateShellCommandPolicy,
   isBlockedRuntimeEnvVarName,
   isProtectedSensitiveFile,
   sanitizeRuntimeEnvVars,
 } from "./SecurityRules.js";
+import { registerSpawnedPid, unregisterSpawnedPid } from "./StorageHygiene.js";
 import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 
 const FOREGROUND_MAX_BUFFER_BYTES = 512 * 1024;
@@ -327,6 +326,7 @@ export async function executeWorkspaceRunCommand(
         cwd: runCwd,
         shellBin: sandboxed.command,
         shellArgs: sandboxed.args,
+        sandboxMode: sandboxed.mode,
         env: sandboxed.env,
         onCleanup: sandboxed.cleanup,
       });
@@ -357,13 +357,7 @@ export async function executeWorkspaceRunCommand(
     const autoDetach = Boolean(ctx.jobs) && args.autoDetachOnTimeout !== false;
 
     const result = await new Promise<ApiToolExecResult>((resolveRun, rejectRun) => {
-      const child = spawn(sandboxed.command, sandboxed.args, {
-        cwd: runCwd,
-        env: sandboxed.env,
-        detached: process.platform !== "win32",
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      });
+      const child = spawnWorkspaceProcess(sandboxed, runCwd);
       if (dataDir && child.pid) registerSpawnedPid(dataDir, child.pid, safeSliceUtf16(command, 0, 60));
 
       const stdoutBuf = new HeadTailBuffer({

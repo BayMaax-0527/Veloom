@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
 import { readdir } from "node:fs/promises";
@@ -22,7 +22,7 @@ import {
   OutputRing,
   SETTLED_TAIL_CAP_BYTES,
 } from "./JobOutputRing.js";
-import { killProcessTree } from "./OfficeProcessRunner.js";
+import { killProcessTree, spawnWorkspaceProcess } from "./OfficeProcessRunner.js";
 
 export {
   DEFAULT_MAX_CONSECUTIVE_WAKES,
@@ -86,6 +86,7 @@ export interface LaunchShellJobInput {
   cwd: string;
   shellBin: string;
   shellArgs: readonly string[];
+  sandboxMode?: import("./OsSandboxRunner.js").OsSandboxMode;
   env: NodeJS.ProcessEnv;
   onCleanup?: () => void;
 }
@@ -158,13 +159,15 @@ export class JobRegistry {
   }
 
   launchShellJob(input: LaunchShellJobInput): BackgroundJobSummary {
-    const child = spawn(input.shellBin, [...input.shellArgs], {
-      cwd: input.cwd,
-      env: input.env,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    const child = spawnWorkspaceProcess(
+      {
+        command: input.shellBin,
+        args: input.shellArgs,
+        env: input.env,
+        mode: input.sandboxMode,
+      },
+      input.cwd
+    );
     return this.attachProcessJob({
       sessionId: input.sessionId,
       label: input.label ?? input.command.slice(0, 80),
