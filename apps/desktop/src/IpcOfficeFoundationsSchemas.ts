@@ -55,6 +55,20 @@ export const documentCompareRequestSchema = z.strictObject({
   sheetAlignMode: z.enum(["coordinate", "first_column_key"]).optional(),
 });
 
+export const mergeFilesToPdfInputSchema = z.strictObject({
+  projectRoot: nonEmptyPathArg,
+  filePaths: z.array(nonEmptyPathArg).min(2).max(64),
+  outputFileName: z.string().max(256).optional(),
+  targetDir: nonEmptyPathArg.nullish(),
+});
+
+export const packCleanZipInputSchema = z.strictObject({
+  projectRoot: nonEmptyPathArg,
+  paths: z.array(nonEmptyPathArg).min(1).max(200),
+  outputFileName: z.string().max(256).optional(),
+  targetDir: nonEmptyPathArg.nullish(),
+});
+
 export const OFFICE_FOUNDATIONS_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:files:exportMarkdownTableXlsx": z.tuple([exportMarkdownTableXlsxInputSchema]),
   "veloom:chat:revokeTempAttachmentPaths": z.tuple([z.array(nonEmptyPathArg).max(32)]),
@@ -67,4 +81,6 @@ export const OFFICE_FOUNDATIONS_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>>
     z.number().int().min(0).max(512),
   ]),
   "veloom:files:compareDocuments": z.tuple([documentCompareRequestSchema]),
+  "veloom:files:mergeFilesToPdf": z.tuple([mergeFilesToPdfInputSchema]),
+  "veloom:files:packCleanZip": z.tuple([packCleanZipInputSchema]),
 };

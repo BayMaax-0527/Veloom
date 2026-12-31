@@ -1,7 +1,13 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, extname, join, relative, sep } from "node:path";
-import type { DocumentCompareRequest, EmlPreviewData, SaveEmlAttachmentResult } from "@veloom/shared";
+import type {
+  DocumentCompareRequest,
+  EmlPreviewData,
+  MergeFilesToPdfInput,
+  PackCleanZipInput,
+  SaveEmlAttachmentResult,
+} from "@veloom/shared";
 import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
 import { parseEmlFile, sanitizeEmlAttachmentFileName } from "@veloom/shared/EmlDocumentReader.js";
 import { isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
@@ -10,6 +16,7 @@ import { compareWorkspaceDocuments } from "./DocumentCompareEngine.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { markAppWritten } from "./MainRuntimeWorkspace.js";
 import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
+import { mergeWorkspaceFilesToPdf, packWorkspaceCleanZip } from "./WorkspaceBatchPackOps.js";
 import { extractWorkspaceZipToSubfolder, inspectWorkspaceZip } from "./WorkspaceZipPreview.js";
 
 const EXCLUSIVE_CREATE_FLAGS =
@@ -187,6 +194,77 @@ export function registerOfficeFormatsIpc(
           dataDir: rt.dataDir,
           allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
           protectedFilePatterns: policy?.protectedFilePatterns,
+        }
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  handle("veloom:files:mergeFilesToPdf", async (_e, input: MergeFilesToPdfInput) => {
+    try {
+      const safeRoot = await assertInside(input.projectRoot, input.projectRoot);
+      const safeFilePaths = await Promise.all(input.filePaths.map((p) => assertInside(p, safeRoot)));
+      const safeTargetDir = input.targetDir ? await assertInside(input.targetDir, safeRoot) : undefined;
+      const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+      return await mergeWorkspaceFilesToPdf(
+        {
+          projectRoot: safeRoot,
+          filePaths: safeFilePaths,
+          outputFileName: input.outputFileName,
+          targetDir: safeTargetDir,
+        },
+        {
+          dataDir: rt.dataDir,
+          allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
+          protectedFilePatterns: policy?.protectedFilePatterns,
+          originHooks: {
+            recordOrigin: async (digest) => {
+              await rt.loomCore?.recordExportOrigin?.(digest).catch(() => {});
+            },
+          },
+          onFileWritten: (absPath) => {
+            markAppWritten(rt, absPath);
+            rt.loomCore?.workspaceSaved?.(absPath);
+          },
+        }
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  handle("veloom:files:packCleanZip", async (_e, input: PackCleanZipInput) => {
+    try {
+      const safeRoot = await assertInside(input.projectRoot, input.projectRoot);
+      const safeTargetDir = input.targetDir ? await assertInside(input.targetDir, safeRoot) : undefined;
+      const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+      return await packWorkspaceCleanZip(
+        {
+          projectRoot: safeRoot,
+          paths: input.paths,
+          outputFileName: input.outputFileName,
+          targetDir: safeTargetDir,
+        },
+        {
+          dataDir: rt.dataDir,
+          allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
+          protectedFilePatterns: policy?.protectedFilePatterns,
+          originHooks: {
+            recordOrigin: async (digest) => {
+              await rt.loomCore?.recordExportOrigin?.(digest).catch(() => {});
+            },
+          },
+          onFileWritten: (absPath) => {
+            markAppWritten(rt, absPath);
+            rt.loomCore?.workspaceSaved?.(absPath);
+          },
         }
       );
     } catch (err) {
