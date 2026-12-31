@@ -23,6 +23,18 @@ export function clampAnnotateZoom(value: number): number {
   return Math.max(ANNOTATE_MIN_ZOOM, Math.min(ANNOTATE_MAX_ZOOM, Number(value.toFixed(2))));
 }
 
+const INTERACTIVE_SPACE_TARGET_SELECTOR =
+  "button,input,textarea,select,[contenteditable='true'],[role='button']";
+
+export function estimateAnnotateTextWidth(text: string, fontSize: number): number {
+  let units = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    units += cp > 0x7f ? 1.05 : 0.62;
+  }
+  return Math.max(fontSize * 2, Math.ceil(units * fontSize));
+}
+
 export interface ImageAnnotateCanvasProps {
   src: string;
   alt: string;
@@ -40,6 +52,7 @@ export interface ImageAnnotateCanvasProps {
   onAddOp: (op: ImageAnnotateOp) => void;
   onCropChange: (nextCrop: NormalizedRect | null) => void;
   onTextEditingChange: (editing: boolean) => void;
+  cancelTextRef?: React.MutableRefObject<(() => void) | null>;
 }
 
 type ActiveGesture =
@@ -82,6 +95,7 @@ export function ImageAnnotateCanvas({
   onAddOp,
   onCropChange,
   onTextEditingChange,
+  cancelTextRef,
 }: ImageAnnotateCanvasProps) {
   const { t: tr } = useT();
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -97,6 +111,17 @@ export function ImageAnnotateCanvas({
   useEffect(() => {
     onTextEditingChange(Boolean(pendingText));
   }, [pendingText, onTextEditingChange]);
+
+  useEffect(() => {
+    if (!cancelTextRef) return;
+    cancelTextRef.current = () => {
+      pendingTextRef.current = null;
+      setPendingText(null);
+    };
+    return () => {
+      cancelTextRef.current = null;
+    };
+  }, [cancelTextRef]);
 
   useEffect(() => {
     if (pendingText) {
@@ -125,13 +150,19 @@ export function ImageAnnotateCanvas({
     return () => observer.disconnect();
   }, [recomputeFit]);
 
-  // Spacebar temporarily switches into hand-pan mode (ignored while typing text annotation)
+  // Spacebar temporarily switches into hand-pan mode (ignored while typing or interacting with controls)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === "Space" && !pendingText && !(e.target instanceof HTMLInputElement)) {
-        e.preventDefault();
-        setSpaceHeld(true);
+      if (e.code !== "Space" || pendingText || isImeComposing(e)) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || Boolean(target.closest(INTERACTIVE_SPACE_TARGET_SELECTOR)))
+      ) {
+        return;
       }
+      e.preventDefault();
+      setSpaceHeld(true);
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") setSpaceHeld(false);
@@ -501,7 +532,7 @@ export function ImageAnnotateCanvas({
               const tx = op.x * natW;
               const ty = op.y * natH;
               const padX = 8 * scale;
-              const estWidth = Math.max(textFontSize * 2, op.text.length * textFontSize * 0.65) + padX * 2;
+              const estWidth = estimateAnnotateTextWidth(op.text, textFontSize) + padX * 2;
               const boxH = textFontSize + 8 * scale;
               return (
                 <g key={op.id}>

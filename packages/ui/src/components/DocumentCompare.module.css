@@ -366,6 +366,11 @@
     font-weight: var(--vl-weight-medium);
   }
 
+  .cellTableScroll {
+    width: 100%;
+    overflow-x: auto;
+  }
+
   .cellTable {
     width: 100%;
     border-collapse: collapse;

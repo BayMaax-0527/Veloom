@@ -1,6 +1,6 @@
 import type { LiteDomain, LiteFactView, LiteMemoryDrawerView } from "@veloom/shared/LoomLite.js";
 import { Lock, Plus } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
@@ -53,21 +53,49 @@ export function LoomiMemoryDrawer({
     "tone"
   );
   const [styleText, setStyleText] = useState("");
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const domainRef = useRef<LiteDomain>(domain);
+  domainRef.current = domain;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current += 1;
+    };
+  }, []);
 
   const load = useCallback(
     async (targetDomain: LiteDomain) => {
+      const seq = ++loadSeqRef.current;
       setLoading(true);
       try {
         const res = await client.loom2.core.lite({ op: "memoryDrawer", domain: targetDomain });
+        if (!mountedRef.current || loadSeqRef.current !== seq) return;
         setData(res.memoryDrawer ?? null);
       } catch (error) {
+        if (!mountedRef.current || loadSeqRef.current !== seq) return;
         pushFloatingToast(formatIpcError(error, t("error.actionFailed")), { tone: "error" });
       } finally {
-        setLoading(false);
+        if (mountedRef.current && loadSeqRef.current === seq) {
+          setLoading(false);
+        }
       }
     },
     [client, t]
   );
+
+  useEffect(() => {
+    if (!open) {
+      loadSeqRef.current += 1;
+      setLoading(false);
+      return;
+    }
+    setDomain(initialDomain);
+    setEditingId(null);
+    setAddingStyle(false);
+  }, [open, initialDomain]);
 
   useEffect(() => {
     if (!open) return;
@@ -80,13 +108,15 @@ export function LoomiMemoryDrawer({
     setBusyId(keyId);
     try {
       await fn();
+      if (!mountedRef.current) return;
       setEditingId(null);
-      await load(domain);
-      onChanged?.();
+      await load(domainRef.current);
+      if (mountedRef.current) onChanged?.();
     } catch (error) {
+      if (!mountedRef.current) return;
       pushFloatingToast(formatIpcError(error, t("error.actionFailed")), { tone: "error" });
     } finally {
-      setBusyId(null);
+      if (mountedRef.current) setBusyId(null);
     }
   };
 
@@ -99,6 +129,7 @@ export function LoomiMemoryDrawer({
           <div className={styles.editBox}>
             <textarea
               className={styles.editArea}
+              aria-label={t("lt.mem.editAreaAria")}
               value={draftText}
               onChange={(e) => setDraftText(e.target.value)}
             />
@@ -202,14 +233,28 @@ export function LoomiMemoryDrawer({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" className={styles.dialog}>
+      <DialogContent
+        size="lg"
+        className={styles.dialog}
+        onEscapeKeyDown={(e) => {
+          if (editingId) {
+            e.preventDefault();
+            setEditingId(null);
+            return;
+          }
+          if (addingStyle) {
+            e.preventDefault();
+            setAddingStyle(false);
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("lt.mem.drawerTitle", { loomiName })}</DialogTitle>
           <DialogDescription>{t("lt.mem.drawerSubtitle")}</DialogDescription>
         </DialogHeader>
 
         <div className={styles.headerRow}>
-          <div className={styles.domainGroup} role="group">
+          <div className={styles.domainGroup} role="group" aria-label={t("lt.mem.domainGroupAria")}>
             {(["work", "personal"] as const).map((d) => (
               <button
                 key={d}
@@ -262,12 +307,14 @@ export function LoomiMemoryDrawer({
                       <input
                         type="text"
                         className={styles.styleInput}
+                        aria-label={t("lt.style.scopeAria")}
                         placeholder={t("lt.style.scopePlaceholder")}
                         value={styleScope}
                         onChange={(e) => setStyleScope(e.target.value)}
                       />
                       <select
                         className={styles.styleSelect}
+                        aria-label={t("lt.style.categoryAria")}
                         value={styleCategory}
                         onChange={(e) =>
                           setStyleCategory(
@@ -283,6 +330,7 @@ export function LoomiMemoryDrawer({
                     </div>
                     <textarea
                       className={styles.editArea}
+                      aria-label={t("lt.style.textAria")}
                       placeholder={t("lt.style.textPlaceholder")}
                       value={styleText}
                       onChange={(e) => setStyleText(e.target.value)}

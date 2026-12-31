@@ -1,6 +1,6 @@
 import type { FileEntry } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
-import { basenameWorkspacePath, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
+import { basenameWorkspacePath, isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { FileDiff } from "lucide-react";
 import {
   getPendingCompareBase,
@@ -12,12 +12,15 @@ import type { FileMenuItem } from "./FileActionMenu.js";
 
 export function buildDocumentCompareMenuItems(
   entry: FileEntry,
-  onNotify?: (message: string) => void
+  onNotify?: (message: string) => void,
+  projectRoot?: string | null
 ): FileMenuItem[] {
   if (entry.isDirectory || !isComparableDocumentExt(entry.ext || entry.name)) {
     return [];
   }
-  const pendingBase = getPendingCompareBase();
+  const rawPendingBase = getPendingCompareBase();
+  const pendingBase =
+    rawPendingBase && (!projectRoot || isPathWithinRoot(rawPendingBase, projectRoot)) ? rawPendingBase : null;
   const hasOtherBase = Boolean(pendingBase && !sameWorkspacePath(pendingBase, entry.path));
   if (hasOtherBase && pendingBase) {
     const baseName = basenameWorkspacePath(pendingBase) || pendingBase;

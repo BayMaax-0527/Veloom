@@ -148,6 +148,18 @@ export function useWorkspaceTreeSelection(
     [rootEntries, childrenByDir, expandedDirs]
   );
 
+  useEffect(() => {
+    const visibleSet = new Set(flatEntries.map((entry) => entry.path));
+    if (anchorRef.current && !visibleSet.has(anchorRef.current)) {
+      anchorRef.current = null;
+    }
+    setSelectedPaths((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev.filter((p) => visibleSet.has(p));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [flatEntries]);
+
   const selectedPathSet = useMemo(() => new Set(selectedPaths), [selectedPaths]);
 
   const selectedEntries = useMemo(() => {
@@ -222,6 +234,16 @@ export function MergeToPdfDialog({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [overIdx, setOverIdx] = useState<number | null>(null);
+  const mountedRef = useRef(true);
+  const projectRootRef = useRef(projectRoot);
+  projectRootRef.current = projectRoot;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -249,27 +271,32 @@ export function MergeToPdfDialog({
 
   const handleConfirm = async () => {
     if (submitting || ordered.length < 2) return;
+    const targetRoot = projectRoot;
     setSubmitting(true);
     setErrorText(null);
     try {
       const trimmed = outputName.trim();
       const res = await mergeFilesToPdfSafe({
-        projectRoot,
+        projectRoot: targetRoot,
         filePaths: ordered.map((item) => item.path),
         outputFileName: trimmed || "Merged.pdf",
         ...(targetDir ? { targetDir } : {}),
       });
+      if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
       if (res.ok) {
         onSuccess(res);
       } else {
         setErrorText(t("sf.batchPack.mergeFailed", { message: res.error || "Unknown error" }));
       }
     } catch (err) {
+      if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
       setErrorText(
         t("sf.batchPack.mergeFailed", { message: err instanceof Error ? err.message : String(err) })
       );
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current && projectRootRef.current === targetRoot) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -461,7 +488,12 @@ export function TreeMultiSelectPackBar({
   if (selectedEntries.length < 1) return null;
   const canMerge = canMergeSelectedToPdf(selectedEntries);
   return (
-    <div className={styles.treeSelectionBar} role="region" data-testid="tree-batch-pack-bar">
+    <div
+      className={styles.treeSelectionBar}
+      role="region"
+      aria-label={t("sf.batchPack.selectionBarAria")}
+      data-testid="tree-batch-pack-bar"
+    >
       <span className={styles.treeSelectionLeft}>
         {t("sf.batchPack.selectionBarCount", { count: selectedEntries.length })}
       </span>
@@ -512,6 +544,24 @@ export function useWorkspaceBatchPack(params: {
   const { projectRoot, targetDir, onRefresh, onOpenPdfPath, onNotify, onClearSelection } = params;
   const [mergeEntries, setMergeEntries] = useState<FileEntry[] | null>(null);
   const [packingZip, setPackingZip] = useState(false);
+  const mountedRef = useRef(true);
+  const projectRootRef = useRef(projectRoot);
+  projectRootRef.current = projectRoot;
+  const prevRootRef = useRef(projectRoot);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevRootRef.current === projectRoot) return;
+    prevRootRef.current = projectRoot;
+    setMergeEntries(null);
+    setPackingZip(false);
+  }, [projectRoot]);
 
   const openMergePdfDialog = useCallback((entries: readonly FileEntry[]) => {
     if (!canMergeSelectedToPdf(entries)) return;
@@ -521,13 +571,15 @@ export function useWorkspaceBatchPack(params: {
   const runPackCleanZip = useCallback(
     async (entries: readonly FileEntry[]) => {
       if (!projectRoot || entries.length < 1 || packingZip) return;
+      const targetRoot = projectRoot;
       setPackingZip(true);
       try {
         const res = await packCleanZipSafe({
-          projectRoot,
+          projectRoot: targetRoot,
           paths: entries.map((e) => e.path),
           ...(targetDir ? { targetDir } : {}),
         });
+        if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
         if (res.ok) {
           const dest = res.relativePath || res.savedPath || ".zip";
           let msg = translate("sf.batchPack.zipSuccess", {
@@ -547,13 +599,16 @@ export function useWorkspaceBatchPack(params: {
           onNotify(translate("sf.batchPack.zipFailed", { message: res.error || "Unknown error" }));
         }
       } catch (err) {
+        if (!mountedRef.current || projectRootRef.current !== targetRoot) return;
         onNotify(
           translate("sf.batchPack.zipFailed", {
             message: err instanceof Error ? err.message : String(err),
           })
         );
       } finally {
-        setPackingZip(false);
+        if (mountedRef.current && projectRootRef.current === targetRoot) {
+          setPackingZip(false);
+        }
       }
     },
     [projectRoot, targetDir, packingZip, onNotify, onClearSelection, onRefresh]

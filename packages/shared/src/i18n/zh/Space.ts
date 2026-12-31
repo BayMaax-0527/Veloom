@@ -313,6 +313,7 @@ export const ZH_SPACE = {
   "sf.eml.blockedRemoteImages": "已拦截 {count} 个远程图片与追踪像素，保护本地隐私",
   "sf.eml.viewHtml": "富文本",
   "sf.eml.viewPlain": "纯文本",
+  "sf.eml.viewModeAria": "邮件视图切换",
   "sf.eml.emptyBody": "（邮件正文为空）",
   "sf.eml.attachmentsTitle": "附件（{count}）",
   "sf.eml.saveAttachment": "保存到当前项目",
@@ -351,6 +352,7 @@ export const ZH_SPACE = {
   "sf.batchPack.zipSymlinksSkipped": "，跳过 {count} 个软链接",
   "sf.batchPack.zipFailed": "打包 .zip 失败：{message}",
   "sf.batchPack.selectionBarCount": "已选 {count} 项",
+  "sf.batchPack.selectionBarAria": "多选批量打包操作栏",
   "sf.batchPack.clearSelection": "清除选择",
 
   // PdfPreview & PdfPreviewBars

@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Download, Loader2, Mail, Paperclip, ShieldAlert } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import styles from "./ExtraFormatPreview.module.css";
 import {
@@ -22,16 +22,41 @@ export interface EmlPreviewStageProps {
   onRefreshFiles?: () => Promise<void> | void;
 }
 
-function wrapSanitizedEmailHtml(bodyHtml: string): string {
-  const trimmed = bodyHtml.trim();
-  if (/^<!doctype\s+html|^<html\b/i.test(trimmed)) return trimmed;
+function unwrapEmailHtmlBody(bodyHtml: string): string {
+  const withoutDoctype = bodyHtml
+    .trim()
+    .replace(/^<!doctype\b[^>]*>/i, "")
+    .trim();
+  const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(withoutDoctype);
+  if (bodyMatch) {
+    const headStyles = Array.from(withoutDoctype.matchAll(/<style\b[^>]*>[\s\S]*?<\/style>/gi))
+      .map((m) => m[0])
+      .filter((s) => !bodyMatch[1]!.includes(s))
+      .join("");
+    return `${headStyles}${bodyMatch[1]}`.trim();
+  }
+  return withoutDoctype
+    .replace(/^<html\b[^>]*>/i, "")
+    .replace(/<\/html>\s*$/i, "")
+    .replace(/<head\b[^>]*>([\s\S]*?)<\/head>/i, (_full, inner: string) =>
+      Array.from(inner.matchAll(/<style\b[^>]*>[\s\S]*?<\/style>/gi))
+        .map((m) => m[0])
+        .join("")
+    )
+    .replace(/^<body\b[^>]*>/i, "")
+    .replace(/<\/body>\s*$/i, "")
+    .trim();
+}
+
+export function wrapSanitizedEmailHtml(bodyHtml: string): string {
+  const inner = unwrapEmailHtmlBody(bodyHtml);
   return [
     "<!doctype html>",
-    '<html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">',
+    '<html><head><meta charset="utf-8"><meta name="color-scheme" content="light">',
     "<style>",
-    ':root{color-scheme:light dark;}body{margin:16px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14px;line-height:1.65;color:CanvasText;background:Canvas;word-break:break-word;}img{max-width:100%;height:auto;}table{border-collapse:collapse;max-width:100%;}blockquote{margin:8px 0;padding-left:12px;border-left:2px solid GrayText;}pre,code{white-space:pre-wrap;word-break:break-word;}',
+    ':root{color-scheme:light;}html,body{margin:0;background:#ffffff;color:#111827;}body{padding:16px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14px;line-height:1.65;word-break:break-word;}a{color:#2563eb;}img{max-width:100%;height:auto;}table{border-collapse:collapse;max-width:100%;}blockquote{margin:8px 0;padding-left:12px;border-left:2px solid #9ca3af;color:#4b5563;}pre,code{white-space:pre-wrap;word-break:break-word;}',
     "</style></head><body>",
-    trimmed,
+    inner,
     "</body></html>",
   ].join("");
 }
@@ -47,42 +72,55 @@ export function EmlPreviewStage({
 }: EmlPreviewStageProps) {
   const { t } = useT();
   const toast = useFloatingToast();
-  const [loadedData, setLoadedData] = useState<EmlPreviewData | null>(null);
-  const [loading, setLoading] = useState(preloadedData === undefined);
-  const [errorText, setErrorText] = useState<string | null>(null);
+  const activeKey = `${projectRoot}::${filePath}`;
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
+  const mountedRef = useRef(true);
+  const [loadedState, setLoadedState] = useState<{
+    key: string;
+    data: EmlPreviewData | null;
+    error: string | null;
+  } | null>(null);
   const [preferPlain, setPreferPlain] = useState(false);
   const [savingIdx, setSavingIdx] = useState<number | null>(null);
   const [savedIndices, setSavedIndices] = useState<Record<number, string>>({});
 
-  const data = preloadedData !== undefined ? preloadedData : loadedData;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const activeLoaded = loadedState?.key === activeKey ? loadedState : null;
+  const data = preloadedData !== undefined ? preloadedData : (activeLoaded?.data ?? null);
+  const loading = preloadedData === undefined && activeLoaded === null;
+  const errorText = preloadedData === undefined ? (activeLoaded?.error ?? null) : null;
 
   useEffect(() => {
     setPreferPlain(false);
+    setSavingIdx(null);
     setSavedIndices({});
-    if (preloadedData !== undefined) {
-      setLoading(false);
-      setErrorText(null);
-      return;
-    }
+    if (preloadedData !== undefined) return;
     let cancelled = false;
-    setLoading(true);
-    setErrorText(null);
+    const reqKey = activeKey;
     void readEmlPreviewSafe(filePath, projectRoot)
       .then((res) => {
-        if (cancelled) return;
-        setLoadedData(res);
+        if (cancelled || !mountedRef.current) return;
+        setLoadedState({ key: reqKey, data: res, error: null });
       })
       .catch((err) => {
-        if (cancelled) return;
-        setErrorText(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (cancelled || !mountedRef.current) return;
+        setLoadedState({
+          key: reqKey,
+          data: null,
+          error: err instanceof Error ? err.message : String(err),
+        });
       });
     return () => {
       cancelled = true;
     };
-  }, [filePath, projectRoot, preloadedData]);
+  }, [activeKey, filePath, projectRoot, preloadedData]);
 
   const wrappedHtml = useMemo(
     () => (data?.sanitizedHtmlBody ? wrapSanitizedEmailHtml(data.sanitizedHtmlBody) : ""),
@@ -91,9 +129,11 @@ export function EmlPreviewStage({
 
   const handleSaveAttachment = async (index: number) => {
     if (savingIdx !== null) return;
+    const reqKey = activeKeyRef.current;
     setSavingIdx(index);
     try {
       const res = await saveEmlAttachmentSafe(filePath, projectRoot, index);
+      if (!mountedRef.current || activeKeyRef.current !== reqKey) return;
       if (res.ok) {
         const dest = res.relativePath || res.savedPath || "";
         setSavedIndices((prev) => ({ ...prev, [index]: dest }));
@@ -104,13 +144,16 @@ export function EmlPreviewStage({
         toast.error(t("sf.eml.saveAttachmentFailed", { message: res.error || "Unknown error" }));
       }
     } catch (err) {
+      if (!mountedRef.current || activeKeyRef.current !== reqKey) return;
       toast.error(
         t("sf.eml.saveAttachmentFailed", {
           message: err instanceof Error ? err.message : String(err),
         })
       );
     } finally {
-      setSavingIdx(null);
+      if (mountedRef.current && activeKeyRef.current === reqKey) {
+        setSavingIdx(null);
+      }
     }
   };
 
@@ -147,9 +190,10 @@ export function EmlPreviewStage({
           <div className={styles.emlSubjectRow}>
             <h2 className={styles.emlSubject}>{data.subject || t("sf.eml.noSubject")}</h2>
             {hasHtml && hasPlain && (
-              <div className={styles.emlModeSwitch} role="group">
+              <div className={styles.emlModeSwitch} role="group" aria-label={t("sf.eml.viewModeAria")}>
                 <button
                   type="button"
+                  aria-pressed={showHtml}
                   className={`${styles.emlModeBtn}${showHtml ? ` ${styles.emlModeBtnActive}` : ""}`}
                   onClick={() => setPreferPlain(false)}
                 >
@@ -157,6 +201,7 @@ export function EmlPreviewStage({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={!showHtml}
                   className={`${styles.emlModeBtn}${!showHtml ? ` ${styles.emlModeBtnActive}` : ""}`}
                   onClick={() => setPreferPlain(true)}
                 >
@@ -253,7 +298,7 @@ export function EmlPreviewStage({
             <SandboxHtmlFrame
               html={wrappedHtml}
               title={data.subject || fileName}
-              mode="raw"
+              mode="email"
               className={styles.emlSandboxFrame}
             />
           ) : (

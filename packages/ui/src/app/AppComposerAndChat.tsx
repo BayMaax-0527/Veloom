@@ -22,6 +22,7 @@ import {
 } from "../components/ComposerInteractionTakeover.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
 import { GoalBar } from "../components/GoalBar.js";
 import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
 import { SessionActivityPanel } from "../components/SessionActivityPanel.js";
@@ -107,6 +108,14 @@ function AppChatComposerSeat({
       setTurnPrivacyProtected(false);
     }
   }, [privacyModeEnabled, turnPrivacyProtected]);
+
+  const prevPrivacyScopeRef = useRef<string>(`${activeProjectId ?? ""}::${activeSessionId ?? ""}`);
+  useEffect(() => {
+    const nextScope = `${activeProjectId ?? ""}::${activeSessionId ?? ""}`;
+    if (prevPrivacyScopeRef.current === nextScope) return;
+    prevPrivacyScopeRef.current = nextScope;
+    setTurnPrivacyProtected(false);
+  }, [activeSessionId, activeProjectId]);
 
   const handleToggleTeamMode = useCallback(() => {
     if (!activeSessionId || !agentCollab) return;
@@ -297,6 +306,11 @@ function AppChatComposerSeat({
             return;
           }
           clearSubmittedDraft(targetProjectId, sid, rawInput);
+          if (outgoingAttachments) {
+            disposeImageAnnotateDrafts(
+              outgoingAttachments.flatMap((att) => (att.kind === "image" ? [att.id] : []))
+            );
+          }
           if (
             outgoingAttachments &&
             mountedRef.current &&

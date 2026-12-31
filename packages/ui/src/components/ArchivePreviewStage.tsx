@@ -1,5 +1,5 @@
 import { AlertTriangle, FileArchive, FileText, Folder, FolderOutput, Loader2, Lock } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import styles from "./ExtraFormatPreview.module.css";
 import {
@@ -51,46 +51,61 @@ export function ArchivePreviewStage({
 }: ArchivePreviewStageProps) {
   const { t } = useT();
   const toast = useFloatingToast();
-  const [loadedData, setLoadedData] = useState<ZipArchivePreviewData | null>(null);
-  const [loading, setLoading] = useState(preloadedData === undefined);
-  const [errorText, setErrorText] = useState<string | null>(null);
+  const activeKey = `${projectRoot}::${filePath}`;
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
+  const mountedRef = useRef(true);
+  const [loadedState, setLoadedState] = useState<{
+    key: string;
+    data: ZipArchivePreviewData | null;
+    error: string | null;
+  } | null>(null);
   const [extracting, setExtracting] = useState(false);
 
-  const data = preloadedData !== undefined ? preloadedData : loadedData;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const activeLoaded = loadedState?.key === activeKey ? loadedState : null;
+  const data = preloadedData !== undefined ? preloadedData : (activeLoaded?.data ?? null);
+  const loading = preloadedData === undefined && activeLoaded === null;
+  const errorText = preloadedData === undefined ? (activeLoaded?.error ?? null) : null;
 
   useEffect(() => {
-    if (preloadedData !== undefined) {
-      setLoading(false);
-      setErrorText(null);
-      return;
-    }
+    setExtracting(false);
+    if (preloadedData !== undefined) return;
     let cancelled = false;
-    setLoading(true);
-    setErrorText(null);
+    const reqKey = activeKey;
     void inspectZipEntriesSafe(filePath, projectRoot)
       .then((res) => {
-        if (cancelled) return;
-        setLoadedData(res);
+        if (cancelled || !mountedRef.current) return;
+        setLoadedState({ key: reqKey, data: res, error: null });
       })
       .catch((err) => {
-        if (cancelled) return;
-        setErrorText(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (cancelled || !mountedRef.current) return;
+        setLoadedState({
+          key: reqKey,
+          data: null,
+          error: err instanceof Error ? err.message : String(err),
+        });
       });
     return () => {
       cancelled = true;
     };
-  }, [filePath, projectRoot, preloadedData]);
+  }, [activeKey, filePath, projectRoot, preloadedData]);
 
   const sortedEntries = useMemo(() => (data ? sortZipEntriesForTree(data.entries) : []), [data]);
 
   const handleExtract = async () => {
     if (extracting) return;
+    const reqKey = activeKeyRef.current;
     setExtracting(true);
     try {
       const res = await extractZipToSubfolderSafe(filePath, projectRoot);
+      if (!mountedRef.current || activeKeyRef.current !== reqKey) return;
       if (res.ok) {
         const dirLabel = res.relativeTargetDir || res.targetDir || fileName;
         toast.show(
@@ -105,13 +120,16 @@ export function ArchivePreviewStage({
         toast.error(t("sf.archive.extractFailed", { message: res.error || "Unknown error" }));
       }
     } catch (err) {
+      if (!mountedRef.current || activeKeyRef.current !== reqKey) return;
       toast.error(
         t("sf.archive.extractFailed", {
           message: err instanceof Error ? err.message : String(err),
         })
       );
     } finally {
-      setExtracting(false);
+      if (mountedRef.current && activeKeyRef.current === reqKey) {
+        setExtracting(false);
+      }
     }
   };
 

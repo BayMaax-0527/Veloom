@@ -1,5 +1,6 @@
 import { getLoomiDisplayName } from "@veloom/shared";
 import { formatLocaleDateTime, t as translate, type VeloomLocale } from "@veloom/shared/I18n.js";
+import type { LiteDomain, LiteUpcomingMeetingSummary } from "@veloom/shared/LoomLite.js";
 import { ChevronDown, PanelRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useT } from "../app/UseLocale.js";
@@ -196,7 +197,14 @@ export function LoomiHeader({
         loomiName={loomiName}
         onChanged={() => void onRefresh()}
       />
-      <LoomiPreMeetingSheet open={briefOpen} onOpenChange={setBriefOpen} initialMeeting={upcomingMeeting} />
+      <LoomiPreMeetingSheet
+        open={briefOpen}
+        onOpenChange={setBriefOpen}
+        domain={
+          (upcomingMeeting as (LiteUpcomingMeetingSummary & { domain?: LiteDomain }) | null)?.domain ?? "work"
+        }
+        initialMeeting={upcomingMeeting}
+      />
     </header>
   );
 }

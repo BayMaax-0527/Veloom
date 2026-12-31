@@ -3,7 +3,7 @@ import type {
   LitePreMeetingBriefView,
   LiteUpcomingMeetingSummary,
 } from "@veloom/shared/LoomLite.js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
@@ -42,10 +42,21 @@ export function LoomiPreMeetingSheet({
   const [query, setQuery] = useState(initialQuery);
   const [brief, setBrief] = useState<LitePreMeetingBriefView | null>(null);
   const [loading, setLoading] = useState(false);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
 
   const runBrief = useCallback(
     async (opts: { meetingOriginalId?: string; personQuery?: string }) => {
       if (!opts.meetingOriginalId && !opts.personQuery?.trim()) return;
+      const seq = ++requestSeqRef.current;
       setLoading(true);
       try {
         const res = await client.loom2.core.lite({
@@ -54,24 +65,34 @@ export function LoomiPreMeetingSheet({
           ...(opts.meetingOriginalId ? { meetingOriginalId: opts.meetingOriginalId } : {}),
           ...(opts.personQuery?.trim() ? { personQuery: opts.personQuery.trim() } : {}),
         });
+        if (!mountedRef.current || requestSeqRef.current !== seq) return;
         setBrief(res.preMeetingBrief ?? null);
       } catch (error) {
+        if (!mountedRef.current || requestSeqRef.current !== seq) return;
         pushFloatingToast(formatIpcError(error, t("error.actionFailed")), { tone: "error" });
       } finally {
-        setLoading(false);
+        if (mountedRef.current && requestSeqRef.current === seq) {
+          setLoading(false);
+        }
       }
     },
     [client, domain, t]
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      requestSeqRef.current += 1;
+      setLoading(false);
+      return;
+    }
     setQuery(initialQuery);
     if (initialMeeting?.originalId) {
       void runBrief({ meetingOriginalId: initialMeeting.originalId });
     } else if (initialQuery.trim()) {
       void runBrief({ personQuery: initialQuery.trim() });
     } else {
+      requestSeqRef.current += 1;
+      setLoading(false);
       setBrief(null);
     }
   }, [open, initialMeeting?.originalId, initialQuery, runBrief]);
@@ -94,6 +115,7 @@ export function LoomiPreMeetingSheet({
           <input
             type="text"
             className={styles.searchInput}
+            aria-label={t("lt.brief.searchAria")}
             placeholder={t("lt.brief.searchPlaceholder")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
