@@ -33,6 +33,7 @@ export function joinTranscriptParts(parts: readonly string[]): string {
 }
 
 const MAX_AUDIO_FILE_BYTES = 150 * 1024 * 1024;
+const MAX_VIDEO_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_AUDIO_DURATION_SEC = 3600;
 const PCM_SAMPLE_RATE = 16000;
 // 7.5 min @ 16kHz PCM16 mono = 14.4 MB WAV (safely below OpenAI's 25 MB multipart limit)
@@ -401,6 +402,8 @@ export class IncrementalWavRecorder {
   }
 }
 
+export const VIDEO_CONTAINER_EXTS = new Set([".mp4", ".mov", ".m4v", ".ogv", ".webm"]);
+
 export const TRANSCRIBABLE_AUDIO_EXTS = new Set([
   ".wav",
   ".m4a",
@@ -410,6 +413,9 @@ export const TRANSCRIBABLE_AUDIO_EXTS = new Set([
   ".flac",
   ".webm",
   ".mp4",
+  ".mov",
+  ".m4v",
+  ".ogv",
   ".caf",
 ]);
 
@@ -504,6 +510,7 @@ export function buildFfmpegTranscodeLaunch(
     "-y",
     "-i",
     audioPath,
+    "-vn",
     "-t",
     String(MAX_AUDIO_DURATION_SEC),
     "-ac",
@@ -535,12 +542,15 @@ export async function loadAudioFileAsPcm16Mono16k(
 ): Promise<{ pcm16: Int16Array; durationSec: number }> {
   options?.signal?.throwIfAborted();
   const info = await stat(audioPath);
-  if (info.size > MAX_AUDIO_FILE_BYTES) {
+  const ext = extname(audioPath).toLowerCase();
+  const isVideoContainer = VIDEO_CONTAINER_EXTS.has(ext);
+  const maxInputBytes = isVideoContainer ? MAX_VIDEO_FILE_BYTES : MAX_AUDIO_FILE_BYTES;
+  if (info.size > maxInputBytes) {
+    const limitLabel = isVideoContainer ? "2 GB" : "150 MB";
     throw new Error(
-      `音频文件超过 150 MB 转写上限（当前 ${Math.round(info.size / (1024 * 1024))} MB），请分段后重试。`
+      `音视频文件超过 ${limitLabel} 转写上限（当前 ${Math.round(info.size / (1024 * 1024))} MB），请分段后重试。`
     );
   }
-  const ext = extname(audioPath).toLowerCase();
   if (ext === ".wav") {
     options?.signal?.throwIfAborted();
     const raw = await readFile(audioPath, { signal: options?.signal });
@@ -599,10 +609,16 @@ export async function loadAudioFileAsPcm16Mono16k(
     }
     if (!converted) {
       throw new Error(
-        `无法解码音频文件 "${ext}"：请使用 WAV 格式，或确保系统已安装 ffmpeg（macOS 原生支持 .wav/.m4a/.mp3/.aac）。`
+        `无法解码音视频文件 "${ext}"：请使用常见音视频格式，或确保系统已安装 ffmpeg（macOS 原生支持 .wav/.m4a/.mp3/.aac/.mp4/.mov）。`
       );
     }
     options?.signal?.throwIfAborted();
+    const outInfo = await stat(tmpOut);
+    if (outInfo.size > MAX_AUDIO_FILE_BYTES) {
+      throw new Error(
+        `提取出的音频轨超过 150 MB 转写上限（当前 ${Math.round(outInfo.size / (1024 * 1024))} MB），请分段后重试。`
+      );
+    }
     const wavBuf = await readFile(tmpOut, { signal: options?.signal });
     const decoded = decodeWavToPcm16Mono16k(wavBuf);
     if (!decoded) {

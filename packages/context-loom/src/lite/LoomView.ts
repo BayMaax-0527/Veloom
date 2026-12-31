@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { DOC_TIMESTAMP_TOKEN_RE, parseTimestampToSeconds } from "@veloom/shared/DocDictationHelpers.js";
+import { extractCitationAudioSeconds } from "@veloom/shared/DocDictationHelpers.js";
 import type {
   LiteCardView,
   LiteCitation,
@@ -161,25 +161,7 @@ export function hydrateLiteViewFromTurnRows(
         const srcMeta = db
           .prepare("SELECT category, project_scope_id FROM sources_cursor WHERE source_id=?")
           .get(o.source_id) as { category?: string; project_scope_id?: string | null } | undefined;
-        let audioSeconds: number | undefined;
-        const snippetForTs = r.quote || text.slice(0, 400);
-        const tsSource =
-          o.raw_text.includes("veloom-audio:") || snippetForTs.includes("[")
-            ? r.quote
-              ? o.raw_text.slice(
-                  Math.max(0, o.raw_text.indexOf(r.quote) - 32),
-                  Math.max(0, o.raw_text.indexOf(r.quote)) + r.quote.length
-                )
-              : text.slice(0, 240)
-            : "";
-        if (tsSource) {
-          DOC_TIMESTAMP_TOKEN_RE.lastIndex = 0;
-          const tsMatch = DOC_TIMESTAMP_TOKEN_RE.exec(tsSource);
-          if (tsMatch?.[1]) {
-            const parsedSec = parseTimestampToSeconds(tsMatch[1]);
-            if (parsedSec !== null) audioSeconds = parsedSec;
-          }
-        }
+        const audioSeconds = extractCitationAudioSeconds(o.raw_text, r.quote);
         match = {
           originalId: o.original_id,
           title: o.title,

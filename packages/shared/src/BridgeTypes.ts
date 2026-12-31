@@ -796,10 +796,19 @@ export interface VeloomApi {
     stopSession: (sessionId: string) => Promise<import("./SpeechTypes.js").SpeechStopSessionResult>;
     cancelSession: (sessionId: string) => Promise<{ ok: boolean }>;
     openSettings: () => Promise<{ ok: boolean }>;
+    transcribeWorkspaceMedia: (
+      input: import("./SpeechTypes.js").TranscribeWorkspaceMediaInput
+    ) => Promise<import("./SpeechTypes.js").TranscribeWorkspaceMediaResult>;
+    ingestDocToLoomi: (
+      input: import("./SpeechTypes.js").IngestMarkdownToLoomiInput
+    ) => Promise<import("./SpeechTypes.js").IngestMarkdownToLoomiResult>;
     onInstallProgress: (
       listener: (progress: import("./SpeechTypes.js").SpeechInstallProgress) => void
     ) => () => void;
     onSessionEvent: (listener: (event: import("./SpeechTypes.js").SpeechSessionEvent) => void) => () => void;
+    onFileTranscribeProgress: (
+      listener: (event: import("./SpeechTypes.js").SpeechFileTranscribeProgressEvent) => void
+    ) => () => void;
   };
   portableRuntime: {
     getStatus: () => Promise<import("./PortableRuntimeTypes.js").PortableRuntimeStatus>;

@@ -1,3 +1,5 @@
+import type { SearchLocation } from "@veloom/shared";
+import { formatDocTimestamp } from "@veloom/shared/DocDictationHelpers.js";
 import { t as translate } from "@veloom/shared/I18n.js";
 import type {
   LiteCitation,
@@ -6,7 +8,7 @@ import type {
   LiteReplyDraft,
   LiteWorkView,
 } from "@veloom/shared/LoomLite";
-import { Clock3 } from "lucide-react";
+import { ArrowUpRight, Clock3, Headphones } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
@@ -508,7 +510,28 @@ export function InlineFactEditor({
   );
 }
 
-export function WorkSources({ list }: { list: LiteCitation[] }) {
+function resolveCitationWorkspacePath(
+  c: LiteCitation,
+  project?: { id: string; path: string } | null
+): string | null {
+  if (!project || !c.locator) return null;
+  if (c.projectId && c.projectId !== project.id) return null;
+  if (c.sourceCategory && c.sourceCategory !== "workspace") return null;
+  const rel = c.locator.replaceAll("\\", "/").replace(/^\.\//, "").trim();
+  if (!rel || rel.includes("..") || /^(?:https?:|mailto:|\/|[A-Za-z]:\/)/i.test(rel)) return null;
+  const root = project.path.replaceAll("\\", "/").replace(/\/+$/, "");
+  return `${root}/${rel}`;
+}
+
+export function WorkSources({
+  list,
+  project,
+  onOpenFile,
+}: {
+  list: LiteCitation[];
+  project?: { id: string; path: string } | null;
+  onOpenFile?: (filePath: string, location?: SearchLocation) => void;
+}) {
   const { t } = useT();
   const [chosen, setOpen] = useState<LiteCitation>();
   const open =
@@ -523,6 +546,9 @@ export function WorkSources({ list }: { list: LiteCitation[] }) {
         const publicEvidence = c.publicEvidence?.filter(
           (ev) => typeof ev.url === "string" && ev.url.startsWith("https://")
         );
+        const workspacePath = onOpenFile ? resolveCitationWorkspacePath(c, project) : null;
+        const hasAudioSec =
+          typeof c.audioSeconds === "number" && Number.isFinite(c.audioSeconds) && c.audioSeconds >= 0;
         return (
           <blockquote key={c.originalId + ":" + i} className={styles.source}>
             <div className={styles.meta}>
@@ -539,10 +565,38 @@ export function WorkSources({ list }: { list: LiteCitation[] }) {
                   {ev.quote && <span>{ev.quote}</span>}
                 </div>
               ))}
-            {c.text && (
-              <Button size="sm" variant="ghost" onClick={() => setOpen(c)}>
-                {t("dr.editor.viewOriginal")}
-              </Button>
+            {(c.text || workspacePath) && (
+              <div className={styles.controls}>
+                {c.text && (
+                  <Button size="sm" variant="ghost" onClick={() => setOpen(c)}>
+                    {t("dr.editor.viewOriginal")}
+                  </Button>
+                )}
+                {workspacePath && onOpenFile && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      onOpenFile(
+                        workspacePath,
+                        hasAudioSec ? { kind: "audio", seconds: c.audioSeconds! } : undefined
+                      )
+                    }
+                  >
+                    {hasAudioSec ? (
+                      <>
+                        <Headphones size={12} />
+                        {t("dr.editor.openAtAudioTime", { time: formatDocTimestamp(c.audioSeconds!) })}
+                      </>
+                    ) : (
+                      <>
+                        <ArrowUpRight size={12} />
+                        {t("dr.insp.openInWorkbench")}
+                      </>
+                    )}
+                  </Button>
+                )}
+              </div>
             )}
           </blockquote>
         );

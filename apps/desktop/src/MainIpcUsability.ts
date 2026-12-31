@@ -13,6 +13,7 @@ import { inboxEntries, inboxRevision, type InboxTarget } from "./QuickInboxPromo
 import { registerBackupIpc } from "./BackupIpc.js";
 import { generateChatWord } from "./ChatWordExport.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { enrichQuickInboxInputWithMediaTranscripts } from "./MediaTranscriptIngest.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import {
   listQuickInboxDays,
@@ -136,14 +137,22 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     }
     try {
       const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+      const allowedDataSubdirs = rt.db.listProjects().map((p) => p.path);
+      const enrichedInput = await enrichQuickInboxInputWithMediaTranscripts({
+        input,
+        dataDir: rt.dataDir,
+        allowedDataSubdirs,
+        protectedFilePatterns: policy?.protectedFilePatterns,
+        transcribeAudioFile: (filePath) => rt.speechService.transcribeAudioFile(filePath),
+      });
       const { result } = await saveQuickInboxCapture({
         dataDir: rt.dataDir,
         projectId: GLOBAL_LOOM_ID,
         projectRoot: workspace?.path ?? null,
         workspaceId: workspace?.id ?? null,
-        allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
+        allowedDataSubdirs,
         protectedFilePatterns: policy?.protectedFilePatterns,
-        input,
+        input: enrichedInput,
         ownerPrincipal: null,
       });
       if (result.ok) rt.loomCore.captureSaved(input.domainScope ?? "work", result.entryId);

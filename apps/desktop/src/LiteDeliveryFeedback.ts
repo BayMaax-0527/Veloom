@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { extractCitationAudioSeconds } from "@veloom/shared/DocDictationHelpers.js";
 import { type Binding, key } from "@veloom/context-loom/core/Contracts";
 import { pairedTargets } from "@veloom/context-loom/core/ReadPlan";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
@@ -467,18 +468,27 @@ export function appendReadOnlyFactInspectCards(
 
   const hydrateCite = (domain: LiteDomain, r: LiteCitation): LiteCitation => {
     const o = original(db, r.originalId, domain, false);
-    const pos = o && r.quote ? Math.max(0, o.raw_text.indexOf(r.quote) - 220) : 0;
-    return o
-      ? {
-          originalId: o.original_id,
-          title: o.title,
-          locator: o.locator,
-          text: o.raw_text.slice(pos, pos + 2500),
-          at: o.occurred_at,
-          quote: r.quote,
-          factId: r.factId,
-        }
-      : { originalId: r.originalId, title: "原件暂不可用", quote: r.quote, factId: r.factId };
+    if (!o) {
+      return { originalId: r.originalId, title: "原件暂不可用", quote: r.quote, factId: r.factId };
+    }
+    const pos = r.quote ? Math.max(0, o.raw_text.indexOf(r.quote) - 220) : 0;
+    const text = o.raw_text.slice(pos, pos + 2500);
+    const srcMeta = db
+      .prepare("SELECT category, project_scope_id FROM sources_cursor WHERE source_id=?")
+      .get(o.source_id) as { category?: string; project_scope_id?: string | null } | undefined;
+    const audioSeconds = extractCitationAudioSeconds(o.raw_text, r.quote);
+    return {
+      originalId: o.original_id,
+      title: o.title,
+      locator: o.locator,
+      text,
+      at: o.occurred_at,
+      quote: r.quote,
+      factId: r.factId,
+      ...(srcMeta?.project_scope_id ? { projectId: srcMeta.project_scope_id } : {}),
+      ...(srcMeta?.category ? { sourceCategory: srcMeta.category } : {}),
+      ...(audioSeconds !== undefined ? { audioSeconds } : {}),
+    };
   };
 
   for (const factId of trackedFactIds) {

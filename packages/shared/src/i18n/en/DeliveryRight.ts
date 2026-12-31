@@ -316,6 +316,7 @@ export const EN_DELIVERY_RIGHT = {
   "dr.editor.originalRecord": "Original Record",
   "dr.editor.viewOriginal": "View Original",
   "dr.editor.originalBasis": "Original Source",
+  "dr.editor.openAtAudioTime": "Open at {time}",
   "dr.ev.memoryAndBasis": "Memory & Sources",
   "dr.ev.viewBasis": "View Sources",
   "dr.ev.factCount": "{count} facts",

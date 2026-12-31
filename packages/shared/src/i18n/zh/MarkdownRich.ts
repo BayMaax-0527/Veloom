@@ -159,6 +159,11 @@ export const ZH_MARKDOWN_RICH = {
   "mr.dictation.seekHint": "点击跳至 {time} 回听原声",
   "mr.dictation.needInstall": "请先前往「设置 → 语音输入」下载本地离线语音包，或切换云端转写。",
   "mr.dictation.savedNotice": "录音已保存至 {path}",
+  "mr.dictation.ingestToLoomi": "归入 Loomi",
+  "mr.dictation.ingestingToLoomi": "归入中…",
+  "mr.dictation.ingestedWorkspace": "已通知 Loomi 索引此转写文档",
+  "mr.dictation.ingestedCapture": "已将此转写文档归入 Loomi 脉络",
+  "mr.dictation.ingestFailed": "归入 Loomi 失败：{message}",
 
   "mr.rich.moreFormat": "更多文字格式",
   "mr.rich.painterReady": "格式刷已就绪：拖选目标文字即可应用（Esc 退出）",

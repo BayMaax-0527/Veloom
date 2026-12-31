@@ -39,6 +39,8 @@ export interface AudioAnchorRect {
 export interface MarkdownDocAudioBarHandle {
   /** Preview mode: jump to timestamp inside the full operation card and start playing. */
   playInCardAt: (seconds: number) => void;
+  /** Citation jump: open full card positioned at timestamp PAUSED, waiting for manual play. */
+  seekInCardAt: (seconds: number) => void;
   /** Edit mode: open nearby mini capsule at timestamp WITHOUT auto-playing. */
   openMiniAt: (seconds: number, anchorRect?: AudioAnchorRect | null) => void;
   /** Preview mode top toolbar button: open & play from 0:00, or stop & close when already open. */
@@ -432,6 +434,15 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
           setViewMode("card");
           applySeek(seconds);
           void el.play().catch(() => {});
+        },
+        seekInCardAt(seconds: number) {
+          const el = audioRef.current;
+          if (!el || isDictating) return;
+          el.pause();
+          setPlaying(false);
+          setMiniPos(null);
+          setViewMode("card");
+          applySeek(seconds);
         },
         openMiniAt(seconds: number, anchorRect?: AudioAnchorRect | null) {
           const el = audioRef.current;

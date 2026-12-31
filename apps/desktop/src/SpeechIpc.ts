@@ -5,15 +5,22 @@ import { session, systemPreferences } from "electron";
 import { z } from "zod";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import type {
+  IngestMarkdownToLoomiInput,
   SpeechDownloadSource,
   SpeechInstallProgress,
   SpeechMicrophonePermission,
   SpeechModelTier,
   SpeechSessionEvent,
   SpeechStartSessionInput,
+  TranscribeWorkspaceMediaInput,
 } from "@veloom/shared";
 import { assertInsideProject, electronFetch, type MainRuntime, registeredRoot } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
+import {
+  ingestMarkdownRecordToLoomi,
+  type MediaTranscriptHost,
+  transcribeWorkspaceMediaToMarkdown,
+} from "./MediaTranscriptIngest.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { SPEECH_EVENT_CANCELLED_PREFIX, SpeechService } from "./SpeechService.js";
 
@@ -54,13 +61,41 @@ export async function validateSpeechRecordAudioTarget(
   return { ok: true, projectRoot: verifiedRoot, recordAudioPath: safeTarget };
 }
 
-function broadcastSpeechChannel<C extends "veloom:speech:installProgress" | "veloom:speech:event">(
-  rt: MainRuntime,
-  channel: C,
-  payload: VeloomPushEventMap[C]
-): void {
+function broadcastSpeechChannel<
+  C extends "veloom:speech:installProgress" | "veloom:speech:event" | "veloom:speech:fileTranscribeProgress",
+>(rt: MainRuntime, channel: C, payload: VeloomPushEventMap[C]): void {
   sendTypedRendererEvent(rt.mainWindow, channel, payload);
   sendTypedRendererEvent(rt.loomiPopup, channel, payload);
+}
+
+function createMediaTranscriptHost(rt: MainRuntime): MediaTranscriptHost {
+  return {
+    dataDir: rt.dataDir,
+    resolveProjectFile: async (projectRoot, filePath, allowMissing) => {
+      const verifiedRoot = registeredRoot(rt, projectRoot);
+      const safePath = await assertInsideProject(rt, filePath, verifiedRoot, allowMissing);
+      return { verifiedRoot, safePath };
+    },
+    getProtectedFilePatterns: async () =>
+      (await rt.configStore.getPermissionPolicy().catch(() => null))?.protectedFilePatterns,
+    listProjects: () => rt.db.listProjects().map((p) => ({ id: p.id, path: p.path, name: p.name })),
+    transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
+    getLoomOverview: async () => {
+      const state = await rt.loomCore.overview().catch(() => null);
+      if (!state) return null;
+      return {
+        enabled: Boolean(state.options?.enabled),
+        options: state.options,
+      };
+    },
+    notifyWorkspaceChanged: async (projectId, filePath) => {
+      rt.loomCore.workspaceSaved(filePath);
+      await rt.loomCore.sourceChanged("workspace", projectId).catch(() => {});
+    },
+    notifyCaptureSaved: (domain, entryId) => {
+      rt.loomCore.captureSaved(domain, entryId);
+    },
+  };
 }
 
 async function resolveMicPermission(request: boolean): Promise<{
@@ -297,4 +332,15 @@ export function registerSpeechIpc(rt: MainRuntime): void {
     sendAppNavigate(rt, { settingsSection: "speech" });
     return { ok: true };
   });
+
+  const mediaHost = createMediaTranscriptHost(rt);
+  handleMain("veloom:speech:transcribeWorkspaceMedia", (_e, input: TranscribeWorkspaceMediaInput) =>
+    transcribeWorkspaceMediaToMarkdown(mediaHost, input, (progress) =>
+      broadcastSpeechChannel(rt, "veloom:speech:fileTranscribeProgress", progress)
+    )
+  );
+
+  handleMain("veloom:speech:ingestDocToLoomi", (_e, input: IngestMarkdownToLoomiInput) =>
+    ingestMarkdownRecordToLoomi(mediaHost, input)
+  );
 }

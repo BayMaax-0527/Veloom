@@ -1,3 +1,4 @@
+import type { SearchLocation } from "@veloom/shared";
 import type { I18nKey } from "@veloom/shared/I18n.js";
 import type { LiteCardView, LiteState } from "@veloom/shared/LoomLite";
 import {
@@ -61,7 +62,7 @@ interface Props {
   onClose?(): void;
   project?: { id: string; path: string } | null;
   loomiName?: string;
-  onOpenFile?(filePath: string): void;
+  onOpenFile?(filePath: string, location?: SearchLocation): void;
   onRevealFile?(filePath: string): void;
 }
 
@@ -591,6 +592,8 @@ function AgentDetails({
           card={card}
           originals={originals}
           stale={deliveryStale}
+          project={project}
+          onOpenFile={onOpenFile}
         />
       ) : selectedEvent ? (
         <EventInspector
@@ -600,6 +603,8 @@ function AgentDetails({
           card={card}
           originals={originals}
           stale={deliveryStale}
+          project={project}
+          onOpenFile={onOpenFile}
         />
       ) : selectedArtifact ? (
         <ArtifactInspector
@@ -805,6 +810,8 @@ function AgentDetails({
               originals={originals}
               stale={stale}
               defaultOpen={basis || isFactInspect}
+              project={project}
+              onOpenFile={onOpenFile}
             />
           </div>
         </div>

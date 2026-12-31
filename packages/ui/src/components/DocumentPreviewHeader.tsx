@@ -14,7 +14,7 @@ import type { ReactNode } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
-import { ResponsiveToolbarActions } from "./EditorTools.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 
 export function formatPreviewFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -122,6 +122,7 @@ export interface DocumentPreviewHeaderProps {
   mediaMeta: string | null;
   imageZoom?: number;
   setImageZoom?: React.Dispatch<React.SetStateAction<number>>;
+  extraToolbarItems?: ToolbarActionItem[];
   fileActions: ReactNode;
 }
 
@@ -132,6 +133,7 @@ export function DocumentPreviewHeader({
   isAudio = false,
   isImage,
   mediaMeta,
+  extraToolbarItems,
   fileActions,
 }: DocumentPreviewHeaderProps) {
   const { t } = useT();
@@ -173,7 +175,7 @@ export function DocumentPreviewHeader({
       </div>
       <div className="rp-subtoolbar-actions">
         <ResponsiveToolbarActions
-          items={[]}
+          items={extraToolbarItems ?? []}
           menuLabel={t("cc.preview.moreFileActions")}
           extraMenuChildren={fileActions}
         />

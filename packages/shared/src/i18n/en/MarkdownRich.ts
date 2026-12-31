@@ -160,6 +160,11 @@ export const EN_MARKDOWN_RICH = {
   "mr.dictation.needInstall":
     "Please download the offline speech pack under Settings → Voice Input, or switch to Cloud API.",
   "mr.dictation.savedNotice": "Recording saved to {path}",
+  "mr.dictation.ingestToLoomi": "Add to Loomi",
+  "mr.dictation.ingestingToLoomi": "Adding…",
+  "mr.dictation.ingestedWorkspace": "Notified Loomi to index this transcript",
+  "mr.dictation.ingestedCapture": "Added this transcript to Loomi",
+  "mr.dictation.ingestFailed": "Failed to add to Loomi: {message}",
 
   "mr.rich.moreFormat": "More text formatting",
   "mr.rich.painterReady": "Format painter ready: select target text to apply (Esc to exit)",

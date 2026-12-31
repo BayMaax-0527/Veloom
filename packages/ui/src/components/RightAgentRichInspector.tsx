@@ -1,3 +1,4 @@
+import type { SearchLocation } from "@veloom/shared";
 import { formatLocaleDateTime, getActiveLocale, t as translate } from "@veloom/shared/I18n.js";
 import type {
   LiteArtifactView,
@@ -64,12 +65,16 @@ export function TableInspector({
   card,
   originals,
   stale,
+  project,
+  onOpenFile,
 }: {
   table: LiteTableView;
   agent: AgentController;
   card?: LiteCardView;
   originals: LiteCitation[];
   stale: boolean;
+  project?: { id: string; path: string } | null;
+  onOpenFile?: (filePath: string, location?: SearchLocation) => void;
 }) {
   const { t } = useT();
   const [query, setQuery] = useState("");
@@ -213,7 +218,14 @@ export function TableInspector({
           </div>
         </article>
         {editing && <LoomiTableEditor edit={editing} agent={agent} close={() => setEditing(undefined)} />}
-        <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
+        <RightAgentWorkEvidence
+          agent={agent}
+          card={card}
+          originals={originals}
+          stale={stale}
+          project={project}
+          onOpenFile={onOpenFile}
+        />
       </div>
     </div>
   );
@@ -225,12 +237,16 @@ export function EventInspector({
   card,
   originals,
   stale,
+  project,
+  onOpenFile,
 }: {
   event: LiteEventProposal;
   agent: AgentController;
   card?: LiteCardView;
   originals: LiteCitation[];
   stale: boolean;
+  project?: { id: string; path: string } | null;
+  onOpenFile?: (filePath: string, location?: SearchLocation) => void;
 }) {
   const { t } = useT();
   const client = useVeloomClient();
@@ -663,7 +679,14 @@ export function EventInspector({
           )}
         </div>
 
-        <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
+        <RightAgentWorkEvidence
+          agent={agent}
+          card={card}
+          originals={originals}
+          stale={stale}
+          project={project}
+          onOpenFile={onOpenFile}
+        />
       </div>
     </div>
   );
@@ -684,7 +707,7 @@ export function ArtifactInspector({
   card?: LiteCardView;
   originals: LiteCitation[];
   stale: boolean;
-  onOpenFile?: (filePath: string) => void;
+  onOpenFile?: (filePath: string, location?: SearchLocation) => void;
   project?: { id: string; path: string } | null;
   loomiName?: string;
 }) {
@@ -893,7 +916,14 @@ export function ArtifactInspector({
         </article>
 
         {editing && <ProductEditDialog agent={agent} edit={editing} close={() => setEditing(undefined)} />}
-        <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
+        <RightAgentWorkEvidence
+          agent={agent}
+          card={card}
+          originals={originals}
+          stale={stale}
+          project={project}
+          onOpenFile={onOpenFile}
+        />
       </div>
     </div>
   );

@@ -714,6 +714,8 @@ const api: VeloomApi = {
     stopSession: (sessionId) => ipcRenderer.invoke("veloom:speech:stopSession", sessionId),
     cancelSession: (sessionId) => ipcRenderer.invoke("veloom:speech:cancelSession", sessionId),
     openSettings: () => ipcRenderer.invoke("veloom:speech:openSettings"),
+    transcribeWorkspaceMedia: (input) => invokeContract("veloom:speech:transcribeWorkspaceMedia", input),
+    ingestDocToLoomi: (input) => invokeContract("veloom:speech:ingestDocToLoomi", input),
     onInstallProgress: (listener) => {
       const wrapped = (
         _event: Electron.IpcRendererEvent,
@@ -730,6 +732,8 @@ const api: VeloomApi = {
       ipcRenderer.on("veloom:speech:event", wrapped);
       return () => ipcRenderer.off("veloom:speech:event", wrapped);
     },
+    onFileTranscribeProgress: (listener) =>
+      subscribePushEvent("veloom:speech:fileTranscribeProgress", listener),
   },
   portableRuntime: {
     getStatus: () => invokeContract("veloom:runtime:getStatus"),

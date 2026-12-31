@@ -546,18 +546,26 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
                   }}
                   project={activeProject}
                   loomiName={loomiName}
-                  onOpenFile={(filePath) => {
-                    const normFile = filePath.replaceAll("\\", "/");
-                    const rootPrefix = activeProject?.path
-                      ? `${activeProject.path.replaceAll("\\", "/").replace(/\/+$/, "")}/`
+                  onOpenFile={(filePath, location) => {
+                    const normRoot = activeProject?.path
+                      ? activeProject.path.replaceAll("\\", "/").replace(/\/+$/, "")
                       : null;
+                    const rawNorm = filePath.replaceAll("\\", "/");
+                    const isAbs = /^(?:\/|[A-Za-z]:\/)/.test(rawNorm);
+                    const resolvedPath =
+                      !isAbs && normRoot && !rawNorm.includes("..")
+                        ? `${normRoot}/${rawNorm.replace(/^\.\//, "")}`
+                        : filePath;
+                    const normFile = resolvedPath.replaceAll("\\", "/");
+                    const rootPrefix = normRoot ? `${normRoot}/` : null;
                     if (rootPrefix && normFile.startsWith(rootPrefix)) {
                       agent.focus(
                         agent.selection?.productId ? { ...agent.selection, inWorkbench: true } : undefined
                       );
                       setShowRightPane(true);
-                      setRequestedFilePath(filePath);
+                      setRequestedFilePath(resolvedPath);
                       setRequestedFileLine(null);
+                      setRequestedFileLocation(location ?? null);
                     } else {
                       agent.setError(t("ah.rightPane.fileOutsideProject"));
                     }
