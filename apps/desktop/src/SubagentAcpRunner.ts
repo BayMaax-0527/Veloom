@@ -10,11 +10,11 @@ import {
 } from "@veloom/shared/BlockedProviders.js";
 import type { ProviderConfigState, UsageInfo } from "@veloom/shared/Types.js";
 import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
-import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
 import { isPermissiveAcpMode, selectPlanSafeAcpMode } from "./MainAcpConfig.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { prepareScopedAcpProviderLaunch } from "./MainRuntimeEnv.js";
 import type { SubagentAcpRunParams } from "./SubagentService.js";
 
 function findBlockedConfigModel(options?: readonly acp.SessionConfigOption[] | null): string | null {
@@ -113,14 +113,7 @@ export async function runDesktopAcpSubagent(
     args: provider.launchArgs,
   });
 
-  const baseEnv = await engineSpawnEnv(rt, provider);
-  params.signal.throwIfAborted();
-  const preparedLaunch = await prepareInteractiveProviderLaunch({
-    provider,
-    baseEnv,
-    projectPath: params.projectRoot,
-    extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
-  });
+  const preparedLaunch = await prepareScopedAcpProviderLaunch(rt, provider, params.projectRoot, true);
   params.signal.throwIfAborted();
 
   const startedAt = Date.now();

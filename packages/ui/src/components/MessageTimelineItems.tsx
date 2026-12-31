@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import type { TimelineBlock, ToolCallDiffPreview, ToolCallItem } from "@veloom/shared";
+import { type I18nKey, t } from "@veloom/shared/I18n.js";
 import {
   AlertCircle,
   BarChart3,
@@ -26,10 +27,9 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
-import { t, type I18nKey } from "@veloom/shared/I18n.js";
+import { useMemo, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { ToolImagesGrid } from "./SafeMediaPreview.js";
-import type { TimelineBlock, ToolCallDiffPreview, ToolCallItem } from "@veloom/shared";
 
 export interface DeliverableFileItem {
   path: string;
@@ -242,6 +242,24 @@ export function extractDeliverables(
     if (block.type === "tool") {
       const { tool } = block;
       const toolLabel = `${tool.name || ""} ${tool.title || ""}`;
+      // Office previews can be truncated after their status fields. Read only the
+      // tool's result header, never a matching string in an arbitrary document.
+      const officeEdit = /^veloom_edit_(?:xlsx|docx|pptx)$/.test(tool.name ?? "");
+      const header = officeEdit ? (tool.outputPreview?.trimStart() ?? "") : "";
+      if (
+        officeEdit &&
+        (tool.status === "failed" || /^\{\s*"ok"\s*:\s*true,\s*"changed"\s*:\s*false\b/.test(header))
+      )
+        continue;
+      const proposal =
+        tool.name === "veloom_propose_edit" ||
+        tool.name === "veloom_propose_mindmap_edit" ||
+        /^\{\s*"ok"\s*:\s*true,\s*"staged"\s*:\s*true\b/.test(header);
+      if (proposal) {
+        for (const loc of tool.locations ?? []) register(loc.path, t("cm.tl.toolName.proposal"));
+        for (const diff of tool.diffs ?? []) register(diff.path, t("cm.tl.toolName.proposal"));
+        continue;
+      }
       const isPresent = /present_files/i.test(toolLabel);
       const isGenerate = /generate|create|chart_render/i.test(toolLabel);
       const isEditKind =

@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { attachClientFsBrokerage } from "../packages/acp-gateway/src/ClientBrokerage.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { getNativePermissionKey } from "../apps/desktop/src/AcpInteractions.js";
 import {
   canonicalPathForContainment,
   classifyToolScope,
@@ -17,6 +17,7 @@ import {
   buildOpenCodeV2PermissionRules,
 } from "../apps/desktop/src/ProviderScopeAdapter.js";
 import { evaluateVeloomHardDeny } from "../apps/desktop/src/VeloomHardDenyGuard.js";
+import { attachClientFsBrokerage } from "../packages/acp-gateway/src/ClientBrokerage.js";
 
 async function makeTempDir(prefix: string): Promise<string> {
   const base = await realpath(tmpdir()).catch(() => tmpdir());
@@ -151,6 +152,19 @@ test("Redlines 2 & 3: VeloomHardDenyGuard blocks dataDir, credentials, Veloom se
     const envExample = join(root, ".env.example");
     await writeFile(envFile, "SECRET=1", "utf8");
     await writeFile(envExample, "SECRET=", "utf8");
+    for (const example of [join(dataDir, ".env.example"), join(root, ".env.production", ".env.example")]) {
+      assert.ok(
+        evaluateVeloomHardDeny({ kind: "read", changedPaths: [example], projectRoot: root, dataDir }).deny
+      );
+    }
+    assert.ok(
+      evaluateVeloomHardDeny({
+        kind: "read",
+        changedPaths: [envExample],
+        protectedFilePatterns: [".env.example"],
+        projectRoot: root,
+      }).deny
+    );
 
     assert.equal(
       evaluateVeloomHardDeny({
@@ -241,7 +255,10 @@ test("ProviderScopeAdapter enforces OpenCode v2 external_directory:ask, hard den
     });
     assert.equal(rules[0]?.action, "external_directory");
     assert.equal(rules[0]?.effect, "ask");
-    assert.ok(rules.some((r) => r.effect === "deny" && r.resource.includes(dataDir)));
+    const templateRule = rules.findIndex((r) => r.resource === "*.env.example" && r.effect === "allow");
+    assert.ok(templateRule >= 0);
+    assert.ok(rules.some((r, i) => i > templateRule && r.effect === "deny" && r.resource.includes(dataDir)));
+    assert.ok(rules.some((r, i) => i > templateRule && r.effect === "deny" && r.resource.includes(".ssh")));
 
     const launch = applyProviderScopeLaunchPolicy({
       providerId: "opencode",
@@ -300,4 +317,17 @@ test("ClientBrokerage intercepts ACP client readTextFile / writeTextFile request
   assert.equal(readRes.content, "brokered");
   await writeHandler({ params: { sessionId: "s1", path: "/ws/b.txt", content: "hello" } });
   assert.deepEqual(seen, ["read:/ws/a.txt", "write:/ws/b.txt"]);
+});
+
+test("remembered native edits identify the resolved diff target even with identical tool summaries", () => {
+  const request = {
+    sessionId: "s",
+    toolCall: { kind: "edit" as const, toolCallId: "e", title: "Edit file" },
+    options: [],
+  };
+  const key = (file: string) => getNativePermissionKey(request, [file], process.cwd());
+  assert.ok(key("a.md"));
+  assert.equal(key("a.md"), key(join(process.cwd(), "a.md")));
+  assert.notEqual(key("a.md"), key("b.md"));
+  assert.equal(getNativePermissionKey(request, "unknown", process.cwd()), null);
 });

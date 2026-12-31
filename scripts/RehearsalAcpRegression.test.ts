@@ -19,7 +19,7 @@ const providers = registerHooks({
             JSON.stringify(fixture) +
             "]}] }"
           : name === "./MainRuntimeEnv.js"
-            ? "export async function engineSpawnEnv(){return {}}"
+            ? "export async function prepareScopedAcpProviderLaunch(_,provider){return {env:{},args:provider.launchArgs}}"
             : null;
       if (source) return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
     }

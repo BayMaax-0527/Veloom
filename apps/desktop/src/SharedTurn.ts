@@ -2,7 +2,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { relative, resolve } from "node:path";
 import { executeDirect } from "./DirectModelTurn.js";
+
 export { apiPrompt, executeDirect } from "./DirectModelTurn.js";
+
 import { projectCanvasFile, readActiveCanvas } from "@veloom/shared/CanvasState.js";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
@@ -759,6 +761,7 @@ export async function executeNative({
     sessionAuthorizedPaths,
     nativeCommand,
     isLoomiSession,
+    replication: Boolean(replica),
     skillContext,
   });
   const contentBlocks = await buildPromptBlocks(rt, {

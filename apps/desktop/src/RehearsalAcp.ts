@@ -9,7 +9,7 @@ import type { UsageInfo } from "@veloom/shared/Types.js";
 import { openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { engineSpawnEnv } from "./MainRuntimeEnv.js";
+import { prepareScopedAcpProviderLaunch } from "./MainRuntimeEnv.js";
 import type { RehearsalTurn } from "./RehearsalTypes.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 
@@ -38,7 +38,7 @@ export async function runRehearsalAcp(task: RehearsalTurn): Promise<string> {
     command: provider.launchCommand,
     args: provider.launchArgs,
   });
-  const env = await engineSpawnEnv(rt, provider);
+  const { env, args } = await prepareScopedAcpProviderLaunch(rt, provider, dir, true);
   signal.throwIfAborted();
   const names = new Set(task.tools.map((tool) => tool.name).filter((name) => capabilities.has(name)));
   const guard = createScheduledAcpRelayGuard(provider.id);
@@ -51,7 +51,7 @@ export async function runRehearsalAcp(task: RehearsalTurn): Promise<string> {
   const started = Date.now();
   const client = new AcpGatewaySession({
     command: provider.launchCommand,
-    args: provider.launchArgs,
+    args,
     env,
     cwd: dir,
     onPermission: async (request) =>

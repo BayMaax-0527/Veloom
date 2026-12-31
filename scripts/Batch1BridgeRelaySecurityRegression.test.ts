@@ -21,6 +21,7 @@ import {
   requestOfficeWriteApproval,
 } from "../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import "./LoomCoreWorkerTestHarness.js";
+import type { PermissionRequestPayload, StreamEvent } from "@veloom/shared";
 import {
   createAcpMcpApprovalTracker,
   evaluateInteractiveAcpPermission,
@@ -39,7 +40,6 @@ import { apply as applyObserver } from "../apps/desktop/src/ComputerUseObserverE
 import { resolveWindowsBatchLaunch } from "../apps/desktop/src/ComputerUseRuntime.js";
 import { callExternalTool, type ToolPermission } from "../apps/desktop/src/ExternalToolPermissions.js";
 import type { LiveSessionEntry, MainRuntime } from "../apps/desktop/src/MainRuntime.js";
-import type { PermissionRequestPayload, StreamEvent } from "@veloom/shared";
 import { openDesktopMcp } from "../apps/desktop/src/ScheduledMcp.js";
 import { SessionWorkflowManager } from "../apps/desktop/src/SessionWorkflowState.js";
 
@@ -108,11 +108,14 @@ test("ACP broker honors independent line and limit, including zero and CRLF", as
   const path = join(root, "data.txt");
   const text = "First\r\nSecond\r\nThird";
   await writeFile(path, text);
+  const rt = mkRuntime(join(root, "private"));
+  rt.activeTurns.set("s", new AbortController());
+  const entry = { inTurn: true } as LiveSessionEntry;
   const broker = createAcpFsBroker({
-    rt: mkRuntime(join(root, "private")),
+    rt,
     project: { id: "p", name: "p", path: root },
     sessionId: "s",
-    entry: {} as LiveSessionEntry,
+    entry,
   });
   const read = async (line?: number, limit?: number) =>
     (await broker.readTextFile!({ path, sessionId: "s", line, limit })).content;
@@ -122,6 +125,13 @@ test("ACP broker honors independent line and limit, including zero and CRLF", as
   assert.equal(await read(2, 1), "Second");
   assert.equal(await read(2), "Second\nThird");
   assert.equal(await read(9, 1), "");
+  entry.activeDocumentScopes = new Map([
+    [path, { allowedNodeIds: ["branch"] }],
+  ]) as unknown as LiveSessionEntry["activeDocumentScopes"];
+  await assert.rejects(read(), /选区/);
+  entry.activeDocumentScopes = undefined;
+  entry.inTurn = false;
+  await assert.rejects(read(), /回合已结束/);
 });
 
 test("Desktop stop tracks only the activity owner and resumes with a fresh user approval", async (t) => {

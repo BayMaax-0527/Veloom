@@ -1,4 +1,5 @@
 import type * as acp from "@agentclientprotocol/sdk";
+import { selectSafeAutoAllowOption } from "./AcpScopePolicy.js";
 
 interface McpTool {
   server: string;
@@ -105,7 +106,7 @@ export function createScheduledAcpRelayGuard(providerId: string) {
       });
       if (matchedServer) {
         if (typeof previous === "object") calls.set(call.toolCallId, "closed");
-        const allow = request.options.find((option) => option.kind === "allow_once");
+        const allow = selectSafeAutoAllowOption(request.options);
         return allow
           ? { outcome: { outcome: "selected", optionId: allow.optionId } }
           : { outcome: { outcome: "cancelled" } };
@@ -136,9 +137,10 @@ export function createScheduledAcpRelayGuard(providerId: string) {
       !call.content?.length;
     const allow =
       correlated &&
-      request.options.find(
-        (option) =>
-          option.kind === "allow_once" && (providerId !== "codex" || option.optionId === "allow_once")
+      selectSafeAutoAllowOption(
+        providerId === "codex"
+          ? request.options.filter((option) => option.optionId === "allow_once")
+          : request.options
       );
     return allow
       ? { outcome: { outcome: "selected", optionId: allow.optionId } }

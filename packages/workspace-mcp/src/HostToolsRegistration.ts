@@ -594,7 +594,12 @@ export function registerHostWorkspaceTools(options: RegisterHostWorkspaceToolsOp
         inputSchema: {
           account: z.string().optional(),
           folder: z.enum(["inbox", "sent"]).optional(),
-          objectId: z.string().min(1),
+          objectId: z
+            .string()
+            .min(1)
+            .describe(
+              "Exact objectId from veloom_mail_search. Includes account and folder. For legacy UIDs specify both."
+            ),
         },
       },
       forward("veloom_mail_read")

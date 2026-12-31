@@ -208,6 +208,10 @@ export async function executeOfficeExtraWorkspaceTool(
       name === "veloom_edit_xlsx"
         ? await editXlsxInPlace(targetPath, ops as XlsxEditOp[], recheck)
         : await editDocxInPlace(targetPath, ops as DocxEditOp[], recheck);
+    if (!res.written && res.ok && "changedSheets" in res && !res.appliedOps)
+      return {
+        outputText: JSON.stringify({ ok: true, changed: false, relativePath: label, summary: res.summary }),
+      };
     if (!res.written)
       return {
         isError: true,

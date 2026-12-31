@@ -124,6 +124,7 @@ export interface Steps {
     channel: "email" | "plugin";
     recipient?: string;
     subject?: string;
+    messageId?: string;
     sentAt: number;
     expectedBy: number;
     sourceId?: string;

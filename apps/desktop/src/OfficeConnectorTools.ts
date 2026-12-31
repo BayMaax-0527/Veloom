@@ -71,7 +71,7 @@ export const OFFICE_CONNECTOR_TOOL_DEFINITIONS: ApiToolDefinition[] = [
     kind: "read",
     concurrencySafe: true,
     description:
-      "Read-only fetch of a specific email's full subject, headers (From/To/Cc/Message-ID), and body text by objectId (returned from veloom_mail_search). Never changes unread flags.",
+      "Read-only fetch of a specific email's full subject, headers (From/Reply-To/To/Cc/Message-ID), and body text by objectId (returned from veloom_mail_search). Never changes unread flags.",
     inputSchema: {
       type: "object",
       properties: {
@@ -79,7 +79,8 @@ export const OFFICE_CONNECTOR_TOOL_DEFINITIONS: ApiToolDefinition[] = [
         folder: { type: "string", enum: ["inbox", "sent"], description: "Mailbox folder (default: inbox)" },
         objectId: {
           type: "string",
-          description: "Exact objectId or UID returned by veloom_mail_search",
+          description:
+            "Pass the exact objectId from veloom_mail_search, including its account and folder. For legacy UIDs specify the account and folder.",
         },
       },
       required: ["objectId"],
@@ -150,9 +151,21 @@ async function resolveFreshMailAccount(
   return account;
 }
 
-function formatMailSummary(item: Original) {
+// IMAP UIDVALIDITY/UID pairs are local to one mailbox.
+function mailReference(accountId: string, folder: string, object: string) {
+  return [
+    "mail",
+    Buffer.from(accountId).toString("base64url"),
+    folder === "sent" ? "sent" : "inbox",
+    object,
+  ].join(":");
+}
+
+function formatMailSummary(item: Original, objectId: string) {
   return {
-    objectId: item.object,
+    objectId,
+    replyTo: item.mail?.replyAddresses ?? [],
+    cc: item.mail?.headerCc ?? [],
     uid: item.object.split("/").pop() ?? item.object,
     subject: item.title,
     from: item.actor,
@@ -164,12 +177,11 @@ function formatMailSummary(item: Original) {
   };
 }
 
-function formatMailFull(item: Original) {
-  const ext = item.mail as
-    | (NonNullable<Original["mail"]> & { senderName?: string; headerCc?: string[] })
-    | undefined;
+function formatMailFull(item: Original, objectId: string) {
+  const ext = item.mail;
   return {
-    objectId: item.object,
+    objectId,
+    replyTo: item.mail?.replyAddresses ?? [],
     subject: item.title,
     from: ext?.senderName ? `${ext.senderName} <${item.actor}>` : item.actor,
     fromAddress: item.actor,
@@ -265,12 +277,21 @@ export async function executeOfficeConnectorTool(
   }
 
   if (name === MAIL_SEARCH_TOOL_NAME || name === MAIL_READ_TOOL_NAME) {
-    const folder = args.folder === "sent" ? "sent" : "mail";
+    const ref = name === MAIL_READ_TOOL_NAME && typeof args.objectId === "string" ? args.objectId.trim() : "";
+    const scoped = /^mail:([\w-]+):(sent|inbox):(.+)$/.exec(ref);
+    const folder = (scoped?.[2] ?? args.folder) === "sent" ? "sent" : "mail";
     const accounts = (await rt.configStore.listMailAccountsWithSecrets()).filter(visibleInTurn);
-    const rawAccount = selectMailAccount(
-      accounts,
-      typeof args.account === "string" ? args.account : undefined
-    );
+    const selector = typeof args.account === "string" ? args.account : undefined;
+    const rawAccount = scoped
+      ? accounts.find((a) => Buffer.from(a.id).toString("base64url") === scoped[1])
+      : selectMailAccount(accounts, selector);
+    if (
+      scoped &&
+      ((selector && selectMailAccount(accounts, selector)?.id !== rawAccount?.id) ||
+        (args.folder && args.folder !== scoped[2]))
+    ) {
+      return { isError: true, outputText: "邮箱或文件夹与邮件标识不一致，请核对搜索结果。" };
+    }
     if (!rawAccount) {
       return {
         isError: true,
@@ -295,16 +316,17 @@ export async function executeOfficeConnectorTool(
         for (const item of page.items) {
           const itemMs = Date.parse(item.when);
           if (Number.isFinite(itemMs) && itemMs < cutoffMs) continue;
+          const addrHay = [item.actor, item.mail?.recipient, ...(item.mail?.headerCc ?? [])]
+            .join(" ")
+            .toLowerCase();
           if (sender) {
-            const addrHay = `${item.actor} ${item.mail?.recipient ?? ""}`.toLowerCase();
             if (!addrHay.includes(sender)) continue;
           }
           if (query) {
-            const hay =
-              `${item.title}\n${item.actor}\n${item.mail?.recipient ?? ""}\n${item.text}`.toLowerCase();
+            const hay = `${item.title}\n${addrHay}\n${item.text}`.toLowerCase();
             if (!hay.includes(query)) continue;
           }
-          matched.push(formatMailSummary(item));
+          matched.push(formatMailSummary(item, mailReference(account.id, folder, item.object)));
           if (matched.length >= limit) break;
         }
         if (matched.length >= limit) break;
@@ -325,7 +347,7 @@ export async function executeOfficeConnectorTool(
       };
     }
 
-    const targetObjectId = typeof args.objectId === "string" ? args.objectId.trim() : "";
+    const targetObjectId = scoped?.[3] ?? ref;
     if (!targetObjectId) {
       return { isError: true, outputText: "veloom_mail_read 需要提供 objectId。" };
     }
@@ -338,7 +360,7 @@ export async function executeOfficeConnectorTool(
               {
                 account: { id: account.id, name: account.name || account.email, email: account.email },
                 folder: folder === "sent" ? "sent" : "inbox",
-                message: formatMailFull(item),
+                message: formatMailFull(item, mailReference(account.id, folder, item.object)),
               },
               null,
               2
@@ -428,7 +450,7 @@ export async function executeOfficeConnectorTool(
             const cal = item.calendar;
             if (!cal) continue;
             const startMs = Date.parse(cal.start);
-            if (startMs < minMs || startMs > maxMs) continue;
+            if ((startMs < minMs && !(Date.parse(cal.end) > minMs)) || startMs > maxMs) continue;
             if (query) {
               const hay = `${item.title}\n${item.text}`.toLowerCase();
               if (!hay.includes(query)) continue;

@@ -810,8 +810,16 @@ function DocumentPreviewFile({
         <OfficeDraftBanner
           projectRoot={projectRoot}
           drafts={fileDrafts}
-          onApplyDraft={handleApplyOfficeDraft}
-          onRejectDraft={handleRejectAiDraft}
+          onApplyDraft={(draft) =>
+            handleApplyOfficeDraft(draft).catch((err) => {
+              toast.error(err instanceof Error ? err.message : String(err));
+            })
+          }
+          onRejectDraft={(id) =>
+            handleRejectAiDraft(id).catch((err) => {
+              toast.error(err instanceof Error ? err.message : String(err));
+            })
+          }
         />
       )}
 

@@ -3,9 +3,9 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { TaskScheduler } from "../apps/desktop/src/Scheduler.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "../apps/desktop/src/IpcSchemas.js";
+import { TaskScheduler } from "../apps/desktop/src/Scheduler.js";
 import { storedSchedulePolicy } from "../apps/desktop/src/TaskPermissions.js";
 import type { CalendarFeedConfig } from "../packages/shared/src/OfficeConnectorTypes.js";
 import { isolatedRoot } from "./fixtures/CoreSamples.js";
@@ -37,7 +37,7 @@ async function loadRunner() {
       close() {}
     }
     export const detectDesktopAcpProviders = () => [{id: "codex", ready: true, launchCommand: "fake"}];
-    export const prepareInteractiveProviderLaunch = () => ({});
+    export const prepareScopedAcpProviderLaunch = () => ({args:[], env:{}});
     export const loadSkillContext = () => ({prompt: "", skills: []});
     export const buildMcpServersForSession = () => [];
     export const buildApiWorkspaceToolset = () => ({mcpWarnings: [], dispose() {}});
@@ -49,7 +49,7 @@ async function loadRunner() {
     "./MainRuntimeSystem.js",
     "./SettingsSystemIpc.js",
     "./MainIpcCliAgents.js",
-    "./AcpProviderLaunchRegistry.js",
+    "./MainRuntimeEnv.js",
     "./SkillContext.js",
     "./MainAcpSession.js",
     "./WorkspaceTools.js",

@@ -3,33 +3,33 @@ import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ConfigStore, type SecretCodec } from "../packages/config-store/src/Store.js";
-import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { parseEnabledCodexPluginNamesFromOutput } from "../apps/desktop/src/AcpProviderLaunchRegistry.js";
-import { createScheduledAcpRelayGuard } from "../apps/desktop/src/ScheduledAcpRelay.js";
-import { coreCompletion, coreEngineCompletion } from "../apps/desktop/src/CoreModel.js";
-import { coreProvider, coreRoute } from "../apps/desktop/src/CoreProvider.js";
-import { planReaders, routeReceipt } from "../apps/desktop/src/CoreRoutes.js";
-import { program } from "../apps/desktop/src/CoreConnectorProcess.js";
-import { Session } from "../apps/desktop/src/CoreConnectorSession.js";
 import {
   discoverOwnerIdentity,
   isSafeReadOnlyCliArgv,
   runAutonomousCliCollection,
   type SkillGuideEntry,
 } from "../apps/desktop/src/CoreAutonomousSensor.js";
+import { program } from "../apps/desktop/src/CoreConnectorProcess.js";
+import { Session } from "../apps/desktop/src/CoreConnectorSession.js";
 import { buildXoauth2Token } from "../apps/desktop/src/CoreDeliveryMail.js";
 import { submitCliPluginDispatch } from "../apps/desktop/src/CoreDeliveryPlugin.js";
+import { coreCompletion, coreEngineCompletion } from "../apps/desktop/src/CoreModel.js";
+import { coreProvider, coreRoute } from "../apps/desktop/src/CoreProvider.js";
+import { planReaders, routeReceipt } from "../apps/desktop/src/CoreRoutes.js";
+import { createScheduledAcpRelayGuard } from "../apps/desktop/src/ScheduledAcpRelay.js";
+import { ConfigStore, type SecretCodec } from "../packages/config-store/src/Store.js";
+import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/StoreHelpers.js";
 import {
-  hash,
-  matchesReportedModel,
   type Authorization,
   type Binding,
+  hash,
+  matchesReportedModel,
   type Request,
 } from "../packages/context-loom/src/core/Contracts.js";
-import { runLanes } from "../packages/context-loom/src/core/ReadPlan.js";
 import { checkDeliveryAccess, fileTarget } from "../packages/context-loom/src/core/DeliveryPrimitives.js";
-import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/StoreHelpers.js";
+import { runLanes } from "../packages/context-loom/src/core/ReadPlan.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import type { ApiProviderProfile, PluginManifest, ProviderInfo } from "../packages/shared/src/Types.js";
 
 const codec: SecretCodec = {
@@ -95,7 +95,10 @@ test("Stage 1: StoreMcp preserves display name and Codex plugin parser reads obj
       rawInput: { server: "veloom-external", tool: "search_docs" },
       _meta: meta,
     },
-    options: [{ optionId: "allow_once", name: "Allow", kind: "allow_once" }],
+    options: [
+      { optionId: "plan_bypass", name: "Switch mode", kind: "allow_once" },
+      { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+    ],
   } as never);
   assert.deepEqual(verdict, { outcome: { outcome: "selected", optionId: "allow_once" } });
 });

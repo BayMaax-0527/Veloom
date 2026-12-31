@@ -15,12 +15,8 @@
  */
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { isBlockedSensitiveHostPath, isContainedPath } from "@veloom/shared/SensitivePathRules.js";
 import { isPlainFileInspection } from "@veloom/shared/ShellPolicyRules.js";
-import {
-  isBlockedSensitiveHostPath,
-  isContainedPath,
-  isProtectedSensitiveFile,
-} from "@veloom/shared/SensitivePathRules.js";
 import { canonicalPathForContainment, resolveScopePath, type ScopeChangedPaths } from "./AcpScopePolicy.js";
 
 export interface VeloomHardDenyInput {
@@ -49,12 +45,6 @@ const COMPILER_OR_SCRIPT_GUI_RE = /\b(?:swiftc|swift|osascript|python3?|node|rub
 const SENSITIVE_DATA_TOKENS_RE =
   /(?:^|[\s"'`=:/\\])(?:veloom\.sqlite(?:-wal|-shm)?|veloom-data|file-snapshots|api-providers\.json|mail-accounts\.json|mcp-tokens\.json|web-search\.json|calendar-feeds\.json|\.ssh(?:[/\\]|$)|\.aws(?:[/\\]|$)|\.gnupg(?:[/\\]|$)|\.kube(?:[/\\]|$)|Library[/\\]Keychains)/i;
 
-const ENV_EXAMPLE_RE = /(?:^|[/\\])\.env\.example$/i;
-
-function isAllowedEnvExample(rawPath: string): boolean {
-  return ENV_EXAMPLE_RE.test(rawPath.trim());
-}
-
 function checkBlockedPath(
   rawPath: string,
   cwd: string | null,
@@ -62,16 +52,12 @@ function checkBlockedPath(
   allowedDataSubdirs: ReadonlyArray<string>,
   protectedFilePatterns: ReadonlyArray<string>
 ): VeloomHardDenyVerdict {
-  if (!rawPath.trim() || isAllowedEnvExample(rawPath)) {
+  if (!rawPath.trim()) {
     return { deny: false };
   }
   const joined = resolveScopePath(rawPath, cwd) ?? rawPath;
   const canonical = canonicalPathForContainment(joined);
   const effectivePath = canonical ?? joined;
-
-  if (isAllowedEnvExample(effectivePath)) {
-    return { deny: false };
-  }
 
   const hostCheck = isBlockedSensitiveHostPath({
     realTargetPath: effectivePath,
@@ -87,14 +73,6 @@ function checkBlockedPath(
     };
   }
 
-  const prot = isProtectedSensitiveFile(effectivePath, [...protectedFilePatterns]);
-  if (prot.protected) {
-    return {
-      deny: true,
-      rule: "redline_protected_file",
-      reason: `安全红线拦截：命中受保护敏感文件规则（${prot.matchedRule}）`,
-    };
-  }
   return { deny: false };
 }
 

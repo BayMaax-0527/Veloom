@@ -15,6 +15,16 @@ type Area = ReturnType<typeof formulaAreas>[number];
 // requiring a calculation engine, including dynamic references.
 export async function clearDependentCaches(book: OfficeWorkbookPackage): Promise<number> {
   if (!book.changedCells.size) return 0;
+  const names = new Map<string, Area[]>();
+  for (const def of elements(await book.xml(book.path), "definedName")) {
+    const name = def.getAttribute("name")?.toLowerCase();
+    if (!name) continue;
+    const scope = def.hasAttribute("localSheetId")
+      ? book.sheets[Number(def.getAttribute("localSheetId"))]?.name
+      : undefined;
+    const areas = formulaAreas(def.textContent ?? "", scope ?? book.sheets[0]?.name ?? "");
+    names.set(scope ? scope.toLowerCase() + "!" + name : name, areas);
+  }
   const changes = new Map<string, Map<number, Set<number>>>();
   const mark = (sheet: SheetPart, pos: Position) => {
     const name = sheet.name.toLowerCase();
@@ -50,8 +60,14 @@ export async function clearDependentCaches(book: OfficeWorkbookPackage): Promise
       if (group && text) masters.set(group, { text, pos });
       const master = group ? masters.get(group) : undefined;
       const areas = master
-        ? formulaAreas(master.text, sheet.name, pos.column - master.pos.column, pos.row - master.pos.row)
-        : formulaAreas(text, sheet.name);
+        ? formulaAreas(
+            master.text,
+            sheet.name,
+            pos.column - master.pos.column,
+            pos.row - master.pos.row,
+            names
+          )
+        : formulaAreas(text, sheet.name, 0, 0, names);
       formulas.set(cell, { sheet, pos, areas });
     }
   }

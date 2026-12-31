@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { AcpGatewaySession, detectAcpSteerStrategy, extractProviderConfigState } from "@veloom/acp-gateway";
 import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
-import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
-import { AcpGatewaySession, detectAcpSteerStrategy, extractProviderConfigState } from "@veloom/acp-gateway";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { applyStreamEventToBlocks, MutableTimelineAccumulator } from "@veloom/shared/Timeline.js";
+import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import { evictIdleAcpSessions, touchAcpSessionActivity } from "./AcpSessionPool.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import {
@@ -36,9 +36,9 @@ export {
 };
 
 import { createAcpMcpApprovalTracker } from "./AcpInteractions.js";
-import { createAcpToolCallTracker } from "./AcpToolCallTracker.js";
 import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
 import { computeRuntimeProviderFingerprint } from "./AcpProviderLaunchSync.js";
+import { createAcpToolCallTracker } from "./AcpToolCallTracker.js";
 import {
   createTurnScreenshotBudget,
   materializeConversationImageToProject,
@@ -55,7 +55,6 @@ import {
   createAcpFsBroker,
   matchesWarmAcpSessionBase,
   openAcpWorkspaceBridge,
-  prepareScopedAcpProviderLaunch,
   resolveAcpWorkspaceHostTools,
   syncInitialAcpSessionPreferences,
 } from "./MainAcpWorkspaceBridge.js";
@@ -74,6 +73,7 @@ import {
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { pushSessionInboxSnapshot } from "./MainRuntimeAgent.js";
+import { prepareScopedAcpProviderLaunch } from "./MainRuntimeEnv.js";
 import { nativeMcpHeaderKey } from "./MarketplaceActions.js";
 import { detectNativeCuaFromHandshake, recordNativeCuaSignal } from "./NativeCuaDetector.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";

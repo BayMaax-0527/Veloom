@@ -1,12 +1,12 @@
-import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type {
   SurfaceActionResult,
   SurfaceRecord,
   SurfaceRequest,
 } from "@veloom/shared/surface/SurfaceStorage.js";
-import { MarkdownView } from "../MarkdownView.js";
+import { afterEach, expect, it, vi } from "vitest";
 import { createMockVeloomClient, resetVeloomClient, setVeloomClient } from "../../services/VeloomClient.js";
+import { MarkdownView } from "../MarkdownView.js";
 
 const owner = { kind: "chat" as const, sessionId: "s", messageId: "m", blockId: "b" };
 const start = new Date(2026, 10, 2, 14).toISOString();
@@ -149,6 +149,29 @@ it("degrades to copy and ICS when delivery is unavailable", async () => {
       expect.objectContaining({ startIso: start, endIso: end, title: "开会" })
     )
   );
+  expect(sendMail).not.toHaveBeenCalled();
+  expect(createCalendarEvent).not.toHaveBeenCalled();
+});
+
+it("shares unconfirmed edits between views of this card and preserves them through source view", async () => {
+  const { sendMail, createCalendarEvent, read } = setup();
+  const first = render(view);
+  fireEvent.change(await screen.findByLabelText("发件人"), { target: { value: "b" } });
+  fireEvent.change(screen.getByLabelText("收件人"), { target: { value: "review@example.org" } });
+  fireEvent.change(screen.getByLabelText("邮件正文"), { target: { value: "修订正文" } });
+  fireEvent.change(screen.getByLabelText("地点"), { target: { value: "视频会议" } });
+  const other = render(view);
+  expect(screen.getAllByDisplayValue("修订正文")).toHaveLength(2);
+  expect(screen.getAllByDisplayValue("视频会议")).toHaveLength(2);
+  other.unmount();
+  const source = first.container.querySelector("button[aria-pressed]")!;
+  fireEvent.click(source);
+  expect(screen.queryByDisplayValue("修订正文")).toBeNull();
+  fireEvent.click(source);
+  expect((screen.getByLabelText("发件人") as HTMLSelectElement).value).toBe("b");
+  for (const text of ["review@example.org", "修订正文", "视频会议"])
+    expect(screen.getByDisplayValue(text)).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(1);
   expect(sendMail).not.toHaveBeenCalled();
   expect(createCalendarEvent).not.toHaveBeenCalled();
 });

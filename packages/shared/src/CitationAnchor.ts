@@ -41,12 +41,14 @@ export function parseCitationAnchor(rawHref: string): ParsedCitationAnchor | nul
   const rawHash = trimmed.slice(hashIdx + 1).trim();
   if (!rawHash) return null;
 
-  let decodedHash = rawHash;
-  try {
-    decodedHash = decodeURIComponent(rawHash);
-  } catch {
-    decodedHash = rawHash;
+  function decode(value: string) {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
   }
+  const decodedHash = decode(rawHash);
 
   // PDF: #p3, #page=3, #p3&quote=...
   const pdfMatch = /^(?:p|page=)(\d+)(?:&quote=([\s\S]*))?$/i.exec(decodedHash);
@@ -59,21 +61,30 @@ export function parseCitationAnchor(rawHref: string): ParsedCitationAnchor | nul
   }
 
   // Spreadsheet: #sheet=Sales&cell=C10
-  const sheetParamMatch = /^sheet=([^&]+)(?:&cell=([^&]+))?$/i.exec(decodedHash);
+  // Separate the cell suffix before decoding. An ampersand is legal in a sheet name.
+  const sheetParamMatch = /^sheet=(.+?)(?:&cell=(.*))?$/i.exec(rawHash);
   if (sheetParamMatch) {
-    const sheet = sheetParamMatch[1]!.trim();
-    const cellRange = sheetParamMatch[2]?.trim() || undefined;
-    if (sheet) return { kind: "spreadsheet", filePath, sheet, ...(cellRange ? { cellRange } : {}) };
+    const sheet = decode(sheetParamMatch[1]!).trim();
+    const cellRange = sheetParamMatch[2] === undefined ? undefined : decode(sheetParamMatch[2]).trim();
+    if (cellRange !== undefined && !/^\$?[a-z]+\$?[1-9]\d*(?::\$?[a-z]+\$?[1-9]\d*)?$/i.test(cellRange))
+      return null;
+    if (sheet)
+      return {
+        kind: "spreadsheet",
+        filePath,
+        sheet,
+        ...(cellRange ? { cellRange: cellRange.replaceAll("$", "") } : {}),
+      };
   }
 
   // Spreadsheet: #Sales!C10:D20
-  const bangMatch = /^([^!#]+)!([A-Z]+\d+(?::[A-Z]+\d+)?)$/i.exec(decodedHash);
+  const bangMatch = /^([^!#]+)!(\$?[A-Z]+\$?[1-9]\d*(?::\$?[A-Z]+\$?[1-9]\d*)?)$/i.exec(decodedHash);
   if (bangMatch) {
     return {
       kind: "spreadsheet",
       filePath,
       sheet: bangMatch[1]!.trim(),
-      cellRange: bangMatch[2]!.toUpperCase(),
+      cellRange: bangMatch[2]!.replaceAll("$", "").toUpperCase(),
     };
   }
 

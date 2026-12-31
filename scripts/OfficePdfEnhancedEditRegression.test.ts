@@ -3,17 +3,18 @@ import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import type { PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "@veloom/shared";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { degrees, PDFDocument, PDFName, StandardFonts } from "pdf-lib";
-import type { PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "@veloom/shared";
-import { registerPdfWorkbenchIpc } from "../apps/desktop/src/PdfWorkbenchIpc.js";
+import { stageOfficeEditDraft } from "../apps/desktop/src/OfficeDraftStaging.js";
 import { appendStandardPdfAnnotation, extractPdfAnnotations } from "../apps/desktop/src/PdfLibHelpers.js";
 import {
   applyPdfFreeTextItems,
   applyPdfRedactedPages,
   applyPdfStampItems,
 } from "../apps/desktop/src/PdfOverlayDrawHelpers.js";
+import { registerPdfWorkbenchIpc } from "../apps/desktop/src/PdfWorkbenchIpc.js";
 import { editDelimitedBuffer, editDelimitedInPlace } from "../packages/shared/src/DelimitedInPlaceEditor.js";
 import { editDocxInPlace, editXlsxInPlace } from "../packages/shared/src/OfficeInPlaceEditor.js";
 import { editPptxInPlace } from "../packages/shared/src/PptxInPlaceEditor.js";
@@ -529,4 +530,45 @@ test("PDF enhanced ops: multi-color QuadPoints round-trip, free text on rotated 
     await moveToSystemTrash(dir).catch(() => {});
     await moveToSystemTrash(dataDir).catch(() => {});
   }
+});
+
+test("PowerPoint review includes a removed image-only slide and an image replacement alongside table edits", async (t) => {
+  const projectRoot = await makeTempDir("ReviewPptx");
+  t.after(() => moveToSystemTrash(projectRoot));
+  const data = await createMinimalPptxTwoSlidesSharingImage();
+  const rawPath = "deck.pptx";
+  await writeFile(join(projectRoot, rawPath), data);
+  const rows: string[] = [];
+  const result = await stageOfficeEditDraft({
+    tool: "veloom_edit_pptx",
+    projectRoot,
+    draftsDir: join(projectRoot, "Drafts"),
+    rawPath,
+    ops: [
+      {
+        op: "update_table_cell",
+        slideNumber: 1,
+        tableIndex: 0,
+        rowIndex: 1,
+        colIndex: 1,
+        text: "UpdatedCell1",
+      },
+      {
+        op: "replace_image",
+        slideNumber: 1,
+        imageIndex: 0,
+        dataBase64: TINY_PNG_BLUE_B64,
+        mimeType: "image/png",
+      },
+      { op: "delete_slide", slideNumber: 2 },
+    ],
+    onDraftProposed: (d) => {
+      for (const r of d.officeMeta!.diffRows) rows.push([r.anchor, r.kind, r.before, r.after].join(" "));
+    },
+  });
+  assert.ok(!result.isError, result.outputText);
+  assert.ok(rows.some((r) => r.includes("Slide 2 removed")));
+  assert.ok(rows.some((r) => r.includes("Slide 1") && r.includes("图片")));
+  assert.ok(rows.some((r) => r.includes("UpdatedCell1")));
+  assert.deepEqual(await readFile(join(projectRoot, rawPath)), data);
 });

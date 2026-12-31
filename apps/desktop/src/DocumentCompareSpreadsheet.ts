@@ -128,7 +128,8 @@ function normalizeCompareDateValue(raw: string): string {
 }
 
 function formatParsedCellForCompare(cell: ParsedSpreadsheetCell): CompareCell {
-  const value = normalizeCompareDateValue(cell.text || cell.issue || "");
+  const value =
+    cell.valueType === "date" ? normalizeCompareDateValue(cell.text) : cell.text || cell.issue || "";
   const formula = normalizeFormulaString(cell.formula);
   return formula
     ? { value, formula }
@@ -265,7 +266,7 @@ export async function loadSpreadsheetForCompare(
       for (const [rNum, cells] of ws.rows) {
         const rowMap = new Map<number, CompareCell>();
         for (const c of cells) {
-          const value = normalizeCompareDateValue(c.text);
+          const value = c.text;
           const formula = normalizeFormulaString(c.formula);
           if (value !== "" || formula) {
             rowMap.set(c.col, formula ? { value, formula } : { value });

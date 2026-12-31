@@ -1,4 +1,12 @@
 import {
+  buildSurfaceStateDiff,
+  parseSurfaceReply,
+  resolveWidget,
+  type SurfacePlan,
+  type SurfaceState,
+  shareableSurfaceState,
+} from "@veloom/shared/surface/SurfaceProtocol.js";
+import {
   ChevronRight,
   Code2,
   Download,
@@ -10,21 +18,13 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  buildSurfaceStateDiff,
-  parseSurfaceReply,
-  resolveWidget,
-  shareableSurfaceState,
-  type SurfacePlan,
-  type SurfaceState,
-} from "@veloom/shared/surface/SurfaceProtocol.js";
 import { useT } from "../../app/UseLocale.js";
 import { exportHtmlDocument } from "../CodeFileHtmlActions.js";
 import { ErrorBoundary } from "../ErrorBoundary.js";
+import styles from "./Surface.module.css";
+import { chatScope, stageReference } from "./SurfaceReferences.js";
 import { SurfaceRegistry } from "./SurfaceRegistry.js";
 import { type SurfaceBridge, useSurfaceSession } from "./SurfaceSession.js";
-import { chatScope, stageReference } from "./SurfaceReferences.js";
-import styles from "./Surface.module.css";
 
 const CANONICAL_EXPORT_LAYER_ORDER = "@layer tokens, base, vendor, components, themes, overrides;";
 const SURFACE_EXPORT_CSS_BUDGET = 400_000;
@@ -403,6 +403,7 @@ function Panel({
         }
       : undefined;
   const actions: SurfaceBridge = {
+    delivery: session,
     targets: canShare ? (targets ?? bridge.targets) : undefined,
     receipts: canShare ? (receipts ?? bridge.receipts) : undefined,
     outboundBlocked,

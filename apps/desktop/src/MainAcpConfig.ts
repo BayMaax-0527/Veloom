@@ -46,11 +46,13 @@ export async function buildMcpServersForSession(
   const isLoomiProject = Boolean(project.id?.startsWith("loomi:"));
   const defaultHostTools =
     !task && officeApprovalEndpoint ? (isLoomiProject ? "skill,pdf_read" : INTERACTIVE_ACP_HOST_TOOLS) : "";
+  const requested = vendorLaunch?.hostTools;
+  const scheduledTools = task?.selectedSkillId || requested === "skill" ? (requested ?? "") : "";
   const effectiveHostTools = task
-    ? taskNativeAllowed && task.selectedSkillId && officeApprovalEndpoint
-      ? (vendorLaunch?.hostTools ?? "")
+    ? taskNativeAllowed && officeApprovalEndpoint
+      ? scheduledTools
       : ""
-    : (vendorLaunch?.hostTools ?? defaultHostTools);
+    : (requested ?? defaultHostTools);
   const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
   const workspaceEnv = [
     { name: "ELECTRON_RUN_AS_NODE", value: "1" },

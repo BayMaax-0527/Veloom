@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { CanvasDraftRecord } from "@veloom/shared";
 import { canvasDraftPath, readCanvasDrafts } from "@veloom/shared/CanvasState.js";
+import { resolveCitationLocation } from "@veloom/shared/CitationAnchor.js";
 import { readStructuredDocument } from "@veloom/shared/DocumentReader.js";
 import { generatePptxBuffer } from "@veloom/shared/OfficeDeliverables.js";
 import { editDocxInPlace, editXlsxBuffer } from "@veloom/shared/OfficeInPlaceEditor.js";
@@ -15,7 +16,7 @@ import {
   openOfficeWriteApproval,
   requestOfficeDraftStaging,
 } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
-import { Document, Packer, Paragraph } from "docx";
+import { Document, Packer, Paragraph, Table, TableCell, TableRow } from "docx";
 import ExcelJS from "exceljs";
 import { restorePreEditSnapshot } from "../apps/desktop/src/FileSnapshotStore.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
@@ -421,4 +422,86 @@ test("Direct and MCP proposals never fall through to an in-place edit without a 
     (await readStructuredDocument({ filePath: path, mode: "read", layer: "text" })).text,
     /Amount 20/
   );
+});
+
+test("Office review anchors include empty cells, literal timestamps and sheet names with ampersands", async (t) => {
+  const projectRoot = await makeTempDir("Review");
+  t.after(() => moveToSystemTrash(projectRoot));
+  const draftsDir = join(projectRoot, "Drafts");
+  const drafts: CanvasDraftRecord[] = [];
+  const config = {
+    projectRoot,
+    draftsDir,
+    onDraftProposed: (d: CanvasDraftRecord) => {
+      drafts.push(d);
+    },
+  };
+  const row = new TableRow({
+    children: ["合计", "300", "300"].map((text) => new TableCell({ children: [new Paragraph(text)] })),
+  });
+  await writeFile(
+    join(projectRoot, "table.docx"),
+    await Packer.toBuffer(new Document({ sections: [{ children: [new Table({ rows: [row] })] }] }))
+  );
+  await stageOfficeEditDraft({
+    ...config,
+    tool: "veloom_edit_docx",
+    rawPath: "table.docx",
+    ops: [{ op: "update_table_cell", tableIndex: 0, rowIndex: 0, colIndex: 1, text: "" }],
+  });
+  const rows = drafts[0]?.officeMeta?.diffRows;
+  assert.equal(rows?.length, 1);
+  assert.match(rows![0]!.anchor, /R1C2/);
+  const wb = new ExcelJS.Workbook();
+  wb.addWorksheet("R&D").addRow(["July", "2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z"]);
+  await wb.xlsx.writeFile(join(projectRoot, "report.xlsx"));
+  const excel = { ...config, tool: "veloom_edit_xlsx" as const, rawPath: "report.xlsx" };
+  const set = (cell: string, value: string) => ({ op: "set_cell", cell, value });
+  const result = await stageOfficeEditDraft({
+    ...excel,
+    ops: [set("A1", "August"), set("B1", "2026-10-01"), set("C1", "2026-10-02")],
+  });
+  assert.ok(!result.isError, result.outputText);
+  assert.deepEqual(
+    drafts[1]?.officeMeta?.diffRows.map((r) => r.anchor),
+    ["R&D!A1", "R&D!B1", "R&D!C1"]
+  );
+  const unchanged = await stageOfficeEditDraft({ ...excel, ops: [set("A1", "August"), set("A1", "July")] });
+  assert.equal(JSON.parse(unchanged.outputText).staged, false);
+  assert.equal(drafts.length, 2);
+  for (const anchor of ["sheet=R&D&cell=G2", "sheet=R%26D&cell=$G$2", "R&D!$G$2"]) {
+    assert.deepEqual(resolveCitationLocation("report.xlsx", anchor)?.location, {
+      kind: "spreadsheet",
+      sheet: "R&D",
+      row: 2,
+      column: 7,
+    });
+  }
+  assert.equal(resolveCitationLocation("report.xlsx", "sheet=R%26D&cell=G0"), undefined);
+});
+
+test("Excel updates invalidate named range dependents while same-value and cancelled edits preserve the package", async () => {
+  const wb = new ExcelJS.Workbook(),
+    s = wb.addWorksheet("Sales");
+  s.getCell("A1").value = 100;
+  s.getCell("A1").name = "BaseAmount";
+  s.getCell("B1").value = { formula: "BaseAmount+10", result: 110 };
+  s.getCell("C1").value = { formula: "B1+10", result: 120 };
+  s.getCell("D1").value = { formula: "50+60", result: 110 };
+  const bytes = Buffer.from(await wb.xlsx.writeBuffer());
+  const set = (value: number) => ({ op: "set_cell" as const, cell: "A1", value });
+  for (const ops of [[set(100)], [set(200), set(100)]]) {
+    const result = await editXlsxBuffer(bytes, ops);
+    assert.equal(result.appliedOps, 0);
+    assert.deepEqual(result.buffer, bytes);
+  }
+  const changed = await editXlsxBuffer(bytes, [set(200)]);
+  const out = new ExcelJS.Workbook();
+  await out.xlsx.load(Uint8Array.from(changed.buffer).buffer);
+  const sheet = out.worksheets[0]!;
+  assert.equal(sheet.getCell("A1").value, 200);
+  assert.equal(sheet.getCell("B1").formula, "BaseAmount+10");
+  assert.equal(sheet.getCell("B1").result, undefined);
+  assert.equal(sheet.getCell("C1").result, undefined);
+  assert.equal(sheet.getCell("D1").result, 110);
 });

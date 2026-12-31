@@ -95,6 +95,19 @@ export function buildOpenCodeV2PermissionRules(input: {
     rules.push({ action: "external_directory", resource: `${clean}/**`, effect: "allow" });
   }
 
+  rules.push({ action: "read", resource: "*.env", effect: "deny" });
+  rules.push({ action: "read", resource: "*.env.*", effect: "deny" });
+  rules.push({ action: "edit", resource: "*.env", effect: "deny" });
+  rules.push({ action: "edit", resource: "*.env.*", effect: "deny" });
+  rules.push({ action: "read", resource: "*.env.example", effect: "allow" });
+
+  for (const rawPattern of input.protectedFilePatterns ?? []) {
+    const pat = rawPattern.trim();
+    if (!pat || pat === ".env" || pat === ".env.*") continue;
+    rules.push({ action: "read", resource: pat, effect: "deny" });
+    rules.push({ action: "edit", resource: pat, effect: "deny" });
+  }
+
   // Redline 2 hard denies (placed last so last-match-wins overrides any broader allow)
   if (input.dataDir) {
     const cleanDataDir = normalizeGlobDir(input.dataDir);
@@ -119,19 +132,6 @@ export function buildOpenCodeV2PermissionRules(input: {
     if (!clean) continue;
     rules.push({ action: "*", resource: clean, effect: "deny" });
     rules.push({ action: "*", resource: `${clean}/**`, effect: "deny" });
-  }
-
-  rules.push({ action: "read", resource: "*.env", effect: "deny" });
-  rules.push({ action: "read", resource: "*.env.*", effect: "deny" });
-  rules.push({ action: "edit", resource: "*.env", effect: "deny" });
-  rules.push({ action: "edit", resource: "*.env.*", effect: "deny" });
-  rules.push({ action: "read", resource: "*.env.example", effect: "allow" });
-
-  for (const rawPattern of input.protectedFilePatterns ?? []) {
-    const pat = rawPattern.trim();
-    if (!pat || pat === ".env" || pat === ".env.*" || /\.env\.example$/i.test(pat)) continue;
-    rules.push({ action: "read", resource: pat, effect: "deny" });
-    rules.push({ action: "edit", resource: pat, effect: "deny" });
   }
 
   return rules;

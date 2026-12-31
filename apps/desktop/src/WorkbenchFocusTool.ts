@@ -27,7 +27,7 @@ export const openWorkbenchViewSchema = z.object({
     .string()
     .optional()
     .describe(
-      "Project-relative or absolute path to an existing file inside the current project (required when view='file', optional filter for changes views)."
+      "Project-relative or absolute path to an existing file inside the current project (required for view='file'. Changes views do not filter by path)."
     ),
   draftId: z
     .string()

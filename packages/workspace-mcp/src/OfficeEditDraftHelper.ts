@@ -58,6 +58,8 @@ export async function runWorkspaceOfficeEdit<
   }
   const { absPath, recheck, record } = await approveEdit(path, ops);
   const res = await applyInPlace(absPath, ops, recheck);
+  if (!res.written && "changedSheets" in res && "ok" in res && res.ok)
+    return { content: [{ type: "text", text: JSON.stringify({ ...res, changed: false }) }] };
   if (!res.written) {
     return {
       isError: true,

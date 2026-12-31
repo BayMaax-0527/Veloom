@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { HOST_WORKSPACE_READ_TOOL_NAMES } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
+import { createDynamicToolPiiShield } from "../apps/desktop/src/EgressLedgerService.js";
 import { OFFICE_FOUNDATIONS_IPC_SCHEMAS } from "../apps/desktop/src/IpcOfficeFoundationsSchemas.js";
 import {
   executeOfficeConnectorTool,
@@ -21,6 +22,7 @@ import {
   buildDirectApiToolVisibilitySupplement,
   buildWorkbenchMentalModelLines,
 } from "../apps/desktop/src/WorkbenchPromptCatalog.js";
+import { mailboxServer } from "./fixtures/CoreMailbox.js";
 
 const REPO_ROOT = join(import.meta.dirname, "..");
 
@@ -76,6 +78,12 @@ test("Mail/Calendar read tools and veloom_open_workbench_view are bridged to ACP
   const apiSupplement = buildDirectApiToolVisibilitySupplement({ isLoomi: false });
   assert.ok(apiSupplement.includes("veloom_open_workbench_view"));
   assert.ok(apiSupplement.includes("veloom_transcribe_audio"));
+  const readOnly = buildDirectApiToolVisibilitySupplement({
+    isLoomi: false,
+    mounted: new Set(["veloom_read_document", "veloom_read_pdf"]),
+  });
+  assert.ok(readOnly.includes("veloom_read_pdf"));
+  assert.doesNotMatch(readOnly, /veloom_(?:edit|propose|generate|run_command)|web_fetch/);
 });
 
 test("OfficeConnectorTools fail gracefully when disabled or unconfigured without throwing", async () => {
@@ -272,4 +280,65 @@ test("foreground reads respect domain and busy-only calendars without requiring 
     summary,
     /veloom_mail_search|veloom_document_convert|veloom_git_inspect|veloom_transcribe_audio/
   );
+});
+
+test("two loopback IMAP accounts with matching UIDs return the selected body and original Reply-To under privacy protection", async (t) => {
+  const first = await mailboxServer();
+  t.after(first.close);
+  const second = await mailboxServer();
+  t.after(second.close);
+  const when = new Date(Date.now() - 60000).toISOString();
+  for (const [id, host] of [
+    ["alpha", first],
+    ["beta", second],
+  ] as const) {
+    host.account.id = id;
+    host.account.email = id + "@example.test";
+    host.inbox.push({
+      id,
+      when,
+      arrived: when,
+      title: "Review",
+      body: "Content " + id,
+      mimeHeaders: [
+        "Cc: team@example.test",
+        "Reply-To: owner@example.test",
+        "Content-Type: text/plain; charset=utf-8",
+      ],
+    });
+  }
+  const rt = {
+    configStore: {
+      loomSwitches: async () => ({ mailEnabled: true, calendarEnabled: true }),
+      listMailAccountsWithSecrets: async () => [first.account, second.account],
+    },
+  } as unknown as OfficeConnectorToolRuntime;
+  const eg = createDynamicToolPiiShield({
+    initialEnabled: true,
+    privacyModeEnabled: true,
+    isCloudModel: true,
+  });
+  const args = {
+    account: eg.maskToolOutput(second.account.email),
+    sender: eg.maskToolOutput("team@example.test"),
+  };
+  assert.notEqual(args.account, second.account.email);
+  assert.deepEqual(eg.unmaskArgsForTool("mcp__other__veloom_mail_search", args), args);
+  const ask = async (name: string, data: Record<string, unknown>) =>
+    executeOfficeConnectorTool(rt, name, eg.unmaskArgsForTool(name, data), AbortSignal.timeout(5000));
+  const hits = await ask("veloom_mail_search", args);
+  assert.ok(!hits.isError, hits.outputText);
+  const [hit] = JSON.parse(eg.maskToolOutput(hits.outputText)).messages;
+  assert.ok(hit, hits.outputText);
+  assert.ok(!JSON.stringify(hit).includes("@example.test"));
+  const read = await ask("veloom_mail_read", { objectId: hit.objectId });
+  const result = JSON.parse(read.outputText);
+  assert.equal(result.account.id, second.account.id);
+  assert.equal(result.message.body.trim(), "Content beta");
+  assert.deepEqual(result.message.replyTo, ["owner@example.test"]);
+  assert.ok((await ask("veloom_mail_read", { objectId: hit.objectId, account: "alpha" })).isError);
+  second.account.enabled = false;
+  assert.ok((await ask("veloom_mail_read", { objectId: hit.objectId })).isError);
+  assert.equal(first.commands.length, 0);
+  assert.ok(second.commands.some((line) => line.includes("BODY.PEEK[]")));
 });

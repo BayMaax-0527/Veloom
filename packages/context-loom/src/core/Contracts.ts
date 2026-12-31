@@ -120,6 +120,9 @@ export interface Original {
   mail?: {
     message: string;
     replyTo: string;
+    replyAddresses?: string[];
+    headerCc?: string[];
+    senderName?: string;
     recipient: string;
     direct: boolean;
     sentBySelf: boolean;

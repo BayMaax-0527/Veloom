@@ -16,12 +16,14 @@ import {
   hasShellCommandInput,
   summarizeNativePermission,
 } from "./AcpBuiltinToolLabels.js";
-import { isSafeLinearRegexPattern, sanitizeApprovalText } from "./ApprovalTextSanitizer.js";
 import {
+  canonicalPathForContainment,
   extractChangedPathsOfToolCall,
-  selectSafeAutoAllowOption,
+  resolveScopePath,
   type ScopeChangedPaths,
+  selectSafeAutoAllowOption,
 } from "./AcpScopePolicy.js";
+import { isSafeLinearRegexPattern, sanitizeApprovalText } from "./ApprovalTextSanitizer.js";
 import { evaluateShellCommandPolicy } from "./SecurityRules.js";
 import { evaluateVeloomHardDeny } from "./VeloomHardDenyGuard.js";
 import { isPrivateOrReservedIp } from "./WorkspaceToolsExtra.js";
@@ -181,7 +183,11 @@ export function createAcpMcpApprovalTracker() {
   return { observe, getToolMeta, resolveMcpApproval, clear };
 }
 
-export function getNativePermissionKey(params: acp.RequestPermissionRequest): string | null {
+export function getNativePermissionKey(
+  params: acp.RequestPermissionRequest,
+  paths?: ScopeChangedPaths,
+  root?: string | null
+): string | null {
   const tc = params.toolCall as (acp.ToolCallUpdate & { name?: string }) | undefined;
   const kind = tc?.kind || "other";
   const title = (tc?.title || "").trim();
@@ -194,6 +200,16 @@ export function getNativePermissionKey(params: acp.RequestPermissionRequest): st
     (typeof rawInput !== "object" || Object.keys(rawInput as Record<string, unknown>).length > 0);
   if (!title && !name && locations.length === 0 && !hasRawInput) {
     return null;
+  }
+  if (["read", "edit", "move", "delete"].includes(kind)) {
+    const targets = paths ?? extractChangedPathsOfToolCall(tc ?? {});
+    if (targets === "unknown" || !targets.length) return null;
+    const resolved = targets.map((p) => {
+      const path = resolveScopePath(p, root ?? null);
+      return path ? canonicalPathForContainment(path) : undefined;
+    });
+    if (resolved.some((path) => !path)) return null;
+    return JSON.stringify([kind, name, title, locations, rawInput, resolved.sort()]);
   }
   return JSON.stringify([kind, name, title, locations, rawInput]);
 }
@@ -273,7 +289,7 @@ export function evaluateInteractiveAcpPermission(input: {
     };
   }
 
-  const permKey = getNativePermissionKey(params);
+  const permKey = getNativePermissionKey(params, resolvedChangedPaths, projectRoot);
   if (
     allowOpt &&
     !hasProtectedFile &&
