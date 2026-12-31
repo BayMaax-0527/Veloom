@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -52,9 +52,11 @@ import {
   loadSpreadsheetForCompare,
 } from "../apps/desktop/src/DocumentCompareSpreadsheet.js";
 import {
+  createDynamicToolPiiShield,
   isLocalEndpointOrigin,
   isVettedLocalToolForPiiUnmask,
   listEgressLedger,
+  maskDynamicToolOutput,
   prepareTurnEgressContext,
 } from "../apps/desktop/src/EgressLedgerService.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
@@ -79,10 +81,12 @@ import { extractWorkspaceZipToSubfolder } from "../apps/desktop/src/WorkspaceZip
 import {
   buildBiff8DateWorkbook,
   buildOle2HeaderBuffer,
+  createMediaIngestTestHost,
   ingestPersonalCalendarEvent,
   installElectronStubHook,
   makeTempDir,
   seedLoomThreeMemberAliasSources,
+  writeSingleEntryZip,
 } from "./fixtures/AuditHardeningFixtures.js";
 
 installElectronStubHook();
@@ -233,6 +237,96 @@ test("EgressLedgerService masks LAN/.local endpoints, enforces vetted tool unmas
     assert.equal(maskedOut.includes("13912345678") || maskedOut.includes("bob@corp.com"), false);
     const recovered = [{ content: "Recovered history 手机 13800138000" }];
     assert.ok(ctx.maskMessages(recovered) >= 1 && !recovered[0]!.content.includes("13800138000"));
+
+    // Dynamic PII tool output on an initially-unshielded cloud turn activates shield + taints session + unmasks stream
+    const unshieldedCloud = prepareTurnEgressContext({
+      db,
+      enabledPiiShield: false,
+      sessionId: "sess-dyn-cloud",
+      turnId: "turn-dyn-1",
+      providerId: "api:cloud",
+      modelId: "gpt-4o",
+      baseUrl: "https://api.openai.com/v1",
+      attachedPaths: [],
+      outboundText: "Read notes/client.txt and summarize",
+    });
+    assert.equal(unshieldedCloud.shield, null);
+    let taintedCount = 0;
+    assert.equal(
+      maskDynamicToolOutput({
+        egressCtx: unshieldedCloud,
+        privacyModeEnabled: true,
+        outputText: "Ordinary summary without secrets",
+        onPrivacyTriggered: () => {
+          taintedCount += 1;
+        },
+      }),
+      "Ordinary summary without secrets"
+    );
+    assert.equal(unshieldedCloud.shield, null);
+    assert.equal(taintedCount, 0);
+
+    const dynMasked = maskDynamicToolOutput({
+      egressCtx: unshieldedCloud,
+      privacyModeEnabled: true,
+      outputText: "Client 手机 13800138000 key sk-1234567890abcdefghijklmnop1234567890",
+      onPrivacyTriggered: () => {
+        taintedCount += 1;
+      },
+    });
+    assert.equal(taintedCount, 1);
+    assert.ok(unshieldedCloud.shield !== null);
+    assert.equal(dynMasked.includes("13800138000") || dynMasked.includes("sk-1234567890"), false);
+    const dynPhoneTok = /\{\{PHONE_\d+\}\}/.exec(dynMasked)![0];
+    assert.equal(
+      (unshieldedCloud.streamUnmasker?.push(`Reply: ${dynPhoneTok}`) ?? "") +
+        (unshieldedCloud.streamUnmasker?.flush() ?? ""),
+      "Reply: 13800138000"
+    );
+
+    const unshieldedLocal = prepareTurnEgressContext({
+      db,
+      enabledPiiShield: false,
+      sessionId: "sess-dyn-local",
+      turnId: "turn-dyn-2",
+      providerId: "api:local",
+      modelId: "qwen",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      attachedPaths: [],
+      outboundText: "Read notes/client.txt",
+    });
+    assert.equal(
+      maskDynamicToolOutput({
+        egressCtx: unshieldedLocal,
+        privacyModeEnabled: true,
+        outputText: "Client 手机 13800138000",
+      }),
+      "Client 手机 13800138000"
+    );
+    assert.equal(unshieldedLocal.shield, null);
+
+    // Loomi dynamic tool shield activates mid-turn on cloud PII tool output and unmasks vetted present args + stream
+    const loomiDyn = createDynamicToolPiiShield({
+      initialEnabled: false,
+      privacyModeEnabled: true,
+      isCloudModel: true,
+      extraVettedToolNames: new Set(["loomi_present"]),
+    });
+    assert.equal(loomiDyn.maskToolOutput("clean text"), "clean text");
+    assert.equal(loomiDyn.shield, null);
+    const loomiMasked = loomiDyn.maskToolOutput("客户手机 13912345678 邮箱 vip@corp.com");
+    assert.ok(loomiDyn.shield !== null);
+    assert.equal(loomiMasked.includes("13912345678") || loomiMasked.includes("vip@corp.com"), false);
+    const loomiTok = /\{\{PHONE_\d+\}\}/.exec(loomiMasked)![0];
+    assert.equal(
+      (loomiDyn.unmaskArgsForTool("loomi_present", { summary: loomiTok }) as { summary: string }).summary,
+      "13912345678"
+    );
+    assert.equal(
+      (loomiDyn.unmaskArgsForTool("web_search", { query: loomiTok }) as { query: string }).query,
+      loomiTok
+    );
+    assert.equal(loomiDyn.pushStream(`OK ${loomiTok}`) + loomiDyn.flushStream(), "OK 13912345678");
   } finally {
     db.close();
   }
@@ -477,8 +571,14 @@ test("LegacyXlsBiff8 rejects invalid miniSectorShift, caps DIFAT amplification, 
 test("Loom transitive 3-node Alias Unbind, full-tier manual style rules + preference_json preservation, outbound watch & Pre-Meeting Brief", () => {
   const store = new LoomLiteDb(":memory:");
   const now = Date.UTC(2026, 11, 31, 9, 0, 0);
-  const addCal = (sourceId: string, extObj: string, title: string, startMs: number, attendees?: string[]) =>
-    ingestPersonalCalendarEvent(store, now, sourceId, extObj, title, startMs, attendees);
+  const addCal = (
+    sourceId: string,
+    extObj: string,
+    title: string,
+    startMs: number,
+    attendees?: string[],
+    opts?: { occurredAt?: number; durationMs?: number }
+  ) => ingestPersonalCalendarEvent(store, now, sourceId, extObj, title, startMs, attendees, opts);
 
   try {
     seedLoomThreeMemberAliasSources(store, now);
@@ -588,12 +688,30 @@ test("Loom transitive 3-node Alias Unbind, full-tier manual style rules + prefer
       collection_state: "active",
       access_tier: "full",
     });
-    for (let i = 1; i <= 170; i += 1)
-      addCal("cal:personal-local", `future-${i}`, `Future #${i}`, now + (24 + i) * 3600_000);
+    // 200 future recurring instances sharing sync timestamp `occurred_at = now` must not starve
+    // imminent or in-progress meetings whose `occurred_at` (DTSTAMP/modified) is >24h old.
+    for (let i = 1; i <= 200; i += 1)
+      addCal("cal:personal-local", `future-${i}`, `Future #${i}`, now + (24 + i) * 3600_000, undefined, {
+        occurredAt: now,
+      });
     const soonStart = now + 20 * 60_000;
-    const soonId = addCal("cal:personal-local", "soon-1", "家庭体检复查", soonStart, ["doctor@clinic.org"]);
-    const pausedId = addCal("cal:personal-paused", "paused-1", "已暂停日程", soonStart);
-    const busyId = addCal("cal:personal-local", "busy-1", "忙碌", soonStart);
+    const soonId = addCal("cal:personal-local", "soon-1", "家庭体检复查", soonStart, ["doctor@clinic.org"], {
+      occurredAt: now - 7 * 24 * 3600_000,
+    });
+    const inProgressId = addCal(
+      "cal:personal-local",
+      "inprog-1",
+      "正在进行的复盘",
+      now - 45 * 60_000,
+      undefined,
+      { occurredAt: now - 14 * 24 * 3600_000, durationMs: 60 * 60_000 }
+    );
+    const pausedId = addCal("cal:personal-paused", "paused-1", "已暂停日程", soonStart, undefined, {
+      occurredAt: now - 7 * 24 * 3600_000,
+    });
+    const busyId = addCal("cal:personal-local", "busy-1", "忙碌", soonStart, undefined, {
+      occurredAt: now - 7 * 24 * 3600_000,
+    });
     store.source({
       source_id: "cal:personal-paused",
       category: "calendar",
@@ -603,9 +721,12 @@ test("Loom transitive 3-node Alias Unbind, full-tier manual style rules + prefer
     });
 
     const personalUpcoming = listUpcomingMeetings(store.db, "personal", now);
-    assert.equal(personalUpcoming.length, 1);
-    assert.equal(personalUpcoming[0]?.originalId, soonId);
+    assert.deepEqual(
+      personalUpcoming.map((m) => m.originalId),
+      [inProgressId, soonId]
+    );
     assert.equal(personalUpcoming[0]?.domain, "personal");
+    assert.equal(personalUpcoming[1]?.domain, "personal");
     assert.equal(
       buildPreMeetingBrief(store, { domain: "personal", meetingOriginalId: pausedId, now }).meeting,
       undefined
@@ -659,43 +780,13 @@ test("DocDictation audio citation guard + FFmpeg protocol_whitelist + MediaTrans
     await writeFile(mdPath, "# Private Note\n", "utf8");
     await writeFile(wavPath, Buffer.alloc(64));
 
-    let workspaceNudged = false;
-    let transcribeCalled = false;
-    const host = {
-      dataDir,
-      resolveProjectFile: async (root: string, filePath: string) => ({
-        verifiedRoot: await realpath(root),
-        safePath: await realpath(filePath),
-      }),
-      getProtectedFilePatterns: async () => undefined,
-      listProjects: () => [
-        { id: "p-auth", path: authProj, name: "Auth" },
-        { id: "p-other", path: otherProj, name: "Other" },
-      ],
-      transcribeAudioFile: async () => {
-        transcribeCalled = true;
-        return { ok: true, text: "hi", segments: [{ startSec: 0, endSec: 1, text: "hi" }], durationSec: 1 };
-      },
-      getLoomOverview: async () => ({
-        enabled: true,
-        options: {
-          selection: { projectIds: ["p-auth"], personalProjectIds: [] },
-          sources: [{ category: "workspace", account: "p-auth", localOnly: true }],
-        },
-      }),
-      isCloudSpeechEngine: () => true,
-      notifyWorkspaceChanged: async () => {
-        workspaceNudged = true;
-      },
-      notifyCaptureSaved: () => {},
-    };
-
+    const { host, state } = createMediaIngestTestHost({ dataDir, authProj, otherProj });
     const ingestRes = await ingestMarkdownRecordToLoomi(host, {
       projectRoot: otherProj,
       filePath: mdPath,
       projectId: "p-auth",
     });
-    assert.equal(workspaceNudged, false);
+    assert.equal(state.workspaceNudged, false);
     assert.notEqual(ingestRes.ingestMode, "workspace");
 
     const asrBlocked = await transcribeWorkspaceMediaToMarkdown(host, {
@@ -704,7 +795,7 @@ test("DocDictation audio citation guard + FFmpeg protocol_whitelist + MediaTrans
       projectId: "p-auth",
     });
     assert.equal(asrBlocked.ok, false);
-    assert.equal(transcribeCalled, false);
+    assert.equal(state.transcribeCalled, false);
     assert.match(asrBlocked.error ?? "", /仅本机/);
 
     let quickCalls = 0;
@@ -775,25 +866,19 @@ test("ZIP extraction blocks .env/.git and strips +x bits; BatchPack deduplicates
   const dir = await makeTempDir("veloom-zip-xlsx-sec-");
   try {
     const envZipPath = join(dir, "env.zip");
-    const envZip = new JSZip();
-    envZip.file("app/.env", "SECRET=123");
-    await writeFile(envZipPath, await envZip.generateAsync({ type: "nodebuffer" }));
+    await writeSingleEntryZip(envZipPath, "app/.env", "SECRET=123");
     const envRes = await extractWorkspaceZipToSubfolder(envZipPath, dir);
     assert.equal(envRes.ok, false);
     assert.match(envRes.error ?? "", /敏感/);
 
     const gitZipPath = join(dir, "git.zip");
-    const gitZip = new JSZip();
-    gitZip.file(".git/hooks/pre-commit", "#!/bin/sh\necho pwn");
-    await writeFile(gitZipPath, await gitZip.generateAsync({ type: "nodebuffer" }));
+    await writeSingleEntryZip(gitZipPath, ".git/hooks/pre-commit", "#!/bin/sh\necho pwn");
     const gitRes = await extractWorkspaceZipToSubfolder(gitZipPath, dir);
     assert.equal(gitRes.ok, false);
     assert.match(gitRes.error ?? "", /\.git/);
 
     const execZipPath = join(dir, "tool.zip");
-    const execZip = new JSZip();
-    execZip.file("run.sh", "#!/bin/sh\necho hi\n", { unixPermissions: 0o100755 });
-    await writeFile(execZipPath, await execZip.generateAsync({ type: "nodebuffer", platform: "UNIX" }));
+    await writeSingleEntryZip(execZipPath, "run.sh", "#!/bin/sh\necho hi\n", 0o100755);
     const execDest = join(dir, "exec-out");
     await safeExtractZipArchive(execZipPath, execDest);
     if (process.platform !== "win32") assert.equal((await stat(join(execDest, "run.sh"))).mode & 0o111, 0);

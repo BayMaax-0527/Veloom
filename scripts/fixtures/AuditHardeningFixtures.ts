@@ -1,7 +1,8 @@
-import { mkdtemp, realpath } from "node:fs/promises";
+import { mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import JSZip from "jszip";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 
 const ELECTRON_STUB_URL =
@@ -210,8 +211,10 @@ export function ingestPersonalCalendarEvent(
   extObj: string,
   title: string,
   startMs: number,
-  attendees?: string[]
+  attendees?: string[],
+  opts?: { occurredAt?: number; durationMs?: number }
 ): string {
+  const durationMs = opts?.durationMs ?? 1800_000;
   return store.ingest({
     source_id: sourceId,
     domain: "personal",
@@ -226,11 +229,58 @@ export function ingestPersonalCalendarEvent(
     metadata_json: JSON.stringify({
       calendar: {
         start: new Date(startMs).toISOString(),
-        end: new Date(startMs + 1800_000).toISOString(),
+        end: new Date(startMs + durationMs).toISOString(),
         ...(attendees ? { attendees } : {}),
       },
     }),
-    occurred_at: startMs,
+    occurred_at: opts?.occurredAt ?? startMs,
     observed_at: now,
   });
+}
+
+export function createMediaIngestTestHost(params: { dataDir: string; authProj: string; otherProj: string }) {
+  const state = { workspaceNudged: false, transcribeCalled: false };
+  const host = {
+    dataDir: params.dataDir,
+    resolveProjectFile: async (root: string, filePath: string) => ({
+      verifiedRoot: await realpath(root),
+      safePath: await realpath(filePath),
+    }),
+    getProtectedFilePatterns: async () => undefined,
+    listProjects: () => [
+      { id: "p-auth", path: params.authProj, name: "Auth" },
+      { id: "p-other", path: params.otherProj, name: "Other" },
+    ],
+    transcribeAudioFile: async () => {
+      state.transcribeCalled = true;
+      return { ok: true, text: "hi", segments: [{ startSec: 0, endSec: 1, text: "hi" }], durationSec: 1 };
+    },
+    getLoomOverview: async () => ({
+      enabled: true,
+      options: {
+        selection: { projectIds: ["p-auth"], personalProjectIds: [] },
+        sources: [{ category: "workspace", account: "p-auth", localOnly: true }],
+      },
+    }),
+    isCloudSpeechEngine: () => true,
+    notifyWorkspaceChanged: async () => {
+      state.workspaceNudged = true;
+    },
+    notifyCaptureSaved: () => {},
+  };
+  return { host, state };
+}
+
+export async function writeSingleEntryZip(
+  zipPath: string,
+  entryPath: string,
+  content: string,
+  unixPermissions?: number
+): Promise<void> {
+  const zip = new JSZip();
+  zip.file(entryPath, content, unixPermissions ? { unixPermissions } : undefined);
+  await writeFile(
+    zipPath,
+    await zip.generateAsync({ type: "nodebuffer", ...(unixPermissions ? { platform: "UNIX" } : {}) })
+  );
 }

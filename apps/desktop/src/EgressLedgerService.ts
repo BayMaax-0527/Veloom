@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
-import { isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
+import { evaluatePrivacySignals, isLocalOnlyModelEndpoint } from "@veloom/shared/PrivacyRouting.js";
 import { createReversiblePiiShield, type ReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 
 export interface EgressLedgerEntry {
@@ -379,6 +379,113 @@ export function prepareTurnEgressContext(params: {
       if (!clean || seenDynamicReads.has(clean) || seenDynamicReads.size > 200) return;
       seenDynamicReads.add(clean);
       recordDynamicEgressRead(params.db, params, clean, scopeSummary);
+    },
+  };
+}
+
+/**
+ * Masks tool output on cloud turns; if the turn began unshielded under Privacy Mode and a
+ * dynamic tool read returns strong PII, lazily activates the reversible shield (and taints
+ * the session via callback) before returning text to the cloud LLM.
+ */
+export function maskDynamicToolOutput(params: {
+  egressCtx: ReturnType<typeof prepareTurnEgressContext>;
+  privacyModeEnabled: boolean;
+  outputText: string;
+  onPrivacyTriggered?: () => void;
+}): string {
+  if (!params.outputText) return params.outputText;
+  if (
+    !params.egressCtx.shield &&
+    !params.egressCtx.isLocalEndpoint &&
+    params.privacyModeEnabled &&
+    evaluatePrivacySignals({ texts: [params.outputText] }).isPrivate
+  ) {
+    params.onPrivacyTriggered?.();
+    params.egressCtx.ensureShield();
+  }
+  return params.egressCtx.shield ? params.egressCtx.maskToolOutput(params.outputText) : params.outputText;
+}
+
+/**
+ * Stateful reversible PII shield for lightweight direct loops (such as Loomi): supports
+ * lazy activation mid-turn whenever a tool returns strong PII on a cloud model under Privacy Mode,
+ * vetted local-tool arg unmasking, and dynamic stream unmasking.
+ */
+export function createDynamicToolPiiShield(params: {
+  initialEnabled: boolean;
+  privacyModeEnabled: boolean;
+  isCloudModel: boolean;
+  extraVettedToolNames?: ReadonlySet<string>;
+}): {
+  readonly shield: ReversiblePiiShield | null;
+  maskMessages: (messages: Array<{ content: string; materials?: Array<{ text: string }> }>) => number;
+  maskToolOutput: (rawOut: string) => string;
+  unmaskArgsForTool: (toolName: string, args: Record<string, unknown>) => Record<string, unknown>;
+  pushStream: (chunk: string) => string;
+  flushStream: () => string;
+} {
+  let shield: ReversiblePiiShield | null = params.initialEnabled ? createReversiblePiiShield() : null;
+  let unmasker: ReturnType<ReversiblePiiShield["createStreamUnmasker"]> | null =
+    shield?.createStreamUnmasker() ?? null;
+
+  const ensureActive = (): ReversiblePiiShield => {
+    if (!shield) {
+      shield = createReversiblePiiShield();
+      unmasker = shield.createStreamUnmasker();
+    }
+    return shield;
+  };
+
+  return {
+    get shield() {
+      return shield;
+    },
+    maskMessages(messages) {
+      if (!shield) return 0;
+      let count = 0;
+      for (const msg of messages) {
+        if (typeof msg.content === "string" && msg.content) {
+          const res = shield.mask(msg.content);
+          msg.content = res.text;
+          count += res.replacedCount;
+        }
+        if (Array.isArray(msg.materials)) {
+          for (const mat of msg.materials) {
+            if (typeof mat.text === "string" && mat.text) {
+              const res = shield.mask(mat.text);
+              mat.text = res.text;
+              count += res.replacedCount;
+            }
+          }
+        }
+      }
+      return count;
+    },
+    maskToolOutput(rawOut) {
+      if (!rawOut) return rawOut;
+      if (
+        !shield &&
+        params.privacyModeEnabled &&
+        params.isCloudModel &&
+        evaluatePrivacySignals({ texts: [rawOut] }).isPrivate
+      ) {
+        ensureActive();
+      }
+      return shield ? shield.mask(rawOut).text : rawOut;
+    },
+    unmaskArgsForTool(toolName, args) {
+      if (!shield) return args;
+      if (!isVettedLocalToolForPiiUnmask(toolName) && !params.extraVettedToolNames?.has(toolName)) {
+        return args;
+      }
+      return unmaskToolArgsDeep(shield, args) as Record<string, unknown>;
+    },
+    pushStream(chunk) {
+      return unmasker ? unmasker.push(chunk) : chunk;
+    },
+    flushStream() {
+      return unmasker ? unmasker.flush() : "";
     },
   };
 }

@@ -92,7 +92,9 @@ export function listUpcomingMeetings(
   domain: LiteDomain = "work",
   now = Date.now()
 ): LiteUpcomingMeetingSummary[] {
-  const windowStart = now - 24 * 3600_000;
+  // Originals store DTSTAMP / last-modified / sync time in `occurred_at`, not `calendar.start`.
+  // Filter and sort directly on `$.calendar.start` / `$.calendar.end` so meetings created >24h ago
+  // are never dropped and >160 future recurring instances cannot starve imminent meetings.
   const rows = db
     .prepare(
       `SELECT o.*
@@ -100,11 +102,18 @@ export function listUpcomingMeetings(
        JOIN sources_cursor s USING(source_id)
        WHERE o.domain=? AND o.domain=s.domain AND o.active=1
          AND s.category='calendar' AND s.collection_state='active'
-         AND o.occurred_at>=?
-       ORDER BY o.occurred_at ASC
+         AND o.title<>'忙碌'
+         AND coalesce(CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.calendar.cancelled') END, 0)=0
+         AND coalesce(CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.calendar.allDay') END, 0)=0
+         AND coalesce(CASE WHEN json_valid(o.metadata_json) THEN unixepoch(json_extract(o.metadata_json,'$.calendar.start'),'subsec') * 1000 END, o.occurred_at)<=?
+         AND (
+           coalesce(CASE WHEN json_valid(o.metadata_json) THEN unixepoch(json_extract(o.metadata_json,'$.calendar.start'),'subsec') * 1000 END, o.occurred_at)>=?
+           OR coalesce(CASE WHEN json_valid(o.metadata_json) THEN unixepoch(json_extract(o.metadata_json,'$.calendar.end'),'subsec') * 1000 END, o.occurred_at)>?
+         )
+       ORDER BY coalesce(CASE WHEN json_valid(o.metadata_json) THEN unixepoch(json_extract(o.metadata_json,'$.calendar.start'),'subsec') * 1000 END, o.occurred_at) ASC
        LIMIT 160`
     )
-    .all(domain, windowStart) as unknown as Original[];
+    .all(domain, now + UPCOMING_LOOKAHEAD_MS, now - STARTED_GRACE_MS, now) as unknown as Original[];
 
   const upcoming: LiteUpcomingMeetingSummary[] = [];
   for (const row of rows) {
