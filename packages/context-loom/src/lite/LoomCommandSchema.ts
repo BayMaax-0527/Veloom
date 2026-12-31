@@ -191,6 +191,22 @@ export const liteCommand = z.discriminatedUnion("op", [
   }),
   z.strictObject({ op: z.literal("undo"), factId: token }),
   z.strictObject({ op: z.literal("stopPreference"), factId: token }),
+  z.strictObject({ op: z.literal("memoryDrawer"), domain: domain.optional() }),
+  z.strictObject({ op: z.literal("withdrawFact"), factId: token }),
+  z.strictObject({
+    op: z.literal("unbindAlias"),
+    domain: domain.optional(),
+    left: z.string().trim().min(1).max(256),
+    right: z.string().trim().min(1).max(256),
+  }),
+  z.strictObject({ op: z.literal("rebindAlias"), factId: token }),
+  z.strictObject({ op: z.literal("upcomingMeetings"), domain: domain.optional() }),
+  z.strictObject({
+    op: z.literal("preMeetingBrief"),
+    domain: domain.optional(),
+    meetingOriginalId: token.optional(),
+    personQuery: z.string().trim().max(256).optional(),
+  }),
 ]);
 
 export const parseExtendedCommand = (data: unknown): LiteRequest => liteCommand.parse(data);

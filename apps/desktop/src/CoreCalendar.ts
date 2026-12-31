@@ -288,6 +288,11 @@ function original(
     allDay,
     tentative: event.tentative || event.free,
     ...(event.free === true ? { free: true } : {}),
+    ...(!privateEvent && !cancelled && !brief && event.organizer ? { organizer: event.organizer } : {}),
+    ...(!privateEvent && !cancelled && event.location ? { location: event.location } : {}),
+    ...(!privateEvent && !cancelled && !brief && event.attendees.length
+      ? { attendees: event.attendees.slice(0, 32) }
+      : {}),
   };
   const text = [
     "日程 · " + state + " · " + title,

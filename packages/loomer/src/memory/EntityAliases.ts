@@ -8,6 +8,16 @@ import {
 } from "../storage/MemoryPrimitives.js";
 import type { SyncSqliteDriver } from "../storage/SyncSqliteDriver.js";
 import { isProjectVisibleSource } from "./CoverageSummary.js";
+import {
+  DisjointSet,
+  emailDomain,
+  findUncoveredEntitySpan,
+  isValidSingleEmail,
+  normalizeEntityKey,
+  splitRecipients,
+} from "./EntityAliasHelpers.js";
+
+export { isValidSingleEmail, normalizeEntityKey };
 
 export interface AliasResolutionScope {
   domain: Namespace;
@@ -25,6 +35,12 @@ export interface CandidateAliasEntry {
   reason: "homonym_collision" | "unverified_domain_or_no_sent";
 }
 
+export interface VerifiedAliasGroup {
+  canonical: string;
+  members: string[];
+  factIds: string[];
+}
+
 export interface EntityAliasIndex {
   /** Return all normalized verified aliases (including the normalized input itself). */
   verifiedAliasesOf(identifier: string | undefined | null): Set<string>;
@@ -38,9 +54,10 @@ export interface EntityAliasIndex {
   candidateAliasesOf(identifier: string | undefined | null): CandidateAliasEntry[];
   /** True when a display name or handle has homonym collisions or unverified candidate aliases. */
   isAmbiguousAlias(identifier: string | undefined | null): boolean;
+  /** Enumerate all multi-member verified alias groups for transparent inspection and unbinding. */
+  listVerifiedGroups(): VerifiedAliasGroup[];
 }
 
-const SINGLE_EMAIL_RE = /^[a-z\d.!#$%&'*+/=?^_{|}~+-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i;
 const EXTRACT_EMAIL_RE = /[a-z\d.!#$%&'*+/=?^_{|}~+-]+@[a-z\d-]+(?:\.[a-z\d-]+)+/gi;
 
 const PUBLIC_FREEMAIL_DOMAINS = new Set([
@@ -136,123 +153,6 @@ const ALIAS_NEGATION_CUES = [
   "unrelated",
 ];
 
-export function normalizeEntityKey(raw: string | undefined | null): string {
-  return (raw ?? "").trim().toLowerCase();
-}
-
-export function isValidSingleEmail(raw: string | undefined | null): boolean {
-  const clean = normalizeEntityKey(raw);
-  return clean.length >= 5 && clean.length <= 254 && SINGLE_EMAIL_RE.test(clean);
-}
-
-function emailDomain(email: string): string {
-  const at = email.lastIndexOf("@");
-  return at > 0 ? email.slice(at + 1).toLowerCase() : "";
-}
-
-function splitRecipients(scopeText: string | undefined | null): string[] {
-  if (!scopeText) return [];
-  const out: string[] = [];
-  for (const part of scopeText.split(/[,;]/)) {
-    const clean = normalizeEntityKey(part);
-    if (clean) out.push(clean);
-  }
-  return out;
-}
-
-class DisjointSet {
-  private readonly parent = new Map<string, string>();
-
-  ensure(x: string): string {
-    let node = x;
-    let cur = this.parent.get(node);
-    if (cur === undefined) {
-      this.parent.set(node, node);
-      return node;
-    }
-    while (true) {
-      const next = this.parent.get(cur);
-      if (next === undefined || next === cur) break;
-      this.parent.set(node, next);
-      node = cur;
-      cur = next;
-    }
-    return cur;
-  }
-
-  union(a: string, b: string): void {
-    if (!a || !b || a === b) {
-      if (a) this.ensure(a);
-      return;
-    }
-    const ra = this.ensure(a);
-    const rb = this.ensure(b);
-    if (ra !== rb) this.parent.set(rb, ra);
-  }
-
-  groups(): Map<string, Set<string>> {
-    const out = new Map<string, Set<string>>();
-    for (const k of this.parent.keys()) {
-      const root = this.ensure(k);
-      let bucket = out.get(root);
-      if (!bucket) {
-        bucket = new Set();
-        out.set(root, bucket);
-      }
-      bucket.add(k);
-    }
-    return out;
-  }
-}
-
-function isAsciiWordOrIdChar(ch: string | undefined): boolean {
-  if (!ch) return false;
-  const code = ch.charCodeAt(0);
-  return (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || ch === "_" || ch === "-" || ch === "@";
-}
-
-function hasAsciiIdChars(s: string): boolean {
-  for (let i = 0; i < s.length; i += 1) {
-    const code = s.charCodeAt(i);
-    if ((code >= 97 && code <= 122) || (code >= 48 && code <= 57)) return true;
-  }
-  return false;
-}
-
-function findUncoveredEntitySpan(
-  haystackLower: string,
-  needleLower: string,
-  coveredSpans: ReadonlyArray<readonly [number, number]>
-): [number, number] | null {
-  if (needleLower.length < 2) return null;
-  const needsAsciiBoundary = hasAsciiIdChars(needleLower);
-  let pos = 0;
-  while (pos <= haystackLower.length - needleLower.length) {
-    const idx = haystackLower.indexOf(needleLower, pos);
-    if (idx < 0) return null;
-    const end = idx + needleLower.length;
-    const overlapsCovered = coveredSpans.some(([s, e]) => idx < e && end > s);
-    if (!overlapsCovered) {
-      if (!needsAsciiBoundary) return [idx, end];
-      const before = idx > 0 ? haystackLower[idx - 1] : undefined;
-      const after = end < haystackLower.length ? haystackLower[end] : undefined;
-      const beforeIsDotInId = before === "." && idx >= 2 && isAsciiWordOrIdChar(haystackLower[idx - 2]);
-      const afterIsDotInId =
-        after === "." && end + 1 < haystackLower.length && isAsciiWordOrIdChar(haystackLower[end + 1]);
-      if (
-        !isAsciiWordOrIdChar(before) &&
-        !beforeIsDotInId &&
-        !isAsciiWordOrIdChar(after) &&
-        !afterIsDotInId
-      ) {
-        return [idx, end];
-      }
-    }
-    pos = idx + 1;
-  }
-  return null;
-}
-
 function classifyPrincipalAliasFact(fact: {
   topic_key: string;
   supersession_key: string | null;
@@ -316,7 +216,7 @@ export function resolveEntityAliases(
   };
 
   if (allowedSources.size === 0) {
-    return buildIndex(dsu, candidateMap, new Set(), new Set());
+    return buildIndex(dsu, candidateMap, new Set(), new Set(), new Map());
   }
 
   const origRows = driver
@@ -340,6 +240,7 @@ export function resolveEntityAliases(
   const imNameToActorIds = new Map<string, Set<string>>();
   const knownActorIds = new Set<string>();
   const knownNamesToIds = new Map<string, Set<string>>();
+  const rule1Pairs: Array<[string, string]> = [];
 
   const recordNameForId = (normName: string, normId: string) => {
     if (!normName || !normId || isValidSingleEmail(normName) || normName === normId) return;
@@ -404,12 +305,12 @@ export function resolveEntityAliases(
       }
     }
 
-    // Rule 1: verified audience.email <-> keyed non-principal platform actor_id
+    // Rule 1: verified audience.email <-> keyed non-principal platform actor_id (deferred until unbound tombstones load)
     const audEmail = normalizeEntityKey(meta.audience?.email);
     if (row.origin_class !== PRINCIPAL_ORIGIN_CLASS && isValidSingleEmail(audEmail)) {
       knownActorIds.add(audEmail);
       if (isKeyedActorId) {
-        dsu.union(actorId, audEmail);
+        rule1Pairs.push([actorId, audEmail]);
       } else if (actorName && !isValidSingleEmail(actorName)) {
         recordNameForId(actorName, audEmail);
       }
@@ -452,15 +353,16 @@ export function resolveEntityAliases(
     }
   }
 
-  // Rule 2: explicit principal (`basis_kind = 'owner'`) alias declarations
+  // Rule 2: explicit principal (`basis_kind = 'owner'`) alias declarations & negative unbind tombstones
   const principalFacts = driver
     .prepare(
-      `SELECT scope_target, topic_key, supersession_key, narrative, tags_text, citations_json
+      `SELECT fact_id, scope_target, topic_key, supersession_key, narrative, tags_text, citations_json
        FROM narrative_facts
        WHERE domain=? AND basis_kind=? AND recorded_until IS NULL
          AND created_at<=? AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?)`
     )
     .all<{
+      fact_id: string;
       scope_target: string;
       topic_key: string;
       supersession_key: string | null;
@@ -468,6 +370,29 @@ export function resolveEntityAliases(
       tags_text: string;
       citations_json: string;
     }>(domain, PRINCIPAL_BASIS_KIND, now, now, now);
+
+  const pairKey = (a: string, b: string) => (a < b ? `${a}\t${b}` : `${b}\t${a}`);
+  const unboundPairs = new Set<string>();
+  const factIdsByMember = new Map<string, Set<string>>();
+  for (const f of principalFacts) {
+    if (!f.supersession_key?.startsWith("alias_unbind:")) continue;
+    const rawPair = (f.tags_text || "").startsWith("alias_unbind:")
+      ? f.tags_text.slice("alias_unbind:".length)
+      : "";
+    const parts = rawPair
+      .split("\t")
+      .map((s) => normalizeEntityKey(s))
+      .filter(Boolean);
+    if (parts.length >= 2) unboundPairs.add(pairKey(parts[0]!, parts[1]!));
+  }
+  const safeUnion = (a: string, b: string) => {
+    const na = normalizeEntityKey(a);
+    const nb = normalizeEntityKey(b);
+    if (!na || !nb || na === nb) return;
+    if (unboundPairs.has(pairKey(na, nb))) return;
+    dsu.union(na, nb);
+  };
+  for (const [a, b] of rule1Pairs) safeUnion(a, b);
 
   const origSourceStmt = driver.prepare(
     "SELECT source_id FROM originals WHERE original_id=? AND domain=? AND active=1 AND external_object<>'' AND observed_at<=?"
@@ -615,7 +540,15 @@ export function resolveEntityAliases(
     const list = [...matchedEntities];
     if (list.length < 2) continue;
     for (let i = 1; i < list.length; i += 1) {
-      dsu.union(list[0]!, list[i]!);
+      safeUnion(list[0]!, list[i]!);
+    }
+    for (const m of list) {
+      let bucket = factIdsByMember.get(m);
+      if (!bucket) {
+        bucket = new Set();
+        factIdsByMember.set(m, bucket);
+      }
+      bucket.add(f.fact_id);
     }
   }
 
@@ -637,10 +570,10 @@ export function resolveEntityAliases(
       const dom = emailDomain(email);
       const alreadyVerified = dsu.ensure(email) === dsu.ensure(imId);
       if (alreadyVerified) {
-        dsu.union(email, name);
+        safeUnion(email, name);
       } else if (dom && principalCorpDomains.has(dom) && principalSentRecipients.has(email)) {
-        dsu.union(email, imId);
-        dsu.union(email, name);
+        safeUnion(email, imId);
+        safeUnion(email, name);
       } else {
         addCandidate(email, imId, "unverified_domain_or_no_sent");
         addCandidate(name, email, "unverified_domain_or_no_sent");
@@ -681,23 +614,24 @@ export function resolveEntityAliases(
       );
       const verifiedViaRule2 = dsu.ensure(name) === dsu.ensure(email);
       if (verifiedViaCorpSent || verifiedViaRule2) {
-        dsu.union(name, email);
+        safeUnion(name, email);
       } else {
         addCandidate(name, email, "unverified_domain_or_no_sent");
       }
     } else if (imIds && imIds.size > 0 && (!mailEmails || mailEmails.size === 0)) {
-      dsu.union(name, [...imIds][0]!);
+      safeUnion(name, [...imIds][0]!);
     }
   }
 
-  return buildIndex(dsu, candidateMap, collidingNames, knownActorIds);
+  return buildIndex(dsu, candidateMap, collidingNames, knownActorIds, factIdsByMember);
 }
 
 function buildIndex(
   dsu: DisjointSet,
   candidateMap: Map<string, Map<string, CandidateAliasEntry["reason"]>>,
   collidingNames: Set<string>,
-  knownActorIds: Set<string>
+  knownActorIds: Set<string>,
+  factIdsByMember: Map<string, Set<string>>
 ): EntityAliasIndex {
   const rootGroups = dsu.groups();
   const byMember = new Map<string, Set<string>>();
@@ -771,6 +705,24 @@ function buildIndex(
     return collidingNames.has(norm) || candidateAliasesOf(norm).length > 0;
   };
 
+  const listVerifiedGroups = (): VerifiedAliasGroup[] => {
+    const groups: VerifiedAliasGroup[] = [];
+    for (const group of rootGroups.values()) {
+      const members = [...group].filter((m) => !isBareCollidingName(m)).sort();
+      if (members.length < 2) continue;
+      const canonical =
+        members.find((m) => !isValidSingleEmail(m) && !knownActorIds.has(m)) ??
+        members.find((m) => isValidSingleEmail(m)) ??
+        members[0]!;
+      const fids = new Set<string>();
+      for (const m of members) {
+        for (const fid of factIdsByMember.get(m) ?? []) fids.add(fid);
+      }
+      groups.push({ canonical, members, factIds: [...fids] });
+    }
+    return groups.sort((a, b) => a.canonical.localeCompare(b.canonical));
+  };
+
   return {
     verifiedAliasesOf,
     verifiedCounterpartyIdsOf,
@@ -778,6 +730,7 @@ function buildIndex(
     areVerifiedSameEntity,
     candidateAliasesOf,
     isAmbiguousAlias,
+    listVerifiedGroups,
   };
 }
 

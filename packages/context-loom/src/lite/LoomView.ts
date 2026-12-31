@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { DOC_TIMESTAMP_TOKEN_RE, parseTimestampToSeconds } from "@veloom/shared/DocDictationHelpers.js";
 import type {
   LiteCardView,
   LiteCitation,
@@ -11,6 +12,7 @@ import type {
 } from "@veloom/shared/LoomLite.js";
 import { isWorkSettling } from "./LoomInterruptibility.js";
 import { isPreferenceStopped, preferenceEvidenceCount } from "./LoomPreference.js";
+import { listUpcomingMeetings } from "./LoomPreMeetingBrief.js";
 import { evaluateWorkWaiting } from "./LoomWorkWaiting.js";
 import { evidenceForModel } from "./ResearchContract.js";
 import {
@@ -156,12 +158,37 @@ export function hydrateLiteViewFromTurnRows(
           ...(ev.scope ? { title: ev.scope } : {}),
           readAt: ev.readAt,
         }));
+        const srcMeta = db
+          .prepare("SELECT category, project_scope_id FROM sources_cursor WHERE source_id=?")
+          .get(o.source_id) as { category?: string; project_scope_id?: string | null } | undefined;
+        let audioSeconds: number | undefined;
+        const snippetForTs = r.quote || text.slice(0, 400);
+        const tsSource =
+          o.raw_text.includes("veloom-audio:") || snippetForTs.includes("[")
+            ? r.quote
+              ? o.raw_text.slice(
+                  Math.max(0, o.raw_text.indexOf(r.quote) - 32),
+                  Math.max(0, o.raw_text.indexOf(r.quote)) + r.quote.length
+                )
+              : text.slice(0, 240)
+            : "";
+        if (tsSource) {
+          DOC_TIMESTAMP_TOKEN_RE.lastIndex = 0;
+          const tsMatch = DOC_TIMESTAMP_TOKEN_RE.exec(tsSource);
+          if (tsMatch?.[1]) {
+            const parsedSec = parseTimestampToSeconds(tsMatch[1]);
+            if (parsedSec !== null) audioSeconds = parsedSec;
+          }
+        }
         match = {
           originalId: o.original_id,
           title: o.title,
           locator: o.locator,
           text,
           at: o.occurred_at,
+          ...(srcMeta?.project_scope_id ? { projectId: srcMeta.project_scope_id } : {}),
+          ...(srcMeta?.category ? { sourceCategory: srcMeta.category } : {}),
+          ...(audioSeconds !== undefined ? { audioSeconds } : {}),
           ...(publicEvidence?.length ? { publicEvidence } : {}),
         };
       } else {
@@ -306,7 +333,20 @@ export function hydrateLiteViewFromTurnRows(
     )
     .all()
     .map((r) => String(r.last_gap_note));
-  return { work, turns, cards, gaps, more };
+  const upcomingMeetings = [
+    ...listUpcomingMeetings(db, "work", effectiveNow),
+    ...listUpcomingMeetings(db, "personal", effectiveNow),
+  ]
+    .sort((a, b) => a.startAt - b.startAt)
+    .slice(0, 6);
+  return {
+    work,
+    turns,
+    cards,
+    gaps,
+    more,
+    ...(upcomingMeetings.length > 0 ? { upcomingMeetings } : {}),
+  };
 }
 
 export function viewLoom(db: DatabaseSync, enabled: boolean, limit = 100, now?: number): LiteView {

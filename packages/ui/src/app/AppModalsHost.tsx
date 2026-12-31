@@ -238,6 +238,32 @@ export function AppModalsHost({ app }: { app: AppState }) {
           if (await nav.setNavTab("loom")) requestScope((value) => value + 1);
         },
       },
+      {
+        id: "open-loomi-memory-drawer",
+        label: t("lt.mem.drawerBtn"),
+        subtitle: t("lt.mem.drawerSubtitle"),
+        keywords: t("lt.palette.memoryKw", { loomiName }),
+        icon: "loom",
+        group: quickGroup,
+        onRun: async () => {
+          if (await nav.setNavTab("loom")) {
+            window.setTimeout(() => window.dispatchEvent(new Event("veloom:open-loomi-memory")), 40);
+          }
+        },
+      },
+      {
+        id: "open-loomi-premeeting-brief",
+        label: t("lt.brief.btn"),
+        subtitle: t("lt.brief.subtitle"),
+        keywords: t("lt.palette.briefKw"),
+        icon: "loom",
+        group: quickGroup,
+        onRun: async () => {
+          if (await nav.setNavTab("loom")) {
+            window.setTimeout(() => window.dispatchEvent(new Event("veloom:open-loomi-brief")), 40);
+          }
+        },
+      },
     ];
 
     const projectSwitchActions: PaletteAction[] = projects
