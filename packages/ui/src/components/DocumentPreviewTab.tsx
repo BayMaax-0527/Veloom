@@ -6,14 +6,8 @@ import type {
   SearchLocation,
   SpreadsheetPreviewData,
 } from "@veloom/shared";
-import {
-  isChartFileName,
-  isMarkdownExt,
-  isMindMapFileName,
-  isOfficeDocExt,
-  isSpreadsheetExt,
-} from "@veloom/shared/AttachmentTypes.js";
-import { isAudioMediaExt, isImageMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
+import { isChartFileName, isMarkdownExt, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
+import { isAudioMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
 import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
@@ -28,6 +22,17 @@ import {
 } from "./DocumentPreviewHeader.js";
 import { DocumentPreviewStage } from "./DocumentPreviewStage.js";
 import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
+import {
+  type EmlPreviewData,
+  inspectZipEntriesSafe,
+  isArchiveFileExt,
+  isEmailDocExt,
+  isExtendedImageExt,
+  isExtendedOfficeDocExt,
+  isExtendedSpreadsheetExt,
+  readEmlPreviewSafe,
+  type ZipArchivePreviewData,
+} from "./ExtraFormatTypes.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import {
@@ -122,6 +127,8 @@ function DocumentPreviewFile({
   const [imageData, setImageData] = useState<{ dataUrl: string; size: number; mimeType: string } | null>(
     null
   );
+  const [zipData, setZipData] = useState<ZipArchivePreviewData | null>(null);
+  const [emlData, setEmlData] = useState<EmlPreviewData | null>(null);
   const [imageZoom, setImageZoom] = useState(1);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -146,10 +153,12 @@ function DocumentPreviewFile({
 
   const isMap = isMindMapFileName(entry.name);
   const isChart = isChartFileName(entry.name);
-  const isSheet = isSpreadsheetExt(entry.ext);
-  const isOffice = isOfficeDocExt(entry.ext);
+  const isSheet = isExtendedSpreadsheetExt(entry.ext);
+  const isOffice = isExtendedOfficeDocExt(entry.ext);
+  const isArchive = isArchiveFileExt(entry.ext);
+  const isEmail = isEmailDocExt(entry.ext);
   const isSvg = entry.ext.toLowerCase() === ".svg";
-  const isImage = !isSvg && isImageMediaExt(entry.ext);
+  const isImage = !isSvg && isExtendedImageExt(entry.ext);
   const isVideo = isVideoMediaExt(entry.ext);
   const isAudio = isAudioMediaExt(entry.ext);
   const isTranscribableMedia = isVideo || isAudio || isTranscribableMediaExt(entry.ext);
@@ -162,7 +171,15 @@ function DocumentPreviewFile({
     ? buildMediaTranscribeToolbarItems({ runner: transcribeRunner, filePath: entry.path, t })
     : undefined;
   const isTextEditable =
-    !isMap && !isChart && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
+    !isMap &&
+    !isChart &&
+    !isSheet &&
+    !isOffice &&
+    !isArchive &&
+    !isEmail &&
+    !isImage &&
+    !isVideo &&
+    canReviewDraftFile(entry.ext);
   const isMarkdownDoc = isTextEditable && isMarkdownExt(entry.ext);
 
   const dirtyChangeRef = useRef(onDirtyChange);
@@ -272,10 +289,30 @@ function DocumentPreviewFile({
           setImageData(data);
           setSpreadsheetData(null);
           setOfficeData(null);
+          setZipData(null);
+          setEmlData(null);
+        } else if (isArchive) {
+          const data = await inspectZipEntriesSafe(entry.path, projectRoot);
+          if (sequence !== loadSequence.current) return false;
+          setZipData(data);
+          setEmlData(null);
+          setSpreadsheetData(null);
+          setOfficeData(null);
+          setImageData(null);
+        } else if (isEmail) {
+          const data = await readEmlPreviewSafe(entry.path, projectRoot);
+          if (sequence !== loadSequence.current) return false;
+          setEmlData(data);
+          setZipData(null);
+          setSpreadsheetData(null);
+          setOfficeData(null);
+          setImageData(null);
         } else if (isVideo || isAudio) {
           setSpreadsheetData(null);
           setOfficeData(null);
           setImageData(null);
+          setZipData(null);
+          setEmlData(null);
         } else {
           setContent(
             t("cm.doc.unsupportedBinary", {
@@ -303,7 +340,9 @@ function DocumentPreviewFile({
       entry.path,
       entry.ext,
       entry.relativePath,
+      isArchive,
       isAudio,
+      isEmail,
       isImage,
       isCsvOrTsv,
       isMap,
@@ -507,8 +546,12 @@ function DocumentPreviewFile({
     isVideo,
     isAudio,
     isSheet,
+    isArchive,
+    isEmail,
     imageData,
     spreadsheetData,
+    zipData,
+    emlData,
   });
 
   const handleSaveText = async (nextContent: string) => {
@@ -720,6 +763,8 @@ function DocumentPreviewFile({
           isVideo={isVideo}
           isAudio={isAudio}
           isImage={isImage}
+          isArchive={isArchive}
+          isEmail={isEmail}
           mediaMeta={mediaMeta}
           extraToolbarItems={mediaToolbarItems}
           fileActions={fileActions}
@@ -764,6 +809,8 @@ function DocumentPreviewFile({
           spreadsheetData={spreadsheetData}
           officeData={officeData}
           imageData={imageData}
+          zipData={zipData}
+          emlData={emlData}
           imageZoom={imageZoom}
           onImageZoomChange={setImageZoom}
           editorGeneration={editorGeneration}
@@ -773,6 +820,8 @@ function DocumentPreviewFile({
           isCsvOrTsv={isCsvOrTsv}
           csvSourceMode={csvSourceMode}
           isOffice={isOffice}
+          isArchive={isArchive}
+          isEmail={isEmail}
           isImage={isImage}
           isVideo={isVideo}
           isAudio={isAudio}

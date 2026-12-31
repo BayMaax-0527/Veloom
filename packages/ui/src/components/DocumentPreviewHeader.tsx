@@ -1,11 +1,13 @@
 import type { FileEntry, SpreadsheetPreviewData } from "@veloom/shared/Types.js";
 import {
+  FileArchive,
   FileSpreadsheet,
   FileText,
   Film,
   FolderOpen,
   FolderTree,
   Image as ImageIcon,
+  Mail,
   Maximize2,
   Music,
   RefreshCw,
@@ -15,6 +17,7 @@ import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import type { EmlPreviewData, ZipArchivePreviewData } from "./ExtraFormatTypes.js";
 
 export function formatPreviewFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -28,10 +31,26 @@ export function formatPreviewMediaMeta(opts: {
   isVideo: boolean;
   isAudio: boolean;
   isSheet: boolean;
+  isArchive?: boolean;
+  isEmail?: boolean;
   imageData: { size: number; mimeType: string } | null;
   spreadsheetData: SpreadsheetPreviewData | null;
+  zipData?: ZipArchivePreviewData | null;
+  emlData?: EmlPreviewData | null;
 }): string | null {
-  const { entry, isImage, isVideo, isAudio, isSheet, imageData, spreadsheetData } = opts;
+  const {
+    entry,
+    isImage,
+    isVideo,
+    isAudio,
+    isSheet,
+    isArchive,
+    isEmail,
+    imageData,
+    spreadsheetData,
+    zipData,
+    emlData,
+  } = opts;
   if (isImage && imageData) {
     return `${imageData.mimeType.replace(/^image\//, "").toUpperCase()} · ${formatPreviewFileSize(imageData.size)}`;
   }
@@ -43,6 +62,12 @@ export function formatPreviewMediaMeta(opts: {
   }
   if (isSheet && spreadsheetData?.sheets[0]) {
     return `${spreadsheetData.sheets[0].totalRows} × ${spreadsheetData.sheets[0].totalCols}`;
+  }
+  if (isArchive && zipData) {
+    return `ZIP · ${zipData.totalEntries} · ${formatPreviewFileSize(zipData.totalUncompressedBytes)}`;
+  }
+  if (isEmail && emlData) {
+    return emlData.attachments.length > 0 ? `EML · ${emlData.attachments.length}` : "EML";
   }
   return null;
 }
@@ -116,6 +141,8 @@ export interface DocumentPreviewHeaderProps {
   isVideo: boolean;
   isAudio?: boolean;
   isImage: boolean;
+  isArchive?: boolean;
+  isEmail?: boolean;
   hasImageData?: boolean;
   loading?: boolean;
   errorText?: string | null;
@@ -132,6 +159,8 @@ export function DocumentPreviewHeader({
   isVideo,
   isAudio = false,
   isImage,
+  isArchive = false,
+  isEmail = false,
   mediaMeta,
   extraToolbarItems,
   fileActions,
@@ -144,6 +173,10 @@ export function DocumentPreviewHeader({
         <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={entry.path}>
           {isSheet ? (
             <FileSpreadsheet size={14} />
+          ) : isArchive ? (
+            <FileArchive size={14} />
+          ) : isEmail ? (
+            <Mail size={14} />
           ) : isVideo ? (
             <Film size={14} />
           ) : isAudio ? (
@@ -160,6 +193,10 @@ export function DocumentPreviewHeader({
           <span className="vl-right-header-meta">
             {isSheet ? (
               <FileSpreadsheet size={13} />
+            ) : isArchive ? (
+              <FileArchive size={13} />
+            ) : isEmail ? (
+              <Mail size={13} />
             ) : isVideo ? (
               <Film size={13} />
             ) : isAudio ? (

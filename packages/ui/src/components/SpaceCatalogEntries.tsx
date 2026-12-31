@@ -4,25 +4,23 @@ import {
   AppWindow,
   AtSign,
   CheckSquare,
+  FileArchive,
   FileSpreadsheet,
   FileText,
   Film,
   Folder,
   GitBranch,
   Image as ImageIcon,
+  Mail,
   MoreHorizontal,
   Music,
   Presentation,
   Square,
 } from "lucide-react";
-import {
-  buildLocalMediaUrl,
-  isAudioMediaExt,
-  isImageMediaExt,
-  isVideoMediaExt,
-} from "@veloom/shared/MediaPortals.js";
+import { buildLocalMediaUrl, isAudioMediaExt, isVideoMediaExt } from "@veloom/shared/MediaPortals.js";
 import type { FileEntry, ProjectRecord } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
+import { isArchiveFileExt, isEmailDocExt, isExtendedImageExt, isHeicMediaExt } from "./ExtraFormatTypes.js";
 import type { FileMenuAnchor } from "./FileActionMenu.js";
 import styles from "./SpaceCatalogEntries.module.css";
 import { classifyFileEntry, formatBytes, formatModifiedTime } from "./SpaceViewHelpers.js";
@@ -161,9 +159,12 @@ export function SpaceCatalogEntries({
         {visibleEntries.map((entry) => {
           const kind = entry.isDirectory ? "folder" : classifyFileEntry(entry);
           const isSelected = selectedPaths.includes(entry.path);
-          const isImg = !entry.isDirectory && isImageMediaExt(entry.ext);
+          const isHeic = !entry.isDirectory && isHeicMediaExt(entry.ext);
+          const isImg = !entry.isDirectory && isExtendedImageExt(entry.ext) && !isHeic;
           const isVid = !entry.isDirectory && isVideoMediaExt(entry.ext);
           const isAud = !entry.isDirectory && isAudioMediaExt(entry.ext);
+          const isArc = !entry.isDirectory && isArchiveFileExt(entry.ext);
+          const isEml = !entry.isDirectory && isEmailDocExt(entry.ext);
           const isInboxRoot = isSpaceInboxRootDir(entry);
           const isDragging = draggingPaths.includes(entry.path);
           const isDropTarget = entry.isDirectory && listDropTarget === entry.path;
@@ -221,6 +222,11 @@ export function SpaceCatalogEntries({
                 >
                   {isImg ? (
                     <img src={buildLocalMediaUrl(project.path, entry.path)} alt={entry.name} loading="lazy" />
+                  ) : isHeic ? (
+                    <div className="space-grid-glyph">
+                      <ImageIcon size={24} />
+                      <span>{entry.ext.replace(/^\./, "").toUpperCase()}</span>
+                    </div>
                   ) : isVid ? (
                     <div className="space-grid-glyph">
                       <Film size={24} />
@@ -241,6 +247,10 @@ export function SpaceCatalogEntries({
                         <Presentation size={24} />
                       ) : kind === "spreadsheet" ? (
                         <FileSpreadsheet size={24} />
+                      ) : isArc ? (
+                        <FileArchive size={24} />
+                      ) : isEml ? (
+                        <Mail size={24} />
                       ) : (
                         <FileText size={24} />
                       )}
@@ -347,6 +357,10 @@ export function SpaceCatalogEntries({
                     ) : (
                       <ImageIcon size={16} />
                     )
+                  ) : isArchiveFileExt(entry.ext) ? (
+                    <FileArchive size={16} />
+                  ) : isEmailDocExt(entry.ext) ? (
+                    <Mail size={16} />
                   ) : (
                     <FileText size={16} />
                   )}
