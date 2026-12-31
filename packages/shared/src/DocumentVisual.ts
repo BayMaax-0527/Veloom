@@ -11,6 +11,9 @@ import {
   type DocumentFigure,
   type DocumentImage,
 } from "./DocumentReadContract.js";
+import { detectImageMime } from "./ImageMimeSniff.js";
+
+export { detectImageMime };
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_CANVAS_PIXELS = 32 * 1024 * 1024;
@@ -88,14 +91,6 @@ export async function loadImageFile(path: string, signal?: AbortSignal) {
   } finally {
     await handle.close();
   }
-}
-export function detectImageMime(bytes: Buffer) {
-  if (bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
-  if (bytes.subarray(0, 3).toString("hex") === "ffd8ff") return "image/jpeg";
-  if (/^GIF8[79]a$/.test(bytes.toString("ascii", 0, 6))) return "image/gif";
-  if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP")
-    return "image/webp";
-  throw new Error("图片格式不支持或签名无效");
 }
 function readHeaderDimensions(bytes: Buffer, mime: string): { width: number; height: number } | null {
   if (mime === "image/png" && bytes.length >= 24) {

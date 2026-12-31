@@ -7,16 +7,20 @@ import {
 import { expandScopedPageRanges, normalizeDocScope } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import type { PdfRegionRect, PromptAttachmentDocScope } from "@veloom/shared/Types.js";
 
-const SPREADSHEET_EXTS = new Set([".xlsx", ".xlsm", ".csv", ".tsv"]);
+const SPREADSHEET_EXTS = new Set([".xlsx", ".xlsm", ".xls", ".csv", ".tsv"]);
 const BINARY_NON_TEXT_EXTS = new Set([
   ".pdf",
   ".pptx",
+  ".ppt",
   ".docx",
   ".doc",
   ".xlsx",
   ".xlsm",
+  ".xls",
   ".csv",
   ".tsv",
+  ".zip",
+  ".eml",
   ".vmap",
   ".vchart",
   ".png",
@@ -24,6 +28,8 @@ const BINARY_NON_TEXT_EXTS = new Set([
   ".jpeg",
   ".webp",
   ".gif",
+  ".heic",
+  ".heif",
 ]);
 
 function toReaderRegion(rect: PdfRegionRect): NonNullable<DocumentReadOptions["region"]> | undefined {
@@ -88,7 +94,7 @@ export async function readScopedStructuredDocument(
   const ext = extname(params.filePath).toLowerCase();
   const baseLayer: DocumentReadOptions["layer"] = params.textOnly ? "text" : "auto";
 
-  if (ext === ".pdf" || ext === ".pptx") {
+  if (ext === ".pdf" || ext === ".pptx" || ext === ".ppt") {
     const intervals = expandScopedPageRanges(scope);
     const effectiveIntervals: Array<[number, number] | null> = intervals.length > 0 ? intervals : [null];
     const results: StructuredDocumentReadResult[] = [];

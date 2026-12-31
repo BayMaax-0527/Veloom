@@ -87,6 +87,10 @@ export interface VeloomInvokeContractMap {
   "veloom:files:editPdf": FnContract<VeloomApi["files"]["editPdf"]>;
   "veloom:files:editOffice": FnContract<VeloomApi["files"]["editOffice"]>;
   "veloom:files:exportMarkdownTableXlsx": FnContract<VeloomApi["files"]["exportMarkdownTableXlsx"]>;
+  "veloom:files:inspectZipEntries": FnContract<VeloomApi["files"]["inspectZipEntries"]>;
+  "veloom:files:extractZipToSubfolder": FnContract<VeloomApi["files"]["extractZipToSubfolder"]>;
+  "veloom:files:readEmlPreview": FnContract<VeloomApi["files"]["readEmlPreview"]>;
+  "veloom:files:saveEmlAttachment": FnContract<VeloomApi["files"]["saveEmlAttachment"]>;
   "veloom:git:commit": FnContract<VeloomApi["git"]["commit"]>;
   "veloom:git:applyHunk": FnContract<VeloomApi["git"]["applyHunk"]>;
   "veloom:terminal:attach": FnContract<NonNullable<VeloomApi["terminal"]["attach"]>>;

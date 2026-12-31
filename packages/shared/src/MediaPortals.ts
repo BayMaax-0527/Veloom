@@ -8,6 +8,8 @@ export const IMAGE_MEDIA_EXTS = new Set([
   ".bmp",
   ".ico",
   ".avif",
+  ".heic",
+  ".heif",
 ]);
 
 export const VIDEO_MEDIA_EXTS = new Set([".mp4", ".webm", ".mov", ".m4v", ".ogv"]);

@@ -8,8 +8,11 @@ import type {
 import { FileText } from "lucide-react";
 import type React from "react";
 import { useT } from "../app/UseLocale.js";
+import { ArchivePreviewStage } from "./ArchivePreviewStage.js";
 import type { AutoSaveScope } from "./AutoSaveRegistry.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
+import { EmlPreviewStage } from "./EmlPreviewStage.js";
+import type { EmlPreviewData, ZipArchivePreviewData } from "./ExtraFormatTypes.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
 import {
   ChartPreviewCanvas,
@@ -38,6 +41,8 @@ export interface DocumentPreviewStageProps {
   spreadsheetData: SpreadsheetPreviewData | null;
   officeData: OfficePreviewData | null;
   imageData: { dataUrl: string; size: number; mimeType: string } | null;
+  zipData?: ZipArchivePreviewData | null;
+  emlData?: EmlPreviewData | null;
   imageZoom: number;
   onImageZoomChange: (zoom: number) => void;
   editorGeneration: number;
@@ -47,6 +52,8 @@ export interface DocumentPreviewStageProps {
   isCsvOrTsv: boolean;
   csvSourceMode: boolean;
   isOffice: boolean;
+  isArchive?: boolean;
+  isEmail?: boolean;
   isImage: boolean;
   isVideo: boolean;
   isAudio: boolean;
@@ -98,6 +105,8 @@ export function DocumentPreviewStage({
   spreadsheetData,
   officeData,
   imageData,
+  zipData = null,
+  emlData = null,
   imageZoom,
   onImageZoomChange,
   editorGeneration,
@@ -107,6 +116,8 @@ export function DocumentPreviewStage({
   isCsvOrTsv,
   csvSourceMode,
   isOffice,
+  isArchive = false,
+  isEmail = false,
   isImage,
   isVideo,
   isAudio,
@@ -288,6 +299,30 @@ export function DocumentPreviewStage({
         onAskAi={onAskAiForSelection}
         onAskAiScoped={onAskAiScoped}
         onDirtyChange={onDirtyChange}
+      />
+    );
+  }
+
+  if (isArchive) {
+    return (
+      <ArchivePreviewStage
+        filePath={entry.path}
+        projectRoot={projectRoot}
+        fileName={entry.name}
+        data={zipData}
+        compact
+      />
+    );
+  }
+
+  if (isEmail) {
+    return (
+      <EmlPreviewStage
+        filePath={entry.path}
+        projectRoot={projectRoot}
+        fileName={entry.name}
+        data={emlData}
+        compact
       />
     );
   }

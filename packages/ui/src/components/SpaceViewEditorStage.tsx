@@ -7,12 +7,6 @@ import type {
   SpreadsheetPreviewData,
 } from "@veloom/shared";
 import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "@veloom/shared/AttachmentTypes.js";
-import {
-  buildLocalMediaUrl,
-  isAudioMediaExt,
-  isImageMediaExt,
-  isVideoMediaExt,
-} from "@veloom/shared/MediaPortals.js";
 import { sanitizeMindMapWebUrl } from "@veloom/shared/Mindmap.js";
 import {
   basenameWorkspacePath,
@@ -21,18 +15,7 @@ import {
   resolvePathWithinRoot,
   sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
-import {
-  AppWindow,
-  ArrowLeft,
-  ExternalLink,
-  FileSpreadsheet,
-  FileText,
-  Film,
-  Image as ImageIcon,
-  MessageSquare,
-  Music,
-  Sparkles,
-} from "lucide-react";
+import { AppWindow, ArrowLeft, ExternalLink, FileText, MessageSquare } from "lucide-react";
 import React from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
@@ -41,9 +24,8 @@ import { confirmAction } from "./ConfirmDialog.js";
 import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
-import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { isArchiveFileExt, isEmailDocExt } from "./ExtraFormatTypes.js";
 import type { FileMenuItem } from "./FileActionMenu.js";
-import { ImageZoomStage } from "./ImageZoomStage.js";
 import {
   CodeFileEditor,
   MarkdownEditor,
@@ -52,7 +34,6 @@ import {
   SpreadsheetPreview,
 } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
-import { MediaPreviewStage } from "./MediaPreviewStage.js";
 import {
   buildMediaTranscribeToolbarItems,
   isTranscribableMediaExt,
@@ -60,12 +41,12 @@ import {
 } from "./MediaTranscribeActions.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
+import { SpaceExtraFormatStage, SpaceExtraFormatToolbar } from "./SpaceExtraFormatStage.js";
 import {
   type CanvasAnchor,
   type SpaceAskAiHandler,
   classifyFileEntry,
   fileQuestion,
-  formatBytes,
   matchesDeletedPath,
   observeHiddenMediaPause,
   pauseMediaElementsIn,
@@ -209,6 +190,8 @@ export function SpaceViewEditorStage({
   const kind = classifyFileEntry(openFile);
   const isChart = isChartFileName(openFile.name);
   const isSvg = openFile.ext.toLowerCase() === ".svg";
+  const isArchive = isArchiveFileExt(openFile.ext);
+  const isEmail = isEmailDocExt(openFile.ext);
   const isManualDirtyEditor = kind === "office" || (kind === "spreadsheet" && !csvSourceActive);
   const editorDirtyRef = React.useRef(false);
   const manualDirtyRef = React.useRef(false);
@@ -255,6 +238,8 @@ export function SpaceViewEditorStage({
   }, [isManualDirtyEditor]);
   const editable =
     !isChart &&
+    !isArchive &&
+    !isEmail &&
     (canReviewDraftFile(openFile.ext) || isTextReviewableExt(openFile.ext)) &&
     kind !== "mindmap" &&
     kind !== "office" &&
@@ -512,73 +497,20 @@ export function SpaceViewEditorStage({
   return (
     <div ref={stageRootRef} className="space-page space-editor-page">
       {!hasDocumentToolbar && (
-        <div className="vl-catalog-toolbar file-view-toolbar" key={String(active)}>
-          <div className="vl-catalog-start">
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={t("sf.common.backToFiles")}
-              aria-label={t("sf.common.backToFiles")}
-              onClick={onReturnToDirectory}
-            >
-              <ArrowLeft size={15} />
-            </button>
-            <div
-              className="vl-capsule-pill vl-capsule-identity editor-identity"
-              title={openFile.relativePath}
-            >
-              {kind === "spreadsheet" ? (
-                <FileSpreadsheet size={14} />
-              ) : kind === "media" ? (
-                isVideoMediaExt(openFile.ext) ? (
-                  <Film size={14} />
-                ) : isAudioMediaExt(openFile.ext) ? (
-                  <Music size={14} />
-                ) : (
-                  <ImageIcon size={14} />
-                )
-              ) : (
-                <FileText size={14} />
-              )}
-              <strong className="vl-capsule-title">{openFile.name}</strong>
-              {kind === "media" && (
-                <span className="vl-capsule-count">
-                  {openFile.ext.replace(/^\./, "").toUpperCase()}
-                  {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
-                </span>
-              )}
-              {kind === "spreadsheet" && spreadsheetData?.sheets[0] && (
-                <span className="vl-capsule-count">
-                  {spreadsheetData.sheets[0].totalRows} × {spreadsheetData.sheets[0].totalCols}
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="vl-catalog-actions">
-            {(() => {
-              const spaceViewerItems: ToolbarActionItem[] = [
-                ...(kind === "media" && isTranscribableMediaExt(openFile.ext)
-                  ? buildMediaTranscribeToolbarItems({ runner: transcribeRunner, filePath: openFile.path, t })
-                  : []),
-                {
-                  id: "ask-here",
-                  label: t("sf.common.askHere"),
-                  icon: <Sparkles size={14} />,
-                  display: "pill",
-                  priority: 10,
-                  onSelect: () => askAboutFile(onAskAiInChat),
-                },
-              ];
-              return (
-                <ResponsiveToolbarActions
-                  items={spaceViewerItems}
-                  menuLabel={t("sf.stage.moreFileActions")}
-                  extraMenuChildren={fileActions}
-                />
-              );
-            })()}
-          </div>
-        </div>
+        <SpaceExtraFormatToolbar
+          active={active}
+          openFile={openFile}
+          kind={kind}
+          spreadsheetData={spreadsheetData}
+          extraToolbarItems={
+            kind === "media" && isTranscribableMediaExt(openFile.ext)
+              ? buildMediaTranscribeToolbarItems({ runner: transcribeRunner, filePath: openFile.path, t })
+              : undefined
+          }
+          fileActions={fileActions}
+          onReturnToDirectory={onReturnToDirectory}
+          onAskHere={() => askAboutFile(onAskAiInChat)}
+        />
       )}
 
       {(externalConflict || localDraftConflict) && (
@@ -786,39 +718,6 @@ export function SpaceViewEditorStage({
             onAskAiScoped={(scope) => sendOpenFileToAi(undefined, scope)}
             onDirtyChange={reportDirty}
           />
-        ) : kind === "media" && !isSvg ? (
-          isVideoMediaExt(openFile.ext) || isAudioMediaExt(openFile.ext) ? (
-            <MediaPreviewStage
-              kind={isVideoMediaExt(openFile.ext) ? "video" : "audio"}
-              projectRoot={project.path}
-              filePath={openFile.path}
-              fileName={openFile.name}
-              statusLeft={`${openFile.ext.replace(/^\./, "").toUpperCase()}${openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}`}
-              statusRight={t("sf.common.readOnlyPreview")}
-              seekToSeconds={location?.kind === "audio" ? location.seconds : undefined}
-              seekSeq={effectiveLineSeq}
-            />
-          ) : (
-            <div className="dp-image-view">
-              <ImageZoomStage
-                src={buildLocalMediaUrl(project.path, openFile.path)}
-                alt={openFile.name}
-                zoom={mediaZoom}
-                onZoomChange={onChangeMediaZoom}
-              />
-              <footer className="vl-viewer-statusbar">
-                <span className="vl-viewer-statusbar-left">
-                  {openFile.ext.replace(/^\./, "").toUpperCase()}
-                  {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
-                </span>
-                <span className="vl-viewer-statusbar-right">
-                  {isImageMediaExt(openFile.ext)
-                    ? t("sf.stage.mediaReadOnly", { pct: Math.round(mediaZoom * 100) })
-                    : t("sf.common.readOnlyPreview")}
-                </span>
-              </footer>
-            </div>
-          )
         ) : isMarkdownFile ? (
           <MarkdownEditor
             initialLine={effectiveLine}
@@ -894,48 +793,18 @@ export function SpaceViewEditorStage({
             onAskAiForSelection={handleSelectionRewrite}
           />
         ) : (
-          <div className="dp-image-view">
-            <div className="space-binary-placeholder">
-              <FileText size={28} color="var(--vl-muted)" />
-              <div>
-                <strong>{openFile.name}</strong>
-                <p>{t("sf.stage.binaryUnsupported", { ext: openFile.ext || t("sf.stage.binaryKind") })}</p>
-              </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => void getVeloomClient().files.revealInFinder(openFile.path, project.path)}
-                >
-                  <ExternalLink size={13} />
-                  {t("sf.common.showInFinder")}
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() =>
-                    onAskAiInChat(
-                      t("sf.stage.binaryAskPrompt", { path: openFile.relativePath }),
-                      openFile.path
-                    )
-                  }
-                >
-                  <Sparkles size={13} />
-                  {t("sf.common.askHere")}
-                </button>
-              </div>
-            </div>
-            <footer className="vl-viewer-statusbar">
-              <span className="vl-viewer-statusbar-left">
-                <FileText size={12} />
-                <span>
-                  {openFile.ext ? openFile.ext.replace(/^\./, "").toUpperCase() : t("sf.stage.binaryFile")}
-                  {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
-                </span>
-              </span>
-              <span className="vl-viewer-statusbar-right">{t("sf.stage.externalOpen")}</span>
-            </footer>
-          </div>
+          <SpaceExtraFormatStage
+            projectRoot={project.path}
+            openFile={openFile}
+            isSvg={isSvg}
+            isMedia={kind === "media"}
+            mediaZoom={mediaZoom}
+            location={location}
+            effectiveLineSeq={effectiveLineSeq}
+            onChangeMediaZoom={onChangeMediaZoom}
+            onRefreshFiles={onRefreshFiles}
+            onAskAiInChat={onAskAiInChat}
+          />
         )}
       </div>
     </div>

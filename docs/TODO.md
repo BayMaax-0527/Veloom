@@ -70,7 +70,7 @@
 - [x] **VEL-OFFICE-SCOPED-REF（Wave 3）· 全预览器「局部区域引用」统一芯片化收口**（2026-12-31 已合入，详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.3）
   - **消除丢参与输入框文本污染**：扩展 [CoreTypes.ts](../packages/shared/src/CoreTypes.ts) `PromptAttachment.docScope` 对接 [DocumentReader.ts](../packages/shared/src/DocumentReader.ts) 既有页码/行列/段落选择器；修复右栏 [DocumentPreviewStage.tsx](../packages/ui/src/components/DocumentPreviewStage.tsx) 导图选区丢失 `nodeIds`，将表格/PDF/Word/PPT 浮条提问统一收口为结构化局部范围附件芯片（不再往 `textarea` 硬塞大段模板文本）；
   - **左缘胶囊选区感知与多页缩略图选区**：升级 [RightWorkbenchSendToAiPill.tsx](../packages/ui/src/components/RightWorkbenchSendToAiPill.tsx) 优先发送当前活跃局部选区（下拉可切换整文件），并在 [PdfPageThumbRail.tsx](../packages/ui/src/components/PdfPageThumbRail.tsx) 与 [PptSlideThumbRail.tsx](../packages/ui/src/components/PptSlideThumbRail.tsx) 支持 `Shift / ⌘` 多选连续或区间页一键引用追问。
-- [ ] **VEL-OFFICE-FORMATS（Wave 4）· 四大真实收件盲区格式直通（`.xls` / `.heic` / `.zip` / `.eml`）**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.4）
+- [x] **VEL-OFFICE-FORMATS（Wave 4）· 四大真实收件盲区格式直通（`.xls` / `.heic` / `.zip` / `.eml`）**（2026-12-31 已合入，详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.4）
   - **真假 `.xls` 双路解析与 `.heic` 视觉入栈**：先将 [SpaceViewEditorStage.tsx](../packages/ui/src/components/SpaceViewEditorStage.tsx)（~944 行）子分支抽离降行；嗅探伪装成 `.xls` 的 HTML/XML/CSV（含 `gb18030`）纯 TS 直解，真实 OLE2 `.xls` 走轻量 BIFF8 只读提取或无头 `soffice` 回退（同步覆盖旧版 `.ppt`）；主进程将 iPhone `.heic`/`.heif` 隔离转码为标准 JPEG 字节流打通多模态识图与发前打码；
   - **`.zip` 免解压透视与 `.eml` 原件只读预览**：复用 [SafeArchiveExtract.ts](../apps/desktop/src/SafeArchiveExtract.ts) 防炸弹/防穿越守卫实现 `.zip` 树状目录只读透视与一键安全解压；纯 TS 解析 `.eml` 信头、正文与内嵌附件提取，离线沙箱 100% 阻断外链追踪像素。
 - [ ] **VEL-OFFICE-COMPARE（Wave 5）· 非 Git 任意双文档确定性对比（合同/报价单红线核对）**（详见 [OfficeFoundationsPlan.md](OfficeFoundationsPlan.md) §3.5）

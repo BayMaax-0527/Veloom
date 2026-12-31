@@ -9,15 +9,9 @@ import {
   stripTrailingSeparators,
   workspacePathCompareKey,
 } from "@veloom/shared/WorkspacePath.js";
-import {
-  isChartFileName,
-  isMarkdownExt,
-  isMindMapFileName,
-  isOfficeDocExt,
-  isSpreadsheetExt,
-} from "@veloom/shared/AttachmentTypes.js";
-import { isPreviewableMediaExt } from "@veloom/shared/MediaPortals.js";
+import { isChartFileName, isMarkdownExt, isMindMapFileName } from "@veloom/shared/AttachmentTypes.js";
 import type { ActiveCanvasState, FileEntry } from "@veloom/shared";
+import { isExtendedMediaExt, isExtendedOfficeDocExt, isExtendedSpreadsheetExt } from "./ExtraFormatTypes.js";
 import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 
 export type SpaceCategory =
@@ -277,9 +271,9 @@ export function classifyFileEntry(entry: FileEntry): SpaceFileCategory {
     return "mindmap";
   }
   if (isMarkdownExt(entry.ext)) return "markdown";
-  if (isOfficeDocExt(entry.ext)) return "office";
-  if (isSpreadsheetExt(entry.ext) || isChartFileName(entry.name)) return "spreadsheet";
-  if (isPreviewableMediaExt(entry.ext)) return "media";
+  if (isExtendedOfficeDocExt(entry.ext)) return "office";
+  if (isExtendedSpreadsheetExt(entry.ext) || isChartFileName(entry.name)) return "spreadsheet";
+  if (isExtendedMediaExt(entry.ext)) return "media";
   return "other";
 }
 

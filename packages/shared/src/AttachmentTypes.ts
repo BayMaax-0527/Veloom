@@ -26,7 +26,9 @@ export const PDF_EXTS = new Set([".pdf"]);
 export const WORD_EXTS = new Set([".docx", ".doc"]);
 export const PPT_EXTS = new Set([".pptx", ".ppt"]);
 export const OFFICE_DOC_EXTS = new Set([...PDF_EXTS, ...WORD_EXTS, ...PPT_EXTS]);
-export const SPREADSHEET_EXTS = new Set([".xlsx", ".xlsm", ".csv", ".tsv"]);
+export const SPREADSHEET_EXTS = new Set([".xlsx", ".xlsm", ".xls", ".csv", ".tsv"]);
+export const EMAIL_EXTS = new Set([".eml"]);
+export const HEIC_IMAGE_EXTS = new Set([".heic", ".heif"]);
 export const HTML_EXTS = new Set([".html", ".htm"]);
 export const PLAIN_TEXT_EXTS = new Set(["", ".txt", ".log", ".ini", ".conf", ".env"]);
 
@@ -143,6 +145,18 @@ export function isOfficeDocExt(ext: string): boolean {
 
 export function isSpreadsheetExt(ext: string): boolean {
   return SPREADSHEET_EXTS.has(ext.toLowerCase());
+}
+
+export function isArchiveExt(ext: string): boolean {
+  return ext.toLowerCase() === ".zip";
+}
+
+export function isEmailFileExt(ext: string): boolean {
+  return EMAIL_EXTS.has(ext.toLowerCase());
+}
+
+export function isHeicImageExt(ext: string): boolean {
+  return HEIC_IMAGE_EXTS.has(ext.toLowerCase());
 }
 
 export function isHtmlExt(ext: string): boolean {
@@ -277,6 +291,8 @@ export function isPreviewableAttachment(nameOrPath: string): boolean {
     isMarkdownExt(ext) ||
     isOfficeDocExt(ext) ||
     isSpreadsheetExt(ext) ||
+    isArchiveExt(ext) ||
+    isEmailFileExt(ext) ||
     isPreviewableMediaExt(ext) ||
     (ext !== "" && isTextReviewableExt(ext))
   );

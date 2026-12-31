@@ -3,11 +3,13 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { LocalAttachmentIntakeResult, PromptAttachment } from "@veloom/shared/Types.js";
+import { isHeicImageExt } from "@veloom/shared/AttachmentTypes.js";
 import { readStructuredDocument } from "@veloom/shared/DocumentReader.js";
 import { detectImageMime } from "@veloom/shared/DocumentVisual.js";
 import { formatDocScopeFallbackLabel } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import { canonicalPathsEqualSync } from "@veloom/shared/WinFsHelpers.js";
 import { type DocumentAccess, blockedPath, resolveAttachmentPath } from "./DocumentPromptAccess.js";
+import { MAX_HEIC_SOURCE_BYTES, transcodeHeicFileToJpegBuffer } from "./HeicImageIntake.js";
 import { readScopedStructuredDocument } from "./ScopedDocumentRead.js";
 import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
 
@@ -212,6 +214,33 @@ export async function inspectHostPathsForChat(params: {
     const name = basename(realTarget) || realTarget;
 
     if (!isDirectory) {
+      if (isHeicImageExt(extname(realTarget))) {
+        if (info.size <= MAX_HEIC_SOURCE_BYTES) {
+          try {
+            const transcoded = await transcodeHeicFileToJpegBuffer(realTarget, {
+              maxSourceBytes: MAX_HEIC_SOURCE_BYTES,
+              maxOutputBytes: MAX_CHAT_IMAGE_BYTES,
+            });
+            attachments.push({
+              id: `img-${randomUUID().slice(0, 8)}`,
+              kind: "image",
+              name,
+              path: realTarget,
+              relativePath: relPath,
+              mimeType: transcoded.mimeType,
+              size: transcoded.buffer.byteLength,
+              isExternal,
+              dataBase64: transcoded.buffer.toString("base64"),
+            });
+            continue;
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : "格式无效";
+            warnings.push(`HEIC 图片 ${name} 转码失败（${detail}），已改为文件引用`);
+          }
+        } else {
+          warnings.push(`图片 ${name} 超过 25 MB，已改为文件引用方式附加`);
+        }
+      }
       const imageMime = inferImageMimeType(realTarget);
       if (imageMime) {
         if (info.size <= MAX_CHAT_IMAGE_BYTES) {
