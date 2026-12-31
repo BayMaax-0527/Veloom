@@ -46,7 +46,17 @@ export const exportMarkdownTableXlsxInputSchema = z
     }
   });
 
+const nonEmptyPathArg = z.string().min(1).max(MAX_EXPORT_PROJECT_ROOT_CHARS);
+
 export const OFFICE_FOUNDATIONS_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:files:exportMarkdownTableXlsx": z.tuple([exportMarkdownTableXlsxInputSchema]),
-  "veloom:chat:revokeTempAttachmentPaths": z.tuple([z.array(z.string().min(1).max(4096)).max(32)]),
+  "veloom:chat:revokeTempAttachmentPaths": z.tuple([z.array(nonEmptyPathArg).max(32)]),
+  "veloom:files:inspectZipEntries": z.tuple([nonEmptyPathArg, nonEmptyPathArg]),
+  "veloom:files:extractZipToSubfolder": z.tuple([nonEmptyPathArg, nonEmptyPathArg]),
+  "veloom:files:readEmlPreview": z.tuple([nonEmptyPathArg, nonEmptyPathArg]),
+  "veloom:files:saveEmlAttachment": z.tuple([
+    nonEmptyPathArg,
+    nonEmptyPathArg,
+    z.number().int().min(0).max(512),
+  ]),
 };

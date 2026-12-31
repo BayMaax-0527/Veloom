@@ -11,6 +11,7 @@ import type JSZip from "jszip";
 import { selectPages, type DocumentContent, type DocumentReadOptions } from "./DocumentReadContract.js";
 import { createPlatformAdapter, platformAdapter } from "./PlatformAdapter.js";
 import { loadBoundedOfficeZip, readBoundedZipBuffer, readBoundedZipText } from "./SafeOfficeZip.js";
+import { moveToSystemTrash } from "./SafeTrash.js";
 import { readEnvPath, resolveSafeSpawnCommand } from "./WinFsHelpers.js";
 
 const execFileAsync = promisify(execFile);
@@ -378,9 +379,45 @@ export async function extractLegacyDocTextViaSoffice(
   }
 }
 
+async function convertLegacyPptToPptxViaSoffice(
+  filePath: string,
+  sofficePath: string,
+  signal?: AbortSignal
+): Promise<Buffer> {
+  const tmpRoot = await realpath(tmpdir()).catch(() => tmpdir());
+  const workDir = join(tmpRoot, `veloom-ppt-pptx-${randomUUID().slice(0, 8)}`);
+  const profileDir = join(workDir, "lo-profile");
+  await mkdir(profileDir, { recursive: true, mode: 0o700 });
+  const stem = basename(filePath, extname(filePath));
+  try {
+    const launch = resolveSafeSpawnCommand(sofficePath, [
+      "--headless",
+      "--nologo",
+      "--nodefault",
+      "--nolockcheck",
+      "--norestore",
+      `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+      "--convert-to",
+      "pptx",
+      "--outdir",
+      workDir,
+      filePath,
+    ]);
+    await execFileAsync(launch.command, launch.args, {
+      timeout: 30_000,
+      maxBuffer: 8 * 1024 * 1024,
+      signal,
+      windowsHide: true,
+    });
+    return await readFile(join(workDir, `${stem}.pptx`), { signal });
+  } finally {
+    await moveToSystemTrash(workDir).catch(() => {});
+  }
+}
+
 export async function readOffice(opts: DocumentReadOptions, ext: string): Promise<DocumentContent> {
   const content: DocumentContent = {
-    kind: ext === ".pptx" ? "ppt" : "word",
+    kind: ext === ".pptx" || ext === ".ppt" ? "ppt" : "word",
     text: "",
     catalog: [],
     unavailable: [],
@@ -411,6 +448,29 @@ export async function readOffice(opts: DocumentReadOptions, ext: string): Promis
     }
     content.text = await extractLegacyDocTextViaSoffice(opts.filePath, soffice, opts.signal);
     content.catalog.push("旧版 Word 仅支持文字层（经 LibreOffice 转换）");
+    return content;
+  }
+  if (ext === ".ppt") {
+    const rawBytes = await readFile(opts.filePath, { signal: opts.signal });
+    const isZipPptx =
+      rawBytes.length >= 4 &&
+      rawBytes[0] === 0x50 &&
+      rawBytes[1] === 0x4b &&
+      rawBytes[2] === 0x03 &&
+      rawBytes[3] === 0x04;
+    let pptxBytes: Buffer;
+    if (isZipPptx) {
+      pptxBytes = rawBytes;
+    } else {
+      const soffice = await findSofficeBinaryForDocumentOffice();
+      if (!soffice) {
+        throw new Error("读取旧版 .ppt 需要安装 LibreOffice（soffice），或先将其另存为 .pptx");
+      }
+      pptxBytes = await convertLegacyPptToPptxViaSoffice(opts.filePath, soffice, opts.signal);
+    }
+    const zip = await loadBoundedOfficeZip(pptxBytes);
+    const parts = new Parts(zip, content);
+    await presentation(opts, parts, content);
     return content;
   }
   const zip = await loadBoundedOfficeZip(await readFile(opts.filePath, { signal: opts.signal }));

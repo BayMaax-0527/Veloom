@@ -58,20 +58,24 @@ import type {
   CanvasDraftRecord,
   DraftResolution,
   DraftResolutionInput,
+  EmlPreviewData,
   ExportMarkdownTableXlsxInput,
   ExportMarkdownTableXlsxResult,
+  ExtractZipResult,
   FileEntry,
   GitDiffResult,
   GitStatusResult,
   OfficePreviewData,
   ProjectContentSearchOptions,
   ProjectContentSearchResult,
+  SaveEmlAttachmentResult,
   ScheduledTaskInput,
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
   SpreadsheetPreviewData,
   StreamEvent,
   TerminalEvent,
+  ZipArchivePreviewData,
 } from "./WorkspaceTypes.js";
 
 export type { ExportMarkdownTableXlsxInput, ExportMarkdownTableXlsxResult };
@@ -211,6 +215,14 @@ export interface VeloomApi {
       target?: SpreadsheetSearchLocation
     ) => Promise<SpreadsheetPreviewData>;
     readOfficePreview: (filePath: string, projectRoot: string) => Promise<OfficePreviewData>;
+    inspectZipEntries: (filePath: string, projectRoot: string) => Promise<ZipArchivePreviewData>;
+    extractZipToSubfolder: (filePath: string, projectRoot: string) => Promise<ExtractZipResult>;
+    readEmlPreview: (filePath: string, projectRoot: string) => Promise<EmlPreviewData>;
+    saveEmlAttachment: (
+      filePath: string,
+      projectRoot: string,
+      attachmentIndex: number
+    ) => Promise<SaveEmlAttachmentResult>;
     inspectPdf: (filePath: string, projectRoot: string) => Promise<PdfInspectResult>;
     editPdf: (input: PdfWorkbenchEditInput) => Promise<PdfWorkbenchEditResult>;
     editOffice: (input: OfficeWorkbenchEditInput) => Promise<OfficeWorkbenchEditResult>;

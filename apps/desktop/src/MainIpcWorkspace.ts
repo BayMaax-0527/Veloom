@@ -5,6 +5,7 @@ import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { dialog, type IpcMainInvokeEvent, shell } from "electron";
 import { z } from "zod";
 import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
+import { isHeicImageExt } from "@veloom/shared/AttachmentTypes.js";
 import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
 import {
   createTextFile,
@@ -28,6 +29,7 @@ import type {
 } from "@veloom/shared";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
 import { exportMarkdownTableXlsx } from "./ChatTableExportXlsx.js";
+import { MAX_HEIC_SOURCE_BYTES, transcodeHeicFileToJpegBuffer } from "./HeicImageIntake.js";
 import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
 import {
   extractCliScreenshotSessionId,
@@ -54,6 +56,7 @@ import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { fetchPublicImageDataUrl } from "./RemoteImagePrefetch.js";
 import { readOfficePreviewData } from "./OfficePreview.js";
 import { registerOfficeEditIpc } from "./OfficeEditIpc.js";
+import { registerOfficeFormatsIpc } from "./OfficeFormatsIpc.js";
 import { registerPdfWorkbenchIpc } from "./PdfWorkbenchIpc.js";
 import { writeOfficeDeliverableToProject, type GenerateOfficeRequest } from "./OfficeWorkspaceOps.js";
 import {
@@ -188,10 +191,21 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
     const safeFile = await assertInside(filePath, projectRoot);
     const info = await stat(safeFile);
+    const ext = extname(safeFile).toLowerCase();
+    if (isHeicImageExt(ext)) {
+      if (info.size > MAX_HEIC_SOURCE_BYTES) {
+        throw new Error("HEIC 图片超过 25 MB 预览上限");
+      }
+      const transcoded = await transcodeHeicFileToJpegBuffer(safeFile);
+      return {
+        dataUrl: `data:${transcoded.mimeType};base64,${transcoded.buffer.toString("base64")}`,
+        size: transcoded.buffer.byteLength,
+        mimeType: transcoded.mimeType,
+      };
+    }
     if (info.size > 15 * 1024 * 1024) {
       throw new Error("图片超过 15 MB 预览上限");
     }
-    const ext = extname(safeFile).toLowerCase();
     const mimeMap: Record<string, string> = {
       ".png": "image/png",
       ".jpg": "image/jpeg",
@@ -554,6 +568,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
 
   registerPdfWorkbenchIpc(rt, handleWb, assertInside);
   registerOfficeEditIpc(rt, handleWb, assertInside);
+  registerOfficeFormatsIpc(rt, handleWb, assertInside);
 
   handleWb(
     "veloom:files:watchFile",

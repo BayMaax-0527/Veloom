@@ -4,6 +4,11 @@ import ExcelJS from "exceljs";
 import { DocumentTextWindow } from "./DocumentText.js";
 import type { DocumentContent, DocumentReadOptions } from "./DocumentReadContract.js";
 import {
+  convertLegacyOfficeViaSoffice,
+  LegacyXlsNeedsSofficeError,
+  parseLegacyXlsBuffer,
+} from "./LegacyXlsReader.js";
+import {
   loadBoundedOfficeZip,
   readBoundedZipBuffer,
   readBoundedZipText,
@@ -312,8 +317,7 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
     };
     return { row, finish };
   }
-  if (ext === ".xlsx" || ext === ".xlsm") {
-    const raw = await readFile(opts.filePath, { signal: opts.signal });
+  async function consumeXlsxBuffer(raw: Buffer): Promise<void> {
     const zip = await loadBoundedOfficeZip(raw);
     const tracker = { totalUncompressedBytes: 0 };
     // ExcelJS also inflates media and auxiliary entries. Validate before giving it the archive.
@@ -395,6 +399,43 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
         table.finish();
       }
     }
+  }
+
+  if (ext === ".xlsx" || ext === ".xlsm") {
+    const raw = await readFile(opts.filePath, { signal: opts.signal });
+    await consumeXlsxBuffer(raw);
+  } else if (ext === ".xls") {
+    const raw = await readFile(opts.filePath, { signal: opts.signal });
+    let parsed: ReturnType<typeof parseLegacyXlsBuffer> | null = null;
+    try {
+      parsed = parseLegacyXlsBuffer(raw);
+    } catch (err) {
+      if (err instanceof LegacyXlsNeedsSofficeError) {
+        const converted = await convertLegacyOfficeViaSoffice(opts.filePath, "xlsx", opts.signal);
+        await consumeXlsxBuffer(converted);
+      } else {
+        throw err;
+      }
+    }
+    if (parsed) {
+      if (parsed.format === "ooxml-zip") {
+        await consumeXlsxBuffer(raw);
+      } else {
+        out.sheets = parsed.sheets.map((ws) => ws.name);
+        for (const ws of parsed.sheets) {
+          opts.signal?.throwIfAborted();
+          const selected = !sheet || sheet.toLowerCase() === ws.name.toLowerCase();
+          if (!selected) continue;
+          const table = visit(ws.name);
+          const rowNumbers = [...ws.rows.keys()].sort((a, b) => a - b);
+          for (const number of rowNumbers) {
+            const cells = ws.rows.get(number);
+            if (cells?.length) table.row(number, cells);
+          }
+          table.finish();
+        }
+      }
+    }
   } else {
     const name = ext === ".tsv" ? "TSV" : "CSV";
     out.sheets = [name];
@@ -413,7 +454,8 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
       table.finish();
     }
   }
-  if (!locations.length) throw new Error(`未找到工作表（可用工作表：${out.sheets.join("、") || "无"}）`);
+  if (!locations.length)
+    throw new Error(`未找到工作表（可用工作表：${(out.sheets ?? []).join("、") || "无"}）`);
   out.location = locations.join(", ") + (filter ? ` filter=${JSON.stringify(filter)}` : "");
   if (opts.mode !== "catalog") output.finish(out);
   return out;
