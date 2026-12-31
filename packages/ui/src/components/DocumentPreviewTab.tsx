@@ -37,6 +37,7 @@ import {
   isTranscribableMediaExt,
   useMediaTranscribeRunner,
 } from "./MediaTranscribeActions.js";
+import { OfficeDraftBanner } from "./OfficeDraftBanner.js";
 import {
   matchesDeletedPath,
   observeHiddenMediaPause,
@@ -689,6 +690,18 @@ function DocumentPreviewFile({
     return loadContent(false, true);
   };
 
+  const handleApplyOfficeDraft = async (aiDraft: CanvasDraftRecord) => {
+    lastSelfSaveAtRef.current = Date.now();
+    const res = await getVeloomClient().files.applyDraft(aiDraft.draftId, projectRoot);
+    if (!res.ok) {
+      toast.error(res.error || t("dr.pane.applyDraftFailed"));
+      return;
+    }
+    toast.success(t("dr.pane.applyDraftOk", { target: aiDraft.targetId }));
+    await handleReloadAfterEdit();
+    await onRefreshDrafts?.();
+  };
+
   const handleExitCsvSourceMode = () => {
     void (async () => {
       if (!(await flushAllAutoSaves(tabAutoSaveScope))) return;
@@ -771,6 +784,15 @@ function DocumentPreviewFile({
             </button>
           </div>
         </div>
+      )}
+
+      {(isOffice || isSheet) && (
+        <OfficeDraftBanner
+          projectRoot={projectRoot}
+          drafts={fileDrafts}
+          onApplyDraft={handleApplyOfficeDraft}
+          onRejectDraft={handleRejectAiDraft}
+        />
       )}
 
       <div className="dp-body" key={editorGeneration} inert={diskReloadPending}>

@@ -19,6 +19,7 @@ import type {
   TurnStage,
   UsageInfo,
 } from "./CoreTypes.js";
+import type { OfficeDraftMeta } from "./OfficeDraftTypes.js";
 import type { PersonalSkillReviewDraft, PluginAuthProbeResult } from "./PluginMarketplaceTypes.js";
 
 export interface FileEntry {
@@ -155,7 +156,7 @@ export interface CanvasDraftRecord {
   draftId: string;
   targetId: string;
   filePath: string;
-  kind?: "text" | "mindmap";
+  kind?: "text" | "mindmap" | "office";
   originalText: string;
   replacement: string;
   rationale: string;
@@ -163,6 +164,7 @@ export interface CanvasDraftRecord {
   createdAt: string;
   baseRevision?: string;
   projectRoot?: string;
+  officeMeta?: OfficeDraftMeta;
 }
 
 export interface DraftResolutionInput {

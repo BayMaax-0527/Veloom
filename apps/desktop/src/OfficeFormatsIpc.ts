@@ -1,12 +1,10 @@
 import type {
-  DocumentCompareRequest,
   ExportMarkdownTableXlsxInput,
   ExportMarkdownTableXlsxResult,
   MergeFilesToPdfInput,
   PackCleanZipInput,
 } from "@veloom/shared";
 import { exportMarkdownTableXlsx } from "./ChatTableExportXlsx.js";
-import { compareWorkspaceDocuments } from "./DocumentCompareEngine.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { markAppWritten } from "./MainRuntimeWorkspace.js";
 import { mergeWorkspaceFilesToPdf, packWorkspaceCleanZip } from "./WorkspaceBatchPackOps.js";
@@ -38,33 +36,6 @@ export function registerOfficeFormatsIpc(
       protectedFilePatterns: policy?.protectedFilePatterns,
       assertInside,
     });
-  });
-
-  handle("veloom:files:compareDocuments", async (_e, input: DocumentCompareRequest) => {
-    try {
-      const safeRoot = await assertInside(input.projectRoot, input.projectRoot);
-      const safeBase = await assertInside(input.basePath, safeRoot);
-      const safeTarget = await assertInside(input.targetPath, safeRoot);
-      const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
-      return await compareWorkspaceDocuments(
-        {
-          projectRoot: safeRoot,
-          basePath: safeBase,
-          targetPath: safeTarget,
-          sheetAlignMode: input.sheetAlignMode,
-        },
-        {
-          dataDir: rt.dataDir,
-          allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
-          protectedFilePatterns: policy?.protectedFilePatterns,
-        }
-      );
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
   });
 
   handle("veloom:files:mergeFilesToPdf", async (_e, input: MergeFilesToPdfInput) => {

@@ -15,14 +15,6 @@ import {
   setVeloomClient,
 } from "../services/VeloomClient.js";
 import { ComposerAttachmentRail } from "./ChatAttachments.js";
-import {
-  clearCompareEventState,
-  type DocumentCompareResult,
-  getPendingCompareBase,
-  setPendingCompareBase,
-} from "./DocumentCompareEvents.js";
-import { buildDocumentCompareMenuItems } from "./DocumentCompareMenu.js";
-import { DocumentComparePanel } from "./DocumentComparePanel.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import { ArchivePreviewStage } from "./ArchivePreviewStage.js";
 import type { ZipArchivePreviewData } from "./ExtraFormatTypes.js";
@@ -102,13 +94,11 @@ function MediaTranscribeHarness({
 describe("AuditTwoBatchHardeningUi", () => {
   beforeEach(() => {
     setActiveLocale("zh-CN");
-    clearCompareEventState();
   });
 
   afterEach(() => {
     cleanup();
     resetVeloomClient();
-    clearCompareEventState();
     vi.restoreAllMocks();
   });
 
@@ -657,71 +647,6 @@ describe("AuditTwoBatchHardeningUi", () => {
       Object.defineProperty(audio!, "duration", { value: 120, configurable: true });
       fireEvent.loadedMetadata(audio!);
       expect(audio!.currentTime).toBe(42);
-    });
-  });
-
-  describe("7. DocumentComparePanel !canCompare race & cross-project base clear", () => {
-    it("aborts in-flight compare when canCompare flips false and clears base across projects", async () => {
-      const pending = deferred<DocumentCompareResult>();
-      const compareDocuments = vi.fn(() => pending.promise);
-      const filesA = [makeFile("v1.docx", "/workspace/projA"), makeFile("v2.docx", "/workspace/projA")];
-      setVeloomClient({
-        files: {
-          listProjectFiles: vi.fn(async () => filesA),
-          compareDocuments,
-        },
-      } as unknown as VeloomApi);
-
-      // Cross-project menu check: Project A pending base must NOT appear for Project B
-      setPendingCompareBase(filesA[0]!.path);
-      const projBItems = buildDocumentCompareMenuItems(
-        makeFile("other.docx", "/workspace/projB"),
-        undefined,
-        "/workspace/projB"
-      );
-      expect(projBItems.some((it) => it && "label" in it && it.label.includes("v1.docx"))).toBe(false);
-
-      const { rerender } = render(
-        <DocumentComparePanel
-          projectRoot="/workspace/projA"
-          active
-          initialFiles={filesA}
-          initialBasePath={filesA[0]!.path}
-          initialTargetPath={filesA[1]!.path}
-        />
-      );
-
-      await waitFor(() => expect(compareDocuments).toHaveBeenCalledTimes(1));
-
-      // Flip canCompare -> false mid-flight by clearing target select
-      fireEvent.change(screen.getByTestId("compare-target-select"), { target: { value: "" } });
-      expect(screen.getByTestId("compare-empty-hint")).toBeTruthy();
-
-      // Late resolution must NOT repopulate stale result
-      await act(async () => {
-        pending.resolve({
-          ok: true,
-          kind: "text",
-          summary: {
-            addedCount: 1,
-            removedCount: 0,
-            modifiedCount: 0,
-            totalChanges: 1,
-            identical: false,
-            elapsedMs: 5,
-          },
-          textHunks: [{ id: "h1", kind: "added", locationLabel: "P1", baseText: "", targetText: "Stale" }],
-          aiReviewPrompt: "Review stale",
-        });
-        await Promise.resolve();
-      });
-      expect(screen.queryByTestId("compare-text-hunk")).toBeNull();
-      expect(screen.getByTestId("compare-empty-hint")).toBeTruthy();
-
-      // Switching projectRoot clears pending compare base state
-      setPendingCompareBase(filesA[0]!.path);
-      rerender(<DocumentComparePanel projectRoot="/workspace/projB" active />);
-      expect(getPendingCompareBase()).toBeNull();
     });
   });
 

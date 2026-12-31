@@ -590,6 +590,11 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         ...toolBase,
         documentScopes: input.documentScopes,
         dataDir: input.dataDir,
+        draftsDir: input.draftsDir,
+        defaultOfficeDraftMode: !task && Boolean(input.capabilities?.openWorkbenchView) ? "propose" : "apply",
+        onDraftProposed: async () => {
+          await input.onDraft();
+        },
         proxyEnabled: input.proxyEnabled,
         resolveProxyActive: input.resolveProxyActive,
         verifyProxyDns: !task,

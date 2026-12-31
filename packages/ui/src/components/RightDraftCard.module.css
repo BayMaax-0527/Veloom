@@ -1,0 +1,159 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .draftCard {
+    background: var(--vl-card-fill);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-lg);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .draftCardFocused {
+    border-color: var(--vl-accent);
+  }
+
+  .cardHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--vl-subtle);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+  }
+
+  .headerMeta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .kindBadge {
+    flex-shrink: 0;
+    padding: 2px 6px;
+    border-radius: var(--vl-radius-xs);
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-semibold);
+  }
+
+  .filePath {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+  }
+
+  .statsGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    font-family: var(--mono);
+    font-size: var(--vl-text-2xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .statAdd {
+    color: var(--vl-success-ink);
+  }
+
+  .statDel {
+    color: var(--vl-danger);
+  }
+
+  .statMod {
+    color: var(--vl-accent);
+  }
+
+  .layoutToggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    flex-shrink: 0;
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-surface);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-2xs);
+    cursor: pointer;
+  }
+
+  .layoutToggle:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .rationale {
+    padding: 8px 12px;
+    font-size: var(--vl-text-xs);
+    line-height: 1.5;
+    color: var(--vl-ink-2);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+  }
+
+  .diffViewport {
+    max-height: 360px;
+    overflow: auto;
+    font-family: var(--mono);
+    font-size: var(--vl-text-xs);
+    line-height: 1.55;
+    background: var(--vl-surface);
+  }
+
+  .anchorCol {
+    width: 96px;
+    padding: 2px 6px;
+    text-align: right;
+    color: var(--vl-muted);
+    user-select: none;
+    vertical-align: top;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-right: var(--vl-border-width) solid var(--vl-border-l2);
+  }
+
+  .wordAdd {
+    text-decoration: none;
+    background: color-mix(in srgb, var(--vl-success) 26%, transparent);
+    border-radius: var(--vl-radius-xs);
+    padding: 0 2px;
+  }
+
+  .wordDel {
+    text-decoration: line-through;
+    background: color-mix(in srgb, var(--vl-danger) 24%, transparent);
+    border-radius: var(--vl-radius-xs);
+    padding: 0 2px;
+  }
+
+  .truncatedNote {
+    padding: 6px 12px;
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    background: var(--vl-subtle);
+    border-top: var(--vl-border-width) solid var(--vl-border-l2);
+  }
+
+  .cardFooter {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--vl-subtle);
+    border-top: var(--vl-border-width) solid var(--vl-border-l2);
+  }
+}

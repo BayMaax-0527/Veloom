@@ -1,7 +1,6 @@
 import type { CanvasDraftRecord, GitDiffResult, GitFileChange, GitStatusResult } from "@veloom/shared";
 import {
   ArrowLeft,
-  Check,
   Columns2,
   ExternalLink,
   FileDiff,
@@ -16,15 +15,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
-import { consumePendingCompareOpen, subscribeDocumentCompare } from "./DocumentCompareEvents.js";
-import { DocumentComparePanel } from "./DocumentComparePanel.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { buildDiffRows, parsePatchHunks, statusBadge } from "./RightChangesDiffHelpers.js";
 import styles from "./RightChangesTab.module.css";
+import { RightDraftCard } from "./RightDraftCard.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
+import { peekPendingWorkbenchFocus, subscribeWorkbenchFocus } from "./WorkbenchFocusEvents.js";
 
-type ChangesSubTab = "git" | "drafts" | "compare";
+type ChangesSubTab = "git" | "drafts";
 
 interface RightChangesTabProps {
   projectRoot: string | null;
@@ -54,15 +53,18 @@ export function RightChangesTab({
   onSendDiffToChat,
 }: RightChangesTabProps) {
   const { t } = useT();
-  const initialPendingCompareRef = useRef<boolean | null>(null);
-  if (initialPendingCompareRef.current === null) {
-    initialPendingCompareRef.current = consumePendingCompareOpen();
-  }
-  const [subTab, setSubTab] = useState<ChangesSubTab>(
-    initialPendingCompareRef.current ? "compare" : initialSubTab
+  const initialFocusRef = useRef(peekPendingWorkbenchFocus());
+  const [subTab, setSubTab] = useState<ChangesSubTab>(() => {
+    const pending = initialFocusRef.current;
+    if (pending?.view === "changes_drafts") return "drafts";
+    if (pending?.view === "changes_git") return "git";
+    return initialSubTab;
+  });
+  const [focusedDraftId, setFocusedDraftId] = useState<string | null>(() =>
+    initialFocusRef.current?.view === "changes_drafts" ? (initialFocusRef.current.draftId ?? null) : null
   );
-  const userPickedSubTabRef = useRef(initialPendingCompareRef.current);
-  const autoSwitchedCompareRef = useRef(false);
+  const userPickedSubTabRef = useRef(Boolean(initialFocusRef.current));
+  const autoSwitchedDraftsRef = useRef(false);
   const prevSubTabTriggerRef = useRef<{ tab: ChangesSubTab; seq: number | undefined }>({
     tab: initialSubTab,
     seq: subTabSeq,
@@ -79,10 +81,16 @@ export function RightChangesTab({
     setSubTab(initialSubTab);
   }, [initialSubTab, subTabSeq]);
   useEffect(() => {
-    return subscribeDocumentCompare(() => {
-      consumePendingCompareOpen();
-      userPickedSubTabRef.current = true;
-      setSubTab("compare");
+    return subscribeWorkbenchFocus((req) => {
+      if (req.view === "changes_drafts") {
+        userPickedSubTabRef.current = true;
+        setSubTab("drafts");
+        setFocusedDraftId(req.draftId ?? null);
+      } else if (req.view === "changes_git") {
+        userPickedSubTabRef.current = true;
+        setSubTab("git");
+        setFocusedDraftId(null);
+      }
     });
   }, []);
   const [status, setStatus] = useState<GitStatusResult | null>(null);
@@ -143,27 +151,27 @@ export function RightChangesTab({
     prevResetRootRef.current = projectRoot;
     diffSeqRef.current += 1;
     userPickedSubTabRef.current = false;
-    autoSwitchedCompareRef.current = false;
+    autoSwitchedDraftsRef.current = false;
+    setFocusedDraftId(null);
     setSelectedFile(null);
     setDiffData(null);
     setDiffLoading(false);
   }, [projectRoot]);
 
-  // In non-Git folders with no pending AI drafts, default to Document Compare instead of an empty Git error
+  // In non-Git folders, default to Pending Drafts instead of an empty Git error
   useEffect(() => {
     if (
       !loading &&
       status &&
       !status.isRepo &&
-      drafts.length === 0 &&
       subTab === "git" &&
       !userPickedSubTabRef.current &&
-      !autoSwitchedCompareRef.current
+      !autoSwitchedDraftsRef.current
     ) {
-      autoSwitchedCompareRef.current = true;
-      setSubTab("compare");
+      autoSwitchedDraftsRef.current = true;
+      setSubTab("drafts");
     }
-  }, [loading, status, drafts.length, subTab]);
+  }, [loading, status, subTab]);
 
   useEffect(() => {
     if (active) void loadGitStatus();
@@ -199,7 +207,7 @@ export function RightChangesTab({
 
   // Register unified left-edge Send-to-AI action
   useEffect(() => {
-    if (!onRegisterSendAction || subTab === "compare") return;
+    if (!onRegisterSendAction) return;
     if (active && onSendDiffToChat && subTab === "git" && status?.isRepo) {
       if (selectedFile) {
         if (diffData && !diffData.isBinary) {
@@ -415,6 +423,17 @@ export function RightChangesTab({
             },
       ]
     : [
+        ...(subTab === "drafts" && drafts.length > 0
+          ? [
+              {
+                id: "draft-diff-layout",
+                label: diffLayout === "unified" ? t("dr.git.splitDiff") : t("dr.git.unifiedDiff"),
+                icon: diffLayout === "unified" ? <Columns2 size={13} /> : <Rows2 size={13} />,
+                priority: 15,
+                onSelect: () => setDiffLayout((m) => (m === "unified" ? "split" : "unified")),
+              } satisfies ToolbarActionItem,
+            ]
+          : []),
         ...(subTab === "git" && status?.isRepo && status.branch
           ? [
               {
@@ -501,15 +520,6 @@ export function RightChangesTab({
                   setSubTab("drafts");
                 },
               },
-              {
-                id: "compare",
-                label: t("dr.compare.tabLabel"),
-                active: subTab === "compare",
-                onSelect: () => {
-                  userPickedSubTabRef.current = true;
-                  setSubTab("compare");
-                },
-              },
             ]}
           />
         )}
@@ -520,80 +530,24 @@ export function RightChangesTab({
       </header>
 
       <div className="dp-body vl-changes-body">
-        {subTab === "compare" ? (
-          <DocumentComparePanel
-            projectRoot={projectRoot}
-            active={active}
-            onRegisterSendAction={onRegisterSendAction}
-            onSendToChat={onSendDiffToChat}
-          />
-        ) : subTab === "drafts" ? (
+        {subTab === "drafts" ? (
           drafts.length === 0 ? (
             <div className="dp-placeholder">{t("dr.git.noDrafts")}</div>
           ) : (
             <div className="vl-changes-scroll">
-              {drafts.map((draft) => {
-                const rawPath = draft.filePath?.replace(/\\/g, "/") ?? "";
-                const cleanRoot = projectRoot?.replace(/\\/g, "/").replace(/\/+$/, "") ?? "";
-                const rootPrefix = cleanRoot ? `${cleanRoot}/` : "";
-                const friendlyPath =
-                  rawPath && rootPrefix && rawPath.startsWith(rootPrefix)
-                    ? rawPath.slice(rootPrefix.length).replace(/^\/+/, "") ||
-                      rawPath.split("/").pop() ||
-                      draft.targetId
-                    : rawPath
-                      ? rawPath.split("/").filter(Boolean).pop() || draft.targetId
-                      : draft.targetId;
-                return (
-                  <div className="draft-card" key={draft.draftId}>
-                    <div className="draft-card-head">
-                      <span className="draft-card-kind">
-                        {draft.kind === "mindmap" ? t("dr.git.mindmapDraft") : t("dr.git.aiDraft")}
-                      </span>
-                      <span className="draft-card-path" title={draft.filePath || draft.targetId}>
-                        {friendlyPath}
-                      </span>
-                    </div>
-                    {draft.rationale && <div className="draft-rationale">{draft.rationale}</div>}
-                    {draft.kind !== "mindmap" && (
-                      <div className="draft-diff">
-                        {draft.originalText && (
-                          <pre className="draft-diff-old">- {draft.originalText.slice(0, 420)}</pre>
-                        )}
-                        <pre className="draft-diff-new">+ {draft.replacement.slice(0, 600)}</pre>
-                      </div>
-                    )}
-                    <div className="draft-actions">
-                      <button
-                        type="button"
-                        className="vl-modal-text-btn is-danger vl-rev-btn-reject"
-                        onClick={() => void onRejectDraft(draft.draftId)}
-                      >
-                        {t("dr.git.rejectDraft")}
-                      </button>
-                      {draft.kind !== "mindmap" && (
-                        <button
-                          type="button"
-                          className="vl-modal-pill-btn vl-rev-btn-accept"
-                          onClick={() => void onApplyDraft(draft)}
-                        >
-                          <Check size={12} />
-                          <span>{t("dr.git.applyDraft")}</span>
-                        </button>
-                      )}
-                      {draft.filePath && (
-                        <button
-                          type="button"
-                          className="vl-modal-pill-btn is-primary vl-rev-btn-accept"
-                          onClick={() => onOpenFile(draft.filePath)}
-                        >
-                          <span>{t("dr.git.reviewInEditor")}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              {drafts.map((draft) => (
+                <RightDraftCard
+                  key={draft.draftId}
+                  draft={draft}
+                  projectRoot={projectRoot}
+                  layout={diffLayout}
+                  focused={focusedDraftId === draft.draftId}
+                  onToggleLayout={() => setDiffLayout((m) => (m === "unified" ? "split" : "unified"))}
+                  onOpenFile={(filePath) => onOpenFile(filePath)}
+                  onApplyDraft={onApplyDraft}
+                  onRejectDraft={onRejectDraft}
+                />
+              ))}
             </div>
           )
         ) : selectedFile ? (

@@ -3,6 +3,7 @@ export * from "./CliAgentTypes.js";
 export * from "./UsageTypes.js";
 export * from "./PluginMarketplaceTypes.js";
 export * from "./WorkspaceTypes.js";
+export * from "./OfficeDraftTypes.js";
 export * from "./PdfTypes.js";
 export * from "./OfficeEditTypes.js";
 export * from "./BridgeTypes.js";

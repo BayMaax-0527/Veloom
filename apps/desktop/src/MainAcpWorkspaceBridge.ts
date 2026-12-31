@@ -33,7 +33,14 @@ import {
   selectPlanSafeAcpMode,
 } from "./MainAcpConfig.js";
 import { syncInitialAcpModelWithPolicy } from "./MainAcpGuards.js";
-import { type LiveSessionEntry, type MainRuntime, markAppWritten, sendEvent } from "./MainRuntime.js";
+import {
+  type LiveSessionEntry,
+  type MainRuntime,
+  markAppWritten,
+  sendEvent,
+  syncNewDraftsFromDisk,
+} from "./MainRuntime.js";
+import { stageOfficeEditDraft } from "./OfficeDraftStaging.js";
 import {
   detectNativeCuaFromHandshake,
   recordNativeCuaSignal,
@@ -228,7 +235,36 @@ export async function openAcpWorkspaceBridge(
         query
       );
     },
-    createAcpHostWorkspaceToolHandler({ rt, sessionId, project, entry, isLoomi: isLoomiAcp })
+    createAcpHostWorkspaceToolHandler({ rt, sessionId, project, entry, isLoomi: isLoomiAcp }),
+    isLoomiAcp
+      ? undefined
+      : async (stageReq, reqSignal) => {
+          const eventSessionId = entry.activeEventSessionId ?? sessionId;
+          const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
+          if (!entry.inTurn || !turn || turn.signal.aborted || reqSignal.aborted) {
+            return { isError: true, outputText: "当前会话不可用或已停止" };
+          }
+          if (rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
+            return { isError: true, outputText: "计划模式下禁止修改 Office 文档，请先退出计划模式。" };
+          }
+          const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          const res = await stageOfficeEditDraft({
+            tool: stageReq.tool,
+            rawPath: stageReq.path,
+            ops: stageReq.ops,
+            rationale: stageReq.rationale,
+            projectRoot: project.path,
+            draftsDir: rt.draftsDir,
+            dataDir: rt.dataDir,
+            documentScopes: entry.activeDocumentScopes,
+            permissionPolicy,
+            signal: AbortSignal.any([turn.signal, reqSignal]),
+            onDraftProposed: async () => {
+              await syncNewDraftsFromDisk(rt);
+            },
+          });
+          return { outputText: res.outputText, isError: Boolean(res.isError) };
+        }
   );
   entry.closeSessionBridges = approval.close;
 

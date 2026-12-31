@@ -8,7 +8,6 @@ import ExcelJS from "exceljs";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { compareWorkspaceDocuments } from "../apps/desktop/src/DocumentCompareEngine.js";
-import { OFFICE_FOUNDATIONS_IPC_SCHEMAS } from "../apps/desktop/src/IpcOfficeFoundationsSchemas.js";
 
 async function makeTempWorkspace(prefix: string): Promise<string> {
   const base = await realpath(tmpdir()).catch(() => tmpdir());
@@ -24,50 +23,6 @@ async function createSimplePdf(filePath: string, pages: string[]): Promise<void>
   }
   await writeFile(filePath, await pdf.save());
 }
-
-test("Wave 5 Zod schema strictly validates veloom:files:compareDocuments arguments", () => {
-  const schema = OFFICE_FOUNDATIONS_IPC_SCHEMAS["veloom:files:compareDocuments"];
-  assert.ok(schema, "Missing Zod schema for veloom:files:compareDocuments");
-
-  assert.equal(
-    schema.safeParse([{ projectRoot: "/ws", basePath: "/ws/a.docx", targetPath: "/ws/b.docx" }]).success,
-    true
-  );
-  assert.equal(
-    schema.safeParse([
-      {
-        projectRoot: "/ws",
-        basePath: "/ws/a.xlsx",
-        targetPath: "/ws/b.xlsx",
-        sheetAlignMode: "first_column_key",
-      },
-    ]).success,
-    true
-  );
-  assert.equal(
-    schema.safeParse([
-      {
-        projectRoot: "/ws",
-        basePath: "/ws/a.xlsx",
-        targetPath: "/ws/b.xlsx",
-        sheetAlignMode: "invalid_mode",
-      },
-    ]).success,
-    false
-  );
-  assert.equal(
-    schema.safeParse([
-      {
-        projectRoot: "/ws",
-        basePath: "/ws/a.docx",
-        targetPath: "/ws/b.docx",
-        extraField: true,
-      },
-    ]).success,
-    false
-  );
-  assert.equal(schema.safeParse([{ projectRoot: "", basePath: "/a", targetPath: "/b" }]).success, false);
-});
 
 test("DocumentCompareEngine detects added, removed, and word-level modified clauses across real .docx, .md, and .pdf contracts", async () => {
   const root = await makeTempWorkspace("veloom-wave5-doc-");

@@ -23,7 +23,7 @@ import {
   readDocumentTool,
 } from "@veloom/shared/DocumentReader.js";
 import { readEditableText, resolveProjectPath, saveEditableText } from "@veloom/shared/ProjectFiles.js";
-import type { PermissionPolicy } from "@veloom/shared/Types.js";
+import type { CanvasDraftRecord, PermissionPolicy } from "@veloom/shared/Types.js";
 import type { WebSearchProviderId, WebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import { z } from "zod";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
@@ -140,6 +140,13 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
           type: "string",
           description: "Relative or absolute path to an existing .xlsx or .xlsm file inside the project",
         },
+        mode: {
+          type: "string",
+          enum: ["propose", "apply"],
+          description:
+            "Default 'propose' stages a non-destructive red/green diff draft for user review; 'apply' overwrites in place.",
+        },
+        rationale: { type: "string", description: "Short summary of why this edit is proposed" },
         ops: {
           type: "array",
           description:
@@ -212,6 +219,13 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
           type: "string",
           description: "Relative or absolute path to an existing .docx file inside the project",
         },
+        mode: {
+          type: "string",
+          enum: ["propose", "apply"],
+          description:
+            "Default 'propose' stages a non-destructive red/green diff draft for user review; 'apply' overwrites in place.",
+        },
+        rationale: { type: "string", description: "Short summary of why this edit is proposed" },
         ops: {
           type: "array",
           description:
@@ -744,6 +758,9 @@ export interface ExtraWorkspaceToolContext {
   denied: () => ApiToolExecResult;
   onBeforeWrite?: (path: string) => Promise<void>;
   onWrite: (path: string) => void;
+  draftsDir?: string;
+  defaultOfficeDraftMode?: "propose" | "apply";
+  onDraftProposed?: (draft: CanvasDraftRecord) => Promise<void> | void;
 }
 
 export async function executeExtraWorkspaceTool(

@@ -1,6 +1,6 @@
 /**
- * Lightweight renderer pub/sub bus for `workbench_focus` events emitted by `veloom_open_workbench_view`.
- * Mirrors the minimal footprint of `DocumentCompareEvents.ts` so `RightWorkbenchPane.tsx` stays lean.
+ * Lightweight renderer pub/sub bus for `workbench_focus` events emitted by `veloom_open_workbench_view`
+ * and Office draft banner "View Diff" actions.
  */
 
 export interface WorkbenchFocusRequest {
@@ -17,9 +17,11 @@ type Listener = (req: WorkbenchFocusRequest) => void;
 
 const listeners = new Set<Listener>();
 let nextSeq = 1;
+let pendingFocus: WorkbenchFocusRequest | null = null;
 
 export function publishWorkbenchFocus(input: Omit<WorkbenchFocusRequest, "seq">): WorkbenchFocusRequest {
   const req: WorkbenchFocusRequest = { ...input, seq: nextSeq++ };
+  pendingFocus = req;
   for (const fn of listeners) {
     try {
       fn(req);
@@ -28,6 +30,20 @@ export function publishWorkbenchFocus(input: Omit<WorkbenchFocusRequest, "seq">)
     }
   }
   return req;
+}
+
+export function peekPendingWorkbenchFocus(): WorkbenchFocusRequest | null {
+  return pendingFocus;
+}
+
+export function consumePendingWorkbenchFocus(): WorkbenchFocusRequest | null {
+  const cur = pendingFocus;
+  pendingFocus = null;
+  return cur;
+}
+
+export function clearWorkbenchFocusState(): void {
+  pendingFocus = null;
 }
 
 export function subscribeWorkbenchFocus(listener: Listener): () => void {

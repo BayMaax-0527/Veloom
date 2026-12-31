@@ -40,6 +40,7 @@ import {
   useMediaTranscribeRunner,
 } from "./MediaTranscribeActions.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
+import { OfficeDraftBanner } from "./OfficeDraftBanner.js";
 import type { PromptAttachmentDocScope } from "./ScopedPreviewSelection.js";
 import { SpaceExtraFormatStage, SpaceExtraFormatToolbar } from "./SpaceExtraFormatStage.js";
 import {
@@ -343,6 +344,20 @@ export function SpaceViewEditorStage({
     await onRefreshDrafts?.();
   }
 
+  async function handleApplyOfficeDraft(aiDraft: CanvasDraftRecord) {
+    onMarkSelfSave?.(true);
+    const res = await getVeloomClient().files.applyDraft(aiDraft.draftId, project.path);
+    if (!res.ok) {
+      onMarkSelfSave?.(false);
+      onStatusMessage(res.error || t("dr.pane.applyDraftFailed"));
+      return;
+    }
+    onMarkSelfSave?.(true);
+    await onReloadFromDisk(true);
+    await onRefreshDrafts?.();
+    await onRefreshFiles();
+  }
+
   function handleRefineAiDraft(aiDraft: CanvasDraftRecord, instruction: string) {
     const refinePrompt = buildRefineDraftPrompt(aiDraft, instruction);
     if (onInlineAiRewrite) {
@@ -535,6 +550,15 @@ export function SpaceViewEditorStage({
             </button>
           </div>
         </div>
+      )}
+
+      {(kind === "office" || kind === "spreadsheet") && (
+        <OfficeDraftBanner
+          projectRoot={project.path}
+          drafts={fileDrafts}
+          onApplyDraft={handleApplyOfficeDraft}
+          onRejectDraft={handleRejectAiDraft}
+        />
       )}
 
       <div

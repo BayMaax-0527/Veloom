@@ -28,7 +28,6 @@ import { getVeloomClient } from "../services/VeloomClient.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { clearCompareEventState, subscribeDocumentCompare } from "./DocumentCompareEvents.js";
 import { clearEditorDraft, migrateEditorDraft } from "./EditorDrafts.js";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -71,6 +70,7 @@ import {
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
 import { subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
+import { useWorkbenchFocusBridge } from "./UseWorkbenchFocus.js";
 import {
   useWorkbenchDockSync,
   type WorkbenchDockSyncApi,
@@ -401,18 +401,6 @@ export function RightWorkbenchPane({
     setActiveTabId(existing?.id ?? "changes");
   }, []);
 
-  const prevCompareRootRef = useRef(projectRoot);
-  useEffect(() => {
-    if (prevCompareRootRef.current && prevCompareRootRef.current !== projectRoot) clearCompareEventState();
-    prevCompareRootRef.current = projectRoot;
-  }, [projectRoot]);
-
-  useEffect(() => {
-    return subscribeDocumentCompare(() => {
-      openOrFocusChanges();
-    });
-  }, [openOrFocusChanges]);
-
   const openTerminalTab = useCallback((replaceGuideId?: string) => {
     const id = `terminal:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
     const tab: RightTabItem = { id, kind: "terminal", title: translate("dr.pane.terminal") };
@@ -465,6 +453,8 @@ export function RightWorkbenchPane({
     },
     []
   );
+
+  useWorkbenchFocusBridge({ projectRoot, openOrFocusChanges, openFileInTab });
 
   const prevSessionIdRef = useRef<string | null | undefined>(activeSessionId);
   useEffect(() => {

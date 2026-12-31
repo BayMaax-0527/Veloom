@@ -57,8 +57,6 @@ import type { TerminalAttachResult, WorkbenchWindowApi, WorkbenchWindowId } from
 import type {
   ActiveCanvasState,
   CanvasDraftRecord,
-  DocumentCompareRequest,
-  DocumentCompareResult,
   DraftResolution,
   DraftResolutionInput,
   ExportMarkdownTableXlsxInput,
@@ -229,7 +227,6 @@ export interface VeloomApi {
     readOfficePreview: (filePath: string, projectRoot: string) => Promise<OfficePreviewData>;
     inspectZipEntries: (filePath: string, projectRoot: string) => Promise<ZipArchivePreviewData>;
     extractZipToSubfolder: (filePath: string, projectRoot: string) => Promise<ExtractZipResult>;
-    compareDocuments: (input: DocumentCompareRequest) => Promise<DocumentCompareResult>;
     mergeFilesToPdf: (input: MergeFilesToPdfInput) => Promise<MergeFilesToPdfResult>;
     packCleanZip: (input: PackCleanZipInput) => Promise<PackCleanZipResult>;
     inspectPdf: (filePath: string, projectRoot: string) => Promise<PdfInspectResult>;

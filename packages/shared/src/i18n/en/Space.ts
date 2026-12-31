@@ -309,10 +309,6 @@ export const EN_SPACE = {
   "sf.heic.loading": "Converting HEIC image preview…",
   "sf.heic.loadFailed": "Failed to preview HEIC image: {message}",
   "sf.sheet.legacyReadOnly": "Legacy .xls read-only",
-  "sf.compare.setAsBase": "Set as compare base",
-  "sf.compare.compareWithBase": "Compare with “{name}”",
-  "sf.compare.compareWithOther": "Compare with another file…",
-  "sf.compare.baseSetToast": "Set “{name}” as compare base; right-click another file to compare",
 
   // WorkspaceBatchPackMenu (Wave 6)
   "sf.batchPack.mergeToPdf": "Merge into PDF",

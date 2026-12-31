@@ -99,6 +99,18 @@ export type HostWorkspaceToolHandler = (
   signal: AbortSignal
 ) => Promise<HostWorkspaceToolResult>;
 
+export interface OfficeDraftStageRequest {
+  tool: "veloom_edit_xlsx" | "veloom_edit_docx" | "veloom_edit_pptx";
+  path: string;
+  ops: unknown[];
+  rationale?: string;
+}
+
+export type OfficeDraftStageHandler = (
+  input: OfficeDraftStageRequest,
+  signal: AbortSignal
+) => Promise<HostWorkspaceToolResult>;
+
 // Keep the authenticated request and the text envelope. Each page travels in order,
 // split at base64 boundaries when even one PNG would exceed the 4 MiB frame limit.
 const HOST_IMAGE_STREAM = "application/x-ndjson";
@@ -151,7 +163,8 @@ export async function openOfficeWriteApproval(
   approve: (path: string, signal: AbortSignal, summary?: string) => Promise<boolean>,
   onWritten?: (path: string) => void,
   loom?: LoomToolCall,
-  hostTool?: HostWorkspaceToolHandler
+  hostTool?: HostWorkspaceToolHandler,
+  stageOfficeDraft?: OfficeDraftStageHandler
 ) {
   const token = randomBytes(32).toString("hex");
   const privateDir = process.platform === "win32" ? null : await mkdtemp(join(tmpdir(), "vl-office-"));
@@ -163,6 +176,74 @@ export async function openOfficeWriteApproval(
   const server = createServer(async (req, res) => {
     if (!tokenMatches(token, extractBearerToken(req.headers.authorization))) {
       res.writeHead(401).end();
+      return;
+    }
+    if (req.url === "/office-draft" && req.method === "POST") {
+      if (!stageOfficeDraft) {
+        res.writeHead(501).end();
+        return;
+      }
+      const disconnected = new AbortController();
+      res.once("close", () => {
+        if (!res.writableEnded) disconnected.abort();
+      });
+      const signal = AbortSignal.any([lifecycle.signal, disconnected.signal]);
+      try {
+        const parts: Buffer[] = [];
+        let totalBytes = 0;
+        for await (const chunk of req) {
+          if (signal.aborted) {
+            res.writeHead(403).end();
+            return;
+          }
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.byteLength;
+          if (totalBytes > MAX_HOST_TOOL_REQUEST_BYTES) {
+            res.writeHead(413).end();
+            return;
+          }
+          parts.push(buf);
+        }
+        const parsed = JSON.parse(Buffer.concat(parts).toString("utf8")) as Partial<OfficeDraftStageRequest>;
+        if (
+          signal.aborted ||
+          (parsed.tool !== "veloom_edit_xlsx" &&
+            parsed.tool !== "veloom_edit_docx" &&
+            parsed.tool !== "veloom_edit_pptx") ||
+          typeof parsed.path !== "string" ||
+          !Array.isArray(parsed.ops)
+        ) {
+          res.writeHead(400).end();
+          return;
+        }
+        const result = await stageOfficeDraft(
+          {
+            tool: parsed.tool,
+            path: parsed.path,
+            ops: parsed.ops,
+            ...(typeof parsed.rationale === "string" ? { rationale: parsed.rationale } : {}),
+          },
+          signal
+        );
+        if (signal.aborted) {
+          res.writeHead(403).end();
+          return;
+        }
+        res
+          .writeHead(200, { "content-type": "application/json;charset=utf-8" })
+          .end(JSON.stringify({ outputText: result.outputText, isError: Boolean(result.isError) }));
+      } catch (err) {
+        if (signal.aborted) {
+          if (!res.headersSent) res.writeHead(403).end();
+          return;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        if (!res.headersSent) {
+          res
+            .writeHead(200, { "content-type": "application/json;charset=utf-8" })
+            .end(JSON.stringify({ outputText: message || "生成 Office 草稿失败", isError: true }));
+        }
+      }
       return;
     }
     if (req.url === "/host-tool" && req.method === "POST" && hostTool) {
@@ -527,6 +608,96 @@ export function invokeDesktopWorkspaceTool(
     };
     options?.signal?.addEventListener("abort", onAbort, { once: true });
     req.once("error", () => finish({ outputText: "无法连接 Veloom 工作台宿主", isError: true }));
+    req.end(body);
+  });
+}
+
+export function requestOfficeDraftStaging(
+  endpoint: string,
+  payload: OfficeDraftStageRequest,
+  options?: { explicitToken?: string; signal?: AbortSignal }
+): Promise<{ unsupported: true } | ({ unsupported?: false } & HostWorkspaceToolResult)> {
+  return new Promise((resolve) => {
+    if (options?.signal?.aborted) {
+      resolve({ outputText: "操作已取消", isError: true });
+      return;
+    }
+    const { socketPath, token } = parseAuthenticatedOfficeEndpoint(endpoint, options?.explicitToken);
+    if (!socketPath || !token) {
+      resolve({ unsupported: true });
+      return;
+    }
+    const body = Buffer.from(JSON.stringify(payload), "utf8");
+    if (body.byteLength > MAX_HOST_TOOL_REQUEST_BYTES) {
+      resolve({ outputText: "Office 编辑请求参数体积超出限制", isError: true });
+      return;
+    }
+    let settled = false;
+    const finish = (value: { unsupported: true } | ({ unsupported?: false } & HostWorkspaceToolResult)) => {
+      if (settled) return;
+      settled = true;
+      options?.signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const req = request(
+      {
+        socketPath,
+        path: "/office-draft",
+        method: "POST",
+        agent: false,
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json;charset=utf-8",
+          "content-length": String(body.byteLength),
+        },
+      },
+      (res) => {
+        if (res.statusCode === 501) {
+          res.resume();
+          finish({ unsupported: true });
+          return;
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          finish({ outputText: "当前会话未获准生成 Office 草稿", isError: true });
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (part) => {
+          const buf = Buffer.isBuffer(part) ? part : Buffer.from(part);
+          total += buf.byteLength;
+          if (total > MAX_HOST_TOOL_RESPONSE_BYTES) {
+            res.destroy();
+            finish({ outputText: "草稿结果体积超出限制", isError: true });
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.once("error", () => finish({ outputText: "读取 Office 草稿响应失败", isError: true }));
+        res.once("aborted", () => finish({ outputText: "Office 草稿请求已中断", isError: true }));
+        res.once("end", () => {
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+              outputText?: unknown;
+              isError?: unknown;
+            };
+            finish({
+              outputText: typeof parsed.outputText === "string" ? parsed.outputText : "",
+              isError: Boolean(parsed.isError),
+            });
+          } catch {
+            finish({ outputText: "解析 Office 草稿响应失败", isError: true });
+          }
+        });
+      }
+    );
+    const onAbort = () => {
+      req.destroy();
+      finish({ outputText: "操作已取消", isError: true });
+    };
+    options?.signal?.addEventListener("abort", onAbort, { once: true });
+    req.once("error", () => finish({ unsupported: true }));
     req.end(body);
   });
 }

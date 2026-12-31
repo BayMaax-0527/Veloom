@@ -7,6 +7,7 @@ import { emptyAppendResult, officeEditPreview } from "@veloom/shared/OfficeEditP
 import { editPptxInPlace, type PptxEditOp } from "@veloom/shared/OfficeInPlaceEditor.js";
 import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
+import { stageOfficeEditDraft } from "./OfficeDraftStaging.js";
 import { type DocxEditOp, editDocxInPlace, editXlsxInPlace, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import type { ExtraWorkspaceToolContext } from "./WorkspaceToolsExtra.js";
@@ -24,6 +25,13 @@ export const OFFICE_EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
           type: "string",
           description: "Relative or absolute path to an existing .pptx file inside the project",
         },
+        mode: {
+          type: "string",
+          enum: ["propose", "apply"],
+          description:
+            "Default 'propose' stages a non-destructive red/green diff draft for user review; 'apply' overwrites in place.",
+        },
+        rationale: { type: "string", description: "Short summary of why this edit is proposed" },
         ops: {
           type: "array",
           description:
@@ -162,6 +170,23 @@ export async function executeOfficeExtraWorkspaceTool(
     const recheck = await guardDocumentEdit(ctx.projectRoot, rawPath, targetPath, grant, ctx.signal);
     const empty = name === "veloom_edit_xlsx" && emptyAppendResult(ops);
     if (empty) return { isError: true, outputText: JSON.stringify({ ...empty, relativePath: label }) };
+    const requestedMode =
+      args.mode === "apply" || args.mode === "propose" ? args.mode : (ctx.defaultOfficeDraftMode ?? "apply");
+    if (requestedMode === "propose" && ctx.draftsDir) {
+      return stageOfficeEditDraft({
+        tool: name,
+        rawPath,
+        ops,
+        rationale: typeof args.rationale === "string" ? args.rationale : undefined,
+        projectRoot: ctx.projectRoot,
+        draftsDir: ctx.draftsDir,
+        dataDir: ctx.dataDir,
+        documentScopes: ctx.documentScopes,
+        permissionPolicy: ctx.permissionPolicy,
+        signal: ctx.signal,
+        onDraftProposed: ctx.onDraftProposed,
+      });
+    }
     const formatLabel = name === "veloom_edit_xlsx" ? "Excel (" + extname(label) + ")" : "Word (.docx)";
     if (
       !(await ctx.permit({
@@ -215,6 +240,23 @@ export async function executeOfficeExtraWorkspaceTool(
     const label = relative(ctx.projectRoot, targetPath);
     const grant = ctx.documentScopes?.get(targetPath);
     const recheck = await guardDocumentEdit(ctx.projectRoot, rawPath, targetPath, grant, ctx.signal);
+    const requestedMode =
+      args.mode === "apply" || args.mode === "propose" ? args.mode : (ctx.defaultOfficeDraftMode ?? "apply");
+    if (requestedMode === "propose" && ctx.draftsDir) {
+      return stageOfficeEditDraft({
+        tool: "veloom_edit_pptx",
+        rawPath,
+        ops,
+        rationale: typeof args.rationale === "string" ? args.rationale : undefined,
+        projectRoot: ctx.projectRoot,
+        draftsDir: ctx.draftsDir,
+        dataDir: ctx.dataDir,
+        documentScopes: ctx.documentScopes,
+        permissionPolicy: ctx.permissionPolicy,
+        signal: ctx.signal,
+        onDraftProposed: ctx.onDraftProposed,
+      });
+    }
     if (
       !(await ctx.permit({
         kind: "edit",

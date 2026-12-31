@@ -10,10 +10,10 @@ import { PanelRightOpen } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { confirmAction } from "../components/ConfirmDialog.js";
-import { clearCompareEventState, subscribeDocumentCompare } from "../components/DocumentCompareEvents.js";
 import detachedStyles from "../components/DetachedWorkbenchWindow.module.css";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
+import { clearWorkbenchFocusState, subscribeWorkbenchFocus } from "../components/WorkbenchFocusEvents.js";
 import {
   mapAppNavTabToWorkbenchMainNavTab,
   mergeIncomingWorkbenchTabs,
@@ -82,12 +82,12 @@ function WorkbenchMainHostBridge({ app }: { app: AppState }) {
     if (prevProjectIdRef.current === activeProjectId) return;
     const hadPrev = prevProjectIdRef.current !== null;
     prevProjectIdRef.current = activeProjectId;
-    if (hadPrev) clearCompareEventState();
+    if (hadPrev) clearWorkbenchFocusState();
   }, [activeProjectId]);
 
-  // Open Chat + Right Pane automatically when user launches document comparison from Space
+  // Open Chat + Right Pane automatically when veloom_open_workbench_view or Office draft banner focuses right pane
   useEffect(() => {
-    return subscribeDocumentCompare(() => {
+    return subscribeWorkbenchFocus(() => {
       const current = appRef.current;
       if (current.navTab !== "chat") {
         void current.nav.setNavTab("chat");

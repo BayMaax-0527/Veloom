@@ -49,13 +49,6 @@ export const exportMarkdownTableXlsxInputSchema = z
 
 const nonEmptyPathArg = z.string().min(1).max(MAX_EXPORT_PROJECT_ROOT_CHARS);
 
-export const documentCompareRequestSchema = z.strictObject({
-  projectRoot: nonEmptyPathArg,
-  basePath: nonEmptyPathArg,
-  targetPath: nonEmptyPathArg,
-  sheetAlignMode: z.enum(["coordinate", "first_column_key"]).optional(),
-});
-
 export const mergeFilesToPdfInputSchema = z.strictObject({
   projectRoot: nonEmptyPathArg,
   filePaths: z.array(nonEmptyPathArg).min(2).max(64),
@@ -77,7 +70,6 @@ export const OFFICE_FOUNDATIONS_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>>
   "veloom:files:extractZipToSubfolder": z.tuple([nonEmptyPathArg, nonEmptyPathArg]),
   "veloom:surface:sendMail": z.tuple([surfaceSendMail]),
   "veloom:surface:createCalendarEvent": z.tuple([surfaceCreateCalendarEvent]),
-  "veloom:files:compareDocuments": z.tuple([documentCompareRequestSchema]),
   "veloom:files:mergeFilesToPdf": z.tuple([mergeFilesToPdfInputSchema]),
   "veloom:files:packCleanZip": z.tuple([packCleanZipInputSchema]),
 };

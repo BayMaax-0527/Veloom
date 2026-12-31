@@ -1,0 +1,42 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--vl-subtle);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+    flex-shrink: 0;
+  }
+
+  .summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink);
+  }
+
+  .summaryIcon {
+    flex-shrink: 0;
+    color: var(--vl-accent);
+  }
+
+  .summaryText {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+}

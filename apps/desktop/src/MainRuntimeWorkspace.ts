@@ -19,6 +19,7 @@ import {
   watchPooledProjectFile,
 } from "./FileWatcherPool.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { applyStagedOfficeDraft, rejectStagedOfficeDraft } from "./OfficeDraftStaging.js";
 import { type SendRendererEventOptions, sendTypedRendererEvent } from "./SecureIpcPush.js";
 
 export interface LiveSessionForegroundHooks {
@@ -342,7 +343,20 @@ export async function resolveCanvasDraft(
     if (!target.filePath || canonicalPathsEqualSync(file, root)) throw new Error("修订草稿未关联项目文件");
     let updatedContent: string | undefined;
     let revision: string | undefined;
-    if (params.status === "applied") {
+    if (target.kind === "office") {
+      if (params.status === "applied") {
+        const applied = await applyStagedOfficeDraft({
+          draft: target,
+          targetPath: file,
+          draftsDir: rt.draftsDir,
+        });
+        revision = applied.revision;
+        markAppWritten(rt, file);
+        rt.loomCore?.workspaceSaved?.(file);
+      } else {
+        await rejectStagedOfficeDraft({ draft: target, draftsDir: rt.draftsDir });
+      }
+    } else if (params.status === "applied") {
       const snapshot = await readEditableText(file);
       if (target.baseRevision && target.baseRevision !== snapshot.revision) {
         throw new Error("草稿生成后文件已变更，请核对最新内容并重新生成修订");
@@ -406,6 +420,9 @@ export async function syncNewDraftsFromDisk(rt: MainRuntime): Promise<void> {
     }
     if (trashItem) {
       for (const stale of candidates) {
+        if (stale.kind === "office") {
+          await rejectStagedOfficeDraft({ draft: stale, draftsDir: rt.draftsDir }).catch(() => {});
+        }
         const key = createHash("sha256").update(stale.draftId).digest("hex");
         await trashItem(join(rt.draftsDir, `${key}.json`)).catch(() => {});
       }

@@ -59,7 +59,6 @@ export function buildDetachedWorkbenchApi(api: VeloomApi) {
       readOfficePreview: api.files.readOfficePreview,
       inspectZipEntries: api.files.inspectZipEntries,
       extractZipToSubfolder: api.files.extractZipToSubfolder,
-      compareDocuments: api.files.compareDocuments,
       mergeFilesToPdf: api.files.mergeFilesToPdf,
       packCleanZip: api.files.packCleanZip,
       inspectPdf: api.files.inspectPdf,

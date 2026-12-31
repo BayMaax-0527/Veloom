@@ -36,7 +36,6 @@ import type React from "react";
 import { useCallback, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
-import { buildDocumentCompareMenuItems } from "./DocumentCompareMenu.js";
 import { FileActionMenu, type FileMenuAnchor, FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { isTranscribableMediaExt, useMediaTranscribeRunner } from "./MediaTranscribeActions.js";
@@ -430,11 +429,6 @@ export function SpaceViewCatalog({
             },
           ]
         : []),
-      ...buildDocumentCompareMenuItems(
-        entry,
-        (msg) => pushFloatingToast(msg, { scope: "app" }),
-        project.path
-      ),
       ...batchPack.buildContextMenuItems(entry, selection.entries),
       null,
       ...(!isInboxRoot

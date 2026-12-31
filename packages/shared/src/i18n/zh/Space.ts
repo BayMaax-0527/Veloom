@@ -306,10 +306,6 @@ export const ZH_SPACE = {
   "sf.heic.loading": "正在转换 HEIC 图片预览…",
   "sf.heic.loadFailed": "HEIC 图片预览失败：{message}",
   "sf.sheet.legacyReadOnly": "旧版 .xls 只读预览",
-  "sf.compare.setAsBase": "设为对比基准",
-  "sf.compare.compareWithBase": "与「{name}」对比",
-  "sf.compare.compareWithOther": "与另一文件对比…",
-  "sf.compare.baseSetToast": "已将「{name}」设为对比基准，右键另一文件即可对比",
 
   // WorkspaceBatchPackMenu (Wave 6)
   "sf.batchPack.mergeToPdf": "合并为 PDF",

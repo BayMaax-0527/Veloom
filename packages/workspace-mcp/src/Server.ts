@@ -37,7 +37,11 @@ import {
   registerHostWorkspaceTools,
   registerLoomWorkspaceTools,
 } from "./HostToolsRegistration.js";
-import { notifyOfficeFileWritten, requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
+import {
+  notifyOfficeFileWritten,
+  requestOfficeDraftStaging,
+  requestOfficeWriteApproval,
+} from "./OfficeWriteApproval.js";
 
 const stateFile = process.env.VELOOM_MCP_STATE_FILE;
 const draftsDir = process.env.VELOOM_DRAFTS_DIR;
@@ -586,6 +590,13 @@ if (projectRoot && canOfferOfficeTools()) {
         "rename_sheet { op:'rename_sheet', from, to }, delete_sheet { op:'delete_sheet', sheet }, add_sheet { op:'add_sheet', name, rows? }.",
       inputSchema: {
         path: z.string().describe("Relative path to an existing .xlsx file inside the project"),
+        mode: z
+          .enum(["propose", "apply"])
+          .optional()
+          .describe(
+            "Default 'propose' stages a non-destructive red/green diff draft; 'apply' overwrites in place."
+          ),
+        rationale: z.string().optional().describe("Short summary of why this edit is proposed"),
         ops: z
           .array(
             z
@@ -611,6 +622,20 @@ if (projectRoot && canOfferOfficeTools()) {
     async (input) => {
       const empty = emptyAppendResult(input.ops);
       if (empty) return { isError: true, content: [{ type: "text", text: JSON.stringify(empty) }] };
+      if (approvalEndpoint && input.mode !== "apply") {
+        const staged = await requestOfficeDraftStaging(approvalEndpoint, {
+          tool: "veloom_edit_xlsx",
+          path: input.path,
+          ops: input.ops,
+          ...(input.rationale ? { rationale: input.rationale } : {}),
+        });
+        if (!staged.unsupported) {
+          return {
+            ...(staged.isError ? { isError: true } : {}),
+            content: [{ type: "text", text: staged.outputText }],
+          };
+        }
+      }
       const { absPath, recheck, record } = await approveEdit(
         input.path,
         input.ops as unknown as (DocxEditOp | PptxEditOp | XlsxEditOp)[]
@@ -640,6 +665,13 @@ if (projectRoot && canOfferOfficeTools()) {
         "move_paragraph { op:'move_paragraph', matchText, occurrence?, direction }.",
       inputSchema: {
         path: z.string().describe("Relative path to an existing .docx file inside the project"),
+        mode: z
+          .enum(["propose", "apply"])
+          .optional()
+          .describe(
+            "Default 'propose' stages a non-destructive red/green diff draft; 'apply' overwrites in place."
+          ),
+        rationale: z.string().optional().describe("Short summary of why this edit is proposed"),
         ops: z
           .array(
             z
@@ -659,6 +691,20 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
+      if (approvalEndpoint && input.mode !== "apply") {
+        const staged = await requestOfficeDraftStaging(approvalEndpoint, {
+          tool: "veloom_edit_docx",
+          path: input.path,
+          ops: input.ops,
+          ...(input.rationale ? { rationale: input.rationale } : {}),
+        });
+        if (!staged.unsupported) {
+          return {
+            ...(staged.isError ? { isError: true } : {}),
+            content: [{ type: "text", text: staged.outputText }],
+          };
+        }
+      }
       const { absPath, recheck, record } = await approveEdit(
         input.path,
         input.ops as unknown as (DocxEditOp | PptxEditOp | XlsxEditOp)[]
@@ -689,6 +735,13 @@ if (projectRoot && canOfferOfficeTools()) {
         "replace_image { op:'replace_image', slideNumber, imageIndex, dataBase64, mimeType }.",
       inputSchema: {
         path: z.string().describe("Relative path to an existing .pptx file inside the project"),
+        mode: z
+          .enum(["propose", "apply"])
+          .optional()
+          .describe(
+            "Default 'propose' stages a non-destructive red/green diff draft; 'apply' overwrites in place."
+          ),
+        rationale: z.string().optional().describe("Short summary of why this edit is proposed"),
         ops: z
           .array(
             z
@@ -709,6 +762,20 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
+      if (approvalEndpoint && input.mode !== "apply") {
+        const staged = await requestOfficeDraftStaging(approvalEndpoint, {
+          tool: "veloom_edit_pptx",
+          path: input.path,
+          ops: input.ops,
+          ...(input.rationale ? { rationale: input.rationale } : {}),
+        });
+        if (!staged.unsupported) {
+          return {
+            ...(staged.isError ? { isError: true } : {}),
+            content: [{ type: "text", text: staged.outputText }],
+          };
+        }
+      }
       const { absPath, recheck, record } = await approveEdit(
         input.path,
         input.ops as unknown as (DocxEditOp | PptxEditOp | XlsxEditOp)[]
