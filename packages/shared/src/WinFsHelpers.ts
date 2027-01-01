@@ -586,9 +586,15 @@ export function canonicalPathsEqualSync(
     return false;
   }
   try {
-    const realA = realpathSync(nodePath.resolve(a));
-    const realB = realpathSync(nodePath.resolve(b));
-    return pathsEqual(realA, realB, platform);
+    const resolveReal = (p: string): string => {
+      const abs = nodePath.resolve(p);
+      try {
+        return (realpathSync.native ?? realpathSync)(abs);
+      } catch {
+        return realpathSync(abs);
+      }
+    };
+    return pathsEqual(resolveReal(a), resolveReal(b), platform);
   } catch {
     return false;
   }

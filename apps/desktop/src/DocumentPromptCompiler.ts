@@ -24,6 +24,7 @@ import {
 import {
   blockedPath,
   assertSameDocument,
+  isAuthorizedLocalPath,
   resolveAttachmentPath,
   type DocumentAccess,
 } from "./DocumentPromptAccess.js";
@@ -723,7 +724,7 @@ export async function compileFileAttachmentForPrompt(
         const target = await resolveAttachmentPath(path, params);
         if (
           !target?.info.isFile() ||
-          (!insideProject && !params.authorizedLocalPaths.has(target.readablePath))
+          (!insideProject && !isAuthorizedLocalPath(params.authorizedLocalPaths, target.readablePath))
         )
           throw new Error("图片未授权");
         return target.readablePath;

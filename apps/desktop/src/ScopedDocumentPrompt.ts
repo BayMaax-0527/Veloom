@@ -1,7 +1,12 @@
 import { formatDocScopeFallbackLabel, normalizeDocScope } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import type { PdfRegionRect, PromptAttachment } from "@veloom/shared/Types.js";
 import type { LocalRead } from "./CoreCaptureVision.js";
-import { assertSameDocument, resolveAttachmentPath, type DocumentAccess } from "./DocumentPromptAccess.js";
+import {
+  assertSameDocument,
+  isAuthorizedLocalPath,
+  resolveAttachmentPath,
+  type DocumentAccess,
+} from "./DocumentPromptAccess.js";
 import { formatManifestSections, type CompiledPromptAttachment } from "./DocumentPromptExtractors.js";
 import { readScopedStructuredDocument } from "./ScopedDocumentRead.js";
 
@@ -43,7 +48,7 @@ export async function compileScopedFileAttachment(
       const target = await resolveAttachmentPath(path, params);
       if (
         !target?.info.isFile() ||
-        (!insideProject && !params.authorizedLocalPaths.has(target.readablePath))
+        (!insideProject && !isAuthorizedLocalPath(params.authorizedLocalPaths, target.readablePath))
       ) {
         throw new Error("图片未授权");
       }

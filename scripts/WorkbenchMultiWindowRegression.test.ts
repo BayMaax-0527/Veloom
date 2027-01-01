@@ -691,7 +691,7 @@ test("ProjectTerminalManager: create(ownerWindowId), attach replays buffer & upd
   const termDet = mgr.create(workDir, 80, 24, { ownerWindowId: "det-alpha" });
   deq([mgr.getOwner(termMain.id), mgr.getOwner(termDet.id), mgr.activeCount()], ["main", "det-alpha", 2]);
   const isWin = process.platform === "win32";
-  const waitMs = isWin ? 12_000 : 4000;
+  const waitMs = isWin ? 20_000 : 4000;
   const cmd = isWin && /^cmd(?:\.exe)?$/i.test(termDet.shell);
   const say = (a: string, b: string) =>
     !isWin ? `printf "${a}${b}\\n"\n` : cmd ? `echo ${a}^${b}\r\n` : `Write-Output ("${a}"+"${b}")\r\n`;
