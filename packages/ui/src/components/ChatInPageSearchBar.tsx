@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef } from "react";
+import type { MessageRecord } from "@veloom/shared";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
-import type { MessageRecord } from "@veloom/shared";
 
 export interface ChatInPageSearchBarProps {
   open: boolean;
@@ -45,7 +45,21 @@ export function ChatInPageSearchBar({
 }: ChatInPageSearchBarProps) {
   const { t } = useT();
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const matchedIds = useMemo(() => findMatchingChatMessageIds(messages, query), [messages, query]);
+  const [debouncedQuery, setDebouncedQuery] = useState(query);
+  useEffect(() => {
+    if (!open || !query.trim()) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [open, query]);
+  const matchedIds = useMemo(
+    () => findMatchingChatMessageIds(messages, debouncedQuery),
+    [messages, debouncedQuery]
+  );
 
   useEffect(() => {
     if (!open) return;

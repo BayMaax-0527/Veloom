@@ -20,7 +20,8 @@ export type FileJob =
   | { type: "validate"; bytes: Uint8Array; entryName?: "state/workspace.json" | "state/project.json" }
   | { type: "cells"; ext: string; bytes: Uint8Array; limit: number }
   | { type: "sheet"; ext: string; bytes: Uint8Array; target?: SpreadsheetSearchLocation }
-  | { type: "generate"; input: XlsxGenerationInput };
+  | { type: "generate"; input: XlsxGenerationInput }
+  | { type: "pdfPages"; bytes: Uint8Array; maxPages: number };
 
 interface Results {
   export:
@@ -33,6 +34,7 @@ interface Results {
   cells: { text: string; location: SpreadsheetSearchLocation }[];
   sheet: SpreadsheetPreviewData;
   generate: Uint8Array;
+  pdfPages: Array<{ number: number; text: string; totalPages: number }>;
 }
 
 const DEFAULT_FILE_JOB_TIMEOUT_MS = 120_000;
@@ -63,7 +65,7 @@ export function runFileJob<J extends FileJob>(
       new Promise((resolve, reject) => {
         const source = import.meta.url.endsWith(".ts");
         const entry =
-          job.type === "generate" || job.type === "sheet" || job.type === "cells"
+          job.type === "generate" || job.type === "sheet" || job.type === "cells" || job.type === "pdfPages"
             ? "SheetWorker"
             : "BackupWorker";
         const worker = new Worker(

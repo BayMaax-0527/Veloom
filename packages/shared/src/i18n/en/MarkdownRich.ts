@@ -1,5 +1,6 @@
 export const EN_MARKDOWN_RICH = {
   "mr.doc.untitled": "Untitled Document",
+  "mr.mdEditor.largeFileRichGuard": "Document exceeds 250 KB; using source mode for responsive editing",
   "mr.common.close": "Close",
   "mr.common.cancel": "Cancel",
   "mr.common.save": "Save",

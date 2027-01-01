@@ -32,7 +32,8 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { movedEntry, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
@@ -63,6 +64,7 @@ import {
   FileTreeSearchResults,
   sortEntries,
 } from "./WorkspaceFileTreeParts.js";
+import { type FlatTreeRow, useWorkspaceTreeWindow } from "./WorkspaceFileTreeWindow.js";
 
 interface WorkspaceFileTreeProps {
   projectId?: string | null;
@@ -525,6 +527,12 @@ export function WorkspaceFileTree({
 
   const hasExpandedDirs = useMemo(() => Object.values(expandedDirs).some(Boolean), [expandedDirs]);
   const rootEntries = projectRoot ? (childrenByDir[projectRoot] ?? []) : [];
+  const {
+    scrollRef: treeScrollRef,
+    flattenedRows,
+    treeWindow,
+    onScrollCapture: handleTreeScroll,
+  } = useWorkspaceTreeWindow(rootEntries, childrenByDir, expandedDirs, loadingDirs, dirErrors);
   const batchPack = useWorkspaceBatchPack({
     projectRoot,
     onRefresh: refreshTree,
@@ -586,95 +594,76 @@ export function WorkspaceFileTree({
     );
   }
 
-  function renderNodes(entries: FileEntry[], depth: number): React.ReactNode {
-    return entries.map((entry) => {
-      const isExpanded = Boolean(expandedDirs[entry.path]);
-      const isActive = activeFilePath === entry.path;
-      const isLoadingDir = Boolean(loadingDirs[entry.path]);
-      const isRenaming = renamingEntry?.path === entry.path;
-      const children = childrenByDir[entry.path] ?? [];
-
+  function renderFlatRow(row: FlatTreeRow): React.ReactNode {
+    if (row.kind === "loading") {
       return (
-        <React.Fragment key={entry.path}>
-          {isRenaming ? (
-            <div className="rft-row rft-row-renaming" style={{ paddingLeft: 10 + depth * 14 }}>
-              <span className="rft-chevron">
-                {entry.isDirectory ? (
-                  isExpanded ? (
-                    <ChevronDown size={12} />
-                  ) : (
-                    <ChevronRight size={12} />
-                  )
-                ) : null}
-              </span>
-              <span className="rft-icon">
-                <FileTreeIcon entry={entry} expanded={isExpanded} />
-              </span>
-              {renameInput(entry)}
-            </div>
-          ) : (
-            <div
-              className={`rft-row-wrap ${isActive ? "active" : ""} ${
-                contextMenu?.entry.path === entry.path ? "menu-open" : ""
-              }`}
-              onContextMenu={(e) => {
-                openMenuAt(entry, e);
-              }}
-            >
-              <button
-                type="button"
-                className={`rft-row ${isActive ? "active" : ""} ${
-                  entry.name.startsWith(".") ? "hidden-item" : ""
-                }`}
-                style={{ paddingLeft: 10 + depth * 14 }}
-                title={entry.relativePath}
-                onClick={() => {
-                  if (entry.isDirectory) {
-                    void toggleDirectory(entry);
-                  } else {
-                    handleSelectFileEntry(entry);
-                  }
-                }}
-              >
-                <span className="rft-chevron">
-                  {entry.isDirectory ? (
-                    isExpanded ? (
-                      <ChevronDown size={12} />
-                    ) : (
-                      <ChevronRight size={12} />
-                    )
-                  ) : null}
-                </span>
-                <span className="rft-icon">
-                  <FileTreeIcon entry={entry} expanded={isExpanded} />
-                </span>
-                <span className="rft-name">{entry.name}</span>
-              </button>
-
-              {moreButton(entry)}
-            </div>
-          )}
-
-          {entry.isDirectory &&
-            isExpanded &&
-            (isLoadingDir && children.length === 0 ? (
-              <div className="rft-sub-note" style={{ paddingLeft: 32 + depth * 14 }}>
-                {t("sf.tree.loading")}
-              </div>
-            ) : dirErrors[entry.path] && children.length === 0 ? (
-              <div className="rft-sub-note" role="alert" style={{ paddingLeft: 32 + depth * 14 }}>
-                {dirErrors[entry.path]}
-              </div>
-            ) : children.length === 0 ? (
-              <div className="rft-sub-note" style={{ paddingLeft: 32 + depth * 14 }}>
-                {t("sf.tree.emptyFolder")}
-              </div>
-            ) : (
-              renderNodes(children, depth + 1)
-            ))}
-        </React.Fragment>
+        <div key={row.key} className="rft-sub-note" style={{ paddingLeft: 32 + (row.depth - 1) * 14 }}>
+          {t("sf.tree.loading")}
+        </div>
       );
-    });
+    }
+    if (row.kind === "error") {
+      return (
+        <div
+          key={row.key}
+          className="rft-sub-note"
+          role="alert"
+          style={{ paddingLeft: 32 + (row.depth - 1) * 14 }}
+        >
+          {row.message}
+        </div>
+      );
+    }
+    if (row.kind === "empty") {
+      return (
+        <div key={row.key} className="rft-sub-note" style={{ paddingLeft: 32 + (row.depth - 1) * 14 }}>
+          {t("sf.tree.emptyFolder")}
+        </div>
+      );
+    }
+    const { entry, depth } = row;
+    const isExpanded = Boolean(expandedDirs[entry.path]);
+    const isActive = activeFilePath === entry.path;
+    const isRenaming = renamingEntry?.path === entry.path;
+    if (isRenaming) {
+      return (
+        <div key={row.key} className="rft-row rft-row-renaming" style={{ paddingLeft: 10 + depth * 14 }}>
+          <span className="rft-chevron">
+            {entry.isDirectory ? isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
+          </span>
+          <span className="rft-icon">
+            <FileTreeIcon entry={entry} expanded={isExpanded} />
+          </span>
+          {renameInput(entry)}
+        </div>
+      );
+    }
+    return (
+      <div
+        key={row.key}
+        className={`rft-row-wrap ${isActive ? "active" : ""} ${
+          contextMenu?.entry.path === entry.path ? "menu-open" : ""
+        }`}
+        onContextMenu={(e) => openMenuAt(entry, e)}
+      >
+        <button
+          type="button"
+          className={`rft-row ${isActive ? "active" : ""} ${entry.name.startsWith(".") ? "hidden-item" : ""}`}
+          style={{ paddingLeft: 10 + depth * 14 }}
+          title={entry.relativePath}
+          onClick={() => (entry.isDirectory ? void toggleDirectory(entry) : handleSelectFileEntry(entry))}
+        >
+          <span className="rft-chevron">
+            {entry.isDirectory ? isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
+          </span>
+          <span className="rft-icon">
+            <FileTreeIcon entry={entry} expanded={isExpanded} />
+          </span>
+          <span className="rft-name">{entry.name}</span>
+        </button>
+        {moreButton(entry)}
+      </div>
+    );
   }
 
   const rootPath = projectRoot;
@@ -890,7 +879,14 @@ export function WorkspaceFileTree({
         />
       )}
 
-      <div className="rft-scroll" onScroll={() => contextMenu && setContextMenu(null)}>
+      <div
+        ref={treeScrollRef}
+        className="rft-scroll"
+        onScroll={(e) => {
+          if (contextMenu) setContextMenu(null);
+          handleTreeScroll(e.currentTarget);
+        }}
+      >
         {searchQuery.trim() ? (
           <FileTreeSearchResults
             loadingSearch={loadingSearch}
@@ -914,7 +910,13 @@ export function WorkspaceFileTree({
         ) : rootEntries.length === 0 ? (
           <div className="rft-sub-note">{t("sf.tree.emptyDir")}</div>
         ) : (
-          renderNodes(rootEntries, 0)
+          <>
+            {treeWindow.topSpacer > 0 && <div aria-hidden="true" style={{ height: treeWindow.topSpacer }} />}
+            {flattenedRows.slice(treeWindow.start, treeWindow.end).map(renderFlatRow)}
+            {treeWindow.bottomSpacer > 0 && (
+              <div aria-hidden="true" style={{ height: treeWindow.bottomSpacer }} />
+            )}
+          </>
         )}
       </div>
 

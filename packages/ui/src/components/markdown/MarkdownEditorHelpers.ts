@@ -36,7 +36,53 @@ export const SOURCE_TOOL_PRIORITY = [
   "hr",
 ] as const;
 
+export const MAX_READING_POSITIONS = 200;
 export const readingPositions = new Map<string, number>();
+
+export function rememberReadingPosition(
+  key: string,
+  position: number,
+  maxEntries = MAX_READING_POSITIONS
+): void {
+  readingPositions.delete(key);
+  readingPositions.set(key, position);
+  while (readingPositions.size > maxEntries) {
+    const oldest = readingPositions.keys().next().value;
+    if (oldest === undefined) break;
+    readingPositions.delete(oldest);
+  }
+}
+
+export const LARGE_MARKDOWN_FILE_CHARS = 250_000;
+export const MAX_UNDO_STACK_ENTRIES = 60;
+export const MAX_UNDO_STACK_CHARS = 16_000_000;
+
+export function pushUndoSnapshot(
+  stack: string[],
+  snapshot: string,
+  maxEntries = MAX_UNDO_STACK_ENTRIES,
+  maxChars = MAX_UNDO_STACK_CHARS
+): string[] {
+  if (snapshot.length > maxChars) return [];
+  const next = [...stack.slice(-(maxEntries - 1)), snapshot];
+  let total = 0;
+  for (let i = 0; i < next.length; i += 1) total += next[i]!.length;
+  let drop = 0;
+  while (total > maxChars && drop < next.length - 1) {
+    total -= next[drop]!.length;
+    drop += 1;
+  }
+  return drop > 0 ? next.slice(drop) : next;
+}
+
+export function countLinesFast(text: string): number {
+  if (!text) return 0;
+  let lines = 1;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) lines += 1;
+  }
+  return lines;
+}
 
 export type MarkdownEditorMode = "preview" | "rich" | "edit" | "split";
 

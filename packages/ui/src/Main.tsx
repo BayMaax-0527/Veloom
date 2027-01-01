@@ -56,6 +56,9 @@ function parseDetachedWorkbenchWindowId(hash: string): DetachedWorkbenchWindowId
 
 const popup = window.location.hash === "#loomi";
 const workbenchWindowId = popup ? null : parseDetachedWorkbenchWindowId(window.location.hash);
+document.documentElement.dataset.platform = /mac/i.test(navigator.platform || navigator.userAgent)
+  ? "darwin"
+  : "other";
 if (popup) document.documentElement.dataset.loomiPopup = "true";
 if (workbenchWindowId) document.documentElement.dataset.workbenchWindow = "true";
 

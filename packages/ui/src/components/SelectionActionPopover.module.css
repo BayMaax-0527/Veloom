@@ -121,6 +121,16 @@
     z-index: var(--vl-z-popover);
   }
 
+  .menuUp {
+    top: auto;
+    bottom: calc(100% + 6px);
+  }
+
+  .menuLeft {
+    right: auto;
+    left: 0;
+  }
+
   .menuItem {
     display: flex;
     align-items: center;

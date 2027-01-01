@@ -1,12 +1,12 @@
 import type { PdfAnnotationItem, PdfRegionRect } from "@veloom/shared";
-import { pdfTextInBox } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import { t as translate } from "@veloom/shared/I18n.js";
+import { pdfTextInBox } from "@veloom/shared/ScopedAttachmentHelpers.js";
 import * as pdfjsLib from "pdfjs-dist";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { clamp01, type PdfAnchor } from "./PdfAnchorHelpers.js";
 import { PdfAnnotationLayer, type PdfWatermarkLivePreview, PdfWatermarkOverlay } from "./PdfEditOverlays.js";
 import { PdfInteractiveOverlays } from "./PdfInteractiveOverlays.js";
-import { clamp01, type PdfAnchor } from "./PdfPreviewHelpers.js";
 import type { PdfRedactionUiItem } from "./PdfRedactPanel.js";
 import type { PdfStampUiItem } from "./PdfSignaturePanel.js";
 import type { PdfFreeTextUiItem } from "./PdfTextInspector.js";
@@ -31,6 +31,7 @@ export interface PdfPageCanvasItemProps {
   pageNumber: number;
   numPages: number;
   isCurrentPage: boolean;
+  inActiveWindow?: boolean;
   lazy: boolean;
   compact: boolean;
   stageWidth: number;
@@ -74,6 +75,7 @@ export function PdfPageCanvasItem({
   pageNumber,
   numPages,
   isCurrentPage,
+  inActiveWindow = true,
   lazy,
   compact,
   stageWidth,
@@ -139,6 +141,10 @@ export function PdfPageCanvasItem({
       setInView(true);
       return;
     }
+    if (!inActiveWindow) {
+      setInView(false);
+      return;
+    }
     const el = shellRef.current;
     if (!el || typeof IntersectionObserver === "undefined") {
       setInView(true);
@@ -146,18 +152,50 @@ export function PdfPageCanvasItem({
     }
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setInView(true);
-        }
+        setInView(entries.some((entry) => entry.isIntersecting));
       },
       { rootMargin: "420px 0px" }
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [lazy, isCurrentPage]);
+  }, [lazy, isCurrentPage, inActiveWindow]);
+
+  const shouldRender = !lazy || isCurrentPage || (inActiveWindow && inView);
+
+  const releaseCanvasResources = useCallback(() => {
+    const task = renderTaskRef.current;
+    if (task) {
+      renderTaskRef.current = null;
+      try {
+        task.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    const canvas = canvasRef.current;
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+      canvas.dataset.renderedPage = "";
+    }
+    if (pageRef.current) {
+      try {
+        pageRef.current.cleanup();
+      } catch {
+        // ignore
+      }
+      pageRef.current = null;
+    }
+    viewportRef.current = null;
+    setTextItems((prev) => (prev.length > 0 ? [] : prev));
+  }, []);
 
   useEffect(() => {
-    if (!inView || activeDocRef.current !== pdfDoc) return;
+    if (!shouldRender) {
+      releaseCanvasResources();
+      return;
+    }
+    if (activeDocRef.current !== pdfDoc) return;
     let cancelled = false;
 
     void (async () => {
@@ -277,7 +315,20 @@ export function PdfPageCanvasItem({
         }
       }
     };
-  }, [inView, pdfDoc, activeDocRef, pageNumber, zoom, fitMode, compact, stageWidth, stageHeight]);
+  }, [
+    shouldRender,
+    pdfDoc,
+    activeDocRef,
+    pageNumber,
+    zoom,
+    fitMode,
+    compact,
+    stageWidth,
+    stageHeight,
+    releaseCanvasResources,
+  ]);
+
+  useEffect(() => releaseCanvasResources, [releaseCanvasResources]);
 
   const extractTextInRegion = useCallback(async (rect: PdfRegionRect): Promise<string> => {
     const page = pageRef.current;

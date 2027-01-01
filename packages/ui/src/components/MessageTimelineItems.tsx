@@ -796,7 +796,11 @@ export function CompactionBlockView({ block }: { block: Extract<TimelineBlock, {
       {expanded && hasDetail && (
         <div className="tl-thought-body">
           {block.summary}
-          {block.error && <div className="tl-compaction-error">{block.error}</div>}
+          {block.error && (
+            <div className="tl-compaction-error" role="alert">
+              {block.error}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -466,7 +466,9 @@ export function CalendarConnectorSettings({
                   !macCalList.ok &&
                   !macCalList.permissionDenied &&
                   !macCalList.unsupportedPlatform && (
-                    <p className={styles.errorText}>{macCalList.error || t("pc.cal.listFailed")}</p>
+                    <p className={styles.errorText} role="alert">
+                      {macCalList.error || t("pc.cal.listFailed")}
+                    </p>
                   )}
 
                 <label className="lv2-field">
@@ -664,7 +666,11 @@ export function CalendarConnectorSettings({
                   </button>
                 </div>
               </div>
-              {feed.lastError && <div className={styles.errorText}>{feed.lastError}</div>}
+              {feed.lastError && (
+                <div className={styles.errorText} role="alert">
+                  {feed.lastError}
+                </div>
+              )}
             </div>
           ))}
         </div>

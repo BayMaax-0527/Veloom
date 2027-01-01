@@ -214,6 +214,11 @@ export function App() {
       <HistoryPreview />
       <div
         className={`vl-shell ${nav.draggingSide ? "vl-resizing" : ""}`}
+        data-platform={
+          typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent)
+            ? "darwin"
+            : "other"
+        }
         data-loomi={navTab === "loom" || navTab === "todo" || undefined}
         data-sidebar-collapsed={nav.sidebarCollapsed ? "true" : undefined}
         data-rightbar-docked={nav.rightbarDocked ? "true" : undefined}
@@ -275,9 +280,32 @@ export function App() {
         {!nav.sidebarCollapsed && (
           <div
             className="vl-sidebar-divider"
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label={t("ah.resizeLeftSidebar")}
+            aria-valuemin={240}
+            aria-valuemax={Math.round(nav.columns.leftMax)}
+            aria-valuenow={Math.round(nav.columns.left)}
             data-side="left"
             data-dragging={nav.draggingSide === "left" ? "true" : undefined}
             onMouseDown={(e) => nav.startResize("left", e.clientX)}
+            onKeyDown={(e) => {
+              const step = e.shiftKey ? 48 : 16;
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                nav.resizeByKeyboard("left", nav.columns.left - step);
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                nav.resizeByKeyboard("left", nav.columns.left + step);
+              } else if (e.key === "Home") {
+                e.preventDefault();
+                nav.resizeByKeyboard("left", 240);
+              } else if (e.key === "End") {
+                e.preventDefault();
+                nav.resizeByKeyboard("left", nav.columns.leftMax);
+              }
+            }}
           />
         )}
 
@@ -499,9 +527,32 @@ export function App() {
           {(nav.rightbarDocked || nav.quickDocked) && (
             <div
               className="vl-sidebar-divider"
+              role="separator"
+              tabIndex={0}
+              aria-orientation="vertical"
+              aria-label={t("ah.resizeRightPane")}
+              aria-valuemin={240}
+              aria-valuemax={Math.round(nav.columns.rightMax)}
+              aria-valuenow={Math.round(nav.columns.right)}
               data-side="right"
               data-dragging={nav.draggingSide === "right" ? "true" : undefined}
               onMouseDown={(e) => nav.startResize("right", e.clientX)}
+              onKeyDown={(e) => {
+                const step = e.shiftKey ? 48 : 16;
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  nav.resizeByKeyboard("right", nav.columns.right + step);
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  nav.resizeByKeyboard("right", nav.columns.right - step);
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  nav.resizeByKeyboard("right", 240);
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  nav.resizeByKeyboard("right", nav.columns.rightMax);
+                }
+              }}
             />
           )}
 

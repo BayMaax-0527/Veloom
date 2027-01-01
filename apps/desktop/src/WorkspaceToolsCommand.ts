@@ -562,6 +562,10 @@ export async function executeWorkspaceRunCommand(
   }
 }
 
+const WALK_MAX_DEPTH = 8;
+const WALK_MAX_FILES = 2500;
+const WALK_STAT_CONCURRENCY = 32;
+
 export async function walkProjectFiles(
   rootDir: string,
   dirPath = rootDir,
@@ -570,21 +574,22 @@ export async function walkProjectFiles(
   includeHidden = false,
   options?: { dataDir?: string | null; protectedFilePatterns?: string[] }
 ): Promise<FileEntry[]> {
-  if (depth > 5 || acc.length >= 600) return acc;
+  if (depth > WALK_MAX_DEPTH || acc.length >= WALK_MAX_FILES) return acc;
   let entries: Dirent[];
   try {
     entries = await readdir(dirPath, { withFileTypes: true });
   } catch {
     return acc;
   }
+  const subdirs: string[] = [];
+  const fileCandidates: Array<{ name: string; fullPath: string }> = [];
   for (const entry of entries) {
-    if (acc.length >= 600) break;
     if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
     if (!includeHidden && entry.name.startsWith(".")) continue;
     const fullPath = join(dirPath, entry.name);
     if (entry.isDirectory()) {
       if (isPrunedSensitiveDir(fullPath, rootDir, options?.dataDir)) continue;
-      await walkProjectFiles(rootDir, fullPath, depth + 1, acc, includeHidden, options);
+      subdirs.push(fullPath);
     } else if (entry.isFile()) {
       if (
         checkBlockedProjectTarget({
@@ -596,26 +601,40 @@ export async function walkProjectFiles(
       ) {
         continue;
       }
-      let size = 0;
-      let mtimeMs = 0;
-      try {
-        const info = await stat(fullPath);
-        size = info.size;
-        mtimeMs = info.mtimeMs;
-      } catch {
-        size = 0;
-        mtimeMs = 0;
-      }
-      acc.push({
-        name: entry.name,
-        path: fullPath,
-        relativePath: relative(rootDir, fullPath).replaceAll("\\", "/"),
-        isDirectory: false,
-        size,
-        ext: extname(entry.name).toLowerCase(),
-        mtimeMs,
-      });
+      fileCandidates.push({ name: entry.name, fullPath });
     }
+  }
+  for (let i = 0; i < fileCandidates.length && acc.length < WALK_MAX_FILES; i += WALK_STAT_CONCURRENCY) {
+    const batch = fileCandidates.slice(i, Math.min(fileCandidates.length, i + (WALK_MAX_FILES - acc.length)));
+    const slice = batch.slice(0, WALK_STAT_CONCURRENCY);
+    const items = await Promise.all(
+      slice.map(async ({ name, fullPath }): Promise<FileEntry> => {
+        let size = 0;
+        let mtimeMs = 0;
+        try {
+          const info = await stat(fullPath);
+          size = info.size;
+          mtimeMs = info.mtimeMs;
+        } catch {
+          size = 0;
+          mtimeMs = 0;
+        }
+        return {
+          name,
+          path: fullPath,
+          relativePath: relative(rootDir, fullPath).replaceAll("\\", "/"),
+          isDirectory: false,
+          size,
+          ext: extname(name).toLowerCase(),
+          mtimeMs,
+        };
+      })
+    );
+    acc.push(...items);
+  }
+  for (const subdir of subdirs) {
+    if (acc.length >= WALK_MAX_FILES) break;
+    await walkProjectFiles(rootDir, subdir, depth + 1, acc, includeHidden, options);
   }
   return acc;
 }

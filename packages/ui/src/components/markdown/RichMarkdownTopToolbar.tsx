@@ -1,5 +1,3 @@
-import type React from "react";
-import { createPortal } from "react-dom";
 import {
   AlignLeft,
   Bold,
@@ -28,16 +26,18 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import type React from "react";
+import { createPortal } from "react-dom";
 import { useT } from "../../app/UseLocale.js";
+import { EditorToolStrip } from "../EditorTools.js";
 import { MD_FONT_SIZES, MD_HIGHLIGHT_COLORS, MD_TEXT_COLORS } from "./RichFormattingPure.js";
 import {
   ALIGN_OPTIONS,
+  type OpenDropdown,
   PARAGRAPH_OPTIONS,
   RICH_TOOL_PRIORITY,
-  type OpenDropdown,
   type SelectionFormatFlags,
 } from "./RichMarkdownConfig.js";
-import { EditorToolStrip } from "../EditorTools.js";
 
 export interface RichMarkdownTopToolbarProps {
   toolbarHost: HTMLDivElement | null;
@@ -101,6 +101,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="undo"
               className="mde-fmt-btn"
               title={t("mr.format.undoShortcut")}
+              aria-label={t("mr.format.undoShortcut")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("undo")}
             >
@@ -111,6 +112,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="redo"
               className="mde-fmt-btn"
               title={t("mr.format.redoShortcut")}
+              aria-label={t("mr.format.redoShortcut")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("redo")}
             >
@@ -126,6 +128,7 @@ export function RichMarkdownTopToolbar({
                 className={`mde-fmt-btn vl-fmt-pill ${openMenu === "paragraph" ? "active" : ""}`}
                 disabled={inTable}
                 title={t("mr.format.paragraphStyle")}
+                aria-label={t("mr.format.paragraphStyle")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => setOpenMenu((m) => (m === "paragraph" ? null : "paragraph"))}
               >
@@ -160,6 +163,7 @@ export function RichMarkdownTopToolbar({
                 type="button"
                 className={`mde-fmt-btn vl-fmt-pill ${openMenu === "size" ? "active" : ""}`}
                 title={t("mr.format.fontSize")}
+                aria-label={t("mr.format.fontSize")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => setOpenMenu((m) => (m === "size" ? null : "size"))}
               >
@@ -208,6 +212,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="bold"
               className={`mde-fmt-btn ${formats.bold ? "active" : ""}`}
               title={t("mr.format.boldShortcut")}
+              aria-label={t("mr.format.boldShortcut")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("bold")}
             >
@@ -218,6 +223,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="italic"
               className={`mde-fmt-btn ${formats.italic ? "active" : ""}`}
               title={t("mr.format.italicShortcut")}
+              aria-label={t("mr.format.italicShortcut")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("italic")}
             >
@@ -228,6 +234,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="underline"
               className={`mde-fmt-btn ${formats.underline ? "active" : ""}`}
               title={t("mr.format.underlineShortcut")}
+              aria-label={t("mr.format.underlineShortcut")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("underline")}
             >
@@ -238,6 +245,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="strikethrough"
               className={`mde-fmt-btn ${formats.strikethrough ? "active" : ""}`}
               title={t("mr.format.strikethrough")}
+              aria-label={t("mr.format.strikethrough")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("strikethrough")}
             >
@@ -248,6 +256,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="code"
               className={`mde-fmt-btn ${formats.code ? "active" : ""}`}
               title={t("mr.format.inlineCode")}
+              aria-label={t("mr.format.inlineCode")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("code")}
             >
@@ -264,6 +273,7 @@ export function RichMarkdownTopToolbar({
                 type="button"
                 className={`mde-fmt-btn ${openMenu === "color" ? "active" : ""}`}
                 title={t("mr.format.textColor")}
+                aria-label={t("mr.format.textColor")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => setOpenMenu((m) => (m === "color" ? null : "color"))}
               >
@@ -313,6 +323,7 @@ export function RichMarkdownTopToolbar({
                 type="button"
                 className={`mde-fmt-btn ${openMenu === "highlight" || activeHighlight ? "active" : ""}`}
                 title={t("mr.format.highlight")}
+                aria-label={t("mr.format.highlight")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => setOpenMenu((m) => (m === "highlight" ? null : "highlight"))}
               >
@@ -373,6 +384,7 @@ export function RichMarkdownTopToolbar({
                 className={`mde-fmt-btn ${openMenu === "align" ? "active" : ""}`}
                 disabled={inTable}
                 title={t("mr.align.label")}
+                aria-label={t("mr.align.label")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => setOpenMenu((m) => (m === "align" ? null : "align"))}
               >
@@ -409,6 +421,7 @@ export function RichMarkdownTopToolbar({
               className={`mde-fmt-btn ${listType === "bullet" ? "active" : ""}`}
               disabled={inTable}
               title={t("mr.block.bulletList")}
+              aria-label={t("mr.block.bulletList")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("list-bullet")}
             >
@@ -420,6 +433,7 @@ export function RichMarkdownTopToolbar({
               className={`mde-fmt-btn ${listType === "number" ? "active" : ""}`}
               disabled={inTable}
               title={t("mr.block.numberList")}
+              aria-label={t("mr.block.numberList")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("list-number")}
             >
@@ -431,6 +445,7 @@ export function RichMarkdownTopToolbar({
               className={`mde-fmt-btn ${listType === "check" ? "active" : ""}`}
               disabled={inTable}
               title={t("mr.block.taskList")}
+              aria-label={t("mr.block.taskList")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("list-check")}
             >
@@ -445,6 +460,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="link"
               className="mde-fmt-btn"
               title={t("mr.insert.link")}
+              aria-label={t("mr.insert.link")}
               onMouseDown={preventFocusLoss}
               onClick={() => openLinkDialog()}
             >
@@ -456,6 +472,7 @@ export function RichMarkdownTopToolbar({
                 data-tool-id="attachment"
                 className="mde-fmt-btn"
                 title={t("mr.insert.attachmentHint")}
+                aria-label={t("mr.insert.attachmentHint")}
                 onMouseDown={preventFocusLoss}
                 onClick={onOpenAttachmentPicker}
               >
@@ -468,6 +485,7 @@ export function RichMarkdownTopToolbar({
                 data-tool-id="image"
                 className="mde-fmt-btn"
                 title={t("mr.insert.imageHint")}
+                aria-label={t("mr.insert.imageHint")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => openImageDialog()}
               >
@@ -480,6 +498,7 @@ export function RichMarkdownTopToolbar({
               className="mde-fmt-btn"
               disabled={inTable}
               title={t("mr.insert.table")}
+              aria-label={t("mr.insert.table")}
               onMouseDown={preventFocusLoss}
               onClick={() => insertTable({ rows: 2, columns: 2 })}
             >
@@ -490,6 +509,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="codeblock"
               className="mde-fmt-btn"
               title={t("mr.insert.codeBlock")}
+              aria-label={t("mr.insert.codeBlock")}
               onMouseDown={preventFocusLoss}
               onClick={() => insertCodeBlock({ language: "text" })}
             >
@@ -500,6 +520,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="hr"
               className="mde-fmt-btn"
               title={t("mr.insert.divider")}
+              aria-label={t("mr.insert.divider")}
               onMouseDown={preventFocusLoss}
               onClick={() => insertHr()}
             >
@@ -515,6 +536,7 @@ export function RichMarkdownTopToolbar({
               data-active={painting || undefined}
               className={`mde-fmt-btn ${painting ? "active" : ""}`}
               title={painting ? t("mr.rich.painterReady") : t("mr.rich.painterHint")}
+              aria-label={painting ? t("mr.rich.painterReady") : t("mr.rich.painterHint")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand(painting ? "cancel-paint" : "paint")}
             >
@@ -525,6 +547,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="clear"
               className="mde-fmt-btn"
               title={t("mr.format.clearSelection")}
+              aria-label={t("mr.format.clearSelection")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("clear")}
             >
@@ -542,6 +565,7 @@ export function RichMarkdownTopToolbar({
             className="icon-btn-sm"
             onClick={() => applyCommand("cancel-paint")}
             title={t("mr.rich.painterCancel")}
+            aria-label={t("mr.rich.painterCancel")}
           >
             <X size={11} />
           </button>

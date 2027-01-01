@@ -280,7 +280,11 @@ export function QuestionComposerCard({ request, onAnswer, onMinimize }: Question
           />
         )}
 
-        {error && <div className={styles.errorText}>{error}</div>}
+        {error && (
+          <div className={styles.errorText} role="alert">
+            {error}
+          </div>
+        )}
 
         <div className={styles.footerRow}>
           <div className={styles.footerActions}>

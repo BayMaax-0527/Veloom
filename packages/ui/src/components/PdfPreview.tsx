@@ -14,6 +14,7 @@ import { confirmAction } from "./ConfirmDialog.js";
 import railStyles from "./DocumentThumbRail.module.css";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import { isPageInSlidingWindow, PDF_MAIN_WINDOW_RADIUS } from "./PdfAnchorHelpers.js";
 import type { PdfWatermarkLivePreview } from "./PdfEditOverlays.js";
 import { type PdfFitMode, PdfPageCanvasItem, type PdfSelectMode } from "./PdfPageCanvasItem.js";
 import { PdfPageThumbRail } from "./PdfPageThumbRail.js";
@@ -772,7 +773,7 @@ export function PdfPreview({
                 <span>{t("sf.pdf.rendering")}</span>
               </div>
             ) : error ? (
-              <div className="error-banner" style={{ margin: 16 }}>
+              <div className="error-banner" role="alert" style={{ margin: 16 }}>
                 {error}
               </div>
             ) : pdfDoc ? (
@@ -784,6 +785,10 @@ export function PdfPreview({
                   pageNumber={pNo}
                   numPages={numPages}
                   isCurrentPage={pNo === pageNumber}
+                  inActiveWindow={
+                    readFlow !== "continuous" ||
+                    isPageInSlidingWindow(pNo, pageNumber, PDF_MAIN_WINDOW_RADIUS)
+                  }
                   lazy={readFlow === "continuous" && numPages > 2}
                   compact={compact}
                   stageWidth={stageDims.w}

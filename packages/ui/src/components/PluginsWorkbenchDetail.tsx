@@ -314,6 +314,7 @@ export function PluginsWorkbenchDetail({
           type="button"
           className="vl-mp-primary-btn"
           title={t("pc.detail.browserLoginTitle")}
+          aria-label={t("pc.detail.browserLoginTitle")}
           disabled={busyKeys.has(entry.key) || isLogging}
           onClick={() => void runAction(entry.key, () => onOpenLogin(entry, true))}
         >
@@ -357,6 +358,7 @@ export function PluginsWorkbenchDetail({
         className="vl-mp-ready-btn"
         disabled={isChecking || busyKeys.has(entry.key)}
         title={hostManaged ? t("pc.detail.hostManagedTip") : t("pc.detail.reprobeTip")}
+        aria-label={hostManaged ? t("pc.detail.hostManagedTip") : t("pc.detail.reprobeTip")}
         onClick={() => void onRunAuthProbe(entry)}
       >
         {isChecking ? <Loader2 size={14} className="spin" /> : <CheckCircle2 size={14} />}
@@ -721,6 +723,7 @@ export function PluginsWorkbenchDetail({
                       type="button"
                       className="vl-mp-card-icon-btn"
                       title={t("pc.detail.revealInFinder")}
+                      aria-label={t("pc.detail.revealInFinder")}
                       onClick={() => void getVeloomClient().extensions.revealExtensionPath(sk.path!)}
                     >
                       <FolderOpen size={14} />

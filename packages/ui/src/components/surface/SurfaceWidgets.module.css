@@ -240,6 +240,10 @@
     border: var(--vl-border-width) solid var(--vl-border-l2);
     border-radius: var(--vl-radius-sm);
   }
+  .deliveryField select:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
   textarea.mailExcerpt {
     min-width: 0;
     resize: vertical;

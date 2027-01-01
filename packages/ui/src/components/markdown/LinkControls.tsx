@@ -1,19 +1,19 @@
-import React, { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { createPortal } from "react-dom";
 import {
   activeEditor$,
   cancelLinkEdit$,
+  type EditLinkDialog,
   linkDialogState$,
   onWindowChange$,
+  type PreviewLinkDialog,
   removeLink$,
   switchFromPreviewToLinkEdit$,
   updateLink$,
   useCellValues,
   usePublisher,
-  type EditLinkDialog,
-  type PreviewLinkDialog,
 } from "@mdxeditor/editor";
 import { Check, Copy, ExternalLink, Pencil, Unlink } from "lucide-react";
+import React, { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useT } from "../../app/UseLocale.js";
 import { isSafeDocumentUrl } from "./RichFormattingPure.js";
 
@@ -70,7 +70,11 @@ function LinkEditForm({ link, onClose }: { link: EditLinkDialog; onClose: () => 
           />
         </label>
       )}
-      {invalid && <div className="mm-modal-error">{t("mr.link.invalidUrl")}</div>}
+      {invalid && (
+        <div className="mm-modal-error" role="alert">
+          {t("mr.link.invalidUrl")}
+        </div>
+      )}
       <div className="vl-link-form-actions">
         <button type="button" className="btn-ghost mm-tool-btn" onClick={onClose}>
           {t("mr.common.cancel")}
@@ -180,6 +184,7 @@ function LinkPreviewStrip({
         type="button"
         className="mde-fmt-btn"
         title={t("mr.link.edit")}
+        aria-label={t("mr.link.edit")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => edit()}
       >
@@ -189,6 +194,7 @@ function LinkPreviewStrip({
         type="button"
         className="mde-fmt-btn"
         title={copied ? t("mr.link.copied") : t("mr.link.copy")}
+        aria-label={copied ? t("mr.link.copied") : t("mr.link.copy")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleCopy}
       >
@@ -198,6 +204,7 @@ function LinkPreviewStrip({
         type="button"
         className="mde-fmt-btn"
         title={t("mr.link.remove")}
+        aria-label={t("mr.link.remove")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => remove()}
       >

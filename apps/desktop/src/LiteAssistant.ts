@@ -43,6 +43,13 @@ import { type Access, ReadSession } from "./CoreAccess.js";
 import { coreRoute } from "./CoreProvider.js";
 import { pairedReaderSources, primaryLaneReaderSources, selectedReader } from "./CoreRoutes.js";
 import {
+  mapWorkToAction as action,
+  handleMemoryAndBriefCommand,
+  hasDuePreMeetingBrief,
+  hasOverdueOutboundFollowUp,
+  isMemoryOrBriefRequest,
+} from "./LiteAssistantOps.js";
+import {
   appendReadOnlyFactInspectCards,
   enrichFactSearchHits,
   findStaleUrgentSources,
@@ -70,13 +77,6 @@ import { purgeLegacyTemporaryBuffers, releaseTemporaryBuffers } from "./LiteTemp
 import { handleTemporaryScope, nextTemporaryWake, runTemporaryScopes } from "./LiteTemporaryScope.js";
 import { collectWatched, watchTargets } from "./LiteWatch.js";
 import { extractLiteGlossaryTerms } from "./LoomGlossaryTerms.js";
-import {
-  handleMemoryAndBriefCommand,
-  hasDuePreMeetingBrief,
-  hasOverdueOutboundFollowUp,
-  isMemoryOrBriefRequest,
-  mapWorkToAction as action,
-} from "./LiteAssistantOps.js";
 import { executeLoomi, foregroundModel, foregroundModels } from "./LoomiExecution.js";
 import { handleProduct } from "./LoomiFiles.js";
 import { LoomiRuns } from "./LoomiRuns.js";
@@ -193,13 +193,12 @@ export class LiteAssistant {
   project(access: Access): CoreState {
     this.models = foregroundModels(access);
     syncLiteSources(this.store, access);
+    const works = visibleWork(this.store.db, access.enabled);
     return {
       options: access.options,
       coverage: access.enabled ? readingsLite(this.store, access) : [],
-      documents: projectLiteDocuments(this.store.db, access.enabled),
-      actions: visibleWork(this.store.db, access.enabled)
-        .filter((w) => w.item_kind === "owner_todo" && !w.muted)
-        .map(action),
+      documents: projectLiteDocuments(this.store.db, access.enabled, works),
+      actions: works.filter((w) => w.item_kind === "owner_todo" && !w.muted).map(action),
       progress:
         access.enabled && access.auth.revision === this.progress?.scopeRevision ? this.progress : undefined,
     };

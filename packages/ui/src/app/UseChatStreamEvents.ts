@@ -18,6 +18,7 @@ import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
 import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { publishFileChanged } from "../components/FileChangeBus.js";
+import { invalidateLocalImageDataUrlCache } from "../components/markdown/RichFormattingPure.js";
 import { publishProjectFileDeleted } from "../components/SpaceViewHelpers.js";
 import { publishWorkbenchFocus } from "../components/WorkbenchFocusEvents.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
@@ -27,27 +28,24 @@ import {
   upsertSessionRecordCache,
   upsertSessionRecordsCache,
 } from "./ChatSharedState.js";
+import {
+  BROWSER_OPEN_BURST_WINDOW_MS,
+  BROWSER_OPEN_DEDUPE_MS,
+  BROWSER_OPEN_MAX_BURST,
+  createPendingDeltaQueue,
+  isSafeBrowserOpenUrl,
+  MAX_COMMANDS_BY_SESSION_ENTRIES,
+  MAX_EPHEMERAL_GROUNDING_ENTRIES,
+  MAX_SESSION_USAGES_ENTRIES,
+  mergeEphemeralGroundingBlocks,
+  reconcileStreamingSessionIds,
+  setBoundedRecordEntry,
+} from "./ChatStreamHelpers.js";
+
+export { isSafeBrowserOpenUrl, reconcileStreamingSessionIds, setBoundedRecordEntry };
+
 import { publishProjectPathChange } from "./ProjectPathChanges.js";
 import { fetchTranscript, resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
-
-const BROWSER_OPEN_BURST_WINDOW_MS = 5_000;
-const BROWSER_OPEN_MAX_BURST = 4;
-const BROWSER_OPEN_DEDUPE_MS = 800;
-
-export function isSafeBrowserOpenUrl(rawUrl: string): boolean {
-  const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.length > 4096 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(trimmed)) {
-    return false;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    if (parsed.username || parsed.password) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export interface UseChatStreamEventsParams {
   activeProjectId: string | null;
@@ -90,28 +88,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     return list.map((msg) => {
       const extra = overlay.get(msg.id);
       if (!extra?.length) return msg;
-      const existing = msg.blocks ?? [];
-      const extraByProvider = new Map<string, TimelineBlock>();
-      for (const blk of extra) {
-        if (blk.type === "web_grounding") extraByProvider.set(blk.grounding.provider, blk);
-      }
-      const replaced = new Set<string>();
-      const merged = existing.map((blk) => {
-        if (blk.type === "web_grounding" && !blk.grounding.persistAllowed) {
-          const replacement = extraByProvider.get(blk.grounding.provider);
-          if (replacement) {
-            replaced.add(blk.grounding.provider);
-            return replacement;
-          }
-        }
-        return blk;
-      });
-      for (const blk of extra) {
-        if (blk.type !== "web_grounding" || !replaced.has(blk.grounding.provider)) {
-          merged.push(blk);
-        }
-      }
-      return { ...msg, blocks: merged };
+      return { ...msg, blocks: mergeEphemeralGroundingBlocks(msg.blocks ?? [], extra) };
     });
   }, []);
   const [sessionUsages, setSessionUsages] = useState<Record<string, UsageInfo>>({});
@@ -122,12 +99,19 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     Record<string, ElicitationRequestPayload[]>
   >({});
   const mountedRef = useRef(true);
+  const prevProjectIdRef = useRef(params.activeProjectId);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (prevProjectIdRef.current !== params.activeProjectId) {
+      prevProjectIdRef.current = params.activeProjectId;
+      invalidateLocalImageDataUrlCache();
+    }
+  }, [params.activeProjectId]);
   const messagesFetchSeqRef = resolveSharedMessagesFetchSeqRef(activeSessionRef, params.messagesFetchSeqRef);
   const latestRef = useRef({ params, messagesFetchSeqRef });
   latestRef.current = { params, messagesFetchSeqRef };
@@ -144,6 +128,13 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     let deltaRafId: number | null = null;
     const burstBySession = new Map<string, { lastPaint: number; burstLength: number }>();
     const pendingSessions = new Set<string>();
+    const pendingDeltasBySession = createPendingDeltaQueue();
+    const applyQueuedDeltasForSession = (sessionId: string) => {
+      liveTurnsRef.current = pendingDeltasBySession.applyForSession(liveTurnsRef.current, sessionId);
+    };
+    const applyAllQueuedDeltas = () => {
+      liveTurnsRef.current = pendingDeltasBySession.applyAll(liveTurnsRef.current);
+    };
     const cancelDeltaRaf = () => {
       if (deltaRafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(deltaRafId);
@@ -153,6 +144,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     };
     const flushLiveTurnsSnapshot = () => {
       cancelDeltaRaf();
+      applyAllQueuedDeltas();
       setLiveTurns(liveTurnsRef.current);
     };
     const scheduleDeltaFlush = (sessionId: string, length: number) => {
@@ -164,6 +156,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       pendingSessions.add(sessionId);
       if (typeof requestAnimationFrame !== "function") {
         pendingSessions.clear();
+        applyAllQueuedDeltas();
         setLiveTurns(liveTurnsRef.current);
         return;
       }
@@ -192,6 +185,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         pendingSessions.clear();
         deltaRafId = null;
         if (!mountedRef.current) return;
+        applyAllQueuedDeltas();
         setLiveTurns(liveTurnsRef.current);
       };
       deltaRafId = requestAnimationFrame(paint);
@@ -265,7 +259,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "usage_update") {
-        setSessionUsages((prev) => ({ ...prev, [ev.sessionId]: ev.usage }));
+        setSessionUsages((prev) =>
+          setBoundedRecordEntry(prev, ev.sessionId, ev.usage, MAX_SESSION_USAGES_ENTRIES)
+        );
         return;
       }
 
@@ -276,14 +272,19 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "commands_updated") {
-        setCommandsBySession((prev) => ({
-          ...prev,
-          [ev.sessionId]: { providerId: ev.providerId, commands: ev.commands },
-        }));
+        setCommandsBySession((prev) =>
+          setBoundedRecordEntry(
+            prev,
+            ev.sessionId,
+            { providerId: ev.providerId, commands: ev.commands },
+            MAX_COMMANDS_BY_SESSION_ENTRIES
+          )
+        );
         return;
       }
 
       if (ev.type === "file_changed") {
+        invalidateLocalImageDataUrlCache(ev.filePath);
         publishFileChanged(ev.filePath);
         setFileChangedSignal((prev) => ({ filePath: ev.filePath, seq: (prev?.seq ?? 0) + 1 }));
         return;
@@ -386,6 +387,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_started") {
         burstBySession.delete(ev.sessionId);
+        pendingDeltasBySession.delete(ev.sessionId);
         const startedState: LiveTurnState = {
           providerId: ev.providerId,
           startedAt: ev.startedAt,
@@ -427,6 +429,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_steer_committed") {
         burstBySession.delete(ev.sessionId);
+        pendingDeltasBySession.delete(ev.sessionId);
         const nextLiveState: LiveTurnState = {
           providerId: ev.providerId,
           startedAt: ev.startedAt,
@@ -454,6 +457,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_released") {
         burstBySession.delete(ev.sessionId);
+        pendingDeltasBySession.delete(ev.sessionId);
         // Always clean up liveTurns on turn_released (not only outcome === "cancelled") so retry-cancel
         // or teardown errors never leave a zombie isStreaming === true lock.
         if (ev.sessionId in liveTurnsRef.current) {
@@ -517,16 +521,21 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       ) {
         const curRef = liveTurnsRef.current[ev.sessionId];
         if (curRef) {
-          liveTurnsRef.current = {
-            ...liveTurnsRef.current,
-            [ev.sessionId]: {
-              ...curRef,
-              blocks: applyStreamEventToBlocks(curRef.blocks, ev),
-            },
-          };
           if (ev.type === "text_delta" || ev.type === "thought_delta") {
+            pendingDeltasBySession.enqueue(ev.sessionId, ev.type, ev.text);
             scheduleDeltaFlush(ev.sessionId, ev.text.length);
           } else {
+            applyQueuedDeltasForSession(ev.sessionId);
+            const latestTurn = liveTurnsRef.current[ev.sessionId];
+            if (latestTurn) {
+              liveTurnsRef.current = {
+                ...liveTurnsRef.current,
+                [ev.sessionId]: {
+                  ...latestTurn,
+                  blocks: applyStreamEventToBlocks(latestTurn.blocks, ev),
+                },
+              };
+            }
             flushLiveTurnsSnapshot();
           }
           return;
@@ -612,6 +621,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_completed") {
         burstBySession.delete(ev.sessionId);
+        applyQueuedDeltasForSession(ev.sessionId);
         const liveRef = liveTurnsRef.current[ev.sessionId];
         if (liveRef) {
           const ephemeral = liveRef.blocks.filter(
@@ -621,7 +631,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
             const cache = ephemeralGroundingRef.current;
             if (cache.has(ev.message.id)) cache.delete(ev.message.id);
             cache.set(ev.message.id, ephemeral);
-            if (cache.size > 64) {
+            if (cache.size > MAX_EPHEMERAL_GROUNDING_ENTRIES) {
               const oldest = cache.keys().next().value;
               if (oldest !== undefined) cache.delete(oldest);
             }
@@ -709,6 +719,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "app_state_restored") {
         burstBySession.clear();
+        pendingDeltasBySession.clear();
         cancelDeltaRaf();
         fetchSeqRef.current += 1;
         liveTurnsRef.current = {};
@@ -723,6 +734,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_error") {
         burstBySession.delete(ev.sessionId);
+        pendingDeltasBySession.delete(ev.sessionId);
         if (ev.sessionId in liveTurnsRef.current) {
           const nextRef = { ...liveTurnsRef.current };
           delete nextRef[ev.sessionId];
@@ -783,16 +795,19 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     });
     return () => {
       cancelDeltaRaf();
+      pendingDeltasBySession.clear();
       unsub();
     };
   }, [hydrateEphemeralGrounding]);
 
   const activeLiveTurn = activeSessionId ? (liveTurns[activeSessionId] ?? null) : null;
   const isStreaming = activeLiveTurn !== null;
-  const streamingSessionIds = useMemo<ReadonlySet<string>>(
-    () => new Set(Object.keys(liveTurns)),
-    [liveTurns]
-  );
+  const streamingSessionIdsRef = useRef<ReadonlySet<string>>(new Set());
+  const streamingSessionIds = useMemo<ReadonlySet<string>>(() => {
+    const next = reconcileStreamingSessionIds(streamingSessionIdsRef.current, liveTurns);
+    streamingSessionIdsRef.current = next;
+    return next;
+  }, [liveTurns]);
   const streamingSessionId = useMemo(() => Object.keys(liveTurns)[0] ?? null, [liveTurns]);
   const pendingPermission = activeSessionId
     ? (pendingPermissionsBySession[activeSessionId]?.[0] ?? null)

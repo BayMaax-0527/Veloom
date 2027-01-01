@@ -165,7 +165,7 @@
   }
 
   .todoRowCancelled {
-    color: var(--vl-caption);
+    color: var(--vl-muted);
     text-decoration: line-through;
   }
 

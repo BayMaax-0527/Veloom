@@ -139,12 +139,89 @@ export function listMatterChatRows(
   }));
 }
 
-export function listMessagesRows(db: DatabaseSync, sessionId: string, skip = 0): MessageRecord[] {
-  const rows = db
-    .prepare(
-      "SELECT id, origin_message_id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC LIMIT -1 OFFSET ?"
-    )
-    .all(sessionId, skip) as Array<Record<string, string | null>>;
+const SHORT_CJK_RE = /^[\u3400-\u9fff]{2}$/;
+const shortFtsStateMap = new WeakMap<
+  DatabaseSync,
+  { ready: boolean; version: number; maxRowid: number; count: number }
+>();
+
+function encodeCjkBigrams(text: string): string {
+  const tokens: string[] = [];
+  for (let i = 0; i < text.length - 1; i += 1) {
+    const a = text.charCodeAt(i);
+    const b = text.charCodeAt(i + 1);
+    if (a >= 0x3400 && a <= 0x9fff && b >= 0x3400 && b <= 0x9fff) {
+      tokens.push(`${a.toString(36)}_${b.toString(36)}`);
+    }
+  }
+  return tokens.join(" ");
+}
+
+function matchShortCjkBigramMessageIds(db: DatabaseSync, twoCharTerm: string): number[] | null {
+  if (!SHORT_CJK_RE.test(twoCharTerm)) return null;
+  const token = `${twoCharTerm.charCodeAt(0).toString(36)}_${twoCharTerm.charCodeAt(1).toString(36)}`;
+  try {
+    const version = Number(db.prepare("PRAGMA main.data_version").get()?.data_version ?? 0);
+    const stats = db
+      .prepare("SELECT COUNT(*) AS cnt, COALESCE(MAX(rowid), 0) AS max_id FROM messages")
+      .get() as { cnt?: number; max_id?: number } | undefined;
+    const count = Number(stats?.cnt ?? 0);
+    const maxRowid = Number(stats?.max_id ?? 0);
+    const prev = shortFtsStateMap.get(db);
+    if (
+      !prev ||
+      !prev.ready ||
+      prev.version !== version ||
+      prev.count !== count ||
+      prev.maxRowid !== maxRowid
+    ) {
+      db.exec("DROP TABLE IF EXISTS temp.messages_bi_fts;");
+      db.exec(
+        "CREATE VIRTUAL TABLE temp.messages_bi_fts USING fts5(tokens, tokenize='unicode61 tokenchars \"_\"');"
+      );
+      const insert = db.prepare("INSERT INTO temp.messages_bi_fts(rowid, tokens) VALUES (?, ?)");
+      for (const row of db.prepare("SELECT rowid, content FROM messages").iterate() as Iterable<{
+        rowid: number;
+        content: string;
+      }>) {
+        const encoded = encodeCjkBigrams(row.content ?? "");
+        if (encoded) insert.run(row.rowid, encoded);
+      }
+      shortFtsStateMap.set(db, { ready: true, version, maxRowid, count });
+    }
+    const hits = db
+      .prepare("SELECT rowid FROM temp.messages_bi_fts WHERE messages_bi_fts MATCH ?")
+      .all(`"${token}"`) as Array<{ rowid: number }>;
+    return hits.map((h) => Number(h.rowid));
+  } catch {
+    return null;
+  }
+}
+
+export function listMessagesRows(
+  db: DatabaseSync,
+  sessionId: string,
+  skip = 0,
+  options?: { tailLimit?: number }
+): MessageRecord[] {
+  const tailLimit =
+    options?.tailLimit !== undefined && Number.isFinite(options.tailLimit) && options.tailLimit > 0
+      ? Math.floor(options.tailLimit)
+      : null;
+  const rows =
+    tailLimit !== null && skip === 0
+      ? (
+          db
+            .prepare(
+              "SELECT id, origin_message_id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at FROM messages WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?"
+            )
+            .all(sessionId, tailLimit) as Array<Record<string, string | null>>
+        ).reverse()
+      : (db
+          .prepare(
+            "SELECT id, origin_message_id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC LIMIT -1 OFFSET ?"
+          )
+          .all(sessionId, skip) as Array<Record<string, string | null>>);
   return rows.map((r) => {
     let blocks: TimelineBlock[] | undefined;
     try {
@@ -222,8 +299,10 @@ export function addMessageRow(
       })
     );
     const providerId = params.providerId ?? null;
+    const serializedPayloads = externalizeLargeImagePayloads(dataDir, payloads);
+    const hasExternalMedia = serializedPayloads?.includes("externalMediaPath") ? 1 : 0;
     db.prepare(
-      "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, has_external_media, provider_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).run(
       id,
       params.sessionId,
@@ -233,7 +312,8 @@ export function addMessageRow(
       JSON.stringify(toolCalls),
       JSON.stringify(blocks),
       JSON.stringify(attachments),
-      externalizeLargeImagePayloads(dataDir, payloads),
+      serializedPayloads,
+      hasExternalMedia,
       providerId,
       now
     );
@@ -456,13 +536,59 @@ export function searchMessagesRows(
 
   let hits: MessageSearchHit[] = [];
   let ftsHandled = false;
-  const indexable = [...trimmed].length >= 3;
+  const trimmedLen = [...trimmed].length;
+  const indexable = trimmedLen >= 3;
   if (fts.available && (!fts.usesTrigram || indexable)) {
     try {
       hits = findMatches(true);
       ftsHandled = fts.usesTrigram && indexable;
     } catch {
       // A database without a working FTS index can still use literal substring matching.
+    }
+  } else if (trimmedLen === 2 && SHORT_CJK_RE.test(trimmed)) {
+    const rowids = matchShortCjkBigramMessageIds(db, trimmed);
+    if (rowids !== null) {
+      if (rowids.length === 0) return [];
+      const filterClauses = ["p.hidden = 0", "m.rowid IN (SELECT value FROM json_each(?))"];
+      const filterParams: Array<string | number> = [JSON.stringify(rowids)];
+      if (hardProjectId) {
+        filterClauses.push("s.project_id = ?");
+        filterParams.push(hardProjectId);
+      }
+      if (excludeArchived) {
+        filterClauses.push("s.archived = 0");
+      }
+      const rows = db
+        .prepare(`
+          WITH ranked AS (
+            SELECT m.rowid AS message_rowid,
+                   row_number() OVER (PARTITION BY m.session_id ORDER BY m.created_at DESC, m.rowid DESC) AS position
+            FROM messages m
+            JOIN sessions s ON s.id = m.session_id
+            JOIN projects p ON p.id = s.project_id
+            WHERE ${filterClauses.join(" AND ")}
+          )
+          SELECT m.id AS message_id, m.session_id, s.project_id, m.content, m.role, m.created_at,
+                 s.title AS session_title, p.name AS project_name
+          FROM ranked
+          JOIN messages m ON m.rowid = ranked.message_rowid
+          JOIN sessions s ON s.id = m.session_id
+          JOIN projects p ON p.id = s.project_id
+          WHERE ranked.position = 1
+          ORDER BY CASE WHEN p.id = ? THEN 0 ELSE 1 END, m.created_at DESC, m.rowid DESC
+          LIMIT ?
+        `)
+        .all(...filterParams, effectivePreferredProjectId, limit) as Array<Record<string, string>>;
+      return rows.map((r) => ({
+        messageId: r.message_id,
+        sessionId: r.session_id,
+        projectId: r.project_id,
+        projectName: r.project_name,
+        sessionTitle: r.session_title,
+        role: r.role,
+        snippet: buildExcerptSnippet(r.content, trimmed),
+        createdAt: r.created_at,
+      }));
     }
   }
   if (ftsHandled || hits.length >= limit) return hits;

@@ -563,7 +563,7 @@ export function CommandPalette({
             return;
           }
           if (e.key === "Tab") {
-            if (!e.shiftKey && projectRoot && document.activeElement === inputRef.current) {
+            if ((e.ctrlKey || e.altKey) && projectRoot) {
               e.preventDefault();
               setMode((cur) => (cur === "all" ? "content" : "all"));
               return;

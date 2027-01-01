@@ -9,7 +9,7 @@ import type {
 } from "@veloom/shared/LoomLite.js";
 import { check, key, type Request } from "../core/Contracts.js";
 import type { LiteCard, LiteFact, LiteOriginal } from "./LoomLiteDb.js";
-import { isVisible } from "./LoomSearch.js";
+import { isVisible, visibility } from "./LoomSearch.js";
 
 export interface LiteIO {
   now: number;
@@ -207,11 +207,31 @@ export function original(db: DatabaseSync, id: string, domain: LiteDomain, exter
     .get(id, domain, Number(external)) as unknown as Original | undefined;
 }
 export const refsOf = (o: { citations_json: string }) => parse<LiteCitation[]>(o.citations_json);
+export type PermittedChecker = (row: { domain: LiteDomain; citations_json: string }) => boolean;
+
+/**
+ * Creates a read-scoped visibility checker that reuses prepared SQLite statements
+ * and the `grants` Map per domain across an entire projection or view hydration pass.
+ */
+export function createPermittedChecker(db: DatabaseSync, external = true): PermittedChecker {
+  const byDomain = new Map<LiteDomain, ReturnType<typeof visibility>>();
+  return (row) => {
+    let checker = byDomain.get(row.domain);
+    if (!checker) {
+      checker = visibility(db, { domain: row.domain, external });
+      byDomain.set(row.domain, checker);
+    }
+    return checker(row.citations_json) !== undefined;
+  };
+}
+
 export function permitted(
   db: DatabaseSync,
   row: { domain: LiteDomain; citations_json: string },
-  external = true
+  external = true,
+  checker?: PermittedChecker
 ) {
+  if (checker) return checker(row);
   return isVisible(db, row.citations_json, { domain: row.domain, external });
 }
 export function materials(db: DatabaseSync, domain: LiteDomain, refs: LiteCitation[]) {

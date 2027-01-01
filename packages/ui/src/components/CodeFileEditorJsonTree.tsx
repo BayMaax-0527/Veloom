@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, Search, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { MAX_RENDERED_JSON_NODES } from "./CodeFileEditorGuards.js";
 
@@ -239,7 +239,7 @@ export function CodeFileEditorJsonTree({
         </button>
       </div>
       {parsedJson && !parsedJson.ok ? (
-        <div className="vl-json-error">
+        <div className="vl-json-error" role="alert">
           <span>{t("sf.json.syntaxError", { error: parsedJson.error })}</span>
           <button type="button" className="btn-primary mm-tool-btn" onClick={onSwitchToSource}>
             {t("sf.json.switchToSourceFix")}
@@ -258,7 +258,7 @@ export function CodeFileEditorJsonTree({
             onCopyPath={onCopyPath}
           />
           {bounded.truncated && (
-            <div className="vl-json-error">
+            <div className="vl-json-error" role="alert">
               <span>{t("sf.json.truncatedNotice", { max: MAX_RENDERED_JSON_NODES })}</span>
               <button type="button" className="btn-primary mm-tool-btn" onClick={onSwitchToSource}>
                 {t("sf.json.switchToSourceFix")}

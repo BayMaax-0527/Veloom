@@ -332,6 +332,12 @@
   gap: 10px;
 }
 
+@media (max-width: 640px) {
+  .vl-detail-config-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .vl-field {
   display: flex;
   flex-direction: column;

@@ -534,7 +534,11 @@ export function WorkspaceAttachmentPicker({
                 <div className="mm-ref-empty">{t("sf.picker.noProjectBound")}</div>
               )}
 
-              {errorText && <div className="mm-modal-error">{errorText}</div>}
+              {errorText && (
+                <div className="mm-modal-error" role="alert">
+                  {errorText}
+                </div>
+              )}
             </div>
           </DialogBody>
 

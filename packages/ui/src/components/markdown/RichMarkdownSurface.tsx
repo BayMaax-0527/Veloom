@@ -21,6 +21,7 @@ import type React from "react";
 import {
   forwardRef,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -87,14 +88,20 @@ interface RichMarkdownSurfaceProps {
 /** 富文本代码块的 CodeMirror 扩展：模块级常量，保持 MDXEditor 依赖数组引用稳定。 */
 const CODE_BLOCK_EXTENSIONS = [veloomSyntaxHighlighting];
 
-function flashElement(target: HTMLElement) {
+function flashElement(target: HTMLElement, timersRef: React.MutableRefObject<Map<HTMLElement, number>>) {
   target.scrollIntoView({ behavior: "smooth", block: "center" });
   target.tabIndex = -1;
   target.focus({ preventScroll: true });
   target.classList.remove("vl-heading-flash");
   void target.offsetWidth;
   target.classList.add("vl-heading-flash");
-  setTimeout(() => target.classList.remove("vl-heading-flash"), 1400);
+  const prevTimer = timersRef.current.get(target);
+  if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+  const timer = window.setTimeout(() => {
+    timersRef.current.delete(target);
+    target.classList.remove("vl-heading-flash");
+  }, 1400);
+  timersRef.current.set(target, timer);
 }
 
 const veloomEditorUiPlugin = realmPlugin({
@@ -151,7 +158,16 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
     fileContextRef.current = { documentFilePath, projectRoot };
     const linkCallbacksRef = useRef({ onOpenLocalFile, onOpenWebUrl });
     linkCallbacksRef.current = { onOpenLocalFile, onOpenWebUrl };
+    const flashTimersRef = useRef<Map<HTMLElement, number>>(new Map());
     const [parseError, setParseError] = useState(false);
+
+    useEffect(() => {
+      const timers = flashTimersRef.current;
+      return () => {
+        for (const timer of timers.values()) window.clearTimeout(timer);
+        timers.clear();
+      };
+    }, []);
 
     useLayoutEffect(() => {
       const instance = editorRef.current;
@@ -173,13 +189,13 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
             nodes[index] && nodes[index].textContent?.trim() === normalized
               ? nodes[index]
               : (nodes.find((el) => el.textContent?.trim() === normalized) ?? nodes[index]);
-          if (target) flashElement(target);
+          if (target) flashElement(target, flashTimersRef);
         },
         scrollToAnchor(anchorId: string) {
           const root = containerRef.current?.querySelector(".vl-mdx-page");
           if (!root || !anchorId) return;
           const el = root.querySelector<HTMLElement>(`#${CSS.escape(anchorId)}`);
-          if (el) flashElement(el);
+          if (el) flashElement(el, flashTimersRef);
         },
         insertMarkdown(markdown: string) {
           const instance = editorRef.current;

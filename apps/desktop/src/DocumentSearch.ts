@@ -97,13 +97,371 @@ export async function listSearchFiles(
   return files;
 }
 
-function assertSafeSearchRegex(pattern: string): void {
+interface ParsedCharSet {
+  ascii: Uint8Array;
+  hasNonAscii: boolean;
+  any: boolean;
+}
+
+interface BranchAtom {
+  kind: "char" | "group" | "anchor" | "other";
+  charSet?: ParsedCharSet;
+  nullable?: boolean;
+}
+
+interface GroupFrame {
+  hasQuantifier: boolean;
+  hasAlternation: boolean;
+  unboundedInSeq: number;
+  dotStarCount: number;
+  branches: BranchAtom[][];
+  currentBranch: BranchAtom[];
+}
+
+function makeCharSet(any = false): ParsedCharSet {
+  return { ascii: new Uint8Array(128), hasNonAscii: any, any };
+}
+
+function addCharToSet(set: ParsedCharSet, code: number): void {
+  if (code >= 0 && code < 128) set.ascii[code] = 1;
+  else set.hasNonAscii = true;
+}
+
+function addRangeToSet(set: ParsedCharSet, start: number, end: number): void {
+  if (end < start) return;
+  if (start < 128) {
+    const hi = Math.min(127, end);
+    for (let c = Math.max(0, start); c <= hi; c += 1) set.ascii[c] = 1;
+  }
+  if (end >= 128) set.hasNonAscii = true;
+}
+
+function invertCharSet(set: ParsedCharSet): ParsedCharSet {
+  if (set.any) return makeCharSet(false);
+  const out = makeCharSet(false);
+  for (let c = 0; c < 128; c += 1) out.ascii[c] = set.ascii[c] ? 0 : 1;
+  out.hasNonAscii = true;
+  return out;
+}
+
+function mergeCharSet(target: ParsedCharSet, src: ParsedCharSet): void {
+  if (target.any) return;
+  if (src.any) {
+    target.any = true;
+    target.hasNonAscii = true;
+    target.ascii.fill(1);
+    return;
+  }
+  for (let c = 0; c < 128; c += 1) if (src.ascii[c]) target.ascii[c] = 1;
+  if (src.hasNonAscii) target.hasNonAscii = true;
+}
+
+function charSetsOverlap(a: ParsedCharSet, b: ParsedCharSet): boolean {
+  if (a.any || b.any) return true;
+  if (a.hasNonAscii && b.hasNonAscii) return true;
+  for (let c = 0; c < 128; c += 1) {
+    if (a.ascii[c] && b.ascii[c]) return true;
+  }
+  return false;
+}
+
+function charSetForEscape(ch: string): ParsedCharSet {
+  const s = makeCharSet(false);
+  if (ch === "d") {
+    addRangeToSet(s, 48, 57);
+  } else if (ch === "D") {
+    addRangeToSet(s, 48, 57);
+    return invertCharSet(s);
+  } else if (ch === "w") {
+    addRangeToSet(s, 48, 57);
+    addRangeToSet(s, 65, 90);
+    addRangeToSet(s, 97, 122);
+    addCharToSet(s, 95);
+  } else if (ch === "W") {
+    addRangeToSet(s, 48, 57);
+    addRangeToSet(s, 65, 90);
+    addRangeToSet(s, 97, 122);
+    addCharToSet(s, 95);
+    return invertCharSet(s);
+  } else if (ch === "s") {
+    for (const c of [9, 10, 11, 12, 13, 32]) addCharToSet(s, c);
+    s.hasNonAscii = true;
+  } else if (ch === "S") {
+    for (const c of [9, 10, 11, 12, 13, 32]) addCharToSet(s, c);
+    return invertCharSet(s);
+  } else if (ch === "n") {
+    addCharToSet(s, 10);
+  } else if (ch === "r") {
+    addCharToSet(s, 13);
+  } else if (ch === "t") {
+    addCharToSet(s, 9);
+  } else {
+    addCharToSet(s, ch.charCodeAt(0));
+  }
+  return s;
+}
+
+function readEscape(
+  pattern: string,
+  pos: number
+): { nextPos: number; charSet: ParsedCharSet; isBackref: boolean } {
+  if (pos >= pattern.length) return { nextPos: pos, charSet: makeCharSet(true), isBackref: false };
+  const ch = pattern[pos]!;
+  if (ch >= "1" && ch <= "9") return { nextPos: pos + 1, charSet: makeCharSet(true), isBackref: true };
+  if (ch === "x" && /^[0-9a-fA-F]{2}/.test(pattern.slice(pos + 1, pos + 3))) {
+    const s = makeCharSet(false);
+    addCharToSet(s, Number.parseInt(pattern.slice(pos + 1, pos + 3), 16));
+    return { nextPos: pos + 3, charSet: s, isBackref: false };
+  }
+  if (ch === "u") {
+    if (pattern[pos + 1] === "{") {
+      const end = pattern.indexOf("}", pos + 2);
+      if (end > pos + 2) {
+        const s = makeCharSet(false);
+        addCharToSet(s, Number.parseInt(pattern.slice(pos + 2, end), 16));
+        return { nextPos: end + 1, charSet: s, isBackref: false };
+      }
+    } else if (/^[0-9a-fA-F]{4}/.test(pattern.slice(pos + 1, pos + 5))) {
+      const s = makeCharSet(false);
+      addCharToSet(s, Number.parseInt(pattern.slice(pos + 1, pos + 5), 16));
+      return { nextPos: pos + 5, charSet: s, isBackref: false };
+    }
+  }
+  return { nextPos: pos + 1, charSet: charSetForEscape(ch), isBackref: false };
+}
+
+function readCharClass(pattern: string, start: number): { nextPos: number; charSet: ParsedCharSet } {
+  let i = start + 1;
+  let negated = false;
+  if (pattern[i] === "^") {
+    negated = true;
+    i += 1;
+  }
+  const set = makeCharSet(false);
+  let prevCode: number | null = null;
+  let pendingRange = false;
+  while (i < pattern.length) {
+    const ch = pattern[i]!;
+    if (ch === "]" && i > start + (negated ? 2 : 1)) {
+      if (pendingRange) addCharToSet(set, 45);
+      return { nextPos: i + 1, charSet: negated ? invertCharSet(set) : set };
+    }
+    if (ch === "\\" && i + 1 < pattern.length) {
+      const esc = readEscape(pattern, i + 1);
+      mergeCharSet(set, esc.charSet);
+      prevCode = null;
+      pendingRange = false;
+      i = esc.nextPos;
+      continue;
+    }
+    if (ch === "-" && prevCode !== null && !pendingRange && pattern[i + 1] !== "]") {
+      pendingRange = true;
+      i += 1;
+      continue;
+    }
+    const code = ch.charCodeAt(0);
+    if (pendingRange && prevCode !== null) {
+      addRangeToSet(set, prevCode, code);
+      prevCode = null;
+      pendingRange = false;
+    } else {
+      addCharToSet(set, code);
+      prevCode = code;
+    }
+    i += 1;
+  }
+  return { nextPos: pattern.length, charSet: makeCharSet(true) };
+}
+
+function readQuantifier(
+  pattern: string,
+  pos: number
+): { nextPos: number; repeating: boolean; unbounded: boolean; nullable: boolean } | null {
+  if (pos >= pattern.length) return null;
+  const ch = pattern[pos]!;
+  let nextPos = pos;
+  let repeating = false;
+  let unbounded = false;
+  let nullable = false;
+  if (ch === "*") {
+    nextPos = pos + 1;
+    repeating = true;
+    unbounded = true;
+    nullable = true;
+  } else if (ch === "+") {
+    nextPos = pos + 1;
+    repeating = true;
+    unbounded = true;
+  } else if (ch === "?") {
+    nextPos = pos + 1;
+    nullable = true;
+  } else if (ch === "{") {
+    const match = /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(pos));
+    if (!match) return null;
+    nextPos = pos + match[0].length;
+    const min = Number.parseInt(match[1]!, 10);
+    const hasComma = match[0].includes(",");
+    const maxStr = match[2];
+    if (min === 0) nullable = true;
+    if (hasComma && maxStr === "") {
+      repeating = true;
+      unbounded = true;
+    } else if (hasComma && maxStr !== undefined) {
+      const max = Number.parseInt(maxStr, 10);
+      if (max > 1) repeating = true;
+    } else if (min > 1) {
+      repeating = true;
+    }
+  } else {
+    return null;
+  }
+  if (pattern[nextPos] === "?" || pattern[nextPos] === "+") nextPos += 1;
+  return { nextPos, repeating, unbounded, nullable };
+}
+
+function branchesHaveOverlap(branches: readonly (readonly BranchAtom[])[]): boolean {
+  for (let i = 0; i < branches.length; i += 1) {
+    for (let j = i + 1; j < branches.length; j += 1) {
+      const a = branches[i]!;
+      const b = branches[j]!;
+      if (a.length === 0 || b.length === 0) return true;
+      const minLen = Math.min(a.length, b.length);
+      let diverged = false;
+      for (let k = 0; k < minLen; k += 1) {
+        const atomA = a[k]!;
+        const atomB = b[k]!;
+        if (atomA.kind !== "char" || atomB.kind !== "char" || !atomA.charSet || !atomB.charSet) {
+          return true;
+        }
+        if (atomA.nullable || atomB.nullable) return true;
+        if (!charSetsOverlap(atomA.charSet, atomB.charSet)) {
+          diverged = true;
+          break;
+        }
+      }
+      if (!diverged) return true;
+    }
+  }
+  return false;
+}
+
+export function assertSafeSearchRegex(pattern: string): void {
   if (pattern.length > MAX_REGEX_LENGTH) {
     throw new Error(`正则表达式过长（超过 ${MAX_REGEX_LENGTH} 字符上限）`);
   }
-  // Reject classic catastrophic backtracking constructs (nested quantifiers like `(a+)+`, `(a*)*`, `(a|aa)+`)
-  if (/\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]/.test(pattern)) {
-    throw new Error("正则表达式包含嵌套量词，存在性能风险，请简化搜索条件");
+  const createFrame = (): GroupFrame => ({
+    hasQuantifier: false,
+    hasAlternation: false,
+    unboundedInSeq: 0,
+    dotStarCount: 0,
+    branches: [],
+    currentBranch: [],
+  });
+  const stack: GroupFrame[] = [createFrame()];
+  let i = 0;
+  while (i < pattern.length) {
+    const ch = pattern[i]!;
+    const frame = stack[stack.length - 1]!;
+    let atom: BranchAtom | null = null;
+    let isDot = false;
+    let isGroupClose = false;
+    let closedFrame: GroupFrame | null = null;
+
+    if (ch === "\\") {
+      const esc = readEscape(pattern, i + 1);
+      i = esc.nextPos;
+      if (esc.isBackref) {
+        frame.hasQuantifier = true;
+        atom = { kind: "other" };
+      } else {
+        atom = { kind: "char", charSet: esc.charSet };
+      }
+    } else if (ch === "[") {
+      const cls = readCharClass(pattern, i);
+      i = cls.nextPos;
+      atom = { kind: "char", charSet: cls.charSet };
+    } else if (ch === ".") {
+      i += 1;
+      isDot = true;
+      atom = { kind: "char", charSet: makeCharSet(true) };
+    } else if (ch === "(") {
+      i += 1;
+      if (pattern[i] === "?") {
+        if (pattern[i + 1] === ":" || pattern[i + 1] === "=" || pattern[i + 1] === "!") {
+          i += 2;
+        } else if (pattern[i + 1] === "<") {
+          if (pattern[i + 2] === "=" || pattern[i + 2] === "!") {
+            i += 3;
+          } else {
+            const closeAngle = pattern.indexOf(">", i + 2);
+            i = closeAngle >= 0 ? closeAngle + 1 : i + 2;
+          }
+        }
+      }
+      stack.push(createFrame());
+      continue;
+    } else if (ch === ")") {
+      i += 1;
+      if (stack.length <= 1) continue;
+      closedFrame = stack.pop()!;
+      closedFrame.branches.push(closedFrame.currentBranch);
+      isGroupClose = true;
+      atom = { kind: "group" };
+    } else if (ch === "|") {
+      i += 1;
+      frame.hasAlternation = true;
+      frame.branches.push(frame.currentBranch);
+      frame.currentBranch = [];
+      frame.unboundedInSeq = 0;
+      frame.dotStarCount = 0;
+      continue;
+    } else if (ch === "^" || ch === "$") {
+      i += 1;
+      frame.currentBranch.push({ kind: "anchor" });
+      continue;
+    } else {
+      i += 1;
+      const s = makeCharSet(false);
+      addCharToSet(s, ch.charCodeAt(0));
+      atom = { kind: "char", charSet: s };
+    }
+
+    const q = readQuantifier(pattern, i);
+    const parentFrame = stack[stack.length - 1]!;
+    if (q) {
+      i = q.nextPos;
+      if (q.repeating) parentFrame.hasQuantifier = true;
+      if (q.unbounded) {
+        parentFrame.unboundedInSeq += 1;
+        if (isDot) parentFrame.dotStarCount += 1;
+        if (parentFrame.unboundedInSeq >= 5 || parentFrame.dotStarCount >= 4) {
+          throw new Error("正则表达式包含过多连续无界量词，存在性能风险，请简化搜索条件");
+        }
+      }
+      if (atom) atom.nullable = q.nullable;
+    }
+
+    if (isGroupClose && closedFrame) {
+      if (q?.repeating && closedFrame.hasQuantifier) {
+        throw new Error("正则表达式包含嵌套量词，存在性能风险，请简化搜索条件");
+      }
+      if (q?.repeating && closedFrame.hasAlternation && branchesHaveOverlap(closedFrame.branches)) {
+        throw new Error("正则表达式包含重复的重叠分支，存在性能风险，请简化搜索条件");
+      }
+      if (closedFrame.hasQuantifier) {
+        parentFrame.hasQuantifier = true;
+      }
+      if (q?.repeating && closedFrame.hasQuantifier === false) {
+        parentFrame.hasQuantifier = true;
+      }
+      parentFrame.currentBranch.push(
+        closedFrame.branches.length === 1 && !q?.repeating && closedFrame.branches[0]!.length === 1
+          ? closedFrame.branches[0]![0]!
+          : { kind: "group", nullable: q?.nullable }
+      );
+    } else if (atom) {
+      parentFrame.currentBranch.push(atom);
+    }
   }
 }
 

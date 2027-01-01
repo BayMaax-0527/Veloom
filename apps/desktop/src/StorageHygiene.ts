@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
-import { renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
+import { renameSyncWithWinRetry, renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 
 export const DEFAULT_IMAGE_EXTERNALIZE_BYTES = 256 * 1024; // 256 KiB
 export const DEFAULT_WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024; // 64 MiB
@@ -227,6 +227,159 @@ export function hydrateImagePayloads(
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
       if (v && typeof v === "object" && "externalMediaPath" in (v as object)) {
         const b64 = readRef(v as Record<string, unknown>);
+        if (b64) {
+          changed = true;
+          out[k] = b64;
+          continue;
+        }
+      }
+      out[k] = v;
+    }
+    return changed ? JSON.stringify(out) : rawJson;
+  }
+  return rawJson;
+}
+
+async function writeAtomicAsync(targetPath: string, data: Buffer | string, mode = 0o600): Promise<void> {
+  await mkdir(dirname(targetPath), { recursive: true });
+  const tempPath = `${targetPath}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tempPath, data, { mode });
+    await renameWithWinRetry(tempPath, targetPath);
+  } catch (err) {
+    void moveToSystemTrash(tempPath).catch(() => {});
+    throw err;
+  }
+}
+
+/**
+ * Async variant of `externalizeLargeImagePayloads` that performs disk I/O off the sync
+ * SQLite transaction path via `fs/promises`.
+ */
+export async function externalizeLargeImagePayloadsAsync(
+  dataDir: string | null | undefined,
+  rawJson: string | null,
+  thresholdBytes = DEFAULT_IMAGE_EXTERNALIZE_BYTES
+): Promise<string | null> {
+  if (!dataDir || !rawJson || rawJson.length < thresholdBytes) return rawJson;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return rawJson;
+  }
+  const mediaDir = join(dataDir, "chat-media");
+  let changed = false;
+
+  const persistB64 = async (
+    rawB64: string,
+    mimeType?: string
+  ): Promise<{ externalMediaPath: string; externalMediaSha256: string } | null> => {
+    const estBytes = Math.floor((rawB64.length * 3) / 4);
+    if (estBytes <= thresholdBytes) return null;
+    const bytes = Buffer.from(rawB64, "base64");
+    if (bytes.length <= thresholdBytes) return null;
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const ext = extForMime(mimeType, rawB64);
+    const relPath = `chat-media/${sha256}${ext}`;
+    const absPath = join(mediaDir, `${sha256}${ext}`);
+    const existing = await stat(absPath).catch(() => null);
+    if (!existing) {
+      await writeAtomicAsync(absPath, bytes);
+    }
+    return { externalMediaPath: relPath, externalMediaSha256: sha256 };
+  };
+
+  if (Array.isArray(parsed)) {
+    const updated = await Promise.all(
+      parsed.map(async (item) => {
+        if (!item || typeof item !== "object") return item;
+        const rec = item as Record<string, unknown>;
+        const rawB64 = typeof rec.dataBase64 === "string" ? rec.dataBase64 : "";
+        if (!rawB64 || rec.externalMediaPath) return item;
+        const ref = await persistB64(rawB64, typeof rec.mimeType === "string" ? rec.mimeType : undefined);
+        if (!ref) return item;
+        changed = true;
+        const copy: ExternalizedImageRef = { ...rec, ...ref };
+        delete copy.dataBase64;
+        return copy;
+      })
+    );
+    return changed ? JSON.stringify(updated) : rawJson;
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string") {
+        const ref = await persistB64(v);
+        if (ref) {
+          changed = true;
+          out[k] = ref;
+          continue;
+        }
+      }
+      out[k] = v;
+    }
+    return changed ? JSON.stringify(out) : rawJson;
+  }
+  return rawJson;
+}
+
+/**
+ * Async variant of `hydrateImagePayloads` that reads externalized chat media via `fs/promises`.
+ */
+export async function hydrateImagePayloadsAsync(
+  dataDir: string | null | undefined,
+  rawJson: string | null
+): Promise<string | null> {
+  if (!dataDir || !rawJson || !rawJson.includes("externalMediaPath")) return rawJson;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return rawJson;
+  }
+  const mediaRoot = resolve(dataDir, "chat-media");
+  let changed = false;
+
+  const readRef = async (ref: Record<string, unknown>): Promise<string | null> => {
+    const rel = typeof ref.externalMediaPath === "string" ? ref.externalMediaPath : "";
+    if (!rel) return null;
+    const absPath = resolve(dataDir, rel);
+    if (!isContainedPath(absPath, mediaRoot)) return null;
+    try {
+      const bytes = await readFile(absPath);
+      const expectedSha = typeof ref.externalMediaSha256 === "string" ? ref.externalMediaSha256 : "";
+      if (expectedSha && createHash("sha256").update(bytes).digest("hex") !== expectedSha) {
+        return null;
+      }
+      return bytes.toString("base64");
+    } catch {
+      return null;
+    }
+  };
+
+  if (Array.isArray(parsed)) {
+    const updated = await Promise.all(
+      parsed.map(async (item) => {
+        if (!item || typeof item !== "object") return item;
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.dataBase64 === "string") return item;
+        const b64 = await readRef(rec);
+        if (!b64) return item;
+        changed = true;
+        return { ...rec, dataBase64: b64 };
+      })
+    );
+    return changed ? JSON.stringify(updated) : rawJson;
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (v && typeof v === "object" && "externalMediaPath" in (v as object)) {
+        const b64 = await readRef(v as Record<string, unknown>);
         if (b64) {
           changed = true;
           out[k] = b64;
@@ -518,9 +671,14 @@ export async function sweepLongTermStorage(params: {
       const mediaDir = join(params.dataDir, "chat-media");
       if (existsSync(mediaDir)) {
         const referenced = new Set<string>();
+        const hasExtCol = Boolean(
+          rawDb.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'has_external_media'").get()
+        );
         const rows = rawDb
           .prepare(
-            "SELECT image_payloads_json FROM messages WHERE image_payloads_json LIKE '%externalMediaPath%'"
+            hasExtCol
+              ? "SELECT image_payloads_json FROM messages WHERE has_external_media = 1"
+              : "SELECT image_payloads_json FROM messages WHERE image_payloads_json LIKE '%externalMediaPath%'"
           )
           .all() as Array<{ image_payloads_json?: string | null }>;
         for (const row of rows) {

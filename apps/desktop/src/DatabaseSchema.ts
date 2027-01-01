@@ -152,6 +152,16 @@ export function ensureScaleIndexes(db: DatabaseSync): void {
         WHERE running_state IS NOT NULL AND archived = 0;
     `);
   }
+  const hasExternalMedia = Boolean(
+    db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'has_external_media'").get()
+  );
+  if (hasExternalMedia) {
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_messages_external_media
+        ON messages(id)
+        WHERE has_external_media = 1;
+    `);
+  }
 }
 
 export interface FtsState {
@@ -307,6 +317,7 @@ export function applyBaselineSchemaAndLegacyColumns(db: DatabaseSync): void {
       thought TEXT NOT NULL DEFAULT '',
       tool_calls_json TEXT NOT NULL DEFAULT '[]',
       blocks_json TEXT NOT NULL DEFAULT '[]',
+      has_external_media INTEGER NOT NULL DEFAULT 0,
       provider_id TEXT,
       created_at TEXT NOT NULL
     );
@@ -429,6 +440,12 @@ export function applyBaselineSchemaAndLegacyColumns(db: DatabaseSync): void {
   }
   if (!msgColNames.has("image_payloads_json")) {
     db.exec("ALTER TABLE messages ADD COLUMN image_payloads_json TEXT;");
+  }
+  if (!msgColNames.has("has_external_media")) {
+    db.exec("ALTER TABLE messages ADD COLUMN has_external_media INTEGER NOT NULL DEFAULT 0;");
+    db.exec(
+      "UPDATE messages SET has_external_media = 1 WHERE image_payloads_json LIKE '%externalMediaPath%';"
+    );
   }
 
   if (!msgColNames.has("origin_message_id")) {

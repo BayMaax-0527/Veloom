@@ -16,7 +16,18 @@ import {
 import { ChatWelcomePills } from "./ChatWelcomePills.js";
 import pillStyles from "./ChatWelcomePills.module.css";
 
+const MAX_PROJECT_RUNS_CACHE = 50;
 const projectRunsCache = new Map<string, WelcomeProjectRun[]>();
+
+function rememberProjectRuns(key: string, runs: WelcomeProjectRun[]): void {
+  if (projectRunsCache.has(key)) projectRunsCache.delete(key);
+  while (projectRunsCache.size >= MAX_PROJECT_RUNS_CACHE) {
+    const oldest = projectRunsCache.keys().next().value;
+    if (oldest === undefined) break;
+    projectRunsCache.delete(oldest);
+  }
+  projectRunsCache.set(key, runs);
+}
 
 let globalHeroVisitCounter = 0;
 
@@ -74,7 +85,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
       .then((runs) => {
         if (cancelled) return;
         const next = runs.slice(0, 8);
-        projectRunsCache.set(projectKey, next);
+        rememberProjectRuns(projectKey, next);
         setRecentRuns(next);
       });
     return () => {
@@ -187,7 +198,11 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
             {displayedText}
           </h2>
         </div>
-        {errorText && <div className="error-banner">{errorText}</div>}
+        {errorText && (
+          <div className="error-banner" role="alert">
+            {errorText}
+          </div>
+        )}
         <AuthAlertPill
           refreshSignal={loom?.loom2RefreshSignal}
           pluginAuthProbes={ext?.pluginAuthProbes}

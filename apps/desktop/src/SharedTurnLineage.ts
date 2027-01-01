@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
@@ -16,6 +17,17 @@ export function computeSyncFileRevision(targetPath: string): string | null {
     const info = statSync(targetPath);
     if (!info.isFile() || info.size > 20 * 1024 * 1024) return null;
     return createHash("sha256").update(readFileSync(targetPath)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+export async function computeAsyncFileRevision(targetPath: string): Promise<string | null> {
+  try {
+    const info = await stat(targetPath);
+    if (!info.isFile() || info.size > 20 * 1024 * 1024) return null;
+    const bytes = await readFile(targetPath);
+    return createHash("sha256").update(bytes).digest("hex");
   } catch {
     return null;
   }

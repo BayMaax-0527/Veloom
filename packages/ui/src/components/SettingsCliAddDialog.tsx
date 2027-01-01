@@ -676,7 +676,7 @@ export function SettingsCliAddDialog({
                     )}
 
                     {installError && (
-                      <div className="vl-cli-auth-status is-error">
+                      <div className="vl-cli-auth-status is-error" role="alert">
                         <XCircle size={14} />
                         <span>{installError}</span>
                       </div>

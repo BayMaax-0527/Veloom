@@ -29,7 +29,7 @@ html[data-workbench-window] {
   top: 52px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: var(--vl-z-popover);
+  z-index: var(--vl-z-toast);
   max-width: calc(100% - 28px);
 }
 
@@ -52,7 +52,7 @@ html[data-workbench-window] {
 
 .vl-floating-toast.is-error {
   border-color: color-mix(in srgb, var(--vl-danger) 28%, var(--vl-float-stroke));
-  color: var(--vl-danger);
+  color: var(--vl-danger-ink);
 }
 
 .vl-floating-toast-icon {
@@ -68,7 +68,7 @@ html[data-workbench-window] {
 }
 
 .vl-floating-toast.is-error .vl-floating-toast-icon {
-  color: var(--vl-danger);
+  color: var(--vl-danger-ink);
 }
 
 .vl-floating-toast-text {

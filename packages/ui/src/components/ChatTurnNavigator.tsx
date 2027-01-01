@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import React, { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 
 export interface ChatTurnRailItem {
@@ -42,10 +42,13 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
   const [railViewHeight, setRailViewHeight] = useState(0);
 
   const railScrollerRef = useRef<HTMLDivElement | null>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const pointerInsideRef = useRef(false);
   const focusInsideRef = useRef(false);
   const keyFocusRafRef = useRef(0);
   const previewId = useId();
+  const hasEnoughItems = items.length >= 2;
 
   useEffect(() => {
     return () => {
@@ -58,17 +61,18 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
     [items.length]
   );
 
-  // Sync active turn from transcript scroll position
+  // Sync active turn from transcript scroll position (reads itemsRef so observers survive streaming deltas)
   const computeActiveTurn = useCallback(() => {
     const scroller = scrollContainerRef.current;
-    if (!scroller || items.length < 2) return;
+    const currentItems = itemsRef.current;
+    if (!scroller || currentItems.length < 2) return;
     const scrollerRect = scroller.getBoundingClientRect();
     const anchorY = scrollerRect.top + Math.min(120, scrollerRect.height * 0.28);
 
     // If scrolled right to the bottom, always highlight the latest turn
     const distToBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
     if (distToBottom < 36) {
-      setActiveTurn(items[items.length - 1].turn);
+      setActiveTurn(currentItems[currentItems.length - 1].turn);
       return;
     }
 
@@ -81,13 +85,13 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
       else hi = mid;
     }
     const id = anchors[Math.max(0, lo - 1)]?.dataset.turnAnchor;
-    const chosen = items.find((it) => it.messageId === id)?.turn ?? items[0].turn;
+    const chosen = currentItems.find((it) => it.messageId === id)?.turn ?? currentItems[0].turn;
     setActiveTurn(chosen);
-  }, [items, scrollContainerRef]);
+  }, [scrollContainerRef]);
 
   useEffect(() => {
     const scroller = scrollContainerRef.current;
-    if (!scroller || items.length < 2) return;
+    if (!scroller || !hasEnoughItems) return;
 
     let rafId = 0;
     const onScroll = () => {
@@ -111,7 +115,7 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
       ro.disconnect();
       mo?.disconnect();
     };
-  }, [computeActiveTurn, items.length, scrollContainerRef]);
+  }, [computeActiveTurn, hasEnoughItems, scrollContainerRef]);
 
   // Track inner rail scroller height for fade masks & preview clamping
   useEffect(() => {

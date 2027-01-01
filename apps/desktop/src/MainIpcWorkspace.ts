@@ -107,33 +107,43 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     async (_e, dirPath: string, projectRoot: string, includeHidden = false): Promise<FileEntry[]> => {
       const safeDir = await assertInside(dirPath, projectRoot);
       const entries = await readdir(safeDir, { withFileTypes: true });
+      const visible = entries.filter(
+        (entry) =>
+          (entry.isDirectory() || entry.isFile()) &&
+          entry.name !== "node_modules" &&
+          (includeHidden || !entry.name.startsWith("."))
+      );
       const list: FileEntry[] = [];
-      for (const entry of entries) {
-        if (!entry.isDirectory() && !entry.isFile()) continue;
-        if (entry.name === "node_modules") continue;
-        if (!includeHidden && entry.name.startsWith(".")) continue;
-        const fullPath = join(safeDir, entry.name);
-        let size = 0;
-        let mtimeMs = 0;
-        try {
-          const info = await stat(fullPath);
-          size = entry.isFile() ? info.size : 0;
-          mtimeMs = info.mtimeMs;
-        } catch {
-          size = 0;
-          mtimeMs = 0;
-        }
-        list.push({
-          name: entry.name,
-          path: fullPath,
-          relativePath:
-            toProjectRelativePosixPath(projectRoot, fullPath) ??
-            relative(projectRoot, fullPath).replaceAll("\\", "/"),
-          isDirectory: entry.isDirectory(),
-          size,
-          ext: entry.isDirectory() ? "" : extname(entry.name).toLowerCase(),
-          mtimeMs,
-        });
+      const STAT_CONCURRENCY = 32;
+      for (let i = 0; i < visible.length; i += STAT_CONCURRENCY) {
+        const batch = visible.slice(i, i + STAT_CONCURRENCY);
+        const resolvedBatch = await Promise.all(
+          batch.map(async (entry): Promise<FileEntry> => {
+            const fullPath = join(safeDir, entry.name);
+            let size = 0;
+            let mtimeMs = 0;
+            try {
+              const info = await stat(fullPath);
+              size = entry.isFile() ? info.size : 0;
+              mtimeMs = info.mtimeMs;
+            } catch {
+              size = 0;
+              mtimeMs = 0;
+            }
+            return {
+              name: entry.name,
+              path: fullPath,
+              relativePath:
+                toProjectRelativePosixPath(projectRoot, fullPath) ??
+                relative(projectRoot, fullPath).replaceAll("\\", "/"),
+              isDirectory: entry.isDirectory(),
+              size,
+              ext: entry.isDirectory() ? "" : extname(entry.name).toLowerCase(),
+              mtimeMs,
+            };
+          })
+        );
+        list.push(...resolvedBatch);
       }
       return list.sort(
         (a, b) => Number(b.isDirectory) - Number(a.isDirectory) || naturalFileCollator.compare(a.name, b.name)

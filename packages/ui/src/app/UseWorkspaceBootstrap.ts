@@ -278,98 +278,107 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       cur.setSessions((prev) => prev.filter((s) => s.projectId === activeProjectId));
     }
     const filteringByQuery = Boolean(searchQuery.trim());
-    const listSeq = ++sessionsListSeqRef.current;
     let cancelled = false;
-    void (async () => {
-      try {
-        const sessionsApi = getVeloomClient().sessions;
-        const [rawList, org] = await Promise.all([
-          sessionsApi.list(activeProjectId, searchQuery),
-          sessionsApi.getOrganization(activeProjectId),
-        ]);
-        if (cancelled || listSeq !== sessionsListSeqRef.current) return;
-        const live = latestRef.current.params;
-        let list = rawList;
-        if (!filteringByQuery) {
-          const effectiveProtectedIds = new Set<string>(live.streamingSessionIds ?? []);
-          if (live.protectedSessionIds) {
-            for (const sid of live.protectedSessionIds) {
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const runFetch = () => {
+      const listSeq = ++sessionsListSeqRef.current;
+      void (async () => {
+        try {
+          const sessionsApi = getVeloomClient().sessions;
+          const [rawList, org] = await Promise.all([
+            sessionsApi.list(activeProjectId, searchQuery),
+            sessionsApi.getOrganization(activeProjectId),
+          ]);
+          if (cancelled || listSeq !== sessionsListSeqRef.current) return;
+          const live = latestRef.current.params;
+          let list = rawList;
+          if (!filteringByQuery) {
+            const effectiveProtectedIds = new Set<string>(live.streamingSessionIds ?? []);
+            if (live.protectedSessionIds) {
+              for (const sid of live.protectedSessionIds) {
+                effectiveProtectedIds.add(sid);
+              }
+            }
+            const liveSendingKey = live.sendingKey;
+            if (liveSendingKey && !liveSendingKey.startsWith("new:")) {
+              effectiveProtectedIds.add(liveSendingKey);
+            }
+            if (live.activeSessionRef.current) effectiveProtectedIds.add(live.activeSessionRef.current);
+            if (live.pendingJumpSessionIdRef.current) {
+              effectiveProtectedIds.add(live.pendingJumpSessionIdRef.current);
+            }
+            for (const sid of activeSendingSessionCounts.keys()) {
               effectiveProtectedIds.add(sid);
             }
+            const { kept, prunable } = partitionPrunableEmptySessions(activeProjectId, rawList, {
+              protectedSessionIds: effectiveProtectedIds,
+              readDraftText: (scopeKey) => {
+                try {
+                  const [pid, sid] = JSON.parse(scopeKey) as [string | null, string | null];
+                  return loadSessionDraft(pid, sid);
+                } catch {
+                  return "";
+                }
+              },
+              hasDraftAttachments: live.hasDraftAttachments,
+            });
+            list = kept;
+            for (const empty of prunable) {
+              void sessionsApi.delete(empty.id).catch(() => {});
+            }
           }
-          const liveSendingKey = live.sendingKey;
-          if (liveSendingKey && !liveSendingKey.startsWith("new:")) {
-            effectiveProtectedIds.add(liveSendingKey);
+          upsertSessionRecordsCache(list);
+          live.setSessions(list);
+          live.setOrganization(org);
+          const jumpTarget = live.pendingJumpSessionIdRef.current;
+          const forceNewChat = Boolean(
+            live.pendingNewChatProjectIdRef && live.pendingNewChatProjectIdRef.current === activeProjectId
+          );
+          if (forceNewChat && live.pendingNewChatProjectIdRef) {
+            live.pendingNewChatProjectIdRef.current = null;
           }
-          if (live.activeSessionRef.current) effectiveProtectedIds.add(live.activeSessionRef.current);
-          if (live.pendingJumpSessionIdRef.current) {
-            effectiveProtectedIds.add(live.pendingJumpSessionIdRef.current);
+          if (jumpTarget && list.some((s) => s.id === jumpTarget)) {
+            live.pendingJumpSessionIdRef.current = null;
+            live.setActiveSessionId(jumpTarget);
+          } else if (forceNewChat) {
+            live.setActiveSessionId((c) => (c && list.some((s) => s.id === c) ? c : null));
+          } else {
+            const persistedSessionId = loadPersistedWorkspace().lastSessionByProject?.[activeProjectId];
+            live.setActiveSessionId((c) => {
+              if (c && list.some((s) => s.id === c)) return c;
+              // Never switch away from an open session or New Chat draft (c === null) when only searchQuery changed.
+              if (!projectChanged) return c;
+              if (persistedSessionId && list.some((s) => s.id === persistedSessionId))
+                return persistedSessionId;
+              return list[0]?.id ?? null;
+            });
           }
-          for (const sid of activeSendingSessionCounts.keys()) {
-            effectiveProtectedIds.add(sid);
+        } catch (err) {
+          if (cancelled) return;
+          const live = latestRef.current.params;
+          if (live.pendingNewChatProjectIdRef?.current === activeProjectId) {
+            live.pendingNewChatProjectIdRef.current = null;
           }
-          const { kept, prunable } = partitionPrunableEmptySessions(activeProjectId, rawList, {
-            protectedSessionIds: effectiveProtectedIds,
-            readDraftText: (scopeKey) => {
-              try {
-                const [pid, sid] = JSON.parse(scopeKey) as [string | null, string | null];
-                return loadSessionDraft(pid, sid);
-              } catch {
-                return "";
-              }
-            },
-            hasDraftAttachments: live.hasDraftAttachments,
-          });
-          list = kept;
-          for (const empty of prunable) {
-            void sessionsApi.delete(empty.id).catch(() => {});
+          if (projectChanged) {
+            fetchSeqRef.current += 1;
+            live.setSessions([]);
+            live.setOrganization(DEFAULT_ORG);
+            live.activeSessionRef.current = null;
+            live.setActiveSessionId(null);
+            live.setMessages([]);
           }
+          live.setErrorText(err instanceof Error ? err.message : String(err));
         }
-        upsertSessionRecordsCache(list);
-        live.setSessions(list);
-        live.setOrganization(org);
-        const jumpTarget = live.pendingJumpSessionIdRef.current;
-        const forceNewChat = Boolean(
-          live.pendingNewChatProjectIdRef && live.pendingNewChatProjectIdRef.current === activeProjectId
-        );
-        if (forceNewChat && live.pendingNewChatProjectIdRef) {
-          live.pendingNewChatProjectIdRef.current = null;
-        }
-        if (jumpTarget && list.some((s) => s.id === jumpTarget)) {
-          live.pendingJumpSessionIdRef.current = null;
-          live.setActiveSessionId(jumpTarget);
-        } else if (forceNewChat) {
-          live.setActiveSessionId((c) => (c && list.some((s) => s.id === c) ? c : null));
-        } else {
-          const persistedSessionId = loadPersistedWorkspace().lastSessionByProject?.[activeProjectId];
-          live.setActiveSessionId((c) => {
-            if (c && list.some((s) => s.id === c)) return c;
-            // Never switch away from an open session or New Chat draft (c === null) when only searchQuery changed.
-            if (!projectChanged) return c;
-            if (persistedSessionId && list.some((s) => s.id === persistedSessionId))
-              return persistedSessionId;
-            return list[0]?.id ?? null;
-          });
-        }
-      } catch (err) {
-        if (cancelled) return;
-        const live = latestRef.current.params;
-        if (live.pendingNewChatProjectIdRef?.current === activeProjectId) {
-          live.pendingNewChatProjectIdRef.current = null;
-        }
-        if (projectChanged) {
-          fetchSeqRef.current += 1;
-          live.setSessions([]);
-          live.setOrganization(DEFAULT_ORG);
-          live.activeSessionRef.current = null;
-          live.setActiveSessionId(null);
-          live.setMessages([]);
-        }
-        live.setErrorText(err instanceof Error ? err.message : String(err));
-      }
-    })();
+      })();
+    };
+    if (!projectChanged && filteringByQuery) {
+      debounceTimer = setTimeout(runFetch, 150);
+    } else {
+      runFetch();
+    }
     return () => {
       cancelled = true;
+      if (debounceTimer !== null) clearTimeout(debounceTimer);
     };
   }, [activeProjectId, searchQuery]);
 

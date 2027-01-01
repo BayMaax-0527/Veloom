@@ -679,7 +679,13 @@ function* applyTables(
       if (table === "messages" && dataRoot && typeof effectiveRow.image_payloads_json === "string") {
         const externalized = externalizeLargeImagePayloads(dataRoot, effectiveRow.image_payloads_json);
         if (externalized !== effectiveRow.image_payloads_json) {
-          effectiveRow = { ...effectiveRow, image_payloads_json: externalized };
+          effectiveRow = {
+            ...effectiveRow,
+            image_payloads_json: externalized,
+            ...(columns.includes("has_external_media")
+              ? { has_external_media: externalized?.includes("externalMediaPath") ? 1 : 0 }
+              : {}),
+          };
         }
       }
       insert.run(...columns.map((key) => decode(effectiveRow[key])));

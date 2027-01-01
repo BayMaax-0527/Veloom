@@ -1,14 +1,14 @@
-import { t } from "@veloom/shared/I18n.js";
-import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ExternalLink, HelpCircle, ShieldAlert } from "lucide-react";
-import { useT } from "../app/UseLocale.js";
 import type {
   ElicitationContentValue,
   ElicitationDecisionPayload,
   ElicitationFieldSpec,
   ElicitationRequestPayload,
 } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
+import { AlertTriangle, ExternalLink, HelpCircle, ShieldAlert } from "lucide-react";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { isSafeElicitationRegex, sanitizeTrustDisplayText } from "./ComputerUseAuthCard.js";
 
 export { isSafeElicitationRegex };
@@ -463,7 +463,11 @@ export function ElicitationCard({
           </div>
         )}
         {openedExternal && <div className="elicit-hint">{tr("cm.elicit.openedBrowserHint")}</div>}
-        {error && <div className="elicit-error">{error}</div>}
+        {error && (
+          <div className="elicit-error" role="alert">
+            {error}
+          </div>
+        )}
         {inCooldown && <div className="elicit-hint">{tr("permission.cooldownHint")}</div>}
         <div className="perm-actions">
           <button
@@ -699,7 +703,11 @@ export function ElicitationCard({
         })}
       </div>
 
-      {error && <div className="elicit-error">{error}</div>}
+      {error && (
+        <div className="elicit-error" role="alert">
+          {error}
+        </div>
+      )}
       {inCooldown && <div className="elicit-hint">{tr("permission.cooldownHint")}</div>}
 
       <div className="perm-actions">

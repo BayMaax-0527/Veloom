@@ -147,7 +147,11 @@ export function MindMapModals(props: MindMapModalsProps) {
                     if (e.key === "Enter") onSubmitUrl();
                   }}
                 />
-                {dialogError && <div className="mm-modal-error">{dialogError}</div>}
+                {dialogError && (
+                  <div className="mm-modal-error" role="alert">
+                    {dialogError}
+                  </div>
+                )}
               </>
             )}
 

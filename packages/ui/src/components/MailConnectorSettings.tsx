@@ -1,7 +1,7 @@
 import { type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import {
-  MAIL_PROVIDER_PRESETS,
   hasSameMailCredentialBinding,
+  MAIL_PROVIDER_PRESETS,
   type MailAccountConfig,
   type MailAccountUpsertInput,
   type MailConnectionTestResult,
@@ -747,7 +747,11 @@ export function MailConnectorSettings({
                 {smtpRestricted && !acc.capabilities?.smtpRestrictedReason && (
                   <div className={styles.warnText}>{t("pc.mail.smtpRestrictedWarn")}</div>
                 )}
-                {acc.lastError && <div className={styles.errorText}>{acc.lastError}</div>}
+                {acc.lastError && (
+                  <div className={styles.errorText} role="alert">
+                    {acc.lastError}
+                  </div>
+                )}
               </div>
             );
           })}

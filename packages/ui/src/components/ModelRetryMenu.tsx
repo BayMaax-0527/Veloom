@@ -14,7 +14,8 @@ import type {
   SessionRecord,
 } from "@veloom/shared/Types.js";
 import { AlertTriangle, ArrowLeft, ArrowUpRight, ChevronDown, GitBranch, Loader2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import styles from "./ModelRetryMenu.module.css";
@@ -56,6 +57,9 @@ export function ModelRetryMenu({
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const chevronBtnRef = useRef<HTMLButtonElement | null>(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties | undefined>(undefined);
 
   const loadReadyModels = useCallback(async () => {
     const client = tryGetVeloomClient();
@@ -105,11 +109,63 @@ export function ModelRetryMenu({
     }
   }, [currentProviderId, currentModelId]);
 
+  const updateDropdownPosition = useCallback(() => {
+    const anchor = chevronBtnRef.current;
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const width = Math.min(264, vw - 16);
+    const measuredH = dropdownRef.current?.offsetHeight ?? 200;
+    const gap = 4;
+    const left = Math.max(8, Math.min(vw - width - 8, rect.left));
+    const fitsTop = rect.top - gap - measuredH >= 8;
+    const fitsBottom = rect.bottom + gap + measuredH <= vh - 8;
+    const placeTop = fitsTop || !fitsBottom;
+    if (placeTop) {
+      setDropdownStyle({
+        position: "fixed",
+        left,
+        bottom: Math.max(8, vh - rect.top + gap),
+        top: "auto",
+        width,
+        maxHeight: Math.max(120, rect.top - gap - 8),
+      });
+    } else {
+      setDropdownStyle({
+        position: "fixed",
+        left,
+        top: Math.max(8, rect.bottom + gap),
+        bottom: "auto",
+        width,
+        maxHeight: Math.max(120, vh - rect.bottom - gap - 8),
+      });
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+    updateDropdownPosition();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && dropdownRef.current) {
+      ro = new ResizeObserver(() => updateDropdownPosition());
+      ro.observe(dropdownRef.current);
+    }
+    window.addEventListener("resize", updateDropdownPosition);
+    window.addEventListener("scroll", updateDropdownPosition, true);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", updateDropdownPosition);
+      window.removeEventListener("scroll", updateDropdownPosition, true);
+    };
+  }, [menuOpen, updateDropdownPosition]);
+
   useEffect(() => {
     if (!menuOpen) return;
     void loadReadyModels();
     const onMouseDown = (event: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (!wrapRef.current?.contains(target) && !dropdownRef.current?.contains(target)) {
         setMenuOpen(false);
       }
     };
@@ -117,11 +173,12 @@ export function ModelRetryMenu({
       if (event.key === "Escape") {
         event.preventDefault();
         setMenuOpen(false);
+        chevronBtnRef.current?.focus();
         return;
       }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const items = Array.from(
-          wrapRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []
+          dropdownRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []
         );
         if (items.length === 0) return;
         event.preventDefault();
@@ -229,9 +286,64 @@ export function ModelRetryMenu({
   const canConfirm =
     Boolean(preview?.ok) && !loadingPreview && !submitting && (!needsLocalOnlyCheck || confirmedDisclosure);
 
+  const dropdownNode = menuOpen ? (
+    <div
+      ref={dropdownRef}
+      className={styles.dropdown}
+      style={dropdownStyle}
+      role="menu"
+      aria-label={t("cc.retry.menuAria")}
+      data-vl-popover-portal="true"
+    >
+      {loadingOptions ? (
+        <div className={styles.emptyText}>{t("cc.retry.loadingModels")}</div>
+      ) : options.length === 0 ? (
+        <div className={styles.emptyText}>{t("cc.retry.noModels")}</div>
+      ) : (
+        <>
+          {apiOptions.length > 0 && (
+            <>
+              <div className={styles.groupLabel}>{t("cc.retry.apiGroup")}</div>
+              {apiOptions.map((opt) => (
+                <button
+                  type="button"
+                  role="menuitem"
+                  key={opt.key}
+                  className={styles.optionBtn}
+                  onClick={() => handlePickOption(opt)}
+                >
+                  <span className={styles.optionLabel}>{opt.label}</span>
+                  {opt.isCurrent && <span className={styles.optionTag}>{t("cc.common.current")}</span>}
+                </button>
+              ))}
+            </>
+          )}
+          {acpOptions.length > 0 && (
+            <>
+              <div className={styles.groupLabel}>{t("cc.retry.acpGroup")}</div>
+              {acpOptions.map((opt) => (
+                <button
+                  type="button"
+                  role="menuitem"
+                  key={opt.key}
+                  className={styles.optionBtn}
+                  onClick={() => handlePickOption(opt)}
+                >
+                  <span className={styles.optionLabel}>{opt.label}</span>
+                  {opt.isCurrent && <span className={styles.optionTag}>{t("cc.common.current")}</span>}
+                </button>
+              ))}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  ) : null;
+
   return (
     <span className={styles.splitWrap} ref={wrapRef}>
       <button
+        ref={chevronBtnRef}
         type="button"
         className={styles.chevronBtn}
         disabled={disabled}
@@ -244,52 +356,8 @@ export function ModelRetryMenu({
         <ChevronDown size={13} />
       </button>
 
-      {menuOpen && (
-        <div className={styles.dropdown} role="menu" aria-label={t("cc.retry.menuAria")}>
-          {loadingOptions ? (
-            <div className={styles.emptyText}>{t("cc.retry.loadingModels")}</div>
-          ) : options.length === 0 ? (
-            <div className={styles.emptyText}>{t("cc.retry.noModels")}</div>
-          ) : (
-            <>
-              {apiOptions.length > 0 && (
-                <>
-                  <div className={styles.groupLabel}>{t("cc.retry.apiGroup")}</div>
-                  {apiOptions.map((opt) => (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      key={opt.key}
-                      className={styles.optionBtn}
-                      onClick={() => handlePickOption(opt)}
-                    >
-                      <span className={styles.optionLabel}>{opt.label}</span>
-                      {opt.isCurrent && <span className={styles.optionTag}>{t("cc.common.current")}</span>}
-                    </button>
-                  ))}
-                </>
-              )}
-              {acpOptions.length > 0 && (
-                <>
-                  <div className={styles.groupLabel}>{t("cc.retry.acpGroup")}</div>
-                  {acpOptions.map((opt) => (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      key={opt.key}
-                      className={styles.optionBtn}
-                      onClick={() => handlePickOption(opt)}
-                    >
-                      <span className={styles.optionLabel}>{opt.label}</span>
-                      {opt.isCurrent && <span className={styles.optionTag}>{t("cc.common.current")}</span>}
-                    </button>
-                  ))}
-                </>
-              )}
-            </>
-          )}
-        </div>
-      )}
+      {dropdownNode &&
+        (typeof document !== "undefined" ? createPortal(dropdownNode, document.body) : dropdownNode)}
 
       <Dialog.Root
         open={Boolean(selectedOption)}
@@ -298,8 +366,12 @@ export function ModelRetryMenu({
         }}
       >
         <Dialog.Portal>
-          <Dialog.Overlay className={styles.dialogOverlay} />
-          <Dialog.Content className={styles.dialogPanel} aria-describedby="model-retry-desc">
+          <Dialog.Overlay className={styles.dialogOverlay} data-vl-modal-overlay="true" />
+          <Dialog.Content
+            className={styles.dialogPanel}
+            aria-modal="true"
+            aria-describedby="model-retry-desc"
+          >
             <Dialog.Title className={styles.dialogTitle}>
               {t("cc.retry.dialogTitle", { label: selectedOption?.label ?? "" })}
             </Dialog.Title>

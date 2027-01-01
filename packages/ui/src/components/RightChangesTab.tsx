@@ -753,6 +753,7 @@ export function RightChangesTab({
                         className="vl-git-file-main"
                         onClick={() => void openDiff(file, true)}
                         title={file.relativePath}
+                        aria-label={file.relativePath}
                       >
                         <span className={`vl-git-badge ${badge.cls}`} title={badge.title}>
                           {badge.letter}
@@ -771,6 +772,7 @@ export function RightChangesTab({
                           type="button"
                           className="icon-btn-sm"
                           title={t("dr.git.openFile")}
+                          aria-label={t("dr.git.openFile")}
                           onClick={() => onOpenFile(file.path)}
                         >
                           <ExternalLink size={12} />
@@ -779,6 +781,7 @@ export function RightChangesTab({
                           type="button"
                           className="icon-btn-sm"
                           title={t("dr.git.unstage")}
+                          aria-label={t("dr.git.unstage")}
                           onClick={() => void handleUnstage(file)}
                         >
                           <Minus size={12} />
@@ -809,6 +812,7 @@ export function RightChangesTab({
                         className="vl-git-file-main"
                         onClick={() => void openDiff(file, false)}
                         title={file.relativePath}
+                        aria-label={file.relativePath}
                       >
                         <span className={`vl-git-badge ${badge.cls}`} title={badge.title}>
                           {badge.letter}
@@ -827,6 +831,7 @@ export function RightChangesTab({
                           type="button"
                           className="icon-btn-sm"
                           title={t("dr.git.openFile")}
+                          aria-label={t("dr.git.openFile")}
                           onClick={() => onOpenFile(file.path)}
                         >
                           <ExternalLink size={12} />
@@ -835,6 +840,7 @@ export function RightChangesTab({
                           type="button"
                           className="icon-btn-sm"
                           title={t("dr.git.stage")}
+                          aria-label={t("dr.git.stage")}
                           onClick={() => void handleStage(file)}
                         >
                           <Plus size={12} />
@@ -843,6 +849,7 @@ export function RightChangesTab({
                           type="button"
                           className="icon-btn-sm"
                           title={t("dr.git.discard")}
+                          aria-label={t("dr.git.discard")}
                           onClick={() => void handleDiscard(file)}
                         >
                           <RotateCcw size={12} />

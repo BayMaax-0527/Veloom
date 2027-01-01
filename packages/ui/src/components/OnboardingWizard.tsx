@@ -15,12 +15,25 @@ import { ArrowRight, Check, Globe, Sparkles, UserCheck } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 import { OnboardingEngineStep } from "./OnboardingEngineStep.js";
 import { OnboardingLoomiStep } from "./OnboardingLoomiStep.js";
 import { OnboardingWorkspaceStep } from "./OnboardingWorkspaceStep.js";
+
+const POPOVER_PORTAL_SELECTOR = '.vl-picker-popover, [data-vl-popover-portal="true"]';
+
+function isPopoverPortalEvent(event: Event): boolean {
+  const candidates: EventTarget[] = [];
+  if (event.target) candidates.push(event.target);
+  const original = (event as CustomEvent<{ originalEvent?: Event }>).detail?.originalEvent;
+  if (original?.target) candidates.push(original.target);
+  return candidates.some(
+    (target) => target instanceof Element && Boolean(target.closest(POPOVER_PORTAL_SELECTOR))
+  );
+}
 
 interface OnboardingWizardProps {
   open: boolean;
@@ -372,13 +385,22 @@ export function OnboardingWizard({
         <Dialog.Content
           className="vl-dialog-content vl-onboarding-modal"
           aria-describedby={undefined}
+          onEscapeKeyDown={(e) => {
+            if (isImeComposing(e)) {
+              e.preventDefault();
+              return;
+            }
+            if (document.querySelector(POPOVER_PORTAL_SELECTOR)) {
+              e.preventDefault();
+            }
+          }}
           onPointerDownOutside={(e) => {
-            if ((e.target as HTMLElement | null)?.closest(".vl-picker-popover")) {
+            if (isPopoverPortalEvent(e)) {
               e.preventDefault();
             }
           }}
           onInteractOutside={(e) => {
-            if ((e.target as HTMLElement | null)?.closest(".vl-picker-popover")) {
+            if (isPopoverPortalEvent(e)) {
               e.preventDefault();
             }
           }}

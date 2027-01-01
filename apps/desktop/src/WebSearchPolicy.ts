@@ -6,6 +6,7 @@ import {
   isApiProviderId,
   type NativeSearchCapabilityInfo,
 } from "@veloom/acp-gateway";
+import { BoundedLruMap } from "@veloom/shared/LlmResilience.js";
 import type {
   ApiProviderProfile,
   McpServerConfig,
@@ -315,8 +316,10 @@ export function listHostWebSearchDescriptors(
   return list;
 }
 
+const MAX_WEB_SEARCH_GRANT_SESSIONS = 200;
+
 export class WebSearchSessionGrantRegistry {
-  private readonly grants = new Map<string, WebSearchSessionGrant>();
+  private readonly grants = new BoundedLruMap<string, WebSearchSessionGrant>(MAX_WEB_SEARCH_GRANT_SESSIONS);
 
   grant(params: {
     scope: WebSearchGrantScope;

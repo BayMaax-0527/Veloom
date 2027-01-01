@@ -30,6 +30,7 @@ import {
   rejectStagedOfficeDraft,
 } from "./OfficeDraftStaging.js";
 import { type SendRendererEventOptions, sendTypedRendererEvent } from "./SecureIpcPush.js";
+import { StreamingDeltaCoalescer } from "./TurnEvents.js";
 
 export interface LiveSessionForegroundHooks {
   verify: () => Promise<void>;
@@ -39,6 +40,25 @@ export interface LiveSessionForegroundHooks {
 }
 
 const activeEventSessionByPool = new WeakMap<MainRuntime, Map<string, string>>();
+const streamDeltaCoalescers = new WeakMap<MainRuntime, StreamingDeltaCoalescer>();
+
+function getStreamDeltaCoalescer(rt: MainRuntime): StreamingDeltaCoalescer {
+  let coalescer = streamDeltaCoalescers.get(rt);
+  if (!coalescer) {
+    coalescer = new StreamingDeltaCoalescer((event) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
+    });
+    streamDeltaCoalescers.set(rt, coalescer);
+  }
+  return coalescer;
+}
+
+export function flushStreamDeltas(rt: MainRuntime, sessionId?: string): void {
+  const coalescer = streamDeltaCoalescers.get(rt);
+  if (!coalescer) return;
+  if (sessionId) coalescer.flush(sessionId);
+  else coalescer.flushAll();
+}
 
 export function bindPoolEventSession(
   rt: MainRuntime,
@@ -208,6 +228,13 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
     }
     sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
     return;
+  }
+  if (event.type === "text_delta" || event.type === "thought_delta") {
+    getStreamDeltaCoalescer(rt).push(event);
+    return;
+  }
+  if ("sessionId" in event && typeof event.sessionId === "string" && event.sessionId) {
+    streamDeltaCoalescers.get(rt)?.flush(event.sessionId);
   }
   sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
   if (WORKBENCH_GLOBAL_STREAM_EVENTS.has(event.type)) {

@@ -382,6 +382,7 @@ export const EN_LOOMI_CORE = {
   "lc.mat.changes": "Changes",
   "lc.mat.pendingDraftsAria": "{count} pending drafts",
   "lc.mat.terminal": "Terminal",
+  "lc.mat.loadMore": "Load more ({count} remaining)",
 
   "lc.card.summaryAria": "Summary of {count} items",
   "lc.card.briefTitle": "This digest · {count} highlights",

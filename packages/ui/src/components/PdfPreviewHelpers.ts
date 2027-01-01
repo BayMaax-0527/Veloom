@@ -1,12 +1,8 @@
-import * as pdfjsLib from "pdfjs-dist";
 import type { PdfRegionRect } from "@veloom/shared";
+import * as pdfjsLib from "pdfjs-dist";
+import { clamp01, type PdfAnchor, parsePdfAnchorHash } from "./PdfAnchorHelpers.js";
 
-export interface PdfAnchor {
-  pageNumber: number;
-  regionRect?: PdfRegionRect;
-  regionRects?: PdfRegionRect[];
-  extractedText: string;
-}
+export { clamp01, type PdfAnchor, parsePdfAnchorHash };
 
 export interface PdfTextSpan {
   start: number;
@@ -42,10 +38,6 @@ export function base64ToUint8Array(base64: string | ArrayBuffer): Uint8Array {
 export function formatRectPct(rect: PdfRegionRect): string {
   const pct = (n: number) => `${Math.round(n * 100)}%`;
   return `(${pct(rect.x)}, ${pct(rect.y)}, ${pct(rect.w)}×${pct(rect.h)})`;
-}
-
-export function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
 }
 
 export async function extractPageSearchIndex(
@@ -166,43 +158,6 @@ export function buildHitSnippet(fullText: string, start: number, len: number): s
   const to = Math.min(fullText.length, start + len + 48);
   const piece = fullText.slice(from, to).replace(/\s+/g, " ").trim();
   return `${from > 0 ? "…" : ""}${piece}${to < fullText.length ? "…" : ""}`;
-}
-
-/**
- * Parses PDF review link fragments such as `#p12`, `#page=12`, `#p12&quote=违约金`,
- * or `#page=5&q=termination%20clause`.
- */
-export function parsePdfAnchorHash(rawHash: string): { page: number; quote?: string } | null {
-  const hash = rawHash.replace(/^#/, "").trim();
-  if (!hash) return null;
-  const pageMatch = /^(?:p(?:age)?=?)(\d+)(?:&(.*))?$/i.exec(hash);
-  if (!pageMatch) return null;
-  const page = Number.parseInt(pageMatch[1]!, 10);
-  if (!Number.isFinite(page) || page < 1) return null;
-  let quote: string | undefined;
-  const rest = pageMatch[2];
-  if (rest) {
-    // Parse manually with decodeURIComponent (not URLSearchParams) so literal '+' in quotes is preserved.
-    for (const part of rest.split("&")) {
-      const eq = part.indexOf("=");
-      if (eq < 0) continue;
-      const key = part.slice(0, eq).trim().toLowerCase();
-      if (key !== "quote" && key !== "q") continue;
-      const rawVal = part.slice(eq + 1);
-      let decoded = rawVal;
-      try {
-        decoded = decodeURIComponent(rawVal);
-      } catch {
-        // keep raw if malformed percent-encoding
-      }
-      const q = decoded.trim();
-      if (q) {
-        quote = q.slice(0, 240);
-        break;
-      }
-    }
-  }
-  return quote ? { page, quote } : { page };
 }
 
 export function resolveBrowserPdfJsAssetOptions(baseHrefOverride?: string): {

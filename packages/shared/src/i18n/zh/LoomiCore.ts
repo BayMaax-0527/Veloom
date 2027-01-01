@@ -369,6 +369,7 @@ export const ZH_LOOMI_CORE = {
   "lc.mat.changes": "变更",
   "lc.mat.pendingDraftsAria": "{count} 条待审草稿",
   "lc.mat.terminal": "终端",
+  "lc.mat.loadMore": "加载更多（剩余 {count} 项）",
 
   "lc.card.summaryAria": "汇总 {count} 项",
   "lc.card.briefTitle": "本次整理 · {count} 项重点",

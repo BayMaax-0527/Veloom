@@ -17,6 +17,11 @@ export const ZH_APP_HOOKS = {
   "ah.personal": "个人",
   "ah.listSeparator": "、",
   "ah.closeDialog": "关闭弹窗",
+  "ah.resizeLeftSidebar": "调整左侧栏宽度",
+  "ah.resizeRightPane": "调整右侧栏宽度",
+  "ah.pdf.removeText": "删除文字批注",
+  "ah.pdf.removeStamp": "删除印章或签名",
+  "ah.pdf.removeRedaction": "删除密文框",
 
   // Chat secondary actions (UseChatSecondaryActions)
   "ah.chat.overwriteTurnsTitle": "{action}将替换后续 {count} 轮历史对话",

@@ -14,8 +14,10 @@ body:has(
     .vl-settings-mask,
     .vl-dialog-overlay,
     .vl-cli-dialog-mask,
+    .vl-confirm-mask,
     .cmdk-backdrop,
     .schedule-detail,
+    [data-vl-modal-overlay="true"],
     [role="dialog"][aria-modal="true"]
   )
   .vl-quick-chat:not([data-pinned]) {
@@ -259,7 +261,7 @@ body:has(
   position: absolute;
   right: 0;
   bottom: calc(100% + 10px);
-  z-index: var(--vl-z-popover);
+  z-index: var(--vl-z-menu-portal);
   width: 248px;
   padding: var(--vl-menu-padding);
   border-radius: var(--vl-menu-radius);
@@ -422,7 +424,7 @@ body:has(
   border-radius: var(--vl-radius-xl);
   background: var(--vl-modal-canvas);
   box-shadow: var(--vl-quick-panel-shadow);
-  overflow: hidden;
+  overflow: visible;
 }
 
 .vl-quick-panel.is-pinned {
@@ -608,7 +610,7 @@ body:has(
 }
 
 .composer-box.is-quick-panel .engine-popover {
-  z-index: var(--vl-z-sticky);
+  z-index: var(--vl-z-menu-portal);
 }
 
 .composer-box.is-quick-panel .composer-textarea {

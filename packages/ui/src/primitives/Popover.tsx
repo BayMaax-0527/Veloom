@@ -167,7 +167,13 @@ export function Popover({
     styles.panel,
     portal ? styles.panelPortal : "",
     !portal ? (side === "top" ? styles.sideTop : styles.sideBottom) : "",
-    !portal ? (align === "end" ? styles.alignEnd : styles.alignStart) : "",
+    !portal
+      ? align === "end"
+        ? styles.alignEnd
+        : align === "center"
+          ? styles.alignCenter
+          : styles.alignStart
+      : "",
     panelClassName ?? "",
   ]
     .filter(Boolean)

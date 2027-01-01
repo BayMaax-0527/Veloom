@@ -7,16 +7,19 @@
     align-items: center;
     flex-shrink: 0;
     padding: var(--vl-space-0-5);
-    border: 0;
+    border: var(--vl-border-width) solid var(--vl-border-l3);
     border-radius: var(--vl-radius-pill);
     corner-shape: round;
     background: var(--vl-modal-switch-off);
     cursor: pointer;
-    transition: background-color var(--vl-duration-normal) var(--vl-ease);
+    transition:
+      background-color var(--vl-duration-normal) var(--vl-ease),
+      border-color var(--vl-duration-normal) var(--vl-ease);
   }
 
   .root[data-state="checked"] {
     background: var(--vl-modal-switch-on);
+    border-color: transparent;
   }
 
   .root:focus-visible {
@@ -46,6 +49,10 @@
     background: var(--vl-switch-thumb-off);
     box-shadow: var(--vl-switch-thumb-shadow);
     transition: transform var(--vl-duration-normal) var(--vl-ease);
+  }
+
+  .root[data-state="checked"] .thumb {
+    background: var(--vl-switch-thumb-modal);
   }
 
   .sizeSm .thumb {

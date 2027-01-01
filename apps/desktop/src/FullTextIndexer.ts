@@ -1,4 +1,9 @@
 import { readFile, stat } from "node:fs/promises";
+import type {
+  ProjectContentSearchFileGroup,
+  ProjectContentSearchOptions,
+  SearchLocation,
+} from "@veloom/shared";
 import {
   isChartFileName,
   isMindMapFileName,
@@ -7,11 +12,6 @@ import {
 } from "@veloom/shared/AttachmentTypes.js";
 import { parseVeloomChartBlock, summarizeVeloomChartText } from "@veloom/shared/ChartEngine.js";
 import { parseMindMapJson } from "@veloom/shared/Mindmap.js";
-import type {
-  ProjectContentSearchFileGroup,
-  ProjectContentSearchOptions,
-  SearchLocation,
-} from "@veloom/shared";
 import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
 import {
   createGlobFilter,
@@ -20,6 +20,8 @@ import {
   matchExcerpt,
   type SearchFile,
 } from "./DocumentSearch.js";
+import { runFileJob } from "./FileJob.js";
+import { officeWorkerSemaphore } from "./LocalMediaLimiter.js";
 import { readPdfPages, readPptxSlides, readWordBlocks } from "./OfficePreview.js";
 import { readSpreadsheetCells } from "./Spreadsheet.js";
 
@@ -73,11 +75,21 @@ async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
   if (isSpreadsheetExt(file.ext)) return readSpreadsheetCells(file.path, MAX_BLOCKS_PER_FILE);
   const blocks: SearchBlock[] = [];
   if (file.ext === ".pdf") {
-    let pageCount = 0;
-    for await (const page of readPdfPages(file.path)) {
-      pageCount += 1;
-      if (pageCount > MAX_INDEXED_PDF_PAGES) break;
-      if (page.text) blocks.push({ text: page.text, location: { kind: "pdf", page: page.number } });
+    try {
+      const pdfBytes = Uint8Array.from(await readFile(file.path));
+      const pages = await officeWorkerSemaphore.run(() =>
+        runFileJob({ type: "pdfPages", bytes: pdfBytes, maxPages: MAX_INDEXED_PDF_PAGES })
+      );
+      for (const page of pages) {
+        if (page.text) blocks.push({ text: page.text, location: { kind: "pdf", page: page.number } });
+      }
+    } catch {
+      let pageCount = 0;
+      for await (const page of readPdfPages(file.path)) {
+        pageCount += 1;
+        if (pageCount > MAX_INDEXED_PDF_PAGES) break;
+        if (page.text) blocks.push({ text: page.text, location: { kind: "pdf", page: page.number } });
+      }
     }
   } else if (file.ext === ".docx" || file.ext === ".doc") {
     const doc = await readWordBlocks(file.path);

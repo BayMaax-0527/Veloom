@@ -192,7 +192,11 @@ export function PlanReviewComposerCard({
           />
         )}
 
-        {error && <div className={styles.errorText}>{error}</div>}
+        {error && (
+          <div className={styles.errorText} role="alert">
+            {error}
+          </div>
+        )}
 
         <div className={styles.footerRow}>
           <div className={styles.footerActions}>
@@ -307,7 +311,11 @@ export function RecoveryBannerCard({
             <div className={styles.recoveryTexts}>
               <div className={styles.recoveryTitle}>{t("aw.recovery.title")}</div>
               {subtitle && <div className={styles.recoverySub}>{subtitle}</div>}
-              {error && <div className={styles.errorText}>{error}</div>}
+              {error && (
+                <div className={styles.errorText} role="alert">
+                  {error}
+                </div>
+              )}
             </div>
           </div>
           <div className={styles.recoveryActions}>

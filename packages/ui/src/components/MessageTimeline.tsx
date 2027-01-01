@@ -20,7 +20,7 @@ import {
   Square,
   Workflow,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
@@ -122,7 +122,34 @@ function summarizeProcessStep(
   }
 }
 
-export function MessageTimeline({
+function StreamingElapsedClock({
+  startedAt,
+  mode,
+}: {
+  startedAt: number | null;
+  mode: "paren" | "plain" | "pill";
+}) {
+  const [elapsedMs, setElapsedMs] = useState(0);
+
+  useEffect(() => {
+    if (!startedAt) {
+      setElapsedMs(0);
+      return;
+    }
+    const update = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
+    update();
+    const timer = window.setInterval(update, 200);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+
+  if (elapsedMs < 1000) return null;
+  const label = `${(elapsedMs / 1000).toFixed(1)}s`;
+  if (mode === "pill") return <span className="tl-process-elapsed">{label}</span>;
+  if (mode === "paren") return <> ({label})</>;
+  return <> {label}</>;
+}
+
+export const MessageTimeline = memo(function MessageTimeline({
   surface,
   quotable,
   blocks,
@@ -149,7 +176,6 @@ export function MessageTimeline({
   onCreateTodo,
 }: MessageTimelineProps) {
   const { t: tr, locale } = useT();
-  const [elapsedMs, setElapsedMs] = useState(0);
   const [copiedReply, setCopiedReply] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [processGroupOpen, setProcessGroupOpen] = useState(false);
@@ -202,19 +228,6 @@ export function MessageTimeline({
       document.removeEventListener("keydown", onKey);
     };
   }, [moreMenuOpen]);
-
-  useEffect(() => {
-    if (!isStreaming || !startedAt) {
-      setElapsedMs(0);
-      return;
-    }
-    const update = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
-    update();
-    const timer = window.setInterval(update, 200);
-    return () => window.clearInterval(timer);
-  }, [isStreaming, startedAt]);
-
-  const elapsedLabel = elapsedMs >= 1000 ? `${(elapsedMs / 1000).toFixed(1)}s` : "";
 
   const deliverables = useMemo(() => {
     void locale;
@@ -433,7 +446,7 @@ export function MessageTimeline({
           <span className="stream-pulse-dot" />
           <span className="tl-running-text">
             {providerLabel} · {stageLabel || tr("cm.tl.thinkingAndReplying")}
-            {elapsedLabel ? ` (${elapsedLabel})` : ""}
+            <StreamingElapsedClock startedAt={startedAt} mode="paren" />
           </span>
         </div>
       ) : (
@@ -476,9 +489,7 @@ export function MessageTimeline({
                     </span>
                   </>
                 )}
-                {isProcessStreaming && elapsedLabel && (
-                  <span className="tl-process-elapsed">{elapsedLabel}</span>
-                )}
+                {isProcessStreaming && <StreamingElapsedClock startedAt={startedAt} mode="pill" />}
                 <ChevronDown size={14} className="tl-process-chevron" aria-hidden="true" />
               </button>
               {processGroupOpen && (
@@ -530,7 +541,7 @@ export function MessageTimeline({
           <span className="tl-running-text" data-stage={stage ?? undefined}>
             {providerLabel}
             {stageLabel ? ` · ${stageLabel}` : tr("cm.tl.generatingSuffix")}
-            {elapsedLabel ? ` ${elapsedLabel}` : ""}
+            <StreamingElapsedClock startedAt={startedAt} mode="plain" />
           </span>
         </div>
       )}
@@ -612,7 +623,9 @@ export function MessageTimeline({
           {inlineHtmlCard && (
             <div className="tl-outcome-inline-html">
               {inlineHtmlCard.error ? (
-                <div className="tl-outcome-inline-error">{inlineHtmlCard.error}</div>
+                <div className="tl-outcome-inline-error" role="alert">
+                  {inlineHtmlCard.error}
+                </div>
               ) : inlineHtmlCard.html !== null ? (
                 <Suspense fallback={<div className="tl-outcome-inline-error">{tr("ms.app.loading")}</div>}>
                   <LazyAppBlock
@@ -848,4 +861,4 @@ export function MessageTimeline({
         })()}
     </div>
   );
-}
+});

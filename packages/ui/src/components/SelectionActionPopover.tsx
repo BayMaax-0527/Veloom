@@ -1,6 +1,6 @@
 import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/shared/SelectionQuote.js";
 import { AlertCircle, BookmarkPlus, CheckSquare, MessagesSquare, MoreHorizontal, Quote } from "lucide-react";
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import styles from "./SelectionActionPopover.module.css";
 import { inspectDomSelection, type SelectionInspectResult } from "./SelectionQuoteUtils.js";
@@ -32,6 +32,12 @@ export function SelectionActionPopover({
   const [pendingTarget, setPendingTarget] = useState<SelectionQuoteSaveTarget | null>(null);
   const [saving, setSaving] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number; menuUp: boolean; menuLeft: boolean }>({
+    top: 12,
+    left: 12,
+    menuUp: false,
+    menuLeft: false,
+  });
 
   const dismiss = useCallback(() => {
     setState({ kind: "none" });
@@ -124,11 +130,32 @@ export function SelectionActionPopover({
     };
   }, [containerRef, disabled, dismiss, menuOpen, pendingTarget, refreshSelection, state.kind]);
 
+  useLayoutEffect(() => {
+    if (state.kind === "none") return;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1200;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+    const popRect = popoverRef.current?.getBoundingClientRect();
+    const popW = popRect && popRect.width > 0 ? popRect.width : 220;
+    const popH = popRect && popRect.height > 0 ? popRect.height : 36;
+    const rawTop = state.rect.top - popH - 8;
+    const placeBelow = rawTop < 12;
+    const top = placeBelow
+      ? Math.max(12, Math.min(vh - popH - 12, state.rect.bottom + 8))
+      : Math.max(12, Math.min(vh - popH - 12, rawTop));
+    const rawLeft = state.rect.left + state.rect.width / 2 - popW / 2;
+    const left = Math.max(12, Math.min(vw - popW - 12, rawLeft));
+    const menuUp = top + popH + 200 > vh - 12;
+    const menuLeft = left + popW - 196 < 12;
+    setCoords((prev) =>
+      prev.top === top && prev.left === left && prev.menuUp === menuUp && prev.menuLeft === menuLeft
+        ? prev
+        : { top, left, menuUp, menuLeft }
+    );
+  }, [state]);
+
   if (state.kind === "none") return null;
 
-  const viewportW = typeof window !== "undefined" ? window.innerWidth : 1200;
-  const top = Math.max(12, state.rect.top - 44);
-  const left = Math.max(12, Math.min(viewportW - 240, state.rect.left + state.rect.width / 2 - 72));
+  const { top, left, menuUp, menuLeft } = coords;
 
   async function confirmSave(domain: "work" | "personal") {
     if (state.kind !== "ready" || state.quotes.length !== 1 || !pendingTarget || !onSaveQuote || saving) {
@@ -216,7 +243,11 @@ export function SelectionActionPopover({
               </button>
 
               {menuOpen && (
-                <div className={styles.menu} role="menu" aria-label={t("cm.quote.saveMenuAria")}>
+                <div
+                  className={`${styles.menu}${menuUp ? ` ${styles.menuUp}` : ""}${menuLeft ? ` ${styles.menuLeft}` : ""}`}
+                  role="menu"
+                  aria-label={t("cm.quote.saveMenuAria")}
+                >
                   {state.quotes.length > 1 ? (
                     <div className={styles.menuHint}>{t("cm.quote.crossMsgSaveHint")}</div>
                   ) : pendingTarget ? (

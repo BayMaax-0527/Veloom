@@ -1,5 +1,6 @@
 export const ZH_MARKDOWN_RICH = {
   "mr.doc.untitled": "未命名文档",
+  "mr.mdEditor.largeFileRichGuard": "当前文档超过 250 KB，已切换为源码模式以保持编辑流畅",
   "mr.common.close": "关闭",
   "mr.common.cancel": "取消",
   "mr.common.save": "保存",

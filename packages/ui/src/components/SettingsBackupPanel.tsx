@@ -433,7 +433,11 @@ export function SettingsBackupPanel({
                 }}
               />
             </div>
-            {exportValidationErr && <span className={styles.errorText}>{exportValidationErr}</span>}
+            {exportValidationErr && (
+              <span className={styles.errorText} role="alert">
+                {exportValidationErr}
+              </span>
+            )}
           </div>
         )}
       </div>

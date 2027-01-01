@@ -106,7 +106,7 @@
 .vl-loom-cfg-panel .vl-inbox-day-count,
 .vl-loom-embedded .vl-inbox-day-count {
   font-size: var(--vl-text-xs);
-  color: var(--vl-caption);
+  color: var(--vl-muted);
 }
 
 .vl-loom-cfg-panel .vl-inbox-day-pill.active .vl-inbox-day-count,

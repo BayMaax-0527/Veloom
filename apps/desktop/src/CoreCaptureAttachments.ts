@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { constants, lstat, open } from "node:fs/promises";
 import { extname } from "node:path";
 import {
   type Binding,
@@ -9,7 +9,18 @@ import {
   type ReadIndex,
 } from "@veloom/context-loom/core/Contracts.js";
 import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
-import { readOptional, resolveUnder } from "./BackupFiles.js";
+import { resolveUnder } from "./BackupFiles.js";
+
+async function readFileNoFollowAsync(filePath: string): Promise<Buffer | undefined> {
+  const fh = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => null);
+  if (!fh) return undefined;
+  try {
+    return await fh.readFile();
+  } finally {
+    await fh.close().catch(() => {});
+  }
+}
+
 import { type LocalRead, nativeCaptureRead, type VisualRead } from "./CoreCaptureVision.js";
 import { maxOfficeBytes, officeTypes, readOfficeText } from "./CoreOffice.js";
 import { inboxAsset, inboxAssetDigest, matchesInboxAsset } from "./QuickInboxStorage.js";
@@ -196,7 +207,7 @@ export class CaptureAttachments {
           hash(object, entry.object, entry.when, mode, mode === "vision" ? engine : "") +
           (asset.captureDocument ? ":" + hash(asset.captureDocument) : "");
         const known = active.get(object);
-        const bytes = readOptional(path);
+        const bytes = await readFileNoFollowAsync(path);
         const after = await lstat(resolveUnder(dir, asset.rel));
         check(
           bytes &&

@@ -1,8 +1,8 @@
 import { dirnameWorkspacePath, resolvePathWithinRoot } from "@veloom/shared/WorkspacePath.js";
+import type { Html, Nodes, Parent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { highlightMarkFromMarkdown } from "mdast-util-highlight-mark";
-import type { Html, Nodes, Parent, Root } from "mdast";
 import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx-jsx";
 import { gfm } from "micromark-extension-gfm";
 import { highlightMark } from "micromark-extension-highlight-mark";
@@ -248,7 +248,74 @@ export function resolveRelativeLocalImagePath(
   return resolvePathWithinRoot(cleanSrc, baseDir, projectRoot, true);
 }
 
+export const MAX_LOCAL_IMAGE_CACHE_ENTRIES = 64;
+export const MAX_LOCAL_IMAGE_CACHE_BYTES = 48 * 1024 * 1024;
+
 const localImageDataUrlCache = new Map<string, string>();
+let localImageDataUrlCacheBytes = 0;
+
+function imageCacheEntryBytes(value: string): number {
+  return value.length * 2;
+}
+
+function normalizeCachePath(raw: string): string {
+  return raw.replaceAll("\\", "/");
+}
+
+export function getLocalImageDataUrlCacheStats(): { entries: number; bytes: number } {
+  return { entries: localImageDataUrlCache.size, bytes: localImageDataUrlCacheBytes };
+}
+
+export function setLocalImageDataUrlCacheEntry(localPath: string, dataUrl: string): void {
+  const key = normalizeCachePath(localPath);
+  const existing = localImageDataUrlCache.get(key);
+  if (existing !== undefined) {
+    localImageDataUrlCacheBytes -= imageCacheEntryBytes(existing);
+    localImageDataUrlCache.delete(key);
+  }
+  const entryBytes = imageCacheEntryBytes(dataUrl);
+  if (entryBytes > MAX_LOCAL_IMAGE_CACHE_BYTES) {
+    return;
+  }
+  while (
+    localImageDataUrlCache.size > 0 &&
+    (localImageDataUrlCache.size >= MAX_LOCAL_IMAGE_CACHE_ENTRIES ||
+      localImageDataUrlCacheBytes + entryBytes > MAX_LOCAL_IMAGE_CACHE_BYTES)
+  ) {
+    const oldestKey = localImageDataUrlCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestVal = localImageDataUrlCache.get(oldestKey);
+    if (oldestVal !== undefined) localImageDataUrlCacheBytes -= imageCacheEntryBytes(oldestVal);
+    localImageDataUrlCache.delete(oldestKey);
+  }
+  localImageDataUrlCache.set(key, dataUrl);
+  localImageDataUrlCacheBytes += entryBytes;
+}
+
+export function getLocalImageDataUrlCacheEntry(localPath: string): string | undefined {
+  const key = normalizeCachePath(localPath);
+  const cached = localImageDataUrlCache.get(key);
+  if (cached === undefined) return undefined;
+  localImageDataUrlCache.delete(key);
+  localImageDataUrlCache.set(key, cached);
+  return cached;
+}
+
+export function invalidateLocalImageDataUrlCache(pathPrefix?: string): void {
+  if (!pathPrefix) {
+    localImageDataUrlCache.clear();
+    localImageDataUrlCacheBytes = 0;
+    return;
+  }
+  const norm = normalizeCachePath(pathPrefix).replace(/\/+$/, "");
+  const prefix = `${norm}/`;
+  for (const [key, val] of localImageDataUrlCache.entries()) {
+    if (key === norm || key.startsWith(prefix)) {
+      localImageDataUrlCacheBytes -= imageCacheEntryBytes(val);
+      localImageDataUrlCache.delete(key);
+    }
+  }
+}
 
 export async function resolveDocumentImagePreviewUrl(
   src: string,
@@ -259,12 +326,12 @@ export async function resolveDocumentImagePreviewUrl(
   if (direct) return direct;
   const localPath = resolveRelativeLocalImagePath(src, documentFilePath, projectRoot);
   if (!localPath || !projectRoot) return null;
-  const cached = localImageDataUrlCache.get(localPath);
+  const cached = getLocalImageDataUrlCacheEntry(localPath);
   if (cached) return cached;
   try {
     const res = await tryGetVeloomClient()?.files?.readImageDataUrl?.(localPath, projectRoot);
     if (res?.dataUrl) {
-      localImageDataUrlCache.set(localPath, res.dataUrl);
+      setLocalImageDataUrlCacheEntry(localPath, res.dataUrl);
       return res.dataUrl;
     }
   } catch {

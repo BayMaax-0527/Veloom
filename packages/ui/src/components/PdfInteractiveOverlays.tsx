@@ -2,12 +2,13 @@ import type { PdfRegionRect } from "@veloom/shared";
 import { X } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import { clamp01 } from "./PdfPreviewHelpers.js";
+import { useT } from "../app/UseLocale.js";
+import { clamp01 } from "./PdfAnchorHelpers.js";
 import type { PdfRedactionUiItem } from "./PdfRedactPanel.js";
 import type { PdfStampUiItem } from "./PdfSignaturePanel.js";
 import type { PdfFreeTextUiItem } from "./PdfTextInspector.js";
-import type { PdfEditPanel } from "./UsePdfWorkbench.js";
 import extras from "./PdfWorkbenchExtras.module.css";
+import type { PdfEditPanel } from "./UsePdfWorkbench.js";
 
 export interface PdfInteractiveOverlaysProps {
   pageNumber: number;
@@ -40,6 +41,7 @@ export function PdfInteractiveOverlays({
   onAddRedaction,
   onRemoveRedaction,
 }: PdfInteractiveOverlaysProps) {
+  const { t } = useT();
   const [redactDrag, setRedactDrag] = useState<PdfRegionRect | null>(null);
   const redactStartRef = useRef<{ x: number; y: number } | null>(null);
   const redactRectRef = useRef<PdfRegionRect | null>(null);
@@ -194,6 +196,8 @@ export function PdfInteractiveOverlays({
               <button
                 type="button"
                 className={extras.overlayDeleteBtn}
+                aria-label={t("ah.pdf.removeText")}
+                title={t("ah.pdf.removeText")}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -234,6 +238,8 @@ export function PdfInteractiveOverlays({
               <button
                 type="button"
                 className={extras.overlayDeleteBtn}
+                aria-label={t("ah.pdf.removeStamp")}
+                title={t("ah.pdf.removeStamp")}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -273,6 +279,8 @@ export function PdfInteractiveOverlays({
             <button
               type="button"
               className={extras.overlayDeleteBtn}
+              aria-label={t("ah.pdf.removeRedaction")}
+              title={t("ah.pdf.removeRedaction")}
               onClick={(e) => {
                 e.stopPropagation();
                 onRemoveRedaction(item.id);

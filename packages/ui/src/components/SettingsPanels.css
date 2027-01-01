@@ -522,7 +522,7 @@
   }
 
   .vl-budget-input::placeholder {
-    color: var(--vl-caption);
+    color: var(--vl-muted);
     font-family: inherit;
   }
 

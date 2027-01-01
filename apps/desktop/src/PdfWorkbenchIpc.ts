@@ -12,6 +12,7 @@ import { editPdfFromUi, inspectPdfDocument } from "./PdfWorkbenchOps.js";
 import { resolveIpcSenderWindowId } from "./SecureIpc.js";
 
 const MAX_UNDO_DEPTH = 10;
+const MAX_PDF_UNDO_FILES = 50;
 const pdfUndoStacks = new Map<string, Array<{ preSha256: string; postSha256: string }>>();
 const pickedLocalPathsBySender = new Map<number, Set<string>>();
 const registeredSenderCleanup = new WeakSet<object>();
@@ -169,7 +170,13 @@ export function registerPdfWorkbenchIpc(
         const stack = pdfUndoStacks.get(safeSource) ?? [];
         stack.push({ preSha256: capturedPreSha, postSha256: res.revision });
         while (stack.length > MAX_UNDO_DEPTH) stack.shift();
+        pdfUndoStacks.delete(safeSource);
         pdfUndoStacks.set(safeSource, stack);
+        while (pdfUndoStacks.size > MAX_PDF_UNDO_FILES) {
+          const oldest = pdfUndoStacks.keys().next().value;
+          if (oldest === undefined) break;
+          pdfUndoStacks.delete(oldest);
+        }
       }
       return { ...res, canUndo: peekPdfCanUndo(safeSource, res.revision) };
     }

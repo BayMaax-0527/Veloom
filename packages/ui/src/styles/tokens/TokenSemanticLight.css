@@ -132,11 +132,11 @@
 
   /* ── Right Pane Tab Kind Accents (Light) ── */
   --vl-tab-kind-catalog: #23865c;
-  --vl-tab-kind-files: #e59a1a;
+  --vl-tab-kind-files: #b4690e;
   --vl-tab-kind-changes: #e05263;
   --vl-tab-kind-terminal: #4f6df5;
   --vl-tab-kind-loom: #7c3aed;
-  --vl-tab-kind-browser: #539cfa;
+  --vl-tab-kind-browser: #2563eb;
 
   /* ── Loom & Todo Semantic Kind Accents (Light) ── */
   --vl-loom-decision: var(--vl-palette-purple-700);
@@ -257,7 +257,7 @@
     0 8px 20px -6px rgba(15, 17, 21, 0.07);
   --vl-modal-hl-bg: color-mix(in srgb, var(--vl-accent) 12%, transparent);
   --vl-modal-hl-ink: var(--vl-palette-blue-800);
-  --vl-modal-switch-off: var(--vl-palette-gray-300);
+  --vl-modal-switch-off: #8a909a;
   --vl-modal-switch-on: #111318;
   --vl-modal-green-ring: color-mix(in srgb, var(--vl-success) 16%, transparent);
   --vl-switch-thumb-off: var(--vl-palette-white);

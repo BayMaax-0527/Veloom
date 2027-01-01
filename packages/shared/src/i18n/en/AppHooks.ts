@@ -17,6 +17,11 @@ export const EN_APP_HOOKS = {
   "ah.personal": "Personal",
   "ah.listSeparator": ", ",
   "ah.closeDialog": "Close dialog",
+  "ah.resizeLeftSidebar": "Resize left sidebar",
+  "ah.resizeRightPane": "Resize right pane",
+  "ah.pdf.removeText": "Delete text annotation",
+  "ah.pdf.removeStamp": "Delete stamp or signature",
+  "ah.pdf.removeRedaction": "Delete redaction box",
 
   // Chat secondary actions (UseChatSecondaryActions)
   "ah.chat.overwriteTurnsTitle": "{action} will replace {count} subsequent turn(s)",

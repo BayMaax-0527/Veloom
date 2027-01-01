@@ -310,8 +310,9 @@ export function buildChatTurnRailItems(
   activeLiveTurn: LiveTurnState | null,
   locale?: VeloomLocale
 ): ChatTurnRailItem[] {
+  const MAX_RAW_PREVIEW_CHARS = 600;
   const cleanPreview = (raw: string, maxLen: number): string =>
-    stripInternalProtocolTags(raw)
+    stripInternalProtocolTags(raw.length > MAX_RAW_PREVIEW_CHARS ? raw.slice(0, MAX_RAW_PREVIEW_CHARS) : raw)
       .replace(/```[\s\S]*?```/g, ` ${t("ah.timeline.codePlaceholder", undefined, locale)} `)
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .replace(/[`*_#>~|]+/g, " ")
@@ -333,20 +334,28 @@ export function buildChatTurnRailItems(
           ).slice(0, 120)
         : "");
     const responseParts: string[] = [];
+    let responseLen = 0;
+    const pushResponsePart = (text: string) => {
+      if (!text || responseLen >= MAX_RAW_PREVIEW_CHARS) return;
+      const slice = text.slice(0, MAX_RAW_PREVIEW_CHARS - responseLen);
+      responseParts.push(slice);
+      responseLen += slice.length + 1;
+    };
     let j = i + 1;
     while (j < messages.length && messages[j].role !== "user") {
       if (messages[j].role === "assistant" && messages[j].content) {
-        responseParts.push(messages[j].content);
+        pushResponsePart(messages[j].content);
       }
       j += 1;
     }
     const isTrailingTurn = j >= messages.length;
-    if (isTrailingTurn && activeLiveTurn) {
-      const liveText = activeLiveTurn.blocks
-        .filter((b): b is Extract<TimelineBlock, { type: "text" }> => b.type === "text")
-        .map((b) => b.text)
-        .join(" ");
-      if (liveText) responseParts.push(liveText);
+    if (isTrailingTurn && activeLiveTurn && responseLen < MAX_RAW_PREVIEW_CHARS) {
+      for (const b of activeLiveTurn.blocks) {
+        if (b.type === "text") {
+          pushResponsePart(b.text);
+          if (responseLen >= MAX_RAW_PREVIEW_CHARS) break;
+        }
+      }
     }
     turns.push({
       turn: turns.length + 1,

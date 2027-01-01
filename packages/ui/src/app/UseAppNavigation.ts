@@ -734,10 +734,34 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       setDraggingSide(null);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("blur", cleanup);
     };
     resizeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", cleanup);
+    window.addEventListener("blur", cleanup);
+  }
+
+  function resizeByKeyboard(side: "left" | "right", nextWidth: number) {
+    if (side === "left") {
+      if (nextWidth <= COLLAPSE_WIDTH) {
+        setSidebarCollapsed(true);
+      } else {
+        setSidebarCollapsed(false);
+        setSidebarWidth(Math.min(columns.leftMax, Math.max(240, nextWidth)));
+      }
+    } else if (nextWidth <= COLLAPSE_WIDTH) {
+      setRightFullscreen(false);
+      if (quickDocked) setQuickOpen(false);
+      else {
+        if (agentPage) params.agent?.focus();
+        setShowRightPane(false);
+      }
+    } else {
+      if (!quickDocked) setShowRightPane(true);
+      setRightFullscreen(false);
+      setRightPreference(Math.min(columns.rightMax, Math.max(240, nextWidth)));
+    }
   }
 
   return {
@@ -794,5 +818,6 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     expandQuickChat,
     collapseBackToQuickChat,
     startResize,
+    resizeByKeyboard,
   };
 }
