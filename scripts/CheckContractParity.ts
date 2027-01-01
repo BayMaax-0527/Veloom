@@ -1,14 +1,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CURATED_OPEN_MCP_CATALOG } from "../apps/desktop/src/PluginMarketplaceCuratedData.js";
+import { CURATED_DOMESTIC_OFFICIAL_CATALOG } from "../apps/desktop/src/PluginMarketplaceDomesticData.js";
+import { CURATED_LOCAL_RUNTIME_CATALOG } from "../apps/desktop/src/PluginMarketplaceLocalData.js";
+import { SPACE_INBOX_DIR_NAME } from "../packages/shared/src/SpaceInbox.js";
 import {
   HOST_WORKSPACE_READ_TOOL_NAMES,
   HOST_WORKSPACE_TOOL_NAMES,
 } from "../packages/workspace-mcp/src/OfficeWriteApproval.js";
-import { CURATED_DOMESTIC_OFFICIAL_CATALOG } from "../apps/desktop/src/PluginMarketplaceDomesticData.js";
-import { CURATED_LOCAL_RUNTIME_CATALOG } from "../apps/desktop/src/PluginMarketplaceLocalData.js";
-import { CURATED_OPEN_MCP_CATALOG } from "../apps/desktop/src/PluginMarketplaceCuratedData.js";
-import { SPACE_INBOX_DIR_NAME } from "../packages/shared/src/SpaceInbox.js";
 
 export interface ContractParityViolation {
   rule:
@@ -100,7 +100,7 @@ function collectRegisteredApiTools(repoRoot: string): Set<string> {
   return tools;
 }
 
-function collectBundledPluginMcpTools(repoRoot: string): Set<string> {
+function collectBundledPluginMcpTools(repoRoot: string, violations: ContractParityViolation[]): Set<string> {
   const tools = new Set<string>();
   const pluginFiles = walkFiles(join(repoRoot, "plugins"));
   for (const file of pluginFiles) {
@@ -116,8 +116,12 @@ function collectBundledPluginMcpTools(repoRoot: string): Set<string> {
             }
           }
         }
-      } catch {
-        // ignore malformed json
+      } catch (err) {
+        violations.push({
+          rule: "bundled-plugin-icon",
+          subject: relative(repoRoot, file),
+          detail: `Malformed bundled plugin manifest JSON: ${err instanceof Error ? err.message : String(err)}`,
+        });
       }
     } else if (file.endsWith(".mjs") || file.endsWith(".ts")) {
       const text = readFileSync(file, "utf8");
@@ -129,7 +133,10 @@ function collectBundledPluginMcpTools(repoRoot: string): Set<string> {
   return tools;
 }
 
-function collectBundledPluginIds(repoRoot: string): Array<{ id: string; relPath: string }> {
+function collectBundledPluginIds(
+  repoRoot: string,
+  violations: ContractParityViolation[]
+): Array<{ id: string; relPath: string }> {
   const out: Array<{ id: string; relPath: string }> = [];
   for (const file of walkFiles(join(repoRoot, "plugins"))) {
     if (!file.endsWith("plugin.json")) continue;
@@ -138,8 +145,12 @@ function collectBundledPluginIds(repoRoot: string): Array<{ id: string; relPath:
       if (typeof parsed.id === "string" && parsed.id.trim()) {
         out.push({ id: parsed.id.trim(), relPath: relative(repoRoot, file) });
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      violations.push({
+        rule: "bundled-plugin-icon",
+        subject: relative(repoRoot, file),
+        detail: `Malformed bundled plugin manifest JSON: ${err instanceof Error ? err.message : String(err)}`,
+      });
     }
   }
   return out;
@@ -222,7 +233,7 @@ export function checkContractParity(repoRoot: string): ContractParityReport {
 
   const acpTools = collectRegisteredAcpWorkspaceTools(repoRoot);
   const apiTools = collectRegisteredApiTools(repoRoot);
-  const pluginMcpTools = collectBundledPluginMcpTools(repoRoot);
+  const pluginMcpTools = collectBundledPluginMcpTools(repoRoot, violations);
 
   // Rule A: ACP guidance, Loomi kernel & Goal round prompt tool references must exist in ACP workspace-mcp or plugin MCPs
   const acpAvailable = new Set<string>([...acpTools, ...pluginMcpTools]);
@@ -326,7 +337,7 @@ export function checkContractParity(repoRoot: string): ContractParityReport {
   }
 
   // Rule D: Every bundled plugin manifest must have a dedicated icon (inline SVG or curated catalog logoUrl)
-  const bundledPlugins = collectBundledPluginIds(repoRoot);
+  const bundledPlugins = collectBundledPluginIds(repoRoot, violations);
   const builtinBrandingIds = collectBuiltinBrandingPluginIds(repoRoot);
   const curatedLogoIds = collectCuratedCatalogLogoPluginIds();
   for (const plugin of bundledPlugins) {

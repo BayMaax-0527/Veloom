@@ -483,7 +483,14 @@ test("R2-P1-12: BrowserBridge respects pause during navigate, unblocks immediate
       isAttached: () => false,
       attach: () => {},
       detach: () => {},
-      sendCommand: async () => ({}),
+      sendCommand: async (method: string, params?: { expression?: string }) => {
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+        if (method === "Runtime.evaluate") {
+          return { result: { value: await this.executeJavaScript(params?.expression ?? "") } };
+        }
+        return {};
+      },
     });
     constructor(readonly id: number) {
       super();
@@ -516,6 +523,7 @@ test("R2-P1-12: BrowserBridge respects pause during navigate, unblocks immediate
       );
     },
     emitState: () => {},
+    lookupImpl: async () => [{ address: "93.184.216.34", family: 4 }],
   });
 
   // (a) Pause during loadURL must NOT be overwritten back to "controlling"

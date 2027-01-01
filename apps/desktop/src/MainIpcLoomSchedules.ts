@@ -19,6 +19,7 @@ import {
 
 async function assertScheduledProviderReady(rt: MainRuntime, providerId: string): Promise<void> {
   if (isApiProviderId(providerId)) {
+    if (!rt.configStore || typeof rt.configStore.listApiProfiles !== "function") return;
     const profileId = extractApiProfileId(providerId);
     const profiles = await rt.configStore.listApiProfiles();
     const matched = profiles.find((p) => p.id === profileId);
@@ -27,6 +28,7 @@ async function assertScheduledProviderReady(rt: MainRuntime, providerId: string)
     }
     return;
   }
+  if (!rt.cliAgentInstaller || typeof rt.cliAgentInstaller.loadCachedDynamicRecipes !== "function") return;
   const acpProviders = await detectDesktopAcpProviders(rt, {
     onlyInstalledOrAdded: true,
     includeAuthStatus: true,

@@ -4,15 +4,15 @@ import path from "node:path";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { applyTextReplacement } from "../packages/shared/src/TextDrafts.js";
 import { DEFAULT_PREFERENCES } from "../packages/ui/src/app/AppTypes.js";
-import { useAppNavigation, type UseAppNavigationParams } from "../packages/ui/src/app/UseAppNavigation.js";
-import { useChatActions, type UseChatActionsParams } from "../packages/ui/src/app/UseChatActions.js";
+import { type UseAppNavigationParams, useAppNavigation } from "../packages/ui/src/app/UseAppNavigation.js";
+import { type UseChatActionsParams, useChatActions } from "../packages/ui/src/app/UseChatActions.js";
 import {
   flushAllAutoSaves,
   registerAutoSaveFlush,
   trackPendingAutoSaveFlush,
 } from "../packages/ui/src/components/AutoSaveRegistry.js";
-import { applyTextReplacement } from "../packages/shared/src/TextDrafts.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 
@@ -209,14 +209,19 @@ test("SpaceView notifies onNavigationCancelled on open failure/cancel and RightW
   assert.match(treeSrc, /await flushAllAutoSaves\("workbench"\)/);
   assert.match(paneSrc, /setTabs\(\(prev\)\s*=>\s*prev\.filter\(\(t\)\s*=>\s*t\.id\s*!==\s*tabId\)\)/);
   assert.match(paneSrc, /clearEditorDraft\(t\.entry\.path,\s*"md"\)/);
-  // Must not call setActiveTabId inside setTabs updater in handleFileRenamed
-  const renameSection = paneSrc.slice(
-    paneSrc.indexOf("const handleFileRenamed"),
-    paneSrc.indexOf("const handleFileDeleted")
+  // Must not call setActiveTabId inside setTabs updater in handleFileRenamed (refactored into UseRightWorkbenchPathEvents)
+  const pathEventsSrc = readSource("packages/ui/src/components/UseRightWorkbenchPathEvents.ts");
+  const renameSection = pathEventsSrc.slice(
+    pathEventsSrc.indexOf("const handleFileRenamed"),
+    pathEventsSrc.indexOf("const handleFileDeleted")
   );
   const setTabsIdx = renameSection.indexOf("setTabs((prev) =>");
   const setActiveIdx = renameSection.indexOf("setActiveTabId(");
-  assert.ok(setActiveIdx > setTabsIdx && setActiveIdx > renameSection.lastIndexOf(");") - 60);
+  assert.ok(
+    setTabsIdx !== -1 &&
+      setActiveIdx > setTabsIdx &&
+      renameSection.slice(setTabsIdx, setActiveIdx).includes(");")
+  );
 });
 
 test("UseWorkspaceBootstrap, RightBrowserTab, PdfPreview, RightTerminalTab, AppModalsHost & UseAppNavigation guards", () => {
@@ -225,9 +230,10 @@ test("UseWorkspaceBootstrap, RightBrowserTab, PdfPreview, RightTerminalTab, AppM
     bootstrap,
     /let cancelled\s*=\s*false;[\s\S]*(?:window\.veloom|getVeloomClient\(\))\s*\.schedules/
   );
+  assert.match(bootstrap, /if\s*\(\s*!projectChanged\s*\)\s*return\s+(?:cur|c)\s*;/);
   assert.match(
     bootstrap,
-    /if\s*\(\s*!projectChanged\s*&&\s*filteringByQuery\s*&&\s*(?:cur|c)\s*\)\s*return\s+(?:cur|c)/
+    /if\s*\(\s*!projectChanged\s*&&\s*filteringByQuery\s*\)\s*\{\s*debounceTimer\s*=\s*setTimeout\(runFetch,\s*\d+\);/
   );
 
   const browser = readSource("packages/ui/src/components/RightBrowserTab.tsx");

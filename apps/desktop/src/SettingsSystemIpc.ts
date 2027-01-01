@@ -14,7 +14,7 @@ import type {
 import { mergeProcessEnv, readEnvPath } from "@veloom/shared/WinFsHelpers.js";
 import { app, dialog, shell } from "electron";
 import { z } from "zod";
-import { AppAutoUpdater } from "./AppAutoUpdater.js";
+import { AppAutoUpdater, readPackagedUpdateConfig } from "./AppAutoUpdater.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { resolveAutoBackupDir } from "./BackupDir.js";
 import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
@@ -367,10 +367,14 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       ]),
     }
   );
+  const packagedUpdate = readPackagedUpdateConfig(
+    typeof app?.getAppPath === "function" ? app.getAppPath() : ""
+  );
   const autoUpdater = new AppAutoUpdater({
-    currentVersion: app.getVersion(),
+    currentVersion: typeof app?.getVersion === "function" ? app.getVersion() : "0.0.0",
     dataDir: rt.dataDir,
-    feedUrl: process.env.VELOOM_UPDATE_FEED_URL ?? null,
+    feedUrl: process.env.VELOOM_UPDATE_FEED_URL?.trim() || packagedUpdate.feedUrl,
+    publicKey: process.env.VELOOM_UPDATE_PUBLIC_KEY?.trim() || packagedUpdate.publicKey,
     fetchImpl: electronFetch,
   });
   rt.abortAutoUpdater = () => autoUpdater.abort();

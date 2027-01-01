@@ -28,6 +28,7 @@ export interface ScalePerfReport {
   loomLookupP95Ms: number;
   loomLiteLookupP95Ms: number;
   heapDeltaMiB: number;
+  rssDeltaMiB: number;
   violations: string[];
 }
 
@@ -53,7 +54,9 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
   const listIterations = config.listIterations ?? 20;
 
   const scratchRoot = await mkdtemp(join(tmpdir(), "veloom-scale-bench-"));
-  const heapBefore = process.memoryUsage().heapUsed;
+  const memBefore = process.memoryUsage();
+  const heapBefore = memBefore.heapUsed;
+  const rssBefore = memBefore.rss;
 
   try {
     // 1. Desktop VeloomDatabase scale benchmark (10,000 messages + FTS5/LIKE search + 250-msg session load)
@@ -72,15 +75,18 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
 
       const rawSql = (desktopDb as unknown as { db: import("node:sqlite").DatabaseSync }).db;
       const ftsState = (desktopDb as unknown as { fts: { available: boolean } }).fts;
+      if (!ftsState.available) {
+        throw new Error("Expected VeloomDatabase FTS5 index to be available during scale benchmark");
+      }
       const seedStart = performance.now();
       rawSql.exec("BEGIN IMMEDIATE");
       try {
         const insertMsg = rawSql.prepare(
           "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at) VALUES (?, ?, ?, ?, '', '[]', '[]', '[]', NULL, 'codex', ?)"
         );
-        const insertFts = ftsState.available
-          ? rawSql.prepare("INSERT INTO messages_fts (message_id, session_id, content) VALUES (?, ?, ?)")
-          : null;
+        const insertFts = rawSql.prepare(
+          "INSERT INTO messages_fts (message_id, session_id, content) VALUES (?, ?, ?)"
+        );
         const baseEpoch = Date.UTC(2026, 11, 1, 0, 0, 0);
         for (let i = 0; i < messageCount; i++) {
           const msgId = `msg-bench-${i}`;
@@ -95,7 +101,7 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
           const body = `Message #${i} [${keyword}] verifying local-first SQLite WAL throughput and search stability across multi-session timelines.`;
           const ts = new Date(baseEpoch + i * 1000).toISOString();
           insertMsg.run(msgId, sid, role, body, ts);
-          insertFts?.run(msgId, sid, body);
+          insertFts.run(msgId, sid, body);
         }
         rawSql.exec("COMMIT");
       } catch (err) {
@@ -250,8 +256,11 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
     const listSessionMessagesP95Ms = percentile(listSamples, 95);
     const loomLookupP95Ms = percentile(loomSamples, 95);
     const loomLiteLookupP95Ms = percentile(loomLiteSamples, 95);
-    const heapAfter = process.memoryUsage().heapUsed;
+    const memAfter = process.memoryUsage();
+    const heapAfter = memAfter.heapUsed;
+    const rssAfter = memAfter.rss;
     const heapDeltaMiB = Math.round(Math.max(0, (heapAfter - heapBefore) / (1024 * 1024)) * 100) / 100;
+    const rssDeltaMiB = Math.round(Math.max(0, (rssAfter - rssBefore) / (1024 * 1024)) * 100) / 100;
 
     const violations: string[] = [];
     if (searchMessagesP95Ms > MAX_SEARCH_P95_MS) {
@@ -284,6 +293,7 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
       loomLookupP95Ms,
       loomLiteLookupP95Ms,
       heapDeltaMiB,
+      rssDeltaMiB,
       violations,
     };
   } finally {

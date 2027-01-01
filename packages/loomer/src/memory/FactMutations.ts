@@ -257,8 +257,9 @@ export function recordFactRow(
     const existingIsExternal = grants.every(
       (s) => s.access_tier === "full" && s.collection_state !== "restored"
     );
-    // Prevent local_only/restored facts from superseding and blacking out full-access facts
-    if (!external && existingIsExternal) return false;
+    // Prevent cross-tier supersession: local_only/restored cannot black out full facts,
+    // and full facts cannot retire independent local_only/restored facts.
+    if (external !== existingIsExternal) return false;
     const existingProjects = new Set(
       grants.map((s) => s.project_scope_id).filter((p): p is string => typeof p === "string" && p.length > 0)
     );

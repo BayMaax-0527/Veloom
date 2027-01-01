@@ -26,7 +26,33 @@ export async function resolveSurfacePolicyContext(
   rt: MainRuntime,
   owner: SurfaceOwner
 ): Promise<SurfacePolicyContext> {
-  const base = await rt.loomCore.surfacePolicy();
+  const loomCore = rt.loomCore as
+    | {
+        surfacePolicy?: () => Promise<Omit<SurfacePolicyContext, "chatLocalOnly">>;
+        getSettings?: () => Promise<{
+          enabled?: boolean;
+          loomiEnabled?: boolean;
+          blockOutbound?: boolean;
+          outboundBlocked?: boolean;
+          rules?: string;
+        } | null>;
+      }
+    | undefined;
+  const base: Omit<SurfacePolicyContext, "chatLocalOnly"> =
+    typeof loomCore?.surfacePolicy === "function"
+      ? await loomCore.surfacePolicy()
+      : await (async () => {
+          const settings =
+            typeof loomCore?.getSettings === "function"
+              ? await loomCore.getSettings().catch(() => null)
+              : null;
+          const prefs = rt.cachedPreferences as { loomEnabled?: boolean } | undefined;
+          return {
+            loomiEnabled: Boolean(settings?.loomiEnabled ?? settings?.enabled ?? prefs?.loomEnabled ?? true),
+            outboundBlocked: Boolean(settings?.outboundBlocked ?? settings?.blockOutbound ?? false),
+            rules: typeof settings?.rules === "string" ? settings.rules : "",
+          };
+        })();
   let chatLocalOnly = false;
   if (owner.kind === "chat") {
     const sess = rt.db?.getSession?.(owner.sessionId);

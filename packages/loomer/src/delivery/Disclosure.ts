@@ -508,7 +508,7 @@ function matchesEnDirective(clause: string, address: string, outbound: string, c
  * outbound subject/body, never source text.
  */
 const CONDITIONAL_PREFIX_RE =
-  /^(?:如果|若|要是|假如|除非|当|只要|只有|一旦|未经|没有|未获|未得到|if\b|unless\b|when\b|whenever\b|while\b|provided\b|assuming\b|without\b)/i;
+  /^(?:如果|若|如(?!实|同|此|今|期|上|下|何)|要是|假如|除非|当|只要|只有|一旦|未经|没有|未获|未得到|if\b|unless\b|when\b|whenever\b|while\b|provided\b|assuming\b|without\b)/i;
 
 function splitRuleClauses(normalizedRules: string): string[] {
   const sentences = normalizedRules.split(/(?:\.(?=\s|$)|[\u3002;!\n])/);

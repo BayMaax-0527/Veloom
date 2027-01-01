@@ -496,7 +496,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         ),
         brief,
         signal,
-        inbox: !brief && !retry && rt.turnInboxes ? getOrCreateTurnInbox(rt, sessionId) : undefined,
+        inbox: !brief && rt.turnInboxes ? getOrCreateTurnInbox(rt, sessionId) : undefined,
         abortOnMidStreamSteer: !brief && !retry,
         onBeforeLlmStep: () => {
           rt.sessionRecovery?.checkpointTurn(sessionId, { phase: "llm" });

@@ -84,7 +84,6 @@ export const EN_SETTINGS = {
   "settings.search.providersApi": "Direct API Channels & Keys",
   "settings.search.loomiMemory": "Loomi Memory & Preferences",
   "settings.search.securityComputerUse": "Computer Use Permissions & Safety",
-  "settings.search.providersChannels": "Local CLI (ACP) & Direct API Channels",
   "settings.search.providersUsage": "Token Usage Breakdown & USD Budget Limits",
   "settings.search.securityPresets": "Security Presets & Workspace Read/Write Policies",
   "settings.search.securityShell": "Shell Allow/Deny Rules & Protected Sensitive Files",

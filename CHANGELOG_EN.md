@@ -6,9 +6,15 @@ This file documents major releases and core capability milestones of **Veloom** 
 
 ---
 
-## [Unreleased] - 2026-12-29
+## [Unreleased] - 2027-01-01
 
-> Milestone Theme: **Chrome-Style Detachable Multi-Window Workbench, Decoupled Storage & Encrypted Lossless Backup, Opt-In Starter Showcase & Release-Readiness Hardening**
+> Milestone Theme: **Apache-2.0 Relicense, `@loomer/core` Extraction, Core-Loop Deepening (`VEL-DEEP-01..06`), Office Foundations (`VEL-OFFICE-*`), Full-Repo Audit Waves 1–8, Detachable Multi-Window Workbench & Encrypted Backup**
+
+### 0. 2026-12-30 – 2027-01-01 Major Milestones
+- **Apache-2.0 Relicense & `@loomer/core` Extraction**: Migrated repository licensing (including landing site JSON-LD and docs-sync enforcement) to `Apache-2.0`; extracted `@loomer/core` into `packages/loomer/` with clean-room standalone tests.
+- **Core-Loop Deepening (`VEL-DEEP-01` – `VEL-DEEP-06`)**: Shipped global/Loomi Privacy Mode toggle with reversible PII shielding, post-send follow-up tracking & writing style cards, explicit audio/video transcript ingestion, proactive pre-meeting Surface briefings & memory list, in-app image zoom/annotation/pre-send pixel-burned redaction (with disk-path detachment), and periodic Office **Replication Mode** (`veloom_document_render`, `/replicate` & `/replay`, and reconciliation sign-off).
+- **Office Foundations Waves 1–6 (`VEL-OFFICE-*`)**: Landed rich dual-channel clipboard copy & chat table TSV/`.xlsx` export, unified scoped-reference chips across previewers, `.xls`/`.heic`/`.zip` intake support (standalone `.eml` preview retired in favor of the built-in Mail connector), Office pending-revision diffing integrated into `RightChangesTab`, and zero-Token Space multi-select PDF merge / clean `.zip` packing.
+- **Full-Repo Audit Hardening (Waves 1–8)**: Completed multi-wave hardening across security, packaging, guard scripts, honest per-platform sandbox docs, visual baseline expansion (34 scenes × 2 themes = 68 captures), starter showcase fixes, and bilingual docs truthfulness.
 
 ### 1. Chrome-Style Detachable Multi-Window Workbench & Space Integration
 - **Single-Tab / Whole-Pane Tear-Out & Cross-Window Merge**: Introduced main-process `WorkbenchWindowHub` managing the main right pane alongside independent workbench windows with a clean single-row tab strip (adapting to macOS traffic lights), dual-mode pointer drag previews (thumbnail outside strips ↔ compact insertion tab inside strips), and lossless preservation of terminal PTYs, browser views, and editor drafts.
@@ -22,7 +28,7 @@ This file documents major releases and core capability milestones of **Veloom** 
 - **Architecture, Startup Bundle & OSS Polish**: Burned down 631 cross-package relative imports and 81 raw `window.veloom` calls to 0 (ratcheted permanently), split 16 oversized production files and 7 test files (0 runtime cycles, 0 A11y warnings), evicted 688 KB of MDXEditor/Lexical from initial startup chunks, expanded the visual geometry baseline to 52 captures (including `en-US`), and added `CONTRIBUTING.md`, `SECURITY.md`, and GitHub issue/PR templates.
 
 ### 4. Infrastructure Overhaul (Phases 1–4), Live Steer & Office / PDF Workbench
-- **Execution Core, 3-Platform OS Sandbox & Live Steer**: Landed streaming retry/circuit-breaker resilience, file checkpoints & rewind, native OS sandboxes (macOS Seatbelt / Linux Bubblewrap / Windows Job Object + ConPTY), prompt-injection taint tracking & PII shielding, local FTS5 material catalog, artifact lineage, cross-model handoff/failover, and separated mid-turn Live Steer + follow-up Queue across Direct API and ACP.
+- **Execution Core, 3-Platform Command Isolation & Live Steer**: Landed streaming retry/circuit-breaker resilience, file checkpoints & rewind, per-platform command execution isolation (macOS Seatbelt filesystem isolation; Linux Bubblewrap when `bwrap` + unprivileged userns are available, otherwise degrading to env scrubbing + process-group teardown with fail-closed only when portable Python requests network isolation; Windows Job Object process-tree teardown + env scrubbing, with ConPTY strictly for interactive terminal PTYs), prompt-injection taint tracking & PII shielding, local FTS5 material catalog, artifact lineage, cross-model handoff/failover, and separated mid-turn Live Steer + follow-up Queue across Direct API and ACP.
 - **PDF & PPT Workbench Upgrade**: Upgraded PDF thumbnails to lazy PDF.js page rendering with dual `TextLayer` highlight/box selection, cross-page annotations, and live watermark opacity; upgraded PPT to real 16:9 draggable thumbnails and in-canvas WYSIWYG editing, unifying all formats on `EditorToolStrip` and `CanvasPageDock`.
 
 ---

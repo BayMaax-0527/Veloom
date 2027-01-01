@@ -656,7 +656,12 @@ export async function chat(
         });
         db.prepare("UPDATE originals SET source_id=? WHERE original_id=?").run(sharedSourceId, o);
       }
-      const liveContext = { ...ctx, pending: [], user: r.text };
+      const liveContext = {
+        ...ctx,
+        pending: [],
+        user: r.text,
+        ...(offline || result?.localOnly ? { external: false } : {}),
+      };
       let ids: string[];
       if (driver && brief && out.workOps.length) {
         const batch = commitBrief(store, liveContext, out, selected);

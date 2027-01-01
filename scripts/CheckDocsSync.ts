@@ -9,7 +9,8 @@ export interface DocsSyncViolation {
     | "missing-infra-module"
     | "undocumented-infra-gate"
     | "stale-baseline"
-    | "version-mismatch";
+    | "version-mismatch"
+    | "license-mismatch";
   detail: string;
 }
 
@@ -98,8 +99,36 @@ export function checkReleaseVersions(repoRoot: string): DocsSyncViolation[] {
   return violations;
 }
 
+const SPDX_LICENSE_URLS: Record<string, string> = {
+  "Apache-2.0": "https://www.apache.org/licenses/LICENSE-2.0",
+  MIT: "https://opensource.org/licenses/MIT",
+  "AGPL-3.0-only": "https://www.gnu.org/licenses/agpl-3.0.html",
+};
+
+export function checkSiteLicense(repoRoot: string): DocsSyncViolation[] {
+  const violations: DocsSyncViolation[] = [];
+  const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { license?: string };
+  if (!pkg.license) return violations;
+  const expectedUrl = SPDX_LICENSE_URLS[pkg.license];
+  if (!expectedUrl) return violations;
+  for (const file of ["site/index.html", "site/en/index.html"]) {
+    const abs = join(repoRoot, file);
+    if (!existsSync(abs)) continue;
+    const raw = readFileSync(abs, "utf8");
+    const actual = /"license"\s*:\s*"([^"]+)"/.exec(raw)?.[1];
+    if (actual !== expectedUrl) {
+      violations.push({
+        file,
+        rule: "license-mismatch",
+        detail: `JSON-LD "license" 应与 package.json (${pkg.license}) 一致为 ${expectedUrl}，实际为 ${actual ?? "缺失"}`,
+      });
+    }
+  }
+  return violations;
+}
+
 export function checkDocsSync(repoRoot: string): DocsSyncReport {
-  const violations = checkReleaseVersions(repoRoot);
+  const violations = [...checkReleaseVersions(repoRoot), ...checkSiteLicense(repoRoot)];
   const docRelPaths: string[] = [];
   for (const topDoc of ["AGENTS.md", "README.md", "README_EN.md"]) {
     if (existsSync(join(repoRoot, topDoc))) docRelPaths.push(topDoc);

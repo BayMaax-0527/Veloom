@@ -77,7 +77,7 @@ export async function loomQuery(
     if (scope.external && result.hits.length > 0) {
       getActiveTaintGuard()?.markTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
       if (sessionId)
-        rt.liveSessions.get(sessionId)?.turnTaintGuard?.markTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
+        rt.liveSessions?.get(sessionId)?.turnTaintGuard?.markTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
     }
     const items = result.hits.map((h) => ({
       kind: h.kind,
@@ -112,7 +112,7 @@ export async function loomQuery(
     if (scope.external && rows.length > 0) {
       getActiveTaintGuard()?.markTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
       if (sessionId)
-        rt.liveSessions.get(sessionId)?.turnTaintGuard?.markTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
+        rt.liveSessions?.get(sessionId)?.turnTaintGuard?.markTainted(LOOM_SEARCH_EXTERNAL_TAINT_SOURCE);
     }
     const workRefMap = new Map(rows.map((w, i) => [w.work_id, "W" + (i + 1)]));
     return JSON.stringify(

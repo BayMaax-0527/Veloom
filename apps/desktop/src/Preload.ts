@@ -92,16 +92,18 @@ const COLD_START_PUSH_CHANNELS = new Set<string>([
   "veloom:workbench:forwardedToMainChat",
 ]);
 const coldStartPushBuffers = new Map<string, unknown[]>();
-for (const ch of COLD_START_PUSH_CHANNELS) {
-  ipcRenderer.on(ch, (_event, payload: unknown) => {
-    let q = coldStartPushBuffers.get(ch);
-    if (!q) {
-      q = [];
-      coldStartPushBuffers.set(ch, q);
-    }
-    if (q.length >= 16) q.shift();
-    q.push(payload);
-  });
+if (typeof ipcRenderer?.on === "function") {
+  for (const ch of COLD_START_PUSH_CHANNELS) {
+    ipcRenderer.on(ch, (_event, payload: unknown) => {
+      let q = coldStartPushBuffers.get(ch);
+      if (!q) {
+        q = [];
+        coldStartPushBuffers.set(ch, q);
+      }
+      if (q.length >= 16) q.shift();
+      q.push(payload);
+    });
+  }
 }
 function subscribePushEvent<C extends VeloomPushChannel>(
   channel: C,

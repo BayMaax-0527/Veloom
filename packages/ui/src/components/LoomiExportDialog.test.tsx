@@ -1,8 +1,8 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { VeloomApi } from "@veloom/shared/BridgeTypes.js";
 import type { LoomBriefExportPreview, LoomBriefExportResult } from "@veloom/shared/LoomBriefExportTypes.js";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import type { LiteTurn, LiteView } from "@veloom/shared/LoomLite.js";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import {
@@ -149,9 +149,15 @@ describe("B4-02 LoomiExportDialog & ProactiveAgentView export entrypoints", () =
     const bodyCheckbox = screen.getByLabelText(/正文内容/) as HTMLInputElement;
     expect(bodyCheckbox.checked).toBe(true);
 
+    // Sensitive notices require explicit acknowledgment before export
+    const exportBtn = screen.getByRole("button", { name: "选择文件夹并导出" });
+    expect(exportBtn.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByLabelText(/我已了解以上敏感提示/));
+    expect(exportBtn.hasAttribute("disabled")).toBe(false);
+
     // Choose Word format and cancel export -> dialog stays open cleanly with no error banner
     fireEvent.click(screen.getByRole("radio", { name: /Word/ }));
-    fireEvent.click(screen.getByRole("button", { name: "选择文件夹并导出" }));
+    fireEvent.click(exportBtn);
     await waitFor(() => expect(exportBrief).toHaveBeenCalledTimes(1));
     expect(exportBrief.mock.calls[0]?.[0]).toMatchObject({
       format: "docx",

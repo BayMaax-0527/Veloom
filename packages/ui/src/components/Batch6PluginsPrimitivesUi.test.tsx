@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   BUILTIN_MAIL_PLUGIN_ID,
   type MarketplacePluginItem,
@@ -17,6 +17,7 @@ import { Popover } from "../primitives/Popover.js";
 import popoverStyles from "../primitives/Popover.module.css";
 import { installMockVeloomClient } from "../services/VeloomClient.js";
 import { CalendarConnectorSettings } from "./CalendarConnectorSettings.js";
+import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { dismissFloatingToast, FloatingToastViewport, pushFloatingToast } from "./FloatingToast.js";
 import { MailConnectorSettings } from "./MailConnectorSettings.js";
 import { PluginsHttpMcpAuthFields } from "./PluginsMcpAuthFields.js";
@@ -257,16 +258,20 @@ describe("Batch 6 Plugins, Connectors, Popover, Toast, Brand Icons & Primitives"
 
     try {
       render(
-        <MailConnectorSettings mailAccounts={[account]} cardClass="lv2-card" onReload={async () => {}} />
+        <>
+          <MailConnectorSettings mailAccounts={[account]} cardClass="lv2-card" onReload={async () => {}} />
+          <ConfirmDialogHost />
+        </>
       );
 
       // Toggle failure -> shows role="alert"
       fireEvent.click(screen.getByRole("button", { name: "停用" }));
       expect((await screen.findByRole("alert")).textContent).toContain("SSRF host rejected");
 
-      // Delete failure -> updates role="alert"
+      // Delete failure -> confirms in modal then updates role="alert"
       fireEvent.click(screen.getByRole("button", { name: "删除邮箱 user@example.com" }));
-      expect((await screen.findByRole("alert")).textContent).toContain("Keychain delete failed");
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "删除" }));
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Keychain delete failed"));
 
       // Save failure inside form -> shows role="alert"
       fireEvent.click(screen.getByRole("button", { name: "添加邮箱" }));
@@ -304,16 +309,20 @@ describe("Batch 6 Plugins, Connectors, Popover, Toast, Brand Icons & Primitives"
 
     try {
       render(
-        <CalendarConnectorSettings calendarFeeds={[feed]} cardClass="lv2-card" onReload={async () => {}} />
+        <>
+          <CalendarConnectorSettings calendarFeeds={[feed]} cardClass="lv2-card" onReload={async () => {}} />
+          <ConfirmDialogHost />
+        </>
       );
 
       // Toggle failure -> shows role="alert"
       fireEvent.click(screen.getByRole("button", { name: "停用" }));
       expect((await screen.findByRole("alert")).textContent).toContain("Blocked private ICS URL");
 
-      // Delete failure -> shows role="alert"
+      // Delete failure -> confirms in modal then shows role="alert"
       fireEvent.click(screen.getByRole("button", { name: "删除日程源 Team Calendar" }));
-      expect((await screen.findByRole("alert")).textContent).toContain("Calendar delete failed");
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "删除" }));
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Calendar delete failed"));
 
       // Save failure inside form -> shows role="alert"
       fireEvent.click(screen.getByRole("button", { name: "添加日程源" }));

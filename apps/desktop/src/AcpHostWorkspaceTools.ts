@@ -71,7 +71,7 @@ export function createAcpHostWorkspaceToolHandler(
             sessionId: eventSessionId,
             turnId: entry.activePythonRunId ?? eventSessionId,
             providerId: entry.providerId,
-            modelId: entry.configState.currentModelId ?? null,
+            modelId: entry.configState?.currentModelId ?? null,
           },
           args.path,
           name
@@ -282,9 +282,9 @@ export function createAcpHostWorkspaceToolHandler(
                       policy: await rt.configStore.getPermissionPolicy(),
                       model: {
                         providerId: entry.providerId,
-                        modelId: entry.configState.currentModelId,
-                        thoughtLevel: entry.configState.currentThoughtLevel,
-                        modeId: entry.configState.currentModeId,
+                        modelId: entry.configState?.currentModelId ?? null,
+                        thoughtLevel: entry.configState?.currentThoughtLevel ?? null,
+                        modeId: entry.configState?.currentModeId ?? null,
                       },
                       permit: (permission) =>
                         requestDirectPermission(

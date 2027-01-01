@@ -34,8 +34,11 @@ const fixture = {
 };
 Object.assign(globalThis, { surfaceConnectorFixture: fixture });
 const stubs: Record<string, string> = {
+  electron: `export const dialog={showMessageBox:async()=>({response:1})};
+   export const BrowserWindow={fromWebContents:()=>null};`,
   "./SecureIpc.js": `export const isTrustedIpcEvent=(_,ev,kind)=>ev.window===kind;
    export const registerTypedIpc=(_,channel,handler)=>f.handlers.set(channel,handler);
+   export const resolveIpcSenderWindowId=()=>null;
    export const assertDetachedWindowSessionScope=()=>{};`,
   "./SurfaceSandbox.js": "export const prepareSurfaceApp=()=>{};",
   "./CoreDeliveryMail.js": `export const mailRoute=()=>"route";
@@ -52,7 +55,9 @@ const stubs: Record<string, string> = {
 const hooks = registerHooks({
   resolve(id, ctx, next) {
     if (
-      (ctx.parentURL?.endsWith("/SurfaceIpc.ts") || ctx.parentURL?.endsWith("/OfficeConnectorTools.ts")) &&
+      (ctx.parentURL?.endsWith("/SurfaceIpc.ts") ||
+        ctx.parentURL?.endsWith("/SurfaceGovernance.ts") ||
+        ctx.parentURL?.endsWith("/OfficeConnectorTools.ts")) &&
       Object.hasOwn(stubs, id)
     ) {
       return {
@@ -146,13 +151,24 @@ test("Surface confirmations honor live Loomi settings and preserve independent c
   let blocked = true;
   const rt = {
     configStore,
+    mainWindow: { isDestroyed: () => false, isVisible: () => true },
     db: { surface: (r: SurfaceRequest, a?: ActionReceipt) => surfaceRecord(db, r, "chat", a) },
     loomCore: {
       surface: async (r: SurfaceRequest, a?: ActionReceipt) => ({
         ...surfaceRecord(db, r, "loomi", a),
         outboundBlocked: blocked,
       }),
-      trackSentMail: async (data: unknown) => fixture.tracked.push(data),
+      surfacePolicy: async () => ({
+        loomiEnabled: true,
+        outboundBlocked: false,
+        rules: "",
+        auth: { bindings: [] },
+        selection: { mailIds: ["work"], calendarIds: ["work"] },
+      }),
+      trackSentMail: async (data: unknown) => {
+        fixture.tracked.push(data);
+        return { tracked: true };
+      },
     },
   } as unknown as MainRuntime;
   registerSurfaceIpc(rt);
@@ -203,7 +219,7 @@ test("Surface confirmations honor live Loomi settings and preserve independent c
   assert.equal((await call("sendMail", loomi, popup)).status, "accepted");
   assert.equal(fixture.mail, 2);
   assert.equal(fixture.checks, 2);
-  assert.equal(fixture.tracked.length, 1);
+  assert.equal(fixture.tracked.length, 2);
   assert.equal(
     (await call("createCalendarEvent", { ...schedule, owner: loomi.owner }, popup)).status,
     "verified"

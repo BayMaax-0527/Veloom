@@ -460,7 +460,9 @@ it("reviews logic before reference parameters in one table without reordering wr
   expect((screen.getByRole("textbox", { name: "核心复刻逻辑" }) as HTMLTextAreaElement).value).toBe(
     logicText
   );
-  expect(screen.getByRole("dialog").textContent).toContain("先核实本期变化并更正数据，再参考参数优化版式");
+  expect(screen.getByRole("dialog", { name: "审阅并保存参数对照表" }).textContent).toContain(
+    "先核实本期变化并更正数据，再参考参数优化版式"
+  );
   activate(/^参考参数对照表/);
   expect((screen.getByRole("textbox", { name: "参考参数对照表" }) as HTMLTextAreaElement).value).toBe(
     parameterRecord.contentMarkdown

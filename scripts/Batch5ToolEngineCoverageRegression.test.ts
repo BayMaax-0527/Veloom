@@ -263,6 +263,15 @@ function createMockGuest(overrides?: {
       },
       sendCommand: async (method: string, params?: Record<string, unknown>) => {
         cdpCalls.push({ method, params });
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-main" } } };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 42 };
+        if (method === "Runtime.evaluate") {
+          const expr = String(params?.expression ?? "");
+          const val = overrides?.execJsImpl
+            ? overrides.execJsImpl(expr)
+            : { scrollY: 45, scrollHeight: 1200, viewportHeight: 600 };
+          return { result: { value: val } };
+        }
         return overrides?.cdpHandler ? overrides.cdpHandler(method, params) : {};
       },
     },
@@ -305,7 +314,13 @@ test("R4-P2-10 [BrowserBridgeDomOps]: debugger lifecycle, AX snapshot, live insp
           ],
         };
       }
-      if (method === "DOM.describeNode") return { node: { attributes: ["id", "pw", "type", "PASSWORD"] } };
+      if (method === "DOM.describeNode")
+        return {
+          node: {
+            attributes: params?.backendNodeId === 10 ? ["id", "pw", "type", "PASSWORD"] : ["id", "btn"],
+          },
+        };
+      if (method === "DOM.getNodeForLocation") return { backendNodeId: 11 };
       if (method === "DOM.resolveNode")
         return { object: { objectId: `obj-${String(params?.backendNodeId)}` } };
       if (method === "Runtime.callFunctionOn") {

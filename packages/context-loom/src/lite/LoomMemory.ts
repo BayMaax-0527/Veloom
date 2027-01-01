@@ -119,15 +119,6 @@ function evidenceError(ctx: Context, f: Memory) {
     if (!o) return "未展示该原件";
     const isOwnerOrig = currentOwner(ctx, o);
     const quote = r.quote?.trim();
-    if (
-      !isOwnerOrig &&
-      f.basisKind !== "owner" &&
-      f.op !== "withdraw" &&
-      (f.op as string) !== "retract" &&
-      (r.quote == null || !quote)
-    ) {
-      return "非本人原件引文必须提供逐字引文";
-    }
     if (r.quote != null && (!quote || !shownQuote(ctx, o, quote, r.originalId))) return "引文与原件不符";
     if (isOwnerOrig) owner = true;
     if (
@@ -287,7 +278,10 @@ function workOpError(
   if (!citedOrigIds.length) return { code: "missing_work_evidence", reason: "工作缺少可核对的依据" };
   if (
     !["done", "cancelled"].includes(item.progressState) &&
-    !citedOrigIds.some((oid) => original(store.db, oid, ctx.domain)?.active)
+    !citedOrigIds.some((oid) => {
+      const allowLocal = Boolean(ctx.os[0] && currentOwner(ctx, ctx.os[0]) && ctx.os[0].original_id === oid);
+      return original(store.db, oid, ctx.domain, allowLocal ? false : undefined)?.active;
+    })
   )
     return { code: "inactive_work_evidence", reason: "不能仅根据失效版本执行工作" };
   if (item.counterpartyRef && !shownOrig(ctx, item.counterpartyRef)?.active)
@@ -393,7 +387,7 @@ export async function repairBatchAssertions(
   if ((opts.remainingCalls?.() ?? Infinity) > (opts.reserve ?? 0)) {
     const valid =
       ctx.os.every((o) => {
-        const live = original(store.db, o.original_id, ctx.domain);
+        const live = original(store.db, o.original_id, ctx.domain, currentOwner(ctx, o) ? false : undefined);
         return live && live.active === o.active && live.version_stamp === o.version_stamp;
       }) && [...ctx.facts, ...ctx.works].every((row) => permitted(store.db, row));
     check(valid, "核对引文时材料或授权已变化");
@@ -560,7 +554,7 @@ export async function repairMemoryEvidence(
 export function commitMemory(store: LoomLiteDb, ctx: Context, out: Outcome, collect: typeof collectRefs) {
   const { db } = store;
   const { now, domain } = ctx;
-  const external = ctx.evidenceScope?.external ?? true;
+  const external = ctx.evidenceScope?.external ?? ctx.external ?? true;
   for (const f of out.memoryOps) {
     if (evidenceError(ctx, f)) {
       ctx.evidenceIssue = "部分记忆的引文或适用范围未通过核对，已保留原件和原记录";

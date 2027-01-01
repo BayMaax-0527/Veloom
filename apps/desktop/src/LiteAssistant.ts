@@ -621,7 +621,7 @@ export class LiteAssistant {
     if (
       !access.enabled ||
       this.rt.isQuitting ||
-      isWithinQuietHours(this.rt.cachedPreferences.quietHours) ||
+      isWithinQuietHours(this.rt?.cachedPreferences?.quietHours) ||
       !this.store.db.isOpen
     ) {
       return;
@@ -638,7 +638,7 @@ export class LiteAssistant {
       !access.enabled ||
       !settings ||
       this.rt.isQuitting ||
-      isWithinQuietHours(this.rt.cachedPreferences.quietHours)
+      isWithinQuietHours(this.rt?.cachedPreferences?.quietHours)
     )
       return;
     syncLiteSources(this.store, access);
@@ -658,7 +658,7 @@ export class LiteAssistant {
       !access.enabled ||
       !settings?.digestTime ||
       this.rt.isQuitting ||
-      isWithinQuietHours(this.rt.cachedPreferences.quietHours)
+      isWithinQuietHours(this.rt?.cachedPreferences?.quietHours)
     )
       return false;
     syncLiteSources(this.store, access);
@@ -671,7 +671,7 @@ export class LiteAssistant {
     return true;
   }
   directDue(now: number): boolean {
-    const quiet = isWithinQuietHours(this.rt.cachedPreferences.quietHours);
+    const quiet = isWithinQuietHours(this.rt?.cachedPreferences?.quietHours);
     return (
       nextTemporaryWake(this.store.db) <= now ||
       nextResearchCheck(this.store, now) <= now ||

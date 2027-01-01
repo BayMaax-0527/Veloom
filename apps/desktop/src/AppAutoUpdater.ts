@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { basename, join } from "node:path";
@@ -27,10 +27,66 @@ export interface AppAutoUpdaterOptions {
   currentVersion: string;
   dataDir: string;
   feedUrl?: string | null;
+  publicKey?: string | null;
   platformKey?: string;
   fetchImpl?: typeof fetch;
   lookupImpl?: (hostname: string) => Promise<Array<{ address: string }>>;
   allowLoopbackHttp?: boolean;
+}
+
+export interface PackagedUpdateConfig {
+  feedUrl: string | null;
+  publicKey: string | null;
+}
+
+/** Reads `veloomUpdateFeedUrl` and `veloomUpdatePublicKey` baked into the packaged `package.json`. */
+export function readPackagedUpdateConfig(appPath: string): PackagedUpdateConfig {
+  try {
+    const pkgPath = join(appPath, "package.json");
+    if (!existsSync(pkgPath)) return { feedUrl: null, publicKey: null };
+    const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as Record<string, unknown>;
+    const feedUrl =
+      typeof parsed.veloomUpdateFeedUrl === "string" && parsed.veloomUpdateFeedUrl.trim()
+        ? parsed.veloomUpdateFeedUrl.trim()
+        : null;
+    const publicKey =
+      typeof parsed.veloomUpdatePublicKey === "string" && parsed.veloomUpdatePublicKey.trim()
+        ? parsed.veloomUpdatePublicKey.trim()
+        : null;
+    return { feedUrl, publicKey };
+  } catch {
+    return { feedUrl: null, publicKey: null };
+  }
+}
+
+/** Verifies a detached base64 Ed25519 signature over the exact manifest bytes. Fails closed. */
+export function verifyManifestSignature(
+  rawManifestBytes: Buffer | string,
+  signatureBase64: string,
+  rawPublicKey: string
+): boolean {
+  const sigText = signatureBase64.trim();
+  const keyText = rawPublicKey.trim();
+  if (!sigText || !keyText) return false;
+  try {
+    const unescaped =
+      keyText.includes("\\n") && !keyText.includes("\n") ? keyText.replace(/\\n/g, "\n") : keyText;
+    const keyObj = unescaped.includes("-----BEGIN ")
+      ? createPublicKey(unescaped)
+      : createPublicKey({
+          key: Buffer.from(unescaped.replace(/\s+/g, ""), "base64"),
+          format: "der",
+          type: "spki",
+        });
+    if (keyObj.asymmetricKeyType !== "ed25519") return false;
+    const sigBuf = Buffer.from(sigText.replace(/\s+/g, ""), "base64");
+    if (sigBuf.length !== 64) return false;
+    const payload =
+      typeof rawManifestBytes === "string" ? Buffer.from(rawManifestBytes, "utf8") : rawManifestBytes;
+    return cryptoVerify(null, payload, keyObj, sigBuf);
+  } catch {
+    return false;
+  }
 }
 
 interface ParsedSemver {
@@ -44,6 +100,7 @@ const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-
 const SHA256_RE = /^[a-f0-9]{64}$/i;
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
+const MAX_SIGNATURE_BYTES = 4096;
 
 async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string> {
   const declared = Number(res.headers.get("content-length") ?? "0");
@@ -195,6 +252,7 @@ export class AppAutoUpdater {
   private readonly currentVersion: string;
   private readonly dataDir: string;
   private readonly feedUrl: string | null;
+  private readonly publicKey: string | null;
   private readonly platformKey: string;
   private readonly fetchImpl: typeof fetch;
   private readonly lookupImpl?: (hostname: string) => Promise<Array<{ address: string }>>;
@@ -208,6 +266,7 @@ export class AppAutoUpdater {
     this.currentVersion = options.currentVersion;
     this.dataDir = options.dataDir;
     this.feedUrl = options.feedUrl?.trim() || null;
+    this.publicKey = options.publicKey?.trim() || null;
     this.platformKey = options.platformKey ?? `${process.platform}-${process.arch}`;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.lookupImpl = options.lookupImpl;
@@ -300,6 +359,21 @@ export class AppAutoUpdater {
           throw new Error(`Update check failed with HTTP ${res.status}`);
         }
         const rawText = await readResponseTextCapped(res, MAX_MANIFEST_BYTES);
+        if (this.publicKey) {
+          let sigB64 = res.headers.get("x-veloom-signature")?.trim() ?? "";
+          if (!sigB64) {
+            const sigUrl = validateUpdateFeedUrl(`${safeUrl}.sig`, this.allowLoopbackHttp);
+            await this.assertPublicUpdateHost(sigUrl);
+            const sigRes = await this.fetchImpl(sigUrl, { signal: managed.signal, redirect: "error" });
+            if (!sigRes.ok) {
+              throw new Error(`Update manifest signature missing or unreachable (HTTP ${sigRes.status})`);
+            }
+            sigB64 = (await readResponseTextCapped(sigRes, MAX_SIGNATURE_BYTES)).trim();
+          }
+          if (!sigB64 || !verifyManifestSignature(rawText, sigB64, this.publicKey)) {
+            throw new Error("Update manifest Ed25519 signature verification failed");
+          }
+        }
         const json = JSON.parse(rawText) as unknown;
         const manifest = parseUpdateManifest(json);
         const checkedAt = new Date().toISOString();

@@ -72,8 +72,6 @@ export const EN_CHAT = {
   "composer.privacyToastOff": "Privacy protection turned off for this turn (routing to standard model)",
   "composer.privacyLockedToast":
     "This session is privacy-locked due to prior private turns; start a new session to use standard models.",
-  "composer.privacyLockedTooltip":
-    "This session is privacy-locked (contains private history); follow-up turns remain on the privacy route.",
   "composer.dropFilesHint": "Drop files or folders to attach",
   "composer.sendEnter": "Send (Enter)",
   "composer.sendCmdEnter": "Send (⌘+Enter)",

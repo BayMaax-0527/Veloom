@@ -1,8 +1,9 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { setActiveLocale } from "@veloom/shared/I18n.js";
 import type { LiteCardView, LiteFactView } from "@veloom/shared/LoomLite.js";
 import type { ManagedPersonalSkill } from "@veloom/shared/Types.js";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { LoomiMemoryCard } from "./LoomiRichCards.js";
 import { PluginsSkillsDirectory } from "./PluginsSkillsDirectory.js";
 
@@ -125,28 +126,31 @@ describe("PluginsSkillsDirectory managed personal skills lifecycle (M15/M16)", (
     };
 
     render(
-      <PluginsSkillsDirectory
-        skills={[
-          {
-            name: "vendor-quote-review",
-            description: "统一口径整理供应商报价",
-            path: "/tmp/skills/quote-1/SKILL.md",
-            scope: "global",
-            managedPersonalId: "ps:quote-1",
-            enabled: true,
-          },
-        ]}
-        installedEntries={[]}
-        hasProject={false}
-        skillSearch=""
-        onSkillSearchChange={() => {}}
-        busyKeys={new Set()}
-        runAction={async (_k, fn) => {
-          await fn();
-        }}
-        onReloadExtensions={onReloadExtensions}
-        showNotice={showNotice}
-      />
+      <>
+        <PluginsSkillsDirectory
+          skills={[
+            {
+              name: "vendor-quote-review",
+              description: "统一口径整理供应商报价",
+              path: "/tmp/skills/quote-1/SKILL.md",
+              scope: "global",
+              managedPersonalId: "ps:quote-1",
+              enabled: true,
+            },
+          ]}
+          installedEntries={[]}
+          hasProject={false}
+          skillSearch=""
+          onSkillSearchChange={() => {}}
+          busyKeys={new Set()}
+          runAction={async (_k, fn) => {
+            await fn();
+          }}
+          onReloadExtensions={onReloadExtensions}
+          showNotice={showNotice}
+        />
+        <ConfirmDialogHost />
+      </>
     );
 
     await waitFor(() => {
@@ -185,6 +189,7 @@ describe("PluginsSkillsDirectory managed personal skills lifecycle (M15/M16)", (
 
     const trashButtons = screen.getAllByRole("button", { name: "移入废纸篓" });
     fireEvent.click(trashButtons[0]!);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "删除" }));
     await waitFor(() => {
       expect(removePersonalSkill).toHaveBeenCalledWith("ps:quote-1");
     });

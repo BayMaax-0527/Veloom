@@ -741,7 +741,7 @@ export async function exportLoomiBriefInteractive(
       error: "内容或权限已发生变化，请刷新预览后重新导出。",
     };
   }
-  if (resolved.bundle.sensitiveNotices.length > 0) {
+  if (resolved.bundle.sensitiveNotices.length > 0 && typeof dialog?.showMessageBox === "function") {
     const confirmed = await dialog.showMessageBox(owner, {
       type: "warning",
       message: "确认导出包含敏感提示的内容？",

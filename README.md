@@ -52,7 +52,7 @@ Veloom 将 **主动式个人助理 Loomi（跨源整理、待办推演与方案/
 | **中立多引擎（不锁厂商）** | 平等接入本机官方 CLI（ACP：Antigravity / Codex / Qwen Code / Kimi Code / Copilot CLI / OpenCode）与直连 API（DeepSeek / OpenAI 兼容 / Gemini），不反代、不偷读凭证；按项目政策全面禁用 Claude CLI 与 Anthropic / Claude 模型 |
 | **可视化安全 Computer Use** | 主包 **0 MB 增量**的独立可安装插件，免装第三方桌面端即可通过后台无障碍树操控本地应用；配备实时画中画浮窗、模拟指针与点击波纹、协议层逐应用审批及 `⌘⇧Esc` 全局急停 |
 | **多窗口可拆卸工作台** | 右栏标签支持类似 Chrome 的单标签/整栏拖拽拆出独立窗口与跨窗口合并，支持从「空间」直接用独立窗口打开文档、Excel、脑图与浏览器，并明确路由「回到空间 / 移入对话右栏」与定向「发给 AI」 |
-| **本地优先与安全克制** | 零云端账号托管、项目目录与应用数据完全解耦（卸载不删用户文件）、标准 `.zip` 与 AES-256-GCM 加密 `.vbackup` 无损备份还原、系统钥匙串加密、`local_only` 隐私栅栏、外发一次性 `permit()` 签发，以及 AST 强制的「仅系统废纸篓、零永久删除」铁则 |
+| **本地优先与安全克制** | 零云端账号托管、项目目录与应用数据完全解耦（卸载不删用户文件）、标准 `.zip` 与 AES-256-GCM 加密 `.vbackup` 无损备份还原、系统钥匙串加密、默认开启的隐私模式（含 `local_only` 隐私栅栏与可逆 PII 脱敏）、外发一次性 `permit()` 签发，以及 AST 强制的「仅系统废纸篓、零永久删除」铁则 |
 
 ---
 
@@ -171,7 +171,7 @@ flowchart LR
 
 ## 安全边界与工程克制
 
-- **本地优先，拒绝云端绑架**：不做云端账号托管、不做闭源应用商店、不上传未授权私有数据；本地密钥使用 Electron `safeStorage` 操作系统钥匙串加密，敏感来源支持 `local_only` 隐私栅栏，阻止外部云模型读取。
+- **本地优先，拒绝云端绑架**：不做云端账号托管、不做闭源应用商店、不上传未授权私有数据；本地密钥使用 Electron `safeStorage` 操作系统钥匙串加密，开启隐私模式（默认打开）时对敏感来源启用 `local_only` 隐私栅栏并阻止外部云模型读取（若全程使用可信本机/私有端点可显式关闭隐私模式）。
 - **外发零静默**：所有对外发送邮件/消息、写入外部系统或敏感落盘操作必须经过用户审阅、确认与一次性 `permit()` 签发。
 - **Computer Use 最小权限与随时急停**：逐应用协议层审批不可绕过，硬隔离 Veloom 自身及密码管理器/Apple 密码，系统安全与支付场景仅限单次确认，支持 `⌘⇧Esc` / `Ctrl+Shift+Esc` 随时中止全部桌面操控，且定时任务硬禁止调用。
 - **系统废纸篓铁则（零永久删除）**：所有面向用户文件与目录的清理均调用系统废纸篓（`SafeTrash` / `shell.trashItem` / `/usr/bin/trash`），并由仓库 AST 守卫强制禁止永久删除调用。
@@ -212,13 +212,14 @@ Veloom/
 │   ├── acp-gateway/              # 统一引擎网关（ACP CLI 进程池 + DeepSeek/OpenAI 兼容/Gemini 直连 API）
 │   ├── config-store/             # 原子串行配置、系统钥匙串加密、插件/Skill/MCP 注册表
 │   ├── context-loom/             # 轻量脉络内核（SQLite WAL + FTS5、综合理解、待办推演、方案与草稿准备及受控交付）
+│   ├── loomer/                   # `@loomer/core` 独立上下文与隐私脱敏核心包
 │   ├── shared/                   # 跨包契约、IpcContract、ComputerUseTypes、SafeTrash、LLM 韧性、脱敏日志与 I18n
 │   ├── ui/                       # React 19 前端界面、Computer Use 实时画中画浮窗与三层视觉 Token 设计系统
 │   └── workspace-mcp/            # 内置本地工作区 MCP Server（画布草稿与受控 Office 工具）
 ├── plugins/
 │   ├── connectors/               # 内置邮箱（mail）与日历（calendar）只读连接器
 │   ├── intelligent-ui/           # Veloom Surface（LoomSurface）内置交互面板与离线沙箱技能规范
-│   └── templates/                # Computer Use / 钉钉 / 飞书 / 企业微信 / 火山引擎 / LibreOffice 官方插件模板
+│   └── templates/                # charts / computeruse / dingtalk / feishu / libreoffice / volcengine / wecom 官方插件模板
 ├── site/                         # GitHub Pages 静态落地页（中英双语 + JSON-LD + sitemap）
 ├── scripts/                      # 构建、打包、架构/视觉/铁则/供应链门禁、E2E、压测与全量回归套件
 └── docs/                         # 架构总纲、Loomi 与 Computer Use 设计、前端约定、回放规范与路线清单
@@ -278,7 +279,7 @@ npm run test:ui            # 前端组件 Vitest + Testing Library 测试
 npm run test:surface       # 真实 Electron 桌面端交互面板、离线沙箱与 Loomi 检索端到端验收
 npm run test:e2e           # 真实构建产物无头 Electron E2E（IPC / SQLite / 沙箱 / 0 CSP 违规）
 npm run test:ui-flow       # 15 大套组 103 项真实桌面用户交互全链路无头验收
-npm run visual:baseline    # 26 场景 × 亮/暗双主题 = 52 张截图真实组件溢出与 BoundingBox 几何基线校验
+npm run visual:baseline    # 34 场景 × 亮/暗双主题 = 68 张截图真实组件溢出与 BoundingBox 几何基线校验
 npm run test:loom-eval     # 脉络离线录制与历史回放评测
 npm run test:audit         # 全量自动化回归测试套件
 npm run bench:scale        # 万级消息与脉络记录 SQLite P95 延迟与内存基准压测

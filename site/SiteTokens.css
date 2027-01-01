@@ -40,6 +40,37 @@
   --max-width: 1120px;
 }
 
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bg: #151517;
+    --bg-subtle: #1b1b1d;
+    --bg-elevated: #212124;
+    --bg-code: #1d1d20;
+    --ink: #f5f6f8;
+    --ink-2: #c9cdd3;
+    --muted: #989da6;
+    --border: rgba(255, 255, 255, 0.1);
+    --border-strong: rgba(255, 255, 255, 0.2);
+    --hover: rgba(255, 255, 255, 0.06);
+
+    --accent: #7aaaff;
+    --accent-hover: #9bc0ff;
+    --accent-soft: rgba(122, 170, 255, 0.14);
+    --accent-ink: #a8c7ff;
+
+    --primary-bg: #f5f6f8;
+    --primary-bg-hover: #dfe3e8;
+    --primary-fg: #0f1115;
+
+    --diff-green-bg: rgba(34, 197, 94, 0.15);
+    --diff-green-ink: #6ee7a0;
+
+    --shadow-frame: 0 28px 72px -24px rgba(0, 0, 0, 0.65), 0 6px 20px -4px rgba(0, 0, 0, 0.45);
+  }
+}
+
 [data-theme="dark"] {
   color-scheme: dark;
 
@@ -174,6 +205,16 @@ pre {
 
 .brand-mark-dark {
   display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .brand-mark-light {
+    display: none;
+  }
+
+  :root:not([data-theme="light"]) .brand-mark-dark {
+    display: block;
+  }
 }
 
 [data-theme="dark"] .brand-mark-light {

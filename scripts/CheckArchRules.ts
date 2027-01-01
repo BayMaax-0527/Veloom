@@ -170,7 +170,16 @@ const SECURE_IPC_GATEWAY_FILE = "apps/desktop/src/SecureIpc.ts";
 const UI_ENTRY_STYLESHEET_OWNER = "packages/ui/src/Main.tsx";
 const VELOOM_CLIENT_GATEWAY_FILE = "packages/ui/src/services/VeloomClient.ts";
 
-const RAW_IPC_MAIN_METHODS = new Set(["handle", "handleOnce", "on", "once"]);
+const RAW_IPC_MAIN_METHODS = new Set([
+  "handle",
+  "handleOnce",
+  "on",
+  "once",
+  "addListener",
+  "prependListener",
+  "prependOnceListener",
+]);
+const VELOOOM_GLOBAL_ROOTS = new Set(["window", "globalThis", "self"]);
 
 function unwrapTsExpr(expr: ts.Expression): ts.Expression {
   let cur = expr;
@@ -186,13 +195,29 @@ function unwrapTsExpr(expr: ts.Expression): ts.Expression {
   return cur;
 }
 
+function isRequireLikeCall(expr: ts.Expression): ts.StringLiteralLike | null {
+  const cur = unwrapTsExpr(expr);
+  if (!ts.isCallExpression(cur) || cur.arguments.length !== 1) return null;
+  const arg = cur.arguments[0]!;
+  if (!ts.isStringLiteralLike(arg)) return null;
+  if (ts.isIdentifier(cur.expression) && cur.expression.text === "require") return arg;
+  if (
+    ts.isCallExpression(cur.expression) &&
+    ts.isIdentifier(cur.expression.expression) &&
+    cur.expression.expression.text === "createRequire"
+  ) {
+    return arg;
+  }
+  return null;
+}
+
 function isElectronLoadCall(expr: ts.Expression): boolean {
   const cur = unwrapTsExpr(expr);
   if (!ts.isCallExpression(cur) || cur.arguments.length !== 1) return false;
   const arg = cur.arguments[0]!;
   if (!ts.isStringLiteralLike(arg) || arg.text !== "electron") return false;
   if (cur.expression.kind === ts.SyntaxKind.ImportKeyword) return true;
-  if (ts.isIdentifier(cur.expression) && cur.expression.text === "require") return true;
+  if (isRequireLikeCall(cur)) return true;
   return false;
 }
 
@@ -263,21 +288,22 @@ function analyzeSourceFile(
 
   const extractIpcMethodFromExpr = (expr: ts.Expression): string | null => {
     const cur = unwrapTsExpr(expr);
-    if (
-      ts.isPropertyAccessExpression(cur) &&
-      RAW_IPC_MAIN_METHODS.has(cur.name.text) &&
-      isIpcMainExpr(cur.expression)
-    ) {
-      return cur.name.text;
+    if (ts.isPropertyAccessExpression(cur) && RAW_IPC_MAIN_METHODS.has(cur.name.text)) {
+      if (isIpcMainExpr(cur.expression)) return cur.name.text;
+      const owner = unwrapTsExpr(cur.expression);
+      if (ts.isPropertyAccessExpression(owner) && owner.name.text === "ipc") return cur.name.text;
     }
     if (
       ts.isElementAccessExpression(cur) &&
       cur.argumentExpression &&
       ts.isStringLiteralLike(cur.argumentExpression) &&
-      RAW_IPC_MAIN_METHODS.has(cur.argumentExpression.text) &&
-      isIpcMainExpr(cur.expression)
+      RAW_IPC_MAIN_METHODS.has(cur.argumentExpression.text)
     ) {
-      return cur.argumentExpression.text;
+      if (isIpcMainExpr(cur.expression)) return cur.argumentExpression.text;
+      const owner = unwrapTsExpr(cur.expression);
+      if (ts.isPropertyAccessExpression(owner) && owner.name.text === "ipc") {
+        return cur.argumentExpression.text;
+      }
     }
     return null;
   };
@@ -385,8 +411,18 @@ function analyzeSourceFile(
     if (
       ts.isPropertyAccessExpression(node) &&
       ts.isIdentifier(node.expression) &&
-      node.expression.text === "window" &&
+      VELOOOM_GLOBAL_ROOTS.has(node.expression.text) &&
       node.name.text === "veloom"
+    ) {
+      hasWindowVeloomAccess = true;
+    }
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      VELOOOM_GLOBAL_ROOTS.has(node.expression.text) &&
+      node.argumentExpression &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      node.argumentExpression.text === "veloom"
     ) {
       hasWindowVeloomAccess = true;
     }
@@ -398,6 +434,10 @@ function analyzeSourceFile(
       ) {
         imports.push({ specifier: node.arguments[0]!.text, isTypeOnly: false, isStaticDecl: false });
         return;
+      }
+      const reqArg = isRequireLikeCall(node);
+      if (reqArg) {
+        imports.push({ specifier: reqArg.text, isTypeOnly: false, isStaticDecl: false });
       }
       const callee = unwrapTsExpr(node.expression);
       if (
@@ -572,8 +612,8 @@ export function checkArchRules(
 ): ArchRulesReport {
   const violations: ArchRuleViolation[] = [];
   const tsFiles = [
-    ...walkFiles(join(repoRoot, "apps"), new Set([".ts", ".tsx"])),
-    ...walkFiles(join(repoRoot, "packages"), new Set([".ts", ".tsx"])),
+    ...walkFiles(join(repoRoot, "apps"), new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"])),
+    ...walkFiles(join(repoRoot, "packages"), new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"])),
   ];
   const cssFiles = walkFiles(join(repoRoot, "packages/ui/src"), new Set([".css"]));
   const existingCssRelSet = new Set<string>();
@@ -621,15 +661,11 @@ export function checkArchRules(
       rawWindowVeloomFiles++;
     }
 
-    if (
-      rel.startsWith("apps/desktop/src/") &&
-      rel !== SECURE_IPC_GATEWAY_FILE &&
-      rawIpcHandleLines.length > 0
-    ) {
+    if (rel !== SECURE_IPC_GATEWAY_FILE && rawIpcHandleLines.length > 0) {
       violations.push({
         file: rel,
         rule: "no-raw-ipc-handle",
-        detail: `禁止裸调 ipcMain.handle/handleOnce（行 ${rawIpcHandleLines.slice(0, 5).join(", ")}），必须统一经 SecureIpc.ts 的 createScopedIpcRegistrar/registerSecureIpc 注册`,
+        detail: `禁止裸调 ipcMain.handle/on/addListener 或 *.ipc.*（行 ${rawIpcHandleLines.slice(0, 5).join(", ")}），必须统一经 SecureIpc.ts 的 createScopedIpcRegistrar/registerSecureIpc 注册`,
       });
     }
 

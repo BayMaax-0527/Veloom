@@ -68,7 +68,6 @@ export const ZH_CHAT = {
   "composer.privacyToastOn": "已开启本轮隐私保护，将走隐私信息模型",
   "composer.privacyToastOff": "已关闭本轮隐私保护，将走常规模型",
   "composer.privacyLockedToast": "当前会话已包含隐私轮次并已锁定隐私保护；如需切换常规模型请新建会话。",
-  "composer.privacyLockedTooltip": "当前会话已锁定隐私保护（包含隐私历史），后续轮次将继续走隐私通道。",
   "composer.dropFilesHint": "松开鼠标以添加文件或文件夹",
   "composer.sendEnter": "发送 (Enter)",
   "composer.sendCmdEnter": "发送 (⌘+Enter)",

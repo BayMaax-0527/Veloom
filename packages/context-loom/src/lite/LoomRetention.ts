@@ -194,13 +194,17 @@ export function backupLite(db: DatabaseSync, includePanels = false): LiteBackup 
       // reply inherits every source restriction, including nested citations.
       const allowed = new Set<string>();
       for (const domain of ["personal", "work"] as const) {
-        const grants = visibility(db, { domain, external: true });
+        const grants = visibility(db, { domain });
         for (const turn of db
           .prepare(
             "SELECT turn_id,citations_json FROM agent_turns WHERE role IN ('assistant_reply','assistant_proactive') AND domain=? AND turn_id IN (SELECT owner_id FROM surface_states)"
           )
           .iterate(domain)) {
-          if (grants(String(turn.citations_json))?.every((s) => s.access_tier === "full"))
+          if (
+            grants(String(turn.citations_json))?.every(
+              (s) => s.access_tier === "full" && s.collection_state !== "restored"
+            )
+          )
             allowed.add(String(turn.turn_id));
         }
       }

@@ -3,9 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { extractI18nPlaceholders } from "../packages/shared/src/I18nRuntime.js";
 import { EN_US_MESSAGES } from "../packages/shared/src/i18n/EnUs.js";
 import { ZH_CN_MESSAGES } from "../packages/shared/src/i18n/ZhCn.js";
-import { extractI18nPlaceholders } from "../packages/shared/src/I18nRuntime.js";
 import {
   checkRatchetedContrastFloors,
   checkThemeContrast,
@@ -90,7 +90,7 @@ function walkCodeFiles(dir: string, out: string[] = []): string[] {
 
 test("R1-P2-31: strict Light/Dark WCAG AA contrast checks (56/56), all Loomi hues, and SkillEmblem icon tiles pass >= 4.5:1", () => {
   const standard = checkThemeContrast(REPO_ROOT);
-  assert.equal(standard.length, 50);
+  assert.equal(standard.length, 56);
   assert.deepEqual(
     standard.filter((c) => !c.pass),
     []

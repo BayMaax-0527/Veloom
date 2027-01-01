@@ -272,13 +272,15 @@ test("Office OOXML, MindMap update_node, BackupConfig skill JSON, and fallback C
 test("Quick Chat expand/collapse, instant hover tooltips, and /compact slash command", async () => {
   const { readFile } = await import("node:fs/promises");
   const { buildSlashOptions } = await import("../packages/ui/src/components/ComposerHelpers.js");
-  const [navSrc, titlebarSrc, quickChatSrc, chatActionsSrc, shellCss] = await Promise.all([
+  const [navSrc, titlebarSrc, quickChatSrc, chatActionsSrc, chatSlashSrc, shellCss] = await Promise.all([
     readFile("packages/ui/src/app/UseAppNavigation.ts", "utf8"),
     readFile("packages/ui/src/app/AppTitlebar.tsx", "utf8"),
     readFile("packages/ui/src/app/AppQuickChat.tsx", "utf8"),
     readFile("packages/ui/src/app/UseChatActions.ts", "utf8"),
+    readFile("packages/ui/src/app/ChatSlashCommands.ts", "utf8"),
     readFile("packages/ui/src/styles/theme/ThemeShell.css", "utf8"),
   ]);
+  const combinedChatActionsSrc = `${chatActionsSrc}\n${chatSlashSrc}`;
 
   // Expanding quick chat records origin tab; collapsing restores origin tab + quick chat panel
   assert.match(navSrc, /quickChatReturnOrigin/);
@@ -310,6 +312,6 @@ test("Quick Chat expand/collapse, instant hover tooltips, and /compact slash com
     directApiSlash.some((o) => o.name === "compact" && o.category === "command"),
     true
   );
-  assert.match(chatActionsSrc, /\^\\\/compact\$/);
-  assert.match(chatActionsSrc, /await handleCompactSession\(\);/);
+  assert.match(combinedChatActionsSrc, /\^\\\/compact\$/);
+  assert.match(combinedChatActionsSrc, /await (?:handle|on)CompactSession\(\);/);
 });

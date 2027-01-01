@@ -1,9 +1,86 @@
 import { execFileSync } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import { randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { readEnvPath } from "../packages/shared/src/WinFsHelpers.js";
+
+const SECRET_WIPE_CHUNK_BYTES = 64 * 1024;
+const MAX_OVERWRITE_BYTES = 64 * 1024 * 1024;
+
+/** Creates an isolated `0o700` ephemeral signing directory inside OS `tmpdir()`, never under `release/`. */
+export function createEphemeralSigningDir(prefix = "veloom-sign-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  if (process.platform !== "win32") {
+    chmodSync(dir, 0o700);
+  }
+  return dir;
+}
+
+function overwriteRegularFileWithPattern(filePath: string, size: number): void {
+  if (size <= 0 || size > MAX_OVERWRITE_BYTES) return;
+  try {
+    chmodSync(filePath, 0o600);
+  } catch {
+    // proceed to open directly if chmod is unsupported on host filesystem
+  }
+  const fd = openSync(filePath, "r+");
+  try {
+    for (let pass = 0; pass < 2; pass += 1) {
+      let remaining = size;
+      let offset = 0;
+      const zeros = pass === 1 ? Buffer.alloc(Math.min(SECRET_WIPE_CHUNK_BYTES, size), 0) : null;
+      while (remaining > 0) {
+        const len = Math.min(SECRET_WIPE_CHUNK_BYTES, remaining);
+        const chunk = zeros ? zeros.subarray(0, len) : randomBytes(len);
+        writeSync(fd, chunk, 0, len, offset);
+        offset += len;
+        remaining -= len;
+      }
+      fsyncSync(fd);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function overwriteFilesRecursively(targetPath: string): void {
+  const lst = lstatSync(targetPath);
+  if (lst.isSymbolicLink()) return;
+  if (lst.isFile()) {
+    overwriteRegularFileWithPattern(targetPath, lst.size);
+    return;
+  }
+  if (lst.isDirectory()) {
+    for (const entry of readdirSync(targetPath)) {
+      overwriteFilesRecursively(join(targetPath, entry));
+    }
+  }
+}
+
+/**
+ * Overwrites ephemeral signing key material (`.p12`, `.p8`, `.pfx`, GPG secret keyrings)
+ * with random bytes then zeros (+ fsync) before permanently removing it.
+ * Never moves private signing keys into OS Trash / Recycle Bin.
+ */
+export function securelyWipeAndRemovePath(targetPath: string): void {
+  if (!existsSync(targetPath)) return;
+  overwriteFilesRecursively(targetPath);
+  // iron-rule-3-allow: secret-wipe
+  rmSync(targetPath, { recursive: true, force: true });
+}
 
 export const DEFAULT_WINDOWS_TIMESTAMP_URL = "https://timestamp.digicert.com";
 const PEM_HEADER_RE = /-----BEGIN [A-Z0-9 ]+-----/;
@@ -64,7 +141,7 @@ function listUserMacosKeychains(): string[] {
  * restores user keychain search paths and removes the temporary keychain in `finally`.
  */
 export async function withTemporaryMacosKeychain<T>(
-  scratchDir: string,
+  _ignoredScratchDir: string | undefined,
   fn: (keychainPath?: string) => Promise<T>,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<T> {
@@ -73,13 +150,17 @@ export async function withTemporaryMacosKeychain<T>(
     return fn(undefined);
   }
   const cscPassword = env.CSC_KEY_PASSWORD ?? "";
-  const tempDir = join(scratchDir, `.veloom-mac-keychain-${process.pid}-${randomUUID().slice(0, 8)}`);
-  mkdirSync(tempDir, { recursive: true, mode: 0o700 });
+  // Always isolate ephemeral signing material inside OS tmpdir(), never inside release/ outDir.
+  const tempDir = createEphemeralSigningDir("veloom-sign-");
   const keychainPath = join(tempDir, "veloom-signing.keychain-db");
   const keychainPassword = randomBytes(24).toString("hex");
   const previousKeychains = listUserMacosKeychains();
   let keychainCreated = false;
   let searchListUpdated = false;
+  let result!: T;
+  let bodyError: unknown = null;
+  let hasBodyError = false;
+  const cleanupErrors: unknown[] = [];
 
   try {
     let p12Path = cscLink;
@@ -87,6 +168,8 @@ export async function withTemporaryMacosKeychain<T>(
       p12Path = join(tempDir, "signing-identity.p12");
       writeFileSync(p12Path, Buffer.from(cscLink, "base64"), { mode: 0o600 });
     }
+    // macOS /usr/bin/security exposes no env/stdin flag for non-interactive CI keychains;
+    // keychain/import passwords are scoped strictly to this ephemeral temp keychain.
     execFileSync("/usr/bin/security", ["create-keychain", "-p", keychainPassword, keychainPath], {
       stdio: "pipe",
     });
@@ -131,38 +214,53 @@ export async function withTemporaryMacosKeychain<T>(
       stdio: "pipe",
     });
     searchListUpdated = true;
-    return await fn(keychainPath);
+    result = await fn(keychainPath);
+  } catch (err) {
+    hasBodyError = true;
+    bodyError = err;
   } finally {
     if (searchListUpdated && previousKeychains.length > 0) {
       try {
         execFileSync("/usr/bin/security", ["list-keychains", "-d", "user", "-s", ...previousKeychains], {
           stdio: "pipe",
         });
-      } catch {
-        // best-effort keychain search list restoration
+      } catch (err) {
+        cleanupErrors.push(err);
       }
     }
     if (keychainCreated) {
       try {
         execFileSync("/usr/bin/security", ["delete-keychain", keychainPath], { stdio: "pipe" });
-      } catch {
-        // best-effort keychain removal
+      } catch (err) {
+        cleanupErrors.push(err);
       }
     }
-    if (existsSync(tempDir)) {
-      await moveToSystemTrash(tempDir).catch(() => {});
+    try {
+      securelyWipeAndRemovePath(tempDir);
+    } catch (err) {
+      cleanupErrors.push(err);
     }
   }
+  if (cleanupErrors.length > 0) {
+    const detail = cleanupErrors.map((e) => (e instanceof Error ? e.message : String(e))).join("; ");
+    if (!hasBodyError) {
+      throw new Error(`Failed to wipe ephemeral macOS signing keychain/material: ${detail}`);
+    }
+    console.error(`Failed to wipe ephemeral macOS signing keychain/material: ${detail}`);
+  }
+  if (hasBodyError) throw bodyError;
+  return result;
 }
 
 /**
  * Resolves `APPLE_API_KEY` into a readable `.p8` file path. If the value already points to an
  * existing file on disk, returns it directly; otherwise materializes PEM or base64-encoded PEM
- * content into a `0o600` temp file under `scratchDir` (caller cleans up `tempDir` in `finally`).
+ * content into a `0o600` temp file under an isolated OS `tmpdir()` directory (caller MUST call
+ * `securelyWipeAndRemovePath(tempDir)` in `finally`).
  */
 export function materializeAppleApiKeyFile(
   rawKey: string,
-  scratchDir: string
+  _ignoredScratchDir?: string
 ): { keyPath: string; tempDir: string | null } {
   const trimmed = rawKey.trim();
   if (existsSync(trimmed)) {
@@ -177,8 +275,7 @@ export function materializeAppleApiKeyFile(
       pemContent = decoded;
     }
   }
-  const tempDir = join(scratchDir, `.veloom-apple-key-${process.pid}-${randomUUID().slice(0, 8)}`);
-  mkdirSync(tempDir, { recursive: true, mode: 0o700 });
+  const tempDir = createEphemeralSigningDir("veloom-sign-");
   const keyPath = join(tempDir, "AuthKey.p8");
   writeFileSync(keyPath, pemContent.endsWith("\n") ? pemContent : `${pemContent}\n`, {
     encoding: "utf8",
@@ -187,7 +284,7 @@ export function materializeAppleApiKeyFile(
   return { keyPath, tempDir };
 }
 
-export async function notarizeMacosBundle(appBundle: string, outDir: string): Promise<boolean> {
+export async function notarizeMacosBundle(appBundle: string, _ignoredOutDir?: string): Promise<boolean> {
   const hasApiKey = Boolean(
     process.env.APPLE_API_KEY?.trim() &&
       process.env.APPLE_API_KEY_ID?.trim() &&
@@ -200,14 +297,17 @@ export async function notarizeMacosBundle(appBundle: string, outDir: string): Pr
   );
   if (!hasApiKey && !hasAppleId) return false;
 
-  const zipPath = join(outDir, "Veloom-notarize-upload.zip");
-  if (existsSync(zipPath)) await moveToSystemTrash(zipPath);
+  const tempWorkDir = createEphemeralSigningDir("veloom-sign-");
+  const zipPath = join(tempWorkDir, "Veloom-notarize-upload.zip");
   let tempKeyDir: string | null = null;
+  let bodyError: unknown = null;
+  let hasBodyError = false;
+  const cleanupErrors: unknown[] = [];
   try {
     execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", appBundle, zipPath], { stdio: "pipe" });
     const submitArgs = ["notarytool", "submit", zipPath, "--wait"];
     if (hasApiKey) {
-      const materialized = materializeAppleApiKeyFile(process.env.APPLE_API_KEY!.trim(), outDir);
+      const materialized = materializeAppleApiKeyFile(process.env.APPLE_API_KEY!.trim());
       tempKeyDir = materialized.tempDir;
       submitArgs.push(
         "--key",
@@ -218,6 +318,8 @@ export async function notarizeMacosBundle(appBundle: string, outDir: string): Pr
         process.env.APPLE_API_ISSUER!.trim()
       );
     } else {
+      // OS CLI constraint: xcrun notarytool has no env/stdin flag for Apple ID fallback;
+      // prefer App Store Connect API Key (--key) in CI to avoid CLI password argv entirely.
       submitArgs.push(
         "--apple-id",
         process.env.APPLE_ID!.trim(),
@@ -229,13 +331,32 @@ export async function notarizeMacosBundle(appBundle: string, outDir: string): Pr
     }
     execFileSync("/usr/bin/xcrun", submitArgs, { stdio: "pipe", timeout: 1_200_000 });
     execFileSync("/usr/bin/xcrun", ["stapler", "staple", appBundle], { stdio: "pipe" });
-    return true;
+  } catch (err) {
+    hasBodyError = true;
+    bodyError = err;
   } finally {
-    if (tempKeyDir && existsSync(tempKeyDir)) {
-      await moveToSystemTrash(tempKeyDir).catch(() => {});
+    if (tempKeyDir) {
+      try {
+        securelyWipeAndRemovePath(tempKeyDir);
+      } catch (err) {
+        cleanupErrors.push(err);
+      }
     }
-    if (existsSync(zipPath)) await moveToSystemTrash(zipPath).catch(() => {});
+    try {
+      securelyWipeAndRemovePath(tempWorkDir);
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
   }
+  if (cleanupErrors.length > 0) {
+    const detail = cleanupErrors.map((e) => (e instanceof Error ? e.message : String(e))).join("; ");
+    if (!hasBodyError) {
+      throw new Error(`Failed to wipe ephemeral macOS notarization credentials: ${detail}`);
+    }
+    console.error(`Failed to wipe ephemeral macOS notarization credentials: ${detail}`);
+  }
+  if (hasBodyError) throw bodyError;
+  return true;
 }
 
 export function resolveWindowsTimestampUrl(env: NodeJS.ProcessEnv = process.env): string {
@@ -362,6 +483,7 @@ function importTemporaryWindowsCert(pfxPath: string, password: string): string {
 function removeTemporaryWindowsCert(thumbprint: string): void {
   if (!/^[0-9a-f]{40}$/i.test(thumbprint)) return;
   try {
+    // iron-rule-3-allow: secret-wipe
     execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "-"], {
       input:
         "$ErrorActionPreference = 'SilentlyContinue'; Remove-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $env:VELOOM_SIGN_THUMB) -Force\n",
@@ -375,7 +497,9 @@ function removeTemporaryWindowsCert(thumbprint: string): void {
 }
 
 export async function signWindowsStage(stageDir: string, strict: boolean): Promise<string> {
-  const exePath = join(stageDir, "electron.exe");
+  const renamedExePath = join(stageDir, "Veloom.exe");
+  const fallbackExePath = join(stageDir, "electron.exe");
+  const exePath = existsSync(renamedExePath) ? renamedExePath : fallbackExePath;
   const pfxRaw = process.env.WIN_CSC_LINK?.trim() || process.env.CSC_LINK?.trim();
   const pw = process.env.WIN_CSC_KEY_PASSWORD?.trim() || process.env.CSC_KEY_PASSWORD?.trim();
   if (!pfxRaw || !pw) {
@@ -385,7 +509,9 @@ export async function signWindowsStage(stageDir: string, strict: boolean): Promi
     return "unsigned";
   }
   if (process.platform !== "win32" || !existsSync(exePath)) {
-    if (strict) throw new Error("Windows Authenticode signing requires running on win32 with electron.exe");
+    if (strict) {
+      throw new Error("Windows Authenticode signing requires running on win32 with Veloom.exe/electron.exe");
+    }
     return "unsigned";
   }
   const timestampUrl = resolveWindowsTimestampUrl(process.env);
@@ -395,13 +521,16 @@ export async function signWindowsStage(stageDir: string, strict: boolean): Promi
   }
   const signToolExe = locateWindowsSignTool();
   let pfxPath = pfxRaw;
-  let tempPfxPath: string | null = null;
+  let tempSignDir: string | null = null;
   if (!existsSync(pfxPath)) {
-    tempPfxPath = join(dirname(stageDir), `.veloom-win-sign-${process.pid}.pfx`);
-    writeFileSync(tempPfxPath, Buffer.from(pfxRaw, "base64"), { mode: 0o600 });
-    pfxPath = tempPfxPath;
+    tempSignDir = createEphemeralSigningDir("veloom-sign-");
+    pfxPath = join(tempSignDir, "signing-identity.pfx");
+    writeFileSync(pfxPath, Buffer.from(pfxRaw, "base64"), { mode: 0o600 });
   }
   let thumbprint = "";
+  let bodyError: unknown = null;
+  let hasBodyError = false;
+  let cleanupError: unknown = null;
   try {
     thumbprint = importTemporaryWindowsCert(pfxPath, pw);
     const batchSize = 32;
@@ -412,13 +541,28 @@ export async function signWindowsStage(stageDir: string, strict: boolean): Promi
         windowsHide: true,
       });
     }
-    return "authenticode";
+  } catch (err) {
+    hasBodyError = true;
+    bodyError = err;
   } finally {
     if (thumbprint) removeTemporaryWindowsCert(thumbprint);
-    if (tempPfxPath && existsSync(tempPfxPath)) {
-      await moveToSystemTrash(tempPfxPath).catch(() => {});
+    if (tempSignDir) {
+      try {
+        securelyWipeAndRemovePath(tempSignDir);
+      } catch (err) {
+        cleanupError = err;
+      }
     }
   }
+  if (cleanupError) {
+    const detail = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+    if (!hasBodyError) {
+      throw new Error(`Failed to wipe ephemeral Windows signing key: ${detail}`);
+    }
+    console.error(`Failed to wipe ephemeral Windows signing key: ${detail}`);
+  }
+  if (hasBodyError) throw bodyError;
+  return "authenticode";
 }
 
 function decodeArmoredGpgPrivateKey(raw: string): string | null {
@@ -457,11 +601,12 @@ export function extractGpgSecretFingerprint(colonOutput: string): string | null 
 /**
  * Signs Linux SHA-256 checksums with GPG. If `GPG_SIGNING_KEY` contains ASCII-armored (or
  * base64-encoded ASCII-armored) private key material, imports it into an isolated `0o700`
- * ephemeral `GNUPGHOME`, extracts its fingerprint, signs, and trashes the ephemeral homedir.
+ * ephemeral `GNUPGHOME` inside OS `tmpdir()`, extracts its fingerprint, signs, and securely
+ * overwrites + removes the ephemeral homedir.
  */
 export async function signLinuxChecksums(
   checksumFile: string,
-  scratchDir?: string,
+  _ignoredScratchDir?: string,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<string> {
   const gpgKey = env.GPG_SIGNING_KEY?.trim();
@@ -482,15 +627,11 @@ export async function signLinuxChecksums(
     return "gpg-detached";
   }
 
-  const ephemeralGpgHome = join(
-    scratchDir ?? dirname(checksumFile),
-    `.veloom-gpg-${process.pid}-${randomUUID().slice(0, 8)}`
-  );
-  mkdirSync(ephemeralGpgHome, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") {
-    chmodSync(ephemeralGpgHome, 0o700);
-  }
+  const ephemeralGpgHome = createEphemeralSigningDir("veloom-sign-");
   const gpgEnv: NodeJS.ProcessEnv = { ...env, GNUPGHOME: ephemeralGpgHome };
+  let bodyError: unknown = null;
+  let hasBodyError = false;
+  let cleanupError: unknown = null;
   try {
     execFileSync("gpg", ["--batch", "--yes", "--import"], {
       input: armoredPrivateKey,
@@ -516,15 +657,28 @@ export async function signLinuxChecksums(
       stdio: ["pipe", "pipe", "pipe"],
       ...(passphrase !== undefined ? { input: `${passphrase}\n` } : {}),
     });
-    return "gpg-detached";
+  } catch (err) {
+    hasBodyError = true;
+    bodyError = err;
   } finally {
     try {
       execFileSync("gpgconf", ["--kill", "gpg-agent"], { env: gpgEnv, stdio: "ignore" });
     } catch {
       // ignore if gpgconf is unavailable
     }
-    if (existsSync(ephemeralGpgHome)) {
-      await moveToSystemTrash(ephemeralGpgHome).catch(() => {});
+    try {
+      securelyWipeAndRemovePath(ephemeralGpgHome);
+    } catch (err) {
+      cleanupError = err;
     }
   }
+  if (cleanupError) {
+    const detail = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+    if (!hasBodyError) {
+      throw new Error(`Failed to wipe ephemeral GPG secret keyring: ${detail}`);
+    }
+    console.error(`Failed to wipe ephemeral GPG secret keyring: ${detail}`);
+  }
+  if (hasBodyError) throw bodyError;
+  return "gpg-detached";
 }

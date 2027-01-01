@@ -1,22 +1,35 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey } from "node:crypto";
 import {
   chmodSync,
   cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import {
+  applyElectronFusesToFile,
+  buildReleaseFuseConfig,
+  ELECTRON_FUSE_INDICES,
+  ELECTRON_FUSE_SENTINEL,
+  ELECTRON_FUSE_VERSION,
+  patchElectronFusesInBuffer,
+  readElectronFusesFromBuffer,
+  resolveElectronFuseBinaryPath,
+} from "./ElectronFuses.js";
 import {
   adapterEntry,
   BINARY_ASSET_RE,
@@ -53,12 +66,20 @@ import {
 } from "./VerifyReleaseEnv.js";
 
 export {
+  applyElectronFusesToFile,
+  buildReleaseFuseConfig,
   buildWindowsSignArgs,
   collectWindowsSignTargets,
   DEFAULT_WINDOWS_TIMESTAMP_URL,
+  ELECTRON_FUSE_INDICES,
+  ELECTRON_FUSE_SENTINEL,
+  ELECTRON_FUSE_VERSION,
   extractGpgSecretFingerprint,
   locateWindowsSignTool,
   materializeAppleApiKeyFile,
+  patchElectronFusesInBuffer,
+  readElectronFusesFromBuffer,
+  resolveElectronFuseBinaryPath,
   resolveWindowsTimestampUrl,
 };
 
@@ -66,6 +87,10 @@ const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = realpathSync(resolve(dirname(scriptPath), ".."));
 const RELEASE_BUNDLE_ID = "app.veloom.desktop";
 const MACOS_ENTITLEMENTS_REL = "apps/desktop/build/entitlements.mac.plist";
+const MACOS_HELPER_ENTITLEMENTS_REL = "apps/desktop/build/entitlements.mac.helper.plist";
+const MACOS_RELEASE_EXECUTABLE = "Veloom";
+const WINDOWS_RELEASE_EXECUTABLE = "Veloom.exe";
+const LINUX_RELEASE_EXECUTABLE = "veloom";
 
 export interface PackageReleaseOptions {
   target: ReleaseTarget;
@@ -379,7 +404,7 @@ function customizeMacosBundleMetadata(appBundle: string, version: string, asarIn
     bundleName: "Veloom",
     displayName: "Veloom",
     bundleId: RELEASE_BUNDLE_ID,
-    executableName: String(original.CFBundleExecutable || "Electron"),
+    executableName: MACOS_RELEASE_EXECUTABLE,
     version,
   });
   const xml = execFileSync("/usr/bin/plutil", ["-convert", "xml1", "-o", "-", "-"], {
@@ -411,15 +436,64 @@ function customizeMacosBundleMetadata(appBundle: string, version: string, asarIn
   }
 }
 
-function writeAppPayload(appDir: string, version: string, files: string[], target: ReleaseTarget): void {
+function validateBakedUpdatePublicKey(rawKey: string): string {
+  const trimmed = rawKey.trim();
+  const unescaped =
+    trimmed.includes("\\n") && !trimmed.includes("\n") ? trimmed.replace(/\\n/g, "\n") : trimmed;
+  const keyObj = unescaped.includes("-----BEGIN ")
+    ? createPublicKey(unescaped)
+    : createPublicKey({
+        key: Buffer.from(unescaped.replace(/\s+/g, ""), "base64"),
+        format: "der",
+        type: "spki",
+      });
+  if (keyObj.asymmetricKeyType !== "ed25519") {
+    throw new Error("VELOOM_UPDATE_PUBLIC_KEY must be an Ed25519 public key");
+  }
+  return unescaped;
+}
+
+/** Builds a POSIX shell shim launching `codex-acp` through the bundled Electron runtime (`ELECTRON_RUN_AS_NODE=1`). */
+export function buildPosixCodexAcpShim(): string {
+  return [
+    "#!/bin/sh",
+    "set -eu",
+    'SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"',
+    'ADAPTER="$SCRIPT_DIR/../../@agentclientprotocol/codex-acp/dist/index.js"',
+    'CANDIDATE_1="$SCRIPT_DIR/../../../../Frameworks/Electron Helper (Plugin).app/Contents/MacOS/Electron Helper (Plugin)"',
+    'CANDIDATE_2="$SCRIPT_DIR/../../../../MacOS/Veloom"',
+    'CANDIDATE_3="$SCRIPT_DIR/../../../../veloom"',
+    'if [ -x "$CANDIDATE_1" ]; then',
+    '  exec env ELECTRON_RUN_AS_NODE=1 "$CANDIDATE_1" "$ADAPTER" "$@"',
+    'elif [ -x "$CANDIDATE_2" ]; then',
+    '  exec env ELECTRON_RUN_AS_NODE=1 "$CANDIDATE_2" "$ADAPTER" "$@"',
+    'elif [ -x "$CANDIDATE_3" ]; then',
+    '  exec env ELECTRON_RUN_AS_NODE=1 "$CANDIDATE_3" "$ADAPTER" "$@"',
+    "else",
+    '  echo "Veloom bundled runtime not found relative to $SCRIPT_DIR" >&2',
+    "  exit 127",
+    "fi",
+    "",
+  ].join("\n");
+}
+
+function writeAppPayload(
+  appDir: string,
+  version: string,
+  files: string[],
+  target: ReleaseTarget,
+  updateConfig?: { feedUrl?: string | null; publicKey?: string | null }
+): void {
   mkdirSync(appDir, { recursive: true });
-  const manifest = {
+  const manifest: Record<string, unknown> = {
     name: "veloom",
     productName: "Veloom",
     private: true,
     version,
     type: "module",
     main: "dist/desktop/main.js",
+    ...(updateConfig?.feedUrl ? { veloomUpdateFeedUrl: updateConfig.feedUrl } : {}),
+    ...(updateConfig?.publicKey ? { veloomUpdatePublicKey: updateConfig.publicKey } : {}),
   };
   writeFileSync(join(appDir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 
@@ -447,12 +521,14 @@ function writeAppPayload(appDir: string, version: string, files: string[], targe
   const targetAdapter = join(appDir, adapterEntry);
   if (target === "windows") {
     const relAdapter = relative(binDir, targetAdapter).replaceAll("/", "\\");
-    // Prefer bundled Electron with ELECTRON_RUN_AS_NODE=1 so end-user machines do not need global node.exe
+    // Prefer bundled Veloom.exe (or electron.exe fallback) with ELECTRON_RUN_AS_NODE=1 (no global node.exe needed).
     const cmdScript = [
       "@ECHO off",
       "SETLOCAL",
       'SET "ELECTRON_RUN_AS_NODE=1"',
-      'IF EXIST "%~dp0..\\..\\..\\..\\electron.exe" (',
+      `IF EXIST "%~dp0..\\..\\..\\..\\${WINDOWS_RELEASE_EXECUTABLE}" (`,
+      `  "%~dp0..\\..\\..\\..\\${WINDOWS_RELEASE_EXECUTABLE}" "%~dp0\\${relAdapter}" %*`,
+      ') ELSE IF EXIST "%~dp0..\\..\\..\\..\\electron.exe" (',
       `  "%~dp0..\\..\\..\\..\\electron.exe" "%~dp0\\${relAdapter}" %*`,
       ") ELSE (",
       `  node "%~dp0\\${relAdapter}" %*`,
@@ -461,10 +537,9 @@ function writeAppPayload(appDir: string, version: string, files: string[], targe
     ].join("\r\n");
     writeFileSync(join(binDir, "codex-acp.cmd"), cmdScript, "utf8");
   } else {
-    const linkPath = join(binDir, "codex-acp");
-    if (!existsSync(linkPath)) {
-      symlinkSync(relative(binDir, targetAdapter), linkPath);
-    }
+    const shimPath = join(binDir, "codex-acp");
+    writeFileSync(shimPath, buildPosixCodexAcpShim(), "utf8");
+    chmodSync(shimPath, 0o755);
   }
 }
 
@@ -473,7 +548,7 @@ async function signMacosBundleInnerToOuter(
   unpackedDir: string,
   identity: string,
   entitlementsPath: string,
-  scratchDir: string
+  helperEntitlementsFile: string
 ): Promise<void> {
   const hardened = identity !== "-";
   const runSigning = async (keychainPath?: string) => {
@@ -486,7 +561,7 @@ async function signMacosBundleInnerToOuter(
       }
     }
     // 2. Sign frameworks and helper apps inside Contents/Frameworks from innermost binaries outward
-    const helperPlistDir = join(scratchDir, ".veloom-helper-entitlements");
+    const helperPlistDir = mkdtempSync(join(tmpdir(), "veloom-helper-plists-"));
     try {
       const frameworksDir = join(appBundle, "Contents", "Frameworks");
       if (existsSync(frameworksDir)) {
@@ -506,14 +581,17 @@ async function signMacosBundleInnerToOuter(
             }
             codesignMacTarget(full, identity, undefined, hardened, keychainPath);
           } else if (entry.name.endsWith(".app")) {
-            let helperEntitlementsPath: string | undefined;
+            let effectiveHelperPlist: string | undefined;
             if (hardened) {
-              mkdirSync(helperPlistDir, { recursive: true });
-              const safeSlug = entry.name.replace(/[^A-Za-z0-9._-]+/g, "_");
-              helperEntitlementsPath = join(helperPlistDir, `${safeSlug}.entitlements.plist`);
-              writeFileSync(helperEntitlementsPath, buildMacosHelperEntitlementsPlist(entry.name), "utf8");
+              if (/\(Plugin\)\.app$/i.test(entry.name)) {
+                const safeSlug = entry.name.replace(/[^A-Za-z0-9._-]+/g, "_");
+                effectiveHelperPlist = join(helperPlistDir, `${safeSlug}.entitlements.plist`);
+                writeFileSync(effectiveHelperPlist, buildMacosHelperEntitlementsPlist(entry.name), "utf8");
+              } else {
+                effectiveHelperPlist = helperEntitlementsFile;
+              }
             }
-            codesignMacTarget(full, identity, helperEntitlementsPath, hardened, keychainPath);
+            codesignMacTarget(full, identity, effectiveHelperPlist, hardened, keychainPath);
           }
         }
       }
@@ -527,7 +605,7 @@ async function signMacosBundleInnerToOuter(
     }
   };
   if (hardened && process.env.CSC_LINK?.trim()) {
-    await withTemporaryMacosKeychain(scratchDir, runSigning);
+    await withTemporaryMacosKeychain(undefined, runSigning);
   } else {
     await runSigning();
   }
@@ -548,6 +626,8 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   const plan = await desktopAssets(repoRoot);
   const entitlementsPath = resolve(repoRoot, MACOS_ENTITLEMENTS_REL);
   const entitlementsPresent = existsSync(entitlementsPath);
+  const helperEntitlementsPath = resolve(repoRoot, MACOS_HELPER_ENTITLEMENTS_REL);
+  const helperEntitlementsPresent = existsSync(helperEntitlementsPath);
   const pdfjsCmapsCount = plan.files.filter((f) => f.startsWith("node_modules/pdfjs-dist/cmaps/")).length;
   const pdfjsStandardFontsCount = plan.files.filter((f) =>
     f.startsWith("node_modules/pdfjs-dist/standard_fonts/")
@@ -570,12 +650,17 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   if (opts.target === "macos" && !entitlementsPresent) {
     throw new Error(`Missing required macOS entitlements file: ${MACOS_ENTITLEMENTS_REL}`);
   }
+  if (opts.target === "macos" && !helperEntitlementsPresent) {
+    throw new Error(
+      `Missing required macOS non-TCC helper entitlements file: ${MACOS_HELPER_ENTITLEMENTS_REL}`
+    );
+  }
 
   const plistProps = macosBundlePlistProps({
     bundleName: "Veloom",
     displayName: "Veloom",
     bundleId: RELEASE_BUNDLE_ID,
-    executableName: "Electron",
+    executableName: MACOS_RELEASE_EXECUTABLE,
     version,
   });
   const plistPrivacyKeysVerified = Boolean(
@@ -607,7 +692,9 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       pdfjsStandardFontsCount,
       showcaseFilesCount,
       entitlementsPresent,
+      helperEntitlementsPresent,
       asarIntegrityEnabled: true,
+      fusesConfigured: true,
       secretScanFiles,
       secretScanPassed: true,
       runtimeModulesVerified: RUNTIME_VERIFICATION_MODULES.length,
@@ -615,6 +702,12 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       signedReady: preflight.signedReady,
       notarizationReady: preflight.notarizationReady,
     };
+  }
+
+  if (opts.arch !== process.arch) {
+    throw new Error(
+      `Cross-arch packaging is not supported (requested --arch ${opts.arch}, host is ${process.arch})`
+    );
   }
 
   const expectedHostPlatform =
@@ -640,12 +733,19 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   let signedMode = "unsigned";
   let notarized = false;
   let asarHeaderHash = "";
+  let fuseWire = "";
+  const rawUpdatePublicKey = process.env.VELOOM_UPDATE_PUBLIC_KEY?.trim() || "";
+  const bakedUpdatePublicKey = rawUpdatePublicKey ? validateBakedUpdatePublicKey(rawUpdatePublicKey) : null;
+  const bakedUpdateFeedUrl = preflight.updateFeedUrl;
 
   const tempPayloadDir = join(opts.outDir, `.veloom-asar-stage-${process.pid}`);
   if (existsSync(tempPayloadDir)) await moveToSystemTrash(tempPayloadDir);
 
   try {
-    writeAppPayload(tempPayloadDir, version, plan.files, opts.target);
+    writeAppPayload(tempPayloadDir, version, plan.files, opts.target, {
+      feedUrl: bakedUpdateFeedUrl,
+      publicKey: bakedUpdatePublicKey,
+    });
     const targetMatchesHost =
       (opts.target === "macos" && process.platform === "darwin") ||
       (opts.target === "windows" && process.platform === "win32") ||
@@ -654,9 +754,16 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       verifyRuntimeModuleResolution(tempPayloadDir);
     }
 
+    const fuseConfig = buildReleaseFuseConfig(opts.target);
+
     if (opts.target === "macos") {
       const appBundle = join(stageDir, "Veloom.app");
       cpSync(join(electronDist, "Electron.app"), appBundle, { recursive: true, verbatimSymlinks: true });
+      const stockMacExec = join(appBundle, "Contents", "MacOS", "Electron");
+      const veloomMacExec = join(appBundle, "Contents", "MacOS", MACOS_RELEASE_EXECUTABLE);
+      if (existsSync(stockMacExec)) {
+        renameSync(stockMacExec, veloomMacExec);
+      }
       const resourcesDir = join(appBundle, "Contents", "Resources");
       const defaultAsar = join(resourcesDir, "default_app.asar");
       if (existsSync(defaultAsar)) await moveToSystemTrash(defaultAsar);
@@ -664,6 +771,9 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       const asarResult = createAsarArchive(tempPayloadDir, asarPath);
       asarHeaderHash = asarResult.headerHash;
       customizeMacosBundleMetadata(appBundle, version, asarHeaderHash);
+      // Flip Electron binary fuses BEFORE code signing.
+      const fuseBinary = resolveElectronFuseBinaryPath("macos", appBundle);
+      fuseWire = applyElectronFusesToFile(fuseBinary, fuseConfig).after;
 
       const identity = process.env.APPLE_SIGNING_IDENTITY?.trim() || "";
       if (!identity && opts.strict) {
@@ -679,10 +789,10 @@ export async function packageRelease(opts: PackageReleaseOptions) {
           `${asarPath}.unpacked`,
           effectiveIdentity,
           entitlementsPath,
-          opts.outDir
+          helperEntitlementsPath
         );
         if (effectiveIdentity !== "-") {
-          notarized = await notarizeMacosBundle(appBundle, opts.outDir);
+          notarized = await notarizeMacosBundle(appBundle);
           if (opts.strict && !notarized) {
             throw new Error("Strict macOS release requires notarization to succeed");
           }
@@ -690,12 +800,24 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       }
     } else {
       cpSync(electronDist, stageDir, { recursive: true, verbatimSymlinks: true });
+      if (opts.target === "windows") {
+        const stockWinExe = join(stageDir, "electron.exe");
+        const veloomWinExe = join(stageDir, WINDOWS_RELEASE_EXECUTABLE);
+        if (existsSync(stockWinExe)) renameSync(stockWinExe, veloomWinExe);
+      } else {
+        const stockLinuxBin = join(stageDir, "electron");
+        const veloomLinuxBin = join(stageDir, LINUX_RELEASE_EXECUTABLE);
+        if (existsSync(stockLinuxBin)) renameSync(stockLinuxBin, veloomLinuxBin);
+      }
       const resourcesDir = join(stageDir, "resources");
       const defaultAsar = join(resourcesDir, "default_app.asar");
       if (existsSync(defaultAsar)) await moveToSystemTrash(defaultAsar);
       const asarPath = join(resourcesDir, "app.asar");
       const asarResult = createAsarArchive(tempPayloadDir, asarPath);
       asarHeaderHash = asarResult.headerHash;
+      // Flip Electron binary fuses BEFORE signing/checksum generation.
+      const fuseBinary = resolveElectronFuseBinaryPath(opts.target, stageDir);
+      fuseWire = applyElectronFusesToFile(fuseBinary, fuseConfig).after;
       if (opts.target === "windows") {
         signedMode = await signWindowsStage(stageDir, opts.strict);
       }
@@ -715,7 +837,7 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   const checksumFile = join(checksumDir, `sha256-${opts.target}-${opts.arch}.txt`);
   writeFileSync(checksumFile, `${checksumLines.join("\n")}\n`, "utf8");
   if (opts.target === "linux") {
-    signedMode = await signLinuxChecksums(checksumFile, opts.outDir);
+    signedMode = await signLinuxChecksums(checksumFile);
   }
 
   const manifestFile = join(opts.outDir, `manifest-${opts.target}-${opts.arch}.json`);
@@ -731,6 +853,7 @@ export async function packageRelease(opts: PackageReleaseOptions) {
     notarized,
     notarizationReady: preflight.notarizationReady,
     asarHeaderHash,
+    fuseWire,
     stageDir,
     checksumFile,
     stagedFileCount: stagedFiles.length,

@@ -7,7 +7,7 @@
 ```bash
 npm run showcase:build                      # 生成/刷新学习案例与外置边界测试夹
 npm run check:rules                         # L1 铁则 + 视觉 + 架构 + 跨层契约一致性（ACP/API/图标/案例）
-npm run test:ui-flow                        # L2 Playwright 无头 Electron 10 条核心 UI 路径 + 0 报错遥测
+npm run test:ui-flow                        # L2 Playwright 无头 Electron 15 大套组全链路 UI 路径 + 0 报错遥测
 npm run test:dual-eval                      # L3 预检 12 个双引擎场景与本机可用引擎清单（加 --live 执行真模型对测）
 ```
 

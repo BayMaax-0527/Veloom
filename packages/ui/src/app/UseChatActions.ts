@@ -1,19 +1,10 @@
 import type { MessageRecord, ProjectRecord, ProviderId } from "@veloom/shared";
 import { thoughtLevelsForModel } from "@veloom/shared/CoreTypes.js";
 import { t } from "@veloom/shared/I18n.js";
-import {
-  briefTurnIssue,
-  hasBrief,
-  type MatterTurnTarget,
-  matterAttachmentHandle,
-} from "@veloom/shared/MatterAttachment.js";
+import { type MatterTurnTarget, matterAttachmentHandle } from "@veloom/shared/MatterAttachment.js";
 import { MIND_MAP_BRANCH_ERROR } from "@veloom/shared/Mindmap.js";
 import { useCallback, useRef, useState } from "react";
-import {
-  hasChatPayload,
-  parseControlSlashCommand,
-  parsePlanPromptSlashCommand,
-} from "../components/ComposerHelpers.js";
+import { hasChatPayload } from "../components/ComposerHelpers.js";
 import { clearProjectEditorDrafts } from "../components/EditorDrafts.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { disposeImageAnnotateDrafts } from "../components/ImageAnnotateTypes.js";
@@ -32,6 +23,7 @@ import {
   upsertSessionRecordCache,
   upsertSessionRecordsCache,
 } from "./ChatSharedState.js";
+import { tryHandleChatSlashCommand, validateChatSendAttachments } from "./ChatSlashCommands.js";
 import { formatIpcError } from "./ErrorMessages.js";
 import { useSyncDraftProvider } from "./UseAppRestoreSync.js";
 import type { UseChatActionsParams } from "./UseChatActionsTypes.js";
@@ -475,34 +467,19 @@ export function useChatActions(params: UseChatActionsParams) {
         ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
         : attachments
     ).map(matterAttachmentHandle);
-    if (sentAttachments.some((a) => a.fileIdentity === "pending")) {
-      flashSessionToast(t("ah.chat.verifyingAttachments"));
-      return;
-    }
-    const missing = sentAttachments.find((a) => a.fileIdentity === "missing");
-    if (missing) {
-      flashSessionToast(t("ah.chat.attachmentMissing", { name: missing.name }));
-      return;
-    }
-    const brief = hasBrief(sentAttachments);
-    if (
-      sentAttachments.some((a) => a.library?.anchor) &&
-      (sentAttachments.length !== 1 ||
-        !(activeSessionId ? params.activeSession?.loomReferenceEnabled : draftLoomRef) ||
-        !params.access.instances?.[currentProviderId])
-    ) {
-      flashSessionToast(t("ah.chat.libraryAnchorInvalid"));
-      return;
-    }
-    if (brief) {
-      const issue =
-        briefTurnIssue(sentAttachments, currentProviderId) ||
-        (inline && quickSources.length ? t("ah.chat.briefOtherSourcesBlocked") : "");
-      if (issue) {
-        flashSessionToast(issue);
-        return;
-      }
-    }
+    const check = validateChatSendAttachments({
+      sentAttachments,
+      inline,
+      quickSources,
+      activeSessionId,
+      activeSessionLoomRef: params.activeSession?.loomReferenceEnabled,
+      draftLoomRef,
+      currentProviderId,
+      access: params.access,
+      flashSessionToast,
+    });
+    if (!check.ok) return;
+    const { brief } = check;
     const todoSource = inline ? quickSources.find((s) => s.kind === "todo" && s.actionId) : undefined;
     const hasMatter = sentAttachments.some((item) => item.kind === "loom_note");
     let expected: MatterTurnTarget | undefined;
@@ -510,81 +487,22 @@ export function useChatActions(params: UseChatActionsParams) {
     let stopWatching: (() => void) | undefined;
     const changeInput = inline ? setQuickInput : setInput;
     const changeAttachments = inline ? setQuickAttachments : setAttachments;
-    const sideMatch =
-      !inline && sentAttachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(text) : null;
-    if (sideMatch) {
-      if (!activeSessionId) {
-        flashSessionToast(t("apt.sidechat.noSessionToast"));
-        return;
-      }
-      if (!params.onOpenSidechat) return;
-      const lockKey = `side:${activeSessionId}`;
-      if (controlCommandInFlightRef.current.has(lockKey)) return;
-      controlCommandInFlightRef.current.add(lockKey);
-      const initialPrompt = sideMatch[1]?.trim() || undefined;
-      try {
-        const res = await params.onOpenSidechat({ initialPrompt });
-        if (res && !res.ok) {
-          return;
-        }
-        changeInput((previous) => (previous.trim() === text ? "" : previous));
-      } catch (err) {
-        flashSessionToast(err instanceof Error ? err.message : t("apt.sidechat.createFailedToast"));
-      } finally {
-        controlCommandInFlightRef.current.delete(lockKey);
-      }
-      return;
-    }
-    const planPromptCmd = inline && sentAttachments.length === 0 ? parsePlanPromptSlashCommand(text) : null;
-    if (planPromptCmd) {
-      flashSessionToast(t("aw.plan.quickChatUnsupported"));
-      return;
-    }
-    const controlCmd = sentAttachments.length === 0 ? parseControlSlashCommand(text) : null;
-    if (controlCmd && (activeSessionId || controlCmd.kind !== "goal_create")) {
-      if (!activeSessionId || inline) {
-        flashSessionToast(
-          t(
-            controlCmd.kind === "plan_set"
-              ? inline
-                ? "aw.plan.quickChatUnsupported"
-                : "aw.plan.noSessionToast"
-              : "ac.goal.noSessionToast"
-          )
-        );
-        return;
-      }
-      const lockKey = `ctrl:${activeSessionId}`;
-      if (controlCommandInFlightRef.current.has(lockKey)) return;
-      controlCommandInFlightRef.current.add(lockKey);
-      try {
-        const handled = await params.onControlSlashCommand?.(text);
-        if (handled !== false) {
-          changeInput((previous) => (previous.trim() === text ? "" : previous));
-        }
-      } finally {
-        controlCommandInFlightRef.current.delete(lockKey);
-      }
-      return;
-    }
-    if (/^\/compact$/i.test(text) && sentAttachments.length === 0 && !hasNativeCompactCommand) {
-      if (isStreaming) {
-        flashSessionToast(t("ah.chat.compactBusyToast"));
-        return;
-      }
-      if (!activeSessionId) {
-        flashSessionToast(t("ah.chat.nothingToCompact"));
-        return;
-      }
-      const lockKey = `compact:${activeSessionId}`;
-      if (controlCommandInFlightRef.current.has(lockKey)) return;
-      controlCommandInFlightRef.current.add(lockKey);
-      try {
-        changeInput("");
-        await handleCompactSession();
-      } finally {
-        controlCommandInFlightRef.current.delete(lockKey);
-      }
+    if (
+      await tryHandleChatSlashCommand({
+        text,
+        inline,
+        hasAttachments: sentAttachments.length > 0,
+        activeSessionId,
+        hasNativeCompactCommand,
+        isStreaming,
+        controlCommandInFlightRef,
+        changeInput,
+        flashSessionToast,
+        onOpenSidechat: params.onOpenSidechat,
+        onControlSlashCommand: params.onControlSlashCommand,
+        onCompactSession: handleCompactSession,
+      })
+    ) {
       return;
     }
     const initialKey = activeSessionId ?? "new:" + (activeProjectId ?? "personal");

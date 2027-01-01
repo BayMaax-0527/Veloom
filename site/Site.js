@@ -53,6 +53,7 @@
     for (const panel of panels) {
       const active = panel.getAttribute("data-showcase-panel") === id;
       panel.setAttribute("data-active", String(active));
+      panel.hidden = !active;
     }
   }
 

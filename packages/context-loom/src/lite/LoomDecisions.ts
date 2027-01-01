@@ -191,6 +191,7 @@ export interface Context {
   shownOriginals?: number;
   shownText?: string[][];
   evidenceScope?: LoomEvidenceScope;
+  external?: boolean;
   searchCache?: LoomTurnSearchCache<LiteSearchDetailedResult>;
   priorityRuleCount?: number;
   omittedRuleCount?: number;
@@ -255,7 +256,7 @@ const time = (s?: string | null) => (s == null ? undefined : Date.parse(s));
 export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
   const { db } = store;
   const { now, domain } = ctx;
-  const external = ctx.evidenceScope?.external ?? true;
+  const external = ctx.evidenceScope?.external ?? ctx.external ?? true;
   const changes: string[] = [];
   store.tx(() => {
     for (const o of ctx.pending) {
@@ -592,12 +593,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         db.prepare(
           "UPDATE work_cards SET card_state=?,updated_at=? WHERE work_id=? AND card_state IN ('open','prepared')"
         ).run(terminal ? "handled" : "superseded", now, id);
-        // Re-open the updated work card when this batch freshly updated the item and cleared invalidation.
-        if (
-          published &&
-          !terminal &&
-          ((published.turn_id && !ctx.user && (!prev.invalidated || !s.invalidated)) || edits)
-        ) {
+        if (published && !terminal && ((published.turn_id && !ctx.user && !prev.invalidated) || edits)) {
           const revision = old.revision + 1;
           store.card(
             {

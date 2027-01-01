@@ -45,6 +45,8 @@ jobs:
       - run: npm run visual:baseline
       - run: npm run test:loom-eval
       - run: npm run test:audit
+      - run: node --import tsx --test packages/loomer/tests/*.test.ts
+      - run: npm run loomer:sync -- --verify
 
   package:
     needs: verify
@@ -80,6 +82,9 @@ jobs:
       - run: npm run check:bundle
       - run: npm run test:ui
       - run: npm run test:loom-eval
+      - name: Install xvfb for Linux smoke boot
+        if: matrix.target == 'linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends xvfb
       - name: Package desktop bundle (${{ matrix.target }}-${{ matrix.arch }})
         shell: bash
         env:
@@ -98,16 +103,53 @@ jobs:
           GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
           VELOOM_UPDATE_FEED_URL: ${{ vars.VELOOM_UPDATE_FEED_URL }}
+          VELOOM_UPDATE_PUBLIC_KEY: ${{ vars.VELOOM_UPDATE_PUBLIC_KEY }}
+          REF_TYPE: ${{ github.ref_type }}
+          STRICT_SIGNING: ${{ inputs.strict_signing }}
+          RELEASE_TARGET: ${{ matrix.target }}
+          RELEASE_ARCH: ${{ matrix.arch }}
         run: |
           STRICT_FLAG=""
-          if [[ "${{ github.ref_type }}" == "tag" || "${{ inputs.strict_signing }}" == "true" ]]; then
+          if [[ "$REF_TYPE" == "tag" || "$STRICT_SIGNING" == "true" ]]; then
             STRICT_FLAG="--strict"
           fi
-          node --import tsx scripts/VerifyReleaseEnv.ts --target "${{ matrix.target }}" $STRICT_FLAG
-          node --import tsx scripts/PackageRelease.ts --target "${{ matrix.target }}" --arch "${{ matrix.arch }}" --out "release/${{ matrix.target }}-${{ matrix.arch }}" $STRICT_FLAG
+          node --import tsx scripts/VerifyReleaseEnv.ts --target "$RELEASE_TARGET" $STRICT_FLAG
+          node --import tsx scripts/PackageRelease.ts --target "$RELEASE_TARGET" --arch "$RELEASE_ARCH" --out "release/${RELEASE_TARGET}-${RELEASE_ARCH}" $STRICT_FLAG
+      - name: Smoke-boot packaged binary (${{ matrix.target }}-${{ matrix.arch }})
+        shell: bash
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const os = require("node:os");
+            const { execFileSync } = require("node:child_process");
+            const target = process.env.RELEASE_TARGET;
+            const arch = process.env.RELEASE_ARCH;
+            const manifest = JSON.parse(fs.readFileSync(path.join("release", `${target}-${arch}`, `manifest-${target}-${arch}.json`), "utf8"));
+            const bin = target === "macos"
+              ? path.join(manifest.stageDir, "Veloom.app", "Contents", "MacOS", "Veloom")
+              : target === "windows"
+                ? path.join(manifest.stageDir, "Veloom.exe")
+                : path.join(manifest.stageDir, "veloom");
+            const profile = fs.mkdtempSync(path.join(os.tmpdir(), "veloom-release-smoke-"));
+            const env = { ...process.env, VELOOM_SMOKE_TEST: "1" };
+            const args = [`--user-data-dir=${profile}`];
+            const cmd = target === "linux" ? "xvfb-run" : bin;
+            const cmdArgs = target === "linux" ? ["-a", bin, ...args] : args;
+            const out = execFileSync(cmd, cmdArgs, { env, encoding: "utf8", timeout: 60000 });
+            if (!out.includes("VELOOM_SMOKE_READY")) {
+              throw new Error(`Packaged smoke boot did not emit VELOOM_SMOKE_READY:\n${out}`);
+            }
+            console.log(`Packaged smoke boot verified for ${target}-${arch}`);
+          '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: veloom-${{ matrix.target }}-${{ matrix.arch }}
           path: |
-            release/${{ matrix.target }}-${{ matrix.arch }}/
+            release/${{ matrix.target }}-${{ matrix.arch }}/Veloom-*-${{ matrix.target }}-${{ matrix.arch }}/
+            release/${{ matrix.target }}-${{ matrix.arch }}/checksums/
+            release/${{ matrix.target }}-${{ matrix.arch }}/manifest-${{ matrix.target }}-${{ matrix.arch }}.json
           retention-days: 14

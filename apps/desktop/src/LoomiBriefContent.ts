@@ -64,20 +64,22 @@ function staticPanel(
   const lines = ["### 交互面板", snapshot.revision ? "面板快照（本地已保存）" : "面板快照（初始状态）"];
   const bullet = (...parts: unknown[]) =>
     lines.push("- " + parts.filter((part) => part != null && part !== "").join(" · "));
-  function visit(key: string) {
+  function visit(key: string, inactiveTab = false) {
     const node = elements[key];
     const widget = resolveWidget(node, state);
     const children = node.children ?? [];
     const id = prefix + ":" + key;
     if (!widget) {
-      if (node.type !== "Tabs") children.forEach(visit);
+      if (node.type !== "Tabs") {
+        for (const child of children) visit(child, inactiveTab);
+      }
       return;
     }
     const value = "bind" in widget.props ? state[widget.props.bind.slice(1)] : undefined;
     switch (widget.type) {
       case "Stack":
       case "Grid":
-        children.forEach(visit);
+        for (const child of children) visit(child, inactiveTab);
         break;
       case "Card": {
         const { title, subtitle, badge } = widget.props;
@@ -86,16 +88,25 @@ function staticPanel(
           else lines.push("#### " + title);
         }
         if (subtitle || badge) bullet(subtitle, badge);
-        children.forEach(visit);
+        for (const child of children) visit(child, inactiveTab);
         break;
       }
       case "Tabs": {
-        const activeIndex = widget.props.items.findIndex((x) => x.id === value);
-        widget.props.items.forEach((item, index) => {
-          const child = children[index];
+        const index = widget.props.items.findIndex((x) => x.id === value);
+        const activeIdx = index >= 0 ? index : 0;
+        widget.props.items.forEach((item, idx) => {
+          const child = children[idx];
           if (!child) return;
-          lines.push("#### " + item.label + (index === activeIndex ? "（当前）" : ""));
-          visit(child);
+          if (idx === activeIdx && !inactiveTab) {
+            if (index >= 0) bullet("当前选项", item.label);
+            else lines.push("#### " + item.label);
+            visit(child, false);
+          } else {
+            const mark = lines.length;
+            lines.push("#### " + item.label);
+            visit(child, true);
+            if (lines.length === mark + 1) lines.pop();
+          }
         });
         break;
       }
@@ -116,16 +127,17 @@ function staticPanel(
         bullet("调整后", widget.props.after);
         break;
       case "Slider":
-        bullet(widget.props.label, String(value) + (widget.props.unit ?? ""));
+        if (!inactiveTab) bullet(widget.props.label, String(value) + (widget.props.unit ?? ""));
         break;
       case "Input":
-        if (widget.props.type === "number") bullet(widget.props.label, value);
+        if (!inactiveTab && widget.props.type === "number") bullet(widget.props.label, value);
         break;
       case "Switch":
-        bullet(widget.props.label, value ? "开" : "关");
+        if (!inactiveTab) bullet(widget.props.label, value ? "开" : "关");
         break;
       case "Select":
-        bullet(widget.props.label, widget.props.options.find((x) => x.value === value)?.label);
+        if (!inactiveTab)
+          bullet(widget.props.label, widget.props.options.find((x) => x.value === value)?.label);
         break;
       case "Checklist":
         for (const item of widget.props.items)
@@ -141,6 +153,7 @@ function staticPanel(
         bullet(widget.props.title, widget.props.body);
         break;
       case "VeloomChart": {
+        if (inactiveTab) break;
         try {
           const chart = prepareSurfaceChart(widget.props);
           const safe = parseVeloomChartBlock(clean(JSON.stringify(chart)));
@@ -165,6 +178,7 @@ function staticPanel(
         bullet(value ? "本地已完成" : "本地未完成", widget.props.title, widget.props.body);
         break;
       case "LoomiEvent": {
+        if (inactiveTab) break;
         const { title, time, body, location } = widget.props;
         out.events.push({
           id,
@@ -176,12 +190,21 @@ function staticPanel(
         break;
       }
       case "LoomiDraft":
-        out.replyDrafts.push({ id, title: clean(widget.props.title), bodyText: clean(widget.props.body) });
+        if (!inactiveTab) {
+          out.replyDrafts.push({
+            id,
+            title: clean(widget.props.title),
+            bodyText: clean(widget.props.body),
+          });
+        }
         break;
       case "LoomiConfirm":
-        bullet("待确认", widget.props.title, widget.props.body, ...widget.props.impacts);
+        if (!inactiveTab) {
+          bullet("待确认", widget.props.title, widget.props.body, ...widget.props.impacts);
+        }
         break;
       case "LoomiArtifact":
+        if (inactiveTab) break;
         out.artifacts.push({
           id,
           title: clean(widget.props.title),

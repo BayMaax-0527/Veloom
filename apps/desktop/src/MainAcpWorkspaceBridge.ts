@@ -577,7 +577,7 @@ export function createAcpFsBroker(input: {
           sessionId: eventSessionId,
           turnId: entry.activePythonRunId ?? eventSessionId,
           providerId: entry.providerId,
-          modelId: entry.configState.currentModelId ?? null,
+          modelId: entry.configState?.currentModelId ?? null,
         },
         targetPath,
         "acp_fs_read"

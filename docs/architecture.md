@@ -150,6 +150,7 @@ Veloom/
 ├── packages/
 │   ├── context-loom/src/lite/                   # 检索、综合理解、时钟、准备与动作日志
 │   ├── context-loom/src/core/                   # 脉络共享原语、契约、预算、交付护栏与 state.sqlite meta 状态库
+│   ├── loomer/                                  # `@loomer/core` 独立上下文与隐私脱敏核心包
 │   ├── acp-gateway/src/                         # ACP Client（进程组清理）、官方 CLI 探测、直连 API 流式与外部 MCP 桥
 │   ├── config-store/src/                        # 原子串行配置、钥匙串加密、偏好设置与统一插件/技能/MCP 存储（含 StorePlugins/StorePluginFs）
 │   ├── shared/src/                              # 共享契约类型、安全路径、目录锁、SafeTrash、SurfaceProtocol/Catalog/Chart、CompactTables、MindmapCore/Diff、时间线与脉络引用协议
@@ -158,12 +159,12 @@ Veloom/
 ├── plugins/
 │   ├── connectors/{mail,calendar}/              # 随包内置的邮箱与日历连接器
 │   ├── intelligent-ui/                          # Veloom Surface（LoomSurface）内置交互面板与离线沙箱技能规范
-│   └── templates/{charts,dingtalk,feishu,wecom,volcengine}/ # 经核验的官方 CLI/图表连接器模板
+│   └── templates/{charts,computeruse,dingtalk,feishu,libreoffice,volcengine,wecom}/ # 经核验的官方 CLI/图表/桌面操控连接器模板
 └── scripts/
     ├── Build.ts / PackageDesktop.ts / PackageRelease.ts / VerifyReleaseEnv.ts # 构建、发布预检与多平台封包脚本
     ├── CheckIronRules.ts / CheckArchRules.ts / CheckVisualRules.ts / CheckRegexBaseline.ts / CheckBiomeWarnings.ts
     ├── CheckDocsSync.ts / CheckBundleBudget.ts / CheckSupplyChain.ts / BenchScalePerf.ts # 文档真源、体积预算、供应链与万级消息压测门禁
-    ├── ElectronE2eSmoke.ts / CaptureVisualBaseline.ts # 深度 IPC/CSP 无头 E2E 与 26 场景 × 亮/暗双主题 = 52 张截图 BoundingBox 几何视觉基线
+    ├── ElectronE2eSmoke.ts / CaptureVisualBaseline.ts # 深度 IPC/CSP 无头 E2E 与 34 场景 × 亮/暗双主题 = 68 张截图 BoundingBox 几何视觉基线
     ├── *Regression.test.ts                      # `npm run test:audit` 全量自动化回归套件
     └── loom-eval/                               # `npm run test:loom-eval` 录制回放、30 天历史回放与桌面验收脚本
 ```

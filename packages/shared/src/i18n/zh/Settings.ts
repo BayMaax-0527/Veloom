@@ -82,7 +82,6 @@ export const ZH_SETTINGS = {
   "settings.search.providersApi": "直连 API 通道与密钥",
   "settings.search.loomiMemory": "Loomi 记忆与偏好管理",
   "settings.search.securityComputerUse": "电脑操控 (Computer Use) 授权与安全",
-  "settings.search.providersChannels": "本机 CLI (ACP) 与直连 API 接入通道",
   "settings.search.providersUsage": "Token 用量统计、各引擎占比与费用预算上限",
   "settings.search.securityPresets": "安全档位预设与基础工作区读写策略",
   "settings.search.securityShell": "Shell 命令黑 / 白名单与受保护敏感文件规则",
