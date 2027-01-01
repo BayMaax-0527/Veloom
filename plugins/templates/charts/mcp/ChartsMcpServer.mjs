@@ -238,29 +238,58 @@ function sendParseError() {
   });
 }
 
+const MAX_HEADER_BYTES = 8192;
+
 function drainBuffer() {
   while (readBuf.length > 0) {
-    const headStr = readBuf.subarray(0, Math.min(64, readBuf.length)).toString("utf8");
-    if (/^Content-Length:/i.test(headStr)) {
-      useHeaderFraming = true;
+    const nlIdx = readBuf.indexOf(0x0a);
+    if (nlIdx < 0) {
+      if (readBuf.length > MAX_HEADER_BYTES && useHeaderFraming) {
+        readBuf = Buffer.alloc(0);
+        sendParseError();
+      }
+      return;
+    }
+    const firstLine = readBuf.subarray(0, nlIdx).toString("utf8").replace(/\r$/, "");
+    if (!firstLine.trim()) {
+      readBuf = readBuf.subarray(nlIdx + 1);
+      continue;
+    }
+    if (useHeaderFraming || /^[A-Za-z0-9-]+:\s*\S/.test(firstLine)) {
       const sepIdx = readBuf.indexOf("\r\n\r\n");
-      if (sepIdx < 0) return;
+      if (sepIdx < 0) {
+        if (readBuf.length > MAX_HEADER_BYTES) {
+          readBuf = Buffer.alloc(0);
+          sendParseError();
+        }
+        return;
+      }
+      useHeaderFraming = true;
       const header = readBuf.subarray(0, sepIdx).toString("utf8");
-      const lenMatch = /Content-Length:\s*(\d+)/i.exec(header);
-      if (!lenMatch) { readBuf = readBuf.subarray(sepIdx + 4); continue; }
+      const lenMatch = /(?:^|\r\n)Content-Length:\s*(\d+)\s*(?:\r\n|$)/i.exec(header);
+      if (!lenMatch) {
+        readBuf = readBuf.subarray(sepIdx + 4);
+        sendParseError();
+        continue;
+      }
       const bodyLen = Number(lenMatch[1]);
       const frameEnd = sepIdx + 4 + bodyLen;
       if (readBuf.length < frameEnd) return;
       const body = readBuf.subarray(sepIdx + 4, frameEnd).toString("utf8");
       readBuf = readBuf.subarray(frameEnd);
-      try { void dispatchRpc(JSON.parse(body)); } catch { sendParseError(); }
+      try {
+        void dispatchRpc(JSON.parse(body));
+      } catch {
+        sendParseError();
+      }
     } else {
-      const nlIdx = readBuf.indexOf(0x0a);
-      if (nlIdx < 0) return;
-      const line = readBuf.subarray(0, nlIdx).toString("utf8").trim();
+      const line = firstLine.trim();
       readBuf = readBuf.subarray(nlIdx + 1);
-      if (!line) continue;
-      try { void dispatchRpc(JSON.parse(line)); } catch { sendParseError(); }
+      try {
+        void dispatchRpc(JSON.parse(line));
+      } catch {
+        sendParseError();
+      }
     }
   }
 }

@@ -28,10 +28,11 @@ import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { pushFloatingToast } from "./FloatingToast.js";
-import { InlineFactEditor, workDateFormatter } from "./RightAgentWorkEditors.js";
 import styles from "./LoomiCards.module.css";
 import { artifactLabel } from "./LoomiOutcomeList.js";
 import { openCard } from "./LoomiProducts.js";
+import previewStyles from "./LoomiRichPreviews.module.css";
+import { InlineFactEditor, workDateFormatter } from "./RightAgentWorkEditors.js";
 
 const dateOnlyFmt = {
   format: (value: Date | number) =>
@@ -119,12 +120,12 @@ export function TablePreview({ table, openFull }: { table: LiteTableView; openFu
   const previewRows = table.rows.slice(0, 4);
   const total = table.totalRows ?? table.rows.length;
   return (
-    <div className={styles.tableWrap}>
-      <table className={styles.table}>
+    <div className={previewStyles.tableWrap}>
+      <table className={previewStyles.table}>
         <thead>
           <tr>
             {table.columns.map((col) => (
-              <th key={col.key} className={col.align === "right" ? styles.cellRight : undefined}>
+              <th key={col.key} className={col.align === "right" ? previewStyles.cellRight : undefined}>
                 {col.label}
               </th>
             ))}
@@ -134,7 +135,7 @@ export function TablePreview({ table, openFull }: { table: LiteTableView; openFu
           {previewRows.map((row, idx) => (
             <tr key={idx}>
               {table.columns.map((col) => (
-                <td key={col.key} className={col.align === "right" ? styles.cellRight : undefined}>
+                <td key={col.key} className={col.align === "right" ? previewStyles.cellRight : undefined}>
                   {String(row[col.key] ?? "")}
                 </td>
               ))}
@@ -143,7 +144,7 @@ export function TablePreview({ table, openFull }: { table: LiteTableView; openFu
         </tbody>
       </table>
       {(total > previewRows.length || table.summary) && (
-        <div className={styles.tableMore}>
+        <div className={previewStyles.tableMore}>
           <span>{table.summary || t("lc.rich.tableShowing", { shown: previewRows.length, total })}</span>
           <button type="button" className={`${styles.btn} ${styles.btnXs}`} onClick={openFull}>
             {t("lc.viewDetails")}
@@ -432,9 +433,9 @@ export function LoomiArtifactCard({
       {(artifact.summary || artifact.branches?.length || isHtml) && (
         <div className={styles.body}>
           {isMap && artifact.branches?.length ? (
-            <div className={styles.mapPreview}>
+            <div className={previewStyles.mapPreview}>
               {artifact.branches.slice(0, 4).map((b, idx) => (
-                <div key={idx} className={styles.mapBranch}>
+                <div key={idx} className={previewStyles.mapBranch}>
                   <span>{b.title}</span>
                   {typeof b.count === "number" && (
                     <small>{t("lc.rich.nodesCount", { count: b.count })}</small>
@@ -443,12 +444,12 @@ export function LoomiArtifactCard({
               ))}
             </div>
           ) : isHtml ? (
-            <div className={styles.htmlStage}>
-              <div className={styles.htmlChrome}>
+            <div className={previewStyles.htmlStage}>
+              <div className={previewStyles.htmlChrome}>
                 <span>{artifact.filePath?.split(/[\\/]/).at(-1) || "interactive-view.html"}</span>
                 <span>{t("lc.rich.safeSandbox")}</span>
               </div>
-              {artifact.summary && <div className={styles.htmlPreviewBody}>{artifact.summary}</div>}
+              {artifact.summary && <div className={previewStyles.htmlPreviewBody}>{artifact.summary}</div>}
             </div>
           ) : (
             artifact.summary && <div className={styles.summary2L}>{artifact.summary}</div>
@@ -589,15 +590,15 @@ export function LoomiMemoryCard({
       </div>
       {shown.length > 0 && (
         <div className={styles.body}>
-          <div className={styles.factList}>
+          <div className={previewStyles.factList}>
             {shown.map((fact) => (
-              <div key={fact.id} className={styles.factRow}>
+              <div key={fact.id} className={previewStyles.factRow}>
                 {editingId === fact.id ? (
                   <InlineFactEditor agent={agent} fact={fact} close={() => setEditingId(undefined)} />
                 ) : (
                   <>
-                    <div className={styles.factText}>{fact.text}</div>
-                    <div className={styles.factMeta}>
+                    <div className={previewStyles.factText}>{fact.text}</div>
+                    <div className={previewStyles.factMeta}>
                       <span>
                         {fact.factKind === "preference" &&
                           (fact.basisKind === "owner"

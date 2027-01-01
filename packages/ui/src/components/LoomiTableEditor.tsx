@@ -13,8 +13,8 @@ import {
   DialogTitle,
 } from "../primitives/Dialog.js";
 import { Input } from "../primitives/Input.js";
+import styles from "./LoomiRichPreviews.module.css";
 import common from "./ProactiveAgentView.module.css";
-import styles from "./LoomiCards.module.css";
 
 export type EditableTable = { cardId: string; table: LiteTableView; revision: number };
 

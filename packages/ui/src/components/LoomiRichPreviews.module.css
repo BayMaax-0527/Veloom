@@ -1,0 +1,142 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  /* ── Data Table Preview ── */
+  .tableWrap {
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-loomi-card-inset);
+    overflow: auto;
+  }
+  .table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--vl-text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .sortHeading {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    padding: 4px 0;
+    cursor: pointer;
+  }
+  .sortHeading:hover {
+    color: var(--vl-ink);
+  }
+  .cellEditor {
+    min-width: 132px;
+  }
+  .table th {
+    text-align: left;
+    font-weight: var(--vl-weight-medium);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    padding: 6px 10px;
+    background: var(--vl-subtle);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+    white-space: nowrap;
+  }
+  .table td {
+    padding: 6px 10px;
+    color: var(--vl-ink);
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+  }
+  .table tbody tr:first-child td {
+    border-top: 0;
+  }
+  .table tbody tr:hover td {
+    background: var(--vl-card-fill-hover);
+  }
+  .cellRight {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .tableMore {
+    padding: 6px 10px;
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+    background: var(--vl-layer-1);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  /* ── MindMap & HTML Artifact Preview ── */
+  .mapPreview {
+    padding: 10px 12px;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-loomi-card-inset);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mapBranch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink);
+  }
+  .mapBranch > small {
+    color: var(--vl-muted);
+    font-size: var(--vl-text-2xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .htmlStage {
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-loomi-card-inset);
+    overflow: hidden;
+  }
+  .htmlChrome {
+    height: 26px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
+    background: var(--vl-subtle);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+  .htmlPreviewBody {
+    padding: 10px 12px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+    line-height: 1.55;
+  }
+
+  /* ── Memory / Fact Rows ── */
+  .factList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .factRow {
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-loomi-card-inset);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+  }
+  .factText {
+    font-size: var(--vl-text-sm);
+    color: var(--vl-ink);
+    line-height: 1.5;
+  }
+  .factMeta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 4px;
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    font-variant-numeric: tabular-nums;
+  }
+}

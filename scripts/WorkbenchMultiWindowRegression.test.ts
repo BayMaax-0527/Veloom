@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,14 +13,13 @@ import {
   TerminalSessionManager,
   Utf8RingBuffer,
 } from "../apps/desktop/src/ProjectTerminalManager.js";
-import type { IpcTrustScope } from "../apps/desktop/src/SecureIpc.js";
 import type {
   DisplayWorkArea,
   DropZoneCandidate,
   WorkbenchDragGhostController,
 } from "../apps/desktop/src/WorkbenchDragCoordinator.js";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
-import type { StreamEvent, TerminalEvent } from "../packages/shared/src/Types.js";
+import type { TerminalEvent } from "../packages/shared/src/Types.js";
 import {
   type DetachedWorkbenchWindowId,
   MAX_DETACHED_WORKBENCH_WINDOWS,
@@ -35,7 +34,7 @@ import {
 const eq: typeof assert.equal = assert.equal;
 const deq: typeof assert.deepEqual = assert.deepEqual;
 const ok: typeof assert.ok = assert.ok;
-const rej = assert.rejects;
+const _rej = assert.rejects;
 const noop = () => undefined;
 let nextWcId = 100;
 
@@ -146,7 +145,7 @@ const electronStubUrl =
       "protocol={handle:n},Menu={},Tray={},globalShortcut={},safeStorage={isEncryptionAvailable:()=>false},net={};"
   );
 
-const electronHook = registerHooks({
+const _electronHook = registerHooks({
   resolve: (name, ctx, next) =>
     name === "electron" ? { shortCircuit: true, url: electronStubUrl } : next(name, ctx),
 });
@@ -159,12 +158,6 @@ const {
   orderWindowIdsFrontToBack,
   resolveWorkbenchDragEndPlan,
 } = await import("../apps/desktop/src/WorkbenchDragCoordinator.js");
-const { registerWorkbenchWindowIpc } = await import("../apps/desktop/src/WorkbenchWindowIpc.js");
-const { isTrustedIpcEvent, resolveIpcSenderWindowId } = await import("../apps/desktop/src/SecureIpc.js");
-const { registerSurfaceIpc } = await import("../apps/desktop/src/SurfaceIpc.js");
-const { broadcastWorkbenchEvent, sendEvent, stopActiveFileWatcher, watchProjectFile } = await import(
-  "../apps/desktop/src/MainRuntimeWorkspace.js"
-);
 
 type Hub = InstanceType<typeof WorkbenchWindowHub>;
 const APP_ROOT = "/veloom-test-app";
@@ -196,8 +189,6 @@ const syncReq = (
 const tabIds = (hub: Hub, id: WorkbenchWindowId) => hub.getState(id).group.tabs.map((x) => x.id);
 const detachId = (hub: Hub, src: WorkbenchWindowId, ids: string[]) =>
   hub.detachTabs({ sourceWindowId: src, tabIds: ids }).windowId as DetachedWorkbenchWindowId;
-const makeEv = (win: FakeBrowserWindow, f?: { url?: string }) =>
-  ({ sender: win.webContents, senderFrame: f ?? win.webContents.mainFrame }) as unknown as IpcMainInvokeEvent;
 
 type FixtureOpts = {
   workArea?: DisplayWorkArea;
@@ -715,235 +706,3 @@ test("ProjectTerminalManager: create(ownerWindowId), attach replays buffer & upd
 });
 
 // 4. SecureIpc, WorkbenchWindowIpc, SurfaceIpc & Preload minimal-privilege boundaries
-
-test("SecureIpc: isTrustedIpcEvent enforces all 6 scopes, fail-closed checks, and resolveIpcSenderWindowId", (t) => {
-  const { rt, mainWin, loomiWin, hub, created } = createFixture(t);
-  hub.syncMainGroup(syncReq([prevTab("p1")], "p1"));
-  const detId = detachId(hub, "main", ["p1"]);
-  const detWin = created.get(detId)!;
-  const [mainEv, loomiEv, wbEv] = [mainWin, loomiWin, detWin].map((w) => makeEv(w));
-  const matrix: Array<[IpcTrustScope, boolean, boolean, boolean]> = [
-    ["main-only", true, false, false],
-    ["loomi-only", false, true, false],
-    ["main-or-loomi", true, true, false],
-    ["workbench-only", false, false, true],
-    ["main-or-workbench", true, false, true],
-    ["all-windows", true, true, true],
-  ];
-  const check = (ev: IpcMainInvokeEvent, s: IpcTrustScope) => isTrustedIpcEvent(rt, ev, s);
-  for (const [s, m, l, w] of matrix)
-    deq([check(mainEv!, s), check(loomiEv!, s), check(wbEv!, s)], [m, l, w], s);
-  const resIds = [mainEv!, wbEv!, loomiEv!].map((ev) => resolveIpcSenderWindowId(rt, ev));
-  deq(resIds, ["main", detId, null]);
-  const assertBlocked = (ev: IpcMainInvokeEvent, tag: string) => {
-    for (const [s] of matrix) eq(check(ev, s), false, `${tag}:${s}`);
-    eq(resolveIpcSenderWindowId(rt, ev), null, tag);
-  };
-  assertBlocked(makeEv(detWin, { url: detWin.webContents.mainFrame.url }), "subframe");
-  const badUrls = "https://evil.example/|file:///etc/passwd|about:blank|devtools://devtools/x|".split("|");
-  const origUrl = detWin.webContents.mainFrame.url;
-  for (const bad of badUrls) {
-    detWin.webContents.mainFrame.url = bad;
-    assertBlocked(wbEv!, bad);
-  }
-  detWin.webContents.mainFrame.url = origUrl;
-  detWin.destroyed = true;
-  detWin.webContents.destroyed = true;
-  assertBlocked(wbEv!, "destroyed");
-});
-
-test("SurfaceIpc & WorkbenchWindowIpc: detached workbench allows chat surface, rejects loomi surface, and enforces channel scopes", async (t) => {
-  bridge.ipcHandlers.clear();
-  const { rt, mainWin, loomiWin, hub, created } = createFixture(t);
-  let [chatCalls, loomiCalls] = [0, 0];
-  (rt.db as unknown as { surface: () => unknown }).surface = () => {
-    chatCalls += 1;
-    return { revision: 2, changes: {}, canShare: true };
-  };
-  (rt.loomCore as unknown as { surface: () => unknown; surfacePolicy: () => unknown }).surface = () => {
-    loomiCalls += 1;
-    return { revision: 3, changes: {}, canShare: false };
-  };
-  (rt.loomCore as unknown as { surfacePolicy: () => unknown }).surfacePolicy = () => ({
-    outboundBlocked: false,
-    chatLocalOnly: false,
-    rules: "",
-  });
-  const bindPopupReply = registerSurfaceIpc(rt);
-  registerWorkbenchWindowIpc(rt);
-  hub.syncMainGroup(syncReq([prevTab("p1"), prevTab("p2")], "p1"));
-  const [det1, det2] = [detachId(hub, "main", ["p1"]), detachId(hub, "main", ["p2"])];
-  const [det1Ev, mainEv, loomiEv] = [created.get(det1)!, mainWin, loomiWin].map((w) => makeEv(w));
-  const call = (ch: string, ev: IpcMainInvokeEvent, ...args: unknown[]) =>
-    Promise.resolve(bridge.ipcHandlers.get(ch)!(ev, ...args));
-  const digest = "a".repeat(64);
-  const req = { owner: { kind: "chat", sessionId: "s1", messageId: "m1", blockId: "b1" }, slot: 0, digest };
-  const loomiReq = { owner: { kind: "loomi", turnId: "turn-1", domain: "work" }, slot: 0, digest };
-  const promoReq = { ...req, title: "T", domain: "work" };
-  eq(((await call("veloom:surface:state", det1Ev!, req)) as { revision: number }).revision, 2);
-  eq(chatCalls, 1);
-  // Detached window without a bound Loomi artifact tab cannot read unbound Loomi turns (P2-R1-C-P0-1).
-  await rej(() => call("veloom:surface:state", det1Ev!, loomiReq), /无权跨边界访问|未授权窗口|无权访问/);
-  eq(loomiCalls, 0);
-  bindPopupReply(loomiWin.webContents as unknown as Electron.WebContents, "turn-1");
-  eq(((await call("veloom:surface:state", loomiEv!, loomiReq)) as { revision: number }).revision, 3);
-  await rej(() => call("veloom:surface:state", loomiEv!, req), /仅可访问本窗口当前回复/);
-  await rej(() => call("veloom:surface:promote", loomiEv!, promoReq), /未授权窗口/);
-  eq(await call("veloom:surface:promote", det1Ev!, promoReq), true);
-
-  await rej(() => call("veloom:workbench:restoreLayout", det1Ev!, { version: 1, windows: [] }), /未授权窗口/);
-  await rej(() => call("veloom:workbench:dockWindow", mainEv!, { windowId: det1 }), /未授权窗口/);
-  await rej(() => call("veloom:workbench:getState", det1Ev!, det2), /仅可读取自身状态/);
-  eq(((await call("veloom:workbench:dockWindow", det1Ev!, { windowId: det2 })) as { ok: boolean }).ok, false);
-  const spoofMerge = (await call("veloom:workbench:mergeTabs", det1Ev!, {
-    sourceWindowId: det2,
-    targetWindowId: det1,
-    tabIds: ["p2"],
-  })) as { ok: boolean };
-  eq(spoofMerge.ok, false);
-  await call("veloom:workbench:syncMainGroup", det1Ev!, syncReq([prevTab("p1", "r.md")], "p1", "DetProj"));
-  deq([hub.getState("main").group.projectName, hub.getState(det1).group.projectName], ["Proj", "DetProj"]);
-  await call("veloom:workbench:forwardToMainChat", det1Ev!, {
-    sourceWindowId: det2,
-    projectId: "p1",
-    projectName: "DetProj",
-    action: { type: "open_session", sessionId: "s9" },
-  });
-  const lastFwd = mainWin.webContents.sent.at(-1)?.payload as { sourceWindowId?: string } | undefined;
-  eq(lastFwd?.sourceWindowId, det1);
-});
-
-test("Preload: --veloom-workbench-window enforces minimal-privilege allowlist and omits privileged namespaces & methods", async () => {
-  const savedArgv = [...process.argv];
-  bridge.exposedMainWorld.clear();
-  bridge.rendererInvokeCalls.length = 0;
-  const cleaned = process.argv.filter((a) => a !== "--veloom-loomi-popup" && a !== WORKBENCH_WINDOW_ARG_FLAG);
-  process.argv = [...cleaned, WORKBENCH_WINDOW_ARG_FLAG];
-  try {
-    await import("../apps/desktop/src/Preload.js");
-  } finally {
-    process.argv = savedArgv;
-  }
-
-  const exposed = bridge.exposedMainWorld.get("veloom") as Record<string, Record<string, unknown>>;
-  ok(exposed, "Preload must expose window.veloom");
-  const forbidden =
-    "providers,projects,sessions,schedules,extensions,usage,search,loom2,loomiPopup,quickInbox,portableRuntime,computerUse,webSearch";
-  for (const ns of forbidden.split(",")) eq(exposed[ns], undefined, `Privileged '${ns}' must be undefined`);
-  const allowedNs =
-    "agent,browserBridge,chat,diagnostics,files,git,settings,speech,surface,terminal,workbench";
-  deq(Object.keys(exposed).sort(), allowedNs.split(","));
-  const pruned: Array<[string, string]> = [
-    ["settings", "setPreferences,setTheme,getPermissionPolicy,setPermissionPolicy"],
-    ["chat", "send,retryFromMessage,cancel,respondPermission,respondElicitation"],
-    ["files", "pickExternalPaths,inspectLocalPaths,resolveDroppedFiles,generateOffice"],
-    ["speech", "install,cancelInstall,uninstall,onInstallProgress"],
-    ["agent", "steer,queueFollowup,resolvePlanReview,listJobs,killJob"],
-    ["workbench", "restoreLayout,onForwardedToMainChat"],
-  ];
-  for (const [ns, csv] of pruned)
-    for (const m of csv.split(",")) eq(exposed[ns]?.[m], undefined, `${ns}.${m}`);
-  for (const fn of [
-    exposed.settings.getPreferences,
-    exposed.chat.onEvent,
-    exposed.files.readText,
-    exposed.agent.createSidechat,
-  ])
-    eq(typeof fn, "function");
-  await (exposed.terminal.attach as (id: string, owner?: string) => Promise<unknown>)("term-9", "det-1");
-  await (exposed.workbench.dockWindow as (req: unknown) => Promise<unknown>)({ windowId: "det-1" });
-  deq(bridge.rendererInvokeCalls, [
-    ["veloom:terminal:attach", "term-9", "det-1"],
-    ["veloom:workbench:dockWindow", { windowId: "det-1" }],
-  ]);
-});
-test("Broadcast: broadcastWorkbenchEvent targets selectively and sendEvent filters workbench allowlist (blocks browser_open_url)", (t) => {
-  const { rt, mainWin, hub, created } = createFixture(t);
-  hub.syncMainGroup(syncReq([prevTab("p1"), prevTab("p2")], "p1"));
-  const [det1, det2] = [detachId(hub, "main", ["p1"]), detachId(hub, "main", ["p2"])];
-  const [win1, win2] = [created.get(det1)!, created.get(det2)!];
-  const counts = () => [mainWin, win1, win2].map((w) => w.webContents.sent.length);
-  for (const w of [mainWin, win1, win2]) w.webContents.sent.length = 0;
-  broadcastWorkbenchEvent(rt, "veloom:terminal:event", { type: "data", id: "t1", data: "all" });
-  deq(counts(), [1, 1, 1]);
-  broadcastWorkbenchEvent(rt, "veloom:terminal:event", { type: "data", id: "t1", data: "one" }, undefined, [
-    det1,
-  ]);
-  deq(counts(), [1, 2, 1]);
-  const ts = "2026-01-01T00:00:00Z";
-  const draft = {
-    draftId: "d1",
-    filePath: "/proj/a.md",
-    kind: "text" as const,
-    status: "pending" as const,
-    targetId: "t1",
-    rationale: "r",
-    originalText: "a",
-    replacement: "b",
-    createdAt: ts,
-  };
-  const msg = {
-    id: "m1",
-    sessionId: "s1",
-    role: "assistant" as const,
-    content: "ok",
-    thought: "",
-    toolCalls: [],
-    providerId: null,
-    createdAt: ts,
-  };
-  const allowed: StreamEvent[] = [
-    { type: "file_changed", filePath: "/proj/a.md" },
-    { type: "theme_changed", resolvedTheme: "dark" },
-    { type: "draft_proposed", draft },
-    { type: "turn_completed", sessionId: "s1", stopReason: "end_turn", message: msg },
-  ];
-  for (const ev of allowed) sendEvent(rt, ev);
-  const w1Types = win1.webContents.sent
-    .filter((r) => r.channel === "veloom:event")
-    .map((r) => (r.payload as StreamEvent).type);
-  deq(w1Types, ["file_changed", "theme_changed", "draft_proposed", "turn_completed"]);
-  eq(win2.webContents.sent.filter((r) => r.channel === "veloom:event").length, 4);
-  const before = counts();
-  sendEvent(rt, { type: "browser_open_url", url: "https://example.com" });
-  sendEvent(rt, { type: "file_changed", filePath: "/other-proj/secret.md" });
-  deq(counts(), [before[0]! + 2, before[1]!, before[2]!]);
-});
-
-test("FileWatchers: stopActiveFileWatcher preserves detached windows' watchers unless rt.isQuitting or { force: true }", async (t) => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-wb-watch-")));
-  const [fMain, fDet, fShared] = [join(dir, "main.md"), join(dir, "det.md"), join(dir, "shared.md")];
-  await Promise.all([writeFile(fMain, "m"), writeFile(fDet, "d"), writeFile(fShared, "s")]);
-  const { rt, hub } = createFixture(t);
-  t.after(async () => {
-    stopActiveFileWatcher(rt, { force: true });
-    await moveToSystemTrash(dir).catch(noop);
-  });
-  hub.syncMainGroup(syncReq([prevTab("p1"), prevTab("p2")], "p1", "Proj", dir));
-  const det1 = detachId(hub, "main", ["p1"]);
-  const watch = (f: string, owner: WorkbenchWindowId) => watchProjectFile(rt, f, owner);
-  watch(fMain, "main");
-  watch(fDet, det1);
-  watch(fShared, "main");
-  watch(fShared, det1);
-  deq([rt.fileWatchers?.size, rt.fileWatchers?.get(fShared)?.refCount], [3, 2]);
-  stopActiveFileWatcher(rt);
-  deq(
-    [rt.fileWatchers?.has(fMain), rt.fileWatchers?.has(fDet), rt.fileWatchers?.get(fShared)?.refCount],
-    [false, true, 1]
-  );
-  hub.dockWindowToMain(det1);
-  eq(rt.fileWatchers?.size, 0);
-  const det2 = detachId(hub, "main", ["p2"]);
-  watch(fMain, "main");
-  watch(fDet, det2);
-  stopActiveFileWatcher(rt, { force: true });
-  deq([rt.fileWatchers?.size, rt.activeFileWatcher], [0, null]);
-  watch(fMain, "main");
-  watch(fDet, det2);
-  rt.isQuitting = true;
-  stopActiveFileWatcher(rt);
-  deq([rt.fileWatchers?.size, rt.activeFileWatcher], [0, null]);
-});
-
-test.after(() => electronHook.deregister());

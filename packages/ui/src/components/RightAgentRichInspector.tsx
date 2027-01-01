@@ -39,6 +39,7 @@ import cardStyles from "./LoomiCards.module.css";
 import { LoomiFilePreview } from "./LoomiFilePreview.js";
 import { artifactLabel } from "./LoomiOutcomeList.js";
 import { exportEventAsIcs, formatEventSpan, tableToMarkdown } from "./LoomiRichCards.js";
+import previewStyles from "./LoomiRichPreviews.module.css";
 import { type EditableTable, LoomiTableEditor } from "./LoomiTableEditor.js";
 import { MarkdownView } from "./MarkdownView.js";
 import common from "./ProactiveAgentView.module.css";
@@ -143,8 +144,8 @@ export function TableInspector({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <div className={cardStyles.tableWrap}>
-              <table className={cardStyles.table}>
+            <div className={previewStyles.tableWrap}>
+              <table className={previewStyles.table}>
                 <thead>
                   <tr>
                     {table.columns.map((col) => (
@@ -153,11 +154,11 @@ export function TableInspector({
                         aria-sort={
                           sort?.key === col.key ? (sort.descending ? "descending" : "ascending") : "none"
                         }
-                        className={col.align === "right" ? cardStyles.cellRight : undefined}
+                        className={col.align === "right" ? previewStyles.cellRight : undefined}
                       >
                         <button
                           type="button"
-                          className={cardStyles.sortHeading}
+                          className={previewStyles.sortHeading}
                           onClick={() =>
                             setSort((prev) =>
                               prev?.key !== col.key
@@ -181,7 +182,7 @@ export function TableInspector({
                       {table.columns.map((col) => (
                         <td
                           key={col.key}
-                          className={col.align === "right" ? cardStyles.cellRight : undefined}
+                          className={col.align === "right" ? previewStyles.cellRight : undefined}
                         >
                           {String(row[col.key] ?? "")}
                         </td>
@@ -813,9 +814,9 @@ export function ArtifactInspector({
                 <pre className={insp.codeBlock}>{artifact.content}</pre>
               )
             ) : isMap && artifact.branches?.length ? (
-              <div className={cardStyles.mapPreview}>
+              <div className={previewStyles.mapPreview}>
                 {artifact.branches.map((b, idx) => (
-                  <div key={idx} className={cardStyles.mapBranch}>
+                  <div key={idx} className={previewStyles.mapBranch}>
                     <span>{b.title}</span>
                     {typeof b.count === "number" && (
                       <small>{t("dr.insp.nodeCount", { count: b.count })}</small>
