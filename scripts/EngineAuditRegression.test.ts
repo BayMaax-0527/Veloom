@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
@@ -18,13 +18,14 @@ import {
   OFFICE_TOOL_NAMES,
   openOfficeWriteApproval,
 } from "../packages/workspace-mcp/src/OfficeWriteApproval.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { buildWorkspaceMcp } from "./BuildWorkspaceMcp.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
 async function tempDirectory(t: TestContext) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-engine-test-")));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => moveToSystemTrash(dir).catch(() => {}));
   return dir;
 }
 

@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, posix as posixPath, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export type ElectronBinaryStatus =
@@ -346,7 +346,10 @@ export function inspectLinuxSandboxReadiness(
     return { status: "ready", reason: "sandbox-preflight-skipped" };
   }
 
-  const sandboxPath = join(dirname(electronBinaryPath), "chrome-sandbox");
+  const sandboxPath = posixPath.join(
+    posixPath.dirname(electronBinaryPath.replaceAll("\\", "/")),
+    "chrome-sandbox"
+  );
   const statSandbox = deps.statSandbox ?? defaultStatSandbox;
   const st = statSandbox(sandboxPath);
   if (!st) {

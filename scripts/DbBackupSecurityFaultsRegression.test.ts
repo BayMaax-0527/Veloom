@@ -38,7 +38,7 @@ test("Scheduler tick survives duplicate (task_id, scheduled_at) slot after backu
       providerId: "codex",
       prompt: "run",
     });
-    const slot = "2027-01-01T09:00:00.000Z";
+    const slot = "2099-01-01T09:00:00.000Z";
     const run = db.createTaskRun(task, slot, null);
     assert.ok(run);
     db.finishTaskRun(run.id, task.id, { status: "succeeded", summary: "ok", output: "ok" });
@@ -47,7 +47,7 @@ test("Scheduler tick survives duplicate (task_id, scheduled_at) slot after backu
     const raw = new DatabaseSync(join(dir, "veloom.sqlite"));
     raw
       .prepare(
-        "UPDATE scheduled_tasks SET last_scheduled_at = NULL, schedule_since = '2026-12-31T00:00:00.000Z', last_run_status = 'running' WHERE id = ?"
+        "UPDATE scheduled_tasks SET last_scheduled_at = NULL, schedule_since = '2098-12-31T00:00:00.000Z', last_run_status = 'running' WHERE id = ?"
       )
       .run(task.id);
     raw.close();
@@ -66,7 +66,7 @@ test("Scheduler tick survives duplicate (task_id, scheduled_at) slot after backu
       db,
       execute: async () => {},
       onRunUpdated: () => {},
-      now: () => new Date("2027-01-01T09:05:00.000Z"),
+      now: () => new Date("2099-01-01T09:05:00.000Z"),
     });
     assert.doesNotThrow(() => scheduler.tick());
   } finally {

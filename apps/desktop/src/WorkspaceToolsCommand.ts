@@ -270,11 +270,15 @@ export async function executeWorkspaceRunCommand(
         delete safeCustomVars[key];
       }
     }
+    const winSysRoot = platformAdapter.isWindows
+      ? process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\Windows"
+      : "";
     const mergedPath = joinUniquePathDirs([
       ...(dataDir ? managedCliBinDirs(dataDir, cliPlugins ?? []) : []),
       customPath,
       ...(runtimeEnv?.extraPathDirs ?? []),
       readEnvPath(process.env),
+      ...(winSysRoot ? [join(winSysRoot, "System32")] : []),
       ...getLoginShellPathDirs(),
       ...platformAdapter.extraSystemBinDirs(),
     ]);
@@ -282,7 +286,11 @@ export async function executeWorkspaceRunCommand(
     let shellArgs: string[];
     if (platformAdapter.isWindows) {
       shellBin = process.env.ComSpec || process.env.COMSPEC || "cmd.exe";
-      shellArgs = ["/d", "/s", "/c", `chcp 65001>nul & ${command}`];
+      const chcpExe = join(winSysRoot, "System32", "chcp.com");
+      const chcpPrefix = existsSync(chcpExe)
+        ? `${/\s/.test(chcpExe) ? `"${chcpExe}"` : chcpExe} 65001>nul & `
+        : "";
+      shellArgs = ["/d", "/s", "/c", `${chcpPrefix}${command}`];
     } else if (existsSync("/bin/zsh")) {
       shellBin = "/bin/zsh";
       shellArgs = ["-c", command];
@@ -298,6 +306,14 @@ export async function executeWorkspaceRunCommand(
       if (v === undefined) continue;
       if (isBlockedRuntimeEnvVarName(k, { allowHome: true })) continue;
       sanitizedEnv[k] = v;
+    }
+    if (platformAdapter.isWindows) {
+      if (!Object.keys(sanitizedEnv).some((k) => k.toLowerCase() === "pathext")) {
+        sanitizedEnv.PATHEXT = process.env.PATHEXT ?? process.env.Pathext ?? ".COM;.EXE;.BAT;.CMD";
+      }
+      if (!Object.keys(sanitizedEnv).some((k) => k.toLowerCase() === "systemroot")) {
+        sanitizedEnv.SystemRoot = winSysRoot;
+      }
     }
     const env = mergeProcessEnv(sanitizedEnv, safeCustomVars);
     const extraAllowedEnvKeys = new Set(Object.keys(safeCustomVars));

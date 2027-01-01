@@ -9,6 +9,7 @@ import type {
   PluginSettingOptionProbeResult,
   PluginSettingOptionProbeSpec,
 } from "@veloom/shared/PluginMarketplaceTypes.js";
+import { sameCliCommandBasename } from "./CoreConnectorCli.js";
 import { cliOutput, configuredValue, program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
 import { field, pathValue, payload } from "./CoreConnectorRows.js";
 import { ConnectorIssue, ensure, json, record, Session, type ConnectorHost } from "./CoreConnectorSession.js";
@@ -65,7 +66,7 @@ async function resolveTrustedManifest(host: ConnectorHost, plugin: PluginManifes
     Boolean(trusted.cli?.command) &&
       Boolean(plugin.cli?.command) &&
       trusted.version === plugin.version &&
-      basename(trusted.cli!.command.trim()) === basename(plugin.cli!.command.trim()) &&
+      sameCliCommandBasename(trusted.cli!.command.trim(), plugin.cli!.command.trim()) &&
       hash(trusted.cli!.authProbe ?? null) === hash(plugin.cli!.authProbe ?? null),
     "连接器程序、版本或账号声明未通过可信核对"
   );
@@ -259,8 +260,9 @@ export async function probePluginSettingOptions(params: {
       typeof settings.cliCommand === "string" && settings.cliCommand.trim()
         ? settings.cliCommand.trim()
         : trusted.cli!.command;
-    const effectiveCmd =
-      basename(configuredCmd) === basename(trusted.cli!.command) ? configuredCmd : trusted.cli!.command;
+    const effectiveCmd = sameCliCommandBasename(configuredCmd, trusted.cli!.command)
+      ? configuredCmd
+      : trusted.cli!.command;
     const customEnv = safeConnectorCustomEnv(
       host.cachedPreferences?.runtimeEnv?.customVars,
       effectiveCmd,

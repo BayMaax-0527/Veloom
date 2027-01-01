@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
+  type AcpRegistryAgentRaw,
   buildCuratedWithRegistryEnrichment,
-  compareSemverish,
   CURATED_CLI_RECIPES,
+  compareSemverish,
+  type DynamicCliAgentRecipe,
   detectProviders,
   isLegacyOrArchivedRegistryAgent,
   probeCliAuthStatus,
-  type AcpRegistryAgentRaw,
-  type DynamicCliAgentRecipe,
 } from "@veloom/acp-gateway";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import {
@@ -278,8 +278,12 @@ setTimeout(() => process.exit(42), 5000);
   t.after(() => handle.kill());
 
   let output = "";
+  let stderr = "";
   let sent = false;
   const exitCode = await new Promise<number | null>((resolve) => {
+    handle.child.stderr?.on("data", (buf: Buffer) => {
+      stderr += buf.toString("utf8");
+    });
     handle.child.stdout?.on("data", (buf: Buffer) => {
       output += buf.toString("utf8");
       if (!sent && output.includes("PROMPT_READY")) {
@@ -291,7 +295,7 @@ setTimeout(() => process.exit(42), 5000);
     handle.child.once("close", (code) => resolve(code));
   });
 
-  assert.equal(exitCode, 0, `expected exit 0, got ${exitCode}; output=${output}`);
+  assert.equal(exitCode, 0, `expected exit 0, got ${exitCode}; output=${output}; stderr=${stderr}`);
   assert.ok(output.includes("ACCEPTED:go"), `expected interactive raw keystroke echo; output=${output}`);
   if (handle.usePty) {
     assert.ok(output.includes("TTY=true"), `expected real PTY; output=${output}`);

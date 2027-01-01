@@ -73,7 +73,9 @@ test("Restore repairs a stale same-size search index and preserves non-ASCII ski
   const zip = await JSZip.loadAsync(buffer, { checkCRC32: true });
   const entry = zip.file("config/skills/test/原件.txt")!;
   assert.equal(await entry.async("string"), "original");
-  assert.ok(Number(entry.unixPermissions) & 0o100);
+  if (process.platform !== "win32") {
+    assert.ok(Number(entry.unixPermissions) & 0o100);
+  }
   for (const pass of [1, 2, 3]) {
     const restore = await restoreSanitizedBackupBuffer({ dataDir: target, zipBuffer: buffer });
     assert.equal(restore.ok, true, restore.error);

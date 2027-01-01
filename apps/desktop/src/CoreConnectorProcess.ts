@@ -11,6 +11,7 @@ import {
   joinUniquePathDirs,
   mergeProcessEnv,
   readEnvPath,
+  resolveWindowsShebangCommand,
   setSingleEnvPath,
   WIN_CMD_META_RE,
 } from "@veloom/shared/WinFsHelpers.js";
@@ -186,10 +187,8 @@ export async function program(
   const resolved = await identity(binary);
   const names = [basename(binary), basename(resolved.path)];
   const isRunner = names.some((n) => packageRunner.test(n));
-  const allowWinRunnerBatch =
-    process.platform === "win32" && isRunner && options.allowPackageRunners === true;
   ensure(
-    !names.some((n) => blockedShell.test(n) || (!allowWinRunnerBatch && /\.(?:cmd|bat)$/i.test(n))),
+    !names.some((n) => blockedShell.test(n) || (process.platform !== "win32" && /\.(?:cmd|bat)$/i.test(n))),
     "脉络不运行命令解释器或系统脚本，请配置具体的本地服务程序"
   );
   if (isRunner) {
@@ -279,6 +278,10 @@ export function resolveConnectorSpawnSpec(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform
 ): { command: string; args: string[]; shell: false } {
+  const shebang = resolveWindowsShebangCommand(executable, args, env, platform);
+  if (shebang) {
+    return { command: shebang.command, args: shebang.args, shell: false };
+  }
   if (!isWindowsBatchFile(executable, platform)) {
     return { command: executable, args: [...args], shell: false };
   }

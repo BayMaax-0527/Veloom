@@ -15,9 +15,15 @@ test("Legacy 0.2.0 DingTalk connector plugin in user dir backfills template 0.3.
   const bundledPluginsDir = resolve(process.cwd(), "plugins");
   const fakeBinDir = join(root, "bin");
   await mkdir(fakeBinDir, { recursive: true });
-  const fakeDwsPath = join(fakeBinDir, process.platform === "win32" ? "dws.exe" : "dws");
-  await writeFile(fakeDwsPath, "#!/bin/sh\necho 0.3.0\n", "utf8");
-  await chmod(fakeDwsPath, 0o755);
+  const fakeDwsPath = join(fakeBinDir, process.platform === "win32" ? "dws.cmd" : "dws");
+  await writeFile(
+    fakeDwsPath,
+    process.platform === "win32"
+      ? "@echo off\r\necho 0.3.0\r\n"
+      : "#!/usr/bin/env node\nconsole.log('0.3.0');\n",
+    "utf8"
+  );
+  if (process.platform !== "win32") await chmod(fakeDwsPath, 0o755);
   const userDingtalkDir = join(root, "plugins", "veloom.connector.dingtalk");
   await mkdir(userDingtalkDir, { recursive: true });
   await writeFile(

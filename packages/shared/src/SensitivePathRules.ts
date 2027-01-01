@@ -54,7 +54,7 @@ export function isContainedPath(target: string, root: string): boolean {
 export function canonicalizeHostPath(rawPath: string): string {
   const resolved = stripWinExtendedPrefix(resolve(stripWinExtendedPrefix(rawPath)));
   try {
-    return stripWinExtendedPrefix(realpathSync(resolved));
+    return stripWinExtendedPrefix((realpathSync.native ?? realpathSync)(resolved));
   } catch {
     const tail: string[] = [];
     let current = resolved;
@@ -64,7 +64,7 @@ export function canonicalizeHostPath(rawPath: string): string {
       tail.unshift(basename(current));
       current = parent;
       try {
-        const realAncestor = stripWinExtendedPrefix(realpathSync(current));
+        const realAncestor = stripWinExtendedPrefix((realpathSync.native ?? realpathSync)(current));
         return join(realAncestor, ...tail);
       } catch {
         // continue walking upward

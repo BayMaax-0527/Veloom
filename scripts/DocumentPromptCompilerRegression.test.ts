@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import {
   assertMindMapBranches,
@@ -370,7 +371,7 @@ test("compileFileAttachmentForPrompt compiles Markdown with relative + base64 im
       `![绝对越界图](${secretOutsideImg})`,
       "",
       "## 5. 参考附件与结尾结论",
-      `完整数据见 [Q3 财报](./q3-report.pdf)、[Q3 报价表.xlsx](file://${encodeURI(authorizedExtXlsx)})、[未授权合同](file://${encodeURI(unauthorizedExtDoc)}) 与 [官网资料](https://veloom.example/docs)。`,
+      `完整数据见 [Q3 财报](./q3-report.pdf)、[Q3 报价表.xlsx](${pathToFileURL(authorizedExtXlsx).href})、[未授权合同](${pathToFileURL(unauthorizedExtDoc).href}) 与 [官网资料](https://veloom.example/docs)。`,
       "TAIL_SENTINEL_MUST_SURVIVE_COMPILATION",
     ].join("\n");
 

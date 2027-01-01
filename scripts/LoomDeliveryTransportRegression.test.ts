@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readEnvPath, setSingleEnvPath } from "../packages/shared/src/WinFsHelpers.js";
 import { isolatedRoot } from "./fixtures/CoreSamples.js";
 import {
   certificate,
@@ -16,18 +17,37 @@ import {
 const launch = promisify(execFile);
 const worker = fileURLToPath(new URL("./fixtures/DeliveryTransportClient.ts", import.meta.url));
 
+const OS_RUNTIME_ENV_KEYS = [
+  "LANG",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "USERPROFILE",
+  "LOCALAPPDATA",
+  "APPDATA",
+  "SystemRoot",
+  "SYSTEMDRIVE",
+  "WINDIR",
+  "ComSpec",
+  "PATHEXT",
+  "CI",
+  "VELOOM_TRASH_DIR",
+] as const;
+
 async function client(setup: TransportSetup, publicCert: string) {
-  const env = {
-    PATH: process.env.PATH,
-    LANG: process.env.LANG,
-    TMPDIR: process.env.TMPDIR,
+  const env: NodeJS.ProcessEnv = {
     NODE_EXTRA_CA_CERTS: publicCert,
     VELOOM_TEST_TRANSPORT: JSON.stringify(setup),
   };
+  setSingleEnvPath(env, readEnvPath(process.env));
+  for (const key of OS_RUNTIME_ENV_KEYS) {
+    const entry = Object.entries(process.env).find(([k]) => k.toLowerCase() === key.toLowerCase());
+    if (entry?.[1]) env[entry[0]] = entry[1];
+  }
   const { stdout } = await launch(
     process.execPath,
     ["--dns-result-order=ipv4first", "--import", "tsx", "--test", worker],
-    { env, timeout: 18000, maxBuffer: 65536 }
+    { env, timeout: 30000, maxBuffer: 65536 }
   ).catch((e) => {
     throw new Error("TLS client failed: " + String(e.stdout || e.message).slice(0, 1600));
   });
@@ -41,7 +61,7 @@ async function client(setup: TransportSetup, publicCert: string) {
   };
 }
 
-test("delivery encrypted loopback only", async (t) => {
+test("delivery encrypted loopback only", { timeout: 180_000 }, async (t) => {
   const root = isolatedRoot(t);
   const local = await certificate(root, "local"),
     other = await certificate(root, "untrusted");

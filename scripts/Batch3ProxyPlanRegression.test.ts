@@ -4,32 +4,32 @@ import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { TurnInbox } from "@veloom/acp-gateway";
-import { DEFAULT_PERMISSION_POLICY } from "../packages/config-store/src/StoreHelpers.js";
-import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
-import type { ApiProviderProfile, StreamEvent } from "../packages/shared/src/Types.js";
-import { createDefaultWebSearchStoredConfig } from "../packages/shared/src/WebSearchTypes.js";
 import {
   ACTION_CARD_TOOL_NAME,
   EXIT_PLAN_MODE_TOOL_NAME,
   PRESENT_FILES_TOOL_NAME,
-  TODO_WRITE_TOOL_NAME,
   resolvePresentableFile,
+  TODO_WRITE_TOOL_NAME,
 } from "../apps/desktop/src/AgentWorkflowTools.js";
 import {
   CrossSessionDispatchGuard,
+  executeCrossSessionTool,
   LIST_SESSIONS_TOOL_NAME,
   SESSION_SEARCH_TOOL_NAME,
   SESSION_SEND_MESSAGE_TOOL_NAME,
   SESSION_TRACE_TOOL_NAME,
-  executeCrossSessionTool,
 } from "../apps/desktop/src/CrossSessionTools.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import type { LiveSessionEntry, MainRuntime } from "../apps/desktop/src/MainRuntime.js";
 import { SessionWorkflowManager } from "../apps/desktop/src/SessionWorkflowState.js";
 import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
 import { fetchPublicWebPage, resolveWebSearchProbeUrl } from "../apps/desktop/src/WorkspaceToolsExtra.js";
+import { DEFAULT_PERMISSION_POLICY } from "../packages/config-store/src/StoreHelpers.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
+import type { ApiProviderProfile, StreamEvent } from "../packages/shared/src/Types.js";
+import { createDefaultWebSearchStoredConfig } from "../packages/shared/src/WebSearchTypes.js";
 
 const mockElectronState = {
   appReady: true,
@@ -128,14 +128,14 @@ const TEST_PROFILE: ApiProviderProfile = {
   enabled: true,
 };
 
-function makeFakeWindow(events: StreamEvent[]) {
+function makeFakeWindow(events: StreamEvent[], appRoot = "/app") {
   const wc = {
     id: 1,
     isDestroyed: () => false,
     send: (channel: string, payload: unknown) => {
       if (channel === "veloom:event") events.push(payload as StreamEvent);
     },
-    mainFrame: { url: "file:///app/dist/ui/index.html" },
+    mainFrame: { url: pathToFileURL(join(appRoot, "dist", "ui", "index.html")).href },
   };
   return {
     isDestroyed: () => false,

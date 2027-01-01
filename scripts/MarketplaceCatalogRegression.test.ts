@@ -441,9 +441,7 @@ test("Codex uses current CLI inventory, preserves disabled plugins, and keeps di
   await writeFile(join(pack, "skills", "notes", "SKILL.md"), "---\nname: Notes\n---\n");
   await writeFile(
     cli,
-    "#!" +
-      process.execPath +
-      "\nconst fs=require('node:fs');const d=JSON.parse(fs.readFileSync(process.env.VELOOM_FIXTURE_LIST));const a=process.argv.slice(2);console.log(JSON.stringify(a.includes('marketplace')?{marketplaces:[]}:a.includes('--available')?d:{installed:d.installed}));",
+    "#!/usr/bin/env node\nconst fs=require('node:fs');const d=JSON.parse(fs.readFileSync(process.env.VELOOM_FIXTURE_LIST));const a=process.argv.slice(2);console.log(JSON.stringify(a.includes('marketplace')?{marketplaces:[]}:a.includes('--available')?d:{installed:d.installed}));",
     { mode: 0o700 }
   );
   const installed = [
@@ -539,7 +537,7 @@ test("Codex tolerates global remote list timeout when local registered marketpla
   const cli = join(dir, "codex-timeout-fixture.cjs");
   await writeFile(
     cli,
-    `#!${process.execPath}
+    `#!/usr/bin/env node
 const a = process.argv.slice(2);
 if (a.includes("marketplace") && a.includes("list")) {
   console.log(JSON.stringify({ marketplaces: [{ name: "openai-bundled" }] }));
@@ -634,7 +632,7 @@ test("Open-only marketplace still discovers installed Codex plugins into discove
   const cli = join(dir, "codex-installed-only.cjs");
   await writeFile(
     cli,
-    `#!${process.execPath}
+    `#!/usr/bin/env node
 const a = process.argv.slice(2);
 if (a.includes("marketplace") && a.includes("list")) {
   console.log(JSON.stringify({ marketplaces: [{ name: "openai-bundled", root: ${JSON.stringify(mpRoot)} }] }));

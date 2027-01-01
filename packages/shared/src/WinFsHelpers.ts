@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, renameSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readSync, realpathSync, renameSync } from "node:fs";
 import { lstat, rename } from "node:fs/promises";
 import * as nodePath from "node:path";
 
@@ -46,6 +46,92 @@ export function isWindowsBatchFile(
   return platform === "win32" && /\.(?:cmd|bat)$/i.test(executable.trim());
 }
 
+function readShebangLineSync(executable: string): string | null {
+  let fd: number | null = null;
+  try {
+    const st = lstatSync(executable);
+    if (!st.isFile()) return null;
+    fd = openSync(executable, "r");
+    const buf = Buffer.allocUnsafe(256);
+    const bytesRead = readSync(fd, buf, 0, buf.length, 0);
+    if (bytesRead < 2 || buf[0] !== 0x23 || buf[1] !== 0x21) return null;
+    const text = buf.subarray(2, bytesRead).toString("utf8");
+    return text.split(/\r?\n/, 1)[0]?.trim() ?? null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
+}
+
+function findExecutableInPathSync(names: readonly string[], env: NodeJS.ProcessEnv): string | null {
+  const pathVal = readEnvPath(env, "win32");
+  for (const dir of pathVal.split(";")) {
+    const cleanDir = dir.trim();
+    if (!cleanDir) continue;
+    for (const name of names) {
+      const candidate = nodePath.win32.join(cleanDir, name);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves POSIX shebang scripts (`#!/usr/bin/env node`, `#!/usr/bin/env sh`, `#!/path/to/node`)
+ * on Windows so `spawn`/`execFile` invokes the target interpreter directly instead of throwing `EFTYPE`.
+ */
+export function resolveWindowsShebangCommand(
+  executable: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): { command: string; args: string[]; isWinBatch: boolean } | null {
+  if (platform !== "win32") return null;
+  const line = readShebangLineSync(executable);
+  if (!line) return null;
+  const trimmedLine = line.trim();
+  if (!trimmedLine) return null;
+  if (/^"?[^"]*?(?:^|[\\/])node(?:\.exe)?"?$/i.test(trimmedLine)) {
+    const nodeBin = !process.versions.electron
+      ? process.execPath
+      : (findExecutableInPathSync(["node.exe"], env) ?? "node.exe");
+    return { command: nodeBin, args: [executable, ...args], isWinBatch: false };
+  }
+  const tokens = trimmedLine.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return null;
+  let interp = tokens[0]!;
+  if (/(?:^|[\\/])env(?:\.exe)?$/i.test(interp)) {
+    const next = tokens.slice(1).find((t) => !t.startsWith("-"));
+    if (!next) return null;
+    interp = next;
+  }
+  if (/(?:^|[\\/])node(?:\.exe)?$/i.test(interp)) {
+    const nodeBin = !process.versions.electron
+      ? process.execPath
+      : (findExecutableInPathSync(["node.exe"], env) ?? "node.exe");
+    return { command: nodeBin, args: [executable, ...args], isWinBatch: false };
+  }
+  if (/(?:^|[\\/])(?:sh|bash)(?:\.exe)?$/i.test(interp)) {
+    const shBin =
+      findExecutableInPathSync(["sh.exe", "bash.exe"], env) ??
+      [
+        "C:\\Program Files\\Git\\bin\\sh.exe",
+        "C:\\Program Files\\Git\\usr\\bin\\sh.exe",
+        "C:\\Program Files\\Git\\bin\\bash.exe",
+      ].find((p) => existsSync(p)) ??
+      null;
+    if (shBin) return { command: shBin, args: [executable, ...args], isWinBatch: false };
+  }
+  return null;
+}
+
 /**
  * Safely resolves process spawn command + argv across platforms.
  * On Windows, Node 20.12+/24 rejects direct `spawn`/`execFile` on `.cmd`/`.bat` with `EINVAL`.
@@ -58,6 +144,8 @@ export function resolveSafeSpawnCommand(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform
 ): { command: string; args: string[]; isWinBatch: boolean } {
+  const shebang = resolveWindowsShebangCommand(executable, args, env, platform);
+  if (shebang) return shebang;
   if (!isWindowsBatchFile(executable, platform)) {
     return { command: executable, args: [...args], isWinBatch: false };
   }

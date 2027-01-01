@@ -212,7 +212,7 @@ async function runCliSafe(
 }
 
 async function checkExecutableRegularFile(targetPath: string): Promise<string | null> {
-  const candidates = [targetPath];
+  const candidates: string[] = [];
   if (process.platform === "win32" && !/\.[A-Za-z0-9]{1,8}$/.test(targetPath)) {
     const pathext = (process.env.PATHEXT || ".EXE;.CMD;.BAT;.COM")
       .split(";")
@@ -220,6 +220,7 @@ async function checkExecutableRegularFile(targetPath: string): Promise<string | 
       .filter(Boolean);
     for (const ext of pathext) candidates.push(`${targetPath}${ext}`, `${targetPath}${ext.toLowerCase()}`);
   }
+  candidates.push(targetPath);
   for (const raw of candidates) {
     const candidate = toUnpackedAsarPath(raw);
     try {

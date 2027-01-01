@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import JSZip from "jszip";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
@@ -92,7 +92,7 @@ test("dev userData isolation separates unpackaged runs and respects explicit ove
       argv: ["Electron", "/repo"],
       env: { VELOOM_USER_DATA_DIR: "/tmp/veloom-custom-dev" },
     }),
-    "/tmp/veloom-custom-dev"
+    resolve("/tmp/veloom-custom-dev")
   );
 });
 

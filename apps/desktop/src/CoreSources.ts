@@ -19,6 +19,7 @@ import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging.js";
 import { isLoomExport } from "@veloom/shared/LoomExport.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "@veloom/shared/SensitivePathRules.js";
+import { isDirectCanonicalMatchAsync } from "@veloom/shared/WinFsHelpers.js";
 import { isExportedFile } from "./CoreExportOrigins.js";
 import { maxOfficeBytes, officeStamp, officeTypes, officeWarning, readOfficeText } from "./CoreOffice.js";
 
@@ -193,7 +194,7 @@ async function fileContent(
         current.dev === info.dev &&
         final.mtimeMs === info.mtimeMs &&
         final.size === info.size &&
-        (await realpath(abs)) === abs,
+        (await isDirectCanonicalMatchAsync(abs, await realpath(abs))),
       "文件在读取中已改变"
     );
     const raw = buffer.subarray(0, bytesRead);
