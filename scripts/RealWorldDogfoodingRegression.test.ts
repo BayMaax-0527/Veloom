@@ -177,7 +177,7 @@ test("Barrier 2: StoreConnectors persists XOAUTH2 tokens (hasPassword=true witho
       listPlugins: async () => [],
       listMcpServers: async () => [],
       listSkills: async () => [],
-      listMcpServersWithSecrets: async () => [],
+      listMcpServersWithAuth: async () => [],
     },
   };
   const suggested = await cachedSuggestedIdentity(identityRt as never, []);

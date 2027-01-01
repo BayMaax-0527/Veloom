@@ -7,6 +7,7 @@ import { invalidateRelatedWork, nextFactReview } from "./LoomFactMutations.js";
 import { reviewable } from "./LoomFactReview.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { citedSources, visibility } from "./LoomSearch.js";
+import { syncLiteFactShortTokens } from "./LoomShortFts.js";
 import { runSignature, SignatureExecutionError } from "./LoomSignature.js";
 import { type Fact, type LiteIO, refsOf } from "./LoomWork.js";
 
@@ -454,9 +455,15 @@ export async function consolidateDomainMemory(
           if (liveRetire.scope_target !== liveKeep.scope_target) continue;
           if (factProjectScopeKey(db, liveRetire) !== factProjectScopeKey(db, liveKeep)) continue;
 
-          // Preserve bi-temporal valid-time history for [liveRetire.valid_from, liveKeep.valid_from)
+          // Preserve bi-temporal valid-time history for [liveRetire.valid_from, min(liveRetire.invalid_at, liveKeep.valid_from))
           if (liveRetire.valid_from < liveKeep.valid_from) {
-            store.sliceFact(liveRetire, liveRetire.valid_from, liveKeep.valid_from, io.now);
+            const sliceEnd =
+              liveRetire.invalid_at == null
+                ? liveKeep.valid_from
+                : Math.min(liveRetire.invalid_at, liveKeep.valid_from);
+            if (sliceEnd > liveRetire.valid_from) {
+              store.sliceFact(liveRetire, liveRetire.valid_from, sliceEnd, io.now);
+            }
           }
           db.prepare(
             "UPDATE narrative_facts SET recorded_until=max(created_at,?), review_at=NULL, superseded_by=? WHERE fact_id=? AND recorded_until IS NULL"
@@ -488,6 +495,7 @@ export async function consolidateDomainMemory(
           db.prepare(
             "UPDATE narrative_facts SET supersession_key=?, review_json=?, review_at=? WHERE fact_id=? AND recorded_until IS NULL"
           ).run(nextSupKey, cleanedReviewJson, nextReviewAt, liveKeep.fact_id);
+          syncLiteFactShortTokens(db, liveKeep.fact_id);
           invalidateRelatedWork(db, retiredIds, retiredOrigs, io.now);
         }
       }

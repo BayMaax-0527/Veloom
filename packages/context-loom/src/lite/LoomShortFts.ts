@@ -5,6 +5,7 @@ import {
   type NodeDatabaseSyncLike,
   prepareShortFts as loomerPrepareShortFts,
   type SyncSqliteDriver,
+  syncFactShortTokens as loomerSyncFactShortTokens,
   twoCharQueryToken,
 } from "@loomer/core/storage";
 
@@ -32,4 +33,8 @@ export function prepareShortFts(db: DatabaseSync): boolean {
 
 export function ensureShortFts(db: DatabaseSync, terms: readonly string[]): boolean {
   return loomerEnsureShortFts(cachedNodeSqliteDriver(db), terms, VELOOM_SHORT_FTS_OPTIONS);
+}
+
+export function syncLiteFactShortTokens(db: DatabaseSync, factId: string): void {
+  loomerSyncFactShortTokens(cachedNodeSqliteDriver(db), { fact_id: factId }, VELOOM_SHORT_FTS_OPTIONS);
 }

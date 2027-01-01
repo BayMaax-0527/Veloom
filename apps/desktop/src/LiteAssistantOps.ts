@@ -10,6 +10,7 @@ import {
 import { createManualStylePreference } from "@veloom/context-loom/lite/LoomOutboundFollowUp";
 import { buildPreMeetingBrief, listUpcomingMeetings } from "@veloom/context-loom/lite/LoomPreMeetingBrief";
 import { stopPreference } from "@veloom/context-loom/lite/LoomConversation";
+import { hasPendingUpcomingPreMeetingBriefs } from "@veloom/context-loom/lite/LoomPreMeetingPush";
 import { steps, type Work } from "@veloom/context-loom/lite/LoomWork";
 import { base } from "@veloom/context-loom/core/TaskContract";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
@@ -55,29 +56,7 @@ export function hasOverdueOutboundFollowUp(db: DatabaseSync, now: number): boole
 
 export function hasDuePreMeetingBrief(db: DatabaseSync, now: number): boolean {
   if (!db.isOpen) return false;
-  const windowEnd = now + 30 * 60_000;
-  const rows = db
-    .prepare(
-      `SELECT o.original_id, o.domain
-       FROM originals o
-       JOIN sources_cursor s USING(source_id)
-       WHERE o.active=1 AND o.domain=s.domain
-         AND s.category='calendar' AND s.collection_state='active'
-         AND o.title<>'忙碌'
-         AND coalesce(json_extract(o.metadata_json,'$.calendar.cancelled'), 0)=0
-         AND coalesce(json_extract(o.metadata_json,'$.calendar.allDay'), 0)=0
-         AND unixepoch(json_extract(o.metadata_json,'$.calendar.start'),'subsec') * 1000 > ?
-         AND unixepoch(json_extract(o.metadata_json,'$.calendar.start'),'subsec') * 1000 <= ?
-       LIMIT 8`
-    )
-    .all(now, windowEnd) as Array<{ original_id: string; domain: "work" | "personal" }>;
-  for (const row of rows) {
-    const exists = db
-      .prepare("SELECT 1 FROM work_cards WHERE dedupe_key=? AND domain=? LIMIT 1")
-      .get(`pre_meeting_brief:${row.domain}:${row.original_id}`, row.domain);
-    if (!exists) return true;
-  }
-  return false;
+  return hasPendingUpcomingPreMeetingBriefs(db, now, false);
 }
 
 export type MemoryOrBriefRequest = Extract<

@@ -66,6 +66,8 @@ export function matchesTarget(
   const norm = normalizeTarget(scopeTarget);
   if (!norm) return false;
   if (expandedTargets.has(norm)) return true;
+  const fileCanon = normalizeFileScopeTarget(norm);
+  if (fileCanon && expandedTargets.has(fileCanon)) return true;
   if (aliasIndex) {
     for (const alias of aliasIndex.verifiedAliasesOf(norm)) {
       if (expandedTargets.has(alias)) return true;

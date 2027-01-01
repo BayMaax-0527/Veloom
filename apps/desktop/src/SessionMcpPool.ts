@@ -545,10 +545,15 @@ export class SessionMcpBridgeAdapter {
     clearIdle(entry);
     try {
       const result = await entry.bridge.callTool(actualExposed, args, signal);
+      const authExpiredError =
+        Boolean(result.isError) &&
+        /\b(?:http\s*(?:status\s*)?(?:401|403)|status(?:\s*code)?\s*(?:401|403)|401\s+unauthorized|403\s+forbidden|invalid_token|token\s+expired)\b/i.test(
+          result.outputText ?? ""
+        );
       if (
         !signal?.aborted &&
         result.isError &&
-        result.transportClosed &&
+        (result.transportClosed || authExpiredError) &&
         sessionLazyPools.get(key) === entry
       ) {
         clearIdle(entry);

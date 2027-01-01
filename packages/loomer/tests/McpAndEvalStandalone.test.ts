@@ -90,6 +90,7 @@ test("MCP stdio JSON-RPC 2.0 end-to-end flow over in-memory streams", async (t: 
       locale: "en",
       now: () => NOW,
     },
+    allowPrincipalIngest: true,
     now: () => NOW,
   });
   t.after(() => server.close());
@@ -367,6 +368,10 @@ test("MCP privacy gate & security regressions: local_only isolation, source tamp
     now: () => NOW,
   });
   assert.equal(cloud.externalModel, true);
+  assert.equal(
+    cloud.listTools().some((t) => t.name === "loomer_correct_fact"),
+    false
+  );
   assert.equal((cloud.search({ query: CANARY }).payload.hits as unknown[]).length, 0);
   assert.equal(JSON.stringify(cloud.compileContext({ query: CANARY }).payload).includes(CANARY), false);
   assert.equal(cloud.readOriginal({ originalId: localOrigId }).ok, false);
@@ -413,11 +418,12 @@ test("MCP privacy gate & security regressions: local_only isolation, source tamp
   assert.equal(shared.db.getOriginal(betaOrigId)?.active, 1);
   assert.equal(shared.db.getOriginal(localOrigId)?.active, 1);
 
-  // 3. Explicit allowLocalOnly=true reveals local_only records
+  // 3. Explicit allowLocalOnly=true + allowPrincipalIngest=true reveals local_only records and enables principal correction
   const local = createLoomerMcpServer({
     memory: shared,
     namespace: "tenant:acme",
     allowLocalOnly: true,
+    allowPrincipalIngest: true,
     now: () => NOW,
   });
   assert.equal(local.externalModel, false);
@@ -517,6 +523,7 @@ test("MCP Streamable HTTP / REST on 127.0.0.1:0: loopback lock, Bearer auth, /mc
     "--principal=sre-lead",
     "--http=127.0.0.1:0",
     `--token=${token}`,
+    "--allow-principal-ingest",
     "--max-body-bytes=4096",
   ];
   const cliRun = await runMcpCli(cliArgs, {

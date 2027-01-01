@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { LiteDomain, LiteFacets, LiteReplyDraft } from "@veloom/shared/LoomLite.js";
 import { check, hash, key } from "../core/Contracts.js";
+import { normalizeFileScopeTarget } from "./LoomContextSelection.js";
 import { resolveNotificationTupleFromWorkInput, shouldDowngradeToDigest } from "./LoomPreference.js";
 
 export interface OutboundFollowUpStore {
@@ -370,7 +371,7 @@ export function resolveOutboundFollowUpOnInboundReply(
       .toLowerCase();
     if (!incomingActor || incomingActor !== expectedActor) continue;
     if (!s.watch?.thread) {
-      if (fu.channel === "email" && incoming.inReplyTo) {
+      if (fu.channel === "email" && incoming.inReplyTo && fu.messageId) {
         if (fu.messageId !== incoming.inReplyTo) continue;
         // The direct recipient may edit the subject. The delivery ID still identifies this message.
         matches.length = 0;
@@ -474,12 +475,12 @@ export function surfaceOverdueFollowUpDrafts(store: OutboundFollowUpStore, now =
         {
           id: draftId,
           revision: 1,
-          sourceRef: fu.sourceRef || refsOf(w)[0]?.originalId || "",
+          sourceRef: fu.sourceRef || "",
           bodyText: draftBody,
           subject,
           channel: fu.channel,
           ...(fu.recipient ? { recipient: fu.recipient } : {}),
-          deliveryAvailable: Boolean(fu.sourceRef),
+          deliveryAvailable: Boolean(fu.sourceRef || (fu.channel === "email" && fu.recipient)),
         },
       ],
     };
@@ -534,7 +535,8 @@ export function createManualStylePreference(
   const now = params.now ?? Date.now();
   const narrative = params.text.trim();
   check(narrative.length >= 2, "风格规则不能为空");
-  const scopeTarget = (params.scopeTarget ?? "").trim() || "*";
+  const rawTarget = (params.scopeTarget ?? "").trim() || "*";
+  const scopeTarget = rawTarget === "*" ? "*" : (normalizeFileScopeTarget(rawTarget) ?? rawTarget);
   const styleCategory = params.styleCategory ?? "tone";
   const sourceId = `owner:${domain}:shared`;
 

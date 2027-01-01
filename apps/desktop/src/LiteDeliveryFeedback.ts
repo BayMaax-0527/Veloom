@@ -208,6 +208,8 @@ export function recordDeliveryFeedback(
       registerOutboundFollowUp(store, {
         card,
         draft,
+        ...(applied.messageId ? { messageId: applied.messageId } : {}),
+        ...(applied.mailboxSource ? { mailboxSource: applied.mailboxSource } : {}),
         receiptOriginalId,
         now,
       });

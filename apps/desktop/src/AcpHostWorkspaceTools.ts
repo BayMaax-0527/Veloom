@@ -14,7 +14,7 @@ import { executeJobTool } from "./JobTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
 import { type LiveSessionEntry, type MainRuntime, markAppWritten } from "./MainRuntime.js";
-import { executeOfficeConnectorTool } from "./OfficeConnectorTools.js";
+import { executeOfficeConnectorTool, resolveTurnOfficeConnectorScope } from "./OfficeConnectorTools.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
 import { executeOfficeDocumentTool } from "./OfficeDocumentTools.js";
 import { executePdfDocumentTool, PDF_EDIT_TOOL_NAME, PDF_READ_TOOL_NAME } from "./PdfDocumentTools.js";
@@ -204,13 +204,21 @@ export function createAcpHostWorkspaceToolHandler(
             name === "veloom_mail_search" ||
             name === "veloom_mail_read" ||
             name === "veloom_calendar_list_events";
-          if (isReadDataCall) {
+          const permissionPolicy = await rt.configStore.getPermissionPolicy();
+          const requiresApproval = isReadDataCall || !permissionPolicy.autoApproveProjectReads;
+          if (requiresApproval) {
             const granted = await requestDirectPermission(
               rt,
               eventSessionId,
               applyTaintGateToPermission(entry.turnTaintGuard, name, {
                 kind: "read",
-                title: name.startsWith("veloom_mail_") ? "读取邮箱内容" : "读取日历日程",
+                title: name.startsWith("veloom_mail_")
+                  ? isReadDataCall
+                    ? "读取邮箱内容"
+                    : "查看已启用邮箱列表"
+                  : isReadDataCall
+                    ? "读取日历日程"
+                    : "查看已启用日历列表",
                 summary: JSON.stringify(args).slice(0, 400),
                 permKey: `acp_office_connector::${name}`,
                 isReadOnly: true,
@@ -224,15 +232,12 @@ export function createAcpHostWorkspaceToolHandler(
               return { isError: true, outputText: "用户已拒绝访问邮箱/日历连接器。" };
             }
           }
-          const overview = await rt.loomCore?.overview?.().catch(() => null);
-          const busyCalendarIds = (overview?.options?.sources ?? [])
-            .filter((s) => s.category === "calendar" && s.localOnly)
-            .map((s) => s.account);
-          const scope = busyCalendarIds.length
-            ? { domain: rt.cachedPreferences.agent?.defaultTodoDomain ?? ("work" as const), busyCalendarIds }
-            : undefined;
+          const scope = await resolveTurnOfficeConnectorScope(rt, {
+            sessionKey: eventSessionId,
+            projectId: project.id,
+          });
           const result = await executeOfficeConnectorTool(
-            scope ? { configStore: rt.configStore, mailOAuth: rt.mailOAuth, scope } : rt,
+            { configStore: rt.configStore, mailOAuth: rt.mailOAuth, scope },
             name,
             args,
             signal

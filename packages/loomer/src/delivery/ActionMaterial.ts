@@ -4,7 +4,7 @@ import { check, hash, iso, key, requireItem, unique } from "../ldce/Primitives.j
 import type { Namespace } from "../storage/MemoryPrimitives.js";
 import type { SyncSqliteDriver } from "../storage/SyncSqliteDriver.js";
 import { mailAddress } from "./ActionAddress.js";
-import { sentBindings, turnAuthority } from "./ActionScope.js";
+import { sentBindings, standaloneSender, turnAuthority } from "./ActionScope.js";
 import {
   calendarEventOutputHash,
   checkDeliveryAccess,
@@ -401,8 +401,73 @@ export function actionMaterial(
   check(products.length === 1 && products[0]!.revision === item.revision, text.changed);
   const product = products[0]!;
   check(!("deliveryAvailable" in product && product.deliveryAvailable === false), text.verifyLatest);
-  const turn = work ? undefined : turnAuthority(driver, auth, card, product, { locale });
   const patch = "fileRef" in product;
+  const resolveWorkStandaloneFollowUpTurn = () => {
+    if (!work || patch || product.sourceRef !== "" || product.channel !== "email" || !product.recipient) {
+      return undefined;
+    }
+    type WorkFollowUpMeta = {
+      cardId?: string;
+      productId?: string;
+      revision?: number;
+      channel?: string;
+      recipient?: string;
+      sourceRef?: string;
+    };
+    let fu: WorkFollowUpMeta | null = null;
+    try {
+      const parsedSteps = JSON.parse(String(work.next_steps_json || "{}")) as {
+        outboundFollowUp?: WorkFollowUpMeta;
+      };
+      fu = parsedSteps.outboundFollowUp ?? null;
+    } catch {
+      fu = null;
+    }
+    if (
+      !fu ||
+      fu.channel !== "email" ||
+      fu.sourceRef ||
+      !fu.recipient ||
+      mailAddress(fu.recipient).toLowerCase() !== mailAddress(product.recipient).toLowerCase()
+    ) {
+      return undefined;
+    }
+    const namespace = String(card.domain);
+    const sender = requireItem(standaloneSender(auth, namespace), text.changed);
+    const sent = requireItem(sentBindings(auth, sender)[0], text.sentScopeUnknown);
+    checkDeliveryAccess(auth, [sender.source, sent.source], {
+      locale,
+      extraSupportedCategories: options?.extraSupportedCategories,
+    });
+    for (const b of [sender, sent]) {
+      const row = requireItem(
+        driver
+          .prepare(
+            `SELECT cursor_token FROM sources_cursor
+             WHERE source_id=? AND category=? AND domain=? AND collection_state='active' AND access_tier='full'`
+          )
+          .get<{ cursor_token: unknown }>(b.source, b.category, namespace),
+        text.changed
+      );
+      let tokenFingerprint: unknown;
+      try {
+        tokenFingerprint = (JSON.parse(String(row.cursor_token || "{}")) as { fingerprint?: unknown })
+          .fingerprint;
+      } catch {
+        throw new Error(text.changed);
+      }
+      check(tokenFingerprint === b.fingerprint, text.changed);
+    }
+    return {
+      proof: hash("outbound-followup", work.work_id, fu.cardId, fu.productId, fu.revision, fu.recipient),
+      citations: JSON.parse(String(card.citations_json || "[]")) as DeliveryCitation[],
+      sender,
+      to: mailAddress(product.recipient),
+    };
+  };
+  const turn = work
+    ? resolveWorkStandaloneFollowUpTurn()
+    : turnAuthority(driver, auth, card, product, { locale });
   const origin = patch ? product.fileRef : product.sourceRef;
   const attachmentIds = patch ? [] : (product.attachmentRefs ?? []);
   const deps: DeliveryCitation[] = turn
@@ -638,7 +703,8 @@ export function actionMaterial(
           mailbox(from) &&
           mailbox(to) &&
           to.toLowerCase() !== from.toLowerCase() &&
-          (!product.recipient || mailAddress(product.recipient) === mailAddress(to)),
+          (!product.recipient ||
+            mailAddress(product.recipient).toLowerCase() === mailAddress(to).toLowerCase()),
         text.changed
       );
       const cc = normalizeAndValidateCc(product.cc ?? [], {

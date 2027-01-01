@@ -214,4 +214,8 @@ export const EN_DESKTOP_RUNTIME = {
     "Sensitive content detected; masked locally before sending externally and restored automatically in the reply.",
   "rt.privacy.modelUnavailable":
     "Configured privacy model ({provider}) is unavailable. Check model settings or turn off Privacy Mode.",
+  "rt.privacy.imageCaveat":
+    " (Image/scan pixels are not automatically redacted; please confirm sensitive areas are masked before sending to the cloud or switch to a local privacy model.)",
+  "rt.mediaTranscript.tooManyCompanions":
+    "Too many transcript files with the same name exist in this folder. Please organize them and try again.",
 } as const;

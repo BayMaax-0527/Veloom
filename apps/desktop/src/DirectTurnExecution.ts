@@ -38,6 +38,7 @@ import { DirectUsageCounter, TurnTelemetryTracker } from "./DirectUsageCounter.j
 import { maskDynamicToolOutput, prepareTurnEgressContext } from "./EgressLedgerService.js";
 import { scopedTools } from "./LiteTools.js";
 import { notifyCompletedReply } from "./LoomNotification.js";
+import { resolveTurnOfficeConnectorScope } from "./OfficeConnectorTools.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import {
   electronFetch,
@@ -238,6 +239,10 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         stage: "connecting",
         label: t("rt.stage.connectingProfile", { name: profile.name }),
       });
+      const connectorScope = await resolveTurnOfficeConnectorScope(rt, {
+        sessionKey: sessionId,
+        projectId: project.id,
+      });
       const workspace = await openDirectWorkspace({
         materialHistory: handoff.materialHistory,
         turnModel: sess,
@@ -249,6 +254,7 @@ export async function runDirectTurnBranch(params: RunDirectTurnBranchParams): Pr
         project,
         trimmed,
         selectedSkillId: params.selectedSkillId,
+        connectorScope,
         signal,
         sessionAuthorizedPaths,
         replicationInputs: (id, supplements, currentOnly) =>

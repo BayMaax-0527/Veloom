@@ -596,9 +596,7 @@ export function createTurnPrivacyNoticeBlock(decision: ChatTurnPrivacyDecision):
   const targetLabel = decision.targetOverride
     ? [decision.targetOverride.providerLabel, decision.targetOverride.modelId].filter(Boolean).join(" · ")
     : "";
-  const imageCaveat = decision.hasUnmaskedImages
-    ? "（图片/扫描页像素未自动脱敏，发往云端前请确认已手动打码或改用本机隐私模型）"
-    : "";
+  const imageCaveat = decision.hasUnmaskedImages ? t("rt.privacy.imageCaveat") : "";
   if (decision.routedToPrivacyModel && decision.enablePiiShield) {
     return {
       id: `privacy-${randomUUID()}`,

@@ -302,6 +302,7 @@ export function combineMemoryBackups(
     ...Object.keys(current.data).filter((k) => !coreSet.has(k)),
     ...Object.keys(incoming.data).filter((k) => !coreSet.has(k)),
   ]);
+  const cardRemap = new Map<string, string>();
   for (const table of extraTables) {
     const curRows = Array.isArray(current.data[table]) ? current.data[table]!.map((r) => ({ ...r })) : [];
     const incRows = Array.isArray(incoming.data[table])
@@ -316,16 +317,28 @@ export function combineMemoryBackups(
     const pkCol = EXTENSION_PK_CANDIDATES[table];
     if (pkCol) {
       const keep = new Map<unknown, RecordRow>(curRows.map((row) => [row[pkCol], row]));
-      const dedupeKeys =
+      const dedupeToCardId =
         table === "work_cards"
-          ? new Set(curRows.map((row) => row.dedupe_key).filter((v) => v != null))
+          ? new Map<string, string>(
+              curRows
+                .filter((row) => row.dedupe_key != null && row[pkCol] != null)
+                .map((row) => [String(row.dedupe_key), String(row[pkCol])])
+            )
           : null;
       for (const item of incRows) {
         const keyVal = item[pkCol];
         if (keep.has(keyVal)) continue;
-        if (dedupeKeys && item.dedupe_key != null && dedupeKeys.has(item.dedupe_key)) continue;
+        if (dedupeToCardId && item.dedupe_key != null) {
+          const existingCardId = dedupeToCardId.get(String(item.dedupe_key));
+          if (existingCardId) {
+            if (keyVal != null) cardRemap.set(String(keyVal), existingCardId);
+            continue;
+          }
+        }
         keep.set(keyVal, item);
-        if (dedupeKeys && item.dedupe_key != null) dedupeKeys.add(item.dedupe_key);
+        if (dedupeToCardId && item.dedupe_key != null && keyVal != null) {
+          dedupeToCardId.set(String(item.dedupe_key), String(keyVal));
+        }
       }
       merged[table] = [...keep.values()];
     } else {
@@ -339,6 +352,17 @@ export function combineMemoryBackups(
         }
       }
       merged[table] = combined;
+    }
+  }
+  if (cardRemap.size > 0) {
+    for (const turnTable of ["work_turns", "agent_turns"] as const) {
+      const turns = merged[turnTable];
+      if (!Array.isArray(turns)) continue;
+      for (const turn of turns) {
+        if (typeof turn.focused_card_id === "string" && cardRemap.has(turn.focused_card_id)) {
+          turn.focused_card_id = cardRemap.get(turn.focused_card_id)!;
+        }
+      }
     }
   }
 

@@ -190,11 +190,18 @@ export function resolveEntityAliases(
     }>(domain);
 
   const allowedSources = new Map<string, string>();
+  const tombstoneAllowedSources = new Map<string, string>();
   for (const s of sourceRows) {
     if (scope.activeSourcesOnly && s.collection_state !== "active") continue;
+    if (!isProjectVisibleSource(s, scope.projectId)) continue;
+    // Negative unbind tombstones (`alias_unbind:*`) are privacy/isolation fences that never expose
+    // narrative text; enforce them across all access tiers (including `owner:${domain}:local`)
+    // even when `external === true` or `scope.sourceIds` restricts positive evidence readers.
+    if (!scope.sourceIds || scope.sourceIds.includes(s.source_id) || s.category === "agent_decision") {
+      tombstoneAllowedSources.set(s.source_id, s.category);
+    }
     if (external && (s.access_tier !== "full" || s.collection_state === "restored")) continue;
     if (scope.sourceIds && !scope.sourceIds.includes(s.source_id)) continue;
-    if (!isProjectVisibleSource(s, scope.projectId)) continue;
     allowedSources.set(s.source_id, s.category);
   }
 
@@ -381,7 +388,10 @@ export function resolveEntityAliases(
     "SELECT citations_json FROM narrative_facts WHERE fact_id=? AND domain=? AND created_at<=?"
   );
 
-  const factSourcesAllowed = (citationsJson: string): boolean => {
+  const factSourcesAllowed = (
+    citationsJson: string,
+    sourceMap: ReadonlyMap<string, string> = allowedSources
+  ): boolean => {
     const queue = [citationsJson];
     const seenFacts = new Set<string>();
     const resolvedSources = new Set<string>();
@@ -408,11 +418,11 @@ export function resolveEntityAliases(
           if (typeof r.originalId !== "string") return false;
           const orig = origSourceStmt.get<{ source_id?: string }>(r.originalId, domain, now);
           if (!orig?.source_id || (r.sourceId && r.sourceId !== orig.source_id)) return false;
-          if (!allowedSources.has(orig.source_id)) return false;
+          if (!sourceMap.has(orig.source_id)) return false;
           resolvedSources.add(orig.source_id);
         } else if (r.sourceId) {
           if (typeof r.sourceId !== "string") return false;
-          if (!allowedSources.has(r.sourceId)) return false;
+          if (!sourceMap.has(r.sourceId)) return false;
           resolvedSources.add(r.sourceId);
         }
       }
@@ -422,7 +432,7 @@ export function resolveEntityAliases(
 
   for (const f of principalFacts) {
     if (!f.supersession_key?.startsWith("alias_unbind:")) continue;
-    if (!factSourcesAllowed(f.citations_json)) continue;
+    if (!factSourcesAllowed(f.citations_json, tombstoneAllowedSources)) continue;
     const rawPair = (f.tags_text || "").startsWith("alias_unbind:")
       ? f.tags_text.slice("alias_unbind:".length)
       : "";
@@ -777,31 +787,33 @@ export function queryVerifiedVoiceSamples(
     sourceIds?: readonly string[];
     maxSamples?: number;
     aliasIndex?: EntityAliasIndex;
+    external?: boolean;
     now?: number;
   }
 ): VoiceSampleOriginal[] {
   const ns = normalizeNamespace(domain);
   const maxSamples = options?.maxSamples ?? 9;
   const now = options?.now ?? Date.now();
+  const external = options?.external ?? true;
   const aliasIndex =
     options?.aliasIndex ??
     resolveEntityAliases(driver, {
       domain: ns,
-      external: true,
+      external,
       sourceIds: options?.sourceIds,
       activeSourcesOnly: true,
       now,
     });
 
   const allowedSet = options?.sourceIds ? new Set(options.sourceIds) : null;
+  const tierSql = external ? " AND s.access_tier='full'" : "";
   const sourceFilterSql = allowedSet ? " AND o.source_id IN (SELECT value FROM json_each(?))" : "";
   const rows = driver
     .prepare(
       `SELECT o.*, s.category
        FROM originals o
        JOIN sources_cursor s USING(source_id)
-       WHERE o.domain=? AND o.domain=s.domain
-         AND s.access_tier='full' AND s.collection_state='active'
+       WHERE o.domain=? AND o.domain=s.domain${tierSql} AND s.collection_state='active'
          AND s.category IN ('mail','sent','cli','mcp')
          AND o.origin_class=? AND o.active=1 AND o.external_object<>''
          AND o.observed_at<=?${sourceFilterSql}
@@ -821,8 +833,7 @@ export function queryVerifiedVoiceSamples(
       `SELECT DISTINCT o.thread_key
        FROM originals o
        JOIN sources_cursor s USING(source_id)
-       WHERE o.domain=? AND o.domain=s.domain
-         AND s.access_tier='full' AND s.collection_state='active'
+       WHERE o.domain=? AND o.domain=s.domain${tierSql} AND s.collection_state='active'
          AND s.category IN ('mail','sent','cli','mcp')
          AND o.active=1 AND o.external_object<>'' AND o.origin_class='direct' AND o.thread_key<>''
          AND o.observed_at<=?${sourceFilterSql}

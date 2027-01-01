@@ -36,6 +36,7 @@ import {
   resolveFailoverCandidates,
   runWithSamePrivacyFailover,
 } from "./ModelFailoverRouter.js";
+import { resolveTurnOfficeConnectorScope } from "./OfficeConnectorTools.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { replicationPythonArgs } from "./ReplicationPrompt.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
@@ -146,29 +147,43 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     profiles: allProfiles,
     acpProviders,
     text: prompt,
-    attachments: [...scheduled.inputs.values()],
-    attachedPaths: scheduled.approvedPaths,
+    attachments: scheduled.privacyInputs,
+    attachedPaths: scheduled.privacyPaths,
     protectedFilePatterns: permissionPolicy.protectedFilePatterns,
   });
   if (privacy.unavailableError) throw new Error(privacy.unavailableError);
-  const target = privacy.targetOverride;
+  let target = privacy.targetOverride;
+  let forceApiPiiShield = false;
   if (target) {
-    task = {
+    const candidateTask = {
       ...task,
       providerId: target.providerId,
       modelId: target.modelId,
       thoughtLevel: target.thoughtLevel,
     };
-    if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
+    if (isApiProviderId(task.providerId) && lacksNativeAuthorization(candidateTask)) {
+      // Scheduled task was explicitly configured for Direct API (`nativeAgent === false`),
+      // while the user's global privacy target is an ACP CLI agent.
+      if (privacy.hasLocalOnlyMaterial && !isLocalOnlyModelEndpoint(currentProfile?.baseUrl)) {
+        throw new Error(
+          "该仅本机项目触发定时任务，但当前配置的隐私模型为未在任务中授权的 ACP 本机引擎；请在任务权限中勾选允许 ACP 本机引擎或配置本机 API 隐私模型。"
+        );
+      }
+      target = null;
+      forceApiPiiShield = !isLocalOnlyModelEndpoint(currentProfile?.baseUrl);
+    } else {
+      task = candidateTask;
+      if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
+    }
   }
   const native = !isApiProviderId(task.providerId);
   const isScheduledCloudModel =
     native || !isLocalOnlyModelEndpoint((target?.profile ?? currentProfile)?.baseUrl);
   const shouldBlockScheduledCloudImages = () =>
     isScheduledCloudModel &&
-    Boolean(privacy.enablePiiShield || privacy.hasLocalOnlyMaterial || shield.shield);
+    Boolean(privacy.enablePiiShield || forceApiPiiShield || privacy.hasLocalOnlyMaterial || shield.shield);
   const shield = createDynamicToolPiiShield({
-    initialEnabled: privacy.enablePiiShield,
+    initialEnabled: privacy.enablePiiShield || forceApiPiiShield,
     privacyModeEnabled: privacy.privacyModeEnabled,
     isCloudModel: isScheduledCloudModel,
     extraVettedToolNames: new Set(["veloom_ask_user", "veloom_present_files"]),
@@ -228,6 +243,17 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       markAppWritten(rt, writtenPath);
       rt.loomCore?.workspaceSaved?.(writtenPath);
     };
+    const connectorAllowed = Boolean(task.permissions.externalMcp || task.selectedSkillId);
+    const scheduledLocalOnly = Boolean(
+      privacy.hasLocalOnlyMaterial || privacy.enablePiiShield || forceApiPiiShield
+    );
+    const connectorScope =
+      connectorAllowed && !scheduledLocalOnly
+        ? await resolveTurnOfficeConnectorScope(rt, {
+            sessionKey: run.id,
+            projectId: project.id,
+          })
+        : undefined;
     const workspace = {
       projectRoot: project.path,
       projectName: project.name,
@@ -241,6 +267,18 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       onWrite,
       onDraft: () => syncNewDraftsFromDisk(rt),
       ...replay?.workspace,
+      capabilities: {
+        ...replay?.workspace?.capabilities,
+        ...(connectorScope
+          ? {
+              officeConnectorRt: {
+                configStore: rt.configStore,
+                mailOAuth: rt.mailOAuth,
+                scope: connectorScope,
+              },
+            }
+          : {}),
+      },
     };
     return { skillContext, workspace, onWrite, approvedPaths: scheduled.approvedPaths };
   };

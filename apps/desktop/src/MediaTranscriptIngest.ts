@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, open, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { buildMediaTranscriptMarkdown, formatDocTimestamp } from "@veloom/shared/DocDictationHelpers.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import type { QuickInboxSubmitInput } from "@veloom/shared/QuickInboxTypes.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
@@ -56,7 +57,7 @@ export async function writeUniqueCompanionMarkdown(
       throw err;
     }
   }
-  throw new Error("同目录下已存在过多同名转写文档，请先整理后重试。");
+  throw new Error(t("rt.mediaTranscript.tooManyCompanions"));
 }
 
 export interface MediaTranscriptHost {

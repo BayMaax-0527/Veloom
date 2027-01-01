@@ -281,7 +281,13 @@ test("P0-2 & P0-3: hasDuePreMeetingBrief uses $.calendar.start and hasOverdueOut
       ingest_status: "processed",
       fast_wake: 0,
       metadata_json: JSON.stringify({
-        calendar: { start: startIso, end: endIso, cancelled: 0, allDay: 0 },
+        calendar: {
+          start: startIso,
+          end: endIso,
+          cancelled: 0,
+          allDay: 0,
+          attendees: ["alice@example.com"],
+        },
       }),
     });
     assert.equal(hasDuePreMeetingBrief(store.db, now), true);

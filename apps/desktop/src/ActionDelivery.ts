@@ -24,6 +24,7 @@ import { mandateFile } from "@veloom/context-loom/lite/ActionDelegationFile";
 import { fileRoute } from "./CoreDeliveryFile.js";
 import { mailRoute } from "./CoreDeliveryMail.js";
 import { attachmentOutput } from "./CoreDeliveryAttachments.js";
+import { outboundMessageId } from "./CoreMail.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
 const id = z
@@ -32,7 +33,13 @@ const id = z
   .max(128)
   .regex(/^[A-Za-z0-9:_-]+$/);
 const selection = z.strictObject({ id, revision: z.number().int().positive(), proposal: id });
-export type AppliedProduct = { cardId: string; productId: string; revision: number };
+export type AppliedProduct = {
+  cardId: string;
+  productId: string;
+  revision: number;
+  messageId?: string;
+  mailboxSource?: string;
+};
 
 // Only the writer changes. Native consent, route verification, revocation, timers
 // and transports all go through the same DesktopDelivery implementation.
@@ -54,20 +61,25 @@ export class ActionDelivery extends DesktopDelivery {
   ) {
     const now = options.now ?? Date.now;
     const journal = new ActionJournal(join(rt.dataDir, "loom-core"), db, now);
+    const mailEnvelopeByTicket = new Map<string, { from?: string; source?: string }>();
     let delegations: ActionDelegations;
     const call = async (_op: "delivery", command: DeliveryCommand): Promise<DeliveryResult> => {
       // Terminal commands must still be recordable while the configuration store
       // is locked for restore or shutdown. Never wait for the lock in that path.
       const needsAccess = ["authorize", "review", "list", "claim", "permit", "prepare"].includes(command.op);
       let scope = needsAccess ? await access() : undefined;
+      let latestMaterial: ReturnType<typeof actionMaterial> | undefined;
       const material = (item: DeliverySelection) => {
         check(scope?.enabled, "当前授权已停用");
         if (command.op !== "review" && item.id.startsWith("mandate:")) {
           const m = delegations.material(item, scope.auth);
           check(m, "本次委托已失效");
+          latestMaterial = m;
           return m;
         }
-        return actionMaterial(db, scope.auth, item, now());
+        const m = actionMaterial(db, scope.auth, item, now());
+        latestMaterial = m;
+        return m;
       };
       let digest: string | undefined;
       let attachmentSizes: number[] | undefined;
@@ -86,10 +98,39 @@ export class ActionDelivery extends DesktopDelivery {
       if (command.op === "review" && result.material && attachmentSizes) {
         result.material = { ...result.material, attachmentSizes };
       }
+      const trackedMaterial = result.material ?? latestMaterial;
+      const ticketKey = result.receipt?.ticket ?? ("ticket" in command ? command.ticket : undefined);
+      if (
+        ticketKey &&
+        trackedMaterial &&
+        trackedMaterial.kind === "draft" &&
+        !trackedMaterial.pluginDispatch
+      ) {
+        mailEnvelopeByTicket.set(ticketKey, {
+          from: trackedMaterial.from,
+          source: trackedMaterial.source,
+        });
+      }
       if (result.applied && result.receipt) {
         const { id, proposal, revision } = result.receipt.item;
+        const envMeta = mailEnvelopeByTicket.get(result.receipt.ticket);
+        mailEnvelopeByTicket.delete(result.receipt.ticket);
+        const msgId =
+          envMeta?.from && envMeta.from.includes("@")
+            ? outboundMessageId(result.receipt.ticket, envMeta.from)
+            : undefined;
         try {
-          changed(id.startsWith("mandate:") ? undefined : { cardId: id, productId: proposal, revision });
+          changed(
+            id.startsWith("mandate:")
+              ? undefined
+              : {
+                  cardId: id,
+                  productId: proposal,
+                  revision,
+                  ...(msgId ? { messageId: msgId } : {}),
+                  ...(envMeta?.source ? { mailboxSource: envMeta.source } : {}),
+                }
+          );
         } catch {
           /* The receipt is already committed. */
         }

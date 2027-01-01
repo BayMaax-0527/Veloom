@@ -22,7 +22,8 @@ function normalizeHeadersForFingerprint(headers?: Record<string, string>): Array
       const lower = k.trim().toLowerCase();
       const val = String(v ?? "");
       if (VOLATILE_AUTH_HEADER_RE.test(lower) || /^bearer\s+/i.test(val.trim())) {
-        return [lower, "<auth>"];
+        const digest = createHash("sha256").update(val.trim()).digest("hex").slice(0, 32);
+        return [lower, `sha256:${digest}`];
       }
       return [lower, val];
     })

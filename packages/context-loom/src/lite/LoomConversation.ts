@@ -160,6 +160,13 @@ export function updateWork(
     } else if (r.waitingCondition !== undefined && s.waitingOnWorkId) {
       s.waitingCondition = r.waitingCondition ?? undefined;
     }
+    const muteChanged = r.muted !== undefined && Boolean(r.muted) !== Boolean(w.muted);
+    const unmutedActive =
+      r.muted === false &&
+      Boolean(w.muted) &&
+      !done &&
+      w.progress_state !== "done" &&
+      w.progress_state !== "cancelled";
     const changed =
       r.title !== undefined ||
       r.dueAt !== undefined ||
@@ -187,6 +194,24 @@ export function updateWork(
       db.prepare(
         "UPDATE work_cards SET card_state=?,updated_at=? WHERE work_id=? AND card_state IN ('open','prepared')"
       ).run(done ? "handled" : "superseded", now, r.workId);
+    } else if (unmutedActive) {
+      s.checkAt = Math.min(s.checkAt ?? now, now);
+      const hasOpenCard = db
+        .prepare("SELECT 1 FROM work_cards WHERE work_id=? AND card_state IN ('open','prepared') LIMIT 1")
+        .get(r.workId);
+      if (!hasOpenCard) {
+        const latestDismissed = db
+          .prepare(
+            "SELECT card_id FROM work_cards WHERE work_id=? AND card_state='dismissed' ORDER BY updated_at DESC, rowid DESC LIMIT 1"
+          )
+          .get(r.workId) as { card_id?: string } | undefined;
+        if (latestDismissed?.card_id) {
+          db.prepare("UPDATE work_cards SET card_state='open', updated_at=? WHERE card_id=?").run(
+            now,
+            latestDismissed.card_id
+          );
+        }
+      }
     }
     const refs = refsOf(w);
     if (changed) {
@@ -212,7 +237,7 @@ export function updateWork(
     db.prepare(
       "UPDATE work_items SET revision=revision+?,progress_state=?,title=?,progress_note=?,muted=?,due_at=?,due_text=?,next_check_at=?,next_steps_json=?,updated_at=?,citations_json=?,notify_count=?,last_notified_at=? WHERE work_id=? AND revision=?"
     ).run(
-      +changed,
+      +(changed || muteChanged),
       progress,
       r.title ?? w.title,
       note ?? w.progress_note,
@@ -458,8 +483,63 @@ export async function chat(
     db.prepare(
       "UPDATE originals SET metadata_json=json_set(metadata_json,'$.question',1) WHERE original_id=?"
     ).run(o);
+    selected = focus
+      ? [focus]
+      : brief
+        ? (db
+            .prepare("SELECT * FROM work_cards WHERE turn_id=? ORDER BY created_at,rowid")
+            .all(String(brief.turn_id)) as unknown as Card[])
+        : [];
+    const focusWorkMap = new Map<string, NonNullable<typeof w>>();
+    if (w) focusWorkMap.set(w.work_id, w);
+    const extraTargets: string[] = [r.text];
+    for (const att of r.attachments ?? []) {
+      if (att.path) extraTargets.push(att.path);
+      if (att.name) extraTargets.push(att.name);
+    }
+    for (const card of selected) {
+      if (card.work_id && !focusWorkMap.has(card.work_id)) {
+        const cw = getWork(db, card.work_id);
+        if (cw && permitted(db, cw)) focusWorkMap.set(cw.work_id, cw);
+      }
+      const cardFacets = parse<LiteFacets>(card.facets_json);
+      for (const draft of cardFacets.replyDrafts ?? []) {
+        if (draft.recipient) extraTargets.push(draft.recipient);
+        if (draft.sourceRef) {
+          const srcOrig = original(db, draft.sourceRef, domain);
+          if (srcOrig?.actor_id) extraTargets.push(srcOrig.actor_id);
+          if (srcOrig?.actor_name) extraTargets.push(srcOrig.actor_name);
+        }
+      }
+      for (const plan of cardFacets.filePlans ?? []) {
+        if (plan.fileRef) {
+          const fileOrig = original(db, plan.fileRef, domain);
+          if (fileOrig?.locator) extraTargets.push(fileOrig.locator);
+        }
+      }
+      for (const art of cardFacets.artifacts ?? []) {
+        if (art.filePath) extraTargets.push(art.filePath);
+        else if (art.title) extraTargets.push(art.title);
+      }
+      for (const citeOrig of materials(db, domain, refsOf(card))) {
+        if (citeOrig.origin_class !== "owner") {
+          if (citeOrig.actor_id) extraTargets.push(citeOrig.actor_id);
+          if (citeOrig.actor_name) extraTargets.push(citeOrig.actor_name);
+        }
+        if (citeOrig.category === "workspace" && citeOrig.locator) {
+          extraTargets.push(citeOrig.locator);
+        }
+      }
+    }
     const item = requireItem(original(db, o, domain, false));
-    ctx = { ...makeContext(store, io, domain, [item], r.text), user: r.text, pending: [] };
+    ctx = {
+      ...makeContext(store, io, domain, [item], r.text, {
+        relatedWorks: [...focusWorkMap.values()],
+        extraTargets,
+      }),
+      user: r.text,
+      pending: [],
+    };
     if (r.text.trim() && initialSearchQuery !== r.text && ctx.searchCache) {
       const relatedExternal = searchLoomDetailed(db, initialSearchQuery, {
         domain,
@@ -500,13 +580,6 @@ export async function chat(
         }
       }
     }
-    selected = focus
-      ? [focus]
-      : brief
-        ? (db
-            .prepare("SELECT * FROM work_cards WHERE turn_id=? ORDER BY created_at,rowid")
-            .all(String(brief.turn_id)) as unknown as Card[])
-        : [];
     if (brief) {
       const listed = selected.filter(
         (c) =>

@@ -466,9 +466,10 @@ export class LiteAssistant {
         return extra ? { ...(await view()), ...extra } : await view();
       }
       if (r.op === "publishPreMeetingBrief") {
+        const published = await this.runBrief(access, Date.now(), r);
         return {
           ...(await view()),
-          publishedBriefTurnId: (await this.runBrief(access, Date.now(), r)).turnId,
+          publishedBriefTurnId: published.turnId || undefined,
         };
       } else if (r.op === "correct" || r.op === "undo") {
         const changed = r.op === "correct" ? store.correct(r.factId, r.text, r.validFrom) : undefined;
