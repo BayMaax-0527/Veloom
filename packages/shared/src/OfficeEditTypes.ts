@@ -59,6 +59,18 @@ export type XlsxEditOp =
       count?: number;
     };
 
+export const DOCX_EDIT_OP_NAMES = [
+  "replace_text",
+  "append_paragraph",
+  "replace_block_text",
+  "insert_paragraph_after",
+  "delete_paragraph",
+  "update_table_cell",
+  "insert_table_row",
+  "delete_table_row",
+  "move_paragraph",
+] as const;
+
 export type DocxEditOp =
   | {
       op: "replace_text";
@@ -119,6 +131,19 @@ export type DocxEditOp =
       occurrence?: number;
       direction: "up" | "down";
     };
+
+export const PPTX_EDIT_OP_NAMES = [
+  "replace_text",
+  "update_slide",
+  "add_slide",
+  "delete_slide",
+  "update_shape_text",
+  "update_notes",
+  "move_slide",
+  "duplicate_slide",
+  "update_table_cell",
+  "replace_image",
+] as const;
 
 export type PptxEditOp =
   | {

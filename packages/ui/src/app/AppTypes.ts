@@ -264,10 +264,17 @@ export function buildProjectReference(
   opts?: { nodeIds?: string[]; promptIntent?: "create" | "edit"; docScope?: PromptAttachmentDocScope }
 ): PromptAttachment | undefined {
   if (!activeProject || !filePath) return;
-  const prefix = activeProject.path.replace(/\/$/, "") + "/";
-  if (!filePath.startsWith(prefix)) return;
-  const relativePath = filePath.slice(prefix.length);
-  if (!relativePath || relativePath.split("/").includes("..")) return;
+  const normalizeForPrefix = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const rootNorm = normalizeForPrefix(activeProject.path);
+  const fileNorm = filePath.replace(/\\/g, "/");
+  const isWindowsDrive = /^[a-zA-Z]:\//.test(rootNorm) || /^[a-zA-Z]:\//.test(fileNorm);
+  const prefix = `${rootNorm}/`;
+  const matched = isWindowsDrive
+    ? fileNorm.toLowerCase().startsWith(prefix.toLowerCase())
+    : fileNorm.startsWith(prefix);
+  if (!matched) return;
+  const relativePath = fileNorm.slice(prefix.length).replace(/^\/+/, "");
+  if (!relativePath || relativePath.split("/").some((seg) => seg === "..")) return;
   const sortedNodeIds = opts?.nodeIds?.length ? [...new Set(opts.nodeIds)].sort() : undefined;
   const id = opts?.docScope
     ? buildBoundedFileAttachmentId(filePath, "scope", docScopeKey(opts.docScope))

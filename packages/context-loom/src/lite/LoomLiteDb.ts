@@ -249,6 +249,9 @@ export class LoomLiteDb {
         this.db.exec(
           "INSERT INTO originals_fts(originals_fts,rank) VALUES('secure-delete',1); INSERT INTO facts_fts(facts_fts,rank) VALUES('secure-delete',1);"
         );
+        this.db.exec(
+          "UPDATE sources_cursor SET category='agent_decision' WHERE source_id LIKE 'owner:%' AND category='owner_override'"
+        );
         initTurnCardSearchIndex(this.db, hadTurnsFts);
         this.db.exec(`PRAGMA user_version = ${LOOM_LITE_SCHEMA_VERSION};`);
       });
@@ -313,8 +316,12 @@ export class LoomLiteDb {
   }
   source(input: LiteSource) {
     check(input.source_id && input.category, "来源无效");
-    if (input.plan_cache_json) valid(input.plan_cache_json);
-    this.insert("sources_cursor", input);
+    const normalized =
+      input.source_id.startsWith("owner:") && input.category === "owner_override"
+        ? { ...input, category: "agent_decision" }
+        : input;
+    if (normalized.plan_cache_json) valid(normalized.plan_cache_json);
+    this.insert("sources_cursor", normalized);
     this._mutationVersion += 1;
   }
   ingest(input: LiteOriginal): string {

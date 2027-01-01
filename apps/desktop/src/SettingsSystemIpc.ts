@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
+import { isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
 import { getActiveLocale } from "@veloom/shared/I18nRuntime.js";
 import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import type {
@@ -11,6 +11,7 @@ import type {
   StorageBreakdownResult,
   UsageStatsSummary,
 } from "@veloom/shared/Types.js";
+import { createReversiblePiiShield } from "@veloom/shared/ReversiblePiiShield.js";
 import { readEnvPath } from "@veloom/shared/WinFsHelpers.js";
 import { app, dialog, shell } from "electron";
 import { z } from "zod";
@@ -18,7 +19,7 @@ import { AppAutoUpdater } from "./AppAutoUpdater.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { resolveAutoBackupDir } from "./BackupDir.js";
 import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
-import { confirmedSummaryModel } from "./ChatRecipient.js";
+import { confirmedSummaryModel, resolveCompactionTarget } from "./ChatRecipient.js";
 import { effectiveHistory, historyText, scopedHistory } from "./ConversationHistory.js";
 import { runCoreAcpCompletion } from "./CoreAcpModel.js";
 import { DirectUsageCounter, recordDirectTurnUsage } from "./DirectUsageCounter.js";
@@ -592,8 +593,14 @@ export async function compactSessionHistory(
     const stopped = (error: string) => ({ ok: false, compactedCount: 0, error });
     const unavailable = "无法核对原对话的摘要接收方，已保留原文。请检查当前模型和摘要设置。";
     if (!validToCompact.length) return stopped("当前可压缩的历史不足。");
+    const transcript = validToCompact
+      .map((m) => {
+        const roleLabel = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "历史摘要";
+        const body = historyText(m).trim();
+        return `[${roleLabel}]\n${body}`;
+      })
+      .join("\n\n---\n\n");
     const cli = !isApiProviderId(sess.providerId);
-    const profileId = cli ? null : extractApiProfileId(sess.providerId);
     const revision = () =>
       JSON.stringify([
         rt.liveSessionRevision,
@@ -601,22 +608,46 @@ export async function compactSessionHistory(
         rt.cachedPreferences.cliOverrides,
         rt.cachedPreferences.runtimeEnv,
         rt.cachedPreferences.codexSessionIsolation,
+        rt.cachedPreferences.summaryProviderId,
+        rt.cachedPreferences.summaryModelId,
+        rt.cachedPreferences.privacyModeEnabled,
+        rt.cachedPreferences.privacyProviderId,
+        rt.cachedPreferences.privacyModelId,
       ]);
     const initial = revision();
     const allowedCli = () =>
       cli &&
-      sess.modelId &&
+      Boolean(sess.modelId) &&
       scope?.recipient === "cli" &&
       scope.provider === sess.providerId &&
       scope.model === sess.modelId &&
-      revision() === initial &&
-      (!rt.cachedPreferences.summaryProviderId ||
-        (rt.cachedPreferences.summaryProviderId === sess.providerId &&
-          (!rt.cachedPreferences.summaryModelId || rt.cachedPreferences.summaryModelId === sess.modelId)));
-    const readProfile = async () => (await rt.configStore.listApiProfiles()).find((p) => p.id === profileId);
-    const profile = cli ? undefined : await readProfile();
-    const modelId = profile ? confirmedSummaryModel(rt, sess, profile) : allowedCli() ? sess.modelId : null;
-    if (!modelId) return stopped(unavailable);
+      revision() === initial;
+    const allProfiles = await rt.configStore.listApiProfiles();
+    const acpProviders = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true }).catch(() => []);
+    const hasLocalOnlyMaterial = Boolean(
+      validToCompact.some((m) =>
+        (m.blocks ?? []).some(
+          (b) =>
+            b.type === "notice" &&
+            (b.title?.includes("仅本机") ||
+              b.description?.includes("仅本机") ||
+              b.description?.includes("local_only"))
+        )
+      )
+    );
+    const target = resolveCompactionTarget({
+      rt,
+      session: sess,
+      profiles: allProfiles,
+      acpProviders,
+      transcript,
+      hasLocalOnlyMaterial,
+      allowedCli,
+    });
+    if (!target) return stopped(unavailable);
+    const modelId = target.kind === "extractive_only" ? sess.modelId || "local-extractive" : target.modelId;
+    const profile = target.kind === "api" ? target.profile : undefined;
+    const targetProviderId = target.kind === "extractive_only" ? sess.providerId : target.providerId;
     const snapshot = JSON.stringify(original.map((m) => [m.id, m.role, m.content, m.blocks]));
     const signal = options?.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal;
     const current = () => {
@@ -629,28 +660,27 @@ export async function compactSessionHistory(
         latest.projectId === sess.projectId &&
         latest.providerId === sess.providerId &&
         latest.modelId === sess.modelId &&
+        revision() === initial &&
         (!(options?.automatic || options?.allowActiveTurn) ||
           rt.cachedPreferences.agent?.autoCompactEnabled !== false) &&
         (options?.allowActiveTurn || !rt.activeTurns.has(sessionId)) &&
-        (profile ? confirmedSummaryModel(rt, latest, profile) === modelId : allowedCli()) &&
         JSON.stringify(rt.db.listMessages(sessionId).map((m) => [m.id, m.role, m.content, m.blocks])) ===
           snapshot
       );
     };
     const authorized = async () => {
-      if (cli) return Boolean(current());
-      const checked = await readProfile();
-      return checked && confirmedSummaryModel(rt, sess, checked) === modelId && current();
+      if (!current()) return false;
+      if (target.kind === "extractive_only") return true;
+      if (target.kind === "acp") return target.explicitConfigured ? true : allowedCli();
+      const latestProfiles = await rt.configStore.listApiProfiles();
+      const checked = latestProfiles.find(
+        (p) => p.id === target.profile.id && p.enabled && !p.credentialsUnavailable
+      );
+      if (!checked) return false;
+      return target.explicitConfigured ? true : confirmedSummaryModel(rt, sess, checked) === modelId;
     };
     const systemPrompt =
       "你是对话上下文压缩专家。请将历史对话浓缩为简明清晰的中文 Markdown 摘要（包含：核心目标、已达成结论、涉及文件路径与关键代码/数据事实、待跟进事项），控制在 500 字以内，不要客套。";
-    const transcript = validToCompact
-      .map((m) => {
-        const roleLabel = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "历史摘要";
-        const body = historyText(m).trim();
-        return `[${roleLabel}]\n${body}`;
-      })
-      .join("\n\n---\n\n");
 
     const buildExtractiveSummary = (): string => {
       const userGoals = validToCompact
@@ -692,11 +722,15 @@ export async function compactSessionHistory(
       if (!current()) return stopped(unavailable);
       let collected = "";
       const runSummaryOnce = async (promptBody: string): Promise<string> => {
+        if (target.kind === "extractive_only") {
+          extractiveFallback = true;
+          return buildExtractiveSummary();
+        }
+        const shield = target.maskPii ? createReversiblePiiShield() : null;
+        const effectivePrompt = shield ? shield.mask(promptBody).text : promptBody;
         let out = "";
         if (!profile) {
-          const provider = (await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true })).find(
-            (p) => p.id === sess.providerId && p.ready
-          );
+          const provider = acpProviders.find((p) => p.id === targetProviderId && p.ready);
           if (!provider || !current()) throw new Error(unavailable);
           const result = await runCoreAcpCompletion(
             rt,
@@ -707,7 +741,7 @@ export async function compactSessionHistory(
               thoughtLevel: null,
               acpProvider: provider,
             },
-            { stage: "S1", system: systemPrompt, input: promptBody, hash: sessionId },
+            { stage: "S1", system: systemPrompt, input: effectivePrompt, hash: sessionId },
             summarySignal,
             (res, charge) => {
               const hasTokens =
@@ -720,7 +754,7 @@ export async function compactSessionHistory(
                   sessionId,
                   projectId: sess.projectId,
                   source: "chat",
-                  providerId: sess.providerId,
+                  providerId: targetProviderId,
                   modelId: res.reported || modelId,
                   tokensReported: hasTokens,
                   inputTokens: res.inputTokens ?? 0,
@@ -749,7 +783,7 @@ export async function compactSessionHistory(
               thoughtLevel: null,
               maxToolRounds: 0,
               systemPrompt,
-              messages: [{ role: "user", content: promptBody }],
+              messages: [{ role: "user", content: effectivePrompt }],
               tools: [],
               executeTool: async () => ({ outputText: "" }),
               nativeSearch: { enabled: false, forceDisable: true },
@@ -772,7 +806,7 @@ export async function compactSessionHistory(
             recordDirectTurnUsage(rt, {
               sessionId,
               projectId: sess.projectId,
-              providerId: sess.providerId,
+              providerId: targetProviderId,
               modelId,
               startedAt: compactionStartedAt,
               totals: { ...meter.totals, searchCount: 0 },
@@ -780,7 +814,7 @@ export async function compactSessionHistory(
             });
           }
         }
-        return out.trim();
+        return (shield ? shield.unmask(out) : out).trim();
       };
 
       try {

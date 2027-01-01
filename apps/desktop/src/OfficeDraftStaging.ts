@@ -259,7 +259,7 @@ async function computeOfficeDiffMeta(params: {
         dataDir: params.dataDir,
         allowedDataSubdirs: [projectRoot, draftsDir],
         ignoreFormulaCache: true,
-        protectedFilePatterns: params.protectedFilePatterns,
+        protectedFilePatterns: params.protectedFilePatterns ? [...params.protectedFilePatterns] : undefined,
         signal,
       }
     );
@@ -460,6 +460,8 @@ export async function stageOfficeEditDraft(input: StageOfficeEditDraftInput): Pr
     if ("invalidatedCaches" in res && res.invalidatedCaches) {
       officeMeta.invalidatedCaches = res.invalidatedCaches;
     }
+    officeMeta.tool = tool;
+    officeMeta.ops = ops;
     const draft: CanvasDraftRecord = {
       draftId,
       targetId: label,
@@ -545,8 +547,36 @@ export async function applyStagedOfficeDraft(params: {
     throw new Error("Office 草稿暂存副本已丢失或已处理，请重新生成修订");
   }
   const written = await withPathWriteLock(targetPath, async () => {
+    const expected = meta.baseRevision || draft.baseRevision;
     if (params.saveAsCopy) {
-      const bytes = await readFile(stagedPath);
+      let bytes: Buffer | null = null;
+      const currentRev = await computeFileSha256(targetPath).catch(() => null);
+      if (currentRev && currentRev !== expected && meta.tool && Array.isArray(meta.ops) && meta.ops.length) {
+        // Re-apply staged ops onto the latest target file so "Save as copy" preserves prior accepted drafts.
+        const replayTmp = join(
+          draftsDir,
+          "office",
+          `copy-${randomUUID()}.${extname(targetPath).toLowerCase().replace(/^\./, "") || meta.format}`
+        );
+        try {
+          await mkdir(dirname(replayTmp), { recursive: true });
+          await copyFile(targetPath, replayTmp);
+          const replayed =
+            meta.tool === "veloom_edit_xlsx"
+              ? await editXlsxInPlace(replayTmp, meta.ops as XlsxEditOp[])
+              : meta.tool === "veloom_edit_docx"
+                ? await editDocxInPlace(replayTmp, meta.ops as DocxEditOp[])
+                : await editPptxInPlace(replayTmp, meta.ops as PptxEditOp[]);
+          if (replayed.written && (replayed.appliedOps ?? 0) > 0) {
+            bytes = await readFile(replayTmp);
+          }
+        } catch {
+          // Fall back to originally staged bytes if replay conflicts on latest file.
+        } finally {
+          await moveToSystemTrash(replayTmp).catch(() => {});
+        }
+      }
+      if (!bytes) bytes = await readFile(stagedPath);
       const ext = extname(targetPath);
       const destination = join(dirname(targetPath), `${basename(targetPath, ext)}-edited${ext}`);
       const copyPath = await createUniqueProjectFile(
@@ -556,7 +586,6 @@ export async function applyStagedOfficeDraft(params: {
       );
       return { revision: createHash("sha256").update(bytes).digest("hex"), copyPath };
     }
-    const expected = meta.baseRevision || draft.baseRevision;
     const snapshot = await capturePreEditSnapshot(params.dataDir || draftsDir, targetPath);
     if (!snapshot.sha256 || snapshot.sha256 !== expected) throw new OfficeDraftConflict();
     const stagedBytes = await readFile(stagedPath);
@@ -567,6 +596,69 @@ export async function applyStagedOfficeDraft(params: {
   });
   await moveToSystemTrash(stagedPath).catch(() => {});
   return written;
+}
+
+export async function rebaseStagedOfficeDraft(params: {
+  draft: CanvasDraftRecord;
+  targetPath: string;
+  draftsDir: string;
+  dataDir?: string | null;
+  protectedFilePatterns?: readonly string[];
+}): Promise<CanvasDraftRecord | null> {
+  const { draft, targetPath, draftsDir } = params;
+  const meta = draft.officeMeta;
+  if (!meta?.tool || !Array.isArray(meta.ops) || meta.ops.length === 0) return null;
+  const targetExt = extname(targetPath).toLowerCase().replace(/^\./, "") || meta.format;
+  const stagingDir = join(draftsDir, "office");
+  await mkdir(stagingDir, { recursive: true });
+  const newStagedPath = join(stagingDir, `${draft.draftId}-r${randomUUID().slice(0, 8)}.${targetExt}`);
+  const oldStagedPath = meta.stagedPath;
+  try {
+    const newBaseRevision = await computeFileSha256(targetPath);
+    await copyFile(targetPath, newStagedPath);
+    const res =
+      meta.tool === "veloom_edit_xlsx"
+        ? await editXlsxInPlace(newStagedPath, meta.ops as XlsxEditOp[])
+        : meta.tool === "veloom_edit_docx"
+          ? await editDocxInPlace(newStagedPath, meta.ops as DocxEditOp[])
+          : await editPptxInPlace(newStagedPath, meta.ops as PptxEditOp[]);
+    if (!res.written || res.appliedOps === 0) {
+      await moveToSystemTrash(newStagedPath).catch(() => {});
+      return null;
+    }
+    const nextMeta = await computeOfficeDiffMeta({
+      format: meta.format,
+      targetPath,
+      stagedPath: newStagedPath,
+      baseRevision: newBaseRevision,
+      opsSummary: meta.opsSummary,
+      projectRoot: draft.projectRoot ?? dirname(targetPath),
+      draftsDir,
+      dataDir: params.dataDir,
+      structureChanges: "structureChanges" in res ? res.structureChanges : undefined,
+      protectedFilePatterns: params.protectedFilePatterns ? [...params.protectedFilePatterns] : undefined,
+    });
+    if ("invalidatedCaches" in res && res.invalidatedCaches) {
+      nextMeta.invalidatedCaches = res.invalidatedCaches;
+    }
+    nextMeta.tool = meta.tool;
+    nextMeta.ops = meta.ops;
+    const updated: CanvasDraftRecord = {
+      ...draft,
+      baseRevision: newBaseRevision,
+      originalText: summarizeDiffSide(nextMeta.diffRows, "before"),
+      replacement: summarizeDiffSide(nextMeta.diffRows, "after"),
+      officeMeta: nextMeta,
+    };
+    await writeCanvasDraft(draftsDir, updated);
+    if (oldStagedPath && oldStagedPath !== newStagedPath) {
+      await moveToSystemTrash(assertSafeStagedOfficePath(draftsDir, oldStagedPath)).catch(() => {});
+    }
+    return updated;
+  } catch {
+    await moveToSystemTrash(newStagedPath).catch(() => {});
+    return null;
+  }
 }
 
 export async function rejectStagedOfficeDraft(params: {

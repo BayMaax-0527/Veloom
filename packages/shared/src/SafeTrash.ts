@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, renameSync } from "node:fs";
 import { lstat, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -112,6 +112,39 @@ async function moveToQuarantineTrashDir(targetPath: string): Promise<void> {
         }).catch(() => {});
       }
       return;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(`无法将路径移入回收站: ${targetPath}`);
+}
+
+/**
+ * Synchronous non-destructive quarantine fallback for synchronous callers (e.g. EXDEV directory
+ * moves) that cannot await `moveToSystemTrash`. Atomically renames the target into a same-volume
+ * quarantine trash folder and returns the quarantined path so callers may hand it off to OS Trash.
+ */
+export function moveToQuarantineTrashDirSync(targetPath: string): string {
+  const absTarget = resolve(targetPath);
+  const base = basename(absTarget) || "item";
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const uniqueName = `${stamp}-${randomUUID().slice(0, 8)}-${base}`;
+  let lastError: unknown;
+
+  for (const trashFilesDir of resolveFallbackTrashRoots(absTarget)) {
+    if (
+      trashFilesDir === absTarget ||
+      trashFilesDir.startsWith(`${absTarget}/`) ||
+      trashFilesDir.startsWith(`${absTarget}\\`)
+    ) {
+      continue;
+    }
+    try {
+      mkdirSync(trashFilesDir, { recursive: true, mode: 0o700 });
+      const destPath = join(trashFilesDir, uniqueName);
+      renameSync(absTarget, destPath);
+      return destPath;
     } catch (err) {
       lastError = err;
     }

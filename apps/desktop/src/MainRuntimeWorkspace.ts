@@ -21,6 +21,7 @@ import type { MainRuntime } from "./MainRuntime.js";
 import {
   applyStagedOfficeDraft,
   OfficeDraftConflict,
+  rebaseStagedOfficeDraft,
   rejectStagedOfficeDraft,
 } from "./OfficeDraftStaging.js";
 import { type SendRendererEventOptions, sendTypedRendererEvent } from "./SecureIpcPush.js";
@@ -336,7 +337,8 @@ export async function resolveCanvasDraft(
   if (rt.resolvingDrafts.has(params.draftId)) return { ok: false, error: "正在处理该草稿" };
   rt.resolvingDrafts.add(params.draftId);
   try {
-    const target = (await readDraftsFromDisk(rt)).find((draft) => draft.draftId === params.draftId);
+    const drafts = await readDraftsFromDisk(rt);
+    const target = drafts.find((draft) => draft.draftId === params.draftId);
     if (!target || target.status !== "pending") return { ok: false, error: "修订草稿不存在或已处理" };
     const root = registeredRoot(rt, params.projectRoot);
     const ownerRoot = draftProjectRoot(rt, target);
@@ -351,8 +353,10 @@ export async function resolveCanvasDraft(
     let updatedContent: string | undefined;
     let revision: string | undefined;
     let copyPath: string | undefined;
+    let previousBaseRevision: string | undefined;
     if (target.kind === "office") {
       if (params.status === "applied") {
+        previousBaseRevision = target.officeMeta?.baseRevision || target.baseRevision;
         const applied = await applyStagedOfficeDraft({
           draft: target,
           targetPath: file,
@@ -369,7 +373,10 @@ export async function resolveCanvasDraft(
       }
     } else if (params.status === "applied") {
       const snapshot = await readEditableText(file);
-      if (target.baseRevision && target.baseRevision !== snapshot.revision) {
+      previousBaseRevision = snapshot.revision;
+      const editorMergedLiveRevision =
+        params.nextContent !== undefined && params.expectedRevision === snapshot.revision;
+      if (target.baseRevision && target.baseRevision !== snapshot.revision && !editorMergedLiveRevision) {
         throw new Error("草稿生成后文件已变更，请核对最新内容并重新生成修订");
       }
       if (!target.baseRevision && (target.kind === "mindmap" || !target.originalText)) {
@@ -394,6 +401,42 @@ export async function resolveCanvasDraft(
       await writeCanvasDraft(rt.draftsDir, resolved);
     }
     sendEvent(rt, { type: "draft_updated", draft: resolved });
+    // Automatically rebase sibling pending drafts on the same file so sequential accept / "Accept All" succeeds.
+    if (params.status === "applied" && !copyPath && revision && previousBaseRevision) {
+      const siblings = drafts.filter(
+        (d) =>
+          d.draftId !== target.draftId &&
+          d.status === "pending" &&
+          d.filePath &&
+          canonicalPathsEqualSync(resolve(d.filePath), file) &&
+          (d.officeMeta?.baseRevision || d.baseRevision) === previousBaseRevision
+      );
+      if (siblings.length > 0) {
+        const policy =
+          target.kind === "office" ? await rt.configStore?.getPermissionPolicy?.().catch(() => null) : null;
+        for (const sib of siblings) {
+          if (sib.kind === "office" && target.kind === "office") {
+            const rebased = await rebaseStagedOfficeDraft({
+              draft: sib,
+              targetPath: file,
+              draftsDir: rt.draftsDir,
+              dataDir: rt.dataDir,
+              protectedFilePatterns: policy?.protectedFilePatterns,
+            });
+            if (rebased) sendEvent(rt, { type: "draft_updated", draft: rebased });
+          } else if (sib.kind !== "office" && updatedContent !== undefined) {
+            const canRebase =
+              sib.kind === "mindmap" ||
+              (Boolean(sib.originalText) && updatedContent.includes(sib.originalText));
+            if (canRebase) {
+              const rebased: CanvasDraftRecord = { ...sib, baseRevision: revision };
+              await writeCanvasDraft(rt.draftsDir, rebased);
+              sendEvent(rt, { type: "draft_updated", draft: rebased });
+            }
+          }
+        }
+      }
+    }
     return { ok: true, updatedContent, revision, ...(copyPath ? { copyPath } : {}) };
   } catch (error) {
     if (error instanceof OfficeDraftConflict) return { ok: false, error: error.message, conflict: true };

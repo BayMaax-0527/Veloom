@@ -220,7 +220,7 @@ export function unbindEntityAlias(
   return store.tx(() => {
     store.source({
       source_id: sourceId,
-      category: "owner_override",
+      category: "agent_decision",
       domain,
       collection_state: "active",
       access_tier: "local_only",

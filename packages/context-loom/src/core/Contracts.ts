@@ -220,6 +220,8 @@ export interface ModelResponse {
   text: string;
   reported: string;
   rejected?: string;
+  selectedModel?: string;
+  selectedProvider?: string;
   tokens?: number;
   inputTokens?: number;
   outputTokens?: number;
