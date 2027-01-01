@@ -77,7 +77,7 @@ const ORIGINAL_PNG_BYTES = Buffer.from(
 const REDACTED_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-test("revokeTemporaryAttachmentPaths removes raw, resolved, symlink/realpath, and trashed-path entries from both LRU sets", async () => {
+test("revokeTemporaryAttachmentPaths removes raw, resolved, symlink/realpath, and trashed-path entries from both LRU sets", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "veloom-wave2-revoke-"));
   try {
     const fileA = join(dir, "secret-id-card.png");
@@ -87,7 +87,16 @@ test("revokeTemporaryAttachmentPaths removes raw, resolved, symlink/realpath, an
     await writeFile(fileA, ORIGINAL_PNG_BYTES);
     await writeFile(fileB, ORIGINAL_PNG_BYTES);
     await writeFile(keepFile, ORIGINAL_PNG_BYTES);
-    await symlink(fileA, linkToA);
+    try {
+      await symlink(fileA, linkToA);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) {
+        t.skip("symlink requires elevation on Windows");
+        return;
+      }
+      throw err;
+    }
 
     const realA = await realpath(fileA);
     const realB = await realpath(fileB);

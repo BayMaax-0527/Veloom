@@ -879,17 +879,26 @@ test("ZIP extraction blocks .env/.git and strips +x bits; BatchPack deduplicates
     const fakeDataDir = join(dir, "veloom-data");
     await mkdir(fakeDataDir, { recursive: true });
     const symlinkParent = join(dir, "sym-to-data");
-    await symlink(fakeDataDir, symlinkParent);
-    assert.equal(
-      (
-        await saveMarkdownTableXlsxToDialogPath({
-          filePath: join(symlinkParent, "escape.xlsx"),
-          bytes: Buffer.from("PK\x03\x04"),
-          dataDir: fakeDataDir,
-        })
-      ).ok,
-      false
-    );
+    let symlinkCreated = false;
+    try {
+      await symlink(fakeDataDir, symlinkParent);
+      symlinkCreated = true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+    }
+    if (symlinkCreated) {
+      assert.equal(
+        (
+          await saveMarkdownTableXlsxToDialogPath({
+            filePath: join(symlinkParent, "escape.xlsx"),
+            bytes: Buffer.from("PK\x03\x04"),
+            dataDir: fakeDataDir,
+          })
+        ).ok,
+        false
+      );
+    }
 
     const mockExport = async () => ({ ok: true });
     const detachedApi = buildDetachedWorkbenchApi({

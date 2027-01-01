@@ -354,8 +354,17 @@ test("C future revisions never overwrite current truth. Partial listings avoid i
   }
   await assert.rejects(list(config, [], old, noon, AbortSignal.abort()), /abort/i);
   const linked = { ...config, location: config.location + ".linked.ics" };
-  await symlink(config.location, linked.location);
-  await assert.rejects(list(linked), /日历未读完/);
+  let symlinkCreated = false;
+  try {
+    await symlink(config.location, linked.location);
+    symlinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
+  if (symlinkCreated) {
+    await assert.rejects(list(linked), /日历未读完/);
+  }
   await link(config.location, config.location + ".hard.ics");
   await assert.rejects(list(config), /日历未读完/);
 });

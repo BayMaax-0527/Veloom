@@ -191,7 +191,14 @@ test("C document gaps remain visible for damaged, hidden and oversized originals
     return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
   };
   const source = await put("private.bin", "不公开文件");
-  await symlink(source, join(root, "linked.docx"));
+  let symlinkCreated = false;
+  try {
+    await symlink(source, join(root, "linked.docx"));
+    symlinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
   await link(source, join(root, "hard.pdf"));
   await put("bad.pdf", "not a PDF");
   await put("size.docx", Buffer.alloc(maxOfficeBytes + 1));
@@ -220,7 +227,10 @@ test("C document gaps remain visible for damaged, hidden and oversized originals
   assert.match(result.items[0].text, /^承诺/);
   assert.equal(result.items[0].text.length, 128000);
   assert.doesNotMatch(JSON.stringify(result), /不公开/);
-  for (const name of ["linked", "hard", "bad", "size", "xml", "huge", "damaged", "partial"])
+  const expectedGaps = symlinkCreated
+    ? ["linked", "hard", "bad", "size", "xml", "huge", "damaged", "partial"]
+    : ["hard", "bad", "size", "xml", "huge", "damaged", "partial"];
+  for (const name of expectedGaps)
     assert.ok(
       result.gaps.some((g) => g.startsWith(name + ".")),
       name

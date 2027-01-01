@@ -265,8 +265,17 @@ test("Security boundaries block probeCli shells/flags, non-HTTP electronFetch, s
     assert.equal(trashed, null);
 
     // Symlink escaping repo must be rejected
-    symlinkSync(outside, join(repo, "escape.txt"));
-    await assert.rejects(() => getGitDiff(repo, "escape.txt", false), /符号链接/);
+    let symlinkCreated = false;
+    try {
+      symlinkSync(outside, join(repo, "escape.txt"));
+      symlinkCreated = true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+    }
+    if (symlinkCreated) {
+      await assert.rejects(() => getGitDiff(repo, "escape.txt", false), /符号链接/);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

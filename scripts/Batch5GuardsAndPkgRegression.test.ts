@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -415,10 +416,17 @@ test("R3-P3-03: PackageRelease builds SHA-256 integrity-verified ASAR archives a
     "export const ok = true;\n",
     "utf8"
   );
-  symlinkSync(
-    "../@agentclientprotocol/codex-acp/dist/index.js",
-    join(stageDir, "node_modules/.bin/codex-acp")
-  );
+  let symlinkCreated = false;
+  try {
+    symlinkSync(
+      "../@agentclientprotocol/codex-acp/dist/index.js",
+      join(stageDir, "node_modules/.bin/codex-acp")
+    );
+    symlinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
 
   assert.equal(shouldUnpackFromAsar("dist/desktop/main.js"), false);
   assert.equal(shouldUnpackFromAsar("dist/ui/index.html"), false);
@@ -430,7 +438,7 @@ test("R3-P3-03: PackageRelease builds SHA-256 integrity-verified ASAR archives a
   const asarPath = join(scratch, "out/app.asar");
   const created = createAsarArchive(stageDir, asarPath);
   assert.equal(created.packedFiles, 3);
-  assert.equal(created.unpackedFiles, 3);
+  assert.equal(created.unpackedFiles, symlinkCreated ? 3 : 2);
   assert.match(created.headerHash, /^[0-9a-f]{64}$/);
   assert.equal(
     existsSync(
@@ -441,30 +449,38 @@ test("R3-P3-03: PackageRelease builds SHA-256 integrity-verified ASAR archives a
   const parsed = readAsarHeaderAndIntegrity(asarPath);
   assert.equal(parsed.headerHash, created.headerHash);
   assert.ok(parsed.headerJson.includes('"algorithm":"SHA256"'));
-  // ASAR header symlink must be stored relative to archive root (never raw "../...")
-  const nm = parsed.header.files.node_modules as {
-    files: Record<string, { files: Record<string, { link?: string }> }>;
-  };
-  assert.equal(
-    nm.files[".bin"]?.files["codex-acp"]?.link,
-    "node_modules/@agentclientprotocol/codex-acp/dist/index.js"
-  );
-
-  // Verify bundled Electron resolves the ASAR symlink transparently
-  const electronBin = join(REPO_ROOT, "node_modules/.bin/electron");
-  if (existsSync(electronBin)) {
-    const resolvedOut = execFileSync(
-      electronBin,
-      [
-        "-e",
-        `const fs = require("node:fs"); process.stdout.write(fs.readFileSync(${JSON.stringify(join(asarPath, "node_modules/.bin/codex-acp"))}, "utf8"));`,
-      ],
-      {
-        encoding: "utf8",
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-      }
+  if (symlinkCreated) {
+    // ASAR header symlink must be stored relative to archive root (never raw "../...")
+    const nm = parsed.header.files.node_modules as {
+      files: Record<string, { files: Record<string, { link?: string }> }>;
+    };
+    assert.equal(
+      nm.files[".bin"]?.files["codex-acp"]?.link,
+      "node_modules/@agentclientprotocol/codex-acp/dist/index.js"
     );
-    assert.equal(resolvedOut, "export const ok = true;\n");
+
+    // Verify bundled Electron resolves the ASAR symlink transparently
+    let electronBin: string | undefined;
+    try {
+      const resolved = createRequire(import.meta.url)("electron");
+      if (typeof resolved === "string") electronBin = resolved;
+    } catch {
+      electronBin = undefined;
+    }
+    if (electronBin && existsSync(electronBin)) {
+      const resolvedOut = execFileSync(
+        electronBin,
+        [
+          "-e",
+          `const fs = require("node:fs"); process.stdout.write(fs.readFileSync(${JSON.stringify(join(asarPath, "node_modules/.bin/codex-acp"))}, "utf8"));`,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        }
+      );
+      assert.equal(resolvedOut, "export const ok = true;\n");
+    }
   }
 
   // Symlink escaping archive root must fail closed
@@ -472,11 +488,20 @@ test("R3-P3-03: PackageRelease builds SHA-256 integrity-verified ASAR archives a
   const outsideFile = join(scratch, "outside.txt");
   mkdirSync(escapeStage, { recursive: true });
   writeFileSync(outsideFile, "secret", "utf8");
-  symlinkSync(outsideFile, join(escapeStage, "escape-link"));
-  assert.throws(
-    () => createAsarArchive(escapeStage, join(scratch, "out/escape.asar")),
-    /escapes archive root/
-  );
+  let escapeLinkCreated = false;
+  try {
+    symlinkSync(outsideFile, join(escapeStage, "escape-link"));
+    escapeLinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
+  if (escapeLinkCreated) {
+    assert.throws(
+      () => createAsarArchive(escapeStage, join(scratch, "out/escape.asar")),
+      /escapes archive root/
+    );
+  }
 
   // 3. Verify PackageRelease writes ElectronAsarIntegrity rather than deleting it
   const pkgRelSrc = readFileSync(join(REPO_ROOT, "scripts/PackageRelease.ts"), "utf8");

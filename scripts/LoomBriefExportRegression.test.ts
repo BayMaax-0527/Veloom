@@ -1,13 +1,12 @@
-import { createHash } from "node:crypto";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { parseSurfaceReply } from "../packages/shared/src/surface/SurfaceProtocol.js";
-import { surfaceRecord } from "../apps/desktop/src/SurfaceStorage.js";
 import assert from "node:assert/strict";
-import { cp, lstat, mkdir, readFile, readdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { cp, lstat, mkdir, readdir, readFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { basename, join } from "node:path";
 import test from "node:test";
 import JSZip from "jszip";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { surfaceRecord } from "../apps/desktop/src/SurfaceStorage.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
 import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
 import {
@@ -15,6 +14,7 @@ import {
   serializeVeloomChartFence,
 } from "../packages/shared/src/charts/ChartSchema.js";
 import { DEFAULT_LOOM_BRIEF_EXPORT_INCLUDE } from "../packages/shared/src/LoomBriefExportTypes.js";
+import { parseSurfaceReply } from "../packages/shared/src/surface/SurfaceProtocol.js";
 import { isolatedRoot } from "./fixtures/CoreSamples.js";
 
 let nextDialogResult: { canceled: boolean; filePaths: string[] } = {
@@ -39,6 +39,7 @@ registerHooks({
           export const shell = { trashItem: async () => {} };
           export const dialog = {
             showOpenDialog: async () => globalThis.__veloomBriefExportDialogMock(),
+            showMessageBox: async () => ({ response: 1 }),
           };
           export const BrowserWindow = class {};
           export const session = { fromPartition: () => ({}) };

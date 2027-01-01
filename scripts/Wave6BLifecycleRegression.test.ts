@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, sign as cryptoSign, generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -77,16 +77,24 @@ test("P2-R3-B-P2-2: AppAutoUpdater dedupes checkForUpdates, retries from error, 
         },
       },
     };
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+    const manifestText = JSON.stringify(manifest);
+    const sigB64 = cryptoSign(null, Buffer.from(manifestText, "utf8"), privateKey).toString("base64");
     const updater = new AppAutoUpdater({
       currentVersion: "0.2.0",
       dataDir: dir,
       feedUrl: "https://updates.example.invalid/latest.json",
+      publicKey: publicKeyPem,
       platformKey: "darwin-arm64",
       fetchImpl: async (url) => {
         if (String(url).endsWith("latest.json")) {
           checkCalls += 1;
           await new Promise((r) => setTimeout(r, 20));
-          return Response.json(manifest);
+          return new Response(manifestText, {
+            status: 200,
+            headers: { "content-type": "application/json", "x-veloom-signature": sigB64 },
+          });
         }
         downloadCalls += 1;
         if (downloadCalls === 1) {
@@ -111,8 +119,13 @@ test("P2-R3-B-P2-2: AppAutoUpdater dedupes checkForUpdates, retries from error, 
       currentVersion: "0.2.0",
       dataDir: dir,
       feedUrl: "https://updates.example.invalid/latest.json",
+      publicKey: publicKeyPem,
       platformKey: "linux-riscv64",
-      fetchImpl: async () => Response.json(manifest),
+      fetchImpl: async () =>
+        new Response(manifestText, {
+          status: 200,
+          headers: { "content-type": "application/json", "x-veloom-signature": sigB64 },
+        }),
     });
     const unsup = await unsupportedUpdater.checkForUpdates();
     assert.equal(unsup.state, "error");

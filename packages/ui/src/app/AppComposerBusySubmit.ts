@@ -127,7 +127,7 @@ export function useComposerBusySubmit({
         return;
       }
       if (attachments.length === 0 && /^\/compact$/i.test(trimmed)) {
-        pushFloatingToast(tr("ah.chat.nothingToCompact"));
+        pushFloatingToast(tr(activeSessionId ? "ah.chat.compactBusyToast" : "ah.chat.nothingToCompact"));
         return;
       }
       if (attachments.length === 0 && parseControlSlashCommand(trimmed) && handleControlSlashCommand) {

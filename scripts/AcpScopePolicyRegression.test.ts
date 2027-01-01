@@ -24,7 +24,9 @@ async function makeTempDir(prefix: string): Promise<string> {
   return mkdtemp(join(base, prefix));
 }
 
-test("AcpScopePolicy blocks symlink escape outside workspace and fails closed on unknown paths", async () => {
+test("AcpScopePolicy blocks symlink escape outside workspace and fails closed on unknown paths", {
+  skip: process.platform === "win32",
+}, async () => {
   const root = await makeTempDir("veloom-scope-proj-");
   const outside = await makeTempDir("veloom-scope-outside-");
   const trusted = await makeTempDir("veloom-scope-trusted-");

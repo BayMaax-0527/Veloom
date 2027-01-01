@@ -309,12 +309,21 @@ test("T7 partial manual and automatic archives preserve the latest complete arch
   const unrelated = join(root, "auto-backups", "veloom-auto-user.zip");
   const borrowed = join(root, "auto-backups", "veloom-auto-2000-01-01T00-00-00-000Z-000000.zip");
   await writeFile(unrelated, "leave untouched");
-  await symlink(file, borrowed);
+  let symlinkCreated = false;
+  try {
+    await symlink(file, borrowed);
+    symlinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
   for (let i = 0; i < 5; ++i) await saveAutoArchive(root, partial, 3);
   assert.ok((await readFile(first.savedPath)).equals(full.buffer));
   assert.deepEqual(await backupSummary(root), { count: 3, partial: true });
   assert.equal(await readFile(unrelated, "utf8"), "leave untouched");
-  assert.ok((await lstat(borrowed)).isSymbolicLink());
+  if (symlinkCreated) {
+    assert.ok((await lstat(borrowed)).isSymbolicLink());
+  }
   const next = await saveAutoArchive(root, full, 1);
   assert.equal(next.totalCopies, 1);
   assert.deepEqual(await backupSummary(root), { count: 1, partial: false });

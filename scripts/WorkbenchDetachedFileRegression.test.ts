@@ -475,20 +475,31 @@ test("Hub.openFileInDetachedWindow: guards directories, out-of-root paths, cross
 
 test("IPC security: openFileInDetachedWindow & findDetachedFile enforce registered root, real disk file check, symlink rejection, cross-project isolation, and scope", async (t) => {
   const baseDir = await realpath(await mkdtemp(join(tmpdir(), "veloom-wb-open-file-")));
-  const projA = join(baseDir, "proj-a");
-  const projB = join(baseDir, "proj-b");
-  const outsideFile = join(baseDir, "outside.txt");
-  const subDir = join(projA, "folder");
-  const realFileA = join(projA, "notes.md");
-  const realFileB = join(projB, "secret.md");
-  const symEscape = join(projA, "link.md");
+  const [projA, projB, outsideFile] = [
+    join(baseDir, "proj-a"),
+    join(baseDir, "proj-b"),
+    join(baseDir, "outside.txt"),
+  ];
+  const [subDir, realFileA, realFileB, symEscape] = [
+    join(projA, "folder"),
+    join(projA, "notes.md"),
+    join(projB, "secret.md"),
+    join(projA, "link.md"),
+  ];
   await Promise.all([mkdir(subDir, { recursive: true }), mkdir(projB, { recursive: true })]);
   await Promise.all([
     writeFile(outsideFile, "secret"),
     writeFile(realFileA, "# Hello"),
     writeFile(realFileB, "# B"),
   ]);
-  await symlink(outsideFile, symEscape);
+  let symlinkCreated = false;
+  try {
+    await symlink(outsideFile, symEscape);
+    symlinkCreated = true;
+  } catch (err) {
+    if (process.platform !== "win32" || !/^(EPERM|EACCES)$/.test(`${(err as { code?: string }).code}`))
+      throw err;
+  }
 
   bridge.ipcHandlers.clear();
   const { rt, mainWin, loomiWin, hub, created } = createFixture(t, {
@@ -497,49 +508,36 @@ test("IPC security: openFileInDetachedWindow & findDetachedFile enforce register
       { id: "proj-b", path: projB, name: "Beta" },
     ],
   });
-  t.after(async () => {
-    await moveToSystemTrash(baseDir).catch(noop);
-  });
-
+  t.after(() => moveToSystemTrash(baseDir).catch(noop));
   registerWorkbenchWindowIpc(rt);
   const call = (ch: string, ev: IpcMainInvokeEvent, ...args: unknown[]) =>
     Promise.resolve(bridge.ipcHandlers.get(ch)!(ev, ...args));
+  const open = (ev: IpcMainInvokeEvent, projectRoot: string, rel: string, extra?: object) =>
+    call("veloom:workbench:openFileInDetachedWindow", ev, {
+      projectRoot,
+      entry: makeEntry(projectRoot, rel, extra),
+    });
   const [mainEv, loomiEv] = [makeEv(mainWin), makeEv(loomiWin)];
-
   // 1. Loomi popup is denied by main-or-workbench scope
-  await rej(
-    () =>
-      call("veloom:workbench:openFileInDetachedWindow", loomiEv, {
-        projectRoot: projA,
-        entry: makeEntry(projA, "notes.md"),
-      }),
-    /未授权窗口/
-  );
+  await rej(() => open(loomiEv, projA, "notes.md"), /未授权窗口/);
   await rej(
     () => call("veloom:workbench:findDetachedFile", loomiEv, { projectRoot: projA, filePath: realFileA }),
     /未授权窗口/
   );
-
   // 2. Unregistered directory rejected
-  const unreg = (await call("veloom:workbench:openFileInDetachedWindow", mainEv, {
-    projectRoot: baseDir,
-    entry: makeEntry(baseDir, "outside.txt"),
-  })) as { ok: boolean; errorCode?: string };
+  const unreg = (await open(mainEv, baseDir, "outside.txt")) as { ok: boolean; errorCode?: string };
   deq([unreg.ok, unreg.errorCode], [false, "project_not_found"]);
-
   // 3. Spoofed isDirectory: false on a real directory on disk is rejected
-  const spoofDir = (await call("veloom:workbench:openFileInDetachedWindow", mainEv, {
-    projectRoot: projA,
-    entry: makeEntry(projA, "folder", { isDirectory: false }),
-  })) as { ok: boolean; errorCode?: string };
+  const spoofDir = (await open(mainEv, projA, "folder", { isDirectory: false })) as {
+    ok: boolean;
+    errorCode?: string;
+  };
   deq([spoofDir.ok, spoofDir.errorCode], [false, "directory_not_supported"]);
-
   // 4. Symlink escaping outside projectRoot is rejected
-  const symRes = (await call("veloom:workbench:openFileInDetachedWindow", mainEv, {
-    projectRoot: projA,
-    entry: makeEntry(projA, "link.md"),
-  })) as { ok: boolean; errorCode?: string };
-  deq([symRes.ok, symRes.errorCode], [false, "invalid_request"]);
+  if (symlinkCreated) {
+    const symRes = (await open(mainEv, projA, "link.md")) as { ok: boolean; errorCode?: string };
+    deq([symRes.ok, symRes.errorCode], [false, "invalid_request"]);
+  }
 
   // 5. Real file in registered project succeeds and binds authoritative DB projectId/name
   const okRes = (await call("veloom:workbench:openFileInDetachedWindow", mainEv, {

@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { dialog, type BrowserWindow } from "electron";
-import { parse, permitted, refsOf, type Card } from "@veloom/context-loom/lite/LoomWork";
+import { type Card, parse, permitted, refsOf } from "@veloom/context-loom/lite/LoomWork";
 import type {
   LoomBriefExportFailureRecord,
   LoomBriefExportFileRecord,
@@ -13,16 +12,11 @@ import type {
   LoomBriefExportScope,
 } from "@veloom/shared/LoomBriefExportTypes.js";
 import type { LiteDomain, LiteFacets } from "@veloom/shared/LoomLite.js";
+import { type BrowserWindow, dialog } from "electron";
 import { exportFolder, exportSubdir, sanitizeExportStem, writeExportBinary } from "./CoreExportFiles.js";
 import type { RecordExport } from "./CoreExportOrigins.js";
 import { extractBriefContent } from "./LoomiBriefContent.js";
 import {
-  filterExportBundle,
-  rasterizeExportCharts,
-  renderBriefDocxBuffer,
-  renderBriefMarkdown,
-  renderBriefPdfHtml,
-  sanitizeExportText,
   type ExportableArtifact,
   type ExportableBodyBlock,
   type ExportableChart,
@@ -30,7 +24,13 @@ import {
   type ExportableReplyDraft,
   type ExportableSource,
   type ExportableTable,
+  filterExportBundle,
   type ResolvedBriefBundle,
+  rasterizeExportCharts,
+  renderBriefDocxBuffer,
+  renderBriefMarkdown,
+  renderBriefPdfHtml,
+  sanitizeExportText,
 } from "./LoomiBriefExportRender.js";
 
 interface TurnRow {
@@ -741,7 +741,18 @@ export async function exportLoomiBriefInteractive(
       error: "内容或权限已发生变化，请刷新预览后重新导出。",
     };
   }
-  if (resolved.bundle.sensitiveNotices.length > 0 && typeof dialog?.showMessageBox === "function") {
+  if (resolved.bundle.sensitiveNotices.length > 0) {
+    if (typeof dialog?.showMessageBox !== "function") {
+      return {
+        status: "canceled",
+        format: input.format,
+        isCompiledDaily: resolved.bundle.isCompiledDaily,
+        writtenFiles: [],
+        failedItems: [],
+        unverifiedItems: [],
+        error: "无法弹出敏感内容导出确认对话框，已取消导出。",
+      };
+    }
     const confirmed = await dialog.showMessageBox(owner, {
       type: "warning",
       message: "确认导出包含敏感提示的内容？",

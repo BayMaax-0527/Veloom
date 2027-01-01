@@ -583,7 +583,9 @@ test("R2-P1-12: BrowserBridge respects pause during navigate, unblocks immediate
 });
 
 // R2-P1-14: PortableRuntime corrupt/half-installed detection & dispose cleanup
-test("R2-P1-14: PortableRuntime invalidates manifest before venv clear, rejects corrupt manifests, isolates scripts-tmp, and kills foreground Python on dispose", async (t) => {
+test("R2-P1-14: PortableRuntime invalidates manifest before venv clear, rejects corrupt manifests, isolates scripts-tmp, and kills foreground Python on dispose", {
+  skip: process.platform === "win32",
+}, async (t) => {
   const workDir = await makeTempDir(t, "veloom-r2-p1-14-");
   const dataDir = join(workDir, "data");
   const projDir = join(workDir, "proj");

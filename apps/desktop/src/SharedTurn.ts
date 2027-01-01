@@ -51,7 +51,12 @@ import { loadSkillContext } from "./SkillContext.js";
 import { taskAuthorization } from "./TaskAuthorization.js";
 import { createTaskReviewer, type ReviewConnection } from "./TaskAutoReview.js";
 import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
-import { type AcpPiiUnmasker, markSessionPrivacyTainted, setAcpPiiUnmasker } from "./TurnPrivacyRouter.js";
+import {
+  type AcpPiiUnmasker,
+  getAcpPiiUnmasker,
+  markSessionPrivacyTainted,
+  setAcpPiiUnmasker,
+} from "./TurnPrivacyRouter.js";
 import {
   applyTaintGateToPermission,
   isUntrustedExternalTool,
@@ -876,14 +881,15 @@ export async function executeNative({
       concurrentPrompts,
       onPromptStarted
     );
-    if (acpPiiUnmasker) {
-      const tailThought = acpPiiUnmasker.thought.flush();
+    const finalUnmasker = getAcpPiiUnmasker(entry) ?? acpPiiUnmasker;
+    if (finalUnmasker) {
+      const tailThought = finalUnmasker.thought.flush();
       if (tailThought) {
         const ev = { type: "thought_delta" as const, sessionId, text: tailThought };
         entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, ev);
         sendEvent(rt, ev);
       }
-      const tailText = acpPiiUnmasker.text.flush();
+      const tailText = finalUnmasker.text.flush();
       if (tailText) {
         const ev = { type: "text_delta" as const, sessionId, text: tailText };
         entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, ev);

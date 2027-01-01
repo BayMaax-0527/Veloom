@@ -162,7 +162,7 @@ test("buildMentionOptions aggregates 5 groups cleanly and removes workspace file
   assert.equal(merged.nextAttachments.length, 3);
 });
 
-test("collectProviderRules isolates global rules by provider, deduplicates symlinks, and enforces rule path guard", async () => {
+test("collectProviderRules isolates global rules by provider, deduplicates symlinks, and enforces rule path guard", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "veloom-mention-rules-"));
   const fakeHome = join(root, "home");
   const workspace = join(root, "workspace");
@@ -174,7 +174,16 @@ test("collectProviderRules isolates global rules by provider, deduplicates symli
     await writeFile(join(workspace, "AGENTS.md"), "# Workspace Rules\n", "utf8");
     await writeFile(join(workspace, ".veloom", "rules", "style.md"), "# Style\n", "utf8");
     await writeFile(join(fakeHome, ".gemini", "GEMINI.md"), "# Gemini Global\n", "utf8");
-    await symlink(join(fakeHome, ".gemini", "GEMINI.md"), join(fakeHome, ".gemini", "AGENTS.md"));
+    try {
+      await symlink(join(fakeHome, ".gemini", "GEMINI.md"), join(fakeHome, ".gemini", "AGENTS.md"));
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) {
+        t.skip("symlink requires elevation on Windows");
+        return;
+      }
+      throw err;
+    }
     await writeFile(join(fakeHome, ".codex", "AGENTS.md"), "# Codex Global\n", "utf8");
 
     const agyRules = await collectProviderRules("antigravity", workspace, fakeHome);

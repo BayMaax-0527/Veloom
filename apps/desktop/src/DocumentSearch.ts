@@ -111,7 +111,9 @@ interface BranchAtom {
 
 interface GroupFrame {
   hasQuantifier: boolean;
+  hasLargeQuantifier: boolean;
   hasAlternation: boolean;
+  hasOverlappingAlt: boolean;
   unboundedInSeq: number;
   dotStarCount: number;
   branches: BranchAtom[][];
@@ -156,11 +158,16 @@ function mergeCharSet(target: ParsedCharSet, src: ParsedCharSet): void {
   if (src.hasNonAscii) target.hasNonAscii = true;
 }
 
-function charSetsOverlap(a: ParsedCharSet, b: ParsedCharSet): boolean {
+function charSetsOverlap(a: ParsedCharSet, b: ParsedCharSet, caseSensitive = false): boolean {
   if (a.any || b.any) return true;
   if (a.hasNonAscii && b.hasNonAscii) return true;
   for (let c = 0; c < 128; c += 1) {
-    if (a.ascii[c] && b.ascii[c]) return true;
+    if (!a.ascii[c]) continue;
+    if (b.ascii[c]) return true;
+    if (!caseSensitive) {
+      if (c >= 65 && c <= 90 && b.ascii[c + 32]) return true;
+      if (c >= 97 && c <= 122 && b.ascii[c - 32]) return true;
+    }
   }
   return false;
 }
@@ -276,22 +283,25 @@ function readCharClass(pattern: string, start: number): { nextPos: number; charS
 function readQuantifier(
   pattern: string,
   pos: number
-): { nextPos: number; repeating: boolean; unbounded: boolean; nullable: boolean } | null {
+): { nextPos: number; repeating: boolean; unbounded: boolean; nullable: boolean; large: boolean } | null {
   if (pos >= pattern.length) return null;
   const ch = pattern[pos]!;
   let nextPos = pos;
   let repeating = false;
   let unbounded = false;
   let nullable = false;
+  let large = false;
   if (ch === "*") {
     nextPos = pos + 1;
     repeating = true;
     unbounded = true;
     nullable = true;
+    large = true;
   } else if (ch === "+") {
     nextPos = pos + 1;
     repeating = true;
     unbounded = true;
+    large = true;
   } else if (ch === "?") {
     nextPos = pos + 1;
     nullable = true;
@@ -306,20 +316,23 @@ function readQuantifier(
     if (hasComma && maxStr === "") {
       repeating = true;
       unbounded = true;
+      large = true;
     } else if (hasComma && maxStr !== undefined) {
       const max = Number.parseInt(maxStr, 10);
       if (max > 1) repeating = true;
+      if (max >= 10) large = true;
     } else if (min > 1) {
       repeating = true;
+      if (min >= 10) large = true;
     }
   } else {
     return null;
   }
   if (pattern[nextPos] === "?" || pattern[nextPos] === "+") nextPos += 1;
-  return { nextPos, repeating, unbounded, nullable };
+  return { nextPos, repeating, unbounded, nullable, large };
 }
 
-function branchesHaveOverlap(branches: readonly (readonly BranchAtom[])[]): boolean {
+function branchesHaveOverlap(branches: readonly (readonly BranchAtom[])[], caseSensitive = false): boolean {
   for (let i = 0; i < branches.length; i += 1) {
     for (let j = i + 1; j < branches.length; j += 1) {
       const a = branches[i]!;
@@ -334,7 +347,7 @@ function branchesHaveOverlap(branches: readonly (readonly BranchAtom[])[]): bool
           return true;
         }
         if (atomA.nullable || atomB.nullable) return true;
-        if (!charSetsOverlap(atomA.charSet, atomB.charSet)) {
+        if (!charSetsOverlap(atomA.charSet, atomB.charSet, caseSensitive)) {
           diverged = true;
           break;
         }
@@ -345,13 +358,15 @@ function branchesHaveOverlap(branches: readonly (readonly BranchAtom[])[]): bool
   return false;
 }
 
-export function assertSafeSearchRegex(pattern: string): void {
+export function assertSafeSearchRegex(pattern: string, caseSensitive = false): void {
   if (pattern.length > MAX_REGEX_LENGTH) {
     throw new Error(`正则表达式过长（超过 ${MAX_REGEX_LENGTH} 字符上限）`);
   }
   const createFrame = (): GroupFrame => ({
     hasQuantifier: false,
+    hasLargeQuantifier: false,
     hasAlternation: false,
+    hasOverlappingAlt: false,
     unboundedInSeq: 0,
     dotStarCount: 0,
     branches: [],
@@ -364,6 +379,7 @@ export function assertSafeSearchRegex(pattern: string): void {
     const frame = stack[stack.length - 1]!;
     let atom: BranchAtom | null = null;
     let isDot = false;
+    let isConcreteLiteral = false;
     let isGroupClose = false;
     let closedFrame: GroupFrame | null = null;
 
@@ -372,6 +388,7 @@ export function assertSafeSearchRegex(pattern: string): void {
       i = esc.nextPos;
       if (esc.isBackref) {
         frame.hasQuantifier = true;
+        frame.hasLargeQuantifier = true;
         atom = { kind: "other" };
       } else {
         atom = { kind: "char", charSet: esc.charSet };
@@ -421,6 +438,7 @@ export function assertSafeSearchRegex(pattern: string): void {
       continue;
     } else {
       i += 1;
+      isConcreteLiteral = true;
       const s = makeCharSet(false);
       addCharToSet(s, ch.charCodeAt(0));
       atom = { kind: "char", charSet: s };
@@ -431,6 +449,7 @@ export function assertSafeSearchRegex(pattern: string): void {
     if (q) {
       i = q.nextPos;
       if (q.repeating) parentFrame.hasQuantifier = true;
+      if (q.large) parentFrame.hasLargeQuantifier = true;
       if (q.unbounded) {
         parentFrame.unboundedInSeq += 1;
         if (isDot) parentFrame.dotStarCount += 1;
@@ -439,19 +458,34 @@ export function assertSafeSearchRegex(pattern: string): void {
         }
       }
       if (atom) atom.nullable = q.nullable;
+    } else if (isConcreteLiteral) {
+      parentFrame.unboundedInSeq = 0;
+      parentFrame.dotStarCount = 0;
     }
 
     if (isGroupClose && closedFrame) {
-      if (q?.repeating && closedFrame.hasQuantifier) {
+      const groupHasOverlap =
+        closedFrame.hasOverlappingAlt ||
+        (closedFrame.hasAlternation && branchesHaveOverlap(closedFrame.branches, caseSensitive));
+      if (q?.large && closedFrame.hasQuantifier) {
         throw new Error("正则表达式包含嵌套量词，存在性能风险，请简化搜索条件");
       }
-      if (q?.repeating && closedFrame.hasAlternation && branchesHaveOverlap(closedFrame.branches)) {
+      if (q?.repeating && closedFrame.hasLargeQuantifier) {
+        throw new Error("正则表达式包含嵌套量词，存在性能风险，请简化搜索条件");
+      }
+      if ((q?.large || q?.unbounded) && groupHasOverlap) {
         throw new Error("正则表达式包含重复的重叠分支，存在性能风险，请简化搜索条件");
       }
       if (closedFrame.hasQuantifier) {
         parentFrame.hasQuantifier = true;
       }
-      if (q?.repeating && closedFrame.hasQuantifier === false) {
+      if (closedFrame.hasLargeQuantifier) {
+        parentFrame.hasLargeQuantifier = true;
+      }
+      if (groupHasOverlap && (!q || (!q.repeating && q.nullable))) {
+        parentFrame.hasOverlappingAlt = true;
+      }
+      if (q?.repeating) {
         parentFrame.hasQuantifier = true;
       }
       parentFrame.currentBranch.push(
@@ -466,7 +500,7 @@ export function assertSafeSearchRegex(pattern: string): void {
 }
 
 export function createSearchPattern(query: string, options: ProjectContentSearchOptions): RegExp {
-  if (options.regex) assertSafeSearchRegex(query);
+  if (options.regex) assertSafeSearchRegex(query, Boolean(options.caseSensitive));
   const pattern = options.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const baseFlags = options.caseSensitive ? "gm" : "gim";
   try {

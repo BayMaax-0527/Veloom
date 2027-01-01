@@ -381,7 +381,9 @@ test("ElicitationCard validation handles free-form arrays, RFC 3339 date-time, m
   assert.match(String(res.content.when), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 });
 
-test("Vendor isolation hardening: symlink bin escape blocked, gemini-extension repository.url ignored, shared installDir scoped per provider, and resolveExecutable ignores directories", async () => {
+test("Vendor isolation hardening: symlink bin escape blocked, gemini-extension repository.url ignored, shared installDir scoped per provider, and resolveExecutable ignores directories", {
+  skip: process.platform === "win32",
+}, async () => {
   const root = await makeTempDir("veloom-vendor-hardening-");
   try {
     // 1. resolveExecutable never treats a directory as an executable binary

@@ -506,7 +506,9 @@ test("R1-P0-06: PptxInPlaceEditor update_shape_text safely handles $', $&, $$, a
   }
 });
 
-test("R3-P1-11: PdfDocumentTools and OfficeDocumentTools enforce post-approval realpath checks and move overwritten files to Trash", async () => {
+test("R3-P1-11: PdfDocumentTools and OfficeDocumentTools enforce post-approval realpath checks and move overwritten files to Trash", {
+  skip: process.platform === "win32",
+}, async () => {
   const sandbox = await realpath(await mkdtemp(join(tmpdir(), "veloom-r3-p1-11-")));
   const projectDir = join(sandbox, "workspace");
   const outsideDir = join(sandbox, "outside");

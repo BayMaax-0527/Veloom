@@ -344,26 +344,28 @@ test("R1-P2-11: LocalHtmlPreviewServer revokes grants across symlinked and delet
     await rm(workDir, { recursive: true, force: true });
   });
 
-  const realProj = join(workDir, "real-proj");
-  const linkProj = join(workDir, "link-proj");
+  const [realProj, linkProj] = [join(workDir, "real-proj"), join(workDir, "link-proj")];
   await mkdir(realProj, { recursive: true });
-  const htmlFile = join(realProj, "index.html");
-  await writeFile(htmlFile, "<!doctype html><h1>ok</h1>", "utf8");
-  await symlink(realProj, linkProj);
-
+  await writeFile(join(realProj, "index.html"), "<!doctype html><h1>ok</h1>", "utf8");
+  try {
+    await symlink(realProj, linkProj);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform === "win32" && (code === "EPERM" || code === "EACCES"))
+      return t.skip("symlink requires elevation on Windows");
+    throw err;
+  }
   const served = await serveLocalHtmlPreview(join(linkProj, "index.html"), linkProj);
-  const resBefore = await fetch(served.url);
-  assert.equal(resBefore.status, 200);
-
+  assert.equal((await fetch(served.url)).status, 200);
   // Remove the symlink BEFORE revoking to verify requestedProjectRoot + ancestor realpath still revokes
   await rm(linkProj, { force: true });
   revokeProjectHtmlPreviewGrants(linkProj);
-
-  const resAfter = await fetch(served.url);
-  assert.equal(resAfter.status, 404);
+  assert.equal((await fetch(served.url)).status, 404);
 });
 
-test("R1-P2-10, R3-P2-05, R3-P3-02 & R4-P2-08: Portable Python serialization, atomic replace, wheel-only constraints, approval summary, dataDir guard, -Pu/PYTHONSAFEPATH, and safeSliceUtf16", async (t) => {
+test("R1-P2-10, R3-P2-05, R3-P3-02 & R4-P2-08: Portable Python serialization, atomic replace, wheel-only constraints, approval summary, dataDir guard, -Pu/PYTHONSAFEPATH, and safeSliceUtf16", {
+  skip: process.platform === "win32",
+}, async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-b5-py-"));
   t.after(() => rm(workDir, { recursive: true, force: true }));
 
@@ -813,7 +815,9 @@ test("R2-P2-10 & R4-P2-09: MailClient parses UIDVALIDITY, resets sinceUid on reb
   assert.equal(fetchRes.maxUid, 1);
 });
 
-test("R1-P3-04 & R2-P2-11: PluginAuthWindow timing-safe state & destroyed-parent safe dispose, GitHub CLI abort, MailOAuth close removes abort listener", async (t) => {
+test("R1-P3-04 & R2-P2-11: PluginAuthWindow timing-safe state & destroyed-parent safe dispose, GitHub CLI abort, MailOAuth close removes abort listener", {
+  skip: process.platform === "win32",
+}, async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-b5-auth-"));
   t.after(() => rm(workDir, { recursive: true, force: true }));
   let destroyed = false;

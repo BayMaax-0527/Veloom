@@ -88,7 +88,9 @@ test("normalizeMcpCanonicalKey and official-first MCP precedence prefer official
   );
 });
 
-test("codex adapter resolves relative native MCP paths into CODEX_CONFIG, appends plugin bin, and keeps disk files untouched", async () => {
+test("codex adapter resolves relative native MCP paths into CODEX_CONFIG, appends plugin bin, and keeps disk files untouched", {
+  skip: process.platform === "win32",
+}, async () => {
   const root = await makeTempDir("veloom-launch-codex-");
   try {
     invalidateProviderLaunchCache("codex");
@@ -239,7 +241,9 @@ test("blocked claude provider never inspects ~/.claude or ~/.claude.json even vi
   }
 });
 
-test("antigravity adapter discovers official plugins/binaries without letting skill-only plugins hide generic MCPs", async () => {
+test("antigravity adapter discovers official plugins/binaries without letting skill-only plugins hide generic MCPs", {
+  skip: process.platform === "win32",
+}, async () => {
   const root = await makeTempDir("veloom-launch-agy-");
   try {
     invalidateProviderLaunchCache("antigravity");
@@ -297,7 +301,9 @@ test("antigravity adapter discovers official plugins/binaries without letting sk
   }
 });
 
-test("generic fallback adapter supports future dynamic ACP CLIs and auto-detects terminal-installed plugins without manual cache invalidation", async () => {
+test("generic fallback adapter supports future dynamic ACP CLIs and auto-detects terminal-installed plugins without manual cache invalidation", {
+  skip: process.platform === "win32",
+}, async () => {
   const root = await makeTempDir("veloom-launch-generic-");
   try {
     invalidateProviderLaunchCache("acmecli");

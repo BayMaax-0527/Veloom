@@ -1,9 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { access, mkdir, open, readFile, realpath, rm, stat } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { decodeXmlEntities, normalizeOfficePartPath } from "@veloom/shared/OfficeXmlHelpers.js";
 import { MAX_OFFICE_ARCHIVE_BYTES } from "@veloom/shared/SafeOfficeZip.js";
@@ -26,6 +24,7 @@ import {
   readDocxBlocksFromPath,
   readLegacyDocBlocksViaMacTextutil,
 } from "./OfficePreviewWord.js";
+import { readPdfPagesFromBytes, resolveOfficePdfJsAssetOptions } from "./PdfPageTextExtractor.js";
 import { parseStyledPptxSlides } from "./PptxPreviewParser.js";
 
 export {
@@ -38,7 +37,7 @@ export {
   setSofficePluginEnabled,
 } from "./OfficePreviewSoffice.js";
 export { parseMammothHtmlToBlocks } from "./OfficePreviewWord.js";
-export { decodeXmlEntities };
+export { decodeXmlEntities, readPdfPagesFromBytes, resolveOfficePdfJsAssetOptions };
 export const normalizePptxTargetPath = normalizeOfficePartPath;
 
 const inflightPdfConversions = new Map<string, Promise<Buffer | null>>();
@@ -52,51 +51,6 @@ function collectDistinctCjkCodepoints(text: string, limit = 300): Set<number> {
   return out;
 }
 
-let cachedPdfJsAssets: { cMapUrl?: string; cMapPacked?: boolean; standardFontDataUrl?: string } | undefined;
-
-function ensureTrailingSlash(dirPath: string): string {
-  return dirPath.endsWith("/") || dirPath.endsWith("\\") ? dirPath : `${dirPath}/`;
-}
-
-/**
- * Resolves filesystem paths for PDF.js CMaps and standard fonts (matching `DocumentVisual.ts`).
- * Returns plain filesystem paths (never `file://` URLs) because pdfjs-dist's `NodeBinaryDataFactory`
- * passes `baseUrl + filename` directly to `fs.promises.readFile`.
- */
-export function resolveOfficePdfJsAssetOptions(): {
-  cMapUrl?: string;
-  cMapPacked?: boolean;
-  standardFontDataUrl?: string;
-} {
-  if (cachedPdfJsAssets !== undefined) return cachedPdfJsAssets;
-  const candidates: string[] = [];
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (resourcesPath) {
-    candidates.push(join(resourcesPath, "pdfjs"));
-    candidates.push(join(resourcesPath, "app.asar.unpacked", "node_modules", "pdfjs-dist"));
-  }
-  try {
-    const req = createRequire(import.meta.url);
-    candidates.push(dirname(req.resolve("pdfjs-dist/package.json")));
-  } catch {
-    // ignore
-  }
-  for (const baseDir of candidates) {
-    const cmapsDir = join(baseDir, "cmaps");
-    const fontsDir = join(baseDir, "standard_fonts");
-    if (existsSync(cmapsDir) && existsSync(fontsDir)) {
-      cachedPdfJsAssets = {
-        cMapUrl: ensureTrailingSlash(cmapsDir),
-        cMapPacked: true,
-        standardFontDataUrl: ensureTrailingSlash(fontsDir),
-      };
-      return cachedPdfJsAssets;
-    }
-  }
-  cachedPdfJsAssets = {};
-  return cachedPdfJsAssets;
-}
-
 export async function assessOfficePdfCjkFidelity(
   sourceText: string,
   pdfInput: string | Buffer | Uint8Array,
@@ -108,9 +62,11 @@ export async function assessOfficePdfCjkFidelity(
     const pdfData =
       typeof pdfInput === "string"
         ? new Uint8Array(Buffer.from(pdfInput, "base64"))
-        : pdfInput instanceof Uint8Array
-          ? pdfInput
-          : new Uint8Array(pdfInput);
+        : Buffer.isBuffer(pdfInput)
+          ? new Uint8Array(pdfInput.buffer, pdfInput.byteOffset, pdfInput.byteLength)
+          : pdfInput instanceof Uint8Array
+            ? pdfInput
+            : new Uint8Array(pdfInput);
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
     const task = pdfjs.getDocument({
       data: pdfData,
@@ -457,43 +413,13 @@ export async function readOfficePreviewData(
   throw new Error(`不支持的文档预览格式：${ext || "未知"}`);
 }
 
-export async function readPdfPagesFromBytes(
-  bytes: Uint8Array,
-  maxPages = Infinity
-): Promise<Array<{ number: number; text: string; totalPages: number }>> {
-  const out: Array<{ number: number; text: string; totalPages: number }> = [];
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const task = pdfjs.getDocument({
-    data: bytes,
-    ...resolveOfficePdfJsAssetOptions(),
-    ...HARDENED_PDFJS_OPTIONS,
-  });
-  try {
-    const doc = await task.promise;
-    for (let number = 1; number <= Math.min(doc.numPages, maxPages); number++) {
-      const page = await doc.getPage(number);
-      const content = await page.getTextContent();
-      const text = content.items
-        .map((item) => ("str" in item ? item.str : ""))
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
-      page.cleanup();
-      out.push({ number, text, totalPages: doc.numPages });
-    }
-  } finally {
-    await task.destroy();
-  }
-  return out;
-}
-
 export async function* readPdfPages(filePath: string, maxPages = Infinity) {
   const info = await stat(filePath);
   if (info.size <= 0 || info.size > MAX_PDF_BYTES) return;
   const buf = await readFile(filePath);
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const task = pdfjs.getDocument({
-    data: new Uint8Array(buf),
+    data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
     ...resolveOfficePdfJsAssetOptions(),
     ...HARDENED_PDFJS_OPTIONS,
   });

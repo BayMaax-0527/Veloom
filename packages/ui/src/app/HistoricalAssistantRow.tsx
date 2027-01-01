@@ -76,7 +76,7 @@ export const HistoricalAssistantRow = memo(function HistoricalAssistantRow({
   const onOpenWebUrl = useCallback((u: string) => handlersRef.current.onOpenWebUrl(u), [handlersRef]);
   const onOpenInSpace = useCallback((fp: string) => handlersRef.current.onOpenInSpace(fp), [handlersRef]);
   const onPreviewArtifact = useCallback<PreviewArtifact>(
-    (kind, content) => handlersRef.current.onPreviewArtifact(kind, content),
+    (kind, content, title, location) => handlersRef.current.onPreviewArtifact(kind, content, title, location),
     [handlersRef]
   );
   const onPreviewImage = useCallback(

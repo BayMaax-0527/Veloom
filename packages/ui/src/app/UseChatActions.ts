@@ -457,7 +457,11 @@ export function useChatActions(params: UseChatActionsParams) {
     await updateSessionChoice(activeSessionId, { modeId });
   }
 
-  async function handleSend(inline = false, turnFlags?: import("@veloom/shared/CoreTypes.js").ChatTurnFlags) {
+  async function handleSend(
+    inline = false,
+    turnFlags?: import("@veloom/shared/CoreTypes.js").ChatTurnFlags,
+    onConfirmed?: () => void
+  ) {
     if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== activeSessionId)
       return;
     if (activeSessionId && params.activeSession?.projectId !== activeProjectId) return;
@@ -660,6 +664,7 @@ export function useChatActions(params: UseChatActionsParams) {
       if (!result.ok) throw new Error(result.error || t("ah.sendFailed"));
       disposeImageAnnotateDrafts(sentAttachments.flatMap((att) => (att.kind === "image" ? [att.id] : [])));
       removeReferences(scope, selected);
+      onConfirmed?.();
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       if (

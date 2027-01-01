@@ -103,9 +103,18 @@ test("project file entry points preserve collisions and reject symbolic links", 
   assert.equal(await resolveProjectPath(root, "moved"), join(root, "moved"));
 
   await writeFile(join(outside, "note.md"), "outside");
-  await symlink(outside, join(root, "linked"));
-  await assert.rejects(resolveProjectPath(root, "linked/note.md"), /符号链接/);
-  await assert.rejects(resolveProjectPath(root, "linked/new.md", true), /符号链接/);
+  let symlinkCreated = false;
+  try {
+    await symlink(outside, join(root, "linked"));
+    symlinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
+  if (symlinkCreated) {
+    await assert.rejects(resolveProjectPath(root, "linked/note.md"), /符号链接/);
+    await assert.rejects(resolveProjectPath(root, "linked/new.md", true), /符号链接/);
+  }
   await assert.rejects(resolveProjectPath(root, join(outside, "note.md")), /授权范围/);
   assert.equal(await readExternalReference([join(outside, "note.md")], join(outside, "note.md")), "outside");
   await assert.rejects(readExternalReference([join(outside, "note.md")], join(root, "b.md")), /授权/);

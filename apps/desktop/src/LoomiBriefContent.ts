@@ -41,8 +41,8 @@ function addChart(out: Content, id: string, block: VeloomChartBlock) {
   out.charts.push({ id, title: block.title, block });
 }
 
-// Export resolved visible fields only. In particular, never serialize the
-// state object, interaction handlers, hidden tabs or a free-text input echo.
+// Option A: export read-only brief tabs only. Never serialize the raw state
+// object, interactive controls, or LoomiDraft entries in inactive tabs.
 export type PanelReader = (request: SurfaceRequest) => SurfaceRecord;
 function staticPanel(
   read: PanelReader,

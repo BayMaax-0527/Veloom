@@ -396,7 +396,12 @@ test("B2-02: listAttachableWorkspaceFilesFromDb blocks symlinks, outside-root pa
   mkdirSync(outsideDir);
   writeFileSync(join(projectDir, "valid.txt"), "hello world");
   writeFileSync(join(outsideDir, "secret.txt"), "do not attach");
-  symlinkSync(join(outsideDir, "secret.txt"), join(projectDir, "escape-link.txt"));
+  try {
+    symlinkSync(join(outsideDir, "secret.txt"), join(projectDir, "escape-link.txt"));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
 
   const project = {
     id: "p-ws-1",

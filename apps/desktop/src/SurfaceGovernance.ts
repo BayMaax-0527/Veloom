@@ -1,4 +1,3 @@
-import * as electron from "electron";
 import type { Authorization } from "@veloom/context-loom/core/Contracts.js";
 import { hiddenDeliveryChars } from "@veloom/context-loom/core/DeliveryPrimitives.js";
 import { disclosure, principalProhibitsChannel } from "@veloom/context-loom/core/Disclosure.js";
@@ -6,6 +5,7 @@ import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import type { CalendarFeedConfig, MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import type { SurfaceOwner } from "@veloom/shared/surface/SurfaceStorage.js";
 import { isDetachedWorkbenchWindowId } from "@veloom/shared/WorkbenchWindowTypes.js";
+import * as electron from "electron";
 import { calendarBinding } from "./CoreCalendar.js";
 import { mailBinding } from "./CoreMail.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -49,7 +49,7 @@ export async function resolveSurfacePolicyContext(
           const prefs = rt.cachedPreferences as { loomEnabled?: boolean } | undefined;
           return {
             loomiEnabled: Boolean(settings?.loomiEnabled ?? settings?.enabled ?? prefs?.loomEnabled ?? true),
-            outboundBlocked: Boolean(settings?.outboundBlocked ?? settings?.blockOutbound ?? false),
+            outboundBlocked: true,
             rules: typeof settings?.rules === "string" ? settings.rules : "",
           };
         })();

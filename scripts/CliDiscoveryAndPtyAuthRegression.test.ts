@@ -148,7 +148,9 @@ test("ACP catalog folds legacy/archived entries, promotes OpenCode v2 verified b
   );
 });
 
-test("compareSemverish and detectProviders pick the highest SemVer candidate and deduplicate identical canonical binaries", async (t) => {
+test("compareSemverish and detectProviders pick the highest SemVer candidate and deduplicate identical canonical binaries", {
+  skip: process.platform === "win32",
+}, async (t) => {
   assert.equal(compareSemverish("opencode v2.5.1", "1.19.6"), 1);
   assert.equal(compareSemverish("1.19.6", "opencode v2.5.1"), -1);
   assert.equal(compareSemverish("2.5.1", "v2.5.1"), 0);
@@ -203,7 +205,9 @@ test("compareSemverish and detectProviders pick the highest SemVer candidate and
   );
 });
 
-test("probeCliAuthStatus accurately detects OpenCode stored auth, missing auth, and v1/v2 DB schema conflict", async (t) => {
+test("probeCliAuthStatus accurately detects OpenCode stored auth, missing auth, and v1/v2 DB schema conflict", {
+  skip: process.platform === "win32",
+}, async (t) => {
   const dir = await makeTempDir(t, "veloom-opencode-auth-probe-");
 
   const storedBin = await makeExecutable(

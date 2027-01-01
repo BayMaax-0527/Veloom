@@ -44,7 +44,7 @@ await Promise.all([
     target: "node24",
     minifySyntax: true,
     minifyWhitespace: true,
-    external: ["electron", "docx", "exceljs", "jszip", "@xmldom/xmldom", "@napi-rs/canvas"],
+    external: ["electron", "docx", "exceljs", "jszip", "pdfjs-dist", "@xmldom/xmldom", "@napi-rs/canvas"],
     sourcemap: true,
   }),
   build({

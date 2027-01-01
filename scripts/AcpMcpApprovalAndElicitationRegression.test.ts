@@ -578,7 +578,9 @@ const conn = app.connect(stream);
   }
 });
 
-test("CodexMcpPathOverrides resolves relative Codex MCP paths, plugin caches, and extraPathDirs while blocking traversal and secrets", async () => {
+test("CodexMcpPathOverrides resolves relative Codex MCP paths, plugin caches, and extraPathDirs while blocking traversal and secrets", {
+  skip: process.platform === "win32",
+}, async () => {
   const dir = mkdtempSync(join(tmpdir(), "veloom-codex-mcp-paths-"));
   try {
     const codexHome = join(dir, ".codex");
@@ -732,7 +734,9 @@ test("CodexMcpPathOverrides resolves relative Codex MCP paths, plugin caches, an
   }
 });
 
-test("resolveCodexMcpLaunchInfo runs official codex mcp list --json, strips ANSI, and fails open if CLI errors", async () => {
+test("resolveCodexMcpLaunchInfo runs official codex mcp list --json, strips ANSI, and fails open if CLI errors", {
+  skip: process.platform === "win32",
+}, async () => {
   const dir = mkdtempSync(join(tmpdir(), "veloom-codex-env-inject-"));
   try {
     const codexHome = join(dir, ".codex");

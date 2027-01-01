@@ -713,17 +713,27 @@ for (const kind of ["file", "symlink", "hardlink", "post-permit"] as const) {
   test("delivery: concurrent " + kind + " replacement must remain untouched", async (t) => {
     const { issue, env, hooks, h } = await deliverySample(t);
     const { path, guide, project } = env;
-    const alternate = join(h.root, "other.md");
-    const saved = join(h.root, "saved.md");
+    const [alternate, saved] = [join(h.root, "other.md"), join(h.root, "saved.md")];
     fs.writeFileSync(alternate, "并发新版本");
+    let symlinkSkipped = false;
     hooks.after = (cmd) => {
       if (cmd.op !== (kind === "post-permit" ? "permit" : "authorize")) return;
       fs.renameSync(path, saved);
-      if (kind === "symlink") fs.symlinkSync(alternate, path);
-      else if (kind === "hardlink") fs.linkSync(alternate, path);
+      if (kind === "symlink") {
+        try {
+          fs.symlinkSync(alternate, path);
+        } catch (err) {
+          if (process.platform === "win32" && /^(EPERM|EACCES)$/.test(`${(err as { code?: string }).code}`)) {
+            symlinkSkipped = true;
+            return fs.renameSync(saved, path);
+          }
+          throw err;
+        }
+      } else if (kind === "hardlink") fs.linkSync(alternate, path);
       else fs.writeFileSync(path, "并发新版本");
     };
     const receipt = await issue("patch");
+    if (symlinkSkipped) return t.skip("symlink requires elevation on Windows");
     assert.equal(receipt.status, kind === "post-permit" ? "unknown" : "changed");
     assert.equal(fs.readFileSync(path, "utf8"), "并发新版本");
     assert.equal(fs.readFileSync(alternate, "utf8"), "并发新版本");

@@ -68,8 +68,17 @@ test("CoreDatabase enforces single-table meta schema, seeds beside loom-lite, fa
   const realTarget = join(symlinkRoot, "outside.sqlite");
   writeFileSync(realTarget, "not-a-db");
   mkdirSync(join(symlinkRoot, CORE_DIRECTORY), { recursive: true });
-  symlinkSync(realTarget, databasePath(symlinkRoot));
-  assert.throws(() => new CoreDatabase(symlinkRoot), /异常/);
+  let symlinkCreated = false;
+  try {
+    symlinkSync(realTarget, databasePath(symlinkRoot));
+    symlinkCreated = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES")) throw err;
+  }
+  if (symlinkCreated) {
+    assert.throws(() => new CoreDatabase(symlinkRoot), /异常/);
+  }
 
   const linkRoot = isolatedRoot(t);
   new CoreDatabase(linkRoot).close();
